@@ -108,6 +108,18 @@ namespace meq
 		}
 	}
 
+	MirrorDecisions MirrorGeometry::decisions() const
+	{
+		MirrorDecisions out;
+		out.nodes = s.size();
+		out.bandPsiNodes = bandPsiNodes;
+		out.bandSigmaNodes = bandSigmaNodes;
+		out.bandSigmaDomains = bandSigmaDomains;
+		for ( MirrorFieldLine const &line : lines )
+			out.lines.push_back( line.normalisedFlux );
+		return out;
+	}
+
 	bool MirrorGeometry::covers( double value, MirrorLabel which ) const
 	{
 		if ( lines.empty() )

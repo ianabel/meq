@@ -2,6 +2,7 @@
 #define MEQ_GRADSHAFRANOV_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -14,6 +15,7 @@
 
 #include "Anisotropy.hpp"
 #include "Coils.hpp"
+#include "ContentSource.hpp"
 #include "ConductorStore.hpp"
 #include "CutRoute.hpp"
 #include "CutRule.hpp"
@@ -1409,6 +1411,11 @@ namespace meq
 			 */
 			void setPlasmaComponent( PlasmaComponent const *component );
 
+			/// The source this integrator evaluates, replaced: what
+			/// GradShafranovSolver::replaceSource() rebinds. Borrowed, as at
+			/// construction.
+			void rebind( Source const &sourceIn );
+
 			/**
 			 * `psi_c` for the conductor split, or null.
 			 *
@@ -1685,6 +1692,23 @@ namespace meq
 			                 CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const;
 
 			/**
+			 * ruleMotion()'s ROW WITHOUT phi_i FOR @a width INTEGRANDS AT ONCE,
+			 * inside points only: into @a totals, width x count, the
+			 * derivative of sum_inside w a_j/R against each Bernstein
+			 * coefficient, the map's geometry at each point taken once for
+			 * all of them. @a inside( R, z, psi, a, gradients ) writes a_j and
+			 * its exact partials in R and z at fixed psi and in psi at
+			 * gradients[ 3 j .. 3 j + 2 ]. Summed in double, compensated, and
+			 * below double on the construction in double, as ruleMotion().
+			 * What a content source's moments read: forty-odd integrands at
+			 * one reading a point.
+			 */
+			void ruleMotionTotals( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                       mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule, int width,
+			                       std::function< void( double, double, double, double *, double * ) > const &inside,
+			                       mfem::DenseMatrix &totals ) const;
+
+			/**
 			 * THE RESIDUAL'S RULE MOTION, SHARED BETWEEN ITS READERS AT ONE
 			 * ITERATE. ruleMotion() of the residual's integrand
 			 * (CutIntegrand::residual) on a cut element is a function of the
@@ -1904,8 +1928,9 @@ namespace meq
 			 * @a psi the SOLVED field there -- the remainder under the
 			 * conductor split, to which psi_c is added at the point, as the
 			 * Jacobian adds it from its cache. Zero where the fill did not
-			 * reach, as the Jacobian is. With @a dReaction, also dc/dpsi, by
-			 * a central difference of dFdPsi(): no source carries d2F/dpsi2.
+			 * reach, as the Jacobian is. With @a dReaction, also dc/dpsi, the
+			 * source's d2FdPsi2() over R, exact; a source that gives none is
+			 * refused, by name.
 			 * What setTauFollowsReaction()'s stabilisation reads at face
 			 * points.
 			 */
@@ -2248,6 +2273,12 @@ namespace meq
 	 * knob for that and no Neumann path to get wrong. setExtension() chooses HOW
 	 * the condition is imposed on an attribute, never whether.
 	 */
+	/// The rule meq::SourceIntegrator integrates the source on, for
+	/// whatever integrates the same plasma elsewhere (the content rows of
+	/// GradShafranovContent.cpp): 2 p + OrderW + @a extra.
+	mfem::IntegrationRule const &sourceQuadratureRule( mfem::FiniteElement const &el,
+	                                                   mfem::ElementTransformation &tr, int extra );
+
 	class GradShafranovSolver;
 
 	/**
@@ -3740,6 +3771,18 @@ namespace meq
 			std::vector<double> const &midplaneGaugeCrossings() const;
 
 			/**
+			 * THE KNOTS THEMSELVES TO START THE NEXT SOLVE FROM, R_0k as
+			 * midplaneGaugeCrossings() returned them, taken verbatim -- not
+			 * through an interpolant, which returns them to round-off and not
+			 * to the bit. What a warm resolve hands over beside
+			 * setInitialState(), so that an exact restart is exact in the
+			 * knots too. Ahead of setMidplaneCrossingInitial(); read by every
+			 * solve whose knot count it matches until an empty vector clears
+			 * it.
+			 */
+			void setMidplaneGaugeCrossingsInitial( std::vector<double> crossings );
+
+			/**
 			 * THE WHOLE ITERATE TO START THE NEXT SOLVE FROM: ( q, psi, psihat )
 			 * as state() returned it from a solve on this mesh, and the exterior
 			 * coefficients as exteriorCoefficients() did. Overrides the initial
@@ -3791,27 +3834,103 @@ namespace meq
 			void evaluateResidual( mfem::Vector const &state, mfem::Vector &out );
 
 			/**
+			 * dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE
+			 * ENTRIES, APPLIED: MANTA-EQUILIBRIUM-PLAN.md section 4.2.
+			 *
+			 * @a tables are tables the source reads (Source::profileTables()),
+			 * told apart by identity; their entries are laid end to end in
+			 * that order, each as meq::SplineProfile::entries() numbers them,
+			 * 2i a knot's value and 2i + 1 its slope -- tableEntryOffsets().
+			 * Each of @a directions is a perturbation of all of them, and
+			 * out[ d ] = ( dR/dT ) directions[ d ], a state-sized vector, all
+			 * in one element loop: the blocked form a bordered solve takes its
+			 * right-hand sides in.
+			 *
+			 * EXACT, AT FIXED @a state AND FIXED LABELS: the source's
+			 * Source::tableDerivatives() through meq::SourceIntegrator's own
+			 * rule, -w ( dF/dT )/R against the potential shape functions --
+			 * assembleNormalisationColumn()'s shape, by addSourceColumns(),
+			 * as assembleSourceDerivative() is. dR/dT has no
+			 * flux or trace block: the tables reach R through F alone.
+			 *
+			 * The labels psi_ax, psi_bnd and the current scale are the
+			 * source's as they stand -- the converged ones after a solve();
+			 * a table's dependence through them is the bordered solve's own
+			 * label columns, and not here.
+			 *
+			 * ON THE CUT RULE each cut element is read at its inside points by
+			 * Source::tableDerivativesInsidePlasma(): at fixed psi a table
+			 * moves no edge, so there is no edge term, and the coils' F
+			 * outside reads no table. UNDER setTauFollowsReaction() tau reads
+			 * dF/dpsi, which moves with the tables: the face term's share by
+			 * addReactionFaceColumns() on the same integrand
+			 * (addTableColumns()).
+			 *
+			 * @throws std::logic_error before a solve, for a source that
+			 *         cannot answer (Source::tableDerivatives() false, or on
+			 *         the cut rule tableDerivativesInsidePlasma()), and beside
+			 *         an anisotropy, a law the solver holds apart from the
+			 *         source and that may read the same species.
+			 * @throws std::invalid_argument for a direction of the wrong size.
+			 */
+			void applyTableDerivative( mfem::Vector const &state,
+			                           std::vector<SplineProfile const *> const &tables,
+			                           std::vector<std::vector<double>> const &directions,
+			                           std::vector<mfem::Vector> &out );
+
+			/**
+			 * ( dR/dT )^T @a weights: for a state-sized @a weights, one entry
+			 * per table entry, laid out as applyTableDerivative()'s
+			 * directions. The same integrand gathered rather than scattered,
+			 * so <weights, ( dR/dT ) d> = <( dR/dT )^T weights, d> to
+			 * round-off; reduced over elements in element order, so the bits
+			 * do not depend on the thread count. On the cut rule or under a
+			 * reaction-following tau it is taken by the forward's own columns,
+			 * blocks of entries at a time, dotted with @a weights. Refuses
+			 * what applyTableDerivative() refuses.
+			 */
+			void applyTableDerivativeTranspose( mfem::Vector const &state,
+			                                    std::vector<SplineProfile const *> const &tables,
+			                                    mfem::Vector const &weights,
+			                                    std::vector<double> &out );
+
+			/// Where each table's entries start in applyTableDerivative()'s
+			/// layout, with the total last: tables.size() + 1 numbers.
+			static std::vector<std::size_t> tableEntryOffsets(
+				std::vector<SplineProfile const *> const &tables );
+
+			/**
 			 * dR/dp FOR ANY PARAMETER p THE SOURCE READS AT FIXED psi, given
 			 * dF/dp at a point: -w ( dF/dp )/R against the potential shape
 			 * functions by meq::SourceIntegrator's rule, into a state-sized
-			 * @a out. @a dFdp is called from the element loop's threads, with
-			 * the total flux, and must be reentrant. Beside a
-			 * reaction-following tau it adds the face term's share, tau
-			 * reading dF/dpsi (addReactionFaceColumns()). Refuses an
-			 * anisotropy.
+			 * @a out. applyTableDerivative() is this with p a table entry.
+			 * @a dFdp is called from the element loop's threads, with the
+			 * total flux, and must be reentrant. Beside a reaction-following
+			 * tau it adds the face term's share, tau reading dF/dpsi
+			 * (addReactionFaceColumns()), from @a slope or @a insideSlope.
+			 * Refuses an anisotropy.
 			 *
-			 * @param inside  on the cut rule, dF/dp at a cut element's inside
-			 *                points with the support's gate not applied, as
-			 *                NormalisedSource::fInsidePlasma() is; F outside
-			 *                the plasma is taken not to read p. Without it the
-			 *                cut rule is refused (addSourceColumns()). A
-			 *                parameter moves no edge, so there is no edge part.
-			 *                The face term reads it at an admitted face point.
+			 * @param inside       on the cut rule, dF/dp at a cut element's
+			 *                     inside points with the support's gate not
+			 *                     applied, as NormalisedSource::fInsidePlasma()
+			 *                     is; F outside the plasma is taken not to read
+			 *                     p. Without it the cut rule is refused
+			 *                     (addSourceColumns()). A parameter moves no
+			 *                     edge, so there is no edge part.
+			 * @param slope        d( dF/dpsi )/dp at fixed ( R, z, psi ), the
+			 *                     psi-derivative of @a dFdp: what the face term
+			 *                     reads beside a reaction-following tau, which
+			 *                     refuses without it.
+			 * @param insideSlope  the same with the gate not applied, which the
+			 *                     face term reads at an admitted face point on
+			 *                     the cut rule, which refuses without it.
 			 */
 			void assembleSourceDerivative( mfem::Vector const &state,
 			                               std::function<double( double, double, double )> const &dFdp,
 			                               mfem::Vector &out,
-			                               std::function<double( double, double, double )> const &inside = {} );
+			                               std::function<double( double, double, double )> const &inside = {},
+			                               std::function<double( double, double, double )> const &slope = {},
+			                               std::function<double( double, double, double )> const &insideSlope = {} );
 
 			/**
 			 * dR/du FOR gg' MOVED ALONG @a direction, gg' + u direction, of a
@@ -3827,6 +3946,129 @@ namespace meq
 			 */
 			void assembleGGPrimeDerivative( mfem::Vector const &state, Profile const &direction,
 			                                mfem::Vector &out );
+
+			/**
+			 * ROUTE A's CONTENT SYSTEM (MANTA-EQUILIBRIUM-PLAN.md section 8.5,
+			 * MC-7): the Galerkin rows of each ion's content and of the angular
+			 * momentum (meq::ContentSystem), whose unknowns -- each ion's N_s
+			 * and omega on the face-knot basis -- are BORDER UNKNOWNS of the one
+			 * bordered Newton beside the labels and the gauge's knots, and whose
+			 * rows are border rows of its merit. phi at every point is the
+			 * source's quasineutrality root (meq::ContentSource). Before every
+			 * residual evaluation the solver installs the unknowns in the source
+			 * and evaluates the rows at the volume's moments.
+			 *
+			 * Read by every solve until a null clears it. Refused at the solve
+			 * under a Device, beside an anisotropy, a prescribed plasma current,
+			 * free coil currents or an X-point unknown, and for a source that is
+			 * not a ContentSource.
+			 */
+			void setContentSystem( std::shared_ptr<ContentSystem const> system );
+			ContentSystem const *contentSystem() const { return contentSystemValue.get(); }
+
+			/// The unknowns to start a solve from, ContentSystem::size() of
+			/// them; empty: the seed, the rows at e^A = 1 solved block by block.
+			void setContentUnknowns( std::vector<double> unknowns );
+
+			/// The unknowns where the last residual evaluation left them, the
+			/// electrons' moments there (their content, an output), and each
+			/// block's rows relative to its max |b|.
+			struct ContentState
+			{
+				std::vector<double> unknowns;
+				std::vector<double> electronMoments;
+				std::vector<double> relativeMiss;
+				/// Content refreshes the last solve made.
+				int refreshes = 0;
+				/// Newton steps that carried the content rows.
+				int correctedSteps = 0;
+				/// prepareContentStep()'s calls and their seconds, and the
+				/// seconds of its parts: the columns C, their face terms
+				/// under a following tau, the moments' rows on the cut and
+				/// on the fixed rule, the moments' point sums, the cut
+				/// rule's motion, and the rows through the moments.
+				int stepsPrepared = 0;
+				double stepSeconds = 0.0;
+				std::array<double, 7> stepPartSeconds{};
+				/// The same parts' process CPU seconds: CPU over wall is the
+				/// part's busy cores.
+				std::array<double, 7> stepPartCpuSeconds{};
+				/// refreshContent()'s seconds, wall and CPU: the moments at
+				/// every residual.
+				double refreshSeconds = 0.0;
+				double refreshCpuSeconds = 0.0;
+			};
+			ContentState const &contentState() const { return contentStateValue; }
+
+			/// The rows at @a state for @a unknowns, with their derivatives at
+			/// fixed moments (ContentSystem::evaluate()), at the labels and
+			/// gauge in force: what a test differences.
+			ContentSystem::Evaluation contentRows( mfem::Vector const &state, std::vector<double> const &unknowns );
+
+			/// The rows' state covectors applied, d( rows )/dx @a direction, at
+			/// the unknowns in force.
+			std::vector<double> applyContentRows( mfem::Vector const &state, mfem::Vector const &direction );
+
+			/// dR/du @a du at fixed state, labels and gauge: the unknowns' columns
+			/// C, a following tau's face share with them.
+			void applyContentUnknowns( mfem::Vector const &state, std::vector<double> const &du, mfem::Vector &out );
+
+			/// d( rows )/d( unknowns ), the moments' chain included, row-major.
+			std::vector<double> contentRowJacobian( mfem::Vector const &state );
+
+			/**
+			 * A DIRECTION OF MaNTA's INPUTS ON THE CONTENT ROUTE (sections
+			 * 8.5.5 and 8.5.9): each ion's content moments, the angular
+			 * momentum's, and the tables the source reads by slot -- the
+			 * temperatures -- at once. An empty part is zero.
+			 */
+			struct ContentDirection
+			{
+				/// One an ion, in ContentSystem::ions()' order, each the basis's
+				/// size; empty, or an empty one, is zero.
+				std::vector<std::vector<double>> contents;
+				std::vector<double> angularMomentum;
+				/// The tables moved, and their direction laid out by
+				/// tableEntryOffsets( tables ).
+				std::vector<SplineProfile const *> tables;
+				std::vector<double> tableDirection;
+			};
+
+			/**
+			 * dR ALONG @a direction AT FIXED STATE, LABELS AND GAUGE KNOTS:
+			 * the tables' direct part, a following tau's face share with it,
+			 * and the unknowns' chain C du, du = -A^-1 d( rows )/dp with the
+			 * rows held. The right-hand side of MaNTA's tier-1 response.
+			 * @throws std::logic_error without a content system.
+			 */
+			void applyContentDirection( mfem::Vector const &state, ContentDirection const &direction,
+			                            mfem::Vector &out );
+
+			/**
+			 * THE UNKNOWNS' MOTION along a state direction @a dx with the labels
+			 * and the gauge's knots moving by @a dAxis, @a dBoundary and
+			 * @a dKnots (empty for none) and the inputs along @a direction:
+			 * -A^-1 ( B dx + the borders' + the inputs' ), the rows held. At the
+			 * held linearisation's step where it is at @a state.
+			 */
+			std::vector<double> contentEntriesDirection( mfem::Vector const &state, mfem::Vector const &dx,
+			                                             double dAxis, double dBoundary,
+			                                             std::vector<double> const &dKnots,
+			                                             ContentDirection const &direction );
+
+			/// Unknowns @a unknowns -- contentEntriesDirection()'s layout -- as
+			/// each ion's N( Psi ) and omega( Psi ), linear in them.
+			struct ContentProfiles
+			{
+				std::vector<std::shared_ptr<SplineProfile const>> prefactors;
+				std::shared_ptr<SplineProfile const> rotation;
+			};
+			ContentProfiles contentUnknownProfiles( std::vector<double> const &unknowns ) const;
+
+			/// The unknowns installed and the rows evaluated at @a state, the
+			/// labels and the crossing the source holds: what a residual at
+			/// @a state reads. Nothing without a content system.
+			void refreshContentAt( mfem::Vector const &state );
 
 			/**
 			 * WHETHER THE RETAINED LINEARISATION MAY TAKE ITS DEVICE ROUTE under
@@ -3851,7 +4093,7 @@ namespace meq
 			 * @a state -- the Newton matrix the solve's next step would use --
 			 * factorised by the solve's own trace solver, and @a dRdp a
 			 * state-sized derivative of the residual in a parameter
-			 * (assembleSourceDerivative()).
+			 * (assembleSourceDerivative(), applyTableDerivative()).
 			 *
 			 * The Dirichlet rows: the trace's essential dofs take the
 			 * projection of @a boundaryDerivative -- d( datum )/dp -- the way
@@ -3868,10 +4110,12 @@ namespace meq
 			                   int passes = linearisedRefinementPasses );
 
 			/**
-			 * dF/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE SOURCE
-			 * BESIDE THE STATE -- its labels, its profile's parameters -- at
-			 * ( R, z, psi ): the inside value where the cut rule applies.
-			 * tangentSourceMotion() makes one; empty is none.
+			 * d( dF/dpsi )/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE
+			 * SOURCE BESIDE THE STATE -- its labels, its profile's parameters
+			 * -- at ( R, z, psi ): the inside value where the cut rule
+			 * applies. What a following tau's face term reads of the motion,
+			 * exact from the source. tangentSourceMotion() makes one; empty is
+			 * none.
 			 */
 			using SourceMotion = std::function<double( double, double, double )>;
 
@@ -3897,7 +4141,7 @@ namespace meq
 			 * reaction-following tau it is DarcyForm::ReconstructTangent()
 			 * with tau held at the solved psi_h and its derivative along the
 			 * tangent as data: d tau/d psi along @a direction, and
-			 * ( 1/R ) d/dpsi[ @a motion ] for what else the tangent moves
+			 * ( 1/R ) @a motion for what else the tangent moves
 			 * (MEASUREMENTS.md M-575). @a motion means nothing at a fixed tau.
 			 *
 			 * Refuses an anisotropy that is a flux law: MFEM freezes it at the
@@ -3919,6 +4163,30 @@ namespace meq
 			 */
 			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
 			                                  std::shared_ptr<Profile const> ggPrimeDirection ) const;
+
+			/// The same with the midplane gauge's knots moving too, R_0k by
+			/// @a gaugeDirection[ k ] (empty for none): their face term's
+			/// ( d( dF/dpsi )/dW phi_k + .../dW' phi_k' + .../dW'' phi_k'' ) R_0k,
+			/// read as the label derivatives are. What MC-6's state direction
+			/// moves the source by (meq::Run::mirrorDataDirection()).
+			/// @throws std::invalid_argument for a gauge direction that is not
+			///         one per knot of the last solve; std::logic_error for a
+			///         source that gives no crossing derivatives.
+			SourceMotion tangentSourceMotion( double dAxis, double dBoundary,
+			                                  std::shared_ptr<Profile const> ggPrimeDirection,
+			                                  std::vector<double> const &gaugeDirection ) const;
+
+			/**
+			 * reconstructFields()'s @a motion for the inputs moving along
+			 * @a direction -- the tables -- and the content unknowns by
+			 * @a contentEntries (contentEntriesDirection()'s; empty for none):
+			 * d( dF/dpsi ) of each, as the parameter columns' face term reads
+			 * them, inside values where the cut rule applies. Empty without a
+			 * reaction-following tau. A caller adds it to
+			 * tangentSourceMotion()'s for the labels and the gauge.
+			 */
+			SourceMotion inputSourceMotion( ContentDirection const &direction,
+			                                std::vector<double> const &contentEntries ) const;
 
 			/**
 			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
@@ -3991,9 +4259,18 @@ namespace meq
 			 * the source, and the face term above its floor -- and adds their
 			 * derivatives (applyRetainedJacobian()).
 			 *
+			 * THE MIDPLANE GAUGE'S KNOTS ARE THE LAST K BORDERS (DM3,
+			 * MANTA-EQUILIBRIUM-PLAN.md): R_0k where the last solve on this
+			 * solver left them (midplaneGaugeCrossings()), the source's
+			 * crossing installed through them; columns assembleGaugeColumns()
+			 * with addReactionFaceGaugeColumns()'s face share under a following
+			 * tau, rows midplaneCovector() at R_0k, corner dpsi/dR there and
+			 * -Psi_k, -( 1 - Psi_k ) against psi_ax and psi_bnd -- the bordered
+			 * Newton's block. K more back-solves than the labels alone.
+			 *
 			 * Refused, with the reason: a prescribed current, the free
-			 * circuit currents, an inverse solve, the bordered midplane gauge
-			 * and an anisotropy.
+			 * circuit currents, an inverse solve and an anisotropy; and the
+			 * midplane gauge on a solver whose last solve left no knots.
 			 */
 			void linearise( mfem::Vector const &state );
 
@@ -4006,13 +4283,17 @@ namespace meq
 			/// Where each border sits in solveLinearised()'s @a ds: -1 for
 			/// one not carried. The X-point's two are ( R_X, z_X ) from
 			/// xPoint, located at the linearised state at ( xPointR, xPointZ );
-			/// the exterior modes are consecutive from firstMode.
+			/// the exterior modes are consecutive from firstMode, and the
+			/// midplane gauge's gaugeKnots knots, R_0k at Psi_k =
+			/// k/( gaugeKnots - 1 ), from firstGauge.
 			struct LinearisedBorders
 			{
 				int axis = -1;
 				int boundary = -1;
 				int xPoint = -1;
 				int firstMode = -1;
+				int firstGauge = -1;
+				int gaugeKnots = 0;
 				int count = 0;
 				double xPointR = 0.0;
 				double xPointZ = 0.0;
@@ -5877,6 +6158,45 @@ namespace meq
 
 			/// setTraceSolverStatistics().
 			bool traceSolverStatistics() const;
+
+			/**
+			 * KEEP THE BORDERED PATH'S TRACE SOLVER ACROSS SOLVES, so its
+			 * symbolic analysis is reused while the trace sparsity is unchanged
+			 * (the package compares the pattern entry by entry and re-analyses
+			 * when it differs). Off by default: every solve builds its own.
+			 * Under PARDISO (structure-symmetric) it changes no bit
+			 * (MEASUREMENTS.md M-SESSION-5); UMFPACK's symbolic step reads the
+			 * values, so there it would tie an answer to the Jacobian the
+			 * analysis was made at, and meq::Run keeps it only under PARDISO.
+			 */
+			void setTraceAnalysisRetained( bool retained );
+
+			/**
+			 * FORGET WHAT THE LAST SOLVE LEFT THAT THE NEXT ONE WOULD READ: the
+			 * located axis (a seeded search and pickAxis()'s nearest-previous
+			 * choice follow it), the plasma fill's seed element and component
+			 * mask, and the X-point unknowns (back to setXPointBoundary()'s
+			 * seed). What a fresh solver starts from; the seeds a caller sets
+			 * -- setInitialState(), setAxisFluxInitial(), setPlasmaAxisSeed()
+			 * and the rest -- are applied on top, as on a fresh solver.
+			 */
+			void resetSolveHistory();
+
+			/**
+			 * A NEW SOURCE OF THE SAME KIND ON A SOLVER WHOSE FORMS ARE BUILT,
+			 * which setSource() refuses: the session's re-solve with new tables
+			 * (meq::Run::resolve()), which keeps the mesh, the spaces, the
+			 * assembled forms, psi_c and the trace solver's analysis. Rebinds
+			 * the source integrator, sets psi_ax's starting value as setSource()
+			 * does, and calls resetSolveHistory() -- a new source is a new
+			 * problem. Before any solve it is setSource().
+			 *
+			 * @throws std::logic_error for a source of the other kind (normalised
+			 *         for plain or plain for normalised), or a linear one.
+			 */
+			void replaceSource( NormalisedSource &fIn, double psiAxisGuessIn );
+			void replaceSource( Source const &fIn );
+			bool traceAnalysisRetained() const;
 
 			/**
 			 * PARDISO'S ITERATIVE REFINEMENT CAP, `iparm[7]`: 0 BY DEFAULT,
@@ -9275,6 +9595,7 @@ namespace meq
 			/// midplaneGaugeCrossings().
 			int midplaneGaugeKnotCount = defaultMidplaneGaugeKnots;
 			std::shared_ptr<Profile const> midplaneCrossingStart;
+			std::vector<double> midplaneCrossingKnotsStart;
 			std::vector<double> midplaneGaugeCrossingValues;
 
 			/// setInitialState(), consumed by the next solve.
@@ -9455,6 +9776,8 @@ namespace meq
 			std::optional< double > currentDeterminacyValue;
 			/// setTraceSolverStatistics().
 			bool traceSolverStatisticsValue = false;
+			bool traceAnalysisRetainedValue = false;
+			std::unique_ptr<mfem::Solver> retainedTraceSolver;
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
 			int traceSolverThreadsValue = 0;
@@ -9820,10 +10143,175 @@ namespace meq
 			                       mfem::Vector const *along = nullptr,
 			                       CutReading const *cut = nullptr ) const;
 
+			/// What applyTableDerivative() and its transpose refuse, in one
+			/// place.
+			void requireTableDerivative( char const *caller ) const;
+
+			/// dR/dT's columns along @a directions added to @a columns: the
+			/// domain term, the cut rule's inside reading, and a following
+			/// tau's face term (applyTableDerivative()'s body, which the
+			/// transpose takes by columns where either applies).
+			/// @return false where the source refused.
+			bool addTableColumns( mfem::Vector const &state, std::vector<SplineProfile const *> const &tables,
+			                      std::vector<std::size_t> const &offsets,
+			                      std::vector<std::vector<double>> const &directions,
+			                      std::vector<mfem::Vector *> const &columns ) const;
+
 			/// linearise()'s held state; defined in the .cpp. Shared so the
 			/// incomplete type can sit in the header.
 			struct RetainedLinearisation;
 			std::shared_ptr<RetainedLinearisation> retained;
+
+			// ---- MC-7's content rows, route A (GradShafranovContent.cpp) ----
+
+			/// One point of the plasma's source rule: its area element's
+			/// weight, and whether it is a cut element's inside point (already
+			/// inside the support) or the fixed rule's (to be gated).
+			struct PlasmaPoint
+			{
+				int element = -1;
+				double radius = 0.0;
+				double z = 0.0;
+				double psi = 0.0;
+				double weight = 0.0;
+				bool cut = false;
+			};
+
+			/// Every point of the plasma's source rule at @a state, in
+			/// element order: the fixed rule on the elements the fill reached,
+			/// a cut element's inside points on the cut rule. Host only.
+			void plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+			/// plasmaPoints() with the fixed rule's elements read on the
+			/// content moments' own rule (contentMomentRuleOrder()), the cut
+			/// elements on the cut rule as the residual reads them.
+			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+			/// The moments' rule order: the Legendre degree's.
+			int contentMomentOrder() const;
+			/// The two, on the residual's fixed rule ( @a order < 0 ) or on
+			/// a rule of @a order.
+			void plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out, int order ) const;
+
+			/// The content source the system is for, or null without one.
+			/// @throws std::logic_error for a system beside another source.
+			ContentSource *contentSource() const;
+
+			/// What content rows refuse, in one place.
+			void requireContentRows( char const *caller ) const;
+
+			/// The volume's moments at @a state (ContentSystem's layout); with
+			/// @a unit at e^A = 1, read without the source.
+			std::vector<double> assembleContentMoments( mfem::Vector const &state, bool unit ) const;
+			/// The same on @a points, momentPoints()' at the state.
+			std::vector<double> contentMomentsOn( std::vector<PlasmaPoint> const &points, bool unit ) const;
+			/// The unknowns as the source's profiles.
+			void installContentUnknowns( std::vector<double> const &unknowns );
+			/// The seed: the rows at e^A = 1, block by block.
+			void seedContent( mfem::Vector const &state );
+			/// The unknowns installed and the rows evaluated at @a state;
+			/// nothing while contentHold.
+			void refreshContent( mfem::Vector const &state );
+
+			/// A Newton step's content pieces (section 8.5.4): the bordered
+			///   [ J  C ] [ y ]   [ r   ]
+			///   [ B  A ] [ n ] = [ r_N ]
+			/// by the Schur complement A - B J^-1 C, and for the held
+			/// linearisation the unknowns eliminated, J + C V^T, V^T = -A^-1 B,
+			/// by Woodbury.
+			struct ContentStep
+			{
+				std::size_t size = 0;
+				/// Each block's first unknown: the ions', then omega's.
+				std::vector<std::size_t> offset;
+				std::vector<mfem::Vector> columns;   ///< C
+				std::vector<mfem::Vector> rows;      ///< B
+				std::vector<mfem::Vector> solved;    ///< J^-1 C
+				std::vector<double> againstAxis;
+				std::vector<double> againstBoundary;
+				std::vector<std::vector<double>> againstKnot;
+				/// A, size x size, and its LU.
+				std::vector<double> fullMatrix, aLu;
+				std::vector<std::size_t> aPivot;
+				/// d( rows )/d( moments ), size x moments: what a table moves
+				/// the rows by.
+				std::vector<double> rowsOfMoments;
+				/// Woodbury's S = I + V^T Y.
+				std::vector<double> lu;
+				std::vector<std::size_t> pivot;
+				/// The Schur complement's LU.
+				std::vector<double> small;
+				std::vector<std::size_t> smallPivot;
+				/// Where the step was made: the state, the labels, the gauge's
+				/// crossings and the unknowns (contentStepAt()'s key).
+				mfem::Vector at;
+				double axis = 0.0, boundary = 0.0;
+				std::vector<double> crossings, unknowns;
+			};
+			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
+			                         std::vector<double> const &gaugeR, ContentStep &step );
+			/// The cut rule's own motion in the moments' rows and the labels'
+			/// columns: on each cut element, the rule's points and weights
+			/// moving with the level set (SourceIntegrator::ruleMotion()).
+			void addContentRuleMotion( mfem::Vector const &state, std::vector<mfem::Vector> &momentRows,
+			                           std::vector<double> &axis, std::vector<double> &boundary ) const;
+			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
+			/// The content step at @a state, the rows refreshed there: the held
+			/// linearisation's where it is at @a state, else assembled.
+			std::shared_ptr<ContentStep const> contentStepAt( mfem::Vector const &state );
+			/// d( rows )/dp along @a direction at fixed state and unknowns.
+			std::vector<double> contentInputRows( mfem::Vector const &state, ContentStep const &step,
+			                                      ContentDirection const &direction );
+			/// du along @a direction at fixed state: -A^-1 d( rows )/dp.
+			std::vector<double> contentParameterChain( mfem::Vector const &state, ContentStep const &step,
+			                                           ContentDirection const &direction );
+			/// The unknowns' columns' face term under a following tau.
+			std::function<bool( double, double, double, double * )> contentFaceColumns(
+				std::vector<std::size_t> const &offset ) const;
+			std::vector<double> contentChain( ContentStep const &step, std::vector<double> const &dRows ) const;
+			void factorContentStep( ContentStep &step ) const;
+			/// z <- ( J + C V^T )^-1 J z, plus Y S^-1 @a chain where given.
+			void correctWithContent( ContentStep const &step, mfem::Vector &z,
+			                         std::vector<double> const *chain = nullptr ) const;
+			/// A dense row-major LU with partial pivoting, and its solve.
+			static void luFactorDense( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot );
+			static std::vector<double> luSolveDense( std::vector<double> const &lu,
+			                                         std::vector<std::size_t> const &pivot,
+			                                         std::vector<double> const &b );
+			/// The Schur complement's LU, from the solved columns.
+			void factorBorderedStep( ContentStep &step );
+			/// The bordered solve of a back-solve z0 = J^-1 c with the rows'
+			/// right-hand side @a g: z <- y, @a n the unknowns' part.
+			void correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
+			                      std::vector<double> &n ) const;
+
+			/// The rows at the last refresh, less b, and relative to each
+			/// block's max |b|: the merit's share once scaled by
+			/// contentMeritWeight.
+			std::vector<double> contentRowResidual;
+			std::vector<double> contentConstraintValue;
+			/// The cold merit's scale on the relative rows: set once the cold
+			/// reference is, zero before.
+			double contentMeritWeight = 0.0;
+
+			std::shared_ptr<ContentSystem const> contentSystemValue;
+			/// Held while a differenced border column evaluates residuals: the
+			/// column is then dR/dp at fixed unknowns, and their chain is added after.
+			bool contentHold = false;
+			/// contentHold for a scope.
+			struct ContentHoldGuard
+			{
+				explicit ContentHoldGuard( bool &flag ) : held( flag ), saved( flag ) { held = true; }
+				~ContentHoldGuard() { held = saved; }
+				ContentHoldGuard( ContentHoldGuard const & ) = delete;
+				ContentHoldGuard &operator=( ContentHoldGuard const & ) = delete;
+				bool &held;
+				bool saved;
+			};
+			ContentState contentStateValue;
+			/// The unknowns in force, ContentSystem::size().
+			std::vector<double> contentEntries;
+			/// The last step contentStepAt() made, which it serves again at the
+			/// same point.
+			std::shared_ptr<ContentStep const> lastContentStep;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.
@@ -9870,11 +10358,12 @@ namespace meq
 			 * HDGDiffusionIntegrator's face sum with d tau/d p_j in tau's
 			 * place, on the faces the potential form integrates.
 			 *
-			 * @param derivative  dF/dp_j at fixed ( R, z, psi ), psi the total
-			 *                    flux, into its last argument's @a count
-			 *                    entries -- the integrand the domain column
-			 *                    already reads. Differenced in psi at the point
-			 *                    for d( dF/dpsi )/dp_j. False refuses.
+			 * @param derivative  d( dF/dpsi )/dp_j at fixed ( R, z, psi ), psi
+			 *                    the total flux, into its last argument's
+			 *                    @a count entries: the psi-derivative of the
+			 *                    integrand the domain column reads, exact from
+			 *                    the source (Source::tableDerivativesOfDFdPsi()
+			 *                    and its kin). False refuses.
 			 *
 			 * @return false if @a derivative refused.
 			 */

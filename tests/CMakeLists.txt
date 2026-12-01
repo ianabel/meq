@@ -40,6 +40,7 @@ set(MEQ_UNIT_TESTS
 	ConductorFieldTests
 	ConductorStoreTests
 	ConfigTests
+	ContentSourceTests
 	CutRouteTests
 	CutRuleTests
 	ExteriorDtNTests
@@ -181,6 +182,10 @@ set(MEQ_CONVERGENCE_TESTS
 	RotatingSolovievConvergence
 	RotatingSourceConvergence
 	RotatingNewtonConvergence
+	# MANTA-EQUILIBRIUM-PLAN.md section 4.2: dR/dT, the residual's derivative
+	# in the source's table entries, applied and transposed, every column
+	# against a difference of the assembled residual.
+	TableDerivative
 	# The discrete tangent d psi_h/d lambda against the closed-form d psi/d lambda,
 	# at psi's rates, in L2 and L-infinity.
 	TangentConvergence
@@ -353,6 +358,30 @@ set(MEQ_CONVERGENCE_TESTS
 	# The q-driven loop on a curved fixed boundary, whose outer surfaces lie in
 	# the band: a round trip on a Miller boundary.
 	QDrivenCurvedBoundary
+	# MANTA-EQUILIBRIUM-PLAN.md section 4.1: meq::Run::resolve() and
+	# meq::EquilibriumSnapshot -- the session a transport code re-solves in
+	# memory, transactional and deterministic given its warm start.
+	RunSession
+	# A reused GradShafranovSolver -- replaceSource(), resetSolveHistory(), the
+	# trace analysis kept -- is a fresh one to the bit: what lets the session
+	# keep its spare solver's forms (M-SESSION-5).
+	SolverReuse
+	# MANTA-EQUILIBRIUM-PLAN.md sections 4.5 and 4.6: whether the geometry MaNTA
+	# reads is continuous in the tables where a flux-surface node crosses an
+	# element face -- one crossing found and bisected on the box, about a
+	# minute -- and the session's noise across warm starts.
+	SessionSmoothness
+	# MANTA-EQUILIBRIUM-PLAN.md MC-6: the rotating mirror family's tangent in
+	# a state direction against the frozen-state central difference, and its
+	# data-level transpose.
+	MirrorFamilyTangent
+	# MC-5 on the box and the composed row: dR/dT's transpose, the state's
+	# response to each table and G' dT against differenced session resolves,
+	# on the cut and fixed rules under a following and a fixed tau.
+	MirrorTableResponse
+	# MC-8's tier-1 response, G' dp, on a content-driven session at k = 3:
+	# each kind of MaNTA's inputs against differenced session resolves.
+	ContentResponse
 	# The q-driven loop on a free plasma edge, limited and diverted: psi_bnd and
 	# the X-point as borders of the tangent, against re-solved differences, and
 	# a round trip on each.
@@ -409,6 +438,17 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 		# fail to detect. See the comment on the unit tests above.
 		set_tests_properties(${_test} PROPERTIES
 			ENVIRONMENT "MKL_NUM_THREADS=1")
+	endif()
+endforeach()
+
+# The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
+# mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
+# so they are compiled in where the wrapper is built.
+foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse ContentResponse)
+	if(TARGET ${_session} AND TARGET meq)
+		target_compile_definitions(${_session} PRIVATE
+			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+		add_dependencies(${_session} meq)
 	endif()
 endforeach()
 
@@ -535,6 +575,21 @@ if(TARGET NewtonConvergence AND MFEM_USE_CUDA)
 		        --run_test=everyNonlinearPathReachesTheSameExactSolution)
 	set_tests_properties(NewtonConvergencePaths_cuda PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=cuda")
+endif()
+
+# SessionJumps: ExtractionJumps' picture through the session -- what makes
+# the geometry MaNTA reads jump as a table moves, on the box and on TCV, and
+# how the jump scales with the mesh (MEASUREMENTS.md M-364, M-365, M-366,
+# taken under its former name, ExtractionJumps). BUILT BUT NOT REGISTERED: it
+# asserts nothing, and each case is a measurement of minutes, run one at a
+# time with --run_test=<case> and MKL_NUM_THREADS=1. SessionSmoothness is the
+# assertion it serves.
+list(FIND MEQ_CORE_SOURCES_PRESENT "src/meq/GradShafranov.cpp" _solver_index)
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/SessionJumps.cpp")
+	add_executable(SessionJumps "convergence/SessionJumps.cpp")
+	target_include_directories(SessionJumps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SessionJumps PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework)
 endif()
 
 # THE RETAINED LINEARISATION AND THE FLUX-SURFACE EXTRACTION UNDER A DEVICE.
@@ -821,6 +876,12 @@ endif()
 # unresolvable against a 5% end-to-end scatter.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NewtonStepProfile.cpp")
+	# Where a session's resolve spends its time, leg by leg, against the file
+	# restart: MANTA-EQUILIBRIUM-PLAN.md section 4.1.
+	add_executable(SessionCost "performance/SessionCost.cpp")
+	target_include_directories(SessionCost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(SessionCost PRIVATE ${MEQ_TEST_CORE})
+
 	add_executable(NewtonStepProfile "performance/NewtonStepProfile.cpp")
 	target_include_directories(NewtonStepProfile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(NewtonStepProfile PRIVATE ${MEQ_TEST_CORE})
@@ -1101,6 +1162,23 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	set_tests_properties(AnisotropicMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# ContentDrivenMirror is MC-7 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): the
+# content-driven solve on RotatingMirror's machine, its own mesh stem.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/ContentDrivenMirror.cpp")
+	add_executable(ContentDrivenMirror "convergence/ContentDrivenMirror.cpp")
+	target_include_directories(ContentDrivenMirror PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(ContentDrivenMirror PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(ContentDrivenMirror PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+	add_test(NAME ContentDrivenMirror COMMAND ContentDrivenMirror)
+	set_tests_properties(ContentDrivenMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # each makes its own mesh files, so they do not race.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/RotatingMirror.cpp")
@@ -1309,8 +1387,9 @@ if(MEQ_CORE_SOURCES_PRESENT AND CMAKE_EXPORT_COMPILE_COMMANDS)
 endif()
 
 # ---------------------------------------------------------------------------
-# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults and
-# PythonBandEdge -- the Python module (PY-1 to PY-4, and PY-6's extension)
+# PythonDriverParity, PythonProfiles, PythonResolve, PythonResults,
+# PythonBandEdge and PythonSession -- the Python module (PY-1 to PY-4, PY-6's
+# extension, and MC-4's session)
 # ---------------------------------------------------------------------------
 #
 # pytest under the interpreter the module was built for, with this build's
@@ -1336,8 +1415,44 @@ if(TARGET _meq)
 	add_test(NAME PythonBandEdge
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_band_edge.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PROPERTIES
+	# PythonSession: meq.Session, one live run re-solved in memory (MC-4).
+	add_test(NAME PythonSession
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
+	# PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
+	# content-driven session (MC-8, MEQ's half). Its registration case runs
+	# where MaNTA's python is on the path -- MEQ_MANTA_PYTHONPATH, a MaNTA
+	# build's python/ (../../manta/build/release/python here) -- and skips
+	# loudly elsewhere.
+	set(MEQ_MANTA_PYTHONPATH "" CACHE PATH
+		"A MaNTA build's python/ directory, for PythonMantaAdapter's registration case; empty skips it")
+	set(_meq_manta_path "")
+	if(MEQ_MANTA_PYTHONPATH)
+		set(_meq_manta_path ":${MEQ_MANTA_PYTHONPATH}")
+	endif()
+	add_test(NAME PythonMantaAdapter
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
+	set_tests_properties(PythonMantaAdapter PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python${_meq_manta_path};PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
+
+	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
+	# against the C++ call to the bit (ContentResponse's probe, run by name)
+	# and against differenced resolves. MKL_CBWR=COMPATIBLE in both
+	# processes: the module carries its own static MKL and the probe the
+	# install's shared one, and on GF1 at k = 3 the two part in the last bits
+	# (the response 1e-13 apart, d omega/dx 2e-10) unless both take MKL's
+	# reproducible code path, where they agree to the bit (MEASUREMENTS.md
+	# M-597).
+	if(TARGET ContentResponse)
+		add_test(NAME PythonResponse
+			COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+				"${CMAKE_SOURCE_DIR}/tests/python/test_response.py")
+		set_tests_properties(PythonResponse PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MKL_CBWR=COMPATIBLE;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run;MEQ_RESPONSE_PROBE=$<TARGET_FILE:ContentResponse>")
+	endif()
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")
 endif()

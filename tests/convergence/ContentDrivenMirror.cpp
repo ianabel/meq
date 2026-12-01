@@ -1,0 +1,770 @@
+#define BOOST_TEST_MODULE MeqContentDrivenMirror
+
+#include <boost/test/unit_test.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "mfem.hpp"
+
+#include "meq/Accuracy.hpp"
+#include "meq/BandEdge.hpp"
+#include "meq/ContentSource.hpp"
+#include "meq/ExteriorDtN.hpp"
+#include "meq/GradShafranov.hpp"
+#include "meq/MirrorGeometry.hpp"
+#include "meq/PointLocator.hpp"
+#include "meq/Profiles.hpp"
+#include "meq/RotatingSource.hpp"
+
+#include "convergence/ConvergenceHarness.hpp"
+#include "convergence/GeqReference.hpp"
+#include "convergence/MirrorMachine.hpp"
+#include "convergence/RoundOffFloor.hpp"
+
+#include "unit/SlopeLadder.hpp"
+
+/*
+ * MC-7, ROUTE A: THE CONTENT-DRIVEN SOLVE ON THE MIRROR (MANTA-EQUILIBRIUM-
+ * PLAN.md section 8.5), on MR-4's machine: geq's filaments subtracted, both
+ * labels at their points, the box, the midplane gauge's knots as border
+ * unknowns, each ion's N_s and omega on the face-knot basis as border
+ * unknowns of the same Newton, phi the quasineutrality root at every point.
+ *
+ * THE CONSTRUCTION, so that the answer is known before the content-driven
+ * solve runs. A first solve holds the unknowns fixed at u_A -- MR-4's own
+ * densities and omega, as entries of the basis -- and finds its state x_A.
+ * The rows at ( x_A, u_A ) with a zero right-hand side are the moments that
+ * state holds; handed those as MaNTA's, the content-driven solve is posed so
+ * that ( x_A, u_A ) answers it. So it must return there from the vacuum, to
+ * Newton's tolerance, quadratically.
+ *
+ * WHAT THIS DOES NOT COVER. The rows against an independent line quadrature
+ * (RunSession's delivered contents), and phi against mirror-physics' own line
+ * solve (tools/manta-line-gate).
+ */
+
+namespace
+{
+	using namespace meqtest::mirror;
+
+	char const *const stem = "ContentDrivenMirror";
+	int const order = 2;
+
+	meqtest::geq::GeqCase const &problem()
+	{
+		static meqtest::geq::GeqCase const p = meqtest::geq::readCase( meqtest::geq::inputDirectory( "rotating" ) );
+		return p;
+	}
+
+	meq::BandEdgeOptions edge()
+	{
+		meq::BandEdgeOptions o;
+		o.alpha = meq::mirrorBandEdgeDefault;
+		o.edgeOrder = order;
+		o.smoothness = 1;
+		return o;
+	}
+
+	std::size_t const bandKnots = 13;
+
+	std::vector<double> knots()
+	{
+		std::vector<double> out;
+		double const alpha = edge().alpha;
+		for ( std::size_t i = 0; i < bandKnots; ++i )
+			out.push_back( alpha + ( 1.0 - 2.0*alpha )*double( i )/double( bandKnots - 1 ) );
+		return out;
+	}
+
+	/// @a profile of Psi as basis entries: its value and psi_N-slope a knot.
+	std::vector<double> entriesOf( meq::Profile const &profile )
+	{
+		std::vector<double> out;
+		for ( double x : knots() )
+		{
+			out.push_back( profile( 1.0 - x ) );
+			out.push_back( -profile.prime( 1.0 - x ) );
+		}
+		return out;
+	}
+
+	std::shared_ptr<meq::ContentSystem> systemFor()
+	{
+		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
+		std::vector<double> masses, charges;
+		for ( meq::Species const &s : species )
+		{
+			masses.push_back( s.mass );
+			charges.push_back( s.charge );
+		}
+		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots(), edge() ), masses, charges,
+		                                             meq::contentMomentDegree( order ) );
+	}
+
+	/// A following tau's margin that binds in this plasma: its face term's
+	/// excess over the floor is printed and asserted non-zero (M-597).
+	double const bindingTheta = 200.0;
+
+	/// One solve and everything it aliases.
+	struct ContentRun
+	{
+		std::unique_ptr<Domain> domain;
+		meq::ConductorField filaments{ geqFilaments() };
+		std::unique_ptr<VacuumSolve> vacuum;
+		std::unique_ptr<meq::ContentSource> source;
+		std::unique_ptr<meq::ExteriorDtN> dtn;
+		mfem::ConstantCoefficient zero{ 0.0 };
+		std::unique_ptr<meq::GradShafranovSolver> solver;
+		bool converged = false;
+		std::string failure;
+	};
+
+	struct Setup
+	{
+		/// The rows; with @a solveContent the unknowns are the Newton's,
+		/// otherwise @a held stands installed.
+		std::shared_ptr<meq::ContentSystem const> system;
+		bool solveContent = true;
+		std::vector<double> held;
+		bool cutRule = false;
+		double followingTau = 0.0;
+		meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic;
+	};
+
+	/// @a field at the points; NaN where one is not found.
+	std::vector<double> valuesAt( mfem::GridFunction const &field, std::vector<double> const &radius,
+	                              std::vector<double> const &z )
+	{
+		int const count = static_cast<int>( radius.size() );
+		mfem::Vector positions( 2*count );
+		for ( int i = 0; i < count; ++i )
+		{
+			positions( i ) = radius[ static_cast<std::size_t>( i ) ];
+			positions( count + i ) = z[ static_cast<std::size_t>( i ) ];
+		}
+		meq::PointLocator locator( *field.FESpace()->GetMesh() );
+		locator.locate( positions );
+		mfem::Vector values;
+		locator.interpolate( field, values );
+		std::vector<double> out( static_cast<std::size_t>( count ), std::numeric_limits<double>::quiet_NaN() );
+		for ( int i = 0; i < count; ++i )
+			if ( locator.codes()[ i ] != 2 )
+				out[ static_cast<std::size_t>( i ) ] = values( i );
+		return out;
+	}
+
+
+	void printHistory( char const *label, meq::GradShafranovSolver const &solver )
+	{
+		std::vector<double> const &h = solver.newtonResiduals();
+		std::printf( "  %s: %zu residuals\n", label, h.size() );
+		for ( std::size_t i = 0; i < h.size(); ++i )
+		{
+			double const o = i >= 2 ? meq::tests::newtonOrder( h[ i - 2 ], h[ i - 1 ], h[ i ] )
+			                        : std::numeric_limits<double>::quiet_NaN();
+			std::printf( "    %3zu %14.6e %8.3f\n", i, h[ i ], o );
+		}
+		std::fflush( stdout );
+	}
+
+
+	/*
+	 * A QUADRATIC TAIL, RotatingMirror's reading (M-306, M-587): the last
+	 * triple above the round-off floor of order above 1.5, or a history that
+	 * ended at round-off of its first residual. A cold solve here takes three
+	 * steps, so the first triple is the start's and the order lives in the
+	 * last. In single a tail that lands on the format's floor shows no order
+	 * at all (M-587), and the steps are counted against the held solve's
+	 * instead, which an exact Jacobian matches.
+	 */
+	bool quadraticTail( std::vector<double> const &whole, double rowsMiss, std::string &why )
+	{
+		std::vector<double> history = meq::tests::aboveTheFloor( whole );
+		// THE CONTENT ROWS' OWN FLOOR: the merit carries the rows relative to
+		// max |b| on the cold merit's scale, each row a sum over the moments
+		// that cancels to its right-hand side; where they end, at 1.2e-14 of
+		// it on the fixed rule and 2.4e-14 on the cut rule (53 and 107 eps),
+		// is their rounding. A tail step that lands within four of it
+		// measures that rounding and not the Jacobian, as
+		// meq::tests::aboveTheFloor() reads a solve's own floor.
+		double const rowsFloor = 4.0*rowsMiss*history.front();
+		while ( history.size() > 1 && history.back() <= rowsFloor )
+			history.pop_back();
+		if ( history.size() < 4 )
+		{
+			why = "fewer than four residuals above the floor";
+			return false;
+		}
+		std::size_t const n = history.size() - 1;
+		double const order = meq::tests::newtonOrder( history[ n - 2 ], history[ n - 1 ], history[ n ] );
+		if ( order > 1.5 || history[ n ]/history.front() <= 10.0*std::numeric_limits<double>::epsilon() )
+			return true;
+		why = "the last triple's order is " + std::to_string( order ) + ", ending at "
+		      + std::to_string( history[ n ]/history.front() ) + " of the first residual";
+		return false;
+	}
+
+	bool landsOnTheFloorInSingle( std::vector<double> const &whole )
+	{
+		double const eps = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+		if ( !( eps > 10.0*std::numeric_limits<double>::epsilon() ) )
+			return false;
+		std::vector<double> const history = meq::tests::aboveTheFloor( whole );
+		if ( history.size() < 4 )
+			return true;
+		std::size_t const n = history.size() - 1;
+		double const order = meq::tests::newtonOrder( history[ n - 2 ], history[ n - 1 ], history[ n ] );
+		return !( order > 1.5 ) && history[ n ]/history.front() <= eps;
+	}
+
+	/// The content-driven Newton against the held solve's: quadratic where an
+	/// order can be read, and in steps where it cannot.
+	void requireQuadratic( meq::GradShafranovSolver const &driven, meq::GradShafranovSolver const &held,
+	                       char const *what )
+	{
+		double rowsMiss = 0.0;
+		for ( double m : driven.contentState().relativeMiss )
+			rowsMiss = std::max( rowsMiss, m );
+		std::vector<double> const &history = driven.newtonResiduals();
+		std::string why;
+		if ( landsOnTheFloorInSingle( history ) )
+			BOOST_TEST( history.size() <= held.newtonResiduals().size() + 1,
+			            what << ": in single the tail lands on the floor (M-587); " << history.size()
+			                 << " residuals against the held solve's " << held.newtonResiduals().size() );
+		else
+			BOOST_TEST( quadraticTail( history, rowsMiss, why ), what << ": " << why );
+	}
+
+	double relativeGap( mfem::Vector const &a, mfem::Vector const &b )
+	{
+		mfem::Vector d( a );
+		d -= b;
+		return static_cast<double>( d.Normlinf() )/std::max( static_cast<double>( a.Normlinf() ), std::numeric_limits<double>::min() );
+	}
+
+	/// < w, R( d ) > and its exact slope, read against the ladder.
+	void requireDirectional( mfem::Vector const &exact, std::function<void( double, mfem::Vector & )> const &residual,
+	                         char const *what, mfem::Vector const *noise = nullptr )
+	{
+		mfem::Vector weight( exact );
+		double const norm = exact.Normlinf();
+		BOOST_TEST_REQUIRE( norm > 0.0, what << ": the exact derivative is zero" );
+		weight /= norm;
+		double const slope = weight*exact;
+		auto projected = [ & ]( double d )
+		{
+			mfem::Vector r;
+			residual( d, r );
+			return static_cast<double>( weight*r );
+		};
+		// The residual's evaluation noise along the weight: @a noise, the
+		// residual at a converged state, is that noise itself.
+		double projectedNoise = 0.0;
+		if ( noise != nullptr )
+			for ( int i = 0; i < noise->Size(); ++i )
+				projectedNoise += std::abs( weight( i ) )*std::abs( ( *noise )( i ) );
+		meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0, projectedNoise );
+		std::printf( "  %s: slope %.6e, miss %.3e, ladder spread %.3e (the residual's noise %.3e)\n", what, slope,
+		             m.miss, m.spread, projectedNoise );
+		BOOST_TEST( m.miss <= m.spread, what );
+	}
+
+	/*
+	 * HOW MUCH A FOLLOWING tau's FACE TERM CARRIES AT A STATE: its excess
+	 * over the floor, sum w ( tau - tau_b )( u - uhat ), against the
+	 * residual's own scale (the source term). Zero where tau sits at its
+	 * floor, so a case under the following tau says whether its face terms
+	 * were exercised at all.
+	 */
+	double faceExcess( meq::GradShafranovSolver &solver, mfem::Vector const &state )
+	{
+		mfem::Vector excess( state.Size() );
+		excess = 0.0;
+		solver.addReactionFaceExcess( state, nullptr, excess );
+		return static_cast<double>( excess.Normlinf() );
+	}
+
+	std::unique_ptr<ContentRun> run( Setup const &setup )
+	{
+		meqtest::geq::GeqCase const &p = problem();
+		auto out = std::make_unique<ContentRun>();
+		PlasmaMesh plasma;
+		plasma.axialEdge = p.axialEdge;
+		plasma.aligned = !setup.cutRule;
+		plasma.fittedEnds = setup.cutRule;
+		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Fitted" : std::string( stem ), plasma );
+		out->vacuum = solveSubtracted( *out->domain, order, defaultModes, out->filaments );
+		mfem::GridFunction const &vacuumPsi = out->vacuum->solver->potential();
+		std::vector<double> const radius{ p.axisPointR, p.boundaryPointR };
+		std::vector<double> const z{ p.axisPointZ, p.boundaryPointZ };
+		std::vector<double> labels = valuesAt( vacuumPsi, radius, z );
+		for ( std::size_t i = 0; i < labels.size(); ++i )
+			labels[ i ] += out->filaments.psi( radius[ i ], z[ i ] );
+
+		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( p, false );
+		std::vector<meq::ContentSpecies> content;
+		for ( std::size_t s = 0; s < species.size(); ++s )
+			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
+		out->source = std::make_unique<meq::ContentSource>( content, labels[ 0 ], p.mu0, setup.closure );
+		out->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
+		if ( setup.cutRule )
+			out->source->setAxialBoundByElement( true );
+		if ( !setup.held.empty() )
+		{
+			std::vector<std::shared_ptr<meq::Profile const>> prefactors;
+			for ( std::size_t b = 0; b < setup.system->ions().size(); ++b )
+				prefactors.push_back( setup.system->prefactor( b, setup.held ) );
+			out->source->setUnknowns( prefactors, setup.system->rotation( setup.held ) );
+		}
+
+		out->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, defaultModes );
+		out->solver = std::make_unique<meq::GradShafranovSolver>( *out->domain->sub, order,
+		                                                          meq::MirrorStabilisation::tau0 );
+		meq::GradShafranovSolver &solver = *out->solver;
+		solver.setTauScaling( meq::GradShafranovSolver::TauScaling::Diffusion,
+		                      meq::MirrorStabilisation::floorRadius );
+		if ( setup.followingTau > 0.0 )
+			solver.setTauFollowsReaction( setup.followingTau );
+		solver.setAxisFluxPoint( p.axisPointR, p.axisPointZ );
+		solver.setBoundaryFluxPoint( p.boundaryPointR, p.boundaryPointZ );
+		solver.setBoundaryFluxInitial( labels[ 1 ] );
+		solver.setSource( *out->source, labels[ 0 ] );
+		solver.setBoundaryData( out->zero );
+		solver.setExtension( *out->domain->path, out->domain->gammaHMarker );
+		solver.setConductorField( out->filaments );
+		solver.setExteriorCoupling( *out->dtn );
+		solver.setInitialGuess( vacuumPsi );
+		if ( setup.cutRule )
+		{
+			mfem::Array<int> beyond;
+			beyond.Append( meq::beyondThroatAttribute );
+			solver.setPlasmaExclusion( beyond );
+			solver.setCutPlasmaEdge( true );
+		}
+		if ( setup.solveContent )
+			solver.setContentSystem( setup.system );
+		try
+		{
+			solver.solve();
+			out->converged = true;
+		}
+		catch ( std::exception const &e )
+		{
+			out->failure = e.what();
+		}
+		return out;
+	}
+
+	/// The held solve, the moments it holds, and the system that asks for them.
+	struct Construction
+	{
+		std::unique_ptr<ContentRun> held;
+		std::vector<double> heldUnknowns;
+		std::shared_ptr<meq::ContentSystem const> system;
+		std::vector<std::vector<double>> contents;
+		std::vector<double> angularMomentum;
+	};
+
+	Construction construct( bool cutRule = false, double followingTau = 0.0,
+	                        meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic )
+	{
+		Construction c;
+		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
+		std::shared_ptr<meq::ContentSystem> const zero = systemFor();
+		for ( std::size_t ion : zero->ions() )
+		{
+			std::vector<double> const e = entriesOf( *species[ ion ].density );
+			c.heldUnknowns.insert( c.heldUnknowns.end(), e.begin(), e.end() );
+		}
+		std::vector<double> const w = entriesOf( *meqtest::geq::omegaFrom( problem() ) );
+		c.heldUnknowns.insert( c.heldUnknowns.end(), w.begin(), w.end() );
+		Setup held;
+		held.system = zero;
+		held.solveContent = false;
+		held.held = c.heldUnknowns;
+		held.cutRule = cutRule;
+		held.followingTau = followingTau;
+		held.closure = closure;
+		c.held = run( held );
+		BOOST_TEST_REQUIRE( c.held->converged, "the held solve: " << c.held->failure );
+		printHistory( "held unknowns", *c.held->solver );
+
+		meq::GradShafranovSolver &solver = *c.held->solver;
+		solver.setContentSystem( zero );
+		meq::ContentSystem::Evaluation const e = solver.contentRows( solver.state(), c.heldUnknowns );
+		solver.setContentSystem( nullptr );
+		std::size_t const k = zero->blockSize();
+		for ( std::size_t b = 0; b < zero->ions().size(); ++b )
+			c.contents.emplace_back( e.residual.begin() + static_cast<long>( b*k ),
+			                         e.residual.begin() + static_cast<long>( ( b + 1 )*k ) );
+		c.angularMomentum.assign( e.residual.begin() + static_cast<long>( zero->omegaBlock()*k ), e.residual.end() );
+		auto answered = systemFor();
+		answered->setMoments( c.contents, c.angularMomentum );
+		c.system = answered;
+		return c;
+	}
+}
+
+namespace
+{
+	/// The content-driven solve against the held one: the state, the labels,
+	/// the unknowns and the rows, each to the accuracy target, and Newton
+	/// quadratic.
+	void requireReproduced( Construction const &c, ContentRun const &answer, char const *what )
+	{
+		BOOST_TEST_REQUIRE( answer.converged, what << ": " << answer.failure );
+		printHistory( what, *answer.solver );
+		meq::GradShafranovSolver::ContentState const &state = answer.solver->contentState();
+		std::printf( "  refreshes %d, content steps %d\n", state.refreshes, state.correctedSteps );
+		BOOST_TEST( state.correctedSteps > 0 );
+		double const target = meq::defaultAccuracyTarget;
+		for ( std::size_t b = 0; b < state.relativeMiss.size(); ++b )
+		{
+			std::printf( "  block %zu: rows %.3e of their right-hand side\n", b, state.relativeMiss[ b ] );
+			BOOST_TEST( state.relativeMiss[ b ] <= target, what << ", block " << b );
+		}
+		std::size_t const k = c.system->blockSize();
+		for ( std::size_t b = 0; b < c.system->blocks(); ++b )
+		{
+			double largest = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < k; i += 2 )
+			{
+				largest = std::max( largest, std::abs( c.heldUnknowns[ b*k + i ] ) );
+				miss = std::max( miss, std::abs( state.unknowns[ b*k + i ] - c.heldUnknowns[ b*k + i ] ) );
+			}
+			std::printf( "  block %zu: unknowns against the held ones, %.3e of their peak\n", b, miss/largest );
+			BOOST_TEST( miss <= target*largest, what << ", block " << b );
+		}
+		double const gap = relativeGap( answer.solver->state(), c.held->solver->state() );
+		std::printf( "  state against the held solve's: %.3e\n", gap );
+		BOOST_TEST( gap <= target );
+		BOOST_TEST( std::abs( answer.solver->psiAxis() - c.held->solver->psiAxis() )
+		            <= target*std::abs( c.held->solver->psiAxis() ) );
+		requireQuadratic( *answer.solver, *c.held->solver, what );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedAndNewtonIsQuadratic )
+{
+	Construction const c = construct();
+	Setup driven;
+	driven.system = c.system;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the closed form" );
+}
+
+BOOST_AUTO_TEST_CASE( theRootFindClosureReproducesTheContents )
+{
+	// The root find, as three species or more take it, forced at two: phi by
+	// the safeguarded scalar Newton at every point, its derivatives by the
+	// implicit step.
+	Construction const c = construct( false, 0.0, meq::RotatingSource::Closure::RootFind );
+	Setup driven;
+	driven.system = c.system;
+	driven.closure = meq::RotatingSource::Closure::RootFind;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the root find" );
+}
+
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
+{
+	Construction const c = construct( true );
+	Setup driven;
+	driven.system = c.system;
+	driven.cutRule = true;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the cut rule" );
+}
+
+BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
+{
+	// The cut rule with fitted ends and the host's following tau at its
+	// default margin, theta = 10: what a session on a box solves with.
+	Construction const c = construct( true, 10.0 );
+	Setup driven;
+	driven.system = c.system;
+	driven.cutRule = true;
+	driven.followingTau = 10.0;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, the cut rule, following tau" );
+}
+
+/*
+ * QUASINEUTRALITY AT EVERY POINT, AND THE GAUGE: at the solved unknowns,
+ * Sum_s Z_s n_s against Sum_s |Z_s n_s| at points spread over the plasma's
+ * ( R, Psi ), and phi on the gauge's crossing R_0( Psi ) against T_e/e.
+ */
+BOOST_AUTO_TEST_CASE( quasineutralityHoldsAtEveryPointAndPhiVanishesAtTheCrossing )
+{
+	for ( auto closure : { meq::RotatingSource::Closure::Automatic, meq::RotatingSource::Closure::RootFind } )
+	{
+		Construction const c = construct( false, 0.0, closure );
+		Setup driven;
+		driven.system = c.system;
+		driven.closure = closure;
+		std::unique_ptr<ContentRun> const answer = run( driven );
+		BOOST_TEST_REQUIRE( answer->converged, answer->failure );
+		meq::ContentSource const &source = *answer->source;
+		meq::Profile const &crossing = *source.unnormalised().midplaneCrossing();
+		std::mt19937 draw( 7 );
+		std::uniform_real_distribution<double> unit( 0.0, 1.0 );
+		double worst = 0.0, worstGauge = 0.0;
+		meq::ContentSource::PointReading reading;
+		for ( int i = 0; i < 2000; ++i )
+		{
+			double const x = 0.01 + 0.98*unit( draw );
+			double const r0 = crossing( x );
+			double const radius = r0*( 0.5 + unit( draw ) );
+			source.read( radius, x, reading );
+			double net = 0.0, scale = 0.0;
+			for ( std::size_t s = 0; s < reading.count; ++s )
+			{
+				double const zn = source.species()[ s ].charge*reading.n[ s ];
+				net += zn;
+				scale += std::abs( zn );
+			}
+			worst = std::max( worst, std::abs( net )/scale );
+			source.read( r0, x, reading );
+			double const te = ( *source.species()[ source.electron() ].temperature )( x );
+			worstGauge = std::max( worstGauge, std::abs( reading.y )/te );
+		}
+		double const eps = std::numeric_limits<double>::epsilon();
+		std::printf( "  %s: |Sum Z n|/Sum |Z n| worst %.3e (%.1f eps); |e phi|/T_e on the crossing worst %.3e\n",
+		             closure == meq::RotatingSource::Closure::RootFind ? "root find" : "closed form", worst,
+		             worst/eps, worstGauge );
+		BOOST_TEST( worst <= 64.0*eps );
+		BOOST_TEST( worstGauge <= 64.0*eps );
+	}
+}
+
+/*
+ * THE STEP'S PIECES AGAINST THEIR LADDERS at a converged state: A, the rows'
+ * derivative in the unknowns with phi's chain; B, the rows' covectors on the
+ * state; and C, the residual's columns in the unknowns -- under a following
+ * tau that binds, its face term too.
+ */
+namespace
+{
+	void piecesAgainstLadders( double followingTau )
+	{
+		Construction const c = construct( false, followingTau );
+		Setup driven;
+		driven.system = c.system;
+		driven.followingTau = followingTau;
+		std::unique_ptr<ContentRun> const answer = run( driven );
+		BOOST_TEST_REQUIRE( answer->converged, answer->failure );
+		meq::GradShafranovSolver &solver = *answer->solver;
+		mfem::Vector const state = solver.state();
+		std::vector<double> const u = solver.contentState().unknowns;
+		if ( followingTau > 0.0 )
+		{
+			double const excess = faceExcess( solver, state );
+			std::printf( "  theta = %g: the face term's excess over its floor, max %.3e\n", followingTau, excess );
+			BOOST_TEST( excess > 0.0, "theta = " << followingTau << " does not bind" );
+		}
+		// The unknowns' direction: 0.1 sin( 3 k/K ) of each entry.
+		std::vector<double> du( u.size() );
+		for ( std::size_t i = 0; i < u.size(); ++i )
+			du[ i ] = 0.1*std::sin( 3.0*double( i )/double( u.size() ) )*u[ i ];
+		std::size_t const k = u.size();
+
+		// A.
+		std::vector<double> const a = solver.contentRowJacobian( state );
+		std::vector<double> exactRows( k, 0.0 );
+		for ( std::size_t j = 0; j < k; ++j )
+			for ( std::size_t i = 0; i < k; ++i )
+				exactRows[ j ] += a[ j*k + i ]*du[ i ];
+		/*
+		 * THE BOUND: the ladder's own spread, its stencil's rounding read at
+		 * the rows' measured evaluation noise -- the rows are moments less
+		 * their right-hand side, each a sum of a million points' terms, so
+		 * near the root their rounding is the floor the converged rows sit
+		 * at (ContentState::relativeMiss, of each block's largest |b|), not
+		 * eps of their tiny value.
+		 */
+		double floor = 0.0;
+		for ( double m : solver.contentState().relativeMiss )
+			floor = std::max( floor, m );
+		auto rowsCheck = [ & ]( std::vector<double> const &exact, std::function<std::vector<double>( double )> const &rows,
+		                        char const *what )
+		{
+			for ( std::size_t b = 0; b < c.system->blocks(); ++b )
+			{
+				std::size_t const n = c.system->blockSize();
+				std::vector<double> weight( exact.begin() + static_cast<long>( b*n ),
+				                            exact.begin() + static_cast<long>( ( b + 1 )*n ) );
+				double norm = 0.0;
+				for ( double w : weight )
+					norm = std::max( norm, std::abs( w ) );
+				BOOST_TEST_REQUIRE( norm > 0.0, what << ", block " << b << ": zero" );
+				double slope = 0.0;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					weight[ i ] /= norm;
+					slope += weight[ i ]*exact[ b*n + i ];
+				}
+				auto projected = [ & ]( double d )
+				{
+					std::vector<double> const r = rows( d );
+					double total = 0.0;
+					for ( std::size_t i = 0; i < n; ++i )
+						total += weight[ i ]*r[ b*n + i ];
+					return total;
+				};
+				double largestB = 0.0, weights = 0.0;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					largestB = std::max( largestB, std::abs( c.system->rightHandSide()[ b*n + i ] ) );
+					weights += std::abs( weight[ i ] );
+				}
+				double const noise = floor*largestB*weights;
+				meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0, noise );
+				std::printf( "  %s, block %zu: slope %.6e, miss %.3e, ladder spread %.3e (the rows' noise %.3e)\n",
+				             what, b, slope, m.miss, m.spread, noise );
+				BOOST_TEST( m.miss <= m.spread, what << ", block " << b );
+			}
+		};
+		rowsCheck( exactRows, [ & ]( double d )
+		{
+			std::vector<double> moved( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				moved[ i ] += d*du[ i ];
+			return solver.contentRows( state, moved ).residual;
+		}, "A, d( rows )/du" );
+
+		// B, along the state's own direction.
+		solver.setContentUnknowns( u );
+		mfem::Vector const direction( state );
+		std::vector<double> const exactB = solver.applyContentRows( state, direction );
+		rowsCheck( exactB, [ & ]( double d )
+		{
+			mfem::Vector moved( state );
+			moved.Add( d, direction );
+			return solver.contentRows( moved, u ).residual;
+		}, "B, d( rows )/dx" );
+
+		// C, against the residual's own noise: the residual at the converged
+		// state is nothing else.
+		mfem::Vector exactC, converged;
+		solver.setContentUnknowns( u );
+		solver.evaluateResidual( state, converged );
+		solver.applyContentUnknowns( state, du, exactC );
+		requireDirectional( exactC, [ & ]( double d, mfem::Vector &r )
+		{
+			std::vector<double> moved( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				moved[ i ] += d*du[ i ];
+			solver.setContentUnknowns( moved );
+			solver.evaluateResidual( state, r );
+			solver.setContentUnknowns( u );
+		}, "C, dR/du", &converged );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLadders )
+{
+	piecesAgainstLadders( 0.0 );
+}
+
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLaddersUnderAFollowingTau )
+{
+	piecesAgainstLadders( bindingTheta );
+}
+
+/*
+ * linearise() WITH THE UNKNOWNS ELIMINATED: the tangent along a direction of
+ * the contents and the angular momentum against the Richardson difference of
+ * content-driven solves at the moments +- h d, each converged from the
+ * vacuum. The bound is the difference's own: its two rungs' spread and the
+ * solves' round-off over the step.
+ */
+BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
+{
+	Construction const c = construct();
+	Setup driven;
+	driven.system = c.system;
+	std::unique_ptr<ContentRun> const base = run( driven );
+	BOOST_TEST_REQUIRE( base->converged, base->failure );
+	meq::GradShafranovSolver &solver = *base->solver;
+	mfem::Vector const state = solver.state();
+	meq::GradShafranovSolver::ContentDirection direction;
+	for ( auto const &m : c.contents )
+	{
+		std::vector<double> d( m.size() );
+		for ( std::size_t i = 0; i < m.size(); ++i )
+			d[ i ] = 0.1*std::sin( 3.0*double( i )/double( m.size() ) )*m[ i ];
+		direction.contents.push_back( d );
+	}
+	direction.angularMomentum.resize( c.angularMomentum.size() );
+	for ( std::size_t i = 0; i < c.angularMomentum.size(); ++i )
+		direction.angularMomentum[ i ] = 0.05*std::cos( 2.0*double( i )/double( c.angularMomentum.size() ) )
+		                                 *c.angularMomentum[ i ];
+	mfem::Vector dRdp;
+	solver.applyContentDirection( state, direction, dRdp );
+	solver.linearise( state );
+	mfem::Vector dx;
+	std::vector<double> ds;
+	solver.linearisedTangent( dRdp, {}, nullptr, dx, ds );
+	double const dInner = ds.front();
+
+	auto at = [ & ]( double by, double &inner )
+	{
+		std::vector<std::vector<double>> contents = c.contents;
+		for ( std::size_t b = 0; b < contents.size(); ++b )
+			for ( std::size_t i = 0; i < contents[ b ].size(); ++i )
+				contents[ b ][ i ] += by*direction.contents[ b ][ i ];
+		std::vector<double> momentum = c.angularMomentum;
+		for ( std::size_t i = 0; i < momentum.size(); ++i )
+			momentum[ i ] += by*direction.angularMomentum[ i ];
+		auto moved = systemFor();
+		moved->setMoments( contents, momentum );
+		Setup s = driven;
+		s.system = moved;
+		std::unique_ptr<ContentRun> const r = run( s );
+		BOOST_TEST_REQUIRE( r->converged, r->failure );
+		inner = r->solver->psiAxis();
+		return mfem::Vector( r->solver->state() );
+	};
+	auto central = [ & ]( double step, double &innerDifference )
+	{
+		double ip = 0.0, im = 0.0;
+		mfem::Vector d = at( step, ip );
+		d -= at( -step, im );
+		d /= 2.0*step;
+		innerDifference = ( ip - im )/( 2.0*step );
+		return d;
+	};
+	double const h = 1.0e-2;
+	double innerHalf = 0.0, innerFull = 0.0;
+	mfem::Vector const half = central( h/2.0, innerHalf );
+	mfem::Vector const full = central( h, innerFull );
+	mfem::Vector richardson( half );
+	richardson *= 4.0;
+	richardson -= full;
+	richardson /= 3.0;
+	double const innerRichardson = ( 4.0*innerHalf - innerFull )/3.0;
+	mfem::Vector error( richardson );
+	error -= dx;
+	mfem::Vector spread( half );
+	spread -= full;
+	double const scale = static_cast<double>( dx.Norml2() );
+	double const miss = static_cast<double>( error.Norml2() )/scale;
+	double const rungs = static_cast<double>( spread.Norml2() )/scale;
+	double const floor = 16.0*std::numeric_limits<mfem::real_t>::epsilon()
+	                     *static_cast<double>( state.Norml2() )/( h*scale );
+	double const innerMiss = std::abs( innerRichardson - dInner )/std::abs( dInner );
+	double const innerRungs = std::abs( innerHalf - innerFull )/std::abs( dInner );
+	std::printf( "  the content tangent against two converged solves: state %.3e (rungs %.3e, solves' floor %.3e), "
+	             "d psi_inner %.10e against %.10e (%.3e, rungs %.3e)\n",
+	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs );
+	BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
+	BOOST_TEST( innerMiss <= innerRungs + floor, "d psi_inner misses the difference by " << innerMiss );
+}

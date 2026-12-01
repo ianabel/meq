@@ -1,0 +1,1376 @@
+/*
+ * MC-7's CONTENT ROWS IN THE SOLVER, ROUTE A (MANTA-EQUILIBRIUM-PLAN.md
+ * section 8.5): the plasma's quadrature points, the volume's moments the
+ * rows read (ContentSystem), and the rows as border rows of the one bordered
+ * Newton. The unknowns -- each ion's N_s and omega on the face-knot basis --
+ * are border unknowns; phi at every point is the source's quasineutrality
+ * root (meq::ContentSource), a point evaluation differentiated by one
+ * implicit step. The source half is MFEM-free (ContentSource.hpp).
+ *
+ * HOST ONLY, AND REFUSED UNDER A DEVICE: the content source is evaluated on
+ * the host as the rotating source is, which has no device form (CE-6,
+ * deferred under D5), and a session refuses a Device.
+ */
+
+#include "GradShafranov.hpp"
+
+#include "PointLocator.hpp"
+#include "Threading.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <exception>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <time.h>
+
+namespace meq
+{
+	namespace
+	{
+		/// The process's CPU seconds (CLOCK_PROCESS_CPUTIME_ID): a part's
+		/// CPU over its wall is its busy cores, barrier spin counted.
+		double processCpuSeconds()
+		{
+			timespec now = {};
+			if ( clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &now ) != 0 )
+				return 0.0;
+			return static_cast<double>( now.tv_sec ) + 1.0e-9*static_cast<double>( now.tv_nsec );
+		}
+
+		/// THE CHUNKS A THREADED SUM IS SPLIT INTO, fixed and not the thread
+		/// count: each chunk sums its items in order and the chunks are
+		/// summed in order after, so a content sum is the same bits at any
+		/// OMP_NUM_THREADS.
+		constexpr std::size_t contentReductionChunks = 64;
+
+		/**
+		 * out[ 0 .. width ) += Sum_i @a add( i, partial ) for i in [ 0, n ),
+		 * threaded over contentReductionChunks fixed chunks of the items, each
+		 * into its own partial, then reduced chunk by chunk in order: the same
+		 * bits at any thread count. Serial under a Device, where host loops
+		 * may not thread (meq::hostLoopsAreSafe()). The first exception any
+		 * item throws is rethrown.
+		 */
+		template< class Add >
+		void chunkedSum( std::size_t n, std::size_t width, double *out, Add const &add )
+		{
+			std::size_t const chunks = std::min( n, contentReductionChunks );
+			if ( chunks == 0 || width == 0 )
+				return;
+			std::vector<double> partial( chunks*width, 0.0 );
+			std::exception_ptr failure;
+			MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long c = 0; c < static_cast<long>( chunks ); ++c )
+			{
+				try
+				{
+					std::size_t const chunk = static_cast<std::size_t>( c );
+					double *const into = partial.data() + chunk*width;
+					for ( std::size_t i = n*chunk/chunks; i < n*( chunk + 1 )/chunks; ++i )
+						add( i, into );
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqContentChunkedSum ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			for ( std::size_t c = 0; c < chunks; ++c )
+				for ( std::size_t w = 0; w < width; ++w )
+					out[ w ] += partial[ c*width + w ];
+		}
+
+		/// Each element's run of @a points, [ begin, end ), in the points'
+		/// order: plasmaPointsAt() lays them out element by element.
+		template< class Point >
+		std::vector<std::pair<std::size_t, std::size_t>> elementRuns( std::vector<Point> const &points )
+		{
+			std::vector<std::pair<std::size_t, std::size_t>> out;
+			for ( std::size_t i = 0; i < points.size(); ++i )
+				if ( i == 0 || points[ i ].element != points[ i - 1 ].element )
+					out.emplace_back( i, i + 1 );
+				else
+					out.back().second = i + 1;
+			return out;
+		}
+
+		/// The span's Psi-chain: Psi = ( psi - psi_bnd )/span.
+		struct Labels
+		{
+			double axis = 1.0;
+			double boundary = 0.0;
+			double span() const { return axis - boundary; }
+			double normalised( double psi ) const { return ( psi - boundary )/span(); }
+		};
+
+		Labels labelsOf( NormalisedSource const &source )
+		{
+			return Labels{ source.normalisation(), source.boundaryNormalisation() };
+		}
+
+		double const twoPi = 2.0*3.14159265358979323846;
+
+		/// Dense row-major LU with partial pivoting, in place; @a pivot the rows.
+		void luFactor( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot, char const *what )
+		{
+			pivot.resize( n );
+			for ( std::size_t i = 0; i < n; ++i )
+				pivot[ i ] = i;
+			for ( std::size_t k = 0; k < n; ++k )
+			{
+				std::size_t best = k;
+				for ( std::size_t i = k + 1; i < n; ++i )
+					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
+						best = i;
+				if ( a[ best*n + k ] == 0.0 )
+					throw std::runtime_error( std::string( "meq::GradShafranovSolver: " ) + what + " is singular" );
+				if ( best != k )
+				{
+					for ( std::size_t j = 0; j < n; ++j )
+						std::swap( a[ k*n + j ], a[ best*n + j ] );
+					std::swap( pivot[ k ], pivot[ best ] );
+				}
+				for ( std::size_t i = k + 1; i < n; ++i )
+				{
+					double const f = a[ i*n + k ]/a[ k*n + k ];
+					a[ i*n + k ] = f;
+					for ( std::size_t j = k + 1; j < n; ++j )
+						a[ i*n + j ] -= f*a[ k*n + j ];
+				}
+			}
+		}
+
+		std::vector<double> luSolve( std::vector<double> const &lu, std::vector<std::size_t> const &pivot,
+		                             std::vector<double> const &b )
+		{
+			std::size_t const n = pivot.size();
+			std::vector<double> x( n );
+			for ( std::size_t i = 0; i < n; ++i )
+				x[ i ] = b[ pivot[ i ] ];
+			for ( std::size_t i = 0; i < n; ++i )
+				for ( std::size_t j = 0; j < i; ++j )
+					x[ i ] -= lu[ i*n + j ]*x[ j ];
+			for ( std::size_t i = n; i-- > 0; )
+			{
+				for ( std::size_t j = i + 1; j < n; ++j )
+					x[ i ] -= lu[ i*n + j ]*x[ j ];
+				x[ i ] /= lu[ i*n + i ];
+			}
+			return x;
+		}
+
+		double dot( mfem::Vector const &a, mfem::Vector const &b )
+		{
+			double total = 0.0;
+			for ( int i = 0; i < a.Size(); ++i )
+				total += static_cast<double>( a( i ) )*static_cast<double>( b( i ) );
+			return total;
+		}
+	}
+
+	void GradShafranovSolver::setContentSystem( std::shared_ptr<ContentSystem const> system )
+	{
+		contentSystemValue = std::move( system );
+		contentEntries.clear();
+		lastContentStep.reset();
+	}
+
+	void GradShafranovSolver::setContentUnknowns( std::vector<double> unknowns )
+	{
+		contentEntries = std::move( unknowns );
+	}
+
+	ContentSource *GradShafranovSolver::contentSource() const
+	{
+		if ( !contentSystemValue )
+			return nullptr;
+		auto *const content = dynamic_cast<ContentSource *>( normalisedSource );
+		if ( content == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver: a content system is set and the source is not a "
+			                        "meq::ContentSource, the one source whose unknowns its rows hold" );
+		if ( content->species().size() != contentSystemValue->speciesCount()
+		     || content->electron() != contentSystemValue->electron() )
+			throw std::logic_error( "meq::GradShafranovSolver: the content system's species are not the source's" );
+		return content;
+	}
+
+	void GradShafranovSolver::requireContentRows( char const *caller ) const
+	{
+		std::string const name = std::string( "meq::GradShafranovSolver::" ) + caller;
+		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			throw std::logic_error( name + ": content rows are host work and refused under a Device: the content "
+			                        "source, as the rotating one, has no device form (MANTA-EQUILIBRIUM-PLAN.md "
+			                        "section 8.5.7)" );
+		if ( anisotropyValue != nullptr )
+			throw std::logic_error( name + ": content rows beside an anisotropy, whose law reads the same "
+			                        "species and is not carried by the rows' chain" );
+	}
+
+	int GradShafranovSolver::contentMomentOrder() const
+	{
+		return contentMomentRuleOrder( potentialFes->GetMaxElementOrder(),
+		                               static_cast<int>( contentSystemValue->momentCount() ) - 1 );
+	}
+
+	void GradShafranovSolver::plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const
+	{
+		plasmaPointsAt( state, out, -1 );
+	}
+
+	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const
+	{
+		plasmaPointsAt( state, out, contentMomentOrder() );
+	}
+
+	void GradShafranovSolver::plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
+	                                          int order ) const
+	{
+		countedHostRead( state, __LINE__ );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		int const elementTotal = mesh.GetNE();
+		bool const cutRule = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		std::vector<std::vector<PlasmaPoint>> perElement( static_cast<std::size_t>( elementTotal ) );
+		std::exception_ptr failure;
+
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			try
+			{
+				if ( !elementInPlasma( e ) )
+					continue;
+				std::vector<PlasmaPoint> &points = perElement[ static_cast<std::size_t>( e ) ];
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				thread_local mfem::IsoparametricTransformation scratch;
+				mesh.GetElementTransformation( e, &scratch );
+				mfem::ElementTransformation &tr = scratch;
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				int const dof = el.GetDof();
+				mfem::Vector shape( dof ), point;
+				mfem::Vector elfun( dof );
+				for ( int j = 0; j < dof; ++j )
+					elfun( j ) = state( potentialStart + dofs[ j ] );
+
+				if ( cutRule )
+				{
+					CutQuadrature< mfem::real_t > rule;
+					if ( sourceIntegrator->cutElement( el, elfun, rule, e ) == CutClass::Cut )
+					{
+						mfem::Vector const levelSet = cutRuleField( e, elfun );
+						mfem::IntegrationPoint at;
+						for ( auto const &p : rule.inside )
+						{
+							at.Set2( p.x, p.y );
+							tr.SetIntPoint( &at );
+							el.CalcShape( at, shape );
+							tr.Transform( at, point );
+							points.push_back( { e, point( 0 ), point( 1 ), shape*levelSet,
+							                    static_cast<double>( p.weight )*tr.Weight(), true } );
+						}
+						continue;
+					}
+				}
+
+				mfem::IntegrationRule const &ir = order < 0
+					? sourceQuadratureRule( el, tr, sourceQuadratureExtra )
+					: mfem::IntRules.Get( el.GetGeomType(), std::min( contentMomentRuleCap, order + tr.OrderW() ) );
+				for ( int i = 0; i < ir.GetNPoints(); ++i )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+					tr.SetIntPoint( &ip );
+					el.CalcShape( ip, shape );
+					tr.Transform( ip, point );
+					double const psi = shape*elfun + ( order < 0 ? conductorPsiAtQuadrature( e, i )
+					                                             : conductorPsi( point( 0 ), point( 1 ) ) );
+					points.push_back( { e, point( 0 ), point( 1 ), psi, ip.weight*tr.Weight(), false } );
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqPlasmaElementLoop ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		// Laid out element by element, each element's run copied in parallel
+		// at its offset.
+		std::vector<std::size_t> offset( perElement.size() + 1, 0 );
+		for ( std::size_t e = 0; e < perElement.size(); ++e )
+			offset[ e + 1 ] = offset[ e ] + perElement[ e ].size();
+		out.resize( offset.back() );
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			std::vector<PlasmaPoint> const &points = perElement[ static_cast<std::size_t>( e ) ];
+			std::copy( points.begin(), points.end(), out.begin() + static_cast<long>( offset[ static_cast<std::size_t>( e ) ] ) );
+		}
+	}
+
+	/*
+	 * THE VOLUME'S MOMENTS: per species t, mu_tm = int q P_m e^{A_t} dV and
+	 * nu_tm = int q P_m e^{A_t} R^2 dV over the plasma's own points on the
+	 * moments' rule, set 2t and 2t + 1 (ContentSystem). With @a unit, e^A = 1:
+	 * the seed's, read without the source.
+	 */
+	std::vector<double> GradShafranovSolver::assembleContentMoments( mfem::Vector const &state, bool unit ) const
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		std::vector<PlasmaPoint> points;
+		momentPoints( state, points );
+		return contentMomentsOn( points, unit );
+	}
+
+	std::vector<double> GradShafranovSolver::contentMomentsOn( std::vector<PlasmaPoint> const &points, bool unit ) const
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		std::size_t const count = system.momentCount(), species = system.speciesCount();
+		std::vector<double> out( system.moments(), 0.0 );
+		// Threaded over the points, each point's reading its own: the
+		// source's read() is const and keeps no scratch.
+		chunkedSum( points.size(), out.size(), out.data(), [ & ]( std::size_t i, double *into )
+		{
+			PlasmaPoint const &p = points[ i ];
+			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
+				return;
+			thread_local std::vector<double> value, slope;
+			value.resize( count );
+			slope.resize( count );
+			ContentSource::PointReading reading;
+			double const x = labels.normalised( p.psi );
+			if ( !unit )
+				content->read( p.radius, x, reading );
+			system.momentWeightsAt( x, value.data(), slope.data() );
+			double const r2 = p.radius*p.radius;
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				double const w = p.weight*twoPi*p.radius*( unit ? 1.0 : std::exp( reading.a[ t ] ) );
+				for ( std::size_t m = 0; m < count; ++m )
+				{
+					into[ ( 2*t )*count + m ] += w*value[ m ];
+					into[ ( 2*t + 1 )*count + m ] += w*r2*value[ m ];
+				}
+			}
+		} );
+		return out;
+	}
+
+	void GradShafranovSolver::installContentUnknowns( std::vector<double> const &unknowns )
+	{
+		ContentSystem const &system = *contentSystemValue;
+		std::vector<std::shared_ptr<Profile const>> prefactors;
+		for ( std::size_t b = 0; b < system.ions().size(); ++b )
+			prefactors.push_back( system.prefactor( b, unknowns ) );
+		contentSource()->setUnknowns( std::move( prefactors ), system.rotation( unknowns ) );
+	}
+
+	/*
+	 * THE SEED, where no unknowns are held: the rows at e^A = 1, where omega
+	 * is zero and phi with it, which is what quasineutrality gives there --
+	 * each ion's block a linear solve, then omega's at those N. A start, as
+	 * a warm start is, and not an iteration: the Newton takes it from there.
+	 */
+	void GradShafranovSolver::seedContent( mfem::Vector const &state )
+	{
+		ContentSystem const &system = *contentSystemValue;
+		std::size_t const k = system.blockSize(), total = system.size();
+		std::vector<double> const moments = assembleContentMoments( state, true );
+		std::vector<double> u( total, 0.0 );
+		ContentSystem::Evaluation e;
+		system.evaluate( moments, u, e );
+		auto solveBlock = [ & ]( std::size_t block )
+		{
+			std::vector<double> a( k*k ), rhs( k );
+			for ( std::size_t i = 0; i < k; ++i )
+			{
+				rhs[ i ] = system.rightHandSide()[ block*k + i ];
+				for ( std::size_t j = 0; j < k; ++j )
+					a[ i*k + j ] = e.dUnknowns[ ( block*k + i )*total + block*k + j ];
+			}
+			std::vector<std::size_t> pivot;
+			luFactor( a, k, pivot, "the content seed's block" );
+			std::vector<double> const x = luSolve( a, pivot, rhs );
+			for ( std::size_t i = 0; i < k; ++i )
+				u[ block*k + i ] = x[ i ];
+		};
+		for ( std::size_t b = 0; b < system.ions().size(); ++b )
+			solveBlock( b );
+		system.evaluate( moments, u, e );
+		solveBlock( system.omegaBlock() );
+		contentEntries = u;
+	}
+
+	void GradShafranovSolver::refreshContent( mfem::Vector const &state )
+	{
+		ContentSource *const content = contentSource();
+		if ( content == nullptr || contentHold )
+			return;
+		requireContentRows( "solve" );
+		auto const refreshStarted = std::chrono::steady_clock::now();
+		double const refreshStartedCpu = processCpuSeconds();
+		ContentSystem const &system = *contentSystemValue;
+		if ( contentEntries.size() != system.size() )
+			seedContent( state );
+		installContentUnknowns( contentEntries );
+		std::vector<double> const moments = assembleContentMoments( state, false );
+		ContentSystem::Evaluation e;
+		system.evaluate( moments, contentEntries, e, false );
+		contentRowResidual = e.residual;
+		contentConstraintValue.assign( system.size(), 0.0 );
+		std::size_t const k = system.blockSize();
+		contentStateValue.unknowns = contentEntries;
+		contentStateValue.electronMoments = e.electronMoments;
+		contentStateValue.relativeMiss.assign( system.blocks(), 0.0 );
+		for ( std::size_t b = 0; b < system.blocks(); ++b )
+		{
+			double largest = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < k; ++i )
+				largest = std::max( largest, std::abs( system.rightHandSide()[ b*k + i ] ) );
+			for ( std::size_t i = 0; i < k; ++i )
+			{
+				double const r = e.residual[ b*k + i ];
+				contentConstraintValue[ b*k + i ] = largest > 0.0 ? r/largest : r;
+				miss = std::max( miss, std::abs( r ) );
+			}
+			contentStateValue.relativeMiss[ b ] = largest > 0.0 ? miss/largest : miss;
+		}
+		++contentStateValue.refreshes;
+		contentStateValue.refreshSeconds +=
+			std::chrono::duration<double>( std::chrono::steady_clock::now() - refreshStarted ).count();
+		contentStateValue.refreshCpuSeconds += processCpuSeconds() - refreshStartedCpu;
+	}
+
+	ContentSystem::Evaluation GradShafranovSolver::contentRows( mfem::Vector const &state,
+	                                                            std::vector<double> const &unknowns )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentRows: no content system" );
+		std::vector<double> const saved = contentEntries;
+		contentEntries = unknowns;
+		installContentUnknowns( unknowns );
+		std::vector<double> const moments = assembleContentMoments( state, false );
+		ContentSystem::Evaluation e;
+		contentSystemValue->evaluate( moments, unknowns, e, true );
+		contentEntries = saved;
+		if ( contentEntries.size() == contentSystemValue->size() )
+			installContentUnknowns( contentEntries );
+		return e;
+	}
+
+	std::vector<double> GradShafranovSolver::applyContentRows( mfem::Vector const &state,
+	                                                         mfem::Vector const &direction )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::applyContentRows: no content system" );
+		refreshContent( state );
+		ContentStep step;
+		prepareContentStep( state, nullptr, {}, step );
+		std::vector<double> out( step.size );
+		for ( std::size_t k = 0; k < step.size; ++k )
+			out[ k ] = dot( step.rows[ k ], direction );
+		return out;
+	}
+
+	std::vector<double> GradShafranovSolver::contentRowJacobian( mfem::Vector const &state )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentRowJacobian: no content system" );
+		refreshContent( state );
+		ContentStep step;
+		prepareContentStep( state, nullptr, {}, step );
+		return step.fullMatrix;
+	}
+
+	void GradShafranovSolver::applyContentUnknowns( mfem::Vector const &state, std::vector<double> const &du,
+	                                                mfem::Vector &out )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::applyContentUnknowns: no content system" );
+		refreshContent( state );
+		ContentStep step;
+		prepareContentStep( state, nullptr, {}, step );
+		if ( du.size() != step.size )
+			throw std::invalid_argument( "meq::GradShafranovSolver::applyContentUnknowns: one entry an unknown" );
+		out.SetSize( state.Size() );
+		out = 0.0;
+		for ( std::size_t k = 0; k < du.size(); ++k )
+			if ( du[ k ] != 0.0 )
+				out.Add( du[ k ], step.columns[ k ] );
+	}
+
+	/*
+	 * THE STEP'S PIECES at the state, labels and gauge knots in force, the
+	 * unknowns u as the last refresh left them:
+	 *
+	 *   C_k = dR/du_k        -w ( dF/dN l_k + dF/dN' l_k' )/R, a column (omega's alike)
+	 *   d mu/dx              w 2 pi R e^A ( ( q P_m )' + q P_m A_Psi )/span, R^2 more for nu
+	 *   d mu/du_k            w 2 pi R e^A q P_m dA/du_k
+	 *   d mu/d labels, R_0k  the same integrand through dPsi/dlabel, and dA/dW R_0k phi_k
+	 *
+	 * then, through the rows' own derivatives (ContentSystem::evaluate()),
+	 * A = d rows/du + d rows/d mu . d mu/du, the rows' covectors B =
+	 * d rows/d mu . d mu/dx, and the borders' likewise. phi's chain is in
+	 * every dA: the source's implicit step through (97).
+	 */
+	void GradShafranovSolver::prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
+	                                              std::vector<double> const &gaugeR, ContentStep &step )
+	{
+		auto const started = std::chrono::steady_clock::now();
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		step.at = state;
+		step.axis = content->normalisation();
+		step.boundary = content->boundaryNormalisation();
+		step.crossings = gaugeR;
+		step.unknowns = contentEntries;
+		std::size_t const k = system.size(), blockSize = system.blockSize(), ions = system.ions().size();
+		std::size_t const count = system.momentCount(), species = system.speciesCount();
+		std::size_t const moments = system.moments();
+		step.size = k;
+		step.offset.assign( system.blocks() + 1, 0 );
+		for ( std::size_t b = 0; b < system.blocks(); ++b )
+			step.offset[ b + 1 ] = step.offset[ b ] + blockSize;
+		int const n = state.Size();
+
+		auto fill = [ & ]( std::vector<mfem::Vector> &v, std::size_t c )
+		{
+			v.resize( c );
+			for ( mfem::Vector &x : v )
+			{
+				x.SetSize( n );
+				x = 0.0;
+			}
+		};
+		fill( step.columns, k );
+		fill( step.solved, k );
+		std::vector<mfem::Vector> momentRows;
+		fill( momentRows, moments );
+		std::vector<mfem::Vector *> columns, rowPointers;
+		for ( std::size_t i = 0; i < k; ++i )
+			columns.push_back( &step.columns[ i ] );
+		for ( std::size_t i = 0; i < moments; ++i )
+			rowPointers.push_back( &momentRows[ i ] );
+		std::size_t const omegaFirst = system.omegaBlock()*blockSize;
+
+		// THE COLUMNS, dR/du_k, ungated (the cut rule's inside reading), gated
+		// by the fixed rule's test.
+		auto columnAt = [ content, labels, &system, &step, ions, blockSize, omegaFirst ]( double radius, double z,
+		                                                                                 double psi, double *g )
+		{
+			std::fill( g, g + step.size, 0.0 );
+			double const x = labels.normalised( psi );
+			std::array<double, 2*maxSpecies> dN{};
+			std::array<double, 2> dOmega{};
+			content->unknownDerivatives( radius, z, psi, dN.data(), dOmega.data() );
+			thread_local std::vector<std::size_t> index;
+			thread_local std::vector<double> value, slope;
+			system.basis().basisAt( x, BandEdgeKind::Vanishing, index, value, slope );
+			for ( std::size_t b = 0; b < ions; ++b )
+				for ( std::size_t i = 0; i < index.size(); ++i )
+					g[ b*blockSize + index[ i ] ] = dN[ 2*b ]*value[ i ] + dN[ 2*b + 1 ]*slope[ i ];
+			system.basis().basisAt( x, BandEdgeKind::Held, index, value, slope );
+			for ( std::size_t i = 0; i < index.size(); ++i )
+				g[ omegaFirst + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*slope[ i ];
+			return true;
+		};
+		// THE MOMENTS' ROWS, d mu/dx, scattered by addSourceColumns() as
+		// -w g/R, so g = -R times the integrand's psi-derivative.
+		auto rowAt = [ content, labels, &system, count, species, moments ]( double radius, double, double psi,
+		                                                                    double *g )
+		{
+			std::fill( g, g + moments, 0.0 );
+			double const x = labels.normalised( psi );
+			thread_local std::vector<double> value, slope;
+			value.resize( count );
+			slope.resize( count );
+			ContentSource::PointReading reading;
+			content->read( radius, x, reading );
+			system.momentWeightsAt( x, value.data(), slope.data() );
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				double const e = twoPi*radius*std::exp( reading.a[ t ] )/labels.span();
+				for ( std::size_t m = 0; m < count; ++m )
+				{
+					double const d = -radius*e*( slope[ m ] + value[ m ]*reading.dAdPsi[ t ] );
+					g[ ( 2*t )*count + m ] = d;
+					g[ ( 2*t + 1 )*count + m ] = d*radius*radius;
+				}
+			}
+			return true;
+		};
+		auto gatedColumn = [ content, columnAt, &step ]( double radius, double z, double psi, double *g )
+		{
+			if ( !content->insidePlasma( radius, z, psi ) )
+			{
+				std::fill( g, g + step.size, 0.0 );
+				return true;
+			}
+			return columnAt( radius, z, psi, g );
+		};
+		auto gatedRow = [ content, rowAt, moments ]( double radius, double z, double psi, double *g )
+		{
+			if ( !content->insidePlasma( radius, z, psi ) )
+			{
+				std::fill( g, g + moments, 0.0 );
+				return true;
+			}
+			return rowAt( radius, z, psi, g );
+		};
+		CutReading columnReading;
+		columnReading.inside = columnAt;
+		columnReading.outside = [ &step ]( double, double, double *g )
+		{
+			std::fill( g, g + step.size, 0.0 );
+			return true;
+		};
+		CutReading rowReading;
+		rowReading.inside = rowAt;
+		rowReading.outside = [ moments ]( double, double, double *g )
+		{
+			std::fill( g, g + moments, 0.0 );
+			return true;
+		};
+		auto part = std::chrono::steady_clock::now();
+		double partCpu = processCpuSeconds();
+		auto lap = [ & ]( std::size_t which )
+		{
+			auto const now = std::chrono::steady_clock::now();
+			double const nowCpu = processCpuSeconds();
+			contentStateValue.stepPartSeconds[ which ] += std::chrono::duration<double>( now - part ).count();
+			contentStateValue.stepPartCpuSeconds[ which ] += nowCpu - partCpu;
+			part = now;
+			partCpu = nowCpu;
+		};
+		if ( !addSourceColumns( state, k, gatedColumn, columns, nullptr, &columnReading ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/du" );
+		lap( 0 );
+		// Under a following tau, the face term's share: tau reads dF/dpsi, so
+		// the column reads d( dF/dpsi )/du_k, exact from the source; the
+		// inside value where the face term reads the cut rule, which gates it.
+		if ( reactionStabilization && !addReactionFaceColumns( state, k, contentFaceColumns( step.offset ), columns ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/du on a face" );
+		lap( 1 );
+		// The moments' rows on their own rule (contentMomentRuleOrder()): the
+		// cut elements through addSourceColumns()'s cut reading, as the
+		// moments read them, the fixed rule's elements here, scattered as
+		// addSourceColumns() scatters, -w g/R on each shape.
+		auto noFixed = [ moments ]( double, double, double, double *g )
+		{
+			std::fill( g, g + moments, 0.0 );
+			return true;
+		};
+		if ( !addSourceColumns( state, moments, noFixed, rowPointers, nullptr, &rowReading ) )
+			throw std::logic_error( "meq::GradShafranovSolver: the content source refused its rows" );
+		lap( 2 );
+		std::vector<PlasmaPoint> points;
+		momentPoints( state, points );
+		{
+			// Threaded over the fixed rule's elements: each writes its own
+			// dofs of the discontinuous potential space, so no two write one
+			// entry, and each entry's sum runs in its element's point order.
+			mfem::Mesh &mesh = *potentialFes->GetMesh();
+			int const potentialStart = blockOffsets[ 1 ];
+			int const order = contentMomentOrder();
+			for ( mfem::Vector &row : momentRows )
+				countedHostReadWrite( row, __LINE__ );
+			std::vector<mfem::real_t *> rowData;
+			for ( mfem::Vector &row : momentRows )
+				rowData.push_back( row.GetData() );
+			std::vector<std::pair<std::size_t, std::size_t>> const runs = elementRuns( points );
+			std::exception_ptr failure;
+			MEQ_OMP_ELEMENT_LOOP
+			for ( long r = 0; r < static_cast<long>( runs.size() ); ++r )
+			{
+				try
+				{
+					std::pair<std::size_t, std::size_t> const run = runs[ static_cast<std::size_t>( r ) ];
+					if ( points[ run.first ].cut )
+						continue;
+					int const element = points[ run.first ].element;
+					mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+					mfem::IsoparametricTransformation tr;
+					mesh.GetElementTransformation( element, &tr );
+					mfem::Array<int> dofs;
+					mfem::DofTransformation doftrans;
+					potentialFes->GetElementDofs( element, dofs, doftrans );
+					mfem::Vector shape( el.GetDof() );
+					mfem::IntegrationRule const &ir
+						= mfem::IntRules.Get( el.GetGeomType(), std::min( contentMomentRuleCap, order + tr.OrderW() ) );
+					std::vector<double> g( moments );
+					for ( std::size_t i = run.first; i < run.second; ++i )
+					{
+						PlasmaPoint const &pt = points[ i ];
+						el.CalcShape( ir.IntPoint( static_cast<int>( i - run.first ) ), shape );
+						if ( !gatedRow( pt.radius, pt.z, pt.psi, g.data() ) )
+							throw std::logic_error( "meq::GradShafranovSolver: the content source refused its rows" );
+						for ( std::size_t m = 0; m < moments; ++m )
+						{
+							if ( g[ m ] == 0.0 )
+								continue;
+							double const factor = -pt.weight*g[ m ]/pt.radius;
+							mfem::real_t *const row = rowData[ m ];
+							for ( int j = 0; j < dofs.Size(); ++j )
+								row[ potentialStart + dofs[ j ] ] += static_cast<mfem::real_t>( factor*shape( j ) );
+						}
+					}
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqContentRows ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+		}
+
+		lap( 3 );
+		// The moments' derivatives in the unknowns, the labels and the
+		// gauge's knots: point sums on the moments' rule; the cut rule's
+		// motion is added after, to the labels' and the rows'.
+		std::size_t const knots = gaugeBasis ? gaugeBasis->size() : 0;
+		// One packed sum, threaded over the points: the labels' ( 2 x moments ),
+		// the gauge's knots' ( knots x moments ), then d mu/du ( moments x k ).
+		std::size_t const knotAt = 2*moments, duAt = knotAt + knots*moments;
+		std::vector<double> sums( duAt + moments*k, 0.0 );
+		chunkedSum( points.size(), sums.size(), sums.data(), [ & ]( std::size_t i, double *into )
+		{
+			PlasmaPoint const &p = points[ i ];
+			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
+				return;
+			thread_local std::vector<double> spline, value, slope;
+			thread_local std::vector<std::size_t> nIndex, wIndex;
+			thread_local std::vector<double> nValue, nSlope, wValue, wSlope;
+			spline.resize( knots );
+			value.resize( count );
+			slope.resize( count );
+			ContentSource::PointReading reading;
+			double const x = labels.normalised( p.psi );
+			double const dXdAxis = -x/labels.span();
+			double const dXdBoundary = ( x - 1.0 )/labels.span();
+			if ( knots > 0 )
+				gaugeBasis->basis( x, spline.data(), nullptr, nullptr );
+			content->read( p.radius, x, reading );
+			system.momentWeightsAt( x, value.data(), slope.data() );
+			system.basis().basisAt( x, BandEdgeKind::Vanishing, nIndex, nValue, nSlope );
+			system.basis().basisAt( x, BandEdgeKind::Held, wIndex, wValue, wSlope );
+			double const r2 = p.radius*p.radius;
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				double const w = p.weight*twoPi*p.radius*std::exp( reading.a[ t ] );
+				for ( std::size_t set = 2*t; set < 2*t + 2; ++set )
+				{
+					double const ws = set % 2 == 0 ? w : w*r2;
+					for ( std::size_t m = 0; m < count; ++m )
+					{
+						std::size_t const at = set*count + m;
+						double const dX = ws*( slope[ m ] + value[ m ]*reading.dAdPsi[ t ] );
+						into[ at ] += dX*dXdAxis;
+						into[ moments + at ] += dX*dXdBoundary;
+						double const wq = ws*value[ m ];
+						for ( std::size_t q = 0; q < knots; ++q )
+							into[ knotAt + q*moments + at ] += wq*reading.dAdW[ t ]*gaugeR[ q ]*spline[ q ];
+						double *const du = into + duAt + at*k;
+						for ( std::size_t b = 0; b < ions; ++b )
+						{
+							double const dA = wq*reading.dAdN[ t ][ system.ions()[ b ] ];
+							for ( std::size_t j = 0; j < nIndex.size(); ++j )
+								du[ b*blockSize + nIndex[ j ] ] += dA*nValue[ j ];
+						}
+						double const dAw = wq*reading.dAdOmega[ t ];
+						for ( std::size_t j = 0; j < wIndex.size(); ++j )
+							du[ omegaFirst + wIndex[ j ] ] += dAw*wValue[ j ];
+					}
+				}
+			}
+		} );
+		std::vector<double> axis( sums.begin(), sums.begin() + static_cast<long>( moments ) );
+		std::vector<double> boundary( sums.begin() + static_cast<long>( moments ),
+		                              sums.begin() + static_cast<long>( knotAt ) );
+		std::vector<std::vector<double>> knot( knots );
+		for ( std::size_t q = 0; q < knots; ++q )
+			knot[ q ].assign( sums.begin() + static_cast<long>( knotAt + q*moments ),
+			                  sums.begin() + static_cast<long>( knotAt + ( q + 1 )*moments ) );
+		std::vector<double> const dMomentDU( sums.begin() + static_cast<long>( duAt ), sums.end() );
+		lap( 4 );
+		addContentRuleMotion( state, momentRows, axis, boundary );
+		lap( 5 );
+
+		// The rows through the moments, on the moments' points already read.
+		ContentSystem::Evaluation e;
+		std::vector<double> const momentValues = contentMomentsOn( points, false );
+		system.evaluate( momentValues, contentEntries, e, true );
+		step.rowsOfMoments = e.dMoments;
+		step.fullMatrix = e.dUnknowns;
+		step.rows.resize( k );
+		step.againstAxis.assign( k, 0.0 );
+		step.againstBoundary.assign( k, 0.0 );
+		step.againstKnot.assign( knots, std::vector<double>( k, 0.0 ) );
+		// Threaded over the rows, each its own: A's row j, the state's row j
+		// (moments() vectors of the state's size each), and its borders.
+		std::vector<mfem::real_t const *> momentData;
+		for ( mfem::Vector const &row : momentRows )
+			momentData.push_back( row.HostRead() );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			step.rows[ j ].SetSize( n );
+			step.rows[ j ].UseDevice( false );
+		}
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( long jl = 0; jl < static_cast<long>( k ); ++jl )
+		{
+			std::size_t const j = static_cast<std::size_t>( jl );
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+			{
+				double const c = e.dMoments[ j*moments + mm ];
+				if ( c == 0.0 )
+					continue;
+				double const *const du = dMomentDU.data() + mm*k;
+				for ( std::size_t i = 0; i < k; ++i )
+					step.fullMatrix[ j*k + i ] += c*du[ i ];
+			}
+			mfem::real_t *const row = step.rows[ j ].GetData();
+			std::fill( row, row + n, mfem::real_t( 0 ) );
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+			{
+				double const c = e.dMoments[ j*moments + mm ];
+				if ( c == 0.0 )
+					continue;
+				mfem::real_t const *const from = momentData[ mm ];
+				for ( int i = 0; i < n; ++i )
+					row[ i ] += static_cast<mfem::real_t>( c )*from[ i ];
+				step.againstAxis[ j ] += c*axis[ mm ];
+				step.againstBoundary[ j ] += c*boundary[ mm ];
+				for ( std::size_t q = 0; q < knots; ++q )
+					step.againstKnot[ q ][ j ] += c*knot[ q ][ mm ];
+			}
+		}
+		step.aLu = step.fullMatrix;
+		luFactor( step.aLu, k, step.aPivot, "the content rows' Jacobian in their unknowns" );
+		lap( 6 );
+		++contentStateValue.stepsPrepared;
+		contentStateValue.stepSeconds +=
+			std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+	}
+
+	void GradShafranovSolver::addContentRuleMotion( mfem::Vector const &state, std::vector<mfem::Vector> &momentRows,
+	                                                std::vector<double> &axis, std::vector<double> &boundary ) const
+	{
+		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() )
+			return;
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		std::size_t const count = system.momentCount();
+		countedHostRead( state, __LINE__ );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const potentialStart = blockOffsets[ 1 ];
+		for ( mfem::Vector &row : momentRows )
+			countedHostReadWrite( row, __LINE__ );
+		std::vector<mfem::real_t *> rowData;
+		for ( mfem::Vector &row : momentRows )
+			rowData.push_back( row.GetData() );
+		std::size_t const moments = system.moments();
+		int const elementTotal = mesh.GetNE();
+		// Each element's share of the labels' rows, summed in element order
+		// after the loop: the same bits at any thread count.
+		std::vector<std::vector<double>> axisPart( static_cast<std::size_t>( elementTotal ) ),
+			boundaryPart( static_cast<std::size_t>( elementTotal ) );
+		std::exception_ptr failure;
+		// Threaded over elements: each writes its own dofs of the
+		// discontinuous potential space and its own label parts.
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			try
+			{
+				if ( !elementInPlasma( e ) )
+					continue;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				mfem::IsoparametricTransformation tr;
+				mesh.GetElementTransformation( e, &tr );
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				int const dof = el.GetDof();
+				mfem::Vector elfun( dof );
+				for ( int j = 0; j < dof; ++j )
+					elfun( j ) = state( potentialStart + dofs[ j ] );
+				CutQuadrature< mfem::real_t > rule;
+				if ( sourceIntegrator->cutElement( el, elfun, rule, e, true ) != CutClass::Cut || rule.motionCount == 0 )
+					continue;
+				mfem::DenseMatrix alongDofs;
+				double alongLabel = 0.0;
+				sourceIntegrator->levelSetJacobian( el, rule, alongDofs, alongLabel );
+				int const motions = rule.motionCount;
+				std::vector<double> &axisHere = axisPart[ static_cast<std::size_t>( e ) ];
+				std::vector<double> &boundaryHere = boundaryPart[ static_cast<std::size_t>( e ) ];
+				axisHere.assign( moments, 0.0 );
+				boundaryHere.assign( moments, 0.0 );
+				/*
+				 * EVERY MOMENT AT ONE READING A POINT, and the rule's geometry
+				 * once a point (SourceIntegrator::ruleMotionTotals()): a =
+				 * 2 pi R^power q P_m e^A, the motion's sum Sum w |J| a/R, the
+				 * moment's own.
+				 */
+				auto integrands = [ content, labels, &system, count, moments ]( double radius, double, double psi,
+				                                                                double *a, double *gradients )
+				{
+					thread_local std::vector<double> value, slope;
+					value.resize( count );
+					slope.resize( count );
+					double const x = labels.normalised( psi );
+					system.momentWeightsAt( x, value.data(), slope.data() );
+					ContentSource::PointReading reading;
+					content->read( radius, x, reading );
+					for ( std::size_t at = 0; at < moments; ++at )
+					{
+						std::size_t const set = at/count, m = at % count, t = set/2;
+						int const power = set % 2 == 0 ? 2 : 4;
+						double const e = twoPi*std::exp( reading.a[ t ] );
+						double const rp = std::pow( radius, power );
+						a[ at ] = e*rp*value[ m ];
+						gradients[ 3*at ] = e*value[ m ]*( power*rp/radius + rp*reading.dAdR[ t ] );
+						gradients[ 3*at + 1 ] = 0.0;
+						gradients[ 3*at + 2 ] = e*rp*( slope[ m ] + value[ m ]*reading.dAdPsi[ t ] )/labels.span();
+					}
+				};
+				mfem::DenseMatrix totals;
+				sourceIntegrator->ruleMotionTotals( el, tr, elfun, rule, static_cast<int>( moments ), integrands,
+				                                    totals );
+				for ( std::size_t at = 0; at < moments; ++at )
+				{
+					int const row = static_cast<int>( at );
+					double labelTotal = 0.0;
+					for ( int q = 0; q < motions; ++q )
+						labelTotal += totals( row, q );
+					for ( int jd = 0; jd < dof; ++jd )
+					{
+						double entry = 0.0;
+						for ( int q = 0; q < motions; ++q )
+							entry += totals( row, q )*alongDofs( q, jd );
+						rowData[ at ][ potentialStart + dofs[ jd ] ] += static_cast<mfem::real_t>( entry );
+					}
+					// The label that cuts the element moves its edge too.
+					if ( rule.levelSet == 1 )
+						axisHere[ at ] += alongLabel*labelTotal;
+					else
+						boundaryHere[ at ] += alongLabel*labelTotal;
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqContentRuleMotion ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		for ( int e = 0; e < elementTotal; ++e )
+			for ( std::size_t at = 0; at < axisPart[ static_cast<std::size_t>( e ) ].size(); ++at )
+			{
+				axis[ at ] += axisPart[ static_cast<std::size_t>( e ) ][ at ];
+				boundary[ at ] += boundaryPart[ static_cast<std::size_t>( e ) ][ at ];
+			}
+	}
+
+	std::vector<double> GradShafranovSolver::contentVt( ContentStep const &step, mfem::Vector const &z ) const
+	{
+		// V^T z = -A^-1 ( B z ): the unknowns' motion with the state, the rows held.
+		std::vector<double> bz( step.size );
+		for ( std::size_t i = 0; i < step.size; ++i )
+			bz[ i ] = dot( step.rows[ i ], z );
+		std::vector<double> v = luSolve( step.aLu, step.aPivot, bz );
+		for ( double &x : v )
+			x = -x;
+		return v;
+	}
+
+	std::vector<double> GradShafranovSolver::contentChain( ContentStep const &step,
+	                                                       std::vector<double> const &dRows ) const
+	{
+		// du/dp = -A^-1 d( rows )/dp.
+		std::vector<double> v = luSolve( step.aLu, step.aPivot, dRows );
+		for ( double &x : v )
+			x = -x;
+		return v;
+	}
+
+	void GradShafranovSolver::factorContentStep( ContentStep &step ) const
+	{
+		std::size_t const k = step.size;
+		step.lu.assign( k*k, 0.0 );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			std::vector<double> const column = contentVt( step, step.solved[ j ] );
+			for ( std::size_t i = 0; i < k; ++i )
+				step.lu[ i*k + j ] = column[ i ] + ( i == j ? 1.0 : 0.0 );
+		}
+		luFactor( step.lu, k, step.pivot, "the content rows' correction I + V^T J^-1 C" );
+	}
+
+	void GradShafranovSolver::correctWithContent( ContentStep const &step, mfem::Vector &z,
+	                                              std::vector<double> const *chain ) const
+	{
+		// ( J + C V^T )^-1 r = z - Y S^-1 V^T z, and its columns' chain
+		// ( J + C V^T )^-1 C u = Y S^-1 u.
+		countedHostReadWrite( z, __LINE__ );
+		std::vector<double> u = contentVt( step, z );
+		for ( double &v : u )
+			v = -v;
+		if ( chain )
+			for ( std::size_t i = 0; i < u.size(); ++i )
+				u[ i ] += ( *chain )[ i ];
+		std::vector<double> const t = luSolve( step.lu, step.pivot, u );
+		for ( std::size_t j = 0; j < step.size; ++j )
+		{
+			if ( t[ j ] == 0.0 )
+				continue;
+			mfem::Vector const &y = step.solved[ j ];
+			for ( int i = 0; i < z.Size(); ++i )
+				z( i ) += static_cast<mfem::real_t>( t[ j ]*y( i ) );
+		}
+	}
+
+	/*
+	 * THE UNKNOWNS' COLUMNS' FACE TERM under a reaction-following tau: at a
+	 * face point, d( dF/dpsi )/du_k for every entry, the source's exact
+	 * derivatives of dF/dpsi in N, N', N'' and omega's three against the
+	 * basis's three levels. Gated by the support where the cut rule does not
+	 * apply; where it does, the face term gates by the rule's classification
+	 * and reads the inside value (addReactionFaceColumns()).
+	 */
+	std::function<bool( double, double, double, double * )> GradShafranovSolver::contentFaceColumns(
+		std::vector<std::size_t> const &offset ) const
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const *const system = contentSystemValue.get();
+		Labels const labels = labelsOf( *content );
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		return [ content, system, labels, faceCut, offset ]( double radius, double z, double psi, double *g )
+		{
+			std::fill( g, g + offset.back(), 0.0 );
+			if ( !faceCut && !content->insidePlasma( radius, z, psi ) )
+				return true;
+			double const x = labels.normalised( psi );
+			std::array<double, 3*maxSpecies> dN{};
+			std::array<double, 3> dOmega{};
+			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
+			thread_local std::vector<std::size_t> index;
+			thread_local std::vector<double> value, prime, curvature;
+			system->basis().basisAt( x, BandEdgeKind::Vanishing, index, value, prime, &curvature );
+			for ( std::size_t b = 0; b < system->ions().size(); ++b )
+				for ( std::size_t i = 0; i < index.size(); ++i )
+					g[ offset[ b ] + index[ i ] ] = dN[ 3*b ]*value[ i ] + dN[ 3*b + 1 ]*prime[ i ]
+					                                + dN[ 3*b + 2 ]*curvature[ i ];
+			system->basis().basisAt( x, BandEdgeKind::Held, index, value, prime, &curvature );
+			std::size_t const w = offset[ system->omegaBlock() ];
+			for ( std::size_t i = 0; i < index.size(); ++i )
+				g[ w + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*prime[ i ] + dOmega[ 2 ]*curvature[ i ];
+			return true;
+		};
+	}
+
+	void GradShafranovSolver::refreshContentAt( mfem::Vector const &state )
+	{
+		if ( contentSource() != nullptr )
+			refreshContent( state );
+	}
+
+	/*
+	 * THE INPUTS' MOTION OF THE ROWS AT FIXED STATE AND UNKNOWNS: the moments
+	 * enter with a minus sign (the rows are A( u ) - b), and the tables move
+	 * the moments through e^A, d mu_m = int q P_m e^A dA, dA = Sum_r
+	 * dA/dT_r dT_r.
+	 */
+	std::vector<double> GradShafranovSolver::contentInputRows( mfem::Vector const &state, ContentStep const &step,
+	                                                           ContentDirection const &direction )
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		std::size_t const k = system.size(), blockSize = system.blockSize(), count = system.momentCount();
+		std::vector<double> dRows( k, 0.0 );
+
+		if ( !direction.contents.empty() )
+		{
+			if ( direction.contents.size() != system.ions().size() )
+				throw std::invalid_argument( "meq::GradShafranovSolver: a content direction is one an ion" );
+			for ( std::size_t b = 0; b < direction.contents.size(); ++b )
+			{
+				if ( direction.contents[ b ].empty() )
+					continue;
+				if ( direction.contents[ b ].size() != blockSize )
+					throw std::invalid_argument( "meq::GradShafranovSolver: a content direction is one moment a "
+					                             "basis function" );
+				for ( std::size_t i = 0; i < blockSize; ++i )
+					dRows[ b*blockSize + i ] -= direction.contents[ b ][ i ];
+			}
+		}
+		if ( !direction.angularMomentum.empty() )
+		{
+			if ( direction.angularMomentum.size() != blockSize )
+				throw std::invalid_argument( "meq::GradShafranovSolver: the angular momentum's direction is one "
+				                             "moment a basis function" );
+			for ( std::size_t i = 0; i < blockSize; ++i )
+				dRows[ system.omegaBlock()*blockSize + i ] -= direction.angularMomentum[ i ];
+		}
+
+		std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+		if ( direction.tableDirection.size() != offsets.back() )
+			throw std::invalid_argument( "meq::GradShafranovSolver: the tables' direction is not their entries' count" );
+		bool const tablesMove = std::any_of( direction.tableDirection.begin(), direction.tableDirection.end(),
+		                                     []( double d ) { return d != 0.0; } );
+		if ( !tablesMove )
+			return dRows;
+		std::vector<PlasmaPoint> points;
+		momentPoints( state, points );
+		std::vector<double> dMu( system.moments(), 0.0 ), value( count ), slope( count );
+		ContentSource::PointReading reading;
+		TableWeights weights;
+		for ( PlasmaPoint const &p : points )
+		{
+			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
+				continue;
+			double const x = labels.normalised( p.psi );
+			content->read( p.radius, x, reading );
+			// dT_r at the point, each species' temperature along the direction.
+			std::array<double, maxSpecies> dT{};
+			for ( std::size_t r = 0; r < system.speciesCount(); ++r )
+				for ( std::size_t tb = 0; tb < direction.tables.size(); ++tb )
+				{
+					weights.clear();
+					content->species()[ r ].temperature->tableWeights( x, *direction.tables[ tb ], 1.0, 0.0, weights );
+					for ( std::size_t w = 0; w < weights.size(); ++w )
+						dT[ r ] += weights[ w ].value*direction.tableDirection[ offsets[ tb ] + weights[ w ].entry ];
+				}
+			system.momentWeightsAt( x, value.data(), slope.data() );
+			double const r2 = p.radius*p.radius;
+			for ( std::size_t t = 0; t < system.speciesCount(); ++t )
+			{
+				double change = 0.0;
+				for ( std::size_t r = 0; r < system.speciesCount(); ++r )
+					change += reading.dAdT[ t ][ r ]*dT[ r ];
+				if ( change == 0.0 )
+					continue;
+				double const w = p.weight*twoPi*p.radius*std::exp( reading.a[ t ] )*change;
+				for ( std::size_t m = 0; m < count; ++m )
+				{
+					dMu[ ( 2*t )*count + m ] += w*value[ m ];
+					dMu[ ( 2*t + 1 )*count + m ] += w*r2*value[ m ];
+				}
+			}
+		}
+		std::size_t const moments = system.moments();
+		for ( std::size_t j = 0; j < k; ++j )
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+				dRows[ j ] += step.rowsOfMoments[ j*moments + mm ]*dMu[ mm ];
+		return dRows;
+	}
+
+	std::vector<double> GradShafranovSolver::contentParameterChain( mfem::Vector const &state,
+	                                                                ContentStep const &step,
+	                                                                ContentDirection const &direction )
+	{
+		return contentChain( step, contentInputRows( state, step, direction ) );
+	}
+
+	void GradShafranovSolver::applyContentDirection( mfem::Vector const &state, ContentDirection const &direction,
+	                                                 mfem::Vector &out )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: no content system" );
+		std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+		out.SetSize( state.Size() );
+		out = 0.0;
+		std::vector<mfem::Vector *> one{ &out };
+
+		// The tables' direct part, the unknowns held: dR/dT's own columns.
+		if ( !direction.tables.empty() )
+		{
+			requireTableDerivative( "applyContentDirection" );
+			std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+			if ( direction.tableDirection.size() != offsets.back() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::applyContentDirection: the tables' "
+				                             "direction is not their entries' count" );
+			if ( !addTableColumns( state, direction.tables, offsets, { direction.tableDirection }, one ) )
+				throw std::logic_error( "meq::GradShafranovSolver::applyContentDirection: the source refused its "
+				                        "table derivatives" );
+		}
+
+		// The unknowns' chain, C du.
+		std::vector<double> const du = contentParameterChain( state, *step, direction );
+		for ( std::size_t i = 0; i < du.size(); ++i )
+			if ( du[ i ] != 0.0 )
+				out.Add( du[ i ], step->columns[ i ] );
+	}
+
+	std::vector<double> GradShafranovSolver::contentEntriesDirection( mfem::Vector const &state,
+	                                                                  mfem::Vector const &dx, double dAxis,
+	                                                                  double dBoundary,
+	                                                                  std::vector<double> const &dKnots,
+	                                                                  ContentDirection const &direction )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentEntriesDirection: no content system" );
+		if ( dx.Size() != state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentEntriesDirection: the state direction is "
+			                             "not state-sized" );
+		std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+		// du = -A^-1 ( B dx + the borders' + the inputs' ).
+		std::vector<double> dRows( step->size, 0.0 );
+		for ( std::size_t j = 0; j < step->size; ++j )
+			dRows[ j ] = dot( step->rows[ j ], dx ) + step->againstAxis[ j ]*dAxis
+			             + step->againstBoundary[ j ]*dBoundary;
+		if ( !dKnots.empty() )
+		{
+			if ( dKnots.size() != step->againstKnot.size() )
+				throw std::invalid_argument( "meq::GradShafranovSolver::contentEntriesDirection: "
+				                             + std::to_string( dKnots.size() ) + " gauge knots' motion, where the "
+				                             "solve has " + std::to_string( step->againstKnot.size() ) );
+			for ( std::size_t q = 0; q < dKnots.size(); ++q )
+				for ( std::size_t j = 0; j < step->size; ++j )
+					dRows[ j ] += step->againstKnot[ q ][ j ]*dKnots[ q ];
+		}
+		std::vector<double> const inputs = contentInputRows( state, *step, direction );
+		for ( std::size_t j = 0; j < step->size; ++j )
+			dRows[ j ] += inputs[ j ];
+		return contentChain( *step, dRows );
+	}
+
+	GradShafranovSolver::ContentProfiles GradShafranovSolver::contentUnknownProfiles(
+		std::vector<double> const &unknowns ) const
+	{
+		if ( !contentSystemValue )
+			throw std::logic_error( "meq::GradShafranovSolver::contentUnknownProfiles: no content system" );
+		ContentProfiles out;
+		for ( std::size_t b = 0; b < contentSystemValue->ions().size(); ++b )
+			out.prefactors.push_back( contentSystemValue->prefactor( b, unknowns ) );
+		out.rotation = contentSystemValue->rotation( unknowns );
+		return out;
+	}
+
+	GradShafranovSolver::SourceMotion GradShafranovSolver::inputSourceMotion(
+		ContentDirection const &direction, std::vector<double> const &unknownsDirection ) const
+	{
+		if ( !reactionStabilization )
+			return {};
+		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		Source const *const source = nonlinearSource;
+		ContentSource const *const content = contentSource();
+		std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
+		if ( direction.tableDirection.size() != offsets.back() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::inputSourceMotion: the tables' direction is not "
+			                             "their entries' count" );
+		bool const unknownsMove = std::any_of( unknownsDirection.begin(), unknownsDirection.end(),
+		                                       []( double d ) { return d != 0.0; } );
+		if ( unknownsMove && content == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::inputSourceMotion: the unknowns are a content "
+			                        "source's, and this solver has none" );
+		ContentProfiles const du = unknownsMove ? contentUnknownProfiles( unknownsDirection ) : ContentProfiles{};
+		std::vector<SplineProfile const *> const tables = direction.tables;
+		std::vector<double> const tableDirection = direction.tableDirection;
+		return [ source, content, faceCut, offsets, tables, tableDirection, du ]( double radius, double z, double psi )
+		{
+			double out = 0.0;
+			if ( !tables.empty() )
+			{
+				thread_local std::vector<TableDerivative> local;
+				bool const answered = faceCut
+					? source->tableDerivativesOfDFdPsiInsidePlasma( radius, z, psi, tables, local )
+					: source->tableDerivativesOfDFdPsi( radius, z, psi, tables, local );
+				if ( !answered )
+					throw std::logic_error( "meq::GradShafranovSolver::inputSourceMotion: the source gives no "
+					                        "Source::tableDerivativesOfDFdPsi()" );
+				for ( TableDerivative const &one : local )
+					out += one.value*tableDirection[ offsets[ one.table ] + one.entry ];
+			}
+			// The unknowns: the inside value where the cut rule applies, gated
+			// by the support where it does not.
+			if ( !du.rotation || ( !faceCut && !content->insidePlasma( radius, z, psi ) ) )
+				return out;
+			double const span = content->normalisation() - content->boundaryNormalisation();
+			double const x = ( psi - content->boundaryNormalisation() )/span;
+			std::array<double, 3*maxSpecies> dN{};
+			std::array<double, 3> dOmega{};
+			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
+			for ( std::size_t b = 0; b < du.prefactors.size(); ++b )
+				out += dN[ 3*b ]*( *du.prefactors[ b ] )( x ) + dN[ 3*b + 1 ]*du.prefactors[ b ]->prime( x )
+				       + dN[ 3*b + 2 ]*du.prefactors[ b ]->doublePrime( x );
+			out += dOmega[ 0 ]*( *du.rotation )( x ) + dOmega[ 1 ]*du.rotation->prime( x )
+			       + dOmega[ 2 ]*du.rotation->doublePrime( x );
+			return out;
+		};
+	}
+
+	void GradShafranovSolver::factorBorderedStep( ContentStep &step )
+	{
+		// The Schur complement A - B J^-1 C on the unknowns.
+		std::size_t const k = step.size;
+		step.small.assign( k*k, 0.0 );
+		for ( std::size_t c = 0; c < k; ++c )
+			for ( std::size_t j = 0; j < k; ++j )
+				step.small[ j*k + c ] = step.fullMatrix[ j*k + c ] - dot( step.rows[ j ], step.solved[ c ] );
+		luFactor( step.small, k, step.smallPivot, "the content rows' Schur complement A - B J^-1 C" );
+	}
+
+	void GradShafranovSolver::correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
+	                                           std::vector<double> &n ) const
+	{
+		// [ J C; B A ][ y; n ] = [ J z; g ]: n = S^-1 ( g - B z ), y = z - J^-1 C n.
+		std::size_t const k = step.size;
+		countedHostReadWrite( z, __LINE__ );
+		std::vector<double> rhs( k, 0.0 );
+		for ( std::size_t j = 0; j < k; ++j )
+			rhs[ j ] = ( g.empty() ? 0.0 : g[ j ] ) - dot( step.rows[ j ], z );
+		n = luSolve( step.small, step.smallPivot, rhs );
+		for ( std::size_t c = 0; c < k; ++c )
+		{
+			if ( n[ c ] == 0.0 )
+				continue;
+			mfem::Vector const &y = step.solved[ c ];
+			for ( int i = 0; i < z.Size(); ++i )
+				z( i ) -= static_cast<mfem::real_t>( n[ c ]*y( i ) );
+		}
+	}
+
+	void GradShafranovSolver::luFactorDense( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot )
+	{
+		luFactor( a, n, pivot, "a dense border system" );
+	}
+
+	std::vector<double> GradShafranovSolver::luSolveDense( std::vector<double> const &lu,
+	                                                       std::vector<std::size_t> const &pivot,
+	                                                       std::vector<double> const &b )
+	{
+		return luSolve( lu, pivot, b );
+	}
+}

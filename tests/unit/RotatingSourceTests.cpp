@@ -2641,6 +2641,629 @@ BOOST_AUTO_TEST_CASE( theSlopesInRadiusAndZAreFsDerivatives )
 }
 
 /*
+ * dF/d( TABLE ENTRY ), MANTA-EQUILIBRIUM-PLAN.md section 4.2, POINTWISE.
+ *
+ * profileDerivatives() is a forward-mode pass through the same closure code
+ * f() runs, so the thing to rule out is that the dual instantiation and the
+ * double one have parted -- a seed on the wrong slot, a tangent dropped where
+ * a branch reads the value, the root's implicit tangent with the wrong sign.
+ * Each is checked against a central difference of f() itself: per profile,
+ * by adding a + b( x - x0 ) to one profile and nothing else, which moves its
+ * value at x0 by a and its slope by b; and per table entry, by rebuilding the
+ * source on a table with that one entry moved -- which is the quantity the
+ * solver assembles, the neutralising density following its parts.
+ */
+namespace
+{
+	/// @a base plus a + b( x - x0 ).
+	class ShiftedProfile : public meq::Profile
+	{
+		public:
+			ShiftedProfile( std::shared_ptr<meq::Profile const> baseIn, double aIn, double bIn, double x0In )
+				: base( std::move( baseIn ) ), a( aIn ), b( bIn ), x0( x0In ) {}
+			double operator()( double x ) const override { return ( *base )( x ) + a + b*( x - x0 ); }
+			double prime( double x ) const override { return base->prime( x ) + b; }
+			double doublePrime( double x ) const override { return base->doublePrime( x ); }
+		private:
+			std::shared_ptr<meq::Profile const> base;
+			double a, b, x0;
+	};
+
+	std::shared_ptr<meq::SplineProfile const> sampled( std::function<double( double )> f,
+	                                                   std::function<double( double )> fPrime )
+	{
+		return std::make_shared<meq::SplineProfile const>( f, fPrime, 5 );
+	}
+
+	/// The tables of a rotating source in normalised units, in the order
+	/// tableSource() reads them: every temperature, then every density but
+	/// the neutralising (last) species', then omega and g g'.
+	std::vector<std::shared_ptr<meq::SplineProfile const>> rotatingTables( std::size_t species )
+	{
+		std::vector<std::shared_ptr<meq::SplineProfile const>> tables;
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			double const t0 = 0.5 + 0.1*s, t1 = 0.3 - 0.05*s;
+			tables.push_back( sampled( [ = ]( double x ) { return t0*( 1.0 + t1*x*x ); },
+			                           [ = ]( double x ) { return 2.0*t0*t1*x; } ) );
+		}
+		for ( std::size_t s = 0; s + 1 < species; ++s )
+		{
+			double const n0 = 0.1/( 1.0 + s ), n1 = 1.0 - 0.3*s;
+			tables.push_back( sampled( [ = ]( double x ) { return n0*( 1.0 + n1*x + 0.2*x*x ); },
+			                           [ = ]( double x ) { return n0*( n1 + 0.4*x ); } ) );
+		}
+		tables.push_back( sampled( []( double x ) { return 1.2*( 1.0 + 0.2*x ); },
+		                           []( double ) { return 0.24; } ) );
+		tables.push_back( sampled( []( double x ) { return 0.05*( 1.0 - 0.3*x ); },
+		                           []( double ) { return -0.015; } ) );
+		return tables;
+	}
+
+	std::vector<meq::Species> tableSpecies( std::vector<std::shared_ptr<meq::Profile const>> const &tables,
+	                                        std::size_t count )
+	{
+		// Ions of charge +1, +6 ... and electrons last, neutralising.
+		std::vector<meq::Species> species( count );
+		for ( std::size_t s = 0; s < count; ++s )
+		{
+			bool const electron = s + 1 == count;
+			species[ s ].mass = electron ? 1.0e-4 : ( s == 0 ? 1.0 : 6.0 );
+			species[ s ].charge = electron ? -1.0 : ( s == 0 ? 1.0 : 6.0 );
+			species[ s ].temperature = tables[ s ];
+			if ( !electron )
+				species[ s ].density = tables[ count + s ];
+		}
+		species[ count - 1 ].density = meq::neutralisingDensity( species, count - 1 );
+		return species;
+	}
+
+	std::shared_ptr<meq::RotatingSource> tableSource( std::vector<std::shared_ptr<meq::Profile const>> const &tables,
+	                                                  std::size_t count, meq::RotatingSource::Closure closure )
+	{
+		return std::make_shared<meq::RotatingSource>( tableSpecies( tables, count ),
+			tables[ 2*count - 1 ], tables[ 2*count ], 1.0, 1.0, closure );
+	}
+
+	std::vector<std::shared_ptr<meq::Profile const>> asProfiles(
+		std::vector<std::shared_ptr<meq::SplineProfile const>> const &tables )
+	{
+		return std::vector<std::shared_ptr<meq::Profile const>>( tables.begin(), tables.end() );
+	}
+
+	struct ClosureCase
+	{
+		char const *name;
+		std::size_t species;
+		meq::RotatingSource::Closure closure;
+	};
+
+	std::vector<ClosureCase> const closureCases = {
+		{ "closed form", 2, meq::RotatingSource::Closure::ClosedForm },
+		{ "root find, two species", 2, meq::RotatingSource::Closure::RootFind },
+		{ "root find, three species", 3, meq::RotatingSource::Closure::RootFind } };
+}
+
+BOOST_AUTO_TEST_SUITE( table_derivative )
+
+BOOST_AUTO_TEST_CASE( eachProfilesValueAndSlopeDerivativeIsTheDifferenceOfF )
+{
+	double worst = 0.0;
+	for ( ClosureCase const &c : closureCases )
+	{
+		auto const tables = asProfiles( rotatingTables( c.species ) );
+		auto const source = tableSource( tables, c.species, c.closure );
+		for ( double radius : { 0.7, 1.3, 1.9 } )
+			for ( double x : { 0.05, 0.37, 0.8 } )
+			{
+				meq::RotatingSource::ProfileSensitivity const d = source->profileDerivatives( radius, x );
+				// Temperatures (every species), omega and g g' each moved alone;
+				// a density alone would break the neutrality the source refuses,
+				// so densities are the table case's below.
+				std::vector<std::size_t> moved;
+				for ( std::size_t s = 0; s < c.species; ++s )
+					moved.push_back( s );
+				moved.push_back( 2*c.species - 1 );
+				moved.push_back( 2*c.species );
+				for ( std::size_t which : moved )
+					for ( int level : { 0, 1 } )
+					{
+						double const h = 1.0e-6;
+						auto shifted = [ & ]( double sign )
+						{
+							auto copy = tables;
+							copy[ which ] = std::make_shared<ShiftedProfile const>(
+								tables[ which ], level == 0 ? sign*h : 0.0, level == 1 ? sign*h : 0.0, x );
+							return tableSource( copy, c.species, c.closure )->f( radius, 0.0, x );
+						};
+						double const difference = ( shifted( 1.0 ) - shifted( -1.0 ) )/( 2.0*h );
+						double analytic = 0.0;
+						if ( which < c.species )
+							analytic = level == 0 ? d.temperatureValue[ which ] : d.temperatureSlope[ which ];
+						else if ( which == 2*c.species - 1 )
+							analytic = level == 0 ? d.omegaValue : d.omegaSlope;
+						else
+							analytic = level == 0 ? d.ggPrimeValue : 0.0;
+						double const error = std::abs( difference - analytic )/( std::abs( analytic ) + 1.0e-3 );
+						worst = std::max( worst, error );
+						BOOST_TEST( error < 1.0e-7, c.name << ", profile " << which << ( level ? " slope" : " value" )
+						            << " at R = " << radius << ", x = " << x << ": " << analytic
+						            << " against a difference of " << difference );
+					}
+			}
+	}
+	std::printf( "  profileDerivatives() against differences of f(): worst %.2e relative\n", worst );
+}
+
+BOOST_AUTO_TEST_CASE( eachTableEntrysDerivativeIsTheDifferenceOfF )
+{
+	double worst = 0.0;
+	for ( ClosureCase const &c : closureCases )
+		for ( bool normalised : { false, true } )
+		{
+			auto const tables = rotatingTables( c.species );
+			auto build = [ & ]( std::vector<std::shared_ptr<meq::SplineProfile const>> const &held )
+				-> std::shared_ptr<meq::Source>
+			{
+				auto const profiles = asProfiles( held );
+				if ( !normalised )
+					return tableSource( profiles, c.species, c.closure );
+				auto source = std::make_shared<meq::NormalisedRotatingSource>(
+					tableSpecies( profiles, c.species ), profiles[ 2*c.species - 1 ],
+					profiles[ 2*c.species ], 1.0, 0.4, 1.0, c.closure );
+				source->setNormalisation( 0.4, -0.05 );
+				source->setCurrentScale( 1.7 );
+				return source;
+			};
+			auto const source = build( tables );
+
+			std::vector<meq::SplineProfile const *> listed;
+			source->profileTables( listed );
+			std::vector<meq::SplineProfile const *> handed;
+			for ( auto const &table : tables )
+				handed.push_back( table.get() );
+			// Every table is listed; the ion density twice, once through the
+			// neutralising combination.
+			for ( auto const *table : handed )
+				BOOST_TEST( std::count( listed.begin(), listed.end(), table ) >= 1 );
+
+			for ( double radius : { 0.7, 1.9 } )
+				for ( double psi : { 0.02, 0.17, 0.33 } )
+				{
+					std::vector<meq::TableDerivative> out;
+					BOOST_REQUIRE( source->tableDerivatives( radius, 0.0, psi, handed, out ) );
+					for ( std::size_t t = 0; t < tables.size(); ++t )
+						for ( std::size_t e = 0; e < tables[ t ]->entryCount(); ++e )
+						{
+							double analytic = 0.0;
+							for ( meq::TableDerivative const &one : out )
+								if ( one.table == t && one.entry == e )
+									analytic += one.value;
+							std::vector<double> const entries = tables[ t ]->entries();
+							/*
+							 * THE ROOT FIND STOPS AT A RELATIVE 1e-14 OF THE SUM
+							 * IT CANCELS, so f() carries that noise and a
+							 * difference at 1e-6 reads it back: measured, 3.5e-07
+							 * relative on the three-species case, and at 1e-4 the
+							 * truncation reads 2.1e-06 where carbon's exponent is
+							 * steep. The analytic side has neither -- the dual is
+							 * the root's own implicit tangent -- so the control
+							 * there is Richardson's, ( 4 D( h/2 ) - D( h ) )/3,
+							 * at 1e-4: h^4 truncation under a noise of 1e-10.
+							 */
+							bool const rootFind = c.closure == meq::RotatingSource::Closure::RootFind;
+							double const h = ( rootFind ? 1.0e-4 : 1.0e-6 )*( 1.0 + std::abs( entries[ e ] ) );
+							auto moved = [ & ]( double by )
+							{
+								std::vector<double> shifted = entries;
+								shifted[ e ] += by;
+								auto copy = tables;
+								copy[ t ] = tables[ t ]->withEntries( shifted );
+								return build( copy )->f( radius, 0.0, psi );
+							};
+							auto central = [ & ]( double step )
+							{
+								return ( moved( step ) - moved( -step ) )/( 2.0*step );
+							};
+							double const difference = rootFind
+								? ( 4.0*central( h/2.0 ) - central( h ) )/3.0
+								: central( h );
+							double const error = std::abs( difference - analytic )
+							                     /( std::abs( analytic ) + 1.0e-3 );
+							worst = std::max( worst, error );
+							BOOST_TEST( error < 1.0e-7, c.name << ( normalised ? ", normalised" : "" )
+							            << ", table " << t << " entry " << e << " at R = " << radius
+							            << ", psi = " << psi << ": " << analytic
+							            << " against a difference of " << difference );
+						}
+				}
+		}
+	std::printf( "  tableDerivatives() against differences of f(): worst %.2e relative\n", worst );
+}
+
+/*
+ * OUTSIDE THE PLASMA THE DERIVATIVE IS ZERO EXACTLY, as F is: the support's
+ * gate reads psi and the labels, which a table does not move.
+ */
+BOOST_AUTO_TEST_CASE( tableDerivativesVanishOutsideTheSupport )
+{
+	auto const tables = rotatingTables( 2 );
+	auto const profiles = asProfiles( tables );
+	meq::NormalisedRotatingSource source( tableSpecies( profiles, 2 ), profiles[ 3 ], profiles[ 4 ],
+	                                      1.0, 0.4, 1.0 );
+	source.setPlasmaSupport( true );
+	std::vector<meq::SplineProfile const *> handed;
+	for ( auto const &table : tables )
+		handed.push_back( table.get() );
+	std::vector<meq::TableDerivative> out;
+	BOOST_REQUIRE( source.tableDerivatives( 1.2, 0.0, -0.01, handed, out ) );
+	BOOST_TEST( out.empty() );
+	BOOST_REQUIRE( source.tableDerivatives( 1.2, 0.0, 0.01, handed, out ) );
+	BOOST_TEST( !out.empty() );
+}
+
+/*
+ * EVERY DENSITY ZERO AT ONCE, the closure's label limit
+ * (theClosureTakesItsLimitWhereEveryDensityVanishes' profiles): the dual
+ * pass takes it on its own samples, each leading coefficient carrying the
+ * tangent of the entry it is. At a first-order zero the closure is the root
+ * for the densities' slopes, and F is smooth in a slope moved with the
+ * values left at zero -- the one direction it is differentiable in there, a
+ * moved value or a slope at a higher-order zero changing the limit's
+ * direction -- so densitySlope is checked against a central difference of
+ * f() in it, the neutralising density following. At every order the pass is
+ * finite, where without the limit it is 0/0.
+ */
+BOOST_AUTO_TEST_CASE( theDualPassTakesTheLabelLimit )
+{
+	for ( int side : { 0, 1 } )
+	for ( int q : { 1, 2, 3 } )
+	{
+		double const sign = side == 0 ? 1.0 : -1.0;
+		auto power = [ q, side, sign ]( double c, double a )
+		{
+			auto u = [ side ]( double psi ) { return side == 0 ? psi : 1.0 - psi; };
+			return analytic(
+				[ = ]( double psi ) { return c*std::pow( u( psi ), q )*( 1.0 + a*u( psi ) ); },
+				[ = ]( double psi )
+				{ return sign*c*( q*std::pow( u( psi ), q - 1 )*( 1.0 + a*u( psi ) ) + a*std::pow( u( psi ), q ) ); },
+				[ = ]( double psi )
+				{
+					double const x = u( psi );
+					return c*( q*( q - 1.0 )*( q >= 2 ? std::pow( x, q - 2 ) : 0.0 )*( 1.0 + a*x )
+					           + 2.0*q*a*std::pow( x, q - 1 ) );
+				} );
+		};
+		double const label = side;
+		std::array<double, 2> const scale{ 4.0e19, 2.0e18 };
+		std::array<std::shared_ptr<meq::Profile const>, 2> const ion{ power( scale[ 0 ], 0.7 ),
+		                                                                power( scale[ 1 ], -0.4 ) };
+		// The source with ion @a moved's slope at the label moved by b.
+		auto make = [ & ]( std::size_t moved, double b )
+		{
+			std::vector<meq::Species> species( 3 );
+			species[ 0 ].mass = deuteronMass;
+			species[ 0 ].charge = 1.0;
+			species[ 0 ].temperature = ionTemperatureProfile();
+			species[ 1 ].mass = 6.0*deuteronMass;
+			species[ 1 ].charge = 6.0;
+			species[ 1 ].temperature = analytic( carbonTemperature, carbonTemperaturePrime, carbonTemperatureDoublePrime );
+			for ( std::size_t s = 0; s < 2; ++s )
+				species[ s ].density = s == moved ? std::make_shared<ShiftedProfile const>( ion[ s ], 0.0, b, label )
+				                                  : ion[ s ];
+			species[ 2 ].mass = electronMass;
+			species[ 2 ].charge = -1.0;
+			species[ 2 ].temperature = electronTemperatureProfile();
+			species[ 2 ].density = meq::neutralisingDensity( species, 2 );
+			return meq::RotatingSource( species, rotationProfile(), ggPrimeProfile(), referenceRadius );
+		};
+		meq::RotatingSource const source = make( 2, 0.0 );
+		for ( double radius : testRadii )
+		{
+			meq::RotatingSource::ProfileSensitivity const d = source.profileDerivatives( radius, label );
+			for ( std::size_t s = 0; s < 3; ++s )
+				BOOST_TEST_REQUIRE( ( std::isfinite( d.densityValue[ s ] ) && std::isfinite( d.densitySlope[ s ] )
+				                      && std::isfinite( d.temperatureValue[ s ] )
+				                      && std::isfinite( d.temperatureSlope[ s ] ) ),
+					"label " << label << ", q = " << q << ", R = " << radius << ", species " << s );
+			BOOST_TEST_REQUIRE( ( std::isfinite( d.omegaValue ) && std::isfinite( d.omegaSlope ) ) );
+			if ( q != 1 )
+				continue;
+			for ( std::size_t s = 0; s < 2; ++s )
+			{
+				// The electrons' density is Sum_i Z_i n_i, so its slope moves by Z_s b.
+				double const z = s == 0 ? 1.0 : 6.0;
+				double const dual = d.densitySlope[ s ] + z*d.densitySlope[ 2 ];
+				double const b = 1.0e-4*scale[ s ];
+				double const difference = ( make( s, b ).f( radius, 0.0, label )
+				                            - make( s, -b ).f( radius, 0.0, label ) )/( 2.0*b );
+				double const plasma = std::fabs( source.f( radius, 0.0, label ) - ( *ggPrimeProfile() )( label ) );
+				BOOST_TEST( std::fabs( dual - difference )*scale[ s ] <= 1.0e-6*plasma,
+					"label " << label << ", R = " << radius << ", ion " << s << ": dF/dn_s' " << dual
+					<< " against a difference of " << difference << ", F's plasma part " << plasma );
+			}
+		}
+	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+/*
+ * dF/dpsi's OWN DERIVATIVES, the second level: d2FdPsi2(), the slope of the
+ * reaction a following tau reads, and what that tau's face term reads of each
+ * border's column -- tableDerivativesOfDFdPsi(), normalisationDerivativesOfDFdPsi()
+ * and crossingDerivativesOfDFdPsi(). Each by a forward-mode pass through
+ * dFdPsi()'s own closure (dFdPsiDual()), so what is ruled out is a seed on the
+ * wrong slot, a level dropped, the root's implicit tangent wrong. Each against
+ * a ladder of fourth-order differences in psi (tests/unit/SlopeLadder.hpp) of
+ * the integrand it is the slope of, by the symmetry of the mixed derivative:
+ * dFdPsi(), every entry of tableDerivatives(), normalisationDerivatives(), and
+ * knot k's gauge column ( dF/dW phi_k + dF/dW' phi_k' ) as the solver composes
+ * it from a CardinalSpline. On spline tables (thirdPrime() piecewise
+ * constant) at points away from every knot; both closures, two and three
+ * species, a fixed radius and the midplane gauge through crossingThroughKnots(),
+ * unnormalised and normalised with a boundary flux and a current scale.
+ */
+BOOST_AUTO_TEST_SUITE( dfdpsi_derivatives )
+
+namespace
+{
+	std::vector<double> const gaugeCrossings{ 1.5, 1.42, 1.3, 1.16, 1.05, 0.98 };
+
+	struct SecondLevelCase
+	{
+		std::string name;
+		std::vector<std::shared_ptr<meq::SplineProfile const>> tables;
+		std::shared_ptr<meq::Source> source;
+		meq::NormalisedSource *normalised = nullptr;
+		meq::RotatingSource const *plain = nullptr;
+		std::shared_ptr<meq::CardinalSpline const> basis;
+		double boundary = 0.0, span = 1.0;
+	};
+
+	std::vector<SecondLevelCase> secondLevelCases()
+	{
+		std::vector<SecondLevelCase> out;
+		for ( ClosureCase const &c : closureCases )
+			for ( bool midplane : { false, true } )
+				for ( bool normalised : { false, true } )
+				{
+					SecondLevelCase one;
+					one.name = std::string( c.name ) + ( midplane ? ", midplane" : ", fixed radius" )
+					           + ( normalised ? ", normalised" : "" );
+					one.tables = rotatingTables( c.species );
+					auto const profiles = asProfiles( one.tables );
+					auto const gauge = midplane ? meq::RotatingSource::Gauge::Midplane
+					                            : meq::RotatingSource::Gauge::FixedRadius;
+					double const reference = midplane ? 0.0 : 1.0;
+					if ( midplane )
+						one.basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, gaugeCrossings.size() );
+					auto const crossing = midplane ? meq::crossingThroughKnots( one.basis, gaugeCrossings ) : nullptr;
+					if ( normalised )
+					{
+						auto source = std::make_shared<meq::NormalisedRotatingSource>(
+							tableSpecies( profiles, c.species ), profiles[ 2*c.species - 1 ], profiles[ 2*c.species ],
+							reference, 0.4, 1.0, c.closure, gauge );
+						source->setNormalisation( 0.4, -0.05 );
+						source->setCurrentScale( 1.7 );
+						source->setPlasmaSupport( true );
+						if ( crossing )
+							source->setMidplaneCrossing( crossing );
+						one.normalised = source.get();
+						one.boundary = -0.05;
+						one.span = 0.45;
+						one.source = source;
+					}
+					else
+					{
+						auto source = std::make_shared<meq::RotatingSource>( tableSpecies( profiles, c.species ),
+							profiles[ 2*c.species - 1 ], profiles[ 2*c.species ], reference, 1.0, c.closure, gauge );
+						if ( crossing )
+							source->setMidplaneCrossing( crossing );
+						one.plain = source.get();
+						one.source = source;
+					}
+					out.push_back( std::move( one ) );
+				}
+		return out;
+	}
+
+	/// The summed entry ( t, e ) of @a out.
+	double entryOf( std::vector<meq::TableDerivative> const &out, std::size_t t, std::size_t e )
+	{
+		double sum = 0.0;
+		for ( meq::TableDerivative const &one : out )
+			if ( one.table == t && one.entry == e )
+				sum += one.value;
+		return sum;
+	}
+
+	/// Worst miss over spread, and whether every check held.
+	struct LadderTally
+	{
+		double worst = 0.0;
+		bool held = true;
+		void add( meq::tests::SlopeMiss const &r )
+		{
+			worst = std::max( worst, r.spread > 0.0 ? r.miss/r.spread : ( r.miss > 0.0 ? 1.0e300 : 0.0 ) );
+			held = held && r.miss <= r.spread;
+		}
+	};
+
+	/// Psi away from the tables' and the crossing's knots, 0.2 apart.
+	std::vector<double> const ladderPoints{ 0.1, 0.3, 0.5, 0.7, 0.9 };
+	std::vector<double> const ladderRadii{ 0.7, 1.3, 1.9 };
+
+	/*
+	 * THE LADDER'S SCALE, four spans: these tables are quadratics over the
+	 * span, so F varies on a length longer than it, and at one span the
+	 * coarse rung's truncation falls under the closure's own rounding of a
+	 * few ulps per evaluation -- MEASURED at R = 0.7, Psi = 0.5 on the fixed
+	 * radius: the rungs scatter +-1.2e-13 about d2F/dpsi2 = 0.105 for h from
+	 * 1e-4 to 2e-3, and the h^4 truncation reads 1.1e-12 at 4e-3 and 1.8e-11
+	 * at 8e-3, so the ladder read the floor. At four spans the truncation
+	 * carries the spread, as SlopeLadder.hpp's rule intends; the coarse
+	 * rung's reach, 4 h = 0.02 of the span, stays clear of every knot.
+	 */
+	double const ladderScale = 4.0;
+}
+
+BOOST_AUTO_TEST_CASE( theSecondDerivativeInPsiIsDFdPsisSlope )
+{
+	std::printf( "\n  dF/dpsi's DERIVATIVES AGAINST LADDERS IN psi (worst miss/spread)\n" );
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		LadderTally tally;
+		for ( double radius : ladderRadii )
+			for ( double x : ladderPoints )
+			{
+				double const psi = c.boundary + x*c.span;
+				double exact = 0.0;
+				BOOST_TEST_REQUIRE( c.source->d2FdPsi2( radius, 0.0, psi, exact ) );
+				meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+					[ & ]( double d ) { return c.source->dFdPsi( radius, 0.0, psi + d ); }, ladderScale*c.span );
+				tally.add( r );
+				BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d2F/dpsi2 at R = " << radius << ", psi = " << psi
+				                     << " is " << exact << ", " << r.miss << " from the ladder against its spread "
+				                     << r.spread );
+			}
+		std::printf( "    %-44s d2F/dpsi2 %.2e\n", c.name.c_str(), tally.worst );
+	}
+	std::fflush( stdout );
+}
+
+BOOST_AUTO_TEST_CASE( theTableDerivativesOfDFdPsiAreTheTableColumnsSlope )
+{
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		std::vector<meq::SplineProfile const *> handed;
+		for ( auto const &table : c.tables )
+			handed.push_back( table.get() );
+		LadderTally tally;
+		for ( double radius : { 0.7, 1.9 } )
+			for ( double x : { 0.1, 0.5, 0.9 } )
+			{
+				double const psi = c.boundary + x*c.span;
+				std::vector<meq::TableDerivative> slope;
+				BOOST_TEST_REQUIRE( c.source->tableDerivativesOfDFdPsi( radius, 0.0, psi, handed, slope ) );
+				for ( std::size_t t = 0; t < c.tables.size(); ++t )
+					for ( std::size_t e = 0; e < c.tables[ t ]->entryCount(); ++e )
+					{
+						double const exact = entryOf( slope, t, e );
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+							[ & ]( double d )
+							{
+								std::vector<meq::TableDerivative> out;
+								c.source->tableDerivatives( radius, 0.0, psi + d, handed, out );
+								return entryOf( out, t, e );
+							}, ladderScale*c.span );
+						tally.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d( dF/dpsi )/dT, table " << t << " entry "
+						                     << e << " at R = " << radius << ", psi = " << psi << " is " << exact
+						                     << ", " << r.miss << " from the ladder against its spread " << r.spread );
+					}
+			}
+		std::printf( "    %-44s d( dF/dpsi )/dT %.2e\n", c.name.c_str(), tally.worst );
+	}
+	std::fflush( stdout );
+}
+
+BOOST_AUTO_TEST_CASE( theLabelsAndTheGaugesDerivativesOfDFdPsiAreTheirColumnsSlopes )
+{
+	for ( SecondLevelCase const &c : secondLevelCases() )
+	{
+		LadderTally labels, gauge;
+		std::size_t const knots = gaugeCrossings.size();
+		std::vector<double> phi( knots ), phiPrime( knots ), phiCurvature( knots );
+		for ( double radius : ladderRadii )
+			for ( double x : ladderPoints )
+			{
+				double const psi = c.boundary + x*c.span;
+				if ( c.normalised )
+				{
+					double dAxis = 0.0, dBoundary = 0.0;
+					BOOST_TEST_REQUIRE( c.normalised->normalisationDerivativesOfDFdPsi( radius, 0.0, psi, dAxis,
+					                                                                     dBoundary ) );
+					for ( bool axis : { true, false } )
+					{
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( axis ? dAxis : dBoundary,
+							[ & ]( double d )
+							{
+								double a = 0.0, b = 0.0;
+								c.normalised->normalisationDerivatives( radius, 0.0, psi + d, a, b );
+								return axis ? a : b;
+							}, ladderScale*c.span );
+						labels.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d( dF/dpsi )/d"
+						                     << ( axis ? "psi_ax" : "psi_bnd" ) << " at R = " << radius << ", psi = "
+						                     << psi << ", " << r.miss << " from the ladder against its spread "
+						                     << r.spread );
+					}
+				}
+				if ( !c.basis )
+					continue;
+				// Knot k's column as the solver composes it, at Psi( psi ).
+				double dW = 0.0, dWPrime = 0.0, dWDouble = 0.0;
+				if ( c.normalised )
+					BOOST_TEST_REQUIRE( c.normalised->crossingDerivativesOfDFdPsi( radius, 0.0, psi, dW, dWPrime,
+					                                                               dWDouble ) );
+				else
+					c.plain->crossingDerivativesOfDFdPsi( radius, psi, dW, dWPrime, dWDouble );
+				c.basis->basis( x, phi.data(), phiPrime.data(), phiCurvature.data() );
+				for ( std::size_t k = 0; k < knots; ++k )
+				{
+					double const exact = dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDouble*phiCurvature[ k ];
+					meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+						[ & ]( double d )
+						{
+							double w = 0.0, wPrime = 0.0;
+							if ( c.normalised )
+								c.normalised->crossingDerivatives( radius, 0.0, psi + d, w, wPrime );
+							else
+								c.plain->crossingDerivatives( radius, psi + d, w, wPrime );
+							std::vector<double> p( knots ), q( knots );
+							c.basis->basis( ( psi + d - c.boundary )/c.span, p.data(), q.data(), nullptr );
+							return w*p[ k ] + wPrime*q[ k ];
+						}, ladderScale*c.span );
+					gauge.add( r );
+					BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": knot " << k << "'s d( dF/dpsi )/dW at R = "
+					                     << radius << ", psi = " << psi << " is " << exact << ", " << r.miss
+					                     << " from the ladder against its spread " << r.spread );
+				}
+			}
+		std::printf( "    %-44s labels %.2e, gauge %.2e\n", c.name.c_str(), labels.worst, gauge.worst );
+	}
+	std::fflush( stdout );
+}
+
+/*
+ * OUTSIDE THE PLASMA EVERY ONE IS ZERO, as F is; and a profile that gives no
+ * third derivative is refused by name where d2FdPsi2() reads it.
+ */
+BOOST_AUTO_TEST_CASE( theSecondLevelVanishesOutsideAndRefusesWhatItCannotRead )
+{
+	auto const tables = rotatingTables( 2 );
+	auto const profiles = asProfiles( tables );
+	meq::NormalisedRotatingSource source( tableSpecies( profiles, 2 ), profiles[ 3 ], profiles[ 4 ], 1.0, 0.4, 1.0 );
+	source.setPlasmaSupport( true );
+	std::vector<meq::SplineProfile const *> handed;
+	for ( auto const &table : tables )
+		handed.push_back( table.get() );
+	double d2 = 1.0, dAxis = 1.0, dBoundary = 1.0;
+	std::vector<meq::TableDerivative> out;
+	BOOST_TEST( source.d2FdPsi2( 1.2, 0.0, -0.01, d2 ) );
+	BOOST_TEST( source.normalisationDerivativesOfDFdPsi( 1.2, 0.0, -0.01, dAxis, dBoundary ) );
+	BOOST_TEST( source.tableDerivativesOfDFdPsi( 1.2, 0.0, -0.01, handed, out ) );
+	BOOST_TEST( ( d2 == 0.0 && dAxis == 0.0 && dBoundary == 0.0 && out.empty() ) );
+
+	// The closed-form test profiles here give no third derivative.
+	meq::RotatingSource const analyticSource = makeSource();
+	BOOST_CHECK_THROW( analyticSource.d2FdPsi2( 1.2, 0.0, 0.3, d2 ), std::logic_error );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+/*
  * ONE EVALUATION FOR F, dF/dpsi, ITS SLOPES AND ITS LABEL DERIVATIVES, AND
  * THE SAME DOUBLES AS THE SEPARATE CALLS. The cut rule reads all of them at
  * each inside point through NormalisedSource::evaluateInsidePlasma(); the
@@ -2749,3 +3372,4 @@ BOOST_AUTO_TEST_CASE( theSourcesOwnProfilesReadAllThreeLevelsAsTheirSeparateCall
 	BOOST_TEST( points > 600u );
 	BOOST_TEST( mismatches == 0u );
 }
+

@@ -134,17 +134,15 @@ BOOST_AUTO_TEST_CASE( eachSlotTakesItsKind )
 	BOOST_TEST( ( meq::bandEdgeKindOfSlot( "species.deuterium.Temperature" ) == meq::BandEdgeKind::Held ) );
 	BOOST_TEST( ( meq::bandEdgeKindOfSlot( "Omega" ) == meq::BandEdgeKind::Held ) );
 	// The quantities shaped in and not yet read: f_s vanishes with the
-	// density it carries, phi is held and may change sign.
+	// density it carries. No potential crosses the band: MEQ computes it.
 	BOOST_TEST( ( meq::bandEdgeKindOfSlot( "species.electron.Distribution" ) == meq::BandEdgeKind::Vanishing ) );
-	BOOST_TEST( ( meq::bandEdgeKindOfSlot( "Potential" ) == meq::BandEdgeKind::Held ) );
+	BOOST_CHECK_THROW( meq::bandEdgeKindOfSlot( "Potential" ), std::invalid_argument );
 	BOOST_TEST( meq::bandEdgeSignFree( "Omega" ) );
-	BOOST_TEST( meq::bandEdgeSignFree( "Potential" ) );
 	BOOST_TEST( !meq::bandEdgeSignFree( "species.electron.Temperature" ) );
 	BOOST_TEST( meq::bandEdgeSlotIsRead( "species.electron.Density" ) );
 	BOOST_TEST( meq::bandEdgeSlotIsRead( "species.electron.Temperature" ) );
 	BOOST_TEST( meq::bandEdgeSlotIsRead( "Omega" ) );
 	BOOST_TEST( !meq::bandEdgeSlotIsRead( "species.electron.Distribution" ) );
-	BOOST_TEST( !meq::bandEdgeSlotIsRead( "Potential" ) );
 	BOOST_CHECK_THROW( meq::bandEdgeKindOfSlot( "GGPrime" ), std::invalid_argument );
 	BOOST_CHECK_THROW( meq::bandEdgeKindOfSlot( "species..Density" ), std::invalid_argument );
 	BOOST_CHECK_THROW( meq::bandEdgeKindOfSlot( "Density" ), std::invalid_argument );
@@ -448,4 +446,77 @@ BOOST_AUTO_TEST_CASE( theOperatorRefusesWhatItCannotMap )
 	meq::BandProfile cold = b;
 	cold.value.front() = 0.0;
 	BOOST_CHECK_THROW( held.extend( cold ), std::invalid_argument );
+}
+
+/*
+ * THE HELD PROFILES' VANISHING ORDERS (BandEdgeOptions::slotOrders): a
+ * temperature or omega named with q vanishes as t^q -- the Vanishing kind at
+ * edge order q - 1, bit for bit -- and one not named is held; each kind's
+ * derivative is its map applied to the direction, against a central
+ * difference of the map along it, to round-off; an order on a density, or
+ * below one, is refused by name.
+ */
+BOOST_AUTO_TEST_CASE( aTemperatureOrOmegaVanishesAtItsOwnOrder )
+{
+	std::mt19937 random( 23 );
+	double const alpha = 0.08;
+	meq::BandProfile const b = band( alpha, 17, 1, random, 0.0 );
+	meq::BandProfile const d = band( alpha, 17, 1, random, 0.3 );
+	meq::BandEdgeOptions o = options( alpha, 2, 1 );
+	o.slotOrders[ "species.electron.Temperature" ] = 3;
+	o.slotOrders[ "Omega" ] = 1;
+	struct Case
+	{
+		char const *slot;
+		meq::BandEdgeKind kind;
+		int power;
+	};
+	for ( Case const &c : { Case{ "species.electron.Temperature", meq::BandEdgeKind::Vanishing, 3 },
+	                        Case{ "species.deuterium.Temperature", meq::BandEdgeKind::Held, 0 },
+	                        Case{ "Omega", meq::BandEdgeKind::Vanishing, 1 },
+	                        Case{ "species.deuterium.Density", meq::BandEdgeKind::Vanishing, 3 } } )
+	{
+		meq::BandEdgeExtension const e = meq::bandEdgeExtensionOf( o, c.slot );
+		BOOST_TEST( ( e.kind() == c.kind ), c.slot );
+		BOOST_TEST( ( meq::bandEdgeKindOfSlot( c.slot, o ) == c.kind ), c.slot );
+		BOOST_TEST( e.power() == c.power, c.slot );
+		meq::BandProfile const out = e.apply( b );
+		if ( c.kind == meq::BandEdgeKind::Vanishing )
+		{
+			// The density's map at edge order power - 1, bit for bit.
+			meq::BandEdgeExtension const same( options( alpha, c.power - 1, 1 ), meq::BandEdgeKind::Vanishing );
+			meq::BandProfile const reference = same.apply( b );
+			BOOST_TEST( out.value == reference.value, boost::test_tools::per_element() );
+			BOOST_TEST( out.derivative == reference.derivative, boost::test_tools::per_element() );
+			BOOST_TEST( out.value.front() == 0.0 );
+			BOOST_TEST( out.value.back() == 0.0 );
+		}
+		// The derivative against a central difference of the map, linear, so
+		// to round-off of the map's own size.
+		meq::BandProfile const exact = e.derivative( b, d );
+		double const h = 1.0e-3;
+		meq::BandProfile up = b, down = b;
+		for ( std::size_t i = 0; i < b.value.size(); ++i )
+		{
+			up.value[ i ] += h*d.value[ i ];
+			up.derivative[ i ] += h*d.derivative[ i ];
+			down.value[ i ] -= h*d.value[ i ];
+			down.derivative[ i ] -= h*d.derivative[ i ];
+		}
+		meq::BandProfile const plus = e.apply( up ), minus = e.apply( down );
+		double worst = 0.0;
+		for ( std::size_t i = 0; i < exact.value.size(); ++i )
+		{
+			worst = std::max( worst, std::fabs( ( plus.value[ i ] - minus.value[ i ] )/( 2.0*h ) - exact.value[ i ] ) );
+			worst = std::max( worst, std::fabs( ( plus.derivative[ i ] - minus.derivative[ i ] )/( 2.0*h )
+			                                    - exact.derivative[ i ] ) );
+		}
+		BOOST_TEST( worst <= 64.0*eps*( norm( plus ) + norm( minus ) )/h, c.slot << ": " << worst );
+	}
+	meq::BandEdgeOptions wrong = o;
+	wrong.slotOrders[ "species.deuterium.Density" ] = 2;
+	BOOST_CHECK_THROW( meq::bandEdgeExtensionOf( wrong, "species.deuterium.Density" ), std::invalid_argument );
+	meq::BandEdgeOptions zero = o;
+	zero.slotOrders[ "Omega" ] = 0;
+	BOOST_CHECK_THROW( meq::bandEdgeExtensionOf( zero, "Omega" ), std::invalid_argument );
 }

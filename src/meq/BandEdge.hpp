@@ -95,9 +95,9 @@ namespace meq
 
 	/**
 	 * THE KIND EACH QUANTITY THE COUPLING HANDS OVER TAKES, by its slot. Per
-	 * species, a sum of analytic Maxwellians and a numerical part f_s, with
-	 * the potential along each line beside them (the user's decisions of
-	 * 2026-11-13 and 2026-11-21):
+	 * species, a sum of analytic Maxwellians and a numerical part f_s (the
+	 * user's decisions of 2026-11-13 and 2026-11-21); MEQ computes phi
+	 * itself (route A), so no potential crosses the band:
 	 *
 	 *   "species.<Name>.Density"       vanishing: a Maxwellian's density
 	 *   "species.<Name>.Temperature"   held: its temperature
@@ -105,27 +105,33 @@ namespace meq
 	 *   "species.<Name>.Distribution"  vanishing: f_s on a fixed ( E, mu )
 	 *                                  grid, a block of the grid's width,
 	 *                                  vanishing with the density it carries
-	 *   "Potential"                    held, sign free: phi( l ) along each
-	 *                                  line, a block of the line's nodes
 	 *
-	 * ONE MAP SERVES EVERY QUANTITY, per component, so the last two need no
-	 * new signature. No source reads them yet, and meq::Run refuses them as
-	 * band tables until one does; the isotropic Maxwellians' three are what
-	 * runs.
+	 * ONE MAP SERVES EVERY QUANTITY, per component, so f_s needs no new
+	 * signature. No source reads it yet, and meq::Run refuses it as a band
+	 * table until one does; the isotropic Maxwellians' three are what runs.
+	 * A temperature or Omega may vanish instead at its own order
+	 * (BandEdgeOptions::slotOrders).
 	 *
 	 * @throws std::invalid_argument for any other slot, naming it: GGPrime
 	 *         has no band (a mirror's g is zero).
 	 */
 	BandEdgeKind bandEdgeKindOfSlot( std::string const &slot );
 
+	struct BandEdgeOptions;
+
+	/// The kind a slot takes under @a options: bandEdgeKindOfSlot()'s, but
+	/// Vanishing for a temperature or omega that BandEdgeOptions::slotOrders
+	/// names.
+	BandEdgeKind bandEdgeKindOfSlot( std::string const &slot, BandEdgeOptions const &options );
+
 	/// Whether a slot's held profile may change sign through the extension:
-	/// "Omega" and "Potential", whose signs are directions. Every other held
+	/// "Omega", whose sign is a direction. Every other held
 	/// profile keeps its band edge's sign, and a vanishing one stays
 	/// non-negative (BandEdgeExtension::extend()).
 	bool bandEdgeSignFree( std::string const &slot );
 
 	/// Whether a source reads the slot today: the isotropic Maxwellians'
-	/// density, temperature and rotation, and not yet f_s or phi.
+	/// density, temperature and rotation, and not yet f_s.
 	bool bandEdgeSlotIsRead( std::string const &slot );
 
 	/// How closely the tabulated extension reproduces its polynomial, against
@@ -190,6 +196,20 @@ namespace meq
 		/// The derived interval count's tolerance, against |v| + |w|: zero
 		/// takes bandEdgeTolerance, the accuracy target at its default.
 		double tolerance = 0.0;
+		/**
+		 * THE HELD QUANTITIES' VANISHING ORDERS, by slot: a temperature
+		 * ("species.<Name>.Temperature") or omega ("Omega") named here with
+		 * q >= 1 vanishes at its label as t^q -- the Vanishing kind at the
+		 * power q, edge order q - 1 -- and one not named is held, which is
+		 * the default (`[source] BandEdgeIonTemperatureOrder`,
+		 * `BandEdgeElectronTemperatureOrder`, `BandEdgeOmegaOrder`). The
+		 * Boltzmann exponent then goes as omega^2/T ~ t^( 2 j_omega - j_T ),
+		 * the Mach number as t^( j_omega - j_T/2 ): bounded where
+		 * 2 j_omega >= j_T for every species, and otherwise infinite at the
+		 * label, which only a plasma lying inside its midplane crossings
+		 * there survives (meq::RotatingSource, maxBoltzmannExponent).
+		 */
+		std::map<std::string, int> slotOrders;
 	};
 
 	/// The derived interval count: one where the extension is a cubic or
@@ -253,6 +273,9 @@ namespace meq
 			/// extend( band ) as a meq::ProfileTable in psi_N, for width 1.
 			ProfileTable table( BandProfile const &band, bool signFree = false ) const;
 
+			/// The vanishing power, edge order + 1, or zero where held.
+			int power() const { return profileKind == BandEdgeKind::Vanishing ? given.edgeOrder + 1 : 0; }
+
 		private:
 			void checkEnds( BandProfile const &band, char const *who ) const;
 
@@ -263,6 +286,16 @@ namespace meq
 			/// kappa, row-major, six to a knot.
 			std::vector<double> weights;
 	};
+
+	/**
+	 * THE EXTENSION A SLOT TAKES UNDER @a options: a density or a
+	 * distribution vanishing as t^( j + 1 ), j the edge order; a temperature
+	 * or omega held, or vanishing as t^q where options.slotOrders names it.
+	 * @throws std::invalid_argument as bandEdgeKindOfSlot() does, for an
+	 *         order below one, or for an order given to a slot that is not
+	 *         a temperature or omega.
+	 */
+	BandEdgeExtension bandEdgeExtensionOf( BandEdgeOptions const &options, std::string const &slot );
 }
 
 #endif // MEQ_BANDEDGE_HPP

@@ -212,6 +212,43 @@ namespace meq
 	inline constexpr char const *mirrorNodeName = "s";
 
 	/**
+	 * THE MIRROR GEOMETRY'S DISCRETE DECISIONS, which a session freezes
+	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): which lines, how many s
+	 * nodes along each, and the counts of the band they are read off
+	 * (meq::inverseBandFamily()). Each is otherwise derived -- the line count
+	 * from [output]'s MirrorLineCount, the band's counts by its refinement
+	 * ladder -- and a derived count that changes between two neighbouring
+	 * states is a jump in the geometry. Frozen, a slot list of a fixed length
+	 * (`nodes`) is MaNTA's to read, and the lines sit at the label points
+	 * MaNTA asks for (`lines`), so no interpolation across lines is between
+	 * them.
+	 *
+	 * An empty field is not yet decided: the first state derives it.
+	 */
+	struct MirrorDecisions
+	{
+		/// psi_N of each line, ascending, in [ alpha, 1 - alpha ].
+		std::vector<double> lines;
+		/// s nodes per line, odd and at least 3; 0 derives it.
+		std::size_t nodes = 0;
+		/// THE BAND'S COUNTS (meq::inverseBandFamily()): psi nodes, sigma
+		/// nodes a domain and sigma domains of the field-aligned inverse
+		/// equilibrium the lines are read off. 0 derives each, as the
+		/// band's own options do; the first state's are frozen, so that the
+		/// geometry's discretisation does not move between states.
+		std::size_t bandPsiNodes = 0;
+		std::size_t bandSigmaNodes = 0;
+		std::size_t bandSigmaDomains = 0;
+		/// Whether every field the band's family reads is decided: the
+		/// lines, the nodes along them and the band's three counts.
+		bool complete() const
+		{
+			return !lines.empty() && nodes != 0 && bandPsiNodes != 0 && bandSigmaNodes != 0
+			       && bandSigmaDomains != 0;
+		}
+	};
+
+	/**
 	 * THE FAMILY: lines at ascending psi_N in [ alpha, 1 - alpha ], every one
 	 * carrying its values at the same s nodes.
 	 */
@@ -241,6 +278,10 @@ namespace meq
 		std::vector<MirrorFieldLine> lines;
 
 		std::size_t size() const { return lines.size(); }
+
+		/// The decisions this family was read at, every field decided: its
+		/// lines' psi_N, its node count and the band's counts.
+		MirrorDecisions decisions() const;
 
 		/// A line's value of @a label.
 		static double label( MirrorFieldLine const &line, MirrorLabel label );

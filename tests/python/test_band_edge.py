@@ -221,7 +221,7 @@ def test_a_band_is_refused_where_it_cannot_be_meant(where_mesh):
     with pytest.raises(meq.ConfigError):
         meq.Equilibrium.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
                                   profiles={slot: band_from_file(files[slot], alpha=0.1)})
-    # f_s and phi have the map's slots and no source's yet.
+    # f_s has the map's slot and no source's yet; no potential has a slot.
     for unread in ("species.electron.Distribution", "Potential"):
         with pytest.raises(meq.ConfigError):
             meq.Equilibrium.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,

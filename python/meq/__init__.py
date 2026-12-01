@@ -42,6 +42,20 @@ against rho = sqrt(psi_n), or a box mirror's open field lines in its group
 'mirror', served on `label=` any of 'Psi', 'psi_n', 'sqrt_psi_n', 'psi',
 'R_midplane' and 'V').
 
+A session re-solves in memory where an Equilibrium restarts from a file:
+`s = meq.Session(path, mirror_lines=psi_n)` prepares and solves one run;
+`s.resolve(profiles=..., species=..., warm=snapshot)` solves it again warm on
+the same mesh, forms and solver, and leaves it as it was if the solve fails;
+`s.snapshot()` is a meq.Snapshot, a value no later resolve changes -- its
+state, labels and, beside a box, `lines()`, the open field lines at the
+session's own labels with the band's decisions frozen for the session
+(MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-4); a box's midplane gauge
+knots and crossings are `midplane_gauge_knots` and `midplane_gauge_crossings`
+on the snapshot and the session, and a warm resolve starts its knots from
+the snapshot's. `species` is MaNTA's content,
+per species analytic Maxwellians and a numerical part f_s on the band; what
+MEQ's source cannot read yet is refused by name.
+
 A configuration with [mesh.generate] needs its mesh made first, by `meq-run`
 or by the command `meq --mesh-command` prints, and then `mesh_ready=True`, as
 `meq --mesh-ready` does.
@@ -118,24 +132,32 @@ from ._meq import (
     BandExtension,
     BandTable,
     ConfigError,
+    DEFAULT_ACCURACY_TARGET,
     Equilibrium,
     Error,
     OutputError,
+    Session,
+    Snapshot,
     SolveError,
     Table,
     __version__,
     build_info,
+    content_moments,
 )
 
 __all__ = [
     "BandExtension",
     "BandTable",
     "ConfigError",
+    "DEFAULT_ACCURACY_TARGET",
     "Equilibrium",
     "Error",
     "OutputError",
+    "Session",
+    "Snapshot",
     "SolveError",
     "Table",
     "__version__",
     "build_info",
+    "content_moments",
 ]

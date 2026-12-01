@@ -133,6 +133,21 @@ route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
 problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.
 
+**Anything that only works in serial is a bug; design multi-threading in from
+the beginning.**
+- Every per-point, per-element, per-dof or per-column loop is threaded when it
+  is written: `thread_local` or per-thread scratch, no shared mutable state, and
+  reductions in a fixed order (fixed chunks summed in sequence), so the bits do
+  not change with the thread count.
+- Each such loop also has its device route, or a refusal under a Device.
+- A design or plan states its parallel width: the unit of work, how many
+  independent units there are, the cost per unit and the memory.
+- A profile leg whose busy cores sit well below its thread count is a defect,
+  fixed when found, never accepted as tuning. `--profile` prints busy cores per
+  leg.
+- Holding a library serial for bit-reproducibility (PARDISO's factorisation,
+  say) is an option that tests switch on, never the default.
+
 **The warm start is MEQ's own `meq::PointLocator`**, so `MFEM_USE_GSLIB` is
 optional; it carries a stored guess across meshes and each adaptive cycle into
 the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
@@ -317,7 +332,14 @@ axis carried into the family's label and divided by the innermost `Ψ_N`
 default, takes the recovery and `Reconstruct()` to the trace's noise and
 leaves that label's noise where it was, so the case reads 6.1e-7 in one take
 and 8.1e-6 in another (→ **[M-387](MEASUREMENTS.md#m-387)**,
-**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). `MirrorBoxCutRule` is red in single on
+**[M-390](MEASUREMENTS.md#m-390)**, `TODO`). It adds `RunSession`'s `aChangedTableResolvesWarmToTheColdSolve` at MEQ's
+1e-7, where the trace and `ψ_ax` agree to a few ε and `q_h`, recovered from the
+trace, reads 9.3e-6, 19 times the trace's gap as double's reads 13 times its
+own: an accuracy defect the single-parity campaign owns
+(→ **[M-SX-3](MEASUREMENTS.md#m-sx-3)**). `SessionSmoothness` holds the
+session's smoothness contract in the format's own units, the noise below
+`C κ ε` and a jump below `C′` times that (`tests/convergence/SessionContract.hpp`),
+and passes in both. `MirrorBoxCutRule` is red in single on
 three cases: its assembled Jacobian and the following `τ`'s read the
 residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,

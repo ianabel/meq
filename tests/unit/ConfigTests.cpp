@@ -4959,6 +4959,18 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		BOOST_TEST( d.bandEdgeIntervals == 0 );
 		BOOST_TEST( !d.bandEdgeWarningRatio );
 		BOOST_TEST( d.midplaneGaugeKnots == 0 );
+		// The held profiles held, by default.
+		BOOST_TEST( !d.bandEdgeIonTemperatureOrder );
+		BOOST_TEST( !d.bandEdgeElectronTemperatureOrder );
+		BOOST_TEST( !d.bandEdgeOmegaOrder );
+	}
+	{
+		meq::SourceConfig const v = parse( rotatingSource( boxScalars
+			+ "BandEdgeIonTemperatureOrder = 2\nBandEdgeElectronTemperatureOrder = 3\nBandEdgeOmegaOrder = 1\n",
+			box ) ).getSource();
+		BOOST_TEST( v.bandEdgeIonTemperatureOrder.value_or( 0 ) == 2 );
+		BOOST_TEST( v.bandEdgeElectronTemperatureOrder.value_or( 0 ) == 3 );
+		BOOST_TEST( v.bandEdgeOmegaOrder.value_or( 0 ) == 1 );
 	}
 	BOOST_TEST( parse( rotatingSource( boxScalars + "MidplaneGaugeKnots = 40\n", box ) )
 	            .getSource().midplaneGaugeKnots == 40 );
@@ -4993,6 +5005,13 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		{ "MidplaneGaugeKnots = 3", rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ),
 		  "source.MidplaneGaugeKnots" },
 		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
+		{ "BandEdgeOmegaOrder without the box", rotatingSource( oneSided + "BandEdgeOmegaOrder = 1\n", "" ),
+		  "source.BandEdgeOmegaOrder" },
+		{ "BandEdgeIonTemperatureOrder = 0", rotatingSource( boxScalars + "BandEdgeIonTemperatureOrder = 0\n", box ),
+		  "source.BandEdgeIonTemperatureOrder" },
+		{ "BandEdgeElectronTemperatureOrder = -2",
+		  rotatingSource( boxScalars + "BandEdgeElectronTemperatureOrder = -2\n", box ),
+		  "source.BandEdgeElectronTemperatureOrder" },
 		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
 		  "source.BandEdgeSmoothness" },
 		{ "BandEdgeSmoothness = 3", rotatingSource( boxScalars + "BandEdgeSmoothness = 3\n", box ),
@@ -5016,8 +5035,8 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 			            source.name );
 }
 
-/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, AND EVERYWHERE ELSE IT IS
-/// REFUSED BY NAME. It parses on the boxed rotating
+/// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, ITS DEFAULT, AND
+/// EVERYWHERE ELSE IT IS REFUSED BY NAME. It parses on the boxed rotating
 /// source and carries no radius; it is refused beside a ReferenceRadius it
 /// would not read, without Normalised (no bordered Newton to re-tabulate it),
 /// on a one-sided support (a tokamak's, whose midplane crosses every surface
@@ -5032,9 +5051,14 @@ BOOST_AUTO_TEST_CASE( the_midplane_gauge_is_a_mirrors_and_refused_elsewhere )
 		BOOST_TEST( c.getSource().getRotating().referenceRadius == 0.0 );
 	}
 	{
-		// The default, and spelled out.
+		// THE DEFAULT BESIDE A BOX IS THE MIDPLANE (MANTA-EQUILIBRIUM-PLAN.md,
+		// DM3); a ReferenceRadius states the fixed radius; and spelled out.
 		meq::Configuration const d = parse( rotatingSource( boxScalars, electrodeTable + limiterTable ) );
-		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( ( d.getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane ) );
+		meq::Configuration const f = parse( rotatingSource( boxScalars + "ReferenceRadius = 0.213\n",
+		                                                    electrodeTable + limiterTable ) );
+		BOOST_TEST( ( f.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );
+		BOOST_TEST( f.getSource().getRotating().referenceRadius == 0.213 );
 		meq::Configuration const e = parse( rotatingSource(
 			boxScalars + "Gauge = \"fixed-radius\"\nReferenceRadius = 0.213\n", electrodeTable + limiterTable ) );
 		BOOST_TEST( ( e.getSource().getRotating().gauge == meq::RotatingGaugeType::FixedRadius ) );

@@ -3948,6 +3948,17 @@ namespace
 				return ( peak - edge )*shape*u;
 			}
 
+			double thirdPrime( double psi ) const override
+			{
+				if ( psi < 0.0 || psi > 1.0 )
+					return 0.0;
+				// x^3 ( 1 - x )^4 = x^3 - 4 x^4 + 6 x^5 - 4 x^6 + x^7, three
+				// times in x, and d/dPsi = -d/dx.
+				double const x = 1.0 - psi;
+				double const u = 6.0 + x*( -96.0 + x*( 360.0 + x*( -480.0 + x*210.0 ) ) );
+				return -( peak - edge )*shape*u;
+			}
+
 		private:
 			static double clamp( double psi ) { return std::min( 1.0, std::max( 0.0, psi ) ); }
 			double peak, edge;
@@ -4380,6 +4391,345 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixSolveInTheMidplaneGauge )
 	BOOST_TEST( carbonDecades > 100.0,
 		"carbon's fixed-radius densities span only 1e" << carbonDecades << ", so this case "
 		"does not exercise what the midplane gauge is for" );
+}
+
+
+namespace
+{
+	/// A profile times a constant: the parameter the midplane gauge's
+	/// tangent is taken in.
+	class ScaledProfile : public meq::Profile
+	{
+		public:
+			ScaledProfile( std::shared_ptr<meq::Profile const> innerIn, double factorIn )
+				: inner( std::move( innerIn ) ), factor( factorIn ) {}
+			double operator()( double psi ) const override { return factor*( *inner )( psi ); }
+			double prime( double psi ) const override { return factor*inner->prime( psi ); }
+			double doublePrime( double psi ) const override { return factor*inner->doublePrime( psi ); }
+			double thirdPrime( double psi ) const override { return factor*inner->thirdPrime( psi ); }
+		private:
+			std::shared_ptr<meq::Profile const> inner;
+			double factor;
+	};
+
+	/// The three species with omega scaled by @a factor.
+	MirrorProfiles spunBy( double factor )
+	{
+		MirrorProfiles out = threeSpecies();
+		out.omega = std::make_shared<ScaledProfile const>( out.omega, factor );
+		return out;
+	}
+
+	/*
+	 * THE MIDPLANE GAUGE'S KNOTS IN THE BORDERED TANGENT (MANTA-EQUILIBRIUM-
+	 * PLAN.md, DM3): linearise() carries R_0k as the last borders. The tangent
+	 * in omega's scale is checked in two parts, one formula in both builds:
+	 *
+	 *   1. IT SOLVES ITS OWN SYSTEM TO WORKING PRECISION: the bordered
+	 *      operator applied to ( dx, ds ) plus ( dR/dp, 0 ) is under
+	 *      C u ||A|| ||( dx, ds )||, u real_t's epsilon, ||A|| the largest
+	 *      ||A v||/||v|| over a few random v (a lower bound on the norm, so
+	 *      the check is the stricter for it), and C = 1e3: a row of J at
+	 *      k = 2 couples about 10^2 entries -- an element's own dofs and its
+	 *      three faces' traces -- each rounding once in the apply and once in
+	 *      the refinement that produced the tangent.
+	 *   2. J IS THE RESIDUAL'S DERIVATIVE, the knots' block with it: the
+	 *      tangent's dx, d psi_ax, d psi_bnd and every d R_0k against the
+	 *      Richardson difference of two solves converged to round-off,
+	 *      asserted where the difference ladder resolves itself -- its two
+	 *      rungs agreeing under the bound -- and on at least as many
+	 *      quantities as a solve's own rounding, u over the step, lets
+	 *      resolve: all of them in double, none in single, where a solve's
+	 *      difference falls only as 1/step (MEASUREMENTS.md M-SESSION-12).
+	 *
+	 * dR/dp is F's central difference at fixed ( R, z, psi ), the knots and
+	 * the labels, of two sources posed at p +- h on the base's crossing.
+	 */
+	void gaugeKnotsAgainstSolves( double theta, char const *name )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		// As the driver runs a box: its ends fitted to the field and read by
+		// element, on the exact cut rule.
+		o.cutRule = true;
+		o.fittedEnds = true;
+		o.relativeTolerance = 1.0e-13;
+		o.absoluteTolerance = 1.0e-15;
+		o.tauFollowsReaction = theta;
+		MirrorProfiles const base = spunBy( 1.0 );
+		o.profiles = &base;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		meq::GradShafranovSolver &solver = *run->solver;
+		if ( theta > 0.0 )
+		{
+			// THE PRECONDITION: the following branch holds at face points of
+			// the solved state, so the face term is in every block.
+			int following = 0, points = 0;
+			for ( auto const &point : solver.followingTauReading( solver.state() ) )
+			{
+				++points;
+				following += point.following ? 1 : 0;
+			}
+			std::printf( "\n  %s: %d of %d face points follow the reaction\n", name, following, points );
+			BOOST_TEST_REQUIRE( following > 0, "theta = " << theta << " binds at no face point, so this case "
+			                    "does not exercise the following tau" );
+		}
+		std::vector<double> const knots = solver.midplaneGaugeCrossings();
+		BOOST_TEST_REQUIRE( knots.size() == static_cast<std::size_t>( meq::GradShafranovSolver::defaultMidplaneGaugeKnots ) );
+
+		// dR/dp, at the base's labels and crossing, before the linearisation:
+		// assembleSourceDerivative() reads no residual, but take it first.
+		double const h = 1.0e-4;
+		auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots.size() );
+		std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots( basis, knots );
+		auto poseAt = [ & ]( double factor )
+		{
+			MirrorProfiles const p = spunBy( factor );
+			auto source = std::make_shared<meq::NormalisedRotatingSource>( p.species, p.omega,
+				std::make_shared<meq::ConstantProfile const>( 0.0 ), p.referenceRadius, solver.psiAxis(),
+				machine().mu0, meq::RotatingSource::Closure::Automatic, p.gauge );
+			source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, problem().axialEdge );
+			// As runMirror() poses the base: the ends read by element.
+			source->setAxialBoundByElement( true );
+			source->setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+			source->setMidplaneCrossing( crossing );
+			return source;
+		};
+		auto const plus = poseAt( 1.0 + h ), minus = poseAt( 1.0 - h );
+		// F's own difference where the support gates it, and the ungated
+		// one at a cut element's inside points, as the residual reads them.
+		auto dFdp = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->f( radius, z, psi ) - minus->f( radius, z, psi ) )/( 2.0*h );
+		};
+		auto inside = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->fInsidePlasma( radius, z, psi ) - minus->fInsidePlasma( radius, z, psi ) )/( 2.0*h );
+		};
+		// And the face term's: dF/dpsi's difference in p the same way.
+		auto slope = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->dFdPsi( radius, z, psi ) - minus->dFdPsi( radius, z, psi ) )/( 2.0*h );
+		};
+		auto insideSlope = [ &plus, &minus, h ]( double radius, double z, double psi )
+		{
+			return ( plus->dFdPsiInsidePlasma( radius, z, psi ) - minus->dFdPsiInsidePlasma( radius, z, psi ) )
+			       /( 2.0*h );
+		};
+		mfem::Vector dRdp;
+		solver.assembleSourceDerivative( solver.state(), dFdp, dRdp, inside, slope, insideSlope );
+
+		auto const started = std::chrono::steady_clock::now();
+		solver.linearise( solver.state() );
+		double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+		meq::GradShafranovSolver::LinearisedBorders const layout = solver.linearisedLayout();
+		BOOST_TEST_REQUIRE( layout.gaugeKnots == static_cast<int>( knots.size() ) );
+		BOOST_TEST_REQUIRE( layout.firstGauge + layout.gaugeKnots == layout.count );
+		mfem::Vector dx;
+		std::vector<double> ds;
+		solver.linearisedTangent( dRdp, {}, nullptr, dx, ds );
+
+		// 1. The tangent's own system, to working precision.
+		double const u = static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() );
+		double const operationCount = 1.0e3;
+		double operatorNorm = 0.0;
+		// The essential trace rows: where every probe's image is zero, the
+		// operator having none there.
+		std::vector<char> essential( static_cast<std::size_t>( dx.Size() ), 1 );
+		{
+			std::vector<double> zeroDs( ds.size(), 0.0 ), out;
+			mfem::Vector v( dx.Size() ), image;
+			for ( int sample = 0; sample < 4; ++sample )
+			{
+				for ( int i = 0; i < v.Size(); ++i )
+					v( i ) = std::sin( 0.731*i + 1.7*sample + 0.3 );
+				for ( std::size_t j = 0; j < zeroDs.size(); ++j )
+					zeroDs[ j ] = std::cos( 0.37*static_cast<double>( j ) + sample );
+				solver.applyLinearised( v, zeroDs, image, out );
+				for ( int i = 0; i < image.Size(); ++i )
+					if ( image( i ) != 0.0 )
+						essential[ static_cast<std::size_t>( i ) ] = 0;
+				double imageNorm = image.Norml2()*image.Norml2(), argument = v.Norml2()*v.Norml2();
+				for ( std::size_t j = 0; j < out.size(); ++j )
+				{
+					imageNorm += out[ j ]*out[ j ];
+					argument += zeroDs[ j ]*zeroDs[ j ];
+				}
+				operatorNorm = std::max( operatorNorm, std::sqrt( imageNorm/argument ) );
+			}
+		}
+		double ownResidual = 0.0, tangentNorm = dx.Norml2()*dx.Norml2();
+		{
+			mfem::Vector image;
+			std::vector<double> borders;
+			solver.applyLinearised( dx, ds, image, borders );
+			mfem::Vector load( dRdp );
+			// dR/dp's essential trace rows are not the tangent's: the operator
+			// has none there.
+			mfem::Vector applied( image );
+			for ( int i = 0; i < applied.Size(); ++i )
+				if ( essential[ static_cast<std::size_t>( i ) ] )
+					load( i ) = 0.0;
+			applied += load;
+			ownResidual = applied.Norml2()*applied.Norml2();
+			for ( double b : borders )
+				ownResidual += b*b;
+			ownResidual = std::sqrt( ownResidual );
+			for ( double d : ds )
+				tangentNorm += d*d;
+			tangentNorm = std::sqrt( tangentNorm );
+		}
+		double const ownBound = operationCount*u*operatorNorm*tangentNorm;
+
+		/// The state and the borders -- psi_ax, psi_bnd, the knots -- a solve
+		/// at @a factor leaves.
+		auto at = [ & ]( double factor, std::vector<double> &borders )
+		{
+			Options shifted = o;
+			MirrorProfiles const p = spunBy( factor );
+			shifted.profiles = &p;
+			std::unique_ptr<MirrorRun> const r = runMirror( shifted );
+			BOOST_TEST_REQUIRE( r->converged, r->failure );
+			borders = { r->solver->psiAxis(), r->solver->psiBoundary() };
+			for ( double k : r->solver->midplaneGaugeCrossings() )
+				borders.push_back( k );
+			return mfem::Vector( r->solver->state() );
+		};
+		auto central = [ & ]( double step, std::vector<double> &borders )
+		{
+			std::vector<double> up, down;
+			mfem::Vector d = at( 1.0 + step, up );
+			d -= at( 1.0 - step, down );
+			d /= 2.0*step;
+			borders.resize( up.size() );
+			for ( std::size_t i = 0; i < up.size(); ++i )
+				borders[ i ] = ( up[ i ] - down[ i ] )/( 2.0*step );
+			return d;
+		};
+		// THE STEP: small enough that no face point of the following tau
+		// changes branch within it (at 2e-2 the state reads 5e-4 under
+		// theta = 1000 against 9e-9 without), Richardson keeping the
+		// truncation at O( step^4 ). IN SINGLE THE DIFFERENCE OF TWO SOLVES IS
+		// THE REFERENCE'S LIMIT, not the tangent's: the labels read 1.9e-3 at
+		// this step and 8e-5 at ten times it, falling as 1/step
+		// (MEASUREMENTS.md M-SESSION-12).
+		double const step = 2.0e-3;
+		double const bound = 1.0e-6;
+		std::vector<double> half, full;
+		mfem::Vector halfState = central( step/2.0, half );
+		mfem::Vector fullState = central( step, full );
+		mfem::Vector richardson( halfState );
+		richardson *= 4.0;
+		richardson -= fullState;
+		richardson /= 3.0;
+
+		/*
+		 * 2. Each compared quantity -- the state as a whole, each label, each
+		 * knot -- against its difference, where the ladder resolves itself:
+		 * its two rungs, each against the extrapolation, under the bound.
+		 */
+		struct Compared
+		{
+			std::string what;
+			double rungs, apart;
+		};
+		std::vector<Compared> compared;
+		{
+			mfem::Vector rung( halfState );
+			rung -= fullState;
+			mfem::Vector error( richardson );
+			error -= dx;
+			compared.push_back( { "the state", rung.Norml2()/richardson.Norml2(), error.Norml2()/richardson.Norml2() } );
+		}
+		auto reference = [ & ]( std::size_t i ) { return ( 4.0*half[ i ] - full[ i ] )/3.0; };
+		double const labelScale = std::max( std::abs( reference( 0 ) ), std::abs( reference( 1 ) ) );
+		double knotScale = 0.0;
+		for ( std::size_t k = 0; k < knots.size(); ++k )
+			knotScale = std::max( knotScale, std::abs( reference( 2 + k ) ) );
+		auto border = [ & ]( std::string const &what, std::size_t i, double tangent, double scale )
+		{
+			compared.push_back( { what, std::abs( half[ i ] - full[ i ] )/scale,
+			                      std::abs( tangent - reference( i ) )/scale } );
+		};
+		border( "d psi_ax", 0, ds[ static_cast<std::size_t>( layout.axis ) ], labelScale );
+		border( "d psi_bnd", 1, ds[ static_cast<std::size_t>( layout.boundary ) ], labelScale );
+		for ( std::size_t k = 0; k < knots.size(); ++k )
+			border( "d R_0," + std::to_string( k ), 2 + k, ds[ static_cast<std::size_t>( layout.firstGauge ) + k ],
+			        knotScale );
+		// A solve's rounding over the step: what the ladder can resolve at
+		// all. Under the bound by ten, every quantity is owed; over it, none.
+		std::size_t const owed = u/step < 0.1*bound ? compared.size() : 0;
+		std::size_t asserted = 0;
+		double worst = 0.0;
+		for ( Compared const &c : compared )
+			if ( c.rungs < bound )
+			{
+				++asserted;
+				worst = std::max( worst, c.apart );
+				BOOST_TEST( c.apart < bound, name << ": " << c.what << " misses its difference by " << c.apart );
+			}
+
+		std::printf( "\n  THE MIDPLANE GAUGE'S KNOTS IN THE BORDERED TANGENT, %s: %d borders, linearise() %.2f s\n"
+		             "    1. its own system: %.3e against C u ||A|| ||t|| = %.3e (||A|| >= %.3e)\n"
+		             "    2. against two converged solves: %zu of %zu quantities resolved (%zu owed), worst %.3e; "
+		             "the state %.3e (rungs %.1e), d psi_ax %.3e (rungs %.1e), d R_0 up to %.4e\n",
+		             name, layout.count, seconds, ownResidual, ownBound, operatorNorm, asserted, compared.size(), owed,
+		             worst, compared[ 0 ].apart, compared[ 0 ].rungs, compared[ 1 ].apart, compared[ 1 ].rungs,
+		             knotScale );
+		std::fflush( stdout );
+		BOOST_TEST( ownResidual <= ownBound, name << ": the tangent leaves " << ownResidual << " of its own system, "
+		            "over C u ||A|| ||t|| = " << ownBound );
+		BOOST_TEST( asserted >= owed, name << ": the difference ladder resolves " << asserted << " of "
+		            << compared.size() << " quantities where the format's rounding owes " << owed );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangent )
+{
+	gaugeKnotsAgainstSolves( 0.0, "the mirror's tau" );
+}
+
+/*
+ * AN INSTRUMENT, RUN BY NAME: WHAT THE KNOTS COST A LINEARISATION. linearise()
+ * on the mirror in the fixed-radius gauge (the labels and the exterior modes)
+ * and in the midplane gauge (and the 32 knots), the same mesh, rule and degree,
+ * three takes each.
+ */
+BOOST_AUTO_TEST_CASE( theCostOfTheGaugeKnotsInALinearisation, *boost::unit_test::disabled() )
+{
+	MirrorProfiles const midplaneProfiles = spunBy( 1.0 );
+	for ( bool const midplane : { false, true } )
+	{
+		Options o;
+		o.order = 2;
+		o.level = 0;
+		o.cutRule = true;
+		o.fittedEnds = true;
+		if ( midplane )
+			o.profiles = &midplaneProfiles;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		BOOST_TEST_REQUIRE( run->converged, run->failure );
+		std::vector<double> seconds;
+		for ( int take = 0; take < 3; ++take )
+		{
+			auto const started = std::chrono::steady_clock::now();
+			run->solver->linearise( run->solver->state() );
+			seconds.push_back( std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count() );
+		}
+		std::printf( "  %-13s %2d borders: linearise() %.3f, %.3f, %.3f s\n",
+		             midplane ? "midplane" : "fixed radius", run->solver->linearisedLayout().count,
+		             seconds[ 0 ], seconds[ 1 ], seconds[ 2 ] );
+		std::fflush( stdout );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau )
+{
+	// The margin at which the following branch holds at the solved state's
+	// face points -- at the host's theta = 10 it holds at none here.
+	gaugeKnotsAgainstSolves( 1000.0, "a tau following the reaction, theta = 1000" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

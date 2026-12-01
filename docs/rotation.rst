@@ -189,7 +189,9 @@ the magnetic axis and not a flux-surface quantity at all.
 The midplane gauge
 ~~~~~~~~~~~~~~~~~~
 
-A mirror takes the other local gauge, ``[source] Gauge = "midplane"``:
+A mirror takes the other local gauge, ``[source] Gauge = "midplane"``, its
+default beside ``SupportShape = "box"`` unless the file gives a
+``ReferenceRadius``:
 
 .. math::
 
@@ -205,8 +207,13 @@ densities to one radius through
 *linear in the species mass*. On a mirror at Mach 6 that factor spans hundreds of
 decades for carbon, past a double's :math:`e^{709.8}`, so a three-species mirror
 at its operating point cannot be written down in the fixed-radius gauge at all.
-Under the midplane gauge the factor is one on every surface by construction, and
-each ``Density`` table spans only the physical density range.
+And a fixed radius need not cut every surface: a surface it misses is
+re-referenced at a radius it never reaches. Short of the overflow the spread
+still costs Newton: GF1's carbon re-posed at 0.12, 0.2 and 0.3 m spans 24, 37
+and 64 decades, and Newton is quadratic, stalls near 1e-6, and fails
+(``MEASUREMENTS.md`` M-SESSION-11). Under the midplane gauge the factor is one
+on every surface by construction, and each ``Density`` table spans only the
+physical density range.
 
 **Why it is a mirror's only.** It is one condition per surface only where
 :math:`\psi` is monotone along :math:`z = 0`. A tokamak's midplane crosses every

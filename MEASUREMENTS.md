@@ -15929,6 +15929,114 @@ either way.
 `runs/replies/prof2/{th10,t30}/` (`meq --mesh-ready --profile L0k2.toml`, the
 sweep's own configurations).
 
+### M-TABLEDERIV-1
+
+**dR/dT, THE FIELD RESIDUAL'S DERIVATIVE IN THE SOURCE'S TABLE ENTRIES, IS
+EXACT: EVERY COLUMN AGREES WITH A RICHARDSON DIFFERENCE OF THE ASSEMBLED
+RESIDUAL TO 2.0e-08 OR BETTER, AND THE TRANSPOSE WITH THE FORWARD TO 2e-16,
+WITHOUT A BORDER, UNDER THE BORDERED NEWTON, AND THROUGH THE q-DRIVEN `g g′`'S
+END PIECES.** MANTA-EQUILIBRIUM-PLAN.md §4.2;
+`tests/convergence/TableDerivative.cpp`.
+
+**The cases.** The standard box, `k = 2`, `ψ = 0` on `Γ`, normalised units,
+each solved to `‖R‖ ≤ 3.4e-15`; every column of every table at the converged
+state, one entry at a time, against `(4 D(h/2) − D(h))/3` of
+`evaluateResidual()` at `h = 1e-4 (1 + |entry|)`, the moved table the same
+kind of profile as the one evaluated (`withEntries()`); the transpose by
+`⟨w, A v⟩ = ⟨Aᵀw, v⟩` on three random pairs, relative to `Σ|wᵢ (Av)ᵢ|`.
+
+| case | tables | entries | largest column | worst column error | transpose |
+|---|---|---|---|---|---|
+| fixed boundary, no border: `RotatingSource`, tables in `psi`, `n = 8` | 5 | 70 | 7.05 | 1.7e-09 | 1.8e-16 |
+| bordered: rotating, 2 species (closed form), `sqrt_psi_n`, `n = 8` | 5 | 78 | 2.69 | 2.0e-08 | 1.2e-16 |
+| bordered: rotating, 3 species (root find), `sqrt_psi_n`, `n = 6` | 7 | 110 | 4.01 | 1.2e-08 | 8.3e-17 |
+| bordered: MHD, `p′` and `gg′` tables in `Psi`, `n = 8` | 2 | 28 | 0.088 | 2.9e-10 | 7.4e-17 |
+| bordered: MHD, `gg′` the q-driven loop's (`ToroidalFieldSpline::ggPrime()`, knots at `Psi` 0.2 to 0.8, right limit 1), `n = 8` | 2 | 24 | 0.522 | 2.8e-10 | 3.0e-17 |
+
+In the q-driven case 568 of the source's quadrature points read `g g′`'s left
+end piece (`Psi` below 0.2) and 309 its right one (0.8 to 1); none is past the
+right limit. **Mutation**: `EndPieceSplineProfile` made to report
+`SplineProfile`'s weights, the flattening continuation's, past its ends --
+the weights it inherits without its own override: this case's `g g′` columns miss their
+controls by up to 31 relative (eight failures), while the dot test still
+passes (5.4e-17), the forward and the transpose reading the same wrong weights;
+and `ProfilesTests`' `anEndPieceSplineProfileIsLinearInItsEntriesThroughItsEndPieces`,
+which holds the weights to a moved profile at a point in every branch, fails
+in value and slope at each of its six points past an end, the right limit's
+tangent line included (twelve failures, worst 0.88). The ion density in
+`sqrt_psi_n` through `tableEntryMap()`, against the table moved and re-knotted
+by `profileFromTable()`: 5.2e-12.
+
+**The control is a derivative.** Plain central differences of two entries
+against their columns, two species bordered:
+
+| entry | `h` = 1e-2 | 1e-3 | 1e-4 | 1e-5 | 1e-6 |
+|---|---|---|---|---|---|
+| ion density, knot 2 | 1.20e-15 | 8.35e-15 | 1.40e-13 | 1.30e-12 | 8.36e-12 |
+| ion density slope, knot 2 | 1.53e-14 | 1.65e-13 | 1.52e-12 | 1.50e-11 | 1.44e-10 |
+| ion temperature, knot 2 | 8.58e-06 | 8.58e-08 | 8.58e-10 | 1.42e-11 | 9.19e-11 |
+| ion temperature, knot 5 | 1.73e-06 | 1.73e-08 | 1.73e-10 | 6.69e-12 | 3.90e-11 |
+
+`F` is linear in a density table at two species, so its difference is exact
+at every step and only round-off (`ε/h`) grows; in a temperature the error
+falls as `h²` to the round-off floor — the V of a smooth function, with no
+plateau.
+
+**Pointwise** (`RotatingSourceTests`, `table_derivative`): every profile's
+`dF/d(value)` and `dF/d(slope)` against a difference of `f()` with that
+profile moved, 2.7e-08 worst over the closed form and the root find at two
+and three species; every table entry, unnormalised and normalised, 8.1e-08,
+the root find's control Richardson's at `1e-4` (a plain difference at 1e-6
+reads the root find's 1e-14 stopping noise back as 3.5e-07, and one at 1e-4
+the truncation as 2.1e-06). **Mutations**: `dF/dω′` zeroed fails 171 pointwise
+checks and 8 assembled columns; the transpose's per-element merge made to
+overwrite rather than add reads 9.0e-02 in the dot test.
+
+**Reproduce.** `cd builds/<tree>/tests && OMP_NUM_THREADS=2 MKL_NUM_THREADS=1
+./TableDerivative` and `./RotatingSourceTests --run_test=table_derivative`.
+
+### M-TABLEDERIV-2
+
+**THE SUPPORT'S GATE LEAVES dR/dT EXACT AT A FIXED STATE AND MAKES IT
+DISCONTINUOUS IN THE STATE, ONE QUADRATURE POINT AT A TIME; A TABLE'S
+CONTINUATION PAST ITS END DOES NOT.** `TableDerivative`'s
+`theSupportsGateLeavesTheColumnsExactAtAFixedState`, two species bordered,
+`n = 8`, `k = 2`.
+
+At a fixed state the gate (`F = 0` where `Psi ≤ 0`, `setPlasmaSupport()`)
+reads `ψ` and the labels, not a table, so with it switched on at the converged
+state every column agrees with its control exactly as without it (2.0e-08,
+[M-TABLEDERIV-1](#m-tablederiv-1)). The state's quadrature points read `Psi`
+from 2.4e-04 to 1.000055: none is at or below the edge.
+
+In the state the gate is a step. The columns of three edge entries — the ion
+density's value and slope at `Psi = 0` (`ρ = 1`) and `gg′`'s value there — at
+`ψ_h` lowered by `ε (ψ_ax − ψ_bnd)`, as `‖A(ε) − A(0)‖/‖A(0)‖`, with the
+quadrature points that cross `Psi = 0`:
+
+| `ε` | crossing | `n` edge value, continuation | `n` edge slope, continuation | `gg′` edge value, continuation | `n` edge slope, gate | `gg′` edge value, gate |
+|---|---|---|---|---|---|---|
+| 1e-2 | 92 | 7.67e-02 | 1.92e-01 | 9.28e-02 | 2.41e-01 | 2.68e-01 |
+| 1e-3 | 12 | 8.05e-03 | 2.14e-02 | 9.45e-03 | **5.25e-02** | **6.57e-02** |
+| 1e-4 | 0 | 8.03e-04 | 2.15e-03 | 9.46e-04 | 2.15e-03 | 9.46e-04 |
+| 1e-6 | 0 | 8.03e-06 | 2.15e-05 | 9.47e-06 | 2.15e-05 | 9.47e-06 |
+| 1e-8 | 0 | 8.03e-08 | 2.15e-07 | 9.47e-08 | 2.15e-07 | 9.47e-08 |
+
+Without the gate every column moves linearly, 8.0, 21.5 and 9.5 per unit `ε`,
+through the crossings too: past its end a table continues from its end value
+and slope (M-360), so the slope's weight is continuous across the end. With
+the gate a crossing adds a step on every entry `F` reads at the edge — at
+`ε = 1e-3`, 12 points take the slope column 2.4× and `gg′`'s 7× past their
+linear change. The margin — the least positive `Psi` a quadrature point
+reads, 2.4e-04 here — is how far the state can move before the first
+crossing, so MaNTA's 1e-8 relative steps cross nothing on this state.
+
+**What follows.** `G` stays smooth at MaNTA's steps only where no point sits
+within a step of `Psi = 0` under a support; a limited or diverted support cuts
+elements, so some point always does, and the edge entries' columns jump
+there. The jump vanishes when `F` vanishes at the edge, the support's
+precondition.
+
 ### M-350
 
 **`AnisotropicConvergence` AND `AnisotropicMirror` QUALIFIED IN SINGLE
@@ -16297,6 +16405,540 @@ made from its `_surfaces.nc` and `fixed-d-tcv-ggprime.dat`, `tcv-d2-g1.4.toml`),
 and `MKL_NUM_THREADS=1 ./SafetyFactorScale` (the suite's, above) — the
 longer study is `runs/manta-session/scale.log`, `scale3.log`, `scale4.log`, and
 the square systems `runs/manta-session/fix-scale2.log`.
+
+### M-SESSION-3
+
+**`Run::resolve()` against the cold solve and against PY-3's file restart.**
+`RunSession`, `examples/rotating-normalised.toml` (768 elements, `k = 2`,
+`NewtonRelativeTolerance = 1e-10`), `manta/session` at `a8b0097`, double,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`, on a machine at load ~20 — read the
+ratio, not the seconds:
+
+| case | result |
+|---|---|
+| unchanged tables, warm from the run's own state | 0 Newton steps; state, `ψ_ax` and every surface's `V'` the same bits |
+| `Omega` 10% up, warm, against a cold solve of the same tables | 1.5e-14 of the state's max apart, `ψ_ax` 2.6e-16; 4 Newton steps against 6 |
+| the same in single (`install-single`, the host routes) | **9.3e-6** of the state's max (`q_h`'s; the trace 4.9e-7 of its own, 4ε), `ψ_ax` 1.8e-7; 3 against 5 |
+| the same resolve against a new run restarted from the `.nc` with the same tables | the same bits, state and `ψ_ax`; the same step count |
+| `Omega` at 3e6, which does not solve | exit 2; `snapshot()` and `dataset()` the same objects; the restart file written after it equal to the one before, every variable byte for byte |
+| tables A, then B, then A warm from the first state | the same bits as the first A |
+| a 0.1% `Omega` step, mean of 4, from the same state | resolve 0.295 s, file restart 0.475 s: **1.61×** |
+
+The file restart pays a whole `prepare()` — configuration, mesh, spaces — and
+a `.nc` each way; the resolve pays one solver construction, the solve, and
+nothing else. Mutation: leaving the solver out of `SolvedState`'s swap makes
+the failed-resolve case fail on `psi`, `B_R`, `B_Z` and the densities.
+
+`aChangedTableResolvesWarmToTheColdSolve` bounds the gap and `ψ_ax` at 5e-7,
+MEQ's accuracy, in every build, so it is red in single on both, an accuracy
+defect open with the single-parity campaign: `q_h`, the gradient recovered
+from the trace, is 19 times the trace's gap there and 13 times it in double,
+so it reads the trace's few-ε floor amplified as double reads its own. The single row is `manta/shape-derivative`'s single build,
+which carries this code (M-SX-3 there splits the state by block).
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession`; it
+writes `RunSession-files/` in its working directory.
+
+### M-SESSION-4
+
+**Is the geometry MaNTA reads a smooth function of the tables?**
+`SessionSmoothness`, `manta/session` with `main` `6b9b65b` merged (the
+extraction roots the continuous `ψ̃`, M-365), double,
+`OMP_NUM_THREADS=4 MKL_NUM_THREADS=1`. Two cases, both `RotatingSource`
+(rotating-normalised's species, `Omega = 4e5`, `GGPrime` constant, the D
+density as a table): `rotating-normalised`'s box (768 elements, `k = 2`) and
+`fixed-d-tcv`'s MXH boundary at `RefinementLevels = 1` (3993 elements,
+curved, its family traced through the band). Two inputs: `Omega` scaled by
+`1 + h`, and the density knot at `Ψ = 0.5` moved by `h`. Every state a
+`resolve()` warm from the same base snapshot. Outputs: `V′_ρ = dV/dρ`,
+`⟨|∇ρ|²⟩`, `⟨R⁻²⟩`, `⟨|∇ψ|²/R²⟩` at `ρ` = 0.224, 0.615, 0.975, and `ψ_ax`.
+
+**Noise** — the same tables from the base and from a state 1e-4 away, worst
+relative difference over the outputs:
+
+| | `NewtonRelativeTolerance = 1e-10` (shipped) | `1e-16` (round-off floor, M-306) |
+|---|---|---|
+| box, `Omega` | **4.1e-11** | 4.9e-15 |
+| box, density | **4.1e-11** | 1.8e-14 |
+| TCV, `Omega` | **2.8e-11** | 1.5e-14 |
+| TCV, density | 4.7e-15 | 4.7e-15 |
+
+At 1e-10 the steps below ~1e-9 take no Newton step (box `h = 1e-10`, TCV
+`Omega` `h = 1e-9` and `1e-10`, TCV density `h = 1e-10`: 0 steps), so the
+difference there is exactly zero; at 1e-16 they take two and it is not.
+
+**The central difference** — `max |D(h) − D(10h)|/|D|` over the outputs, and
+which, at the round-off tolerance:
+
+| h | box `Omega` | box density | TCV `Omega` | TCV density |
+|---|---|---|---|---|
+| 1e-3 | 2.1e-4 `⟨|∇ρ|²⟩`@0.224 | 2.5e-4 `⟨|∇ρ|²⟩`@0.224 | 4.8e-4 `⟨|∇ρ|²⟩`@0.975 | 3.3e-4 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-4 | 3.4e-4 `V′_ρ`@0.975 | 6.6e-5 `⟨R⁻²⟩`@0.975 | 1.1e-5 `⟨|∇ψ|²/R²⟩`@0.975 | 3.3e-6 `⟨|∇ρ|²⟩`@0.224 |
+| 1e-5 | **7.4e-4** `V′_ρ`@0.975 | **3.3e-5** `⟨R⁻²⟩`@0.975 | 1.5e-7 | 1.3e-7 |
+| 1e-6 | 5.0e-8 | 6.0e-8 | 2.4e-7 | 2.3e-7 |
+| 1e-7 | 3.0e-6 | 4.5e-7 | 5.2e-6 | 4.2e-7 |
+| 1e-8 | 5.7e-6 | 1.1e-5 | 2.4e-5 | 3.6e-6 |
+| 1e-9 | 9.0e-5 | 2.2e-4 | 2.3e-4 | 1.2e-5 |
+| 1e-10 | 7.3e-4 | 9.0e-4 | 3.5e-3 | 7.7e-4 |
+
+On TCV the difference settles by `h = 1e-5` and grows as `ε/h` below `1e-6`,
+`ε ≈ 1e-13`. **On the box it does not settle above `h = 1e-5`**: `D(1e-5)`
+agrees with `D(1e-6)` to 5e-8 and is 7.4e-4 off `D(1e-4)` in `Omega`, 3.3e-5
+in the density, on the outermost surface — a place between 1e-5 and 1e-4
+of the base where `G` is not smooth.
+
+**The departures** — `G` at `h = j·1e-4`, `j = −10 … 10`, each second
+difference's largest departure from their least-squares line in `j`, which
+takes the smooth `h³ G‴ j` away, relative to the value:
+
+| | box, double | TCV, double | box, single | TCV, single |
+|---|---|---|---|---|
+| `Omega` | **1.11e-8**, `⟨|∇ρ|²⟩`@0.975, `h = 0` | **2.60e-11**, `⟨|∇ψ|²/R²⟩`@0.224, `h = −4e-4` | 4.37e-5 | 7.25e-5 |
+| density | **5.93e-9**, `⟨|∇ρ|²⟩`@0.975, `h = +1e-4` | **3.24e-11**, `⟨|∇ρ|²⟩`@0.615, `h = +6e-4` | 5.03e-5 | **5.96e-3**, `⟨|∇ρ|²⟩`@0.224 |
+
+Single's noise (two warm starts) is 2.1e-5 on the box and zero on TCV.
+
+**The contract, per format** (`tests/convergence/SessionContract.hpp`): the
+noise below `C κ ε` of the value and a departure below `C′` times that, `ε` the
+format's unit round-off, `C = 32`, `κ = 30` for the geometry (its noise over
+the trace's, 8.9 in double and 29 in single, M-SX-3 on `manta/shape-derivative`)
+and `C′ = 4`: 1.1e-13 and 4.3e-13 in double, 5.7e-5 and 2.3e-4 in single.
+**Double**: the noise passes in all four (≤ 1.8e-14) and every departure fails,
+the box's at 2.6e4 times its bound and TCV's at 60 to 75 times it, and
+TCV's at 2e3 times its own noise — neither the smooth part, which the line
+removes, nor the noise. **Single**: the box's noise
+and departures pass, its `1.1e-8` being 2000 times below single's noise and
+so beyond any format-relative bound there; TCV's density scan fails at 6e-3,
+because in single a warm resolve of a step up to 1e-4 takes no Newton step at
+all, so `G` is a staircase.
+
+**Mutation**, by a temporary hook in the extraction that scales each
+surface's `⟨|∇ψ|²⟩` by `1 + δ s`, `s ∈ [0, 1)` a hash of the surface's node
+elements, so it jumps where a node changes element: `δ = 1e-6` gives
+departures of 4.8e-7 to 9.6e-7 in double, every case red; `δ = 1e-2`,
+4.7e-3 to 1.1e-2 in single, every case red. The noise is unchanged by it.
+
+On `manta/session` `SessionSmoothness` is this sweep. On `manta/shape-derivative`
+the sweep is `SessionJumps`', built and not registered, and
+`SessionSmoothness` is the crossing test of M-367, under the same contract
+(M-SX-3).
+
+**Reproduce.** On `manta/session`, `cd builds/<tree>/tests && MKL_NUM_THREADS=1
+OMP_NUM_THREADS=2 ./SessionSmoothness` (the round-off tolerance, ~4 min), in `builds/double` and
+`builds/single`; the shipped-tolerance noise column is the same binary with
+its two cases' tolerance list set to `{ 1.0e-10 }`.
+
+### M-SESSION-5
+
+**What a reused solver carries, what it costs to rebuild, and what reusing it
+keeps.** `manta/session` after the merge of `f3d10b2`, double, PARDISO,
+`OMP_NUM_THREADS=2 MKL_NUM_THREADS=1`, load ~20: read ratios.
+
+**(a) What a `GradShafranovSolver` carries from one solve to the next** (read
+from the code; `setSource()` refuses once the forms are built). History-free,
+built once by `buildForms()` from the first `prepare()` and kept: the spaces,
+the `DarcyForm`, the potential-mass `NonlinearForm` and its `SourceIntegrator`
+with its `ψ_c` cache, the hybridization and MFEM's state-independent caches
+in it, offsets, markers, the plasma adjacency, the exterior column cache, the
+axis device basis. Re-done by every `prepare()`: the solution and right-hand
+side, the seeding, `FormLinearSystem()`; the NPC operator and the trace solver
+are rebuilt per solve. **Read by the next solve and set by none of the
+seeds** — what `resetSolveHistory()` clears:
+
+| member | what reads it next | without the reset |
+|---|---|---|
+| `axisLocatedValue` and the located axis | the seeded axis search and `pickAxis()`'s nearest-previous choice | the answer moves 4.68e-14 (below) |
+| `plasmaSeedElement` | the plasma fill's seed | a stale seed where a fresh solver has none |
+| `plasmaComponentMask` (and `setPlasmaSupportFrozen`) | every residual when frozen, or when the refresh has no seed | the last solve's support |
+| `xPointRValue`, `xPointZValue` | the X-point unknowns' starting values | no public reseed: a run with an X-point is not reused |
+| `currentScaleValue` | the profile scale's start when no seed is given | the last scale |
+
+Set by the seeds a resolve gives every solver, fresh or reused:
+`setInitialGuess()`, `setInitialState()` (state and exterior coefficients),
+`psi_ax` through `replaceSource()`, `setBoundaryFluxInitial()` where `ψ_bnd`
+is an unknown, `setPlasmaAxisSeed()`, `setPlasmaCurrentScaleInitial()`.
+Diagnostics only: the counts, histories, residuals and `runProfile` (reset by
+`replaceSource()` so a profile reads one problem).
+
+**(b) The legs**, `tests/performance/SessionCost --solver n`:
+SafetyFactorSolver's box, `k = 2`, equilibrium A cold, then B (`gg′` 1%
+stronger) warm from A's state; seconds:
+
+| n (trace dofs) | construction | B fresh: solve, prepare, factor | B on A's solver, reset: solve, prepare, factor | the same, analysis kept |
+|---|---|---|---|---|
+| 24 (5,328) | 0.001 | 0.537, 0.084, 0.063 | 0.462, 0.035, 0.069; again 0.469, 0.017, 0.062 | 0.590, 0.014, 0.057; again 0.382, 0.018, 0.044 |
+| 48 (21,024) | 0.007 | 4.07, 0.744, 0.855 | 2.65, 0.089, 0.747; again 2.42, 0.171, 0.343 | 2.15, 0.065, 0.255; again 2.61, 0.152, 0.300 |
+
+The constructor and setters cost nothing; what a fresh solver pays is
+`buildForms()` inside its first `prepare()` — 0.05 to 0.65 s here, 10–20% of
+a solve — and the trace analysis inside its first factorisation. Through the
+driver, `SessionCost ../smooth/tcv-rot.toml 4` (fixed-d-tcv's boundary,
+rotating source, 3993 elements): the first resolve (a fresh solver)
+re-assembly 0.77 s and trace factorisation 0.32 s, the next three (the spare)
+0.09–0.13 s and 0.18–0.22 s; whole resolves 3.0 s then 2.0–2.1 s, against
+2.3–3.1 s for the file restart.
+
+**(c) Kept, and the bits.** Every variant against the fresh solver's B:
+
+| | n = 24 | n = 48 |
+|---|---|---|
+| B on A's solver, nothing reset | same bits, both solves | **4.68e-14**, both solves |
+| B on A's solver, `resetSolveHistory()` | same bits | same bits |
+| the same with the trace analysis kept (`setTraceAnalysisRetained()`) | same bits, one analysis over three solves | same bits, one analysis |
+
+The PARDISO analysis is reused while the pattern is unchanged and changes no
+bit (it is structure-symmetric, `mtype 1`). UMFPACK's symbolic step reads the
+values, so keeping it would make an answer depend on the Jacobian it was
+analysed at; it is not kept. `SolverReuse` asserts the n = 48 row through
+`replaceSource()`, and fails, solve by solve, with the reset removed;
+`RunSession`'s determinism, file-restart and failed-resolve cases pass with the
+session reusing its spare solver.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SolverReuse`;
+`SessionCost --solver 24`, `--solver 48`, and `SessionCost <config> 4` from a
+directory under `runs/` (`runs/manta-session/cost/`).
+
+### M-SESSION-6
+
+**A session on the rotating mirror (MC-0).** `RunSession`'s suite `mirror`,
+`tests/data/mirror-rotating.toml` (the shipped mirror at `PlasmaSize` 0.1,
+1163 elements, its four tables handed in, in `psi_n`), `manta/session` at
+`711f9a1`, MFEM `meq-integration` `e7e73032d3`,
+`OMP_NUM_THREADS=4 MKL_NUM_THREADS=1`, at load ~10 — read the ratios:
+
+| | `k = 2`, cut rule | `k = 2`, fixed rule | `k = 3`, cut rule | `k = 3`, fixed rule |
+|---|---|---|---|---|
+| unchanged resolve | 0 steps, state, `ψ_inner`, `ψ_bnd` and every open-line column the same bits | the same | the same | the same |
+| `Omega` 1% up, warm against cold, double: state's max, `ψ_inner`, `ψ_bnd` | 4.8e-14, 0, 0 | 7.3e-14, 1.6e-16, 0 | 1.4e-13, 0, 2.1e-16 | 1.0e-13, 1.6e-16, 2.1e-16 |
+| the same by block, double: `q_h`, `ψ_h`, the trace, each of its own max | 4.8e-14, 1.5e-13, 1.8e-13 | 7.3e-14, 2.2e-13, 2.9e-13 | 1.4e-13, 4.8e-13, 5.1e-13 | 1.0e-13, 7.0e-13, 7.9e-13 |
+| the same, single: state's max, `ψ_inner`, `ψ_bnd` | **6.4e-6**, 1.2e-8, 8.9e-9 | **6.8e-6**, 1.4e-8, 9.1e-9 | **5.8e-6**, 1.1e-9, 3.1e-9 | **8.4e-6**, 2.2e-9, 2.2e-9 |
+| the same by block, single | **6.4e-6**, **4.4e-5**, **5.9e-5** | **6.8e-6**, **4.9e-5**, **6.7e-5** | **5.8e-6**, **2.1e-5**, **2.2e-5** | **8.4e-6**, **5.3e-5**, **6.2e-5** |
+| Newton, warm against cold | 2 against 3 | 2 against 3 | 2 against 3 | 2 against 3 |
+| `n_e` × 40 | exit 2 (18 elements both labels cut, refused); `dataset()` and `snapshot()` the same objects, the restart file written after it equal to the one before byte for byte; resolves after | the same | the same | the same |
+| a 0.1% `Omega` step, double: resolve, file restart, ratio | 3.65 s, 3.91 s, 1.07 | 0.547 s, 1.09 s, 1.99 | 8.45 s, 8.94 s, 1.06 | 0.901 s, 1.76 s, 1.96 |
+
+Refused by name with the run untouched: an `R_midplane` table, and the
+midplane gauge (whose snapshot carries its 32 knots); a run's
+`mirrorDecisions` off its band or off a box at `prepare()`. **MC-3 in the
+session** (`k = 2`, fixed rule): the four profiles handed over as band tables
+on `[ 0.08, 0.92 ]` through `resolve()`, against a cold run handed the same,
+5.2e-14 of the state's max in double and 5.8e-6 in single; the same profiles
+as the content (`meq::SessionInput`, one Maxwellian a species, `f_s = 0`)
+resolve to the band tables' bits in both builds; a numerical part, a
+potential, two Maxwellians, species rotating differently and a slot stated
+twice are refused.
+
+**The single rows are red**, at MEQ's 5e-7 on the state: every block, `q_h`
+at 6e-6 and `ψ_h` and the trace at 2e-5 to 7e-5 of their own largest values,
+where the labels meet it by 35× to 450×. Under the filament split `ψ_h` holds
+the remainder `ψ − ψ_c`, a small part of the total flux the labels read. It
+is the single-precision class M-SESSION-3 reads on the rectangle (9.3e-6 in
+the same build), M-479 and M-481's (`TODO`, *Single precision: a mirror
+session's warm resolve*). **The cut rule is most of a box resolve's cost**:
+6.7× the fixed rule's at `k = 2` and 9.4× at `k = 3` here (8.8× and 19× in a
+take at load ~20), the same two Newton steps, so a session saves little against
+the file restart on it.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./RunSession
+--run_test=mirror`; the mesh is made once by `meq-run` under
+`session-mirror/`.
+
+### M-SESSION-7
+
+**The open field lines in the snapshot, frozen per session (MC-1).** The same
+fixture at `k = 3` on the cut rule, `RunOptions::mirrorDecisions.lines` at
+thirteen `ψ_N`: MaNTA's `x` on four cells' faces and two Gauss points in each,
+mapped `α + ( 1 − 2α ) x`, `α = 0.08`, `MirrorBandEdge`'s default. The first
+extraction decides 127 nodes, the modes 32 64 64 64 64 64 64 64 64 64 64 64
+64 and each line's samples; the ladder chooses those modes again on every
+state measured (13 of 13, and at the end of every MC-2 scan), and every frozen
+sample set brackets its line's ends. At those labels the snapshot's every column is
+`mirrorSurfacesAt()`'s to the bit, before and after a resolve; the resolve
+keeps the lines, nodes, modes and the inner line's modes, and leaves the older
+snapshot's lines unchanged; both builds. **PY-5's rates through the
+snapshot** (`MirrorGeometry`'s driver, each run handed its five labels, the
+family read from `snapshot()` first and the file a second extraction asserted
+equal to it to the bit): at `k = 2`, levels 2–3, `V′` 3.98, `L_∥` 4.47, `R`
+5.79, `B` 3.36, `dR/dV` 3.47, against the asserted `min( k + 1, 3.5 ) − 0.3`;
+status codes clear at every level. Single's driver suite reads the same
+rates to two digits (`V′` 3.95, `R` 5.85) and is green.
+
+### M-SESSION-8
+
+**Is the mirror's geometry smooth in its tables? (MC-2.)** `SessionSmoothness`'
+`theMirrorIsSmoothInItsTables`: `tests/data/mirror-rotating.toml` at `k = 3`
+on the cut rule, thirteen lines at MaNTA-like labels on `[ α, 1 − α ]`,
+`α = 0.08`, every extraction decision frozen for the session (MC-1) and each
+line's samples with them (`meq::MirrorLineSamples`: the first extraction
+traces, every later one roots the frozen points along their normals), `B`
+from the continuous flux `q̃` (D9 for the lines), Newton to round-off; each of
+the four tables scaled by `1 + h` through the session, every DM4 slot read
+(per line `ψ`, `V′`, `R_mid`, `B_mid`, `dR_mid/dx`, both throats' `B` and `R`,
+both halves' `L_∥`, `B_j` and `R_j` at the 127 nodes; `ψ_inner`, `ψ_bnd`,
+`dψ/dx`). *Departure*: the fine scan's second differences (21 states 1e-4
+apart) off their line, the worst over the slot's outputs, relative to the
+value; the contract's bound is 4.3e-13, its noise bound 1.07e-13. Three arms,
+double, `manta/session` at `3d9779d` (main `acafa04`, the following `τ`, merged;
+on this case it leaves every number where it was): **traced**, every line
+traced afresh on every state, `B` from `q_h` (`MirrorDecisions::retrace`, the
+extraction without a session); **`q_h`**, frozen samples, `B` from `q_h`
+(`fieldFromBrokenFlux`, the control); **`q̃`**, frozen samples, `B` from `q̃`,
+which ships. Worst over the four tables:
+
+| slot | traced, `q_h` | frozen, `q_h` | frozen, `q̃` (ships) |
+|---|---|---|---|
+| labels, `ψ`, `dψ/dx`, `R_mid`, `B_mid`, throats' `B` | ≤ 9e-15 | ≤ 9e-15 | ≤ 1e-14 |
+| `R_j` | 9.8e-9 | 4.8e-12 (`Ω`); ≤ 1.9e-13 | 4.8e-12 (`Ω`); ≤ 1.9e-13 |
+| `R_throat` | 1.5e-9 to 3.7e-9 | 1.0e-12 (`Ω`); ≤ 1.1e-13 | 1.0e-12 (`Ω`); ≤ 9.2e-14 |
+| `dR_mid/dx` | 1.5e-10 to 6.4e-10 | 1.5e-12 (`Ω`); ≤ 1.0e-14 | 1.6e-12 (`Ω`); ≤ 1.1e-14 |
+| `B_j` | 1.9e-10 | 1.1e-13 to 2.7e-13 | 1.2e-13 to 3.0e-13 |
+| `L_∥` per half | 2.8e-11 | ≤ 1.1e-13 | ≤ 9.8e-14 |
+| **`V′`** | **1.3e-8 to 2.8e-8** | **1.3e-8 to 2.8e-8** | **4.1e-14 to 5.3e-14; 4.5e-12 (`Ω`)** |
+| noise across warm starts | ≤ 3.1e-14 | ≤ 4.1e-14 | ≤ 4.1e-14 |
+
+No mode count, traced point count or end segment changed on any arm's 80
+steps, and the ladder holds on 13 of 13 lines throughout. **What each
+departure is, measured by the arms:**
+
+* **The traced line's** is the trace's step positions: freezing the samples
+  takes `R_j` from 9.8e-9 to 1.9e-13 on three tables. Its corrector is not it:
+  the traced points sit on their level to 2.7e-11 of the labels' span, the
+  rooted ones to 2.4e-15, three and seven orders under the departure.
+* **`V′`'s on `q_h`** is `B` read at the line integral's Gauss points: `q_h`
+  jumps at element faces and a Gauss point crossing one reads the jump. On
+  `q̃`, continuous, it falls to 5e-14 on three tables.
+* **The `Ω` scan's residue** (`theOmegaResidueAgainstTheLinesChoices`, `q̃`):
+  the samples changed element on 2 of the scan's 20 steps, and the
+  departures of `R_j` (4.8e-12), `dR_mid/dx` (1.6e-12), `R_throat` (1.0e-12)
+  and `B_j` (3.0e-13) are in the second differences across those steps; off
+  them they are 8.5e-13, 2.7e-13, 2.0e-13 and 1.1e-13. A sample whose root
+  crosses an element face meets `ψ̃`'s and `q̃`'s kink there -- both are
+  continuous with a gradient that jumps across faces -- and the root's
+  derivative jumps: a kink in `G`, not a jump. `V′`'s 4.5e-12 on `Ω` falls
+  outside those windows, so it is not the samples'; its Gauss points crossing
+  faces see the same kinks, which this reader does not record -- not
+  measured. No end segment changed. A kink of second difference `D` at a scan
+  spacing of 1e-4 is a jump of about `D/1e-4` in the derivative: 4.8e-8 of the
+  value per unit relative change of the table, against `R_j`'s derivative of
+  1e-3 to 1e-1 of it, so 5e-7 to 5e-5 of a MaNTA column that straddles one.
+
+**MC-2's acceptance, double: red on the `Ω` scan only, by 11×**, on the
+kinks of the continuous reconstruction (D9's option A, §4.5); the other three
+tables meet the contract. **Single** passes its own contract on `q̃`: noise
+3.4e-8 to 6.3e-8 against 5.7e-5, departure 2.7e-7 to 3.0e-7 against 2.3e-4.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./SessionSmoothness
+--run_test=<case>`: `theMirrorIsSmoothInItsTables`, `theTracedLinesDepartFromSmooth`,
+`theLinesOnTheBrokenFluxDepartFromSmooth`, `theOmegaResidueAgainstTheLinesChoices`
+(about 45, 45, 45 and 25 minutes at load ~10).
+
+### M-SESSION-9
+
+**B on GF1's lines and midplane against refinement: what M-570's 1e-3 between
+two families is.** `BandEdgeSweep`'s instruments, run by name, GF1
+(`tools/geq-benchmark/cases/gf1`, k as given, its mesh uniformly refined),
+double, `manta/session` at `711f9a1`. **Two families of 65 lines** over
+`[ 0.05, 0.95 ]` and `[ 0.120, 0.880 ]` on one state, read at 12 Gauss labels
+on `[ 0.15, 0.85 ]` by the family's monotone cubic, their largest difference
+against the quantity's largest value (`theFamiliesDisagreeByTheFieldsFaceJumps`);
+**the midplane**: `B_Z` on `z = ±1e-9` at 100001 radii across the interior
+band's crossing -- the two sides' difference (a face along `z = 0`) and the
+largest second difference along each side (a face crossing the midplane between
+two samples), against max `|B_Z|` -- and `B_Z` at 41 fixed radii and the two
+labels against the finest run (`theMidplaneFieldAgainstRefinement`):
+
+| `k`, level (elements) | families: `B_mid` | `B( ψ, s )` | `V′` | `R_mid` | `q_h` across `z = 0` | `q_h`'s face jump along `z = 0` | `B_Z` at fixed radii vs `k = 3`, level 1 | `ψ_inner`, `ψ_bnd` vs the same |
+|---|---|---|---|---|---|---|---|---|
+| 2, 0 (1163) | 1.3e-3 | 6.6e-4 | 2.7e-5 | 8.6e-6 | 1.1e-9 | 7.9e-3 | 3.9e-2 | 5.7e-4, 6.1e-4 |
+| 2, 1 (4760) | 1.5e-4 | 2.4e-4 | 1.7e-5 | 1.1e-6 | 3.8e-10 | 2.1e-2 | 2.3e-2 | 7.3e-4, 6.7e-4 |
+| 2, 2 (19161) | 1.0e-4 | 1.5e-4 | 1.8e-5 | 9.3e-7 | 2.1e-10 | 1.1e-3 | 4.4e-3 | 8.0e-5, 9.1e-5 |
+| 3, 0 (1163) | 2.0e-4 | 2.0e-4 | 2.0e-5 | 4.2e-6 | 3.4e-10 | 1.1e-2 | 1.5e-2 | 9.1e-4, 9.4e-4 |
+| 3, 1 (4760) | 3.2e-5 | 2.8e-5 | 1.9e-5 | 7.3e-7 | 3.1e-10 | 4.9e-3 | -- | -- |
+
+**What the 1e-3 is.** No face lies along the midplane (the two sides agree to
+the offset's 1e-9), so the spikes along it are faces crossing it, and `q_h`
+jumps there by 1e-3 to 2e-2 of max `|B_Z|`. `B_mid` per line is `q_h` read at
+the line's crossing, a function of `ψ_N` with those jumps in it; two families'
+lines sit at different `ψ_N`, and the cubic across them interpolates the jumps
+differently -- 1.3e-3 apart at the shipped resolution. `V′`, an integral along
+the line, and `R_mid`, a root of the continuous `ψ̃`, show the interpolation
+alone: `V′` 2e-5 at every level (65 lines, the cubic's own error), `R_mid`
+falling to 7e-7. So the families' difference in `B` is `q_h`'s face jumps,
+through the extraction's reading of `B` at a point and the cubic across lines.
+
+**And `B` is no better than that, on GF1 at the shipped resolution.** The
+face jumps are `q_h`'s own error made visible: `B_Z` at fixed midplane radii
+moves 3.9e-2 between the shipped mesh at `k = 2` and `k = 3` on one
+refinement, and the labels 6e-4. Neither the jumps nor the labels fall at a
+rate over these levels -- the labels move 5.7e-4, 7.3e-4, 8.0e-5 at `k = 2`,
+levels 0 to 2 -- so GF1 is not in the asymptotic range here, and 5e-7 in its
+final quantities is several refinements away; the shipped mirror reaches it at
+`PlasmaSize` 0.02 (M-494, M-498). D9's continuous `B` would remove the jumps
+from the lines' reading, not the error they measure.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./BandEdgeSweep
+--run_test=theFamiliesDisagreeByTheFieldsFaceJumps` (8.8 h at load ~15) and
+`--run_test=theMidplaneFieldAgainstRefinement` (about 1 h).
+
+### M-SESSION-10
+
+**What D9 for the mirror's lines moves, and what it costs.** The lines read `B`
+from the continuous flux `q̃` (the user's D9, 2026-11-22); `q_h`'s sampling is
+the control. Double, `manta/session` at `3d9779d`, main `acafa04` merged.
+
+**The shift, at discretisation level** (`MirrorGeometry`'s
+`theLinesShiftFromQhToTheContinuousFlux`): PY-5's family on
+`tests/data/mirror-rotating.toml`, five lines, read twice off one solved
+state, RMS relative difference by column; `L_∥`, `R_max`, `V` and `R` read no
+`B` and do not move:
+
+| `k`, level | `V′` | `B_mid` | mirror ratio | `B` at nodes | `dR/dV` |
+|---|---|---|---|---|---|
+| 1, 1 | 6.7e-5 | 2.2e-3 | 2.2e-3 | 1.8e-4 | 3.4e-4 |
+| 1, 2 | 1.4e-5 | 1.2e-4 | 1.3e-4 | 3.0e-5 | 4.9e-5 |
+| 1, 3 | 3.1e-6 | 3.0e-5 | 3.3e-5 | 5.0e-6 | 7.6e-6 |
+| 2, 1 | 7.6e-6 | 1.5e-4 | 1.6e-4 | 2.1e-5 | 3.5e-5 |
+| 2, 2 | 1.8e-6 | 2.9e-5 | 3.3e-5 | 3.5e-6 | 5.5e-6 |
+| 2, 3 | 1.6e-7 | 3.3e-6 | 3.1e-6 | 5.7e-7 | 8.8e-7 |
+| 3, 0 | 2.9e-5 | 2.2e-4 | 2.2e-4 | 4.0e-5 | 7.4e-5 |
+| 3, 1 | 5.0e-6 | 7.2e-5 | 7.6e-5 | 1.0e-5 | 1.8e-5 |
+| 3, 2 | 2.1e-7 | 3.3e-6 | 4.4e-6 | 5.8e-7 | 7.6e-7 |
+
+Each falls with the mesh and sits at or under the driver's own level-to-level
+differences there (`k = 2`, levels 2–3: `V′` 2.6e-6, `B_mid` 1.1e-5, `B`
+1.9e-6). **One reading is at the edge**: the driver's `k = 2` rate for `V′`
+falls from 3.98 on `q_h` to **2.71** on `q̃`, against the asserted
+`min( k + 1, 3.5 ) − 0.3 = 2.7`. `V′` on `q̃` moves 1.7e-5 and 2.6e-6 between
+levels 1–2 and 2–3, on `q_h` 1.6e-5 and 1.0e-6: at level 2 the two reads
+differ by 1.8e-6, more than `q_h`'s own next difference. At `k = 3` the rate
+rises from 2.73 to 3.63, and every other `k = 2` rate stays above 3.1. The
+status codes are clear at every level on either field. Single's driver suite
+is green on `q̃`.
+
+**The band sweep** (`BandEdgeSweep`, M-570's case): every row within its
+bound; the largest multiple of the edge ratio is 4.1e-3 (contents), 3.7e-3
+(profiles), 3.2e-3 (field) and 2.9e-3 (geometry), against M-570's 8.2e-3 on
+`q_h`. `B( ψ, s )` at `α = 123/1024` moves 1.45e-4 where M-570 read 1.35e-3
+in double and 1.4e-4 in single: the two builds' disagreement there was `q_h`'s
+face jumps, and `q̃` removes it.
+
+**The cost** (`RunSession`'s `theCostOfAnExtraction`): `k = 3`, cut rule,
+thirteen lines, an unchanged resolve then `snapshot()`, mean of three: 12.8 s
+on `q̃`, 12.6 s on `q_h`. The continuous flux adds 1.6%; the extraction, with
+its post-processing, is the larger part of a resolve on this case.
+
+### M-SESSION-11
+
+**GF1 IN THE FIXED-RADIUS GAUGE: NEWTON DEGRADES WITH THE SPREAD THE GAUGE
+PUTS IN THE CARBON TABLE, AND THE MIDPLANE GAUGE SOLVES; THE COUPLED RUNS'
+LADDER, UNIFORM RUNGS.** `BandEdgeSweep`'s instruments, disabled and run by
+name; GF1 (`tools/geq-benchmark/cases/gf1`), double, `manta/session` at
+`0e8bb22`. The fixed radius poses the same plasma: GF1 solved as it ships
+(midplane gauge, `k = 3`, level 1, `Tau = 30`), its electron and carbon
+densities read at `R_ref` off that answer's closure on the tables' 1025 knots.
+The user's reading (DM3, 2026-11-23): a fixed `R_ref` need not cut every
+surface, so the gauge re-references a surface through a Boltzmann factor at a
+radius it never reaches.
+
+**The gauge x tau cross** (`theCoupledGF1AgainstGaugeAndTau`): `k = 2` on the
+case's mesh (1163 elements), cold, the cut rule.
+
+| gauge | `Tau = 30` | following `τ` |
+|---|---|---|
+| midplane | 7 steps, `ψ_inner` 3.78704892e-03 | 7 steps, 3.79712059e-03 |
+| fixed radius, `R_ref` = 0.2 | floors at 1.0e-6 to 1.6e-6 for 23 steps, exit 2 | three elements cut by both labels at step 2, exit 2 |
+| vacuum midplane, the case's tables | six elements cut by both labels at step 1, exit 2 | the same |
+
+**Against `R_ref`** (`theFixedRadiusStallAgainstTheReferenceRadius`): each
+arm starts from the midplane answer on its own mesh and degree, `Tau = 30`.
+
+| `R_ref` | carbon table, largest over smallest | first residual | outcome |
+|---|---|---|---|
+| 0.12 | 1.1e24 | 6.5e-6 | 2.1e-9, 3.0e-14: two quadratic steps |
+| 0.20 | 8.0e36 | 5.3e-5 | 1.8e-5, then 6e-7 to 8e-7 for 28 steps |
+| 0.30 | 4.7e64 | 8.3e31 | exit 2 at once |
+
+**What does not move the `R_ref` = 0.2 floor**, one thing at a time against
+it: the tables' slopes (the closure's analytic slopes for central
+differences: 1e-6 to 1.9e-6); the answer they are read off (`k = 4` for
+`k = 3`: 9.8e-7 to 1.6e-6); the cut rule (from the answer on the fixed rule
+the fixed radius floors at 6e-6 to 9e-6 where the midplane gauge takes two
+steps, 1.6e-5, 3.9e-9, 1.3e-15); `τ` (the cross); and the cut rule's
+decisions (every element's classification and refinement tree fingerprinted
+at every residual of the stalled solve: none changes from step 5 on). The
+source's pointwise `dF/dψ`, `dF/dψ_inner` and `dF/dψ_bnd` agree with central
+differences of `F` to 4e-7 of their scale over the box; on the solved state
+`|F|` has the same spread in both gauges (median 5.6e-4 and 4.9e-4, largest
+4.95), and the two gauges' `F` part by up to 0.167 (3.4% of the largest) at
+`R` 0.1025, `Ψ` 0.995, beside the electrode. How a representation error
+floors Newton when the Jacobian is `F`'s own derivative is not measured.
+
+**The ladder** (`theCouplingsResolutionLadderInTheMidplaneGauge`): the midplane
+gauge, following `τ`, the cut rule, cold; 12 Gauss lines on the band, 33
+nodes. Solve times under concurrent load, so read the ratios:
+
+| rung | unknowns | solve | extraction |
+|---|---|---|---|
+| `k = 2`, levels 0, 1, 2 | 26277, 107322, 431574 | 24.7, 30.0, 62.3 s | |
+| `k = 3`, levels 0, 1, 2 | 42014, 171656, 690398 | 41.9, 63.8, 110.8 s | 103, 883, 1664 s |
+| `k = 3`, PlasmaSize 0.01 | 57467 elements | 7 Newton steps | over three hours, unfinished |
+
+The extraction's cost is its fit (`TODO` on `main`). The adaptive rung stops in
+`meq::FieldTransfer` at the hand-off to cycle 1 (`TODO` on `main`). The slots
+against `k = 4`, level 2, are not in.
+
+### M-SESSION-12
+
+**THE MIDPLANE GAUGE THROUGH `linearise()` AND A SESSION (DM3): THE KNOTS'
+BLOCK IS THE RESIDUAL'S DERIVATIVE TO 3e-9, THE TANGENT SOLVES ITS OWN SYSTEM
+TO WORKING PRECISION IN BOTH BUILDS, AND GF1 RESOLVES WARM TO ITS COLD SOLVE
+TO 6e-11 IN DOUBLE.** `manta/session`, the lift committed with this entry.
+
+**The bordered tangent with the knots** (`RotatingMirror`'s
+`midplane/theGaugeKnotsAreInTheBorderedTangent` and `...UnderAFollowingTau`):
+the three-species mirror at `k = 2`, level 0, the cut rule with fitted ends;
+66 borders (`ψ_inner`, `ψ_bnd`, 32 exterior modes, 32 knots); the tangent in
+`Ω`'s scale. Part 1, the tangent in its own system, against
+`C u ‖A‖ ‖t‖` with `C = 1e3`; part 2, against the Richardson difference of two
+solves at steps 1e-3 and 2e-3, on the quantities whose rungs agree under 1e-6.
+
+| | own system (bound) | quantities resolved | worst against the difference |
+|---|---|---|---|
+| double, the mirror's `τ` | 2.9e-18 (2.6e-14) | 35 of 35 | 2.6e-9 (the state) |
+| double, following, `θ` = 1000 | 1.3e-17 (4.6e-14) | 35 of 35 | 3.0e-9 |
+| single, the mirror's `τ` | 1.5e-9 (1.4e-5) | 0 of 35 | — |
+| single, following, `θ` = 1000 | 7.5e-9 (1.7e-1) | 0 of 35 | — |
+
+The following branch holds at 211 of 10380 face points at `θ` = 1000 and at
+none at the host's 10. In single a difference of two solves falls only as
+1/step (the labels 1.9e-3 at 2e-3, 8e-5 at 2e-2) and at 2e-2 face points
+change branch within the step (double reads 5e-4 there), so no rung resolves.
+**Open, single:** under the following `τ` the probe of `‖A‖` reads 8.8e3
+where double reads 1.25 (1.25 against 0.70 without it in both), so the
+applied operator differs between the builds there by more than rounding, and
+the bound of part 1 is loose by that factor; not attributed.
+
+**The cost of the knots** (`theCostOfTheGaugeKnotsInALinearisation`, double,
+26277 unknowns, three takes): `linearise()` 0.65 to 0.71 s with 34 borders in
+the fixed radius, 1.05 to 1.09 s with 66 in the midplane gauge.
+
+**GF1 through a session** (`BandEdgeSweep`'s
+`gf1ResolvesWarmInTheMidplaneGauge`; `k = 2`, the case's mesh, the cut rule,
+the host's following `τ`; `NewtonAbsoluteTolerance` 1e-12, since at the
+case's 1e-14 an unchanged restart starts at its converged 2.3e-13 and takes a
+step, M-493's class): an unchanged resolve takes no step and keeps the state
+and the knots to the bit; `Ω` 1% up, warm against cold:
+
+| | warm steps | cold steps | state | labels | knots |
+|---|---|---|---|---|---|
+| double | 3 | 7 | 6.1e-11 | 2.9e-12 | 6.5e-13 |
+| single | 2 | 6 | 3.4e-6 (red) | 2.7e-7 | 6.3e-8 |
+
+**MC-0** (`RunSession`'s mirror suite, its fixture in the midplane gauge by
+the box's default): green in double. In single the warm-against-cold rows
+read 8.3e-6 to 2.5e-5 of the state and the band tables 6.6e-6, red against
+5e-7: the single-precision mirror session's open gap (`TODO`), whose labels
+and knots meet 5e-7 on GF1.
 
 ### M-354
 
@@ -17378,15 +18020,10 @@ Not qualified in single (`runs/continuous-extraction/single-check.log`,
 `single-jumps.log`).
 `SafetyFactorScale` fails in single, and fails the same assertion at
 `05465dc` in single: its degree-4 held singular value against the free one;
-not qualified in single. On `manta/shape-derivative`, `RunSession` and
-`SessionSmoothness` fail in single at both commits as well: the session's warm
-resolve and cold solve are 9.8e-6 apart and two warm starts 6.4e-6 to
-1.5e-5, against the 1e-8 and 1e-12 of a double contract (MaNTA's is double,
-the plan's D5). Their repeatability bounds are `max( bound, 20ε )` with
-`ε = numeric_limits<mfem::real_t>::epsilon()` since `2686013`, unchanged in
-double and 2.4e-6 in single, and both still fail there: after the merge of
-`cde84f2` the gap reads 9.75e-6 (82ε; `ψ_ax` passes) and the warm-start
-noise 2.81e-5 (236ε).
+not qualified in single. On `manta/shape-derivative`, `RunSession` is red in
+single at double's 1e-7, the trace's floor read through the field's
+sensitivity, and `SessionSmoothness` passes under its per-format contract
+(M-SX-3).
 
 **Beside main's measured q-loop floor (M-363)**, merged from `b347610`: in
 double the q tests read as before — `QDrivenConsistency`'s plateau 1.182e-1
@@ -17508,22 +18145,11 @@ axis offset divided by `Ψ_N`. `ExtractionContinuity`'s
 |---|---|---|---|
 | `ExtractionContinuity`, continuity across the bisected crossing | 1.81e-5 (2.62e-4 before) | 152ε | fails |
 | `ExtractionContinuity`, the label | 0 | | passes |
-| `SessionSmoothness`, two warm starts (`manta/shape-derivative`) | 3.48e-6 (2.81e-5 before) | 29ε | fails, by 1.45× |
-| `SessionSmoothness`, the jump at its crossing (bound 1e-11, not a repeatability bound) | 6.24e-6 | 52ε | fails |
-| `RunSession`, warm against cold | 9.75e-6 (unchanged) | 82ε | fails |
-| `RunSession`, `ψ_ax` | 5.4e-8 relative | 0.5ε | passes |
 
 The family's single floor, about 1e-5 (85ε), is `Reconstruct()`'s round-off
 in `ψ*` carried into `ψ̃` and divided by the innermost `Ψ_N`; bringing it to
 20ε wants `ψ*` about 8× quieter, which is MFEM's local solve, or an innermost
-surface further from the axis. **`RunSession`'s gap is not the family at
-all**: it is the worst entry of the solved state `( q, ψ, ψ̂ )`, and split by
-block (a probe, not kept) it is all `q_h` — 9.75e-6 of the state's largest
-value (rms 1.3e-6), against `ψ_h`'s 1.05e-7 and the trace's 5.8e-8, which is
-3.5e-7 (3ε) of the trace's own largest value. **The warm and cold solves agree
-on the global unknown to 3ε, and MFEM's element-local recovery of `q_h` from it
-is what separates them**, as in (a); a bound on the state at 20ε wants that
-recovery quieter, or an assertion on the trace.
+surface further from the axis. The session's tests in single are M-SX-3's.
 
 **Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
 ./ExtractionNoise --run_test=<case>`: `n12k2`, `n16k2`, `n32k2`, `n16k3`,
@@ -17554,6 +18180,55 @@ The mutated loop converges as normally as the true one, and the replaced bound,
 the mutation is `out.gSquared.push_back( g*g*( 1.0 + 2.0e-8 ) )` in
 `src/meq/SafetyFactor.cpp`, reverted.
 
+### M-SX-3
+
+**The session's gaps by block, in double and single, at the same bounds.**
+`manta/shape-derivative` with `manta/session` and `main` `cec7500` merged,
+double (`install-nocuda`) and single (`install-single`, the host routes),
+`MKL_NUM_THREADS=1 OMP_NUM_THREADS=2`. `EquilibriumSnapshot` carries
+`fluxEnd` and `potentialEnd`, where `state`'s `q` and `ψ` blocks end, so the
+tests split `( q, ψ, ψ̂ )` themselves; each block's gap is `max |a − b|` over
+that block's own largest value, the whole state's over the state's.
+
+`RunSession`'s `aChangedTableResolvesWarmToTheColdSolve`, `Omega` 10% up on
+`rotating-normalised`, every bound 1e-7, MEQ's accuracy:
+
+| | trace `ψ̂` | `ψ_h` | `q_h` | whole state | `ψ_ax` | Newton, warm / cold |
+|---|---|---|---|---|---|---|
+| double | 1.18e-15 | 1.84e-15 | 1.50e-14 | 1.50e-14 | 3.9e-16 | 4 / 6 |
+| single | 4.94e-7 (4.1ε) | 7.76e-7 (6.5ε) | **9.33e-6** (78ε) | **9.33e-6** | 1.8e-7 | 3 / 5 |
+
+`SessionSmoothness`, the base tables from two warm starts and the crossing it
+bisects, under the smoothness contract in the format's own units
+(`tests/convergence/SessionContract.hpp`, M-SESSION-4): the trace's noise below
+`C ε`, the geometry's below `C κ ε` and the jump below `C′ C κ ε`, `ε` the
+format's unit round-off, `C = 32`, `κ = 30`, `C′ = 4`:
+
+| | trace `ψ̂` | `ψ_h` | `q_h` | the geometry, two warm starts | the jump at the crossing |
+|---|---|---|---|---|---|
+| double | 8.0e-16 (bound 3.6e-15) | 9.4e-16 | 1.9e-14 | 7.1e-15 (1.1e-13) | 3.3e-14 (4.3e-13) |
+| single | 7.17e-7 (bound 1.9e-6) | 9.32e-7 | 7.43e-6 | 2.10e-5 (5.7e-5) | 1.80e-6 (2.3e-4) |
+
+Both pass. The geometry's noise over the trace's is 8.9 in double and 29 in
+single, which `κ = 30` states. A jump injected in the extraction (a temporary
+hook scaling each surface's `⟨|∇ψ|²⟩` by `1 + δ s`, `s` a hash of its node
+elements) fails in both: `δ = 1e-6` moves the crossing by 4.8e-7 in double,
+`δ = 1e-2` by 4.8e-3 in single.
+
+`RunSession` fails in single on all three of its 1e-7 bounds, the trace and
+`ψ_ax` a few ε apart and the whole state, which is `q_h`'s: an accuracy defect
+the single-parity campaign owns. **What separates two solves is the trace, in
+both formats, and every other quantity reads it amplified by the same order in
+both**: `q_h` is 12.7 times the trace's gap in double and 18.9 times in single
+here (23 and 10 across `SessionSmoothness`' two warm starts), the geometry 8.9
+and 29. A precision promotion or a compensated sum in the recovery or the
+extraction acts downstream of the trace and leaves its floor where it is.
+
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 OMP_NUM_THREADS=2
+./RunSession --run_test=aChangedTableResolvesWarmToTheColdSolve`, which prints
+`by block, each of its own max: trace …, psi_h …, q_h …`; and
+`./SessionSmoothness`, which prints `their states by block, …`. A single run
+repeats to the digit (M-426).
 ### M-373
 
 **THE DISCRETE TANGENT `δψ_h = ∂ψ_h/∂λ` CONVERGES TO THE EXACT `∂ψ/∂λ` AT
@@ -25926,6 +26601,291 @@ R_j, by comparison, is 3.5e-12 to 9e-11 throughout.
 zeroed on a ψ-dependent source, the band's tangent misses the central
 difference by 1.7e-4 of its scale, against 6.3e-11 with it.
 
+### M-593
+
+**MC-6 AND MC-5 ON THE ROTATING MIRROR: E′ FROM A STATE DIRECTION, THE STATE'S
+RESPONSE TO A TABLE, G′ dT, AND B_j's KINKS ON q̃.** Branch
+`manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorFamilyTangent` and
+`MirrorTableResponse`. Every error is relative to its kind's largest tangent.
+
+**1. E′ against the frozen-state difference** (`meq::Run::mirrorFamilyOfState()`).
+- **The direction** is the difference of two solved states, Ω scaled by 1 + 1e-3.
+  It moves ψ_inner by −1.1e-7 and ψ_bnd by −5.2e-7, and all 32 gauge knots.
+- **Richardson at s = 64 along it:**
+  - R_mid 1.9e-11, dR_mid/dψ 1.2e-11, B_mid 1.5e-12;
+  - V′ 5.1e-10, L per half 4.0e-10;
+  - R_j 8.3e-11, Z_j 2.9e-10.
+- **B_j at s = 0.5:** 7.4e-10.
+- **With B from q_h,** B_j at s = 64 was 7.5e-2, at no rate between 2s and s: a
+  jump.
+- **With B from q̃** (the user, 2026-11-26), it is 5.3e-4 there.
+
+**2. B_j's kinks on q̃.** q̃ is C⁰ across element faces, and its gradient
+jumps there. So B_j along a state direction is C⁰, with a kink where its read
+point crosses a face, and E′ (the element's own derivative) is one-sided only
+there.
+
+Along t ∈ [−128, 128] at steps of 4, a kink is flagged where the second
+difference exceeds ten times its median. 3 of 1089 B_j entries kink:
+
+| entry (line, node) | kink at t | slope jump, of the slope | jump, of B_j's scale |
+|---|---|---|---|
+| 198 (6, 0, the lower throat) | −20 | 0.83 (9.1e-9 → 4.8e-8) | 1.7e-3 |
+| 230 (6, 32, the upper throat) | 36 | 0.21 | 8.1e-4 |
+| 320 (9, 23, interior) | −64 | 0.076 | 1.6e-3 |
+
+The throat's B is extrapolated from three points 1 to 3e-4 of σ inside the
+end, in the elements next to the fitted end face. That those points' crossings
+make the throats' jumps the larger is a hypothesis, not measured.
+
+**3. MC-5 on the box** (`meq::Run::stateResponse()`, one table kind at a time).
+- **The cases:** the cut rule and the fixed rule, each under the session's
+  following τ (θ = 10) and under a written fixed τ.
+- **The transpose** passes the dot-product test to round-off in all four.
+- **dx against Richardson-differenced warm resolves** (ε = 2e-3, 4e-3):
+  3.0e-11 to 1.4e-10.
+- **The borders** (ψ_inner, ψ_bnd, 32 knots): 1.1e-10 to 1.5e-9.
+- **θ = 10 does not bind on this fixture.** Its answers equal the fixed τ's to
+  round-off (the dot products to 1e-15), so these runs do not exercise the face
+  term.
+
+**4. G′ dT = E′(dx) against the served families' Richardson differences.** On
+the cut rule under the session's τ, every kind for all four tables is at most
+8.4e-9 (V′, T_e), and B_j 1.6e-10 to 6.0e-10.
+
+The first run missed by O(1). δF at the band's source nodes lacked the
+tables' own dF/dT dT, which `mirrorDataDirection( d, tables )` now adds.
+
+**5. A binding following τ (θ = 2000)** is M-594's.
+
+### M-594
+
+**A BINDING FOLLOWING τ (θ = 2000) ON THE ROTATING MIRROR'S BOX, WITH THE FACE
+TERM EXACT.** Branch `manta/shape-derivative`, double, the session fixture
+(`tests/data/mirror-rotating.toml`, k = 2), `MirrorTableResponse`'s disabled
+binding cases run by name. The face term reads d(dF/dψ)/dp from the sources
+(`Source::tableDerivativesOfDFdPsi()` and its kin) and Newton's face slope
+reads `Source::d2FdPsi2()`; neither differences.
+
+**1. The adjoint pair** < w, (dR/dT) d > against < (dR/dT)ᵀ w, d >, the
+bound 4096 ε Σ|w (dR/dT) d|.
+
+| d | case | miss | bound | Σ_e \|(dR/dT)ᵀw\|_e \|d_e\| | Σ\|w c\| |
+|---|---|---|---|---|---|
+| the table T | cut, Ω | 6.7e-15 | 3.4e-14 | 909 | 0.037 |
+| | cut, n_e | 2.1e-13 | 2.0e-14 | 2713 | 0.022 |
+| | cut, T_e | 5.6e-14 | 1.3e-14 | 1441 | 0.015 |
+| | cut, T_D | 8.6e-14 | 1.6e-14 | 1723 | 0.017 |
+| | fixed, n_e | 3.2e-14 | 2.0e-14 | 2450 | 0.022 |
+| | fixed, T_e | 2.5e-14 | 1.3e-14 | 1304 | 0.015 |
+| probe T_e cos(1.9 e + 0.4) | cut, Ω | 5e-14 | 8.3e-10 | 564 | 911 |
+| | cut, n_e | 0 | 2.0e-9 | 1744 | 2261 |
+
+- **On the table** each miss is at most about one ε of the transpose's own
+  sum. The curvature weights go as 1/δ², and the smooth table cancels them by
+  2.4e4 to 1.2e5. With the face term differenced in ψ at h = 1e-6 of ψ the
+  misses on the table are 1.7e-9 to 7.0e-9 of the pair.
+- **With the old 1/h difference put back** (mutation), the probe's pairs miss
+  by 2.0e-12 (Ω), 8.5e-12 (n_e), 2.7e-12 (T_e) and 8.6e-13 (T_D), each under
+  its bound, while the column itself moves: < w, (dR/dT) d > by 5.3e-8 of
+  itself on Ω, 6.0e-9 on n_e, 2.6e-9 on T_e and 2.6e-9 on T_D. Under the face
+  term the transpose is assembled from the forward's own columns, so the pair
+  cannot see the face term's derivative; dx against the resolves is what can.
+
+**2. Newton.** The base solve converges at orders 0.395, 1.919 and 1.530 on the
+cut rule (0.622 → 6.4e-5 → 1.7e-6 → 1.6e-9 → 3.8e-14) and 0.397, 1.920 and
+1.539 on the fixed rule, with the face slope differenced or exact alike.
+
+**3. The warm resolve at Ω × (1 + 4e-3).** 1.73e-5 → 2.3e-8 → 2.5e-13 (cut;
+2.8e-13 fixed), then 1.6e-14 to 5.9e-14 until the iteration budget. The
+bordered solve's cold reference, read from the cold state at the start's
+labels, is 2.9e-3 here against the base solve's 0.62, so the target is
+max(1e-14, 1e-12 × 2.9e-3) = NewtonAbsoluteTolerance's 1e-14, and the
+round-off gate the same: under the 1.6e-14 to 5.9e-14 floor. The base solve's
+target is 6.2e-13.
+
+### M-597
+
+**MC-7, ROUTE A: MEQ RUNS THE LINE SOLVE IN ITS ONE NEWTON. A CONTENT HELD BY
+A KNOWN STATE IS REPRODUCED FROM THE VACUUM, QUADRATICALLY, ON BOTH RULES AND
+UNDER THE FOLLOWING τ; QUASINEUTRALITY HOLDS AT EVERY POINT TO ROUND-OFF; THE
+STEP'S PIECES MEET THEIR LADDERS; THE TANGENT IS THE SOLVES DIFFERENCED.**
+Branch `manta/route-a`, double (`ContentDrivenMirror`, `ContentSourceTests`,
+`RunSession`'s content cases, `ContentResponse`, `PythonResponse`,
+`PythonSession`; MANTA-EQUILIBRIUM-PLAN.md section 8.5).
+
+**1. The contents reproduced** (`ContentDrivenMirror`). geq's rotating mirror
+(e, D), `k = 2`, level 0, the midplane gauge's 32 knots, both labels at their
+points; the face-knot basis on 13 band knots, `α = 0.08`, `j = 2`, `p = 8`.
+A held solve at `u_A` (geq's densities and `ω` as basis entries) gives `x_A`;
+its rows at a zero right-hand side are handed back as MaNTA's moments, and the
+content-driven solve starts from the vacuum and the seed (`e^A = 1`).
+
+| case | residuals | last orders | rows / max b | unknowns vs held | state vs held |
+|---|---|---|---|---|---|
+| fixed rule, closed form | 6 | 2.10, 2.02 | 1.2e-14, 6.1e-15 | 7.2e-15, 2.1e-14 | 8.3e-14 |
+| fixed rule, root find | 6 | 2.10, 2.02 | 1.1e-14, 6.8e-15 | 6.5e-15, 2.3e-14 | 1.2e-13 |
+| cut rule | 6 | 2.10, 2.02 | 2.4e-14, 2.3e-14 | 1.4e-14, 1.3e-13 | 6.1e-14 |
+| cut rule, following τ (θ = 10) | 6 | 2.10, 2.02 | 2.4e-14, 2.2e-14 | 1.3e-14, 1.4e-13 | 6.2e-14 |
+
+Rows: the ions' block, then `ω`'s. The last step lands on the rows' own
+rounding (each row a sum over the moments cancelling to its right-hand side,
+53 ε of it on the fixed rule and 107 ε on the cut rule), and the order is read
+above four times it.
+
+**2. Quasineutrality at every point, and the gauge.** At the solved unknowns,
+2000 points spread over `Ψ ∈ [ 0.01, 0.99 ]` and `R ∈ [ 0.5, 1.5 ] R_0`:
+`|Σ Z_s n_s|/Σ |Z_s n_s|` worst 1.1e-15 (5.1 ε) by the closed form and
+9.6e-15 (43 ε) by the root find, within its stopping test
+(`quasineutralityRootTolerance`, 1e-14); `|e φ|/T_e` on the gauge's crossing
+0 and 6.4e-15.
+
+**3. The step's pieces against their ladders** (`slopeAgainstLadder()`), the
+contents' and `ω`'s blocks, the stencil's rounding read at the rows' and the
+residual's measured evaluation noise (their converged floor) where that
+exceeds ε of their near-zero values:
+
+| θ | A miss / spread | B miss / spread | C miss / spread | face excess |
+|---|---|---|---|---|
+| fixed τ | 9.7e4/3.8e6, 3.2e-16/3.5e-15 | 1.1e6/4.8e6, 3.9e-16/1.6e-15 | 2.8e-16/9.3e-14 | — |
+| 200 | 8.4e5/5.4e6, 2.5e-17/2.4e-15 | 1.0e6/5.1e6, 2.8e-16/2.5e-15 | 2.1e-16/6.0e-12 | 8.3e-5 |
+
+(slopes 4.3e16 and 9.2e-5 for `A`, 4.8e16 and 3.4e-5 for `B`, 9.3e-4 for
+`C`). The rows sum a million points' terms, and their rounding moves with the
+summation's order: on `B`'s rotation block the miss is 3.9e-16 with the
+moments summed in 64 fixed chunks and 5.7e-15 summed point by point, 1e-11 to
+2e-10 of the slope, past a ladder spread that counted ε of the rows' tiny
+values (2.5e-16) and not their noise. `ContentSourceTests` holds every
+derivative of the point reading — `A_s` in `Ψ`, `R`, each ion's `n̂`, `ω` and
+`W`, by both closures — and `F`'s and `dF/dψ`'s in the unknowns to the
+curvatures to their ladders, the exponent's rounding taken as one absolute ε
+(it enters only through `e^A`) and the root find's at its own tolerance.
+
+**4. `linearise()` with the unknowns eliminated**, along the contents' and
+`L̃`'s moments, against Richardson's extrapolation of content-driven solves at
+`b ± h db`, `h = 1e-2, 5e-3`: the state's miss 1.3e-10 of its scale (rungs
+5.1e-7, the solves' floor 7.4e-12); `dψ_inner` 1.36491652e-7 against
+1.36491652e-7, 1.2e-10 (rungs 1.1e-5).
+
+**5. Through a session** (`RunSession`, the session's mirror on the cut rule,
+`routeAInput()`: the deuterons' content, the electron density's shape at
+0.06 m³, and `L̃ = ω m_D Ñ R²`, `R²` linear in `ψ_N` from the electrode's to
+the limiter's, as moments on 17 face knots). The first content resolve from
+the table state takes 5 Newton steps; an unchanged input none; 1% up, 3 warm
+and 5 from the table state, 2.7e-13 and 4.7e-13 of the state apart (the
+following τ and the mirror's fixed τ). Each line's delivered content against
+the content asked for — the Galerkin projection's and `W`'s fit's error, not
+the rows' — worst over the 17 lines, with the electrons' equal to the
+deuterons' to 0 and `e φ/T_D` at each line's `s = 0` node:
+
+| k, PlasmaSize | delivered vs asked | `e φ/T_D` at `s = 0` |
+|---|---|---|
+| 2, 0.1 | 8.6e-3 | 1.8e-4 |
+| 2, 0.05 | 8.7e-3 | 2.9e-6 |
+| 3, 0.1 | 1.2e-3 | 8.5e-5 |
+| 3, 0.05 | 1.2e-3 | 2.4e-6 |
+
+`φ` vanishes exactly on the gauge's crossing `R_0( Ψ )`, where the bordered
+gauge's knots hold `ψ_h( R_0k, 0 ) = ψ_k`; a served line's `s = 0` node is
+where the band's `ψ̃` crosses `z = 0`, so `φ` there is the two crossings'
+gap times the centrifugal force, a discretisation error that falls 35- to
+64-fold as h halves.
+
+**6. GF1 content-driven at k = 3** (`RunSession`'s
+`aContentDrivenGF1ResolvesAtDegreeThree`: e, D and C⁶⁺, `M = 6`, 1163
+elements, 17 face knots). The inputs are the table state's own delivered
+contents and angular momentum (`deliveredContents`,
+`deliveredAngularMomentum`), the unknowns seeded from its profiles. The first
+content resolve takes 4 Newton steps and lands 3.3e-3 of the state from the
+table state, the rows' Galerkin error; `ω` 4.69e6 to 6.18e6 rad/s; every
+line's electron content against the ions' charge, and the node densities
+pointwise, at worst 2.6e-14; `e φ/T_e` at the `s = 0` node at worst 1.2e-3,
+the gauge's discretisation gap of item 5. An unchanged input takes no step;
+1% up on both, 2 steps warm and 4 from the table state, 4.3e-13 apart.
+
+**7. The gate against mirror-physics' `solve_line`**
+(`tools/manta-line-gate`: `export_lines.py` through the module,
+`solve_lines.py` in MaNTA's venv, JAX in x64; MaNTA's tree read only). 17
+lines of 65 nodes; the same nodes, Clenshaw–Curtis weights over `B`, `T_i`,
+`T_e`, `R_0`, each line's tube averages and angular momentum. The worst
+relative gaps: `φ` against the line's largest `|φ|` (and against `T_e/e`),
+`ω`, each ion's `n̂`, the electrons' `n̂ = Σ Z_s n̂_s`. Each code forms
+`A_s` from two terms reaching `|A|max`, so `e^A` carries a rounding of order
+`ε |A|max`:
+
+| case | `|A|max` | `φ` (vs `T_e/e`) | `ω` | ions' `n̂` | electrons' `n̂` |
+|---|---|---|---|---|---|
+| GF1, `k = 2`, `m_e` negligible | 1149 | 2.4e-15 (1.4e-13) | 9.3e-16 | 1.2e-14 | 2.7e-15 |
+| GF1, `k = 3`, `m_e` negligible | 1120 | 4.7e-15 (7.0e-14) | 1.6e-15 | 1.0e-14 | 2.1e-15 |
+| two species, `k = 2`, `m_e` negligible | 4.6 | 2.0e-15 (2.0e-15) | 7.8e-16 | 4.5e-16 | 4.5e-16 |
+| GF1, `k = 2`, physical `m_e` | 1149 | 8.7e-4 (6.2e-2) | 2.7e-4 | 1.4e-4 | 1.4e-4 |
+
+Every negligible-`m_e` gap is within 0.54 `ε |A|max` on GF1 and 2.0 on the two
+species (at most 55 ε and 9 ε). With the physical `m_e`, which MEQ keeps and
+mirror-physics drops, the gap is that term's.
+
+**8. The tier-1 response on GF1 at k = 3** (`ContentResponse`, the host's
+following `τ`). Each kind's direction is about a tenth of its input: the ions'
+contents' and `L̃`'s as moments of a shaped content
+(`shapedContent()`), `T_e` and `T_i` shaped on the band, both ions'
+temperature tables a tenth of their own entries. `dx` against Richardson's
+extrapolation of resolves at `±5e-4` and `±1e-3` of the direction; the step
+is there because the state is not smooth everywhere near the base: along the
+contents' direction a central difference meets `dx` to 1.4e-8 of its scale at
+1e-3 and 5.5e-9 at 5e-4, and misses by 4.9e-6 at 2e-3, 8.9e-6 at 4e-3 and
+1.1e-5 at 8e-3, worst at one state entry each time — a kink between 1e-3 and
+2e-3 of the direction away, not located (`TODO`); the full `T_i` tables'
+direction has one inside 1e-3 of it, which a tenth keeps outside.
+
+- **`dx`**: the contents 5.7e-9 of its scale, `L̃` 2.9e-7, `T_e` 5.4e-8,
+  `T_i` 4.8e-8, the `T_i` tables 4.4e-8; the resolves' own noise, the base
+  resolved again from a differenced state, 4.2e-15.
+- **Route A's outputs**, worst over the five kinds: `ω` 2.4e-8, `dω/dx`
+  3.2e-7, `φ_j` 4.0e-9, `n̂` 3.0e-9, `dn̂/dx` 1.5e-8, `n_j` 2.7e-9.
+- **DM4's slots** within the target, worst 1.1e-7 (`R_mid`), where they
+  move: `ψ`, `R_mid`, `B_mid`, `R_throat`, `R_j`, `B_j`, the borders. Where a
+  slot barely moves along `T_e` and `T_i` (the lines' lengths, `Z_j` and
+  `B_throat`, responses of 1e-7 to 1e-6 of themselves), or carries more than
+  round-off, the guard carries it: `V′` from the band's family scatters
+  between resolves by about 3e-14 of itself (its central difference along the
+  `T_i` tables misses by 6e-12 at 4e-3 and by 4e-11 to 2.4e-10 below, with no
+  order), and against the `T_i` tables' response, 2.7e-4, it misses by 1.2e-6
+  of it beside a rungs' spread of 1.1e-6.
+- **The module against the C++ call** (`PythonResponse`): to the bit, with
+  `MKL_CBWR=COMPATIBLE` in both processes. Without it the module's static
+  MKL and the probe's shared one part in the last bits on this case — the
+  content resolve's third residual 1.083306e-13 against 1.083337e-13, the
+  response 1e-13 of each kind's scale apart and `dω/dx` 2e-10 — at the same
+  thread count, each process repeating itself to the bit.
+
+**9. The content step's cost.** One GF1 `k = 3` content resolve from the
+table state, 4 Newton steps, at OMP 8 (`OMP_WAIT_POLICY=passive`; RunSession's
+disabled `profileOneContentDrivenGF1Solve`, the legs of `--profile`'s report
+with busy cores). Before: the machine at load 6 to 9. After, on main's fused
+mirror source (M-598) with the content rows threaded: load 4 to 7, the table
+solve beside it 7.8 s, 3 steps.
+
+| | before | after |
+|---|---|---|
+| the content resolve, wall | 971 s, 1.24 cores | 27.6 s, 6.1 cores |
+| the steps prepared (4) | 915 s | 10.5 s |
+| the moments' cut-rule motion | 883 s, 1.00 core | 3.1 s, 7.7 cores |
+| the moments' point sums | 16.5 s, 1.00 core | 1.7 s, 7.7 cores |
+| the moments' fixed-rule rows | 1.1 s, 4.5 cores | 0.45 s, 7.1 cores |
+| the rows and their LU | 6.2 s, 1.6 cores | 0.63 s, 7.7 cores |
+| the refreshes (15) | 24 s, 1.6 cores | 3.6 s, 7.6 cores |
+| the columns `C` | 4.7 s, 7.7 cores | 2.9 s, 7.7 cores |
+
+The motion was a serial element loop calling `ruleMotion()` once a moment
+(42), each redoing the rule's geometry and a quasineutrality root at every
+point and summing `dof + 1` rows where the moments read one;
+`ruleMotionTotals()` takes the geometry and the integrands once a point for
+all of them. The state's content rows (102 of the state's size, from 42
+moment vectors) are summed row by row in parallel, and the moments read on
+the points already located. The one serial piece left is the following
+`τ`'s face columns (`addReactionFaceColumns()`, 0.05 s, 1.2 cores), main's.
+
 ### M-598
 
 **THE MIRROR'S SOURCE PASSES: ONE FUSED EVALUATION PER CUT-RULE POINT, ONE
@@ -26456,3 +27416,35 @@ against its 5e-7 bound since 2a returned (3.501e-7 without it) and
 mirrors themselves were not counted, only on the bump. No CUDA build was
 timed, and the device route's climbs run on the host. The timings are from
 a loaded machine.
+
+### M-601
+
+**MC-8, MEQ'S HALF: THE ADAPTER (`meq.manta`) IS A FRESH SESSION TO THE BIT,
+ITS `Π` MEQ'S BASIS TO ROUND-OFF, ITS RESPONSE ITS SOLVES DIFFERENCED.** Branch
+`manta/adapter`, double, `PythonMantaAdapter`: GF1 (e, D, C⁶⁺) at `k = 3`,
+MaNTA's mesh stood in for by 16 uniform cells in `x` with four Gauss–Legendre
+nodes a cell (81 lines: the 17 faces and 64 nodes), its state the table
+state's own contents and `L` at the nodes, `W = (3/2) T Ñ` from the files'
+temperatures.
+
+- **`Π` against MEQ's basis**: the moments of a Hermite content through
+  MaNTA's quadrature against `meq.content_moments`, 1.7e-15 of their scale;
+  the L2 projection of a Hermite function against itself, 1.8e-12.
+- **The adapter against a fresh session** resolved on its inputs: the state
+  equal to the bit. The adapter's solve takes 2 Newton steps from the table
+  state.
+- **`Π′` against `Π` differenced** (Richardson at 2e-3 and 4e-3): the
+  contents and `L` 6e-13 to 1.2e-12 of their scale, `T_i` 1.2e-9 and `T_e`
+  5.6e-10 beside a rungs' spread of 1.2e-7.
+- **`applyResponse` against the adapter's solves differenced** along a
+  direction moving every variable by a tenth of a sine or cosine (Richardson
+  at 1e-3 and 2e-3): every slot within MEQ's 5e-7 of its scale beside its
+  guard. The worst are `φ` at the nodes beside `s = 0`, 1.0e-6 to 1.4e-6
+  against a rungs' spread of 0.7e-6 to 1.3e-6: the quasineutrality root's
+  own noise over the step, their misses 2.8e-6 at a step of 5e-4 and 5.8e-6
+  at 2.5e-4, doubling as the step halves.
+- **With MaNTA's python on the path** (`MEQ_MANTA_PYTHONPATH`,
+  `../manta/build/release/python`), the model is a `manta.EquilibriumModel`,
+  registers by name, and its `Solve` and `Geometry` through MaNTA's base are
+  the adapter's to the bit.
+

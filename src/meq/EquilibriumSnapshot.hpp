@@ -1,0 +1,201 @@
+#ifndef MEQ_EQUILIBRIUM_SNAPSHOT_HPP
+#define MEQ_EQUILIBRIUM_SNAPSHOT_HPP
+
+/*
+ * ONE CONVERGED EQUILIBRIUM OF A SESSION, BY VALUE -- MANTA-EQUILIBRIUM-PLAN.md
+ * section 4.1.
+ *
+ * WHAT A TRANSPORT CODE HOLDS AS ITS OPAQUE `Equilibrium`. MaNTA keeps several
+ * at once -- the last, its Jacobian build's, perturbed ones while it
+ * differences -- and asks geometry and responses of one that is not the
+ * latest, so a snapshot is a VALUE: nothing in it points into the solver that
+ * produced it, and a later meq::Run::resolve() cannot change it. A handle onto
+ * one live solver would answer for the newest state, silently.
+ *
+ * WHAT IT HOLDS IS WHAT PUTS A SOLVER BACK AT THE ANSWER: the whole iterate
+ * ( q, psi, psihat ) and every border value the bordered Newton carries, so
+ * that meq::Run::resolve() warm from it starts AT that equilibrium -- the
+ * in-memory form of the .nc restart, field for field -- and so that
+ * `manta/linearised-solve`'s linearisation solver (section 4.3) can load it
+ * and assemble its Jacobian there. Beside them, the tables it was solved at,
+ * since a linearisation needs its source, and the family its geometry is read
+ * from. ~1-2 MB at 46,000 trace dofs; the family is ~55 KB.
+ *
+ * MFEM-FREE, like the family, so a front end can hold one without the library.
+ */
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "FluxFamily.hpp"
+#include "MirrorGeometry.hpp"
+#include "Profiles.hpp"
+
+namespace meq
+{
+	struct EquilibriumSnapshot
+	{
+		/// The meq::Run it belongs to. Its state is numbered by that run's
+		/// mesh and spaces, so it means nothing to another, and
+		/// meq::Run::resolve() refuses it there.
+		std::uint64_t session = 0;
+
+		/// Which of that run's solves it is, from one; a linearisation is
+		/// keyed on ( session, sequence ).
+		std::uint64_t sequence = 0;
+
+		/// The profile tables it was solved at, beside the configuration's
+		/// files: meq::RunOptions::profiles and every resolve() since.
+		ProfileTables profiles;
+
+		/// The digest of the inputs it answers, the configuration and the
+		/// tables, as the .nc's `input_fingerprint`: a resolve warm from it
+		/// at the same inputs is the exact restart and takes no step.
+		std::string inputFingerprint;
+
+		/// GradShafranovSolver::state(): ( q, psi, psihat ), exactly, its
+		/// first fluxSize entries q_h's, the next potentialSize psi_h's, and
+		/// the rest the trace psihat's.
+		std::vector<double> state;
+		std::size_t fluxSize = 0;
+		std::size_t potentialSize = 0;
+
+		/// Where state's blocks end: q is [ 0, fluxEnd ), psi
+		/// [ fluxEnd, potentialEnd ) and the trace psihat
+		/// [ potentialEnd, state.size() ).
+		std::size_t fluxEnd = 0;
+		std::size_t potentialEnd = 0;
+
+		/// GradShafranovSolver::exteriorCoefficients(); empty on a fixed
+		/// boundary.
+		std::vector<double> exteriorCoefficients;
+
+		/// The normalisation, psi_ax and psi_bnd, as the solve closed them.
+		/// psi_ax is a tokamak's, and zero beside a box, whose inner label
+		/// is psiInner.
+		double psiAxis = 0.0;
+		double psiBoundary = 0.0;
+
+		/// A BOX MIRROR'S INNER LABEL, psi_inner: the flux at the limiting
+		/// electrode, [boundary.electrode] R, Z, a border unknown of every
+		/// box solve beside psi_bnd. Where the run has it, a resolve warm
+		/// from this snapshot starts it here
+		/// (GradShafranovSolver::setAxisFluxInitial()), as psi_bnd starts at
+		/// psiBoundary.
+		bool hasPsiInner = false;
+		double psiInner = 0.0;
+		double electrodeR = 0.0;
+		double electrodeZ = 0.0;
+
+		/// Whether psi_bnd is an unknown of the solve -- a limiter or an
+		/// X-point -- and so a seed a restart carries, as the .nc's
+		/// `psi_boundary` is written only then.
+		bool psiBoundaryIsUnknown = false;
+
+		/// The located magnetic axis, where there was one.
+		bool axisLocated = false;
+		double axisR = 0.0;
+		double axisZ = 0.0;
+
+		/// The other border unknowns, where the run has them: the X-point,
+		/// the I_p profile scale, the free coil currents, the q-driven
+		/// loop's g^2 at its knots, as the .nc's `g_squared_knots` and
+		/// `g_squared` carry it.
+		bool xPointLocated = false;
+		double xPointR = 0.0;
+		double xPointZ = 0.0;
+		bool hasProfileScale = false;
+		double profileScale = 1.0;
+		std::vector<double> inverseCurrents;
+		std::vector<double> gSquaredKnots;
+		std::vector<double> gSquaredValues;
+
+		/// THE MIDPLANE GAUGE'S KNOTS, where the run is in it ([source]
+		/// Gauge = "midplane"): R_0 at each knot, border unknowns of its
+		/// Newton (GradShafranovSolver::midplaneGaugeCrossings()), at
+		/// Psi = midplaneGaugeKnots. Empty in every other gauge. A mirror
+		/// session's gauge (MANTA-EQUILIBRIUM-PLAN.md, DM3): a warm resolve
+		/// starts its knots here, verbatim.
+		std::vector<double> midplaneGaugeKnots;
+		std::vector<double> midplaneGaugeCrossings;
+
+		/// A CONTENT-DRIVEN SESSION's UNKNOWNS at this state (route A,
+		/// MANTA-EQUILIBRIUM-PLAN.md section 8.5): ContentSystem's layout,
+		/// each ion's N_s then omega on the face-knot basis -- what a warm
+		/// resolve starts from -- and as profiles in Psi: each ion's
+		/// midplane density N_s, m^-3, by species name, and omega, rad/s.
+		/// The electrons' moments int_band l_j N_e W_e, their content found.
+		/// Empty off a content-driven session.
+		std::vector<double> contentUnknowns;
+		std::map<std::string, std::vector<Knot>> contentPrefactors;
+		std::vector<Knot> contentRotation;
+		std::vector<double> contentElectronMoments;
+
+		/**
+		 * ROUTE A's OUTPUTS ON EACH OF mirror's LINES, at MaNTA's labels
+		 * (section 8.5.9): omega; phi at the s nodes, V, phi = 0 where the
+		 * gauge's crossing is and phi at s = -1, 1 the throats'; each
+		 * species' n-hat_s, the electrons' included, and its density at
+		 * the s nodes; each with its x-derivative, x = ( psi_N - alpha )/
+		 * ( 1 - 2 alpha ), at fixed s: through Psi at fixed R and through
+		 * the node's R( x ) at fixed s, dR/dV V' dpsi/dx.
+		 */
+		struct ContentLine
+		{
+			/// The gauge's crossing R_0( Psi ) at the line's label, where phi
+			/// is pinned to zero: the line's midplane radius to the gauge's
+			/// interpolation between its knots.
+			double crossing = 0.0;
+			double omega = 0.0, omegaX = 0.0;
+			std::vector<double> phi, phiX;
+			std::map<std::string, double> prefactor, prefactorX;
+			std::map<std::string, std::vector<double>> density, densityX;
+		};
+		std::vector<ContentLine> contentLines;
+		/// THE CONTENTS THIS STATE DELIVERS, line by line: on each of
+		/// mirror's lines, by species name, 2 pi |psi_bnd - psi_inner|
+		/// times the integral of n_s dl/B along it -- V' < n_s > per unit
+		/// psi_N, Clenshaw-Curtis on each half at the line's own nodes, n_s
+		/// the source's at each node. A diagnostic beside the slots
+		/// (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9): the content rows hold
+		/// the content in the volume's Galerkin sense, so each line's is the
+		/// asked-for content only to the projection's error (section 8.5.3).
+		/// Any rotating box's, a table state's included; empty elsewhere.
+		std::map<std::string, std::vector<double>> deliveredContents;
+		/// THE ANGULAR MOMENTUM THIS STATE DELIVERS, line by line: 2 pi
+		/// |psi_bnd - psi_inner| omega times the integral of Sum_s m_s n_s R^2
+		/// dl/B, kg m^2/s per unit psi_N -- Ltilde, as deliveredContents is
+		/// Ntilde. Any rotating box's, a table state's included, so a
+		/// transport code can read the contents a state holds.
+		std::vector<double> deliveredAngularMomentum;
+
+		/// The Newton steps the solve that produced it took: zero for a
+		/// resolve that started at its answer.
+		int newtonIterations = 0;
+
+		/// The flux-surface family at the run's [output] FluxSurfaceCount,
+		/// FluxAngleCount and cuts, which is where its geometry is read: null
+		/// until meq::Run::snapshot() has extracted it, and on a box support,
+		/// which has no closed surfaces.
+		std::shared_ptr<FluxSurfaceFamily const> family;
+
+		/// BESIDE A BOX, THE MIRROR'S OPEN FIELD LINES in its place, at the
+		/// session's frozen decisions (`mirrorDecisions`): its lines at the
+		/// session's psi_N, each with the node count and band counts every
+		/// snapshot of the session shares (MANTA-EQUILIBRIUM-PLAN.md section
+		/// 8.4, MC-1). Null until meq::Run::snapshot() has extracted it, and
+		/// off a box.
+		std::shared_ptr<MirrorGeometry const> mirror;
+
+		/// The decisions `mirror` was read at, which a fresh run handed
+		/// them (meq::RunOptions::mirrorDecisions) extracts at too: what pins
+		/// a fresh run's geometry to a session's, bit for bit.
+		MirrorDecisions mirrorDecisions;
+	};
+}
+
+#endif // MEQ_EQUILIBRIUM_SNAPSHOT_HPP

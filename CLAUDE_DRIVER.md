@@ -112,6 +112,73 @@ converges in no step to the file's current. It reads the embedded mesh with
 coefficients; on the shipped meshes MFEM's default reading reorders nothing
 either, so that is a guarantee rather than a defect seen.
 
+**The session is that restart held in memory** (`Run::resolve()`,
+`meq::EquilibriumSnapshot`, `MANTA-EQUILIBRIUM-PLAN.md` §4.1). A solved run
+re-solves with new profile tables — by slot, through `buildSources()`, the
+factories and refusals `configure()` uses — warm from a snapshot: the same
+fields the `.nc` carries, so a resolve **is** the file restart of the same
+tables, to the bit (`RunSession::aResolveIsTheFileRestartToTheBit`), without
+the file or a second `prepare()`. **The answer is a function of the tables
+and the warm snapshot and of nothing else the run holds**, which is the
+determinism a memoised transport Newton is pinned to
+(`theAnswerDependsOnTheTablesAndTheWarmStartAlone`). The first resolve builds
+a fresh solver, `ψ_c` adopted from the last; **from the second on, the first
+solver is the spare** — the solver of the state before, kept with its sources —
+re-bound by `GradShafranovSolver::replaceSource()`, which resets what a solve
+leaves for the next (`resetSolveHistory()`: the located axis, the plasma
+fill's seed and mask, the current scale), with PARDISO's trace analysis kept.
+That keeps `buildForms()` and the analysis, 10–20% of a solve, and is a fresh
+solver to the bit (`SolverReuse`, `aResolveOnAReusedSolverIsTheFileRestartToTheBit`,
+→ **[M-SESSION-5](MEASUREMENTS.md#m-session-5)**); a run with an X-point
+unknown is not reused, having no reseed for it. Two solvers rather than one,
+because the current one is what a failed resolve is restored to. **It is transactional**:
+every member a solve phase assigns is swapped aside by `SolvedState` and
+swapped back unless the solve succeeds, so a failed resolve leaves the restart
+file byte for byte as it was — a member added to `Impl` that `solve()`
+assigns belongs in `SolvedState`, or that test is what fails. **The
+snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
+answers takes no step and any other takes its first (M-480's rule, as the
+`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`R_midplane` table (a crossing held for one solve and iterated across
+solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A box mirror resolves** with both labels border unknowns of the one Newton,
+started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
+at their points, and its open field lines are read off the band
+(`bandFamily()`, `INVERSE-EQUILIBRIUM-PLAN.md`) at decisions frozen for the
+run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the lines at the
+`ψ_N` a transport code asks for, the node count along them, and the band's
+psi nodes, sigma nodes a domain and sigma domains, completed by the first
+state and kept by every later one, `fluxSurfaces()`, `mirrorSurfacesAt()` and
+`snapshot()` alike (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
+**[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **The band is cached per
+state** (`solvedBand`, a member of `SolvedState`): a resolve that leaves the
+state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
+counts — keeps it and serves the same lines to the bit, and any other resolve
+starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
+tables the run extends by its own map (MC-3), and MaNTA's content -- per
+species analytic Maxwellians and a numerical `f_s` on the band, each ion's
+content and the angular momentum as their moments against MEQ's face-knot
+basis (route A, `MANTA-EQUILIBRIUM-PLAN.md` §8.5) -- what the source cannot
+read yet refused by name (DM3).
+`meq.Session` is the same from Python (`PythonSession`).
+
+**MaNTA's tier-1 response is `Run::applyResponse()`**
+(`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots and route A's
+outputs at the session's lines moved along a direction of MaNTA's inputs --
+each ion's content moments, the angular momentum's, `T_i` and `T_e` on the
+band, band slots, and tables by slot in their own entries
+(`responseInputs()` names what a direction may hold). It linearises once at
+the held state with the content unknowns eliminated, takes each direction's
+`dR/dp` (`GradShafranovSolver::applyContentDirection()`: the tables' direct
+part, a following `τ`'s face share, and `C du`, `du = −A⁻¹ d( rows )/dp`),
+back-solves it on that one factorisation, and applies `E′` with the
+unknowns' motion carried into `F` at the band's nodes and into the
+reconstruction's `τ` (`Impl::dataDirection()`); route A's outputs move by the
+source's implicit step at each node (`Impl::contentResponse()`). Forward
+only; a transpose is refused (`ContentResponse`, `PythonResponse`,
+→ **[M-597](MEASUREMENTS.md#m-597)**).
+
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default
 path draws a `k = 3` solution as though it were `k = 1` — a picture that looks

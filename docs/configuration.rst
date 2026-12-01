@@ -670,6 +670,14 @@ under a Solov'ev source is an unknown key, not an ignored one.
        polynomial degree :math:`k`, the smallest order at which the labels
        leave :math:`\psi_h`, :math:`q_h` and :math:`\psi^*` at their design
        rates.
+   * - ``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``, ``BandEdgeOmegaOrder``
+     - held
+     - A rotating box's only, each at least 1 where given: every ion's
+       temperature, the electrons' (the negative species'), and
+       :math:`\omega` vanish at each label as :math:`t^q`. Absent, the
+       profile is held, the default. The Mach number then goes as
+       :math:`t^{\,j_\omega - j_T/2}` at the label, so all three limits are
+       reachable; :ref:`configuration-band-edge` says which survive.
    * - ``BandEdgeSmoothness``
      - 1
      - A rotating box's only: 1 or 2, the extension's join with the band at
@@ -776,7 +784,8 @@ under a Solov'ev source is an unknown key, not an ignored one.
      - ``1.0``
      - Scales for whichever form was given.
    * - ``Gauge``
-     - ``"fixed-radius"``
+     - ``"midplane"`` beside ``SupportShape = "box"`` with no
+       ``ReferenceRadius``; ``"fixed-radius"`` otherwise
      - **Where the electrostatic potential is pinned on each flux surface**, and
        so where each ``Density`` is the physical density: ``"fixed-radius"`` at
        ``ReferenceRadius``, ``"midplane"`` where each surface crosses
@@ -789,7 +798,11 @@ under a Solov'ev source is an unknown key, not an ignored one.
        is also refused unless ``[conductors]`` subtracts them and
        ``[boundary] Type = "zero"``, and a run whose profiles leave :math:`F`
        standing at a label of the box on that curve is refused before it
-       solves. See :ref:`rotation-gauge`.
+       solves. A mirror's default is ``"midplane"``: a fixed radius need not
+       cut every flux surface, and a surface it misses is re-referenced through
+       a Boltzmann factor at a radius the surface never reaches. A mirror that
+       gives ``ReferenceRadius`` keeps the fixed radius. See
+       :ref:`rotation-gauge`.
    * - ``ReferenceRadius``
      - ``1.0``
      - **The fixed-radius gauge's radius**: where the electrostatic potential
@@ -1014,13 +1027,39 @@ edge's value and slope (and at ``BandEdgeSmoothness = 2`` its curvature).
   as :math:`t^j`: :math:`j` is ``BandEdgeOrder``, by default the polynomial
   degree. A density whose edge slope is too steep for its value would go
   negative in the extension and is refused, naming what would fix it.
-* **A temperature and** :math:`\omega` **are held**: each reaches its label
-  with zero slope and does not vanish. A temperature that would change sign is
-  refused; :math:`\omega` may.
+* **A temperature and** :math:`\omega` **are held by default**: each reaches
+  its label with zero slope and does not vanish. A temperature that would
+  change sign is refused; :math:`\omega` may. Either may vanish instead, as
+  :math:`t^{j_T}` and :math:`t^{j_\omega}`, at its own order
+  (``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``,
+  ``BandEdgeOmegaOrder``), by the density's map at that power.
 * **The map is linear**, so its derivative is the map itself and its transpose
   is exact; ``meq.BandExtension`` is the same map as an operator, with
   ``apply``, ``derivative`` and ``transpose``, for a coupling that carries a
   linearisation through it.
+
+**Which vanishing orders survive.** Each species' Boltzmann exponent is
+:math:`A_s = (m_s \omega^2 (R^2 - R_0^2)/2 - Z_s e \phi)/T_s`, and it goes as
+:math:`\omega^2/T \sim t^{\,2 j_\omega - j_T}` towards a label, the Mach
+number as :math:`t^{\,j_\omega - j_T/2}`:
+
+* :math:`2 j_\omega \ge j_T` for every temperature: the Mach number stays
+  bounded (or vanishes), :math:`A_s` is bounded, and each density goes as
+  :math:`t^{\,j+1}` as it does with the profiles held. The potential stays
+  finite as the electrons' temperature goes to zero:
+  :math:`e\phi \approx T_e \ln( \sum_i Z_i n_i / n_e )`, the electrons'
+  :math:`e\phi/T_e` bounded with the ions' exponents.
+* :math:`2 j_\omega < j_T`: the Mach number is infinite at the label.
+  Inside a surface's midplane crossing, :math:`R < R_0`, every exponent goes to
+  :math:`-\infty` and each density vanishes faster than any power of
+  :math:`t`: finite and smooth. Outside it, :math:`R > R_0`, the centrifugal
+  energy is positive and no density order holds the Boltzmann factor: a point
+  whose exponent passes ``meq::maxBoltzmannExponent``, half the log of the
+  largest double, is refused by name rather than overflowing.
+
+A temperature at zero where a density is not has no Maxwellian, and the
+quasineutrality root refuses it by name; where every density vanishes with it,
+as at a label, the point carries no plasma and no potential is read.
 
 **The extension is an invention, kept controllable.** Every rotating box solve
 reports, at :math:`\psi_N = \alpha` and :math:`1 - \alpha` on the solved

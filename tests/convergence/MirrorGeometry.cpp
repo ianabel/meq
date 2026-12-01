@@ -1548,6 +1548,11 @@ namespace
  * field a micron either side of the first rung's throat nodes is printed,
  * line by line, with its jump across the end.
  *
+ * THROUGH THE SNAPSHOT (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): each
+ * run is handed the five labels as a session's decided lines, the family is
+ * read from meq::Run::snapshot() first, and the file fluxSurfaces() writes
+ * afterwards is asserted equal to the snapshot's to the bit.
+ *
  * THE STATUS CODES ARE THE SAME ON EVERY RUNG, AND NONE IS SET. The throat
  * is the packs' centre plane, and B's maximum along a line sits a small
  * distance inside it, B_throat/B_max within a few 1e-4 of one: under the
@@ -1590,9 +1595,16 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 			"FluxSurfaces = true\nMirrorLineCount = 5\nMirrorNodeCount = 17\n" );
 		options.meshReady = true;
 		options.version = "MirrorGeometry";
+		options.mirrorDecisions.lines = { 0.05, 0.275, 0.5, 0.725, 0.95 };
 		meq::Run run( options );
 		BOOST_TEST_REQUIRE( run.prepare() == 0 );
 		BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+		// THROUGH THE SNAPSHOT: the lines the session serves, read first.
+		std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run.snapshot();
+		BOOST_TEST_REQUIRE( snapshot->mirror );
+		meq::MirrorGeometry const &family = *snapshot->mirror;
+		BOOST_TEST_REQUIRE( family.lines.size() == 5u );
+		BOOST_TEST( family.s.size() == 17u );
 		std::shared_ptr<meq::Dataset const> const file =
 			run.fluxSurfaces( std::string( scratch ) + "/" + prefix + "_surfaces.nc" );
 		meq::Dataset const *group = file->group( meq::mirrorGroupName );
@@ -1602,6 +1614,23 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsFamilyConvergesUnderHAndK )
 		BOOST_TEST( std::get<std::string>( geometry->value ) == "inverse band" );
 		for ( std::string const &name : columns )
 			rung.values[ name ] = column( *group, name.c_str() );
+		// The file writes what the snapshot serves, to the bit.
+		for ( meq::MirrorLineColumn const &line : meq::mirrorLineColumns() )
+		{
+			std::vector<double> mine;
+			for ( meq::MirrorFieldLine const &each : family.lines )
+				mine.push_back( line.of( each ) );
+			BOOST_TEST( column( *group, line.name ) == mine,
+				prefix << ": the file's " << line.name << " is not the snapshot's" );
+		}
+		for ( meq::MirrorNodeColumn const &node : meq::mirrorNodeColumns() )
+		{
+			std::vector<double> mine;
+			for ( meq::MirrorFieldLine const &each : family.lines )
+				mine.insert( mine.end(), ( each.*node.member ).begin(), ( each.*node.member ).end() );
+			BOOST_TEST( column( *group, node.name ) == mine,
+				prefix << ": the file's " << node.name << " is not the snapshot's" );
+		}
 		// B at the throat nodes, s = -+1, apart from B inside them.
 		std::vector<double> const b = rung.values.at( "B" );
 		std::vector<double> inside, throats;

@@ -166,7 +166,7 @@ namespace meq
 				 * (ReactionFollowingStabilization in GradShafranov.cpp) step
 				 * for step: the floor's rule at the point, then the follow
 				 * branch where it exceeds the floor, its slope the same
-				 * central difference of dF/dpsi. The element gate and the R > 0
+				 * ( 1/R ) d2F/dpsi2 (sourceD2FdPsi2()). The element gate and the R > 0
 				 * test are SourceIntegrator::reactionAtTotal()'s, which
 				 * GradientIntegrand shares. d tau/d uhat is zero: c reads u.
 				 */
@@ -186,7 +186,7 @@ namespace meq
 					/*
 					 * IN DOUBLE, AS THE HOST'S value() AND reactionAtTotal()
 					 * EVALUATE IT (meq::SourceReal): the total flux, c, the
-					 * follow branch and its central difference, rounded to
+					 * follow branch and its slope, rounded to
 					 * real_t once where they are returned.
 					 */
 					MFEM_HOST_DEVICE mfem::real_t operator()(
@@ -213,12 +213,7 @@ namespace meq
 							return tauFloor;
 						if ( d1s != nullptr )
 						{
-							SourceReal const magnitude = total < SourceReal( 0 ) ? -total : total;
-							SourceReal const step = SourceReal( 1.0e-6 )*( magnitude + SourceReal( 1.0e-3 ) );
-							SourceReal const dc =
-								( sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total + step )
-								  - sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total - step ) )
-								/( SourceReal( 2 )*step*r );
+							SourceReal const dc = sourceD2FdPsi2( view, knots, radius, pt.x[ 1 ], total )/r;
 							*d1s = static_cast<mfem::real_t>( scale*dc );
 						}
 						return static_cast<mfem::real_t>( follow );

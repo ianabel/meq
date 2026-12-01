@@ -1,5 +1,12 @@
 # What MaNTA needs from MEQ
 
+**This is MaNTA's tier 2, `FieldModel` (`FieldCoupling = "coupled"`).** MaNTA now
+also offers tiers 0 and 1, an `EquilibriumModel` that solves to a converged
+equilibrium and supplies its linearised response; tier 2's field blocks are
+dense in `nField`, which a 2-D Grad–Shafranov solve does not fit. MEQ's side of
+the coupling is `MANTA-EQUILIBRIUM-PLAN.md`, which says where this note is still
+right.
+
 A note on the interface a magnetic-field solver has to present in order to be
 coupled to [MaNTA](https://github.com/ianabel/MaNTA) as a `FieldModel`. Written
 from MaNTA's side: the coupling machinery is complete and no field model is
@@ -187,7 +194,10 @@ $\rho/a$ is small. MEQ does not take moment tables along the line. It maps
 $f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
 moments at its own iterate's $|B|$ and at the potential MaNTA hands over
 (`ANISOTROPY-PLAN.md`, AN-7). **MaNTA hands MEQ $\phi(l)$ along each field
-line**, so MEQ does no line solve in the tight coupling.
+line**, so MEQ does no line solve in the tight coupling: as $\phi(\psi_N, s)$,
+$s \in [-1, 1]$ each half's normalised arc length, $0$ at the midplane and
+$\pm 1$ at the throats, at the nodes of the geometry MEQ serves
+(`MANTA-EQUILIBRIUM-PLAN.md` §8.3, DM4 and DM6).
 
 What MEQ needs with $f_s$:
 

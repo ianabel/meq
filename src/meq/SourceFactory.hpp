@@ -11,6 +11,7 @@
  * without the numerics and the numerics without a config file.
  */
 
+#include <map>
 #include <memory>
 #include <string>
 
@@ -51,6 +52,11 @@ namespace meq
 	                                          ProfileTables const &tables = ProfileTables(),
 	                                          std::shared_ptr<Profile const> crossing = nullptr );
 
+	/// Each handed-in table by its slot, as the source holds it: the
+	/// meq::SplineProfile its table derivatives name (Source::
+	/// tableDerivatives()), so a caller moves a slot's entries by name.
+	using SlotTables = std::map<std::string, std::shared_ptr<SplineProfile const>>;
+
 	/// Construct a source whose profiles are functions of NORMALISED flux, so
 	/// that psi_ax is an unknown of the non-linear system rather than data.
 	///
@@ -66,10 +72,14 @@ namespace meq
 	///         configuration error it is rather than as a library exception.
 	///
 	/// @param tables, crossing  as makeSource()'s.
+	/// @param slotTables  where given, filled with each taken table's spline
+	///                    by slot (SlotTables): the session's stable names
+	///                    for the source's tables.
 	std::shared_ptr<NormalisedSource> makeNormalisedSource( SourceConfig const &config,
 	                                                        std::string const &configFileName = std::string(),
 	                                                        ProfileTables const &tables = ProfileTables(),
-	                                                        std::shared_ptr<Profile const> crossing = nullptr );
+	                                                        std::shared_ptr<Profile const> crossing = nullptr,
+	                                                        SlotTables *slotTables = nullptr );
 
 	/// Construct the coil set the `[[coils]]` blocks describe, or a null
 	/// pointer if there are none.

@@ -515,6 +515,35 @@ namespace meq
 		}
 	}
 
+	void GridSampler::sampleComponentGradient( mfem::GridFunction const &field, int component,
+	                                           std::vector<double> &dR, std::vector<double> &dZ,
+	                                           double fill ) const
+	{
+		std::size_t const count = static_cast<std::size_t>( nR )*nZ;
+		dR.assign( count, fill );
+		dZ.assign( count, fill );
+		buildGroups();
+		mfem::DenseMatrix gradient;
+		mfem::IsoparametricTransformation transformation;
+		for ( int e = 0; e + 1 < static_cast<int>( groupStart.size() ); ++e )
+		{
+			int const from = groupStart[ static_cast<std::size_t>( e ) ];
+			int const to = groupStart[ static_cast<std::size_t>( e ) + 1 ];
+			if ( from == to )
+				continue;
+			mesh.GetElementTransformation( e, &transformation );
+			for ( int k = from; k < to; ++k )
+			{
+				std::size_t const at = static_cast<std::size_t>( groupNode[ static_cast<std::size_t>( k ) ] );
+				transformation.SetIntPoint( &point[ at ] );
+				field.GetVectorGradient( transformation, gradient );
+				// grad( i, j ) = d u_i/d x_j: the component's row.
+				dR[ at ] = gradient( component, 0 );
+				dZ[ at ] = gradient( component, 1 );
+			}
+		}
+	}
+
 	bool GridSampler::wasExtended( int i, int j ) const
 	{
 		std::size_t const at = static_cast<std::size_t>( index( i, j ) );

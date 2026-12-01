@@ -171,6 +171,22 @@ namespace meq
 			/// @throws std::invalid_argument as psi() does.
 			void flux( double radius, double z, double &qR, double &qZ ) const;
 
+			/// ( psi_RR, psi_RZ, psi_ZZ ) of psi_c, in closed form
+			/// (meq::filamentHessianPsi(), meq::coilHessianPsi()), at a point
+			/// off every filament and outside every coil.
+			/// @throws std::invalid_argument as those do.
+			void hessianPsi( double radius, double z, double &psiRR, double &psiRZ, double &psiZZ ) const;
+
+			/**
+			 * B_pol's gradient, d B_R/dR, d B_R/dZ, d B_Z/dR and d B_Z/dZ, at
+			 * R > 0, from hessianPsi() and gradPsi(): B_R = -psi_Z/R and B_Z =
+			 * psi_R/R. What the band's tangent moves a read point's B by
+			 * (meq::InverseBandFamilyTangent). Host-only, as the kernels are.
+			 * @throws std::invalid_argument at R <= 0, and as hessianPsi() does.
+			 */
+			void poloidalFieldGradient( double radius, double z, double &bRR, double &bRZ, double &bZR,
+			                            double &bZZ ) const;
+
 			/**
 			 * B_pol of the conductors: `B_R = -q_z`, `B_Z = +q_r`, the same
 			 * relabelling meq::poloidalField() applies to a solved flux.

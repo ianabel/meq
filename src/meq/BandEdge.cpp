@@ -174,25 +174,69 @@ namespace meq
 		};
 		if ( named( ".Density" ) || named( ".Distribution" ) )
 			return BandEdgeKind::Vanishing;
-		if ( named( ".Temperature" ) || slot == "Omega" || slot == "Potential" )
+		if ( named( ".Temperature" ) || slot == "Omega" )
 			return BandEdgeKind::Held;
 		throw std::invalid_argument(
 			"meq: no band-edge extension for the slot \"" + slot + "\": a band table "
 			"fills \"species.<Name>.Density\" or \"species.<Name>.Distribution\", which "
-			"vanish at the labels, or \"species.<Name>.Temperature\", \"Omega\" or "
-			"\"Potential\", which are held; a mirror has no GGPrime" );
+			"vanish at the labels, or \"species.<Name>.Temperature\" or \"Omega\", "
+			"which are held; a mirror has no GGPrime, and MEQ computes the potential itself" );
+	}
+
+	namespace
+	{
+		bool orderable( std::string const &slot )
+		{
+			std::string const tail = ".Temperature";
+			return slot == "Omega"
+			       || ( slot.rfind( "species.", 0 ) == 0 && slot.size() > 8 + tail.size()
+			            && slot.compare( slot.size() - tail.size(), tail.size(), tail ) == 0 );
+		}
+
+		int slotOrder( BandEdgeOptions const &options, std::string const &slot )
+		{
+			auto const found = options.slotOrders.find( slot );
+			if ( found == options.slotOrders.end() )
+				return 0;
+			if ( !orderable( slot ) )
+				throw std::invalid_argument( "meq: a vanishing order for the slot \"" + slot + "\": only a "
+				                             "temperature or omega, held by default, takes one; a density's is the "
+				                             "edge order" );
+			if ( found->second < 1 )
+				throw std::invalid_argument( "meq: the slot \"" + slot + "\"'s vanishing order is "
+				                             + std::to_string( found->second ) + ": at least 1, t^q at the label, "
+				                             "or leave it out to hold the profile" );
+			return found->second;
+		}
+	}
+
+	BandEdgeKind bandEdgeKindOfSlot( std::string const &slot, BandEdgeOptions const &options )
+	{
+		BandEdgeKind const kind = bandEdgeKindOfSlot( slot );
+		return slotOrder( options, slot ) > 0 ? BandEdgeKind::Vanishing : kind;
+	}
+
+	BandEdgeExtension bandEdgeExtensionOf( BandEdgeOptions const &options, std::string const &slot )
+	{
+		BandEdgeKind const kind = bandEdgeKindOfSlot( slot );
+		int const order = slotOrder( options, slot );
+		if ( order == 0 )
+			return BandEdgeExtension( options, kind );
+		BandEdgeOptions at = options;
+		at.edgeOrder = order - 1;
+		return BandEdgeExtension( at, BandEdgeKind::Vanishing );
 	}
 
 	bool bandEdgeSignFree( std::string const &slot )
 	{
-		return slot == "Omega" || slot == "Potential";
+		return slot == "Omega";
 	}
 
 	bool bandEdgeSlotIsRead( std::string const &slot )
 	{
 		return bandEdgeKindOfSlot( slot ) == BandEdgeKind::Vanishing
 		       ? slot.size() > 8 && slot.compare( slot.size() - 8, 8, ".Density" ) == 0
-		       : slot != "Potential";
+		       : true;
 	}
 
 	void BandProfile::check( char const *who ) const
@@ -408,7 +452,8 @@ namespace meq
 					throw std::invalid_argument(
 						std::string( "meq::BandEdgeExtension: the " ) + where + " band edge's value of "
 						"component " + std::to_string( c ) + " is " + number( v )
-						+ ( vanishing ? ", and a density is not negative" : ", and a temperature is not zero" ) );
+						+ ( vanishing ? ", and a density, or a vanishing temperature, is not negative"
+						              : ", and a temperature is not zero" ) );
 
 				// Every interval from the label to the band edge, the one
 				// ending on the edge's own knot included, as the source reads

@@ -1,6 +1,7 @@
 #ifndef MEQ_PROFILES_HPP
 #define MEQ_PROFILES_HPP
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -31,6 +32,59 @@
 
 namespace meq
 {
+
+	class SplineProfile;
+
+	/**
+	 * ONE TABLE ENTRY'S SHARE OF A PROFILE AT A POINT: the derivative of the
+	 * profile's value, and of its slope, with respect to that entry, each
+	 * already multiplied by the scale the caller asked for (Profile::
+	 * tableWeights()). A table's entries are numbered as SplineProfile::
+	 * entries() lays them out: 2i the value at knot i, 2i + 1 its slope.
+	 */
+	struct TableWeight
+	{
+		std::size_t entry = 0;
+		double value = 0.0;
+		double slope = 0.0;
+	};
+
+	/**
+	 * THE ENTRIES ONE TABLE CONTRIBUTES TO A PROFILE AT ONE POINT, ON THE
+	 * STACK: a Hermite table reaches a point through the four entries of one
+	 * interval, so a profile that reads the same table a few times over -- a
+	 * neutralising density is a combination of the others -- stays well
+	 * inside the capacity, and the per-quadrature-point work allocates
+	 * nothing. An entry may appear more than once; the shares add.
+	 */
+	class TableWeights
+	{
+		public:
+			static constexpr std::size_t capacity = 32;
+
+			void clear()
+			{
+				count = 0;
+			}
+
+			/// @throws std::length_error past the capacity, which no profile
+			///         in this tree reaches.
+			void add( std::size_t entry, double value, double slope );
+
+			std::size_t size() const
+			{
+				return count;
+			}
+
+			TableWeight const &operator[]( std::size_t i ) const
+			{
+				return data[ i ];
+			}
+
+		private:
+			std::array<TableWeight, capacity> data{};
+			std::size_t count = 0;
+	};
 
 	/**
 	 * HOW FAR A READ OF A PROFILE WENT PAST ITS TABLES' ENDS, in each table's
@@ -123,6 +177,73 @@ namespace meq
 			virtual double doublePrime( double psi ) const = 0;
 
 			/**
+			 * d3/dpsi3 OF THE PROFILE AT psi, the exact derivative of
+			 * doublePrime(): the level a source that spends two derivatives of
+			 * its profiles in dFdPsi() spends a third of when that is
+			 * differentiated again -- meq::RotatingSource's d2FdPsi2(), the
+			 * slope of the reaction a following tau reads, and its labels'
+			 * columns' face term. Piecewise constant for a Hermite cubic.
+			 *
+			 * @throws std::logic_error by default, naming what reads it: a
+			 *         profile that does not give it is refused where it is
+			 *         read, never differenced.
+			 */
+			virtual double thirdPrime( double psi ) const;
+
+			/**
+			 * THE PROFILE AS A LINEAR FUNCTION OF ONE TABLE'S ENTRIES, at psi:
+			 * appends to @a out, for every entry e of @a table this profile
+			 * reads there, ( e, valueScale d(this)/d(e), slopeScale
+			 * d(prime)/d(e) ). Every profile in this tree is linear in the
+			 * entries of the tables it is built from -- a Hermite cubic is
+			 * linear in its knot values and slopes, and every wrapper here is
+			 * a linear map of what it wraps -- so these are the profile's
+			 * exact derivatives in its table, at any table.
+			 *
+			 * THE SCALES ARE THE CALLER'S CHAIN RULE. A source that knows
+			 * dF/d(value) and dF/d(slope) of this profile at a point passes
+			 * them, and each appended entry's value + slope is then dF/d(e):
+			 * MANTA-EQUILIBRIUM-PLAN.md section 4.2, the residual's derivative
+			 * in the tables. A wrapper passes its own factors on: a scaled
+			 * profile multiplies both, a profile of a mapped argument
+			 * multiplies the slope's by the map's slope.
+			 *
+			 * The default reads no table: a constant, or a profile built from
+			 * something other than a meq::SplineProfile.
+			 */
+			virtual void tableWeights( double psi, SplineProfile const &table,
+			                           double valueScale, double slopeScale,
+			                           TableWeights &out ) const
+			{
+				(void)psi; (void)table; (void)valueScale; (void)slopeScale; (void)out;
+			}
+
+			/**
+			 * tableWeights()' THIRD LEVEL: for every entry e of @a table this
+			 * profile reads at psi, appends a weight whose value + slope is
+			 * @a scale d( doublePrime )/d( e ). What a source's dF/dpsi reads
+			 * of a profile it reads through its value and slope
+			 * (Source::tableDerivativesOfDFdPsi()). A wrapper may put a share
+			 * in either field, so a caller reads their sum, as
+			 * appendTableDerivatives() reads tableWeights()'.
+			 *
+			 * @throws std::logic_error by default when tables() lists
+			 *         @a table: a profile that reads the table and does not
+			 *         give its curvature's weights is refused, not read as
+			 *         zero. One that reads no table appends nothing.
+			 */
+			virtual void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                               TableWeights &out ) const;
+
+			/// Every meq::SplineProfile this profile reads, appended to @a out
+			/// -- what tableWeights() can be asked about. A table read twice
+			/// may be listed twice. The default reads none.
+			virtual void tables( std::vector<SplineProfile const *> &out ) const
+			{
+				(void)out;
+			}
+
+			/**
 			 * operator(), prime() AND doublePrime() AT ONE psi, EACH EQUAL TO
 			 * THE SEPARATE CALL'S TO THE BIT. What a source that reads all three
 			 * levels at every quadrature point calls (meq::RotatingSource):
@@ -180,6 +301,9 @@ namespace meq
 			/// Returns 0 exactly, for any psi.
 			double doublePrime( double psi ) const override;
 
+			/// Returns 0 exactly, for any psi.
+			double thirdPrime( double psi ) const override;
+
 			/// The constant this profile was built with.
 			double value() const;
 
@@ -235,6 +359,10 @@ namespace meq
 			/// Profile::doublePrime.
 			double doublePrime( double x ) const;
 
+			/// The third derivative at x, constant on [ lower, upper ] and zero
+			/// outside it, as doublePrime() is.
+			double thirdPrime( double x ) const;
+
 			/// ( lower, upper ) -- the interval this cubic is defined on.
 			std::pair<double,double> interval() const;
 
@@ -279,10 +407,19 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			double thirdPrime( double psi ) const override;
 			/// The profile underneath's, each level times the scale.
 			void valueAndDerivatives( double psi, double &value, double &slope,
 			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/// The profile underneath's, times the scale.
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The profile underneath, unscaled.
 			Profile const & unscaled() const;
@@ -378,12 +515,50 @@ namespace meq
 			/// findInterval() decides which side a knot belongs to and the answer
 			/// there is that interval's, not an average. See Profile::doublePrime.
 			double doublePrime( double psi ) const override;
+			/// The interval's third derivative inside the knot range; past an
+			/// end the continuation's, f_e' g''' = 0, the taper being quadratic.
+			double thirdPrime( double psi ) const override;
 			/// The three above from one interval search: they share the
 			/// interval and its local coordinate, and each is the separate
 			/// call's to the bit.
 			void valueAndDerivatives( double psi, double &value, double &slope,
 			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/**
+			 * d(value)/d(entry) and d(prime)/d(entry) at psi when @a table is
+			 * this profile, and nothing otherwise -- tables are told apart by
+			 * IDENTITY, so the same numbers in two objects are two tables.
+			 * The four entries of psi's interval inside the knot range; past
+			 * an end the end knot's value and slope, which the continuation
+			 * reads, so the weights are the derivative of what is evaluated
+			 * rather than of the interior cubic.
+			 */
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			/// d(doublePrime)/d(entry), doublePrime()'s branches: the
+			/// interval's four entries, or past an end the end knot's slope.
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void tables( std::vector<SplineProfile const *> &out ) const override;
+
+			/// 2 knots().size(): a value and a slope per knot.
+			std::size_t entryCount() const;
+
+			/// The entries tableWeights() numbers: 2i the value at knot i,
+			/// 2i + 1 its slope.
+			std::vector<double> entries() const;
+
+			/**
+			 * The same knots with these entries, as a profile of THIS ONE'S
+			 * KIND: a meq::EndPieceSplineProfile's comes back with its end
+			 * pieces and its right limit, so a table moved by its entries is
+			 * evaluated as the one tableWeights() differentiates.
+			 * @throws std::invalid_argument for a count that is not
+			 *         entryCount(), or a non-finite entry.
+			 */
+			virtual std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const;
 
 			/// Write the table in the format fromStream() reads, at enough
 			/// precision to round-trip a double exactly, terminated by a blank
@@ -444,6 +619,12 @@ namespace meq
 			/// The Hermite cubic on [ knots()[ i ].psi, knots()[ i + 1 ].psi ].
 			/// Throws std::out_of_range if i >= numIntervals().
 			HermiteCubicSpline intervalAt( std::size_t i ) const;
+
+		protected:
+			/// knots() with @a entries in place of their values and slopes.
+			/// @throws std::invalid_argument for a count that is not
+			///         entryCount().
+			std::vector<Knot> knotsWithEntries( std::vector<double> const &entries ) const;
 
 		private:
 			// Index of the interval containing psi, clamped into
@@ -509,6 +690,7 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			double thirdPrime( double psi ) const override;
 			/// The three above, each to the bit, from one interval search
 			/// inside the table.
 			void valueAndDerivatives( double psi, double &value, double &slope,
@@ -516,6 +698,27 @@ namespace meq
 
 			/// Nothing: the end pieces are the function, not a continuation.
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/**
+			 * d(value)/d(entry) and d(prime)/d(entry) of WHAT THIS PROFILE
+			 * EVALUATES, branch for branch: inside the knots SplineProfile's
+			 * interval weights; past an end knot the end piece's Taylor
+			 * polynomial, whose coefficients endPieceCurvature() makes from
+			 * the end interval's four entries; past the right limit the
+			 * tangent line there. SplineProfile's own weights describe its
+			 * flattening continuation past the ends, which this profile does
+			 * not evaluate.
+			 */
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			/// The same branches' curvature: the end piece's c + d j, zero
+			/// past the right limit.
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+
+			/// An EndPieceSplineProfile, with this one's right limit.
+			std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const override;
 
 		private:
 			double rightLimitValue;
@@ -588,6 +791,10 @@ namespace meq
 			               std::vector<double> const &curvatures, double x,
 			               double &value, double &slope, double &curvature ) const;
 
+			/// That spline's third derivative at x, constant on each interval
+			/// and zero outside [ lower, upper ], as the other two are.
+			double thirdDerivative( std::vector<double> const &curvatures, double x ) const;
+
 		private:
 			// The interval holding x, clamped into [ 0, size - 2 ].
 			std::size_t interval( double x ) const;
@@ -619,6 +826,8 @@ namespace meq
 			/// Continuous: the spline is C^2, so unlike SplineProfile's this does
 			/// not jump at a knot.
 			double doublePrime( double psi ) const override;
+			/// Constant on each interval, jumping at a knot.
+			double thirdPrime( double psi ) const override;
 			/// The three above from one CardinalSpline::evaluate().
 			void valueAndDerivatives( double psi, double &value, double &slope,
 			                          double &curvature ) const override;
@@ -712,6 +921,50 @@ namespace meq
 	std::shared_ptr<Profile const> profileFromTable( ProfileTable const & table );
 
 	/**
+	 * profileFromTable() AS THE LINEAR MAP IT IS, from the TABLE's entries to
+	 * the entries of the SplineProfile it makes: each laid out as
+	 * meq::SplineProfile::entries() is, 2i a knot's value and 2i + 1 its
+	 * slope, with the table's slopes in the table's own abscissa.
+	 *
+	 * Every abscissa's re-knotting is linear in the values and slopes at fixed
+	 * abscissae: `Psi`, `psi` and `R_midplane` are the identity, `psi_n`
+	 * reverses the knots and negates each slope, and `sqrt_psi_n` carries each
+	 * value over and divides each slope by -2x -- its axis slope a
+	 * combination of the first interval's three entries and its continuation
+	 * knot one of the axis knot's two. So a column of
+	 * GradShafranovSolver::applyTableDerivative() in the SplineProfile's
+	 * entries is one in the table's by this map, and a transposed row comes
+	 * back through applyTranspose(). `TableDerivative` in ProfilesTests holds
+	 * it to profileFromTable() of a perturbed table.
+	 *
+	 * THE AXIS SLOPE OF A `sqrt_psi_n` TABLE THAT REACHES x = 0 MAPS TO
+	 * NOTHING: profileFromTable() requires it to be zero (relative to the
+	 * table's steepest) and reads it nowhere, so its column is empty.
+	 */
+	struct TableEntryMap
+	{
+		struct Term
+		{
+			std::size_t profileEntry;
+			std::size_t tableEntry;
+			double coefficient;
+		};
+
+		std::size_t profileEntries = 0;
+		std::size_t tableEntries = 0;
+		std::vector<Term> terms;
+
+		/// The profile's entries from the table's: @a profileDelta =
+		/// M @a tableDelta. @throws std::invalid_argument on a size mismatch.
+		std::vector<double> apply( std::vector<double> const &tableDelta ) const;
+		/// The table's from the profile's: M^T @a profileWeights.
+		std::vector<double> applyTranspose( std::vector<double> const &profileWeights ) const;
+	};
+
+	/// @throws std::invalid_argument for a table profileFromTable() refuses.
+	TableEntryMap tableEntryMap( ProfileTable const &table );
+
+	/**
 	 * THE TWO LABELS A NORMALISED SOURCE IS AT, shared with the tables that read
 	 * them. The source writes them in setNormalisation(), once per residual
 	 * evaluation and before any thread reads them, and nothing else writes.
@@ -758,8 +1011,19 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			double thirdPrime( double psi ) const override;
 			/// The table's, over the psi of [ low, high ].
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/// The table's, at psi_bnd + span Psi: the value's times span^k,
+			/// the slope's times span^( k + 1 ).
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			/// The table's, times span^( k + 2 ).
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 		private:
 			std::shared_ptr<Profile const> inPsi;
@@ -788,8 +1052,25 @@ namespace meq
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
 			double doublePrime( double psi ) const override;
+			/// outer''' inner'^3 + 3 outer'' inner' inner'' + outer' inner'''.
+			double thirdPrime( double psi ) const override;
 			/// outer's, over inner's image of [ low, high ].
 			void tableReach( double low, double high, TableReach &out ) const override;
+
+			/// outer's, at inner( x ), the slope's times inner'( x ).
+			/// @throws std::logic_error if @a table is one inner reads: the
+			///         composition is not linear in inner's entries, and the
+			///         one inner in this tree -- a mirror's held crossing --
+			///         is not a table anything differentiates in.
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			/// outer's curvature's at inner( x ) times inner'^2, and its
+			/// slope's times inner''; refuses what tableWeights() refuses.
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			/// outer's tables only; see tableWeights().
+			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 		private:
 			std::shared_ptr<Profile const> outer;

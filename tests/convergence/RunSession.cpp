@@ -1,0 +1,1128 @@
+#define BOOST_TEST_MODULE RunSession
+#include <boost/test/unit_test.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <regex>
+#include <stdexcept>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "meq/Accuracy.hpp"
+#include "meq/ContentSource.hpp"
+#include "meq/EquilibriumSnapshot.hpp"
+#include "meq/InverseBand.hpp"
+#include "meq/MirrorGeometry.hpp"
+#include "meq/RotatingSource.hpp"
+#include "meq/Run.hpp"
+
+#include "SessionCases.hpp"
+#include "SourceTree.hpp"
+
+/*
+ * THE SESSION -- MANTA-EQUILIBRIUM-PLAN.md section 4.1: meq::Run::resolve()
+ * and meq::EquilibriumSnapshot.
+ *
+ * A transport code calls an equilibrium hundreds of times a transient with
+ * tables that move a little each time, keeps several answers at once, and
+ * pins its own Newton to the equilibrium being a deterministic function of
+ * the input and the warm start. These are its contract, case by case, on
+ * examples/rotating-normalised.toml -- RotatingSource, the source MaNTA's
+ * tables feed -- and each is what PYTHON-PLAN.md's PY-3 asserts of the
+ * file-restart route, made of the in-memory one:
+ *
+ *   - an unchanged resolve is the answer in no Newton step, to the bit;
+ *   - a changed table resolves warm to the cold solve of the same tables;
+ *   - a resolve IS the .nc restart of the same tables, to the bit;
+ *   - a failed resolve leaves the run as it was, and it resolves after;
+ *   - the answer depends on the tables and the warm start and on nothing
+ *     else the run holds, and a snapshot is a value;
+ *   - what a session cannot restart on is refused, with the run untouched.
+ *
+ * And the same of the rotating mirror (the suite `mirror`,
+ * MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-0 and MC-1): a box, both labels
+ * border unknowns of the one bordered Newton, at k = 2 and 3, on the cut rule
+ * and off it; and its open field lines at a transport code's labels, frozen
+ * per session.
+ */
+namespace
+{
+	std::string const rotating = meq::test::sourcePath( "examples/rotating-normalised.toml" );
+
+	/// rotating-normalised's constant Omega as a table, in Psi, across the
+	/// range its own density table covers.
+	meq::ProfileTable omega( double value )
+	{
+		meq::ProfileTable table;
+		table.abscissa = meq::ProfileAbscissa::Psi;
+		table.knots = { meq::Knot{ -0.5, value, 0.0 }, meq::Knot{ 1.5, value, 0.0 } };
+		return table;
+	}
+
+	std::unique_ptr<meq::Run> prepared( std::string const &config,
+	                                    meq::ProfileTables const &profiles = {},
+	                                    std::string const &restart = "" )
+	{
+		meq::RunOptions options;
+		options.configPath = config;
+		options.profiles = profiles;
+		options.restartFrom = restart;
+		options.version = "RunSession";
+		auto run = std::make_unique<meq::Run>( options );
+		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+		return run;
+	}
+
+	std::unique_ptr<meq::Run> solved( std::string const &config,
+	                                  meq::ProfileTables const &profiles = {},
+	                                  std::string const &restart = "" )
+	{
+		auto run = prepared( config, profiles, restart );
+		BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+		return run;
+	}
+
+	bool sameBits( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		return a.size() == b.size()
+		       && std::memcmp( a.data(), b.data(), a.size()*sizeof( double ) ) == 0;
+	}
+
+	/// max |a - b| over max |b|.
+	double relativeGap( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		BOOST_TEST_REQUIRE( a.size() == b.size() );
+		double gap = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < a.size(); ++i )
+		{
+			gap = std::max( gap, std::abs( a[ i ] - b[ i ] ) );
+			scale = std::max( scale, std::abs( b[ i ] ) );
+		}
+		return gap/scale;
+	}
+
+	/// relativeGap() over one block of two states, [ begin, end ), against
+	/// that block's own largest value.
+	double blockGap( std::vector<double> const &a, std::vector<double> const &b,
+	                 std::size_t begin, std::size_t end )
+	{
+		BOOST_TEST_REQUIRE( ( begin < end && end <= a.size() && a.size() == b.size() ) );
+		return relativeGap( std::vector<double>( a.begin() + begin, a.begin() + end ),
+		                    std::vector<double>( b.begin() + begin, b.begin() + end ) );
+	}
+
+	/// Every variable of two datasets, byte for byte, and every global
+	/// attribute but those saying how long a phase took or which binary ran.
+	void requireSameDataset( meq::Dataset const &a, meq::Dataset const &b )
+	{
+		BOOST_TEST_REQUIRE( a.variables().size() == b.variables().size() );
+		for ( std::size_t i = 0; i < a.variables().size(); ++i )
+		{
+			meq::DatasetVariable const &x = a.variables()[ i ];
+			meq::DatasetVariable const &y = b.variables()[ i ];
+			BOOST_TEST_REQUIRE( x.name == y.name );
+			bool same = x.values.index() == y.values.index();
+			if ( same && std::holds_alternative<std::vector<double>>( x.values ) )
+				same = sameBits( std::get<std::vector<double>>( x.values ),
+				                 std::get<std::vector<double>>( y.values ) );
+			else if ( same )
+				same = x.values == y.values;
+			BOOST_TEST( same, "variable " << x.name << " differs" );
+		}
+		auto timing = []( std::string const &name )
+		{
+			return name.find( "seconds" ) != std::string::npos
+			       || name.find( "time" ) != std::string::npos
+			       || name == "meq_version" || name == "history";
+		};
+		BOOST_TEST_REQUIRE( a.attributes().size() == b.attributes().size() );
+		for ( std::size_t i = 0; i < a.attributes().size(); ++i )
+		{
+			meq::DatasetAttribute const &x = a.attributes()[ i ];
+			meq::DatasetAttribute const &y = b.attributes()[ i ];
+			BOOST_TEST_REQUIRE( x.name == y.name );
+			if ( !timing( x.name ) )
+				BOOST_TEST( ( x.value == y.value ), "attribute " << x.name << " differs" );
+		}
+	}
+
+	std::string stem( std::string const &name )
+	{
+		std::filesystem::create_directories( "RunSession-files" );
+		return std::filesystem::absolute( "RunSession-files/" + name ).string();
+	}
+}
+
+BOOST_AUTO_TEST_CASE( anUnchangedResolveIsTheAnswerInNoNewtonStep )
+{
+	auto run = solved( rotating );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	BOOST_TEST_REQUIRE( first->family );
+	BOOST_TEST( first->sequence == 1u );
+
+	BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+
+	BOOST_TEST( again->sequence == 2u );
+	BOOST_TEST( again->newtonIterations == 0,
+		"an unchanged resolve took " << again->newtonIterations << " Newton steps; "
+		"it starts AT the answer, so its first residual is the converged one" );
+	BOOST_TEST( sameBits( again->state, first->state ),
+		"an unchanged resolve moved the state by " << relativeGap( again->state, first->state ) );
+	BOOST_TEST( again->psiAxis == first->psiAxis );
+	BOOST_TEST_REQUIRE( again->family );
+	BOOST_TEST( again->family->surfaces.size() == first->family->surfaces.size() );
+	for ( std::size_t i = 0; i < first->family->surfaces.size(); ++i )
+		BOOST_TEST( again->family->surfaces[ i ].vPrime
+		            == first->family->surfaces[ i ].vPrime );
+}
+
+BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
+{
+	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };
+	auto run = solved( rotating );
+	BOOST_TEST_REQUIRE( run->resolve( faster ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+
+	auto cold = solved( rotating, faster );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
+
+	double const gap = relativeGap( warm->state, reference->state );
+	BOOST_TEST_REQUIRE( ( warm->fluxEnd == reference->fluxEnd
+	                      && warm->potentialEnd == reference->potentialEnd ) );
+	std::size_t const fluxEnd = reference->fluxEnd, potentialEnd = reference->potentialEnd;
+	double const fluxGap = blockGap( warm->state, reference->state, 0, fluxEnd );
+	double const potentialGap = blockGap( warm->state, reference->state, fluxEnd, potentialEnd );
+	double const traceGap = blockGap( warm->state, reference->state, potentialEnd,
+	                                  reference->state.size() );
+	std::printf( "\n  Omega 10%% up, warm against cold: %.3e of the state's max, "
+	             "psi_ax %.3e apart; Newton %d against %d\n", gap,
+	             std::abs( warm->psiAxis - reference->psiAxis )/std::abs( reference->psiAxis ),
+	             warm->newtonIterations, reference->newtonIterations );
+	std::printf( "  by block, each of its own max: trace %.3e, psi_h %.3e, q_h %.3e\n",
+	             traceGap, potentialGap, fluxGap );
+	/*
+	 * THE WARM RESOLVE IS THE COLD SOLVE TO MEQ's ACCURACY, 5e-7 of each
+	 * block's largest value and of psi_ax, in every build: what a warm start
+	 * may not cost. Double reads 1e-14 to 1e-15 here. RED IN SINGLE, an
+	 * accuracy defect the single-parity campaign owns: the trace (4.9e-7)
+	 * and psi_ax (1.8e-7) sit a few eps apart, above 1e-7, and q_h, the
+	 * gradient recovered from that trace, about 19 times its gap -- double's
+	 * q_h is 13 times its own -- so the whole state, which is q_h's, reads
+	 * 9.3e-6 (M-SX-3).
+	 */
+	BOOST_TEST( traceGap < 5.0e-7,
+		"warm and cold differ by " << traceGap << " of the trace's max; in single, open with "
+		"the single-parity campaign (M-SX-3)" );
+	BOOST_TEST( gap < 5.0e-7,
+		"warm and cold differ by " << gap << " of the state's max: trace " << traceGap
+		<< ", psi_h " << potentialGap << ", q_h " << fluxGap << ", each of its own max; in "
+		"single, q_h's accuracy, open with the single-parity campaign (M-SX-3)" );
+	BOOST_TEST( std::abs( warm->psiAxis - reference->psiAxis ) < 5.0e-7*std::abs( reference->psiAxis ),
+		"warm and cold psi_ax differ by " << std::abs( warm->psiAxis - reference->psiAxis )/
+		std::abs( reference->psiAxis ) << " relative; in single, open with the single-parity "
+		"campaign (M-SX-3)" );
+	BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
+		"the warm resolve took no fewer Newton steps than the cold solve" );
+	BOOST_TEST( ( warm->profiles.count( "Omega" ) == 1 ) );
+}
+
+BOOST_AUTO_TEST_CASE( aResolveIsTheFileRestartToTheBit )
+{
+	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };
+
+	auto session = solved( rotating );
+	BOOST_TEST_REQUIRE( session->writeRestart( stem( "restart-from" ) ) == meq::Solved );
+	BOOST_TEST_REQUIRE( session->resolve( faster ) == meq::Solved );
+
+	// PY-3's route: a new run of the same configuration, restarted from the
+	// file the last one wrote, with the new tables.
+	auto restarted = solved( rotating, faster, stem( "restart-from" ) + ".nc" );
+
+	std::shared_ptr<meq::EquilibriumSnapshot const> const a = session->snapshot();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const b = restarted->snapshot();
+	BOOST_TEST( sameBits( a->state, b->state ),
+		"the in-memory resolve and the file restart differ by "
+		<< relativeGap( a->state, b->state ) << " of the state" );
+	BOOST_TEST( a->psiAxis == b->psiAxis );
+	BOOST_TEST( a->newtonIterations == b->newtonIterations );
+}
+
+/*
+ * AND STILL WHEN THE RESOLVE REUSES A SOLVER. From the second resolve on, the
+ * first solver of each is the spare -- the solver of the state before --
+ * re-bound and reset (Run::Impl::spareSolver): its forms, psi_c and trace
+ * analysis are kept and nothing it last solved may reach the answer. Three
+ * resolves through other tables first, so the one compared runs on a solver
+ * that has solved twice.
+ */
+BOOST_AUTO_TEST_CASE( aResolveOnAReusedSolverIsTheFileRestartToTheBit )
+{
+	meq::ProfileTables const faster = { { "Omega", omega( 4.4e5 ) } };
+
+	auto session = solved( rotating );
+	for ( double value : { 3.8e5, 4.2e5, 3.9e5 } )
+		BOOST_TEST_REQUIRE( session->resolve( { { "Omega", omega( value ) } } ) == meq::Solved );
+	BOOST_TEST_REQUIRE( session->writeRestart( stem( "reused-from" ) ) == meq::Solved );
+	BOOST_TEST_REQUIRE( session->resolve( faster ) == meq::Solved );
+
+	auto restarted = solved( rotating, faster, stem( "reused-from" ) + ".nc" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const a = session->snapshot();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const b = restarted->snapshot();
+	BOOST_TEST( sameBits( a->state, b->state ),
+		"a resolve on a reused solver and the file restart differ by "
+		<< relativeGap( a->state, b->state ) << " of the state: something the reused "
+		"solver last solved reached this answer (GradShafranovSolver::resetSolveHistory())" );
+	BOOST_TEST( a->psiAxis == b->psiAxis );
+	BOOST_TEST( a->newtonIterations == b->newtonIterations );
+}
+
+BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
+{
+	auto run = solved( rotating );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "before" ) ) == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const written = run->dataset();
+
+	// Omega at 3e6 does not solve (PythonResolve's failing case).
+	int const code = run->resolve( { { "Omega", omega( 3.0e6 ) } } );
+	BOOST_TEST_REQUIRE( code != meq::Solved );
+	BOOST_TEST( code == meq::SolveFailed );
+
+	BOOST_TEST( run->dataset() == written, "a failed resolve replaced dataset()" );
+	BOOST_TEST( run->snapshot() == before,
+		"a failed resolve replaced the snapshot the run holds" );
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "after" ) ) == meq::Solved );
+	requireSameDataset( *written, *run->dataset() );
+
+	// And it resolves again from there.
+	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 4.4e5 ) } } ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
+
+	// AND A FAILURE ON A REUSED SOLVER, the spare now being the first state's:
+	// the run is the 4.4e5 state, byte for byte, afterwards.
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "before-reused" ) ) == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const second = run->dataset();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 3.0e6 ) } } ) == meq::SolveFailed );
+	BOOST_TEST( run->snapshot() == held );
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "after-reused" ) ) == meq::Solved );
+	requireSameDataset( *second, *run->dataset() );
+	BOOST_TEST_REQUIRE( run->resolve( { { "Omega", omega( 4.0e5 ) } } ) == meq::Solved );
+}
+
+BOOST_AUTO_TEST_CASE( theAnswerDependsOnTheTablesAndTheWarmStartAlone )
+{
+	meq::ProfileTables const one = { { "Omega", omega( 4.4e5 ) } };
+	meq::ProfileTables const two = { { "Omega", omega( 3.6e5 ) } };
+
+	auto run = solved( rotating );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const start = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( one ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	std::vector<double> const firstState = first->state;
+
+	BOOST_TEST_REQUIRE( run->resolve( two ) == meq::Solved );
+	// From the start, with the run now holding another state.
+	BOOST_TEST_REQUIRE( run->resolve( one, start ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const repeat = run->snapshot();
+
+	BOOST_TEST( sameBits( repeat->state, firstState ),
+		"the same tables from the same warm start differ by "
+		<< relativeGap( repeat->state, firstState )
+		<< ": the answer depends on the state the run held when it was called" );
+	BOOST_TEST( sameBits( first->state, firstState ), "a later resolve changed a snapshot" );
+	BOOST_TEST( repeat->sequence == 4u );
+}
+
+BOOST_AUTO_TEST_CASE( whatASessionCannotRestartOnIsRefused )
+{
+	auto unsolved = prepared( rotating );
+	BOOST_CHECK_THROW( unsolved->resolve( {} ), std::logic_error );
+	BOOST_CHECK_THROW( unsolved->snapshot(), std::logic_error );
+
+	auto one = solved( rotating );
+	auto other = solved( rotating );
+	BOOST_CHECK_THROW( one->resolve( {}, other->snapshot() ), std::invalid_argument );
+
+	// A table no slot takes is prepare()'s refusal, and the run is untouched.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = one->snapshot();
+	meq::ProfileTable nothing = omega( 1.0 );
+	BOOST_TEST( one->resolve( { { "NoSuchSlot", nothing } } ) == meq::ConfigurationError );
+	BOOST_TEST( one->snapshot() == held );
+	BOOST_TEST( one->resolve( {} ) == meq::Solved );
+
+	// [adaptivity] rebuilds the mesh a session would restart on.
+	auto adaptive = solved( meq::test::sourcePath( "examples/miller-adaptive.toml" ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const adapted = adaptive->snapshot();
+	BOOST_TEST( adaptive->resolve( {} ) == meq::ConfigurationError );
+	BOOST_TEST( adaptive->snapshot() == adapted );
+	BOOST_TEST( adaptive->writeRestart( stem( "adaptive" ) ) == meq::Solved );
+}
+
+/*
+ * WHAT A RESOLVE COSTS AGAINST PY-3's FILE RESTART, which pays a whole
+ * prepare() -- configuration, mesh, spaces -- and a file each way. Printed,
+ * not asserted: no wall time on a shared machine is a measurement
+ * (MEASUREMENTS.md M-SESSION-3 reads ratios).
+ */
+BOOST_AUTO_TEST_CASE( theCostOfAResolveAgainstTheFileRestart )
+{
+	using Clock = std::chrono::steady_clock;
+	auto seconds = []( Clock::time_point from )
+	{
+		return std::chrono::duration<double>( Clock::now() - from ).count();
+	};
+	int const repeats = 4;
+	auto run = solved( rotating );
+	double inMemory = 0.0, viaFile = 0.0;
+	for ( int i = 0; i < repeats; ++i )
+	{
+		meq::ProfileTables const step = { { "Omega", omega( 4.0e5*( 1.0 + 1.0e-3*( i + 1 ) ) ) } };
+		// Both from the same state, to the same tables.
+		Clock::time_point t0 = Clock::now();
+		BOOST_TEST_REQUIRE( run->writeRestart( stem( "cost" ) ) == meq::Solved );
+		auto next = solved( rotating, step, stem( "cost" ) + ".nc" );
+		viaFile += seconds( t0 );
+
+		t0 = Clock::now();
+		BOOST_TEST_REQUIRE( run->resolve( step ) == meq::Solved );
+		inMemory += seconds( t0 );
+	}
+	std::printf( "\n  a 0.1%% Omega step, mean of %d: resolve %.3f s, file restart %.3f s, "
+	             "ratio %.2f\n", repeats, inMemory/repeats, viaFile/repeats,
+	             viaFile/inMemory );
+}
+
+// ===========================================================================
+// THE ROTATING MIRROR: MC-0 and MC-1.
+// ===========================================================================
+
+#ifdef MEQ_RUN_PATH
+
+BOOST_AUTO_TEST_SUITE( mirror )
+
+namespace
+{
+	using namespace meq::test::session;
+
+	/// What the electron density is multiplied by for a resolve that fails.
+	double const failingFactor = 40.0;
+
+	struct Variant
+	{
+		int degree;
+		bool cutRule;
+	};
+	Variant const variants[] = { { 2, true }, { 2, false }, { 3, true }, { 3, false } };
+
+	std::string nameOf( Variant const &v )
+	{
+		return "k = " + std::to_string( v.degree ) + ( v.cutRule ? ", the cut rule" : ", the fixed rule" );
+	}
+
+	/// The step a transport code takes: Omega 1% up.
+	meq::ProfileTables changed()
+	{
+		return { { "Omega", mirrorTable( "Omega", 1.01 ) } };
+	}
+
+	/// Every per-line column and every per-node array of a family, in the
+	/// file's names.
+	std::vector<std::vector<double>> columnsOf( meq::MirrorGeometry const &family )
+	{
+		std::vector<std::vector<double>> out;
+		for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
+		{
+			std::vector<double> values;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				values.push_back( column.of( line ) );
+			out.push_back( values );
+		}
+		for ( meq::MirrorNodeColumn const &column : meq::mirrorNodeColumns() )
+		{
+			std::vector<double> values;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
+			out.push_back( values );
+		}
+		return out;
+	}
+
+	/// A transport code's labels in psi_n: MaNTA's x in [ 0, 1 ], affine onto
+	/// [ alpha, 1 - alpha ] (DM1) as alpha + ( 1 - 2 alpha ) x, the band's ends
+	/// reached to bandEdgeAbscissaTolerance -- four cells' faces and two Gauss
+	/// points in each, both band ends among them.
+	std::vector<double> transportLabels( double alpha )
+	{
+		std::vector<double> x;
+		double const g = 0.5/std::sqrt( 3.0 );
+		for ( int cell = 0; cell < 4; ++cell )
+		{
+			x.push_back( 0.25*cell );
+			x.push_back( 0.25*( cell + 0.5 - g ) );
+			x.push_back( 0.25*( cell + 0.5 + g ) );
+		}
+		x.push_back( 1.0 );
+		std::vector<double> out;
+		for ( double const v : x )
+			out.push_back( alpha + ( 1.0 - 2.0*alpha )*v );
+		return out;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( anUnchangedResolveIsTheAnswerInNoNewtonStep )
+{
+	for ( Variant const &v : variants )
+	{
+		BOOST_TEST_CONTEXT( nameOf( v ) )
+		{
+			auto run = solvedMirror( mirrorOptions( mirrorText( v.degree, v.cutRule ) ) );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+			BOOST_TEST_REQUIRE( first->hasPsiInner, "a box's snapshot carries psi_inner" );
+			BOOST_TEST( first->electrodeR == 0.1 );
+			BOOST_TEST( first->electrodeZ == 0.0 );
+			BOOST_TEST( first->psiAxis == 0.0, "a box has no psi_ax; its inner label is psi_inner" );
+			BOOST_TEST( first->psiBoundaryIsUnknown );
+			BOOST_TEST_REQUIRE( first->mirror, "a box's snapshot carries its open field lines" );
+			BOOST_TEST( first->mirrorDecisions.complete() );
+
+			BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+			BOOST_TEST( again->newtonIterations == 0,
+				"an unchanged resolve took " << again->newtonIterations << " Newton steps; it "
+				"starts AT the answer, both labels included" );
+			BOOST_TEST( sameBits( again->state, first->state ),
+				"an unchanged resolve moved the state by " << relativeGap( again->state, first->state ) );
+			BOOST_TEST( again->psiInner == first->psiInner );
+			BOOST_TEST( again->psiBoundary == first->psiBoundary );
+			BOOST_TEST_REQUIRE( again->mirror );
+			std::vector<std::vector<double>> const a = columnsOf( *first->mirror );
+			std::vector<std::vector<double>> const b = columnsOf( *again->mirror );
+			for ( std::size_t c = 0; c < a.size(); ++c )
+				BOOST_TEST( sameBits( a[ c ], b[ c ] ), "column " << c << " of the open lines moved" );
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
+{
+	std::printf( "\n  THE MIRROR: Omega 1%% up, the warm resolve against the cold solve\n" );
+	for ( Variant const &v : variants )
+	{
+		BOOST_TEST_CONTEXT( nameOf( v ) )
+		{
+			std::string const text = mirrorText( v.degree, v.cutRule );
+			auto run = solvedMirror( mirrorOptions( text ) );
+			BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+			auto cold = solvedMirror( mirrorOptions( text, changed() ) );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
+
+			double const gap = relativeGap( warm->state, reference->state );
+			// BY BLOCK, each against its own largest value: q_h, psi_h, the trace.
+			auto block = [ & ]( std::size_t from, std::size_t to )
+			{
+				std::vector<double> const a( warm->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				                             warm->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+				std::vector<double> const b( reference->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				                             reference->state.begin() + static_cast<std::ptrdiff_t>( to ) );
+				return relativeGap( a, b );
+			};
+			std::size_t const q = reference->fluxSize, psi = q + reference->potentialSize;
+			std::printf( "    %-22s by block: q_h %.3e, psi_h %.3e, the trace %.3e of its own max\n",
+			             nameOf( v ).c_str(), block( 0, q ), block( q, psi ),
+			             block( psi, reference->state.size() ) );
+			double const inner = std::abs( warm->psiInner - reference->psiInner )/std::abs( reference->psiInner );
+			double const outer = std::abs( warm->psiBoundary - reference->psiBoundary )
+			                     /std::abs( reference->psiBoundary );
+			std::printf( "    %-22s state %.3e, psi_inner %.3e, psi_bnd %.3e apart; Newton %d against %d\n",
+			             nameOf( v ).c_str(), gap, inner, outer, warm->newtonIterations,
+			             reference->newtonIterations );
+			// MEQ's accuracy, 5e-7, in every build: what a warm start may not cost.
+			BOOST_TEST( gap < 5.0e-7, "warm and cold differ by " << gap << " of the state's max" );
+			BOOST_TEST( inner < 5.0e-7, "warm and cold psi_inner differ by " << inner << " relative" );
+			BOOST_TEST( outer < 5.0e-7, "warm and cold psi_bnd differ by " << outer << " relative" );
+			BOOST_TEST( warm->newtonIterations < reference->newtonIterations,
+				"the warm resolve took no fewer Newton steps than the cold solve" );
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
+{
+	for ( Variant const &v : variants )
+	{
+		BOOST_TEST_CONTEXT( nameOf( v ) )
+		{
+			auto run = solvedMirror( mirrorOptions( mirrorText( v.degree, v.cutRule ) ) );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+			std::string const tag = "mirror-k" + std::to_string( v.degree ) + ( v.cutRule ? "c" : "f" );
+			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-before" ) ) == meq::Solved );
+			std::shared_ptr<meq::Dataset const> const written = run->dataset();
+
+			// The electron density so far up does not solve.
+			int const code = run->resolve( { { "species.electron.Density",
+			                                   mirrorTable( "species.electron.Density", failingFactor ) } } );
+			BOOST_TEST_REQUIRE( code != meq::Solved );
+			BOOST_TEST( code == meq::SolveFailed );
+			BOOST_TEST( run->dataset() == written, "a failed resolve replaced dataset()" );
+			BOOST_TEST( run->snapshot() == before, "a failed resolve replaced the snapshot the run holds" );
+			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-after" ) ) == meq::Solved );
+			requireSameDataset( *written, *run->dataset() );
+
+			// And it resolves again from there.
+			BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+			BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
+		}
+	}
+}
+
+/*
+ * WHAT A WARM RESOLVE COSTS against the route a front end has without a
+ * session -- PY-3's set_profile() and solve(): the state written, a new run
+ * prepared from the configuration and restarted from the file. Printed, not
+ * asserted (MEASUREMENTS.md reads ratios).
+ */
+BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart )
+{
+	using Clock = std::chrono::steady_clock;
+	auto seconds = []( Clock::time_point from )
+	{
+		return std::chrono::duration<double>( Clock::now() - from ).count();
+	};
+	int const repeats = 3;
+	std::printf( "\n  THE MIRROR: a 0.1%% Omega step, mean of %d\n", repeats );
+	for ( Variant const &v : variants )
+	{
+		std::string const text = mirrorText( v.degree, v.cutRule );
+		auto run = solvedMirror( mirrorOptions( text ) );
+		std::string const tag = "mirror-cost-k" + std::to_string( v.degree ) + ( v.cutRule ? "c" : "f" );
+		double inMemory = 0.0, viaFile = 0.0;
+		int warmSteps = 0, fileSteps = 0;
+		for ( int i = 0; i < repeats; ++i )
+		{
+			meq::ProfileTables const step = { { "Omega", mirrorTable( "Omega", 1.0 + 1.0e-3*( i + 1 ) ) } };
+			Clock::time_point t0 = Clock::now();
+			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag ) ) == meq::Solved );
+			meq::RunOptions options = mirrorOptions( text, step );
+			options.restartFrom = stem( tag ) + ".nc";
+			auto next = solvedMirror( options );
+			viaFile += seconds( t0 );
+			fileSteps += next->snapshot()->newtonIterations;
+
+			t0 = Clock::now();
+			BOOST_TEST_REQUIRE( run->resolve( step ) == meq::Solved );
+			inMemory += seconds( t0 );
+			warmSteps += run->snapshot()->newtonIterations;
+		}
+		std::printf( "    %-22s resolve %.3f s (%d Newton steps), file restart %.3f s (%d), ratio %.2f\n",
+		             nameOf( v ).c_str(), inMemory/repeats, warmSteps, viaFile/repeats, fileSteps,
+		             viaFile/inMemory );
+	}
+}
+
+/*
+ * WHAT READING THE LINES COSTS (MEASUREMENTS.md M-SESSION-10): k = 3 on the
+ * cut rule, thirteen lines at a transport code's labels, the decisions frozen
+ * by the first; each take a resolve of Omega moved a step further and then
+ * snapshot(), which solves the band and reads the lines off it, timed.
+ * Printed, not asserted.
+ */
+BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines )
+{
+	using Clock = std::chrono::steady_clock;
+	int const takes = 3;
+	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
+	options.mirrorDecisions.lines = transportLabels( meq::mirrorBandEdgeDefault );
+	auto run = solvedMirror( options );
+	run->snapshot();   // the first state decides, and is not timed
+	double seconds = 0.0;
+	for ( int i = 0; i < takes; ++i )
+	{
+		BOOST_TEST_REQUIRE( run->resolve( { { "Omega", mirrorTable( "Omega", 1.0 + 0.01*( i + 1 ) ) } } ) == meq::Solved );
+		Clock::time_point const t0 = Clock::now();
+		BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+		seconds += std::chrono::duration<double>( Clock::now() - t0 ).count();
+	}
+	std::printf( "\n  THE MIRROR'S LINES, k = 3, cut rule, 13 lines, mean of %d: %.3f s\n", takes,
+	             seconds/takes );
+}
+
+BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried )
+{
+	auto run = solvedMirror( mirrorOptions( mirrorText( 2, true ) ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+
+	// An R_midplane table: a crossing held for one solve, iterated across
+	// solves.
+	meq::ProfileTable inRadius;
+	inRadius.abscissa = meq::ProfileAbscissa::RMidplane;
+	inRadius.knots = { meq::Knot{ 0.05, 6.0e5, 0.0 }, meq::Knot{ 0.5, 6.0e5, 0.0 } };
+	BOOST_TEST( run->resolve( { { "Omega", inRadius } } ) == meq::ConfigurationError );
+	BOOST_TEST( run->snapshot() == held );
+	BOOST_TEST( run->resolve( {} ) == meq::Solved );
+
+	// THE MIDPLANE GAUGE IS A MIRROR SESSION'S (DM3): the fixture is in it, its
+	// knots ride the snapshot, and an unchanged resolve keeps them, and the
+	// state, to the bit.
+	BOOST_TEST( held->midplaneGaugeCrossings.size() == held->midplaneGaugeKnots.size() );
+	BOOST_TEST( !held->midplaneGaugeCrossings.empty(),
+		"the snapshot carries the midplane gauge's knots, border unknowns of its Newton" );
+	BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+	BOOST_TEST( again->newtonIterations == 0 );
+	BOOST_TEST( again->midplaneGaugeCrossings == held->midplaneGaugeCrossings );
+	BOOST_TEST( again->state == held->state );
+
+	// A run's decisions off its band, or off a box, are prepare()'s refusal.
+	meq::RunOptions off = mirrorOptions( mirrorText( 2, true ) );
+	off.mirrorDecisions.lines = { 0.01, 0.5 };
+	meq::Run offBand( off );
+	BOOST_TEST( offBand.prepare() == meq::ConfigurationError );
+	meq::RunOptions tokamak;
+	tokamak.configPath = rotating;
+	tokamak.mirrorDecisions.lines = { 0.1, 0.5 };
+	meq::Run notABox( tokamak );
+	BOOST_TEST( notABox.prepare() == meq::ConfigurationError );
+}
+
+/*
+ * THE CONTENT CROSSES THE BAND BY THE RUN'S OWN MAP, AND WITH f_s = 0 IT IS
+ * THE BAND TABLES ROUTE (DM3, MC-3's session half): MaNTA's profiles on
+ * psi_N in [ alpha, 1 - alpha ] alone, extended by resolve() to the labels,
+ * reach the same state as a fresh run handed the same band tables, to MEQ's
+ * 5e-7; each species one analytic Maxwellian -- density, temperature, the
+ * rotation -- and an empty numerical part resolve to the same bits as the same
+ * profiles handed in as band tables; what MEQ's source does not read yet is
+ * refused by name with the run untouched.
+ */
+BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
+{
+	std::string const text = mirrorText( 2, false );
+	meq::BandProfile const faster = mirrorBand( "Omega", 1.01 );
+	meq::BandProfiles bands;
+	for ( std::string const &slot : mirrorSlots() )
+		bands[ slot ] = slot == "Omega" ? faster : mirrorBand( slot );
+
+	// The band tables through resolve() against a cold run handed them.
+	auto tables = solvedMirror( mirrorOptions( text ) );
+	meq::SessionInput banded;
+	banded.bandProfiles = bands;
+	BOOST_TEST_REQUIRE( tables->resolve( banded ) == meq::Solved );
+	meq::RunOptions coldOptions = mirrorOptions( text );
+	coldOptions.profiles.clear();
+	coldOptions.bandProfiles = bands;
+	auto cold = solvedMirror( coldOptions );
+	double const gap = relativeGap( tables->snapshot()->state, cold->snapshot()->state );
+	std::printf( "\n  MC-3 in the session: band tables through resolve() against a cold run handed "
+	             "them, %.3e of the state's max\n", gap );
+	BOOST_TEST( gap < 5.0e-7, "a resolve's band tables reach a state " << gap << " of the state's max "
+		"from a cold run handed the same band tables" );
+	BOOST_TEST( tables->snapshot()->inputFingerprint == cold->snapshot()->inputFingerprint,
+		"the resolve's extended tables are not the cold run's" );
+
+	// The same profiles as the content.
+	auto content = solvedMirror( mirrorOptions( text ) );
+	meq::SessionInput input;
+	meq::AnalyticMaxwellian electron;
+	electron.density = bands.at( "species.electron.Density" );
+	electron.temperature = bands.at( "species.electron.Temperature" );
+	electron.rotation = faster;
+	meq::AnalyticMaxwellian deuterium;   // neutralising: its density is quasineutrality's
+	deuterium.temperature = bands.at( "species.deuterium.Temperature" );
+	deuterium.rotation = faster;
+	input.species[ "electron" ].maxwellians = { electron };
+	input.species[ "deuterium" ].maxwellians = { deuterium };
+	BOOST_TEST_REQUIRE( content->resolve( input, content->snapshot() ) == meq::Solved );
+	BOOST_TEST( sameBits( content->snapshot()->state, tables->snapshot()->state ),
+		"the isotropic content and the same band tables differ by "
+		<< relativeGap( content->snapshot()->state, tables->snapshot()->state ) );
+	BOOST_TEST( content->snapshot()->psiInner == tables->snapshot()->psiInner );
+
+	// Refused by name, the run untouched.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = content->snapshot();
+	meq::SessionInput numerical = input;
+	meq::NumericalDistribution &f = numerical.species[ "electron" ].numerical;
+	f.cellCount = 1;
+	f.connectivity = { 0, 1, 2 };
+	f.degree = 0;
+	f.basis = "legendre";
+	f.values = mirrorBand( "species.electron.Density" );
+	BOOST_TEST( content->resolve( numerical ) == meq::ConfigurationError );
+	meq::SessionInput twice = input;
+	twice.species[ "electron" ].maxwellians.push_back( electron );
+	BOOST_TEST( content->resolve( twice ) == meq::ConfigurationError );
+	meq::SessionInput differing = input;
+	differing.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.02 );
+	BOOST_TEST( content->resolve( differing ) == meq::ConfigurationError );
+	meq::SessionInput doubled = input;
+	doubled.profiles[ "Omega" ] = mirrorTable( "Omega", 1.01 );
+	BOOST_TEST( content->resolve( doubled ) == meq::ConfigurationError );
+	BOOST_TEST( content->snapshot() == held );
+}
+
+/*
+ * MC-1: THE OPEN FIELD LINES IN THE SNAPSHOT, at a transport code's labels,
+ * every decision frozen for the session: the lines at those labels, so no
+ * interpolation is between them; the node count; the band's counts.
+ */
+/*
+ * MC-7, ROUTE A, THROUGH A SESSION (MANTA-EQUILIBRIUM-PLAN.md section 8.5):
+ * the deuterons' content and the angular momentum as their moments on the
+ * face knots, both temperatures on the same knots (routeAInput()); omega,
+ * the midplane densities and phi are MEQ's. The content resolves on the cut
+ * rule; an unchanged content resolves in no Newton step to the same bits; a
+ * changed content reaches the same answer warm from the last content state
+ * and from the table state; and what route A does not pose is refused with
+ * the run untouched -- a content without the angular momentum, a rotation
+ * beside a content, a content of the electrons, and ions at two
+ * temperatures.
+ */
+namespace
+{
+	void contentDrivenSessionResolves( bool fixedTau )
+	{
+	std::string text = mirrorText( 2, true );
+	if ( fixedTau )
+	{
+		// The mirror's own tau, written: a written tau is a fixed one.
+		std::string const from = "\n[discretisation]\nPolynomialDegree = 2\n";
+		std::size_t const at = text.find( from );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.replace( at, from.size(), from + "Tau = 3.0\nTauScaling = \"diffusion\"\n" );
+	}
+	auto run = solvedMirror( mirrorOptions( text ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const tableState = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved, "the first content resolve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	std::printf( "\n  a content-driven session: the first resolve took %d Newton steps\n", first->newtonIterations );
+	BOOST_TEST( !first->contentUnknowns.empty() );
+	BOOST_TEST( first->contentLines.size() == first->mirror->lines.size() );
+
+	// Unchanged: no step, the same bits.
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
+
+	// Changed: the same answer warm from the last content state and from the
+	// table state.
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.01, 1.01 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.01, 1.01 ), tableState ) == meq::Solved );
+	double const gap = relativeGap( run->snapshot()->state, warm->state );
+	std::printf( "  content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
+	             run->snapshot()->newtonIterations, gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+
+	// Refused, the run untouched.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+	auto refused = [ & ]( meq::SessionInput const &in, char const *what )
+	{
+		BOOST_TEST( run->resolve( in ) == meq::ConfigurationError, what );
+		BOOST_TEST( sameBits( run->snapshot()->state, held->state ), what );
+		BOOST_TEST( run->snapshot()->sequence == held->sequence, what );
+	};
+	meq::SessionInput noMomentum = routeAInput( 1.0 );
+	noMomentum.angularMomentum = {};
+	refused( noMomentum, "a content without the angular momentum" );
+	meq::SessionInput rotating = routeAInput( 1.0 );
+	rotating.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.0, meq::mirrorBandEdgeDefault,
+	                                                                           17 );
+	refused( rotating, "a rotation beside a content" );
+	meq::SessionInput electrons = routeAInput( 1.0 );
+	electrons.species[ "electron" ].maxwellians.front().content =
+		electrons.species[ "deuterium" ].maxwellians.front().content;
+	refused( electrons, "a content of the electrons" );
+	}
+}
+
+/// Under the host's following tau, as a session runs by default.
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
+{
+	contentDrivenSessionResolves( false );
+}
+
+/// And under the mirror's own fixed tau, written.
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
+{
+	contentDrivenSessionResolves( true );
+}
+
+/*
+ * EACH LINE'S DELIVERED CONTENT, AND ROUTE A's OUTPUTS ON THE LINES
+ * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.3, 8.5.8 and 8.5.9). The rows hold
+ * each ion's content in the Galerkin sense on the band, through W( Psi )'s
+ * Legendre moments of degree p = 4k on their own rule; each line's own
+ * content, 2 pi |span| times the integral of n_s dl/B along it, differs from
+ * the content asked for by the projection's and the fit's error. The
+ * snapshot returns it (deliveredContents) and route A's outputs
+ * (contentLines); this case checks them against what they promise:
+ *
+ *  - the electrons' delivered content is the deuterons' times Z on every
+ *    line, to round-off: quasineutrality at every node;
+ *  - phi at each line's s = 0 node is zero to the gauge's interpolation
+ *    between its knots, which is printed;
+ *  - the deuterons' density at the nodes is N_D e^A with A from the
+ *    tables' T, omega and phi written out, against the snapshot's own;
+ *  - the gap from the content asked for under the route's measured floor,
+ *    at both mesh sizes, and k = 3 no worse than k = 2.
+ */
+BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
+{
+	double const alpha = meq::mirrorBandEdgeDefault;
+	// T_D as the session holds it: routeAInput()'s band, the Hermite cubic
+	// through its 17 knots' values and slopes, in psi_N.
+	meq::BandProfile const tBand = routeAInput( 1.0 ).species.at( "deuterium" ).maxwellians.front().temperature;
+	std::vector<meq::Knot> tKnots;
+	for ( std::size_t i = 0; i < tBand.size(); ++i )
+		tKnots.push_back( { tBand.x[ i ], tBand.value[ i ], tBand.derivative[ i ] } );
+	meq::SplineProfile const temperatureInPsiN( tKnots );
+	double const mass = 3.3435837768e-27;
+	meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06, alpha, 17 );
+	std::vector<meq::Knot> contentKnots;
+	for ( std::size_t i = 0; i < content.size(); ++i )
+		contentKnots.push_back( { content.x[ i ], content.value[ i ], content.derivative[ i ] } );
+	meq::SplineProfile const asked( contentKnots );
+	std::vector<double> const sizes{ 0.1, 0.05 };
+	std::vector<int> const degrees{ 2, 3 };
+	std::map<std::pair<int, double>, double> gap;
+	for ( int k : degrees )
+		for ( double size : sizes )
+		{
+			meq::RunOptions options = mirrorOptionsAt( mirrorTextAt( k, true, size ), size );
+			options.mirrorDecisions.lines = transportLabels( alpha );
+			auto run = solvedMirror( options );
+			BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved, "k = " << k << ", PlasmaSize "
+			                    << size );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const snapshot = run->snapshot();
+			BOOST_TEST_REQUIRE( snapshot->mirror );
+			meq::MirrorGeometry const &family = *snapshot->mirror;
+			BOOST_TEST_REQUIRE( snapshot->contentLines.size() == family.lines.size() );
+			for ( auto const &name : { std::string( "electron" ), std::string( "deuterium" ) } )
+				BOOST_TEST_REQUIRE( snapshot->deliveredContents.at( name ).size() == family.lines.size() );
+
+			meq::SplineProfile const prefactor( snapshot->contentPrefactors.at( "deuterium" ) );
+			meq::SplineProfile const rotation( snapshot->contentRotation );
+			std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
+				std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, snapshot->midplaneGaugeCrossings.size() ),
+				snapshot->midplaneGaugeCrossings );
+			std::size_t const middle = ( family.s.size() - 1 )/2;
+			double worst = 0.0, worstNeutral = 0.0, worstDensity = 0.0, worstGauge = 0.0;
+			std::printf( "\n  k = %d, PlasmaSize %.3g: each line's delivered content against the content asked "
+			             "for\n", k, size );
+			for ( std::size_t l = 0; l < family.lines.size(); ++l )
+			{
+				meq::MirrorFieldLine const &line = family.lines[ l ];
+				meq::EquilibriumSnapshot::ContentLine const &out = snapshot->contentLines[ l ];
+				double const x = line.normalisedFlux;
+				double const psi = 1.0 - x;
+				double const w = rotation( psi ), t = temperatureInPsiN( x ), r0 = ( *crossing )( psi );
+				for ( std::size_t j = 0; j < family.s.size(); ++j )
+				{
+					double const a = ( mass*w*w*( line.radius[ j ]*line.radius[ j ] - r0*r0 )/2.0
+					                   - meq::elementaryCharge*out.phi[ j ] )/t;
+					double const n = prefactor( psi )*std::exp( a );
+					worstDensity = std::max( worstDensity, std::abs( out.density.at( "deuterium" )[ j ] - n )/n );
+				}
+				worstGauge = std::max( worstGauge, std::abs( out.phi[ middle ] )*meq::elementaryCharge/t );
+				double const delivered = snapshot->deliveredContents.at( "deuterium" )[ l ];
+				double const electrons = snapshot->deliveredContents.at( "electron" )[ l ];
+				worstNeutral = std::max( worstNeutral, std::abs( electrons - delivered )/delivered );
+				double const d = delivered/asked( x ) - 1.0;
+				worst = std::max( worst, std::abs( d ) );
+				std::printf( "    psi_N %.4f: deuterons %+.3e, omega %.4e, phi at the throats %.4e V\n", x, d,
+				             out.omega, out.phi.back() );
+			}
+			std::printf( "    worst %.3e; electrons against deuterons %.3e; the densities against N e^A written "
+			             "out %.3e; e phi/T_D at s = 0 %.3e\n", worst, worstNeutral, worstDensity, worstGauge );
+			BOOST_TEST( worstNeutral <= meq::quasineutralityRootTolerance,
+				"the electrons' delivered content is not the deuterons': " << worstNeutral );
+			BOOST_TEST( worstDensity <= meq::defaultAccuracyTarget,
+				"the snapshot's densities are not N e^A of its own phi: " << worstDensity );
+			gap[ { k, size } ] = worst;
+		}
+	for ( int k : degrees )
+		for ( double size : sizes )
+			std::printf( "  k = %d, PlasmaSize %.3g: the gap %.3e\n", k, size, gap[ std::make_pair( k, size ) ] );
+	for ( double size : sizes )
+	{
+		double const two = gap[ std::make_pair( 2, size ) ], three = gap[ std::make_pair( 3, size ) ];
+		BOOST_TEST( three <= two, "PlasmaSize " << size << ": k = 3's gap " << three << " is above k = 2's "
+			<< two << "; the moments' own rule (contentMomentRuleOrder()) is what keeps it below" );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
+{
+	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
+	std::vector<double> const labels = transportLabels( meq::mirrorBandEdgeDefault );
+	options.mirrorDecisions.lines = labels;
+	auto run = solvedMirror( options );
+
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	BOOST_TEST_REQUIRE( first->mirror );
+	meq::MirrorGeometry const &family = *first->mirror;
+	BOOST_TEST_REQUIRE( family.lines.size() == labels.size() );
+	for ( std::size_t i = 0; i < labels.size(); ++i )
+		BOOST_TEST( family.lines[ i ].normalisedFlux == labels[ i ], "line " << i << " is not at its label" );
+	meq::MirrorDecisions const decided = first->mirrorDecisions;
+	BOOST_TEST( decided.complete() );
+	BOOST_TEST( decided.lines == labels );
+	BOOST_TEST( decided.nodes == family.s.size() );
+
+	// THE LIVE RUN'S, TO THE BIT, at the family's own labels: the same
+	// decisions, the same state, a second extraction.
+	auto requireLive = [ & ]( meq::EquilibriumSnapshot const &snapshot, std::string const &file )
+	{
+		meq::Run::MirrorSurfaces const live = run->mirrorSurfacesAt( labels, "psi_n", stem( file ) );
+		BOOST_TEST_REQUIRE( live.s.size() == snapshot.mirror->s.size() );
+		BOOST_TEST( sameBits( live.s, snapshot.mirror->s ) );
+		std::vector<std::vector<double>> const mine = columnsOf( *snapshot.mirror );
+		std::size_t c = 0;
+		for ( auto const &column : live.lines )
+		{
+			BOOST_TEST( sameBits( column.second, mine[ c ] ),
+				column.first << ": the snapshot's and the live run's differ" );
+			++c;
+		}
+		for ( auto const &column : live.nodes )
+		{
+			BOOST_TEST( sameBits( column.second, mine[ c ] ),
+				column.first << ": the snapshot's and the live run's differ at the nodes" );
+			++c;
+		}
+	};
+	requireLive( *first, "mirror-live-first" );
+	std::vector<std::vector<double>> const firstColumns = columnsOf( family );
+
+	// A RESOLVE: the decisions are the session's, the old snapshot a value.
+	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const second = run->snapshot();
+	BOOST_TEST_REQUIRE( second->mirror );
+	BOOST_TEST( second->mirrorDecisions.lines == decided.lines );
+	BOOST_TEST( second->mirrorDecisions.nodes == decided.nodes );
+	BOOST_TEST( second->mirrorDecisions.bandPsiNodes == decided.bandPsiNodes );
+	BOOST_TEST( second->mirrorDecisions.bandSigmaNodes == decided.bandSigmaNodes );
+	BOOST_TEST( second->mirrorDecisions.bandSigmaDomains == decided.bandSigmaDomains );
+	std::vector<std::vector<double>> const after = columnsOf( *first->mirror );
+	for ( std::size_t c = 0; c < after.size(); ++c )
+		BOOST_TEST( sameBits( after[ c ], firstColumns[ c ] ), "a resolve changed an older snapshot's lines" );
+	std::vector<std::vector<double>> const moved = columnsOf( *second->mirror );
+	bool anyMoved = false;
+	for ( std::size_t c = 0; c < moved.size(); ++c )
+		anyMoved = anyMoved || !sameBits( moved[ c ], firstColumns[ c ] );
+	BOOST_TEST( anyMoved, "the lines did not move with Omega" );
+	requireLive( *second, "mirror-live-second" );
+
+	std::printf( "\n  MC-1: %zu lines at the transport code's labels, %zu nodes, the band's %zu psi nodes "
+	             "and %zu sigma nodes in each of %zu domains\n", labels.size(), decided.nodes,
+	             decided.bandPsiNodes, decided.bandSigmaNodes, decided.bandSigmaDomains );
+}
+
+/*
+ * GF1 CONTENT-DRIVEN AT k = 3 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): GF1's
+ * species -- electrons, deuterons and fully stripped carbon on
+ * mirror-rotating's machine at M = 6 -- stated in route A's inputs
+ * (gf1RouteAInput(): both ions' contents and the angular momentum as moments
+ * on 17 face knots, T_i and T_e), solved from the table state and resolved
+ * through the session: an unchanged input in no Newton step and the same
+ * bits; a changed one warm and from the table state to the same answer; on
+ * every line the electrons' delivered content the ions' times their charges,
+ * quasineutrality at every node, and phi at the midplane node printed, the
+ * gauge's interpolation between its knots.
+ */
+/*
+ * A TIMING, NOT A TEST, run by name (disabled()): GF1 at k = 3 solved from
+ * its tables and then resolved by content from that state, each with its
+ * wall clock and the run's legs by phase and busy cores (--profile's
+ * report), the content rows' step by part. Run at OMP_NUM_THREADS=8 with
+ * OMP_WAIT_POLICY=passive on a quiet machine.
+ */
+BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabled() )
+{
+	meq::RunOptions options = gf1Options( 3 );
+	options.wantProfile = true;
+	auto run = std::make_unique<meq::Run>( options );
+	BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+	auto t0 = std::chrono::steady_clock::now();
+	BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+	double const tableSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE table solve: %.1f s, %d Newton steps\n", tableSeconds, run->snapshot()->newtonIterations );
+	std::fflush( stdout );
+	run->write();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	meq::SessionInput const in = gf1RouteAInput( *table );
+	t0 = std::chrono::steady_clock::now();
+	BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved );
+	double const contentSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps\n", contentSeconds,
+	             run->snapshot()->newtonIterations );
+	std::fflush( stdout );
+	run->write();
+}
+
+BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
+{
+	auto run = solvedMirror( gf1Options( 3 ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved, "GF1's first content resolve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	meq::MirrorGeometry const &family = *first->mirror;
+	BOOST_TEST_REQUIRE( first->contentLines.size() == family.lines.size() );
+	std::size_t const middle = ( family.s.size() - 1 )/2;
+	double worstNeutral = 0.0, worstGauge = 0.0, omegaLow = 1.0e300, omegaHigh = 0.0;
+	for ( std::size_t l = 0; l < family.lines.size(); ++l )
+	{
+		meq::EquilibriumSnapshot::ContentLine const &out = first->contentLines[ l ];
+		double const electrons = first->deliveredContents.at( "electron" )[ l ];
+		double const ions = first->deliveredContents.at( "deuterium" )[ l ]
+		                    + 6.0*first->deliveredContents.at( "carbon" )[ l ];
+		worstNeutral = std::max( worstNeutral, std::abs( electrons - ions )/ions );
+		for ( std::size_t j = 0; j < family.s.size(); ++j )
+		{
+			double const net = out.density.at( "deuterium" )[ j ] + 6.0*out.density.at( "carbon" )[ j ]
+			                   - out.density.at( "electron" )[ j ];
+			worstNeutral = std::max( worstNeutral, std::abs( net )/out.density.at( "electron" )[ j ] );
+		}
+		double const te = 1.602176634e-19*meq::SplineProfile::fromFile(
+			meq::test::sourcePath( "examples/mirror-three-species-T-electron.dat" ) )( 1.0 - family.lines[ l ].normalisedFlux );
+		worstGauge = std::max( worstGauge, std::abs( out.phi[ middle ] )*meq::elementaryCharge/te );
+		omegaLow = std::min( omegaLow, out.omega );
+		omegaHigh = std::max( omegaHigh, out.omega );
+	}
+	// The inputs are the table state's own contents, so the content-driven
+	// state is the table state's to the rows' Galerkin error.
+	std::printf( "\n  GF1 content-driven at k = 3: %d Newton steps from the table state; omega %.4e .. %.4e rad/s; "
+	             "the electrons against the ions' charge, worst %.3e; e phi/T_e at the midplane node, worst %.3e; "
+	             "%.3e from the table state\n",
+	             first->newtonIterations, omegaLow, omegaHigh, worstNeutral, worstGauge,
+	             relativeGap( first->state, table->state ) );
+	BOOST_TEST( worstNeutral <= 16.0*meq::quasineutralityRootTolerance );
+
+	// Unchanged: no step, the same bits.
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
+
+	// Changed by 1%: the same answer warm and from the table state.
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table, 1.01, 1.01 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table, 1.01, 1.01 ), table ) == meq::Solved );
+	double const gap = relativeGap( run->snapshot()->state, warm->state );
+	std::printf( "  GF1 content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
+	             run->snapshot()->newtonIterations, gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+#endif

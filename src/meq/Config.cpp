@@ -994,7 +994,9 @@ namespace meq
 		void readBandEdge( Table const & source, SourceConfig & options )
 		{
 			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots" };
+			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+			                              "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
+			                              "BandEdgeOmegaOrder" };
 			if ( !options.supportIsBox() )
 			{
 				for ( char const * key : keys )
@@ -1010,6 +1012,18 @@ namespace meq
 					source.fail( "BandEdgeOrder", "must be at least 0: it is j, F ~ t^j at each label and each "
 					             "density ~ t^( j + 1 ); leave it out for the polynomial degree k" );
 			}
+			auto vanishingOrder = [ & ]( char const *key, std::optional< int > &to )
+			{
+				if ( !source.has( key ) )
+					return;
+				to = source.getInteger( key );
+				if ( *to < 1 )
+					source.fail( key, "must be at least 1: the profile goes as t^q at each label; leave it out to "
+					             "hold the profile there, the default" );
+			};
+			vanishingOrder( "BandEdgeIonTemperatureOrder", options.bandEdgeIonTemperatureOrder );
+			vanishingOrder( "BandEdgeElectronTemperatureOrder", options.bandEdgeElectronTemperatureOrder );
+			vanishingOrder( "BandEdgeOmegaOrder", options.bandEdgeOmegaOrder );
 			options.bandEdgeSmoothness = source.getIntegerOr( "BandEdgeSmoothness", options.bandEdgeSmoothness );
 			if ( options.bandEdgeSmoothness != 1 && options.bandEdgeSmoothness != 2 )
 				source.fail( "BandEdgeSmoothness", "must be 1 or 2: the join at the band edge is C^1 or C^2, and "
@@ -2091,11 +2105,21 @@ namespace meq
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
 					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots", "anisotropy" } );
+					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+					                            "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
+					                            "BandEdgeOmegaOrder", "anisotropy" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
-					std::string const gauge = source.getStringOr( "Gauge", "fixed-radius" );
+					// THE DEFAULT IS THE MIDPLANE BESIDE A BOX (MANTA-EQUILIBRIUM-
+					// PLAN.md, DM3): a fixed R_ref need not cut every flux
+					// surface, and the fixed radius re-references a surface
+					// through a Boltzmann factor at a radius it never reaches
+					// (MEASUREMENTS.md M-SESSION-11). A ReferenceRadius states
+					// the fixed radius, so a box that gives one keeps it.
+					bool const boxSupport = source.getStringOr( "SupportShape", "" ) == "box";
+					std::string const gauge = source.getStringOr( "Gauge",
+						boxSupport && !source.has( "ReferenceRadius" ) ? "midplane" : "fixed-radius" );
 					if ( gauge == "fixed-radius" )
 						parameters.gauge = RotatingGaugeType::FixedRadius;
 					else if ( gauge == "midplane" )
