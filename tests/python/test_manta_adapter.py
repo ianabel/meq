@@ -45,14 +45,15 @@ EV = 1.602176634e-19
 CELLS = 16
 NODES = 65
 
-#: MaNTA's transport degree, under its superconvergent scheme: the star nodes,
-#: k + 2 a cell, served beside the faces and the basis nodes.
+#: MaNTA's transport degree, which the four nodes a cell of the first Solve
+#: fix; under its superconvergent scheme the star nodes, k + 2 a cell, are
+#: served beside the faces and the basis nodes.
 TRANSPORT_DEGREE = 3
 
 CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES, "Superconvergent": True, "TransportDegree": TRANSPORT_DEGREE}
+          "MirrorNodeCount": NODES, "Superconvergent": True}
 
 
 def faces():
@@ -192,8 +193,20 @@ def test_the_lines_are_the_faces_nodes_and_star_nodes():
     assert star.size == CELLS * (TRANSPORT_DEGREE + 2)
     superconvergent = adapter.MirrorCoupling(CONFIG, faces())
     assert numpy.array_equal(superconvergent.lines_for(points), numpy.unique(numpy.concatenate([expected, star])))
-    with pytest.raises(ValueError, match="TransportDegree"):
-        adapter.MirrorCoupling({k: v for k, v in CONFIG.items() if k != "TransportDegree"}, faces())
+    # The degree is the first Solve's points', k + 1 a cell; a stated one
+    # that disagrees is refused there, both named.
+    assert superconvergent.transport_degree(points) == TRANSPORT_DEGREE
+    stated = adapter.MirrorCoupling({**CONFIG, "TransportDegree": TRANSPORT_DEGREE}, faces())
+    assert numpy.array_equal(stated.lines_for(points), superconvergent.lines_for(points))
+    for scheme in (True, False):
+        wrong = adapter.MirrorCoupling({**CONFIG, "Superconvergent": scheme, "TransportDegree": 2}, faces())
+        with pytest.raises(ValueError, match="TransportDegree = 2, but .* PolynomialDegree = 3"):
+            wrong.lines_for(points)
+    # A scheme stated off where MaNTA runs it on meets its first star node
+    # at Geometry, refused there with the key that fixes it.
+    with pytest.raises(ValueError, match="Superconvergent = true"):
+        plain.lines_x = plain.lines_for(points)
+        plain.line_index(star[:1])
 
 
 def test_geometry_and_the_response_at_every_set_in_one_call(coupled):

@@ -42,7 +42,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `MirrorBandEdge`, `PolynomialDegree` | `α` (MEQ's 0.08 by default) and MEQ's degree (3, D8) |
-| `Superconvergent`, `TransportDegree` | the case's scheme and its degree `k`: under `Superconvergent` the model serves each cell's `k + 2` star nodes too |
+| `Superconvergent` | the run's scheme, as `[configuration]` states it (false by default): under it the model serves each cell's `k + 2` star nodes too. A registered model is handed its own table only, so the key is repeated here; `k` is not, the first `Solve`'s `k + 1` basis nodes a cell fixing it (an optional `TransportDegree` is checked against them there, a mismatch refused naming both) |
 
 ## 2. The label and the points
 
@@ -52,7 +52,9 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
   `Superconvergent`, at each cell's `k + 2` star nodes**
   (`Postprocessor::starPointsOn()`), where the transport physics and tier 1's
   `A_g` read it; the model places the star nodes from the grid and the degree
-  up front, exactly as MaNTA does. All of them are frozen for the run with the
+  at its first `Solve`, exactly as MaNTA does. A model told `Superconvergent =
+  false` in a run that is superconvergent meets its first star node at
+  `Geometry` and refuses it with the key that fixes it. All of them are frozen for the run with the
   rest of MEQ's extraction decisions, so the scalars' second `Geometry` call on
   the cached equilibrium and tier 1's one `applyResponse` at the star and basis
   nodes together are served; a call at any other point is refused by name.

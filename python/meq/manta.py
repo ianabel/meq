@@ -113,11 +113,14 @@ class MirrorCoupling:
       ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it sets
       one, else required here).
 
-    * ``Superconvergent`` and ``TransportDegree``: MaNTA's scheme and its
-      degree k. Under the superconvergent scheme MaNTA's physics, and tier
-      1's response, read the geometry at each cell's k + 2 star nodes beside
-      the k + 1 basis nodes every Solve is handed, so the star nodes are
-      frozen among the lines up front (star_points()).
+    * ``Superconvergent``: MaNTA's scheme, false by default. Under it MaNTA's
+      physics, and tier 1's response, read the geometry at each cell's
+      k + 2 star nodes beside the k + 1 basis nodes every Solve is handed, so
+      the star nodes are frozen among the lines at the first solve
+      (star_points()). A registered model is handed its own table only, so
+      the scheme is stated here; the degree k is not: the first Solve's
+      points, k + 1 a cell, fix it. ``TransportDegree``, where stated, is
+      checked against them there.
 
     ``faces``: MaNTA's faces in x, from 0 to 1.
     """
@@ -162,12 +165,9 @@ class MirrorCoupling:
             superconvergent = bool(self.config.get("Superconvergent", False))
         if transport_degree is None and "TransportDegree" in self.config:
             transport_degree = int(self.config["TransportDegree"])
+        self.superconvergent = superconvergent
+        self.stated_degree = transport_degree
         self.star = numpy.empty(0)
-        if superconvergent:
-            if transport_degree is None:
-                raise ValueError("meq.manta: under the superconvergent scheme the star nodes are served, so "
-                                 "MaNTA's TransportDegree is stated")
-            self.star = star_points(self.faces, transport_degree)
         self.session = None
         self.lines_x = None
 
@@ -259,9 +259,29 @@ class MirrorCoupling:
         }
 
     # ---- the solve ------------------------------------------------------
+    def transport_degree(self, points):
+        """MaNTA's degree k, fixed by the first Solve's points: its k + 1
+        basis nodes in every cell. A stated TransportDegree that disagrees is
+        refused here, naming both."""
+        cells = self.faces.size - 1
+        count = numpy.asarray(points).size
+        if count % cells != 0 or count // cells < 2:
+            raise ValueError(f"meq.manta: the first Solve is handed {count} points over {cells} cells, not the "
+                             "k + 1 basis nodes of each cell MaNTA hands it")
+        degree = count // cells - 1
+        if self.stated_degree is not None and self.stated_degree != degree:
+            raise ValueError(f"meq.manta: [MEQEquilibrium] TransportDegree = {self.stated_degree}, but MaNTA's "
+                             f"first Solve hands {degree + 1} basis nodes a cell, its PolynomialDegree = {degree}")
+        return degree
+
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
-        is handed, and the star nodes under the superconvergent scheme."""
+        is handed, and under the superconvergent scheme each cell's star
+        nodes at the degree those points fix."""
+        if self.superconvergent:
+            self.star = star_points(self.faces, self.transport_degree(points))
+        elif self.stated_degree is not None:
+            self.transport_degree(points)
         return numpy.unique(numpy.concatenate([self.faces, numpy.asarray(points, dtype=float), self.star]))
 
     def open(self, points):
@@ -319,8 +339,12 @@ class MirrorCoupling:
         for k, (p, i) in enumerate(zip(points, out)):
             near = min((j for j in (i - 1, i) if 0 <= j < self.lines_x.size), key=lambda j: abs(self.lines_x[j] - p))
             if abs(self.lines_x[near] - p) > 1e-12:
-                raise ValueError(f"meq.manta: x = {p} is not one of the session's lines -- MaNTA's faces and the "
-                                 "basis nodes of its first solve -- and MEQ's geometry is served there only")
+                hint = "" if self.superconvergent else (
+                    "; if MaNTA runs Superconvergent = true, its star nodes are asked for, and [MEQEquilibrium] "
+                    "says so (Superconvergent = true)")
+                raise ValueError(f"meq.manta: x = {p} is not one of the session's lines -- MaNTA's faces, the "
+                                 "basis nodes of its first solve and, under its superconvergent scheme, the star "
+                                 f"nodes -- and MEQ's geometry is served there only{hint}")
             out[k] = near
         return out
 

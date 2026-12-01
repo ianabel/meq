@@ -27020,7 +27020,8 @@ temperatures, and an empty `Scalars` entry.
   own noise over the step, their misses 2.8e-6 at a step of 5e-4 and 5.8e-6
   at 2.5e-4, doubling as the step halves.
 - **The star nodes**: `star_points()` equal to MaNTA's `getPhysicsNodes(…,
-  Superconvergent = true)` to the bit; `Geometry` served there, and
+  Superconvergent = true)` to the bit, at the degree the first `Solve`'s
+  points fix (a stated `TransportDegree` that disagrees refused, both named); `Geometry` served there, and
   `applyResponse` at the star and basis nodes in one call, its basis columns
   the basis nodes' own call's to the bit.
 - **With MaNTA's python on the path** (`MEQ_MANTA_PYTHONPATH`,
