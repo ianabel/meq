@@ -252,7 +252,7 @@ namespace
 
 	/// < w, R( d ) > and its exact slope, read against the ladder.
 	void requireDirectional( mfem::Vector const &exact, std::function<void( double, mfem::Vector & )> const &residual,
-	                         char const *what )
+	                         char const *what, mfem::Vector const *noise = nullptr )
 	{
 		mfem::Vector weight( exact );
 		double const norm = exact.Normlinf();
@@ -265,8 +265,15 @@ namespace
 			residual( d, r );
 			return static_cast<double>( weight*r );
 		};
-		meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0 );
-		std::printf( "  %s: slope %.6e, miss %.3e, ladder spread %.3e\n", what, slope, m.miss, m.spread );
+		// The residual's evaluation noise along the weight: @a noise, the
+		// residual at a converged state, is that noise itself.
+		double projectedNoise = 0.0;
+		if ( noise != nullptr )
+			for ( int i = 0; i < noise->Size(); ++i )
+				projectedNoise += std::abs( weight( i ) )*std::abs( ( *noise )( i ) );
+		meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0, projectedNoise );
+		std::printf( "  %s: slope %.6e, miss %.3e, ladder spread %.3e (the residual's noise %.3e)\n", what, slope,
+		             m.miss, m.spread, projectedNoise );
 		BOOST_TEST( m.miss <= m.spread, what );
 	}
 
@@ -575,6 +582,17 @@ namespace
 		for ( std::size_t j = 0; j < k; ++j )
 			for ( std::size_t i = 0; i < k; ++i )
 				exactRows[ j ] += a[ j*k + i ]*du[ i ];
+		/*
+		 * THE BOUND: the ladder's own spread, its stencil's rounding read at
+		 * the rows' measured evaluation noise -- the rows are moments less
+		 * their right-hand side, each a sum of a million points' terms, so
+		 * near the root their rounding is the floor the converged rows sit
+		 * at (ContentState::relativeMiss, of each block's largest |b|), not
+		 * eps of their tiny value.
+		 */
+		double floor = 0.0;
+		for ( double m : solver.contentState().relativeMiss )
+			floor = std::max( floor, m );
 		auto rowsCheck = [ & ]( std::vector<double> const &exact, std::function<std::vector<double>( double )> const &rows,
 		                        char const *what )
 		{
@@ -601,9 +619,16 @@ namespace
 						total += weight[ i ]*r[ b*n + i ];
 					return total;
 				};
-				meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0 );
-				std::printf( "  %s, block %zu: slope %.6e, miss %.3e, ladder spread %.3e\n", what, b, slope, m.miss,
-				             m.spread );
+				double largestB = 0.0, weights = 0.0;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					largestB = std::max( largestB, std::abs( c.system->rightHandSide()[ b*n + i ] ) );
+					weights += std::abs( weight[ i ] );
+				}
+				double const noise = floor*largestB*weights;
+				meq::tests::SlopeMiss const m = meq::tests::slopeAgainstLadder( slope, projected, 1.0, noise );
+				std::printf( "  %s, block %zu: slope %.6e, miss %.3e, ladder spread %.3e (the rows' noise %.3e)\n",
+				             what, b, slope, m.miss, m.spread, noise );
 				BOOST_TEST( m.miss <= m.spread, what << ", block " << b );
 			}
 		};
@@ -626,9 +651,11 @@ namespace
 			return solver.contentRows( moved, u ).residual;
 		}, "B, d( rows )/dx" );
 
-		// C.
-		mfem::Vector exactC;
+		// C, against the residual's own noise: the residual at the converged
+		// state is nothing else.
+		mfem::Vector exactC, converged;
 		solver.setContentUnknowns( u );
+		solver.evaluateResidual( state, converged );
 		solver.applyContentUnknowns( state, du, exactC );
 		requireDirectional( exactC, [ & ]( double d, mfem::Vector &r )
 		{
@@ -638,7 +665,7 @@ namespace
 			solver.setContentUnknowns( moved );
 			solver.evaluateResidual( state, r );
 			solver.setContentUnknowns( u );
-		}, "C, dR/du" );
+		}, "C, dR/du", &converged );
 	}
 }
 

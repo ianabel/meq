@@ -286,7 +286,7 @@ namespace meq::test::session
 		return "session-gf1";
 	}
 
-	inline std::string gf1Text( int degree )
+	inline std::string gf1Text( int degree, bool temperaturesAsTables = true )
 	{
 		std::string text = meq::test::shippedConfig( "tests/data/mirror-three-species.toml" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
@@ -298,6 +298,11 @@ namespace meq::test::session
 		replace( "\nFile = \"mirror-three-species.msh\"\n", "\nFile = \"session-gf1.msh\"\n" );
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( gf1Scratch() ) + "\"\n" );
+		// The temperatures are handed in as tables in J (gf1Tables()), as a
+		// session's band tables are later: a scale in the file beside a
+		// table is refused.
+		for ( int i = 0; temperaturesAsTables && i < 3; ++i )
+			replace( "\nTemperatureScale = 1.602176634e-19\n", "\n" );
 		return text;
 	}
 
@@ -348,12 +353,11 @@ namespace meq::test::session
 
 	/**
 	 * ROUTE A's INPUTS FOR GF1, from the table state @a table, whose lines are
-	 * at the knots: each ion's content its table density times the line's
-	 * V' per unit psi_N, the deuterons' the electrons' less six carbons', and
-	 * the angular momentum omega Sum_ions m_s Ntilde_s R_mid^2, all times
-	 * @a factor and @a momentumFactor; T_i and T_e from the tables. The
-	 * densities at the midplane overstate each line's average, so the
-	 * content-driven state sits a little denser than the table state.
+	 * at the knots: each ion's content and the angular momentum the table
+	 * state delivers on each line (deliveredContents,
+	 * deliveredAngularMomentum), times @a factor and @a momentumFactor; T_i
+	 * and T_e from the tables. At both factors 1 the content-driven state is
+	 * the table state's to the rows' Galerkin error.
 	 */
 	inline meq::SessionInput gf1RouteAInput( meq::EquilibriumSnapshot const &table, double factor = 1.0,
 	                                         double momentumFactor = 1.0, double alpha = meq::mirrorBandEdgeDefault )
@@ -362,23 +366,16 @@ namespace meq::test::session
 		std::vector<double> x;
 		for ( meq::MirrorFieldLine const &line : family.lines )
 			x.push_back( line.normalisedFlux );
-		double const span = std::abs( table.psiBoundary - table.psiInner );
+		// The table state's own contents and angular momentum, line by line,
+		// scaled: the content-driven state they pose is the table state's at
+		// factor = momentumFactor = 1, to the rows' Galerkin error.
 		std::string const d = "examples/";
-		meq::BandProfile const ne = fileBand( d + "mirror-three-species-n-electron.dat", 1.0, x );
-		meq::BandProfile const nc = fileBand( d + "mirror-three-species-n-carbon.dat", 1.0, x );
-		meq::BandProfile const omega = fileBand( d + "mirror-three-species-omega.dat", 1.0, x );
-		double const deuteron = 3.3435837768e-27, carbon = 1.9921003191e-26;
 		std::vector<double> contentD, contentC, momentum;
 		for ( std::size_t i = 0; i < x.size(); ++i )
 		{
-			meq::MirrorFieldLine const &line = family.lines[ i ];
-			double const vprime = std::abs( line.vPrime )*span;
-			double const cd = factor*( ne.value[ i ] - 6.0*nc.value[ i ] )*vprime;
-			double const cc = factor*nc.value[ i ]*vprime;
-			contentD.push_back( cd );
-			contentC.push_back( cc );
-			momentum.push_back( momentumFactor*omega.value[ i ]*( deuteron*cd + carbon*cc )
-			                    *line.rMidplane*line.rMidplane );
+			contentD.push_back( factor*table.deliveredContents.at( "deuterium" )[ i ] );
+			contentC.push_back( factor*table.deliveredContents.at( "carbon" )[ i ] );
+			momentum.push_back( momentumFactor*table.deliveredAngularMomentum[ i ] );
 		}
 		meq::BandEdgeOptions edge;
 		edge.alpha = alpha;
@@ -492,11 +489,34 @@ namespace meq::test::session
 			return;
 		std::filesystem::create_directories( gf1Scratch() );
 		std::string const config = std::string( gf1Scratch() ) + "/mesh.toml";
-		std::ofstream( config ) << gf1Text( 2 );
+		std::ofstream( config ) << gf1Text( 2, false );
 		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + config + " > "
 		                                  + gf1Scratch() + "/mesh.log 2>&1" ).c_str() );
 		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh; see " << gf1Scratch() << "/mesh.log" );
 		made = true;
+	}
+
+	/// A table file in Psi, times @a scale, as a table in psi_N.
+	inline meq::ProfileTable fileTable( std::string const &relative, double scale )
+	{
+		std::vector<meq::Knot> const knots =
+			meq::SplineProfile::fromFile( meq::test::sourcePath( relative ) ).knots();
+		meq::ProfileTable table;
+		table.abscissa = meq::ProfileAbscissa::PsiN;
+		for ( auto knot = knots.rbegin(); knot != knots.rend(); ++knot )
+			table.knots.push_back( meq::Knot{ 1.0 - knot->psi, scale*knot->value, -scale*knot->derivative } );
+		return table;
+	}
+
+	/// GF1's temperatures in J, by slot.
+	inline meq::ProfileTables gf1Tables()
+	{
+		double const eV = 1.602176634e-19;
+		meq::ProfileTables out;
+		out[ "species.electron.Temperature" ] = fileTable( "examples/mirror-three-species-T-electron.dat", eV );
+		out[ "species.deuterium.Temperature" ] = fileTable( "examples/mirror-three-species-T-ion.dat", eV );
+		out[ "species.carbon.Temperature" ] = fileTable( "examples/mirror-three-species-T-ion.dat", eV );
+		return out;
 	}
 
 	/// GF1's options at degree @a degree, its lines at @a knots band knots.
@@ -506,6 +526,7 @@ namespace meq::test::session
 		meq::RunOptions options;
 		options.configPath = std::string( gf1Scratch() ) + "/session.toml";
 		options.configText = gf1Text( degree );
+		options.profiles = gf1Tables();
 		options.meshReady = true;
 		options.version = "session";
 		options.mirrorDecisions.lines = bandKnots( knots );

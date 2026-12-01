@@ -2875,6 +2875,118 @@ namespace
 			}
 	}
 
+	void SourceIntegrator::ruleMotionTotals( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                         mfem::Vector const &elfunIn, CutQuadrature< mfem::real_t > const &rule,
+	                                         int width,
+	                                         std::function< void( double, double, double, double *, double * ) > const &inside,
+	                                         mfem::DenseMatrix &totals ) const
+	{
+		// ruleMotion()'s sum, its row dof alone (G = |det J| a/R), for each
+		// of the integrands: the geometry once a point, the integrands' values
+		// and partials once a point.
+		int const dof = el.GetDof();
+		int const count = rule.motionCount;
+		totals.SetSize( width, count );
+		totals = 0.0;
+		if ( count == 0 || width <= 0 )
+			return;
+		mfem::Vector shiftedField;
+		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		std::size_t const w = static_cast< std::size_t >( width );
+		std::vector< double > sum( w*static_cast< std::size_t >( count ), 0.0 );
+		std::vector< double > compensation( sum.size(), 0.0 );
+		auto accumulate = [ & ]( std::size_t at, double term )
+		{
+			double const t = sum[ at ] + term;
+			compensation[ at ] += std::abs( sum[ at ] ) >= std::abs( term ) ? ( sum[ at ] - t ) + term
+			                                                                 : ( term - t ) + sum[ at ];
+			sum[ at ] = t;
+		};
+		bool const curved = tr.OrderW() > 0;
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		std::vector< double > a( w ), gradients( 3*w );
+		auto side = [ & ]( auto const &points, auto const &motion )
+		{
+			for ( std::size_t q = 0; q < points.size(); ++q )
+			{
+				auto const &p = points[ q ];
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				double const radius = point( 0 );
+				double const z = point( 1 );
+				el.CalcShape( ip, shape );
+				el.CalcDShape( ip, dshape );
+				double psi = 0.0, psiX = 0.0, psiY = 0.0;
+				for ( int i = 0; i < dof; ++i )
+				{
+					psi += shape( i )*elfun( i );
+					psiX += dshape( i, 0 )*elfun( i );
+					psiY += dshape( i, 1 )*elfun( i );
+				}
+				std::fill( gradients.begin(), gradients.end(), 0.0 );
+				inside( radius, z, psi, a.data(), gradients.data() );
+				mfem::DenseMatrix const &jacobian = tr.Jacobian();
+				double const determinant = tr.Weight();
+				double dDeterminant[ 2 ] = { 0.0, 0.0 };
+				if ( curved )
+				{
+					mfem::DenseMatrix const &hessian = tr.Hessian();
+					for ( int axis = 0; axis < 2; ++axis )
+					{
+						auto d = [ & ]( int r, int b ) { return hessian( r, axis + b ); };
+						dDeterminant[ axis ] = d( 0, 0 )*jacobian( 1, 1 ) + jacobian( 0, 0 )*d( 1, 1 )
+						                       - d( 0, 1 )*jacobian( 1, 0 ) - jacobian( 0, 1 )*d( 1, 0 );
+					}
+				}
+				double const radiusX = jacobian( 0, 0 );
+				double const radiusY = jacobian( 0, 1 );
+				double const weight = p.weight;
+				auto const *const m = motion.data() + 3*count*q;
+				for ( std::size_t j = 0; j < w; ++j )
+				{
+					double const aR = gradients[ 3*j ];
+					double const aZ = gradients[ 3*j + 1 ];
+					double const aPsi = gradients[ 3*j + 2 ];
+					double const base = determinant*a[ j ]/radius;
+					double const baseX = dDeterminant[ 0 ]*a[ j ]/radius
+					                     + determinant*( aR*radiusX + aZ*jacobian( 1, 0 ) + aPsi*psiX )/radius
+					                     - determinant*a[ j ]*radiusX/( radius*radius );
+					double const baseY = dDeterminant[ 1 ]*a[ j ]/radius
+					                     + determinant*( aR*radiusY + aZ*jacobian( 1, 1 ) + aPsi*psiY )/radius
+					                     - determinant*a[ j ]*radiusY/( radius*radius );
+					for ( int k = 0; k < count; ++k )
+						accumulate( j*static_cast< std::size_t >( count ) + static_cast< std::size_t >( k ),
+						            m[ 2*count + k ]*base + weight*( baseX*m[ k ] + baseY*m[ count + k ] ) );
+				}
+			}
+		};
+		bool exactTaken = false;
+		if constexpr ( !std::is_same_v< mfem::real_t, double > )
+		{
+			std::vector< double > field( static_cast< std::size_t >( dof ) );
+			for ( int i = 0; i < dof; ++i )
+				field[ static_cast< std::size_t >( i ) ] = static_cast< double >( elfun( i ) );
+			CutQuadrature< double > exact;
+			if ( ruleInDouble( el, field.data(), rule, exact ) )
+			{
+				side( exact.inside, exact.insideMotion );
+				exactTaken = true;
+			}
+		}
+		if ( !exactTaken )
+			side( rule.inside, rule.insideMotion );
+		for ( std::size_t j = 0; j < w; ++j )
+			for ( int k = 0; k < count; ++k )
+			{
+				std::size_t const at = j*static_cast< std::size_t >( count ) + static_cast< std::size_t >( k );
+				totals( static_cast< int >( j ), k ) = sum[ at ] + compensation[ at ];
+			}
+	}
+
 	bool SourceIntegrator::ruleInDouble( mfem::FiniteElement const &el, double const *field,
 	                                     CutQuadrature< mfem::real_t > const &rule, CutQuadrature< double > &exact ) const
 	{

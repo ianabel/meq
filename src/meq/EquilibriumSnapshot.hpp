@@ -163,9 +163,15 @@ namespace meq
 		/// the source's at each node. A diagnostic beside the slots
 		/// (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9): the content rows hold
 		/// the content in the volume's Galerkin sense, so each line's is the
-		/// asked-for content only to the rows' error (section 8.5.3). Empty
-		/// off a content-driven session.
+		/// asked-for content only to the projection's error (section 8.5.3).
+		/// Any rotating box's, a table state's included; empty elsewhere.
 		std::map<std::string, std::vector<double>> deliveredContents;
+		/// THE ANGULAR MOMENTUM THIS STATE DELIVERS, line by line: 2 pi
+		/// |psi_bnd - psi_inner| omega times the integral of Sum_s m_s n_s R^2
+		/// dl/B, kg m^2/s per unit psi_N -- Ltilde, as deliveredContents is
+		/// Ntilde. Any rotating box's, a table state's included, so a
+		/// transport code can read the contents a state holds.
+		std::vector<double> deliveredAngularMomentum;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.

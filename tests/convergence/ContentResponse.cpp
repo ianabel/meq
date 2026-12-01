@@ -82,6 +82,20 @@ namespace
 		return out;
 	}
 
+	/// The moments of the content @a moments state, shaped as shaped()
+	/// shapes a profile: a direction MaNTA could hand, the moments of a
+	/// smooth content's change. (Shaping the moments themselves would move
+	/// the slope functions' moments as though they were slopes, a content
+	/// change ten times the content at the band's edges.)
+	meq::BandProfile shapedContent( meq::BandProfile const &moments, double a, double b, double c )
+	{
+		meq::BandEdgeOptions edge;
+		edge.alpha = meq::mirrorBandEdgeDefault;
+		edge.edgeOrder = 2;
+		meq::ContentBasis const basis( moments.x, edge );
+		return basis.momentsOf( shaped( basis.contentOf( moments ), a, b, c ) );
+	}
+
 	/// The session's inputs, at the base or moved: each ion's content
 	/// moments, the angular momentum's, and the two temperatures.
 	struct Inputs
@@ -134,8 +148,8 @@ namespace
 		{
 			Kind k;
 			k.name = "the contents";
-			k.direction.contents[ "deuterium" ] = shaped( base.content.at( "deuterium" ), 0.0, 0.1, 3.0 );
-			k.direction.contents[ "carbon" ] = shaped( base.content.at( "carbon" ), 0.0, -0.1, 2.0 );
+			k.direction.contents[ "deuterium" ] = shapedContent( base.content.at( "deuterium" ), 0.0, 0.1, 3.0 );
+			k.direction.contents[ "carbon" ] = shapedContent( base.content.at( "carbon" ), 0.0, -0.1, 2.0 );
 			k.moved = [ k ]( Inputs const &in, double e )
 			{
 				Inputs m = in;
@@ -148,7 +162,7 @@ namespace
 		{
 			Kind k;
 			k.name = "the angular momentum";
-			k.direction.angularMomentum = shaped( base.momentum, 0.0, 0.1, 2.0 );
+			k.direction.angularMomentum = shapedContent( base.momentum, 0.0, 0.1, 2.0 );
 			k.moved = [ k ]( Inputs const &in, double e )
 			{
 				Inputs m = in;
@@ -505,3 +519,4 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 	}
 	std::fclose( f );
 }
+

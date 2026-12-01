@@ -156,6 +156,18 @@ namespace meq
 			 */
 			BandProfile momentsOf( BandProfile const &profile ) const;
 
+			/**
+			 * THE CONTENT A SET OF MOMENTS STATES, momentsOf()'s inverse: the
+			 * Hermite cubic f on the knots with int_band l_j f dpsi_N =
+			 * @a moments' j-th, by the band's mass matrix, as a BandProfile of
+			 * values and psi_N-slopes at the knots. A content in the basis's
+			 * space -- MaNTA's, on the same faces -- comes back as itself, to
+			 * the mass matrix's conditioning times round-off.
+			 * @throws std::invalid_argument for moments off the knots, or
+			 *         wider than one.
+			 */
+			BandProfile contentOf( BandProfile const &moments ) const;
+
 			/// The band's knot intervals in Psi, ascending.
 			std::vector<std::pair<double, double>> bandIntervals() const;
 
@@ -253,10 +265,15 @@ namespace meq
 			/**
 			 * MaNTA's MOMENTS: @a contents, one an ion in ions()' order, and the
 			 * angular momentum's, each blockSize() long in the basis's layout.
-			 * @throws std::invalid_argument for a count or a size mismatch, or a
-			 *         non-finite entry.
+			 * @a names, if given, name the ions in the messages.
+			 * @throws std::invalid_argument for a count or a size mismatch, a
+			 *         non-finite entry, or a content whose Hermite content
+			 *         (ContentBasis::contentOf()) is not positive at a knot: no
+			 *         density reaches it, and a Newton asked for it crawls
+			 *         until the Boltzmann factors overflow.
 			 */
-			void setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum );
+			void setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum,
+			                 std::vector<std::string> const &names = {} );
 			/// The rows' right-hand side, size(): the ions' then omega's.
 			std::vector<double> const &rightHandSide() const { return rhs; }
 

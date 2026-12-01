@@ -93,6 +93,7 @@ def main():
     examples = meqpaths.source("examples")
     here = meqpaths.runs("manta-line-gate", f"{args.case}-{args.electron_mass}-k{args.degree}")
     cfg = tomllib.loads(open(os.path.join(examples, CASES[args.case])).read())
+    scales = {sp["Name"]: sp.get("TemperatureScale", 1.0) for sp in cfg["source"]["species"]}
     cfg["discretisation"]["PolynomialDegree"] = args.degree
     cfg["output"] = dict(cfg.get("output", {}), Directory=".")
     cfg["source"].pop("ReferenceRadius", None)
@@ -114,33 +115,29 @@ def main():
         if made.returncode != 0 or not os.path.exists(os.path.join(here, mesh)):
             sys.exit(f"meq-run did not make the mesh:\n{made.stdout}\n{made.stderr}")
     os.chdir(here)
-    session = meq.Session.from_dict(cfg, base_dir=examples, mesh_ready=True, mirror_lines=knots)
+    # The temperatures as tables in J, which a resolve's band tables then
+    # replace: a scale in the file beside a table is refused.
+    tables = {}
+    for sp in cfg["source"]["species"]:
+        rows = numpy.array([[float(t) for t in line.split()[:3]]
+                            for line in open(os.path.join(examples, sp["TemperatureFile"]))
+                            if line.strip() and not line.startswith("#")])
+        scale = sp.pop("TemperatureScale", 1.0)
+        tables[f"species.{sp['Name']}.Temperature"] = meq.Table(rows[:, 0], scale * rows[:, 1], scale * rows[:, 2],
+                                                                abscissa="Psi")
+    session = meq.Session.from_dict(cfg, base_dir=examples, mesh_ready=True, mirror_lines=knots, profiles=tables)
     table = session.snapshot()
 
-    # Route A's inputs from the table state: each ion's content its table
-    # density times the line's V' per unit psi_n, the angular momentum omega
-    # Sum_ions m_s Ntilde_s R_mid^2, both temperatures as the tables give them.
-    lines = table.lines()
-    span = abs(table.psi_boundary - table.psi_inner)
-    vprime = numpy.abs(lines["V_prime"]) * span
-    rmid = lines["R_midplane"]
+    # Route A's inputs from the table state: each ion's content and the
+    # angular momentum that state delivers on each line, both temperatures as
+    # the tables give them. The content-driven state is then the table
+    # state's to the content rows' Galerkin error.
     src = cfg["source"]
     species = src["species"]
     ions = [sp for sp in species if sp["Charge"] > 0]
     electron = [sp for sp in species if sp["Charge"] < 0][0]
-    omega, _ = table_band(os.path.join(examples, src["OmegaFile"]), src.get("OmegaScale", 1.0), knots)
-    content = {}
-    for sp in ions:
-        if "DensityFile" in sp:
-            n, _ = table_band(os.path.join(examples, sp["DensityFile"]), sp.get("DensityScale", 1.0), knots)
-            content[sp["Name"]] = n * vprime
-    # The neutralising ion's density from the electrons' less the other ions'.
-    ne, _ = table_band(os.path.join(examples, electron["DensityFile"]), electron.get("DensityScale", 1.0), knots)
-    for sp in ions:
-        if sp["Name"] not in content:
-            rest = sum(o["Charge"] * content[o["Name"]] for o in ions if o["Name"] in content)
-            content[sp["Name"]] = (ne * vprime - rest) / sp["Charge"]
-    momentum = omega * sum(sp["Mass"] * content[sp["Name"]] for sp in ions) * rmid**2
+    content = {sp["Name"]: numpy.asarray(table.delivered_contents[sp["Name"]]) for sp in ions}
+    momentum = numpy.asarray(table.delivered_angular_momentum)
     x = numpy.asarray(knots)
 
     def band(values):
@@ -148,7 +145,7 @@ def main():
 
     temps = {}
     for sp in species:
-        v, d = table_band(os.path.join(examples, sp["TemperatureFile"]), sp.get("TemperatureScale", 1.0), knots)
+        v, d = table_band(os.path.join(examples, sp["TemperatureFile"]), scales[sp["Name"]], knots)
         temps[sp["Name"]] = meq.BandTable(knots, v, d)
     given = {sp["Name"]: {"maxwellians": [{"content": meq.content_moments(band(content[sp["Name"]]), alpha),
                                            "temperature": temps[sp["Name"]]}]} for sp in ions}

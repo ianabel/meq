@@ -43,8 +43,12 @@ namespace meq::tests
 	}
 
 	/// @a f( d ) the function at the point displaced by d; @a exact its slope
-	/// there; @a scale the coordinate's own size.
-	inline SlopeMiss slopeAgainstLadder( double exact, std::function< double( double ) > const &f, double scale )
+	/// there; @a scale the coordinate's own size. @a noise, where f is a
+	/// difference of terms far larger than itself -- a residual near its
+	/// root -- is f's measured evaluation noise, which the stencil's rounding
+	/// takes in place of eps |f_k| when it is the larger.
+	inline SlopeMiss slopeAgainstLadder( double exact, std::function< double( double ) > const &f, double scale,
+	                                     double noise = 0.0 )
 	{
 		double const h = std::pow( 16.0*std::numeric_limits< double >::epsilon(), 0.2 )*scale;
 		double largest = 0.0;
@@ -54,7 +58,7 @@ namespace meq::tests
 		SlopeMiss out;
 		out.miss = std::abs( exact - middle );
 		out.spread = std::abs( middle - coarse ) + std::abs( middle - fine )
-		             + 18.0*std::numeric_limits< double >::epsilon()*largest/( 12.0*h );
+		             + 18.0*std::max( std::numeric_limits< double >::epsilon()*largest, noise )/( 12.0*h );
 		return out;
 	}
 }

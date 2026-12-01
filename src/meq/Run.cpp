@@ -1057,8 +1057,10 @@ struct meq::Run::Impl
 	std::string sessionRefusal( meq::SessionInput const &incoming ) const;
 	/// The solved state as a snapshot, without its family.
 	std::shared_ptr<meq::EquilibriumSnapshot> captureState() const;
-	/// A content-driven session's delivered contents on @a snapshot's
-	/// lines (EquilibriumSnapshot::deliveredContents); nothing otherwise.
+	/// A rotating box's delivered contents and angular momentum on
+	/// @a snapshot's lines (EquilibriumSnapshot::deliveredContents,
+	/// deliveredAngularMomentum), and a content-driven session's lines
+	/// (contentLines); nothing otherwise.
 	void deliverContents( meq::EquilibriumSnapshot &snapshot ) const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
 	int resolve( meq::SessionInput const &input,
@@ -1853,11 +1855,17 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
  */
 void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 {
-	if ( !contentSystem || !snapshot.mirror )
+	if ( !snapshot.mirror )
 		return;
-	meq::ContentSource const *content = solver->contentSource();
-	if ( content == nullptr )
+	// Any rotating box delivers its contents and angular momentum, a table
+	// state's as a content-driven one's: what a transport code's contents
+	// for that state are (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9).
+	// The plasma's own source, under any coils.
+	auto const *rotating = dynamic_cast<meq::NormalisedRotatingSource const *>(
+		plasmaSource ? plasmaSource.get() : normalised.get() );
+	if ( rotating == nullptr )
 		return;
+	meq::ContentSource const *content = contentSystem ? solver->contentSource() : nullptr;
 	meq::MirrorGeometry const &family = *snapshot.mirror;
 	std::size_t const nodes = family.s.size();
 	if ( nodes < 3 || nodes % 2 == 0 )
@@ -1865,31 +1873,52 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		                        "nodes, an odd count" );
 	std::size_t const middle = ( nodes - 1 )/2;
 	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
-	double const axis = content->normalisation(), boundary = content->boundaryNormalisation();
+	double const axis = rotating->normalisation(), boundary = rotating->boundaryNormalisation();
 	double const span = std::abs( axis - boundary );
 	double const alpha = config->getOutput().mirrorBandEdge;
 	// d/dx at fixed Psi's chain: Psi = 1 - psi_N, psi_N = alpha + ( 1 - 2 alpha ) x.
 	double const dPsiDx = -( 1.0 - 2.0*alpha );
 	double const dpsiDx = ( 1.0 - 2.0*alpha )*( boundary - axis );
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
-	std::size_t const species = content->species().size();
+	std::vector<meq::Species> const &speciesData = rotating->unnormalised().species();
+	std::size_t const species = speciesData.size();
+	meq::Profile const *const omegaProfile = rotating->unnormalised().omega();
+	// 2 pi |span| int f dl/B along a line, Clenshaw-Curtis on each half.
+	auto lineIntegral = [ & ]( meq::MirrorFieldLine const &line, auto const &f )
+	{
+		double integral = 0.0;
+		for ( std::size_t j = 0; j < nodes; ++j )
+		{
+			double const g = f( j )/line.field[ j ];
+			if ( j <= middle )
+				integral += 0.5*line.lengthLower*weights[ j ]*g;
+			if ( j >= middle )
+				integral += 0.5*line.lengthUpper*weights[ j - middle ]*g;
+		}
+		return 2.0*M_PI*span*integral;
+	};
 	for ( std::size_t s = 0; s < species; ++s )
 	{
 		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];
 		for ( meq::MirrorFieldLine const &line : family.lines )
-		{
-			double integral = 0.0;
-			for ( std::size_t j = 0; j < nodes; ++j )
+			out.push_back( lineIntegral( line, [ & ]( std::size_t j )
 			{
-				double const f = content->density( s, line.radius[ j ], line.z[ j ], line.psi )/line.field[ j ];
-				if ( j <= middle )
-					integral += 0.5*line.lengthLower*weights[ j ]*f;
-				if ( j >= middle )
-					integral += 0.5*line.lengthUpper*weights[ j - middle ]*f;
-			}
-			out.push_back( 2.0*M_PI*span*integral );
-		}
+				return rotating->density( s, line.radius[ j ], line.psi );
+			} ) );
 	}
+	for ( meq::MirrorFieldLine const &line : family.lines )
+	{
+		double const omega = omegaProfile ? ( *omegaProfile )( 1.0 - line.normalisedFlux ) : 0.0;
+		snapshot.deliveredAngularMomentum.push_back( omega*lineIntegral( line, [ & ]( std::size_t j )
+		{
+			double inertia = 0.0;
+			for ( std::size_t s = 0; s < species; ++s )
+				inertia += speciesData[ s ].mass*rotating->density( s, line.radius[ j ], line.psi );
+			return inertia*line.radius[ j ]*line.radius[ j ];
+		} ) );
+	}
+	if ( content == nullptr )
+		return;
 	meq::ContentSource::PointReading reading;
 	for ( meq::MirrorFieldLine const &line : family.lines )
 	{
@@ -2680,8 +2709,10 @@ void meq::Run::Impl::buildSources()
 				return out;
 			};
 			std::vector<std::vector<double>> moments;
+			std::vector<std::string> ionNames;
 			for ( std::size_t ion : system->ions() )
 			{
+				ionNames.push_back( named[ ion ].name );
 				auto const found = contentsInForce.find( named[ ion ].name );
 				if ( found == contentsInForce.end() )
 					throw std::invalid_argument( "a content-driven session states every ion's content; \""
@@ -2696,7 +2727,35 @@ void meq::Run::Impl::buildSources()
 				                             "electrons' content is MEQ's output" );
 			if ( angularMomentumInForce.x != knots )
 				throw std::invalid_argument( "the angular momentum's moments are on the contents' knots" );
-			system->setMoments( moments, momentsOf( angularMomentumInForce, "the angular momentum" ) );
+			system->setMoments( moments, momentsOf( angularMomentumInForce, "the angular momentum" ), ionNames );
+			/*
+			 * THE START, where the session's start holds no unknowns of this
+			 * system -- its first content resolve, from a table state: the
+			 * table source's own midplane densities and omega at the knots,
+			 * values and psi_N-slopes. A start, as a warm start is: the
+			 * rows' seed at e^A = 1 is far from a fast rotation's answer,
+			 * where a heavy ion's e^A spans many decades along a line, and
+			 * the linear unknowns overshoot from it.
+			 */
+			if ( contentUnknownsWarm.size() != system->size() )
+			{
+				std::size_t const nb = system->blockSize();
+				std::vector<double> u( system->size(), 0.0 );
+				auto fill = [ & ]( meq::Profile const &p, std::size_t block )
+				{
+					for ( std::size_t i = 0; i < knots.size(); ++i )
+					{
+						double const psi = 1.0 - knots[ i ];
+						u[ block*nb + 2*i ] = p( psi );
+						u[ block*nb + 2*i + 1 ] = -p.prime( psi );
+					}
+				};
+				for ( std::size_t b = 0; b < system->ions().size(); ++b )
+					fill( *species[ system->ions()[ b ] ].density, b );
+				if ( meq::Profile const *omega = rotating->unnormalised().omega() )
+					fill( *omega, system->omegaBlock() );
+				contentUnknownsWarm = u;
+			}
 			contentSystem = system;
 			plasma = source;
 		}
@@ -11768,6 +11827,21 @@ int meq::Run::Impl::write()
 		     p.currentCalls );
 		leg( "border assembly", p.borderAssemblySeconds,
 		     p.borderAssemblyCpuSeconds, p.borderAssemblyCalls );
+		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation
+		// beside the legs above, in no leg of them, and the moments each
+		// residual refreshes, inside "residual".
+		if ( solver->contentSource() != nullptr )
+		{
+			meq::GradShafranovSolver::ContentState const &c = solver->contentState();
+			std::printf( "MEQ: the content rows, the last solve: %d steps prepared in %.2f s\n", c.stepsPrepared,
+			             c.stepSeconds );
+			char const *const parts[] = { "  columns C", "  their face terms", "  moments' rows, cut rule",
+			                              "  moments' rows, fixed rule", "  moments' point sums",
+			                              "  cut rule's motion", "  rows and their LU" };
+			for ( std::size_t i = 0; i < c.stepPartSeconds.size(); ++i )
+				leg( parts[ i ], c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ], c.stepsPrepared );
+			leg( "content refresh", c.refreshSeconds, c.refreshCpuSeconds, c.refreshes );
+		}
 		// PRINTED UNDER ITS OWN PARENT. This is exteriorTransmissionRows()
 		// sweeping Gamma for the exterior modes, which is inside `border
 		// assembly` and is NOT inside `constraint location`, where this line

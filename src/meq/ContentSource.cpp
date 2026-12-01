@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <cstdio>
 #include <string>
 #include <utility>
 
@@ -284,6 +285,49 @@ namespace meq
 		return moments;
 	}
 
+	BandProfile ContentBasis::contentOf( BandProfile const &moments ) const
+	{
+		if ( moments.x != knotsPsiN || moments.width != 1 )
+			throw std::invalid_argument( "meq::ContentBasis::contentOf: moments on the basis's own knots, width one" );
+		moments.check( "meq::ContentBasis::contentOf" );
+		// THE BAND'S MASS MATRIX, int_band l_j l_k dPsi: degree six on each
+		// interval, so four Gauss points are exact, as in momentsOf().
+		std::size_t const n = size();
+		std::vector<double> mass( n*n, 0.0 );
+		std::vector<double> nodes, weights;
+		gaussLegendre( 4, nodes, weights );
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		for ( auto const &interval : bandIntervals() )
+		{
+			double const half = 0.5*( interval.second - interval.first );
+			double const middle = 0.5*( interval.second + interval.first );
+			for ( std::size_t g = 0; g < nodes.size(); ++g )
+			{
+				double const at = middle + half*nodes[ g ];
+				basisAt( at, BandEdgeKind::Vanishing, index, value, slope );
+				for ( std::size_t a = 0; a < index.size(); ++a )
+					for ( std::size_t b = 0; b < index.size(); ++b )
+						mass[ index[ a ]*n + index[ b ] ] += half*weights[ g ]*value[ a ]*value[ b ];
+			}
+		}
+		std::vector<double> c( n );
+		for ( std::size_t i = 0; i < knotsPsiN.size(); ++i )
+		{
+			c[ 2*i ] = moments.value[ i ];
+			c[ 2*i + 1 ] = moments.derivative[ i ];
+		}
+		denseSolve( std::move( mass ), n, c );
+		BandProfile out;
+		out.x = knotsPsiN;
+		for ( std::size_t i = 0; i < knotsPsiN.size(); ++i )
+		{
+			out.value.push_back( c[ 2*i ] );
+			out.derivative.push_back( c[ 2*i + 1 ] );
+		}
+		return out;
+	}
+
 	std::vector<std::pair<double, double>> ContentBasis::bandIntervals() const
 	{
 		std::vector<std::pair<double, double>> out;
@@ -381,7 +425,8 @@ namespace meq
 		}
 	}
 
-	void ContentSystem::setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum )
+	void ContentSystem::setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum,
+	                                std::vector<std::string> const &names )
 	{
 		if ( contents.size() != ionIndices.size() )
 			throw std::invalid_argument( "meq::ContentSystem::setMoments: one content a ion species, "
@@ -405,6 +450,32 @@ namespace meq
 		for ( std::size_t b = 0; b < contents.size(); ++b )
 			take( contents[ b ], b, "content" );
 		take( angularMomentum, omegaBlock(), "angular momentum" );
+		// EACH ION'S CONTENT POSITIVE AT EVERY KNOT: the content the moments
+		// state, exactly MaNTA's where MaNTA's lies in the basis's space.
+		std::vector<double> const &knots = basisValue.knots();
+		for ( std::size_t b = 0; b < contents.size(); ++b )
+		{
+			BandProfile moments;
+			moments.x = knots;
+			for ( std::size_t i = 0; i < knots.size(); ++i )
+			{
+				moments.value.push_back( contents[ b ][ 2*i ] );
+				moments.derivative.push_back( contents[ b ][ 2*i + 1 ] );
+			}
+			BandProfile const content = basisValue.contentOf( moments );
+			for ( std::size_t i = 0; i < knots.size(); ++i )
+				if ( !( content.value[ i ] > 0.0 ) )
+				{
+					std::string const who = b < names.size() ? "\"" + names[ b ] + "\""
+					                                          : "ion " + std::to_string( ionIndices[ b ] );
+					char at[ 128 ];
+					std::snprintf( at, sizeof at, "psi_N = %.6g (%.6e per unit psi_N there)", knots[ i ],
+					               content.value[ i ] );
+					throw std::invalid_argument( "meq::ContentSystem::setMoments: the moments of " + who + "'s "
+					                             "content state a content that is not positive at " + std::string( at )
+					                             + ": no density reaches it" );
+				}
+		}
 		rhs = std::move( out );
 	}
 

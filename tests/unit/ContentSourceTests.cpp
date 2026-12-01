@@ -6,10 +6,12 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -215,6 +217,27 @@ BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheBandAndExtendsByItsKind )
 		else
 			BOOST_TEST( std::abs( ( *p )( 1.0 ) - ( 1.0 + knots.front() ) ) > 1.0e-3 );
 	}
+	// contentOf() inverts momentsOf(): a content in the basis's space back as
+	// itself, to the mass matrix's conditioning times round-off -- its
+	// infinity-norm condition number on these knots is 9.4e4 (measured by
+	// building it from meq.content_moments), and |f| reaches 3.
+	meq::BandProfile content;
+	content.x = knots;
+	for ( double x : knots )
+	{
+		content.value.push_back( 2.0 + std::sin( 3.0*x ) );
+		content.derivative.push_back( 3.0*std::cos( 3.0*x ) );
+	}
+	meq::BandProfile const back = basis.contentOf( basis.momentsOf( content ) );
+	double worst = 0.0;
+	for ( std::size_t i = 0; i < knots.size(); ++i )
+		worst = std::max( { worst, std::abs( back.value[ i ] - content.value[ i ] ),
+		                    std::abs( back.derivative[ i ] - content.derivative[ i ] )/3.0 } );
+	std::printf( "  contentOf( momentsOf( f ) ) against f: %.3e\n", worst );
+	BOOST_TEST( worst <= 9.4e4*3.0*std::numeric_limits<double>::epsilon() );
+	meq::BandProfile wide = content;
+	wide.x.back() = 0.9;
+	BOOST_CHECK_THROW( basis.contentOf( wide ), std::invalid_argument );
 }
 
 /*
@@ -240,9 +263,21 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 		u[ i ] = 1.0 + 0.3*std::sin( 1.7*double( i ) );
 	for ( std::size_t i = 0; i < mm; ++i )
 		moments[ i ] = 0.2 + 0.1*std::cos( 0.9*double( i ) );
-	std::vector<double> b( system.blockSize(), 0.0 );
-	for ( std::size_t i = 0; i < b.size(); ++i )
-		b[ i ] = 0.05*double( i );
+	// The moments of a positive content, 1 + psi_N with slope 1.
+	meq::BandProfile content;
+	content.x = knots;
+	for ( double x : knots )
+	{
+		content.value.push_back( 1.0 + x );
+		content.derivative.push_back( 1.0 );
+	}
+	meq::BandProfile const stated = system.basis().momentsOf( content );
+	std::vector<double> b;
+	for ( std::size_t i = 0; i < knots.size(); ++i )
+	{
+		b.push_back( stated.value[ i ] );
+		b.push_back( stated.derivative[ i ] );
+	}
 	system.setMoments( { b, b }, b );
 	meq::ContentSystem::Evaluation e;
 	system.evaluate( moments, u, e );
@@ -448,6 +483,37 @@ BOOST_AUTO_TEST_CASE( theSourceRefusesWhatRouteADoesNotPose )
 	meq::ContentSystem system( meq::ContentBasis( { 0.08, 0.5, 0.92 }, edge ), { electronMass, deuteronMass },
 	                           { -1.0, 1.0 } );
 	BOOST_CHECK_THROW( system.setMoments( { { 1.0, 2.0 } }, { 1.0 } ), std::invalid_argument );
+	// Moments stating a content negative at a knot are refused, the ion named.
+	meq::BandProfile content;
+	content.x = { 0.08, 0.5, 0.92 };
+	content.value = { 1.0, -0.1, 1.0 };
+	content.derivative = { 0.0, 0.0, 0.0 };
+	meq::BandProfile const moments = system.basis().momentsOf( content );
+	std::vector<double> b;
+	for ( std::size_t i = 0; i < 3; ++i )
+	{
+		b.push_back( moments.value[ i ] );
+		b.push_back( moments.derivative[ i ] );
+	}
+	try
+	{
+		system.setMoments( { b }, b, { "deuterium" } );
+		BOOST_ERROR( "a negative content was taken" );
+	}
+	catch ( std::invalid_argument const &e )
+	{
+		std::string const what = e.what();
+		BOOST_TEST( what.find( "\"deuterium\"" ) != std::string::npos, what );
+		BOOST_TEST( what.find( "psi_N = 0.5" ) != std::string::npos, what );
+	}
+	content.value[ 1 ] = 0.1;
+	meq::BandProfile const positive = system.basis().momentsOf( content );
+	for ( std::size_t i = 0; i < 3; ++i )
+	{
+		b[ 2*i ] = positive.value[ i ];
+		b[ 2*i + 1 ] = positive.derivative[ i ];
+	}
+	BOOST_CHECK_NO_THROW( system.setMoments( { b }, b, { "deuterium" } ) );
 }
 
 /*

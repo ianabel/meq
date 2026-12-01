@@ -1307,14 +1307,23 @@ PYBIND11_MODULE( _meq, m )
 		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
 		          return out;
 		      },
-		      "A content-driven session's delivered contents by species, a "
-		      "diagnostic: on each of lines()'s lines, V' < n_s > per unit psi_n "
-		      "from this state's own density along the line. The content rows "
-		      "hold the content in the volume's Galerkin sense, so each line's "
-		      "differs from the content asked for by the rows' error: about "
-		      "1e-2 at degree 2 and 2e-3 at degree 3, worst at the band's outer "
-		      "edge, and not falling as the mesh is refined. Contents held line "
-		      "by line, to MEQ's accuracy target, are a later stage's (MC-7b)." )
+		      "The contents this state delivers by species, on each of lines()'s "
+		      "lines: V' < n_s > per unit psi_n from the state's own density "
+		      "along the line, 1/m^3 times m^3 per unit psi_n. Any rotating "
+		      "box's, a table state's included, so a transport code can read "
+		      "the contents a state holds; empty elsewhere. On a content-driven "
+		      "state the content rows hold the content in the volume's Galerkin "
+		      "sense, so each line's differs from the content asked for by the "
+		      "projection's error." )
+		.def_property_readonly( "delivered_angular_momentum", []( Snapshot const &s )
+		      {
+		          std::vector<double> const &l = s.held->deliveredAngularMomentum;
+		          return numbers( l, { static_cast<py::ssize_t>( l.size() ) } );
+		      },
+		      "The angular momentum this state delivers on each of lines()'s "
+		      "lines: omega V' < Sum_s m_s n_s R^2 > per unit psi_n, kg m^2/s -- "
+		      "Ltilde, as delivered_contents is Ntilde. Any rotating box's; "
+		      "empty elsewhere." )
 		.def_property_readonly( "content_unknowns", []( Snapshot const &s )
 		      {
 		          return numbers( s.held->contentUnknowns, { static_cast<py::ssize_t>( s.held->contentUnknowns.size() ) } );

@@ -2,6 +2,7 @@
 #define MEQ_GRADSHAFRANOV_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -1608,6 +1609,23 @@ namespace meq
 			void ruleMotion( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                 mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                 CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const;
+
+			/**
+			 * ruleMotion()'s ROW WITHOUT phi_i FOR @a width INTEGRANDS AT ONCE,
+			 * inside points only: into @a totals, width x count, the
+			 * derivative of sum_inside w a_j/R against each Bernstein
+			 * coefficient, the map's geometry at each point taken once for
+			 * all of them. @a inside( R, z, psi, a, gradients ) writes a_j and
+			 * its exact partials in R and z at fixed psi and in psi at
+			 * gradients[ 3 j .. 3 j + 2 ]. Summed in double, compensated, and
+			 * below double on the construction in double, as ruleMotion().
+			 * What a content source's moments read: forty-odd integrands at
+			 * one reading a point.
+			 */
+			void ruleMotionTotals( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                       mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule, int width,
+			                       std::function< void( double, double, double, double *, double * ) > const &inside,
+			                       mfem::DenseMatrix &totals ) const;
 
 			/**
 			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
@@ -3799,9 +3817,21 @@ namespace meq
 				int refreshes = 0;
 				/// Newton steps that carried the content rows.
 				int correctedSteps = 0;
-				/// prepareContentStep()'s calls and their seconds.
+				/// prepareContentStep()'s calls and their seconds, and the
+				/// seconds of its parts: the columns C, their face terms
+				/// under a following tau, the moments' rows on the cut and
+				/// on the fixed rule, the moments' point sums, the cut
+				/// rule's motion, and the rows through the moments.
 				int stepsPrepared = 0;
 				double stepSeconds = 0.0;
+				std::array<double, 7> stepPartSeconds{};
+				/// The same parts' process CPU seconds: CPU over wall is the
+				/// part's busy cores.
+				std::array<double, 7> stepPartCpuSeconds{};
+				/// refreshContent()'s seconds, wall and CPU: the moments at
+				/// every residual.
+				double refreshSeconds = 0.0;
+				double refreshCpuSeconds = 0.0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 

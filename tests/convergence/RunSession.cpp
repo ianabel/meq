@@ -1040,6 +1040,36 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
  * quasineutrality at every node, and phi at the midplane node printed, the
  * gauge's interpolation between its knots.
  */
+/*
+ * A TIMING, NOT A TEST, run by name (disabled()): GF1 at k = 3 solved from
+ * its tables and then resolved by content from that state, each with its
+ * wall clock and the run's legs by phase and busy cores (--profile's
+ * report), the content rows' step by part. Run at OMP_NUM_THREADS=8 with
+ * OMP_WAIT_POLICY=passive on a quiet machine.
+ */
+BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabled() )
+{
+	meq::RunOptions options = gf1Options( 3 );
+	options.wantProfile = true;
+	auto run = std::make_unique<meq::Run>( options );
+	BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
+	auto t0 = std::chrono::steady_clock::now();
+	BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
+	double const tableSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE table solve: %.1f s, %d Newton steps\n", tableSeconds, run->snapshot()->newtonIterations );
+	std::fflush( stdout );
+	run->write();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	meq::SessionInput const in = gf1RouteAInput( *table );
+	t0 = std::chrono::steady_clock::now();
+	BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved );
+	double const contentSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps\n", contentSeconds,
+	             run->snapshot()->newtonIterations );
+	std::fflush( stdout );
+	run->write();
+}
+
 BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
 {
 	auto run = solvedMirror( gf1Options( 3 ) );
@@ -1069,9 +1099,13 @@ BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
 		omegaLow = std::min( omegaLow, out.omega );
 		omegaHigh = std::max( omegaHigh, out.omega );
 	}
+	// The inputs are the table state's own contents, so the content-driven
+	// state is the table state's to the rows' Galerkin error.
 	std::printf( "\n  GF1 content-driven at k = 3: %d Newton steps from the table state; omega %.4e .. %.4e rad/s; "
-	             "the electrons against the ions' charge, worst %.3e; e phi/T_e at the midplane node, worst %.3e\n",
-	             first->newtonIterations, omegaLow, omegaHigh, worstNeutral, worstGauge );
+	             "the electrons against the ions' charge, worst %.3e; e phi/T_e at the midplane node, worst %.3e; "
+	             "%.3e from the table state\n",
+	             first->newtonIterations, omegaLow, omegaHigh, worstNeutral, worstGauge,
+	             relativeGap( first->state, table->state ) );
 	BOOST_TEST( worstNeutral <= 16.0*meq::quasineutralityRootTolerance );
 
 	// Unchanged: no step, the same bits.
