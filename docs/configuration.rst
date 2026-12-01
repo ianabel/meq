@@ -1300,15 +1300,15 @@ since that is an ellipse.
        ``"cudss"`` is a third value and it needs ``--device`` on the command
        line — see the note below.
    * - ``TraceSolverThreads``
-     - ``1``
-     - PARDISO's own MKL threads for the trace factorisation and its solves,
-       or ``0`` for MKL's setting. At one thread a run gives the same bits at
-       every thread count; a threaded factorisation sums in an order that
+     - ``0``
+     - PARDISO's own MKL threads for the trace factorisation and its solves:
+       ``0`` for MKL's setting, or a count. ``1`` makes a run the same bits
+       at every thread count; a threaded factorisation sums in an order that
        follows its threads and so changes the last bits run to run (in single,
-       the q-driven solve's answer by up to 6e-7). More threads speed a
-       large trace: on the DIII-D filament case at :math:`k = 2`, one
-       refinement, four cores, about a second of nine. MEQ's own threads and
-       MKL's other work are not affected. PARDISO only.
+       the q-driven solve's answer by up to 6e-7). Threads speed a large
+       trace: on the DIII-D filament case at :math:`k = 2`, one refinement,
+       four cores, one thread costs about a second of nine. MEQ's own
+       threads and MKL's other work are not affected. PARDISO only.
 
 .. note::
 

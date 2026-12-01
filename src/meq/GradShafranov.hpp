@@ -5847,19 +5847,21 @@ namespace meq
 
 			/**
 			 * PARDISO's OWN MKL THREADS for the trace factorisation and its
-			 * solves: 1, the default, or a count, or 0 for MKL's own setting.
+			 * solves: 0, the default, for MKL's own setting, or a count.
 			 *
-			 * THE DEFAULT IS ONE BECAUSE A THREADED FACTORISATION IS NOT
-			 * REPRODUCIBLE: PARDISO's sums follow its threads, so the same
-			 * matrix factorises to different bits run to run and thread count
-			 * to thread count, and in single the q-driven solve's answer moved
-			 * by 1.2e-7 to 6.0e-7 at eight threads. At one PARDISO thread a run
-			 * is the same bits at 1, 4 and 8 threads (MEASUREMENTS.md M-599).
-			 * What it costs: the DIII-D filament case at k = 2, one
-			 * refinement, four cores, about a second of nine; the mirrors'
-			 * trace legs are a few per cent. MKL's other domains, and MEQ's own
-			 * threads, are untouched. PARDISO only: the other packages ignore
-			 * it. Read by the next trace solver built.
+			 * ONE IS THE REPRODUCIBLE CHOICE, AND THE DEFAULT IS NOT: a
+			 * threaded factorisation sums in an order that follows its
+			 * threads, so the same matrix factorises to different bits run to
+			 * run and thread count to thread count, and in single the q-driven
+			 * solve's answer moved by 1.2e-7 to 6.0e-7 at eight threads. At one
+			 * PARDISO thread a run is the same bits at 1, 4 and 8 threads
+			 * (MEASUREMENTS.md M-599), at about a second of nine on the DIII-D
+			 * filament case at k = 2, one refinement, four cores. A test that
+			 * compares runs across thread counts sets 1. PARDISO's own
+			 * reproducibility control, which would give both, is not exposed
+			 * by mfem::PardisoSolver (an upstream request). MKL's other domains,
+			 * and MEQ's own threads, are untouched. PARDISO only: the other
+			 * packages ignore it. Read by the next trace solver built.
 			 *
 			 * @throws std::invalid_argument for a negative count.
 			 */
@@ -9394,7 +9396,7 @@ namespace meq
 			bool traceSolverStatisticsValue = false;
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
-			int traceSolverThreadsValue = 1;
+			int traceSolverThreadsValue = 0;
 
 			/// setBorderFolding(). On in both formats: one algorithm.
 			bool borderFoldingWanted = true;

@@ -1638,11 +1638,11 @@ namespace meq
 		// responding to MKL_NUM_THREADS in OPPOSITE directions.
 		TraceSolverType traceSolver = TraceSolverType::Pardiso;
 
-		// TraceSolverThreads: PARDISO's own MKL threads, 1 by default, which
-		// makes a run the same bits at every thread count; a count, or 0 for
-		// MKL's own setting, which is faster on a large trace and not
-		// reproducible run to run (GradShafranovSolver::setTraceSolverThreads()).
-		int traceSolverThreads = 1;
+		// TraceSolverThreads: PARDISO's own MKL threads, 0 by default for MKL's
+		// own setting, faster on a large trace and not reproducible run to
+		// run; 1 makes a run the same bits at every thread count
+		// (GradShafranovSolver::setTraceSolverThreads()).
+		int traceSolverThreads = 0;
 
 		// Whether the file SAID "threaded" or "pardiso" or merely inherited
 		// them, and the two must behave differently on a build that lacks the

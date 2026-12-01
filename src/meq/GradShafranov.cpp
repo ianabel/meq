@@ -542,9 +542,9 @@ namespace
 				solver->SetMaxRefinementSteps( refinementCap );
 				if ( reuseSymbolic )
 					solver->SetReuseSymbolic();
-				// setTraceSolverThreads(): PARDISO's own threads, 1 unless a
-				// caller asked, which is what makes a factorisation the same
-				// bits at every thread count.
+				// setTraceSolverThreads(): PARDISO's own threads, MKL's unless
+				// a caller asked; 1 makes a factorisation the same bits at
+				// every thread count.
 				return std::make_unique<ThreadedPardiso>( std::move( solver ), pardisoThreads );
 #else
 				break;

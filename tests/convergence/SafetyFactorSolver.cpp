@@ -91,6 +91,11 @@ namespace
 			auto flat = std::make_shared<meq::ConstantProfile const>( 0.0 );
 			source = std::make_unique<meq::NormalisedMHDSource>( pPrime, flat, 0.30, 1.0 );
 			solver = std::make_unique<GradShafranovSolver>( *mesh, order );
+			// PARDISO on one thread: the loop's answer is then the same bits
+			// at every thread count, and in single its threaded
+			// factorisation alone moves it 1.2e-7 to 6.0e-7 run to run
+			// against this file's 5e-7 (MEASUREMENTS.md M-599).
+			solver->setTraceSolverThreads( 1 );
 			guess = std::make_unique<mfem::FunctionCoefficient>( [ box ]( mfem::Vector const &x )
 			{
 				return 0.30*std::sin( M_PI*( x( 0 ) - box.minRadius )/box.width() )
