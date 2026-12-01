@@ -26208,7 +26208,7 @@ single precision at every target, and double below a target of about
 2.8e-11 -- there is no ladder**: a rung would then be certified to the
 floor, above what the target asks, where the derived order's margin over
 the floor is what holds it. Without that rule the ladder took single's bump
-at k = 2 to orders 2 and 3 on 17 of 31 elements (derived 4);
+at k = 2 to orders 2 and 3 on 17 of 31 elements (derived 4 then, 2k + 4 = 8 since 8f80155, §8);
 `MirrorBoxCutRule`'s edge parts then read up to 6.4e-7 against their 5e-7
 claim, where at the fixed order every one reads at most 4.2e-7, and
 `CutSourceJacobian`'s element Jacobian at j = 0 3.1e-4 and 6.5e-4 against
