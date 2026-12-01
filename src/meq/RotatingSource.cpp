@@ -1607,17 +1607,17 @@ namespace meq
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
 		RotatingSource::PointEvaluation inside;
-		inner.evaluate( radius, z, psiN, inside, ( parts & insideSlopes ) != 0u );
-		if ( parts & insideValue )
+		inner.evaluate( radius, z, psiN, inside, ( parts & InsideSlopes ) != 0u );
+		if ( parts & InsideValue )
 			out.f = currentScale()*inside.f/span;
-		if ( parts & insideReaction )
+		if ( parts & InsideReaction )
 			out.dFdPsi = currentScale()*inside.dFdPsi/( span*span );
-		if ( parts & insideSlopes )
+		if ( parts & InsideSlopes )
 		{
 			out.dFdR = inside.dFdR*( currentScale()/span );
 			out.dFdZ = inside.dFdZ*( currentScale()/span );
 		}
-		if ( parts & insideLabels )
+		if ( parts & InsideLabels )
 		{
 			if ( fluxLabels )
 			{

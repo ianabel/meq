@@ -805,10 +805,10 @@ namespace meq
 			/// Which parts evaluateInsidePlasma() is asked for, or-ed.
 			enum InsidePart : unsigned
 			{
-				insideValue = 1u,        ///< f
-				insideReaction = 2u,     ///< dFdPsi
-				insideSlopes = 4u,       ///< dFdR, dFdZ
-				insideLabels = 8u        ///< dFdAxis, dFdBoundary
+				InsideValue = 1u,        ///< f
+				InsideReaction = 2u,     ///< dFdPsi
+				InsideSlopes = 4u,       ///< dFdR, dFdZ
+				InsideLabels = 8u        ///< dFdAxis, dFdBoundary
 			};
 
 			/**
@@ -827,13 +827,13 @@ namespace meq
 			virtual void evaluateInsidePlasma( double radius, double z, double psi, unsigned parts,
 			                                   InsideEvaluation &out ) const
 			{
-				if ( parts & insideValue )
+				if ( parts & InsideValue )
 					out.f = fInsidePlasma( radius, z, psi );
-				if ( parts & insideReaction )
+				if ( parts & InsideReaction )
 					out.dFdPsi = dFdPsiInsidePlasma( radius, z, psi );
-				if ( parts & insideSlopes )
+				if ( parts & InsideSlopes )
 					fInsidePlasmaSlopes( radius, z, psi, out.dFdR, out.dFdZ );
-				if ( parts & insideLabels )
+				if ( parts & InsideLabels )
 					normalisationDerivativesInsidePlasma( radius, z, psi, out.dFdAxis, out.dFdBoundary );
 			}
 
