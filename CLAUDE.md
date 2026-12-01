@@ -133,6 +133,21 @@ route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
 problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.
 
+**Anything that only works in serial is a bug; design multi-threading in from
+the beginning.**
+- Every per-point, per-element, per-dof or per-column loop is threaded when it
+  is written: `thread_local` or per-thread scratch, no shared mutable state, and
+  reductions in a fixed order (fixed chunks summed in sequence), so the bits do
+  not change with the thread count.
+- Each such loop also has its device route, or a refusal under a Device.
+- A design or plan states its parallel width: the unit of work, how many
+  independent units there are, the cost per unit and the memory.
+- A profile leg whose busy cores sit well below its thread count is a defect,
+  fixed when found, never accepted as tuning. `--profile` prints busy cores per
+  leg.
+- Holding a library serial for bit-reproducibility (PARDISO's factorisation,
+  say) is an option that tests switch on, never the default.
+
 **The warm start is MEQ's own `meq::PointLocator`**, so `MFEM_USE_GSLIB` is
 optional; it carries a stored guess across meshes and each adaptive cycle into
 the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
