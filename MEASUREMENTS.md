@@ -26311,6 +26311,56 @@ binaries read 0 to 0.09; the remainder is clamped against legs that overlap
 (e0104c6's printed legs sum past its total), and that difference is not
 attributed.
 
+**4b. The rest of the serial legs** (870a465), timed piece by piece with
+temporary marks, then the same eight-core legs before (462bd92) and after,
+median of three, run beside a single-precision suite (load 5 to 8):
+
+| leg | skew, before | skew, after | three, before | three, after |
+|---|---|---|---|---|
+| makeSolver | 0.56 (3.35) | 0.42 (4.32) | 0.51 (3.43) | 0.35 (5.16) |
+| axis checks | 0.117 (1.83) | 0.036 (6.68) | 0.133 (1.73) | 0.043 (6.13) |
+| transmission | 0.058 (2.55) | 0.046 (5.05) | 0.060 (2.54) | 0.050 (5.20) |
+| other (remainder) | 0.28 (2.24) | 0.27 (2.31) | 0.24 (2.31) | 0.27 (2.09) |
+
+- **makeSolver** was `buildForms()`, and 0.23 s of it the following tau's
+  face cache, ψ_c at every face point on one core. The second `prepare()`
+  costs 0.02 s: it was not the leg. The cache is now taken a face side at a
+  time in parallel and appended in the serial walk's order (0.05 s on 6.4
+  cores). Left below eight: the conductor cache (0.09 s, 4.6 cores), the cut
+  tables (0.05 s, 5.5) and MFEM's `EnableHybridization()` (0.07 s, 2.0).
+- **The axis checks** were `checkExteriorSource()`, 0.10 s on 1.5 cores:
+  its inside sum per element in parallel, added in element order, and the
+  exterior flood fill a level at a time, its cells in parallel and added in
+  the serial fill's order (`theThreadedFillIsTheSerialFill`). The axis
+  search itself is 0.000 s.
+- **The transmission rows**: each face of Γ_h in parallel, the scatter
+  replayed in face order, the rows the serial rows to the bit.
+- **`other (remainder)`** is the solve's untimed work, attributed by
+  sampling the main thread (2 ms, tagged by whether a leg's timer was
+  open): of 224 untimed samples in one run, the largest were the midplane
+  point location (`PointLocator::locate`, threaded, 23), the end of the
+  solve freeing its buffers (memcpy and munmap, 33), the line search's
+  `Vector::Add` of the border columns into the iterate (18, serial on the
+  host, a device-aware MFEM call), the multi-arc and doubly-cut scans
+  (threaded, 15) and the midplane gauge's inverse maps (serial, 10), and
+  conductor ψ at single points: many small pieces, none dominant (the
+  samples are of the main thread when the signal reached it, so they rank
+  the pieces and do not time them).
+  Whether it grew at 62c168a is not settled: e0104c6 printed 0.000 with no
+  cores, which is the clamp's output when the legs reach the solve's total,
+  and why they did there was not traced.
+- **Border assembly at e0104c6** was 2a's: at the tip, 2a off reads 2.96
+  and 2.64 s against 3.54 and 3.35 s on, at one core (0.76 against 0.86 s
+  at eight), the work moving from the residual leg -- two residuals for
+  the difference -- to the assembled column (and the wall falls, 17.1
+  against 19.0 and 18.5 s). The axis search runs under constraint
+  location, 0.000 s.
+
+On both mirrors at k = 2 with `TraceSolverThreads = 1` the answer is the
+same bits at 1, 4 and 8 threads and the same field as 462bd92; the report's
+inside sum, re-associated per element, moved in its last digits
+(`source_inside_gamma` 0.024594273744705086 to ...155).
+
 **5. PARDISO threaded by default** (`[solver] TraceSolverThreads = 0`, MKL's
 count; 1 the reproducible setting, M-599). On the tip at 0.025, k = 2, the
 factorisation and back-solves take 0.32 to 0.33 s at eight cores and 0.39
@@ -26320,15 +26370,52 @@ within the noise (trace1 4.31 and 4.69 s at eight cores against 4.15 and
 bit at 1, 4 and 8 threads on both mirrors at k = 2, ladder and all; at 0
 two thread counts differ by 1.1e-16 in ψ.
 
-**6. The axis on an element edge** (e0104c6): both merges of the axis
-search keep one total order for duplicates -- least outside its element,
-ties to the lower element index -- and the seeded search also searches the
-elements across a near edge and about a near vertex, so the located axis
-does not depend on the side or element a search entered from. With it 2a,
-the assembled first bordered column, returns: `PythonResolve`
-(`test_an_unchanged_resolve_is_the_answer`) is green, and the CLI's re-solve
-of rotating-normalised from its own answer converges in 0 Newton
-iterations at ψ_ax − max ψ_h = 1.80e-16, as its first solve.
+**6. The axis on an element edge** (e0104c6, 5a20e9e): both merges of the
+axis search keep one total order for two versions of one critical point --
+least outside its element, then deepest inside it (`CriticalPoint::margin`,
+the signed distance to the worst reference face), then the lower element
+index (`preferredTwin()`) -- so the located axis does not depend on the
+route a search took. With it 2a, the assembled first bordered column,
+returns: `PythonResolve` (`test_an_unchanged_resolve_is_the_answer`) is
+green, and the CLI's re-solve of rotating-normalised from its own answer
+converges in 0 Newton iterations at ψ_ax − max ψ_h = 1.804e-16, as its first
+solve. e0104c6 also searched the elements across a clean point's near edges
+and vertices and broke ties by the element index; in single, against
+main's single suite, that took `InnerSolveStall`'s warm solve to a 60-step
+stall (its axis sits on the mesh line z = 0, z_ax 2e-4, where both
+elements hold a clean root), moved `MachineFixedBoundary` off freegs4e's
+answer and read `SafetyFactorSolver`'s loop 1.446e-6 against 5e-7. With
+the near-edge search off all three pass and so do the re-solves; with the
+depth before the index the loop reads 2.097e-7. So the search is withdrawn
+(5a20e9e), and the re-solve checks above are on that code.
+
+**6b. `SafetyFactorSolver`'s loop in single, and what the assembled first
+column does to it.** The column is not what moved it. In single the
+assembled column is the closer of the two to double's (γ 3.4e-6 from
+double's against the difference's 6.9e-5, first solve), and with the
+near-edge search in place the loop read 1.446e-6 with it and 1.048e-6
+with the difference: the search moved it, and with it withdrawn the loop
+reads 2.097e-7 with the assembled column.
+
+**The test reads one draw of a wide distribution, and that is open.**
+Started from g² × f instead of 1.96 (a probe, with the near-edge search
+still in), the loop recovers g² to, over fifteen starts f from 1.5 to 3.0:
+
+| first column | under 5e-7 | median | worst |
+|---|---|---|---|
+| assembled | 4 of 15 | 9.5e-7 | 7.3e-6 |
+| differenced | 6 of 15 | 6.8e-7 | 4.2e-6 |
+| assembled, `CompensatedResidual` and `CompensatedAssembly` | 12 of 15 | 3.7e-7 | 6.1e-6 |
+
+Every equilibrium stops at the round-off gate, its augmented norm 1.4e-7
+to 9.1e-7, and the loop's conditioning is 3e-5, so g² carries the
+equilibria's floor amplified. The compensated residual and assembly lower
+it enough that twelve of the fifteen land under 5e-7; the three that do
+not (f = 1.7, 1.8, 3.0, 2.9e-6 to 6.1e-6) end after three or four
+iterations; whether at the loop's own floor, 8 eps_solve on a q row
+(`SafetyFactorSystem::floor()`), which does not follow the compensated
+equilibria down, was not checked. Both belong to TODO's "The q-driven
+solve in single precision"; neither is changed here.
 
 **7. The tokamak** (`tokc.sh`, DIII-D filament, k = 2, one refinement):
 **the tip's `meq.nc` is not cb5e95f's to the bit**: ψ differs by 2.7e-15,
