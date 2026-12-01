@@ -2490,8 +2490,8 @@ namespace
 				// bit (NormalisedSource::evaluateInsidePlasma()).
 				NormalisedSource::InsideEvaluation at;
 				source.evaluateInsidePlasma( radius, z, psi,
-				                             NormalisedSource::insideValue | NormalisedSource::insideReaction
-				                             | NormalisedSource::insideSlopes, at );
+				                             NormalisedSource::InsideValue | NormalisedSource::InsideReaction
+				                             | NormalisedSource::InsideSlopes, at );
 				gradient[ 0 ] = -at.dFdR;
 				gradient[ 1 ] = -at.dFdZ;
 				gradient[ 2 ] = -at.dFdPsi;
@@ -2597,8 +2597,8 @@ namespace
 			double const psi = shape*elfun;
 			double const weight = p.weight*tr.Weight();
 			NormalisedSource::InsideEvaluation at;
-			normalised->evaluateInsidePlasma( radius, z, psi, ( elvect ? NormalisedSource::insideValue : 0u )
-			                                                  | ( elmat ? NormalisedSource::insideReaction : 0u ), at );
+			normalised->evaluateInsidePlasma( radius, z, psi, ( elvect ? NormalisedSource::InsideValue : 0u )
+			                                                  | ( elmat ? NormalisedSource::InsideReaction : 0u ), at );
 			if ( elvect )
 				addVector( -weight*at.f/radius );
 			if ( elmat )

@@ -2662,8 +2662,8 @@ BOOST_AUTO_TEST_CASE( theFusedEvaluationIsTheSeparateCallsToTheBit )
 		{ "three species, fixed radius", impuritySpecies(), meq::RotatingSource::Gauge::FixedRadius },
 		{ "two species, midplane", hydrogenicSpecies(), meq::RotatingSource::Gauge::Midplane },
 		{ "three species, midplane", impuritySpecies(), meq::RotatingSource::Gauge::Midplane } };
-	unsigned const all = meq::NormalisedSource::insideValue | meq::NormalisedSource::insideReaction
-	                     | meq::NormalisedSource::insideSlopes | meq::NormalisedSource::insideLabels;
+	unsigned const all = meq::NormalisedSource::InsideValue | meq::NormalisedSource::InsideReaction
+	                     | meq::NormalisedSource::InsideSlopes | meq::NormalisedSource::InsideLabels;
 	for ( Case const &c : cases )
 	{
 		bool const midplane = c.gauge == meq::RotatingSource::Gauge::Midplane;
@@ -2697,16 +2697,16 @@ BOOST_AUTO_TEST_CASE( theFusedEvaluationIsTheSeparateCallsToTheBit )
 				        && fused.dFdBoundary == separate.dFdBoundary ) )
 					++mismatches;
 				// Each part alone, the rest untouched.
-				for ( unsigned part : { meq::NormalisedSource::insideValue, meq::NormalisedSource::insideReaction,
-				                        meq::NormalisedSource::insideSlopes, meq::NormalisedSource::insideLabels } )
+				for ( unsigned part : { meq::NormalisedSource::InsideValue, meq::NormalisedSource::InsideReaction,
+				                        meq::NormalisedSource::InsideSlopes, meq::NormalisedSource::InsideLabels } )
 				{
 					meq::NormalisedSource::InsideEvaluation one;
 					one.f = one.dFdPsi = one.dFdR = one.dFdZ = one.dFdAxis = one.dFdBoundary = -7.0;
 					source.evaluateInsidePlasma( radius, 0.0, psi, part, one );
-					bool const value = part == meq::NormalisedSource::insideValue;
-					bool const reaction = part == meq::NormalisedSource::insideReaction;
-					bool const slopes = part == meq::NormalisedSource::insideSlopes;
-					bool const labels = part == meq::NormalisedSource::insideLabels;
+					bool const value = part == meq::NormalisedSource::InsideValue;
+					bool const reaction = part == meq::NormalisedSource::InsideReaction;
+					bool const slopes = part == meq::NormalisedSource::InsideSlopes;
+					bool const labels = part == meq::NormalisedSource::InsideLabels;
 					if ( !( ( value ? one.f == separate.f : one.f == -7.0 )
 					        && ( reaction ? one.dFdPsi == separate.dFdPsi : one.dFdPsi == -7.0 )
 					        && ( slopes ? one.dFdR == separate.dFdR && one.dFdZ == separate.dFdZ
