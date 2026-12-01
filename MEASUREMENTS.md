@@ -25948,11 +25948,15 @@ reads 3.5 to 9.9.
   and returns F, ∂F/∂ψ and the slopes; `NormalisedSource::
   evaluateInsidePlasma()` gives the cut rule all four quantities and both
   label derivatives in one call. Profile knot counts are unchanged.
-- **No repeated pass** (8738a93). γ and the first step's column come from the
-  assembled normalisation column, not from a central difference of two
-  residuals. The residual's rule motion on each cut element is summed once
-  per iterate and shared by the gradient's J^Γ and both normalisation
-  columns (`CutPlasmaEdge::shareRuleMotion`).
+- **No repeated pass** (8738a93). The residual's rule motion on each cut
+  element is summed once per iterate and shared by the gradient's J^Γ and
+  both normalisation columns (`CutPlasmaEdge::shareRuleMotion`). As measured
+  here it also took γ and the first step's column from the assembled
+  normalisation column, saving two of nine residual evaluations; 39d3d30
+  differences them again, since the changed first step moves every bordered
+  solve's path at round-off and an unchanged re-solve then reads
+  `psi_ax - max psi_h` off by 8e-17 (`PythonResolve`). The "Fix 2" and
+  "both" columns below include that saving.
 
 **1. Wall clock, seconds (speedup over 1747526).** "Fix 1" is the fused
 evaluation alone, "Fix 2" the bordered Newton's passes alone, built on
@@ -25983,10 +25987,11 @@ rule's wall clock at 0.025, k = 2, 4 cores, against 3.4 and 4.8 before.
 skew 5.122e-04, 2.218e-05, 3.468e-07 and three 5.089e-04, 7.544e-06,
 1.400e-07 at 0.1, 0.05 and 0.025, the same to the printed digit for all four
 binaries at both core counts. Fix 1's `meq.nc` is 1747526's to the bit
-(every variable and attribute, every rung and core count). Fix 2 moves ψ on
-the output grid by at most 3.9e-16 (max |ψ| 0.88), the labels by about
-1e-17 relative, and `final_residual` in its eighth digit: the first step's
-column is now the assembled one, not a central difference.
+(every variable and attribute, every rung and core count). Fix 2 as measured
+moved ψ on the output grid by at most 3.9e-16 (max |ψ| 0.88), the labels by
+about 1e-17 relative, and `final_residual` in its eighth digit, all from the
+assembled first column that 39d3d30 removes; the shared motion is the same
+solve to the bit (`theSharedRuleMotionIsTheSameSolveToTheBit`).
 
 **3. Where the time goes now: skew 0.025, k = 2, one core.** The leg table,
 seconds (calls), 1747526 → both changes: residual 15.2 (9) → 7.49 (7);
@@ -26015,8 +26020,8 @@ for `intervalAt()` in the profile of the coarse skew rung on 1747526.
 **4. The tokamak** (`runs/perf-mirror/fix/runtokbin.sh`, DIII-D filament,
 k = 2, one refinement, 6134 elements, 2 Newton steps, load 3.9 to 5.1):
 7.64 → 7.29 s at four cores and 20.6 → 19.1 s at one, median of three. The
-answer moves by at most 6.8e-15 in ψ (max 0.61), from the first step's
-column; the tokamak does not use the cut rule.
+answer moved by at most 6.8e-15 in ψ (max 0.61), from the assembled first
+column that 39d3d30 removes; the tokamak does not use the cut rule.
 
 **What this does not cover.** Single precision was not built or run. The
 rotating source has no device form, so the loops changed here run on the host
