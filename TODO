@@ -3448,3 +3448,32 @@ stops at ψ leaves out what a coupled run needs from either code.
 
   OPEN: whether geq's surfaces count for a tier by their own accuracy alone or
   also by ψ's; what geq offers for B along a line.
+
+
+================================================================================
+THREADING DEFECTS OWED (CLAUDE.md: anything that only works in serial is a bug)
+Raised 2026-12-01, the user. Each leg runs well below its thread count at OMP 8.
+Not to be started until the user says so (2026-12-01), and not before the tier
+race's full re-run (M-596 is provisional).
+================================================================================
+
+  Measured on the k = 2 mirrors and GF1 at k = 3 (M-600, and
+  RunSession's disabled profileOneContentDrivenGF1Solve). Each fix keeps
+  its reduction order, so the bits do not move with the thread count.
+
+  - THE CONTENT STEP'S REMAINDER: 7.7 s at 3.5 cores of GF1's 10.4 s
+    content resolve at k = 3, in the leg table's "other (remainder)". It is
+    route A's content step and is not yet attributed. The largest of these.
+  - THE SOLVE'S OWN REMAINDER: 0.27 s at 2.3 cores on the k = 2 mirror.
+    Many small pieces (M-600 sampled them): midplane point location, freeing
+    buffers at the end of the solve, the line search's Vector::Add (a
+    device-aware MFEM call), the multi-arc and doubly-cut scans, and the
+    gauge's inverse maps.
+  - makeSolver: 4.3 to 5.2 cores. What is left below eight is the conductor
+    cache (4.6 cores), the cut tables (5.5) and MFEM's EnableHybridization()
+    (0.07 s at 2.0 cores; MFEM's, so an upstream request in
+    ../mfem-hdg-dev/doc).
+  - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
+
+  Closes: each leg near its thread count in the leg table at OMP 8, or a
+  measured reason it cannot be (an upstream request filed).
