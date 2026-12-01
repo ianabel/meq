@@ -701,7 +701,11 @@ its L2 projection on the same space, one `T_i` (Q6); a content that is not
 positive is refused. `Π′` is the same maps linearised, and `applyResponse`
 re-poses the session at the equilibrium asked about before reading its
 response. MaNTA's half, the mirror case reading the slots, is requested in
-`MANTA-MIRROR-COUPLING-REQUESTS.md`.
+`MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
+(`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
+`fix/scalars-with-geometry`, under which `SystemSolver::checkGeometrySource`
+admits a model beside the case's scalars, whose geometry is read at the
+`k + 1` basis nodes under `Superconvergent` — points the adapter serves.
 
 ### 4.8 `manta/content-solve` — the equilibrium that reproduces MaNTA's contents
 
@@ -1155,12 +1159,12 @@ electrons' content is an output** (`EquilibriumSnapshot::
 contentElectronMoments`), MaNTA's check against `Σ Z_s Ñ_s` plus the tail's
 charge.
 
-**MEQ keeps the electron mass**, in each species' centrifugal energy and in
-`L̃`, as the answers' equations do. mirror-physics' `solve_line` takes the
-electrons massless (`ψ_e = −φ/T_e`, `J` over the ions): a difference for
-MaNTA to decide whether mirror-physics should carry. The gate (§8.5.8) runs
-MEQ with `m_e` negligible so the two solve the same equations, and states the
-gap at the physical `m_e`.
+**Both codes carry the electrons' mass**, in each species' centrifugal energy
+and in `L̃`, as the answers' equations do: mirror-physics' `solve_line` takes
+`mu_e = m_e/m_ref` (its main at 75daa0e), its moment of inertia `J = Σ_s (μ_s
++ Z_s μ_e) n_s(0) ⟨e^{−ψ_s} R²⟩` over the ions, `N_e = Σ Z_i N_i`. The gate
+(§8.5.8) holds the two to round-off at the physical mass and with it
+negligible.
 
 The source is `F = μ0 R² Σ_s ∂p_s/∂ψ |_{R,φ}`, `p_s = n_s T_s`: with `φ`
 quasineutral at every point it is RoPP's (136) at fixed `R`
@@ -1320,11 +1324,11 @@ Double. Every tolerance is derived from `[accuracy] Target`. The numbers are
 6. **The gate against mirror-physics' `solve_line`**
    (`tools/manta-line-gate`): on MEQ's served lines, from the same nodes,
    weights, temperatures, `R_0` and each line's own contents and angular
-   momentum, `φ`, `ω`, `n̂_s` and `n̂_e` agree to round-off with `m_e`
-   negligible — within 0.54 `ε |A|max` on GF1 at `k = 2` and 3, `|A|max`
-   the Boltzmann exponents' largest term (at most 55 ε), and 2.0 on the
-   two-species mirror — and with the physical `m_e` differ by its term:
-   `φ` 8.7e-4 of its largest value, `ω` 2.7e-4, `n̂` 1.4e-4. **Met.**
+   momentum, `φ`, `ω`, `n̂_s` and `n̂_e` agree to round-off at the physical
+   `m_e` and with it negligible, mirror-physics' `solve_line` taking `mu_e`
+   (its main at 75daa0e): every gap within 8 `ε |A|max`, asserted, `|A|max`
+   the Boltzmann exponents' largest term — 0.05 on GF1 at `k = 2` and 3
+   (at most 56 ε) and 3.4 on the two-species mirror. **Met.**
 7. **The tier-1 response** on GF1 at `k = 3` (`ContentResponse`,
    `PythonResponse`): `G′ dp` along `δÑ_s`, `δL̃`, `δT_e`, `δT_i` and the
    `T_i` tables against differenced resolves at MEQ's accuracy target, and

@@ -5,10 +5,19 @@ From MEQ, for MaNTA's owner. MEQ's half of MC-8 is built on `manta/adapter`:
 (MANTA-EQUILIBRIUM-PLAN.md section 4.7 and MC-8's row; route A, section 8.5).
 The coupled acceptance — tier 0, tier 1 differenced and tier 1 MEQ's own
 reaching one steady state on GF1 (DM5), with the equilibrium-solve counts —
-needs the mirror case to read its geometry from an equilibrium model, which
-it does not yet: `python-physics/mirror-plasma/mirror_plasma` reads no
-`state.geom` slot, and `src/PhysicsCases/MirrorPlasma/` is empty. What MEQ
-asks of it:
+needs the mirror case to read its geometry from an equilibrium model. **The
+mirror case is mirror-physics' `mirror_plasma`** (`~/projects/manta/mirror-physics`),
+a Python case with no C++ counterpart; `src/python-physics/mirror-plasma` is a
+frozen copy and is not the one to change.
+
+**MaNTA's prerequisite is `fix/scalars-with-geometry`**:
+`SystemSolver::checkGeometrySource` refuses an equilibrium model beside a
+case with scalars (`nScalars > 0`), which the mirror case has; the branch
+lifts that, and reads the scalars' geometry at the `k + 1` basis nodes too
+under `Superconvergent`. MEQ serves its geometry at the faces and at the basis
+nodes of the first solve (section 2), which covers those points.
+
+What MEQ asks of the mirror case:
 
 ## 1. Attach the model
 
@@ -65,8 +74,8 @@ In place of the case's vacuum-field geometry, per line at `x`, SI:
 MEQ runs the line solve in its own Newton (route A, Q1), so `φ` between the
 throats is MEQ's, and mirror-physics keeps `solve_line` for runs without MEQ;
 the two agree to round-off on a fixed geometry (MEQ's gate,
-`tools/manta-line-gate`, MEASUREMENTS.md M-597 item 7: within 0.54 `ε |A|max`
-with `m_e` negligible). Per line:
+`tools/manta-line-gate`, MEASUREMENTS.md M-597 item 7: within 0.05 `ε |A|max`
+on GF1 at the physical `m_e` as with it negligible). Per line:
 
 | slot | |
 |---|---|
@@ -75,10 +84,11 @@ with `m_e` negligible). Per line:
 | `phi_j_<i>` | `φ` (V) at each node, 0 at the gauge's crossing |
 | `n_j_<s>_<i>` | each species' density at each node |
 
-**The electron mass**: MEQ keeps it, in each species' centrifugal energy and
-in `L̃`; `solve_line` takes the electrons massless. The gap at the physical
-mass on GF1 is `φ` 8.7e-4 of its largest value, `ω` 2.7e-4, `n̂` 1.4e-4
-(M-597 item 7): MaNTA's to decide whether mirror-physics carries it.
+**The electrons' mass** is in both codes: MEQ's, in each species' centrifugal
+energy and in `L̃`, and mirror-physics' `solve_line` and `moment_of_inertia`
+from its main at 75daa0e (`mu_e = m_e/m_ref`, `J = Σ_s (μ_s + Z_s μ_e) n_s(0)
+⟨e^{−ψ_s} R²⟩`). MEQ's gate holds the two to round-off at the physical mass
+as with it negligible (M-597 item 7).
 
 ## 5. Tier 1
 
@@ -89,6 +99,8 @@ of `dφ_j/dx`, `dn_j/dx` and the electrons' content (MEQ's `TODO`).
 
 ## 6. Where to run it
 
-The `manta` in `src/.venv`'s site-packages predates `EquilibriumModel`;
-`build/release/python` has it. MEQ's module is built for the same Python
-(3.14) and imports beside it, MEQ first.
+MaNTA's module is `build/release/python` at e279d76; the `manta` in
+`src/.venv`'s site-packages is stale and predates `EquilibriumModel`. MEQ's
+module is built for the same Python (3.14) and imports beside it, MEQ first;
+MEQ's `PythonMantaAdapter` registers the model against that build when
+`MEQ_MANTA_PYTHONPATH` names it.

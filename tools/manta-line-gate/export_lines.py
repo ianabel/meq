@@ -17,10 +17,11 @@ So both codes solve the same line's equations from the same contents: the
 gate is that their phi, omega and n-hat agree, not that MEQ's Galerkin rows
 hold MaNTA's contents (that is ContentDrivenMirror's and RunSession's).
 
-mirror-physics' solve_line takes the electrons massless, with no centrifugal
-energy and no angular momentum; MEQ keeps m_e. `--electron-mass negligible`
-states it 1e-60 kg, so the two solve the same equations; `physical` keeps it,
-for the gap MaNTA's model leaves.
+Both codes carry the electrons' mass, in their centrifugal energy and in the
+angular momentum (mirror-physics' solve_line takes mu_e = m_e/m_ref, its main
+at 75daa0e on). `--electron-mass physical` keeps the configuration's m_e;
+`negligible` states it 1e-60 kg, the massless limit, which solve_line is
+handed as the same mu_e. The gate holds both to round-off.
 
 Run with the system python3, the module on PYTHONPATH, from any directory:
 

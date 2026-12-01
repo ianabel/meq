@@ -26806,24 +26806,26 @@ the gauge's discretisation gap of item 5. An unchanged input takes no step;
 
 **7. The gate against mirror-physics' `solve_line`**
 (`tools/manta-line-gate`: `export_lines.py` through the module,
-`solve_lines.py` in MaNTA's venv, JAX in x64; MaNTA's tree read only). 17
-lines of 65 nodes; the same nodes, Clenshaw–Curtis weights over `B`, `T_i`,
-`T_e`, `R_0`, each line's tube averages and angular momentum. The worst
-relative gaps: `φ` against the line's largest `|φ|` (and against `T_e/e`),
-`ω`, each ion's `n̂`, the electrons' `n̂ = Σ Z_s n̂_s`. Each code forms
-`A_s` from two terms reaching `|A|max`, so `e^A` carries a rounding of order
-`ε |A|max`:
+`solve_lines.py` in MaNTA's venv, JAX in x64, mirror-physics at its main
+75daa0e, whose `solve_line` takes the electrons' mass `mu_e`; MaNTA's tree
+read only). 17 lines of 65 nodes; the same nodes, Clenshaw–Curtis weights
+over `B`, `T_i`, `T_e`, `R_0`, each line's tube averages and angular momentum,
+and `m_e` as MEQ took it. The worst relative gaps: `φ` against the line's
+largest `|φ|` (and against `T_e/e`), `ω`, each ion's `n̂`, the electrons'
+`n̂ = Σ Z_s n̂_s`. Each code forms `A_s` from two terms reaching `|A|max`, so
+`e^A` carries a rounding of order `ε |A|max`, and the gate asserts every gap
+within 8 `ε max(1, |A|max)`:
 
 | case | `|A|max` | `φ` (vs `T_e/e`) | `ω` | ions' `n̂` | electrons' `n̂` |
 |---|---|---|---|---|---|
-| GF1, `k = 2`, `m_e` negligible | 1149 | 2.4e-15 (1.4e-13) | 9.3e-16 | 1.2e-14 | 2.7e-15 |
-| GF1, `k = 3`, `m_e` negligible | 1120 | 4.7e-15 (7.0e-14) | 1.6e-15 | 1.0e-14 | 2.1e-15 |
-| two species, `k = 2`, `m_e` negligible | 4.6 | 2.0e-15 (2.0e-15) | 7.8e-16 | 4.5e-16 | 4.5e-16 |
-| GF1, `k = 2`, physical `m_e` | 1149 | 8.7e-4 (6.2e-2) | 2.7e-4 | 1.4e-4 | 1.4e-4 |
+| GF1, `k = 2`, physical `m_e` | 1149 | 4.2e-15 (2.3e-13) | 1.9e-15 | 1.0e-14 | 2.7e-15 |
+| GF1, `k = 3`, physical `m_e` | 1120 | 5.1e-15 (3.6e-13) | 2.3e-15 | 1.0e-14 | 1.4e-15 |
+| GF1, `k = 2`, `m_e` negligible | 1149 | 2.4e-15 (5.5e-14) | 1.1e-15 | 1.0e-14 | 1.8e-15 |
+| GF1, `k = 3`, `m_e` negligible | 1120 | 3.7e-15 (2.6e-13) | 1.7e-15 | 1.2e-14 | 2.1e-15 |
+| two species, `k = 2`, `m_e` negligible | 4.6 | 3.4e-15 (1.8e-15) | 1.1e-15 | 6.1e-16 | 6.1e-16 |
 
-Every negligible-`m_e` gap is within 0.54 `ε |A|max` on GF1 and 2.0 on the two
-species (at most 55 ε and 9 ε). With the physical `m_e`, which MEQ keeps and
-mirror-physics drops, the gap is that term's.
+Every gap is within 0.05 `ε |A|max` on GF1 (at most 56 ε) and 3.4 on the two
+species (at most 15 ε): green in all five.
 
 **8. The tier-1 response on GF1 at k = 3** (`ContentResponse`, the host's
 following `τ`). Each kind's direction is about a tenth of its input: the ions'
