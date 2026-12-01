@@ -4182,6 +4182,7 @@ int meq::Run::Impl::setUp()
 				: meq::GradShafranovSolver::TraceAssemblyMode::Serial );
 		fresh->setTraceSolver( traceSolver );
 		fresh->setTraceSolverStatistics( wantTraceSolverStats );
+		fresh->setTraceSolverThreads( config->getSolver().traceSolverThreads );
 		if ( traceRefinementCap )
 			fresh->setTraceRefinementCap( *traceRefinementCap );
 

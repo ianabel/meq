@@ -5845,6 +5845,29 @@ namespace meq
 			/// setTraceRefinementCap().
 			int traceRefinementCap() const;
 
+			/**
+			 * PARDISO's OWN MKL THREADS for the trace factorisation and its
+			 * solves: 1, the default, or a count, or 0 for MKL's own setting.
+			 *
+			 * THE DEFAULT IS ONE BECAUSE A THREADED FACTORISATION IS NOT
+			 * REPRODUCIBLE: PARDISO's sums follow its threads, so the same
+			 * matrix factorises to different bits run to run and thread count
+			 * to thread count, and in single the q-driven solve's answer moved
+			 * by 1.2e-7 to 6.0e-7 at eight threads. At one PARDISO thread a run
+			 * is the same bits at 1, 4 and 8 threads (MEASUREMENTS.md M-599).
+			 * What it costs: the DIII-D filament case at k = 2, one
+			 * refinement, four cores, about a second of nine; the mirrors'
+			 * trace legs are a few per cent. MKL's other domains, and MEQ's own
+			 * threads, are untouched. PARDISO only: the other packages ignore
+			 * it. Read by the next trace solver built.
+			 *
+			 * @throws std::invalid_argument for a negative count.
+			 */
+			void setTraceSolverThreads( int threads );
+
+			/// setTraceSolverThreads().
+			int traceSolverThreads() const;
+
 			/// Whether this build can honour a given choice. Lets a caller offer
 			/// only what is there instead of catching to find out.
 			static bool traceSolverAvailable( TraceSolver choice );
@@ -9371,6 +9394,7 @@ namespace meq
 			bool traceSolverStatisticsValue = false;
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
+			int traceSolverThreadsValue = 1;
 
 			/// setBorderFolding(). On in both formats: one algorithm.
 			bool borderFoldingWanted = true;

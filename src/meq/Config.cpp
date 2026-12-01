@@ -2767,7 +2767,7 @@ namespace meq
 			                            "NewtonMaxIterations", "NewtonRelativeTolerance", "NewtonAbsoluteTolerance",
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
-			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver",
+			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverThreads",
 			                            "LinearMaxIterations", "LinearTolerance",
 			                            "CompensatedResidual", "CompensatedAssembly" } );
 
@@ -2989,6 +2989,11 @@ namespace meq
 					solver.fail( "TraceSolver", "must be one of umfpack, pardiso, cudss, "
 					             "but is \"" + trace + "\"" );
 			}
+			solverOptions.traceSolverThreads = solver.getIntegerOr( "TraceSolverThreads",
+			                                                        solverOptions.traceSolverThreads );
+			if ( solverOptions.traceSolverThreads < 0 )
+				solver.fail( "TraceSolverThreads", "is PARDISO's own thread count, or 0 for MKL's setting, and "
+				             "cannot be negative" );
 
 			if ( solverOptions.newtonMaxIterations < 1 )
 				solver.fail( "NewtonMaxIterations", "must be at least 1" );
