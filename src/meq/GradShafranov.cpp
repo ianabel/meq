@@ -1429,7 +1429,51 @@ namespace
 			rule->classification = certified;
 			return certified;
 		}
-		return table->rule->build( coefficients.data(), *rule, motion );
+		return builtRule( *table->rule, coefficients.data(), element, *rule, motion );
+	}
+
+	CutClass SourceIntegrator::builtRule( CutRule< mfem::real_t > const &construction, mfem::real_t const *coefficients,
+	                                      int element, CutQuadrature< mfem::real_t > &out, bool motion ) const
+	{
+		int const count = construction.coefficientCount();
+		SharedRule *slot = nullptr;
+		if ( sharingMotion && element >= 0 && element < static_cast< int >( sharedRules.size() ) )
+		{
+			slot = &sharedRules[ static_cast< std::size_t >( element ) ];
+			bool same = slot->valid && ( slot->motion || !motion )
+			            && slot->coefficients.size() == static_cast< std::size_t >( count );
+			for ( int i = 0; same && i < count; ++i )
+				same = slot->coefficients[ static_cast< std::size_t >( i ) ] == coefficients[ i ];
+			if ( same )
+			{
+				++slot->reuses;
+				int const levelSet = out.levelSet;
+				if ( motion )
+					out = slot->rule;
+				else
+				{
+					out.classification = slot->rule.classification;
+					out.inside = slot->rule.inside;
+					out.outside = slot->rule.outside;
+					out.surface = slot->rule.surface;
+					out.counts = slot->rule.counts;
+					out.motionCount = 0;
+					out.insideMotion.clear();
+					out.outsideMotion.clear();
+				}
+				out.levelSet = levelSet;
+				return out.classification;
+			}
+		}
+		CutClass const built = construction.build( coefficients, out, motion );
+		if ( slot )
+		{
+			slot->valid = true;
+			slot->motion = motion;
+			slot->coefficients.assign( coefficients, coefficients + count );
+			slot->rule = out;
+		}
+		return built;
 	}
 
 	CutClass SourceIntegrator::certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
@@ -1507,8 +1551,8 @@ namespace
 		if ( rule == nullptr )
 			return CutClass::Cut;
 		bool const innerCut = innerClass == CutClass::Cut;
-		CutClass const built = table.rule->build( innerCut ? innerCoefficients.data() : outerCoefficients.data(),
-		                                          *rule, motion );
+		CutClass const built = builtRule( *table.rule, innerCut ? innerCoefficients.data() : outerCoefficients.data(),
+		                                  element, *rule, motion );
 		rule->levelSet = innerCut ? 1 : 0;
 		return built;
 	}
@@ -2940,6 +2984,7 @@ namespace
 	void SourceIntegrator::shareResidualMotion( int elements )
 	{
 		sharedMotion.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedMotion{} );
+		sharedRules.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedRule{} );
 		sharingMotion = true;
 	}
 
@@ -2953,6 +2998,16 @@ namespace
 	{
 		sharingMotion = false;
 		sharedMotion.clear();
+		sharedRules.clear();
+		sharedRules.shrink_to_fit();
+	}
+
+	long SourceIntegrator::ruleReuses() const
+	{
+		long total = 0;
+		for ( SharedRule const &slot : sharedRules )
+			total += slot.reuses;
+		return total;
 	}
 
 	long SourceIntegrator::residualMotionReuses() const
@@ -6199,11 +6254,17 @@ namespace
 		return ruleMotionReuseCount;
 	}
 
+	long GradShafranovSolver::ruleReuses() const
+	{
+		return ruleReuseCount;
+	}
+
 	void GradShafranovSolver::finishRuleMotionSharing()
 	{
 		if ( sourceIntegrator == nullptr )
 			return;
 		ruleMotionReuseCount = sourceIntegrator->residualMotionReuses();
+		ruleReuseCount = sourceIntegrator->ruleReuses();
 		sourceIntegrator->stopSharingResidualMotion();
 	}
 
@@ -19914,6 +19975,7 @@ namespace
 			}
 		};
 		ruleMotionReuseCount = 0;
+		ruleReuseCount = 0;
 		if ( sourceIntegrator != nullptr && potentialFes != nullptr && cutPlasmaEdgeChoice.shareRuleMotion )
 			sourceIntegrator->shareResidualMotion( potentialFes->GetMesh()->GetNE() );
 		MotionSharing const motionSharing{ this };

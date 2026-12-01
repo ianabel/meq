@@ -1008,7 +1008,10 @@ namespace meq
 		/// quadrature error's derivative (MEASUREMENTS.md M-572). The X-point's
 		/// patch takes the transport form either way.
 		bool ownDerivative = true;
-		/// THE RULE'S OWN DERIVATIVE SUMMED ONCE AN ITERATE: the field
+		/// THE RULE BUILT, AND ITS OWN DERIVATIVE SUMMED, ONCE AN ITERATE: each
+		/// cut element's rule is a function of its level set's Bernstein
+		/// coefficients alone, so the residual and every column at one
+		/// iterate read one construction (SourceIntegrator::builtRule()); the field
 		/// block's J^Gamma, both normalisation columns' edge parts and the
 		/// Jacobian-vector product's edge term read the residual's rule
 		/// motion on each cut element at one iterate, and a bordered solve
@@ -1665,6 +1668,10 @@ namespace meq
 			/// How many ruleMotion() calls were answered from a shared sum
 			/// since sharing began. Not thread-safe; read between loops.
 			long residualMotionReuses() const;
+			/// How many cut rules were handed back rather than built since
+			/// sharing began (builtRule()). Not thread-safe; read between
+			/// loops.
+			long ruleReuses() const;
 
 			/**
 			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
@@ -1976,6 +1983,30 @@ namespace meq
 			};
 			mutable std::vector< SharedMotion > sharedMotion;
 			bool sharingMotion = false;
+
+			/// The last rule each element built while sharing, and the
+			/// Bernstein coefficients it was built on: builtRule()'s.
+			struct SharedRule
+			{
+				bool valid = false;
+				bool motion = false;
+				std::vector< mfem::real_t > coefficients;
+				CutQuadrature< mfem::real_t > rule;
+				long reuses = 0;
+			};
+			mutable std::vector< SharedRule > sharedRules;
+
+			/**
+			 * @a rule's build() on @a coefficients, or, while sharing
+			 * (shareResidualMotion()), the rule this element last built on the
+			 * same coefficients to the bit: build() is a function of them and
+			 * of whether the motion is asked for, and nothing else, so the
+			 * residual, the gradient, both normalisation columns and the
+			 * gauge columns at one iterate read one construction. A rule built
+			 * with its motion answers a call without, its motion dropped.
+			 */
+			CutClass builtRule( CutRule< mfem::real_t > const &rule, mfem::real_t const *coefficients, int element,
+			                    CutQuadrature< mfem::real_t > &out, bool motion ) const;
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
@@ -4533,6 +4564,11 @@ namespace meq
 			/// rule motion from one reader to the next at one iterate
 			/// (CutPlasmaEdge::shareRuleMotion): zero with it off.
 			long ruleMotionReuses() const;
+			/// How many times the last bordered solve handed a cut element's
+			/// rule from one pass to the next at one iterate rather than
+			/// building it again (CutPlasmaEdge::shareRuleMotion): zero with
+			/// it off.
+			long ruleReuses() const;
 
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
@@ -9364,6 +9400,7 @@ namespace meq
 			/// multiArcEvaluations() and multiArcSeen().
 			int multiArcEvaluationCount = 0;
 			long ruleMotionReuseCount = 0;
+			long ruleReuseCount = 0;
 			/// The solve's sharing ended: its count read, the slots dropped.
 			void finishRuleMotionSharing();
 			std::vector< int > multiArcSeenValue;

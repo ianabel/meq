@@ -2325,6 +2325,7 @@ namespace
 		mfem::Vector state;
 		double axis = 0.0, boundary = 0.0;
 		long ruleMotionReuses = 0;
+		long ruleReuses = 0;
 	};
 
 	/// The share of the perturbation the elements at the edges take:
@@ -2426,6 +2427,7 @@ namespace
 		}
 		run.steps = solver.borderSteps();
 		run.ruleMotionReuses = solver.ruleMotionReuses();
+		run.ruleReuses = solver.ruleReuses();
 		run.newton = solver.newtonIterations();
 		run.doublyCutEvaluations = solver.doublyCutEvaluations();
 		run.doublyCutSeen = solver.doublyCutSeen();
@@ -2556,10 +2558,13 @@ BOOST_AUTO_TEST_CASE( theSharedRuleMotionIsTheSameSolveToTheBit )
 		BorderedRun const b = solveBox( mesh, k, 0, 1.0, false, own );
 		BOOST_TEST_REQUIRE( a.converged, "k = " << k << ", shared: " << a.failure );
 		BOOST_TEST_REQUIRE( b.converged, "k = " << k << ", each its own: " << b.failure );
-		std::printf( "  k = %d: %d and %d steps, %ld rule motions handed on, %ld in the control\n", k, a.newton,
-		             b.newton, a.ruleMotionReuses, b.ruleMotionReuses );
+		std::printf( "  k = %d: %d and %d steps, %ld rule motions and %ld rules handed on, %ld and %ld in the "
+		             "control\n", k, a.newton, b.newton, a.ruleMotionReuses, a.ruleReuses, b.ruleMotionReuses,
+		             b.ruleReuses );
 		BOOST_TEST( a.ruleMotionReuses > 0 );
 		BOOST_TEST( b.ruleMotionReuses == 0 );
+		BOOST_TEST( a.ruleReuses > 0 );
+		BOOST_TEST( b.ruleReuses == 0 );
 		BOOST_TEST( a.newton == b.newton );
 		BOOST_TEST_REQUIRE( a.steps.size() == b.steps.size() );
 		for ( std::size_t i = 0; i < a.steps.size(); ++i )
