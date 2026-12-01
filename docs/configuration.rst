@@ -459,7 +459,7 @@ optional, and an absent one is derived as its row says.
        this default is the order an element takes only where no lower one
        will do; a given order is every cut element's.
    * - ``OrderLadder``
-     - ``true``
+     - ``true``, ``false`` under ``--device``
      - Whether each cut element takes the lowest interface order, from
        :math:`k` up, whose interface element meets ``InterfaceTolerance`` on
        that element without subdividing it, and the ``InterfaceOrder``
@@ -471,7 +471,10 @@ optional, and an absent one is derived as its row says.
        does a default ``InterfaceTolerance`` at the precision's floor — in
        single precision, and in double at a ``[accuracy] Target`` below about
        :math:`2.8\times 10^{-11}` — where a lower order would be held to less
-       than the target asks.
+       than the target asks. Under ``--device`` the default is ``false``: the
+       device route builds the lowest order only and hands every element that
+       climbs back to the host, until it climbs the orders itself. ``true``
+       is honoured there too.
    * - ``VolumeDegree``
      - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge

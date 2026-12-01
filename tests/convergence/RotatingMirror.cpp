@@ -3558,7 +3558,11 @@ namespace
 		std::size_t const from = text.find( "\n[source]\n" );
 		std::size_t const to = text.find( "\n[boundary]\n" );
 		BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+		// The cut rule's order ladder named on both arms: unset it is on under
+		// --device cpu and off under cuda (cutLadderOrDefault()), and the two
+		// arms are compared dof for dof.
 		text.replace( from + 1, to - from,
+			"[discretisation.cut]\nOrderLadder = false\n\n"
 			"[source]\nType = \"mhd\"\nPPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"

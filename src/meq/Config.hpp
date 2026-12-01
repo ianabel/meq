@@ -487,13 +487,15 @@ namespace meq
 		//   OrderLadder        true: each cut element takes the lowest order
 		//                      from k up that meets InterfaceTolerance
 		//                      unrefined, the derived order where none
-		//                      does; false: the derived order everywhere.
+		//                      does; false: the derived order everywhere;
+		//                      absent: true on the host and false under a
+		//                      Device, whose route does not climb yet.
 		//                      A given InterfaceOrder fixes the order, and
 		//                      so does R5 at the precision's floor (single;
 		//                      a target below ~2.8e-11 in double).
 		// (CutRule.hpp, MEASUREMENTS.md M-599, M-600.)
 		std::optional< int > cutInterfaceOrder;
-		bool cutOrderLadder = true;
+		std::optional< bool > cutOrderLadder;
 		std::optional< int > cutVolumeDegree;
 		std::optional< int > cutMaximumDepth;
 		std::optional< double > cutInterfaceTolerance;

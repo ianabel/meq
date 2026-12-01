@@ -2367,7 +2367,8 @@ namespace meq
 			Table cut( discretisation, "cut", sourceName, false );
 			cut.rejectUnknownKeys( { "InterfaceOrder", "VolumeDegree", "MaximumDepth", "InterfaceTolerance",
 			                         "OrderLadder" } );
-			discretisationOptions.cutOrderLadder = cut.getBooleanOr( "OrderLadder", true );
+			if ( cut.has( "OrderLadder" ) )
+				discretisationOptions.cutOrderLadder = cut.getBooleanOr( "OrderLadder", true );
 			if ( cut.has( "InterfaceOrder" ) )
 			{
 				discretisationOptions.cutInterfaceOrder = cut.getInteger( "InterfaceOrder" );

@@ -927,9 +927,10 @@ BOOST_AUTO_TEST_CASE( the_cut_rules_parameters_are_derived_unless_given )
 	BOOST_TEST( !absent.cutVolumeDegree.has_value() );
 	BOOST_TEST( !absent.cutMaximumDepth.has_value() );
 	BOOST_TEST( !absent.cutInterfaceTolerance.has_value() );
-	BOOST_TEST( absent.cutOrderLadder );
+	BOOST_TEST( !absent.cutOrderLadder.has_value() );
 	BOOST_TEST( !parse( withCut( "" ) ).getDiscretisation().cutInterfaceOrder.has_value() );
-	BOOST_TEST( !parse( withCut( "OrderLadder = false\n" ) ).getDiscretisation().cutOrderLadder );
+	BOOST_TEST( !parse( withCut( "OrderLadder = false\n" ) ).getDiscretisation().cutOrderLadder.value_or( true ) );
+	BOOST_TEST( parse( withCut( "OrderLadder = true\n" ) ).getDiscretisation().cutOrderLadder.value_or( false ) );
 
 	meq::DiscretisationConfig const given = parse( withCut( "InterfaceOrder = 5\nVolumeDegree = 3\nMaximumDepth = 7\n"
 	                                                   "InterfaceTolerance = 1e-9\n" ) ).getDiscretisation();

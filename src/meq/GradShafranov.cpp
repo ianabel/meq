@@ -1082,11 +1082,16 @@ namespace
 		return options;
 	}
 
+	bool cutLadderOrDefault( CutPlasmaEdge const &settings )
+	{
+		return settings.orderLadder.value_or( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) );
+	}
+
 	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
 	                                                                 int extraOrder )
 	{
 		std::vector< CutRuleOptions< mfem::real_t > > rungs;
-		if ( !settings.orderLadder || settings.interfaceOrder )
+		if ( !cutLadderOrDefault( settings ) || settings.interfaceOrder )
 			return rungs;
 		CutRuleOptions< mfem::real_t > const derived = cutRuleOptions( settings, degree, extraOrder );
 		int const uncutDegree = 2*degree + extraOrder;

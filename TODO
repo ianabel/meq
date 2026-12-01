@@ -7,6 +7,26 @@ is known and the open questions are named.
 
 
 ================================================================================
+The device order ladder
+Raised 2026-12-01 (MEASUREMENTS.md M-600). Owed: the user's decision.
+================================================================================
+
+  WHAT IS BUILT. The cut rule's order ladder (CutPlasmaEdge::orderLadder,
+  [discretisation.cut] OrderLadder) builds each cut element at the lowest
+  interface order from k up that meets R5's tolerance unrefined. On the
+  host it takes k = 2 mirrors 1.2 to 1.5 times faster. meq::DeviceCutRoute
+  builds the first rung only: an element that rung would refine stops as
+  cutOverflowClimb and the host builds and climbs it. On M-425's bump at R5
+  = 1e-5 that is 19 to 31 of 31 to 36 cut elements at k = 2 and 3, so a
+  device run with the ladder builds most of its cut rules on the host.
+  WHAT IS DECIDED. Unset, OrderLadder is false under a Device
+  (cutLadderOrDefault()); an explicit true is honoured there.
+  WHAT IS OWED. The device's own climb: the route's tables one set per
+  rung, an element's rung recorded in its K3 record, the expansion and the
+  construction in double reading the element's rung's tables. Then the
+  default under a Device becomes the host's.
+
+================================================================================
 FIRST: the mirror's box on the cut rule at j = 0 (EDGE-NEWTON-PLAN.md CE-8)
 Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
 ================================================================================

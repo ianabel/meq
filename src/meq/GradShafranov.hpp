@@ -1114,8 +1114,14 @@ namespace meq
 		 * precision, or a target below about 2.8e-11 in double -- where a rung
 		 * would be certified to less than the target's share
 		 * (cutLadderOptions()).
+		 *
+		 * UNSET IS ON ON THE HOST AND OFF UNDER A DEVICE (cutLadderOrDefault()):
+		 * the device route builds the ladder's first rung only and hands every
+		 * element that climbs to the host, most of the cut elements on a
+		 * curved edge, until it climbs the orders itself (TODO, "The device
+		 * order ladder"). An explicit true is honoured under a Device too.
 		 */
-		bool orderLadder = true;
+		std::optional< bool > orderLadder;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
 		/// rule's 2k + extraOrder (SourceIntegrator) through the order-m maps,
@@ -1346,6 +1352,10 @@ namespace meq
 	 */
 	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
 	                                                                 int extraOrder );
+
+	/// CutPlasmaEdge::orderLadder, or its default where unset: on, and off
+	/// under an mfem::Device (DEVICE_MASK), whose route does not climb.
+	bool cutLadderOrDefault( CutPlasmaEdge const &settings );
 
 	/**
 	 * The polar rule's construction for an element of degree @a degree
