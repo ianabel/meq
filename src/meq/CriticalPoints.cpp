@@ -441,6 +441,20 @@ namespace meq
 				if ( distance < separation*diameter )
 				{
 					duplicate = true;
+					// One point of one type: the total order the seeded
+					// search keeps too (tryFindCriticalPointFrom(),
+					// preferredTwin()), so the sweep and a seeded search name
+					// the same root of one critical point on an element edge
+					// (MEASUREMENTS.md M-600).
+					if ( points[ j ].type == point.type && preferredTwin( point, points[ j ] ) )
+					{
+						if ( indexed )
+						{
+							erase( j, points[ j ].radius, points[ j ].z );
+							insert( j, point.radius, point.z );
+						}
+						points[ j ] = point;
+					}
 					break;
 				}
 				// Same type and within half an element: one object seen from
@@ -456,9 +470,9 @@ namespace meq
 					// Solov'ev benchmark at k = 1, n = 6: the candidate strictly
 					// inside its element is 2.7e-3 from the true axis and the one
 					// sitting 8.5e-2 outside a neighbour is 6.1e-3, and the
-					// neighbour has the lower element index. Element order is not
-					// a tie break.
-					if ( point.overshoot < points[ j ].overshoot )
+					// neighbour has the lower element index. So element order
+					// comes only after the overshoot (preferredTwin()).
+					if ( preferredTwin( point, points[ j ] ) )
 					{
 						// It keeps its place in the list and moves on the grid.
 						if ( indexed )
@@ -1345,7 +1359,9 @@ namespace meq
 					     && std::sqrt( dr*dr + dz*dz ) < reach )
 					{
 						duplicate = true;
-						if ( point.overshoot < points[ j ].overshoot )
+						// The merge's own total order (preferredTwin()), so no
+						// frontier order decides.
+						if ( preferredTwin( point, points[ j ] ) )
 							points[ j ] = point;
 						break;
 					}
@@ -1577,9 +1593,18 @@ namespace meq
 		 *
 		 * The rule is the one the sweep applies, so the two routes now name the
 		 * same twin: same type and within an element, the one least outside
-		 * its element kept, ties to the lower element index. Distinct critical
-		 * points are further apart than an element and are still chosen by
-		 * distance below, so following one axis among several is unchanged.
+		 * its element kept, ties to the lower element index (preferredTwin()).
+		 * A search of the elements across every near edge and vertex, so that
+		 * the rings offered both twins from any entry, was measured and
+		 * withdrawn: it took InnerSolveStall's warm solve to a 60-step stall
+		 * and moved MachineFixedBoundary off freegs4e's answer in single, and
+		 * the re-solves it was for read the answer without it. Breaking ties
+		 * by the depth inside the element rather than the index was measured
+		 * too, and moved CriticalPointConvergence's located X-point to 4.4
+		 * times its field's error in single (MEASUREMENTS.md M-600). Distinct
+		 * critical points are further apart than an element and are still
+		 * chosen by distance below, so following one axis among several is
+		 * unchanged.
 		 */
 		{
 			std::vector<CriticalPoint> merged;
@@ -1595,9 +1620,7 @@ namespace meq
 					if ( kept.type == point.type && std::sqrt( dr*dr + dz*dz ) < reach )
 					{
 						duplicate = true;
-						if ( point.overshoot < kept.overshoot
-						     || ( point.overshoot == kept.overshoot
-						          && point.element < kept.element ) )
+						if ( preferredTwin( point, kept ) )
 							kept = point;
 						break;
 					}

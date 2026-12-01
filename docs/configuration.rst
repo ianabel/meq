@@ -442,19 +442,47 @@ optional, and an absent one is derived as its row says.
      - Default
      - Meaning
    * - ``InterfaceOrder``
-     - :math:`2k + 4`
+     - from ``InterfaceTolerance`` and :math:`k`
      - The order :math:`m` of the interface element that represents the edge
-       inside an element, at least 1 and at most 16. The default resolves the
-       edge to the degree the volume rules integrate, ``VolumeDegree``'s
-       default; a lower order leaves the rule to subdivide the element until
-       the edge is resolved, which costs far more. From :math:`k = 7` the
-       default is above 16, and the key must be given.
+       inside an element, at least 1 and at most 16. At :math:`k = 1` the edge
+       is a straight line and the default is 1, exact. Above, the default is
+       the order whose interface element reaches ``InterfaceTolerance`` on a
+       well-resolved edge: it grows with the tolerance's digits, from
+       :math:`k` at a loose target to :math:`2k + 4` at
+       :math:`10^{-12}`. Where ``InterfaceTolerance``'s default is held at the
+       precision's floor -- single precision at every target -- the default
+       is :math:`2k + 4`, so the edge sits far under the floor. A lower order leaves the rule to subdivide the
+       element until the edge is resolved, which costs far more; so with this
+       key given and ``InterfaceTolerance`` not, the tolerance is loosened to
+       what the given order reaches. From :math:`k = 7` a tight target's
+       default is above 16, and the key must be given. Under ``OrderLadder``
+       this default is the order an element takes only where no lower one
+       will do; a given order is every cut element's.
+   * - ``OrderLadder``
+     - ``true``, ``false`` under ``--device``
+     - Whether each cut element takes the lowest interface order, from
+       :math:`k` up, whose interface element meets ``InterfaceTolerance`` on
+       that element without subdividing it, and the ``InterfaceOrder``
+       default only where none below does. Every order is held to the same
+       tolerance, so each element's accuracy is the default's; a gently
+       curved edge is integrated with fewer points, and a strongly curved one
+       climbs. ``false`` is the default order on every cut element. A given
+       ``InterfaceOrder`` fixes the order, and this key then does nothing; so
+       does a default ``InterfaceTolerance`` at the precision's floor — in
+       single precision, and in double at a ``[accuracy] Target`` below about
+       :math:`2.8\times 10^{-11}` — where a lower order would be held to less
+       than the target asks. Under ``--device`` the default is ``false``: the
+       device route builds the lowest order only and hands every element that
+       climbs back to the host, until it climbs the orders itself. ``true``
+       is honoured there too.
    * - ``VolumeDegree``
-     - :math:`2k + 4`
+     - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge
        integrate exactly where the interface element is exact, not negative.
        The default is the degree of the rule on an uncut element, so a cut
-       element is integrated to the degree its neighbours are.
+       element is integrated to the degree its neighbours are; at a
+       ``[accuracy] Target`` below 5e-7 the rules also integrate two more
+       degrees a decade on the element's nearly straight pieces.
    * - ``MaximumDepth``
      - 24 in double, 9 in single
      - How many times an element whose cut the construction cannot take — an
@@ -462,10 +490,15 @@ optional, and an absent one is derived as its row says.
        negative. The default is the depth at which a child is 16 machine
        epsilons of the element.
    * - ``InterfaceTolerance``
-     - :math:`\max(10^{-12}, 64\epsilon)`
+     - :math:`\mathrm{Target}/(20\sqrt{2})`, at least
+       :math:`\max(10^{-12}, 64\epsilon)`
      - How far, in the element's reference length, the interface element may
        lie from the edge before the element is subdivided, positive; ``inf``
-       switches the check off.
+       switches the check off. The default keeps each cut element's integral
+       within a tenth of ``[accuracy] Target`` of itself: the area the edge
+       can mislay is the tolerance times the edge's length, at most
+       :math:`\sqrt{2}` of a reference triangle of area :math:`1/2`, and the
+       source jumps across it by at most its own size.
 
 ``[source]``
 ------------
@@ -1300,16 +1333,20 @@ since that is an ellipse.
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
    * - ``CompensatedResidual``
-     - ``false``
+     - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
        (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
        cuda`` through MEQ's device integrand, and on the host wherever MFEM's
        compensated element loop applies (``CanCompensateElementLoop()``);
        where it does not, the solve stops and says so. Its cost is below
-       run-to-run noise. Off by default.
+       run-to-run noise. Off by default, but for the :math:`q`-driven solve
+       in single precision, where it and ``CompensatedAssembly`` are on unless
+       set false: there every equilibrium stops at round-off and the loop
+       amplifies that into :math:`g^2`, 1.2e-6 off against 5e-7 without them
+       and 4.0e-7 with them on the round-trip test.
    * - ``CompensatedAssembly``
-     - ``false``
+     - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
        bases, exact monomial integrals and exact geometry, each entry rounded
        once (``DarcyHybridization::SetCompensatedAssembly()``). In single
@@ -1317,7 +1354,9 @@ since that is an ellipse.
        identity by an element-common half to two ulps, which biases the
        answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes
        from 1.7e-4 of double's to 1.35e-5 on the host. Neither switch yet
-       brings single to 5e-7 there. Off by default.
+       brings single to 5e-7 there. Off by default, but on for the
+       :math:`q`-driven solve in single precision unless set false, as
+       ``CompensatedResidual``.
    * - ``TraceSolver``
      - ``"pardiso"``
      - ``"umfpack"`` or ``"pardiso"``. Which direct solver factorises the
@@ -1326,6 +1365,16 @@ since that is an ellipse.
        merely inherits is downgraded. See :ref:`linear-trace-solver`.
        ``"cudss"`` is a third value and it needs ``--device`` on the command
        line — see the note below.
+   * - ``TraceSolverThreads``
+     - ``0``
+     - PARDISO's own MKL threads for the trace factorisation and its solves:
+       ``0`` for MKL's setting, or a count. ``1`` makes a run the same bits
+       at every thread count; a threaded factorisation sums in an order that
+       follows its threads and so changes the last bits run to run (in single,
+       the q-driven solve's answer by up to 6e-7). Threads speed a large
+       trace: on the DIII-D filament case at :math:`k = 2`, one refinement,
+       four cores, one thread costs about a second of nine. MEQ's own
+       threads and MKL's other work are not affected. PARDISO only.
 
 .. note::
 
@@ -2542,7 +2591,9 @@ and the counts, is what the answer then is.
      - Meaning
    * - ``Target``
      - ``5e-7``
-     - In :math:`(0, 1)`. The accuracy target the five tolerances below follow.
+     - In :math:`(0, 1)`. The accuracy target the five tolerances below
+       follow, and the exact cut rule's ``InterfaceTolerance`` and
+       ``InterfaceOrder`` (``[discretisation.cut]``).
    * - ``BandTailTolerance``
      - ``Target/100``
      - A box's band: the counts ladder stops a direction when its
@@ -2573,7 +2624,7 @@ the target. What does not follow it: ``[solver] NewtonRelativeTolerance`` and
 ``NewtonAbsoluteTolerance``, requests in the residual's units with their own
 keys; ``[adaptivity] TargetError``, absolute in the estimator's norm; the
 resolution keys (``PolynomialDegree``, the mesh sizes, ``Modes``, the cut
-rule's orders, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
+rule's ``VolumeDegree``, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
 ``MidplaneGaugeKnots``, ``MirrorBandStartNodes`` and ``MirrorBandMaxNodes``);
 round-off guards, which are multiples of the working precision's epsilon;
 and modelling thresholds such as ``BandEdgeWarningRatio`` and

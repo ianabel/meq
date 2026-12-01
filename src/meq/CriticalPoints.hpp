@@ -319,6 +319,19 @@ namespace meq
 	};
 
 	/**
+	 * OF TWO VERSIONS OF ONE CRITICAL POINT, IS @a a KEPT OVER @a b? Least
+	 * outside its element, then the lower element index: a total order,
+	 * which the sweep's merge, pointsFrom()'s and the seeded search's all
+	 * keep, so every route names one twin (MEASUREMENTS.md M-600).
+	 */
+	inline bool preferredTwin( CriticalPoint const &a, CriticalPoint const &b )
+	{
+		if ( a.overshoot != b.overshoot )
+			return a.overshoot < b.overshoot;
+		return a.element < b.element;
+	}
+
+	/**
 	 * Which zero of q_h a seeded search should accept.
 	 *
 	 * THE NAME SAYS "AXIS" AND THE ENUM CARRIES A SADDLE, WHICH IS ONE STRAIN

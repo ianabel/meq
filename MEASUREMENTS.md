@@ -26992,6 +26992,446 @@ mutation sensitivity was not measured. `CutBorderJacobian`'s cold diverted
 solves fail on 1747526 too (the X-point relocation cap, 0.100014 m against
 0.1 m, the same on `main`'s build).
 
+### M-599
+
+**THE CUT RULE FROM THE ACCURACY TARGET, AND BUILT ONCE AN ITERATE: geq's
+MIRRORS 2.1 TO 2.9 TIMES FASTER ON ONE CORE AT k = 1 AND 1.6 AT k = 2, THE
+RACE ERROR WITHIN 2.1e-6 OF MAIN's AT A TARGET OF 1e-3 AND THE SAME TO THE
+PRINTED DIGIT AT k = 2; AND A RUN THE SAME BITS AT 1, 4 AND 8 THREADS.**
+Branch `perf/mirror-source`: (b) a999171, build-once d2d492c, against `main`
+cb5e95f (Fixes 1 and 2 of M-598, 2a reverted); PARDISO's threads ce12c29.
+Double. Ryzen 7 3800X, WSL2, `runs/perf-mirror/fix/batchb.sh`: the raced
+`meq.toml` through `meq --mesh-ready --profile`, pinned to CPU 8, to 8, 10,
+12, 14, or to 0, 2, ... 14, median of three takes. **The machine was not
+idle**: the merge gate and another session's tests held the 1-minute load at
+7 to 10 and 3 to 13 CPUs busy before each take (logged beside it), so an
+8-core run shared cores, and `CutRule = false`, which no change here
+touches, reads 0.92 to 1.21 between binaries: that is the noise.
+
+**1. The derivation** (CutRule.hpp, `cutRuleOptions()`).
+
+- **R5's tolerance** τ = 0.1 Target/(2√2), floored at max(1e-12, 64 ε). R5
+  holds the interface element within τ of the level set in reference length;
+  the area it can mislay is τ times the interface's length, at most √2 in a
+  reference triangle of area 1/2, and the integrand jumps across it by at most
+  |F| at j = 0. So each cut element's integral is within 0.1 Target of
+  itself, and since the operator's inverse is positive, ψ moves by at most
+  that of its span.
+- **The interface order** m = 1 at k = 1, where the level set is linear and
+  the interface a chord, exact. Above, an interface element's distance from
+  a smooth curve falls geometrically in m, so its digits are proportional to
+  m, anchored at M-429: m = 2k + extraOrder reaches 1e-12.
+  m = ⌈(2k + extraOrder) log τ/log 1e-12⌉ in [k, 2k + extraOrder]: at k = 2,
+  6 at the default 5e-7, 5 at 1e-6, 3 at 1e-3, 8 at the tight 1e-12. A given
+  m with no given tolerance takes the tolerance that m reaches,
+  1e-12^(m/(2k + extraOrder)), so a low m is not held to a tolerance it meets
+  only by refining every element (M-428).
+- **The volume rules** integrate the uncut rule's 2k + extraOrder through the
+  order-m maps, and below the default target also two more degrees a decade
+  on the nearly affine pieces. On CE-1's fixture at k = 1, m = 1 the cut
+  element's error at the rule switch is 3.8e-9, 2.5e-12 and 1.5e-15 at
+  degrees 6, 8 and 10 (1.6 decades a degree; the uncut rule's own is 2.0e-9),
+  so two degrees a decade is a margin of three, and at 1e-12 the switch is at
+  round-off. At the tight target the construction is M-429's for k ≥ 2.
+- **Built once an iterate.** A cut element's rule is a function of its
+  Bernstein coefficients alone, so within a bordered solve each element
+  keeps its last and hands it back on the same coefficients to the bit:
+  `theSharedRuleMotionIsTheSameSolveToTheBit` shares about 820 rules and 360
+  motions a solve on the test box, and every `meq.nc` here is (b)'s to the
+  bit.
+
+On CE-1's bump at k = 2 the volume points are 406,400, 125,100 and 29,025 at
+targets 1e-12, 5e-7 and 1e-3, and the inside area moves by 1.7e-10 and
+6.1e-6 relative, against budgets of 5e-8 and 1e-4.
+
+**2. Wall clock, seconds, median of three (speedup over cb5e95f).**
+
+| case | rung | cores | cb5e95f | (b) | (b) + build-once |
+|---|---|---|---|---|---|
+| skew | 0.1, k = 1 | 1 / 4 / 8 | 2.06 / 1.00 / 0.91 | 0.95 / 0.91 / 0.64 | 0.97 (2.13) / 0.76 (1.32) / 1.15 (0.79) |
+| skew | 0.05, k = 1 | 1 / 4 / 8 | 4.07 / 1.79 / 1.40 | 2.17 / 1.12 / 1.81 | 2.01 (2.02) / 1.32 (1.35) / 1.35 (1.04) |
+| skew | 0.025, k = 2 | 1 / 4 / 8 | 32.4 / 11.9 / 9.58 | 21.4 / 8.95 / 8.19 | 20.7 (1.56) / 11.1 (1.07) / 7.17 (1.34) |
+| three | 0.1, k = 1 | 1 / 4 / 8 | 3.19 / 1.22 / 1.63 | 1.05 / 0.72 / 0.68 | 1.10 (2.90) / 0.64 (1.90) / 0.82 (1.99) |
+| three | 0.05, k = 1 | 1 / 4 / 8 | 6.67 / 2.42 / 1.94 | 2.24 / 1.40 / 1.69 | 2.35 (2.84) / 1.46 (1.66) / 1.59 (1.22) |
+| three | 0.025, k = 2 | 1 / 4 / 8 | 47.0 / 16.1 / 11.0 | 27.1 / 12.1 / 8.88 | 29.9 (1.57) / 12.6 (1.28) / 9.19 (1.19) |
+| skew, `CutRule = false` | 0.025, k = 2 | 1 / 4 / 8 | 14.0 / 6.11 / 4.95 | — | 13.9 / 6.16 / 5.38 |
+| three, `CutRule = false` | 0.025, k = 2 | 1 / 4 / 8 | 14.7 / 6.33 / 5.98 | — | 12.8 / 6.45 / 4.93 |
+
+Every run converges in the same number of Newton steps as cb5e95f (1 at
+k = 1, 2 at k = 2). At 0.025, k = 2, 1 core, the cut rule now costs 1.5
+(skew) and 2.3 (three) times the fixed rule, against 2.3 and 3.2 on
+cb5e95f in the same batch.
+
+**3. The race error** (`score.py` against `meq-0.025-1-4-tol0-t4-ref0`):
+
+| case | rung (Target) | cb5e95f | (b), and (b) + build-once |
+|---|---|---|---|
+| skew | 0.1, k = 1 (1e-3) | 5.122e-04 | 5.101e-04 |
+| skew | 0.05, k = 1 (1e-3) | 2.218e-05 | 2.218e-05 |
+| skew | 0.025, k = 2 (5e-7, 1e-6) | 3.468e-07 | 3.468e-07 |
+| three | 0.1, k = 1 (1e-3) | 5.089e-04 | 5.080e-04 |
+| three | 0.05, k = 1 (1e-4, 1e-5) | 7.544e-06 | 7.542e-06 |
+| three | 0.025, k = 2 (5e-7, 1e-6) | 1.400e-07 | 1.400e-07 |
+
+Each within its target of cb5e95f's; `CutRule = false` reads 3.471e-07 and
+1.400e-07 on both binaries.
+
+**4. The interface order at k = 2, judged** (`sweepm.sh`, the (b) +
+build-once binary, `InterfaceOrder` alone so R5 takes what m reaches: 3.2e-5
+at m = 3, 1e-6 at m = 4; m = 6 is the derived default at 5e-7). Seconds,
+median of three, at 1, 4 and 8 cores; the 1-core runs are the race's Target
+1e-6 inputs, where the derived m is 5:
+
+| case | m = 3 | m = 4 | m = 6 | race error, every m |
+|---|---|---|---|---|
+| skew | 24.9 / 8.96 / 6.88 | 35.5 / 9.09 / 7.85 | 29.7 / 12.0 / 9.70 | 3.468e-07 |
+| three | 26.9 / 12.1 / 8.18 | 25.6 / 10.3 / 8.22 | 36.2 / 12.5 / 10.6 | 1.400e-07 |
+
+The error does not move with m on either case, and at 4 and 8 cores m = 3
+or 4 is 1.0 to 1.4 times faster than the derived 6; the 1-core medians do
+not order under this load. M-429's anchor is conservative on these
+mirrors, whose cut elements are gently curved; on CE-1's bump m = 2 at 1e-12
+refines (`theCutRulesParametersAreDerivedAndEachIsRead`).
+
+**5. Where the time goes now: skew 0.025, k = 2, one core, callgrind**
+(Target 1e-6, m = 5): 1.37e11 instructions against M-598's 2.45e11 on
+main. Inclusive: the residual 34% (the cut elements' `assembleCutElement`
+23%), `CalcShape` 23%, MFEM's element-local work 26 to 31% (DGEMM 17%, the
+small LU solves 14%, `ConstructGrad` 13%), `assembleNormalisationColumn`
+15%, `EvalWeight` 14%, MFEM's HDG face vector 14%, `postProcess` 10%,
+`ruleMotion` 9%, the gauge columns 6%, `SplineProfile::valueAndDerivatives`
+6%, `certifyBox` 5% with the rule's construction 3.5% (17.6% in M-598).
+
+**Threading, eight cores, skew and three at 0.025, k = 2, every take**: the
+residual and gradient run on 7.3 to 8.0 cores; `border assembly` on 4.3 to
+6.2, the cut elements clustering in element order under a static
+schedule; `makeSolver` on 2.4 to 2.8 over 0.72 s; `axis checks` on 1.00
+over 0.13 to 0.16 s, serial; the trace factorisation on 4.1 to 6.0, and on
+one from ce12c29 by choice. The same on cb5e95f.
+
+**6. The tokamak** (`runtokbin.sh`, DIII-D filament, k = 2, one
+refinement): cb5e95f and (b) + build-once write the same `meq.nc` to the
+bit at 1, 4 and 8 cores; the tokamak does not use the cut rule. The times
+under this load (cb5e95f 42.9 s at one core where it took 20.6 s in
+M-598) do not measure a difference.
+
+**7. A run the same bits at every thread count** (ce12c29). In single,
+`SafetyFactorSolver`'s loop read 1.67e-7, 5.87e-7, 3.31e-7 and 5.12e-7 from
+one binary at eight threads, against its 5e-7 bound. MEQ's own loops are
+deterministic: eight OpenMP threads with MKL at one read 3.501e-7 every run.
+PARDISO's threaded factorisation is not: with PARDISO's MKL domain at one
+thread and the rest threaded the loop reads 3.501e-7 at 1, 4 and 8 threads,
+and with BLAS at one and PARDISO threaded it wanders (1.15e-7 to 1.94e-7).
+`MKL_CBWR=AUTO,STRICT` makes 4 and 8 threads agree (1.241e-7) but not 1
+(6.612e-7). So `[solver] TraceSolverThreads` holds PARDISO's MKL domain to
+a count of its own, MKL's other domains untouched: 1 is the reproducible
+setting, and 0, MKL's own count, the default (M-600). At 1 the DIII-D case
+writes the same `meq.nc` to the bit at 1, 4 and 8 threads in double and in
+single, where threaded it differs between 1 and 4 threads by 5.1e-15 in ψ.
+One thread costs that case at four cores about 0.7 to 1.3 s of about 9 s, from two takes each at load 9 to 12 (factorisation 0.61
+to 0.64 s threaded, 0.99 to 1.45 s on one; solves 0.27 against 0.54 to
+0.77 s).
+
+**What this does not cover.** Single precision was not timed, and its cut
+rule at the derived construction was not run beyond the naming and
+`SafetyFactorSolver` checks. The rotating source has no device form, so the
+loops changed here run on the host; the device cut route builds its rules
+from the same derived options and has no rule cache. The timings are from a
+loaded machine, and the 1-core m sweep does not order.
+
+### M-600
+
+**THE ORDER LADDER, PARDISO THREADED AGAIN, THE AXIS ON AN ELEMENT EDGE AND
+THE SERIAL LEGS: geq's MIRRORS AT k = 2 1.2 TO 1.5 TIMES FASTER THAN THE
+FIXED DERIVED ORDER AND 2.0 TO 3.0 TIMES FASTER THAN MAIN, THE RACE ERROR
+THE SAME TO THE PRINTED DIGIT; A RUN THE SAME BITS AT 1, 4 AND 8 THREADS AT
+`TraceSolverThreads = 1`; THE TOKAMAK MOVED AT ROUND-OFF BY THE ASSEMBLED
+FIRST COLUMN ALONE.** Branch `perf/mirror-source`: PARDISO's default a192d22
+and 6e2f8de, the axis and 2a e0104c6, threading 62c168a, the ladder
+462bd92; against `main` cb5e95f and M-599's b30e30b. Double. Ryzen 7
+3800X, WSL2, `runs/perf-mirror/fix/batchc.sh` as M-599: the raced
+`meq.toml` through `meq --mesh-ready --profile`, pinned to CPU 8, to 8, 10,
+12, 14, or to 0, 2, ... 14, median of three takes, interleaved. **The
+machine was not idle**: 1-minute load 2.3 to 9.8 before a take, other
+sessions holding up to 8 CPUs; `CutRule = false`, which nothing here
+touches, reads 0.99 to 1.48 between main and the tip, which is the noise.
+
+**1. The order ladder** (`CutPlasmaEdge::orderLadder`, `[discretisation.cut]
+OrderLadder`, on by default). Each cut element's rule is built at the lowest
+interface order from k up whose interface element meets the derived R5
+tolerance on that element without refining (`CutRule::buildUnrefined()`,
+stopped at the first child R5 sends back), and at the derived order where
+none below does. Every rung is held to the same tolerance and the same
+volume degree through its own maps, so the element's guarantee is the
+derived one; the choice reads the element's Bernstein coefficients alone,
+so it is deterministic, threads, and is cached with the rule. **Where the
+derived tolerance is the precision's floor and not the target's share --
+single precision at every target, and double below a target of about
+2.8e-11 -- there is no ladder**: a rung would then be certified to the
+floor, above what the target asks, where the derived order's margin over
+the floor is what holds it. Without that rule the ladder took single's bump
+at k = 2 to orders 2 and 3 on 17 of 31 elements (derived 4 then, 2k + 4 = 8 since 8f80155, §8);
+`MirrorBoxCutRule`'s edge parts then read up to 6.4e-7 against their 5e-7
+claim, where at the fixed order every one reads at most 4.2e-7, and
+`CutSourceJacobian`'s element Jacobian at j = 0 3.1e-4 and 6.5e-4 against
+3e-4, where the fixed order reads 7.9e-5 and 2.2e-4. With the rule every
+single test reads as at 62c168a.
+
+On M-425's bump, `CutSourceJacobian`, cut elements by order and volume
+points against the fixed derived order (31 cut elements; every element's
+rule the fixed construction's at its order to the bit, and its area within
+its R5 budget, worst 0.05 to 0.065 of it):
+
+| k | Target | τ | derived m | elements by m | volume points, ladder / fixed |
+|---|---|---|---|---|---|
+| 2 | 5e-7 | 1.77e-8 | 6 | 3:1 4:9 5:6 6:15 | 109,450 / 125,100 |
+| 2 | 1e-9 | 3.54e-11 | 7 | 4:1 5:2 6:7 7:21 | 279,200 / 289,100 |
+| 3 | 5e-7 | 1.77e-8 | 7 | 3:1 4:9 5:6 6:6 7:9 | 147,276 / 192,276 |
+| 3 | 1e-9 | 3.54e-11 | 9 | 4:1 5:1 6:8 7:4 8:3 9:14 | 336,744 / 390,744 |
+
+The bump's edge is a circle of radius 0.3 on elements of 1/8: strongly
+curved, and the ladder climbs there -- no element stays at m = k at k = 2,
+and 9 to 21 of the 31 reach the derived order. R5's refinements are the fixed order's
+(14, 35, 8, 13): an element that refines refines at the derived order, as
+before.
+
+**On the device route** the route is prepared on the first rung; an element
+that rung would refine stops as `cutOverflowClimb`, counted apart from K3's
+bound (`cutDeviceClimbs()`, the driver's line), and the host climbs. On the
+bump at R5 = 1e-5 that is 19 to 31 of 31 to 36 cut elements at k = 2, 3:
+**a device run with the ladder builds most of its cut rules on the host**
+(the device's own rungs are owed). Elements whose construction in double
+differs (`motionDiffers`) are now handed to the host even where nothing else
+overflowed; they were dropped from the host list, their terms zero.
+
+**2. Wall clock, seconds, median of three** (speedup of the tip over
+cb5e95f; the ladder off is `OrderLadder = false` on the same binary):
+
+| case | rung | cores | cb5e95f | b30e30b | e0104c6 | 62c168a | tip, ladder off | tip |
+|---|---|---|---|---|---|---|---|---|
+| skew | 0.1, k = 1 | 1 / 4 / 8 | 1.95 / 0.95 / 0.85 | 0.84 / 0.57 / 0.50 | 0.87 / 0.51 / 0.62 | 0.94 / 0.60 / 0.62 | — | 0.82 (2.38) / 0.57 (1.66) / 0.68 (1.25) |
+| skew | 0.05, k = 1 | 1 / 4 / 8 | 4.02 / 1.45 / 1.35 | 1.81 / 0.88 / 0.95 | 1.90 / 1.14 / 0.80 | 2.00 / 0.88 / 0.94 | — | 1.98 (2.03) / 0.87 (1.67) / 0.72 (1.87) |
+| skew | 0.025, k = 2 | 1 / 4 / 8 | 33.0 / 11.5 / 8.69 | 18.9 / 8.65 / 6.35 | 19.3 / 8.59 / 6.18 | 19.3 / 7.69 / 5.71 | 17.9 / 6.82 / 5.08 | 13.9 (2.38) / 5.67 (2.03) / 4.15 (2.09) |
+| three | 0.1, k = 1 | 1 / 4 / 8 | 3.07 / 1.33 / 1.05 | 0.95 / 0.67 / 0.60 | 0.94 / 0.70 / 0.74 | 0.92 / 0.59 / 0.58 | — | 1.05 (2.94) / 0.65 (2.06) / 0.67 (1.56) |
+| three | 0.05, k = 1 | 1 / 4 / 8 | 6.17 / 2.43 / 1.80 | 2.18 / 1.11 / 0.97 | 2.10 / 1.19 / 1.10 | 2.10 / 1.00 / 1.01 | — | 2.01 (3.07) / 1.05 (2.32) / 0.91 (1.99) |
+| three | 0.025, k = 2 | 1 / 4 / 8 | 46.8 / 16.0 / 9.39 | 25.9 / 11.3 / 7.76 | 23.0 / 10.5 / 7.74 | 24.3 / 9.71 / 6.98 | 24.1 / 9.52 / 6.80 | 15.7 (2.99) / 6.33 (2.52) / 4.56 (2.06) |
+| skew, `CutRule = false` | 0.025, k = 2 | 1 / 4 / 8 | 11.3 / 4.53 / 3.58 | — | — | — | — | 11.0 / 4.55 / 3.44 |
+| three, `CutRule = false` | 0.025, k = 2 | 1 / 4 / 8 | 11.6 / 5.65 / 4.48 | — | — | — | — | 11.2 / 4.87 / 3.03 |
+
+At k = 2 the ladder takes 1.29 / 1.20 / 1.22 (skew) and 1.53 / 1.50 / 1.49
+(three) off the fixed derived order at 1 / 4 / 8 cores, on the same binary;
+at one core the residual falls 4.8 to 3.8 s and 7.0 to 4.3 s, the gradient
+2.1 to 1.2 s and 3.2 to 1.7 s. The cut rule now costs 1.26 (skew) and 1.39
+(three) times the fixed rule at one core, against 2.3 and 3.2 on cb5e95f.
+k = 1 has no ladder (m = 1 is exact) and moves within the noise. Every run
+converges in cb5e95f's Newton steps (1 at k = 1, 2 at k = 2).
+
+Against a given order (`InterfaceOrder`, its tolerance what it reaches;
+`sweepl.sh`, a later batch at load 3.6 to 8) at 1 / 4 / 8 cores: m = 3
+reads 14.6 / 5.21 / 4.60 (skew) and 17.2 / 5.33 / 3.78 (three), m = 4
+16.5 / 5.86 / 4.46 and 19.8 / 7.44 / 5.96. The ladder is level with m = 3
+within the takes' spread (up to 30% between takes here) while holding the
+derived tolerance on every element, which m = 3 does not.
+
+**3. The race error** (`score.py` against `meq-0.025-1-4-tol0-t4-ref0`) is
+M-599's to the printed digit on every binary, cores and variant here:
+skew 5.101e-4, 2.218e-5, 3.468e-7 and three 5.080e-4, 7.542e-6, 1.400e-7 at
+0.1, 0.05 and 0.025 (cb5e95f 5.122e-4 and 7.544e-6 where M-599 says); the
+ladder off, m = 3 and m = 4 read the same; `CutRule = false` 3.471e-7 and
+1.400e-7.
+
+**4. The legs at eight cores, skew 0.025, k = 2** (`legs.py`, median wall s,
+cores in brackets; three reads alike):
+
+| leg | e0104c6 | 62c168a | tip |
+|---|---|---|---|
+| MEQ wall | 6.18 | 5.71 | 4.15 |
+| residual | 1.09 (7.92) | 1.03 (7.98) | 0.73 (7.79) |
+| gradient | 0.57 (7.73) | 0.53 (7.75) | 0.30 (7.53) |
+| trace factorisation | 0.22 (5.81) | 0.21 (5.81) | 0.18 (5.33) |
+| trace backsolve | 0.15 (6.92) | 0.14 (6.69) | 0.15 (6.83) |
+| NPC reduce+recover | 0.51 (6.87) | 0.42 (7.04) | 0.44 (6.99) |
+| border assembly | 2.15 (5.02) | 1.43 (7.26) | 0.65 (6.51) |
+| of which transmission | 0.06 (2.40) | 0.06 (2.49) | 0.06 (2.47) |
+| makeSolver | 0.62 (2.63) | 0.50 (3.45) | 0.50 (3.45) |
+| axis checks | 0.13 (1.00) | 0.13 (1.67) | 0.10 (1.76) |
+| output | 0.58 (5.90) | 0.52 (5.94) | 0.58 (6.04) |
+
+62c168a threads the reaction-face columns (each face side's piece in
+parallel, added in the walk's face order), the conductor's nodal cache and
+the axial cutoff's per-element peaks (reduced in element order): border
+assembly 5.0 to 7.3 cores, makeSolver 2.6 to 3.5, the axis checks 1.0 to
+1.7. Border assembly rose from b30e30b's 1.46 s to 2.15 s at e0104c6, which
+brings back the assembled first column (the normalisation column and the
+reaction-face columns, then serial) and widens the seeded axis search;
+which of the two that is was not separated. **Still well below eight**: makeSolver at 3.5 (`prepare()`
+runs twice, its forms at 2.9 cores), the axis checks at 1.7 (the cutoff is
+threaded, the rest of the checks are not), the transmission term at 2.5,
+PARDISO's factorisation at 5.3 to 5.8. From 62c168a the profile's
+`other (remainder)` reads 0.22 to 0.26 s at 1.4 to 2.0 cores where earlier
+binaries read 0 to 0.09; the remainder is clamped against legs that overlap
+(e0104c6's printed legs sum past its total), and that difference is not
+attributed.
+
+**4b. The rest of the serial legs** (870a465), timed piece by piece with
+temporary marks, then the same eight-core legs before (462bd92) and after,
+median of three, run beside a single-precision suite (load 5 to 8):
+
+| leg | skew, before | skew, after | three, before | three, after |
+|---|---|---|---|---|
+| makeSolver | 0.56 (3.35) | 0.42 (4.32) | 0.51 (3.43) | 0.35 (5.16) |
+| axis checks | 0.117 (1.83) | 0.036 (6.68) | 0.133 (1.73) | 0.043 (6.13) |
+| transmission | 0.058 (2.55) | 0.046 (5.05) | 0.060 (2.54) | 0.050 (5.20) |
+| other (remainder) | 0.28 (2.24) | 0.27 (2.31) | 0.24 (2.31) | 0.27 (2.09) |
+
+- **makeSolver** was `buildForms()`, and 0.23 s of it the following tau's
+  face cache, ψ_c at every face point on one core. The second `prepare()`
+  costs 0.02 s: it was not the leg. The cache is now taken a face side at a
+  time in parallel and appended in the serial walk's order (0.05 s on 6.4
+  cores). Left below eight: the conductor cache (0.09 s, 4.6 cores), the cut
+  tables (0.05 s, 5.5) and MFEM's `EnableHybridization()` (0.07 s, 2.0).
+- **The axis checks** were `checkExteriorSource()`, 0.10 s on 1.5 cores:
+  its inside sum per element in parallel, added in element order, and the
+  exterior flood fill a level at a time, its cells in parallel and added in
+  the serial fill's order (`theThreadedFillIsTheSerialFill`). The axis
+  search itself is 0.000 s.
+- **The transmission rows**: each face of Γ_h in parallel, the scatter
+  replayed in face order, the rows the serial rows to the bit.
+- **`other (remainder)`** is the solve's untimed work, attributed by
+  sampling the main thread (2 ms, tagged by whether a leg's timer was
+  open): of 224 untimed samples in one run, the largest were the midplane
+  point location (`PointLocator::locate`, threaded, 23), the end of the
+  solve freeing its buffers (memcpy and munmap, 33), the line search's
+  `Vector::Add` of the border columns into the iterate (18, serial on the
+  host, a device-aware MFEM call), the multi-arc and doubly-cut scans
+  (threaded, 15) and the midplane gauge's inverse maps (serial, 10), and
+  conductor ψ at single points: many small pieces, none dominant (the
+  samples are of the main thread when the signal reached it, so they rank
+  the pieces and do not time them).
+  Whether it grew at 62c168a is not settled: e0104c6 printed 0.000 with no
+  cores, which is the clamp's output when the legs reach the solve's total,
+  and why they did there was not traced.
+- **Border assembly at e0104c6** was 2a's: at the tip, 2a off reads 2.96
+  and 2.64 s against 3.54 and 3.35 s on, at one core (0.76 against 0.86 s
+  at eight), the work moving from the residual leg -- two residuals for
+  the difference -- to the assembled column (and the wall falls, 17.1
+  against 19.0 and 18.5 s). The axis search runs under constraint
+  location, 0.000 s.
+
+On both mirrors at k = 2 with `TraceSolverThreads = 1` the answer is the
+same bits at 1, 4 and 8 threads and the same field as 462bd92; the report's
+inside sum, re-associated per element, moved in its last digits
+(`source_inside_gamma` 0.024594273744705086 to ...155).
+
+**5. PARDISO threaded by default** (`[solver] TraceSolverThreads = 0`, MKL's
+count; 1 the reproducible setting, M-599). On the tip at 0.025, k = 2, the
+factorisation and back-solves take 0.32 to 0.33 s at eight cores and 0.39
+to 0.43 s at four, against 0.76 to 0.77 and 0.79 to 0.90 s on one thread; the wall moves
+within the noise (trace1 4.31 and 4.69 s at eight cores against 4.15 and
+4.56). At `TraceSolverThreads = 1` the tip writes the same `meq.nc` to the
+bit at 1, 4 and 8 threads on both mirrors at k = 2, ladder and all; at 0
+two thread counts differ by 1.1e-16 in ψ.
+
+**6. The axis on an element edge** (e0104c6, 5a20e9e): both merges of the
+axis search keep one total order for two versions of one critical point --
+least outside its element, ties to the lower element index
+(`preferredTwin()`) -- so the located axis does not depend on the route a
+search took. With it 2a, the assembled first bordered column,
+returns: `PythonResolve` (`test_an_unchanged_resolve_is_the_answer`) is
+green, and the CLI's re-solve of rotating-normalised from its own answer
+converges in 0 Newton iterations at ψ_ax − max ψ_h = 1.804e-16, as its first
+solve. e0104c6 also searched the elements across a clean point's near edges
+and vertices and broke ties by the element index; in single, against
+main's single suite, that took `InnerSolveStall`'s warm solve to a 60-step
+stall (its axis sits on the mesh line z = 0, z_ax 2e-4, where both
+elements hold a clean root), moved `MachineFixedBoundary` off freegs4e's
+answer and read `SafetyFactorSolver`'s loop 1.446e-6 against 5e-7. With
+the near-edge search off the first two pass and so do the re-solves, and
+the loop reads 1.168e-6 (§6b). So the search is withdrawn (5a20e9e), and the
+re-solve checks above are on that code. Breaking ties by the depth inside
+the element instead of the index was measured: the loop then read 2.097e-7,
+but `CriticalPointConvergence` located its X-point at k = 2, h = 0.025 4.4
+times its field's pointwise error against a ceiling of 1.73, in single; so
+the index stays.
+
+**6b. `SafetyFactorSolver`'s loop in single, and what the assembled first
+column does to it.** The column is not what moved it. In single the
+assembled column is the closer of the two to double's (γ 3.4e-6 from
+double's against the difference's 6.9e-5, first solve), and with the
+near-edge search in place the loop read 1.446e-6 with it and 1.048e-6
+with the difference, and with the search withdrawn 1.168e-6 with the
+assembled column: **still red against 5e-7**, at main's 3.5e-7 only by the
+draw below.
+
+**The test reads one draw of a wide distribution, and that is open.**
+Started from g² × f instead of 1.96 (a probe, with the near-edge search
+still in), the loop recovers g² to, over fifteen starts f from 1.5 to 3.0:
+
+| first column | under 5e-7 | median | worst |
+|---|---|---|---|
+| assembled | 4 of 15 | 9.5e-7 | 7.3e-6 |
+| differenced | 6 of 15 | 6.8e-7 | 4.2e-6 |
+| assembled, `CompensatedResidual` and `CompensatedAssembly` | 12 of 15 | 3.7e-7 | 6.1e-6 |
+
+Every equilibrium stops at the round-off gate, its augmented norm 1.4e-7
+to 9.1e-7, and the loop's conditioning is 3e-5, so g² carries the
+equilibria's floor amplified. The compensated residual and assembly lower
+it enough that twelve of the fifteen land under 5e-7; the three that do
+not (f = 1.7, 1.8, 3.0, 2.9e-6 to 6.1e-6) end after three or four
+iterations; whether at the loop's own floor, 8 eps_solve on a q row
+(`SafetyFactorSystem::floor()`), which does not follow the compensated
+equilibria down, was not checked. Both belong to TODO's "The q-driven
+solve in single precision"; neither is changed here. At the tip, with the
+compensated residual and assembly set in the fixture, the loop reads
+4.034e-7 at the test's own start and the module is green; the q-driven
+solve now takes them by default in single (§6c).
+
+**6c. The compensated q-driven solve in single** (the user's decision,
+after the merge with main b99bd58): the q-driven solve takes
+`CompensatedResidual` and `CompensatedAssembly` by default in single
+(`SafetyFactorEquilibrium::compensatedByDefault()`; either key set false
+turns it off). `SafetyFactorSolver` in single then passes, the round trip
+at 4.034e-7 (misfit 8.3e-7, 4 iterations, 9 equilibria). Over the fifteen
+starts of §6b, now on the merged tree: 8 of 15 under 5e-7, median 4.3e-7;
+the misses 5.5e-7 to 7.5e-7 at f = 1.5, 1.85, 1.90, 2.10 and 2.3e-6 to
+6.3e-6 at f = 1.7, 1.80, 3.0, which end after 3 to 5 iterations. Fewer than
+§6b's twelve, on a tree that differs from it in the axis search and the
+merge; the misses are known (TODO, "The q-driven loop in single: the misses
+its own floor leaves"), the hypothesis there not yet measured.
+
+**8. Single precision against main's single suite** (cb5e95f built single
+here, 147 tests: the gate's fifteen). The branch first added four:
+`CutRuleMultiArc` (a999171, the floored interface order; 8f80155 fixes
+it), `InnerSolveStall` and `MachineFixedBoundary` (e0104c6's near-edge
+search; 5a20e9e withdraws it) and `SafetyFactorSolver` (§6b; green since the compensated default, §6c). At
+61e5172 single fails main's fifteen less `SafetyFactorSolverDevice_cuda`,
+which passes here, plus `SafetyFactorSolver`; the full suite ran at
+8f80155 and the tests the axis order touches were rerun at 61e5172.
+
+**7. The tokamak** (`tokc.sh`, DIII-D filament, k = 2, one refinement):
+**the tip's `meq.nc` is not cb5e95f's to the bit**: ψ differs by 2.7e-15,
+6.8e-15 and 7.4e-15 at 1, 4 and 8 threads, ψ_ax in the 15th digit, both
+Newton runs converging in 2 steps (final residual 1.66e-15 against
+1.28e-15). At one thread b30e30b is cb5e95f's to the bit, e0104c6, 62c168a
+and the tip are each other's, and the tip with 2a's assembled first column
+switched back to the central difference is cb5e95f's to the bit: the
+change is the first step's column, exact where the difference was not, and
+nothing else of this measurement moves the tokamak. **It is the expected
+round-off change and accepted**: an exact column replaces a difference, so
+the bordered Newton's path, and the converged iterate within round-off,
+move with it. 870a465's threading and 5a20e9e's axis search
+leave it to the bit (the depth order measured in §6 moved it a further
+4.5e-15).
+
+**What this does not cover.** Single precision was not timed; its suites
+read as at 62c168a, where `SafetyFactorSolver`'s loop reads 1.446e-6
+against its 5e-7 bound since 2a returned (3.501e-7 without it) and
+`CutSourceJacobian`, `CutBorderJacobian`, `MirrorBoxCutRule` and
+`CutRuleMultiArc` fail as they did there. The ladder's orders on the
+mirrors themselves were not counted, only on the bump. No CUDA build was
+timed, and the device route's climbs run on the host. The timings are from
+a loaded machine.
+
 ### M-601
 
 **MC-8, MEQ'S HALF: THE ADAPTER (`meq.manta`) IS A FRESH SESSION TO THE BIT,

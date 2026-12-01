@@ -1010,7 +1010,10 @@ namespace meq
 		/// quadrature error's derivative (MEASUREMENTS.md M-572). The X-point's
 		/// patch takes the transport form either way.
 		bool ownDerivative = true;
-		/// THE RULE'S OWN DERIVATIVE SUMMED ONCE AN ITERATE: the field
+		/// THE RULE BUILT, AND ITS OWN DERIVATIVE SUMMED, ONCE AN ITERATE: each
+		/// cut element's rule is a function of its level set's Bernstein
+		/// coefficients alone, so the residual and every column at one
+		/// iterate read one construction (SourceIntegrator::builtRule()); the field
 		/// block's J^Gamma, both normalisation columns' edge parts and the
 		/// Jacobian-vector product's edge term read the residual's rule
 		/// motion on each cut element at one iterate, and a bordered solve
@@ -1073,20 +1076,61 @@ namespace meq
 		/*
 		 * THE RULE'S ORDERS, DEPTH AND TOLERANCE (EDGE-NEWTON-PLAN.md section
 		 * 4.5): every one a parameter, and unset means derived, each from the
-		 * source named. meq::cutRuleOptions() resolves them per element degree.
+		 * source named. meq::cutRuleOptions() resolves them per element degree;
+		 * the derivation from the accuracy target is CutRule.hpp's
+		 * (MEASUREMENTS.md M-599).
 		 */
 
-		/// m, the interface element's order. Derived: the uncut source rule's
-		/// degree 2k + extraOrder, the volume degree's own, so the interface
-		/// is resolved to the degree the volume rules integrate (6, 8, 10 at
-		/// k = 1, 2, 3). Fries & Omerovic's equal orders, m = k, leave R5 to
-		/// refine what the interface element does not resolve: 100 to 300
-		/// times the points, and CE-1's element check red (M-428).
+		/// The accuracy target the rule's quadrature answers to, [accuracy]
+		/// Target: R5's tolerance follows it (meq::cutInterfaceToleranceFor())
+		/// and the interface order the tolerance. Unset is
+		/// meq::defaultAccuracyTarget. A test that checks the rule or the
+		/// element Jacobian at round-off sets it tight: at about 3e-11 and
+		/// below the construction is M-429's, m = 2k + extraOrder and R5 at
+		/// its floor.
+		std::optional< double > accuracyTarget;
+		/// m, the interface element's order. Derived from R5's tolerance and
+		/// k (meq::cutInterfaceOrderFor()): 1 at k = 1, where the level set is
+		/// linear and the interface exact, and above it the order that reaches
+		/// the tolerance, between k and the uncut source rule's 2k +
+		/// extraOrder -- which it is wherever the tolerance is the precision's
+		/// floor, in single at every target (M-429, M-600). An order too low for
+		/// its tolerance refines every cut element (M-428's m = k at 1e-12:
+		/// 100 to 300 times the points), so a given order with no given
+		/// tolerance loosens R5 to what that order reaches
+		/// (meq::cutInterfaceToleranceReached()).
 		std::optional< int > interfaceOrder;
+		/**
+		 * THE ORDER LADDER, ELEMENT BY ELEMENT: each cut element's rule is built
+		 * at the lowest order from k up (1 at k = 1) whose interface element
+		 * meets R5's tolerance on that element without refining, and at the
+		 * derived order -- the guaranteed construction, refining where it must
+		 * -- where none below does. The tolerance is the derived one on every
+		 * rung, so each element's guarantee is unchanged; a gently curved edge
+		 * takes a low order and few points, a strongly curved one climbs. The
+		 * choice is a function of the element's Bernstein coefficients alone,
+		 * so it is deterministic, threads with the element loops and is cached
+		 * with the rule (SourceIntegrator::builtRule()). false is the fixed
+		 * derived order on every element; a given InterfaceOrder fixes it too,
+		 * and so does a derived tolerance at the precision's floor -- single
+		 * precision, or a target below about 2.8e-11 in double -- where a rung
+		 * would be certified to less than the target's share
+		 * (cutLadderOptions()).
+		 *
+		 * UNSET IS ON ON THE HOST AND OFF UNDER A DEVICE (cutLadderOrDefault()):
+		 * the device route builds the ladder's first rung only and hands every
+		 * element that climbs to the host, most of the cut elements on a
+		 * curved edge, until it climbs the orders itself (TODO, "The device
+		 * order ladder"). An explicit true is honoured under a Device too.
+		 */
+		std::optional< bool > orderLadder;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
-		/// rule's 2k + extraOrder (SourceIntegrator), so a cut element is
-		/// integrated to the degree its neighbours are.
+		/// rule's 2k + extraOrder (SourceIntegrator) through the order-m maps,
+		/// so a cut element is integrated to the degree its neighbours are,
+		/// and below meq::defaultAccuracyTarget also two more degrees a
+		/// decade on the nearly affine pieces (meq::cutVolumeDegreeFor()).
+		/// Given, it is the degree through the maps and nothing more.
 		std::optional< int > volumeDegree;
 		/// R3's subdivision depth. Derived from the working precision: the
 		/// deepest child whose area is still 16 epsilon of the element's, 24
@@ -1094,9 +1138,13 @@ namespace meq
 		std::optional< int > maximumDepth;
 		/// R5's tolerance on |psi_h - psi_b|/|grad psi_h| at the surface
 		/// rule's points, in the element's reference length; infinity
-		/// switches R5 off. Derived from the working precision:
-		/// max( 1e-12, 64 epsilon ), the floor M-424 reaches on every
-		/// configuration and M-425 reads as d eps/du on one element.
+		/// switches R5 off. Derived from the accuracy target,
+		/// cutQuadratureShare Target/( 2 sqrt( 2 ) ), so that a cut element's
+		/// integral is within the target's share of itself
+		/// (meq::cutInterfaceToleranceFor()), and no lower than the working
+		/// precision's floor, max( 1e-12, 64 epsilon ), the floor M-424
+		/// reaches on every configuration and M-425 reads as d eps/du on one
+		/// element.
 		std::optional< double > interfaceTolerance;
 		/// The X-point element's graded rule: how many times the
 		/// sub-triangles holding x_X are split four ways before the rule is
@@ -1293,6 +1341,23 @@ namespace meq
 	 * tolerances from CutRuleOptions::defaults().
 	 */
 	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/**
+	 * THE ORDER LADDER'S RUNGS (CutPlasmaEdge::orderLadder): cutRuleOptions()
+	 * at each interface order from k up to, not including, the derived one,
+	 * each at the derived R5 tolerance and depth and with the Gauss points
+	 * that integrate the same volume degree through its own order-m maps.
+	 * Empty where the ladder is off, where InterfaceOrder is given, at
+	 * k = 1, whose derived order is the first rung, and where the derived
+	 * tolerance is the precision's floor and not the target's share
+	 * (single precision; below a target of about 2.8e-11 in double).
+	 */
+	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
+	                                                                 int extraOrder );
+
+	/// CutPlasmaEdge::orderLadder, or its default where unset: on, and off
+	/// under an mfem::Device (DEVICE_MASK), whose route does not climb.
+	bool cutLadderOrDefault( CutPlasmaEdge const &settings );
 
 	/**
 	 * The polar rule's construction for an element of degree @a degree
@@ -1574,6 +1639,9 @@ namespace meq
 
 			/// The cut rule buildCutTables() built at degree @a degree, or null.
 			std::shared_ptr< CutRule< mfem::real_t > const > cutRuleOf( int degree ) const;
+			/// The order ladder's first rung at degree @a degree
+			/// (CutPlasmaEdge::orderLadder), or cutRuleOf() where it has none.
+			std::shared_ptr< CutRule< mfem::real_t > const > firstRungOf( int degree ) const;
 
 			/// buildConductorInterpolant()'s coefficients, element-contiguous
 			/// in each element's dof order; empty without the split.
@@ -1669,6 +1737,10 @@ namespace meq
 			/// How many ruleMotion() calls were answered from a shared sum
 			/// since sharing began. Not thread-safe; read between loops.
 			long residualMotionReuses() const;
+			/// How many cut rules were handed back rather than built since
+			/// sharing began (builtRule()). Not thread-safe; read between
+			/// loops.
+			long ruleReuses() const;
 
 			/**
 			 * THE CUT RULE'S CONSTRUCTION IN DOUBLE, in either build: the
@@ -1965,6 +2037,13 @@ namespace meq
 				/// Below double, the same construction in double, for the
 				/// rule's own derivative (ruleMotion()); null in double.
 				std::shared_ptr< CutRule< double > const > exact;
+				/// CutPlasmaEdge::orderLadder's rungs below `rule`, in
+				/// increasing order, each at `rule`'s tolerance; empty where the
+				/// ladder is off or `rule` is its first rung.
+				std::vector< std::shared_ptr< CutRule< mfem::real_t > const > > ladder;
+				/// Below double, each rung's construction in double; empty in
+				/// double.
+				std::vector< std::shared_ptr< CutRule< double > const > > ladderExact;
 			};
 			std::vector< CutTable > cutTables;
 
@@ -1981,6 +2060,35 @@ namespace meq
 			};
 			mutable std::vector< SharedMotion > sharedMotion;
 			bool sharingMotion = false;
+
+			/// The last rule each element built while sharing, and the
+			/// Bernstein coefficients it was built on: builtRule()'s.
+			struct SharedRule
+			{
+				bool valid = false;
+				bool motion = false;
+				std::vector< mfem::real_t > coefficients;
+				CutQuadrature< mfem::real_t > rule;
+				long reuses = 0;
+			};
+			mutable std::vector< SharedRule > sharedRules;
+
+			/// @a table's rungs, CutPlasmaEdge::orderLadder's (cutLadderOptions()).
+			void ladderOf( CutTable &table ) const;
+
+			/**
+			 * @a table's construction on @a coefficients -- the order ladder's
+			 * lowest rung that needs no interface refinement, else the derived
+			 * rule (CutPlasmaEdge::orderLadder) -- or, while sharing
+			 * (shareResidualMotion()), the rule this element last built on the
+			 * same coefficients to the bit: the construction is a function of
+			 * them and of whether the motion is asked for, and nothing else, so
+			 * the residual, the gradient, both normalisation columns and the
+			 * gauge columns at one iterate read one construction. A rule built
+			 * with its motion answers a call without, its motion dropped.
+			 */
+			CutClass builtRule( CutTable const &table, mfem::real_t const *coefficients, int element,
+			                    CutQuadrature< mfem::real_t > &out, bool motion ) const;
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
@@ -4794,6 +4902,11 @@ namespace meq
 			/// rule motion from one reader to the next at one iterate
 			/// (CutPlasmaEdge::shareRuleMotion): zero with it off.
 			long ruleMotionReuses() const;
+			/// How many times the last bordered solve handed a cut element's
+			/// rule from one pass to the next at one iterate rather than
+			/// building it again (CutPlasmaEdge::shareRuleMotion): zero with
+			/// it off.
+			long ruleReuses() const;
 
 			/// The X-point element's split the cut rule reads
 			/// (EDGE-NEWTON-PLAN.md section 1.6), as the bordered loop last
@@ -4826,6 +4939,10 @@ namespace meq
 			 */
 			long cutDeviceEvaluations() const;
 			long cutDeviceOverflows() const;
+			/// The cut elements the order ladder's first rung would refine on
+			/// the device route, built and climbed on the host
+			/// (DeviceCutRoute::climbTotal()).
+			long cutDeviceClimbs() const;
 			long cutHostClassified() const;
 			/// The most volume points one cut element's rule carried on the
 			/// device (DeviceCutRoute::largestPoints()).
@@ -6108,6 +6225,31 @@ namespace meq
 
 			/// setTraceRefinementCap().
 			int traceRefinementCap() const;
+
+			/**
+			 * PARDISO's OWN MKL THREADS for the trace factorisation and its
+			 * solves: 0, the default, for MKL's own setting, or a count.
+			 *
+			 * ONE IS THE REPRODUCIBLE CHOICE, AND THE DEFAULT IS NOT: a
+			 * threaded factorisation sums in an order that follows its
+			 * threads, so the same matrix factorises to different bits run to
+			 * run and thread count to thread count, and in single the q-driven
+			 * solve's answer moved by 1.2e-7 to 6.0e-7 at eight threads. At one
+			 * PARDISO thread a run is the same bits at 1, 4 and 8 threads
+			 * (MEASUREMENTS.md M-599), at about a second of nine on the DIII-D
+			 * filament case at k = 2, one refinement, four cores. A test that
+			 * compares runs across thread counts sets 1. PARDISO's own
+			 * reproducibility control, which would give both, is not exposed
+			 * by mfem::PardisoSolver (an upstream request). MKL's other domains,
+			 * and MEQ's own threads, are untouched. PARDISO only: the other
+			 * packages ignore it. Read by the next trace solver built.
+			 *
+			 * @throws std::invalid_argument for a negative count.
+			 */
+			void setTraceSolverThreads( int threads );
+
+			/// setTraceSolverThreads().
+			int traceSolverThreads() const;
 
 			/// Whether this build can honour a given choice. Lets a caller offer
 			/// only what is there instead of catching to find out.
@@ -9638,6 +9780,7 @@ namespace meq
 			std::unique_ptr<mfem::Solver> retainedTraceSolver;
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
+			int traceSolverThreadsValue = 0;
 
 			/// setBorderFolding(). On in both formats: one algorithm.
 			bool borderFoldingWanted = true;
@@ -9667,6 +9810,7 @@ namespace meq
 			/// multiArcEvaluations() and multiArcSeen().
 			int multiArcEvaluationCount = 0;
 			long ruleMotionReuseCount = 0;
+			long ruleReuseCount = 0;
 			/// The solve's sharing ended: its count read, the slots dropped.
 			void finishRuleMotionSharing();
 			std::vector< int > multiArcSeenValue;

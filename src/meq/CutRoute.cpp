@@ -39,13 +39,14 @@ namespace meq
 
 	bool DeviceCutRoute::prepare( mfem::FiniteElementSpace &potential, CutRule< mfem::real_t > const &rule,
 	                              std::vector< double > const &interpolant, int pointBoundIn,
-	                              CoordinateField *coordinates )
+	                              CoordinateField *coordinates, bool climb )
 	{
 		mfem::Mesh &mesh = *potential.GetMesh();
 		if ( ready && space == &potential && sequence == mesh.GetSequence() && bound == pointBoundIn
 		     && hostTables.degree == rule.degree() && hostTables.order == rule.tables().order
 		     && hostTables.gauss == rule.tables().gauss && hostTables.maximumDepth == rule.tables().maximumDepth
 		     && hostTables.interfaceTolerance == rule.tables().interfaceTolerance
+		     && hostTables.stopAtRefinement == ( climb ? 1 : 0 )
 		     && hasInterpolant == !interpolant.empty() )
 			return true;
 		ready = false;
@@ -89,6 +90,10 @@ namespace meq
 
 		// The rule's tables, one buffer, uploaded once.
 		hostTables = rule.tables();
+		// The order ladder's first rung: an element it would refine at the
+		// interface overflows to the host, which climbs (CutPlasmaEdge::
+		// orderLadder).
+		hostTables.stopAtRefinement = climb ? 1 : 0;
 		count = hostTables.count;
 		int const m = hostTables.order;
 		int const p = hostTables.gauss;
@@ -134,6 +139,7 @@ namespace meq
 			options.interfaceTolerance = static_cast< double >( from.interfaceTolerance );
 			motionRule = std::make_shared< CutRule< double > const >( rule.degree(), options );
 			motionHostTables = motionRule->tables();
+			motionHostTables.stopAtRefinement = hostTables.stopAtRefinement;
 			CutTables< double > const &d = motionHostTables;
 			std::vector< std::pair< double const *, int > > const motionParts = {
 				{ d.latticeInverse, count*count },
@@ -349,6 +355,7 @@ namespace meq
 		records.SetSize( std::max( 1, listed ) );
 		pointCounts.SetSize( std::max( 1, 3*listed ) );
 		overflows = 0;
+		climbs = 0;
 		motionDiffers = 0;
 		motionLocated = motionWanted && !hostTermsOnly;
 		CutMotionInputs motion{};
@@ -373,7 +380,7 @@ namespace meq
 		if ( listed > 0 && !hostTermsOnly
 		     && !cutLeavesKernel( tables, coefficients, deviceList, listed, capacity, bound, leaves, records,
 		                          pointCounts, overflows, largestHere, motionLocated ? &motion : nullptr,
-		                          motionDiffers ) )
+		                          motionDiffers, climbs ) )
 			return false;
 		largest = std::max( largest, largestHere );
 
@@ -392,7 +399,9 @@ namespace meq
 			if ( hostTermsOnly )
 				for ( int k = 0; k < listed; ++k )
 					overflowed.push_back( k );
-			else if ( overflows > 0 )
+			// Every element K3 flagged: past a bound, its construction in
+			// double apart, or the order ladder's climb.
+			else if ( overflows > 0 || motionDiffers > 0 || climbs > 0 )
 			{
 				countedHostRead( records, __LINE__ );
 				CutElementRecord const *const recordHost = records.HostRead();
@@ -409,6 +418,7 @@ namespace meq
 			hostSlots.SetSize( 0 );
 			std::vector< int > slots( overflowed.begin(), overflowed.end() );
 			overflowSum += overflows;
+			climbSum += climbs;
 
 			hostCut = 0;
 			std::vector< int > const &hostCandidates = hostClassified;
@@ -616,7 +626,7 @@ namespace meq
 
 	int DeviceCutRoute::deviceCount() const
 	{
-		return built - overflows;
+		return built - overflows - climbs - motionDiffers;
 	}
 
 	std::vector< int > const &DeviceCutRoute::hostElements() const
@@ -632,6 +642,16 @@ namespace meq
 	long DeviceCutRoute::overflowTotal() const
 	{
 		return overflowSum;
+	}
+
+	int DeviceCutRoute::climbCount() const
+	{
+		return climbs;
+	}
+
+	long DeviceCutRoute::climbTotal() const
+	{
+		return climbSum;
 	}
 
 	int DeviceCutRoute::hostClassifiedCount() const

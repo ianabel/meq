@@ -7,6 +7,51 @@ is known and the open questions are named.
 
 
 ================================================================================
+The q-driven loop in single: the misses its own floor leaves
+Raised 2026-12-01 (MEASUREMENTS.md M-600), known; the test passes.
+================================================================================
+
+  WHAT IS DECIDED AND BUILT. The q-driven solve takes the compensated
+  residual and assembly by default in single (SafetyFactorEquilibrium::
+  compensatedByDefault(), [solver] CompensatedResidual and
+  CompensatedAssembly absent), the user's decision; false turns either off.
+  SafetyFactorSolver's round trip then reads 4.03e-7 against 5e-7, green.
+  WHAT MISSES. The same loop started from g^2 x f instead of 1.96, fifteen
+  starts f from 1.5 to 3.0, recovers g^2 under 5e-7 from eight. The misses:
+  f = 1.85 7.5e-7, 1.90 6.6e-7, 2.10 5.8e-7, 1.5 5.5e-7, and f = 1.7
+  2.9e-6, 3.0 2.3e-6, 1.80 6.3e-6, the last three ending after 3 to 5
+  iterations at a misfit of 2.8e-6 to 1.7e-5 ("the removable residual is at
+  the threshold", 1.80 "at the measured noise").
+  THE HYPOTHESIS, NOT YET MEASURED. The loop's own floor,
+  SafetyFactorSystem::floor(), 8 eps_solve on a q row, stops it; the
+  compensated residual and assembly lower the equilibria's round-off but
+  not that floor, which is set from the working precision's epsilon, so
+  the loop stops where the uncompensated equilibria's noise would have
+  been. To check: the removable residual against the floor at each miss's
+  stop, and the floor from the compensated equilibria's measured noise
+  (QDrivenScalePin's nine-draw spread is the instrument) rather than eps.
+
+================================================================================
+The device order ladder
+Raised 2026-12-01 (MEASUREMENTS.md M-600); the default decided by the user.
+================================================================================
+
+  WHAT IS BUILT. The cut rule's order ladder (CutPlasmaEdge::orderLadder,
+  [discretisation.cut] OrderLadder) builds each cut element at the lowest
+  interface order from k up that meets R5's tolerance unrefined. On the
+  host it takes k = 2 mirrors 1.2 to 1.5 times faster. meq::DeviceCutRoute
+  builds the first rung only: an element that rung would refine stops as
+  cutOverflowClimb and the host builds and climbs it. On M-425's bump at R5
+  = 1e-5 that is 19 to 31 of 31 to 36 cut elements at k = 2 and 3, so a
+  device run with the ladder builds most of its cut rules on the host.
+  WHAT IS DECIDED. Unset, OrderLadder is false under a Device
+  (cutLadderOrDefault()); an explicit true is honoured there.
+  WHAT IS OWED. The device's own climb: the route's tables one set per
+  rung, an element's rung recorded in its K3 record, the expansion and the
+  construction in double reading the element's rung's tables. Then the
+  default under a Device becomes the host's.
+
+================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
 cut rule and the extraction are most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,

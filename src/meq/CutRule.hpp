@@ -167,6 +167,10 @@ namespace meq
 		/// borders' edge parts read the jump and the sign of the label that
 		/// cuts the element.
 		int levelSet = 0;
+		/// The interface order m of the construction that built the rules;
+		/// meq::SourceIntegrator sets it, where its order ladder chose among
+		/// several (CutPlasmaEdge::orderLadder). Zero where nobody did.
+		int interfaceOrder = 0;
 		/**
 		 * THE RULE'S OWN DERIVATIVE, where build() was asked for it
 		 * (EDGE-NEWTON-PLAN.md section 1.4): motionCount is then the
@@ -230,6 +234,95 @@ namespace meq
 	 */
 	int cutGaussPoints( int volumeDegree, int interfaceOrder );
 
+	/*
+	 * THE CONSTRUCTION FROM AN ACCURACY TARGET (MEASUREMENTS.md M-599): R5's
+	 * tolerance from the target, and the interface order from the tolerance
+	 * and the level set's degree, so that a cut element's quadrature error
+	 * sits under the target's share and R5 has little to refine.
+	 *
+	 * THE TOLERANCE. R5 holds the interface element within tau of the level
+	 * set, in the element's reference length, at its surface points. The
+	 * area it can mislay is then at most tau times the interface's length,
+	 * at most sqrt( 2 ) in the reference triangle, against the triangle's
+	 * 1/2, and the integrand jumps across it by at most [F], which at
+	 * j = 0 is of the size of F itself: the element's integral is off by at
+	 * most 2 sqrt( 2 ) tau of its own size. A source perturbation of relative
+	 * size e on the cut elements alone moves psi by at most e of its span
+	 * (the operator's inverse is positive), so asking e <= share Target of
+	 * every cut element gives tau = share Target/( 2 sqrt( 2 ) ), the share
+	 * the quadrature takes of the target, cutQuadratureShare, the rest being
+	 * the discretisation's. Floored at R5's own floor, max( 1e-12, 64 eps ),
+	 * below which it refines round-off.
+	 *
+	 * THE ORDER. At k = 1 the level set is linear and the interface a chord,
+	 * which m = 1 reproduces exactly at any tolerance. Above, an order-m
+	 * interface element's distance from a smooth curve falls geometrically
+	 * in m, as r^m with r ~ kappa L/4 for a curve of reference curvature
+	 * kappa over a chord L, so the digits it reaches are proportional to m.
+	 * The constant is M-429's: m = 2k + extraOrder (the uncut source rule's
+	 * degree, @a referenceOrder) holds CE-1's element check at round-off
+	 * with R5 at 1e-12, cutReferenceTolerance, refining on few elements.
+	 * So m = ceil( referenceOrder log( tau )/log( 1e-12 ) ), at least k and
+	 * at most referenceOrder: R5 then refines what an unusually curved
+	 * element needs and no more, where an order too low for its tolerance
+	 * refines every cut element many times over (M-428's m = k at 1e-12:
+	 * 100 to 300 times the points). Where R5's floor binds -- single
+	 * precision at every target, double below about 2.8e-11 -- m is the
+	 * reference order itself, whose interface element sits far under any
+	 * working floor: from the floor, single took m = 4 at k = 2, and m = 6
+	 * from the unfloored share, and CutRuleMultiArc's refined solve crawled
+	 * 20 steps and failed at both; at the reference 8 it converges in 8
+	 * steps (M-600). In double the rule only names what the formula gives
+	 * there anyway.
+	 *
+	 * THE VOLUME RULES. Through the sub-elements' order-m maps they
+	 * integrate the uncut source rule's degree, 2k + extraOrder, exactly
+	 * where the interface element is exact, cutGaussPoints( 2k + extraOrder,
+	 * m ) a direction: a cut element is integrated as its neighbours are. A
+	 * target tighter than MEQ's default asks more of them than the
+	 * neighbours give, the integrand not being a polynomial: on the pieces,
+	 * nearly affine, they integrate degree q_T = 2k + extraOrder + 2 per
+	 * decade the target lies below meq::defaultAccuracyTarget
+	 * (cutVolumeDegreeFor()), cutGaussPoints( q_T, 1 ) a direction, where that
+	 * is more. A Gauss rule's error on an analytic integrand falls
+	 * geometrically in its degree; on CE-1's fixture at k = 1, m = 1 it
+	 * falls 1.6 decades a degree (3.8e-9, 2.5e-12, 1.5e-15 at degrees 6, 8,
+	 * 10, M-599), so two degrees a decade is a margin of three. At the
+	 * default target and above the volume rules are the neighbours': 4
+	 * points a direction at k = 1, against 24 when m was 2k + 4.
+	 */
+
+	/// The share of the accuracy target the cut rule's quadrature takes.
+	inline constexpr double cutQuadratureShare = 0.1;
+
+	/// R5's tolerance at which the reference construction, m = 2k + extraOrder,
+	/// was measured (MEASUREMENTS.md M-429).
+	inline constexpr double cutReferenceTolerance = 1.0e-12;
+
+	/// R5's tolerance for @a target: share target/( 2 sqrt( 2 ) ), not below
+	/// @a floor. @throws std::invalid_argument unless target is in ( 0, 1 ).
+	double cutInterfaceToleranceFor( double target, double floor );
+
+	/// The interface order m that reaches @a tolerance on a degree-@a degree
+	/// level set: 1 at degree 1, ceil( referenceOrder log( tau )/log( 1e-12 ) )
+	/// in [ degree, referenceOrder ] above. @throws std::invalid_argument for
+	/// a degree below 1, a reference order below the degree or a tolerance
+	/// that is not positive.
+	int cutInterfaceOrderFor( int degree, double tolerance, int referenceOrder );
+
+	/// The degree the volume rules integrate on a cut element's nearly affine
+	/// pieces at @a target: @a uncutDegree at meq::defaultAccuracyTarget and
+	/// above, and two more for each decade, or part of one, below it.
+	/// @throws std::invalid_argument unless target is in ( 0, 1 ).
+	int cutVolumeDegreeFor( int uncutDegree, double target );
+
+	/// The tolerance an order-@a interfaceOrder interface element reaches on a
+	/// degree-@a degree level set under the same model: zero at degree 1,
+	/// 1e-12^( m/referenceOrder ) above. What R5's tolerance follows when the
+	/// order is given and the tolerance is not, so that a low order is not
+	/// held to a tolerance it reaches only by refining every element.
+	double cutInterfaceToleranceReached( int degree, int interfaceOrder, int referenceOrder );
+
 	/**
 	 * THE CONSTRUCTION'S FIXED TABLES AND PARAMETERS AS PLAIN POINTERS: what
 	 * meq::CutRule::tables() hands out and what EDGE-NEWTON-PLAN.md section
@@ -254,6 +347,10 @@ namespace meq
 		Real chordFloor;              ///< R1
 		Real interfaceTolerance;      ///< R5
 		int checkInterface;           ///< whether R5's tolerance is finite
+		/// Non-zero: an interface refinement stops the device construction as
+		/// overflow, the element then the host's (CutRule::buildUnrefined());
+		/// the order ladder's first rung on the device route. tables() sets 0.
+		int stopAtRefinement;
 		Real const *latticeInverse;   ///< count x count
 		Real const *curveValue;       ///< p x ( m + 1 )
 		Real const *curveDerivative;  ///< p x ( m + 1 )
@@ -310,6 +407,13 @@ namespace meq
 			/// @a motion, the rules' own derivative too
 			/// (CutQuadrature::motionCount).
 			CutClass build( Real const *coefficients, CutQuadrature< Real > &out, bool motion = false ) const;
+
+			/// build(), where no child needs R5 (or a Jacobian) to refine it:
+			/// true and the rules, or false as soon as one child does, the
+			/// rules then incomplete. The order ladder's trial
+			/// (meq::CutPlasmaEdge::orderLadder): a construction that would
+			/// subdivide at the interface is abandoned there, not finished.
+			bool buildUnrefined( Real const *coefficients, CutQuadrature< Real > &out, bool motion = false ) const;
 
 			/// The fixed tables and parameters, as host pointers into this
 			/// rule: what the device's construction reads (CutTables).
@@ -368,7 +472,7 @@ namespace meq
 			std::vector< Real > fullA;            // the collapsed rule on the triangle
 			std::vector< Real > fullB;
 
-			CutClass run( Real const *coefficients, CutQuadrature< Real > *out ) const;
+			CutClass run( Real const *coefficients, CutQuadrature< Real > *out, bool stopAtRefinement = false ) const;
 			/// R1 on one child's coefficients, @a snap the root's corner snap.
 			void snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const;
 			void childCoefficients( Real const *root, Child const &child, Real *into ) const;

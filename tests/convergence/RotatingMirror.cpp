@@ -3558,7 +3558,11 @@ namespace
 		std::size_t const from = text.find( "\n[source]\n" );
 		std::size_t const to = text.find( "\n[boundary]\n" );
 		BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+		// The cut rule's order ladder named on both arms: unset it is on under
+		// --device cpu and off under cuda (cutLadderOrDefault()), and the two
+		// arms are compared dof for dof.
 		text.replace( from + 1, to - from,
+			"[discretisation.cut]\nOrderLadder = false\n\n"
 			"[source]\nType = \"mhd\"\nPPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
 			+ meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
@@ -3704,8 +3708,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
  * per-label edges in K4, the doubly cut element asked of the device, the
  * fitted throat by element tag -- where the host takes the integrator's
  * element loop (EDGE-NEWTON-PLAN.md CE-6). The driver prints the route's host
- * share, which is asserted zero here: no K3 overflow and no X-point patch on
- * a mirror.
+ * share, which is asserted zero here but for the order ladder's climbs (the
+ * elements its first rung would refine, which the host builds): no K3
+ * overflow and no X-point patch on a mirror.
  */
 BOOST_AUTO_TEST_CASE( theMhdBoxOnTheCutRuleOnTheCardIsTheHosts )
 {
@@ -3724,8 +3729,9 @@ BOOST_AUTO_TEST_CASE( theMhdBoxOnTheCutRuleOnTheCardIsTheHosts )
 	theCardIsTheHosts( "THE MHD BOX ON THE CUT RULE", host, card );
 	BOOST_TEST( says( card.log, "MEQ: the cut rule on the device: " ),
 	            "the card's run did not take the cut rule's device route:\n" << card.log );
-	BOOST_TEST( says( card.log, " 0 cut-element builds on the host past K3's bound, 0 on the X-point's patch" ),
-	            "the card built cut elements on the host:\n" << card.log );
+	BOOST_TEST( says( card.log, " 0 cut-element builds on the host past K3's bound," ),
+	            "the card built cut elements on the host past K3's bound:\n" << card.log );
+	BOOST_TEST( says( card.log, " 0 on the X-point's patch" ), "the card built a patch on the host:\n" << card.log );
 #endif
 }
 

@@ -468,15 +468,34 @@ namespace meq
 		// derived. The driver hands them to GradShafranovSolver::
 		// setCutPlasmaEdge() beside CutRule, which says whether the rule is
 		// on: they move the answer only where it is.
-		//   InterfaceOrder     m, >= 1; derived 2k + the source rule's extra
-		//                      order, the volume degree's
+		//   InterfaceOrder     m, >= 1; derived from InterfaceTolerance and k:
+		//                      1 at k = 1, and above it the order that
+		//                      reaches the tolerance, from k up to 2k + the
+		//                      source rule's extra order, which it is where
+		//                      the tolerance is the precision's floor (single)
 		//   VolumeDegree       the volume rules' exactness degree, >= 0;
-		//                      derived 2k + the source rule's extra order
+		//                      derived 2k + the source rule's extra order,
+		//                      and below the default target two more a
+		//                      decade on the nearly affine pieces
 		//   MaximumDepth       the subdivision depth, >= 0; derived from the
 		//                      precision, 24 in double and 9 in single
 		//   InterfaceTolerance R5's, in reference length, > 0 (inf is R5
-		//                      off); derived max( 1e-12, 64 epsilon )
+		//                      off); derived from [accuracy] Target,
+		//                      Target/( 20 sqrt( 2 ) ), no lower than
+		//                      max( 1e-12, 64 epsilon ); with InterfaceOrder
+		//                      given and this not, what that order reaches
+		//   OrderLadder        true: each cut element takes the lowest order
+		//                      from k up that meets InterfaceTolerance
+		//                      unrefined, the derived order where none
+		//                      does; false: the derived order everywhere;
+		//                      absent: true on the host and false under a
+		//                      Device, whose route does not climb yet.
+		//                      A given InterfaceOrder fixes the order, and
+		//                      so does R5 at the precision's floor (single;
+		//                      a target below ~2.8e-11 in double).
+		// (CutRule.hpp, MEASUREMENTS.md M-599, M-600.)
 		std::optional< int > cutInterfaceOrder;
+		std::optional< bool > cutOrderLadder;
 		std::optional< int > cutVolumeDegree;
 		std::optional< int > cutMaximumDepth;
 		std::optional< double > cutInterfaceTolerance;
@@ -1605,8 +1624,11 @@ namespace meq
 		// costs, and where both settings converge it moves the answer only
 		// at round-off level. Refused until MFEM's SetCompensatedResidual()
 		// is in the install (meq::GradShafranovSolver::
-		// compensatedResidualAvailable()).
-		bool compensatedResidual = false;
+		// compensatedResidualAvailable()). Absent, it is on for the q-driven
+		// solve in single precision where the install has it, and off
+		// otherwise (meq::SafetyFactorEquilibrium::Options); false turns it
+		// off there too.
+		std::optional<bool> compensatedResidual;
 
 		// [solver] CompensatedAssembly -- MFEM's B ( psi, div v ) and C
 		// < psihat, v.n > built from bases, exact monomial integrals and exact
@@ -1615,8 +1637,9 @@ namespace meq
 		// sibling of CompensatedResidual rather than the same key: it acts
 		// once per assembly, not per residual, it has its own coverage
 		// (CanCompensateAssembly()), and the two are measured apart
-		// (MEASUREMENTS.md M-547, M-552).
-		bool compensatedAssembly = false;
+		// (MEASUREMENTS.md M-547, M-552). Absent, on for the q-driven solve
+		// in single, as CompensatedResidual.
+		std::optional<bool> compensatedAssembly;
 
 	// [solver] LocalFactorMode -- how the element-local blocks are factored.
 	//
@@ -1645,6 +1668,12 @@ namespace meq
 		// MKL threads are spendable under the threaded assembly above, the two
 		// responding to MKL_NUM_THREADS in OPPOSITE directions.
 		TraceSolverType traceSolver = TraceSolverType::Pardiso;
+
+		// TraceSolverThreads: PARDISO's own MKL threads, 0 by default for MKL's
+		// own setting, faster on a large trace and not reproducible run to
+		// run; 1 makes a run the same bits at every thread count
+		// (GradShafranovSolver::setTraceSolverThreads()).
+		int traceSolverThreads = 0;
 
 		// Whether the file SAID "threaded" or "pardiso" or merely inherited
 		// them, and the two must behave differently on a build that lacks the

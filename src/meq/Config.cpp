@@ -2389,7 +2389,10 @@ namespace meq
 			// build at this degree -- are the solver's to refuse, with its
 			// message.
 			Table cut( discretisation, "cut", sourceName, false );
-			cut.rejectUnknownKeys( { "InterfaceOrder", "VolumeDegree", "MaximumDepth", "InterfaceTolerance" } );
+			cut.rejectUnknownKeys( { "InterfaceOrder", "VolumeDegree", "MaximumDepth", "InterfaceTolerance",
+			                         "OrderLadder" } );
+			if ( cut.has( "OrderLadder" ) )
+				discretisationOptions.cutOrderLadder = cut.getBooleanOr( "OrderLadder", true );
 			if ( cut.has( "InterfaceOrder" ) )
 			{
 				discretisationOptions.cutInterfaceOrder = cut.getInteger( "InterfaceOrder" );
@@ -2791,15 +2794,17 @@ namespace meq
 			                            "NewtonMaxIterations", "NewtonRelativeTolerance", "NewtonAbsoluteTolerance",
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
-			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver",
+			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverThreads",
 			                            "LinearMaxIterations", "LinearTolerance",
 			                            "CompensatedResidual", "CompensatedAssembly" } );
 
 			solverOptions.newtonMaxIterations = solver.getIntegerOr( "NewtonMaxIterations", solverOptions.newtonMaxIterations );
 			solverOptions.newtonRelativeTolerance = solver.getFloatOr( "NewtonRelativeTolerance", solverOptions.newtonRelativeTolerance );
 			solverOptions.newtonAbsoluteTolerance = solver.getFloatOr( "NewtonAbsoluteTolerance", solverOptions.newtonAbsoluteTolerance );
-			solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
-			solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
+			if ( solver.has( "CompensatedResidual" ) )
+				solverOptions.compensatedResidual = solver.getBooleanOr( "CompensatedResidual", false );
+			if ( solver.has( "CompensatedAssembly" ) )
+				solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
 			refuseIterativeSolverKeys( solver );
 
 			// PlasmaSupportSweeps -- the support's own outer loop. See
@@ -3013,6 +3018,11 @@ namespace meq
 					solver.fail( "TraceSolver", "must be one of umfpack, pardiso, cudss, "
 					             "but is \"" + trace + "\"" );
 			}
+			solverOptions.traceSolverThreads = solver.getIntegerOr( "TraceSolverThreads",
+			                                                        solverOptions.traceSolverThreads );
+			if ( solverOptions.traceSolverThreads < 0 )
+				solver.fail( "TraceSolverThreads", "is PARDISO's own thread count, or 0 for MKL's setting, and "
+				             "cannot be negative" );
 
 			if ( solverOptions.newtonMaxIterations < 1 )
 				solver.fail( "NewtonMaxIterations", "must be at least 1" );

@@ -40,6 +40,7 @@
 #include <utility>
 #include <vector>
 
+#include "meq/Accuracy.hpp"
 #include "meq/CutRule.hpp"
 
 using meq::CutClass;
@@ -1022,6 +1023,56 @@ BOOST_AUTO_TEST_CASE( aFoldedSubElementIsRefined )
 		}
 }
 
+/// THE ORDER LADDER'S TRIAL (CutRule::buildUnrefined(),
+/// meq::CutPlasmaEdge::orderLadder): where build() refines nothing at the
+/// interface, the trial is true and its rules are build()'s to the bit; where
+/// build() refines, the trial is false, having stopped at the first child R5
+/// sent back. On discs of falling radius through the triangle, at m = 2 and
+/// R5 at 1e-6 (or its floor, where that is above), which the flattest meets
+/// unrefined and the tightest does not.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theTrialIsBuildWhereNothingRefinesAndStopsWhereItWould, Real, Scalars )
+{
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.interfaceOrder = 2;
+	options.gaussPoints = meq::cutGaussPoints( 8, 2 );
+	options.interfaceTolerance = std::max( options.interfaceTolerance, Real( 1e-6 ) );
+	CutRule< Real > const rule( 2, options );
+	int unrefined = 0;
+	int refined = 0;
+	for ( double radius : { 1e4, 40.0, 8.0, 2.0, 0.6, 0.35 } )
+	{
+		// Centred below and left, so that the arc crosses the triangle.
+		Disc const disc{ 0.3 - radius/std::sqrt( 2.0 ), 0.3 - radius/std::sqrt( 2.0 ), radius };
+		std::vector< Real > const c = coefficientsOf< Real >( rule, levelSetOf( disc ) );
+		CutQuadrature< Real > whole;
+		CutQuadrature< Real > trial;
+		BOOST_TEST_REQUIRE( ( rule.build( c.data(), whole ) == CutClass::Cut ) );
+		bool const passed = rule.buildUnrefined( c.data(), trial );
+		BOOST_TEST( passed == ( whole.counts.interfaceRefinements == 0 ), "radius " << radius );
+		if ( passed )
+		{
+			++unrefined;
+			BOOST_TEST_REQUIRE( trial.inside.size() == whole.inside.size() );
+			BOOST_TEST_REQUIRE( trial.outside.size() == whole.outside.size() );
+			BOOST_TEST_REQUIRE( trial.surface.size() == whole.surface.size() );
+			bool same = trial.classification == whole.classification;
+			for ( std::size_t i = 0; i < whole.inside.size(); ++i )
+				same = same && trial.inside[ i ].x == whole.inside[ i ].x && trial.inside[ i ].y == whole.inside[ i ].y
+				       && trial.inside[ i ].weight == whole.inside[ i ].weight;
+			for ( std::size_t i = 0; i < whole.outside.size(); ++i )
+				same = same && trial.outside[ i ].weight == whole.outside[ i ].weight;
+			BOOST_TEST( same, "radius " << radius );
+		}
+		else
+		{
+			++refined;
+			BOOST_TEST( trial.counts.interfaceRefinements == 1, "the trial did not stop at the first" );
+		}
+	}
+	BOOST_TEST( unrefined > 0, "no disc was flat enough: the trial's pass is untested" );
+	BOOST_TEST( refined > 0, "no disc was curved enough: the trial's stop is untested" );
+}
+
 /// THE DEPTH CAP stops an exact tangency, and the recursion follows the
 /// tangency only, so the work grows with the cap and not as 4^depth.
 BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, Real, Scalars )
@@ -1305,4 +1356,64 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theLargestStepFallsAsTheSlideIsRefined, Real, Sca
 	for ( std::size_t k = 0; k + 1 < steps.size(); ++k )
 		BOOST_TEST( steps[ k + 1 ] < 0.6*steps[ k ], "the step held at " << steps[ k + 1 ] << " from " << steps[ k ] );
 	BOOST_TEST( worstExcess < 200.0*eps, "beyond what R5 and the cap allow by " << worstExcess );
+}
+
+/*
+ * THE CONSTRUCTION FROM AN ACCURACY TARGET (CutRule.hpp, MEASUREMENTS.md
+ * M-599): R5's tolerance the target's share over 2 sqrt( 2 ), above the
+ * floor; the order 1 at degree 1 and, above, proportional to the digits of
+ * the tolerance, M-429's 2k + extraOrder at 1e-12, never below the degree;
+ * and the tolerance an order reaches the inverse, so the two move together.
+ */
+BOOST_AUTO_TEST_CASE( theConstructionFollowsTheAccuracyTarget )
+{
+	double const share = meq::cutQuadratureShare;
+	BOOST_TEST( meq::cutInterfaceToleranceFor( 5e-7, 1e-12 ) == share*5e-7/( 2.0*std::sqrt( 2.0 ) ),
+	            boost::test_tools::tolerance( 1e-14 ) );
+	BOOST_TEST( meq::cutInterfaceToleranceFor( 1e-13, 1e-12 ) == 1e-12 );
+	BOOST_CHECK_THROW( meq::cutInterfaceToleranceFor( 0.0, 1e-12 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::cutInterfaceToleranceFor( 1.0, 1e-12 ), std::invalid_argument );
+	for ( double tolerance : { 1e-12, 1e-9, 1e-6, 1e-3, 1e-1 } )
+		BOOST_TEST( meq::cutInterfaceOrderFor( 1, tolerance, 6 ) == 1 );
+	for ( int k : { 2, 3, 4 } )
+	{
+		int const reference = 2*k + 4;
+		BOOST_TEST( meq::cutInterfaceOrderFor( k, 1e-12, reference ) == reference );
+		BOOST_TEST( meq::cutInterfaceOrderFor( k, 1e-14, reference ) == reference );
+		BOOST_TEST( meq::cutInterfaceOrderFor( k, 0.5, reference ) == k );
+		int previous = reference;
+		for ( double tolerance : { 1e-11, 1e-9, 1e-7, 1e-5, 1e-3 } )
+		{
+			int const order = meq::cutInterfaceOrderFor( k, tolerance, reference );
+			BOOST_TEST( order <= previous );
+			BOOST_TEST( order >= k );
+			// The order reaches the tolerance it was chosen for, and one less
+			// does not, unless the degree's floor holds it up.
+			BOOST_TEST( meq::cutInterfaceToleranceReached( k, order, reference ) <= tolerance*( 1.0 + 1e-12 ) );
+			if ( order > k )
+				BOOST_TEST( meq::cutInterfaceToleranceReached( k, order - 1, reference ) > tolerance );
+			previous = order;
+		}
+		// The order that reaches a tolerance is the order derived from it.
+		for ( int m = k; m <= reference; ++m )
+			BOOST_TEST( meq::cutInterfaceOrderFor( k, meq::cutInterfaceToleranceReached( k, m, reference ), reference )
+			            == m );
+	}
+	BOOST_TEST( meq::cutInterfaceToleranceReached( 1, 1, 6 ) == 0.0 );
+	BOOST_CHECK_THROW( meq::cutInterfaceOrderFor( 0, 1e-6, 6 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::cutInterfaceOrderFor( 3, 1e-6, 2 ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::cutInterfaceOrderFor( 2, 0.0, 8 ), std::invalid_argument );
+}
+
+/// The volume rules' degree on a cut element's pieces: the neighbours' at
+/// MEQ's default target and above, two more a decade below it.
+BOOST_AUTO_TEST_CASE( theVolumeDegreeFollowsATightTarget )
+{
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, meq::defaultAccuracyTarget ) == 6 );
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, 1e-3 ) == 6 );
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, 1e-7 ) == 8 );
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, 5e-8 ) == 8 );
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, 4.9e-8 ) == 10 );
+	BOOST_TEST( meq::cutVolumeDegreeFor( 6, 1e-12 ) == 18 );
+	BOOST_CHECK_THROW( meq::cutVolumeDegreeFor( 6, 0.0 ), std::invalid_argument );
 }

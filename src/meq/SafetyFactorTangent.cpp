@@ -4,6 +4,7 @@
 #include <functional>
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 #include "meq/ConductorField.hpp"
 #include "meq/ContinuousField.hpp"
@@ -182,6 +183,19 @@ namespace meq
 		if ( ( options.gammaHMarker == nullptr ) != ( options.path == nullptr ) )
 			throw std::invalid_argument( "meq::SafetyFactorEquilibrium: the band needs both its "
 			                             "Gamma_h marker and its transfer path" );
+		// Each set where asked, or where its default is on; the solver as it
+		// is otherwise.
+		if ( options.compensatedResidual
+		     || compensatedByDefault( GradShafranovSolver::compensatedResidualAvailable() ) )
+			solver.setCompensatedResidual( options.compensatedResidual.value_or( true ) );
+		if ( options.compensatedAssembly
+		     || compensatedByDefault( GradShafranovSolver::compensatedAssemblyAvailable() ) )
+			solver.setCompensatedAssembly( options.compensatedAssembly.value_or( true ) );
+	}
+
+	bool SafetyFactorEquilibrium::compensatedByDefault( bool available )
+	{
+		return available && std::is_same_v<mfem::real_t, float>;
 	}
 
 	std::vector<double> SafetyFactorEquilibrium::labels() const

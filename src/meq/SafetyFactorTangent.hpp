@@ -4,6 +4,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -147,7 +148,26 @@ namespace meq
 
 				/// The solve, which may throw; solver.solve() when empty.
 				std::function<void()> solve;
+
+				/**
+				 * THE SOLVER'S COMPENSATED RESIDUAL AND ASSEMBLY
+				 * (GradShafranovSolver::setCompensatedResidual(),
+				 * setCompensatedAssembly()), set on it by the constructor.
+				 * Unset, each is compensatedByDefault(): on in single precision
+				 * where the install has it, the solver left as it is otherwise.
+				 * In single every equilibrium stops at the round-off gate and
+				 * the loop's conditioning, about 3e-5, amplifies that floor into
+				 * g^2: without them SafetyFactorSolver's round trip reads 1.2e-6
+				 * against 5e-7, with them 4.0e-7 (MEASUREMENTS.md M-600).
+				 */
+				std::optional<bool> compensatedResidual;
+				std::optional<bool> compensatedAssembly;
 			};
+
+			/// The q-driven solve's compensation where unset: on in single
+			/// precision, given that the install has it (@a available), and
+			/// off in double.
+			static bool compensatedByDefault( bool available );
 
 			/// Borrows both; @a source is the solver's plasma source.
 			SafetyFactorEquilibrium( GradShafranovSolver &solver, NormalisedMHDSource &source,

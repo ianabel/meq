@@ -356,6 +356,12 @@ namespace meq
 	 * @param angularCells  cells across `theta`; also sets the ring width.
 	 * @param radiusRatio   how far out the fill may go, as `rho/rhoGamma`. A
 	 *                component reaching it is reported unbounded.
+	 * @param threaded      evaluate each level of the fill's cells on OpenMP's
+	 *                threads, where the build has them: the result is the
+	 *                serial fill's to the bit either way. The caller says
+	 *                whether its @a psi and @a source may be called
+	 *                concurrently (meq::hostLoopsAreSafe() for MEQ's), since
+	 *                this file does not see MFEM.
 	 * @throws std::invalid_argument if @a angularCells is below 4 or
 	 *         @a radiusRatio is not above 1.
 	 */
@@ -376,11 +382,15 @@ namespace meq
 		bool finite = true;
 	};
 
+	/// exteriorSupportIntegral()'s default reach, `rho/rhoGamma`.
+	constexpr double exteriorSupportRadiusRatio = 1.0e3;
+
 	ExteriorSupportIntegral exteriorSupportIntegral(
 		ExteriorDtN const &exterior,
 		std::function<double( double, double )> const &psi,
 		std::function<double( double, double, double )> const &source,
-		int angularCells = 512, double radiusRatio = 1.0e3 );
+		int angularCells = 512, double radiusRatio = exteriorSupportRadiusRatio,
+		bool threaded = false );
 
 }
 

@@ -921,7 +921,7 @@ interface, and the check sees both:
   element at `k = 3` with R5 at `1e-12`, against 3e-11 at `64 ε`, which costs
   twice the points. In single, at `m = k`, it is 4.2e-04 and 3.8e-04 at
   `k = 2, 3`, above a plain difference's 2.4e-04
-  (→ **[M-428](MEASUREMENTS.md#m-428)**); at the derived `m = 2k + 4`,
+  (→ **[M-428](MEASUREMENTS.md#m-428)**); at the tight target's `m = 2k + 4`,
   4.6e-05 to 6.5e-05 at `k = 1, 2, 3` with each cut element's sums
   compensated, flat in the Gauss count and, where the interface element is
   exact, in R5's tolerance, and above the uncut elements' floor of 1.3e-05
@@ -939,7 +939,7 @@ interface, and the check sees both:
 * **The volume rules' quadrature error**, at `j ≥ 1`, where the integrand is
   smooth across the edge and the points move with it: at `m = k`, `k = 1`'s
   four points a direction read 3.4e-08 at `j = 2`, above the check's 1e-08.
-  At the derived construction the volume degree is integrated through the
+  At M-429's construction the volume degree is integrated through the
   order-`(2k + 4)` maps, 24 points a direction at `k = 1`, and reads 5.2e-12.
   **A cut element's points move with the cut, so its quadrature error is in
   the Jacobian**, where an uncut neighbour's is not.
@@ -955,17 +955,20 @@ resolution limit:
 | **R2. A closed curve inside one element, or an edge cut twice.** Invisible to vertex and edge tests, and to fifteen interior samples at 1.35e-03 | **a sign certificate, not samples.** The element's polynomial in Bernstein form — its values at the degree-`k` lattice through a fixed `( k+1 )( k+2 )/2` square transform — is one-signed if its coefficients are (the convex hull property). A child the construction accepts is **certified valid**: its corners split one against two, each edge at the lone corner has exactly one sign change in its edge coefficients and the third edge none (Descartes' rule in Bernstein form), and the derivative along the chord's normal is one-signed, so every search line meets the zero set once and the zero set is one curve. Anything else is subdivided by blossoming (Reuter et al., `refs/Refs.md`). The derivative test is what sees a closed curve beside a cut whose corners and edges are clean |
 | **R3. Tangency.** A double root on an edge; subdivision never terminates at exact tangency | a depth cap at the child of area `16 ε |K|`: `d_max = 24` in double, 9 in single, where a tangency's band of round-off would otherwise multiply children that can never be certified. A child at the cap is classified by the sign of its mean. The area mislaid is inside capped children of area `4^{−d_max}|K|`, and the arc mislaid is their diameter each. The recursion follows the tangency only, so it costs `O( d_max )`: six refinements and eighteen leaves a level in double |
 | **R4. Tiny pieces.** A pocket crossing an edge by 1e-06: perimeter 1.4e-03 wrong when dropped | integrated, never dropped: a child holding the pocket is an accepted configuration with a short interface element. **No stability term is owed**: the unknowns are not cut and only the integrand is, so CutFEM's ghost penalties do not arise |
-| **R5. Curvature the interface element does not resolve** (`h/r = 2.5`: 2.7e-07 at `m = 6`; the X-point element) | an a-posteriori check: `|ψ_h − ψ_b|/|∇ψ_h|` at the surface rule's points against `max( 1e-12, 64 ε )` in the element's reference length, and the element subdivided where it fails. A sub-element whose map's Jacobian is not positive at a Gauss point is subdivided too, as the paper does, which keeps the weights positive |
+| **R5. Curvature the interface element does not resolve** (`h/r = 2.5`: 2.7e-07 at `m = 6`; the X-point element) | an a-posteriori check: `|ψ_h − ψ_b|/|∇ψ_h|` at the surface rule's points against a tolerance in the element's reference length, `Target/(20√2)` from the accuracy target and no lower than `max( 1e-12, 64 ε )` (§4.5), and the element subdivided where it fails. A sub-element whose map's Jacobian is not positive at a Gauss point is subdivided too, as the paper does, which keeps the weights positive |
 
 The certificate (R2) is also the classification of §2.1, so the fill, the
 rule and the uncut elements' gate read one answer.
 
 ### 4.4 The cost, per cut element per iterate
 
-**At the derived construction** (§4.5: `m` and the volume degree both
-`2k + 4`, R5 at `1e-12`) R5 has little left to do, and a cut element is
-usually one child of two sub-elements of `p²` points: 1152, 3200 and 7200
-volume points at `k = 1, 2, 3`, built in 22 to 245 µs. On CE-1's fixture a
+**At the tight target's construction** (§4.5: at `k ≥ 2`, `m` and the
+volume degree both `2k + 4`, R5 at `1e-12`) R5 has little left to do, and a
+cut element is usually one child of two sub-elements of `p²` points: 3200
+and 7200 volume points at `k = 2, 3`, built in up to 245 µs. At `k = 1`
+the interface is a chord and `m = 1` is exact: 32 points at every target.
+At a looser target `m` falls with R5's tolerance (§4.5,
+→ **[M-599](MEASUREMENTS.md#m-599)**). On CE-1's fixture a
 cut element costs 58 to 245 uncut ones in the source leg, and the source leg
 is 4.5× to 31× the fixed rule's (→ **[M-429](MEASUREMENTS.md#m-429)**).
 At `m = k` R5 does the interface element's work instead: an order-2
@@ -1060,24 +1063,36 @@ upstream's reading of its `order`: `meq::cutGaussPoints()` gives
 `p = ⌈m( q + 2 )/2⌉` Gauss points a direction. A default is derived and says
 from what:
 
-* `m = 2k + extraOrder`, the uncut source rule's degree: the interface is
-  resolved to the degree the volume rule already integrates, 6, 8 and 10 at
-  `k = 1, 2, 3` with `extraOrder = 4`. It is derived from the same
-  `extraOrder` as the volume degree, so the two move together.
-  **Fries & Omerović's equal orders, `m = k`, are rejected**: an order-2
-  interface element converges at about order 4, so R5 makes up the rest,
-  at 100 to 300 times the points of `m = 6` in double, and CE-1's element
-  check fails there, by the volume rules' quadrature error at `k = 1` in
-  double and by R5's tolerance at `k = 2, 3` in single
-  (→ **[M-428](MEASUREMENTS.md#m-428)**).
-* the volume degree is the uncut source rule's, `2k + extraOrder`, so a cut
-  element is integrated to the degree its neighbours are.
-* the depth is the deepest child of area `16 ε |K|`, 24 in double and 9 in
-  single, R3's cap at a tangency (→ **[M-424](MEASUREMENTS.md#m-424)**); R5's
-  tolerance is `max( 1e-12, 64 ε )`, the floor M-424 reaches on every
+* R5's tolerance from `[accuracy] Target`, `τ = 0.1 Target/(2√2)`: the area
+  the interface element can mislay is `τ` times the interface's length, at
+  most `√2` in a reference triangle of area 1/2, and the integrand jumps
+  across it by at most `|F|` at `j = 0`, so each cut element's integral is
+  within a tenth of the target of itself. No lower than the working
+  precision's floor, `max( 1e-12, 64 ε )`, the floor M-424 reaches on every
   configuration.
+* `m` from `τ` and `k`: 1 at `k = 1`, where the level set is linear and the
+  interface a chord, exact at any tolerance. Above, an order-`m` interface
+  element's distance from a smooth curve falls geometrically in `m`, so the
+  digits it reaches are proportional to `m`, with M-429's constant: the
+  uncut source rule's degree `2k + extraOrder` reaches `1e-12`. So
+  `m = ⌈( 2k + extraOrder ) log τ/log 1e-12⌉`, between `k` and
+  `2k + extraOrder`: 8 at `k = 2` at the tight target, 6 at the default
+  5e-7, 3 at 1e-3 (→ **[M-599](MEASUREMENTS.md#m-599)**). The tolerance
+  moves with the order: **Fries & Omerović's equal orders, `m = k`, at
+  `1e-12`** leave R5 to make up the rest, an order-2 interface element
+  converging at about order 4, at 100 to 300 times the points of `m = 6`
+  (→ **[M-428](MEASUREMENTS.md#m-428)**), so a given `m` with no given
+  tolerance takes the tolerance that order reaches.
+* the volume degree is the uncut source rule's, `2k + extraOrder`, through
+  the order-`m` maps, so a cut element is integrated to the degree its
+  neighbours are; at a target below MEQ's default 5e-7 the nearly affine
+  pieces also integrate two more degrees a decade, the integrand not being a
+  polynomial (at `k = 1`, `m = 1`, CE-1's fixture reads 3.8e-9, 2.5e-12 and
+  1.5e-15 at degrees 6, 8 and 10, → **[M-599](MEASUREMENTS.md#m-599)**).
+* the depth is the deepest child of area `16 ε |K|`, 24 in double and 9 in
+  single, R3's cap at a tangency (→ **[M-424](MEASUREMENTS.md#m-424)**).
 
-From `k = 7` the derived `m` is above `meq::CutRule`'s 16 and the rule is
+From `k = 7` the tight target's `m` is above `meq::CutRule`'s 16 and the rule is
 refused when switched on unless `InterfaceOrder` is given; at `k = 6` the
 derived construction is 144 Gauss points a direction, within
 `meq::CutRule`'s 160.

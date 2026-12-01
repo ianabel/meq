@@ -41,14 +41,17 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "mfem.hpp"
 
 #include "ConvergenceHarness.hpp"
+#include "meq/Accuracy.hpp"
 #include "meq/ConductorField.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
@@ -689,6 +692,8 @@ BOOST_AUTO_TEST_CASE( theRuleSwitchJumpsByTheFixedRulesError )
 			auto const source = makeSource( j );
 			meq::CutPlasmaEdge on;
 			on.enabled = true;
+			// The cut rule's limit at round-off: the tight target's rule.
+			on.accuracyTarget = 1e-12;
 			// The rule switch on; a reference without it, the fixed rule and
 			// its gate at degree 25.
 			auto assemble = [ & ]( double boundary, int extraOrder, meq::CutClass *klass )
@@ -831,12 +836,19 @@ namespace
 		double insideArea = 0.0;
 		int deepest = 0;
 		int interfaceRefinements = 0;
+		// Per cut element, in element order: the order the rule was built at
+		// (CutQuadrature::interfaceOrder), its R5 refinements, its volume
+		// points and its inside area in reference measure.
+		std::vector< int > order;
+		std::vector< int > refinements;
+		std::vector< std::size_t > points;
+		std::vector< double > area;
 	};
 
-	RuleTotals ruleTotals( meq::CutPlasmaEdge settings, int extraOrder = 4 )
+	RuleTotals ruleTotals( meq::CutPlasmaEdge settings, int extraOrder = 4, int degree = 2 )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
-		mfem::L2_FECollection collection( 2, 2, mfem::BasisType::GaussLobatto );
+		mfem::L2_FECollection collection( degree, 2, mfem::BasisType::GaussLobatto );
 		mfem::FiniteElementSpace space( &mesh, &collection );
 		auto const source = makeSource( 0 );
 		settings.enabled = true;
@@ -857,62 +869,138 @@ namespace
 			++totals.cutElements;
 			totals.volumePoints += rule.inside.size() + rule.outside.size();
 			totals.surfacePoints += rule.surface.size();
+			double area = 0.0;
 			for ( auto const &point : rule.inside )
-				totals.insideArea += static_cast< double >( point.weight );
+				area += static_cast< double >( point.weight );
+			totals.insideArea += area;
 			totals.deepest = std::max( totals.deepest, rule.counts.deepest );
 			totals.interfaceRefinements += rule.counts.interfaceRefinements;
+			totals.order.push_back( rule.interfaceOrder );
+			totals.refinements.push_back( rule.counts.interfaceRefinements );
+			totals.points.push_back( rule.inside.size() + rule.outside.size() );
+			totals.area.push_back( area );
 		}
 		return totals;
 	}
 }
 
 /// EVERY ORDER, DEPTH AND TOLERANCE OF THE RULE IS A PARAMETER
-/// (EDGE-NEWTON-PLAN.md section 4.5). Unset, each is derived as
-/// meq::CutPlasmaEdge says -- m and the volume degree both the uncut rule's
-/// 2k + extraOrder, the depth and R5's tolerance from the precision -- and
-/// each set to a value other than its derived one changes the rule
-/// SourceIntegrator builds, so a parameter nothing reads fails here. The
-/// depth and R5 are read at m = 2, where R5 refines and the depth is spent;
-/// at the derived m they have little to do. The
-/// solver records them with the rule off, which is how the driver hands the
-/// run file's over, and refuses a value the rule cannot take.
+/// (EDGE-NEWTON-PLAN.md section 4.5), AND UNSET THEY FOLLOW THE ACCURACY
+/// TARGET (CutRule.hpp, MEASUREMENTS.md M-599): R5's tolerance
+/// 0.1 Target/( 2 sqrt( 2 ) ) above the precision's floor, the interface
+/// order 1 at k = 1 and above it the order that reaches that tolerance, the
+/// reference 2k + extraOrder where the floor binds, the volume degree the uncut rule's 2k + extraOrder whatever
+/// the target, the depth from the precision. At a tight target -- 1e-12 --
+/// R5 is at the precision's floor and m is M-429's 2k + extraOrder in both
+/// builds, which in double is M-429's construction, what the round-off
+/// checks in this file are held to. Each key set to a value other
+/// than its derived one changes the rule SourceIntegrator builds, so a
+/// parameter nothing reads fails here; a given order with no given
+/// tolerance loosens R5 to what that order reaches. The depth and R5 are
+/// read at m = 2 under R5's floor, where R5 refines and the depth is spent.
+/// The solver records them with the rule off, which is how the driver hands
+/// the run file's over, and refuses a value the rule cannot take.
 BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 {
 	meq::CutRuleOptions< mfem::real_t > const precision = meq::CutRuleOptions< mfem::real_t >::defaults();
 	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	double const floor = std::max( 1e-12, 64.0*eps );
 	BOOST_TEST( precision.maximumDepth == ( sizeof( mfem::real_t ) == sizeof( double ) ? 24 : 9 ) );
-	BOOST_TEST( static_cast< double >( precision.interfaceTolerance ) == std::max( 1e-12, 64.0*eps ),
-	            boost::test_tools::tolerance( 1e-6 ) );
+	BOOST_TEST( static_cast< double >( precision.interfaceTolerance ) == floor, boost::test_tools::tolerance( 1e-6 ) );
+	meq::CutPlasmaEdge tight;
+	tight.accuracyTarget = 1e-12;
+	meq::CutPlasmaEdge loose;
+	loose.accuracyTarget = 1e-3;
 	for ( int k : { 1, 2, 3 } )
 	{
+		// The tight target: R5 at the precision's floor and the order that
+		// reaches the target's share, M-429's 2k + extraOrder in both builds;
+		// in double M-429's construction to the bit.
+		meq::CutRuleOptions< mfem::real_t > const reference = meq::cutRuleOptions( tight, k, 4 );
+		BOOST_TEST( reference.interfaceOrder == ( k == 1 ? 1 : 2*k + 4 ) );
+		BOOST_TEST( reference.gaussPoints == std::max( meq::cutGaussPoints( 2*k + 4, reference.interfaceOrder ),
+		                                               meq::cutGaussPoints( meq::cutVolumeDegreeFor( 2*k + 4, 1e-12 ),
+		                                                                    1 ) ) );
+		if ( k > 1 && floor == 1e-12 )
+			BOOST_TEST( reference.gaussPoints == meq::cutGaussPoints( 2*k + 4, 2*k + 4 ),
+			            "the tight target's construction is not M-429's" );
+		BOOST_TEST( reference.interfaceTolerance == precision.interfaceTolerance );
+		BOOST_TEST( reference.maximumDepth == precision.maximumDepth );
+		if ( k > 1 )
+			BOOST_TEST( meq::cutRuleOptions( tight, k, 6 ).interfaceOrder == 2*k + 6,
+			            "the reference order does not follow the source rule's extra order" );
+		// The default target and a loose one: the tolerance and the order follow.
 		meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 4 );
-		BOOST_TEST( derived.interfaceOrder == 2*k + 4 );
-		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, 2*k + 4 ) );
-		BOOST_TEST( meq::cutRuleOptions( meq::CutPlasmaEdge{}, k, 6 ).interfaceOrder == 2*k + 6,
-		            "the derived interface order does not follow the source rule's extra order" );
-		BOOST_TEST( derived.maximumDepth == precision.maximumDepth );
-		BOOST_TEST( derived.interfaceTolerance == precision.interfaceTolerance );
+		double const share = 0.1*meq::defaultAccuracyTarget/( 2.0*std::sqrt( 2.0 ) );
+		double const tolerance = std::max( floor, share );
+		BOOST_TEST( static_cast< double >( derived.interfaceTolerance ) == tolerance,
+		            boost::test_tools::tolerance( 1e-6 ) );
+		// The order from the tolerance, and the reference order where the
+		// floor binds (single).
+		BOOST_TEST( derived.interfaceOrder
+		            == ( share < floor ? ( k == 1 ? 1 : 2*k + 4 ) : meq::cutInterfaceOrderFor( k, tolerance, 2*k + 4 ) ) );
+		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, derived.interfaceOrder ),
+		            "at the default target the volume rules are the neighbours'" );
+		meq::CutRuleOptions< mfem::real_t > const coarse = meq::cutRuleOptions( loose, k, 4 );
+		BOOST_TEST( coarse.interfaceTolerance > derived.interfaceTolerance );
+		BOOST_TEST( coarse.interfaceOrder <= derived.interfaceOrder );
+		BOOST_TEST( derived.interfaceOrder <= reference.interfaceOrder );
+		BOOST_TEST( coarse.interfaceOrder >= k );
+		std::printf( "  k = %d: m %d, %d, %d and Gauss points %d, %d, %d a direction at targets 1e-12, %.0e, 1e-3\n", k,
+		             reference.interfaceOrder, derived.interfaceOrder, coarse.interfaceOrder, reference.gaussPoints,
+		             derived.gaussPoints, coarse.gaussPoints, meq::defaultAccuracyTarget );
 	}
+	BOOST_TEST( meq::cutRuleOptions( meq::CutPlasmaEdge{}, 1, 4 ).interfaceOrder == 1,
+	            "at k = 1 the level set is linear and m = 1 is exact" );
+	// A given order with no given tolerance: R5 at what that order reaches.
+	meq::CutPlasmaEdge orderOnly;
+	orderOnly.interfaceOrder = 2;
+	BOOST_TEST( static_cast< double >( meq::cutRuleOptions( orderOnly, 2, 4 ).interfaceTolerance )
+	            == meq::cutInterfaceToleranceReached( 2, 2, 8 ), boost::test_tools::tolerance( 1e-6 ) );
+	meq::CutPlasmaEdge badTarget;
+	badTarget.accuracyTarget = 1.5;
+	BOOST_CHECK_THROW( meq::cutRuleOptions( badTarget, 2, 4 ), std::invalid_argument );
 
-	RuleTotals const base = ruleTotals( {} );
-	std::printf( "  derived, k = 2: %d cut, %zu volume and %zu surface points, area %.15f, depth %d, %d R5 "
-	             "refinements\n", base.cutElements, base.volumePoints, base.surfacePoints, base.insideArea, base.deepest,
-	             base.interfaceRefinements );
+	RuleTotals const base = ruleTotals( tight );
+	RuleTotals const atTarget = ruleTotals( {} );
+	RuleTotals const atLoose = ruleTotals( loose );
+	std::printf( "  k = 2, the bump: %d cut; volume points %zu, %zu, %zu at targets 1e-12, %.0e, 1e-3; R5 refinements "
+	             "%d, %d, %d; inside area %.15f, %.15f, %.15f\n", base.cutElements, base.volumePoints,
+	             atTarget.volumePoints, atLoose.volumePoints, meq::defaultAccuracyTarget, base.interfaceRefinements,
+	             atTarget.interfaceRefinements, atLoose.interfaceRefinements, base.insideArea, atTarget.insideArea,
+	             atLoose.insideArea );
 	BOOST_TEST_REQUIRE( base.cutElements > 10 );
+	// Below the floor's target the tolerance, and so the construction, is the
+	// floor's at both (single: 5e-7 and 1e-12 are the same rule); the loose
+	// target reads it in both builds.
+	if ( meq::cutInterfaceToleranceFor( meq::defaultAccuracyTarget, 0.0 ) > floor )
+		BOOST_TEST( atTarget.volumePoints < base.volumePoints, "the target is read by nothing" );
+	else
+		BOOST_TEST( atTarget.volumePoints <= base.volumePoints );
+	BOOST_TEST( atLoose.volumePoints < atTarget.volumePoints, "the target is read by nothing" );
+	// The area of the plasma within the target's share at each target.
+	BOOST_TEST( std::abs( atTarget.insideArea - base.insideArea ) <= 0.1*meq::defaultAccuracyTarget*base.insideArea );
+	BOOST_TEST( std::abs( atLoose.insideArea - base.insideArea ) <= 0.1*1e-3*base.insideArea );
 
-	meq::CutPlasmaEdge low;
+	meq::CutPlasmaEdge low = tight;
 	low.interfaceOrder = 2;
+	low.interfaceTolerance = floor;
 	RuleTotals const lowOrder = ruleTotals( low );
 	BOOST_TEST( lowOrder.volumePoints != base.volumePoints, "the interface order is read by nothing" );
 	BOOST_TEST( lowOrder.interfaceRefinements > base.interfaceRefinements,
 	            "a lower interface order leaves R5 more to refine" );
 	BOOST_TEST( lowOrder.deepest > 0 );
+	meq::CutPlasmaEdge lowAlone;
+	lowAlone.interfaceOrder = 2;
+	RuleTotals const movedWithOrder = ruleTotals( lowAlone );
+	BOOST_TEST( movedWithOrder.interfaceRefinements < lowOrder.interfaceRefinements,
+	            "R5's tolerance does not move with a given order" );
 
-	meq::CutPlasmaEdge degree;
+	meq::CutPlasmaEdge degree = tight;
 	degree.volumeDegree = 3;
 	RuleTotals const byDegree = ruleTotals( degree );
 	BOOST_TEST( byDegree.volumePoints < base.volumePoints, "the volume degree is read by nothing" );
-	BOOST_TEST( ruleTotals( {}, 6 ).volumePoints > base.volumePoints,
+	BOOST_TEST( ruleTotals( tight, 6 ).volumePoints > base.volumePoints,
 	            "the derived volume degree does not follow the source rule's extra order" );
 
 	meq::CutPlasmaEdge depth = low;
@@ -953,7 +1041,183 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.maximumDepth = -1; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.accuracyTarget = 0.0; } );
 	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3, "a refused setting was kept" );
+}
+
+/// THE ORDER LADDER (CutPlasmaEdge::orderLadder, MEASUREMENTS.md M-600):
+/// each cut element takes the lowest interface order from k up that meets
+/// the derived R5 tolerance on it without refining, and the derived order
+/// where none does. The oracle is the fixed construction at each order and
+/// the same tolerance, element by element: an element's ladder order is the
+/// first at which that construction refines nothing, and its rule is that
+/// construction's to the bit; an element no rung takes is the derived
+/// rule's, refinements and all. On M-425's bump at k = 2 and 3, at the
+/// default target, at 1e-9 and at 1e-12: where the derived tolerance is the
+/// target's share some element climbs past k and some stays below the
+/// derived order; where it is the precision's floor -- 1e-12, and every
+/// target in single -- there is no ladder, every element at the derived
+/// order. Each element's area is within its
+/// R5 budget, 2 sqrt( 2 ) tau of the reference triangle's 1/2, of the tight
+/// fixed construction's. The ladder off and a given order are the fixed
+/// derived construction, and four threads building at once agree with one
+/// to the bit.
+BOOST_AUTO_TEST_CASE( theOrderLadderClimbsOnlyWhereR5WouldRefine )
+{
+	meq::CutPlasmaEdge tightFixed;
+	tightFixed.accuracyTarget = 1e-12;
+	tightFixed.orderLadder = false;
+	double const floor = static_cast< double >( meq::CutRuleOptions< mfem::real_t >::defaults().interfaceTolerance );
+	int laddered = 0;
+	for ( int k : { 2, 3 } )
+		for ( double target : { meq::defaultAccuracyTarget, 1e-9, 1e-12 } )
+		{
+			meq::CutPlasmaEdge ladder;
+			ladder.accuracyTarget = target;
+			meq::CutPlasmaEdge fixed = ladder;
+			fixed.orderLadder = false;
+			meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( fixed, k, 4 );
+			std::vector< meq::CutRuleOptions< mfem::real_t > > const rungs = meq::cutLadderOptions( ladder, k, 4 );
+			// Where R5's floor binds, no ladder: a rung would be certified to
+			// less than the target's share.
+			bool const binds = meq::cutInterfaceToleranceFor( target, 0.0 ) < floor;
+			BOOST_TEST_REQUIRE( rungs.size()
+			                    == ( binds ? 0u : static_cast< std::size_t >( derived.interfaceOrder - k ) ) );
+			laddered += binds ? 0 : 1;
+			for ( std::size_t r = 0; r < rungs.size(); ++r )
+			{
+				BOOST_TEST( rungs[ r ].interfaceOrder == k + static_cast< int >( r ) );
+				BOOST_TEST( rungs[ r ].interfaceTolerance == derived.interfaceTolerance );
+				BOOST_TEST( rungs[ r ].maximumDepth == derived.maximumDepth );
+				BOOST_TEST( rungs[ r ].gaussPoints <= derived.gaussPoints );
+			}
+			RuleTotals const climbed = ruleTotals( ladder, 4, k );
+			RuleTotals const whole = ruleTotals( fixed, 4, k );
+			RuleTotals const reference = ruleTotals( tightFixed, 4, k );
+			BOOST_TEST_REQUIRE( climbed.cutElements > 10 );
+			BOOST_TEST_REQUIRE( climbed.cutElements == whole.cutElements );
+			BOOST_TEST_REQUIRE( climbed.cutElements == reference.cutElements );
+
+			// The oracle: the fixed construction at each rung's order and the
+			// derived tolerance.
+			std::vector< RuleTotals > atOrder;
+			for ( meq::CutRuleOptions< mfem::real_t > const &rung : rungs )
+			{
+				meq::CutPlasmaEdge given = fixed;
+				given.interfaceOrder = rung.interfaceOrder;
+				given.interfaceTolerance = static_cast< double >( derived.interfaceTolerance );
+				atOrder.push_back( ruleTotals( given, 4, k ) );
+			}
+			std::map< int, int > histogram;
+			int mismatches = 0;
+			double worst = 0.0;
+			double const budget = 2.0*std::sqrt( 2.0 )*static_cast< double >( derived.interfaceTolerance )*0.5;
+			for ( int e = 0; e < climbed.cutElements; ++e )
+			{
+				std::size_t const i = static_cast< std::size_t >( e );
+				int expected = derived.interfaceOrder;
+				RuleTotals const *by = &whole;
+				for ( RuleTotals const &rung : atOrder )
+					if ( rung.refinements[ i ] == 0 )
+					{
+						expected = rung.order[ i ];
+						by = &rung;
+						break;
+					}
+				++histogram[ climbed.order[ i ] ];
+				if ( climbed.order[ i ] != expected || climbed.points[ i ] != by->points[ i ]
+				     || climbed.area[ i ] != by->area[ i ] || climbed.refinements[ i ] != by->refinements[ i ] )
+					++mismatches;
+				BOOST_TEST( whole.order[ i ] == derived.interfaceOrder );
+				worst = std::max( worst, std::abs( climbed.area[ i ] - reference.area[ i ] )/budget );
+			}
+			std::printf( "  k = %d, target %.0e, tau %.2e, derived m %d: %d cut elements, by order", k, target,
+			             static_cast< double >( derived.interfaceTolerance ), derived.interfaceOrder,
+			             climbed.cutElements );
+			for ( auto const &[ order, elements ] : histogram )
+				std::printf( " %d:%d", order, elements );
+			std::printf( "; volume points %zu laddered, %zu fixed; R5 refinements %d, %d; worst area over "
+			             "budget %.3e\n", climbed.volumePoints, whole.volumePoints, climbed.interfaceRefinements,
+			             whole.interfaceRefinements, worst );
+			BOOST_TEST( mismatches == 0, "an element's ladder order or rule is not the fixed construction's" );
+			BOOST_TEST( worst <= 1.0, "an element is outside its R5 budget" );
+			BOOST_TEST( climbed.volumePoints <= whole.volumePoints );
+			BOOST_TEST( climbed.interfaceRefinements <= whole.interfaceRefinements );
+			if ( binds )
+				BOOST_TEST( ( histogram.size() == 1 && histogram.begin()->first == derived.interfaceOrder ),
+				            "the floor binds and yet an element left the derived order" );
+			else
+			{
+				BOOST_TEST( histogram.rbegin()->first > k, "no element climbs" );
+				BOOST_TEST( histogram.begin()->first < derived.interfaceOrder,
+				            "no element takes a rung below the derived order" );
+			}
+		}
+	// Double climbs at the default target and at 1e-9; single's floor binds
+	// at every target.
+	BOOST_TEST( laddered == ( floor == 1e-12 ? 4 : 0 ) );
+
+	// Off, and a given order: the fixed construction.
+	meq::CutPlasmaEdge off;
+	off.orderLadder = false;
+	BOOST_TEST( meq::cutLadderOptions( off, 2, 4 ).empty() );
+	meq::CutPlasmaEdge given;
+	given.interfaceOrder = 5;
+	BOOST_TEST( meq::cutLadderOptions( given, 2, 4 ).empty() );
+	BOOST_TEST( meq::cutLadderOptions( meq::CutPlasmaEdge{}, 1, 4 ).empty(), "k = 1's derived order is its first" );
+	RuleTotals const byGiven = ruleTotals( given );
+	for ( int order : byGiven.order )
+		BOOST_TEST( order == 5 );
+
+	// Threads: four at once on one integrator, each to the bit the serial.
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
+		mfem::L2_FECollection collection( 2, 2, mfem::BasisType::GaussLobatto );
+		mfem::FiniteElementSpace space( &mesh, &collection );
+		auto const source = makeSource( 0 );
+		meq::CutPlasmaEdge settings;
+		settings.enabled = true;
+		settings.accuracyTarget = 1e-9;
+		meq::SourceIntegrator integrator( *source, 4 );
+		integrator.setCutPlasmaEdge( &settings );
+		integrator.buildCutTables( space );
+		mfem::FunctionCoefficient state( []( mfem::Vector const &x ) { return bump( x( 0 ), x( 1 ) ); } );
+		std::vector< mfem::Vector > elfuns( static_cast< std::size_t >( mesh.GetNE() ) );
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			elfuns[ static_cast< std::size_t >( e ) ].SetSize( space.GetFE( e )->GetDof() );
+			space.GetFE( e )->Project( state, tr, elfuns[ static_cast< std::size_t >( e ) ] );
+		}
+		auto sweep = [ & ]( std::vector< double > &into, int start )
+		{
+			into.assign( static_cast< std::size_t >( 2*mesh.GetNE() ), -1.0 );
+			for ( int i = 0; i < mesh.GetNE(); ++i )
+			{
+				int const e = ( i + start ) % mesh.GetNE();
+				meq::CutQuadrature< mfem::real_t > rule;
+				if ( integrator.cutElement( *space.GetFE( e ), elfuns[ static_cast< std::size_t >( e ) ], rule )
+				     != meq::CutClass::Cut )
+					continue;
+				double area = 0.0;
+				for ( auto const &point : rule.inside )
+					area += static_cast< double >( point.weight );
+				into[ static_cast< std::size_t >( 2*e ) ] = area;
+				into[ static_cast< std::size_t >( 2*e + 1 ) ] = rule.interfaceOrder;
+			}
+		};
+		std::vector< double > serial;
+		sweep( serial, 0 );
+		std::vector< std::vector< double > > parallel( 4 );
+		std::vector< std::thread > threads;
+		for ( int t = 0; t < 4; ++t )
+			threads.emplace_back( [ &, t ]() { sweep( parallel[ static_cast< std::size_t >( t ) ], 17*t ); } );
+		for ( std::thread &thread : threads )
+			thread.join();
+		for ( std::vector< double > const &one : parallel )
+			BOOST_TEST( ( one == serial ), "a thread's ladder is not the serial one's" );
+	}
 }
 
 /// OFF BY DEFAULT: a solver nobody asked is unchanged.

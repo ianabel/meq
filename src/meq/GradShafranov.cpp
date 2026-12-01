@@ -5,6 +5,7 @@
 // rather than at the largest nodal value of psi_h. CriticalPoints.hpp
 // includes this header, so the dependency goes one way and only through
 // the .cpp.
+#include "Accuracy.hpp"
 #include "CriticalPoints.hpp"
 #include "Crossings.hpp"
 #include "AxisSearch.hpp"
@@ -66,6 +67,10 @@
 // fallback -- an iterative trace solve was measured unviable (M-179).
 #if !defined( MFEM_USE_SUITESPARSE ) && !defined( MFEM_USE_MKL_PARDISO )
 #error "MEQ needs MFEM built with SuiteSparse (UMFPack) or oneMKL PARDISO"
+#endif
+
+#ifdef MFEM_USE_MKL_PARDISO
+#include <mkl_service.h>
 #endif
 
 namespace meq
@@ -413,13 +418,97 @@ namespace
 	 * than the object, so a matrix rebuilt into a fresh object with the same
 	 * structure still hits the reuse.
 	 */
+#ifdef MFEM_USE_MKL_PARDISO
+	/*
+	 * PARDISO ON A GIVEN NUMBER OF MKL THREADS, MKL's OWN SETTING PUT BACK
+	 * AFTER EACH CALL (GradShafranovSolver::setTraceSolverThreads()).
+	 *
+	 * PARDISO's threaded factorisation sums in an order that follows its
+	 * threads, so the same matrix factorises to different bits run to run and
+	 * thread count to thread count: the q-driven solve in single read
+	 * 1.2e-7 to 6.0e-7 at eight threads where one thread reads 3.501e-7, every
+	 * run, at 1, 4 and 8 (MEASUREMENTS.md M-599). MEQ's own loops are
+	 * deterministic; this is the one that was not. The setting is PARDISO's
+	 * domain alone, held for the factorisation and each solve and restored
+	 * after, so MKL's BLAS and every other caller of MKL in the process keep
+	 * theirs.
+	 */
+	class ThreadedPardiso : public mfem::Solver
+	{
+		public:
+			ThreadedPardiso( std::unique_ptr<mfem::PardisoSolver> innerIn, int threadsIn )
+				: inner( std::move( innerIn ) ), threads( threadsIn )
+			{
+			}
+
+			void SetOperator( // NOLINT(readability-identifier-naming)
+				mfem::Operator const &op ) override
+			{
+				Hold const hold( threads );
+				inner->SetOperator( op );
+				height = inner->Height();
+				width = inner->Width();
+			}
+
+			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
+			           mfem::Vector &x ) const override
+			{
+				Hold const hold( threads );
+				inner->iterative_mode = iterative_mode;
+				inner->Mult( b, x );
+			}
+
+			void ArrayMult( // NOLINT(readability-identifier-naming)
+				mfem::Array<mfem::Vector const *> const &b,
+				mfem::Array<mfem::Vector *> &x ) const override
+			{
+				Hold const hold( threads );
+				inner->iterative_mode = iterative_mode;
+				inner->ArrayMult( b, x );
+			}
+
+			/// The PARDISO underneath, whose counters a profile reads.
+			mfem::PardisoSolver const &pardiso() const
+			{
+				return *inner;
+			}
+
+		private:
+			/// PARDISO's MKL domain at @a count threads for this scope; 0
+			/// leaves MKL's setting as it is.
+			struct Hold
+			{
+				explicit Hold( int count )
+					: active( count > 0 ),
+					  saved( count > 0 ? mkl_domain_get_max_threads( MKL_DOMAIN_PARDISO ) : 0 )
+				{
+					if ( active )
+						mkl_domain_set_num_threads( count, MKL_DOMAIN_PARDISO );
+				}
+				~Hold()
+				{
+					if ( active )
+						mkl_domain_set_num_threads( saved, MKL_DOMAIN_PARDISO );
+				}
+				Hold( Hold const & ) = delete;
+				Hold &operator=( Hold const & ) = delete;
+				bool active;
+				int saved;
+			};
+
+			std::unique_ptr<mfem::PardisoSolver> inner;
+			int threads;
+	};
+#endif
+
 	std::unique_ptr<mfem::Solver>
 	makeTraceSolver( GradShafranovSolver::TraceSolver choice, bool reuseSymbolic,
-	                 bool statistics, int refinementCap )
+	                 bool statistics, int refinementCap, int pardisoThreads )
 	{
 		// Read by PARDISO alone, so a build without it has nothing to read them.
 		(void)statistics;
 		(void)refinementCap;
+		(void)pardisoThreads;
 		switch ( choice )
 		{
 			case GradShafranovSolver::TraceSolver::UMFPack:
@@ -453,7 +542,10 @@ namespace
 				solver->SetMaxRefinementSteps( refinementCap );
 				if ( reuseSymbolic )
 					solver->SetReuseSymbolic();
-				return solver;
+				// setTraceSolverThreads(): PARDISO's own threads, MKL's unless
+				// a caller asked; 1 makes a factorisation the same bits at
+				// every thread count.
+				return std::make_unique<ThreadedPardiso>( std::move( solver ), pardisoThreads );
 #else
 				break;
 #endif
@@ -502,7 +594,12 @@ namespace
 		}
 #endif
 #ifdef MFEM_USE_MKL_PARDISO
-		if ( auto const *par = dynamic_cast<mfem::PardisoSolver const *>( &solver ) )
+		mfem::PardisoSolver const *par = dynamic_cast<mfem::PardisoSolver const *>( &solver );
+		// PARDISO on its thread count (setTraceSolverThreads()), the counts
+		// its own.
+		if ( auto const *held = dynamic_cast<ThreadedPardiso const *>( &solver ) )
+			par = &held->pardiso();
+		if ( par )
 		{
 			symbolic = par->GetNumSymbolicFactorizations();
 			numeric = par->GetNumNumericFactorizations();
@@ -957,13 +1054,76 @@ namespace
 		 */
 		int const uncutDegree = 2*degree + extraOrder;
 		CutRuleOptions< mfem::real_t > options = CutRuleOptions< mfem::real_t >::defaults();
-		options.interfaceOrder = settings.interfaceOrder.value_or( uncutDegree );
-		options.gaussPoints = cutGaussPoints( settings.volumeDegree.value_or( uncutDegree ), options.interfaceOrder );
+		/*
+		 * FROM THE ACCURACY TARGET (CutRule.hpp, MEASUREMENTS.md M-599,
+		 * M-600): R5's tolerance from the target, floored at the working
+		 * precision's; the order from the tolerance, and where the floor binds
+		 * -- single precision at every target -- the reference order, M-429's,
+		 * whose interface element sits far under any working floor, so that
+		 * R5 at the floor does not decide the rule by round-off; a given
+		 * tolerance sets the order from itself; and where the order is given
+		 * and the tolerance is not, the tolerance that order reaches, so that
+		 * the two move together.
+		 */
+		double const floor = static_cast< double >( options.interfaceTolerance );
+		double const target = settings.accuracyTarget.value_or( defaultAccuracyTarget );
+		double tolerance = settings.interfaceTolerance.value_or( cutInterfaceToleranceFor( target, floor ) );
+		double const share = cutInterfaceToleranceFor( target, 0.0 );
+		double const orderTolerance = settings.interfaceTolerance || share >= floor ? tolerance : cutReferenceTolerance;
+		options.interfaceOrder = settings.interfaceOrder.value_or(
+			cutInterfaceOrderFor( degree, std::isfinite( orderTolerance ) ? orderTolerance : 1.0, uncutDegree ) );
+		if ( settings.interfaceOrder && !settings.interfaceTolerance )
+			tolerance = std::max( tolerance, cutInterfaceToleranceReached( degree, *settings.interfaceOrder,
+			                                                               uncutDegree ) );
+		// The neighbours' degree through the order-m maps, and the target's on
+		// the nearly affine pieces, where that is more; or the given degree
+		// through the maps.
+		options.gaussPoints = settings.volumeDegree
+		                      ? cutGaussPoints( *settings.volumeDegree, options.interfaceOrder )
+		                      : std::max( cutGaussPoints( uncutDegree, options.interfaceOrder ),
+		                                  cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
 		if ( settings.maximumDepth )
 			options.maximumDepth = *settings.maximumDepth;
-		if ( settings.interfaceTolerance )
-			options.interfaceTolerance = static_cast< mfem::real_t >( *settings.interfaceTolerance );
+		options.interfaceTolerance = static_cast< mfem::real_t >( tolerance );
 		return options;
+	}
+
+	bool cutLadderOrDefault( CutPlasmaEdge const &settings )
+	{
+		return settings.orderLadder.value_or( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) );
+	}
+
+	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
+	                                                                 int extraOrder )
+	{
+		std::vector< CutRuleOptions< mfem::real_t > > rungs;
+		if ( !cutLadderOrDefault( settings ) || settings.interfaceOrder )
+			return rungs;
+		CutRuleOptions< mfem::real_t > const derived = cutRuleOptions( settings, degree, extraOrder );
+		int const uncutDegree = 2*degree + extraOrder;
+		double const target = settings.accuracyTarget.value_or( defaultAccuracyTarget );
+		/*
+		 * WHERE THE PRECISION'S FLOOR BINDS, NO LADDER (MEASUREMENTS.md
+		 * M-600): R5's tolerance is then the floor, above the target's share,
+		 * so a rung that meets it is certified to less than the target asks,
+		 * and the derived order's margin over the floor is what holds the
+		 * share. In single at any target, and in double below a target of
+		 * about 2.8e-11. A given tolerance is the caller's, and climbed to.
+		 */
+		if ( !settings.interfaceTolerance
+		     && cutInterfaceToleranceFor( target, 0.0 ) < static_cast< double >( derived.interfaceTolerance ) )
+			return rungs;
+		for ( int m = std::max( degree, 1 ); m < derived.interfaceOrder; ++m )
+		{
+			CutRuleOptions< mfem::real_t > rung = derived;
+			rung.interfaceOrder = m;
+			rung.gaussPoints = settings.volumeDegree
+			                   ? cutGaussPoints( *settings.volumeDegree, m )
+			                   : std::max( cutGaussPoints( uncutDegree, m ),
+			                               cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
+			rungs.push_back( rung );
+		}
+		return rungs;
 	}
 
 	namespace
@@ -1043,13 +1203,19 @@ namespace
 			if ( degree >= 2 && settings.xPointAnchor )
 				polar = std::make_shared< CutRule< mfem::real_t > const >(
 					2*degree - 2, polarCutRuleOptions( settings, degree, extraOrder ) );
-			std::shared_ptr< CutRule< double > const > exact;
+			CutTable const *same = nullptr;
 			for ( CutTable const &table : cutTables )
 				if ( table.rule == rule )
-					exact = table.exact;
-			if ( !exact )
-				exact = exactRuleOf( *rule );
-			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar, exact } );
+					same = &table;
+			if ( same )
+				cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar, same->exact,
+				                       same->ladder, same->ladderExact } );
+			else
+			{
+				CutTable table{ el, degree, latticeShapesOf( *el, *rule ), rule, polar, exactRuleOf( *rule ), {}, {} };
+				ladderOf( table );
+				cutTables.push_back( std::move( table ) );
+			}
 		}
 		buildConductorInterpolant( space );
 
@@ -1312,9 +1478,30 @@ namespace
 		return nullptr;
 	}
 
+	std::shared_ptr< CutRule< mfem::real_t > const > SourceIntegrator::firstRungOf( int degree ) const
+	{
+		for ( CutTable const &table : cutTables )
+			if ( table.degree == degree )
+				return table.ladder.empty() ? table.rule : table.ladder.front();
+		return nullptr;
+	}
+
 	std::vector< double > const &SourceIntegrator::conductorInterpolantCoefficients() const
 	{
 		return interpolantCoefficients;
+	}
+
+	void SourceIntegrator::ladderOf( CutTable &table ) const
+	{
+		table.ladder.clear();
+		table.ladderExact.clear();
+		for ( CutRuleOptions< mfem::real_t > const &rung :
+		      cutLadderOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, table.degree, extraOrder ) )
+		{
+			table.ladder.push_back( std::make_shared< CutRule< mfem::real_t > const >( table.degree, rung ) );
+			if ( auto exact = exactRuleOf( *table.ladder.back() ) )
+				table.ladderExact.push_back( std::move( exact ) );
+		}
 	}
 
 	SourceIntegrator::CutTable const &SourceIntegrator::cutTableOf( mfem::FiniteElement const &el,
@@ -1329,6 +1516,7 @@ namespace
 			local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
 		local.latticeShape = latticeShapesOf( el, *local.rule );
 		local.exact = exactRuleOf( *local.rule );
+		ladderOf( local );
 		return local;
 	}
 
@@ -1356,6 +1544,10 @@ namespace
 			rule->levelSet = 0;
 		if ( rule )
 			rule->motionCount = 0;
+		// The derived construction's unless builtRule() climbs a ladder: the
+		// patch's split and polar rules are not laddered.
+		if ( rule )
+			rule->interfaceOrder = 0;
 		if ( boxSupport() )
 			return certifyBox( el, field, *table, rule, element, doublyCut, motion );
 		double const boundary = normalised->supportBoundary();
@@ -1415,7 +1607,74 @@ namespace
 			rule->classification = certified;
 			return certified;
 		}
-		return table->rule->build( coefficients.data(), *rule, motion );
+		return builtRule( *table, coefficients.data(), element, *rule, motion );
+	}
+
+	CutClass SourceIntegrator::builtRule( CutTable const &table, mfem::real_t const *coefficients,
+	                                      int element, CutQuadrature< mfem::real_t > &out, bool motion ) const
+	{
+		CutRule< mfem::real_t > const &construction = *table.rule;
+		int const count = construction.coefficientCount();
+		SharedRule *slot = nullptr;
+		if ( sharingMotion && element >= 0 && element < static_cast< int >( sharedRules.size() ) )
+		{
+			slot = &sharedRules[ static_cast< std::size_t >( element ) ];
+			bool same = slot->valid && ( slot->motion || !motion )
+			            && slot->coefficients.size() == static_cast< std::size_t >( count );
+			for ( int i = 0; same && i < count; ++i )
+				same = slot->coefficients[ static_cast< std::size_t >( i ) ] == coefficients[ i ];
+			if ( same )
+			{
+				++slot->reuses;
+				int const levelSet = out.levelSet;
+				if ( motion )
+					out = slot->rule;
+				else
+				{
+					out.classification = slot->rule.classification;
+					out.inside = slot->rule.inside;
+					out.outside = slot->rule.outside;
+					out.surface = slot->rule.surface;
+					out.counts = slot->rule.counts;
+					out.interfaceOrder = slot->rule.interfaceOrder;
+					out.motionCount = 0;
+					out.insideMotion.clear();
+					out.outsideMotion.clear();
+				}
+				out.levelSet = levelSet;
+				return out.classification;
+			}
+		}
+		/*
+		 * THE ORDER LADDER (CutPlasmaEdge::orderLadder): the lowest rung that
+		 * meets R5's tolerance on this element without refining, else the
+		 * derived construction, refining where it must. Every rung is at the
+		 * same tolerance, so the element's guarantee is the derived one; the
+		 * choice reads the coefficients alone, so it is deterministic and the
+		 * same from every thread, and the cache below keeps it.
+		 */
+		CutClass built = CutClass::Cut;
+		int order = construction.options().interfaceOrder;
+		bool climbed = true;
+		for ( auto const &rung : table.ladder )
+			if ( rung->buildUnrefined( coefficients, out, motion ) )
+			{
+				built = out.classification;
+				order = rung->options().interfaceOrder;
+				climbed = false;
+				break;
+			}
+		if ( climbed )
+			built = construction.build( coefficients, out, motion );
+		out.interfaceOrder = order;
+		if ( slot )
+		{
+			slot->valid = true;
+			slot->motion = motion;
+			slot->coefficients.assign( coefficients, coefficients + count );
+			slot->rule = out;
+		}
+		return built;
 	}
 
 	CutClass SourceIntegrator::certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
@@ -1493,8 +1752,8 @@ namespace
 		if ( rule == nullptr )
 			return CutClass::Cut;
 		bool const innerCut = innerClass == CutClass::Cut;
-		CutClass const built = table.rule->build( innerCut ? innerCoefficients.data() : outerCoefficients.data(),
-		                                          *rule, motion );
+		CutClass const built = builtRule( table, innerCut ? innerCoefficients.data() : outerCoefficients.data(),
+		                                  element, *rule, motion );
 		rule->levelSet = innerCut ? 1 : 0;
 		return built;
 	}
@@ -2926,6 +3185,7 @@ namespace
 	void SourceIntegrator::shareResidualMotion( int elements )
 	{
 		sharedMotion.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedMotion{} );
+		sharedRules.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedRule{} );
 		sharingMotion = true;
 	}
 
@@ -2939,6 +3199,16 @@ namespace
 	{
 		sharingMotion = false;
 		sharedMotion.clear();
+		sharedRules.clear();
+		sharedRules.shrink_to_fit();
+	}
+
+	long SourceIntegrator::ruleReuses() const
+	{
+		long total = 0;
+		for ( SharedRule const &slot : sharedRules )
+			total += slot.reuses;
+		return total;
 	}
 
 	long SourceIntegrator::residualMotionReuses() const
@@ -3075,7 +3345,18 @@ namespace
 			else
 				return table.exact.get();
 		};
-		CutRule< double > const *const construction = pick( table.rule );
+		// The rung the order ladder chose (builtRule()), or the derived rule.
+		auto const rungOf = [ &table ]( std::size_t r, auto const &rung ) -> CutRule< double > const *
+		{
+			if constexpr ( std::is_same_v< std::decay_t< decltype( *rung ) >, CutRule< double > > )
+				return rung.get();
+			else
+				return r < table.ladderExact.size() ? table.ladderExact[ r ].get() : nullptr;
+		};
+		CutRule< double > const *construction = pick( table.rule );
+		for ( std::size_t r = 0; r < table.ladder.size(); ++r )
+			if ( table.ladder[ r ]->options().interfaceOrder == rule.interfaceOrder )
+				construction = rungOf( r, table.ladder[ r ] );
 		if ( !construction )
 			return false;
 		int const dof = el.GetDof();
@@ -5057,40 +5338,79 @@ namespace
 					if ( !conductors )
 						return;
 					mfem::Mesh &mesh = *potential.GetMesh();
-					mfem::FaceElementTransformations faceTr;
-					mfem::IsoparametricTransformation elem1, elem2;
-					mfem::Vector point;
-					auto side = [ & ]( int face, bool second )
+					/*
+					 * EACH FACE SIDE'S POINTS IN PARALLEL, APPENDED IN THE WALK'S
+					 * ORDER: psi_c at a face point is the expensive part, and
+					 * every side's list is its own, so the pieces are taken on
+					 * any thread and then appended exactly as the serial walk --
+					 * interior faces, both sides, then the marked boundary faces
+					 * -- appended them. Each element's list is then the serial
+					 * one, entry for entry.
+					 */
+					struct Side
 					{
-						mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
-						int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
-						mfem::IntegrationRule const &ir = mfem::IntRules.Get( faceTr.GetGeometryType(),
-							2*std::max( potential.GetFE( element )->GetOrder(),
-							            trace.GetFaceElement( face )->GetOrder() ) );
-						for ( int p = 0; p < ir.GetNPoints(); ++p )
-						{
-							faceTr.SetAllIntPoints( &ir.IntPoint( p ) );
-							mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
-							                                           : faceTr.GetElement1IntPoint();
-							tr.Transform( eip, point );
-							faceShift[ static_cast<std::size_t>( element ) ].push_back(
-								{ eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ) } );
-						}
+						int face = 0;
+						int boundary = -1; ///< the boundary element, or -1 for an interior face
+						bool second = false;
+						int element = -1;
+						std::vector<FacePoint> points;
 					};
+					std::vector<Side> sides;
 					for ( int f = 0; f < mesh.GetNumFaces(); ++f )
-					{
-						if ( !mesh.FaceIsInterior( f ) )
-							continue;
-						mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
-						side( f, false );
-						side( f, true );
-					}
+						if ( mesh.FaceIsInterior( f ) )
+						{
+							sides.push_back( { f, -1, false, -1, {} } );
+							sides.push_back( { f, -1, true, -1, {} } );
+						}
 					for ( int be = 0; be < mesh.GetNBE(); ++be )
+						if ( boundaryMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
+							sides.push_back( { mesh.GetBdrElementFaceIndex( be ), be, false, -1, {} } );
+					std::exception_ptr failure;
+					int const count = static_cast<int>( sides.size() );
+					MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( int k = 0; k < count; ++k )
 					{
-						if ( !boundaryMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
-							continue;
-						mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
-						side( mesh.GetBdrElementFaceIndex( be ), false );
+						try
+						{
+							Side &side = sides[ static_cast<std::size_t>( k ) ];
+							thread_local mfem::FaceElementTransformations faceTr;
+							thread_local mfem::IsoparametricTransformation elem1;
+							thread_local mfem::IsoparametricTransformation elem2;
+							if ( side.boundary >= 0 )
+								mesh.GetBdrFaceTransformations( side.boundary, faceTr, elem1, elem2 );
+							else
+								mesh.GetFaceElementTransformations( side.face, faceTr, elem1, elem2 );
+							mfem::ElementTransformation &tr = side.second ? *faceTr.Elem2 : *faceTr.Elem1;
+							side.element = side.second ? faceTr.Elem2No : faceTr.Elem1No;
+							mfem::IntegrationRule const &ir = mfem::IntRules.Get( faceTr.GetGeometryType(),
+								2*std::max( potential.GetFE( side.element )->GetOrder(),
+								            trace.GetFaceElement( side.face )->GetOrder() ) );
+							mfem::Vector point;
+							side.points.reserve( static_cast<std::size_t>( ir.GetNPoints() ) );
+							for ( int p = 0; p < ir.GetNPoints(); ++p )
+							{
+								faceTr.SetAllIntPoints( &ir.IntPoint( p ) );
+								mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
+								                                                : faceTr.GetElement1IntPoint();
+								tr.Transform( eip, point );
+								side.points.push_back( { eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ) } );
+							}
+						}
+						catch ( ... )
+						{
+							MEQ_OMP( critical( meqFaceShift ) )
+							{
+								if ( !failure )
+									failure = std::current_exception();
+							}
+						}
+					}
+					if ( failure )
+						std::rethrow_exception( failure );
+					for ( Side const &side : sides )
+					{
+						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( side.element ) ];
+						into.insert( into.end(), side.points.begin(), side.points.end() );
 					}
 				}
 
@@ -5599,6 +5919,9 @@ namespace
 		if ( settings.interfaceTolerance && !( *settings.interfaceTolerance > 0.0 ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: R5's tolerance must be positive "
 			                             "(infinity switches R5 off)" );
+		if ( settings.accuracyTarget && !( *settings.accuracyTarget > 0.0 && *settings.accuracyTarget < 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the accuracy target is a relative "
+			                             "accuracy, in ( 0, 1 )" );
 		if ( settings.conductorInterpolantDegree && *settings.conductorInterpolantDegree < 1 )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the conductor interpolant's "
 			                             "degree r must be at least 1; I_r psi_c is a nodal interpolant of degree 1 "
@@ -5887,14 +6210,21 @@ namespace
 		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || !potentialFes
 		     || potentialFes->GetNE() == 0 || !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 			return false;
-		std::shared_ptr< CutRule< mfem::real_t > const > const rule
-			= sourceIntegrator->cutRuleOf( potentialFes->GetFE( 0 )->GetOrder() );
+		/*
+		 * THE ORDER LADDER'S FIRST RUNG ON THE DEVICE (CutPlasmaEdge::
+		 * orderLadder): an element that rung builds unrefined is the one the
+		 * host's builtRule() would build there, and one it would refine at the
+		 * interface overflows to the host, which climbs.
+		 */
+		int const degree = potentialFes->GetFE( 0 )->GetOrder();
+		std::shared_ptr< CutRule< mfem::real_t > const > const derived = sourceIntegrator->cutRuleOf( degree );
+		std::shared_ptr< CutRule< mfem::real_t > const > const rule = sourceIntegrator->firstRungOf( degree );
 		if ( !rule )
 			return false;
 		int const bound = cutDevicePointBound( cutPlasmaEdgeChoice.devicePointBound, rule->options().gaussPoints,
 		                                       rule->options().maximumDepth );
 		return cutRoute.prepare( *potentialFes, *rule, sourceIntegrator->conductorInterpolantCoefficients(), bound,
-		                         coordinates.get() );
+		                         coordinates.get(), rule != derived );
 	}
 
 	bool GradShafranovSolver::cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
@@ -6129,6 +6459,11 @@ namespace
 		return cutRoute.overflowTotal();
 	}
 
+	long GradShafranovSolver::cutDeviceClimbs() const
+	{
+		return cutRoute.climbTotal();
+	}
+
 	long GradShafranovSolver::cutHostClassified() const
 	{
 		return cutRoute.hostClassifiedTotal();
@@ -6296,11 +6631,17 @@ namespace
 		return ruleMotionReuseCount;
 	}
 
+	long GradShafranovSolver::ruleReuses() const
+	{
+		return ruleReuseCount;
+	}
+
 	void GradShafranovSolver::finishRuleMotionSharing()
 	{
 		if ( sourceIntegrator == nullptr )
 			return;
 		ruleMotionReuseCount = sourceIntegrator->residualMotionReuses();
+		ruleReuseCount = sourceIntegrator->ruleReuses();
 		sourceIntegrator->stopSharingResidualMotion();
 	}
 
@@ -7038,6 +7379,8 @@ namespace
 			{
 #ifdef MFEM_USE_MKL_PARDISO
 				pardiso = dynamic_cast<mfem::PardisoSolver const *>( &inner );
+				if ( auto const *held = dynamic_cast<ThreadedPardiso const *>( &inner ) )
+					pardiso = &held->pardiso();
 #endif
 			}
 
@@ -7665,7 +8008,7 @@ namespace
 		// system's sparsity does not change between them.
 		std::unique_ptr<mfem::Solver> const traceOwned =
 			makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                 traceRefinementCapValue );
+			                 traceRefinementCapValue, traceSolverThreadsValue );
 		mfem::Solver &trace = *traceOwned;
 		mfem::DarcyNPCSolver correction( trace );
 
@@ -8214,6 +8557,19 @@ namespace
 	int GradShafranovSolver::traceRefinementCap() const
 	{
 		return traceRefinementCapValue;
+	}
+
+	void GradShafranovSolver::setTraceSolverThreads( int threads )
+	{
+		if ( threads < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setTraceSolverThreads: a thread count, or 0 for "
+			                             "MKL's own" );
+		traceSolverThreadsValue = threads;
+	}
+
+	int GradShafranovSolver::traceSolverThreads() const
+	{
+		return traceSolverThreadsValue;
 	}
 
 	void GradShafranovSolver::setBorderFolding( bool wanted )
@@ -10446,60 +10802,73 @@ namespace
 		 * not reach the axis, and where a source does, checkAxisSource() is the
 		 * question that owns it.
 		 */
-		mfem::Array< int > dofs;
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		/*
+		 * EACH ELEMENT'S PEAK IN PARALLEL, THE PEAKS REDUCED IN ELEMENT ORDER:
+		 * the serial walk's answer, its first of equals included, at any thread
+		 * count. It was the whole of a mirror's axis checks, on one core of
+		 * eight (MEASUREMENTS.md M-600). A local transformation per element:
+		 * GetElementTransformation( int ) is shared scratch.
+		 */
+		struct Peak
 		{
-			if ( !elementInPlasma( e ) )
-				continue;
-
-			potentialFes->GetElementDofs( e, dofs );
-			mfem::IntegrationRule const &nodes = potentialFes->GetFE( e )->GetNodes();
-
-			// A LOCAL transformation: GetElementTransformation( int ) is shared
-			// scratch.
-			mfem::IsoparametricTransformation transformation;
-			mesh.GetElementTransformation( e, &transformation );
-
-			for ( int i = 0; i < dofs.Size() && i < nodes.GetNPoints(); ++i )
+			double density = 0.0;
+			double radius = 0.0;
+			double z = 0.0;
+		};
+		int const elementTotal = mesh.GetNE();
+		std::vector< Peak > peaks( static_cast< std::size_t >( elementTotal ) );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+		{
+			try
 			{
-				mfem::Vector point;
-				transformation.Transform( nodes.IntPoint( i ), point );
-				double const radius = point( 0 );
-				if ( !( radius > 0.0 ) )
+				if ( !elementInPlasma( e ) )
 					continue;
 
-				int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
-				double const density = std::abs(
-					normalisedSource->scaledF( radius, point( 1 ), total( dof ) ) )
-					/radius;
-				if ( density > result.peak )
+				mfem::Array< int > dofs;
+				potentialFes->GetElementDofs( e, dofs );
+				mfem::IntegrationRule const &nodes = potentialFes->GetFE( e )->GetNodes();
+
+				mfem::IsoparametricTransformation transformation;
+				mesh.GetElementTransformation( e, &transformation );
+
+				Peak &peak = peaks[ static_cast< std::size_t >( e ) ];
+				for ( int i = 0; i < dofs.Size() && i < nodes.GetNPoints(); ++i )
 				{
-					result.peak = density;
-					result.peakR = radius;
-					result.peakZ = point( 1 );
+					mfem::Vector point;
+					transformation.Transform( nodes.IntPoint( i ), point );
+					double const radius = point( 0 );
+					if ( !( radius > 0.0 ) )
+						continue;
+
+					int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
+					double const density = std::abs(
+						normalisedSource->scaledF( radius, point( 1 ), total( dof ) ) )
+						/radius;
+					if ( density > peak.density )
+						peak = Peak{ density, radius, point( 1 ) };
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqAxialCutoff ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
 				}
 			}
 		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		for ( Peak const &peak : peaks )
+			if ( peak.density > result.peak )
+			{
+				result.peak = peak.density;
+				result.peakR = peak.radius;
+				result.peakZ = peak.z;
+			}
 
-		/*
-		 * THE CUTOFF, ON THE TWO LINES z = -z_edge AND z = +z_edge.
-		 *
-		 * A two-row meq::GridSampler is exactly those two lines: its rows sit
-		 * at zMin and zMax, and its location is an inverted element loop
-		 * rather than a search. Nodes do not lie on the cutoff, so the field
-		 * is interpolated there -- which is what the cutoff IS, a line through
-		 * elements.
-		 *
-		 * `z` is handed to the source as `+-z_edge` itself rather than read
-		 * back from the sampler's row coordinate, so the evaluation is at the
-		 * box's closed edge -- the interior limit of the jump -- and not one
-		 * rounding either side of it.
-		 */
-		/*
-		 * ENDS FITTED TO THE FIELD ARE THE MESH'S FACES, not the plane: the
-		 * cutoff is read on them, from the box's side, as checkThroatSource()
-		 * reads its ratio.
-		 */
 		if ( normalisedSource->axialBoundByElement() )
 		{
 			ThroatSourceCheck const ends = checkThroatSource( potentialGf, fluxGf, 1.0 );
@@ -11269,16 +11638,15 @@ namespace
 		int const modes = exterior.modeCount();
 		int const fluxSize = fluxFes->GetVSize();
 
-		std::vector<mfem::Vector> rows;
-		rows.reserve( static_cast<std::size_t>( modes ) );
+		std::vector<mfem::Vector> rows( static_cast<std::size_t>( modes ) );
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
 		for ( int i = 0; i < modes; ++i )
 		{
-			rows.emplace_back( solution.Size() );
-			rows.back() = 0.0;
+			rows[ static_cast<std::size_t>( i ) ].SetSize( solution.Size() );
+			rows[ static_cast<std::size_t>( i ) ] = 0.0;
 		}
 
 		mfem::Mesh &mesh = *traceFes->GetMesh();
-		mfem::Array<int> vdofs;
 
 		/*
 		 * THE SUPPORT, RECORDED BY THE SCATTER THAT WRITES IT.
@@ -11293,116 +11661,159 @@ namespace
 		 */
 		std::vector<int> written;
 
+		/*
+		 * EACH FACE OF Gamma_h ON ANY THREAD, ITS CONTRIBUTIONS REPLAYED IN
+		 * FACE ORDER. The expensive part -- the extension's inverse map, the
+		 * shapes, the modes at the foot -- is a face's own, so it is taken in
+		 * parallel and kept per point; the scatter then makes exactly the
+		 * serial sweep's additions in exactly its order, so the rows are the
+		 * serial rows to the bit at every thread count.
+		 */
+		struct FacePiece
+		{
+			int boundary = -1;
+			bool used = false;
+			bool reached = true;
+			int dof = 0;
+			int dim = 0;
+			int points = 0;
+			std::vector<int> vdofs;
+			std::vector<double> factor; ///< points x modes, -w b_n at the foot
+			std::vector<double> normal; ///< points x dim
+			std::vector<double> shape;  ///< points x dof
+		};
+		std::vector<FacePiece> pieces;
 		for ( int be = 0; be < mesh.GetNBE(); ++be )
 		{
 			int const attribute = mesh.GetBdrAttribute( be );
 			if ( attribute < 1 || attribute > gammaHMarker.Size()
 			     || !gammaHMarker[ attribute - 1 ] )
 				continue;
+			pieces.push_back( {} );
+			pieces.back().boundary = be;
+		}
+		std::exception_ptr failure;
+		int const pieceCount = static_cast<int>( pieces.size() );
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int k = 0; k < pieceCount; ++k )
+		{
+			try
+			{
+				FacePiece &piece = pieces[ static_cast<std::size_t>( k ) ];
+				/*
+				 * The caller-allocated variants throughout, per CLAUDE.md: both
+				 * GetBdrFaceTransformations( int ) and GetElementTransformation( int )
+				 * hand out the Mesh's own shared scratch. The face transformation
+				 * has to outlive the sweep, since ExtensionBoundaryQuadrature
+				 * reads it at every quadrature point.
+				 */
+				thread_local mfem::FaceElementTransformations faceScratch;
+				thread_local mfem::IsoparametricTransformation faceElem1;
+				thread_local mfem::IsoparametricTransformation faceElem2;
+				mesh.GetBdrFaceTransformations( piece.boundary, faceScratch, faceElem1, faceElem2 );
+				if ( faceScratch.GetGeometryType() == mfem::Geometry::INVALID )
+					continue;
 
-			/*
-			 * The caller-allocated variants throughout, per CLAUDE.md: both
-			 * GetBdrFaceTransformations( int ) and GetElementTransformation( int )
-			 * hand out the Mesh's own shared scratch, and this loop is exactly the
-			 * shape that would be threaded one day. The face transformation has to
-			 * outlive the sweep, since ExtensionBoundaryQuadrature reads it at
-			 * every quadrature point.
-			 */
-			thread_local mfem::FaceElementTransformations faceScratch;
-			thread_local mfem::IsoparametricTransformation faceElem1;
-			thread_local mfem::IsoparametricTransformation faceElem2;
-			mesh.GetBdrFaceTransformations( be, faceScratch, faceElem1, faceElem2 );
-			if ( faceScratch.GetGeometryType() == mfem::Geometry::INVALID )
+				int const element = faceScratch.Elem1No;
+				mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+				if ( !fluxFe )
+					continue;
+				piece.used = true;
+
+				mfem::Array<int> vdofs;
+				fluxFes->GetElementVDofs( element, vdofs );
+				piece.dof = fluxFe->GetDof();
+				piece.dim = mesh.Dimension();
+				piece.vdofs.assign( vdofs.begin(), vdofs.end() );
+
+				/*
+				 * A SECOND element transformation, and it must not be the mesh's:
+				 * ElementExtension::TransformBack runs a Newton solve that moves the
+				 * transformation's own integration point, and faceScratch.Elem1 is
+				 * being used by the sweep at the same time. Two separate objects is
+				 * the whole fix.
+				 */
+				thread_local mfem::IsoparametricTransformation elementScratch;
+				mesh.GetElementTransformation( element, &elementScratch );
+				mfem::ElementExtension extender;
+				extender.SetElement( elementScratch );
+
+				mfem::IntegrationRule const &faceRule =
+					mfem::IntRules.Get( faceScratch.GetGeometryType(),
+					                    transmissionQuadratureOrder );
+
+				/*
+				 * A SCALAR shape vector, not a DenseMatrix, because the flux space is
+				 * an L2_FECollection with vdim 2 rather than a vector FE: GetFE()
+				 * returns the scalar element and CalcVShape() would refuse it. The
+				 * ordering is byNODES, so component d of basis function j is vdof
+				 * dof*d + j -- and getting THAT wrong swaps the radial and vertical
+				 * components of the normal trace, which is a rotation of the field
+				 * and converges to a plausible wrong answer.
+				 */
+				mfem::Vector shape( piece.dof );
+
+				mfem::ExtensionBoundaryQuadrature( faceScratch, *transferPath, faceRule,
+					[ & ]( mfem::ExtensionBoundaryPoint const &pt )
+				{
+					if ( !piece.reached )
+						return;
+
+					// E_h evaluated at the foot: the element's own polynomial, read
+					// outside it. mfem::ElementExtension is what does not clamp the
+					// reference point back into the element -- an ordinary
+					// TransformBack does, and a clamped point turns the extension
+					// into a constant without saying so.
+					mfem::IntegrationPoint eip;
+					if ( !extender.TransformBack( pt.y, eip ) )
+					{
+						piece.reached = false;
+						return;
+					}
+
+					fluxFe->CalcShape( eip, shape );
+					++piece.points;
+					for ( int m = 0; m < modes; ++m )
+					{
+						int const n = ExteriorDtN::firstMode() + m;
+						// pt.weight is SIGNED and is used as it stands. The minus
+						// undoes DarcyForm's convention: the flux block holds -q, so
+						// the row that multiplies it must carry the sign that turns
+						// it back into q. See the file comment.
+						piece.factor.push_back( -pt.weight*exterior.basis( n, pt.y( 0 ), pt.y( 1 ) ) );
+					}
+					for ( int d = 0; d < piece.dim; ++d )
+						piece.normal.push_back( pt.nu( d ) );
+					for ( int j = 0; j < piece.dof; ++j )
+						piece.shape.push_back( shape( j ) );
+				}, extensionFdStep() );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqTransmissionRows ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+
+		for ( FacePiece const &piece : pieces )
+		{
+			if ( !piece.used )
 				continue;
-
-			int const element = faceScratch.Elem1No;
-			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			if ( !fluxFe )
-				continue;
-
-			fluxFes->GetElementVDofs( element, vdofs );
-			int const dof = fluxFe->GetDof();
-			int const dim = mesh.Dimension();
-
+			int const dof = piece.dof;
+			int const dim = piece.dim;
 			// Exactly the indices the scatter below can reach, taken from the
 			// same `vdofs` in the same ordering. Recorded once per face rather
 			// than once per quadrature point; duplicates across faces are
 			// removed after the sweep.
 			for ( int d = 0; d < dim; ++d )
 				for ( int j = 0; j < dof; ++j )
-					written.push_back( vdofs[ dof*d + j ] );
-
-			/*
-			 * A SECOND element transformation, and it must not be the mesh's:
-			 * ElementExtension::TransformBack runs a Newton solve that moves the
-			 * transformation's own integration point, and faceScratch.Elem1 is
-			 * being used by the sweep at the same time. Two separate objects is
-			 * the whole fix.
-			 */
-			thread_local mfem::IsoparametricTransformation elementScratch;
-			mesh.GetElementTransformation( element, &elementScratch );
-			mfem::ElementExtension extender;
-			extender.SetElement( elementScratch );
-
-			mfem::IntegrationRule const &faceRule =
-				mfem::IntRules.Get( faceScratch.GetGeometryType(),
-				                    transmissionQuadratureOrder );
-
-			/*
-			 * A SCALAR shape vector, not a DenseMatrix, because the flux space is
-			 * an L2_FECollection with vdim 2 rather than a vector FE: GetFE()
-			 * returns the scalar element and CalcVShape() would refuse it. The
-			 * ordering is byNODES, so component d of basis function j is vdof
-			 * dof*d + j -- and getting THAT wrong swaps the radial and vertical
-			 * components of the normal trace, which is a rotation of the field
-			 * and converges to a plausible wrong answer.
-			 */
-			mfem::Vector shape( dof );
-			bool reached = true;
-
-			mfem::ExtensionBoundaryQuadrature( faceScratch, *transferPath, faceRule,
-				[ & ]( mfem::ExtensionBoundaryPoint const &pt )
-			{
-				if ( !reached )
-					return;
-
-				// E_h evaluated at the foot: the element's own polynomial, read
-				// outside it. mfem::ElementExtension is what does not clamp the
-				// reference point back into the element -- an ordinary
-				// TransformBack does, and a clamped point turns the extension
-				// into a constant without saying so.
-				mfem::IntegrationPoint eip;
-				if ( !extender.TransformBack( pt.y, eip ) )
-				{
-					reached = false;
-					return;
-				}
-
-				fluxFe->CalcShape( eip, shape );
-
-				for ( int m = 0; m < modes; ++m )
-				{
-					int const n = ExteriorDtN::firstMode() + m;
-					double const mode =
-						exterior.basis( n, pt.y( 0 ), pt.y( 1 ) );
-
-					// pt.weight is SIGNED and is used as it stands. The minus
-					// undoes DarcyForm's convention: the flux block holds -q, so
-					// the row that multiplies it must carry the sign that turns
-					// it back into q. See the file comment.
-					double const factor = -pt.weight*mode;
-					mfem::Vector &row = rows[ static_cast<std::size_t>( m ) ];
-
-					for ( int d = 0; d < dim; ++d )
-					{
-						double const weighted = factor*pt.nu( d );
-						for ( int j = 0; j < dof; ++j )
-							row( vdofs[ dof*d + j ] ) += weighted*shape( j );
-					}
-				}
-			}, extensionFdStep() );
-
-			if ( !reached )
+					written.push_back( piece.vdofs[ static_cast<std::size_t>( dof*d + j ) ] );
+			if ( !piece.reached )
 				throw std::runtime_error(
 					"meq::GradShafranovSolver::exteriorTransmissionRows: the "
 					"extension of an element of Gamma_h did not reach its foot on "
@@ -11410,6 +11821,19 @@ namespace
 					"assumption P.1 giving way: dist( Gamma_h, Gamma ) has grown "
 					"large against the local mesh size. meq::AdaptiveDomain is "
 					"what keeps it bounded through refinement" );
+			for ( int p = 0; p < piece.points; ++p )
+				for ( int m = 0; m < modes; ++m )
+				{
+					double const factor = piece.factor[ static_cast<std::size_t>( p*modes + m ) ];
+					mfem::Vector &row = rows[ static_cast<std::size_t>( m ) ];
+					for ( int d = 0; d < dim; ++d )
+					{
+						double const weighted = factor*piece.normal[ static_cast<std::size_t>( p*dim + d ) ];
+						for ( int j = 0; j < dof; ++j )
+							row( piece.vdofs[ static_cast<std::size_t>( dof*d + j ) ] )
+								+= weighted*piece.shape[ static_cast<std::size_t>( p*dof + j ) ];
+					}
+				}
 		}
 
 		std::sort( written.begin(), written.end() );
@@ -14060,11 +14484,16 @@ namespace
 		conductorNodalPsi.assign(
 			static_cast< std::size_t >( potentialFes->GetNDofs() ), 0.0 );
 
-		mfem::Array< int > dofs;
-		thread_local mfem::IsoparametricTransformation transformation;
-
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		// THREADED: an element writes its own L2 dofs and no other's, so the
+		// values are the serial loop's at any thread count; the filaments'
+		// elliptic integrals at every node were a quarter of a second of a
+		// mirror's makeSolver on one core of eight (MEASUREMENTS.md M-600).
+		int const elementTotal = mesh.GetNE();
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
 		{
+			mfem::Array< int > dofs;
+			thread_local mfem::IsoparametricTransformation transformation;
 			potentialFes->GetElementDofs( e, dofs );
 			mfem::FiniteElement const *elementFe = potentialFes->GetFE( e );
 			mfem::IntegrationRule const &nodes = elementFe->GetNodes();
@@ -15933,43 +16362,63 @@ namespace
 
 		/*
 		 * INSIDE: assemblePlasmaCurrent()'s loop with | F | for F -- the same
-		 * rule, the same total flux, psi_c exact at the point. Serial and in
-		 * element order: a report run once, on the answer.
+		 * rule, the same total flux, psi_c exact at the point. Each element's
+		 * sum on any thread, added in element order: a report run once, on
+		 * the answer, and the same bits at every thread count.
 		 */
 		mfem::GridFunction const &solved = potential();
 		countedHostRead( solved, __LINE__ );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		mfem::Array<int> dofs;
-		mfem::DofTransformation doftrans;
-		mfem::Vector shape;
-		mfem::Vector point;
-		mfem::IsoparametricTransformation transformation;
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		int const elementTotal = mesh.GetNE();
+		std::vector<double> perElement( static_cast<std::size_t>( elementTotal ), 0.0 );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
 		{
-			if ( !elementInPlasma( e ) )
-				continue;
-			mfem::FiniteElement const &el = *potentialFes->GetFE( e );
-			mesh.GetElementTransformation( e, &transformation );
-			potentialFes->GetElementDofs( e, dofs, doftrans );
-			shape.SetSize( el.GetDof() );
-			mfem::IntegrationRule const &ir =
-				sourceRule( el, transformation, sourceQuadratureExtra );
-			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			try
 			{
-				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
-				transformation.SetIntPoint( &ip );
-				el.CalcShape( ip, shape );
-				transformation.Transform( ip, point );
-				double psi = 0.0;
-				for ( int j = 0; j < el.GetDof(); ++j )
-					psi += shape( j )*solved( dofs[ j ] );
-				psi += conductorPsiAtQuadrature( e, i );
-				result.inside += ip.weight*transformation.Weight()
-				                 *std::abs( normalisedSource->scaledF(
-				                     point( 0 ), point( 1 ), psi ) )
-				                 /point( 0 );
+				if ( !elementInPlasma( e ) )
+					continue;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				thread_local mfem::IsoparametricTransformation transformation;
+				mesh.GetElementTransformation( e, &transformation );
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				mfem::Vector shape( el.GetDof() );
+				mfem::Vector point;
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				mfem::IntegrationRule const &ir =
+					sourceRule( el, transformation, sourceQuadratureExtra );
+				double sum = 0.0;
+				for ( int i = 0; i < ir.GetNPoints(); ++i )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+					transformation.SetIntPoint( &ip );
+					el.CalcShape( ip, shape );
+					transformation.Transform( ip, point );
+					double psi = 0.0;
+					for ( int j = 0; j < el.GetDof(); ++j )
+						psi += shape( j )*solved( dofs[ j ] );
+					psi += conductorPsiAtQuadrature( e, i );
+					sum += ip.weight*transformation.Weight()
+					       *std::abs( normalisedSource->scaledF( point( 0 ), point( 1 ), psi ) )
+					       /point( 0 );
+				}
+				perElement[ static_cast<std::size_t>( e ) ] = sum;
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqExteriorSourceCheck ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
 			}
 		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		for ( double sum : perElement )
+			result.inside += sum;
 
 		/*
 		 * OUTSIDE: the physical flux beyond Gamma is the expansion plus FB-7's
@@ -16005,7 +16454,7 @@ namespace
 					return std::numeric_limits<double>::quiet_NaN();
 				}
 			},
-			angularCells );
+			angularCells, exteriorSupportRadiusRatio, ::meq::hostLoopsAreSafe() );
 
 		result.outside = exterior.integral;
 		result.exteriorCells = exterior.cells;
@@ -17832,9 +18281,16 @@ namespace
 					throw std::logic_error( "meq::GradShafranovSolver::addReactionFaceGaugeColumns: under a "
 					                        "reaction-following tau the face term reads d( dF/dpsi )/dW, and this "
 					                        "source gives no NormalisedSource::crossingDerivativesOfDFdPsi()" );
-				basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), phiCurvature.data() );
+				// Per thread: addReactionFaceColumns() calls this from its
+				// threaded face loop.
+				thread_local std::vector<double> phiAt, phiPrimeAt, phiCurvatureAt;
+				phiAt.resize( knots );
+				phiPrimeAt.resize( knots );
+				phiCurvatureAt.resize( knots );
+				basis.basis( ( psi - boundary )/span, phiAt.data(), phiPrimeAt.data(), phiCurvatureAt.data() );
 				for ( std::size_t k = 0; k < knots; ++k )
-					g[ k ] = ( dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDoublePrime*phiCurvature[ k ] )*crossings[ k ];
+					g[ k ] = ( dW*phiAt[ k ] + dWPrime*phiPrimeAt[ k ] + dWDoublePrime*phiCurvatureAt[ k ] )
+					         *crossings[ k ];
 				return true;
 			}, columns );
 	}
@@ -17867,89 +18323,157 @@ namespace
 		 * of the mixed derivative the domain column's own integrand's
 		 * psi-derivative (Source::tableDerivativesOfDFdPsi() and its kin).
 		 * BorderColumn::Differenced is the standing control (MEASUREMENTS.md
-		 * M-349). Serial: the trace rows are shared between a face's two
-		 * sides. Where the cut rule applies the point's total is the level
+		 * M-349). Where the cut rule applies the point's total is the level
 		 * set's and followScale() gates by the cut rule's classification, so
 		 * @a derivative is the caller's inside value there
 		 * (ReactionFollowingStabilization::cutReading()).
+		 *
+		 * THREADED BY FACE, SUMMED IN THE FACES' ORDER. Each face side's
+		 * contribution -- the source's derivative at its points, the expensive
+		 * part -- is taken in parallel into its own piece, and the pieces are
+		 * added to the columns serially in the walk's face order, so the sums
+		 * are the same at any thread count: the trace rows are shared between
+		 * a face's two sides and an element's rows between its faces, and a
+		 * threaded scatter would race on them or reorder their sums. This loop
+		 * ran on one core of eight on a mirror (MEASUREMENTS.md M-600).
+		 * @a derivative is called from several threads at once.
 		 */
-		std::vector<double> slope( count );
-		mfem::FaceElementTransformations faceTr;
-		mfem::IsoparametricTransformation elem1, elem2;
-		mfem::Array<int> elementDofs, traceDofs;
-		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() ), point;
-		bool refused = false;
-
-		auto side = [ & ]( int face, bool second )
+		struct Side
 		{
-			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
-			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
-			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
-			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
-			potentialFes->GetElementDofs( element, elementDofs );
-			traceFes->GetFaceDofs( face, traceDofs );
-			elementShape.SetSize( el.GetDof() );
-			traceShape.SetSize( traceEl.GetDof() );
-			// AssembleHDGFaceVector()'s default rule; the integrators carry none.
-			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
-			for ( int p = 0; p < ir.GetNPoints(); ++p )
-			{
-				mfem::IntegrationPoint const &ip = ir.IntPoint( p );
-				faceTr.SetAllIntPoints( &ip );
-				mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
-				                                           : faceTr.GetElement1IntPoint();
-				el.CalcShape( eip, elementShape );
-				traceEl.CalcShape( ip, traceShape );
-				double u = 0.0, uhat = 0.0;
-				for ( int j = 0; j < elementDofs.Size(); ++j )
-					u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
-				for ( int j = 0; j < traceDofs.Size(); ++j )
-					uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
-				double const scale = following.followScale( tr, u, uhat );
-				if ( scale == 0.0 || u == uhat )
-					continue;
-				tr.Transform( eip, point );
-				double const radius = point( 0 ), z = point( 1 );
-				double const total = u + following.shiftAt( tr );
-				if ( !derivative( radius, z, total, slope.data() ) )
-				{
-					refused = true;
-					return;
-				}
-				mfem::CalcOrtho( faceTr.Jacobian(), normal );
-				double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/radius;
-				for ( std::size_t k = 0; k < count; ++k )
-				{
-					double const factor = weight*slope[ k ];
-					if ( factor == 0.0 )
-						continue;
-					mfem::Vector &column = *out[ k ];
-					for ( int j = 0; j < elementDofs.Size(); ++j )
-						column( potentialStart + elementDofs[ j ] ) += factor*elementShape( j );
-					for ( int j = 0; j < traceDofs.Size(); ++j )
-						column( traceStart + traceDofs[ j ] ) += factor*traceShape( j );
-				}
-			}
+			int face = -1;
+			bool second = false;
 		};
-
-		for ( int f = 0; f < mesh.GetNumFaces() && !refused; ++f )
+		std::vector< Side > sides;
+		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
 		{
 			if ( !mesh.FaceIsInterior( f ) )
 				continue;
-			mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
-			side( f, false );
-			side( f, true );
+			sides.push_back( { f, false } );
+			sides.push_back( { f, true } );
 		}
 		// The boundary integrator's faces: fittedMarker, as buildForms() adds it.
-		for ( int be = 0; be < mesh.GetNBE() && !refused; ++be )
+		std::vector< int > boundaryOf( sides.size(), -1 );
+		for ( int be = 0; be < mesh.GetNBE(); ++be )
 		{
 			if ( !fittedMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
 				continue;
-			mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
-			side( mesh.GetBdrElementFaceIndex( be ), false );
+			sides.push_back( { mesh.GetBdrElementFaceIndex( be ), false } );
+			boundaryOf.push_back( be );
 		}
-		return !refused;
+
+		struct Piece
+		{
+			std::vector< int > rows;     // element then trace, global
+			std::vector< double > values; // count x rows, column k's first
+		};
+		std::vector< Piece > pieces( sides.size() );
+		int refused = 0;
+		std::exception_ptr failure;
+		int const sideTotal = static_cast< int >( sides.size() );
+
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int t = 0; t < sideTotal; ++t )
+		{
+			try
+			{
+				Side const side = sides[ static_cast< std::size_t >( t ) ];
+				mfem::FaceElementTransformations faceTr;
+				mfem::IsoparametricTransformation elem1, elem2;
+				if ( boundaryOf[ static_cast< std::size_t >( t ) ] >= 0 )
+					mesh.GetBdrFaceTransformations( boundaryOf[ static_cast< std::size_t >( t ) ], faceTr, elem1,
+					                                elem2 );
+				else
+					mesh.GetFaceElementTransformations( side.face, faceTr, elem1, elem2 );
+				mfem::ElementTransformation &tr = side.second ? *faceTr.Elem2 : *faceTr.Elem1;
+				int const element = side.second ? faceTr.Elem2No : faceTr.Elem1No;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+				mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( side.face );
+				mfem::Array<int> elementDofs, traceDofs;
+				potentialFes->GetElementDofs( element, elementDofs );
+				traceFes->GetFaceDofs( side.face, traceDofs );
+				mfem::Vector elementShape( el.GetDof() ), traceShape( traceEl.GetDof() );
+				mfem::Vector normal( mesh.SpaceDimension() ), point;
+				std::vector<double> slope( count );
+				int const rowsHere = elementDofs.Size() + traceDofs.Size();
+				Piece &piece = pieces[ static_cast< std::size_t >( t ) ];
+				// AssembleHDGFaceVector()'s default rule; the integrators carry none.
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+					faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+				for ( int p = 0; p < ir.GetNPoints(); ++p )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( p );
+					faceTr.SetAllIntPoints( &ip );
+					mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
+					                                                : faceTr.GetElement1IntPoint();
+					el.CalcShape( eip, elementShape );
+					traceEl.CalcShape( ip, traceShape );
+					double u = 0.0, uhat = 0.0;
+					for ( int j = 0; j < elementDofs.Size(); ++j )
+						u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
+					for ( int j = 0; j < traceDofs.Size(); ++j )
+						uhat += traceShape( j )*state( traceStart + traceDofs[ j ] );
+					double const scale = following.followScale( tr, u, uhat );
+					if ( scale == 0.0 || u == uhat )
+						continue;
+					tr.Transform( eip, point );
+					double const radius = point( 0 ), z = point( 1 );
+					double const total = u + following.shiftAt( tr );
+					if ( !derivative( radius, z, total, slope.data() ) )
+					{
+						MEQ_OMP( atomic write )
+						refused = 1;
+						break;
+					}
+					mfem::CalcOrtho( faceTr.Jacobian(), normal );
+					double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/radius;
+					if ( piece.rows.empty() )
+					{
+						piece.rows.reserve( static_cast< std::size_t >( rowsHere ) );
+						for ( int j = 0; j < elementDofs.Size(); ++j )
+							piece.rows.push_back( potentialStart + elementDofs[ j ] );
+						for ( int j = 0; j < traceDofs.Size(); ++j )
+							piece.rows.push_back( traceStart + traceDofs[ j ] );
+						piece.values.assign( count*static_cast< std::size_t >( rowsHere ), 0.0 );
+					}
+					for ( std::size_t k = 0; k < count; ++k )
+					{
+						double const factor = weight*slope[ k ];
+						if ( factor == 0.0 )
+							continue;
+						double *values = piece.values.data() + k*static_cast< std::size_t >( rowsHere );
+						for ( int j = 0; j < elementDofs.Size(); ++j )
+							values[ j ] += factor*elementShape( j );
+						for ( int j = 0; j < traceDofs.Size(); ++j )
+							values[ elementDofs.Size() + j ] += factor*traceShape( j );
+					}
+				}
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqReactionFaces ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		if ( refused )
+			return false;
+
+		for ( Piece const &piece : pieces )
+		{
+			std::size_t const rows = piece.rows.size();
+			for ( std::size_t k = 0; k < count && rows > 0; ++k )
+			{
+				mfem::Vector &column = *out[ k ];
+				double const *values = piece.values.data() + k*rows;
+				for ( std::size_t j = 0; j < rows; ++j )
+					column( piece.rows[ j ] ) += values[ j ];
+			}
+		}
+		return true;
 	}
 
 	void GradShafranovSolver::addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
@@ -19503,7 +20027,7 @@ namespace
 		mfem::Vector residual( held->npc->Height() );
 		held->npc->Mult( state, residual );
 		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-		                               traceRefinementCapValue );
+		                               traceRefinementCapValue, traceSolverThreadsValue );
 		held->linear = std::make_unique<mfem::DarcyNPCSolver>( *held->trace );
 		held->linear->SetOperator( held->npc->GetGradient( state ) );
 		held->generation = hybridizationGeneration;
@@ -20648,6 +21172,7 @@ namespace
 			}
 		};
 		ruleMotionReuseCount = 0;
+		ruleReuseCount = 0;
 		if ( sourceIntegrator != nullptr && potentialFes != nullptr && cutPlasmaEdgeChoice.shareRuleMotion )
 			sourceIntegrator->shareResidualMotion( potentialFes->GetMesh()->GetNE() );
 		MotionSharing const motionSharing{ this };
@@ -24575,27 +25100,33 @@ namespace
 		// convergence histories would not be comparable -- which is the whole
 		// point of having a control.
 		//
-		// DIFFERENCED, NOT ASSEMBLED, though every later step's column is
-		// assembled (sourceColumn()). The assembled column here moves every
-		// bordered solve's first step, and so its path, at round-off; an axis
-		// lying on an element edge is then located from the other element's
-		// polynomial at the end of a solve than on a restart from its answer,
-		// and an unchanged re-solve no longer reads the answer's
-		// psi_ax - max psi_h to the bit (tests/python/test_resolve.py,
-		// rotating-normalised, 1.4e-17 against 9.7e-17). It returns once the
-		// located axis does not depend on which side of an edge the search
-		// came from.
+		// ASSEMBLED WHERE THE SOURCE ANSWERS, as every later step's column is
+		// (sourceColumn()): exact, at one element loop where the difference
+		// took two residuals, and the first step's column is then the same
+		// quantity as every other step's. Differenced where it does not, or
+		// under BorderColumn::Differenced. Either way at the content route's
+		// unknowns held (ContentHoldGuard): the column is dR/dp at fixed
+		// unknowns, and their chain is added after.
 		mfem::Vector columnB( n );
 		mfem::Vector zB( n );
 
 		mfem::Vector initialColumn( n );
 		{
-			double const h = normalisationStep( s );
 			ContentHoldGuard const hold( contentHold );
-			fieldResidual( unknown, s + h, initialColumn );
-			fieldResidual( unknown, s - h, scratch );
-			initialColumn -= scratch;
-			initialColumn /= 2.0*h;
+			bool assembled = false;
+			if ( borderColumnChoice == BorderColumn::Analytic && normalisedSource )
+			{
+				normalisedSource->setNormalisation( s, sB );
+				assembled = assembleNormalisationColumn( unknown, true, initialColumn );
+			}
+			if ( !assembled )
+			{
+				double const h = normalisationStep( s );
+				fieldResidual( unknown, s + h, initialColumn );
+				fieldResidual( unknown, s - h, scratch );
+				initialColumn -= scratch;
+				initialColumn /= 2.0*h;
+			}
 		}
 
 		// AND gamma CANNOT MOVE ONE BORDER ROW AGAINST ANOTHER, which is worth
@@ -24917,11 +25448,11 @@ namespace
 		std::unique_ptr<mfem::Solver> const linearOwned =
 			traceAnalysisRetainedValue && retainedTraceSolver ? nullptr
 			: makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                   traceRefinementCapValue );
+			                   traceRefinementCapValue, traceSolverThreadsValue );
 		if ( traceAnalysisRetainedValue && !retainedTraceSolver )
 			retainedTraceSolver = makeTraceSolver( traceSolverChoice, true,
 			                                       traceSolverStatisticsValue,
-			                                       traceRefinementCapValue );
+			                                       traceRefinementCapValue, traceSolverThreadsValue );
 		mfem::Solver &linear = traceAnalysisRetainedValue ? *retainedTraceSolver : *linearOwned;
 
 		// Under NPC the border is solved against the FULL Jacobian, and A^-1 is
@@ -28770,7 +29301,7 @@ namespace
 			// pattern that did change is re-analysed and the answer is unaffected.
 			std::unique_ptr<mfem::Solver> const linearOwned =
 				makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-				                 traceRefinementCapValue );
+				                 traceRefinementCapValue, traceSolverThreadsValue );
 			mfem::Solver &linear = *linearOwned;
 
 			// The trace leg. Wrapped HERE, before mfem::DarcyNPCSolver receives
@@ -29203,7 +29734,7 @@ namespace
 			// would buy nothing and cost a copy of the pattern.
 			std::unique_ptr<mfem::Solver> const solver =
 				makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-				                 traceRefinementCapValue );
+				                 traceRefinementCapValue, traceSolverThreadsValue );
 			solver->SetOperator( *reduced.Ptr() );
 			solver->Mult( traceB, traceX );
 		}

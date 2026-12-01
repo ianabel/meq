@@ -508,7 +508,9 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 		}
 	}
 
-	// THE ORACLE, which is the walk mergeCandidates() replaced, verbatim.
+	// THE ORACLE, the walk mergeCandidates() replaced, with the rule both now
+	// keep: of two duplicates of one type, the one least outside its element,
+	// ties to the lower element index (MEASUREMENTS.md M-600).
 	double diameter = 0.0;
 	{
 		mfem::real_t lo[ 2 ] = { mesh.GetVertex( 0 )[ 0 ], mesh.GetVertex( 0 )[ 1 ] };
@@ -536,16 +538,24 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 			double const dr = expected[ j ].radius - point.radius;
 			double const dz = expected[ j ].z - point.z;
 			double const distance = std::sqrt( dr*dr + dz*dz );
+			bool const better = point.overshoot < expected[ j ].overshoot
+			                    || ( point.overshoot == expected[ j ].overshoot
+			                         && point.element < expected[ j ].element );
 			if ( distance < separation*diameter )
 			{
 				duplicate = true;
 				++separated;
+				if ( expected[ j ].type == point.type && better )
+				{
+					expected[ j ] = point;
+					++replaced;
+				}
 				break;
 			}
 			if ( expected[ j ].type == point.type && distance < reach )
 			{
 				duplicate = true;
-				if ( point.overshoot < expected[ j ].overshoot )
+				if ( better )
 				{
 					expected[ j ] = point;
 					++replaced;

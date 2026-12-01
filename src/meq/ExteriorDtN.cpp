@@ -5,7 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <deque>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -528,7 +528,7 @@ namespace meq
 		ExteriorDtN const &exterior,
 		std::function<double( double, double )> const &psi,
 		std::function<double( double, double, double )> const &source,
-		int angularCells, double radiusRatio )
+		int angularCells, double radiusRatio, bool threaded )
 	{
 		if ( angularCells < 4 )
 			throw std::invalid_argument(
@@ -593,9 +593,18 @@ namespace meq
 			       + static_cast<std::size_t>( angle );
 		};
 
+		/*
+		 * THE FLOOD FILL A LEVEL AT A TIME, ITS CELLS EVALUATED IN PARALLEL.
+		 * A first-in-first-out fill discovers a level's cells in the order its
+		 * previous level was taken, each cell's four neighbours in turn; so
+		 * marking the candidates in that order, evaluating them on any thread
+		 * and adding them in the same order is the serial fill's sum, cell for
+		 * cell, at every thread count.
+		 */
 		ExteriorSupportIntegral result;
-		std::deque<std::pair<int, int>> queue;
-		auto visit = [ & ]( int ring, int angle )
+		std::vector<std::pair<int, int>> candidates;
+		std::vector<std::pair<int, int>> frontier;
+		auto consider = [ & ]( int ring, int angle )
 		{
 			if ( angle < 0 || angle >= angularCells || ring < 0 )
 				return;
@@ -608,30 +617,67 @@ namespace meq
 			if ( mark )
 				return;
 			mark = 1;
-			Cell const cell = evaluate( ring, angle );
-			if ( !cell.inSupport )
-				return;
-			++result.cells;
-			if ( ring == 0 )
-				++result.touching;
-			result.integral += cell.sum;
-			if ( !cell.finite )
-				result.finite = false;
-			result.reach = std::max( result.reach,
-			                         rhoGamma*std::exp( ( ring + 1 )*delta ) );
-			queue.emplace_back( ring, angle );
+			candidates.emplace_back( ring, angle );
 		};
 
 		for ( int angle = 0; angle < angularCells; ++angle )
-			visit( 0, angle );
-		while ( !queue.empty() )
+			consider( 0, angle );
+		std::vector<Cell> cells;
+		while ( !candidates.empty() )
 		{
-			auto const [ ring, angle ] = queue.front();
-			queue.pop_front();
-			visit( ring + 1, angle );
-			visit( ring - 1, angle );
-			visit( ring, angle + 1 );
-			visit( ring, angle - 1 );
+			int const count = static_cast<int>( candidates.size() );
+			cells.assign( candidates.size(), Cell{} );
+			std::exception_ptr failure;
+			static_cast<void>( threaded );
+#if defined( _OPENMP )
+			#pragma omp parallel for schedule( dynamic ) if ( threaded )
+#endif
+			for ( int k = 0; k < count; ++k )
+			{
+				try
+				{
+					cells[ static_cast<std::size_t>( k ) ]
+						= evaluate( candidates[ static_cast<std::size_t>( k ) ].first,
+						            candidates[ static_cast<std::size_t>( k ) ].second );
+				}
+				catch ( ... )
+				{
+#if defined( _OPENMP )
+					#pragma omp critical( meqExteriorSupport )
+#endif
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			frontier.clear();
+			for ( std::size_t k = 0; k < candidates.size(); ++k )
+			{
+				Cell const &cell = cells[ k ];
+				if ( !cell.inSupport )
+					continue;
+				int const ring = candidates[ k ].first;
+				++result.cells;
+				if ( ring == 0 )
+					++result.touching;
+				result.integral += cell.sum;
+				if ( !cell.finite )
+					result.finite = false;
+				result.reach = std::max( result.reach,
+				                         rhoGamma*std::exp( ( ring + 1 )*delta ) );
+				frontier.push_back( candidates[ k ] );
+			}
+			candidates.clear();
+			for ( auto const &[ ring, angle ] : frontier )
+			{
+				consider( ring + 1, angle );
+				consider( ring - 1, angle );
+				consider( ring, angle + 1 );
+				consider( ring, angle - 1 );
+			}
 		}
 
 		if ( !result.finite )

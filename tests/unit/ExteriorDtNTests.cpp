@@ -1562,13 +1562,14 @@ namespace
 	}
 
 	meq::ExteriorSupportIntegral integrateShell( Shell const &s, double c,
-	                                             int cells, double ratio = 1.0e3 )
+	                                             int cells, double ratio = meq::exteriorSupportRadiusRatio,
+	                                             bool threaded = false )
 	{
 		ExteriorDtN const dtn( c, 1.0, 4 );
 		return meq::exteriorSupportIntegral( dtn,
 			[ & ]( double radius, double z ) { return s.psi( radius, z ); },
 			[ & ]( double radius, double z, double psi ) { return s.source( radius, z, psi ); },
-			cells, ratio );
+			cells, ratio, threaded );
 	}
 }
 
@@ -1670,4 +1671,27 @@ BOOST_AUTO_TEST_CASE( onlyTheSupportConnectedToGammaIsCounted )
 
 	BOOST_CHECK_THROW( integrateShell( near, 0.0, 3 ), std::invalid_argument );
 	BOOST_CHECK_THROW( integrateShell( near, 0.0, 128, 1.0 ), std::invalid_argument );
+}
+
+/// THE FILL THREADED IS THE FILL SERIAL, TO THE BIT: each level's cells are
+/// evaluated on any thread and added in the order a first-in-first-out fill
+/// discovers them, so the integral, the counts and the reach are the serial
+/// fill's at every thread count (and trivially so in a build without OpenMP).
+BOOST_AUTO_TEST_CASE( theThreadedFillIsTheSerialFill )
+{
+	Shell const shell;
+	for ( double c : { 0.0, 0.3 } )
+		for ( int cells : { 64, 256 } )
+		{
+			meq::ExteriorSupportIntegral const serial = integrateShell( shell, c, cells );
+			meq::ExteriorSupportIntegral const threaded = integrateShell( shell, c, cells,
+			                                                              meq::exteriorSupportRadiusRatio, true );
+			BOOST_TEST_REQUIRE( serial.cells > 0 );
+			BOOST_TEST( threaded.integral == serial.integral, "c " << c << ", " << cells << " cells" );
+			BOOST_TEST( threaded.cells == serial.cells );
+			BOOST_TEST( threaded.touching == serial.touching );
+			BOOST_TEST( threaded.reach == serial.reach );
+			BOOST_TEST( threaded.bounded == serial.bounded );
+			BOOST_TEST( threaded.finite == serial.finite );
+		}
 }

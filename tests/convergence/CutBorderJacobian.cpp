@@ -139,6 +139,10 @@ namespace
 			CutCertificates( meq::Source const &source, meq::GradShafranovSolver &solver )
 				: integrator( source ), potential( solver.potentialSpace() ), offset( solver.fluxSpace().GetVSize() )
 			{
+				// The solver's own rule -- its orders, R5's tolerance and the
+				// target they follow -- so that a change counted here is a
+				// change in the rule the solver integrates on.
+				classifier = solver.cutPlasmaEdge();
 				classifier.enabled = true;
 				integrator.setCutPlasmaEdge( &classifier );
 				integrator.buildCutTables( potential );
@@ -1771,7 +1775,12 @@ BOOST_AUTO_TEST_CASE( theDeliveredIntegralsEdgePartIsItsDerivative )
 		solver.setSource( *source, 1.0 );
 		solver.setBoundaryData( state );
 		solver.setInitialGuess( state );
-		solver.setCutPlasmaEdge( true );
+		// A difference at round-off reads a rule that changes no decision
+		// within its step: the tight target's, R5 at its floor.
+		meq::CutPlasmaEdge tight;
+		tight.enabled = true;
+		tight.accuracyTarget = 1e-12;
+		solver.setCutPlasmaEdge( tight );
 		solver.prepare();
 		// The labels the integrand reads and the cut rule's, one pair.
 		source->setNormalisation( solver.psiAxis(), solver.psiBoundary() );
