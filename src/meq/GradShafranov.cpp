@@ -5203,40 +5203,79 @@ namespace
 					if ( !conductors )
 						return;
 					mfem::Mesh &mesh = *potential.GetMesh();
-					mfem::FaceElementTransformations faceTr;
-					mfem::IsoparametricTransformation elem1, elem2;
-					mfem::Vector point;
-					auto side = [ & ]( int face, bool second )
+					/*
+					 * EACH FACE SIDE'S POINTS IN PARALLEL, APPENDED IN THE WALK'S
+					 * ORDER: psi_c at a face point is the expensive part, and
+					 * every side's list is its own, so the pieces are taken on
+					 * any thread and then appended exactly as the serial walk --
+					 * interior faces, both sides, then the marked boundary faces
+					 * -- appended them. Each element's list is then the serial
+					 * one, entry for entry.
+					 */
+					struct Side
 					{
-						mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
-						int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
-						mfem::IntegrationRule const &ir = mfem::IntRules.Get( faceTr.GetGeometryType(),
-							2*std::max( potential.GetFE( element )->GetOrder(),
-							            trace.GetFaceElement( face )->GetOrder() ) );
-						for ( int p = 0; p < ir.GetNPoints(); ++p )
-						{
-							faceTr.SetAllIntPoints( &ir.IntPoint( p ) );
-							mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
-							                                           : faceTr.GetElement1IntPoint();
-							tr.Transform( eip, point );
-							faceShift[ static_cast<std::size_t>( element ) ].push_back(
-								{ eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ) } );
-						}
+						int face = 0;
+						int boundary = -1; ///< the boundary element, or -1 for an interior face
+						bool second = false;
+						int element = -1;
+						std::vector<FacePoint> points;
 					};
+					std::vector<Side> sides;
 					for ( int f = 0; f < mesh.GetNumFaces(); ++f )
-					{
-						if ( !mesh.FaceIsInterior( f ) )
-							continue;
-						mesh.GetFaceElementTransformations( f, faceTr, elem1, elem2 );
-						side( f, false );
-						side( f, true );
-					}
+						if ( mesh.FaceIsInterior( f ) )
+						{
+							sides.push_back( { f, -1, false, -1, {} } );
+							sides.push_back( { f, -1, true, -1, {} } );
+						}
 					for ( int be = 0; be < mesh.GetNBE(); ++be )
+						if ( boundaryMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
+							sides.push_back( { mesh.GetBdrElementFaceIndex( be ), be, false, -1, {} } );
+					std::exception_ptr failure;
+					int const count = static_cast<int>( sides.size() );
+					MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( int k = 0; k < count; ++k )
 					{
-						if ( !boundaryMarker[ mesh.GetBdrAttribute( be ) - 1 ] )
-							continue;
-						mesh.GetBdrFaceTransformations( be, faceTr, elem1, elem2 );
-						side( mesh.GetBdrElementFaceIndex( be ), false );
+						try
+						{
+							Side &side = sides[ static_cast<std::size_t>( k ) ];
+							thread_local mfem::FaceElementTransformations faceTr;
+							thread_local mfem::IsoparametricTransformation elem1;
+							thread_local mfem::IsoparametricTransformation elem2;
+							if ( side.boundary >= 0 )
+								mesh.GetBdrFaceTransformations( side.boundary, faceTr, elem1, elem2 );
+							else
+								mesh.GetFaceElementTransformations( side.face, faceTr, elem1, elem2 );
+							mfem::ElementTransformation &tr = side.second ? *faceTr.Elem2 : *faceTr.Elem1;
+							side.element = side.second ? faceTr.Elem2No : faceTr.Elem1No;
+							mfem::IntegrationRule const &ir = mfem::IntRules.Get( faceTr.GetGeometryType(),
+								2*std::max( potential.GetFE( side.element )->GetOrder(),
+								            trace.GetFaceElement( side.face )->GetOrder() ) );
+							mfem::Vector point;
+							side.points.reserve( static_cast<std::size_t>( ir.GetNPoints() ) );
+							for ( int p = 0; p < ir.GetNPoints(); ++p )
+							{
+								faceTr.SetAllIntPoints( &ir.IntPoint( p ) );
+								mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
+								                                                : faceTr.GetElement1IntPoint();
+								tr.Transform( eip, point );
+								side.points.push_back( { eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ) } );
+							}
+						}
+						catch ( ... )
+						{
+							MEQ_OMP( critical( meqFaceShift ) )
+							{
+								if ( !failure )
+									failure = std::current_exception();
+							}
+						}
+					}
+					if ( failure )
+						std::rethrow_exception( failure );
+					for ( Side const &side : sides )
+					{
+						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( side.element ) ];
+						into.insert( into.end(), side.points.begin(), side.points.end() );
 					}
 				}
 
@@ -11405,16 +11444,15 @@ namespace
 		int const modes = exterior.modeCount();
 		int const fluxSize = fluxFes->GetVSize();
 
-		std::vector<mfem::Vector> rows;
-		rows.reserve( static_cast<std::size_t>( modes ) );
+		std::vector<mfem::Vector> rows( static_cast<std::size_t>( modes ) );
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
 		for ( int i = 0; i < modes; ++i )
 		{
-			rows.emplace_back( solution.Size() );
-			rows.back() = 0.0;
+			rows[ static_cast<std::size_t>( i ) ].SetSize( solution.Size() );
+			rows[ static_cast<std::size_t>( i ) ] = 0.0;
 		}
 
 		mfem::Mesh &mesh = *traceFes->GetMesh();
-		mfem::Array<int> vdofs;
 
 		/*
 		 * THE SUPPORT, RECORDED BY THE SCATTER THAT WRITES IT.
@@ -11429,116 +11467,159 @@ namespace
 		 */
 		std::vector<int> written;
 
+		/*
+		 * EACH FACE OF Gamma_h ON ANY THREAD, ITS CONTRIBUTIONS REPLAYED IN
+		 * FACE ORDER. The expensive part -- the extension's inverse map, the
+		 * shapes, the modes at the foot -- is a face's own, so it is taken in
+		 * parallel and kept per point; the scatter then makes exactly the
+		 * serial sweep's additions in exactly its order, so the rows are the
+		 * serial rows to the bit at every thread count.
+		 */
+		struct FacePiece
+		{
+			int boundary = -1;
+			bool used = false;
+			bool reached = true;
+			int dof = 0;
+			int dim = 0;
+			int points = 0;
+			std::vector<int> vdofs;
+			std::vector<double> factor; ///< points x modes, -w b_n at the foot
+			std::vector<double> normal; ///< points x dim
+			std::vector<double> shape;  ///< points x dof
+		};
+		std::vector<FacePiece> pieces;
 		for ( int be = 0; be < mesh.GetNBE(); ++be )
 		{
 			int const attribute = mesh.GetBdrAttribute( be );
 			if ( attribute < 1 || attribute > gammaHMarker.Size()
 			     || !gammaHMarker[ attribute - 1 ] )
 				continue;
+			pieces.push_back( {} );
+			pieces.back().boundary = be;
+		}
+		std::exception_ptr failure;
+		int const pieceCount = static_cast<int>( pieces.size() );
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int k = 0; k < pieceCount; ++k )
+		{
+			try
+			{
+				FacePiece &piece = pieces[ static_cast<std::size_t>( k ) ];
+				/*
+				 * The caller-allocated variants throughout, per CLAUDE.md: both
+				 * GetBdrFaceTransformations( int ) and GetElementTransformation( int )
+				 * hand out the Mesh's own shared scratch. The face transformation
+				 * has to outlive the sweep, since ExtensionBoundaryQuadrature
+				 * reads it at every quadrature point.
+				 */
+				thread_local mfem::FaceElementTransformations faceScratch;
+				thread_local mfem::IsoparametricTransformation faceElem1;
+				thread_local mfem::IsoparametricTransformation faceElem2;
+				mesh.GetBdrFaceTransformations( piece.boundary, faceScratch, faceElem1, faceElem2 );
+				if ( faceScratch.GetGeometryType() == mfem::Geometry::INVALID )
+					continue;
 
-			/*
-			 * The caller-allocated variants throughout, per CLAUDE.md: both
-			 * GetBdrFaceTransformations( int ) and GetElementTransformation( int )
-			 * hand out the Mesh's own shared scratch, and this loop is exactly the
-			 * shape that would be threaded one day. The face transformation has to
-			 * outlive the sweep, since ExtensionBoundaryQuadrature reads it at
-			 * every quadrature point.
-			 */
-			thread_local mfem::FaceElementTransformations faceScratch;
-			thread_local mfem::IsoparametricTransformation faceElem1;
-			thread_local mfem::IsoparametricTransformation faceElem2;
-			mesh.GetBdrFaceTransformations( be, faceScratch, faceElem1, faceElem2 );
-			if ( faceScratch.GetGeometryType() == mfem::Geometry::INVALID )
+				int const element = faceScratch.Elem1No;
+				mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+				if ( !fluxFe )
+					continue;
+				piece.used = true;
+
+				mfem::Array<int> vdofs;
+				fluxFes->GetElementVDofs( element, vdofs );
+				piece.dof = fluxFe->GetDof();
+				piece.dim = mesh.Dimension();
+				piece.vdofs.assign( vdofs.begin(), vdofs.end() );
+
+				/*
+				 * A SECOND element transformation, and it must not be the mesh's:
+				 * ElementExtension::TransformBack runs a Newton solve that moves the
+				 * transformation's own integration point, and faceScratch.Elem1 is
+				 * being used by the sweep at the same time. Two separate objects is
+				 * the whole fix.
+				 */
+				thread_local mfem::IsoparametricTransformation elementScratch;
+				mesh.GetElementTransformation( element, &elementScratch );
+				mfem::ElementExtension extender;
+				extender.SetElement( elementScratch );
+
+				mfem::IntegrationRule const &faceRule =
+					mfem::IntRules.Get( faceScratch.GetGeometryType(),
+					                    transmissionQuadratureOrder );
+
+				/*
+				 * A SCALAR shape vector, not a DenseMatrix, because the flux space is
+				 * an L2_FECollection with vdim 2 rather than a vector FE: GetFE()
+				 * returns the scalar element and CalcVShape() would refuse it. The
+				 * ordering is byNODES, so component d of basis function j is vdof
+				 * dof*d + j -- and getting THAT wrong swaps the radial and vertical
+				 * components of the normal trace, which is a rotation of the field
+				 * and converges to a plausible wrong answer.
+				 */
+				mfem::Vector shape( piece.dof );
+
+				mfem::ExtensionBoundaryQuadrature( faceScratch, *transferPath, faceRule,
+					[ & ]( mfem::ExtensionBoundaryPoint const &pt )
+				{
+					if ( !piece.reached )
+						return;
+
+					// E_h evaluated at the foot: the element's own polynomial, read
+					// outside it. mfem::ElementExtension is what does not clamp the
+					// reference point back into the element -- an ordinary
+					// TransformBack does, and a clamped point turns the extension
+					// into a constant without saying so.
+					mfem::IntegrationPoint eip;
+					if ( !extender.TransformBack( pt.y, eip ) )
+					{
+						piece.reached = false;
+						return;
+					}
+
+					fluxFe->CalcShape( eip, shape );
+					++piece.points;
+					for ( int m = 0; m < modes; ++m )
+					{
+						int const n = ExteriorDtN::firstMode() + m;
+						// pt.weight is SIGNED and is used as it stands. The minus
+						// undoes DarcyForm's convention: the flux block holds -q, so
+						// the row that multiplies it must carry the sign that turns
+						// it back into q. See the file comment.
+						piece.factor.push_back( -pt.weight*exterior.basis( n, pt.y( 0 ), pt.y( 1 ) ) );
+					}
+					for ( int d = 0; d < piece.dim; ++d )
+						piece.normal.push_back( pt.nu( d ) );
+					for ( int j = 0; j < piece.dof; ++j )
+						piece.shape.push_back( shape( j ) );
+				}, extensionFdStep() );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqTransmissionRows ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+
+		for ( FacePiece const &piece : pieces )
+		{
+			if ( !piece.used )
 				continue;
-
-			int const element = faceScratch.Elem1No;
-			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			if ( !fluxFe )
-				continue;
-
-			fluxFes->GetElementVDofs( element, vdofs );
-			int const dof = fluxFe->GetDof();
-			int const dim = mesh.Dimension();
-
+			int const dof = piece.dof;
+			int const dim = piece.dim;
 			// Exactly the indices the scatter below can reach, taken from the
 			// same `vdofs` in the same ordering. Recorded once per face rather
 			// than once per quadrature point; duplicates across faces are
 			// removed after the sweep.
 			for ( int d = 0; d < dim; ++d )
 				for ( int j = 0; j < dof; ++j )
-					written.push_back( vdofs[ dof*d + j ] );
-
-			/*
-			 * A SECOND element transformation, and it must not be the mesh's:
-			 * ElementExtension::TransformBack runs a Newton solve that moves the
-			 * transformation's own integration point, and faceScratch.Elem1 is
-			 * being used by the sweep at the same time. Two separate objects is
-			 * the whole fix.
-			 */
-			thread_local mfem::IsoparametricTransformation elementScratch;
-			mesh.GetElementTransformation( element, &elementScratch );
-			mfem::ElementExtension extender;
-			extender.SetElement( elementScratch );
-
-			mfem::IntegrationRule const &faceRule =
-				mfem::IntRules.Get( faceScratch.GetGeometryType(),
-				                    transmissionQuadratureOrder );
-
-			/*
-			 * A SCALAR shape vector, not a DenseMatrix, because the flux space is
-			 * an L2_FECollection with vdim 2 rather than a vector FE: GetFE()
-			 * returns the scalar element and CalcVShape() would refuse it. The
-			 * ordering is byNODES, so component d of basis function j is vdof
-			 * dof*d + j -- and getting THAT wrong swaps the radial and vertical
-			 * components of the normal trace, which is a rotation of the field
-			 * and converges to a plausible wrong answer.
-			 */
-			mfem::Vector shape( dof );
-			bool reached = true;
-
-			mfem::ExtensionBoundaryQuadrature( faceScratch, *transferPath, faceRule,
-				[ & ]( mfem::ExtensionBoundaryPoint const &pt )
-			{
-				if ( !reached )
-					return;
-
-				// E_h evaluated at the foot: the element's own polynomial, read
-				// outside it. mfem::ElementExtension is what does not clamp the
-				// reference point back into the element -- an ordinary
-				// TransformBack does, and a clamped point turns the extension
-				// into a constant without saying so.
-				mfem::IntegrationPoint eip;
-				if ( !extender.TransformBack( pt.y, eip ) )
-				{
-					reached = false;
-					return;
-				}
-
-				fluxFe->CalcShape( eip, shape );
-
-				for ( int m = 0; m < modes; ++m )
-				{
-					int const n = ExteriorDtN::firstMode() + m;
-					double const mode =
-						exterior.basis( n, pt.y( 0 ), pt.y( 1 ) );
-
-					// pt.weight is SIGNED and is used as it stands. The minus
-					// undoes DarcyForm's convention: the flux block holds -q, so
-					// the row that multiplies it must carry the sign that turns
-					// it back into q. See the file comment.
-					double const factor = -pt.weight*mode;
-					mfem::Vector &row = rows[ static_cast<std::size_t>( m ) ];
-
-					for ( int d = 0; d < dim; ++d )
-					{
-						double const weighted = factor*pt.nu( d );
-						for ( int j = 0; j < dof; ++j )
-							row( vdofs[ dof*d + j ] ) += weighted*shape( j );
-					}
-				}
-			}, extensionFdStep() );
-
-			if ( !reached )
+					written.push_back( piece.vdofs[ static_cast<std::size_t>( dof*d + j ) ] );
+			if ( !piece.reached )
 				throw std::runtime_error(
 					"meq::GradShafranovSolver::exteriorTransmissionRows: the "
 					"extension of an element of Gamma_h did not reach its foot on "
@@ -11546,6 +11627,19 @@ namespace
 					"assumption P.1 giving way: dist( Gamma_h, Gamma ) has grown "
 					"large against the local mesh size. meq::AdaptiveDomain is "
 					"what keeps it bounded through refinement" );
+			for ( int p = 0; p < piece.points; ++p )
+				for ( int m = 0; m < modes; ++m )
+				{
+					double const factor = piece.factor[ static_cast<std::size_t>( p*modes + m ) ];
+					mfem::Vector &row = rows[ static_cast<std::size_t>( m ) ];
+					for ( int d = 0; d < dim; ++d )
+					{
+						double const weighted = factor*piece.normal[ static_cast<std::size_t>( p*dim + d ) ];
+						for ( int j = 0; j < dof; ++j )
+							row( piece.vdofs[ static_cast<std::size_t>( dof*d + j ) ] )
+								+= weighted*piece.shape[ static_cast<std::size_t>( p*dof + j ) ];
+					}
+				}
 		}
 
 		std::sort( written.begin(), written.end() );
@@ -16059,43 +16153,63 @@ namespace
 
 		/*
 		 * INSIDE: assemblePlasmaCurrent()'s loop with | F | for F -- the same
-		 * rule, the same total flux, psi_c exact at the point. Serial and in
-		 * element order: a report run once, on the answer.
+		 * rule, the same total flux, psi_c exact at the point. Each element's
+		 * sum on any thread, added in element order: a report run once, on
+		 * the answer, and the same bits at every thread count.
 		 */
 		mfem::GridFunction const &solved = potential();
 		countedHostRead( solved, __LINE__ );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		mfem::Array<int> dofs;
-		mfem::DofTransformation doftrans;
-		mfem::Vector shape;
-		mfem::Vector point;
-		mfem::IsoparametricTransformation transformation;
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		int const elementTotal = mesh.GetNE();
+		std::vector<double> perElement( static_cast<std::size_t>( elementTotal ), 0.0 );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
 		{
-			if ( !elementInPlasma( e ) )
-				continue;
-			mfem::FiniteElement const &el = *potentialFes->GetFE( e );
-			mesh.GetElementTransformation( e, &transformation );
-			potentialFes->GetElementDofs( e, dofs, doftrans );
-			shape.SetSize( el.GetDof() );
-			mfem::IntegrationRule const &ir =
-				sourceRule( el, transformation, sourceQuadratureExtra );
-			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			try
 			{
-				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
-				transformation.SetIntPoint( &ip );
-				el.CalcShape( ip, shape );
-				transformation.Transform( ip, point );
-				double psi = 0.0;
-				for ( int j = 0; j < el.GetDof(); ++j )
-					psi += shape( j )*solved( dofs[ j ] );
-				psi += conductorPsiAtQuadrature( e, i );
-				result.inside += ip.weight*transformation.Weight()
-				                 *std::abs( normalisedSource->scaledF(
-				                     point( 0 ), point( 1 ), psi ) )
-				                 /point( 0 );
+				if ( !elementInPlasma( e ) )
+					continue;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( e );
+				thread_local mfem::IsoparametricTransformation transformation;
+				mesh.GetElementTransformation( e, &transformation );
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				mfem::Vector shape( el.GetDof() );
+				mfem::Vector point;
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				mfem::IntegrationRule const &ir =
+					sourceRule( el, transformation, sourceQuadratureExtra );
+				double sum = 0.0;
+				for ( int i = 0; i < ir.GetNPoints(); ++i )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+					transformation.SetIntPoint( &ip );
+					el.CalcShape( ip, shape );
+					transformation.Transform( ip, point );
+					double psi = 0.0;
+					for ( int j = 0; j < el.GetDof(); ++j )
+						psi += shape( j )*solved( dofs[ j ] );
+					psi += conductorPsiAtQuadrature( e, i );
+					sum += ip.weight*transformation.Weight()
+					       *std::abs( normalisedSource->scaledF( point( 0 ), point( 1 ), psi ) )
+					       /point( 0 );
+				}
+				perElement[ static_cast<std::size_t>( e ) ] = sum;
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqExteriorSourceCheck ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
 			}
 		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		for ( double sum : perElement )
+			result.inside += sum;
 
 		/*
 		 * OUTSIDE: the physical flux beyond Gamma is the expansion plus FB-7's
@@ -16131,7 +16245,7 @@ namespace
 					return std::numeric_limits<double>::quiet_NaN();
 				}
 			},
-			angularCells );
+			angularCells, exteriorSupportRadiusRatio, ::meq::hostLoopsAreSafe() );
 
 		result.outside = exterior.integral;
 		result.exteriorCells = exterior.cells;
