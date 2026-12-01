@@ -1419,13 +1419,18 @@ if(TARGET _meq)
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
 	# against the C++ call to the bit (ContentResponse's probe, run by name)
-	# and against differenced resolves.
+	# and against differenced resolves. MKL_CBWR=COMPATIBLE in both
+	# processes: the module carries its own static MKL and the probe the
+	# install's shared one, and on GF1 at k = 3 the two part in the last bits
+	# (the response 1e-13 apart, d omega/dx 2e-10) unless both take MKL's
+	# reproducible code path, where they agree to the bit (MEASUREMENTS.md
+	# M-597).
 	if(TARGET ContentResponse)
 		add_test(NAME PythonResponse
 			COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 				"${CMAKE_SOURCE_DIR}/tests/python/test_response.py")
 		set_tests_properties(PythonResponse PROPERTIES
-			ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run;MEQ_RESPONSE_PROBE=$<TARGET_FILE:ContentResponse>")
+			ENVIRONMENT "MKL_NUM_THREADS=1;MKL_CBWR=COMPATIBLE;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run;MEQ_RESPONSE_PROBE=$<TARGET_FILE:ContentResponse>")
 	endif()
 else()
 	message(STATUS "meq: PythonDriverParity not registered (no Python module in this build)")

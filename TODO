@@ -130,6 +130,26 @@ Raised 2026-11-30, on manta/route-a (MANTA-EQUILIBRIUM-PLAN.md 8.5.9).
   Accepted for now by the user (2026-11-29); owed before MaNTA reads them.
 
 ================================================================================
+Route A: GF1's content-driven state has a kink near its base, not located
+Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597, item 8).
+================================================================================
+
+  Along ContentResponse's contents direction (each ion's content shaped by
+  0.1 sin), a central difference of the GF1 k = 3 state meets the exact
+  response dx to 1.4e-8 of its scale at 1e-3 of the direction and 5.5e-9 at
+  5e-4, and misses it by 4.9e-6 at 2e-3, 8.9e-6 at 4e-3 and 1.1e-5 at 8e-3,
+  worst at state entry 1844 each time: the discrete map is not smooth
+  between 1e-3 and 2e-3 of the direction away. The full T_i tables
+  direction meets one too, inside 5e-4 of it. The response is the base's
+  own derivative and ContentResponse steps inside the smooth neighbourhood
+  (5e-4, 1e-3). What is open: which event it is -- a cut element changing
+  its cut, an element entering or leaving the box, a served line's node
+  crossing an element face (M-593's kinks on q~) or the rule's own
+  structure -- read off entry 1844's element and the cut rule's
+  classification on either side. A transport step that crosses it sees a
+  Jacobian that is one side's.
+
+================================================================================
 MC-8: the tier-1 response is at the state the session holds, not at a snapshot
 Raised 2026-11-29, on manta/adapter (MANTA-EQUILIBRIUM-PLAN.md 4.3).
 ================================================================================

@@ -26742,32 +26742,38 @@ above four times it.
 0 and 6.4e-15.
 
 **3. The step's pieces against their ladders** (`slopeAgainstLadder()`), the
-contents' and `ω`'s blocks:
+contents' and `ω`'s blocks, the stencil's rounding read at the rows' and the
+residual's measured evaluation noise (their converged floor) where that
+exceeds ε of their near-zero values:
 
 | θ | A miss / spread | B miss / spread | C miss / spread | face excess |
 |---|---|---|---|---|
-| fixed τ | 5.3e6/1.4e7, 6.8e-16/4.8e-15 | 1.7e6/8.6e6, 5.7e-15/1.2e-14 | 9.1e-17/4.9e-16 | — |
-| 200 | 4.5e6/7.6e6, 1.3e-15/1.2e-14 | 6.4e6/1.9e7, 2.7e-15/1.2e-14 | 1.1e-17/4.9e-16 | 8.3e-5 |
+| fixed τ | 9.7e4/3.8e6, 3.2e-16/3.5e-15 | 1.1e6/4.8e6, 3.9e-16/1.6e-15 | 2.8e-16/9.3e-14 | — |
+| 200 | 8.4e5/5.4e6, 2.5e-17/2.4e-15 | 1.0e6/5.1e6, 2.8e-16/2.5e-15 | 2.1e-16/6.0e-12 | 8.3e-5 |
 
 (slopes 4.3e16 and 9.2e-5 for `A`, 4.8e16 and 3.4e-5 for `B`, 9.3e-4 for
-`C`). `ContentSourceTests` holds every derivative of the point reading —
-`A_s` in `Ψ`, `R`, each ion's `n̂`, `ω` and `W`, by both closures — and `F`'s
-and `dF/dψ`'s in the unknowns to the curvatures to their ladders, the
-exponent's rounding taken as one absolute ε (it enters only through `e^A`)
-and the root find's at its own tolerance.
+`C`). The rows sum a million points' terms, and their rounding moves with the
+summation's order: on `B`'s rotation block the miss is 3.9e-16 with the
+moments summed in 64 fixed chunks and 5.7e-15 summed point by point, 1e-11 to
+2e-10 of the slope, past a ladder spread that counted ε of the rows' tiny
+values (2.5e-16) and not their noise. `ContentSourceTests` holds every
+derivative of the point reading — `A_s` in `Ψ`, `R`, each ion's `n̂`, `ω` and
+`W`, by both closures — and `F`'s and `dF/dψ`'s in the unknowns to the
+curvatures to their ladders, the exponent's rounding taken as one absolute ε
+(it enters only through `e^A`) and the root find's at its own tolerance.
 
 **4. `linearise()` with the unknowns eliminated**, along the contents' and
 `L̃`'s moments, against Richardson's extrapolation of content-driven solves at
-`b ± h db`, `h = 1e-2, 5e-3`: the state's miss 2.6e-10 of its scale (rungs
+`b ± h db`, `h = 1e-2, 5e-3`: the state's miss 1.3e-10 of its scale (rungs
 5.1e-7, the solves' floor 7.4e-12); `dψ_inner` 1.36491652e-7 against
-1.36491653e-7, 6.2e-10 (rungs 1.1e-5).
+1.36491652e-7, 1.2e-10 (rungs 1.1e-5).
 
 **5. Through a session** (`RunSession`, the session's mirror on the cut rule,
 `routeAInput()`: the deuterons' content, the electron density's shape at
 0.06 m³, and `L̃ = ω m_D Ñ R²`, `R²` linear in `ψ_N` from the electrode's to
 the limiter's, as moments on 17 face knots). The first content resolve from
 the table state takes 5 Newton steps; an unchanged input none; 1% up, 3 warm
-and 6 from the table state, 2.9e-13 and 3.4e-13 of the state apart (the
+and 5 from the table state, 2.7e-13 and 4.7e-13 of the state apart (the
 following τ and the mirror's fixed τ). Each line's delivered content against
 the content asked for — the Galerkin projection's and `W`'s fit's error, not
 the rows' — worst over the 17 lines, with the electrons' equal to the
@@ -26785,3 +26791,93 @@ gauge's knots hold `ψ_h( R_0k, 0 ) = ψ_k`; a served line's `s = 0` node is
 where the band's `ψ̃` crosses `z = 0`, so `φ` there is the two crossings'
 gap times the centrifugal force, a discretisation error that falls 35- to
 64-fold as h halves.
+
+**6. GF1 content-driven at k = 3** (`RunSession`'s
+`aContentDrivenGF1ResolvesAtDegreeThree`: e, D and C⁶⁺, `M = 6`, 1163
+elements, 17 face knots). The inputs are the table state's own delivered
+contents and angular momentum (`deliveredContents`,
+`deliveredAngularMomentum`), the unknowns seeded from its profiles. The first
+content resolve takes 4 Newton steps and lands 3.3e-3 of the state from the
+table state, the rows' Galerkin error; `ω` 4.69e6 to 6.18e6 rad/s; every
+line's electron content against the ions' charge, and the node densities
+pointwise, at worst 2.6e-14; `e φ/T_e` at the `s = 0` node at worst 1.2e-3,
+the gauge's discretisation gap of item 5. An unchanged input takes no step;
+1% up on both, 2 steps warm and 4 from the table state, 4.3e-13 apart.
+
+**7. The gate against mirror-physics' `solve_line`**
+(`tools/manta-line-gate`: `export_lines.py` through the module,
+`solve_lines.py` in MaNTA's venv, JAX in x64; MaNTA's tree read only). 17
+lines of 65 nodes; the same nodes, Clenshaw–Curtis weights over `B`, `T_i`,
+`T_e`, `R_0`, each line's tube averages and angular momentum. The worst
+relative gaps: `φ` against the line's largest `|φ|` (and against `T_e/e`),
+`ω`, each ion's `n̂`, the electrons' `n̂ = Σ Z_s n̂_s`. Each code forms
+`A_s` from two terms reaching `|A|max`, so `e^A` carries a rounding of order
+`ε |A|max`:
+
+| case | `|A|max` | `φ` (vs `T_e/e`) | `ω` | ions' `n̂` | electrons' `n̂` |
+|---|---|---|---|---|---|
+| GF1, `k = 2`, `m_e` negligible | 1149 | 2.4e-15 (1.4e-13) | 9.3e-16 | 1.2e-14 | 2.7e-15 |
+| GF1, `k = 3`, `m_e` negligible | 1120 | 4.7e-15 (7.0e-14) | 1.6e-15 | 1.0e-14 | 2.1e-15 |
+| two species, `k = 2`, `m_e` negligible | 4.6 | 2.0e-15 (2.0e-15) | 7.8e-16 | 4.5e-16 | 4.5e-16 |
+| GF1, `k = 2`, physical `m_e` | 1149 | 8.7e-4 (6.2e-2) | 2.7e-4 | 1.4e-4 | 1.4e-4 |
+
+Every negligible-`m_e` gap is within 0.54 `ε |A|max` on GF1 and 2.0 on the two
+species (at most 55 ε and 9 ε). With the physical `m_e`, which MEQ keeps and
+mirror-physics drops, the gap is that term's.
+
+**8. The tier-1 response on GF1 at k = 3** (`ContentResponse`, the host's
+following `τ`). Each kind's direction is about a tenth of its input: the ions'
+contents' and `L̃`'s as moments of a shaped content
+(`shapedContent()`), `T_e` and `T_i` shaped on the band, both ions'
+temperature tables a tenth of their own entries. `dx` against Richardson's
+extrapolation of resolves at `±5e-4` and `±1e-3` of the direction; the step
+is there because the state is not smooth everywhere near the base: along the
+contents' direction a central difference meets `dx` to 1.4e-8 of its scale at
+1e-3 and 5.5e-9 at 5e-4, and misses by 4.9e-6 at 2e-3, 8.9e-6 at 4e-3 and
+1.1e-5 at 8e-3, worst at one state entry each time — a kink between 1e-3 and
+2e-3 of the direction away, not located (`TODO`); the full `T_i` tables'
+direction has one inside 1e-3 of it, which a tenth keeps outside.
+
+- **`dx`**: the contents 5.7e-9 of its scale, `L̃` 2.9e-7, `T_e` 5.4e-8,
+  `T_i` 4.8e-8, the `T_i` tables 4.4e-8; the resolves' own noise, the base
+  resolved again from a differenced state, 4.2e-15.
+- **Route A's outputs**, worst over the five kinds: `ω` 2.4e-8, `dω/dx`
+  3.2e-7, `φ_j` 4.0e-9, `n̂` 3.0e-9, `dn̂/dx` 1.5e-8, `n_j` 2.7e-9.
+- **DM4's slots** within the target, worst 1.1e-7 (`R_mid`), where they
+  move: `ψ`, `R_mid`, `B_mid`, `R_throat`, `R_j`, `B_j`, the borders. Where a
+  slot barely moves along `T_e` and `T_i` (the lines' lengths, `Z_j` and
+  `B_throat`, responses of 1e-7 to 1e-6 of themselves), or carries more than
+  round-off, the guard carries it: `V′` from the band's family scatters
+  between resolves by about 3e-14 of itself (its central difference along the
+  `T_i` tables misses by 6e-12 at 4e-3 and by 4e-11 to 2.4e-10 below, with no
+  order), and against the `T_i` tables' response, 2.7e-4, it misses by 1.2e-6
+  of it beside a rungs' spread of 1.1e-6.
+- **The module against the C++ call** (`PythonResponse`): to the bit, with
+  `MKL_CBWR=COMPATIBLE` in both processes. Without it the module's static
+  MKL and the probe's shared one part in the last bits on this case — the
+  content resolve's third residual 1.083306e-13 against 1.083337e-13, the
+  response 1e-13 of each kind's scale apart and `dω/dx` 2e-10 — at the same
+  thread count, each process repeating itself to the bit.
+
+**9. The content step's cost.** One GF1 `k = 3` content resolve from the
+table state, 4 Newton steps, at OMP 8 (`OMP_WAIT_POLICY=passive`, the machine
+at load 6 to 9; RunSession's disabled `profileOneContentDrivenGF1Solve`, the
+legs of `--profile`'s report with busy cores). The table solve beside it: 19
+to 24 s, 3 steps, its residual, gradient and border assembly at 7.0 to 7.4
+cores.
+
+| | before | after |
+|---|---|---|
+| the content resolve, wall | 971 s, 1.24 cores | 57.7 s, 5.7 cores |
+| the steps prepared (4) | 915 s | 18.4 s |
+| the moments' cut-rule motion | 883 s, 1.00 core | 4.7 s, 7.0 cores |
+| the moments' point sums | 16.5 s, 1.00 core | 2.8 s, 6.7 cores |
+| the moments' fixed-rule rows | 1.1 s, 4.5 cores | 0.8 s, 5.2 cores |
+| the refreshes (15) | 24 s, 1.6 cores | 6.9 s, 5.9 cores |
+| the columns `C` | 4.7 s, 7.7 cores | 5.0 s, 6.6 cores |
+
+The motion was a serial element loop calling `ruleMotion()` once a moment
+(42), each redoing the rule's geometry and a quasineutrality root at every
+point and summing `dof + 1` rows where the moments read one;
+`ruleMotionTotals()` takes the geometry and the integrands once a point for
+all of them. Threading alone, each point read once, gave 131 s.

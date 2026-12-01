@@ -1298,17 +1298,30 @@ Double. Every tolerance is derived from `[accuracy] Target`. The numbers are
    what route A does not pose refused with the run untouched; each line's
    delivered content, the electrons' equal to `Σ Z_s` of the ions' to the
    root's tolerance, and the densities at the nodes `n̂ e^A` of the
-   snapshot's own `φ`.
+   snapshot's own `φ`; on GF1 (e, D, C⁶⁺) at `k = 3` from the table state's
+   own delivered contents and angular momentum, in 4 steps to the rows'
+   Galerkin error from it. **Met.**
 6. **The gate against mirror-physics' `solve_line`**
    (`tools/manta-line-gate`): on MEQ's served lines, from the same nodes,
    weights, temperatures, `R_0` and each line's own contents and angular
    momentum, `φ`, `ω`, `n̂_s` and `n̂_e` agree to round-off with `m_e`
-   negligible; the gap at the physical `m_e` stated.
+   negligible — within 0.54 `ε |A|max` on GF1 at `k = 2` and 3, `|A|max`
+   the Boltzmann exponents' largest term (at most 55 ε), and 2.0 on the
+   two-species mirror — and with the physical `m_e` differ by its term:
+   `φ` 8.7e-4 of its largest value, `ω` 2.7e-4, `n̂` 1.4e-4. **Met.**
+7. **The tier-1 response** on GF1 at `k = 3` (`ContentResponse`,
+   `PythonResponse`): `G′ dp` along `δÑ_s`, `δL̃`, `δT_e`, `δT_i` and the
+   `T_i` tables against differenced resolves at MEQ's accuracy target, and
+   the module's answer the C++ call's to the bit. **Met.**
+8. **A content no density reaches is refused by name**: moments whose
+   Hermite content is not positive at a knot (`ContentSystem::setMoments()`).
 
 It does not cover: `f_s` (AN-7); the rows against a per-line content, which
 MaNTA's Galerkin decision (Q2) does not ask for — each line's content
 differs from MaNTA's by the projection's and the fit's error, printed by
-`RunSession`; single precision (`TODO`).
+`RunSession`; the kink GF1's state has between 1e-3 and 2e-3 of the
+contents' direction away from its base, not located (`TODO`); single
+precision (`TODO`).
 
 #### 8.5.9 The interface with MaNTA, as agreed
 
