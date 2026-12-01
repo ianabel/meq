@@ -27021,7 +27021,10 @@ temperatures, and an empty `Scalars` entry.
   at 2.5e-4, doubling as the step halves.
 - **The star nodes**: `star_points()` equal to MaNTA's `getPhysicsNodes(…,
   Superconvergent = true)` to the bit, at the degree the first `Solve`'s
-  points fix (a stated `TransportDegree` that disagrees refused, both named); `Geometry` served there, and
+  points fix (a stated `TransportDegree` that disagrees refused, both named;
+  from a config file the scheme and the degree MaNTA's `[configuration]`'s,
+  a disagreeing `[MEQEquilibrium]` value refused at construction, the
+  degree's not on a restart); `Geometry` served there, and
   `applyResponse` at the star and basis nodes in one call, its basis columns
   the basis nodes' own call's to the bit.
 - **With MaNTA's python on the path** (`MEQ_MANTA_PYTHONPATH`,

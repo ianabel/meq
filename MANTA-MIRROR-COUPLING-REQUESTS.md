@@ -42,7 +42,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `MirrorBandEdge`, `PolynomialDegree` | `α` (MEQ's 0.08 by default) and MEQ's degree (3, D8) |
-| `Superconvergent` | the run's scheme, as `[configuration]` states it (false by default): under it the model serves each cell's `k + 2` star nodes too. A registered model is handed its own table only, so the key is repeated here; `k` is not, the first `Solve`'s `k + 1` basis nodes a cell fixing it (an optional `TransportDegree` is checked against them there, a mismatch refused naming both) |
+| `Superconvergent` | the run's scheme, on a Runner dict's path only. From a config file the factory is handed the whole file and the model reads `[configuration]`'s `Superconvergent` and `PolynomialDegree` (or `Polynomial_degree`), refusing a `[MEQEquilibrium]` value that disagrees at construction, naming both; on a restart the degree is the file's and the key's is not read. From a dict, which carries no solver keys, the scheme is this key (false by default). The degree `k` is never needed: the first `Solve`'s `k + 1` basis nodes a cell fix it, and any degree stated is checked against them there |
 
 ## 2. The label and the points
 

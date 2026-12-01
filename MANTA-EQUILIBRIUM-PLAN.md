@@ -691,8 +691,9 @@ with `Ñ_s ≤ 0` is a throw, never a clamped temperature. The contents `Ñ_s`, 
 is a `manta.EquilibriumModel` with `response = Model` over `MirrorCoupling`,
 which holds one content-driven `meq.Session` at `k = 3`. Its lines are
 MaNTA's faces, the basis nodes every `Solve` is handed and, under MaNTA's
-`Superconvergent` (the model's own key, a registered model being handed its
-own table only), each cell's `k + 2` star nodes, placed from the grid as MaNTA
+`Superconvergent` (MaNTA's `[configuration]` key where the factory is handed
+the whole config file, the model's own on a Runner dict's path, which carries
+no solver keys), each cell's `k + 2` star nodes, placed from the grid as MaNTA
 places them at the degree the first `Solve`'s points fix, all frozen there, so `Geometry` and
 `applyResponse` read the snapshot at those points exactly — the star and basis
 nodes in one call — and refuse any other by name. Its slots are DM4's and route A's outputs by name, the node

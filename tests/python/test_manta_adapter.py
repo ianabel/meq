@@ -209,6 +209,60 @@ def test_the_lines_are_the_faces_nodes_and_star_nodes():
         plain.line_index(star[:1])
 
 
+def test_what_the_factory_is_handed_on_either_path():
+    """From a config file MaNTA hands the factory the whole file: the scheme
+    and the degree are its [configuration]'s (PolynomialDegree or its alias),
+    a [MEQEquilibrium] value that disagrees refused at construction, naming
+    both -- the degree not on a restart, whose order is the file's, the first
+    Solve's points fixing k there. From a Runner dict it hands the physics
+    table with no solver keys: the model's own key and the first Solve's
+    points."""
+    points, weights = nodes_and_weights()
+    own = {k: v for k, v in CONFIG.items() if k != "Superconvergent"}
+    star = adapter.star_points(faces(), TRANSPORT_DEGREE)
+    whole = {"configuration": {"PolynomialDegree": TRANSPORT_DEGREE, "Superconvergent": True},
+             "MEQEquilibrium": own}
+    from_file = adapter.coupling_from(whole, faces())
+    assert from_file.superconvergent and from_file.stated_degree == TRANSPORT_DEGREE
+    assert numpy.array_equal(from_file.lines_for(points),
+                             numpy.unique(numpy.concatenate([faces(), points, star])))
+    off = adapter.coupling_from({"configuration": {"PolynomialDegree": TRANSPORT_DEGREE}, "MEQEquilibrium": own},
+                                faces())
+    assert not off.superconvergent
+    with pytest.raises(ValueError, match=r"Superconvergent = false, but MaNTA's \[configuration\] "
+                                         r"Superconvergent = true"):
+        adapter.coupling_from({**whole, "MEQEquilibrium": {**own, "Superconvergent": False}}, faces())
+    with pytest.raises(ValueError, match=r"TransportDegree = 2, but MaNTA's \[configuration\] "
+                                         r"PolynomialDegree = 3"):
+        adapter.coupling_from({**whole, "MEQEquilibrium": {**own, "TransportDegree": 2}}, faces())
+    # The file's degree, where the first Solve's points disagree with it.
+    wrong = adapter.coupling_from({**whole, "configuration": {"PolynomialDegree": 2, "Superconvergent": True}},
+                                  faces())
+    with pytest.raises(ValueError, match="TransportDegree = 2, but .* PolynomialDegree = 3"):
+        wrong.lines_for(points)
+    # The alias Polynomial_degree reads as PolynomialDegree.
+    alias = adapter.coupling_from({"configuration": {"Polynomial_degree": TRANSPORT_DEGREE, "Superconvergent": True},
+                                   "MEQEquilibrium": own}, faces())
+    assert alias.stated_degree == TRANSPORT_DEGREE
+    # A restart runs at the file's order: a [configuration] degree that
+    # differs is not refused at construction, and the first Solve's points
+    # fix k.
+    for key in ("restart", "Restart"):
+        restarted = adapter.coupling_from({"configuration": {"PolynomialDegree": 2, "Superconvergent": True,
+                                                             key: True},
+                                           "MEQEquilibrium": {**own, "TransportDegree": 3}}, faces())
+        assert restarted.stated_degree == 3
+        restarted = adapter.coupling_from({"configuration": {"PolynomialDegree": 2, "Superconvergent": True,
+                                                             key: True}, "MEQEquilibrium": own}, faces())
+        assert restarted.stated_degree is None
+        assert restarted.transport_degree(points) == TRANSPORT_DEGREE
+        assert numpy.array_equal(restarted.lines_for(points), from_file.lines_for(points))
+    # The dict's path: no [configuration], the model's own table.
+    from_dict = adapter.coupling_from(CONFIG, faces())
+    assert from_dict.superconvergent and from_dict.stated_degree is None
+    assert numpy.array_equal(from_dict.lines_for(points), from_file.lines_for(points))
+
+
 def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
     """Geometry at the star nodes; applyResponse at the star nodes and the
     basis nodes together, in one call, MaNTA's tier 1 under the

@@ -118,8 +118,10 @@ class MirrorCoupling:
       k + 2 star nodes beside the k + 1 basis nodes every Solve is handed, so
       the star nodes are frozen among the lines at the first solve
       (star_points()). A registered model is handed its own table only, so
-      the scheme is stated here; the degree k is not: the first Solve's
-      points, k + 1 a cell, fix it. ``TransportDegree``, where stated, is
+      the scheme is stated here on a Runner dict's path; from a config file
+      MaNTA's own keys are read (coupling_from()). The degree k is not
+      stated: the first Solve's points, k + 1 a cell, fix it, and a
+      ``TransportDegree`` or MaNTA's PolynomialDegree, where given, is
       checked against them there.
 
     ``faces``: MaNTA's faces in x, from 0 to 1.
@@ -406,15 +408,51 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     return table[:, coupling.line_index(geometry_points)]
 
 
-def model(config, grid, mesh_ready=False, superconvergent=None, transport_degree=None):
+def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):
+    """The coupling from what MaNTA's factory is handed, which depends on the
+    run's path. From a config file (runManta) it is the whole file: the
+    model's own table under ``table``, and ``configuration``, MaNTA's solver
+    keys, whose ``Superconvergent`` and ``PolynomialDegree`` (or its alias
+    ``Polynomial_degree``) are then the scheme and the degree -- a
+    [MEQEquilibrium] ``Superconvergent`` or ``TransportDegree`` that
+    disagrees is refused here, naming both. A restart's degree is the
+    file's, which the key need not state, so on a restart the key's degree
+    is not read and the first Solve's points fix k, as they do everywhere.
+    From a Runner dict it is the physics table with no solver keys: the
+    scheme is the model's own key, the degree the first Solve's points'."""
+    config = dict(config)
+    own = dict(config[table]) if table in config else config
+    solver = config.get("configuration")
+    superconvergent = transport_degree = None
+    if solver is not None:
+        superconvergent = bool(solver.get("Superconvergent", False))
+        if "Superconvergent" in own and bool(own["Superconvergent"]) != superconvergent:
+            raise ValueError(f"meq.manta: [{table}] Superconvergent = {str(bool(own['Superconvergent'])).lower()}, "
+                             f"but MaNTA's [configuration] Superconvergent = {str(superconvergent).lower()}")
+        # PolynomialDegree or its alias Polynomial_degree (MaNTA refuses both).
+        # A restart runs at the file's order (restartRunOrder()), which may
+        # differ from the key as written, so there the key states nothing and
+        # the first Solve's points alone fix k.
+        restart = bool(solver.get("restart", solver.get("Restart", False)))
+        degree = solver.get("PolynomialDegree", solver.get("Polynomial_degree"))
+        if degree is not None and not restart:
+            transport_degree = int(degree)
+            if "TransportDegree" in own and int(own["TransportDegree"]) != transport_degree:
+                raise ValueError(f"meq.manta: [{table}] TransportDegree = {int(own['TransportDegree'])}, but "
+                                 f"MaNTA's [configuration] PolynomialDegree = {transport_degree}")
+    return MirrorCoupling(own, faces, mesh_ready, superconvergent, transport_degree)
+
+
+def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
     """A ``manta.EquilibriumModel`` over MirrorCoupling, ``response =
     Model``: what ``manta.registerEquilibriumModel("MEQ", factory)``'s
-    factory returns, ``grid`` a ``manta.Grid`` or its faces. Imports manta
-    here, so meq needs none otherwise."""
+    factory returns from ``factory(config, grid)``, ``config`` as MaNTA hands
+    it (coupling_from()) and ``grid`` a ``manta.Grid`` or its faces. Imports
+    manta here, so meq needs none otherwise."""
     import manta
 
     faces = grid.cellBoundaries() if hasattr(grid, "cellBoundaries") else grid
-    coupling = MirrorCoupling(config, faces, mesh_ready, superconvergent, transport_degree)
+    coupling = coupling_from(config, faces, mesh_ready, table)
 
     class MirrorEquilibrium(manta.EquilibriumModel):
         def __init__(self):
