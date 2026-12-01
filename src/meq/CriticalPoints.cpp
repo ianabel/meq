@@ -442,15 +442,11 @@ namespace meq
 				{
 					duplicate = true;
 					// One point of one type: the total order the seeded
-					// search keeps too (tryFindCriticalPointFrom()), least
-					// outside its own element and ties to the lower element
-					// index, so the sweep and a seeded search name the same
-					// root of one critical point on an element edge
+					// search keeps too (tryFindCriticalPointFrom(),
+					// preferredTwin()), so the sweep and a seeded search name
+					// the same root of one critical point on an element edge
 					// (MEASUREMENTS.md M-600).
-					if ( points[ j ].type == point.type
-					     && ( point.overshoot < points[ j ].overshoot
-					          || ( point.overshoot == points[ j ].overshoot
-					               && point.element < points[ j ].element ) ) )
+					if ( points[ j ].type == point.type && preferredTwin( point, points[ j ] ) )
 					{
 						if ( indexed )
 						{
@@ -474,10 +470,10 @@ namespace meq
 					// Solov'ev benchmark at k = 1, n = 6: the candidate strictly
 					// inside its element is 2.7e-3 from the true axis and the one
 					// sitting 8.5e-2 outside a neighbour is 6.1e-3, and the
-					// neighbour has the lower element index. Element order is not
-					// a tie break.
-					if ( point.overshoot < points[ j ].overshoot
-					     || ( point.overshoot == points[ j ].overshoot && point.element < points[ j ].element ) )
+					// neighbour has the lower element index. So element order
+					// comes last, after the overshoot and the depth inside
+					// (preferredTwin()).
+					if ( preferredTwin( point, points[ j ] ) )
 					{
 						// It keeps its place in the list and moves on the grid.
 						if ( indexed )
@@ -1098,6 +1094,12 @@ namespace meq
 		if ( !mfem::Geometry::CheckPoint( geom, ip, containment + 1.0e-9 ) )
 			return false;
 
+		// Signed: the worst reference face, outside positive (CriticalPoint::
+		// margin), whatever CheckPoint says.
+		double const margin = geom == mfem::Geometry::TRIANGLE
+			? std::max( std::max( -ip.x, -ip.y ), mfem::real_t( ip.x + ip.y - 1.0 ) )
+			: std::max( std::max( -ip.x, mfem::real_t( ip.x - 1.0 ) ),
+			            std::max( -ip.y, mfem::real_t( ip.y - 1.0 ) ) );
 		mfem::real_t overshoot = 0.0;
 		if ( !mfem::Geometry::CheckPoint( geom, ip, 0.0 ) )
 		{
@@ -1169,6 +1171,7 @@ namespace meq
 		found.determinant = det;
 		found.trace = tr;
 		found.overshoot = overshoot;
+		found.margin = margin;
 
 		// The Newton iterate itself, in reference coordinates. See
 		// CriticalPoint::referenceX for why this is reported rather than left to
@@ -1364,10 +1367,9 @@ namespace meq
 					     && std::sqrt( dr*dr + dz*dz ) < reach )
 					{
 						duplicate = true;
-						// The merge's own total order: least outside, ties to
-						// the lower element index, so no frontier order decides.
-						if ( point.overshoot < points[ j ].overshoot
-						     || ( point.overshoot == points[ j ].overshoot && point.element < points[ j ].element ) )
+						// The merge's own total order (preferredTwin()), so no
+						// frontier order decides.
+						if ( preferredTwin( point, points[ j ] ) )
 							points[ j ] = point;
 						break;
 					}
@@ -1578,122 +1580,6 @@ namespace meq
 			return false;
 
 		/*
-		 * THE ELEMENTS ACROSS THE EDGE OR VERTEX A CLEAN POINT LIES BY,
-		 * WHICHEVER ELEMENT THE SEARCH CAME FROM. The rings stop at the first
-		 * clean point, and each element's Newton runs from its own seeds on its
-		 * own polynomial, so a critical point on an edge or a vertex -- within
-		 * the discontinuous field's jump of it -- is a root inside two elements,
-		 * or a fan of them, and the one returned was the one the search entered
-		 * first. A bordered solve's last search and a restart's first entered
-		 * from opposite sides of a z = 0 edge (MEASUREMENTS.md M-600). Another
-		 * element's root is clean only on the far side of a shared edge or
-		 * vertex, within the jump's displacement of it, so where a clean
-		 * point's barycentric coordinate opposite an edge is under a quarter
-		 * the element across that edge is searched too, and where two are, the
-		 * whole fan about the vertex between them: a quarter of the element is
-		 * far more than the jump moves a root on a field the mesh resolves, and
-		 * a point deeper inside costs nothing. The merge below -- least outside
-		 * its element, ties to the lower element index, a total order, which
-		 * the sweep's merge keeps too -- then names one point from every entry.
-		 */
-		{
-			double const near = 0.25;
-			mfem::Array<int> vertices;
-			mfem::Array<int> otherVertices;
-			std::vector<int> patch;
-			auto holds = [ & ]( int element, std::initializer_list<int> wanted )
-			{
-				meshRef.GetElementVertices( element, otherVertices );
-				for ( int v : wanted )
-				{
-					bool found = false;
-					for ( int b = 0; b < otherVertices.Size() && !found; ++b )
-						found = otherVertices[ b ] == v;
-					if ( !found )
-						return false;
-				}
-				return true;
-			};
-			auto add = [ & ]( int element )
-			{
-				if ( element >= 0 && !chosen[ static_cast<std::size_t>( element ) ]
-				     && std::find( patch.begin(), patch.end(), element ) == patch.end() )
-					patch.push_back( element );
-			};
-			std::size_t const found = points.size();
-			for ( std::size_t i = 0; i < found; ++i )
-			{
-				int const centre = points[ i ].element;
-				if ( points[ i ].overshoot > 0.0 || centre < 0
-				     || meshRef.GetElementBaseGeometry( centre ) != mfem::Geometry::TRIANGLE )
-					continue;
-				mfem::IntegrationPoint const at = points[ i ].referencePoint();
-				double const lambda[ 3 ] = { 1.0 - at.x - at.y, at.x, at.y };
-				meshRef.GetElementVertices( centre, vertices );
-				int nearEdges = 0;
-				int farVertex = -1;
-				for ( int v = 0; v < 3; ++v )
-				{
-					if ( lambda[ v ] < near )
-						++nearEdges;
-					else
-						farVertex = v;
-				}
-				if ( nearEdges == 0 )
-					continue;
-				int const *row = neighbours.GetRow( centre );
-				if ( nearEdges == 1 )
-				{
-					// The edge opposite the vertex whose coordinate is small.
-					int small = 0;
-					for ( int v = 1; v < 3; ++v )
-						if ( lambda[ v ] < lambda[ small ] )
-							small = v;
-					int const a = vertices[ ( small + 1 )%3 ];
-					int const c = vertices[ ( small + 2 )%3 ];
-					for ( int j = 0; j < neighbours.RowSize( centre ); ++j )
-						if ( row[ j ] >= 0 && holds( row[ j ], { a, c } ) )
-							add( row[ j ] );
-					continue;
-				}
-				// Near the vertex where the small coordinates' edges meet: the
-				// one coordinate not small, if any, names it; else the largest.
-				int corner = farVertex;
-				if ( corner < 0 )
-				{
-					corner = 0;
-					for ( int v = 1; v < 3; ++v )
-						if ( lambda[ v ] > lambda[ corner ] )
-							corner = v;
-				}
-				int const pivot = vertices[ corner ];
-				std::vector<int> queue( 1, centre );
-				std::vector<int> fan( 1, centre );
-				for ( std::size_t q = 0; q < queue.size(); ++q )
-				{
-					int const *around = neighbours.GetRow( queue[ q ] );
-					for ( int j = 0; j < neighbours.RowSize( queue[ q ] ); ++j )
-					{
-						int const other = around[ j ];
-						if ( other < 0 || std::find( fan.begin(), fan.end(), other ) != fan.end()
-						     || !holds( other, { pivot } ) )
-							continue;
-						fan.push_back( other );
-						queue.push_back( other );
-					}
-				}
-				for ( int element : fan )
-					add( element );
-			}
-			std::sort( patch.begin(), patch.end() );
-			if ( !patch.empty() )
-			{
-				std::vector<CriticalPoint> const around = pointsFrom( patch, sense );
-				points.insert( points.end(), around.begin(), around.end() );
-			}
-		}
-
-		/*
 		 * TWINS ARE MERGED ACROSS RINGS, BY pointsFrom()'s OWN RULE, BEFORE
 		 * ANYTHING IS CHOSEN BY DISTANCE TO THE SEED.
 		 *
@@ -1715,7 +1601,16 @@ namespace meq
 		 *
 		 * The rule is the one the sweep applies, so the two routes now name the
 		 * same twin: same type and within an element, the one least outside
-		 * its element kept, ties to the lower element index. Distinct critical
+		 * its element kept, then the one deepest inside it, then the lower
+		 * element index (preferredTwin()). The depth, not the index, decides
+		 * between two twins both inside their elements, a root on a mesh line:
+		 * it moves with the field, and the index does not. A search of the
+		 * elements across every near edge and vertex, so that the rings
+		 * offered both twins from any entry, was measured and withdrawn: it
+		 * took InnerSolveStall's warm solve to a 60-step stall and moved
+		 * MachineFixedBoundary off freegs4e's answer in single, and the
+		 * re-solves it was for read the answer without it (MEASUREMENTS.md
+		 * M-600). Distinct critical
 		 * points are further apart than an element and are still chosen by
 		 * distance below, so following one axis among several is unchanged.
 		 */
@@ -1733,9 +1628,7 @@ namespace meq
 					if ( kept.type == point.type && std::sqrt( dr*dr + dz*dz ) < reach )
 					{
 						duplicate = true;
-						if ( point.overshoot < kept.overshoot
-						     || ( point.overshoot == kept.overshoot
-						          && point.element < kept.element ) )
+						if ( preferredTwin( point, kept ) )
 							kept = point;
 						break;
 					}
@@ -1929,6 +1822,9 @@ namespace meq
 			point.overshoot = from.overshoot;
 			point.referenceX = from.referenceX;
 			point.referenceY = from.referenceY;
+			// The device's elements are triangles (AxisSearch.hpp).
+			point.margin = std::max( std::max( -point.referenceX, -point.referenceY ),
+			                         point.referenceX + point.referenceY - 1.0 );
 			ordered.push_back( point );
 		}
 

@@ -196,6 +196,9 @@ namespace
 					static_cast<meq::CriticalPointType>( raw[ i ].type );
 				point.element = raw[ i ].element;
 				point.overshoot = raw[ i ].overshoot;
+				point.margin = std::max( std::max( -static_cast<double>( raw[ i ].referenceX ),
+				                                   -static_cast<double>( raw[ i ].referenceY ) ),
+				                         static_cast<double>( raw[ i ].referenceX + raw[ i ].referenceY ) - 1.0 );
 				out.push_back( point );
 			}
 
@@ -499,7 +502,14 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 				point.z = ordered.back().z;
 			}
 			point.psi = next();
-			point.overshoot = next() - 0.5;
+			// Signed, as rootInElement() reports it: inside below zero, where
+			// the overshoot is zero and the depth decides (preferredTwin()).
+			// One in four inside points ties exactly, which the element
+			// index then breaks.
+			point.margin = next() - 0.5;
+			if ( point.margin < 0.0 && !ordered.empty() && ordered.back().margin < 0.0 && next() < 0.25 )
+				point.margin = ordered.back().margin;
+			point.overshoot = std::max( point.margin, 0.0 );
 			int const pick = static_cast<int>( 3.0*next() );
 			point.type = pick == 0 ? meq::CriticalPointType::Maximum
 			             : pick == 1 ? meq::CriticalPointType::Minimum
@@ -510,7 +520,8 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 
 	// THE ORACLE, the walk mergeCandidates() replaced, with the rule both now
 	// keep: of two duplicates of one type, the one least outside its element,
-	// ties to the lower element index (MEASUREMENTS.md M-600).
+	// then the one deepest inside it, then the lower element index
+	// (MEASUREMENTS.md M-600).
 	double diameter = 0.0;
 	{
 		mfem::real_t lo[ 2 ] = { mesh.GetVertex( 0 )[ 0 ], mesh.GetVertex( 0 )[ 1 ] };
@@ -540,7 +551,9 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 			double const distance = std::sqrt( dr*dr + dz*dz );
 			bool const better = point.overshoot < expected[ j ].overshoot
 			                    || ( point.overshoot == expected[ j ].overshoot
-			                         && point.element < expected[ j ].element );
+			                         && ( point.margin < expected[ j ].margin
+			                              || ( point.margin == expected[ j ].margin
+			                                   && point.element < expected[ j ].element ) ) );
 			if ( distance < separation*diameter )
 			{
 				duplicate = true;
@@ -586,7 +599,8 @@ BOOST_AUTO_TEST_CASE( theMergeIsTheWalkItReplaces )
 		     || got[ i ].psi != expected[ i ].psi
 		     || got[ i ].type != expected[ i ].type
 		     || got[ i ].element != expected[ i ].element
-		     || got[ i ].overshoot != expected[ i ].overshoot )
+		     || got[ i ].overshoot != expected[ i ].overshoot
+		     || got[ i ].margin != expected[ i ].margin )
 			++differing;
 	BOOST_TEST( differing == 0 );
 }
