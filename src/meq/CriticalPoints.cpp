@@ -441,6 +441,24 @@ namespace meq
 				if ( distance < separation*diameter )
 				{
 					duplicate = true;
+					// One point of one type: the total order the seeded
+					// search keeps too (tryFindCriticalPointFrom()), least
+					// outside its own element and ties to the lower element
+					// index, so the sweep and a seeded search name the same
+					// root of one critical point on an element edge
+					// (MEASUREMENTS.md M-600).
+					if ( points[ j ].type == point.type
+					     && ( point.overshoot < points[ j ].overshoot
+					          || ( point.overshoot == points[ j ].overshoot
+					               && point.element < points[ j ].element ) ) )
+					{
+						if ( indexed )
+						{
+							erase( j, points[ j ].radius, points[ j ].z );
+							insert( j, point.radius, point.z );
+						}
+						points[ j ] = point;
+					}
 					break;
 				}
 				// Same type and within half an element: one object seen from
@@ -458,7 +476,8 @@ namespace meq
 					// sitting 8.5e-2 outside a neighbour is 6.1e-3, and the
 					// neighbour has the lower element index. Element order is not
 					// a tie break.
-					if ( point.overshoot < points[ j ].overshoot )
+					if ( point.overshoot < points[ j ].overshoot
+					     || ( point.overshoot == points[ j ].overshoot && point.element < points[ j ].element ) )
 					{
 						// It keeps its place in the list and moves on the grid.
 						if ( indexed )
@@ -1345,7 +1364,10 @@ namespace meq
 					     && std::sqrt( dr*dr + dz*dz ) < reach )
 					{
 						duplicate = true;
-						if ( point.overshoot < points[ j ].overshoot )
+						// The merge's own total order: least outside, ties to
+						// the lower element index, so no frontier order decides.
+						if ( point.overshoot < points[ j ].overshoot
+						     || ( point.overshoot == points[ j ].overshoot && point.element < points[ j ].element ) )
 							points[ j ] = point;
 						break;
 					}
@@ -1554,6 +1576,122 @@ namespace meq
 
 		if ( points.empty() )
 			return false;
+
+		/*
+		 * THE ELEMENTS ACROSS THE EDGE OR VERTEX A CLEAN POINT LIES BY,
+		 * WHICHEVER ELEMENT THE SEARCH CAME FROM. The rings stop at the first
+		 * clean point, and each element's Newton runs from its own seeds on its
+		 * own polynomial, so a critical point on an edge or a vertex -- within
+		 * the discontinuous field's jump of it -- is a root inside two elements,
+		 * or a fan of them, and the one returned was the one the search entered
+		 * first. A bordered solve's last search and a restart's first entered
+		 * from opposite sides of a z = 0 edge (MEASUREMENTS.md M-600). Another
+		 * element's root is clean only on the far side of a shared edge or
+		 * vertex, within the jump's displacement of it, so where a clean
+		 * point's barycentric coordinate opposite an edge is under a quarter
+		 * the element across that edge is searched too, and where two are, the
+		 * whole fan about the vertex between them: a quarter of the element is
+		 * far more than the jump moves a root on a field the mesh resolves, and
+		 * a point deeper inside costs nothing. The merge below -- least outside
+		 * its element, ties to the lower element index, a total order, which
+		 * the sweep's merge keeps too -- then names one point from every entry.
+		 */
+		{
+			double const near = 0.25;
+			mfem::Array<int> vertices;
+			mfem::Array<int> otherVertices;
+			std::vector<int> patch;
+			auto holds = [ & ]( int element, std::initializer_list<int> wanted )
+			{
+				meshRef.GetElementVertices( element, otherVertices );
+				for ( int v : wanted )
+				{
+					bool found = false;
+					for ( int b = 0; b < otherVertices.Size() && !found; ++b )
+						found = otherVertices[ b ] == v;
+					if ( !found )
+						return false;
+				}
+				return true;
+			};
+			auto add = [ & ]( int element )
+			{
+				if ( element >= 0 && !chosen[ static_cast<std::size_t>( element ) ]
+				     && std::find( patch.begin(), patch.end(), element ) == patch.end() )
+					patch.push_back( element );
+			};
+			std::size_t const found = points.size();
+			for ( std::size_t i = 0; i < found; ++i )
+			{
+				int const centre = points[ i ].element;
+				if ( points[ i ].overshoot > 0.0 || centre < 0
+				     || meshRef.GetElementBaseGeometry( centre ) != mfem::Geometry::TRIANGLE )
+					continue;
+				mfem::IntegrationPoint const at = points[ i ].referencePoint();
+				double const lambda[ 3 ] = { 1.0 - at.x - at.y, at.x, at.y };
+				meshRef.GetElementVertices( centre, vertices );
+				int nearEdges = 0;
+				int farVertex = -1;
+				for ( int v = 0; v < 3; ++v )
+				{
+					if ( lambda[ v ] < near )
+						++nearEdges;
+					else
+						farVertex = v;
+				}
+				if ( nearEdges == 0 )
+					continue;
+				int const *row = neighbours.GetRow( centre );
+				if ( nearEdges == 1 )
+				{
+					// The edge opposite the vertex whose coordinate is small.
+					int small = 0;
+					for ( int v = 1; v < 3; ++v )
+						if ( lambda[ v ] < lambda[ small ] )
+							small = v;
+					int const a = vertices[ ( small + 1 )%3 ];
+					int const c = vertices[ ( small + 2 )%3 ];
+					for ( int j = 0; j < neighbours.RowSize( centre ); ++j )
+						if ( row[ j ] >= 0 && holds( row[ j ], { a, c } ) )
+							add( row[ j ] );
+					continue;
+				}
+				// Near the vertex where the small coordinates' edges meet: the
+				// one coordinate not small, if any, names it; else the largest.
+				int corner = farVertex;
+				if ( corner < 0 )
+				{
+					corner = 0;
+					for ( int v = 1; v < 3; ++v )
+						if ( lambda[ v ] > lambda[ corner ] )
+							corner = v;
+				}
+				int const pivot = vertices[ corner ];
+				std::vector<int> queue( 1, centre );
+				std::vector<int> fan( 1, centre );
+				for ( std::size_t q = 0; q < queue.size(); ++q )
+				{
+					int const *around = neighbours.GetRow( queue[ q ] );
+					for ( int j = 0; j < neighbours.RowSize( queue[ q ] ); ++j )
+					{
+						int const other = around[ j ];
+						if ( other < 0 || std::find( fan.begin(), fan.end(), other ) != fan.end()
+						     || !holds( other, { pivot } ) )
+							continue;
+						fan.push_back( other );
+						queue.push_back( other );
+					}
+				}
+				for ( int element : fan )
+					add( element );
+			}
+			std::sort( patch.begin(), patch.end() );
+			if ( !patch.empty() )
+			{
+				std::vector<CriticalPoint> const around = pointsFrom( patch, sense );
+				points.insert( points.end(), around.begin(), around.end() );
+			}
+		}
 
 		/*
 		 * TWINS ARE MERGED ACROSS RINGS, BY pointsFrom()'s OWN RULE, BEFORE

@@ -23998,26 +23998,30 @@ namespace
 		// convergence histories would not be comparable -- which is the whole
 		// point of having a control.
 		//
-		// DIFFERENCED, NOT ASSEMBLED, though every later step's column is
-		// assembled (sourceColumn()). The assembled column here moves every
-		// bordered solve's first step, and so its path, at round-off; an axis
-		// lying on an element edge is then located from the other element's
-		// polynomial at the end of a solve than on a restart from its answer,
-		// and an unchanged re-solve no longer reads the answer's
-		// psi_ax - max psi_h to the bit (tests/python/test_resolve.py,
-		// rotating-normalised, 1.4e-17 against 9.7e-17). It returns once the
-		// located axis does not depend on which side of an edge the search
-		// came from.
+		// ASSEMBLED WHERE THE SOURCE ANSWERS, as every later step's column is
+		// (sourceColumn()): exact, at one element loop where the difference
+		// took two residuals, and the first step's column is then the same
+		// quantity as every other step's. Differenced where it does not, or
+		// under BorderColumn::Differenced.
 		mfem::Vector columnB( n );
 		mfem::Vector zB( n );
 
 		mfem::Vector initialColumn( n );
 		{
-			double const h = normalisationStep( s );
-			fieldResidual( unknown, s + h, initialColumn );
-			fieldResidual( unknown, s - h, scratch );
-			initialColumn -= scratch;
-			initialColumn /= 2.0*h;
+			bool assembled = false;
+			if ( borderColumnChoice == BorderColumn::Analytic && normalisedSource )
+			{
+				normalisedSource->setNormalisation( s, sB );
+				assembled = assembleNormalisationColumn( unknown, true, initialColumn );
+			}
+			if ( !assembled )
+			{
+				double const h = normalisationStep( s );
+				fieldResidual( unknown, s + h, initialColumn );
+				fieldResidual( unknown, s - h, scratch );
+				initialColumn -= scratch;
+				initialColumn /= 2.0*h;
+			}
 		}
 
 		// AND gamma CANNOT MOVE ONE BORDER ROW AGAINST ANOTHER, which is worth
