@@ -3859,6 +3859,7 @@ int meq::Run::Impl::setUp()
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
 			cut.interfaceTolerance = discretisation.cutInterfaceTolerance;
+			cut.orderLadder = discretisation.cutOrderLadder;
 			// The orders and R5's tolerance follow [accuracy] Target where
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
@@ -6550,8 +6551,9 @@ int meq::Run::Impl::solve()
 		// (EDGE-NEWTON-PLAN.md section 5.3). Silent off the device route.
 		if ( solver && solver->cutDeviceEvaluations() > 0 )
 			std::printf( "MEQ: the cut rule on the device: %ld evaluations; %ld cut-element builds on the "
-			             "host past K3's bound, %ld on the X-point's patch; at most %d points on one element\n",
-			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(),
+			             "host past K3's bound, %ld climbing the order ladder, %ld on the X-point's patch; at most "
+			             "%d points on one element\n",
+			             solver->cutDeviceEvaluations(), solver->cutDeviceOverflows(), solver->cutDeviceClimbs(),
 			             solver->cutHostClassified(), solver->cutDeviceLargestPoints() );
 
 		/*

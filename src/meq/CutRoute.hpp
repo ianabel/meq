@@ -482,7 +482,7 @@ namespace meq
 			 */
 			bool prepare( mfem::FiniteElementSpace &potential, CutRule< mfem::real_t > const &rule,
 			              std::vector< double > const &interpolant, int pointBound,
-			              CoordinateField *coordinates = nullptr );
+			              CoordinateField *coordinates = nullptr, bool climb = false );
 
 			bool prepared() const;
 
@@ -554,6 +554,12 @@ namespace meq
 			/// host's too, and counted apart (motionDifferCount()).
 			int overflowCount() const;
 			long overflowTotal() const;
+			/// The elements the order ladder's first rung would refine, which
+			/// the host builds and climbs (prepare()'s @a climb), at the last
+			/// locate() and over the route's life. Not overflow: no bound was
+			/// passed.
+			int climbCount() const;
+			long climbTotal() const;
 			/// Host-classified elements found cut at the last locate(), and
 			/// over the route's life.
 			int hostClassifiedCount() const;
@@ -672,6 +678,8 @@ namespace meq
 			std::vector< int > hostList;
 			int overflows = 0;
 			long overflowSum = 0;
+			int climbs = 0;
+			long climbSum = 0;
 			int largest = 0;
 			int hostCut = 0;
 			long hostCutSum = 0;
@@ -728,12 +736,14 @@ namespace meq
 	/// K3. With @a motion, the construction in double as well; an element
 	/// whose construction in double does not place the working precision's
 	/// point counts is flagged as overflow, the host's, and counted into
-	/// @a mismatches and not into @a overflows.
+	/// @a mismatches and not into @a overflows; an element the order ladder's
+	/// first rung would refine (CutTables::stopAtRefinement) is the host's
+	/// too, and counted into @a climbs.
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &tables, mfem::Vector const &coefficients,
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
 	                      mfem::Array< int > &pointCounts, int &overflows, int &largest,
-	                      CutMotionInputs const *motion, int &mismatches );
+	                      CutMotionInputs const *motion, int &mismatches, int &climbs );
 	bool cutOffsetsKernel( mfem::Array< int > const &pointCounts, int built, mfem::Array< int > &pointOffsets,
 	                       int totals[ 3 ] );
 	/// K3's expansion; with @a motion, the construction in double's points

@@ -1076,6 +1076,39 @@ namespace
 		return options;
 	}
 
+	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
+	                                                                 int extraOrder )
+	{
+		std::vector< CutRuleOptions< mfem::real_t > > rungs;
+		if ( !settings.orderLadder || settings.interfaceOrder )
+			return rungs;
+		CutRuleOptions< mfem::real_t > const derived = cutRuleOptions( settings, degree, extraOrder );
+		int const uncutDegree = 2*degree + extraOrder;
+		double const target = settings.accuracyTarget.value_or( defaultAccuracyTarget );
+		/*
+		 * WHERE THE PRECISION'S FLOOR BINDS, NO LADDER (MEASUREMENTS.md
+		 * M-600): R5's tolerance is then the floor, above the target's share,
+		 * so a rung that meets it is certified to less than the target asks,
+		 * and the derived order's margin over the floor is what holds the
+		 * share. In single at any target, and in double below a target of
+		 * about 2.8e-11. A given tolerance is the caller's, and climbed to.
+		 */
+		if ( !settings.interfaceTolerance
+		     && cutInterfaceToleranceFor( target, 0.0 ) < static_cast< double >( derived.interfaceTolerance ) )
+			return rungs;
+		for ( int m = std::max( degree, 1 ); m < derived.interfaceOrder; ++m )
+		{
+			CutRuleOptions< mfem::real_t > rung = derived;
+			rung.interfaceOrder = m;
+			rung.gaussPoints = settings.volumeDegree
+			                   ? cutGaussPoints( *settings.volumeDegree, m )
+			                   : std::max( cutGaussPoints( uncutDegree, m ),
+			                               cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
+			rungs.push_back( rung );
+		}
+		return rungs;
+	}
+
 	namespace
 	{
 		/// Below double, @a rule's construction in double: the same orders,
@@ -1153,13 +1186,19 @@ namespace
 			if ( degree >= 2 && settings.xPointAnchor )
 				polar = std::make_shared< CutRule< mfem::real_t > const >(
 					2*degree - 2, polarCutRuleOptions( settings, degree, extraOrder ) );
-			std::shared_ptr< CutRule< double > const > exact;
+			CutTable const *same = nullptr;
 			for ( CutTable const &table : cutTables )
 				if ( table.rule == rule )
-					exact = table.exact;
-			if ( !exact )
-				exact = exactRuleOf( *rule );
-			cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar, exact } );
+					same = &table;
+			if ( same )
+				cutTables.push_back( { el, degree, latticeShapesOf( *el, *rule ), rule, polar, same->exact,
+				                       same->ladder, same->ladderExact } );
+			else
+			{
+				CutTable table{ el, degree, latticeShapesOf( *el, *rule ), rule, polar, exactRuleOf( *rule ), {}, {} };
+				ladderOf( table );
+				cutTables.push_back( std::move( table ) );
+			}
 		}
 		buildConductorInterpolant( space );
 
@@ -1422,9 +1461,30 @@ namespace
 		return nullptr;
 	}
 
+	std::shared_ptr< CutRule< mfem::real_t > const > SourceIntegrator::firstRungOf( int degree ) const
+	{
+		for ( CutTable const &table : cutTables )
+			if ( table.degree == degree )
+				return table.ladder.empty() ? table.rule : table.ladder.front();
+		return nullptr;
+	}
+
 	std::vector< double > const &SourceIntegrator::conductorInterpolantCoefficients() const
 	{
 		return interpolantCoefficients;
+	}
+
+	void SourceIntegrator::ladderOf( CutTable &table ) const
+	{
+		table.ladder.clear();
+		table.ladderExact.clear();
+		for ( CutRuleOptions< mfem::real_t > const &rung :
+		      cutLadderOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, table.degree, extraOrder ) )
+		{
+			table.ladder.push_back( std::make_shared< CutRule< mfem::real_t > const >( table.degree, rung ) );
+			if ( auto exact = exactRuleOf( *table.ladder.back() ) )
+				table.ladderExact.push_back( std::move( exact ) );
+		}
 	}
 
 	SourceIntegrator::CutTable const &SourceIntegrator::cutTableOf( mfem::FiniteElement const &el,
@@ -1439,6 +1499,7 @@ namespace
 			local.degree, cutRuleOptions( cutEdge ? *cutEdge : CutPlasmaEdge{}, local.degree, extraOrder ) );
 		local.latticeShape = latticeShapesOf( el, *local.rule );
 		local.exact = exactRuleOf( *local.rule );
+		ladderOf( local );
 		return local;
 	}
 
@@ -1466,6 +1527,10 @@ namespace
 			rule->levelSet = 0;
 		if ( rule )
 			rule->motionCount = 0;
+		// The derived construction's unless builtRule() climbs a ladder: the
+		// patch's split and polar rules are not laddered.
+		if ( rule )
+			rule->interfaceOrder = 0;
 		if ( boxSupport() )
 			return certifyBox( el, field, *table, rule, element, doublyCut, motion );
 		double const boundary = normalised->supportBoundary();
@@ -1525,12 +1590,13 @@ namespace
 			rule->classification = certified;
 			return certified;
 		}
-		return builtRule( *table->rule, coefficients.data(), element, *rule, motion );
+		return builtRule( *table, coefficients.data(), element, *rule, motion );
 	}
 
-	CutClass SourceIntegrator::builtRule( CutRule< mfem::real_t > const &construction, mfem::real_t const *coefficients,
+	CutClass SourceIntegrator::builtRule( CutTable const &table, mfem::real_t const *coefficients,
 	                                      int element, CutQuadrature< mfem::real_t > &out, bool motion ) const
 	{
+		CutRule< mfem::real_t > const &construction = *table.rule;
 		int const count = construction.coefficientCount();
 		SharedRule *slot = nullptr;
 		if ( sharingMotion && element >= 0 && element < static_cast< int >( sharedRules.size() ) )
@@ -1553,6 +1619,7 @@ namespace
 					out.outside = slot->rule.outside;
 					out.surface = slot->rule.surface;
 					out.counts = slot->rule.counts;
+					out.interfaceOrder = slot->rule.interfaceOrder;
 					out.motionCount = 0;
 					out.insideMotion.clear();
 					out.outsideMotion.clear();
@@ -1561,7 +1628,28 @@ namespace
 				return out.classification;
 			}
 		}
-		CutClass const built = construction.build( coefficients, out, motion );
+		/*
+		 * THE ORDER LADDER (CutPlasmaEdge::orderLadder): the lowest rung that
+		 * meets R5's tolerance on this element without refining, else the
+		 * derived construction, refining where it must. Every rung is at the
+		 * same tolerance, so the element's guarantee is the derived one; the
+		 * choice reads the coefficients alone, so it is deterministic and the
+		 * same from every thread, and the cache below keeps it.
+		 */
+		CutClass built = CutClass::Cut;
+		int order = construction.options().interfaceOrder;
+		bool climbed = true;
+		for ( auto const &rung : table.ladder )
+			if ( rung->buildUnrefined( coefficients, out, motion ) )
+			{
+				built = out.classification;
+				order = rung->options().interfaceOrder;
+				climbed = false;
+				break;
+			}
+		if ( climbed )
+			built = construction.build( coefficients, out, motion );
+		out.interfaceOrder = order;
 		if ( slot )
 		{
 			slot->valid = true;
@@ -1647,7 +1735,7 @@ namespace
 		if ( rule == nullptr )
 			return CutClass::Cut;
 		bool const innerCut = innerClass == CutClass::Cut;
-		CutClass const built = builtRule( *table.rule, innerCut ? innerCoefficients.data() : outerCoefficients.data(),
+		CutClass const built = builtRule( table, innerCut ? innerCoefficients.data() : outerCoefficients.data(),
 		                                  element, *rule, motion );
 		rule->levelSet = innerCut ? 1 : 0;
 		return built;
@@ -3128,7 +3216,18 @@ namespace
 			else
 				return table.exact.get();
 		};
-		CutRule< double > const *const construction = pick( table.rule );
+		// The rung the order ladder chose (builtRule()), or the derived rule.
+		auto const rungOf = [ &table ]( std::size_t r, auto const &rung ) -> CutRule< double > const *
+		{
+			if constexpr ( std::is_same_v< std::decay_t< decltype( *rung ) >, CutRule< double > > )
+				return rung.get();
+			else
+				return r < table.ladderExact.size() ? table.ladderExact[ r ].get() : nullptr;
+		};
+		CutRule< double > const *construction = pick( table.rule );
+		for ( std::size_t r = 0; r < table.ladder.size(); ++r )
+			if ( table.ladder[ r ]->options().interfaceOrder == rule.interfaceOrder )
+				construction = rungOf( r, table.ladder[ r ] );
 		if ( !construction )
 			return false;
 		int const dof = el.GetDof();
@@ -5941,14 +6040,21 @@ namespace
 		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() || !potentialFes
 		     || potentialFes->GetNE() == 0 || !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 			return false;
-		std::shared_ptr< CutRule< mfem::real_t > const > const rule
-			= sourceIntegrator->cutRuleOf( potentialFes->GetFE( 0 )->GetOrder() );
+		/*
+		 * THE ORDER LADDER'S FIRST RUNG ON THE DEVICE (CutPlasmaEdge::
+		 * orderLadder): an element that rung builds unrefined is the one the
+		 * host's builtRule() would build there, and one it would refine at the
+		 * interface overflows to the host, which climbs.
+		 */
+		int const degree = potentialFes->GetFE( 0 )->GetOrder();
+		std::shared_ptr< CutRule< mfem::real_t > const > const derived = sourceIntegrator->cutRuleOf( degree );
+		std::shared_ptr< CutRule< mfem::real_t > const > const rule = sourceIntegrator->firstRungOf( degree );
 		if ( !rule )
 			return false;
 		int const bound = cutDevicePointBound( cutPlasmaEdgeChoice.devicePointBound, rule->options().gaussPoints,
 		                                       rule->options().maximumDepth );
 		return cutRoute.prepare( *potentialFes, *rule, sourceIntegrator->conductorInterpolantCoefficients(), bound,
-		                         coordinates.get() );
+		                         coordinates.get(), rule != derived );
 	}
 
 	bool GradShafranovSolver::cutLabels( CutLabels &labels, mfem::Array< int > const *&membership,
@@ -6181,6 +6287,11 @@ namespace
 	long GradShafranovSolver::cutDeviceOverflows() const
 	{
 		return cutRoute.overflowTotal();
+	}
+
+	long GradShafranovSolver::cutDeviceClimbs() const
+	{
+		return cutRoute.climbTotal();
 	}
 
 	long GradShafranovSolver::cutHostClassified() const

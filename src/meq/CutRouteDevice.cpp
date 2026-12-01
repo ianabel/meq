@@ -196,7 +196,7 @@ namespace meq
 	                      mfem::Array< int > const &list, int built, int capacity, int pointBound,
 	                      mfem::Array< CutLeaf< mfem::real_t > > &leaves, mfem::Array< CutElementRecord > &records,
 	                      mfem::Array< int > &pointCounts, int &overflows, int &largest,
-	                      CutMotionInputs const *motion, int &mismatches )
+	                      CutMotionInputs const *motion, int &mismatches, int &climbs )
 	{
 		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
 			return false;
@@ -277,10 +277,21 @@ namespace meq
 		mfem::reduce( built, total,
 		              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
 		              {
-		                      r += recordRead[ k ].overflow != 0 && recordRead[ k ].motionDiffers == 0 ? 1 : 0;
+		                      r += recordRead[ k ].overflow != 0 && recordRead[ k ].overflow != cutOverflowClimb
+		                           && recordRead[ k ].motionDiffers == 0 ? 1 : 0;
 		              },
 		              mfem::SumReducer< int >{}, true, work );
 		overflows = total;
+		// The order ladder's climbs, apart: no bound was passed.
+		int climbed = 0;
+		mfem::Array< int > climbWork;
+		mfem::reduce( built, climbed,
+		              [ = ] MFEM_HOST_DEVICE ( int k, int &r )
+		              {
+		                      r += recordRead[ k ].overflow == cutOverflowClimb ? 1 : 0;
+		              },
+		              mfem::SumReducer< int >{}, true, climbWork );
+		climbs = climbed;
 		int differ = 0;
 		if ( withMotion )
 		{
@@ -874,7 +885,7 @@ namespace meq
 
 	bool cutLeavesKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &, int,
 	                      int, int, mfem::Array< CutLeaf< mfem::real_t > > &, mfem::Array< CutElementRecord > &,
-	                      mfem::Array< int > &, int &, int &, CutMotionInputs const *, int & )
+	                      mfem::Array< int > &, int &, int &, CutMotionInputs const *, int &, int & )
 	{
 		return false;
 	}

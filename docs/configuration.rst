@@ -453,7 +453,23 @@ optional, and an absent one is derived as its row says.
        element until the edge is resolved, which costs far more; so with this
        key given and ``InterfaceTolerance`` not, the tolerance is loosened to
        what the given order reaches. From :math:`k = 7` a tight target's
-       default is above 16, and the key must be given.
+       default is above 16, and the key must be given. Under ``OrderLadder``
+       this default is the order an element takes only where no lower one
+       will do; a given order is every cut element's.
+   * - ``OrderLadder``
+     - ``true``
+     - Whether each cut element takes the lowest interface order, from
+       :math:`k` up, whose interface element meets ``InterfaceTolerance`` on
+       that element without subdividing it, and the ``InterfaceOrder``
+       default only where none below does. Every order is held to the same
+       tolerance, so each element's accuracy is the default's; a gently
+       curved edge is integrated with fewer points, and a strongly curved one
+       climbs. ``false`` is the default order on every cut element. A given
+       ``InterfaceOrder`` fixes the order, and this key then does nothing; so
+       does a default ``InterfaceTolerance`` at the precision's floor — in
+       single precision, and in double at a ``[accuracy] Target`` below about
+       :math:`2.8\times 10^{-11}` — where a lower order would be held to less
+       than the target asks.
    * - ``VolumeDegree``
      - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge

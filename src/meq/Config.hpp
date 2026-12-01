@@ -483,8 +483,16 @@ namespace meq
 		//                      Target/( 20 sqrt( 2 ) ), no lower than
 		//                      max( 1e-12, 64 epsilon ); with InterfaceOrder
 		//                      given and this not, what that order reaches
-		// (CutRule.hpp, MEASUREMENTS.md M-599.)
+		//   OrderLadder        true: each cut element takes the lowest order
+		//                      from k up that meets InterfaceTolerance
+		//                      unrefined, the derived order where none
+		//                      does; false: the derived order everywhere.
+		//                      A given InterfaceOrder fixes the order, and
+		//                      so does R5 at the precision's floor (single;
+		//                      a target below ~2.8e-11 in double).
+		// (CutRule.hpp, MEASUREMENTS.md M-599, M-600.)
 		std::optional< int > cutInterfaceOrder;
+		bool cutOrderLadder = true;
 		std::optional< int > cutVolumeDegree;
 		std::optional< int > cutMaximumDepth;
 		std::optional< double > cutInterfaceTolerance;

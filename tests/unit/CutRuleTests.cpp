@@ -1023,6 +1023,56 @@ BOOST_AUTO_TEST_CASE( aFoldedSubElementIsRefined )
 		}
 }
 
+/// THE ORDER LADDER'S TRIAL (CutRule::buildUnrefined(),
+/// meq::CutPlasmaEdge::orderLadder): where build() refines nothing at the
+/// interface, the trial is true and its rules are build()'s to the bit; where
+/// build() refines, the trial is false, having stopped at the first child R5
+/// sent back. On discs of falling radius through the triangle, at m = 2 and
+/// R5 at 1e-6 (or its floor, where that is above), which the flattest meets
+/// unrefined and the tightest does not.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theTrialIsBuildWhereNothingRefinesAndStopsWhereItWould, Real, Scalars )
+{
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.interfaceOrder = 2;
+	options.gaussPoints = meq::cutGaussPoints( 8, 2 );
+	options.interfaceTolerance = std::max( options.interfaceTolerance, Real( 1e-6 ) );
+	CutRule< Real > const rule( 2, options );
+	int unrefined = 0;
+	int refined = 0;
+	for ( double radius : { 1e4, 40.0, 8.0, 2.0, 0.6, 0.35 } )
+	{
+		// Centred below and left, so that the arc crosses the triangle.
+		Disc const disc{ 0.3 - radius/std::sqrt( 2.0 ), 0.3 - radius/std::sqrt( 2.0 ), radius };
+		std::vector< Real > const c = coefficientsOf< Real >( rule, levelSetOf( disc ) );
+		CutQuadrature< Real > whole;
+		CutQuadrature< Real > trial;
+		BOOST_TEST_REQUIRE( ( rule.build( c.data(), whole ) == CutClass::Cut ) );
+		bool const passed = rule.buildUnrefined( c.data(), trial );
+		BOOST_TEST( passed == ( whole.counts.interfaceRefinements == 0 ), "radius " << radius );
+		if ( passed )
+		{
+			++unrefined;
+			BOOST_TEST_REQUIRE( trial.inside.size() == whole.inside.size() );
+			BOOST_TEST_REQUIRE( trial.outside.size() == whole.outside.size() );
+			BOOST_TEST_REQUIRE( trial.surface.size() == whole.surface.size() );
+			bool same = trial.classification == whole.classification;
+			for ( std::size_t i = 0; i < whole.inside.size(); ++i )
+				same = same && trial.inside[ i ].x == whole.inside[ i ].x && trial.inside[ i ].y == whole.inside[ i ].y
+				       && trial.inside[ i ].weight == whole.inside[ i ].weight;
+			for ( std::size_t i = 0; i < whole.outside.size(); ++i )
+				same = same && trial.outside[ i ].weight == whole.outside[ i ].weight;
+			BOOST_TEST( same, "radius " << radius );
+		}
+		else
+		{
+			++refined;
+			BOOST_TEST( trial.counts.interfaceRefinements == 1, "the trial did not stop at the first" );
+		}
+	}
+	BOOST_TEST( unrefined > 0, "no disc was flat enough: the trial's pass is untested" );
+	BOOST_TEST( refined > 0, "no disc was curved enough: the trial's stop is untested" );
+}
+
 /// THE DEPTH CAP stops an exact tangency, and the recursion follows the
 /// tangency only, so the work grows with the cap and not as 4^depth.
 BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, Real, Scalars )

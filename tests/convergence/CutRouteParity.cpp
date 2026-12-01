@@ -10,7 +10,8 @@
 //     and again in a child process with none, compared on printed digits as
 //     DeviceParity compares the driver's. Each device solve must have taken
 //     the route (meq::DeviceCutRoute), and K3's overflow, printed, must be
-//     zero on every one.
+//     zero on every one; the order ladder's climbs, which the host builds
+//     (CutPlasmaEdge::orderLadder), are printed apart.
 //   * theHookReproducesTheElementLoop: upstream's additive element-local term
 //     on a mixed cut/uncut list. The residual of the Newton operator through
 //     the batched route and the hook, with the cut terms from K4 and from the
@@ -148,6 +149,7 @@ namespace
 		std::string history;
 		long evaluations = 0;
 		long overflows = 0;
+		long climbs = 0;
 		long hostClassified = 0;
 		int largestPoints = 0;
 	};
@@ -197,6 +199,7 @@ namespace
 		o.history = historyOf( solver );
 		o.evaluations = solver.cutDeviceEvaluations();
 		o.overflows = solver.cutDeviceOverflows();
+		o.climbs = solver.cutDeviceClimbs();
 		o.hostClassified = solver.cutHostClassified();
 		o.largestPoints = solver.cutDeviceLargestPoints();
 		return o;
@@ -331,8 +334,9 @@ BOOST_AUTO_TEST_CASE( theCutRuleSolvesAsOnTheHost )
 	{
 		Outcome const &o = device[ i ];
 		std::printf( "    host   %s\n    device %s\n           route evaluations %ld, K3 overflow %ld, "
-		             "host-classified %ld, most volume points in one element %d\n", host[ i ].c_str(),
-		             o.line.c_str(), o.evaluations, o.overflows, o.hostClassified, o.largestPoints );
+		             "order-ladder climbs %ld, host-classified %ld, most volume points in one element %d\n",
+		             host[ i ].c_str(), o.line.c_str(), o.evaluations, o.overflows, o.climbs, o.hostClassified,
+		             o.largestPoints );
 		BOOST_TEST( o.line == host[ i ], "the device's printed digits differ from the host's. In single the limited "
 		            "machine's psi_bnd differs in its seventh digit and the j = 0 box stops a Newton step apart at "
 		            "the same field, the host's own element terms through the hook as much as K4's: the round-off "

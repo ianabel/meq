@@ -89,10 +89,16 @@ namespace meq
 	 * overflowed, its leaves and points, and meq::CutRuleCounts' fields, so a
 	 * test can hold the two to each other. Trivial, for a device array.
 	 */
+	/// CutElementRecord::overflow where the element is the host's because the
+	/// order ladder climbs there, not because a device bound was passed.
+	constexpr int cutOverflowClimb = 2;
+
 	struct CutElementRecord
 	{
 		int classification;  ///< a meq::CutClass
-		int overflow;        ///< non-zero: the device stopped, build on the host
+		int overflow;        ///< non-zero: the device stopped, build on the host;
+		                     ///< cutOverflowClimb where the order ladder's
+		                     ///< first rung would refine (CutTables::stopAtRefinement)
 		int leaves;
 		int inside;
 		int outside;
@@ -949,6 +955,13 @@ namespace meq
 					if ( !append( leaf ) )
 						return;
 					continue;
+				}
+				// The order ladder's first rung: an interface that wants
+				// refining is a higher rung's, the host's to build.
+				if ( t.stopAtRefinement != 0 && record.interfaceRefinements > 0 )
+				{
+					record.overflow = cutOverflowClimb;
+					return;
 				}
 			}
 

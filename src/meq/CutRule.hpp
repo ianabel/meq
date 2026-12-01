@@ -167,6 +167,10 @@ namespace meq
 		/// borders' edge parts read the jump and the sign of the label that
 		/// cuts the element.
 		int levelSet = 0;
+		/// The interface order m of the construction that built the rules;
+		/// meq::SourceIntegrator sets it, where its order ladder chose among
+		/// several (CutPlasmaEdge::orderLadder). Zero where nobody did.
+		int interfaceOrder = 0;
 		/**
 		 * THE RULE'S OWN DERIVATIVE, where build() was asked for it
 		 * (EDGE-NEWTON-PLAN.md section 1.4): motionCount is then the
@@ -336,6 +340,10 @@ namespace meq
 		Real chordFloor;              ///< R1
 		Real interfaceTolerance;      ///< R5
 		int checkInterface;           ///< whether R5's tolerance is finite
+		/// Non-zero: an interface refinement stops the device construction as
+		/// overflow, the element then the host's (CutRule::buildUnrefined());
+		/// the order ladder's first rung on the device route. tables() sets 0.
+		int stopAtRefinement;
 		Real const *latticeInverse;   ///< count x count
 		Real const *curveValue;       ///< p x ( m + 1 )
 		Real const *curveDerivative;  ///< p x ( m + 1 )
@@ -392,6 +400,13 @@ namespace meq
 			/// @a motion, the rules' own derivative too
 			/// (CutQuadrature::motionCount).
 			CutClass build( Real const *coefficients, CutQuadrature< Real > &out, bool motion = false ) const;
+
+			/// build(), where no child needs R5 (or a Jacobian) to refine it:
+			/// true and the rules, or false as soon as one child does, the
+			/// rules then incomplete. The order ladder's trial
+			/// (meq::CutPlasmaEdge::orderLadder): a construction that would
+			/// subdivide at the interface is abandoned there, not finished.
+			bool buildUnrefined( Real const *coefficients, CutQuadrature< Real > &out, bool motion = false ) const;
 
 			/// The fixed tables and parameters, as host pointers into this
 			/// rule: what the device's construction reads (CutTables).
@@ -450,7 +465,7 @@ namespace meq
 			std::vector< Real > fullA;            // the collapsed rule on the triangle
 			std::vector< Real > fullB;
 
-			CutClass run( Real const *coefficients, CutQuadrature< Real > *out ) const;
+			CutClass run( Real const *coefficients, CutQuadrature< Real > *out, bool stopAtRefinement = false ) const;
 			/// R1 on one child's coefficients, @a snap the root's corner snap.
 			void snapLevelSet( Real *c, Real snap, CutRuleCounts &counts ) const;
 			void childCoefficients( Real const *root, Child const &child, Real *into ) const;

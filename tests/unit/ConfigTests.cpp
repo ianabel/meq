@@ -896,8 +896,9 @@ BOOST_AUTO_TEST_CASE( tau_follows_reaction_is_off_unless_given_and_refused_where
 	BOOST_TEST( meq::DiscretisationConfig::defaultTauFollowsReaction == 10.0 );
 }
 
-/// [discretisation.cut]: the exact cut rule's orders, depth and tolerance
-/// (meq::CutPlasmaEdge). Absent is derived, so every file written before the
+/// [discretisation.cut]: the exact cut rule's orders, depth and tolerance,
+/// and whether it climbs an order ladder (meq::CutPlasmaEdge). Absent is
+/// derived, so every file written before the
 /// table means what it meant; each key is read as given, at a value other
 /// than its derived one, so a key nothing reads fails; a value outside the
 /// key's own range is refused by name, and so is an unknown key.
@@ -926,7 +927,9 @@ BOOST_AUTO_TEST_CASE( the_cut_rules_parameters_are_derived_unless_given )
 	BOOST_TEST( !absent.cutVolumeDegree.has_value() );
 	BOOST_TEST( !absent.cutMaximumDepth.has_value() );
 	BOOST_TEST( !absent.cutInterfaceTolerance.has_value() );
+	BOOST_TEST( absent.cutOrderLadder );
 	BOOST_TEST( !parse( withCut( "" ) ).getDiscretisation().cutInterfaceOrder.has_value() );
+	BOOST_TEST( !parse( withCut( "OrderLadder = false\n" ) ).getDiscretisation().cutOrderLadder );
 
 	meq::DiscretisationConfig const given = parse( withCut( "InterfaceOrder = 5\nVolumeDegree = 3\nMaximumDepth = 7\n"
 	                                                   "InterfaceTolerance = 1e-9\n" ) ).getDiscretisation();
@@ -946,7 +949,8 @@ BOOST_AUTO_TEST_CASE( the_cut_rules_parameters_are_derived_unless_given )
 	                        Bad{ "MaximumDepth = -3\n", "discretisation.cut.MaximumDepth" },
 	                        Bad{ "InterfaceTolerance = 0\n", "discretisation.cut.InterfaceTolerance" },
 	                        Bad{ "InterfaceTolerance = -1e-12\n", "discretisation.cut.InterfaceTolerance" },
-	                        Bad{ "InterfaceTolerance = nan\n", "discretisation.cut.InterfaceTolerance" } } )
+	                        Bad{ "InterfaceTolerance = nan\n", "discretisation.cut.InterfaceTolerance" },
+	                        Bad{ "OrderLadder = 1\n", "discretisation.cut.OrderLadder" } } )
 		BOOST_CHECK_EXCEPTION( parse( withCut( bad.line ) ), ConfigError,
 			[ &bad ]( ConfigError const & e ) { return e.getKey() == bad.key; } );
 	BOOST_CHECK_THROW( parse( withCut( "GaussPoints = 8\n" ) ), ConfigError );

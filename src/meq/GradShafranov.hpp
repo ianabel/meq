@@ -1097,6 +1097,24 @@ namespace meq
 		/// tolerance loosens R5 to what that order reaches
 		/// (meq::cutInterfaceToleranceReached()).
 		std::optional< int > interfaceOrder;
+		/**
+		 * THE ORDER LADDER, ELEMENT BY ELEMENT: each cut element's rule is built
+		 * at the lowest order from k up (1 at k = 1) whose interface element
+		 * meets R5's tolerance on that element without refining, and at the
+		 * derived order -- the guaranteed construction, refining where it must
+		 * -- where none below does. The tolerance is the derived one on every
+		 * rung, so each element's guarantee is unchanged; a gently curved edge
+		 * takes a low order and few points, a strongly curved one climbs. The
+		 * choice is a function of the element's Bernstein coefficients alone,
+		 * so it is deterministic, threads with the element loops and is cached
+		 * with the rule (SourceIntegrator::builtRule()). false is the fixed
+		 * derived order on every element; a given InterfaceOrder fixes it too,
+		 * and so does a derived tolerance at the precision's floor -- single
+		 * precision, or a target below about 2.8e-11 in double -- where a rung
+		 * would be certified to less than the target's share
+		 * (cutLadderOptions()).
+		 */
+		bool orderLadder = true;
 		/// q, the degree the volume rules integrate exactly where the interface
 		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
 		/// rule's 2k + extraOrder (SourceIntegrator) through the order-m maps,
@@ -1314,6 +1332,19 @@ namespace meq
 	 * tolerances from CutRuleOptions::defaults().
 	 */
 	CutRuleOptions< mfem::real_t > cutRuleOptions( CutPlasmaEdge const &settings, int degree, int extraOrder );
+
+	/**
+	 * THE ORDER LADDER'S RUNGS (CutPlasmaEdge::orderLadder): cutRuleOptions()
+	 * at each interface order from k up to, not including, the derived one,
+	 * each at the derived R5 tolerance and depth and with the Gauss points
+	 * that integrate the same volume degree through its own order-m maps.
+	 * Empty where the ladder is off, where InterfaceOrder is given, at
+	 * k = 1, whose derived order is the first rung, and where the derived
+	 * tolerance is the precision's floor and not the target's share
+	 * (single precision; below a target of about 2.8e-11 in double).
+	 */
+	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
+	                                                                 int extraOrder );
 
 	/**
 	 * The polar rule's construction for an element of degree @a degree
@@ -1590,6 +1621,9 @@ namespace meq
 
 			/// The cut rule buildCutTables() built at degree @a degree, or null.
 			std::shared_ptr< CutRule< mfem::real_t > const > cutRuleOf( int degree ) const;
+			/// The order ladder's first rung at degree @a degree
+			/// (CutPlasmaEdge::orderLadder), or cutRuleOf() where it has none.
+			std::shared_ptr< CutRule< mfem::real_t > const > firstRungOf( int degree ) const;
 
 			/// buildConductorInterpolant()'s coefficients, element-contiguous
 			/// in each element's dof order; empty without the split.
@@ -1967,6 +2001,13 @@ namespace meq
 				/// Below double, the same construction in double, for the
 				/// rule's own derivative (ruleMotion()); null in double.
 				std::shared_ptr< CutRule< double > const > exact;
+				/// CutPlasmaEdge::orderLadder's rungs below `rule`, in
+				/// increasing order, each at `rule`'s tolerance; empty where the
+				/// ladder is off or `rule` is its first rung.
+				std::vector< std::shared_ptr< CutRule< mfem::real_t > const > > ladder;
+				/// Below double, each rung's construction in double; empty in
+				/// double.
+				std::vector< std::shared_ptr< CutRule< double > const > > ladderExact;
 			};
 			std::vector< CutTable > cutTables;
 
@@ -1996,16 +2037,21 @@ namespace meq
 			};
 			mutable std::vector< SharedRule > sharedRules;
 
+			/// @a table's rungs, CutPlasmaEdge::orderLadder's (cutLadderOptions()).
+			void ladderOf( CutTable &table ) const;
+
 			/**
-			 * @a rule's build() on @a coefficients, or, while sharing
+			 * @a table's construction on @a coefficients -- the order ladder's
+			 * lowest rung that needs no interface refinement, else the derived
+			 * rule (CutPlasmaEdge::orderLadder) -- or, while sharing
 			 * (shareResidualMotion()), the rule this element last built on the
-			 * same coefficients to the bit: build() is a function of them and
-			 * of whether the motion is asked for, and nothing else, so the
-			 * residual, the gradient, both normalisation columns and the
+			 * same coefficients to the bit: the construction is a function of
+			 * them and of whether the motion is asked for, and nothing else, so
+			 * the residual, the gradient, both normalisation columns and the
 			 * gauge columns at one iterate read one construction. A rule built
 			 * with its motion answers a call without, its motion dropped.
 			 */
-			CutClass builtRule( CutRule< mfem::real_t > const &rule, mfem::real_t const *coefficients, int element,
+			CutClass builtRule( CutTable const &table, mfem::real_t const *coefficients, int element,
 			                    CutQuadrature< mfem::real_t > &out, bool motion ) const;
 
 			/// cutElement() and classifyElement(): the certificate, and the
@@ -4601,6 +4647,10 @@ namespace meq
 			 */
 			long cutDeviceEvaluations() const;
 			long cutDeviceOverflows() const;
+			/// The cut elements the order ladder's first rung would refine on
+			/// the device route, built and climbed on the host
+			/// (DeviceCutRoute::climbTotal()).
+			long cutDeviceClimbs() const;
 			long cutHostClassified() const;
 			/// The most volume points one cut element's rule carried on the
 			/// device (DeviceCutRoute::largestPoints()).

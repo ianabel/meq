@@ -23,6 +23,7 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/mpl/list.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -278,6 +279,54 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( aConstructionPastItsBoundOverflows, Real, Scalars
 	BOOST_TEST( meq::cutRuleClassify( deeper.tables(), single.data() ) == -1 );
 }
 
+/// THE ORDER LADDER'S FIRST RUNG ON THE DEVICE (CutTables::stopAtRefinement,
+/// meq::CutPlasmaEdge::orderLadder): where CutRule::buildUnrefined() passes,
+/// the device's construction is build()'s to the bit, as without the flag;
+/// where it fails, the device stops at the same child as overflow of its own
+/// kind, cutOverflowClimb, which the route counts apart from a passed bound
+/// and hands to the host to climb. On discs of falling radius, m = 2 at a
+/// tolerance the flattest meets unrefined and the tightest does not.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theFirstRungStopsWhereTheHostClimbs, Real, Scalars )
+{
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.interfaceOrder = 2;
+	options.gaussPoints = meq::cutGaussPoints( 8, 2 );
+	options.interfaceTolerance = std::max( options.interfaceTolerance, Real( 1e-6 ) );
+	CutRule< Real > const rule( 2, options );
+	meq::CutTables< Real > climbing = rule.tables();
+	BOOST_TEST( climbing.stopAtRefinement == 0, "tables() must not stop at a refinement" );
+	climbing.stopAtRefinement = 1;
+	int passed = 0;
+	int climbed = 0;
+	for ( double radius : { 1e4, 40.0, 8.0, 2.0, 0.6, 0.35 } )
+	{
+		double const centre = 0.3 - radius/std::sqrt( 2.0 );
+		std::vector< Real > const coefficients = coefficientsOf< Real >( rule, [ = ]( double x, double y )
+		{
+			return radius*radius - ( x - centre )*( x - centre ) - ( y - centre )*( y - centre );
+		} );
+		CutQuadrature< Real > trial;
+		bool const unrefined = rule.buildUnrefined( coefficients.data(), trial );
+		std::vector< meq::CutLeaf< Real > > leaves( 4096 );
+		meq::CutElementRecord record{};
+		meq::cutRuleLeaves( climbing, coefficients.data(), leaves.data(), 4096, 1 << 30, record );
+		if ( unrefined )
+		{
+			++passed;
+			BOOST_TEST( record.overflow == 0, "radius " << radius );
+			requireTheSameRule( rule, coefficients, "radius " + std::to_string( radius ) );
+		}
+		else
+		{
+			++climbed;
+			BOOST_TEST( record.overflow == meq::cutOverflowClimb, "radius " << radius );
+			BOOST_TEST( record.interfaceRefinements == 1, "radius " << radius );
+		}
+	}
+	BOOST_TEST( passed > 0 );
+	BOOST_TEST( climbed > 0 );
+}
+
 BOOST_AUTO_TEST_CASE( theDerivedPointBoundIsATangencyToTheDepthCap )
 {
 	BOOST_TEST( meq::cutDevicePointBound( std::nullopt, 24, 9 ) == 36*9*24*24 );
@@ -506,7 +555,12 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyAndBuildTheHostsRules, *meq::tests::requi
 /// against SourceIntegrator::classifyElement()'s Cut on every element, the
 /// doubly cut elements (DeviceCutRoute::doublyCut()) against its flag, and
 /// every listed rule against cutElement()'s. The labels lie about one element
-/// apart at n = 8, so both are cut and some elements by both.
+/// apart at n = 8, so both are cut and some elements by both. The route is
+/// prepared as the solver prepares it, on the order ladder's first rung: an
+/// element the device builds is the host's at that rung to the bit, and one
+/// it hands the host to climb (cutOverflowClimb) the host builds higher. At
+/// the derived construction and at R5 given 1e-5, where the ladder climbs in
+/// single too.
 BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresDeviceKernels() )
 {
 	if ( !deviceConfigured( "theKernelsCertifyBothOfABoxsLabels" ) )
@@ -514,6 +568,10 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresD
 	int innerCut = 0;
 	int doublyCut = 0;
 	int throatOutside = 0;
+	int climbs = 0;
+	int climbsBefore = 0;
+	int wrongClimbs = 0;
+	for ( bool const given : { false, true } )
 	for ( int k = 1; k <= 3; ++k )
 		for ( double const edge : { 10.0, 0.25 } )
 		{
@@ -525,17 +583,26 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresD
 			source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, edge );
 			meq::CutPlasmaEdge settings;
 			settings.enabled = true;
+			// A given tolerance, so that the order ladder climbs in single as
+			// in double: derived, single's R5 is at its floor, where there is
+			// no ladder (cutLadderOptions()).
+			if ( given )
+				settings.interfaceTolerance = 1e-5;
 			meq::SourceIntegrator integrator( source );
 			integrator.setCutPlasmaEdge( &settings );
 			integrator.buildCutTables( c.space );
-			std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.cutRuleOf( k );
+			// As the solver prepares it (cutRouteReady()): the order ladder's
+			// first rung, climbing to the host.
+			std::shared_ptr< CutRule< mfem::real_t > const > const derived = integrator.cutRuleOf( k );
+			std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.firstRungOf( k );
 			BOOST_TEST_REQUIRE( rule != nullptr );
 			mfem::Array< int > const membership = membershipOf( integrator );
 			BOOST_TEST_REQUIRE( membership.Size() == c.mesh.GetNE() );
 			meq::DeviceCutRoute route;
 			BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
 			                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints,
-			                                                             rule->options().maximumDepth ) ) );
+			                                                             rule->options().maximumDepth ),
+			                                   nullptr, rule != derived ) );
 			meq::CutLabels const labels = labelsOf( source );
 			BOOST_TEST_REQUIRE( labels.box == 1 );
 			BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, &membership, {}, labels,
@@ -574,20 +641,35 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresD
 				CutQuadrature< mfem::real_t > device;
 				meq::CutElementRecord record{};
 				route.hostRule( static_cast< int >( i ), device, record );
+				// A climb is the host's: its ladder took a higher rung there,
+				// and the first rung everywhere the device built.
+				if ( record.overflow == meq::cutOverflowClimb )
+				{
+					++climbs;
+					wrongClimbs += host.interfaceOrder > rule->options().interfaceOrder ? 0 : 1;
+					continue;
+				}
+				wrongClimbs += host.interfaceOrder == rule->options().interfaceOrder ? 0 : 1;
 				mismatched += sameRule( host, device, record ) ? 0 : 1;
 			}
 			innerCut += innerHere;
 			doublyCut += static_cast< int >( hostDoubly.size() );
-			std::printf( "  k = %d, throat %.2f: %zu cut elements of %d (%d on the inner label), %zu doubly cut, "
-			             "K3 overflow %d, %d rules not the host's to the bit\n", k, edge, deviceCut.size(),
-			             c.mesh.GetNE(), innerHere, hostDoubly.size(), route.overflowCount(), mismatched );
+			std::printf( "  %s, k = %d, throat %.2f: %zu cut elements of %d (%d on the inner label), %zu doubly "
+			             "cut, K3 overflow %d, %d climbing to m > %d on the host, %d rules not the host's to the bit\n",
+			             given ? "R5 at 1e-5" : "derived", k, edge, deviceCut.size(), c.mesh.GetNE(), innerHere,
+			             hostDoubly.size(), route.overflowCount(), route.climbCount(), rule->options().interfaceOrder,
+			             mismatched );
+			BOOST_TEST( route.climbCount() == climbs - climbsBefore );
+			climbsBefore = climbs;
 			BOOST_TEST( mismatched == 0 );
+			BOOST_TEST( wrongClimbs == 0, "an element's ladder order is not the route's choice" );
 		}
 	// The fixture exercises what it claims to: elements cut by the inner
 	// label, by both, and beyond the throat.
 	BOOST_TEST( innerCut > 0 );
 	BOOST_TEST( doublyCut > 0 );
 	BOOST_TEST( throatOutside > 0 );
+	BOOST_TEST( climbs > 0, "no element climbed the order ladder: the route's climb is untested" );
 }
 
 /// K1 COUNTS THE CROSSINGS AS THE HOST DOES: the elements whose cutting
@@ -662,7 +744,10 @@ BOOST_AUTO_TEST_CASE( theKernelsCountTheCrossingsAsTheHostDoes, *meq::tests::req
 /// largest entry: the device evaluates its shapes through
 /// meq::DeviceTriangleBasis and its map through meq::AffineTriangle, which
 /// differ from CalcShape() and Transform() in the last bits, and each sum is
-/// compensated on both sides.
+/// compensated on both sides. The route is prepared on the order ladder's
+/// first rung, as the solver prepares it; the elements it hands the host
+/// (the ladder's climbs, double's construction apart) take the integrator's
+/// own terms there, so the comparison is on the elements the device built.
 BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests::requiresDeviceKernels() )
 {
 	if ( !deviceConfigured( "theCutSourceIsTheIntegratorsOnEveryCutElement" ) )
@@ -690,11 +775,16 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 		meq::SourceIntegrator integrator( source );
 		integrator.setCutPlasmaEdge( &settings );
 		integrator.buildCutTables( c.space );
-		std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.cutRuleOf( k );
+		// As the solver prepares it: the order ladder's first rung, whose
+		// climbs are the host's (their terms the integrator's own, by
+		// construction, so not compared here).
+		std::shared_ptr< CutRule< mfem::real_t > const > const derived = integrator.cutRuleOf( k );
+		std::shared_ptr< CutRule< mfem::real_t > const > const rule = integrator.firstRungOf( k );
 		BOOST_TEST_REQUIRE( rule != nullptr );
 		meq::DeviceCutRoute route;
 		BOOST_TEST_REQUIRE( route.prepare( c.space, *rule, {},
-		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints, rule->options().maximumDepth ) ) );
+		                                   meq::cutDevicePointBound( std::nullopt, rule->options().gaussPoints, rule->options().maximumDepth ),
+		                                   nullptr, rule != derived ) );
 		route.setMotion( own );
 		mfem::Array< int > const membership = membershipOf( integrator );
 		BOOST_TEST_REQUIRE( route.locate( c.psi, 0, c.component, box ? &membership : nullptr, {},
@@ -820,9 +910,12 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 			mfem::real_t const *const outHost = out.HostRead();
 			mfem::real_t const *const totalHost = block ? nullptr : totals.HostRead();
 			double worst = 0.0;
+			std::vector< int > const &hosts = route.hostElements();
 			for ( int i = 0; i < listed.Size(); ++i )
 			{
 				int const e = listHost[ i ];
+				if ( std::find( hosts.begin(), hosts.end(), e ) != hosts.end() )
+					continue;
 				mfem::Vector const elfun = c.elementState( e );
 				mfem::IsoparametricTransformation tr;
 				c.mesh.GetElementTransformation( e, &tr );
@@ -869,9 +962,10 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 				if ( scale > 0.0 )
 					worst = std::max( worst, difference/scale );
 			}
-			std::printf( "  %s, %s, k = %d, %-16s on %d cut elements (%d the host's in double's construction): "
-			             "worst %.2f eps of the element's largest entry\n", own ? "own derivative" : "transport form",
-			             box ? "box" : "one-sided", k, q.name, listed.Size(), route.motionDifferCount(), worst/eps );
+			std::printf( "  %s, %s, k = %d, %-16s on %d cut elements (%d the host's in double's construction, %d "
+			             "climbing the order ladder): worst %.2f eps of the element's largest entry\n",
+			             own ? "own derivative" : "transport form", box ? "box" : "one-sided", k, q.name,
+			             listed.Size(), route.motionDifferCount(), route.climbCount(), worst/eps );
 			BOOST_TEST( worst <= 64.0*eps, ( own ? "own derivative, " : "transport form, " )
 			            << ( box ? "box" : "one-sided" ) << ", k = " << k << ", " << q.name << ": " << worst/eps
 			            << " eps" );

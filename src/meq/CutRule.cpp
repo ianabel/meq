@@ -1226,7 +1226,8 @@ namespace meq
 	}
 
 	template< typename Real >
-	CutClass CutRule< Real >::run( Real const *coefficients, CutQuadrature< Real > *out ) const
+	CutClass CutRule< Real >::run( Real const *coefficients, CutQuadrature< Real > *out,
+	                               bool stopAtRefinement ) const
 	{
 		std::array< Real, maximumCoefficients > root;
 		std::copy( coefficients, coefficients + count, root.begin() );
@@ -1333,6 +1334,10 @@ namespace meq
 				anyCut = true;
 				continue;
 			}
+			// The ladder's trial: the interface wants refining, so this order
+			// is not the element's.
+			if ( stopAtRefinement && out && out->counts.interfaceRefinements > 0 )
+				return CutClass::Cut;
 
 			if ( child.depth >= settings.maximumDepth )
 			{
@@ -1490,6 +1495,20 @@ namespace meq
 	}
 
 	template< typename Real >
+	bool CutRule< Real >::buildUnrefined( Real const *coefficients, CutQuadrature< Real > &out, bool motion ) const
+	{
+		out.inside.clear();
+		out.outside.clear();
+		out.surface.clear();
+		out.insideMotion.clear();
+		out.outsideMotion.clear();
+		out.motionCount = motion ? count : 0;
+		out.counts = CutRuleCounts();
+		run( coefficients, &out, true );
+		return out.counts.interfaceRefinements == 0;
+	}
+
+	template< typename Real >
 	CutTables< Real > CutRule< Real >::tables() const
 	{
 		CutTables< Real > t{};
@@ -1503,6 +1522,7 @@ namespace meq
 		t.chordFloor = settings.chordFloor;
 		t.interfaceTolerance = settings.interfaceTolerance;
 		t.checkInterface = std::isfinite( settings.interfaceTolerance ) ? 1 : 0;
+		t.stopAtRefinement = 0;
 		t.latticeInverse = latticeInverse.data();
 		t.curveValue = curveValue.data();
 		t.curveDerivative = curveDerivative.data();
