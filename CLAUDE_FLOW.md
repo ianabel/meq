@@ -184,8 +184,8 @@ by **7.58×** against that fixture's 2.50×, and nothing in it comes from MEQ.
 
 **Both run here**, in MEQ's own benchmark venv at
 `tools/freegs4e-benchmark/venv` with `geq/src` on `PYTHONPATH`; geq's own
-`tests/test_jtor_abel.py` passes. `pint` and `xarray` are absent, so `geq.utils`
-does not import and nothing in the (136) path needs it. **geq's `CLAUDE.md`
+`tests/test_jtor_abel.py` passes. The venv carries `pint` and `xarray`, which
+`geq.utils` and so `geq.fast_species` need; nothing in the (136) path does. **geq's `CLAUDE.md`
 names a conda env and `/Users/...` paths and is another machine's recipe**;
 it does not mean geq is unrunnable here.
 

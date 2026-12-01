@@ -506,6 +506,13 @@ def provenance(ladder, fronts=("binary",), mirrorgs=False):
 
 
 def main(argv=None):
+    # THE TIER RACE runs under this script's name, `race_geq.py tiers <case>`,
+    # so that the build gate, which stays shut while race_geq.py runs, holds
+    # for it too: race_tiers.py.
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "tiers":
+        import race_tiers
+        return race_tiers.main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--case", choices=tuple(shapes.SHAPES) + (gf1.NAME,),
                     default="skew",
@@ -805,4 +812,4 @@ def summarise(record, out):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

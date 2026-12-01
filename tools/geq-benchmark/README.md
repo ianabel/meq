@@ -176,8 +176,8 @@ refreshes the tracked copy, and that is a change to commit.
 `geq`'s own `CLAUDE.md` names a conda env and `/Users/...` paths; that is
 another machine's recipe. Here both packages import from the venv at
 `tools/freegs4e-benchmark/venv` with `geq/src` on `PYTHONPATH`, and geq's own
-`tests/test_jtor_abel.py` passes. `pint` and `xarray` are absent, so `geq.utils`
-does not import; nothing in the (136) path needs it.
+`tests/test_jtor_abel.py` passes. The venv carries `pint` and `xarray`, which
+`geq.utils` and so `geq.fast_species` need; nothing in the (136) path does.
 
 **`--knots` is a genuine knob and the sweep is in M-167.** At `M = 0.76` the
 error falls about 4x a doubling; at `M = 6` a clean **8x**, third order, because
@@ -386,10 +386,8 @@ convergence and as the grid resolves `∇Δ`, so their difference is a control o
 geq's own discretisation of it.
 
 **AGAINST THE LATEST geq**, as every comparison here is (*Regenerating the
-reference*). `meta.txt` records the commits imported. `geq.fast_species`
-imports `geq.utils`, which needs `xarray` and `pint`, which this venv does not
-have. The script stands a module in for `geq.utils` whose `units` refuses any
-use, since `PrescribedAnisotropy` uses none.
+reference*). `meta.txt` records the commits imported. `PrescribedAnisotropy`
+is imported from `geq.fast_species` as a geq user imports it.
 
 **THE PROBLEM IS `reference/rotating/`'S**, so only `meta.txt` is tracked here:
 `Δ`, `δ₀`, the forms and the settings. geq's answer, in `runs/`, is
@@ -611,3 +609,65 @@ script, so its table is not this protocol's and is not comparable with it. The f
 the latest geq, on freegs4e's fixed von Hagenow boundary, with MEQ's single
 CUDA ladder beside them, are M-520; M-336 is the same races on the direct
 boundary, and M-295 the agreement pass at geq `73b9a72`.
+
+## The tier race: `race_tiers.py`, `tier_cases.py` and `race_tiers_queue.sh`
+
+**What each code costs to reach an accuracy**, case by case, at the tiers
+1e-2, 1e-3, 1e-4, 1e-5, 1e-6 and 5e-7, with the cheapest run of each code
+that meets each tier, its median wall clock over three takes and that time's
+split into setup, solve and output. `race_tiers.py`'s docstring is the
+protocol; what follows is what it rests on.
+
+* **The measure** is the largest error in the normalised flux label: `max |ψ −
+  ψ_ref|/|ψ_bnd − ψ_inner|_ref` over the 65 × 65 common nodes inside the plasma
+  (`0 ≤ ψ_N ≤ 1` by the reference), geq's corners dropped. `ψ` is the same in
+  either electrostatic gauge, so the density tables, which are not, are never
+  compared. The vacuum case takes every node and its own closed form.
+* **The reference** is MEQ at `PlasmaSize 0.025`, level 1, `k = 4`, checked
+  against its neighbours in `h` and `k`, against geq's tight runs (their order)
+  and against geq's two finest grids Richardson-extrapolated. A tier under ten
+  times the nearest check's difference is reported as unresolved.
+* **The ladders.** MEQ: `PlasmaSize × RefinementLevels × k`; geq: `N` up to
+  1025². Each rung is run tight first to find its error; then, per tier, the
+  cheapest rungs that meet it are run at a tolerance matched to the tier
+  (geq's `RTOL`, MEQ's `NewtonRelativeTolerance` with `[accuracy] Target`),
+  `T/10`, `T/100`, `T/1000` in turn. A run counts only if its own error meets
+  the tier. `[accuracy] Target` changes nothing these runs compute (it governs
+  the band, the tracer and the q-driven solve), and the harness shows it on one
+  rung rather than assuming it.
+* **The machine.** Both codes at 1, 4 and 8 threads (8 is every physical core),
+  every threading variable set and the process pinned by `taskset` to that many
+  physical cores: 1 and 4 on the second CCX, which shares one L3, and 8 across
+  both CCXs, sharing a core with any standing load. Before every
+  run, no build, test or other run, and under 1.5 busy cores. Every run's peak
+  memory is measured (`/usr/bin/time -v`); a run predicted over 8 GB waits for
+  that much free plus 4 GB or is skipped and says so, and a watchdog kills a run
+  that takes the machine under 1.5 GB free. geq at 1025² approaches the
+  machine's 28 GB.
+* **Each code's own front end**, as `race_geq.py`'s race has it. geq runs at its
+  latest commit and freegs4e at the tip of `fix/hagenow-on-boundary` (which
+  contains `feature/rotation_equilibrium`'s), both archived under
+  `runs/race-tiers/tips/` and put first on `PYTHONPATH`; the sibling checkouts
+  do not move.
+
+`tier_cases.py` writes the two cases the shape race does not have: `three`,
+`examples/mirror-three-species.toml` with its tables named in place and the
+same plasma as a geq script (carbon at 1% through its `Z_eff` share, 0.3), and
+`vacuum`, the machine with no plasma. **In the vacuum case geq is exact and MEQ
+is not quite**: geq returns the filaments' Green's sum on its grid, and MEQ's
+delivered `ψ` carries the remainder's solve, 1.3e-7 of the label span at level
+0, `k = 1`, falling under refinement, its largest error at the grid corner
+nearest the copper.
+
+```sh
+cd /home/ian/projects/meq/source
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py tiers skew --lock <lock>
+tools/geq-benchmark/race_tiers_queue.sh <gate.sh> <lock> [case ...]   # every case, waiting for quiet
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_tiers.py --combine
+```
+
+A case writes `runs/race-tiers/<case>/case.json` (every take, and per case the
+medians and the time-to-accuracy table) and `race.log`; `--combine` gathers
+them into `runs/race-tiers/results/results.json`. A rerun resumes from
+`case.json`. `--no-quiet --out <dir>` is a functional check whose times are
+not measurements.
