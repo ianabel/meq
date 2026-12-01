@@ -26372,10 +26372,9 @@ two thread counts differ by 1.1e-16 in ψ.
 
 **6. The axis on an element edge** (e0104c6, 5a20e9e): both merges of the
 axis search keep one total order for two versions of one critical point --
-least outside its element, then deepest inside it (`CriticalPoint::margin`,
-the signed distance to the worst reference face), then the lower element
-index (`preferredTwin()`) -- so the located axis does not depend on the
-route a search took. With it 2a, the assembled first bordered column,
+least outside its element, ties to the lower element index
+(`preferredTwin()`) -- so the located axis does not depend on the route a
+search took. With it 2a, the assembled first bordered column,
 returns: `PythonResolve` (`test_an_unchanged_resolve_is_the_answer`) is
 green, and the CLI's re-solve of rotating-normalised from its own answer
 converges in 0 Newton iterations at ψ_ax − max ψ_h = 1.804e-16, as its first
@@ -26385,17 +26384,22 @@ main's single suite, that took `InnerSolveStall`'s warm solve to a 60-step
 stall (its axis sits on the mesh line z = 0, z_ax 2e-4, where both
 elements hold a clean root), moved `MachineFixedBoundary` off freegs4e's
 answer and read `SafetyFactorSolver`'s loop 1.446e-6 against 5e-7. With
-the near-edge search off all three pass and so do the re-solves; with the
-depth before the index the loop reads 2.097e-7. So the search is withdrawn
-(5a20e9e), and the re-solve checks above are on that code.
+the near-edge search off the first two pass and so do the re-solves, and
+the loop reads 1.168e-6 (§6b). So the search is withdrawn (5a20e9e), and the
+re-solve checks above are on that code. Breaking ties by the depth inside
+the element instead of the index was measured: the loop then read 2.097e-7,
+but `CriticalPointConvergence` located its X-point at k = 2, h = 0.025 4.4
+times its field's pointwise error against a ceiling of 1.73, in single; so
+the index stays.
 
 **6b. `SafetyFactorSolver`'s loop in single, and what the assembled first
 column does to it.** The column is not what moved it. In single the
 assembled column is the closer of the two to double's (γ 3.4e-6 from
 double's against the difference's 6.9e-5, first solve), and with the
 near-edge search in place the loop read 1.446e-6 with it and 1.048e-6
-with the difference: the search moved it, and with it withdrawn the loop
-reads 2.097e-7 with the assembled column.
+with the difference, and with the search withdrawn 1.168e-6 with the
+assembled column: **still red against 5e-7**, at main's 3.5e-7 only by the
+draw below.
 
 **The test reads one draw of a wide distribution, and that is open.**
 Started from g² × f instead of 1.96 (a probe, with the near-edge search
@@ -26415,7 +26419,19 @@ not (f = 1.7, 1.8, 3.0, 2.9e-6 to 6.1e-6) end after three or four
 iterations; whether at the loop's own floor, 8 eps_solve on a q row
 (`SafetyFactorSystem::floor()`), which does not follow the compensated
 equilibria down, was not checked. Both belong to TODO's "The q-driven
-solve in single precision"; neither is changed here.
+solve in single precision"; neither is changed here. At the tip, with the
+compensated residual and assembly set in the fixture, the loop reads
+4.034e-7 at the test's own start and the module is green; whether the
+q-driven solve should take them by default in single is the user's call.
+
+**8. Single precision against main's single suite** (cb5e95f built single
+here, 147 tests: the gate's fifteen). The branch first added four:
+`CutRuleMultiArc` (a999171, the floored interface order; 8f80155 fixes
+it), `InnerSolveStall` and `MachineFixedBoundary` (e0104c6's near-edge
+search; 5a20e9e withdraws it) and `SafetyFactorSolver` (§6b, open). At
+61e5172 single fails main's fifteen less `SafetyFactorSolverDevice_cuda`,
+which passes here, plus `SafetyFactorSolver`; the full suite ran at
+8f80155 and the tests the axis order touches were rerun at 61e5172.
 
 **7. The tokamak** (`tokc.sh`, DIII-D filament, k = 2, one refinement):
 **the tip's `meq.nc` is not cb5e95f's to the bit**: ψ differs by 2.7e-15,
@@ -26428,7 +26444,9 @@ change is the first step's column, exact where the difference was not, and
 nothing else of this measurement moves the tokamak. **It is the expected
 round-off change and accepted**: an exact column replaces a difference, so
 the bordered Newton's path, and the converged iterate within round-off,
-move with it.
+move with it. 870a465's threading and 5a20e9e's axis search
+leave it to the bit (the depth order measured in §6 moved it a further
+4.5e-15).
 
 **What this does not cover.** Single precision was not timed; its suites
 read as at 62c168a, where `SafetyFactorSolver`'s loop reads 1.446e-6
