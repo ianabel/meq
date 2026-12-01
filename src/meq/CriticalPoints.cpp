@@ -471,8 +471,7 @@ namespace meq
 					// inside its element is 2.7e-3 from the true axis and the one
 					// sitting 8.5e-2 outside a neighbour is 6.1e-3, and the
 					// neighbour has the lower element index. So element order
-					// comes last, after the overshoot and the depth inside
-					// (preferredTwin()).
+					// comes only after the overshoot (preferredTwin()).
 					if ( preferredTwin( point, points[ j ] ) )
 					{
 						// It keeps its place in the list and moves on the grid.
@@ -1094,12 +1093,6 @@ namespace meq
 		if ( !mfem::Geometry::CheckPoint( geom, ip, containment + 1.0e-9 ) )
 			return false;
 
-		// Signed: the worst reference face, outside positive (CriticalPoint::
-		// margin), whatever CheckPoint says.
-		double const margin = geom == mfem::Geometry::TRIANGLE
-			? std::max( std::max( -ip.x, -ip.y ), mfem::real_t( ip.x + ip.y - 1.0 ) )
-			: std::max( std::max( -ip.x, mfem::real_t( ip.x - 1.0 ) ),
-			            std::max( -ip.y, mfem::real_t( ip.y - 1.0 ) ) );
 		mfem::real_t overshoot = 0.0;
 		if ( !mfem::Geometry::CheckPoint( geom, ip, 0.0 ) )
 		{
@@ -1171,7 +1164,6 @@ namespace meq
 		found.determinant = det;
 		found.trace = tr;
 		found.overshoot = overshoot;
-		found.margin = margin;
 
 		// The Newton iterate itself, in reference coordinates. See
 		// CriticalPoint::referenceX for why this is reported rather than left to
@@ -1601,18 +1593,18 @@ namespace meq
 		 *
 		 * The rule is the one the sweep applies, so the two routes now name the
 		 * same twin: same type and within an element, the one least outside
-		 * its element kept, then the one deepest inside it, then the lower
-		 * element index (preferredTwin()). The depth, not the index, decides
-		 * between two twins both inside their elements, a root on a mesh line:
-		 * it moves with the field, and the index does not. A search of the
-		 * elements across every near edge and vertex, so that the rings
-		 * offered both twins from any entry, was measured and withdrawn: it
-		 * took InnerSolveStall's warm solve to a 60-step stall and moved
-		 * MachineFixedBoundary off freegs4e's answer in single, and the
-		 * re-solves it was for read the answer without it (MEASUREMENTS.md
-		 * M-600). Distinct critical
-		 * points are further apart than an element and are still chosen by
-		 * distance below, so following one axis among several is unchanged.
+		 * its element kept, ties to the lower element index (preferredTwin()).
+		 * A search of the elements across every near edge and vertex, so that
+		 * the rings offered both twins from any entry, was measured and
+		 * withdrawn: it took InnerSolveStall's warm solve to a 60-step stall
+		 * and moved MachineFixedBoundary off freegs4e's answer in single, and
+		 * the re-solves it was for read the answer without it. Breaking ties
+		 * by the depth inside the element rather than the index was measured
+		 * too, and moved CriticalPointConvergence's located X-point to 4.4
+		 * times its field's error in single (MEASUREMENTS.md M-600). Distinct
+		 * critical points are further apart than an element and are still
+		 * chosen by distance below, so following one axis among several is
+		 * unchanged.
 		 */
 		{
 			std::vector<CriticalPoint> merged;
@@ -1822,9 +1814,6 @@ namespace meq
 			point.overshoot = from.overshoot;
 			point.referenceX = from.referenceX;
 			point.referenceY = from.referenceY;
-			// The device's elements are triangles (AxisSearch.hpp).
-			point.margin = std::max( std::max( -point.referenceX, -point.referenceY ),
-			                         point.referenceX + point.referenceY - 1.0 );
 			ordered.push_back( point );
 		}
 

@@ -283,15 +283,6 @@ namespace meq
 		/// n = 4, 8, 16, 32 sweep that needs one. See setContainment().
 		double overshoot = 0.0;
 
-		/// overshoot unclamped: how far outside its element the root lies,
-		/// and minus how deep inside it where it is inside -- the worst face
-		/// of the reference element, signed. Of two versions of one critical
-		/// point both inside their elements, the deeper is kept
-		/// (preferredTwin()): a root strictly inside two elements sits within
-		/// the field's jump of their shared edge, and depth then moves
-		/// continuously with the field where the element index does not.
-		double margin = 0.0;
-
 		/// WHERE THE ROOT SITS IN @a element's REFERENCE COORDINATES, which is
 		/// what a caller needs to evaluate that element's shape functions there.
 		///
@@ -329,17 +320,14 @@ namespace meq
 
 	/**
 	 * OF TWO VERSIONS OF ONE CRITICAL POINT, IS @a a KEPT OVER @a b? Least
-	 * outside its element, then deepest inside it (CriticalPoint::margin),
-	 * then the lower element index: a total order, which the sweep's merge,
-	 * pointsFrom()'s and the seeded search's all keep, so every route names
-	 * one twin (MEASUREMENTS.md M-600).
+	 * outside its element, then the lower element index: a total order,
+	 * which the sweep's merge, pointsFrom()'s and the seeded search's all
+	 * keep, so every route names one twin (MEASUREMENTS.md M-600).
 	 */
 	inline bool preferredTwin( CriticalPoint const &a, CriticalPoint const &b )
 	{
 		if ( a.overshoot != b.overshoot )
 			return a.overshoot < b.overshoot;
-		if ( a.margin != b.margin )
-			return a.margin < b.margin;
 		return a.element < b.element;
 	}
 
