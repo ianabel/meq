@@ -3494,45 +3494,20 @@ race's full re-run (M-596 is provisional).
     (0.07 s at 2.0 cores; MFEM's, so an upstream request in
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
+  - THE MIRROR FAMILY'S EXTRACTION, every Solve of a box session, three
+    serial per-line loops (M-603): GF1 three-species at k = 3, 16 cells,
+    OMP 8, 5 to 7 ms a line; 161 physics lines 0.8 to 1.5 s a Solve, and
+    MaNTA's 296 output-only lines (meq.manta's OutputPoints) another 1.5 to
+    2.2 s, beside a 0.8 to 5.5 s resolve.
+    - inverseBandFamily()'s per-line loop (InverseBandFamily.cpp): each
+      line's reading, status samples and B read in turn.
+    - Run::Impl::sampleField()'s GridSampler, one a line (and bandFamily()'s
+      residual check, another): each constructor loops over every element of
+      the mesh, where one sampler over all the lines' points would locate
+      them in one pass.
+    - Run::Impl::deliverContents(): route A's content lines, a quasineutral
+      root at every node of every line, in turn.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).
 
-
-================================================================================
-MC-8: MaNTA's output points served by meq.manta, values only
-Raised 2026-12-01, the user. After the tier race, with route A's owed responses.
-================================================================================
-
-  WHY. MaNTA writes every geometry slot at its OutputPoints (301 uniform
-  points on [LowerBoundary, UpperBoundary] by default) whenever a source is
-  attached, one Geometry call per point and per slot, about 1e5 calls a write.
-  It has no switch to turn that off, and meq.manta refuses points outside its
-  frozen set. So a coupled run fails at its first write until MaNTA's batched
-  output API (being designed: output from a solved state, advance notice of
-  the points at setup, output hooks for derived quantities) lands.
-
-  WHAT. meq.manta freezes the output points among its lines at the first
-  Solve: x_i = lo + i (hi - lo)/(n - 1), i = 0 .. n-1 (MaNTA's
-  NetCDFIO.cpp:176-178).
-  - n is [configuration] OutputPoints (default 301), indexed table by table.
-  - lo and hi are the grid the factory is handed (its first and last cell
-    boundary), NOT [configuration]'s LowerBoundary/UpperBoundary: on a
-    restart the grid can come from the restart file with those keys absent.
-  - The restart file is written at the same n points through the same
-    per-slot Geometry calls (WriteRestartFile), so the frozen set covers it.
-  - VALUES ONLY (the user): an output-only line carries no derivatives. It is
-    not among applyResponse's points, has no response columns, and no
-    tangent is assembled for it. A point that is both an output point and a
-    physics point (a face, a basis node or a star node) keeps its response as
-    a physics point.
-  - Each Geometry call at an output point is a lookup into the values
-    extracted at the first Solve and re-extracted at each Solve: the band
-    evaluated at that label, B read from q~ along it, and V' and L by
-    quadrature.
-  - It is removed once MaNTA's batched output API lands, replaced by that
-    API's advance notice.
-
-  Closes: a coupled run with output on writes at its OutputPoints, each write
-  costing lookups only; an applyResponse asked at an output-only point is
-  refused by name; the extra extraction measured per Solve.

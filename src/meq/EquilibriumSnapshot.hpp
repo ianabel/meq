@@ -156,6 +156,8 @@ namespace meq
 			std::map<std::string, std::vector<double>> density, densityX;
 		};
 		std::vector<ContentLine> contentLines;
+		/// The same on outputMirror's lines, for their values only.
+		std::vector<ContentLine> outputContentLines;
 		/// THE CONTENTS THIS STATE DELIVERS, line by line: on each of
 		/// mirror's lines, by species name, 2 pi |psi_bnd - psi_inner|
 		/// times the integral of n_s dl/B along it -- V' < n_s > per unit
@@ -190,6 +192,11 @@ namespace meq
 		/// 8.4, MC-1). Null until meq::Run::snapshot() has extracted it, and
 		/// off a box.
 		std::shared_ptr<MirrorGeometry const> mirror;
+
+		/// THE LINES READ FOR THEIR VALUES ONLY (MirrorDecisions::
+		/// outputLines), at the same frozen counts as `mirror`: a transport
+		/// code's output points, with no response. Null without them.
+		std::shared_ptr<MirrorGeometry const> outputMirror;
 
 		/// The decisions `mirror` was read at, which a fresh run handed
 		/// them (meq::RunOptions::mirrorDecisions) extracts at too: what pins

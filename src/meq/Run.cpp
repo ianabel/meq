@@ -1922,7 +1922,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	if ( content == nullptr )
 		return;
 	meq::ContentSource::PointReading reading;
-	for ( meq::MirrorFieldLine const &line : family.lines )
+	auto contentLine = [ & ]( meq::MirrorFieldLine const &line )
 	{
 		meq::EquilibriumSnapshot::ContentLine out;
 		double const x = 1.0 - line.normalisedFlux;
@@ -1952,8 +1952,13 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 				                                    + n0*reading.dAdR[ s ]*dRdX ) );
 			}
 		}
-		snapshot.contentLines.push_back( std::move( out ) );
-	}
+		return out;
+	};
+	for ( meq::MirrorFieldLine const &line : family.lines )
+		snapshot.contentLines.push_back( contentLine( line ) );
+	if ( snapshot.outputMirror )
+		for ( meq::MirrorFieldLine const &line : snapshot.outputMirror->lines )
+			snapshot.outputContentLines.push_back( contentLine( line ) );
 }
 
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
@@ -2292,6 +2297,14 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
+			// THE VALUES-ONLY LINES, off the same band at the same frozen
+			// counts: read, never differentiated.
+			if ( !impl->mirrorDecisions.outputLines.empty() )
+			{
+				meq::MirrorDecisions const &d = impl->mirrorDecisions;
+				taken->outputMirror = std::make_shared<meq::MirrorGeometry const>( impl->bandFamily(
+					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes ) );
+			}
 			impl->deliverContents( *taken );
 		}
 		else
@@ -3271,7 +3284,7 @@ int meq::Run::Impl::configure()
 
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
 		// a box's, on its band, each count bandFamily() takes.
-		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
+		if ( !mirrorDecisions.lines.empty() || !mirrorDecisions.outputLines.empty() || mirrorDecisions.nodes != 0
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
 		     || mirrorDecisions.bandSigmaDomains != 0 )
 		{
@@ -3291,6 +3304,13 @@ int meq::Run::Impl::configure()
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
 					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
 					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
+			std::vector<double> const &values = mirrorDecisions.outputLines;
+			for ( std::size_t i = 0; refusal == nullptr && i < values.size(); ++i )
+				if ( !( values[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
+				        && values[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
+				     || ( i > 0 && !( values[ i ] > values[ i - 1 ] ) ) )
+					refusal = "the values-only lines' psi_n are strictly ascending in the band\n"
+					          "     [ alpha, 1 - alpha ], alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
 			if ( refusal != nullptr )
 			{
 				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
@@ -9249,7 +9269,9 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 		// function of the state and the decisions, not of whether its counts
 		// were derived on the way (the two Newton paths end a few round-offs
 		// apart, so the ladder's own answer is not served).
+		std::vector<double> outputLines = std::move( mirrorDecisions.outputLines );
 		mirrorDecisions = family.decisions();
+		mirrorDecisions.outputLines = std::move( outputLines );
 		solvedBand.reset();
 		family = bandFamily( mirrorDecisions.lines, mirrorDecisions.bandPsiNodes,
 		                     mirrorDecisions.bandSigmaNodes, mirrorDecisions.bandSigmaDomains,

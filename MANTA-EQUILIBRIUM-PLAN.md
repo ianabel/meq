@@ -694,7 +694,12 @@ MaNTA's faces, the basis nodes every `Solve` is handed and, under MaNTA's
 `Superconvergent`, each cell's `k + 2` star nodes, placed from the grid as MaNTA
 places them at the degree the first `Solve`'s points fix, all frozen there, so `Geometry` and
 `applyResponse` read the snapshot at those points exactly — the star and basis
-nodes in one call — and refuse any other by name. MaNTA's scheme and degree are read from the
+nodes in one call — and refuse any other by name. MaNTA's output points
+(`[configuration] OutputPoints`, the NetCDF output's and the restart file's
+grid) that are none of them are frozen beside them as values-only lines
+(`MirrorDecisions::outputLines`): extracted at every `Solve` off the same band at
+the same counts, read by `Geometry` as a lookup, and never in the family's
+tangent or a response, so `applyResponse` there is refused by name. MaNTA's scheme and degree are read from the
 `[configuration]` of the whole config its factory is handed on both run paths
 (`coupling_from()`), the degree required except on a restart and checked
 against the first `Solve`'s points, which fix `k`; `[MEQEquilibrium]` repeats

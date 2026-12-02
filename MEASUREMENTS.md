@@ -27593,3 +27593,34 @@ Of the 21 resolved plasma tiers (skew, three, gf1, aniso), the faster code:
 and 1025² (skew, aniso), 1025² (three), 65² and 1025² (gf1). MEQ: gf1 at
 PlasmaSize 0.1, L0, k = 1, the case's Newton tolerance, a crawl (8.04e-4 to
 8.03e-4 over its last iterations), the defect M-596 recorded, still open.
+
+### M-603
+
+**MaNTA'S OUTPUT POINTS AS VALUES-ONLY LINES: WHAT THEY COST A SOLVE.**
+manta/adapter (item 4 of the post-race batch), double, OMP 8, MKL 1.
+`meq.manta` on GF1 three-species (`tests/data/mirror-three-species.toml`) at
+k = 3, the adapter test's 16 cells and four Gauss nodes a cell under
+`Superconvergent`: 161 physics lines, and of MaNTA's 301 output points the 296
+that are none of them as values-only lines (`MirrorDecisions::outputLines`). Two
+sessions on the same inputs, A without the output lines and B with them, each
+resolved three times (2 Newton steps, then 0); the extraction is
+`Snapshot`'s, timed at `session.snapshot()`.
+
+| take | A: resolve | A: extraction | B: resolve | B: extraction |
+|---|---|---|---|---|
+| 0 | 5.51 s | 1.53 s | 4.53 s | 3.77 s |
+| 1 | 0.93 s | 1.04 s | 0.80 s | 2.77 s |
+| 2 | 0.76 s | 0.80 s | 0.75 s | 2.34 s |
+
+- The 296 output-only lines add 1.5 to 2.2 s a Solve, 5 to 7 ms a line, about
+  what a physics line costs. The physics lines alone take 0.8 to 1.5 s.
+- The extraction runs three serial per-line loops: `inverseBandFamily()`, a
+  `GridSampler` a line in `sampleField()` (and another in `bandFamily()`'s
+  residual check), each looping over every element, and `deliverContents()`.
+  They are listed in TODO's threading defects.
+- `Geometry` at an output point is a lookup: 19 µs a single-point call, so a
+  NetCDF write of 410 slots at 301 points, one call per point and slot, is
+  about 2.3 s.
+- The output-only lines' values are the extraction at their labels. A session
+  holding the same labels as physics lines gives the same bits
+  (`test_the_output_points_are_served_for_their_values_only`).

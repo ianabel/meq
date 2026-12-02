@@ -451,3 +451,75 @@ def test_the_model_registers_with_manta(coupled):
     made.resetForRun()
     repeated = made.Solve(states, points, weights, 0.0, None)
     assert numpy.array_equal(made.Geometry(repeated, points), answer.geometry(points))
+
+
+def test_the_output_points_are_served_for_their_values_only(coupled):
+    """MaNTA's output points, x_i = lo + i ( hi - lo )/( n - 1 ) with n its
+    [configuration] OutputPoints (301 by default), where its NetCDF output
+    and its restart file read every slot: frozen at the first solve, those
+    that are no physics line as lines for their values only. Each is served
+    by Geometry; the values there are the extraction at that label, the
+    same bits as a session that holds it as a physics line; an
+    applyResponse asked there is refused by name, and none is assembled."""
+    coupling, states, points, weights, answer, here = coupled
+    count = adapter.OUTPUT_POINTS_DEFAULT
+    grid = numpy.array([0.0 + i * (1.0 - 0.0) / (count - 1) for i in range(count)])
+    only = coupling.output_x
+    assert only.size + numpy.intersect1d(grid, coupling.lines_x).size == count
+    assert numpy.array_equal(numpy.union1d(only, numpy.intersect1d(grid, coupling.lines_x)), grid)
+    assert numpy.array_equal(answer.snapshot.decisions()["output_psi_n"], coupling.psi_n(only))
+    names = coupling.slot_names()
+    g = answer.geometry(grid)
+    assert g.shape == (len(names), count)
+    # One point a call, as MaNTA writes: the same columns.
+    timed = __import__("time").perf_counter()
+    one = numpy.column_stack([answer.geometry([x]) for x in grid])
+    timed = __import__("time").perf_counter() - timed
+    print(f"  {count} single-point Geometry calls: {timed * 1e3:.1f} ms, {timed / count * 1e6:.1f} us a call")
+    assert numpy.array_equal(one, g)
+
+    # The same labels as physics lines: a session whose physics lines are
+    # this one's output-only lines (and the band's two ends, the faces 0 and
+    # 1) and whose output-only lines are this one's interior physics lines.
+    swapped = adapter.coupling_from(WHOLE, faces(), mesh_ready=True)
+    swapped.lines_for = lambda points: numpy.concatenate([[0.0], only, [1.0]])
+    swapped.output_points_for = lambda lines: coupling.lines_x[1:-1]
+    theirs = swapped.solve(states, points, weights)
+    assert numpy.array_equal(theirs.snapshot.state, answer.snapshot.state)
+    mine_out, theirs_in = answer.snapshot.lines(output=True), theirs.snapshot.lines()
+    mine_in, theirs_out = answer.snapshot.lines(), theirs.snapshot.lines(output=True)
+    for key in mine_out:
+        if key == "s":
+            continue
+        assert numpy.array_equal(mine_out[key], theirs_in[key][1:-1]), key
+        assert numpy.array_equal(mine_in[key][1:-1], theirs_out[key]), key
+    assert numpy.array_equal(answer.geometry(only), theirs.geometry(only))
+    assert numpy.array_equal(answer.geometry(coupling.lines_x[1:-1]), theirs.geometry(coupling.lines_x[1:-1]))
+
+    # No response there: refused by name, alone or beside a physics point.
+    dp = direction_of(coupling, points)(states)
+    for asked in (only[:1], numpy.concatenate([points[:2], only[3:4]])):
+        with pytest.raises(ValueError, match=r"one of MaNTA's output points.*no response is assembled there"):
+            adapter.response(coupling, answer, states, dp, points, weights, asked)
+    # A point that is neither is refused as before.
+    with pytest.raises(ValueError, match="not one of the session's lines"):
+        answer.geometry([0.5 * (only[0] + only[1])])
+
+
+def test_the_output_count_is_manta_s():
+    """[configuration] OutputPoints sets the count, MaNTA's 301 where it is
+    absent; fewer than two is refused, as MaNTA's grid formula needs two."""
+    points, weights = nodes_and_weights()
+    for shape in (lambda c: c, TomlLike):
+        default = adapter.coupling_from(shape(WHOLE), faces())
+        assert default.output_count == adapter.OUTPUT_POINTS_DEFAULT
+        eleven = adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
+                                                                         "OutputPoints": 11}}), faces())
+        lines = eleven.lines_for(points)
+        out = eleven.output_points_for(lines)
+        grid = numpy.array([i * 1.0 / 10 for i in range(11)])
+        # x = 0.5 and the ends are faces; the other eight are no line.
+        assert numpy.array_equal(out, numpy.setdiff1d(grid, faces()))
+        with pytest.raises(ValueError, match="OutputPoints = 1"):
+            adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
+                                                                    "OutputPoints": 1}}), faces())

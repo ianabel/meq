@@ -68,6 +68,14 @@ with them is refused there, naming both. A `[MEQEquilibrium]` that still sets
   rest of MEQ's extraction decisions, so the scalars' second `Geometry` call on
   the cached equilibrium and tier 1's one `applyResponse` at the star and basis
   nodes together are served; a call at any other point is refused by name.
+- **The output points are served for their values only**: the `n` points
+  `x_i = lo + i (hi − lo)/(n − 1)` where the NetCDF output and the restart file
+  read every slot (`initialiseNetCDF()`, `WriteRestartFile()`), `n` the
+  `[configuration] OutputPoints` (301 where absent) and `lo`, `hi` the grid the
+  factory is handed, are frozen at the first `Solve` beside the lines. One that
+  is none of them is extracted at every `Solve` and read by `Geometry` as a
+  lookup, with no response: an `applyResponse` asked there is refused by name.
+  This stands until MaNTA's batched output API gives the points in advance.
 - **The scalars are not read**: a geometry source is never handed them, and
   an empty `Scalars` entry in the state is passed over.
 - **The contents, `L̃` and the energies are read at the basis nodes with the

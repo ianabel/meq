@@ -229,6 +229,13 @@ namespace meq
 	{
 		/// psi_N of each line, ascending, in [ alpha, 1 - alpha ].
 		std::vector<double> lines;
+		/// psi_N OF THE LINES READ FOR THEIR VALUES ONLY, ascending, in
+		/// [ alpha, 1 - alpha ]: a transport code's output points that are
+		/// none of `lines` (MaNTA's OutputPoints). Extracted at every state
+		/// beside `lines`, at the same counts, and never among the family
+		/// tangent's or a response's lines, so no derivative is assembled
+		/// for them. Empty for none; not a decision the first state makes.
+		std::vector<double> outputLines;
 		/// s nodes per line, odd and at least 3; 0 derives it.
 		std::size_t nodes = 0;
 		/// THE BAND'S COUNTS (meq::inverseBandFamily()): psi nodes, sigma
