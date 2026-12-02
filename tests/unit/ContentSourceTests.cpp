@@ -312,6 +312,33 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 			return o.residual[ row ];
 		}, 1.0, "d( rows )/d( moments )" );
 	}
+	// The electrons' moments, an output: the same algebra in N_e and W_e.
+	for ( std::size_t row = 0; row < system.blockSize(); ++row )
+	{
+		double exactU = 0.0, exactM = 0.0;
+		for ( std::size_t i = 0; i < k; ++i )
+			exactU += e.dElectronUnknowns[ row*k + i ]*du[ i ];
+		for ( std::size_t i = 0; i < mm; ++i )
+			exactM += e.dElectronMoments[ row*mm + i ]*dm[ i ];
+		check( exactU, [ & ]( double d )
+		{
+			std::vector<double> v( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				v[ i ] += d*du[ i ];
+			meq::ContentSystem::Evaluation o;
+			system.evaluate( moments, v, o, false );
+			return o.electronMoments[ row ];
+		}, 1.0, "d( electron moments )/du" );
+		check( exactM, [ & ]( double d )
+		{
+			std::vector<double> v( moments );
+			for ( std::size_t i = 0; i < mm; ++i )
+				v[ i ] += d*dm[ i ];
+			meq::ContentSystem::Evaluation o;
+			system.evaluate( v, u, o, false );
+			return o.electronMoments[ row ];
+		}, 1.0, "d( electron moments )/d( moments )" );
+	}
 }
 
 /*

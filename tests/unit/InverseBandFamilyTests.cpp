@@ -706,6 +706,9 @@ namespace
 			s.vPrime = line.vPrime;
 			s.lengthLower = line.lengthLower;
 			s.lengthUpper = line.lengthUpper;
+			s.vPrimePrime = line.vPrimePrime;
+			s.lengthLowerPrime = line.lengthLowerPrime;
+			s.lengthUpperPrime = line.lengthUpperPrime;
 			s.radius = line.radius;
 			s.z = line.z;
 			s.field = line.field;
@@ -717,7 +720,7 @@ namespace
 	/// Each kind of slot as one list, for kind-by-kind comparison.
 	std::vector<std::vector<double>> kinds( std::vector<meq::BandLineSlots> const &slots )
 	{
-		std::vector<std::vector<double>> out( 9 );
+		std::vector<std::vector<double>> out( 12 );
 		for ( meq::BandLineSlots const &s : slots )
 		{
 			out[ 0 ].push_back( s.rMidplane );
@@ -729,11 +732,14 @@ namespace
 			out[ 6 ].insert( out[ 6 ].end(), s.radius.begin(), s.radius.end() );
 			out[ 7 ].insert( out[ 7 ].end(), s.z.begin(), s.z.end() );
 			out[ 8 ].insert( out[ 8 ].end(), s.field.begin(), s.field.end() );
+			out[ 9 ].push_back( s.vPrimePrime );
+			out[ 10 ].push_back( s.lengthLowerPrime );
+			out[ 11 ].push_back( s.lengthUpperPrime );
 		}
 		return out;
 	}
-	char const *const kindName[ 9 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
-		                                "B_j" };
+	char const *const kindName[ 12 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
+		                                 "B_j", "dV'/dpsi", "dL_lower/dpsi", "dL_upper/dpsi" };
 
 	meq::InverseBandOptions frozenAt( meq::InverseBandSolution const &s )
 	{
@@ -815,10 +821,22 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 		 * LU is the Jacobian one Newton step before the answer, the last step
 		 * 1.9e-12 and 1.6e-11 of the extent here, and V' amplifies that most.
 		 * So the bound is the step tolerance's, with no missing term down to
-		 * 2e-11 and 4e-11 of V'.
+		 * 2e-11 and 4e-11 of V'. dV'/dpsi reads X_psi-psi, which amplifies
+		 * the re-solved X's round-off further: at the step tolerance 1e-14 its
+		 * Richardson miss grows as 1/e, 2.1e-9, 9.8e-9 and 3.7e-8 at base e =
+		 * 4e-2, 1e-2 and 2.5e-3 (MEASUREMENTS.md M-606), the difference's
+		 * noise and no missing term; at the derived tolerance the kept LU's
+		 * lag, amplified the same way, takes it to 3.9e-8 and 6.5e-8. So each
+		 * kind is bounded beside the re-solves' noise, measured -- the base
+		 * solved again from each moved answer, carried over the step -- and
+		 * the derivatives across lines at the accuracy target.
 		 */
 		std::vector<std::vector<std::vector<double>>> central;
 		double const base = 1.0e-2;
+		// The re-solves' own noise: the base solved again from each moved
+		// answer, each kind's worst departure from the base's slots.
+		std::vector<std::vector<double>> const baseSlots = kinds( slotsOf( family ) );
+		std::vector<double> noise( baseSlots.size(), 0.0 );
 		for ( double e : { 2.0*base, base } )
 		{
 			std::vector<std::vector<double>> sides;
@@ -827,6 +845,15 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 				Moved const moved = movedBy( band, side );
 				meq::InverseBandSolution const frozen = meq::solveInverseBand( moved.problem, frozenAt( s ), s.radius,
 				                                                               s.z );
+				{
+					Moved const still = movedBy( band, 0.0 );
+					meq::InverseBandSolution const again = meq::solveInverseBand( still.problem, frozenAt( s ),
+					                                                              frozen.radius, frozen.z );
+					std::vector<std::vector<double>> const re = kinds( slotsOf( familyOf( band, again, still, 0.0 ) ) );
+					for ( std::size_t k = 0; k < re.size(); ++k )
+						for ( std::size_t m = 0; m < re[ k ].size(); ++m )
+							noise[ k ] = std::max( noise[ k ], std::abs( re[ k ][ m ] - baseSlots[ k ][ m ] ) );
+				}
 				std::vector<std::vector<double>> const slots = kinds( slotsOf( familyOf( band, frozen, moved, side ) ) );
 				sides.insert( sides.end(), slots.begin(), slots.end() );
 				// Frozen equals free.
@@ -850,10 +877,9 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 			std::vector<std::vector<double>> difference( exact.size() );
 			for ( std::size_t k = 0; k < exact.size(); ++k )
 				for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
-					difference[ k ].push_back( ( sides[ k ][ m ] - sides[ 9 + k ][ m ] )/( 2.0*e ) );
+					difference[ k ].push_back( ( sides[ k ][ m ] - sides[ exact.size() + k ][ m ] )/( 2.0*e ) );
 			central.push_back( difference );
 		}
-		double worst = 0.0;
 		for ( std::size_t k = 0; k < exact.size(); ++k )
 		{
 			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
@@ -865,12 +891,21 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 				fine = std::max( fine, std::abs( central[ 1 ][ k ][ m ] - exact[ k ][ m ] ) );
 				extrapolated = std::max( extrapolated, std::abs( richardson - exact[ k ][ m ] ) );
 			}
+			// Richardson carries the re-solves' noise times 1.5/e, its four
+			// coefficients' magnitudes summed.
+			double const guard = 1.5*noise[ k ]/base;
 			BOOST_TEST_MESSAGE( kindName[ k ] << ": scale " << scale << "; central at 2e " << coarse/scale
-			                                  << ", at e " << fine/scale << ", Richardson " << extrapolated/scale );
+			                                  << ", at e " << fine/scale << ", Richardson " << extrapolated/scale
+			                                  << ", the re-solves' noise over the step " << guard/scale );
 			BOOST_TEST( scale > 0.0 );
-			worst = std::max( worst, extrapolated/scale );
+			// The derivatives across lines (kinds 9 to 11) read X_psi-psi or
+			// X_psi-sigma, which amplify the kept LU's lag too: held to the
+			// accuracy target, as every response slot is (ContentResponse).
+			double const tolerance = k < 9 ? 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget )
+			                               : meq::bandAccuracyTarget;
+			BOOST_TEST( extrapolated <= tolerance*scale + guard,
+			            kindName[ k ] << ": " << extrapolated/scale << " of its scale" );
 		}
-		BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 	}
 }
 
@@ -902,6 +937,9 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
 		b.vPrime = next();
 		b.lengthLower = next();
 		b.lengthUpper = next();
+		b.vPrimePrime = next();
+		b.lengthLowerPrime = next();
+		b.lengthUpperPrime = next();
 		for ( std::vector<double> *v : { &b.radius, &b.z, &b.field } )
 			for ( double &x : *v )
 				x = next();
@@ -924,7 +962,17 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
 		rhs += dataBar.source[ k ]*d.source[ k ];
 	for ( std::size_t p = 0; p < dBR.size(); ++p )
 		rhs += bRBar[ p ]*dBR[ p ] + bZBar[ p ]*dBZ[ p ];
-	BOOST_TEST_MESSAGE( "< bar, E' d > " << lhs << ", < E'^T bar, d > " << rhs );
+	// The round-off is the larger side's: the transposed side's terms carry
+	// the second psi-derivative weights, far larger than the slots.
+	double transposedSize = std::abs( dataBar.psiInner*d.psiInner ) + std::abs( dataBar.psiOuter*d.psiOuter );
+	for ( std::size_t k = 0; k < d.flux.size(); ++k )
+		transposedSize += std::abs( dataBar.flux[ k ]*d.flux[ k ] );
+	for ( std::size_t k = 0; k < d.source.size(); ++k )
+		transposedSize += std::abs( dataBar.source[ k ]*d.source[ k ] );
+	for ( std::size_t p = 0; p < dBR.size(); ++p )
+		transposedSize += std::abs( bRBar[ p ]*dBR[ p ] ) + std::abs( bZBar[ p ]*dBZ[ p ] );
+	size = std::max( size, transposedSize );
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << lhs << ", < E'^T bar, d > " << rhs << ", the sums' size " << size );
 	BOOST_TEST( std::abs( lhs - rhs ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
 }
 

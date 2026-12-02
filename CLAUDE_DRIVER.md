@@ -175,9 +175,13 @@ part, a following `τ`'s face share, and `C du`, `du = −A⁻¹ d( rows )/dp`),
 back-solves it on that one factorisation, and applies `E′` with the
 unknowns' motion carried into `F` at the band's nodes and into the
 reconstruction's `τ` (`Impl::dataDirection()`); route A's outputs move by the
-source's implicit step at each node (`Impl::contentResponse()`). Forward
+source's implicit step at each node (`Impl::contentResponse()`), and the
+electrons' content by its moments' chain, as the rows' are
+(`GradShafranovSolver::contentElectronsDirection()`). The line's
+derivatives across lines, `dV′/dx` and each half's `dL/dx`, move by `E″`,
+the family tangent's own `ψ`-derivative (`InverseBandFamilyTangent`). Forward
 only; a transpose is refused (`ContentResponse`, `PythonResponse`,
-→ **[M-597](MEASUREMENTS.md#m-597)**).
+→ **[M-597](MEASUREMENTS.md#m-597)**, **[M-607](MEASUREMENTS.md#m-607)**).
 
 **The VTK is written high-order deliberately**, and it is the one thing in that
 row that can be silently wrong: VTK's native cells are linear, so the default

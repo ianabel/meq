@@ -135,6 +135,9 @@ def flat(answer):
     out["n_hat"] = numpy.column_stack([answer["n_hat"][name] for name in SPECIES]).reshape(-1)
     out["dn_hat_dx"] = numpy.column_stack([answer["dn_hat_dx"][name] for name in SPECIES]).reshape(-1)
     out["n_j"] = numpy.concatenate([answer["n_j"][name] for name in SPECIES], axis=1).reshape(-1)
+    out["electron_moments"] = answer["electron_moments"]
+    out["dVprime_dx"] = answer["dVprime_dx"]
+    out["dL_par_dx"] = numpy.column_stack([answer["dL_par_lower_dx"], answer["dL_par_upper_dx"]]).reshape(2 * lines)
     return out
 
 

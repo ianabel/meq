@@ -1584,6 +1584,9 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "Vprime" ] = column( &meq::Run::ResponseLine::vPrime );
 		              d[ "L_par_lower" ] = column( &meq::Run::ResponseLine::lengthLower );
 		              d[ "L_par_upper" ] = column( &meq::Run::ResponseLine::lengthUpper );
+		              d[ "dVprime_dx" ] = column( &meq::Run::ResponseLine::vPrimeX );
+		              d[ "dL_par_lower_dx" ] = column( &meq::Run::ResponseLine::lengthLowerX );
+		              d[ "dL_par_upper_dx" ] = column( &meq::Run::ResponseLine::lengthUpperX );
 		              d[ "R_throat_lower" ] = column( &meq::Run::ResponseLine::rThroatLower );
 		              d[ "R_throat_upper" ] = column( &meq::Run::ResponseLine::rThroatUpper );
 		              d[ "B_throat_lower" ] = column( &meq::Run::ResponseLine::bThroatLower );
@@ -1615,6 +1618,24 @@ PYBIND11_MODULE( _meq, m )
 		                  d[ "n_hat" ] = prefactor;
 		                  d[ "dn_hat_dx" ] = prefactorX;
 		                  d[ "n_j" ] = density;
+		                  if ( !r.lines.front().phiX.empty() )
+		                  {
+		                      d[ "dphi_j_dx" ] = block( &meq::Run::ResponseLine::phiX );
+		                      py::dict densityX;
+		                      for ( auto const &entry : r.lines.front().densityX )
+		                      {
+		                          std::vector<double> n;
+		                          for ( meq::Run::ResponseLine const &line : r.lines )
+		                          {
+		                              std::vector<double> const &nj = line.densityX.at( entry.first );
+		                              n.insert( n.end(), nj.begin(), nj.end() );
+		                          }
+		                          densityX[ py::str( entry.first ) ] = numbers( n, { lines, nodes } );
+		                      }
+		                      d[ "dn_j_dx" ] = densityX;
+		                  }
+		                  d[ "electron_moments" ] = numbers( r.electronMoments,
+		                                                     { static_cast<py::ssize_t>( r.electronMoments.size() ) } );
 		              }
 		              d[ "psi_inner" ] = r.psiInner;
 		              d[ "psi_boundary" ] = r.psiBoundary;
@@ -1639,11 +1660,13 @@ PYBIND11_MODULE( _meq, m )
 		      "'tables' {slot: entries} -- a table by slot in its own entries. One "
 		      "dict gives one answer, a list a list. Each answer is a dict: per line "
 		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', 'Vprime' (dV/dpsi), "
-		      "'L_par_lower', 'L_par_upper', the throats' 'R_throat_*' and "
+		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
+		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
 		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j'; on a "
 		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
 		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
-		      "and the densities at the nodes 'n_j'; the labels 'psi_inner' and "
+		      "and the densities at the nodes 'n_j', and the electrons' content found, "
+		      "'electron_moments' (Snapshot.electron_moments' layout); the labels 'psi_inner' and "
 		      "'psi_boundary', the 'midplane_gauge_crossings', and the solver's "
 		      "'state'. Forward only: transpose=True is refused, G'^T being deferred." )
 		.def_property_readonly( "response_inputs", []( Session &self )

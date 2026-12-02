@@ -27749,3 +27749,69 @@ tangential part c, pinned on the fitted ends, by 7e-3 of dZ's scale. So
 q~'s motion is not the served R_j's and B_j's x-derivative to MEQ's target
 on GF1, and route A's phi_X and n_X, which read the same dR/dV, carry the
 6e-5 (`TODO`, *MaNTA's node x-derivatives are q~'s motion*).
+
+### M-606
+
+**E'' OF THE LINE'S DERIVATIVES ACROSS LINES: dV'/dpsi's AND THE LENGTHS'
+TANGENTS AGAINST THE FROZEN BAND RE-SOLVED; dV'/dpsi's MISS IS THE
+DIFFERENCE'S NOISE, NO MISSING TERM DOWN TO 2e-9.** Branch
+`manta/second-order`, double, `InverseBandFamilyTests`'
+`theFamilysTangentIsTheCentralDifference` (the circle band, symmetric and
+tilted ends, the flux, F, both labels and q_h moved at once), each kind
+relative to its largest tangent; Richardson's extrapolation of central
+differences at e and 2e.
+
+| step tolerance, base e | dV'/dpsi (symmetric, tilted) | dL_lower/dpsi | dL_upper/dpsi |
+|---|---|---|---|
+| derived, 1e-2 | 3.9e-8, 6.5e-8 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
+| 1e-14, 4e-2 | 2.1e-9, 9.7e-9 | | |
+| 1e-14, 1e-2 | 9.8e-9, 1.3e-8 | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
+| 1e-14, 2.5e-3 | 3.7e-8, 7.7e-8 | | |
+
+- At the tight tolerance dV'/dpsi's miss grows as 1/e: the re-solved X's
+  round-off through X_psi-psi, the difference's noise. No missing term
+  down to 2.1e-9 (symmetric) and 9.7e-9 (tilted) of it.
+- At the derived tolerance the kept LU's lag (M-592) adds to it the same
+  way: 3.9e-8 and 6.5e-8, against a re-solve noise over the step of
+  6.0e-8 and 3.0e-8. The test holds the derivatives across lines to the
+  accuracy target beside that noise, measured.
+- The adjoint pair agrees to 6e-12 relative, the round-off of the
+  transposed side's sum, whose terms carry the second psi-derivative
+  weights (11979 against 3.86 for the sums).
+
+### M-607
+
+**ROUTE A's ELECTRONS' CONTENT AND THE LINE'S dV'/dx AND dL/dx ALONG G' dp,
+AGAINST THE RESOLVES DIFFERENCED.** Branch `manta/second-order`, double,
+`ContentResponse`'s `theResponseIsTheResolvesDifferenced` (GF1, e/D/C⁶⁺,
+k = 3, the five directions, Richardson at 5e-4 and 1e-3 of each, the guard
+ContentResponse's: 16 eps over the step, the rungs' spread, and the
+resolves' noise measured at the thread count), `OMP_NUM_THREADS = 8`.
+
+| direction | electrons' moments | dV'/dx | dL_half/dx |
+|---|---|---|---|
+| the contents | 2.2e-11 | 4.3e-6 (spread 3.1e-8 abs) | 8.2e-5 (scale 1.1e-5) |
+| the angular momentum | 7.9e-6 | 2.2e-6 | 6.2e-5 |
+| T_e | 3.8e-5 | 4.2e-5 | 7.6e-4 (scale 9.7e-7) |
+| T_i | 7.9e-5 | 4.8e-5 | 8.8e-4 (scale 1.1e-6) |
+| the T_i tables | 4.3e-5 | 6.4e-5 | 4.7e-4 (scale 1.1e-6) |
+
+Each relative to its kind's largest response.
+- **The electrons' moments** along the contents meet the response to
+  2.2e-11. Along the other four they barely move (scale 2e9 against a value
+  of 4e15), and the miss, 1.1e5 to 1.8e5 absolute, is the value's rounding
+  over the step (the guard, 3.2e5).
+- **dV'/dx** misses by its rungs' spread every time (3.2e-8 against 3.1e-8
+  along the contents): the difference's noise, V'' reading X_psi-psi,
+  whose resolves scatter by 2.9e-11 between starts (guard 8.8e-8). Its
+  tangent is checked to 2e-9 on the circle band (M-606).
+- **dL_half/dx** barely moves along any direction (1e-6 to 1.8e-5 against
+  a value of 1e-2); its miss, 5e-10 to 1.1e-9 absolute, is its spread's
+  size: the difference's noise. Along the contents it reads 9.3e-10, 1.2e-9
+  and 2.1e-9 at eps = 5e-4, 2.5e-4 and 1.25e-4 (OMP 8, 8 and 6), growing as
+  eps falls. The resolves' noise in it, the base resolved again from the
+  -+ 2 eps states, read 2.6e-13 at OMP 1, 4.2e-13 at OMP 8 and 2.5e-13 to
+  3.9e-13 in the other runs; at OMP 1 that guard, 7.7e-10, fell under the
+  miss, 9.2e-10, which needs 3.1e-13. Sampled from all twenty differenced
+  states it reads 3.9e-13 at OMP 1, 3.9e-13 at OMP 2 and 4.2e-13 at OMP 8
+  (guards 1.2e-9), and the test is green at each.

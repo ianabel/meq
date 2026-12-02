@@ -46,6 +46,7 @@
 #include "meq/Sampler.hpp"
 #include "meq/SourceFactory.hpp"
 #include "meq/ThroatPolygon.hpp"
+#include "meq/Threading.hpp"
 #include "meq/StoredEquilibrium.hpp"
 #include "meq/WarmStart.hpp"
 
@@ -1253,8 +1254,11 @@ struct meq::Run::Impl
 	meq::GradShafranovSolver::ContentDirection inputDirectionOf( meq::Run::InputDirection const &direction ) const;
 	/// Route A's outputs' response on one line (applyResponse()): omega,
 	/// n-hat_s with their x-derivatives, phi and each density at the nodes.
+	/// @a dRadiusX: the nodes' dR/dx's direction (E''), where it is served;
+	/// empty, phi's and the densities' x-derivatives' responses are not.
 	void contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
-	                      std::vector<double> const &dRadius, meq::GradShafranovSolver::ContentProfiles const &du,
+	                      std::vector<double> const &dRadius, std::vector<double> const &dRadiusX,
+	                      meq::GradShafranovSolver::ContentProfiles const &du,
 	                      meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
 	                      meq::GradShafranovSolver::ContentDirection const &inputs,
 	                      std::vector<std::size_t> const &tableOffsets, meq::Run::ResponseLine &out ) const;
@@ -9940,13 +9944,17 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		meq::GradShafranovSolver::ContentProfiles du;
 		std::unique_ptr<meq::CardinalSpline const> gaugeBasis;
 		std::vector<std::size_t> tableOffsets;
+		std::vector<double> electronMoments;
 		if ( content != nullptr )
 		{
 			mfem::Vector dx( state.Size() );
 			for ( int i = 0; i < state.Size(); ++i )
 				dx( i ) = r.state[ static_cast<std::size_t>( i ) ];
-			du = solver.contentUnknownProfiles( solver.contentEntriesDirection(
-				state, dx, r.psiInner, r.psiBoundary, r.gaugeCrossings, inputs[ d ] ) );
+			std::vector<double> const entries = solver.contentEntriesDirection(
+				state, dx, r.psiInner, r.psiBoundary, r.gaugeCrossings, inputs[ d ] );
+			du = solver.contentUnknownProfiles( entries );
+			electronMoments = solver.contentElectronsDirection( state, dx, r.psiInner, r.psiBoundary,
+			                                                    r.gaugeCrossings, inputs[ d ], entries );
 			if ( !r.gaugeCrossings.empty() )
 				gaugeBasis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, r.gaugeCrossings.size() );
 			tableOffsets = meq::GradShafranovSolver::tableEntryOffsets( inputs[ d ].tables );
@@ -9955,6 +9963,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		one.psiInner = r.psiInner;
 		one.psiBoundary = r.psiBoundary;
 		one.gaugeCrossings = r.gaugeCrossings;
+		one.electronMoments = std::move( electronMoments );
 		one.state = r;
 		double const dDPsiDx = ( 1.0 - 2.0*alpha )*( r.psiBoundary - r.psiInner );
 		for ( std::size_t k = 0; k < slots.size(); ++k )
@@ -9970,6 +9979,10 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			line.vPrime = s.vPrime;
 			line.lengthLower = s.lengthLower;
 			line.lengthUpper = s.lengthUpper;
+			meq::MirrorFieldLine const &held = family.lines[ k ];
+			line.vPrimeX = s.vPrimePrime*dPsiDx + held.vPrimePrime*dDPsiDx;
+			line.lengthLowerX = s.lengthLowerPrime*dPsiDx + held.lengthLowerPrime*dDPsiDx;
+			line.lengthUpperX = s.lengthUpperPrime*dPsiDx + held.lengthUpperPrime*dDPsiDx;
 			line.radius = s.radius;
 			line.z = s.z;
 			line.field = s.field;
@@ -9980,8 +9993,13 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 				line.bThroatLower = s.field.front();
 				line.bThroatUpper = s.field.back();
 			}
+			// The nodes' dR/dx's direction: dR_j/dpsi's by E'' and the labels'
+			// motion through dpsi/dx; not served until E'' of the nodes is.
+			std::vector<double> radiusX;
+			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
+				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.dRdV[ j ]*held.vPrime*dDPsiDx );
 			if ( content != nullptr )
-				m.contentResponse( *content, family.lines[ k ], s.radius, du, gaugeBasis.get(), r.gaugeCrossings,
+				m.contentResponse( *content, family.lines[ k ], s.radius, radiusX, du, gaugeBasis.get(), r.gaugeCrossings,
 				                   inputs[ d ], tableOffsets, line );
 			one.lines.push_back( std::move( line ) );
 		}
@@ -9991,7 +10009,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 }
 
 void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
-                                      std::vector<double> const &dRadius,
+                                      std::vector<double> const &dRadius, std::vector<double> const &dRadiusX,
                                       meq::GradShafranovSolver::ContentProfiles const &du,
                                       meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
                                       meq::GradShafranovSolver::ContentDirection const &inputs,
@@ -10024,47 +10042,134 @@ void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::Mi
 		out.prefactorX[ named[ t ].name ] = dNPrime[ t ]*dPsiDx;
 	}
 	// dW( Psi ): W = R_0^2/2 through the knots, dW/dR_0k = R_0k phi_k.
-	double dW = 0.0;
+	double dW = 0.0, dWPrime = 0.0;
 	if ( gaugeBasis != nullptr )
 	{
 		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
-		std::vector<double> phi( gaugeBasis->size() );
-		gaugeBasis->basis( x, phi.data(), nullptr, nullptr );
+		std::vector<double> phi( gaugeBasis->size() ), phiPrime( gaugeBasis->size() );
+		gaugeBasis->basis( x, phi.data(), phiPrime.data(), nullptr );
 		for ( std::size_t k = 0; k < phi.size(); ++k )
+		{
 			dW += crossings[ k ]*phi[ k ]*dCrossings[ k ];
+			dWPrime += crossings[ k ]*phiPrime[ k ]*dCrossings[ k ];
+		}
 	}
-	// dT_r( Psi ) along the tables' direction.
-	std::vector<double> dT( species, 0.0 );
+	// dT_r( Psi ) and its Psi-slope along the tables' direction.
+	std::vector<double> dT( species, 0.0 ), dTPrime( species, 0.0 );
 	meq::TableWeights weights;
 	for ( std::size_t r = 0; r < species; ++r )
 		for ( std::size_t tb = 0; tb < inputs.tables.size(); ++tb )
 		{
 			weights.clear();
-			content.species()[ r ].temperature->tableWeights( x, *inputs.tables[ tb ], 1.0, 0.0, weights );
+			content.species()[ r ].temperature->tableWeights( x, *inputs.tables[ tb ], 1.0, 1.0, weights );
 			for ( std::size_t w = 0; w < weights.size(); ++w )
-				dT[ r ] += weights[ w ].value*inputs.tableDirection[ tableOffsets[ tb ] + weights[ w ].entry ];
+			{
+				double const entry = inputs.tableDirection[ tableOffsets[ tb ] + weights[ w ].entry ];
+				dT[ r ] += weights[ w ].value*entry;
+				dTPrime[ r ] += weights[ w ].slope*entry;
+			}
 		}
-	meq::ContentSource::PointReading reading;
-	for ( std::size_t j = 0; j < line.radius.size(); ++j )
+
+	/*
+	 * EACH NODE, threaded, each writing its own entries: phi's and each
+	 * density's direction by the implicit step, and -- where the nodes'
+	 * dR/dx moves with E'' (@a dRadiusX) -- their x-derivatives' at fixed s,
+	 *
+	 *   d phi_X = ( d( y_Psi ) dPsi/dx + d( y_R ) dR/dx + y_R d( dR/dx ) )/e,
+	 *   d n_X   = e^A [ dA ( ( N' + N A_Psi ) dPsi/dx + N A_R dR/dx )
+	 *             + ( dN' + dN A_Psi + N d( A_Psi ) ) dPsi/dx
+	 *             + ( dN A_R + N d( A_R ) ) dR/dx + N A_R d( dR/dx ) ],
+	 *
+	 * the second derivatives of the quasineutrality root by
+	 * ContentSource::readSecond(). Host work, as the family is: a team of
+	 * one under a Device (meq::hostLoopsAreSafe()).
+	 */
+	std::size_t const nodes = line.radius.size();
+	bool const across = !dRadiusX.empty();
+	double const dpsiDx = ( 1.0 - 2.0*alpha )*( solver->psiBoundary() - solver->psiAxis() );
+	out.phi.assign( nodes, 0.0 );
+	if ( across )
+		out.phiX.assign( nodes, 0.0 );
+	std::vector<std::vector<double>> density( species, std::vector<double>( nodes, 0.0 ) ),
+	    densityX( species, std::vector<double>( across ? nodes : 0, 0.0 ) );
+	double const omegaPrime = du.rotation->prime( x );
+	std::exception_ptr failure;
+	MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+	for ( long jl = 0; jl < static_cast<long>( nodes ); ++jl )
 	{
-		content.read( line.radius[ j ], x, reading );
-		double const dR = j < dRadius.size() ? dRadius[ j ] : 0.0;
-		double dy = reading.dYdOmega*dOmega + reading.dYdW*dW + reading.dYdR*dR;
-		for ( std::size_t i : ions )
-			dy += reading.dYdN[ i ]*dN[ i ];
-		for ( std::size_t r = 0; r < species; ++r )
-			dy += reading.dYdT[ r ]*dT[ r ];
-		out.phi.push_back( dy/meq::elementaryCharge );
-		for ( std::size_t t = 0; t < species; ++t )
+		try
 		{
-			double dA = reading.dAdOmega[ t ]*dOmega + reading.dAdW[ t ]*dW + reading.dAdR[ t ]*dR;
+			std::size_t const j = static_cast<std::size_t>( jl );
+			meq::ContentSource::PointReading reading;
+			content.read( line.radius[ j ], x, reading );
+			double const dR = j < dRadius.size() ? dRadius[ j ] : 0.0;
+			double dy = reading.dYdOmega*dOmega + reading.dYdW*dW + reading.dYdR*dR;
 			for ( std::size_t i : ions )
-				dA += reading.dAdN[ t ][ i ]*dN[ i ];
+				dy += reading.dYdN[ i ]*dN[ i ];
 			for ( std::size_t r = 0; r < species; ++r )
-				dA += reading.dAdT[ t ][ r ]*dT[ r ];
-			double const e = std::exp( reading.a[ t ] );
-			out.density[ named[ t ].name ].push_back( e*( dN[ t ] + content.prefactor( t )( x )*dA ) );
+				dy += reading.dYdT[ r ]*dT[ r ];
+			out.phi[ j ] = dy/meq::elementaryCharge;
+			std::array<double, meq::maxSpecies> dA{};
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				dA[ t ] = reading.dAdOmega[ t ]*dOmega + reading.dAdW[ t ]*dW + reading.dAdR[ t ]*dR;
+				for ( std::size_t i : ions )
+					dA[ t ] += reading.dAdN[ t ][ i ]*dN[ i ];
+				for ( std::size_t r = 0; r < species; ++r )
+					dA[ t ] += reading.dAdT[ t ][ r ]*dT[ r ];
+				double const e = std::exp( reading.a[ t ] );
+				density[ t ][ j ] = e*( dN[ t ] + content.prefactor( t )( x )*dA[ t ] );
+			}
+			if ( !across )
+				continue;
+			meq::ContentSource::ReadingDirection direction;
+			for ( std::size_t i : ions )
+			{
+				direction.dN[ i ] = dN[ i ];
+				direction.dNPrime[ i ] = dNPrime[ i ];
+			}
+			for ( std::size_t r = 0; r < species; ++r )
+			{
+				direction.dT[ r ] = dT[ r ];
+				direction.dTPrime[ r ] = dTPrime[ r ];
+			}
+			direction.dOmega = dOmega;
+			direction.dOmegaPrime = omegaPrime;
+			direction.dW = dW;
+			direction.dWPrime = dWPrime;
+			direction.dR = dR;
+			meq::ContentSource::SecondReading second;
+			content.readSecond( line.radius[ j ], x, direction, second );
+			double const dRX = line.dRdV[ j ]*line.vPrime*dpsiDx;
+			out.phiX[ j ] = ( second.dYPsi*dPsiDx + second.dYR*dRX + reading.dYdR*dRadiusX[ j ] )
+			                /meq::elementaryCharge;
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				double const n0 = content.prefactor( t )( x ), n0Prime = content.prefactor( t ).prime( x );
+				double const e = std::exp( reading.a[ t ] );
+				double const value = ( n0Prime + n0*reading.dAdPsi[ t ] )*dPsiDx + n0*reading.dAdR[ t ]*dRX;
+				double const moved = ( dNPrime[ t ] + dN[ t ]*reading.dAdPsi[ t ] + n0*second.dAPsi[ t ] )*dPsiDx
+				                     + ( dN[ t ]*reading.dAdR[ t ] + n0*second.dAR[ t ] )*dRX
+				                     + n0*reading.dAdR[ t ]*dRadiusX[ j ];
+				densityX[ t ][ j ] = e*( dA[ t ]*value + moved );
+			}
 		}
+		catch ( ... )
+		{
+			MEQ_OMP( critical( meqContentResponse ) )
+			{
+				if ( !failure )
+					failure = std::current_exception();
+			}
+		}
+	}
+	if ( failure )
+		std::rethrow_exception( failure );
+	for ( std::size_t t = 0; t < species; ++t )
+	{
+		out.density[ named[ t ].name ] = std::move( density[ t ] );
+		if ( across )
+			out.densityX[ named[ t ].name ] = std::move( densityX[ t ] );
 	}
 }
 

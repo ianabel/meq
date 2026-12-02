@@ -147,7 +147,11 @@ namespace meq
 	 *   V'              the band's, 2 pi int R | D | dsigma, so its tangent
 	 *                   carries X_psi's, the psi scale 1/( psi_b - psi_a )
 	 *                   included;
-	 *   L per half      L ( 1 -+ sigma_0 )/2, sigma being arc length's.
+	 *   L per half      L ( 1 -+ sigma_0 )/2, sigma being arc length's;
+ *   dV'/dpsi        its integrand's direction, X_psi-psi's from the psi nodes'
+ *                   second derivative weights, the psi scale's square with it;
+ *   dL/dpsi, halves L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2, sigma_0' = -Z_psi/Z_sigma
+ *                   at sigma_0, each factor moved.
 	 *
 	 * B at a point P is | q |( P ), q the field given (q~ from meq::Run):
 	 * d| B | = ( B . ( dq( P ) + grad q dP ) )/| B |,
@@ -169,6 +173,13 @@ namespace meq
 		double lengthLower = 0.0, lengthUpper = 0.0;
 		/// At the s nodes; the throats' R and B are the first and last.
 		std::vector<double> radius, z, field;
+		/// The line's derivatives across lines (MirrorFieldLine::vPrimePrime,
+		/// lengthLowerPrime, lengthUpperPrime): their directions, E''s.
+		double vPrimePrime = 0.0, lengthLowerPrime = 0.0, lengthUpperPrime = 0.0;
+		/// The nodes' dR/dpsi and dB/dpsi at fixed s (MirrorFieldLine's
+		/// dRdV and dBdV times V'): their directions, empty until E'' of the
+		/// nodes' motion is served.
+		std::vector<double> radiusPrime, fieldPrime;
 	};
 
 	class InverseBandFamilyTangent

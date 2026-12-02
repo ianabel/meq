@@ -99,8 +99,8 @@ In place of the case's vacuum-field geometry, per line at `x`, SI:
 | `dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx` | `dV′/dx` and each half's `dL/dx`: the served values' own `x`-derivatives (the band's polynomial in `ψ` read exactly) |
 | `dR_j_dx_<i>`, `dB_j_dx_<i>` | `dR/dx` and `dB/dx` at each node at fixed `s`: the node's motion from `q̃` (`dR/dV V′ dψ/dx`), and `∇|B| ·` that motion |
 
-The `x`-derivatives are served at every tier; their tier-1 response is
-not yet (section 5).
+The `x`-derivatives are served at every tier; the tier-1 response of
+`dR_j_dx_<i>` and `dB_j_dx_<i>` is not yet (section 5).
 
 ## 4. Read route A's outputs where `solve_line` serves them now
 
@@ -128,9 +128,10 @@ as with it negligible (M-597 item 7).
 `applyResponse` is MEQ's own, exact, every direction through one
 factorisation at the equilibrium it is asked at. Not yet served: its
 transpose (MaNTA's default assembles `G′` column by column), and the response
-of `dφ_j/dx`, `dn_j/dx`, the electrons' content and the line's
-`x`-derivatives of section 3 (`dVprime_dx`, `dL_par_*_dx`, `dR_j_dx_<i>`,
-`dB_j_dx_<i>`), whose rows of `G′ dp` are NaN until it is (MEQ's `TODO`).
+of `dφ_j/dx`, `dn_j/dx` and the nodes' `x`-derivatives `dR_j_dx_<i>`,
+`dB_j_dx_<i>`, whose rows of `G′ dp` are NaN until it is (MEQ's `TODO`).
+`apply_response` serves the electrons' content's response as
+`electron_moments`.
 
 ## 6. Where to run it
 

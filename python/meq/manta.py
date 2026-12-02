@@ -66,7 +66,7 @@ LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_thro
 NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
 #: The slots whose response apply_response() does not serve yet: G' dp has
 #: NaN in their rows (TODO, "The response of the line's x-derivatives").
-RESPONSE_OWED = ("dVprime_dx", "dL_par_lower_dx", "dL_par_upper_dx", "dR_j_dx", "dB_j_dx")
+RESPONSE_OWED = ("dR_j_dx", "dB_j_dx")
 
 
 def hermite_basis(knots, psi):

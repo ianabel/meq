@@ -937,6 +937,9 @@ namespace meq
 			Line line;
 			double s0 = 0.0, rs0 = 0.0, zs0 = 0.0, rss0 = 0.0, zss0 = 0.0, r0 = 0.0;
 			double orientation = 0.0, sign = 0.0, width = 0.0, length = 0.0;
+			/// L', sigma_0' and Z_psi, Z_psi-sigma at sigma_0: the lengths'
+			/// derivatives across lines.
+			double lengthPrime = 0.0, s0Prime = 0.0, zp0 = 0.0, zps0 = 0.0;
 			std::vector<double> nodeSigma, shift, nodeRs, nodeZs;
 			/// The read points: sigma, d sigma/d sigma_0, and each node's first.
 			std::vector<double> sigma, kappa, pointRs, pointZs;
@@ -946,14 +949,21 @@ namespace meq
 			std::vector<double> weights, d, speed;
 		};
 
-		std::size_t slotCount( std::size_t nodes ) { return 6 + 3*nodes; }
+		/// The per-line slots, then the derivatives across lines, then the
+		/// nodes: y's layout.
+		std::size_t constexpr lineSlots = 9;
+		std::size_t slotCount( std::size_t nodes ) { return lineSlots + 3*nodes; }
 
 		/*
 		 * ONE LINE'S SLOTS' DIRECTION, LINEAR IN u = ( dR, dZ, dR_psi, dZ_psi
 		 * on the line at the band's sigma nodes, d( psi_b - psi_a ), dB_R and
-		 * dB_Z at the read points ), into y = ( R_mid, dR_mid/dpsi, B_mid, V',
-		 * L_lower, L_upper, R_j, Z_j, B_j ). InverseBandFamilyTangent's
-		 * matrices are this map's columns.
+		 * dB_Z at the read points, dR_psi-psi, dZ_psi-psi on the line ), into
+		 * y = ( R_mid, dR_mid/dpsi, B_mid, V', L_lower, L_upper, dV'/dpsi,
+		 * dL_lower/dpsi, dL_upper/dpsi, R_j, Z_j, B_j ). The psi-derivatives
+		 * are at fixed node index, the psi scale's motion added here: X_psi
+		 * moves by -X_psi d( psi_b - psi_a )/( psi_b - psi_a ), X_psi-psi by
+		 * twice that. InverseBandFamilyTangent's matrices are this map's
+		 * columns.
 		 */
 		void lineForward( LineBase const &base, BandAxis const &axis, double const *u, double *y )
 		{
@@ -963,6 +973,8 @@ namespace meq
 			double const dWidth = u[ 4*ns ];
 			double const *const dBR = u + 4*ns + 1;
 			double const *const dBZ = dBR + points;
+			double const *const dRpp = dBZ + points;
+			double const *const dZpp = dRpp + ns;
 			auto derivative = [ & ]( std::vector<double> const &v )
 			{
 				std::vector<double> out( ns, 0.0 );
@@ -1000,9 +1012,10 @@ namespace meq
 			}
 
 			// V' = sign 2 pi int R | D |, X_psi's scale 1/( psi_b - psi_a ) moving with the levels.
+			double dLength = 0.0;
 			{
 				Line const &line = base.line;
-				double sum = 0.0, dLength = 0.0;
+				double sum = 0.0;
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
 					double const dD = dRp[ j ]*line.zs[ j ] + line.rp[ j ]*dZs[ j ] - dRs[ j ]*line.zp[ j ]
@@ -1016,15 +1029,63 @@ namespace meq
 				y[ 5 ] = dLength*( 1.0 - s0 )/2.0 - base.length*ds0/2.0;
 			}
 
+			/*
+			 * THE DERIVATIVES ACROSS LINES: dV'/dpsi = sign 2 pi int ( R_psi | D |
+			 * + R sign( D ) D_psi ), dL/dpsi = int ( X_sigma . X_psi-sigma )/
+			 * | X_sigma |, and each half's L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2,
+			 * every factor moved; the psi-derivatives' totals t carry the psi
+			 * scale's motion.
+			 */
+			{
+				Line const &line = base.line;
+				double const w = dWidth/base.width;
+				std::vector<double> tRp( ns ), tZp( ns ), tRpp( ns ), tZpp( ns );
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					tRp[ j ] = dRp[ j ] - line.rp[ j ]*w;
+					tZp[ j ] = dZp[ j ] - line.zp[ j ]*w;
+					tRpp[ j ] = dRpp[ j ] - 2.0*line.rpp[ j ]*w;
+					tZpp[ j ] = dZpp[ j ] - 2.0*line.zpp[ j ]*w;
+				}
+				std::vector<double> const tRps = derivative( tRp ), tZps = derivative( tZp );
+				double sum = 0.0, dLengthPrime = 0.0;
+				for ( std::size_t j = 0; j < ns; ++j )
+				{
+					double const d = base.d[ j ], sign = d < 0.0 ? -1.0 : 1.0;
+					double const dD = tRp[ j ]*line.zs[ j ] + line.rp[ j ]*dZs[ j ] - dRs[ j ]*line.zp[ j ]
+					                  - line.rs[ j ]*tZp[ j ];
+					double const dPsi = line.rpp[ j ]*line.zs[ j ] + line.rp[ j ]*line.zps[ j ]
+					                    - line.rps[ j ]*line.zp[ j ] - line.rs[ j ]*line.zpp[ j ];
+					double const dDPsi = tRpp[ j ]*line.zs[ j ] + line.rpp[ j ]*dZs[ j ] + tRp[ j ]*line.zps[ j ]
+					                     + line.rp[ j ]*tZps[ j ] - tRps[ j ]*line.zp[ j ] - line.rps[ j ]*tZp[ j ]
+					                     - dRs[ j ]*line.zpp[ j ] - line.rs[ j ]*tZpp[ j ];
+					sum += base.weights[ j ]*( tRp[ j ]*std::abs( d ) + line.rp[ j ]*sign*dD + dR[ j ]*sign*dPsi
+					                           + line.r[ j ]*sign*dDPsi );
+					double const speed = base.speed[ j ];
+					double const along = line.rs[ j ]*line.rps[ j ] + line.zs[ j ]*line.zps[ j ];
+					double const dAlong = dRs[ j ]*line.rps[ j ] + line.rs[ j ]*tRps[ j ] + dZs[ j ]*line.zps[ j ]
+					                      + line.zs[ j ]*tZps[ j ];
+					double const dSpeed = ( line.rs[ j ]*dRs[ j ] + line.zs[ j ]*dZs[ j ] )/speed;
+					dLengthPrime += base.weights[ j ]*( dAlong - along*dSpeed/speed )/speed;
+				}
+				y[ 6 ] = base.sign*2.0*pi*sum;
+				double const dS0Prime = -( at( tZp, s0 ) + base.zps0*ds0 )/base.zs0
+				                        + base.zp0*( at( dZs, s0 ) + base.zss0*ds0 )/( base.zs0*base.zs0 );
+				y[ 7 ] = dLengthPrime*( 1.0 + s0 )/2.0 + base.lengthPrime*ds0/2.0 + dLength*base.s0Prime/2.0
+				         + base.length*dS0Prime/2.0;
+				y[ 8 ] = dLengthPrime*( 1.0 - s0 )/2.0 - base.lengthPrime*ds0/2.0 - dLength*base.s0Prime/2.0
+				         - base.length*dS0Prime/2.0;
+			}
+
 			// The nodes; a throat's B is its three points' extrapolation.
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				double const sigma = base.nodeSigma[ j ];
-				y[ 6 + j ] = at( dR, sigma ) + base.nodeRs[ j ]*base.shift[ j ]*ds0;
-				y[ 6 + nodes + j ] = at( dZ, sigma ) + base.nodeZs[ j ]*base.shift[ j ]*ds0;
+				y[ lineSlots + j ] = at( dR, sigma ) + base.nodeRs[ j ]*base.shift[ j ]*ds0;
+				y[ lineSlots + nodes + j ] = at( dZ, sigma ) + base.nodeZs[ j ]*base.shift[ j ]*ds0;
 				std::size_t const p = base.nodePoint[ j ];
 				bool const end = j == 0 || j + 1 == nodes;
-				y[ 6 + 2*nodes + j ] = end ? 3.0*dB[ p ] - 3.0*dB[ p + 1 ] + dB[ p + 2 ] : dB[ p ];
+				y[ lineSlots + 2*nodes + j ] = end ? 3.0*dB[ p ] - 3.0*dB[ p + 1 ] + dB[ p + 2 ] : dB[ p ];
 			}
 		}
 
@@ -1035,7 +1096,8 @@ namespace meq
 				                             + std::to_string( slots.radius.size() ) + " nodes, where the family has "
 				                             + std::to_string( nodes ) );
 			std::vector<double> y{ slots.rMidplane, slots.rMidplanePrime, slots.bMidplane, slots.vPrime,
-				                   slots.lengthLower, slots.lengthUpper };
+				                   slots.lengthLower, slots.lengthUpper, slots.vPrimePrime, slots.lengthLowerPrime,
+				                   slots.lengthUpperPrime };
 			for ( std::vector<double> const *v : { &slots.radius, &slots.z, &slots.field } )
 				y.insert( y.end(), v->begin(), v->end() );
 			return y;
@@ -1050,7 +1112,10 @@ namespace meq
 			slots.vPrime = y[ 3 ];
 			slots.lengthLower = y[ 4 ];
 			slots.lengthUpper = y[ 5 ];
-			auto const begin = y.begin() + 6;
+			slots.vPrimePrime = y[ 6 ];
+			slots.lengthLowerPrime = y[ 7 ];
+			slots.lengthUpperPrime = y[ 8 ];
+			auto const begin = y.begin() + static_cast<std::ptrdiff_t>( lineSlots );
 			auto const n = static_cast<std::ptrdiff_t>( nodes );
 			slots.radius.assign( begin, begin + n );
 			slots.z.assign( begin + n, begin + 2*n );
@@ -1068,8 +1133,8 @@ namespace meq
 		struct LineMap
 		{
 			/// The line's place across the band: psi-interpolation weights
-			/// over the psi nodes, and their psi-derivative's.
-			std::vector<double> across, acrossPrime;
+			/// over the psi nodes, and their first and second psi-derivatives'.
+			std::vector<double> across, acrossPrime, acrossPrime2;
 			std::size_t firstPoint = 0, points = 0, inputs = 0;
 			std::vector<double> matrix;   ///< slots x inputs, row-major
 		};
@@ -1117,6 +1182,10 @@ namespace meq
 			base.sign = sign;
 			base.width = width;
 			base.length = reading.length;
+			base.lengthPrime = reading.lengthPrime;
+			base.s0Prime = reading.sigmaMidplanePrime;
+			base.zp0 = line.at( line.zp, base.s0 );
+			base.zps0 = line.at( line.zps, base.s0 );
 			base.weights = weights;
 			base.d.resize( ns );
 			base.speed.resize( ns );
@@ -1167,6 +1236,10 @@ namespace meq
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t k = 0; k < np; ++k )
 					map.acrossPrime[ k ] += map.across[ i ]*band.psiAxis.derivative[ i*np + k ];
+			map.acrossPrime2.assign( np, 0.0 );
+			for ( std::size_t i = 0; i < np; ++i )
+				for ( std::size_t k = 0; k < np; ++k )
+					map.acrossPrime2[ k ] += map.acrossPrime[ i ]*band.psiAxis.derivative[ i*np + k ];
 			m.lines.push_back( std::move( map ) );
 			bases.push_back( std::move( base ) );
 		}
@@ -1208,7 +1281,7 @@ namespace meq
 
 			// The map's columns.
 			std::size_t const slots = slotCount( nodes );
-			map.inputs = 4*ns + 1 + 2*map.points;
+			map.inputs = 4*ns + 1 + 2*map.points + 2*ns;
 			map.matrix.assign( slots*map.inputs, 0.0 );
 			std::vector<double> u( map.inputs, 0.0 ), y( slots );
 			for ( std::size_t c = 0; c < map.inputs; ++c )
@@ -1245,6 +1318,7 @@ namespace meq
 		for ( Impl::LineMap const &map : m.lines )
 		{
 			std::vector<double> u( map.inputs, 0.0 );
+			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
@@ -1252,6 +1326,8 @@ namespace meq
 					u[ ns + j ] += map.across[ k ]*dY[ k*ns + j ];
 					u[ 2*ns + j ] += map.acrossPrime[ k ]*dX[ k*ns + j ];
 					u[ 3*ns + j ] += map.acrossPrime[ k ]*dY[ k*ns + j ];
+					u[ second + j ] += map.acrossPrime2[ k ]*dX[ k*ns + j ];
+					u[ second + ns + j ] += map.acrossPrime2[ k ]*dY[ k*ns + j ];
 				}
 			u[ 4*ns ] = data.psiOuter - data.psiInner;
 			for ( std::size_t p = 0; p < map.points; ++p )
@@ -1287,14 +1363,17 @@ namespace meq
 			Impl::LineMap const &map = m.lines[ l ];
 			std::vector<double> const y = slotsToVector( bar[ l ], m.nodes );
 			std::vector<double> u( map.inputs, 0.0 );
+			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t r = 0; r < y.size(); ++r )
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					u[ c ] += map.matrix[ r*map.inputs + c ]*y[ r ];
 			for ( std::size_t k = 0; k < np; ++k )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ];
-					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ];
+					xBar[ k*ns + j ] += map.across[ k ]*u[ j ] + map.acrossPrime[ k ]*u[ 2*ns + j ]
+					                    + map.acrossPrime2[ k ]*u[ second + j ];
+					yBar[ k*ns + j ] += map.across[ k ]*u[ ns + j ] + map.acrossPrime[ k ]*u[ 3*ns + j ]
+					                    + map.acrossPrime2[ k ]*u[ second + ns + j ];
 				}
 			widthBar += u[ 4*ns ];
 			for ( std::size_t p = 0; p < map.points; ++p )

@@ -511,6 +511,8 @@ namespace meq
 		out.electronMoments.assign( k, 0.0 );
 		out.dUnknowns.assign( derivatives ? total*total : 0, 0.0 );
 		out.dMoments.assign( derivatives ? total*width : 0, 0.0 );
+		out.dElectronUnknowns.assign( derivatives ? k*total : 0, 0.0 );
+		out.dElectronMoments.assign( derivatives ? k*width : 0, 0.0 );
 		double const ze = chargeValues[ electronIndex ];
 		std::size_t const ions = ionIndices.size();
 		std::size_t const omegaRow = omegaBlock()*k;
@@ -570,6 +572,7 @@ namespace meq
 						double const share = massValues[ s ]*inertia[ s ]
 						                     - massValues[ electronIndex ]*inertia[ electronIndex ]*chargeValues[ s ]/ze;
 						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] += lwl*omega*share;
+						out.dElectronUnknowns[ j*total + b*k + kk ] -= lwl*weight[ electronIndex ]*chargeValues[ s ]/ze;
 					}
 					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += lwl*lambda;
 				}
@@ -584,6 +587,7 @@ namespace meq
 					for ( std::size_t t = 0; t < species; ++t )
 						out.dMoments[ ( omegaRow + j )*width + ( 2*t + 1 )*count + m ] +=
 							a*omega*massValues[ t ]*prefactorAt[ t ];
+					out.dElectronMoments[ j*width + ( 2*electronIndex )*count + m ] += a*prefactorAt[ electronIndex ];
 				}
 			}
 		}

@@ -9,8 +9,9 @@
  * session's frozen decisions: the state's response (dx and the borders
  * psi_inner, psi_bnd and the gauge's knots), every DM4 slot, and route A's
  * outputs -- omega, phi at the nodes, each species' n-hat and its density at
- * the nodes, omega's and n-hat's x-derivatives -- each kind to MEQ's
- * accuracy target of its own scale.
+ * the nodes, omega's and n-hat's x-derivatives, and the electrons' content
+ * found, its moments, and the line's derivatives across lines dV'/dx and
+ * each half's dL/dx -- each kind to MEQ's accuracy target of its own scale.
  *
  * THE FIXTURE is GF1 (tests/data/mirror-three-species.toml: electrons,
  * deuterons and fully stripped carbon on the cut rule, SessionCases.hpp), at
@@ -19,7 +20,7 @@
  * no Tau).
  *
  * WHAT THIS DOES NOT COVER: the response of phi's and the densities'
- * x-derivatives and of the electrons' content (owed, TODO); the transpose
+ * x-derivatives (owed, TODO); the transpose
  * (deferred, section 4.4); single precision.
  *
  * theProbeForPython is the C++ half of PythonSession's bit-for-bit check:
@@ -221,7 +222,7 @@ namespace
 		return out;
 	}
 
-	std::size_t const slotCount = 20;
+	std::size_t const slotCount = 23;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
 	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s, double alpha )
 	{
@@ -258,6 +259,13 @@ namespace
 				out[ 18 ].push_back( line.prefactorX.at( name ) );
 				out[ 19 ].insert( out[ 19 ].end(), line.density.at( name ).begin(), line.density.at( name ).end() );
 			}
+		}
+		out[ 20 ] = s.contentElectronMoments;
+		for ( meq::MirrorFieldLine const &line : s.mirror->lines )
+		{
+			out[ 21 ].push_back( line.vPrimePrime*dPsiDx );
+			out[ 22 ].push_back( line.lengthLowerPrime*dPsiDx );
+			out[ 22 ].push_back( line.lengthUpperPrime*dPsiDx );
 		}
 		return out;
 	}
@@ -298,13 +306,21 @@ namespace
 				out[ 19 ].insert( out[ 19 ].end(), line.density.at( name ).begin(), line.density.at( name ).end() );
 			}
 		}
+		out[ 20 ] = r.electronMoments;
+		for ( meq::Run::ResponseLine const &line : r.lines )
+		{
+			out[ 21 ].push_back( line.vPrimeX );
+			out[ 22 ].push_back( line.lengthLowerX );
+			out[ 22 ].push_back( line.lengthUpperX );
+		}
 		return out;
 	}
 
 	char const *const slotName[ slotCount ] = { "psi", "dpsi/dx", "R_mid", "dR_mid/dx", "B_mid", "V'", "L_lower",
 		                                        "L_upper", "R_throat", "B_throat", "R_j", "Z_j", "B_j",
 		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
-		                                        "n-hat", "dn-hat/dx", "n_j" };
+		                                        "n-hat", "dn-hat/dx", "n_j", "the electrons' moments",
+		                                        "dV'/dx", "dL_half/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
 	/// that state, then resolved by content.
@@ -392,7 +408,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		double error, scale, guard;
 	};
 	std::vector<SlotMiss> slotMisses;
-	// Each direction's differenced states at -+ 2 eps: the warm starts the
+	// Each direction's differenced states, all four: the warm starts the
 	// noise is sampled from.
 	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> moved;
 	auto richardson = [ & ]( double a2, double b2, double a1, double b1 )
@@ -410,8 +426,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
 			states.push_back( s->state );
 			served.push_back( servedSlots( *s, alpha ) );
-			if ( std::abs( e ) > 1.5*eps )
-				moved.push_back( s );
+			moved.push_back( s );
 		}
 
 		// The state's response.
@@ -474,9 +489,15 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	 * combination carries a quantity's noise times 1.5/eps into the
 	 * difference, its four coefficients' magnitudes summed. The noise is
 	 * measured at the thread count the test runs at: the base resolved again
-	 * from each direction's differenced states at -+ 2 eps, its worst departure
-	 * from the base resolved from the table state, the state's and each
-	 * served slot's (whose line extraction carries its own).
+	 * from each of the twenty differenced states, its worst departure from
+	 * the base resolved from the table state, the state's and each served
+	 * slot's (whose line extraction carries its own). Sampled from the -+ 2
+	 * eps states alone, ten starts, it read dL_half/dx's noise as 2.6e-13 at
+	 * one thread, where its Richardson miss, 9.2e-10 along the contents,
+	 * needs 3.1e-13, and the noise read 2.5e-13 to 4.2e-13 over four runs:
+	 * a quantity that barely moves (its response 1e-5 of a value of 1e-2)
+	 * whose difference is its noise, the miss growing as eps falls
+	 * (MEASUREMENTS.md M-607).
 	 */
 	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
 	double noise = 0.0;
@@ -589,7 +610,8 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 		static char const *const names[ slotCount ] = { "psi", "dpsi_dx", "R_mid", "dR_mid_dx", "B_mid", "Vprime",
 		                                                "L_par_lower", "L_par_upper", "R_throat", "B_throat", "R_j",
 		                                                "Z_j", "B_j", "labels", "omega", "domega_dx", "phi_j", "n_hat",
-		                                                "dn_hat_dx", "n_j" };
+		                                                "dn_hat_dx", "n_j", "electron_moments",
+		                                                "dVprime_dx", "dL_par_dx" };
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 			writeNumbers( f, "result " + std::to_string( d ) + " " + names[ k ], slots[ k ] );
 		writeNumbers( f, "result " + std::to_string( d ) + " state", responses[ d ].state.state );

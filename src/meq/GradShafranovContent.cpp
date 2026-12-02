@@ -332,9 +332,6 @@ namespace meq
 	 */
 	std::vector<double> GradShafranovSolver::assembleContentMoments( mfem::Vector const &state, bool unit ) const
 	{
-		ContentSource *const content = contentSource();
-		ContentSystem const &system = *contentSystemValue;
-		Labels const labels = labelsOf( *content );
 		std::vector<PlasmaPoint> points;
 		momentPoints( state, points );
 		return contentMomentsOn( points, unit );
@@ -870,6 +867,43 @@ namespace meq
 					step.againstKnot[ q ][ j ] += c*knot[ q ][ mm ];
 			}
 		}
+		// THE ELECTRONS' MOMENTS' CHAIN, an output's (contentElectronsDirection()):
+		// the same fold with the electrons' derivatives, threaded over their
+		// rows, each its own.
+		step.electronOfMoments = e.dElectronMoments;
+		step.electronOfUnknowns = e.dElectronUnknowns;
+		step.electronRows.resize( blockSize );
+		step.electronAxis.assign( blockSize, 0.0 );
+		step.electronBoundary.assign( blockSize, 0.0 );
+		step.electronKnot.assign( knots, std::vector<double>( blockSize, 0.0 ) );
+		for ( std::size_t j = 0; j < blockSize; ++j )
+		{
+			step.electronRows[ j ].SetSize( n );
+			step.electronRows[ j ].UseDevice( false );
+		}
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( long jl = 0; jl < static_cast<long>( blockSize ); ++jl )
+		{
+			std::size_t const j = static_cast<std::size_t>( jl );
+			mfem::real_t *const row = step.electronRows[ j ].GetData();
+			std::fill( row, row + n, mfem::real_t( 0 ) );
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+			{
+				double const c = e.dElectronMoments[ j*moments + mm ];
+				if ( c == 0.0 )
+					continue;
+				double const *const du = dMomentDU.data() + mm*k;
+				for ( std::size_t i = 0; i < k; ++i )
+					step.electronOfUnknowns[ j*k + i ] += c*du[ i ];
+				mfem::real_t const *const from = momentData[ mm ];
+				for ( int i = 0; i < n; ++i )
+					row[ i ] += static_cast<mfem::real_t>( c )*from[ i ];
+				step.electronAxis[ j ] += c*axis[ mm ];
+				step.electronBoundary[ j ] += c*boundary[ mm ];
+				for ( std::size_t q = 0; q < knots; ++q )
+					step.electronKnot[ q ][ j ] += c*knot[ q ][ mm ];
+			}
+		}
 		step.aLu = step.fullMatrix;
 		luFactor( step.aLu, k, step.aPivot, "the content rows' Jacobian in their unknowns" );
 		lap( 6 );
@@ -1114,10 +1148,8 @@ namespace meq
 	std::vector<double> GradShafranovSolver::contentInputRows( mfem::Vector const &state, ContentStep const &step,
 	                                                           ContentDirection const &direction )
 	{
-		ContentSource *const content = contentSource();
 		ContentSystem const &system = *contentSystemValue;
-		Labels const labels = labelsOf( *content );
-		std::size_t const k = system.size(), blockSize = system.blockSize(), count = system.momentCount();
+		std::size_t const k = system.size(), blockSize = system.blockSize();
 		std::vector<double> dRows( k, 0.0 );
 
 		if ( !direction.contents.empty() )
@@ -1144,22 +1176,45 @@ namespace meq
 				dRows[ system.omegaBlock()*blockSize + i ] -= direction.angularMomentum[ i ];
 		}
 
+		std::vector<double> const dMu = contentTableMoments( state, direction );
+		if ( dMu.empty() )
+			return dRows;
+		std::size_t const moments = system.moments();
+		for ( std::size_t j = 0; j < k; ++j )
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+				dRows[ j ] += step.rowsOfMoments[ j*moments + mm ]*dMu[ mm ];
+		return dRows;
+	}
+
+	std::vector<double> GradShafranovSolver::contentTableMoments( mfem::Vector const &state,
+	                                                              ContentDirection const &direction )
+	{
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		Labels const labels = labelsOf( *content );
+		std::size_t const count = system.momentCount();
 		std::vector<std::size_t> const offsets = tableEntryOffsets( direction.tables );
 		if ( direction.tableDirection.size() != offsets.back() )
 			throw std::invalid_argument( "meq::GradShafranovSolver: the tables' direction is not their entries' count" );
 		bool const tablesMove = std::any_of( direction.tableDirection.begin(), direction.tableDirection.end(),
 		                                     []( double d ) { return d != 0.0; } );
 		if ( !tablesMove )
-			return dRows;
+			return {};
 		std::vector<PlasmaPoint> points;
 		momentPoints( state, points );
-		std::vector<double> dMu( system.moments(), 0.0 ), value( count ), slope( count );
-		ContentSource::PointReading reading;
-		TableWeights weights;
-		for ( PlasmaPoint const &p : points )
+		std::vector<double> dMu( system.moments(), 0.0 );
+		// Threaded over the points in fixed chunks summed in order, so the
+		// bits do not move with the thread count.
+		chunkedSum( points.size(), dMu.size(), dMu.data(), [ & ]( std::size_t i, double *into )
 		{
+			PlasmaPoint const &p = points[ i ];
 			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
-				continue;
+				return;
+			thread_local std::vector<double> value, slope;
+			thread_local TableWeights weights;
+			value.resize( count );
+			slope.resize( count );
+			ContentSource::PointReading reading;
 			double const x = labels.normalised( p.psi );
 			content->read( p.radius, x, reading );
 			// dT_r at the point, each species' temperature along the direction.
@@ -1184,16 +1239,12 @@ namespace meq
 				double const w = p.weight*twoPi*p.radius*std::exp( reading.a[ t ] )*change;
 				for ( std::size_t m = 0; m < count; ++m )
 				{
-					dMu[ ( 2*t )*count + m ] += w*value[ m ];
-					dMu[ ( 2*t + 1 )*count + m ] += w*r2*value[ m ];
+					into[ ( 2*t )*count + m ] += w*value[ m ];
+					into[ ( 2*t + 1 )*count + m ] += w*r2*value[ m ];
 				}
 			}
-		}
-		std::size_t const moments = system.moments();
-		for ( std::size_t j = 0; j < k; ++j )
-			for ( std::size_t mm = 0; mm < moments; ++mm )
-				dRows[ j ] += step.rowsOfMoments[ j*moments + mm ]*dMu[ mm ];
-		return dRows;
+		} );
+		return dMu;
 	}
 
 	std::vector<double> GradShafranovSolver::contentParameterChain( mfem::Vector const &state,
@@ -1264,6 +1315,51 @@ namespace meq
 		for ( std::size_t j = 0; j < step->size; ++j )
 			dRows[ j ] += inputs[ j ];
 		return contentChain( *step, dRows );
+	}
+
+	std::vector<double> GradShafranovSolver::contentElectronsDirection( mfem::Vector const &state,
+	                                                                    mfem::Vector const &dx, double dAxis,
+	                                                                    double dBoundary,
+	                                                                    std::vector<double> const &dKnots,
+	                                                                    ContentDirection const &direction,
+	                                                                    std::vector<double> const &unknowns )
+	{
+		if ( contentSource() == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentElectronsDirection: no content system" );
+		if ( dx.Size() != state.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentElectronsDirection: the state direction "
+			                             "is not state-sized" );
+		std::shared_ptr<ContentStep const> const step = contentStepAt( state );
+		std::size_t const k = step->size, rows = step->electronRows.size();
+		if ( unknowns.size() != k )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentElectronsDirection: "
+			                             + std::to_string( unknowns.size() ) + " unknowns' motion, where the rows "
+			                             "have " + std::to_string( k ) );
+		if ( !dKnots.empty() && dKnots.size() != step->electronKnot.size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::contentElectronsDirection: "
+			                             + std::to_string( dKnots.size() ) + " gauge knots' motion, where the solve "
+			                             "has " + std::to_string( step->electronKnot.size() ) );
+		std::vector<double> const dMu = contentTableMoments( state, direction );
+		std::size_t const moments = dMu.empty() ? 0 : dMu.size();
+		std::vector<double> out( rows, 0.0 );
+		// Threaded over the electrons' rows, each its own entry; the host's
+		// copy of dx made valid once, before the threads read it.
+		dx.HostRead();
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( long jl = 0; jl < static_cast<long>( rows ); ++jl )
+		{
+			std::size_t const j = static_cast<std::size_t>( jl );
+			double d = dot( step->electronRows[ j ], dx ) + step->electronAxis[ j ]*dAxis
+			           + step->electronBoundary[ j ]*dBoundary;
+			for ( std::size_t q = 0; q < dKnots.size(); ++q )
+				d += step->electronKnot[ q ][ j ]*dKnots[ q ];
+			for ( std::size_t i = 0; i < k; ++i )
+				d += step->electronOfUnknowns[ j*k + i ]*unknowns[ i ];
+			for ( std::size_t mm = 0; mm < moments; ++mm )
+				d += step->electronOfMoments[ j*moments + mm ]*dMu[ mm ];
+			out[ j ] = d;
+		}
+		return out;
 	}
 
 	GradShafranovSolver::ContentProfiles GradShafranovSolver::contentUnknownProfiles(

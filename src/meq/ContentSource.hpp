@@ -293,6 +293,12 @@ namespace meq
 				std::vector<double> dUnknowns;
 				/// d( row )/d( moment ), row-major size() x moments().
 				std::vector<double> dMoments;
+				/// The electrons' moments' derivatives, the rows' algebra with
+				/// N_e = -( 1/Z_e ) Sum_i Z_i N_i and W_e from moment set 2e:
+				/// in the unknowns, row-major blockSize() x size(), and in the
+				/// moments, blockSize() x moments().
+				std::vector<double> dElectronUnknowns;
+				std::vector<double> dElectronMoments;
 			};
 			void evaluate( std::vector<double> const &momentValues, std::vector<double> const &unknowns,
 			               Evaluation &out, bool derivatives = true ) const;
