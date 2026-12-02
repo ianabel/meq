@@ -1,5 +1,7 @@
 #include "Sampler.hpp"
 
+#include "Threading.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <cmath>
@@ -540,6 +542,66 @@ namespace meq
 				// grad( i, j ) = d u_i/d x_j: the component's row.
 				dR[ at ] = gradient( component, 0 );
 				dZ[ at ] = gradient( component, 1 );
+			}
+		}
+	}
+
+	void GridSampler::sampleComponentHessian( mfem::GridFunction const &field, int component,
+	                                          std::vector<double> &dRR, std::vector<double> &dRZ,
+	                                          std::vector<double> &dZZ, double fill ) const
+	{
+		std::size_t const count = static_cast<std::size_t>( nR )*nZ;
+		dRR.assign( count, fill );
+		dRZ.assign( count, fill );
+		dZZ.assign( count, fill );
+		buildGroups();
+		mfem::FiniteElementSpace const &space = *field.FESpace();
+		int const elements = static_cast<int>( groupStart.size() ) - 1;
+		for ( int e = 0; e < elements; ++e )
+			if ( groupStart[ static_cast<std::size_t>( e ) ] != groupStart[ static_cast<std::size_t>( e ) + 1 ]
+			     && !plainNodal( *space.GetFE( e ) ) )
+				throw std::invalid_argument( "meq::GridSampler::sampleComponentHessian: the field is not nodal" );
+		field.HostRead();
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int e = 0; e < elements; ++e )
+		{
+			int const from = groupStart[ static_cast<std::size_t>( e ) ];
+			int const to = groupStart[ static_cast<std::size_t>( e ) + 1 ];
+			if ( from == to )
+				continue;
+			mfem::FiniteElement const &fe = *space.GetFE( e );
+			int const dof = fe.GetDof();
+			mfem::Array<int> vdofs;
+			mfem::DofTransformation doftrans;
+			mfem::Vector local;
+			space.GetElementVDofs( e, vdofs, doftrans );
+			field.GetSubVector( vdofs, local );
+			if ( !doftrans.IsIdentity() )
+				doftrans.InvTransformPrimal( local );
+			mfem::DenseMatrix hessian( dof, 3 );
+			mfem::IsoparametricTransformation transformation;
+			mesh.GetElementTransformation( e, &transformation );
+			for ( int k = from; k < to; ++k )
+			{
+				std::size_t const at = static_cast<std::size_t>( groupNode[ static_cast<std::size_t>( k ) ] );
+				if ( offsetR[ at ] != 0.0 || offsetZ[ at ] != 0.0 )
+				{
+					dRR[ at ] = dRZ[ at ] = dZZ[ at ] = 0.0;
+					continue;
+				}
+				transformation.SetIntPoint( &point[ at ] );
+				fe.CalcPhysHessian( transformation, hessian );
+				double rr = 0.0, rz = 0.0, zz = 0.0;
+				for ( int d = 0; d < dof; ++d )
+				{
+					double const c = local[ dof*component + d ];
+					rr += hessian( d, 0 )*c;
+					rz += hessian( d, 1 )*c;
+					zz += hessian( d, 2 )*c;
+				}
+				dRR[ at ] = rr;
+				dRZ[ at ] = rz;
+				dZZ[ at ] = zz;
 			}
 		}
 	}
