@@ -3533,12 +3533,6 @@ Raised 2026-12-01, the user. After the tier race, with route A's owed responses.
   - It is removed once MaNTA's batched output API lands, replaced by that
     API's advance notice.
 
-  ALSO, FOUND BY MaNTA (2026-12-01): meq.manta does not override
-  resetForRun (manta.py), so its Session survives into a reused solver's next
-  run, against MaNTA's rule that a reused solver repeats a run bit for bit.
-  Override it to drop the session and the frozen lines. Test: a reused solver
-  reproduces its first run to the bit.
-
   Closes: a coupled run with output on writes at its OutputPoints, each write
   costing lookups only; an applyResponse asked at an output-only point is
   refused by name; the extra extraction measured per Solve.

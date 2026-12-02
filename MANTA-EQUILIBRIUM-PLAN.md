@@ -706,7 +706,9 @@ face-knot basis with MaNTA's own quadrature (the face values through
 its L2 projection on the same space, one `T_i` (Q6); a content that is not
 positive is refused. `Π′` is the same maps linearised, and `applyResponse`
 re-poses the session at the equilibrium asked about before reading its
-response. MaNTA's half, the mirror case reading the slots, is requested in
+response. `resetForRun()` drops the session and its frozen lines, so a solver
+reused for a second run opens a new session at its first `Solve` and repeats
+the first run to the bit. MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
 (`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
 `fix/scalars-with-geometry`, under which `SystemSolver::checkGeometrySource`

@@ -30,6 +30,7 @@ by name.
 ``manta`` only then.
 """
 
+import copy
 import math
 import os
 import tomllib
@@ -297,6 +298,15 @@ class MirrorCoupling:
                              f"first Solve hands {degree + 1} basis nodes a cell, degree {degree}")
         return degree
 
+    def reset(self):
+        """Forget the run: the session, its frozen lines and the star nodes
+        placed at them. MaNTA's resetForRun(), so that a solver reused for a
+        second run starts from the cold state a fresh one does and repeats
+        its first run to the bit."""
+        self.session = None
+        self.lines_x = None
+        self.star = numpy.empty(0)
+
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
         is handed, and under the superconvergent scheme each cell's star
@@ -317,9 +327,11 @@ class MirrorCoupling:
         # The temperatures MaNTA hands at each solve replace the file's
         # tables slot by slot, so the file's are handed over as tables in J
         # at the start, each TemperatureScale taken into its table: a scale
-        # beside a table handed in is refused.
+        # beside a table handed in is refused. The scales come off a copy, so
+        # a session opened again after reset() reads the same file.
+        config = copy.deepcopy(self.meq_config)
         profiles = {}
-        for sp in self.meq_config.get("source", {}).get("species", []):
+        for sp in config.get("source", {}).get("species", []):
             scale = sp.pop("TemperatureScale", None)
             if scale is None or "TemperatureFile" not in sp:
                 continue
@@ -328,7 +340,7 @@ class MirrorCoupling:
                                 if line.strip() and not line.startswith("#")])
             profiles[f"species.{sp['Name']}.Temperature"] = Table(rows[:, 0], scale * rows[:, 1],
                                                                   scale * rows[:, 2], abscissa="Psi")
-        self.session = Session.from_dict(self.meq_config, base_dir=self.base_dir, name=self.config["Config"],
+        self.session = Session.from_dict(config, base_dir=self.base_dir, name=self.config["Config"],
                                          mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi))
 
     def solve(self, states, points, weights, warm=None):
@@ -480,5 +492,8 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
 
         def applyResponse(self, equilibrium, states, dp, input_points, weights, t, geometry_points):
             return response(coupling, equilibrium, states, dp, input_points, weights, geometry_points)
+
+        def resetForRun(self):
+            coupling.reset()
 
     return MirrorEquilibrium()

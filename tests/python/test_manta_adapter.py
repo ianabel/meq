@@ -401,6 +401,20 @@ def test_the_response_is_the_solves_differenced(coupled):
     assert not over, "over MEQ's target beside the guard: " + ", ".join(over)
 
 
+def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
+    """MaNTA's resetForRun(): a solver reused for a second run starts cold, as
+    a fresh one does. After reset() the coupling opens a new session at the
+    next solve, its lines frozen again, and repeats the first run's answer
+    to the bit; without it the second run would start warm from the first's
+    last state."""
+    coupling, states, points, weights, answer, here = coupled
+    coupling.reset()
+    assert coupling.session is None and coupling.lines_x is None
+    again = coupling.solve(states, points, weights)
+    assert numpy.array_equal(again.snapshot.state, answer.snapshot.state)
+    assert numpy.array_equal(again.geometry(points), answer.geometry(points))
+
+
 def test_a_content_that_is_not_positive_is_refused(coupled):
     coupling, states, points, weights, answer, here = coupled
     bad = {"Variable": states["Variable"].copy()}
@@ -433,3 +447,7 @@ def test_the_model_registers_with_manta(coupled):
     manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(config, grid, mesh_ready=True))
     equilibrium = made.Solve(states, points, weights, 0.0, None)
     assert numpy.array_equal(made.Geometry(equilibrium, points), answer.geometry(points))
+    # resetForRun() through MaNTA's base: the next run repeats the first.
+    made.resetForRun()
+    repeated = made.Solve(states, points, weights, 0.0, None)
+    assert numpy.array_equal(made.Geometry(repeated, points), answer.geometry(points))
