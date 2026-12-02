@@ -3473,8 +3473,8 @@ stops at ψ leaves out what a coupled run needs from either code.
 ================================================================================
 THREADING DEFECTS OWED (CLAUDE.md: anything that only works in serial is a bug)
 Raised 2026-12-01, the user. Each leg runs well below its thread count at OMP 8.
-Not to be started until the user says so (2026-12-01), and not before the tier
-race's full re-run (M-596 is provisional).
+Each item is threaded when work reaches it; the whole list is taken once the
+current stack of work is done (the user, 2026-12-02).
 ================================================================================
 
   Measured on the k = 2 mirrors and GF1 at k = 3 (M-600, and
