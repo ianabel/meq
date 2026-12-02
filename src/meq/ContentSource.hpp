@@ -378,6 +378,38 @@ namespace meq
 			};
 			void read( double radius, double psiNormalised, PointReading &out ) const;
 
+			/**
+			 * A DIRECTION OF A READING'S INPUTS AT ONE POINT: each ion's dN and
+			 * dN/dPsi (by species index; the electrons' follow by
+			 * quasineutrality and are ignored here), omega's, W's ( W =
+			 * R_0^2/2, the gauge's) and each species' temperature's value and
+			 * Psi-slope, and the point's own dR.
+			 */
+			struct ReadingDirection
+			{
+				std::array<double, maxSpecies> dN{}, dNPrime{}, dT{}, dTPrime{};
+				double dOmega = 0.0, dOmegaPrime = 0.0, dW = 0.0, dWPrime = 0.0, dR = 0.0;
+			};
+
+			/// The reading's derivatives along a ReadingDirection: phi's and each
+			/// exponent's value (read()'s first derivatives contracted), and the
+			/// SECOND derivatives -- of y_Psi and y_R, and of each A_Psi and A_R.
+			struct SecondReading
+			{
+				double dY = 0.0, dYPsi = 0.0, dYR = 0.0;
+				std::array<double, maxSpecies> dA{}, dAPsi{}, dAR{};
+			};
+
+			/**
+			 * read()'s y_Psi, y_R, A_Psi and A_R DIFFERENTIATED ALONG @a direction
+			 * (route A's dphi_j/dx and dn_j/dx responses): those are explicit in
+			 * the inputs and in y, so they are carried forward in a tangent
+			 * from the inputs moved and y moved by its own first derivative,
+			 * dy -- the implicit step's -- and never through the root find.
+			 */
+			void readSecond( double radius, double psiNormalised, ReadingDirection const &direction,
+			                 SecondReading &out ) const;
+
 			/// phi at ( R, psi ), V, psi physical.
 			double potentialVolts( double radius, double psi ) const;
 			/// n_s at ( R, z ) for the total flux psi, m^-3; no support gate.
