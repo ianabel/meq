@@ -280,6 +280,47 @@ namespace meq
 		bZZ = rz/radius;
 	}
 
+	void ConductorField::thirdPsi( double radius, double z, double &psiRRR, double &psiRRZ, double &psiRZZ,
+	                               double &psiZZZ ) const
+	{
+		psiRRR = psiRRZ = psiRZZ = psiZZZ = 0.0;
+		for ( CurrentFilament const &f : filamentList )
+		{
+			double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+			filamentThirdPsi( f, radius, z, a, b, c, d, mu0Value );
+			psiRRR += a;
+			psiRRZ += b;
+			psiRZZ += c;
+			psiZZZ += d;
+		}
+		double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+		coilList.thirdPsi( radius, z, a, b, c, d );
+		psiRRR += a;
+		psiRRZ += b;
+		psiRZZ += c;
+		psiZZZ += d;
+	}
+
+	void ConductorField::poloidalFieldHessian( double radius, double z, double &bRRR, double &bRRZ, double &bRZZ,
+	                                           double &bZRR, double &bZRZ, double &bZZZ ) const
+	{
+		if ( !( radius > 0.0 ) )
+			throw std::invalid_argument( "meq::ConductorField::poloidalFieldHessian: R must be positive, "
+			                             "and is " + std::to_string( radius ) );
+		double dR = 0.0, dZ = 0.0, rr = 0.0, rz = 0.0, zz = 0.0, rrr = 0.0, rrz = 0.0, rzz = 0.0, zzz = 0.0;
+		gradPsi( radius, z, dR, dZ );
+		hessianPsi( radius, z, rr, rz, zz );
+		thirdPsi( radius, z, rrr, rrz, rzz, zzz );
+		double const r = radius, r2 = r*r, r3 = r2*r;
+		// B_R = -psi_Z/R, B_Z = psi_R/R.
+		bRRR = -rrz/r + 2.0*rz/r2 - 2.0*dZ/r3;
+		bRRZ = -rzz/r + zz/r2;
+		bRZZ = -zzz/r;
+		bZRR = rrr/r - 2.0*rr/r2 + 2.0*dR/r3;
+		bZRZ = rrz/r - rz/r2;
+		bZZZ = rzz/r;
+	}
+
 	double ConductorField::containment( double centreZ, double rhoGamma ) const
 	{
 		requireFinite( centreZ, "the centre height",

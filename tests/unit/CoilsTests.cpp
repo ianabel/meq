@@ -1829,3 +1829,85 @@ BOOST_AUTO_TEST_CASE( the_second_derivatives_are_the_gradients_and_harmonic )
 	BOOST_CHECK_THROW( meq::filamentHessianPsi( loopRadius, loopHeight, loopRadius, loopHeight, current, rr, rz, zz ),
 	                   std::invalid_argument );
 }
+
+/*
+ * THE THIRD DERIVATIVES ARE THE HESSIAN'S DERIVATIVES, AND HARMONIC'S
+ * (meq::filamentThirdPsi(), meq::coilThirdPsi()): against a fourth-order
+ * difference of the closed-form Hessian, as the second derivatives are held
+ * against the gradient's; each mixed derivative from both orders; and the
+ * derivatives of Delta* psi = 0, psi_RRR - psi_RR/R + psi_R/R^2 + psi_RZZ = 0
+ * and psi_RRZ - psi_RZ/R + psi_ZZZ = 0, to round-off. What the band's E''
+ * moves a node's grad| B | by where the conductors are subtracted.
+ */
+BOOST_AUTO_TEST_CASE( the_third_derivatives_are_the_hessians_and_harmonic )
+{
+	struct Point
+	{
+		double radius, z;
+	};
+	double const loopRadius = 0.5, loopHeight = 0.4, current = 3.0e5;
+	double worstDifference = 0.0, worstHarmonic = 0.0;
+	for ( Point const p : { Point{ 0.3, 0.1 }, Point{ 0.05, -0.2 }, Point{ 1.2, 0.7 }, Point{ 0.45, 0.42 } } )
+	{
+		double rrr = 0.0, rrz = 0.0, rzz = 0.0, zzz = 0.0;
+		meq::filamentThirdPsi( p.radius, p.z, loopRadius, loopHeight, current, rrr, rrz, rzz, zzz );
+		double const distance = std::hypot( p.radius - loopRadius, p.z - loopHeight );
+		double const h = 1.0e-3*std::min( distance, p.radius );
+		auto hessian = [ & ]( double radius, double z, int component )
+		{
+			double rr = 0.0, rz = 0.0, zz = 0.0;
+			meq::filamentHessianPsi( radius, z, loopRadius, loopHeight, current, rr, rz, zz );
+			return component == 0 ? rr : component == 1 ? rz : zz;
+		};
+		double const dRRR = fourthOrder( [ & ]( double r ) { return hessian( r, p.z, 0 ); }, p.radius, h );
+		double const dRRZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 0 ); }, p.z, h );
+		double const dRZR = fourthOrder( [ & ]( double r ) { return hessian( r, p.z, 1 ); }, p.radius, h );
+		double const dRZZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 1 ); }, p.z, h );
+		double const dZZR = fourthOrder( [ & ]( double r ) { return hessian( r, p.z, 2 ); }, p.radius, h );
+		double const dZZZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 2 ); }, p.z, h );
+		double const scale = std::abs( dRRR ) + std::abs( dRRZ ) + std::abs( dRZZ ) + std::abs( dZZZ );
+		double const difference = std::max( { std::abs( rrr - dRRR ), std::abs( rrz - dRRZ ), std::abs( rrz - dRZR ),
+		                                      std::abs( rzz - dRZZ ), std::abs( rzz - dZZR ),
+		                                      std::abs( zzz - dZZZ ) } )/scale;
+		double gR = 0.0, gZ = 0.0, rr = 0.0, rz = 0.0, zz = 0.0;
+		meq::filamentGradPsi( p.radius, p.z, loopRadius, loopHeight, current, gR, gZ );
+		meq::filamentHessianPsi( p.radius, p.z, loopRadius, loopHeight, current, rr, rz, zz );
+		double const r = p.radius;
+		double const inR = std::abs( rrr - rr/r + gR/( r*r ) + rzz )
+		                   /( std::abs( rrr ) + std::abs( rr/r ) + std::abs( gR/( r*r ) ) + std::abs( rzz ) );
+		double const inZ = std::abs( rrz - rz/r + zzz )/( std::abs( rrz ) + std::abs( rz/r ) + std::abs( zzz ) );
+		BOOST_TEST_MESSAGE( "filament at ( " << p.radius << ", " << p.z << " ): against the difference "
+		                    << difference << ", Delta*'s derivatives " << inR << ", " << inZ );
+		worstDifference = std::max( worstDifference, difference );
+		worstHarmonic = std::max( { worstHarmonic, inR, inZ } );
+	}
+	BOOST_TEST( worstDifference <= 1.0e-8 );
+	BOOST_TEST( worstHarmonic <= 1.0e3*std::numeric_limits<double>::epsilon() );
+
+	meq::Coil const coil( 0.6, -0.1, 0.05, 0.08, 2.0e5 );
+	for ( Point const p : { Point{ 0.3, 0.0 }, Point{ 0.6, 0.3 }, Point{ 0.9, -0.5 } } )
+	{
+		double rrr = 0.0, rrz = 0.0, rzz = 0.0, zzz = 0.0;
+		meq::coilThirdPsi( coil, p.radius, p.z, rrr, rrz, rzz, zzz );
+		double const h = 1.0e-4;
+		auto hessian = [ & ]( double radius, double z, int component )
+		{
+			double rr = 0.0, rz = 0.0, zz = 0.0;
+			meq::coilHessianPsi( coil, radius, z, rr, rz, zz );
+			return component == 0 ? rr : component == 1 ? rz : zz;
+		};
+		double const dRRR = fourthOrder( [ & ]( double r ) { return hessian( r, p.z, 0 ); }, p.radius, h );
+		double const dRRZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 0 ); }, p.z, h );
+		double const dRZZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 1 ); }, p.z, h );
+		double const dZZZ = fourthOrder( [ & ]( double z ) { return hessian( p.radius, z, 2 ); }, p.z, h );
+		double const scale = std::abs( dRRR ) + std::abs( dRRZ ) + std::abs( dRZZ ) + std::abs( dZZZ );
+		double const difference = std::max( { std::abs( rrr - dRRR ), std::abs( rrz - dRRZ ), std::abs( rzz - dRZZ ),
+		                                      std::abs( zzz - dZZZ ) } )/scale;
+		BOOST_TEST_MESSAGE( "coil at ( " << p.radius << ", " << p.z << " ): against the difference " << difference );
+		BOOST_TEST( difference <= 1.0e-8 );
+	}
+	double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+	BOOST_CHECK_THROW( meq::coilThirdPsi( coil, 0.6, -0.1, a, b, c, d ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::filamentThirdPsi( loopRadius, loopHeight, loopRadius, loopHeight, current, a, b, c, d ),
+	                   std::invalid_argument );
+}

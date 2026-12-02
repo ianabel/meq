@@ -322,6 +322,96 @@ namespace meq
 			hZZ = ( gammaZ*a + gamma*aPrime*mZ - deltaZ*b - delta*bPrime*mZ )/( 2.0*pi );
 		}
 
+		/// A value and its derivative along one direction: the Hessian
+		/// kernel carried forward to the third derivatives.
+		struct Forward
+		{
+			double v = 0.0, d = 0.0;
+		};
+		Forward operator+( Forward a, Forward b ) { return { a.v + b.v, a.d + b.d }; }
+		Forward operator-( Forward a, Forward b ) { return { a.v - b.v, a.d - b.d }; }
+		Forward operator*( Forward a, Forward b ) { return { a.v*b.v, a.d*b.v + a.v*b.d }; }
+		Forward operator*( double a, Forward b ) { return { a*b.v, a*b.d }; }
+		Forward operator/( Forward a, Forward b ) { return { a.v/b.v, ( a.d*b.v - a.v*b.d )/( b.v*b.v ) }; }
+		Forward squareRoot( Forward a )
+		{
+			double const r = std::sqrt( a.v );
+			return { r, 0.5*a.d/r };
+		}
+
+		/*
+		 * THE HESSIAN KERNEL'S DERIVATIVE along ( dR, dZ ) of the field point:
+		 * filamentHessianKernel()'s algebra carried forward, its functions of
+		 * m = k^2 by their own m-derivatives. With a = ( 1 - m/2 ) K - E and
+		 * b = E/m' - K, m' = 1 - m, and K' = ( E - m' K )/( 2 m m' ),
+		 * E' = ( E - K )/( 2 m ) (the Carlson forms rd/6 for the first two):
+		 *
+		 *   a'' = -K' + ( 1 - m/2 ) K'' - E'',
+		 *   b'' = E''/m' + 2 E'/m'^2 + 2 E/m'^3 - K'',
+		 *   E'' = ( E' - K' )/( 2 m ) - E'/m,
+		 *   K'' = [ ( E' + K - m' K' ) 2 m m' - ( E - m' K ) 2 ( m' - m ) ]/( 2 m m' )^2.
+		 */
+		void filamentThirdKernel( double radius, double z, double loopRadius, double loopHeight, double seedR,
+		                          double seedZ, double &hRR, double &hRZ, double &hZZ )
+		{
+			Forward const r{ radius, seedR }, zz{ z, seedZ };
+			double const loop = loopRadius;
+			Forward const dz = zz - Forward{ loopHeight, 0.0 };
+			Forward const sum = Forward{ loop, 0.0 } + r;
+			Forward const difference = Forward{ loop, 0.0 } - r;
+			Forward const dSquared = sum*sum + dz*dz;
+			Forward const d = squareRoot( dSquared );
+			Forward const m = ( 4.0*loop )*r/dSquared;
+			Forward const mcF = ( difference*difference + dz*dz )/dSquared;
+			double const mv = m.v, mc = mcF.v;
+			double const rf = boost::math::ellint_rf( 0.0, mc, 1.0, EllipticPolicy() );
+			double const rdA = boost::math::ellint_rd( 0.0, mc, 1.0, EllipticPolicy() );
+			double const rdB = boost::math::ellint_rd( 0.0, 1.0, mc, EllipticPolicy() );
+			double const bigK = rf, bigE = rf - mv*rdA/3.0;
+			double const kPrime = rdB/6.0, ePrime = -rdA/6.0;
+			double const ePrime2 = ( ePrime - kPrime )/( 2.0*mv ) - ePrime/mv;
+			double const numerator = bigE - mc*bigK, denominator = 2.0*mv*mc;
+			double const kPrime2 = ( ( ePrime + bigK - mc*kPrime )*denominator - numerator*2.0*( mc - mv ) )
+			                       /( denominator*denominator );
+			double const a = mv*( rdA/3.0 - rf/2.0 );
+			double const b = mv*( rf - rdA/3.0 )/mc;
+			double const aPrime = -bigK/2.0 + ( 1.0 - mv/2.0 )*kPrime - ePrime;
+			double const bPrime = ePrime/mc + bigE/( mc*mc ) - kPrime;
+			double const aPrime2 = -kPrime + ( 1.0 - mv/2.0 )*kPrime2 - ePrime2;
+			double const bPrime2 = ePrime2/mc + 2.0*ePrime/( mc*mc ) + 2.0*bigE/( mc*mc*mc ) - kPrime2;
+			Forward const fa{ a, aPrime*m.d }, fb{ b, bPrime*m.d };
+			Forward const faPrime{ aPrime, aPrime2*m.d }, fbPrime{ bPrime, bPrime2*m.d };
+
+			Forward const d2 = d*d, d3 = d2*d, d4 = d2*d2, d5 = d4*d;
+			Forward const n = Forward{ loop*loop, 0.0 } - r*r + dz*dz;
+			Forward const alpha = sum/d, beta = loop*n/d3, gamma = dz/d, delta = ( 2.0*loop )*r*dz/d3;
+			Forward const alphaR = dz*dz/d3, alphaZ = Forward{ 0.0, 0.0 } - sum*dz/d3;
+			Forward const betaR = loop*( Forward{ 0.0, 0.0 } - 2.0*r/d3 - 3.0*n*sum/d5 );
+			Forward const betaZ = loop*( 2.0*dz/d3 - 3.0*n*dz/d5 );
+			Forward const gammaZ = sum*sum/d3;
+			Forward const deltaZ = ( 2.0*loop )*r*( Forward{ 1.0, 0.0 }/d3 - 3.0*dz*dz/d5 );
+			Forward const mR = ( 4.0*loop )*n/d4, mZ = Forward{ 0.0, 0.0 } - ( 8.0*loop )*r*dz/d4;
+
+			double const twoPi = 2.0*pi;
+			hRR = ( alphaR*fa + alpha*faPrime*mR + betaR*fb + beta*fbPrime*mR ).d/twoPi;
+			hRZ = ( alphaZ*fa + alpha*faPrime*mZ + betaZ*fb + beta*fbPrime*mZ ).d/twoPi;
+			hZZ = ( gammaZ*fa + gamma*faPrime*mZ - deltaZ*fb - delta*fbPrime*mZ ).d/twoPi;
+		}
+
+		/// The third derivatives ( psi_RRR, psi_RRZ, psi_RZZ, psi_ZZZ ) of the
+		/// kernel, per unit current and mu0: the Hessian kernel's R- and
+		/// Z-derivatives, the mixed ones taken from the Z pass.
+		void filamentThirdKernelAll( double radius, double z, double loopRadius, double loopHeight, double out[ 4 ] )
+		{
+			double rrR = 0.0, rzR = 0.0, zzR = 0.0, rrZ = 0.0, rzZ = 0.0, zzZ = 0.0;
+			filamentThirdKernel( radius, z, loopRadius, loopHeight, 1.0, 0.0, rrR, rzR, zzR );
+			filamentThirdKernel( radius, z, loopRadius, loopHeight, 0.0, 1.0, rrZ, rzZ, zzZ );
+			out[ 0 ] = rrR;
+			out[ 1 ] = rrZ;
+			out[ 2 ] = rzZ;
+			out[ 3 ] = zzZ;
+		}
+
 		void requireFinite( double value, char const *what, char const *where )
 		{
 			if ( !std::isfinite( value ) )
@@ -800,8 +890,9 @@ namespace meq
 		/// outside the coil: the graded, panelled rule crossSectionGradient()
 		/// uses, the split points being the nearest point of the coil, where
 		/// the integrand is largest.
-		void crossSectionHessian( Coil const &coil, double radius, double z, int order, double &outRR,
-		                          double &outRZ, double &outZZ )
+		template<int N, typename Kernel>
+		void crossSectionSum( Coil const &coil, double radius, double z, int order, Kernel const &kernel,
+		                      double out[ N ] )
 		{
 			GaussRule const &rule = gaussRule( order );
 			double const lowRadius = coil.minRadius(), highRadius = coil.maxRadius();
@@ -822,7 +913,7 @@ namespace meq
 				zEdge[ 1 ] = zSplit;
 				zPanels = 2;
 			}
-			double totalRR = 0.0, totalRZ = 0.0, totalZZ = 0.0;
+			double total[ N ] = {};
 			for ( int pr = 0; pr < rPanels; ++pr )
 			{
 				double const radiusA = edgeRadius[ pr ], radiusB = edgeRadius[ pr + 1 ];
@@ -849,20 +940,33 @@ namespace meq
 							loopGeometry( radius, z, source, height, d, kSquared, complementary );
 							if ( !( complementary > 0.0 ) )
 								continue;
-							double hRR = 0.0, hRZ = 0.0, hZZ = 0.0;
-							filamentHessianKernel( radius, z, source, height, d, kSquared, complementary, hRR, hRZ,
-							                       hZZ );
+							double h[ N ] = {};
+							kernel( radius, z, source, height, d, kSquared, complementary, h );
 							double const weight = rWeight*zWeight;
-							totalRR += weight*hRR;
-							totalRZ += weight*hRZ;
-							totalZZ += weight*hZZ;
+							for ( int c = 0; c < N; ++c )
+								total[ c ] += weight*h[ c ];
 						}
 					}
 				}
 			}
-			outRR = totalRR;
-			outRZ = totalRZ;
-			outZZ = totalZZ;
+			for ( int c = 0; c < N; ++c )
+				out[ c ] = total[ c ];
+		}
+
+		void crossSectionHessian( Coil const &coil, double radius, double z, int order, double &outRR,
+		                          double &outRZ, double &outZZ )
+		{
+			double h[ 3 ] = {};
+			crossSectionSum<3>( coil, radius, z, order,
+				[]( double r, double zz, double source, double height, double d, double kSquared,
+				    double complementary, double *out )
+				{
+					filamentHessianKernel( r, zz, source, height, d, kSquared, complementary, out[ 0 ], out[ 1 ],
+					                       out[ 2 ] );
+				}, h );
+			outRR = h[ 0 ];
+			outRZ = h[ 1 ];
+			outZZ = h[ 2 ];
 		}
 	}
 
@@ -913,6 +1017,74 @@ namespace meq
 		psiRR = scale*hRR;
 		psiRZ = scale*hRZ;
 		psiZZ = scale*hZZ;
+	}
+
+	void filamentThirdPsi( double radius, double z, double loopRadius, double loopHeight, double current,
+	                       double &psiRRR, double &psiRRZ, double &psiRZZ, double &psiZZZ, double mu0 )
+	{
+		requireFinite( radius, "the field point radius", "meq::filamentThirdPsi" );
+		requireFinite( z, "the field point height", "meq::filamentThirdPsi" );
+		requireFinite( loopRadius, "the loop radius", "meq::filamentThirdPsi" );
+		requireFinite( loopHeight, "the loop height", "meq::filamentThirdPsi" );
+		requireFinite( current, "the current", "meq::filamentThirdPsi" );
+		requireFinite( mu0, "mu0", "meq::filamentThirdPsi" );
+		if ( !( loopRadius > 0.0 ) )
+			throw std::invalid_argument( "meq::filamentThirdPsi: the loop radius must be positive" );
+		if ( !( radius > 0.0 ) )
+			throw std::invalid_argument( "meq::filamentThirdPsi: the field point radius must be positive, and is "
+			                             + std::to_string( radius ) );
+		double d = 0.0, kSquared = 0.0, complementary = 0.0;
+		loopGeometry( radius, z, loopRadius, loopHeight, d, kSquared, complementary );
+		if ( !( complementary > 0.0 ) )
+			throw std::invalid_argument( "meq::filamentThirdPsi: the field point is ON the loop, where the "
+			                             "third derivatives are infinite" );
+		double h[ 4 ] = {};
+		filamentThirdKernelAll( radius, z, loopRadius, loopHeight, h );
+		psiRRR = mu0*current*h[ 0 ];
+		psiRRZ = mu0*current*h[ 1 ];
+		psiRZZ = mu0*current*h[ 2 ];
+		psiZZZ = mu0*current*h[ 3 ];
+	}
+
+	void filamentThirdPsi( CurrentFilament const &filament, double radius, double z, double &psiRRR,
+	                       double &psiRRZ, double &psiRZZ, double &psiZZZ, double mu0 )
+	{
+		filamentThirdPsi( radius, z, filament.radius(), filament.height(), filament.current(), psiRRR, psiRRZ,
+		                  psiRZZ, psiZZZ, mu0 );
+	}
+
+	void coilThirdPsi( Coil const &coil, double radius, double z, double &psiRRR, double &psiRRZ, double &psiRZZ,
+	                   double &psiZZZ, int order, double mu0 )
+	{
+		requireFinite( radius, "the field point radius", "meq::coilThirdPsi" );
+		requireFinite( z, "the field point height", "meq::coilThirdPsi" );
+		requireFinite( mu0, "mu0", "meq::coilThirdPsi" );
+		requireOrder( order, "meq::coilThirdPsi" );
+		if ( !( radius > 0.0 ) )
+			throw std::invalid_argument( "meq::coilThirdPsi: the field point radius must be positive, and is "
+			                             + std::to_string( radius ) );
+		if ( radius >= coil.minRadius() && radius <= coil.maxRadius() && z >= coil.zMin() && z <= coil.zMax() )
+		{
+			std::ostringstream message;
+			message << "meq::coilThirdPsi: ( R, z ) = ( " << radius << ", " << z
+			        << " ) is in or on the coil, where the kernel's third derivatives are not integrable";
+			throw std::invalid_argument( message.str() );
+		}
+		double h[ 4 ] = {};
+		crossSectionSum<4>( coil, radius, z, order,
+			[]( double r, double zz, double source, double height, double d, double kSquared, double complementary,
+			    double *out )
+			{
+				static_cast<void>( d );
+				static_cast<void>( kSquared );
+				static_cast<void>( complementary );
+				filamentThirdKernelAll( r, zz, source, height, out );
+			}, h );
+		double const scale = mu0*coil.currentDensity();
+		psiRRR = scale*h[ 0 ];
+		psiRRZ = scale*h[ 1 ];
+		psiRZZ = scale*h[ 2 ];
+		psiZZZ = scale*h[ 3 ];
 	}
 
 	Coil::Coil( double centreRIn, double centreZIn, double halfWidthIn,
@@ -1617,6 +1789,21 @@ namespace meq
 			psiRR += rr;
 			psiRZ += rz;
 			psiZZ += zz;
+		}
+	}
+
+	void CoilSet::thirdPsi( double radius, double z, double &psiRRR, double &psiRRZ, double &psiRZZ,
+	                        double &psiZZZ ) const
+	{
+		psiRRR = psiRRZ = psiRZZ = psiZZZ = 0.0;
+		for ( Coil const &one : coilList )
+		{
+			double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
+			coilThirdPsi( one, radius, z, a, b, c, d, quadratureOrderValue, permeability );
+			psiRRR += a;
+			psiRRZ += b;
+			psiRZZ += c;
+			psiZZZ += d;
 		}
 	}
 

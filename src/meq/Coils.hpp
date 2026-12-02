@@ -648,6 +648,26 @@ namespace meq
 	                     int order = defaultCoilQuadratureOrder,
 	                     double mu0 = vacuumPermeability );
 
+	/**
+	 * THE THIRD DERIVATIVES ( psi_RRR, psi_RRZ, psi_RZZ, psi_ZZZ ) of a
+	 * filament's psi at R > 0, off the loop: filamentHessianPsi()'s algebra
+	 * carried forward in R and in Z, its functions of k^2 by their own
+	 * derivatives in closed form. What the band's E'' moves a node's grad| B |
+	 * by where the conductors are subtracted (meq::ConductorField). Host-only.
+	 * @throws std::invalid_argument at R <= 0, on the loop, and as
+	 *         filamentHessianPsi() does.
+	 */
+	void filamentThirdPsi( double radius, double z, double loopRadius, double loopHeight, double current,
+	                       double &psiRRR, double &psiRRZ, double &psiRZZ, double &psiZZZ,
+	                       double mu0 = vacuumPermeability );
+
+	/// The same for a rectangular coil, at a point outside it: the
+	/// cross-section integral on coilHessianPsi()'s rule.
+	/// @throws std::invalid_argument as coilHessianPsi() does, and at R <= 0.
+	void coilThirdPsi( Coil const &coil, double radius, double z, double &psiRRR, double &psiRRZ,
+	                   double &psiRZZ, double &psiZZZ, int order = defaultCoilQuadratureOrder,
+	                   double mu0 = vacuumPermeability );
+
 	/// The HDG flux q = ( 1/R ) grad_bar( psi ) of one rectangular coil.
 	/// NaN on the axis in both components, for the reason filamentFlux() gives.
 	void coilFlux( Coil const &coil, double radius, double z,
@@ -851,6 +871,10 @@ namespace meq
 	void filamentHessianPsi( CurrentFilament const &filament, double radius, double z,
 	                         double &psiRR, double &psiRZ, double &psiZZ,
 	                         double mu0 = vacuumPermeability );
+
+	/// The third derivatives of a filament's psi. See the free function.
+	void filamentThirdPsi( CurrentFilament const &filament, double radius, double z, double &psiRRR,
+	                       double &psiRRZ, double &psiRZZ, double &psiZZZ, double mu0 = vacuumPermeability );
 
 	/// q = ( 1/R ) grad_bar( psi ) of a filament. NaN on the axis.
 	void filamentFlux( CurrentFilament const &filament, double radius, double z,
@@ -1061,6 +1085,10 @@ namespace meq
 			/// outside every coil (meq::coilHessianPsi()).
 			void hessianPsi( double radius, double z, double &psiRR, double &psiRZ,
 			                 double &psiZZ ) const;
+			/// ( psi_RRR, psi_RRZ, psi_RZZ, psi_ZZZ ) of the whole set, at a
+			/// point outside every coil (meq::coilThirdPsi()).
+			void thirdPsi( double radius, double z, double &psiRRR, double &psiRRZ, double &psiRZZ,
+			               double &psiZZZ ) const;
 
 			/// Gauss points per direction per panel for psi() and psiOf().
 			/// @throws std::invalid_argument outside
