@@ -27537,3 +27537,59 @@ by 16 to 42 times on gf1.
 - MEQ, gf1 at PlasmaSize 0.1, L0, k = 1, the case's Newton tolerance: a crawl,
   the residual 3.18e-4 to 3.17e-4 over iterations 28 to 30. A crawl is a
   defect, open.
+
+### M-602
+
+**MEQ AGAINST geq ON MIRRORS BY ACCURACY TIER, THE FULL RACE ON THE FAST
+MIRROR.** Main ca909ec (installed double; the cut rule from the target and its
+order ladder, the fused threaded source, M-598 to M-600), geq 3103721 with
+freegs4e 939a499. `tools/geq-benchmark/race_tiers.py`, each code through its own
+front end, all five cases, every timing the median of three takes, at 1, 4
+and 8 cores (taskset; 8 is every physical core). The measure is M-596's.
+`runs/race-tiers/results/results.json`; the provisional race (M-596) is kept in
+`runs/race-tiers-2026-11-29`. Published as the artifact
+https://claude.ai/artifact/Yb32jPfb5wpYx1RMwJ82Kh. The whole queue took 6.5 h.
+
+**1. The references.**
+
+| case | reference | its uncertainty | tiers resolved to | geq's two finest, extrapolated |
+|---|---|---|---|---|
+| vacuum | the filaments' closed form | exact | all | — |
+| skew | MEQ 0.025, L1, k = 4 | 6.8e-10 | 6.8e-9 | 2.1e-7 |
+| three | MEQ 0.025, L1, k = 4 | 3.9e-10 | 3.9e-9 | 1.6e-8 |
+| gf1 | MEQ 0.025, L1, k = 4 | 9.4e-7 | 9.4e-6 | 4.5e-6 |
+| aniso | MEQ 0.025, L1, k = 4 | 7.2e-8 | 7.2e-7 | 1.0e-5 |
+
+**2. Fastest wall clock to each tier, 4 cores, seconds (geq / MEQ).**
+
+| tier | vacuum | skew | three | gf1 | aniso |
+|---|---|---|---|---|---|
+| 1e-2 | 0.96 / 0.20 | 1.11 / 0.50 | 1.06 / 0.50 | 1.91 / 0.96 | 1.56 / 0.96 |
+| 1e-3 | 0.96 / 0.20 | 1.11 / 0.50 | 1.06 / 0.50 | 1.91 / 2.06 | 1.56 / 1.46 |
+| 1e-4 | 0.96 / 0.20 | 1.11 / 0.60 | 1.06 / 0.65 | 5.78 / 4.32 | 4.83 / 2.71 |
+| 1e-5 | 0.96 / 0.20 | 1.11 / 1.21 | 1.06 / 0.80 | none / 9.85 | none / 5.13 |
+| 1e-6 | 0.96 / 0.20 | 1.61 / 2.77 | 4.78 / 3.02 | unresolved | none / 18.1 |
+| 5e-7 | 0.96 / 0.20 | 4.68 / 4.02 | 25.0 / 3.02 | unresolved | unresolved |
+
+Of the 21 resolved plasma tiers (skew, three, gf1, aniso), the faster code:
+
+| cores | MEQ | geq | MEQ alone reaches |
+|---|---|---|---|
+| 1 | 6 | 12 | 3 |
+| 4 | 15 | 3 | 3 |
+| 8 | 17 | 1 | 3 |
+
+- geq leads at 4 cores on skew's 1e-5 and 1e-6 (its 65² and 129² grids reach
+  2.4e-6 and 8.0e-7 in about 1.1 and 1.6 s) and on gf1's 1e-3; at 8 cores only
+  on skew's 1e-6 (1.56 against 2.11 s).
+- On one core geq leads most tiers: its floor is its ~1 s start-up, and MEQ's
+  one-core times are 1.6 to 3.1 times its 4-core times.
+- MEQ alone reaches gf1's 1e-5 and aniso's 1e-5 and 1e-6: geq's finest
+  converged grid stops at 1.35e-5 (gf1) and its extrapolation at 1.0e-5 (aniso).
+- Against M-596's skew at 4 cores: 1e-3 1.06 → 0.50 s, 1e-5 4.27 → 1.21 s,
+  5e-7 14.5 → 4.02 s.
+
+**3. Did not converge.** geq at rtol 1e-9, Picard at its iteration cap: 513²
+and 1025² (skew, aniso), 1025² (three), 65² and 1025² (gf1). MEQ: gf1 at
+PlasmaSize 0.1, L0, k = 1, the case's Newton tolerance, a crawl (8.04e-4 to
+8.03e-4 over its last iterations), the defect M-596 recorded, still open.
