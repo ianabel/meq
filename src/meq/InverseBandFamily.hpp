@@ -21,7 +21,15 @@
  *                   inner label's line's, the caps int_0^R R^2 g'( R ) dR on a
  *                   polygon end z = g( R ), zero on a plane;
  *   dR/dV at s      ( R_psi + R_sigma dsigma/dpsi|_s )/V', sigma_0's motion
- *                   carried by dsigma/dpsi|_s;
+ *                   carried by dsigma/dpsi|_s; dZ/dV the same in Z;
+ *   dV'/dpsi        V''s integrand differentiated in psi under the same rule,
+ *                   R_psi | D | + R sign( D ) D_psi, X_psi-psi and X_psi-sigma
+ *                   the band's own: the psi-derivative of the V' served;
+ *   dL/dpsi, halves int ( X_sigma . X_psi-sigma )/| X_sigma | dsigma, and each
+ *                   half's L ( 1 -+ sigma_0 )/2 differentiated with sigma_0;
+ *   dB/dV at s      grad| B | . ( dR/dV, dZ/dV ) from a given field and its
+ *                   gradient (BandFamilyOptions::gradient), off the map's
+ *                   d ln B/dpsi at fixed s otherwise;
  *   R_max, R_min    along the line, by Newton on R_sigma = 0 from a sampling;
  *   the status      off B along the line, its floor the B interpolant's tail.
  *
@@ -64,6 +72,12 @@ namespace meq
 	using BandFamilyField = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
 	                                            std::vector<double> &bR, std::vector<double> &bZ )>;
 
+	/// q_h's gradient at each ( R, Z ) of a batch: d B_R/dR, d B_R/dZ,
+	/// d B_Z/dR, d B_Z/dZ.
+	using BandFamilyFieldGradient = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
+	                                                    std::vector<double> &bRR, std::vector<double> &bRZ,
+	                                                    std::vector<double> &bZR, std::vector<double> &bZZ )>;
+
 	/// What to read off. A zero is DERIVED, as each says.
 	struct BandFamilyOptions
 	{
@@ -91,6 +105,11 @@ namespace meq
 		/// whose psi-derivatives amplify the data's own round-off by about
 		/// N^2 (MEASUREMENTS.md M-585, M-591).
 		BandFamilyField field;
+		/// The field's gradient at points, batched: with a field, what B_j's
+		/// derivative across lines reads, dB_j = grad| B | . dX_j at fixed s
+		/// (MirrorFieldLine::dBdV). Without one beside a field, dBdV is left
+		/// empty; without a field, B and its derivative are the map's.
+		BandFamilyFieldGradient gradient;
 	};
 
 	/**
@@ -151,12 +170,6 @@ namespace meq
 		/// At the s nodes; the throats' R and B are the first and last.
 		std::vector<double> radius, z, field;
 	};
-
-	/// q_h's gradient at each ( R, Z ) of a batch: d B_R/dR, d B_R/dZ,
-	/// d B_Z/dR, d B_Z/dZ.
-	using BandFamilyFieldGradient = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
-	                                                    std::vector<double> &bRR, std::vector<double> &bRZ,
-	                                                    std::vector<double> &bZR, std::vector<double> &bZZ )>;
 
 	class InverseBandFamilyTangent
 	{

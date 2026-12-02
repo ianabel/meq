@@ -1106,7 +1106,9 @@ half's Chebyshev–Gauss–Lobatto nodes in `s`. Each half's `s` is its normalis
 arc length, so `dl_j = L_half w_j` reproduces the case's `dl` exactly. A fixed
 slot count needs `MirrorNodeCount` fixed for the run, never re-derived per
 equilibrium. The mirror ratios and the status code are derived or bits, not
-slots. SI.
+slots. SI. Beside them, what the mirror case reads as `x`-derivatives:
+`dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx`, and `dR_j_dx`, `dB_j_dx`
+at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**).
 
 **DM5. The coupled acceptance's working point — decided 2026-11-21: GF1 at a
 voltage where the loose loop converges.** Separately, at MC-5, the 400 kV stall

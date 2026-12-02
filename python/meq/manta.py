@@ -55,11 +55,18 @@ OUTPUT_POINTS_DEFAULT = 301
 #: lines frozen from them are the same doubles up to their own arithmetic.
 LINE_TOLERANCE = 1e-12
 
-#: DM4's per-line slots, by the names apply_response() and the snapshot use.
+#: DM4's per-line slots, by the names apply_response() and the snapshot use,
+#: and the line's x-derivatives the mirror case reads beside them (V''s and
+#: each half's length's).
 LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_throat_lower", "R_throat_upper",
-              "B_throat_lower", "B_throat_upper", "L_par_lower", "L_par_upper")
-#: DM4's per-node slots, each at every s node.
-NODE_SLOTS = ("R_j", "B_j")
+              "B_throat_lower", "B_throat_upper", "L_par_lower", "L_par_upper",
+              "dVprime_dx", "dL_par_lower_dx", "dL_par_upper_dx")
+#: DM4's per-node slots, each at every s node, and their x-derivatives at
+#: fixed s.
+NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
+#: The slots whose response apply_response() does not serve yet: G' dp has
+#: NaN in their rows (TODO, "The response of the line's x-derivatives").
+RESPONSE_OWED = ("dVprime_dx", "dL_par_lower_dx", "dL_par_upper_dx", "dR_j_dx", "dB_j_dx")
 
 
 def hermite_basis(knots, psi):
@@ -438,7 +445,13 @@ class MirrorCoupling:
 
     def table(self, per_line):
         """(slots, lines) from a dict of the per-line slots, the node slots
-        (lines, nodes), route A's outputs and the species' by name."""
+        (lines, nodes), route A's outputs and the species' by name. A slot of
+        RESPONSE_OWED that ``per_line`` does not carry is NaN."""
+        count = numpy.asarray(per_line["psi"]).size
+        per_line = dict(per_line)
+        for name in RESPONSE_OWED:
+            if name not in per_line:
+                per_line[name] = numpy.full((count, self.nodes) if name in NODE_SLOTS else count, numpy.nan)
         rows = [per_line[name] for name in LINE_SLOTS]
         rows += [per_line["omega"], per_line["domega_dx"]]
         rows += [per_line["n_hat"][s] for s in self.species_names()]
@@ -477,9 +490,15 @@ def _per_line(coupling, snapshot, lines, content):
     """The slots by name from the snapshot's lines and route A's outputs on
     them (Snapshot.lines() and its content lines)."""
     dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
+    # At fixed s, per unit V: d/dx = V' dpsi/dx d/dV.
+    per_v = (lines["V_prime"] * dpsi_dx)[:, None]
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
             "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_midplane_dpsi"] * dpsi_dx,
+            "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,
+            "dL_par_lower_dx": lines["dL_parallel_lower_dpsi"] * dpsi_dx,
+            "dL_par_upper_dx": lines["dL_parallel_upper_dpsi"] * dpsi_dx,
+            "dR_j_dx": lines["dR_dV"] * per_v, "dB_j_dx": lines["dB_dV"] * per_v,
             "R_throat_lower": lines["R"][:, 0], "R_throat_upper": lines["R"][:, -1],
             "B_throat_lower": lines["B"][:, 0], "B_throat_upper": lines["B"][:, -1],
             "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],

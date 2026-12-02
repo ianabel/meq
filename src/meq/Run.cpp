@@ -9367,46 +9367,8 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( m.solver->continuousFlux() );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
-	/*
-	 * q~'s GRADIENT AT THE READ POINTS: the element's own, of B = the
-	 * relabelled continuous flux, at each point's reference point (the Taylor step's,
-	 * past Gamma_h), and the conductors' in closed form
-	 * (meq::ConductorField::poloidalFieldGradient()).
-	 */
-	Impl *self = &m;
-	meq::BandFamilyFieldGradient const gradient =
-		[ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
-		                    std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
-		                    std::vector<double> &bZZ )
-	{
-		meq::GridSampler sampler( *self->solveMesh, radius, z );
-		if ( self->shape )
-		{
-			meq::BoundaryShape const *curve = self->shape.get();
-			sampler.extendOutward( 1.0,
-				[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
-				[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
-		}
-		double const outside = std::numeric_limits<double>::quiet_NaN();
-		sampler.sampleComponentGradient( *poloidal, 0, bRR, bRZ, outside );
-		sampler.sampleComponentGradient( *poloidal, 1, bZR, bZZ, outside );
-		if ( self->conductorField )
-			for ( int i = 0; i < sampler.nodesR(); ++i )
-			{
-				if ( !sampler.located( i, 0 ) )
-					continue;
-				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
-				self->conductorField->poloidalFieldGradient( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), rr, rz,
-				                                             zr, zz );
-				std::size_t const k = static_cast<std::size_t>( i );
-				bRR[ k ] += rr;
-				bRZ[ k ] += rz;
-				bZR[ k ] += zr;
-				bZZ[ k ] += zz;
-			}
-	};
 	m.familyTangent = std::make_shared<meq::InverseBandFamilyTangent const>( *band.problem, band.solution, family,
-	                                                                        band.ends, options, gradient );
+	                                                                        band.ends, options, options.gradient );
 	m.familyTangentBand = m.solvedBand;
 	return *m.familyTangent;
 }
@@ -10362,6 +10324,45 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	                                    std::vector<double> &bR, std::vector<double> &bZ )
 	{
 		sampleField( radius, z, *poloidal, true, bR, bZ );
+	};
+	/*
+	 * q~'s GRADIENT: the element's own, of B = the relabelled continuous
+	 * flux, at each point's reference point (the Taylor step's, past
+	 * Gamma_h), and the conductors' in closed form
+	 * (meq::ConductorField::poloidalFieldGradient()). B_j's derivative
+	 * across lines reads it at the nodes, and the family's tangent at its
+	 * read points.
+	 */
+	Impl *self = this;
+	options.gradient = [ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                       std::vector<double> &bRR, std::vector<double> &bRZ,
+	                                       std::vector<double> &bZR, std::vector<double> &bZZ )
+	{
+		meq::GridSampler sampler( *self->solveMesh, radius, z );
+		if ( self->shape )
+		{
+			meq::BoundaryShape const *curve = self->shape.get();
+			sampler.extendOutward( 1.0,
+				[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
+				[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
+		}
+		double const outside = std::numeric_limits<double>::quiet_NaN();
+		sampler.sampleComponentGradient( *poloidal, 0, bRR, bRZ, outside );
+		sampler.sampleComponentGradient( *poloidal, 1, bZR, bZZ, outside );
+		if ( self->conductorField )
+			for ( int i = 0; i < sampler.nodesR(); ++i )
+			{
+				if ( !sampler.located( i, 0 ) )
+					continue;
+				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
+				self->conductorField->poloidalFieldGradient( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), rr, rz,
+				                                             zr, zz );
+				std::size_t const k = static_cast<std::size_t>( i );
+				bRR[ k ] += rr;
+				bRZ[ k ] += rz;
+				bZR[ k ] += zr;
+				bZZ[ k ] += zz;
+			}
 	};
 	return options;
 }

@@ -292,7 +292,7 @@ def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
     together = adapter.response(coupling, answer, states, dp, points, weights, both)
     apart = adapter.response(coupling, answer, states, dp, points, weights, points)
     assert together.shape == (len(coupling.slot_names()), both.size)
-    assert numpy.array_equal(together[:, star.size:], apart)
+    assert numpy.array_equal(together[:, star.size:], apart, equal_nan=True)
 
 
 def direction_of(coupling, points):
@@ -523,3 +523,87 @@ def test_the_output_count_is_manta_s():
         with pytest.raises(ValueError, match="OutputPoints = 1"):
             adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
                                                                     "OutputPoints": 1}}), faces())
+
+
+#: The line's x-derivatives the band's polynomial in psi gives exactly, and
+#: the values they are of, by slot.
+X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
+
+
+def _lines_differenced(coupled, pairs, exact_slots):
+    """The x-derivatives in ``pairs`` ({derivative: value}) at three lines
+    against Richardson's extrapolation of the served values on neighbouring
+    lines at x -+ h/2, h, 2h and 4h of one session (one band, so the values
+    are one function of x), at matched s: each held to the ladder's spread
+    and the rungs' rounding, and beside them, for a slot not in
+    ``exact_slots``, MEQ's accuracy target of its scale. Prints each kind's
+    central differences' miss as h halves; returns the slots over."""
+    coupling, states, points, weights, answer, here = coupled
+    centres = numpy.array([0.23, 0.51, 0.77])
+    h = 1.0e-3
+    steps = numpy.array([0.5, 1.0, 2.0, 4.0])
+    extra = numpy.concatenate([centres[:, None] - h * steps[None, :], centres[:, None] + h * steps[None, :]],
+                              axis=1).ravel()
+    lined = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+    lined.open(numpy.concatenate([points, centres, extra]))
+    at = lined.solve(states, points, weights)
+    row = {name: k for k, name in enumerate(lined.slot_names())}
+    exact = at.geometry(centres)
+    eps = numpy.finfo(float).eps
+    differences = []
+    for step in steps:
+        plus, minus = at.geometry(centres + h * step), at.geometry(centres - h * step)
+        differences.append((plus - minus) / (2.0 * h * step))
+    size = numpy.max(numpy.abs(numpy.stack([at.geometry(centres + h * s) for s in numpy.concatenate([steps, -steps])])),
+                     axis=0)
+    fine = (4.0 * differences[0] - differences[1]) / 3.0
+    coarse = (4.0 * differences[1] - differences[2]) / 3.0
+    over, ladder = [], {}
+    for name, value in pairs.items():
+        d, v = row[name], row[value]
+        kind = name.rstrip("0123456789").rstrip("_")
+        scale = numpy.max(numpy.abs(exact[d]))
+        misses = [numpy.max(numpy.abs(diff[v] - exact[d])) / scale for diff in differences]
+        ladder[kind] = numpy.maximum(ladder.get(kind, numpy.zeros(len(steps))), misses)
+        spread = numpy.abs(fine[v] - coarse[v])
+        rounding = 16.0 * eps * numpy.max(size[v]) * 3.0 / h
+        limit = spread + rounding + (0.0 if name in exact_slots else TARGET * scale)
+        miss = numpy.abs(fine[v] - exact[d])
+        if numpy.any(miss > limit):
+            k = int(numpy.argmax(miss - limit))
+            over.append(f"{name} at x = {centres[k]}: {miss[k] / scale:.3e} of its scale, bound {limit[k] / scale:.3e}")
+    for kind, misses in ladder.items():
+        print(f"  {kind}: central differences at h/2, h, 2h, 4h miss by " + ", ".join(f"{m:.2e}" for m in misses))
+    return over
+
+
+def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(coupled):
+    """dVprime_dx and dL_par_*_dx are the band's own psi-derivatives under V''s
+    and L's rule: the served values' derivatives, to the ladder's spread and
+    rounding, the central differences falling at their order as h halves."""
+    over = _lines_differenced(coupled, X_DERIVATIVES, tuple(X_DERIVATIVES))
+    assert not over, "an x-derivative is not its served values differenced: " + "; ".join(over)
+
+
+def test_the_nodes_x_derivatives_are_the_lines_differenced(coupled):
+    """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
+    fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
+    spread and rounding. B_j kinks where a node's read point crosses an
+    element face (M-593), which the spread carries.
+
+    RED (MEASUREMENTS.md M-605, TODO): the nodes' motion is q~'s (dR/dV from
+    the field, M-591) and the values the band's map; on GF1 at k = 3 the two
+    part by 6e-5 of dR_j_dx's scale, and dZ's tangential part by 7e-3 of its,
+    which dB_j_dx = grad| B | . ( dR, dZ ) carries. What fixes it is a
+    decision put to the user: (a) keep q~'s motion and its gap; (b) the
+    map's own x-derivatives, exact to the served values in double, at
+    single's N^2 amplification (M-591); (c) the normal part from q~ and the
+    tangential from the map."""
+    pairs = {}
+    for j in range(NODES):
+        pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
+        pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
+    over = _lines_differenced(coupled, pairs, ())
+    assert not over, ("the nodes' x-derivatives are q~'s motion and not the served values' (M-605): decide between "
+                      "(a) q~'s motion, (b) the map's x-derivatives and (c) q~'s normal part with the map's tangential "
+                      "one -- " + "; ".join(over[:6]))

@@ -1298,12 +1298,37 @@ PYBIND11_MODULE( _meq, m )
 		          for ( meq::MirrorFieldLine const &line : family.lines )
 		              slope.push_back( line.rMidplanePrime );
 		          out[ "dR_midplane_dpsi" ] = numbers( slope, { count } );
+		          // The lines' derivatives across lines (MirrorFieldLine), each
+		          // DM1's x-derivative times dpsi/dx; the band's family fills them.
+		          std::vector<double> vPrimePrime, lowerPrime, upperPrime, dZdV, dBdV;
+		          bool across = true;
+		          for ( meq::MirrorFieldLine const &line : family.lines )
+		          {
+		              vPrimePrime.push_back( line.vPrimePrime );
+		              lowerPrime.push_back( line.lengthLowerPrime );
+		              upperPrime.push_back( line.lengthUpperPrime );
+		              across = across && line.dZdV.size() == static_cast<std::size_t>( nodes )
+		                       && line.dBdV.size() == static_cast<std::size_t>( nodes );
+		              dZdV.insert( dZdV.end(), line.dZdV.begin(), line.dZdV.end() );
+		              dBdV.insert( dBdV.end(), line.dBdV.begin(), line.dBdV.end() );
+		          }
+		          if ( across )
+		          {
+		              out[ "dV_prime_dpsi" ] = numbers( vPrimePrime, { count } );
+		              out[ "dL_parallel_lower_dpsi" ] = numbers( lowerPrime, { count } );
+		              out[ "dL_parallel_upper_dpsi" ] = numbers( upperPrime, { count } );
+		              out[ "dZ_dV" ] = numbers( dZdV, { count, nodes } );
+		              out[ "dB_dV" ] = numbers( dBdV, { count, nodes } );
+		          }
 		          return out;
 		      },
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
 		      "B and dR_dV shaped (lines, s), and s; beside them dR_midplane_dpsi, "
-		      "R_midplane's psi-derivative, shaped (lines,). No interpolation: the lines are "
+		      "R_midplane's psi-derivative, shaped (lines,), and the lines' other "
+		      "derivatives across lines: dV_prime_dpsi, dL_parallel_lower_dpsi and "
+		      "dL_parallel_upper_dpsi (lines,), and dZ_dV and dB_dV at fixed s, as "
+		      "dR_dV is, (lines, s). No interpolation: the lines are "
 		      "at the psi_n the session was given (mirror_lines), or the ones its "
 		      "first state decided. With `output`, the same at the values-only lines "
 		      "(output_lines), extracted at the same counts and never differentiated.",

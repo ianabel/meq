@@ -164,6 +164,22 @@ namespace meq
 		std::vector<double> z;
 		std::vector<double> field;
 		std::vector<double> dRdV;
+
+		/*
+		 * THE LINE'S DERIVATIVES ACROSS LINES, which MaNTA's mirror case reads
+		 * as x-derivatives (each times dpsi/dx; dV' a ψ-derivative, the nodes'
+		 * per unit V, as dR/dV is). The band's family fills them
+		 * (meq::inverseBandFamily()); the traced extraction leaves the scalars
+		 * zero and the arrays empty.
+		 */
+		/// dV'/dpsi, m^3 rad^2/Wb^2: V''s own integrand differentiated in psi.
+		double vPrimePrime = 0.0;
+		/// dL_lower/dpsi and dL_upper/dpsi, m rad/Wb.
+		double lengthLowerPrime = 0.0;
+		double lengthUpperPrime = 0.0;
+		/// At the s nodes, at fixed s: dZ/dV, dR/dV's companion, and dB/dV.
+		std::vector<double> dZdV;
+		std::vector<double> dBdV;
 	};
 
 	/// A quantity of a line, for MirrorGeometry::at().
