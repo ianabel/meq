@@ -27624,3 +27624,57 @@ resolved three times (2 Newton steps, then 0); the extraction is
 - The output-only lines' values are the extraction at their labels. A session
   holding the same labels as physics lines gives the same bits
   (`test_the_output_points_are_served_for_their_values_only`).
+
+### M-604
+
+**MaNTA'S STALLED GF1 RESOLVE: THE BORDERED NEWTON'S GLOBALISATION, NOT ITS
+JACOBIAN OR THE MESH.** manta/adapter, double, OMP 8. mirror-physics
+feat/meq-coupling's `tools/route_a_gate.py` (9ea85cb), run from MEQ's adapter
+build: GF1 two-species (e, D) at k = 3, the electrode at R = 0.051344 m and the
+limiter at 0.312874 m, PlasmaSize 0.02 (15831 elements), MaNTA's 8 cells at
+k = 3, its initial GF1 contents. The session opens on the file's tables and
+resolves to MaNTA's inputs.
+
+**1. The failure, reproduced to every printed digit of MaNTA's log.** The
+residual is 2.06e-3 at the start and 0.179 of it after 9 iterations. The
+10th residual meets 20 elements cut by both labels, and the solve stops.
+
+**2. The step table** (`Session(profile=True)`):
+- Iterations 0–2 take full steps.
+- From iteration 4 on, every step is cut back to between 1/16 and 1/1024 of
+  the Newton step (damping 3.1e-2, 6.3e-2, 7.8e-3, 9.8e-4, 2.0e-3).
+- The rejected trials throw at `maxBoltzmannExponent`: the electrons'
+  exponent is 357 to 1275 at R ≈ 0.31, Ψ ≈ 0.004 to 0.04, the outer label.
+  Other trials give an overflowing merit (2e125, 5e98).
+- Consecutive residuals are collinear (cos 0.96 to 0.999), and the direction's
+  norm grows from 3.3 to 89–100.
+- The 20 doubly cut elements are centred at R = 0.294 to 0.310, z ≈ 0: on the
+  midplane at the outer label, not at the throat. The iterate's ψ_inner
+  contour has moved out to the outer label.
+
+**3. A continuation reaches MaNTA's inputs.** Linear in MaNTA's variables,
+from the table state's own inputs at the nodes to MaNTA's, at
+λ = 0, 0.25, 0.5, 0.75, 1:
+
+| λ | Newton steps | first residual | pair orders |
+|---|---|---|---|
+| 0 | 3 | 5.4e-6 | 1.96 |
+| 0.25 | 5 | 3.0e-4 | 2.25, 1.22, 1.78 |
+| 0.5 | 4 | 3.4e-4 | 2.58, 2.11 |
+| 0.75 | 5 | 4.6e-4 | 2.06, 2.19, 2.17 |
+| 1 | 5 | 7.2e-4 | 1.50, 2.49, 2.22 |
+
+Every step of every stage is full (damping 1, Armijo accepted), down to
+1e-16. MaNTA's inputs lie far from the table state's: contents ×0.55 to 2.8,
+W_i ×1.1 to 8.9, W_e ×1.1 to 10.6, L ×2 to 15, and T at the band's edges 500 eV
+against the files' 133 to 221 eV.
+
+**4. What this settles.**
+- The Newton direction is exact, and a root exists at MaNTA's inputs, with no
+  doubly cut element there.
+- The stall is the line search's on a residual exponential in the potential.
+  The full step from the table state overflows the electrons' Boltzmann
+  exponent at the outer label, and Armijo halving crawls into an unphysical
+  iterate.
+- The doubly cut refusal needs neither the mesh nor `[adaptivity]`.
+- The crawl is a defect (TODO). Its fix is the user's choice.
