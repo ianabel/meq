@@ -1399,9 +1399,9 @@ PYBIND11_MODULE( _meq, m )
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
-		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
 		          options.configPath = path;
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
@@ -1413,9 +1413,11 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
-		      py::arg( "band_sigma_domains" ) = 0,
+		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
 		      "Read a configuration, set the run up and solve it, as "
-		      "meq.Equilibrium(path).solve() does. `profiles` as Equilibrium's. "
+		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
+		      "Equilibrium's: `profile` prints the bordered Newton's step table "
+		      "after each solve and resolve, a failed one's included. "
 		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
 		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
@@ -1425,9 +1427,10 @@ PYBIND11_MODULE( _meq, m )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
-		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
+		          bool profile )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
 		          options.configPath = name;
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
@@ -1442,6 +1445,7 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
 		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
+		      py::arg( "profile" ) = false,
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
 		                     py::object const &angularMomentum, py::object const &warm )
