@@ -1358,6 +1358,20 @@ PYBIND11_MODULE( _meq, m )
 		      "A content-driven session's ion midplane densities N_s by species: ( Psi, "
 		      "N_s, dN_s/dPsi ) at the Hermite knots the content rows solved for, "
 		      "in m^-3. Empty off a content-driven session." )
+		.def_property_readonly( "delivered_temperatures", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->deliveredTemperatures )
+		              out[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          return out;
+		      },
+		      "Each species' temperature by name on lines()'s lines, J: the "
+		      "source's own profile at each line's label, what the state was "
+		      "solved at. Any rotating box's; empty elsewhere." )
+		.def_property_readonly( "longest_crawl", []( Snapshot const &s ) { return s.held->longestCrawl; },
+		      "The longest run of Newton steps damped below 1/64 among the solves "
+		      "that produced this state: zero where the Newton never crawled." )
 		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
 		      {
 		          py::dict out;

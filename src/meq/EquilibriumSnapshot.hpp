@@ -174,10 +174,20 @@ namespace meq
 		/// Ntilde. Any rotating box's, a table state's included, so a
 		/// transport code can read the contents a state holds.
 		std::vector<double> deliveredAngularMomentum;
+		/// EACH SPECIES' TEMPERATURE ON mirror's LINES, by name, J: the
+		/// source's own profile at each line's label, what the state was
+		/// solved at -- the file's tables at a table state, the transport
+		/// code's at a content-driven one. Beside deliveredContents, so a
+		/// transport code can state a state's inputs in its own variables.
+		std::map<std::string, std::vector<double>> deliveredTemperatures;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.
 		int newtonIterations = 0;
+		/// The longest run of crawls -- Newton steps damped below 1/64 --
+		/// among the solves that produced it: zero for a Newton that never
+		/// crawled (GradShafranovSolver::longestCrawl()).
+		int longestCrawl = 0;
 
 		/// The flux-surface family at the run's [output] FluxSurfaceCount,
 		/// FluxAngleCount and cuts, which is where its geometry is read: null

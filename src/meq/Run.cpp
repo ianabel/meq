@@ -1842,6 +1842,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		}
 	}
 	out->newtonIterations = solver->newtonIterations();
+	out->longestCrawl = answerCrawl;
 	return out;
 }
 
@@ -1899,6 +1900,12 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		}
 		return 2.0*M_PI*span*integral;
 	};
+	for ( std::size_t s = 0; s < species; ++s )
+	{
+		std::vector<double> &out = snapshot.deliveredTemperatures[ named[ s ].name ];
+		for ( meq::MirrorFieldLine const &line : family.lines )
+			out.push_back( ( *speciesData[ s ].temperature )( 1.0 - line.normalisedFlux ) );
+	}
 	for ( std::size_t s = 0; s < species; ++s )
 	{
 		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];

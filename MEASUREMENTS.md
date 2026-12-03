@@ -27678,3 +27678,53 @@ against the files' 133 to 221 eV.
   iterate.
 - The doubly cut refusal needs neither the mesh nor `[adaptivity]`.
 - The crawl is a defect (TODO). Its fix is the user's choice.
+
+### M-605
+
+**WHAT ONE CONTINUATION STAGE OF MaNTA's GF1 COSTS, AND THE CONTINUATION
+THAT REACHES IT.** manta/adapter, double, OMP 8, MKL 1, at a load of 10 to 13
+from other jobs, so every wall is inflated. M-604's case: MaNTA's GF1 at
+`[mesh.generate] PlasmaSize` 0.02 and k = 3, its 8 cells at k = 3, with 41
+physics lines and 296 output-only lines.
+
+**1. The mesh.** 15831 elements at k = 3, 158310 potential nodes, 2998 plasma
+elements and 690 on the plasma boundary. M-602's GF1 at 1e-4 ran PlasmaSize
+0.05 at k = 2, 3295 elements and 14988 unknowns, so this case has 4.8 times
+the elements and about 10 times the unknowns. The electrode at 0.0513 m
+leaves the mesh as it is, since the generator's plasma box is R in [0, 0.75]
+whatever the labels.
+
+**2. One stage, λ 0 → 0.25, 85 s.**
+- **The resolve: 73 s, 5 Newton steps.** The leg table, from the run before
+  at 64.2 s and 5.31 cores:
+
+  | leg | wall | cores |
+  |---|---|---|
+  | other (remainder) | 46.2 s, of which 14.9 s the content rows' preparation | 5.28 |
+  | content refresh, 18 calls | 16.0 s | 7.78 |
+  | NPC reduce+recover | 3.9 s | 6.70 |
+  | trace backsolve, 515 calls | 3.8 s | 1.00 |
+  | border assembly | 3.5 s | 7.67 |
+  | residual | 2.8 s | 7.84 |
+  | gradient | 1.7 s | 7.82 |
+  | trace factorisation | 1.6 s | 1.31 |
+
+- **The snapshot's extraction: 11.9 s.** From temporary timers; their
+  cores come from the process's CPU, which threads spinning while idle may
+  inflate:
+  - the band solve and postProcess: 8.6 s at 7.4 cores, and 13.8 s at 6.3
+    at λ = 0;
+  - inverseBandFamily's per-line loop: 0.22 s for the 41 lines and 2.0 s for
+    the 296, at 1.04 to 1.43 cores;
+  - bandFamily's residual check: 0.01 to 0.14 s;
+  - deliverContents: 0.02 to 0.03 s.
+- **Π and the Answer tables:** under 0.01 s.
+
+**3. The continuation** (`MirrorCoupling.continue_to()`), on the same case at
+PlasmaSize 0.05 (`tests/data/mirror-manta-gf1.toml` with MaNTA's initial state,
+`manta-gf1-initial.dat`):
+- The whole way in one resolve converged only by crawling: 23 Newton steps,
+  4 of them damped below 1/64. That stage is rejected and halved.
+- λ = 0.5 then took 7 steps and λ = 1 took 5, neither crawling.
+- Resolved again at MaNTA's inputs from the answer, the state moves by
+  7.9e-13 in one step.

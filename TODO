@@ -3513,29 +3513,31 @@ race's full re-run (M-596 is provisional).
 
 
 ================================================================================
-MC-8: a resolve from the file's tables to MaNTA's GF1 state crawls and stops
-Raised 2026-12-02, on manta/adapter (MEASUREMENTS.md M-604). A defect: a crawl.
+The bordered Newton's step is not limited in the potential: owed, the proper fix
+for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
+Raised 2026-12-02, on manta/adapter; the user's option (c).
 ================================================================================
 
-  MaNTA's first coupled Solve on GF1 (two species, electrode 0.051344 m,
-  limiter 0.312874 m, its initial contents) resolves the session from the
-  file's tables to MaNTA's inputs. The bordered Newton crawls (0.18 of its
-  first residual after 9 iterations, steps cut to 1/16 to 1/1024) and stops
-  when an iterate meets 20 doubly cut elements at the outer label.
-  - The Jacobian is exact: a continuation in the inputs (lambda = 0, 0.25,
-    0.5, 0.75, 1) converges quadratically with full steps at every stage,
-    lambda = 1 included.
-  - The stall is the line search's: the full step overflows the electrons'
-    Boltzmann exponent at the outer label (357 to 1275 at the cap), and
-    halving walks a collinear crawl.
-  - The doubly cut elements are the wandering iterate's, never the root's:
-    not a mesh or [adaptivity] matter.
-  WHICH FIX is the user's choice, put to them on 2026-12-02: (a) the
-  adapter's first Solve continues from the session's opening state to
-  MaNTA's inputs; (b) the same inside Session.resolve as a retry; (c) a
-  Newton step limited in the potential, each node's exponent moving by
-  O( 1 ) at most; (d) the adapter opens its session at MaNTA's first
-  state's temperatures.
+  A resolve from the file's tables to MaNTA's GF1 state (two species,
+  electrode 0.051344 m, limiter 0.312874 m, its initial contents) crawls:
+  the full Newton step overflows the electrons' Boltzmann exponent at the
+  outer label (357 to 1275 at the cap), and Armijo halving walks a
+  collinear crawl to 0.18 of the first residual, then into doubly cut
+  elements at the outer label. The Jacobian is exact: a continuation in
+  the inputs converges quadratically with full steps at every stage.
 
-  Closes: route_a_gate.py's resolve converges from MaNTA's GF1 initial state
-  with no crawl in its step table, and a test drives the same jump.
+  meq.manta's first Solve now reaches such a state by continuation
+  (MirrorCoupling.continue_to(), the user's option (a)): a workaround in
+  the adapter, outside the solver, and an outer loop of resolves.
+
+  WHAT IS OWED. The step limited inside the one Newton loop, the way
+  device simulators limit a Boltzmann update: each node's exponent moved
+  by O( 1 ) at most a step, so a step that would overflow is shortened in
+  the potential before the line search sees it. Measured on GF1 against
+  MaNTA's initial state (tests/data/mirror-manta-gf1.toml,
+  manta-gf1-initial.dat): the resolve from the tables converges in one
+  Newton loop with no crawl, and the content-driven GF1 cases' steps and
+  rates unchanged.
+
+  Closes: that resolve converges with no crawl in its step table, and the
+  adapter's continuation takes one stage on it.

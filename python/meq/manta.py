@@ -40,7 +40,7 @@ import tomllib
 
 import numpy
 
-from ._meq import BandTable, Session, Table, content_moments
+from ._meq import BandTable, Session, SolveError, Table, content_moments
 
 #: meq::mirrorBandEdgeDefault (src/meq/MirrorGeometry.hpp).
 BAND_EDGE_DEFAULT = 0.08
@@ -50,6 +50,11 @@ DEGREE_DEFAULT = 3
 
 #: MaNTA's [configuration] OutputPoints default (ConfigSchema.cpp).
 OUTPUT_POINTS_DEFAULT = 301
+
+#: The first Solve's continuation (MirrorCoupling.continue_to()): the
+#: smallest step in its parameter before it refuses, six halvings of the
+#: whole way; [MEQEquilibrium] ContinuationMinimumStep.
+CONTINUATION_MINIMUM_STEP_DEFAULT = 2.0**-6
 
 #: How near a point is to a line to be read there: MaNTA's points and the
 #: lines frozen from them are the same doubles up to their own arithmetic.
@@ -143,7 +148,9 @@ class MirrorCoupling:
       into MEQ's SI, 1 by default;
     * ``MirrorBandEdge`` (alpha, MEQ's default), ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
-      sets one, else required here).
+      sets one, else required here);
+    * ``ContinuationMinimumStep`` -- the first Solve's continuation's
+      smallest step (continue_to()), 2^-6 by default.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -196,6 +203,11 @@ class MirrorCoupling:
         self.content_scale = float(get("ContentScale", 1.0))
         self.energy_scale = float(get("EnergyScale", 1.0))
         self.momentum_scale = float(get("MomentumScale", 1.0))
+        self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
+        if not 0.0 < self.minimum_step <= 1.0:
+            raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
+                             "continuation's smallest step is in ( 0, 1 ]")
+        self.stages = []
         self.faces = numpy.asarray(faces, dtype=float)
         if self.faces.ndim != 1 or self.faces.size < 2 or numpy.any(numpy.diff(self.faces) <= 0.0):
             raise ValueError("meq.manta: the faces are increasing, at least two")
@@ -378,13 +390,89 @@ class MirrorCoupling:
                                          output_lines=list(self.psi_n(self.output_x)))
 
     def solve(self, states, points, weights, warm=None):
-        """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``."""
+        """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
+        the first, by continuation from the session's opening state
+        (continue_to())."""
+        species, momentum = self.inputs(states, points, weights)
         if self.session is None:
             self.open(points)
-        species, momentum = self.inputs(states, points, weights)
-        self.session.resolve(species=species, angular_momentum=momentum,
-                             warm=None if warm is None else warm.snapshot)
+            self.continue_to(states, points, weights)
+        else:
+            self.session.resolve(species=species, angular_momentum=momentum,
+                                 warm=None if warm is None else warm.snapshot)
         return Answer(self, self.session.snapshot(), species, momentum)
+
+    def opening_variables(self, snapshot, points, states):
+        """The state ``snapshot`` holds in MaNTA's variables at ``points``:
+        each ion's content and L per unit x the state delivers on the
+        points' lines, and the energies W = ( 3/2 ) T N from its
+        temperatures there (one T_i, the ions' content-weighted mean, as
+        inputs() reads it back). MaNTA's other columns as ``states`` has
+        them."""
+        index = self.line_index(points)
+        scale = 1.0 - 2.0 * self.alpha
+        delivered = snapshot.delivered_contents
+        temperature = snapshot.delivered_temperatures
+        out = numpy.array(states["Variable"], dtype=float)
+        contents = {name: scale * numpy.asarray(delivered[name])[index] for name in self.ions}
+        for name in self.ions:
+            out[:, self.columns[name]] = contents[name] / self.content_scale
+        out[:, self.ion_energy] = 1.5 * sum(numpy.asarray(temperature[name])[index] * contents[name]
+                                            for name in self.ions) / self.energy_scale
+        out[:, self.electron_energy] = (1.5 * numpy.asarray(temperature[self.electron])[index]
+                                        * sum(self.charges[name] * contents[name] for name in self.ions)
+                                        / self.energy_scale)
+        out[:, self.momentum] = scale * numpy.asarray(snapshot.delivered_angular_momentum)[index] / self.momentum_scale
+        return out
+
+    def continue_to(self, states, points, weights):
+        """THE FIRST SOLVE, BY CONTINUATION from the session's opening state
+        (its configuration's tables) to MaNTA's state, linear in MaNTA's
+        variables: stage lambda resolves at ( 1 - lambda ) v_0 + lambda v,
+        v_0 the opening state's own (opening_variables(), read only once a
+        stage short of MaNTA's state is needed), warm from the last stage
+        reached. The whole way is tried first; a stage the
+        bordered Newton refuses, or reaches only by crawling (a step damped
+        below 1/64, Snapshot.longest_crawl), is halved and tried again from
+        the last stage reached, and the step doubles again after a stage
+        that converges cleanly. Below ``ContinuationMinimumStep`` the solve
+        is refused, naming where it stopped. The last stage is MaNTA's own
+        inputs, bit for bit. Why: a full Newton step from the tables to a
+        state far from them can overflow the Boltzmann exponents near a
+        label, where the line search crawls (MEASUREMENTS.md M-604).
+        ``stages`` records each stage reached, ( lambda, Newton steps ), and
+        each refused, ( lambda, why )."""
+        held = self.session.snapshot()
+        opening, start = held, None
+        target = numpy.asarray(states["Variable"], dtype=float)
+        self.stages = []
+        reached, step = 0.0, 1.0
+        while reached < 1.0:
+            to = 1.0 if step >= 1.0 - reached else reached + step
+            if to < 1.0 and start is None:
+                start = self.opening_variables(opening, points, states)
+            moved = states if to == 1.0 else {"Variable": (1.0 - to) * start + to * target}
+            species, momentum = self.inputs(moved, points, weights)
+            why = None
+            try:
+                self.session.resolve(species=species, angular_momentum=momentum, warm=held)
+                got = self.session.snapshot()
+                if got.longest_crawl > 0:
+                    why = f"crawled ({got.longest_crawl} steps damped below 1/64)"
+            except SolveError as failure:
+                why = f"refused ({str(failure).splitlines()[0]})"
+            if why is None:
+                held, reached = got, to
+                self.stages.append((to, got.newton_iterations))
+                step = min(2.0 * step, 1.0)
+                continue
+            self.stages.append((to, why))
+            step /= 2.0
+            if step < self.minimum_step:
+                raise SolveError(f"meq.manta: the first Solve's continuation from the session's opening state to "
+                                 f"MaNTA's inputs stopped at lambda = {reached}: the stage to lambda = {to} {why}, and "
+                                 f"a smaller step is below [MEQEquilibrium] ContinuationMinimumStep = "
+                                 f"{self.minimum_step}")
 
     # ---- the geometry ----------------------------------------------------
     def slot_names(self):

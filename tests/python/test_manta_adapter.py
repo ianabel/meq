@@ -22,6 +22,12 @@ temperatures. Asserted:
 - Pi' against central differences of Pi;
 - applyResponse against Richardson's extrapolation of the adapter's solves;
 - a content that is not positive is refused by name;
+- MaNTA's output points are served for their values only, the same bits as
+  physics lines at the same labels, and a response there is refused;
+- MaNTA's first GF1 Solve from its initial state (mirror-manta-gf1.toml,
+  manta-gf1-initial.dat) is reached by continuation from the tables, the
+  whole way in one stage crawling; a continuation that cannot step is
+  refused by name;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
 In this process, which imports meq first (meq/__init__.py).
@@ -523,3 +529,80 @@ def test_the_output_count_is_manta_s():
         with pytest.raises(ValueError, match="OutputPoints = 1"):
             adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
                                                                     "OutputPoints": 1}}), faces())
+
+
+#: MaNTA's GF1 (tests/data/mirror-manta-gf1.toml) and its initial state at its
+#: basis nodes (manta-gf1-initial.dat): the first Solve whose resolve from the
+#: tables crawls (MEASUREMENTS.md M-604).
+MANTA_GF1 = FIXTURES / "mirror-manta-gf1.toml"
+MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": "electron",
+                   "Charges": {"deuterium": 1.0}, "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3,
+                   "AngularMomentum": 1, "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
+                   "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65, "MirrorBandEdge": 0.08}
+
+
+def test_manta_s_first_gf1_solve_continues_from_the_tables():
+    """MaNTA's first Solve on its GF1 from its initial state: the whole way
+    from the configuration's tables in one resolve crawls or is refused, so
+    the adapter continues, halving the stage that does, and reaches MaNTA's
+    inputs themselves with no stage crawling."""
+    rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
+    points, weights = rows[:, 0], rows[:, 1]
+    states = {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    mesh = fresh("manta-gf1/mesh")
+    assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
+    here = fresh("manta-gf1/run")
+    for one in mesh.iterdir():
+        if one.suffix in (".msh", ".meq-mesh"):
+            shutil.copy(one, here / one.name)
+    old = os.getcwd()
+    os.chdir(here)
+    try:
+        coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": 3}, "MEQEquilibrium": MANTA_GF1_TABLE},
+                                         numpy.linspace(0.0, 1.0, 9), mesh_ready=True)
+        answer = coupling.solve(states, points, weights)
+        print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
+        refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
+        assert refused and refused[0][0] == 1.0, "the whole way in one stage was not refused"
+        assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
+        assert answer.snapshot.longest_crawl == 0
+        # Its inputs are MaNTA's own: resolved at them again from the answer,
+        # the state moves by the Newton's own tolerance, in at most one step.
+        coupling.session.resolve(species=answer.species, angular_momentum=answer.momentum)
+        again = coupling.session.snapshot()
+        gap = numpy.max(numpy.abs(again.state - answer.snapshot.state)) / numpy.max(numpy.abs(answer.snapshot.state))
+        print(f"  resolved again at MaNTA's inputs: {again.newton_iterations} Newton steps, the state moved {gap:.3e}")
+        assert again.newton_iterations <= 1 and gap <= 1.0e-10
+    finally:
+        os.chdir(old)
+
+
+def test_a_continuation_that_cannot_step_is_refused_by_name(coupled):
+    """Every stage refused: the step halves from the whole way down to
+    [MEQEquilibrium] ContinuationMinimumStep, and the first Solve is refused
+    naming where the continuation stopped and the key. The session's resolve
+    is stood in for by one that refuses, from the coupled session's own
+    opening state."""
+    coupling, states, points, weights, answer, here = coupled
+    stingy = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.25}}, faces(),
+                                   mesh_ready=True)
+    stingy.open(points)
+
+    class Refusing:
+        def __init__(self, session):
+            self.session = session
+
+        def snapshot(self):
+            return self.session.snapshot()
+
+        def resolve(self, **kwargs):
+            raise meq.SolveError("meq: resolve() did not converge (a stand-in)")
+
+    stingy.session = Refusing(stingy.session)
+    with pytest.raises(meq.SolveError, match=r"continuation .* stopped at lambda = 0\.0: the stage to lambda = "
+                                             r"0\.25 refused \(meq: resolve\(\) did not converge \(a stand-in\)\).*"
+                                             r"ContinuationMinimumStep = 0\.25"):
+        stingy.continue_to(states, points, weights)
+    assert [stage[0] for stage in stingy.stages] == [1.0, 0.5, 0.25]
+    with pytest.raises(ValueError, match="ContinuationMinimumStep = 0.0"):
+        adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.0}}, faces())
