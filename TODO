@@ -30,6 +30,13 @@ Raised 2026-12-01 (MEASUREMENTS.md M-600), known; the test passes.
   been. To check: the removable residual against the floor at each miss's
   stop, and the floor from the compensated equilibria's measured noise
   (QDrivenScalePin's nine-draw spread is the instrument) rather than eps.
+  THE DEVICE ARM, KNOWN RED. SafetyFactorSolverDevice_cuda in single reads
+  1.18e-6 against 5e-7 with PARDISO reproducible at the suite's N = 8
+  (M-612); the host arm reads 9.3e-8 there. The loop's worst error in single
+  is a fixed round-off result per N and arm, 8.5e-8 to 1.18e-6 over N = 0,
+  1, 2, 4, 8, 16, the arms failing at different N: the bound sits inside
+  this entry's scatter. Known, the bound unchanged, no N chosen to pass (the
+  user, 2026-12-03: misses this loop leaves are marked known).
 
 ================================================================================
 The device order ladder
