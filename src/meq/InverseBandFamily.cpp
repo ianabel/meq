@@ -452,24 +452,6 @@ namespace meq
 		}
 
 		/*
-		 * dR_mid/dpsi FROM q_h: along z = 0, dR/dpsi = 1/psi_R, and psi_R =
-		 * | grad psi | n_R with | grad psi | = R | B |, n the line's unit normal
-		 * toward rising psi. So dR_mid/dpsi = a/n_R, a = 1/( R | B | ): the line's
-		 * direction from the map's X_sigma, | B | from q_h -- fieldDRdV()'s
-		 * a n_R + c t_R at the midplane, c pinned there -- and no psi-
-		 * derivative of the band, which amplifies round-off by about N^2
-		 * (MEASUREMENTS.md M-591). @a orientation is n_R/t_Z, +-1.
-		 */
-		double midplaneSlope( Line const &line, double s0, double b, double &orientation )
-		{
-			double const rS = line.at( line.rs, s0 ), zS = line.at( line.zs, s0 );
-			double const speed = std::hypot( rS, zS );
-			double const tR = rS/speed, tZ = zS/speed;
-			orientation = tZ*line.at( line.rp, s0 ) - tR*line.at( line.zp, s0 ) < 0.0 ? -1.0 : 1.0;
-			return orientation/( line.at( line.r, s0 )*b*tZ );
-		}
-
-		/*
 		 * THE BAND'S psi_N RANGE IS [ alpha, 1 - alpha ] AS GIVEN, the values
 		 * the band was built from (meq::Run::Impl::bandProblem()), and so the
 		 * family's first and last default labels to the bit. Recovered from
@@ -896,12 +878,10 @@ namespace meq
 						fieldAt[ m ] = line.field( sigmas[ m ] );
 
 				out.bMidplane = fieldAt[ 0 ];
+				// dR_mid/dpsi off the map, as the nodes' are: the midplane
+				// node's own radiusPrime (s = 0, sigma_j = sigma_0), so R_mid
+				// and its x-derivative are the s = 0 node's to the bit.
 				out.rMidplanePrime = reading.rMidplanePrime;
-				if ( options.field )
-				{
-					double orientation = 0.0;
-					out.rMidplanePrime = midplaneSlope( line, s0, fieldAt[ 0 ], orientation );
-				}
 				out.bThroatLower = fieldAt[ 1 ];
 				out.bThroatUpper = fieldAt[ 2 ];
 				out.ratioLower = out.bThroatLower/out.bMidplane;
@@ -1050,10 +1030,10 @@ namespace meq
 		{
 			Line line;
 			double s0 = 0.0, rs0 = 0.0, zs0 = 0.0, rss0 = 0.0, zss0 = 0.0, r0 = 0.0;
-			double orientation = 0.0, sign = 0.0, width = 0.0, length = 0.0;
+			double sign = 0.0, width = 0.0, length = 0.0;
 			/// L', sigma_0' and Z_psi, Z_psi-sigma at sigma_0: the lengths'
 			/// derivatives across lines.
-			double lengthPrime = 0.0, s0Prime = 0.0, zp0 = 0.0, zps0 = 0.0;
+			double lengthPrime = 0.0, s0Prime = 0.0, zp0 = 0.0, zps0 = 0.0, rp0 = 0.0, rps0 = 0.0;
 			std::vector<double> nodeSigma, shift, nodeRs, nodeZs;
 			/// The read points: sigma, d sigma/d sigma_0, and each node's first.
 			std::vector<double> sigma, kappa, pointRs, pointZs;
@@ -1115,18 +1095,9 @@ namespace meq
 				dB[ p ] = ( base.bR[ p ]*totalR + base.bZ[ p ]*totalZ )/base.b[ p ];
 			}
 
-			// R_mid, B_mid and dR_mid/dpsi = n a/t_Z.
+			// R_mid and B_mid; dR_mid/dpsi below, with the derivatives across lines.
 			y[ 0 ] = at( dR, s0 ) + base.rs0*ds0;
 			y[ 2 ] = dB[ 0 ];
-			{
-				double const dRsigma = at( dRs, s0 ) + base.rss0*ds0, dZsigma = at( dZs, s0 ) + base.zss0*ds0;
-				double const speed = std::hypot( base.rs0, base.zs0 ), tZ = base.zs0/speed;
-				double const dSpeed = ( base.rs0*dRsigma + base.zs0*dZsigma )/speed;
-				double const dTZ = ( dZsigma - tZ*dSpeed )/speed;
-				double const a = 1.0/( base.r0*base.b[ 0 ] );
-				double const dA = -a*( y[ 0 ]/base.r0 + y[ 2 ]/base.b[ 0 ] );
-				y[ 1 ] = base.orientation*( dA/tZ - a*dTZ/( tZ*tZ ) );
-			}
 
 			// V' = sign 2 pi int R | D |, X_psi's scale 1/( psi_b - psi_a ) moving with the levels.
 			double dLength = 0.0;
@@ -1192,6 +1163,10 @@ namespace meq
 				         + base.length*dS0Prime/2.0;
 				y[ 8 ] = dLengthPrime*( 1.0 - s0 )/2.0 - base.lengthPrime*ds0/2.0 - dLength*base.s0Prime/2.0
 				         - base.length*dS0Prime/2.0;
+				// dR_mid/dpsi = R_psi + R_sigma sigma_0' at sigma_0, the midplane
+				// node's own motion (nodesAcross() at s = 0), every factor moved.
+				y[ 1 ] = at( tRp, s0 ) + base.rps0*ds0 + ( at( dRs, s0 ) + base.rss0*ds0 )*base.s0Prime
+				         + base.rs0*dS0Prime;
 			}
 
 			// The nodes; a throat's B is its three points' extrapolation.
@@ -1432,6 +1407,8 @@ namespace meq
 			base.s0Prime = reading.sigmaMidplanePrime;
 			base.zp0 = line.at( line.zp, base.s0 );
 			base.zps0 = line.at( line.zps, base.s0 );
+			base.rp0 = line.at( line.rp, base.s0 );
+			base.rps0 = line.at( line.rps, base.s0 );
 			base.weights = weights;
 			base.d.resize( ns );
 			base.speed.resize( ns );
@@ -1542,9 +1519,6 @@ namespace meq
 					                          + std::to_string( m.readRadius[ map.firstPoint + p ] ) + ", "
 					                          + std::to_string( m.readZ[ map.firstPoint + p ] ) + " )" );
 			}
-			double orientation = 0.0;
-			midplaneSlope( base.line, base.s0, base.b[ 0 ], orientation );
-			base.orientation = orientation;
 
 			// The map's columns.
 			std::size_t const slots = slotCount( nodes );

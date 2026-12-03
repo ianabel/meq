@@ -26514,7 +26514,10 @@ by the one-sided psi-derivative of the band's Chebyshev map at its edges.
   end and Z_psi = 0 on the midplane;
 - the integral is Gauss along each half, split at the band's sigma interfaces.
 
-V' stays the band's.
+V' stays the band's. dR/dV, the `.nc`'s column, is this; what MaNTA reads
+across lines -- the nodes' dR_j_dx and dB_j_dx and dR_mid_dx -- is the
+band map's own psi-derivative (M-605, M-611), which item 2's N^2
+amplification reaches in single.
 
 | | result |
 |---|---|
@@ -27971,3 +27974,25 @@ the noise sampled as follows:
 
 The miss passes only in the last row, beside MEQ's 5e-7 target, and by
 under 1% (`TODO`, *The response checks' noise guard is a sample*).
+
+### M-611
+
+**R_mid AND dR_mid/dx OFF THE BAND'S MAP: THE s = 0 NODE'S R_j AND dR_j_dx
+TO THE BIT, AND THEIR RESPONSES TO ROUND-OFF.** Branch `manta/rmid-map`,
+double. `MirrorFieldLine::rMidplanePrime` is R_psi + R_sigma sigma_0' at
+sigma_0 with or without a field, as the nodes' radiusPrime are; the
+midplane node sits at sigma_0 (s = 0), so it is that node's radiusPrime in
+the same operations. E''s dR_mid/dpsi is the midplane node's
+(nodesAcross() at s = 0), summed through the tangent's matrix.
+
+| | |
+|---|---|
+| circle band, both routes: R_mid against R_j at s = 0, dR_mid/dpsi against radiusPrime there | equal, to the bit |
+| circle band, E': R_mid's and dR_mid/dpsi's directions against the node's (symmetric, tilted) | 0 and 2.1e-16; 0 and 1.0e-15 relative |
+| circle band, dR_mid/dpsi against 1/r (symmetric, tilted) | 1.8e-12, 8.7e-10, the same from the field and off the map |
+| circle band, dR_mid/dpsi's tangent against Richardson (symmetric, tilted) | 3.7e-10, 1.8e-10 (the re-solves' noise 2.0e-9, 5.4e-10) |
+
+On GF1 at k = 3 (PythonMantaAdapter's `test_r_mid_is_the_midplane_node`),
+the adapter's `R_mid` and `dR_mid_dx` slots are `R_j` and `dR_j_dx` at the
+midplane node to the bit, and their G' dp rows agree to 0 and 1.6e-15 of
+their scales.

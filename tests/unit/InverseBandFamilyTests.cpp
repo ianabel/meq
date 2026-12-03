@@ -793,9 +793,9 @@ namespace
 }
 
 /*
- * dR_mid/dpsi IS THE CLOSED FORM'S 1/r (the q_h route, a/n_R at sigma_0):
- * with the circle's own field, to the band's resolution of the line's
- * direction at the midplane; off the map without one, to its psi-derivative's.
+ * dR_mid/dpsi IS THE CLOSED FORM'S 1/r: the band map's R_psi + R_sigma
+ * sigma_0' at sigma_0, with the circle's own field given and without one,
+ * to the map's psi-derivative's resolution.
  */
 BOOST_AUTO_TEST_CASE( theMidplaneSlopeIsTheClosedForm )
 {
@@ -1303,5 +1303,66 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 			BOOST_TEST( !over, ( field ? "from the field" : "off the map" )
 			            << ": a derivative across lines is not its family's values differenced" );
 		}
+	}
+}
+
+/*
+ * R_mid AND dR_mid/dpsi ARE THE MIDPLANE NODE'S (MEASUREMENTS.md M-611): the
+ * node at s = 0 sits at sigma_0, so R_mid is its R_j and dR_mid/dpsi its
+ * radiusPrime, both off the band's map, to the bit, from a field or off the
+ * map; and their tangents are each other's to round-off, the matrix's sums
+ * against the nodes' own.
+ */
+BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandProblem const problem = band.problem();
+		meq::InverseBandSolution const s = solve( band, 0, 0 );
+		for ( bool field : { true, false } )
+		{
+			meq::BandFamilyOptions options = tangentFamilyOptions( band, 0.0 );
+			if ( !field )
+			{
+				options.field = nullptr;
+				options.gradient = nullptr;
+			}
+			meq::MirrorGeometry const family = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+			                                                          endsOf( band ), options );
+			std::size_t const mid = ( family.s.size() - 1 )/2;
+			BOOST_TEST_REQUIRE( family.s[ mid ] == 0.0 );
+			for ( meq::MirrorFieldLine const &line : family.lines )
+			{
+				BOOST_TEST( line.rMidplane == line.radius[ mid ] );
+				BOOST_TEST( line.rMidplanePrime == line.radiusPrime[ mid ] );
+			}
+		}
+		meq::BandFamilyOptions const options = tangentFamilyOptions( band, 0.0 );
+		meq::MirrorGeometry const family = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		                                                          endsOf( band ), options );
+		std::size_t const mid = ( family.s.size() - 1 )/2;
+		meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), options,
+		                                             circleGradient( band ) );
+		std::vector<double> dBR, dBZ;
+		for ( std::size_t p = 0; p < tangent.readRadius().size(); ++p )
+		{
+			dBR.push_back( directionBR( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+			dBZ.push_back( directionBZ( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
+		}
+		std::vector<meq::BandLineSlots> const slots = tangent.apply( dataDirection( s ), dBR, dBZ );
+		double worstR = 0.0, worstPrime = 0.0, scaleR = 0.0, scalePrime = 0.0;
+		for ( meq::BandLineSlots const &line : slots )
+		{
+			worstR = std::max( worstR, std::abs( line.rMidplane - line.radius[ mid ] ) );
+			worstPrime = std::max( worstPrime, std::abs( line.rMidplanePrime - line.radiusPrime[ mid ] ) );
+			scaleR = std::max( scaleR, std::abs( line.rMidplane ) );
+			scalePrime = std::max( scalePrime, std::abs( line.rMidplanePrime ) );
+		}
+		BOOST_TEST_MESSAGE( "the tangents of R_mid and dR_mid/dpsi against the midplane node's: " << worstR/scaleR
+		                    << ", " << worstPrime/scalePrime );
+		// The matrix sums its columns in another order than the nodes' own
+		// evaluation: round-off over the inputs' count.
+		BOOST_TEST( worstR <= 1.0e3*std::numeric_limits<double>::epsilon()*scaleR );
+		BOOST_TEST( worstPrime <= 1.0e3*std::numeric_limits<double>::epsilon()*scalePrime );
 	}
 }

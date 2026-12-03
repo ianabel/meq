@@ -735,6 +735,7 @@ derivative (→ **[M-365](MEASUREMENTS.md#m-365)**, **[M-408](MEASUREMENTS.md#m-
 | the q-driven tangents | `continuousInterpolant().apply()` of the base and of each tangent |
 | the inverse band's boundary data | `ψ̃ + ψ_c` and its exact gradient, evaluated in double from the dofs at the point (`inverseBandFlux()`, points located once by `PointLocator`) (→ **[M-589](MEASUREMENTS.md#m-589)**) |
 | the band's `B`, throat ratios, status and `dR/dV`'s normal part | **`q_h`**, sampled at the line's own points through the write phase's sampler with `ψ_c`'s field added back (`options.field` in `Run::Impl::bandFamily()`), not `q̃` and not the band's map, whose `ψ`-derivatives amplify the data's round-off by about `N²` (→ **[M-585](MEASUREMENTS.md#m-585)**, **[M-591](MEASUREMENTS.md#m-591)**) |
+| the band's derivatives across lines -- `dR_mid/dψ`, the nodes' `dR/dψ`, `dZ/dψ`, `V″` and the lengths' | **the band's map**, its own `ψ`-derivatives, so each is the served value's derivative: `R_mid` and `dR_mid/dψ` are the `s = 0` node's to the bit (→ **[M-605](MEASUREMENTS.md#m-605)**, **[M-611](MEASUREMENTS.md#m-611)**); `dB_j/dψ` is `∇|q̃|` along that motion |
 | the `.nc` grid | `ψ*` and its continued gradient, not the pair |
 
 ### IN-1: a spectral rule fed a second-order Jacobian is a second-order scheme

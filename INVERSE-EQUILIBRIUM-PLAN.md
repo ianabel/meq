@@ -207,9 +207,10 @@ across the band, so it rides the levels too.
 - B at every point it is read: q̃'s own state derivative there, given at the
   tangent's read points, plus ∇q̃ times the point's motion. The throats are
   the same extrapolation of three points inside, differentiated.
-- dR_mid/dψ (DM4's dR_mid/dx, times dψ/dx) by the field's route: a/n_R at σ₀,
-  a = 1/(R|B|) from q̃ and n the line's normal. That is first σ-derivatives
-  of the map and ∇q̃, with no ψ-derivative of the band.
+- dR_mid/dψ (DM4's dR_mid/dx, times dψ/dx) off the map, R_ψ + R_σ σ₀′ at σ₀:
+  the midplane node's own dX/dψ, so R_mid and dR_mid/dx are the s = 0 node's
+  R_j and dR_j_dx to the bit, and their directions to round-off
+  (→ **[M-611](MEASUREMENTS.md#m-611)**).
 - V′ from δX and δX_ψ, the ψ scale's motion with the levels included, since V′
   stays the band's; L per half from δ|X_σ| and δσ₀.
 - dR/dV is not a DM4 slot and is not linearised.

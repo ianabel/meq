@@ -198,7 +198,8 @@ Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605 to M-608).
   2026-12-02), which M-591 measured amplifying the nodes' float noise by
   about N^2 at the band's edge lines: dR/dV 3.8e-5 between single and double
   at the midplane node of psi_N = 0.05 and 0.95, where every other slot
-  agreed to 1e-7. Expect the same of dR_j_dx there.
+  agreed to 1e-7. Expect the same of dR_j_dx there, and of dR_mid_dx, the
+  midplane node's dR_j_dx off the same map (M-611).
 
 ================================================================================
 The response checks' noise guard is a sample
