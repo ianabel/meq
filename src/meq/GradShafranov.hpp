@@ -4065,6 +4065,22 @@ namespace meq
 			};
 			ContentProfiles contentUnknownProfiles( std::vector<double> const &unknowns ) const;
 
+			/**
+			 * THE ELECTRONS' CONTENT'S DIRECTION, an output (ContentSystem::
+			 * Evaluation::electronMoments): its moments moved along the state's
+			 * direction @a dx, the labels', the gauge knots' and the inputs' --
+			 * contentEntriesDirection()'s arguments -- and the unknowns' own
+			 * motion @a unknowns (contentEntriesDirection()'s answer). The
+			 * moments move through W_e's moments, as the ion rows do, and
+			 * through N_e = -( 1/Z_e ) Sum_i Z_i N_i. One a basis function, in
+			 * the contents' layout.
+			 */
+			std::vector<double> contentElectronsDirection( mfem::Vector const &state, mfem::Vector const &dx,
+			                                               double dAxis, double dBoundary,
+			                                               std::vector<double> const &dKnots,
+			                                               ContentDirection const &direction,
+			                                               std::vector<double> const &unknowns );
+
 			/// The unknowns installed and the rows evaluated at @a state, the
 			/// labels and the crossing the source holds: what a residual at
 			/// @a state reads. Nothing without a content system.
@@ -10234,6 +10250,14 @@ namespace meq
 				/// d( rows )/d( moments ), size x moments: what a table moves
 				/// the rows by.
 				std::vector<double> rowsOfMoments;
+				/// The electrons' moments' chain, as rows, the borders and A
+				/// are the rows': d E/dx (one vector a basis function), its
+				/// borders, d E/du ( blockSize x size, the moments' motion in u
+				/// included) and d E/d( moments ) ( blockSize x moments ).
+				std::vector<mfem::Vector> electronRows;
+				std::vector<double> electronAxis, electronBoundary;
+				std::vector<std::vector<double>> electronKnot;
+				std::vector<double> electronOfUnknowns, electronOfMoments;
 				/// Woodbury's S = I + V^T Y.
 				std::vector<double> lu;
 				std::vector<std::size_t> pivot;
@@ -10260,6 +10284,9 @@ namespace meq
 			/// d( rows )/dp along @a direction at fixed state and unknowns.
 			std::vector<double> contentInputRows( mfem::Vector const &state, ContentStep const &step,
 			                                      ContentDirection const &direction );
+			/// The moments' motion along the tables of @a direction at fixed
+			/// state and unknowns, moments() long; empty where no table moves.
+			std::vector<double> contentTableMoments( mfem::Vector const &state, ContentDirection const &direction );
 			/// du along @a direction at fixed state: -A^-1 d( rows )/dp.
 			std::vector<double> contentParameterChain( mfem::Vector const &state, ContentStep const &step,
 			                                           ContentDirection const &direction );

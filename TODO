@@ -177,22 +177,47 @@ Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597).
     which in single measures the format's floor and not the equations'.
 
 ================================================================================
-Route A: three responses MaNTA's answers ask for are owed
-Raised 2026-11-30, on manta/route-a (MANTA-EQUILIBRIUM-PLAN.md 8.5.9).
+Single precision: the line's x-derivatives and their responses have not been run in single
+Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605 to M-608).
 ================================================================================
 
-  The snapshot returns phi and each species' density at the s nodes with
-  their x-derivatives at fixed s (content_lines' dphi_j_dx, dn_j_dx), and
-  the electrons' content found (electron_moments). apply_response returns
-  the tier-1 response of omega, domega_dx, phi_j, n_hat, dn_hat_dx and n_j,
-  and NOT of:
-  - dphi_j_dx and dn_j_dx: d/dx at fixed s reads d/dPsi at fixed R and
-    dR/dx at fixed s, so its response needs the point reading's second
-    derivatives and E''s of dR/dV at the nodes;
-  - the electron content: the electrons' moments move with W_e's moments,
-    which the response's du does not carry yet (the rows' dMoments times
-    the moments' motion, as contentInputRows() carries the temperatures').
-  Accepted for now by the user (2026-11-29); owed before MaNTA reads them.
+  POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK. MirrorFieldLine's
+  vPrimePrime, lengthLowerPrime, lengthUpperPrime, radiusPrime, zPrime and
+  fieldPrime, their E'' (InverseBandFamilyTangent), ContentSource::
+  readSecond(), the conductors' third derivatives, GridSampler::
+  sampleComponentHessian() and the electrons' content's response are built
+  and measured in double only. What they owe there, with the same bounds:
+  InverseBandFamilyTests (the derivatives across lines and the tangent),
+  MirrorGeometry's vacuum ladder across lines, ContentSourceTests'
+  second derivatives, CoilsTests' and ConductorFieldTests' third
+  derivatives, SamplerConvergence's second derivatives, ContentResponse's
+  new slots, and PythonMantaAdapter's x-derivative cases.
+  dV'/dpsi reads X_psi-psi, which single's node noise amplifies past
+  M-591's N^2. A NAMED RISK: the nodes' dR_j_dx and dZ_j_dx (and dB_j_dx
+  through them) are the band map's own psi-derivatives (the user's choice,
+  2026-12-02), which M-591 measured amplifying the nodes' float noise by
+  about N^2 at the band's edge lines: dR/dV 3.8e-5 between single and double
+  at the midplane node of psi_N = 0.05 and 0.95, where every other slot
+  agreed to 1e-7. Expect the same of dR_j_dx there.
+
+================================================================================
+The response checks' noise guard is a sample
+Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-607, M-610).
+================================================================================
+
+  ContentResponse and PythonMantaAdapter hold each slot of G' dp to MEQ's
+  target beside 1.5/eps times the solves' noise, and that noise is a sample:
+  re-solves from a handful of starts, the worst departure. A slot that
+  barely moves along a direction is its difference's noise there --
+  dL_half/dx (response 1e-5 of a value of 1e-2), dR_j/dx along T_i, and
+  dB_j_dx at node 9 along MaNTA's direction (2.5e-5 of a value of order 1)
+  -- and its Richardson miss has met the sampled guard to within 0.1% to 10%
+  at one thread count or another (OMP 1 or 2), each fixed by sampling more
+  starts (each rung re-solved from its partner and its mirror). With more
+  slots the next will land on the same edge. What would settle it: a bound
+  on the noise that is not a sample -- the solve's stopping test carried to
+  each slot -- or a test that does not difference a slot whose response is
+  below its value's noise over the step.
 
 ================================================================================
 Route A: GF1's content-driven state has a kink near its base, not located
@@ -3494,51 +3519,59 @@ current stack of work is done (the user, 2026-12-02).
     (0.07 s at 2.0 cores; MFEM's, so an upstream request in
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
+  - THE CONTENT STEP'S REMAINDER ON A FINE MESH: on MaNTA's GF1 (PlasmaSize
+    0.02, k = 3, 15831 elements, M-608) "other (remainder)" is 46.2 s at
+    5.28 cores of a 64.2 s resolve, 14.9 s of it the content rows'
+    preparation and about 31 s not attributed: the entry above's 7.7 s,
+    four to six times over.
+  - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
+    7.4 cores on the same case (M-608), with postProcess. Where its cores go
+    below eight is not measured.
+  - THE BAND SOLVE'S ANSWER MOVES WITH THE THREAD COUNT, a determinism
+    defect under the serial rule's fixed-order reductions: from one state,
+    solved once and extracted at 1, 2 and 8 threads, the band's R and Z
+    differ by 8e-16, V' by up to 1.3e-14 and the content lines' n_j by up to
+    1.4e-14 (M-609). Every per-line read after the band is fixed-order, so
+    the order that moves is the band solve's own. Whether it is a threaded
+    dense LU (Eigen's GEMM), a reduction or the warm start is not measured;
+    find which, and fix the order.
+  - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
+    the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
+    ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
+    factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
+    at 5.72 (M-608). So it is the setting, not the code. What is open is
+    whether a run should set MKL's threads itself rather than inherit 1.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).
 
 
 ================================================================================
-MC-8: MaNTA's output points served by meq.manta, values only
-Raised 2026-12-01, the user. After the tier race, with route A's owed responses.
+The bordered Newton's step is not limited in the potential: owed, the proper fix
+for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
+Raised 2026-12-02, on manta/adapter; the user's option (c).
 ================================================================================
 
-  WHY. MaNTA writes every geometry slot at its OutputPoints (301 uniform
-  points on [LowerBoundary, UpperBoundary] by default) whenever a source is
-  attached, one Geometry call per point and per slot, about 1e5 calls a write.
-  It has no switch to turn that off, and meq.manta refuses points outside its
-  frozen set. So a coupled run fails at its first write until MaNTA's batched
-  output API (being designed: output from a solved state, advance notice of
-  the points at setup, output hooks for derived quantities) lands.
+  A resolve from the file's tables to MaNTA's GF1 state (two species,
+  electrode 0.051344 m, limiter 0.312874 m, its initial contents) crawls:
+  the full Newton step overflows the electrons' Boltzmann exponent at the
+  outer label (357 to 1275 at the cap), and Armijo halving walks a
+  collinear crawl to 0.18 of the first residual, then into doubly cut
+  elements at the outer label. The Jacobian is exact: a continuation in
+  the inputs converges quadratically with full steps at every stage.
 
-  WHAT. meq.manta freezes the output points among its lines at the first
-  Solve: x_i = lo + i (hi - lo)/(n - 1), i = 0 .. n-1 (MaNTA's
-  NetCDFIO.cpp:176-178).
-  - n is [configuration] OutputPoints (default 301), indexed table by table.
-  - lo and hi are the grid the factory is handed (its first and last cell
-    boundary), NOT [configuration]'s LowerBoundary/UpperBoundary: on a
-    restart the grid can come from the restart file with those keys absent.
-  - The restart file is written at the same n points through the same
-    per-slot Geometry calls (WriteRestartFile), so the frozen set covers it.
-  - VALUES ONLY (the user): an output-only line carries no derivatives. It is
-    not among applyResponse's points, has no response columns, and no
-    tangent is assembled for it. A point that is both an output point and a
-    physics point (a face, a basis node or a star node) keeps its response as
-    a physics point.
-  - Each Geometry call at an output point is a lookup into the values
-    extracted at the first Solve and re-extracted at each Solve: the band
-    evaluated at that label, B read from q~ along it, and V' and L by
-    quadrature.
-  - It is removed once MaNTA's batched output API lands, replaced by that
-    API's advance notice.
+  meq.manta's first Solve now reaches such a state by continuation
+  (MirrorCoupling.continue_to(), the user's option (a)): a workaround in
+  the adapter, outside the solver, and an outer loop of resolves.
 
-  ALSO, FOUND BY MaNTA (2026-12-01): meq.manta does not override
-  resetForRun (manta.py), so its Session survives into a reused solver's next
-  run, against MaNTA's rule that a reused solver repeats a run bit for bit.
-  Override it to drop the session and the frozen lines. Test: a reused solver
-  reproduces its first run to the bit.
+  WHAT IS OWED. The step limited inside the one Newton loop, the way
+  device simulators limit a Boltzmann update: each node's exponent moved
+  by O( 1 ) at most a step, so a step that would overflow is shortened in
+  the potential before the line search sees it. Measured on GF1 against
+  MaNTA's initial state (tests/data/mirror-manta-gf1.toml,
+  manta-gf1-initial.dat): the resolve from the tables converges in one
+  Newton loop with no crawl, and the content-driven GF1 cases' steps and
+  rates unchanged.
 
-  Closes: a coupled run with output on writes at its OutputPoints, each write
-  costing lookups only; an applyResponse asked at an output-only point is
-  refused by name; the extra extraction measured per Solve.
+  Closes: that resolve converges with no crawl in its step table, and the
+  adapter's continuation takes one stage on it.

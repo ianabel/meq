@@ -511,6 +511,8 @@ namespace meq
 		out.electronMoments.assign( k, 0.0 );
 		out.dUnknowns.assign( derivatives ? total*total : 0, 0.0 );
 		out.dMoments.assign( derivatives ? total*width : 0, 0.0 );
+		out.dElectronUnknowns.assign( derivatives ? k*total : 0, 0.0 );
+		out.dElectronMoments.assign( derivatives ? k*width : 0, 0.0 );
 		double const ze = chargeValues[ electronIndex ];
 		std::size_t const ions = ionIndices.size();
 		std::size_t const omegaRow = omegaBlock()*k;
@@ -570,6 +572,7 @@ namespace meq
 						double const share = massValues[ s ]*inertia[ s ]
 						                     - massValues[ electronIndex ]*inertia[ electronIndex ]*chargeValues[ s ]/ze;
 						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] += lwl*omega*share;
+						out.dElectronUnknowns[ j*total + b*k + kk ] -= lwl*weight[ electronIndex ]*chargeValues[ s ]/ze;
 					}
 					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += lwl*lambda;
 				}
@@ -584,6 +587,7 @@ namespace meq
 					for ( std::size_t t = 0; t < species; ++t )
 						out.dMoments[ ( omegaRow + j )*width + ( 2*t + 1 )*count + m ] +=
 							a*omega*massValues[ t ]*prefactorAt[ t ];
+					out.dElectronMoments[ j*width + ( 2*electronIndex )*count + m ] += a*prefactorAt[ electronIndex ];
 				}
 			}
 		}
@@ -750,6 +754,116 @@ namespace meq
 				out.dAdT[ s ][ r ] = -c*out.dYdT[ r ] + ( r == s ? -out.a[ s ]/t[ s ] : 0.0 );
 			out.dAdPsi[ s ] = ( 2.0*m[ s ]*omega*h/t[ s ] )*omegaPrime + aH*hPrime - out.a[ s ]*tPrime[ s ]/t[ s ]
 			                  - c*dYdPsi;
+		}
+	}
+
+	namespace
+	{
+		/// A value and its derivative along one direction: readSecond()'s
+		/// forward tangent.
+		struct Tangent
+		{
+			double v = 0.0, d = 0.0;
+		};
+		Tangent operator+( Tangent a, Tangent b ) { return { a.v + b.v, a.d + b.d }; }
+		Tangent operator-( Tangent a, Tangent b ) { return { a.v - b.v, a.d - b.d }; }
+		Tangent operator-( Tangent a ) { return { -a.v, -a.d }; }
+		Tangent operator*( Tangent a, Tangent b ) { return { a.v*b.v, a.d*b.v + a.v*b.d }; }
+		Tangent operator*( double a, Tangent b ) { return { a*b.v, a*b.d }; }
+		Tangent operator/( Tangent a, Tangent b ) { return { a.v/b.v, ( a.d*b.v - a.v*b.d )/( b.v*b.v ) }; }
+		Tangent exp( Tangent a )
+		{
+			double const e = std::exp( a.v );
+			return { e, e*a.d };
+		}
+	}
+
+	void ContentSource::readSecond( double radius, double psiNormalised, ReadingDirection const &direction,
+	                                SecondReading &out ) const
+	{
+		out = SecondReading{};
+		PointReading first;
+		read( radius, psiNormalised, first );
+		std::size_t const n = speciesData.size();
+		double const x = psiNormalised;
+		Profile const &crossing = *unnormalised().midplaneCrossing();
+		double const r0 = crossing( x );
+		bool empty = true;
+		std::array<double, maxSpecies> dN = direction.dN, dNPrime = direction.dNPrime;
+		double const ze = speciesData[ electronIndex ].charge;
+		dN[ electronIndex ] = 0.0;
+		dNPrime[ electronIndex ] = 0.0;
+		for ( std::size_t i : ionIndices )
+		{
+			dN[ electronIndex ] -= speciesData[ i ].charge*direction.dN[ i ]/ze;
+			dNPrime[ electronIndex ] -= speciesData[ i ].charge*direction.dNPrime[ i ]/ze;
+		}
+		for ( std::size_t s = 0; s < n; ++s )
+			empty = empty && first.n[ s ] == 0.0;
+		if ( empty )
+			return;   // nothing read: no potential, and none moves
+
+		// dy, the first derivative at the root (read()'s implicit step).
+		double dy = first.dYdOmega*direction.dOmega + first.dYdR*direction.dR + first.dYdW*direction.dW;
+		for ( std::size_t i : ionIndices )
+			dy += first.dYdN[ i ]*direction.dN[ i ];
+		for ( std::size_t s = 0; s < n; ++s )
+			dy += first.dYdT[ s ]*direction.dT[ s ];
+		out.dY = dy;
+
+		// read()'s first derivatives, explicit in the inputs and y, carried
+		// forward in the tangent.
+		Tangent const r{ radius, direction.dR };
+		Tangent const omega{ ( *omegaProfile )( x ), direction.dOmega };
+		Tangent const omegaPrime{ omegaProfile->prime( x ), direction.dOmegaPrime };
+		Tangent const w{ 0.5*r0*r0, direction.dW };
+		Tangent const wPrime{ r0*crossing.prime( x ), direction.dWPrime };
+		Tangent const y{ first.y, dy };
+		Tangent const h = 0.5*( r*r ) - w;
+		Tangent const hPrime = -wPrime;
+		std::array<Tangent, maxSpecies> t{}, tPrime{}, nRef{}, nPrime{}, a{}, dens{};
+		Tangent d{};
+		for ( std::size_t s = 0; s < n; ++s )
+		{
+			double const z = speciesData[ s ].charge, m = speciesData[ s ].mass;
+			t[ s ] = { ( *speciesData[ s ].temperature )( x ), direction.dT[ s ] };
+			tPrime[ s ] = { speciesData[ s ].temperature->prime( x ), direction.dTPrime[ s ] };
+			nRef[ s ] = { ( *prefactors[ s ] )( x ), dN[ s ] };
+			nPrime[ s ] = { prefactors[ s ]->prime( x ), dNPrime[ s ] };
+			a[ s ] = ( m*( omega*omega*h ) - z*y )/t[ s ];
+			dens[ s ] = nRef[ s ]*exp( a[ s ] );
+			d = d + ( z*z )*( dens[ s ]/t[ s ] );
+		}
+		Tangent dYdOmega{}, dYdH{}, yPsi{};
+		for ( std::size_t s = 0; s < n; ++s )
+		{
+			double const z = speciesData[ s ].charge, m = speciesData[ s ].mass;
+			dYdOmega = dYdOmega + ( 2.0*z*m )*( dens[ s ]*omega*h/t[ s ] );
+			dYdH = dYdH + ( z*m )*( dens[ s ]*omega*omega/t[ s ] );
+		}
+		dYdOmega = dYdOmega/d;
+		dYdH = dYdH/d;
+		yPsi = dYdOmega*omegaPrime + dYdH*hPrime;
+		for ( std::size_t s = 0; s < n; ++s )
+		{
+			double const z = speciesData[ s ].charge;
+			Tangent const dYdNs = z*( exp( a[ s ] )/d );
+			Tangent const dYdTs = -z*( dens[ s ]*a[ s ]/( t[ s ]*d ) );
+			yPsi = yPsi + dYdNs*nPrime[ s ] + dYdTs*tPrime[ s ];
+		}
+		Tangent const yR = dYdH*r;
+		out.dYPsi = yPsi.d;
+		out.dYR = yR.d;
+		for ( std::size_t s = 0; s < n; ++s )
+		{
+			double const z = speciesData[ s ].charge, m = speciesData[ s ].mass;
+			Tangent const c = Tangent{ z, 0.0 }/t[ s ];
+			Tangent const aH = m*( omega*omega/t[ s ] );
+			Tangent const aPsi = ( 2.0*m )*( omega*h/t[ s ] )*omegaPrime + aH*hPrime - a[ s ]*tPrime[ s ]/t[ s ] - c*yPsi;
+			Tangent const aR = ( aH - c*dYdH )*r;
+			out.dA[ s ] = a[ s ].d;
+			out.dAPsi[ s ] = aPsi.d;
+			out.dAR[ s ] = aR.d;
 		}
 	}
 

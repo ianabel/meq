@@ -22724,9 +22724,18 @@ namespace
 					std::set_union( doublyCutSeenValue.begin(), doublyCutSeenValue.end(), doubly.begin(),
 					                doubly.end(), std::back_inserter( merged ) );
 					doublyCutSeenValue = std::move( merged );
+					// Each named with its centre: the index alone is the
+					// computational mesh's, which the user does not hold.
 					std::string named;
+					mfem::Mesh *const namedMesh = potentialFes->GetMesh();
+					mfem::Vector centre( 2 );
 					for ( std::size_t i = 0; i < doubly.size() && i < 8; ++i )
-						named += ( i ? ", " : "" ) + std::to_string( doubly[ i ] );
+					{
+						namedMesh->GetElementCenter( doubly[ i ], centre );
+						char at[ 64 ];
+						std::snprintf( at, sizeof at, " at ( %.4f, %.4f )", centre( 0 ), centre( 1 ) );
+						named += ( i ? ", " : "" ) + std::to_string( doubly[ i ] ) + at;
+					}
 					throw DoublyCutElementsError(
 						"meq::GradShafranovSolver::solve: " + std::to_string( doubly.size() )
 						+ " element(s) are cut by both of the box's labels (" + named

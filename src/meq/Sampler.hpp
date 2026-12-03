@@ -386,6 +386,22 @@ namespace meq
 			                              std::vector<double> &dR, std::vector<double> &dZ,
 			                              double fill ) const;
 
+			/**
+			 * THE SECOND DERIVATIVES OF ONE COMPONENT of a vector field at every
+			 * located node, ( d2/dR2, d2/dRdZ, d2/dZ2 ): the element's own
+			 * physical Hessian at the node's reference point (MFEM's
+			 * CalcPhysHessian(), the map's own curvature included). A node
+			 * extendOutward() filled is the Taylor step's continuation, linear
+			 * across the band, whose second derivatives are zero. @a fill where
+			 * a node was not located. What the band family's E'' moves a node's
+			 * grad| B | by. Threaded over the elements, each node its own
+			 * entries; host work, a team of one under a Device
+			 * (meq::hostLoopsAreSafe()).
+			 * @throws std::invalid_argument for a field that is not nodal.
+			 */
+			void sampleComponentHessian( mfem::GridFunction const &field, int component, std::vector<double> &dRR,
+			                             std::vector<double> &dRZ, std::vector<double> &dZZ, double fill ) const;
+
 			/// Whether this node was filled by extendOutward() rather than found
 			/// inside an element -- the per-node form of extendedCount().
 			///

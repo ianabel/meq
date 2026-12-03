@@ -46,6 +46,7 @@
 #include "meq/Sampler.hpp"
 #include "meq/SourceFactory.hpp"
 #include "meq/ThroatPolygon.hpp"
+#include "meq/Threading.hpp"
 #include "meq/StoredEquilibrium.hpp"
 #include "meq/WarmStart.hpp"
 
@@ -948,6 +949,36 @@ namespace
 
 namespace
 {
+	/**
+	 * body( i ) for every i in [ 0, count ), shared out over threads: each
+	 * call writes its own entries and nothing else, so the bits do not move
+	 * with the thread count. The first failure in index order is rethrown,
+	 * as a serial loop's would be. For host loops that touch no mfem object
+	 * (Threading.hpp's hazards are mfem's), so plain OpenMP.
+	 */
+	template <typename Body>
+	void forEachIndex( std::size_t count, Body const &body )
+	{
+		std::vector<std::exception_ptr> failed( count );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 1 )
+#endif
+		for ( std::size_t i = 0; i < count; ++i )
+		{
+			try
+			{
+				body( i );
+			}
+			catch ( ... )
+			{
+				failed[ i ] = std::current_exception();
+			}
+		}
+		for ( std::exception_ptr const &failure : failed )
+			if ( failure )
+				std::rethrow_exception( failure );
+	}
+
 	/// BS-5's cap on the retry rung, as a fraction of `[boundary.exterior]
 	/// Radius`. MEASUREMENTS.md M-247 measured 0.03, 0.05 and 0.10 to give the
 	/// same answers on all fourteen cold configurations and 0.25 to close
@@ -1233,6 +1264,17 @@ struct meq::Run::Impl
 	void sampleField( std::vector<double> const &radius, std::vector<double> const &z,
 	                  mfem::GridFunction const &poloidal, bool withConductors, std::vector<double> &bR,
 	                  std::vector<double> &bZ );
+	/// sampleField()'s B's gradient ( dB_R/dR, dB_R/dZ, dB_Z/dR, dB_Z/dZ ) and
+	/// its second derivatives ( B_R,RR, B_R,RZ, B_R,ZZ, then B_Z's ) at the
+	/// same points, the conductors' in closed form where @a withConductors.
+	void sampleFieldGradient( std::vector<double> const &radius, std::vector<double> const &z,
+	                          mfem::GridFunction const &poloidal, bool withConductors, std::vector<double> &bRR,
+	                          std::vector<double> &bRZ, std::vector<double> &bZR, std::vector<double> &bZZ );
+	void sampleFieldHessian( std::vector<double> const &radius, std::vector<double> const &z,
+	                         mfem::GridFunction const &poloidal, bool withConductors,
+	                         std::array<std::vector<double>, 6> &out );
+	/// A sampler at the points, continued past Gamma_h as sampleField()'s.
+	meq::GridSampler fieldSampler( std::vector<double> const &radius, std::vector<double> const &z ) const;
 	/// The family's options at @a labels and @a lineNodes, B from @a poloidal.
 	meq::BandFamilyOptions familyOptions( std::vector<double> const &labels, std::size_t lineNodes,
 	                                      std::shared_ptr<mfem::GridFunction const> poloidal );
@@ -1253,8 +1295,11 @@ struct meq::Run::Impl
 	meq::GradShafranovSolver::ContentDirection inputDirectionOf( meq::Run::InputDirection const &direction ) const;
 	/// Route A's outputs' response on one line (applyResponse()): omega,
 	/// n-hat_s with their x-derivatives, phi and each density at the nodes.
+	/// @a dRadiusX: the nodes' dR/dx's direction (E''), where it is served;
+	/// empty, phi's and the densities' x-derivatives' responses are not.
 	void contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
-	                      std::vector<double> const &dRadius, meq::GradShafranovSolver::ContentProfiles const &du,
+	                      std::vector<double> const &dRadius, std::vector<double> const &dRadiusX,
+	                      meq::GradShafranovSolver::ContentProfiles const &du,
 	                      meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
 	                      meq::GradShafranovSolver::ContentDirection const &inputs,
 	                      std::vector<std::size_t> const &tableOffsets, meq::Run::ResponseLine &out ) const;
@@ -1842,6 +1887,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		}
 	}
 	out->newtonIterations = solver->newtonIterations();
+	out->longestCrawl = answerCrawl;
 	return out;
 }
 
@@ -1901,29 +1947,41 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	};
 	for ( std::size_t s = 0; s < species; ++s )
 	{
-		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];
+		std::vector<double> &out = snapshot.deliveredTemperatures[ named[ s ].name ];
 		for ( meq::MirrorFieldLine const &line : family.lines )
-			out.push_back( lineIntegral( line, [ & ]( std::size_t j )
+			out.push_back( ( *speciesData[ s ].temperature )( 1.0 - line.normalisedFlux ) );
+	}
+	// THE LINES SHARED OUT OVER THREADS, each writing its own entries: a
+	// density is a quasineutral root at every node, and a session's lines
+	// number in the hundreds with MaNTA's output points (M-603).
+	std::size_t const count = family.lines.size();
+	std::vector<std::vector<double>> contents( species, std::vector<double>( count ) );
+	std::vector<double> momentum( count );
+	forEachIndex( count, [ & ]( std::size_t l )
+	{
+		meq::MirrorFieldLine const &line = family.lines[ l ];
+		for ( std::size_t s = 0; s < species; ++s )
+			contents[ s ][ l ] = lineIntegral( line, [ & ]( std::size_t j )
 			{
 				return rotating->density( s, line.radius[ j ], line.psi );
-			} ) );
-	}
-	for ( meq::MirrorFieldLine const &line : family.lines )
-	{
+			} );
 		double const omega = omegaProfile ? ( *omegaProfile )( 1.0 - line.normalisedFlux ) : 0.0;
-		snapshot.deliveredAngularMomentum.push_back( omega*lineIntegral( line, [ & ]( std::size_t j )
+		momentum[ l ] = omega*lineIntegral( line, [ & ]( std::size_t j )
 		{
 			double inertia = 0.0;
 			for ( std::size_t s = 0; s < species; ++s )
 				inertia += speciesData[ s ].mass*rotating->density( s, line.radius[ j ], line.psi );
 			return inertia*line.radius[ j ]*line.radius[ j ];
-		} ) );
-	}
+		} );
+	} );
+	for ( std::size_t s = 0; s < species; ++s )
+		snapshot.deliveredContents[ named[ s ].name ] = std::move( contents[ s ] );
+	snapshot.deliveredAngularMomentum = std::move( momentum );
 	if ( content == nullptr )
 		return;
-	meq::ContentSource::PointReading reading;
-	for ( meq::MirrorFieldLine const &line : family.lines )
+	auto contentLine = [ & ]( meq::MirrorFieldLine const &line )
 	{
+		meq::ContentSource::PointReading reading;
 		meq::EquilibriumSnapshot::ContentLine out;
 		double const x = 1.0 - line.normalisedFlux;
 		out.crossing = ( *content->unnormalised().midplaneCrossing() )( x );
@@ -1938,7 +1996,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		for ( std::size_t j = 0; j < nodes; ++j )
 		{
 			content->read( line.radius[ j ], x, reading );
-			double const dRdX = line.dRdV[ j ]*line.vPrime*dpsiDx;
+			double const dRdX = line.radiusPrime[ j ]*dpsiDx;
 			out.phi.push_back( reading.y/meq::elementaryCharge );
 			out.phiX.push_back( ( reading.dYdPsi*dPsiDx + reading.dYdR*dRdX )/meq::elementaryCharge );
 			for ( std::size_t s = 0; s < species; ++s )
@@ -1952,7 +2010,18 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 				                                    + n0*reading.dAdR[ s ]*dRdX ) );
 			}
 		}
-		snapshot.contentLines.push_back( std::move( out ) );
+		return out;
+	};
+	snapshot.contentLines.resize( count );
+	forEachIndex( count, [ & ]( std::size_t l ) { snapshot.contentLines[ l ] = contentLine( family.lines[ l ] ); } );
+	if ( snapshot.outputMirror )
+	{
+		std::vector<meq::MirrorFieldLine> const &lines = snapshot.outputMirror->lines;
+		snapshot.outputContentLines.resize( lines.size() );
+		forEachIndex( lines.size(), [ & ]( std::size_t l )
+		{
+			snapshot.outputContentLines[ l ] = contentLine( lines[ l ] );
+		} );
 	}
 }
 
@@ -2292,6 +2361,14 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
+			// THE VALUES-ONLY LINES, off the same band at the same frozen
+			// counts: read, never differentiated.
+			if ( !impl->mirrorDecisions.outputLines.empty() )
+			{
+				meq::MirrorDecisions const &d = impl->mirrorDecisions;
+				taken->outputMirror = std::make_shared<meq::MirrorGeometry const>( impl->bandFamily(
+					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes ) );
+			}
 			impl->deliverContents( *taken );
 		}
 		else
@@ -3271,7 +3348,7 @@ int meq::Run::Impl::configure()
 
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
 		// a box's, on its band, each count bandFamily() takes.
-		if ( !mirrorDecisions.lines.empty() || mirrorDecisions.nodes != 0
+		if ( !mirrorDecisions.lines.empty() || !mirrorDecisions.outputLines.empty() || mirrorDecisions.nodes != 0
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
 		     || mirrorDecisions.bandSigmaDomains != 0 )
 		{
@@ -3291,6 +3368,13 @@ int meq::Run::Impl::configure()
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
 					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
 					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
+			std::vector<double> const &values = mirrorDecisions.outputLines;
+			for ( std::size_t i = 0; refusal == nullptr && i < values.size(); ++i )
+				if ( !( values[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
+				        && values[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
+				     || ( i > 0 && !( values[ i ] > values[ i - 1 ] ) ) )
+					refusal = "the values-only lines' psi_n are strictly ascending in the band\n"
+					          "     [ alpha, 1 - alpha ], alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
 			if ( refusal != nullptr )
 			{
 				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
@@ -9249,7 +9333,9 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 		// function of the state and the decisions, not of whether its counts
 		// were derived on the way (the two Newton paths end a few round-offs
 		// apart, so the ladder's own answer is not served).
+		std::vector<double> outputLines = std::move( mirrorDecisions.outputLines );
 		mirrorDecisions = family.decisions();
+		mirrorDecisions.outputLines = std::move( outputLines );
 		solvedBand.reset();
 		family = bandFamily( mirrorDecisions.lines, mirrorDecisions.bandPsiNodes,
 		                     mirrorDecisions.bandSigmaNodes, mirrorDecisions.bandSigmaDomains,
@@ -9345,46 +9431,8 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( m.solver->continuousFlux() );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
-	/*
-	 * q~'s GRADIENT AT THE READ POINTS: the element's own, of B = the
-	 * relabelled continuous flux, at each point's reference point (the Taylor step's,
-	 * past Gamma_h), and the conductors' in closed form
-	 * (meq::ConductorField::poloidalFieldGradient()).
-	 */
-	Impl *self = &m;
-	meq::BandFamilyFieldGradient const gradient =
-		[ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
-		                    std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
-		                    std::vector<double> &bZZ )
-	{
-		meq::GridSampler sampler( *self->solveMesh, radius, z );
-		if ( self->shape )
-		{
-			meq::BoundaryShape const *curve = self->shape.get();
-			sampler.extendOutward( 1.0,
-				[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
-				[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
-		}
-		double const outside = std::numeric_limits<double>::quiet_NaN();
-		sampler.sampleComponentGradient( *poloidal, 0, bRR, bRZ, outside );
-		sampler.sampleComponentGradient( *poloidal, 1, bZR, bZZ, outside );
-		if ( self->conductorField )
-			for ( int i = 0; i < sampler.nodesR(); ++i )
-			{
-				if ( !sampler.located( i, 0 ) )
-					continue;
-				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
-				self->conductorField->poloidalFieldGradient( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), rr, rz,
-				                                             zr, zz );
-				std::size_t const k = static_cast<std::size_t>( i );
-				bRR[ k ] += rr;
-				bRZ[ k ] += rz;
-				bZR[ k ] += zr;
-				bZZ[ k ] += zz;
-			}
-	};
 	m.familyTangent = std::make_shared<meq::InverseBandFamilyTangent const>( *band.problem, band.solution, family,
-	                                                                        band.ends, options, gradient );
+	                                                                        band.ends, options, options.gradient );
 	m.familyTangentBand = m.solvedBand;
 	return *m.familyTangent;
 }
@@ -9580,6 +9628,9 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 	// q~'s direction as B, at the tangent's read points; the coils hold.
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( *continuous.flux );
 	sampleField( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.bR, out.bZ );
+	// Its gradient there, for E'' of the nodes' dB/dpsi.
+	sampleFieldGradient( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.gradient.bRR,
+	                     out.gradient.bRZ, out.gradient.bZR, out.gradient.bZZ );
 	return out;
 }
 
@@ -9946,7 +9997,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	{
 		MirrorState const &r = responses[ d ];
 		MirrorDataDirection const data = m.dataDirection( r, inputs[ d ] );
-		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ );
+		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ, &data.gradient );
 		if ( slots.size() != family.lines.size() )
 			throw std::logic_error( "meq::Run::applyResponse(): the tangent's lines are not the family's" );
 		// ROUTE A's OUTPUTS' RESPONSE: the unknowns' motion du, the gauge's
@@ -9956,13 +10007,17 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		meq::GradShafranovSolver::ContentProfiles du;
 		std::unique_ptr<meq::CardinalSpline const> gaugeBasis;
 		std::vector<std::size_t> tableOffsets;
+		std::vector<double> electronMoments;
 		if ( content != nullptr )
 		{
 			mfem::Vector dx( state.Size() );
 			for ( int i = 0; i < state.Size(); ++i )
 				dx( i ) = r.state[ static_cast<std::size_t>( i ) ];
-			du = solver.contentUnknownProfiles( solver.contentEntriesDirection(
-				state, dx, r.psiInner, r.psiBoundary, r.gaugeCrossings, inputs[ d ] ) );
+			std::vector<double> const entries = solver.contentEntriesDirection(
+				state, dx, r.psiInner, r.psiBoundary, r.gaugeCrossings, inputs[ d ] );
+			du = solver.contentUnknownProfiles( entries );
+			electronMoments = solver.contentElectronsDirection( state, dx, r.psiInner, r.psiBoundary,
+			                                                    r.gaugeCrossings, inputs[ d ], entries );
 			if ( !r.gaugeCrossings.empty() )
 				gaugeBasis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, r.gaugeCrossings.size() );
 			tableOffsets = meq::GradShafranovSolver::tableEntryOffsets( inputs[ d ].tables );
@@ -9971,6 +10026,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		one.psiInner = r.psiInner;
 		one.psiBoundary = r.psiBoundary;
 		one.gaugeCrossings = r.gaugeCrossings;
+		one.electronMoments = std::move( electronMoments );
 		one.state = r;
 		double const dDPsiDx = ( 1.0 - 2.0*alpha )*( r.psiBoundary - r.psiInner );
 		for ( std::size_t k = 0; k < slots.size(); ++k )
@@ -9986,6 +10042,10 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			line.vPrime = s.vPrime;
 			line.lengthLower = s.lengthLower;
 			line.lengthUpper = s.lengthUpper;
+			meq::MirrorFieldLine const &held = family.lines[ k ];
+			line.vPrimeX = s.vPrimePrime*dPsiDx + held.vPrimePrime*dDPsiDx;
+			line.lengthLowerX = s.lengthLowerPrime*dPsiDx + held.lengthLowerPrime*dDPsiDx;
+			line.lengthUpperX = s.lengthUpperPrime*dPsiDx + held.lengthUpperPrime*dDPsiDx;
 			line.radius = s.radius;
 			line.z = s.z;
 			line.field = s.field;
@@ -9996,8 +10056,16 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 				line.bThroatLower = s.field.front();
 				line.bThroatUpper = s.field.back();
 			}
+			// The nodes' dR/dx's and dB/dx's directions: dR_j/dpsi's and
+			// dB_j/dpsi's by E'' and the labels' motion through dpsi/dx.
+			std::vector<double> radiusX;
+			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
+				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.radiusPrime[ j ]*dDPsiDx );
+			line.radiusX = radiusX;
+			for ( std::size_t j = 0; j < s.fieldPrime.size(); ++j )
+				line.fieldX.push_back( s.fieldPrime[ j ]*dPsiDx + held.fieldPrime[ j ]*dDPsiDx );
 			if ( content != nullptr )
-				m.contentResponse( *content, family.lines[ k ], s.radius, du, gaugeBasis.get(), r.gaugeCrossings,
+				m.contentResponse( *content, family.lines[ k ], s.radius, radiusX, du, gaugeBasis.get(), r.gaugeCrossings,
 				                   inputs[ d ], tableOffsets, line );
 			one.lines.push_back( std::move( line ) );
 		}
@@ -10007,7 +10075,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 }
 
 void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::MirrorFieldLine const &line,
-                                      std::vector<double> const &dRadius,
+                                      std::vector<double> const &dRadius, std::vector<double> const &dRadiusX,
                                       meq::GradShafranovSolver::ContentProfiles const &du,
                                       meq::CardinalSpline const *gaugeBasis, std::vector<double> const &dCrossings,
                                       meq::GradShafranovSolver::ContentDirection const &inputs,
@@ -10040,47 +10108,134 @@ void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::Mi
 		out.prefactorX[ named[ t ].name ] = dNPrime[ t ]*dPsiDx;
 	}
 	// dW( Psi ): W = R_0^2/2 through the knots, dW/dR_0k = R_0k phi_k.
-	double dW = 0.0;
+	double dW = 0.0, dWPrime = 0.0;
 	if ( gaugeBasis != nullptr )
 	{
 		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
-		std::vector<double> phi( gaugeBasis->size() );
-		gaugeBasis->basis( x, phi.data(), nullptr, nullptr );
+		std::vector<double> phi( gaugeBasis->size() ), phiPrime( gaugeBasis->size() );
+		gaugeBasis->basis( x, phi.data(), phiPrime.data(), nullptr );
 		for ( std::size_t k = 0; k < phi.size(); ++k )
+		{
 			dW += crossings[ k ]*phi[ k ]*dCrossings[ k ];
+			dWPrime += crossings[ k ]*phiPrime[ k ]*dCrossings[ k ];
+		}
 	}
-	// dT_r( Psi ) along the tables' direction.
-	std::vector<double> dT( species, 0.0 );
+	// dT_r( Psi ) and its Psi-slope along the tables' direction.
+	std::vector<double> dT( species, 0.0 ), dTPrime( species, 0.0 );
 	meq::TableWeights weights;
 	for ( std::size_t r = 0; r < species; ++r )
 		for ( std::size_t tb = 0; tb < inputs.tables.size(); ++tb )
 		{
 			weights.clear();
-			content.species()[ r ].temperature->tableWeights( x, *inputs.tables[ tb ], 1.0, 0.0, weights );
+			content.species()[ r ].temperature->tableWeights( x, *inputs.tables[ tb ], 1.0, 1.0, weights );
 			for ( std::size_t w = 0; w < weights.size(); ++w )
-				dT[ r ] += weights[ w ].value*inputs.tableDirection[ tableOffsets[ tb ] + weights[ w ].entry ];
+			{
+				double const entry = inputs.tableDirection[ tableOffsets[ tb ] + weights[ w ].entry ];
+				dT[ r ] += weights[ w ].value*entry;
+				dTPrime[ r ] += weights[ w ].slope*entry;
+			}
 		}
-	meq::ContentSource::PointReading reading;
-	for ( std::size_t j = 0; j < line.radius.size(); ++j )
+
+	/*
+	 * EACH NODE, threaded, each writing its own entries: phi's and each
+	 * density's direction by the implicit step, and -- where the nodes'
+	 * dR/dx moves with E'' (@a dRadiusX) -- their x-derivatives' at fixed s,
+	 *
+	 *   d phi_X = ( d( y_Psi ) dPsi/dx + d( y_R ) dR/dx + y_R d( dR/dx ) )/e,
+	 *   d n_X   = e^A [ dA ( ( N' + N A_Psi ) dPsi/dx + N A_R dR/dx )
+	 *             + ( dN' + dN A_Psi + N d( A_Psi ) ) dPsi/dx
+	 *             + ( dN A_R + N d( A_R ) ) dR/dx + N A_R d( dR/dx ) ],
+	 *
+	 * the second derivatives of the quasineutrality root by
+	 * ContentSource::readSecond(). Host work, as the family is: a team of
+	 * one under a Device (meq::hostLoopsAreSafe()).
+	 */
+	std::size_t const nodes = line.radius.size();
+	bool const across = !dRadiusX.empty();
+	double const dpsiDx = ( 1.0 - 2.0*alpha )*( solver->psiBoundary() - solver->psiAxis() );
+	out.phi.assign( nodes, 0.0 );
+	if ( across )
+		out.phiX.assign( nodes, 0.0 );
+	std::vector<std::vector<double>> density( species, std::vector<double>( nodes, 0.0 ) ),
+	    densityX( species, std::vector<double>( across ? nodes : 0, 0.0 ) );
+	double const omegaPrime = du.rotation->prime( x );
+	std::exception_ptr failure;
+	MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+	for ( long jl = 0; jl < static_cast<long>( nodes ); ++jl )
 	{
-		content.read( line.radius[ j ], x, reading );
-		double const dR = j < dRadius.size() ? dRadius[ j ] : 0.0;
-		double dy = reading.dYdOmega*dOmega + reading.dYdW*dW + reading.dYdR*dR;
-		for ( std::size_t i : ions )
-			dy += reading.dYdN[ i ]*dN[ i ];
-		for ( std::size_t r = 0; r < species; ++r )
-			dy += reading.dYdT[ r ]*dT[ r ];
-		out.phi.push_back( dy/meq::elementaryCharge );
-		for ( std::size_t t = 0; t < species; ++t )
+		try
 		{
-			double dA = reading.dAdOmega[ t ]*dOmega + reading.dAdW[ t ]*dW + reading.dAdR[ t ]*dR;
+			std::size_t const j = static_cast<std::size_t>( jl );
+			meq::ContentSource::PointReading reading;
+			content.read( line.radius[ j ], x, reading );
+			double const dR = j < dRadius.size() ? dRadius[ j ] : 0.0;
+			double dy = reading.dYdOmega*dOmega + reading.dYdW*dW + reading.dYdR*dR;
 			for ( std::size_t i : ions )
-				dA += reading.dAdN[ t ][ i ]*dN[ i ];
+				dy += reading.dYdN[ i ]*dN[ i ];
 			for ( std::size_t r = 0; r < species; ++r )
-				dA += reading.dAdT[ t ][ r ]*dT[ r ];
-			double const e = std::exp( reading.a[ t ] );
-			out.density[ named[ t ].name ].push_back( e*( dN[ t ] + content.prefactor( t )( x )*dA ) );
+				dy += reading.dYdT[ r ]*dT[ r ];
+			out.phi[ j ] = dy/meq::elementaryCharge;
+			std::array<double, meq::maxSpecies> dA{};
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				dA[ t ] = reading.dAdOmega[ t ]*dOmega + reading.dAdW[ t ]*dW + reading.dAdR[ t ]*dR;
+				for ( std::size_t i : ions )
+					dA[ t ] += reading.dAdN[ t ][ i ]*dN[ i ];
+				for ( std::size_t r = 0; r < species; ++r )
+					dA[ t ] += reading.dAdT[ t ][ r ]*dT[ r ];
+				double const e = std::exp( reading.a[ t ] );
+				density[ t ][ j ] = e*( dN[ t ] + content.prefactor( t )( x )*dA[ t ] );
+			}
+			if ( !across )
+				continue;
+			meq::ContentSource::ReadingDirection direction;
+			for ( std::size_t i : ions )
+			{
+				direction.dN[ i ] = dN[ i ];
+				direction.dNPrime[ i ] = dNPrime[ i ];
+			}
+			for ( std::size_t r = 0; r < species; ++r )
+			{
+				direction.dT[ r ] = dT[ r ];
+				direction.dTPrime[ r ] = dTPrime[ r ];
+			}
+			direction.dOmega = dOmega;
+			direction.dOmegaPrime = omegaPrime;
+			direction.dW = dW;
+			direction.dWPrime = dWPrime;
+			direction.dR = dR;
+			meq::ContentSource::SecondReading second;
+			content.readSecond( line.radius[ j ], x, direction, second );
+			double const dRX = line.radiusPrime[ j ]*dpsiDx;
+			out.phiX[ j ] = ( second.dYPsi*dPsiDx + second.dYR*dRX + reading.dYdR*dRadiusX[ j ] )
+			                /meq::elementaryCharge;
+			for ( std::size_t t = 0; t < species; ++t )
+			{
+				double const n0 = content.prefactor( t )( x ), n0Prime = content.prefactor( t ).prime( x );
+				double const e = std::exp( reading.a[ t ] );
+				double const value = ( n0Prime + n0*reading.dAdPsi[ t ] )*dPsiDx + n0*reading.dAdR[ t ]*dRX;
+				double const moved = ( dNPrime[ t ] + dN[ t ]*reading.dAdPsi[ t ] + n0*second.dAPsi[ t ] )*dPsiDx
+				                     + ( dN[ t ]*reading.dAdR[ t ] + n0*second.dAR[ t ] )*dRX
+				                     + n0*reading.dAdR[ t ]*dRadiusX[ j ];
+				densityX[ t ][ j ] = e*( dA[ t ]*value + moved );
+			}
 		}
+		catch ( ... )
+		{
+			MEQ_OMP( critical( meqContentResponse ) )
+			{
+				if ( !failure )
+					failure = std::current_exception();
+			}
+		}
+	}
+	if ( failure )
+		std::rethrow_exception( failure );
+	for ( std::size_t t = 0; t < species; ++t )
+	{
+		out.density[ named[ t ].name ] = std::move( density[ t ] );
+		if ( across )
+			out.densityX[ named[ t ].name ] = std::move( densityX[ t ] );
 	}
 }
 
@@ -10341,7 +10496,119 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	{
 		sampleField( radius, z, *poloidal, true, bR, bZ );
 	};
+	/*
+	 * q~'s GRADIENT: the element's own, of B = the relabelled continuous
+	 * flux, at each point's reference point (the Taylor step's, past
+	 * Gamma_h), and the conductors' in closed form
+	 * (meq::ConductorField::poloidalFieldGradient()). B_j's derivative
+	 * across lines reads it at the nodes, and the family's tangent at its
+	 * read points.
+	 */
+	Impl *self = this;
+	options.gradient = [ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                       std::vector<double> &bRR, std::vector<double> &bRZ,
+	                                       std::vector<double> &bZR, std::vector<double> &bZZ )
+	{
+		self->sampleFieldGradient( radius, z, *poloidal, true, bRR, bRZ, bZR, bZZ );
+	};
+	// Its second derivatives: what E'' of the nodes' dB/dpsi moves grad| B | by.
+	options.hessian = [ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                      std::array<std::vector<double>, 6> &out )
+	{
+		self->sampleFieldHessian( radius, z, *poloidal, true, out );
+	};
 	return options;
+}
+
+meq::GridSampler meq::Run::Impl::fieldSampler( std::vector<double> const &radius, std::vector<double> const &z ) const
+{
+	meq::GridSampler sampler( *solveMesh, radius, z );
+	if ( shape )
+	{
+		meq::BoundaryShape const *curve = shape.get();
+		sampler.extendOutward( 1.0,
+			[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
+			[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
+	}
+	return sampler;
+}
+
+namespace
+{
+	/// @a add( i, x ) at every located node of @a sampler, threaded, each its
+	/// own entries; the first exception is rethrown after the loop.
+	template<typename Add>
+	void atLocatedNodes( meq::GridSampler const &sampler, Add const &add )
+	{
+		std::exception_ptr failure;
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int i = 0; i < sampler.nodesR(); ++i )
+		{
+			if ( !sampler.located( i, 0 ) )
+				continue;
+			try
+			{
+				add( static_cast<std::size_t>( i ), sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ) );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqRunLocatedNodes ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+	}
+}
+
+void meq::Run::Impl::sampleFieldGradient( std::vector<double> const &radius, std::vector<double> const &z,
+                                          mfem::GridFunction const &poloidal, bool withConductors,
+                                          std::vector<double> &bRR, std::vector<double> &bRZ,
+                                          std::vector<double> &bZR, std::vector<double> &bZZ )
+{
+	// q~'s element gradient at each point's reference point (the Taylor
+	// step's, past Gamma_h), the conductors' in closed form.
+	meq::GridSampler const sampler = fieldSampler( radius, z );
+	double const outside = std::numeric_limits<double>::quiet_NaN();
+	sampler.sampleComponentGradient( poloidal, 0, bRR, bRZ, outside );
+	sampler.sampleComponentGradient( poloidal, 1, bZR, bZZ, outside );
+	if ( withConductors && conductorField )
+	{
+		meq::ConductorField const *field = conductorField.get();
+		atLocatedNodes( sampler, [ & ]( std::size_t k, double r, double zz )
+		{
+			double rr = 0.0, rz = 0.0, zr = 0.0, zzz = 0.0;
+			field->poloidalFieldGradient( r, zz, rr, rz, zr, zzz );
+			bRR[ k ] += rr;
+			bRZ[ k ] += rz;
+			bZR[ k ] += zr;
+			bZZ[ k ] += zzz;
+		} );
+	}
+}
+
+void meq::Run::Impl::sampleFieldHessian( std::vector<double> const &radius, std::vector<double> const &z,
+                                         mfem::GridFunction const &poloidal, bool withConductors,
+                                         std::array<std::vector<double>, 6> &out )
+{
+	meq::GridSampler const sampler = fieldSampler( radius, z );
+	double const outside = std::numeric_limits<double>::quiet_NaN();
+	sampler.sampleComponentHessian( poloidal, 0, out[ 0 ], out[ 1 ], out[ 2 ], outside );
+	sampler.sampleComponentHessian( poloidal, 1, out[ 3 ], out[ 4 ], out[ 5 ], outside );
+	if ( withConductors && conductorField )
+	{
+		meq::ConductorField const *field = conductorField.get();
+		atLocatedNodes( sampler, [ & ]( std::size_t k, double r, double zz )
+		{
+			double h[ 6 ] = {};
+			field->poloidalFieldHessian( r, zz, h[ 0 ], h[ 1 ], h[ 2 ], h[ 3 ], h[ 4 ], h[ 5 ] );
+			for ( std::size_t c = 0; c < 6; ++c )
+				out[ c ][ k ] += h[ c ];
+		} );
+	}
 }
 
 void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector<double> const &z,
@@ -10363,16 +10630,20 @@ void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector
 	double const outside = std::numeric_limits<double>::quiet_NaN();
 	sampler.sampleComponentWithGradient( poloidal, 0, bR, outside );
 	sampler.sampleComponentWithGradient( poloidal, 1, bZ, outside );
+	// The conductors' B in closed form, point by point over threads: a sum
+	// over every filament at each of a family's hundreds of thousands of
+	// points, each writing its own.
 	if ( withConductors && conductorField )
-		for ( int i = 0; i < sampler.nodesR(); ++i )
+		forEachIndex( static_cast<std::size_t>( sampler.nodesR() ), [ & ]( std::size_t at )
 		{
+			int const i = static_cast<int>( at );
 			if ( !sampler.located( i, 0 ) )
-				continue;
+				return;
 			double dbR = 0.0, dbZ = 0.0;
 			conductorField->poloidalField( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), dbR, dbZ );
-			bR[ static_cast<std::size_t>( i ) ] += dbR;
-			bZ[ static_cast<std::size_t>( i ) ] += dbZ;
-		}
+			bR[ at ] += dbR;
+			bZ[ at ] += dbZ;
+		} );
 }
 
 /*

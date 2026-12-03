@@ -284,6 +284,11 @@ namespace
 		std::vector<std::vector<double>> dRdV;
 		std::vector<double> volumes;
 		double sign = 1.0;
+		/// The line's other derivatives across lines, by the same
+		/// differences, per unit psi: dV'/dpsi, each half's dL/dpsi, and R, Z
+		/// and B's at fixed s.
+		std::vector<double> vPrimePrime, lengthLowerPrime, lengthUpperPrime;
+		std::vector<std::vector<double>> dRdPsi, dZdPsi, dBdPsi;
 	};
 
 	ReferenceFamily referenceFamily( Reference const &reference,
@@ -301,15 +306,32 @@ namespace
 			ReferenceLine const m1 = reference.line( m.normalisedFlux - delta );
 			ReferenceLine const p2 = reference.line( m.normalisedFlux + 2.0*delta );
 			ReferenceLine const m2 = reference.line( m.normalisedFlux - 2.0*delta );
-			std::vector<double> d( family.s.size() );
+			std::vector<double> d( family.s.size() ), dRp( family.s.size() ), dZ( family.s.size() ),
+			    dB( family.s.size() );
 			double const vPrime = out.sign*2.0*M_PI*line.inverseField;
+			// Richardson's extrapolation of the central differences at delta
+			// and 2 delta of psi_N, per unit psi.
+			auto across = [ & ]( auto const &of )
+			{
+				double const one = ( of( p1 ) - of( m1 ) )/( 2.0*delta );
+				double const two = ( of( p2 ) - of( m2 ) )/( 4.0*delta );
+				return ( 4.0*one - two )/3.0/span;
+			};
 			for ( std::size_t j = 0; j < d.size(); ++j )
 			{
-				double const one = ( p1.radius[ j ] - m1.radius[ j ] )/( 2.0*delta );
-				double const two = ( p2.radius[ j ] - m2.radius[ j ] )/( 4.0*delta );
-				d[ j ] = ( 4.0*one - two )/3.0/span/vPrime;
+				dRp[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.radius[ j ]; } );
+				d[ j ] = dRp[ j ]/vPrime;
+				dZ[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.z[ j ]; } );
+				dB[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.field[ j ]; } );
 			}
 			out.dRdV.push_back( d );
+			out.dRdPsi.push_back( dRp );
+			out.dZdPsi.push_back( dZ );
+			out.dBdPsi.push_back( dB );
+			double const sign = out.sign;
+			out.vPrimePrime.push_back( across( [ sign ]( ReferenceLine const &l ) { return sign*2.0*M_PI*l.inverseField; } ) );
+			out.lengthLowerPrime.push_back( across( []( ReferenceLine const &l ) { return l.lengthLower; } ) );
+			out.lengthUpperPrime.push_back( across( []( ReferenceLine const &l ) { return l.lengthUpper; } ) );
 			out.volumes.push_back( line.lineVolume - innerVolume );
 			out.lines.push_back( line );
 		}
@@ -383,6 +405,75 @@ namespace
 				++e.statusSet;
 		}
 		for ( int q = 0; q < Quantities; ++q )
+			e.rms[ q ] = std::sqrt( e.rms[ q ]/static_cast<double>( counts[ q ] ) );
+		return e;
+	}
+
+	/*
+	 * THE LINE'S DERIVATIVES ACROSS LINES (MirrorFieldLine::vPrimePrime and
+	 * its kin, what MaNTA's mirror case reads as x-derivatives) against the
+	 * reference's differences across its own lines, every one per unit psi:
+	 * V''s, each half's length's, and R, Z and B's at fixed s, the map's. Each
+	 * an RMS over the family relative to its kind's largest reference value.
+	 *
+	 * THE ORDERS EACH IS HELD TO, k + 1 less what it differentiates beyond
+	 * the family's own slots: dL/dpsi and the nodes' dR/dpsi and dZ/dpsi at
+	 * fixed s read X_psi and X_psi-sigma, one psi-derivative of the band as
+	 * V' does, at k + 1; dV'/dpsi reads X_psi-psi, a second, at k; and
+	 * dB/dpsi reads q_h's gradient, at k (MEASUREMENTS.md M-605).
+	 */
+	enum AcrossQuantity
+	{
+		VPrimePrime, LengthPrime, DRDPSI, DZDPSI, DBDPSI, AcrossQuantities
+	};
+	char const *const acrossName[ AcrossQuantities ] = { "dV'/dpsi", "dL/dpsi", "dR/dpsi", "dZ/dpsi", "dB/dpsi" };
+	double const acrossOrderOffset[ AcrossQuantities ] = { 0.0, 1.0, 1.0, 1.0, 0.0 };
+
+	struct AcrossErrors
+	{
+		double rms[ AcrossQuantities ] = {};
+	};
+
+	AcrossErrors compareAcross( meq::MirrorGeometry const &family, ReferenceFamily const &exact )
+	{
+		AcrossErrors e;
+		double scale[ AcrossQuantities ] = {};
+		std::size_t counts[ AcrossQuantities ] = {};
+		for ( std::size_t l = 0; l < family.size(); ++l )
+		{
+			scale[ VPrimePrime ] = std::max( scale[ VPrimePrime ], std::abs( exact.vPrimePrime[ l ] ) );
+			scale[ LengthPrime ] = std::max( { scale[ LengthPrime ], std::abs( exact.lengthLowerPrime[ l ] ),
+			                                   std::abs( exact.lengthUpperPrime[ l ] ) } );
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				scale[ DRDPSI ] = std::max( scale[ DRDPSI ], std::abs( exact.dRdPsi[ l ][ j ] ) );
+				scale[ DZDPSI ] = std::max( scale[ DZDPSI ], std::abs( exact.dZdPsi[ l ][ j ] ) );
+				scale[ DBDPSI ] = std::max( scale[ DBDPSI ], std::abs( exact.dBdPsi[ l ][ j ] ) );
+			}
+		}
+		auto add = [ & ]( AcrossQuantity q, double mine, double theirs )
+		{
+			double const relative = ( mine - theirs )/scale[ q ];
+			e.rms[ q ] += relative*relative;
+			++counts[ q ];
+		};
+		for ( std::size_t l = 0; l < family.size(); ++l )
+		{
+			meq::MirrorFieldLine const &m = family.lines[ l ];
+			BOOST_TEST_REQUIRE( m.radiusPrime.size() == family.s.size() );
+			BOOST_TEST_REQUIRE( m.zPrime.size() == family.s.size() );
+			BOOST_TEST_REQUIRE( m.fieldPrime.size() == family.s.size() );
+			add( VPrimePrime, m.vPrimePrime, exact.vPrimePrime[ l ] );
+			add( LengthPrime, m.lengthLowerPrime, exact.lengthLowerPrime[ l ] );
+			add( LengthPrime, m.lengthUpperPrime, exact.lengthUpperPrime[ l ] );
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				add( DRDPSI, m.radiusPrime[ j ], exact.dRdPsi[ l ][ j ] );
+				add( DZDPSI, m.zPrime[ j ], exact.dZdPsi[ l ][ j ] );
+				add( DBDPSI, m.fieldPrime[ j ], exact.dBdPsi[ l ][ j ] );
+			}
+		}
+		for ( int q = 0; q < AcrossQuantities; ++q )
 			e.rms[ q ] = std::sqrt( e.rms[ q ]/static_cast<double>( counts[ q ] ) );
 		return e;
 	}
@@ -473,6 +564,23 @@ namespace
 		return out;
 	}
 
+	/// B's gradient where sampledField() reads B: q relabelled, each
+	/// component's element gradient (meq::GridSampler).
+	meq::BandFamilyFieldGradient sampledGradient( Solved const &solved )
+	{
+		mfem::Mesh *mesh = solved.domain->sub.get();
+		mfem::GridFunction const *field = solved.field.get();
+		return [ mesh, field ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                        std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
+		                        std::vector<double> &bZZ )
+		{
+			meq::GridSampler sampler( *mesh, radius, z );
+			double const outside = std::numeric_limits<double>::quiet_NaN();
+			sampler.sampleComponentGradient( *field, 0, bRR, bRZ, outside );
+			sampler.sampleComponentGradient( *field, 1, bZR, bZZ, outside );
+		};
+	}
+
 	/// B as the extraction sampled it: q relabelled, continued with its
 	/// gradient (meq::GridSampler).
 	meq::BandFamilyField sampledField( Solved const &solved )
@@ -507,6 +615,7 @@ namespace
 	                                  meq::BandFamilyOptions options )
 	{
 		options.field = sampledField( solved );
+		options.gradient = sampledGradient( solved );
 		meq::GradShafranovSolver const &solver = *solved.solve->solver;
 		meq::BandFlux const flux = meq::inverseBandFlux( solver.continuousPotential(), solver.conductorField() );
 		std::vector<double> psi, dR, dZ;
@@ -692,7 +801,9 @@ BOOST_AUTO_TEST_SUITE( vacuum )
  * is an RMS over the family, relative, and every status code must be the
  * traced field's at every level -- on this throat none is set, B rising all
  * the way to it. The ladder stops near 1e-7, above which every error is
- * still the discretisation's (M-444).
+ * still the discretisation's (M-444). The line's derivatives across lines,
+ * what MaNTA reads as x-derivatives, against the traced lines' differences,
+ * each at its own order (compareAcross()).
  */
 BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 {
@@ -706,6 +817,7 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 	for ( int order = 1; order <= 3; ++order )
 	{
 		std::vector<GeometryErrors> ladder;
+		std::vector<AcrossErrors> acrossLadder;
 		for ( int level = 0; level < levelsAt[ order - 1 ]; ++level )
 		{
 			Solved const solved = solveVacuum( level, order );
@@ -725,6 +837,11 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 				BOOST_TEST( e.statusMismatches == 0, label << ": " << e.statusMismatches
 				            << " lines' status codes differ from the traced field's" );
 			ladder.push_back( e );
+			acrossLadder.push_back( compareAcross( family, *exact ) );
+			std::printf( "    %-14s", "  across lines" );
+			for ( int q = 0; q < AcrossQuantities; ++q )
+				std::printf( " %s %9.3e", acrossName[ q ], acrossLadder.back().rms[ q ] );
+			std::printf( "\n" );
 		}
 
 		double const halvings = static_cast<double>( ladder.size() - 1 );
@@ -737,6 +854,17 @@ BOOST_AUTO_TEST_CASE( theFamilyConvergesOnTheTracedCoilField )
 			double const wanted = order + 1.0;
 			BOOST_TEST( overall > wanted - 0.3,
 				"k = " << order << ": " << quantityName[ q ] << " converges on the traced coil "
+				"field at " << overall << " over the ladder against " << wanted );
+		}
+		std::printf( "\n    k = %d rates across lines", order );
+		for ( int q = 0; q < AcrossQuantities; ++q )
+		{
+			double const overall = meq::tests::rate( acrossLadder.front().rms[ q ], acrossLadder.back().rms[ q ],
+			                                         std::pow( 2.0, halvings ) );
+			std::printf( " %s %7.3f", acrossName[ q ], overall );
+			double const wanted = order + acrossOrderOffset[ q ];
+			BOOST_TEST( overall > wanted - 0.3,
+				"k = " << order << ": " << acrossName[ q ] << " converges on the traced coil "
 				"field at " << overall << " over the ladder against " << wanted );
 		}
 		std::printf( "\n" );

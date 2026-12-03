@@ -928,3 +928,54 @@ BOOST_AUTO_TEST_CASE( the_fields_gradient_is_the_fields_difference )
 	double a = 0.0, b = 0.0, c = 0.0, d = 0.0;
 	BOOST_CHECK_THROW( field.poloidalFieldGradient( 0.0, 0.1, a, b, c, d ), std::invalid_argument );
 }
+
+/*
+ * B_c's SECOND DERIVATIVES ARE ITS GRADIENT'S DIFFERENCE (poloidalFieldHessian(),
+ * for the band's E''): the same set, against a fourth-order difference of
+ * poloidalFieldGradient(), each mixed derivative from both orders.
+ */
+BOOST_AUTO_TEST_CASE( the_fields_second_derivatives_are_its_gradients_difference )
+{
+	meq::ConductorField field;
+	field.add( meq::CurrentFilament( 0.45, 0.35, 2.0e5 ) );
+	field.add( meq::Coil( 0.6, -0.4, 0.04, 0.06, -1.5e5 ) );
+	double const h = 1.0e-4;
+	auto gradient = [ & ]( double radius, double z, int which )
+	{
+		double g[ 4 ] = {};
+		field.poloidalFieldGradient( radius, z, g[ 0 ], g[ 1 ], g[ 2 ], g[ 3 ] );
+		return g[ which ];
+	};
+	auto difference = [ & ]( double radius, double z, int which, bool alongR )
+	{
+		auto at = [ & ]( double t ) { return alongR ? gradient( radius + t, z, which ) : gradient( radius, z + t, which ); };
+		return ( 8.0*( at( h ) - at( -h ) ) - ( at( 2.0*h ) - at( -2.0*h ) ) )/( 12.0*h );
+	};
+	double worst = 0.0;
+	for ( auto const &p : { std::pair<double, double>{ 0.2, 0.0 }, { 0.3, 0.3 }, { 0.1, -0.5 } } )
+	{
+		double rrr = 0.0, rrz = 0.0, rzz = 0.0, zrr = 0.0, zrz = 0.0, zzz = 0.0;
+		field.poloidalFieldHessian( p.first, p.second, rrr, rrz, rzz, zrr, zrz, zzz );
+		// gradient's entries: 0 dB_R/dR, 1 dB_R/dZ, 2 dB_Z/dR, 3 dB_Z/dZ.
+		double const reference[ 8 ] = { difference( p.first, p.second, 0, true ),
+			                            difference( p.first, p.second, 0, false ),
+			                            difference( p.first, p.second, 1, true ),
+			                            difference( p.first, p.second, 1, false ),
+			                            difference( p.first, p.second, 2, true ),
+			                            difference( p.first, p.second, 2, false ),
+			                            difference( p.first, p.second, 3, true ),
+			                            difference( p.first, p.second, 3, false ) };
+		double const got[ 8 ] = { rrr, rrz, rrz, rzz, zrr, zrz, zrz, zzz };
+		double scale = 0.0, error = 0.0;
+		for ( int k = 0; k < 8; ++k )
+		{
+			scale = std::max( scale, std::abs( reference[ k ] ) );
+			error = std::max( error, std::abs( got[ k ] - reference[ k ] ) );
+		}
+		BOOST_TEST_MESSAGE( "( " << p.first << ", " << p.second << " ): " << error/scale );
+		worst = std::max( worst, error/scale );
+	}
+	BOOST_TEST( worst <= 1.0e-8 );
+	double a = 0.0, b = 0.0, c = 0.0, d = 0.0, e = 0.0, f = 0.0;
+	BOOST_CHECK_THROW( field.poloidalFieldHessian( 0.0, 0.1, a, b, c, d, e, f ), std::invalid_argument );
+}

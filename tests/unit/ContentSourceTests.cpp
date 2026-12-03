@@ -312,6 +312,33 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 			return o.residual[ row ];
 		}, 1.0, "d( rows )/d( moments )" );
 	}
+	// The electrons' moments, an output: the same algebra in N_e and W_e.
+	for ( std::size_t row = 0; row < system.blockSize(); ++row )
+	{
+		double exactU = 0.0, exactM = 0.0;
+		for ( std::size_t i = 0; i < k; ++i )
+			exactU += e.dElectronUnknowns[ row*k + i ]*du[ i ];
+		for ( std::size_t i = 0; i < mm; ++i )
+			exactM += e.dElectronMoments[ row*mm + i ]*dm[ i ];
+		check( exactU, [ & ]( double d )
+		{
+			std::vector<double> v( u );
+			for ( std::size_t i = 0; i < k; ++i )
+				v[ i ] += d*du[ i ];
+			meq::ContentSystem::Evaluation o;
+			system.evaluate( moments, v, o, false );
+			return o.electronMoments[ row ];
+		}, 1.0, "d( electron moments )/du" );
+		check( exactM, [ & ]( double d )
+		{
+			std::vector<double> v( moments );
+			for ( std::size_t i = 0; i < mm; ++i )
+				v[ i ] += d*dm[ i ];
+			meq::ContentSystem::Evaluation o;
+			system.evaluate( v, u, o, false );
+			return o.electronMoments[ row ];
+		}, 1.0, "d( electron moments )/d( moments )" );
+	}
 }
 
 /*
@@ -565,4 +592,155 @@ BOOST_AUTO_TEST_CASE( aVanishingTemperatureAndAnInfiniteMachNumberAreReadOrRefus
 	source->read( inside, x, r );
 	for ( std::size_t s = 0; s < r.count; ++s )
 		BOOST_TEST( r.a[ s ] < 0.0 );
+}
+
+namespace
+{
+	/// One input of a reading moved: which, and the direction it is moved
+	/// along at the point x0 (a value, or a Psi-slope about x0).
+	struct SecondKind
+	{
+		char const *name;
+		meq::ContentSource::ReadingDirection direction;
+	};
+
+	/// The source with every input moved by d along @a dir about x0: each
+	/// profile's value by d dv and its slope by d ds there.
+	std::unique_ptr<meq::ContentSource> movedSource( Fixture const &f, meq::ContentSource::ReadingDirection const &dir,
+	                                                 double d, double x0 )
+	{
+		auto along = [ & ]( std::shared_ptr<meq::Profile const> p, double value, double slope )
+		{
+			return moved( moved( p, d*value, 0, x0 ), d*slope, 1, x0 );
+		};
+		Fixture g = f;
+		for ( std::size_t s = 0; s < g.species.size(); ++s )
+			g.species[ s ].temperature = along( g.species[ s ].temperature, dir.dT[ s ], dir.dTPrime[ s ] );
+		std::vector<std::shared_ptr<meq::Profile const>> n = g.prefactors;
+		for ( std::size_t b = 0; b < n.size(); ++b )
+			n[ b ] = along( n[ b ], dir.dN[ b + 1 ], dir.dNPrime[ b + 1 ] );
+		auto const w = along( g.omega, dir.dOmega, dir.dOmegaPrime );
+		// R_0 = sqrt( 2 W ), W moved by d ( dW + dW' ( x - x0 ) ).
+		auto const r0 = f.crossing;
+		double const dw = d*dir.dW, dwp = d*dir.dWPrime;
+		auto const crossing = std::make_shared<AnalyticProfile const>(
+			[ = ]( double x ) { double const v = ( *r0 )( x ); return std::sqrt( v*v + 2.0*( dw + dwp*( x - x0 ) ) ); },
+			[ = ]( double x )
+			{
+				double const v = ( *r0 )( x );
+				return ( v*r0->prime( x ) + dwp )/std::sqrt( v*v + 2.0*( dw + dwp*( x - x0 ) ) );
+			},
+			[]( double ) { return 0.0; }, []( double ) { return 0.0; } );
+		return g.source( n, w, crossing );
+	}
+}
+
+/*
+ * THE READING'S SECOND DERIVATIVES (ContentSource::readSecond(), route A's
+ * dphi_j/dx and dn_j/dx responses): y_Psi, y_R and each species' A_Psi and
+ * A_R, with y and A themselves, differentiated along each input of the
+ * reading -- each ion's N and dN/dPsi, omega's and W's value and slope, each
+ * temperature's value and slope, and the point's R -- and along all at once,
+ * against read() on the moved source differenced, phi re-found by the
+ * closure at each rung: the closed form at two species, the root find at
+ * three, whose stopping test (meq::quasineutralityRootTolerance) is the
+ * readings' relative rounding.
+ */
+BOOST_AUTO_TEST_CASE( theReadingsSecondDerivativesMeetTheirLadders )
+{
+	for ( bool carbon : { false, true } )
+	{
+		Fixture const f( carbon );
+		auto const source = f.source();
+		std::size_t const n = f.species.size();
+		double const noise = carbon ? meq::quasineutralityRootTolerance : std::numeric_limits<double>::epsilon();
+		for ( auto const &p : points( f ) )
+		{
+			double const radius = p[ 0 ], x = p[ 1 ];
+			std::vector<SecondKind> kinds;
+			auto add = [ & ]( char const *name, auto set )
+			{
+				SecondKind k{ name, {} };
+				set( k.direction );
+				kinds.push_back( k );
+			};
+			for ( std::size_t b = 1; b < n; ++b )
+			{
+				double const v = ( *f.prefactors[ b - 1 ] )( x );
+				add( "N", [ & ]( auto &d ) { d.dN[ b ] = 0.1*v; } );
+				add( "dN/dPsi", [ & ]( auto &d ) { d.dNPrime[ b ] = 0.3*v; } );
+			}
+			double const omega = ( *f.omega )( x ), w = 0.5*( *f.crossing )( x )*( *f.crossing )( x );
+			add( "omega", [ & ]( auto &d ) { d.dOmega = 0.1*omega; } );
+			add( "domega/dPsi", [ & ]( auto &d ) { d.dOmegaPrime = 0.3*omega; } );
+			add( "W", [ & ]( auto &d ) { d.dW = 0.1*w; } );
+			add( "dW/dPsi", [ & ]( auto &d ) { d.dWPrime = 0.3*w; } );
+			for ( std::size_t s = 0; s < n; ++s )
+			{
+				double const t = ( *f.species[ s ].temperature )( x );
+				add( "T", [ & ]( auto &d ) { d.dT[ s ] = 0.1*t; } );
+				add( "dT/dPsi", [ & ]( auto &d ) { d.dTPrime[ s ] = 0.3*t; } );
+			}
+			add( "R", [ & ]( auto &d ) { d.dR = 0.1*radius; } );
+			SecondKind all{ "all at once", {} };
+			for ( SecondKind const &k : kinds )
+			{
+				meq::ContentSource::ReadingDirection &a = all.direction;
+				meq::ContentSource::ReadingDirection const &b = k.direction;
+				for ( std::size_t s = 0; s < meq::maxSpecies; ++s )
+				{
+					a.dN[ s ] += b.dN[ s ];
+					a.dNPrime[ s ] += b.dNPrime[ s ];
+					a.dT[ s ] += b.dT[ s ];
+					a.dTPrime[ s ] += b.dTPrime[ s ];
+				}
+				a.dOmega += b.dOmega;
+				a.dOmegaPrime += b.dOmegaPrime;
+				a.dW += b.dW;
+				a.dWPrime += b.dWPrime;
+				a.dR += b.dR;
+			}
+			kinds.push_back( all );
+			meq::ContentSource::PointReading base;
+			source->read( radius, x, base );
+			for ( SecondKind const &k : kinds )
+			{
+				meq::ContentSource::SecondReading second;
+				source->readSecond( radius, x, k.direction, second );
+				auto reading = [ & ]( double d )
+				{
+					meq::ContentSource::PointReading o;
+					movedSource( f, k.direction, d, x )->read( radius + d*k.direction.dR, x, o );
+					return o;
+				};
+				// The terms each reading's rounding scales with: y's against T_e,
+				// and A's own exponent's terms (theExponentsDerivativesMeetTheirLadders).
+				double const te = ( *f.species[ 0 ].temperature )( x );
+				auto exponentTerms = [ & ]( std::size_t t )
+				{
+					double const r0 = ( *f.crossing )( x );
+					return std::max( 1.0, ( f.species[ t ].mass*omega*omega*0.5*( radius*radius + r0*r0 )
+					                        + std::abs( f.species[ t ].charge*base.y ) )
+					                      /( *f.species[ t ].temperature )( x ) );
+				};
+				std::string const what = std::string( k.name ) + ( carbon ? ", three species" : ", two species" );
+				check( second.dY, [ & ]( double d ) { return reading( d ).y; }, 1.0, ( what + ": dy" ).c_str(),
+				       std::abs( base.y ) + te, noise );
+				check( second.dYPsi, [ & ]( double d ) { return reading( d ).dYdPsi; }, 1.0,
+				       ( what + ": d( y_Psi )" ).c_str(), std::abs( base.dYdPsi ) + te, noise );
+				check( second.dYR, [ & ]( double d ) { return reading( d ).dYdR; }, 1.0,
+				       ( what + ": d( y_R )" ).c_str(), std::abs( base.dYdR )*radius + te, noise );
+				for ( std::size_t t = 0; t < n; ++t )
+				{
+					double const terms = exponentTerms( t );
+					check( second.dA[ t ], [ & ]( double d ) { return reading( d ).a[ t ]; }, 1.0,
+					       ( what + ": dA" ).c_str(), terms, noise );
+					check( second.dAPsi[ t ], [ & ]( double d ) { return reading( d ).dAdPsi[ t ]; }, 1.0,
+					       ( what + ": d( A_Psi )" ).c_str(), terms + std::abs( base.dAdPsi[ t ] ), noise );
+					check( second.dAR[ t ], [ & ]( double d ) { return reading( d ).dAdR[ t ]; }, 1.0,
+					       ( what + ": d( A_R )" ).c_str(), ( terms + std::abs( base.dAdR[ t ] )*radius )/radius, noise );
+				}
+			}
+		}
+	}
 }

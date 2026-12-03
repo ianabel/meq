@@ -470,6 +470,8 @@ namespace meq
 			{
 				BandDataDirection data;
 				std::vector<double> bR, bZ;
+				/// The q~ direction's gradient at the same points.
+				BandFieldGradient gradient;
 			};
 			/// @a tables, where the direction moves them too, adds F's own
 			/// motion at the band's source nodes, dF/dT dT at fixed psi
@@ -562,6 +564,14 @@ namespace meq
 				double bMidplane = 0.0;
 				double vPrime = 0.0;
 				double lengthLower = 0.0, lengthUpper = 0.0;
+				/// The line's derivatives across lines as MaNTA reads them:
+				/// dV'/dx and each half's dL/dx, each the psi-derivative
+				/// times dpsi/dx.
+				double vPrimeX = 0.0, lengthLowerX = 0.0, lengthUpperX = 0.0;
+				/// At the s nodes, R's and B's x-derivatives at fixed s, the
+				/// band map's motion (E'' of MirrorFieldLine::radiusPrime and
+				/// fieldPrime, times dpsi/dx).
+				std::vector<double> radiusX, fieldX;
 				double rThroatLower = 0.0, rThroatUpper = 0.0;
 				double bThroatLower = 0.0, bThroatUpper = 0.0;
 				std::vector<double> radius, z, field;
@@ -574,6 +584,10 @@ namespace meq
 				std::vector<double> phi;
 				std::map<std::string, double> prefactor, prefactorX;
 				std::map<std::string, std::vector<double>> density;
+				/// phi's and each density's x-derivatives at fixed s, where the
+				/// nodes' dR/dx moves (E''); empty where it is not served.
+				std::vector<double> phiX;
+				std::map<std::string, std::vector<double>> densityX;
 			};
 
 			/// G' dp for one direction: each line's slots, the labels and the
@@ -585,6 +599,10 @@ namespace meq
 				double psiInner = 0.0;
 				double psiBoundary = 0.0;
 				std::vector<double> gaugeCrossings;
+				/// The electrons' content found, its moments' direction in the
+				/// contents' layout (EquilibriumSnapshot::
+				/// contentElectronMoments'); empty off a content-driven session.
+				std::vector<double> electronMoments;
 				MirrorState state;
 			};
 

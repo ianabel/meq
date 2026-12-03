@@ -689,6 +689,52 @@ namespace
 		return std::move( out );
 	}
 
+	/// Route A's outputs on a family's lines, as Snapshot.content_lines
+	/// gives them: None where there are none.
+	py::object contentLinesOf( std::vector<meq::EquilibriumSnapshot::ContentLine> const &lines )
+	{
+		if ( lines.empty() )
+			return py::none();
+		py::ssize_t const n = static_cast<py::ssize_t>( lines.size() );
+		py::ssize_t const nodes = static_cast<py::ssize_t>( lines.front().phi.size() );
+		std::vector<double> omega, omegaX, phi, phiX, crossing;
+		for ( auto const &line : lines )
+		{
+			crossing.push_back( line.crossing );
+			omega.push_back( line.omega );
+			omegaX.push_back( line.omegaX );
+			phi.insert( phi.end(), line.phi.begin(), line.phi.end() );
+			phiX.insert( phiX.end(), line.phiX.begin(), line.phiX.end() );
+		}
+		py::dict out, nHat, nHatX, nj, njX;
+		for ( auto const &entry : lines.front().prefactor )
+		{
+			std::string const &name = entry.first;
+			std::vector<double> v, vx, d, dx;
+			for ( auto const &line : lines )
+			{
+				v.push_back( line.prefactor.at( name ) );
+				vx.push_back( line.prefactorX.at( name ) );
+				d.insert( d.end(), line.density.at( name ).begin(), line.density.at( name ).end() );
+				dx.insert( dx.end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
+			}
+			nHat[ py::str( name ) ] = numbers( v, { n } );
+			nHatX[ py::str( name ) ] = numbers( vx, { n } );
+			nj[ py::str( name ) ] = numbers( d, { n, nodes } );
+			njX[ py::str( name ) ] = numbers( dx, { n, nodes } );
+		}
+		out[ "crossing" ] = numbers( crossing, { n } );
+		out[ "omega" ] = numbers( omega, { n } );
+		out[ "domega_dx" ] = numbers( omegaX, { n } );
+		out[ "phi_j" ] = numbers( phi, { n, nodes } );
+		out[ "dphi_j_dx" ] = numbers( phiX, { n, nodes } );
+		out[ "n_hat" ] = nHat;
+		out[ "dn_hat_dx" ] = nHatX;
+		out[ "n_j" ] = nj;
+		out[ "dn_j_dx" ] = njX;
+		return std::move( out );
+	}
+
 	py::object valuesToPython( meq::DatasetValues const &values,
 	                           std::vector<py::ssize_t> const &shape )
 	{
@@ -1221,11 +1267,14 @@ PYBIND11_MODULE( _meq, m )
 		                                 s.held->state.size() - s.held->fluxSize - s.held->potentialSize );
 		      },
 		      "The sizes of state's q, psi and psihat blocks." )
-		.def( "lines", []( Snapshot const &s )
+		.def( "lines", []( Snapshot const &s, bool output )
 		      {
 		          if ( !s.held->mirror )
 		              throw ConfigFailure( "meq: this snapshot has no open field lines: its support is not a box" );
-		          meq::MirrorGeometry const &family = *s.held->mirror;
+		          if ( output && !s.held->outputMirror )
+		              throw ConfigFailure( "meq: this snapshot's session was given no values-only lines "
+		                                   "(Session's output_lines)" );
+		          meq::MirrorGeometry const &family = output ? *s.held->outputMirror : *s.held->mirror;
 		          py::ssize_t const count = static_cast<py::ssize_t>( family.lines.size() );
 		          py::ssize_t const nodes = static_cast<py::ssize_t>( family.s.size() );
 		          py::dict out;
@@ -1249,18 +1298,50 @@ PYBIND11_MODULE( _meq, m )
 		          for ( meq::MirrorFieldLine const &line : family.lines )
 		              slope.push_back( line.rMidplanePrime );
 		          out[ "dR_midplane_dpsi" ] = numbers( slope, { count } );
+		          // The lines' derivatives across lines (MirrorFieldLine), each
+		          // DM1's x-derivative times dpsi/dx; the band's family fills them.
+		          std::vector<double> vPrimePrime, lowerPrime, upperPrime, rPrime, zPrime, bPrime;
+		          bool across = true;
+		          for ( meq::MirrorFieldLine const &line : family.lines )
+		          {
+		              vPrimePrime.push_back( line.vPrimePrime );
+		              lowerPrime.push_back( line.lengthLowerPrime );
+		              upperPrime.push_back( line.lengthUpperPrime );
+		              std::size_t const n = static_cast<std::size_t>( nodes );
+		              across = across && line.radiusPrime.size() == n && line.zPrime.size() == n
+		                       && line.fieldPrime.size() == n;
+		              rPrime.insert( rPrime.end(), line.radiusPrime.begin(), line.radiusPrime.end() );
+		              zPrime.insert( zPrime.end(), line.zPrime.begin(), line.zPrime.end() );
+		              bPrime.insert( bPrime.end(), line.fieldPrime.begin(), line.fieldPrime.end() );
+		          }
+		          if ( across )
+		          {
+		              out[ "dV_prime_dpsi" ] = numbers( vPrimePrime, { count } );
+		              out[ "dL_parallel_lower_dpsi" ] = numbers( lowerPrime, { count } );
+		              out[ "dL_parallel_upper_dpsi" ] = numbers( upperPrime, { count } );
+		              out[ "dR_dpsi" ] = numbers( rPrime, { count, nodes } );
+		              out[ "dZ_dpsi" ] = numbers( zPrime, { count, nodes } );
+		              out[ "dB_dpsi" ] = numbers( bPrime, { count, nodes } );
+		          }
 		          return out;
 		      },
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
 		      "B and dR_dV shaped (lines, s), and s; beside them dR_midplane_dpsi, "
-		      "R_midplane's psi-derivative, shaped (lines,). No interpolation: the lines are "
+		      "R_midplane's psi-derivative, shaped (lines,), and the lines' other "
+		      "derivatives across lines: dV_prime_dpsi, dL_parallel_lower_dpsi and "
+		      "dL_parallel_upper_dpsi (lines,), and dR_dpsi, dZ_dpsi and dB_dpsi at "
+		      "fixed s, (lines, s): the served values' own psi-derivatives, the band's "
+		      "map read exactly (dR_dV is q~'s, the file's column). No interpolation: the lines are "
 		      "at the psi_n the session was given (mirror_lines), or the ones its "
-		      "first state decided." )
+		      "first state decided. With `output`, the same at the values-only lines "
+		      "(output_lines), extracted at the same counts and never differentiated.",
+		      py::arg( "output" ) = false )
 		.def( "decisions", []( Snapshot const &s )
 		      {
 		          py::dict out;
 		          out[ "psi_n" ] = s.held->mirrorDecisions.lines;
+		          out[ "output_psi_n" ] = s.held->mirrorDecisions.outputLines;
 		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
 		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
 		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
@@ -1268,7 +1349,8 @@ PYBIND11_MODULE( _meq, m )
 		          return out;
 		      },
 		      "The decisions the lines were read at, frozen for the session: the "
-		      "lines' psi_n, the node count along them, and the band's three counts "
+		      "lines' psi_n and the values-only lines' (output_psi_n), the node "
+		      "count along them, and the band's three counts "
 		      "(psi nodes, sigma nodes a domain, sigma domains)." )
 		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
 		      {
@@ -1305,6 +1387,20 @@ PYBIND11_MODULE( _meq, m )
 		      "A content-driven session's ion midplane densities N_s by species: ( Psi, "
 		      "N_s, dN_s/dPsi ) at the Hermite knots the content rows solved for, "
 		      "in m^-3. Empty off a content-driven session." )
+		.def_property_readonly( "delivered_temperatures", []( Snapshot const &s )
+		      {
+		          py::dict out;
+		          for ( auto const &entry : s.held->deliveredTemperatures )
+		              out[ py::str( entry.first ) ] =
+		                  numbers( entry.second, { static_cast<py::ssize_t>( entry.second.size() ) } );
+		          return out;
+		      },
+		      "Each species' temperature by name on lines()'s lines, J: the "
+		      "source's own profile at each line's label, what the state was "
+		      "solved at. Any rotating box's; empty elsewhere." )
+		.def_property_readonly( "longest_crawl", []( Snapshot const &s ) { return s.held->longestCrawl; },
+		      "The longest run of Newton steps damped below 1/64 among the solves "
+		      "that produced this state: zero where the Newton never crawled." )
 		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
 		      {
 		          py::dict out;
@@ -1346,65 +1442,34 @@ PYBIND11_MODULE( _meq, m )
 		      "Sum_s Z_s of the ions'." )
 		.def_property_readonly( "content_lines", []( Snapshot const &s ) -> py::object
 		      {
-		          std::vector<meq::EquilibriumSnapshot::ContentLine> const &lines = s.held->contentLines;
-		          if ( lines.empty() )
-		              return py::none();
-		          py::ssize_t const n = static_cast<py::ssize_t>( lines.size() );
-		          py::ssize_t const nodes = static_cast<py::ssize_t>( lines.front().phi.size() );
-		          std::vector<double> omega, omegaX, phi, phiX, crossing;
-		          for ( auto const &line : lines )
-		          {
-		              crossing.push_back( line.crossing );
-		              omega.push_back( line.omega );
-		              omegaX.push_back( line.omegaX );
-		              phi.insert( phi.end(), line.phi.begin(), line.phi.end() );
-		              phiX.insert( phiX.end(), line.phiX.begin(), line.phiX.end() );
-		          }
-		          py::dict out, nHat, nHatX, nj, njX;
-		          for ( auto const &entry : lines.front().prefactor )
-		          {
-		              std::string const &name = entry.first;
-		              std::vector<double> v, vx, d, dx;
-		              for ( auto const &line : lines )
-		              {
-		                  v.push_back( line.prefactor.at( name ) );
-		                  vx.push_back( line.prefactorX.at( name ) );
-		                  d.insert( d.end(), line.density.at( name ).begin(), line.density.at( name ).end() );
-		                  dx.insert( dx.end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
-		              }
-		              nHat[ py::str( name ) ] = numbers( v, { n } );
-		              nHatX[ py::str( name ) ] = numbers( vx, { n } );
-		              nj[ py::str( name ) ] = numbers( d, { n, nodes } );
-		              njX[ py::str( name ) ] = numbers( dx, { n, nodes } );
-		          }
-		          out[ "crossing" ] = numbers( crossing, { n } );
-		          out[ "omega" ] = numbers( omega, { n } );
-		          out[ "domega_dx" ] = numbers( omegaX, { n } );
-		          out[ "phi_j" ] = numbers( phi, { n, nodes } );
-		          out[ "dphi_j_dx" ] = numbers( phiX, { n, nodes } );
-		          out[ "n_hat" ] = nHat;
-		          out[ "dn_hat_dx" ] = nHatX;
-		          out[ "n_j" ] = nj;
-		          out[ "dn_j_dx" ] = njX;
-		          return std::move( out );
+		          return contentLinesOf( s.held->contentLines );
 		      },
 		      "Route A's outputs on lines()' lines, a content-driven session's (None "
 		      "off one): 'crossing', the gauge's R_0 at the line's label, where phi is "
 		      "zero (m); 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
 		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
 		      "included) and 'n_j' at the nodes, each with its x-derivative at "
-		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." );
+		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." )
+		.def_property_readonly( "output_content_lines", []( Snapshot const &s ) -> py::object
+		      {
+		          return contentLinesOf( s.held->outputContentLines );
+		      },
+		      "The same on lines( output = True )'s lines, the values-only ones (None "
+		      "without them, or off a content-driven session)." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
-		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile,
+		                    py::object const &outputLines )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
 		          options.configPath = path;
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          if ( !outputLines.is_none() )
+		              options.mirrorDecisions.outputLines = py::cast<std::vector<double>>( outputLines );
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
@@ -1413,21 +1478,28 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
-		      py::arg( "band_sigma_domains" ) = 0,
+		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
+		      py::arg( "output_lines" ) = py::none(),
 		      "Read a configuration, set the run up and solve it, as "
-		      "meq.Equilibrium(path).solve() does. `profiles` as Equilibrium's. "
+		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
+		      "Equilibrium's: `profile` prints the bordered Newton's step table "
+		      "after each solve and resolve, a failed one's included. "
 		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
 		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
 		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
-		      "band the lines are read off, 0 deriving each. Raises meq.ConfigError where "
+		      "band the lines are read off, 0 deriving each; `output_lines`, the psi_n "
+		      "of lines read for their values only (a transport code's output "
+		      "points), at every state beside mirror_lines and never among a "
+		      "response's (Snapshot.lines( output = True )). Raises meq.ConfigError where "
 		      "meq exits 1 and meq.SolveError where it exits 2." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
-		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains )
+		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
+		          bool profile, py::object const &outputLines )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, false, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
 		          options.configPath = name;
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
@@ -1436,12 +1508,15 @@ PYBIND11_MODULE( _meq, m )
 		          options.baseDirectory = baseDir;
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
+		          if ( !outputLines.is_none() )
+		              options.mirrorDecisions.outputLines = py::cast<std::vector<double>>( outputLines );
 		          return std::make_unique<Session>( options );
 		      },
 		      py::arg( "config" ), py::kw_only(), py::arg( "base_dir" ) = "", py::arg( "name" ) = "<dict>",
 		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
 		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
+		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
 		                     py::object const &angularMomentum, py::object const &warm )
@@ -1527,6 +1602,9 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "Vprime" ] = column( &meq::Run::ResponseLine::vPrime );
 		              d[ "L_par_lower" ] = column( &meq::Run::ResponseLine::lengthLower );
 		              d[ "L_par_upper" ] = column( &meq::Run::ResponseLine::lengthUpper );
+		              d[ "dVprime_dx" ] = column( &meq::Run::ResponseLine::vPrimeX );
+		              d[ "dL_par_lower_dx" ] = column( &meq::Run::ResponseLine::lengthLowerX );
+		              d[ "dL_par_upper_dx" ] = column( &meq::Run::ResponseLine::lengthUpperX );
 		              d[ "R_throat_lower" ] = column( &meq::Run::ResponseLine::rThroatLower );
 		              d[ "R_throat_upper" ] = column( &meq::Run::ResponseLine::rThroatUpper );
 		              d[ "B_throat_lower" ] = column( &meq::Run::ResponseLine::bThroatLower );
@@ -1534,6 +1612,10 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "R_j" ] = block( &meq::Run::ResponseLine::radius );
 		              d[ "Z_j" ] = block( &meq::Run::ResponseLine::z );
 		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
+		              if ( lines > 0 && !r.lines.front().radiusX.empty() )
+		                  d[ "dR_j_dx" ] = block( &meq::Run::ResponseLine::radiusX );
+		              if ( lines > 0 && !r.lines.front().fieldX.empty() )
+		                  d[ "dB_j_dx" ] = block( &meq::Run::ResponseLine::fieldX );
 		              if ( lines > 0 && !r.lines.front().phi.empty() )
 		              {
 		                  d[ "omega" ] = column( &meq::Run::ResponseLine::omega );
@@ -1558,6 +1640,24 @@ PYBIND11_MODULE( _meq, m )
 		                  d[ "n_hat" ] = prefactor;
 		                  d[ "dn_hat_dx" ] = prefactorX;
 		                  d[ "n_j" ] = density;
+		                  if ( !r.lines.front().phiX.empty() )
+		                  {
+		                      d[ "dphi_j_dx" ] = block( &meq::Run::ResponseLine::phiX );
+		                      py::dict densityX;
+		                      for ( auto const &entry : r.lines.front().densityX )
+		                      {
+		                          std::vector<double> n;
+		                          for ( meq::Run::ResponseLine const &line : r.lines )
+		                          {
+		                              std::vector<double> const &nj = line.densityX.at( entry.first );
+		                              n.insert( n.end(), nj.begin(), nj.end() );
+		                          }
+		                          densityX[ py::str( entry.first ) ] = numbers( n, { lines, nodes } );
+		                      }
+		                      d[ "dn_j_dx" ] = densityX;
+		                  }
+		                  d[ "electron_moments" ] = numbers( r.electronMoments,
+		                                                     { static_cast<py::ssize_t>( r.electronMoments.size() ) } );
 		              }
 		              d[ "psi_inner" ] = r.psiInner;
 		              d[ "psi_boundary" ] = r.psiBoundary;
@@ -1582,11 +1682,15 @@ PYBIND11_MODULE( _meq, m )
 		      "'tables' {slot: entries} -- a table by slot in its own entries. One "
 		      "dict gives one answer, a list a list. Each answer is a dict: per line "
 		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', 'Vprime' (dV/dpsi), "
-		      "'L_par_lower', 'L_par_upper', the throats' 'R_throat_*' and "
-		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j'; on a "
+		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
+		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
+		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j' and their "
+		      "x-derivatives 'dR_j_dx' and 'dB_j_dx'; on a "
 		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
 		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
-		      "and the densities at the nodes 'n_j'; the labels 'psi_inner' and "
+		      "and the densities at the nodes 'n_j', with 'dphi_j_dx' and 'dn_j_dx', "
+		      "and the electrons' content found, "
+		      "'electron_moments' (Snapshot.electron_moments' layout); the labels 'psi_inner' and "
 		      "'psi_boundary', the 'midplane_gauge_crossings', and the solver's "
 		      "'state'. Forward only: transpose=True is refused, G'^T being deferred." )
 		.def_property_readonly( "response_inputs", []( Session &self )

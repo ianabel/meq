@@ -23,20 +23,24 @@ inputs (Pi, section 4.7):
 ``x = ( psi_n - alpha )/( 1 - 2 alpha )`` (DM1). The lines MEQ serves are at
 MaNTA's faces and its basis nodes, frozen for the session at the first solve,
 so the geometry is read at those points exactly; any other point is refused
-by name.
+by name. MaNTA's output points (``[configuration] OutputPoints``, where its
+NetCDF output and restart file read every slot) are frozen beside them for
+their values only: an output point that is no physics line has no response,
+and an ``applyResponse`` asked there is refused by name.
 
 ``MirrorCoupling`` is the model without MaNTA: what a test drives directly.
 ``model( ... )`` wraps it in a ``manta.EquilibriumModel`` subclass, importing
 ``manta`` only then.
 """
 
+import copy
 import math
 import os
 import tomllib
 
 import numpy
 
-from ._meq import BandTable, Session, Table, content_moments
+from ._meq import BandTable, Session, SolveError, Table, content_moments
 
 #: meq::mirrorBandEdgeDefault (src/meq/MirrorGeometry.hpp).
 BAND_EDGE_DEFAULT = 0.08
@@ -44,11 +48,30 @@ BAND_EDGE_DEFAULT = 0.08
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
 
-#: DM4's per-line slots, by the names apply_response() and the snapshot use.
+#: MaNTA's [configuration] OutputPoints default (ConfigSchema.cpp).
+OUTPUT_POINTS_DEFAULT = 301
+
+#: The first Solve's continuation (MirrorCoupling.continue_to()): the
+#: smallest step in its parameter before it refuses, six halvings of the
+#: whole way; [MEQEquilibrium] ContinuationMinimumStep.
+CONTINUATION_MINIMUM_STEP_DEFAULT = 2.0**-6
+
+#: How near a point is to a line to be read there: MaNTA's points and the
+#: lines frozen from them are the same doubles up to their own arithmetic.
+LINE_TOLERANCE = 1e-12
+
+#: DM4's per-line slots, by the names apply_response() and the snapshot use,
+#: and the line's x-derivatives the mirror case reads beside them (V''s and
+#: each half's length's).
 LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_throat_lower", "R_throat_upper",
-              "B_throat_lower", "B_throat_upper", "L_par_lower", "L_par_upper")
-#: DM4's per-node slots, each at every s node.
-NODE_SLOTS = ("R_j", "B_j")
+              "B_throat_lower", "B_throat_upper", "L_par_lower", "L_par_upper",
+              "dVprime_dx", "dL_par_lower_dx", "dL_par_upper_dx")
+#: DM4's per-node slots, each at every s node, and their x-derivatives at
+#: fixed s.
+NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
+#: Route A's per-node outputs beside the species': phi and its x-derivative
+#: at fixed s.
+ROUTE_A_NODE_SLOTS = ("phi_j", "dphi_j_dx")
 
 
 def hermite_basis(knots, psi):
@@ -132,7 +155,9 @@ class MirrorCoupling:
       into MEQ's SI, 1 by default;
     * ``MirrorBandEdge`` (alpha, MEQ's default), ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
-      sets one, else required here).
+      sets one, else required here);
+    * ``ContinuationMinimumStep`` -- the first Solve's continuation's
+      smallest step (continue_to()), 2^-6 by default.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -142,11 +167,15 @@ class MirrorCoupling:
     star_points()), and ``transport_degree``, checked against the first
     Solve's points, which fix k (None on a restart, whose order is the
     file's). A [MEQEquilibrium] that repeats them is refused.
+    ``output_points``, MaNTA's [configuration] OutputPoints: the count of
+    its output points x_i = lo + i ( hi - lo )/( n - 1 ) on the faces' span,
+    frozen at the first solve as values-only lines (output_points_for()).
 
     ``faces``: MaNTA's faces in x, from 0 to 1.
     """
 
-    def __init__(self, config, faces, mesh_ready=False, superconvergent=False, transport_degree=None):
+    def __init__(self, config, faces, mesh_ready=False, superconvergent=False, transport_degree=None,
+                 output_points=OUTPUT_POINTS_DEFAULT):
         self.mesh_ready = mesh_ready
         for key in _MANTAS_KEYS:
             if _get(config, key, _ABSENT) is not _ABSENT:
@@ -181,6 +210,11 @@ class MirrorCoupling:
         self.content_scale = float(get("ContentScale", 1.0))
         self.energy_scale = float(get("EnergyScale", 1.0))
         self.momentum_scale = float(get("MomentumScale", 1.0))
+        self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
+        if not 0.0 < self.minimum_step <= 1.0:
+            raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
+                             "continuation's smallest step is in ( 0, 1 ]")
+        self.stages = []
         self.faces = numpy.asarray(faces, dtype=float)
         if self.faces.ndim != 1 or self.faces.size < 2 or numpy.any(numpy.diff(self.faces) <= 0.0):
             raise ValueError("meq.manta: the faces are increasing, at least two")
@@ -190,9 +224,14 @@ class MirrorCoupling:
         self.knots[0], self.knots[-1] = self.alpha, 1.0 - self.alpha
         self.superconvergent = bool(superconvergent)
         self.stated_degree = transport_degree
+        self.output_count = int(output_points)
+        if self.output_count < 2:
+            raise ValueError(f"meq.manta: MaNTA's [configuration] OutputPoints = {output_points}, and its output "
+                             "grid lo + i ( hi - lo )/( n - 1 ) needs at least two")
         self.star = numpy.empty(0)
         self.session = None
         self.lines_x = None
+        self.output_x = None
 
     # ---- the label ------------------------------------------------------
     def psi_n(self, x):
@@ -297,6 +336,16 @@ class MirrorCoupling:
                              f"first Solve hands {degree + 1} basis nodes a cell, degree {degree}")
         return degree
 
+    def reset(self):
+        """Forget the run: the session, its frozen lines and the star nodes
+        placed at them. MaNTA's resetForRun(), so that a solver reused for a
+        second run starts from the cold state a fresh one does and repeats
+        its first run to the bit."""
+        self.session = None
+        self.lines_x = None
+        self.output_x = None
+        self.star = numpy.empty(0)
+
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
         is handed, and under the superconvergent scheme each cell's star
@@ -307,19 +356,34 @@ class MirrorCoupling:
             self.transport_degree(points)
         return numpy.unique(numpy.concatenate([self.faces, numpy.asarray(points, dtype=float), self.star]))
 
+    def output_points_for(self, lines):
+        """MaNTA's output points that are none of ``lines``: its NetCDF
+        output's and its restart file's grid, x_i = lo + i ( hi - lo )/( n - 1 )
+        on the faces' span, in the operations of SystemSolver's
+        initialiseNetCDF() and WriteRestartFile(). Lines for their values
+        only."""
+        lo, hi, n = float(self.faces[0]), float(self.faces[-1]), self.output_count
+        grid = numpy.array([lo + i * (hi - lo) / (n - 1) for i in range(n)])
+        near = numpy.abs(grid[:, None] - numpy.asarray(lines)[None, :]).min(axis=1)
+        return grid[near > LINE_TOLERANCE]
+
     def open(self, points):
-        """The session, at the first solve: its lines (lines_for()) frozen for
-        the run."""
+        """The session, at the first solve: its lines (lines_for()) and the
+        output points that are none of them (output_points_for()) frozen for
+        the run, the latter for their values only."""
         lines = self.lines_for(points)
         self.lines_x = lines
+        self.output_x = self.output_points_for(lines)
         psi = self.psi_n(lines)
         psi[0], psi[-1] = self.alpha, 1.0 - self.alpha
         # The temperatures MaNTA hands at each solve replace the file's
         # tables slot by slot, so the file's are handed over as tables in J
         # at the start, each TemperatureScale taken into its table: a scale
-        # beside a table handed in is refused.
+        # beside a table handed in is refused. The scales come off a copy, so
+        # a session opened again after reset() reads the same file.
+        config = copy.deepcopy(self.meq_config)
         profiles = {}
-        for sp in self.meq_config.get("source", {}).get("species", []):
+        for sp in config.get("source", {}).get("species", []):
             scale = sp.pop("TemperatureScale", None)
             if scale is None or "TemperatureFile" not in sp:
                 continue
@@ -328,47 +392,145 @@ class MirrorCoupling:
                                 if line.strip() and not line.startswith("#")])
             profiles[f"species.{sp['Name']}.Temperature"] = Table(rows[:, 0], scale * rows[:, 1],
                                                                   scale * rows[:, 2], abscissa="Psi")
-        self.session = Session.from_dict(self.meq_config, base_dir=self.base_dir, name=self.config["Config"],
-                                         mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi))
+        self.session = Session.from_dict(config, base_dir=self.base_dir, name=self.config["Config"],
+                                         mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi),
+                                         output_lines=list(self.psi_n(self.output_x)))
 
     def solve(self, states, points, weights, warm=None):
-        """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``."""
+        """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
+        the first, by continuation from the session's opening state
+        (continue_to())."""
+        species, momentum = self.inputs(states, points, weights)
         if self.session is None:
             self.open(points)
-        species, momentum = self.inputs(states, points, weights)
-        self.session.resolve(species=species, angular_momentum=momentum,
-                             warm=None if warm is None else warm.snapshot)
+            self.continue_to(states, points, weights)
+        else:
+            self.session.resolve(species=species, angular_momentum=momentum,
+                                 warm=None if warm is None else warm.snapshot)
         return Answer(self, self.session.snapshot(), species, momentum)
+
+    def opening_variables(self, snapshot, points, states):
+        """The state ``snapshot`` holds in MaNTA's variables at ``points``:
+        each ion's content and L per unit x the state delivers on the
+        points' lines, and the energies W = ( 3/2 ) T N from its
+        temperatures there (one T_i, the ions' content-weighted mean, as
+        inputs() reads it back). MaNTA's other columns as ``states`` has
+        them."""
+        index = self.line_index(points)
+        scale = 1.0 - 2.0 * self.alpha
+        delivered = snapshot.delivered_contents
+        temperature = snapshot.delivered_temperatures
+        out = numpy.array(states["Variable"], dtype=float)
+        contents = {name: scale * numpy.asarray(delivered[name])[index] for name in self.ions}
+        for name in self.ions:
+            out[:, self.columns[name]] = contents[name] / self.content_scale
+        out[:, self.ion_energy] = 1.5 * sum(numpy.asarray(temperature[name])[index] * contents[name]
+                                            for name in self.ions) / self.energy_scale
+        out[:, self.electron_energy] = (1.5 * numpy.asarray(temperature[self.electron])[index]
+                                        * sum(self.charges[name] * contents[name] for name in self.ions)
+                                        / self.energy_scale)
+        out[:, self.momentum] = scale * numpy.asarray(snapshot.delivered_angular_momentum)[index] / self.momentum_scale
+        return out
+
+    def continue_to(self, states, points, weights):
+        """THE FIRST SOLVE, BY CONTINUATION from the session's opening state
+        (its configuration's tables) to MaNTA's state, linear in MaNTA's
+        variables: stage lambda resolves at ( 1 - lambda ) v_0 + lambda v,
+        v_0 the opening state's own (opening_variables(), read only once a
+        stage short of MaNTA's state is needed), warm from the last stage
+        reached. The whole way is tried first; a stage the
+        bordered Newton refuses, or reaches only by crawling (a step damped
+        below 1/64, Snapshot.longest_crawl), is halved and tried again from
+        the last stage reached, and the step doubles again after a stage
+        that converges cleanly. Below ``ContinuationMinimumStep`` the solve
+        is refused, naming where it stopped. The last stage is MaNTA's own
+        inputs, bit for bit. Why: a full Newton step from the tables to a
+        state far from them can overflow the Boltzmann exponents near a
+        label, where the line search crawls (MEASUREMENTS.md M-604).
+        ``stages`` records each stage reached, ( lambda, Newton steps ), and
+        each refused, ( lambda, why )."""
+        held = self.session.snapshot()
+        opening, start = held, None
+        target = numpy.asarray(states["Variable"], dtype=float)
+        self.stages = []
+        reached, step = 0.0, 1.0
+        while reached < 1.0:
+            to = 1.0 if step >= 1.0 - reached else reached + step
+            if to < 1.0 and start is None:
+                start = self.opening_variables(opening, points, states)
+            moved = states if to == 1.0 else {"Variable": (1.0 - to) * start + to * target}
+            species, momentum = self.inputs(moved, points, weights)
+            why = None
+            try:
+                self.session.resolve(species=species, angular_momentum=momentum, warm=held)
+                got = self.session.snapshot()
+                if got.longest_crawl > 0:
+                    why = f"crawled ({got.longest_crawl} steps damped below 1/64)"
+            except SolveError as failure:
+                why = f"refused ({str(failure).splitlines()[0]})"
+            if why is None:
+                held, reached = got, to
+                self.stages.append((to, got.newton_iterations))
+                step = min(2.0 * step, 1.0)
+                continue
+            self.stages.append((to, why))
+            step /= 2.0
+            if step < self.minimum_step:
+                raise SolveError(f"meq.manta: the first Solve's continuation from the session's opening state to "
+                                 f"MaNTA's inputs stopped at lambda = {reached}: the stage to lambda = {to} {why}, and "
+                                 f"a smaller step is below [MEQEquilibrium] ContinuationMinimumStep = "
+                                 f"{self.minimum_step}")
 
     # ---- the geometry ----------------------------------------------------
     def slot_names(self):
         """Every slot, in the order geometry() and the response give them."""
         names = list(LINE_SLOTS) + ["omega", "domega_dx"]
         names += [f"n_hat_{s}" for s in self.species_names()] + [f"dn_hat_dx_{s}" for s in self.species_names()]
-        for slot in NODE_SLOTS + ("phi_j",):
+        for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
             names += [f"{slot}_{j}" for j in range(self.nodes)]
         for s in self.species_names():
             names += [f"n_j_{s}_{j}" for j in range(self.nodes)]
+        for s in self.species_names():
+            names += [f"dn_j_dx_{s}_{j}" for j in range(self.nodes)]
         return names
 
     def species_names(self):
         return [self.electron] + self.ions
 
-    def line_index(self, points):
-        """Each point's line; a point that is no line is refused."""
+    def column_index(self, points):
+        """Each point's column in Answer.columns, the session's lines first
+        and its output-only lines after them; a point that is neither is
+        refused."""
         points = numpy.atleast_1d(numpy.asarray(points, dtype=float))
-        out = numpy.searchsorted(self.lines_x, points)
-        out = numpy.clip(out, 0, self.lines_x.size - 1)
+        output = numpy.empty(0) if self.output_x is None else self.output_x
+        every = numpy.concatenate([self.lines_x, output])
+        order = numpy.argsort(every, kind="stable")
+        ranked = every[order]
+        out = numpy.clip(numpy.searchsorted(ranked, points), 0, ranked.size - 1)
         for k, (p, i) in enumerate(zip(points, out)):
-            near = min((j for j in (i - 1, i) if 0 <= j < self.lines_x.size), key=lambda j: abs(self.lines_x[j] - p))
-            if abs(self.lines_x[near] - p) > 1e-12:
+            near = min((j for j in (i - 1, i) if 0 <= j < ranked.size), key=lambda j: abs(ranked[j] - p))
+            if abs(ranked[near] - p) > LINE_TOLERANCE:
                 hint = "" if self.superconvergent else (
                     "; a star node, if MaNTA runs Superconvergent = true, which the coupling reads from the "
                     "[configuration] its factory is handed")
                 raise ValueError(f"meq.manta: x = {p} is not one of the session's lines -- MaNTA's faces, the "
                                  "basis nodes of its first solve and, under its superconvergent scheme, the star "
-                                 f"nodes -- and MEQ's geometry is served there only{hint}")
-            out[k] = near
+                                 "nodes, and for their values only its output points -- and MEQ's geometry is "
+                                 f"served there only{hint}")
+            out[k] = order[near]
+        return out
+
+    def line_index(self, points):
+        """Each point's line among the session's physics lines, where a
+        response is assembled; an output-only point is refused by name, as
+        is a point that is no line."""
+        out = self.column_index(points)
+        lines = self.lines_x.size
+        for p, c in zip(numpy.atleast_1d(numpy.asarray(points, dtype=float)), out):
+            if c >= lines:
+                raise ValueError(f"meq.manta: x = {p} is one of MaNTA's output points ([configuration] "
+                                 "OutputPoints) and none of its physics points, and MEQ serves its values only: "
+                                 "no response is assembled there")
         return out
 
     def table(self, per_line):
@@ -378,10 +540,12 @@ class MirrorCoupling:
         rows += [per_line["omega"], per_line["domega_dx"]]
         rows += [per_line["n_hat"][s] for s in self.species_names()]
         rows += [per_line["dn_hat_dx"][s] for s in self.species_names()]
-        for slot in NODE_SLOTS + ("phi_j",):
+        for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
             rows += list(numpy.asarray(per_line[slot]).T)
         for s in self.species_names():
             rows += list(numpy.asarray(per_line["n_j"][s]).T)
+        for s in self.species_names():
+            rows += list(numpy.asarray(per_line["dn_j_dx"][s]).T)
         return numpy.vstack([numpy.asarray(r, dtype=float) for r in rows])
 
 
@@ -395,23 +559,37 @@ class Answer:
         self.snapshot = snapshot
         self.species = species
         self.momentum = momentum
-        lines = snapshot.lines()
-        content = snapshot.content_lines
-        per_line = {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, (1.0 - 2.0 * coupling.alpha)
-                                                               * (snapshot.psi_boundary - snapshot.psi_inner)),
-                    "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
-                    "dR_mid_dx": lines["dR_midplane_dpsi"] * (1.0 - 2.0 * coupling.alpha)
-                    * (snapshot.psi_boundary - snapshot.psi_inner),
-                    "R_throat_lower": lines["R"][:, 0], "R_throat_upper": lines["R"][:, -1],
-                    "B_throat_lower": lines["B"][:, 0], "B_throat_upper": lines["B"][:, -1],
-                    "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
-                    "R_j": lines["R"], "B_j": lines["B"],
-                    "omega": content["omega"], "domega_dx": content["domega_dx"], "phi_j": content["phi_j"],
-                    "n_hat": content["n_hat"], "dn_hat_dx": content["dn_hat_dx"], "n_j": content["n_j"]}
-        self.slots = coupling.table(per_line)
+        self.slots = coupling.table(_per_line(coupling, snapshot, snapshot.lines(), snapshot.content_lines))
+        self.columns = self.slots
+        if coupling.output_x.size:
+            output = coupling.table(_per_line(coupling, snapshot, snapshot.lines(output=True),
+                                              snapshot.output_content_lines))
+            self.columns = numpy.hstack([self.slots, output])
 
     def geometry(self, points):
-        return self.slots[:, self.coupling.line_index(points)]
+        """The slots at ``points``: physics lines and output-only lines
+        alike, a lookup into the values extracted at this state."""
+        return self.columns[:, self.coupling.column_index(points)]
+
+
+def _per_line(coupling, snapshot, lines, content):
+    """The slots by name from the snapshot's lines and route A's outputs on
+    them (Snapshot.lines() and its content lines)."""
+    dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
+    return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
+            "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
+            "dR_mid_dx": lines["dR_midplane_dpsi"] * dpsi_dx,
+            "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,
+            "dL_par_lower_dx": lines["dL_parallel_lower_dpsi"] * dpsi_dx,
+            "dL_par_upper_dx": lines["dL_parallel_upper_dpsi"] * dpsi_dx,
+            "dR_j_dx": lines["dR_dpsi"] * dpsi_dx, "dB_j_dx": lines["dB_dpsi"] * dpsi_dx,
+            "R_throat_lower": lines["R"][:, 0], "R_throat_upper": lines["R"][:, -1],
+            "B_throat_lower": lines["B"][:, 0], "B_throat_upper": lines["B"][:, -1],
+            "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
+            "R_j": lines["R"], "B_j": lines["B"],
+            "omega": content["omega"], "domega_dx": content["domega_dx"], "phi_j": content["phi_j"],
+            "dphi_j_dx": content["dphi_j_dx"], "n_hat": content["n_hat"], "dn_hat_dx": content["dn_hat_dx"],
+            "n_j": content["n_j"], "dn_j_dx": content["dn_j_dx"]}
 
 
 def response(coupling, answer, states, dp, points, weights, geometry_points):
@@ -437,7 +615,8 @@ def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):
     [configuration]'s ``Superconvergent``, false where absent; the degree
     its ``PolynomialDegree`` (or the alias ``Polynomial_degree``), required
     except on a restart, whose order is the file's (restartRunOrder()) and
-    which the first Solve's points alone fix."""
+    which the first Solve's points alone fix; the output points its
+    ``OutputPoints``, MaNTA's default where absent."""
     solver = _get(config, "configuration")
     own = _get(config, table)
     if solver is None or own is None:
@@ -451,7 +630,9 @@ def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):
     elif degree is None:
         raise ValueError("meq.manta: MaNTA's [configuration] states no PolynomialDegree, which the coupling "
                          "checks the first Solve's points against")
-    return MirrorCoupling(own, faces, mesh_ready, superconvergent, None if degree is None else int(degree))
+    output_points = int(_get(solver, "OutputPoints", OUTPUT_POINTS_DEFAULT))
+    return MirrorCoupling(own, faces, mesh_ready, superconvergent, None if degree is None else int(degree),
+                          output_points)
 
 
 def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
@@ -480,5 +661,8 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
 
         def applyResponse(self, equilibrium, states, dp, input_points, weights, t, geometry_points):
             return response(coupling, equilibrium, states, dp, input_points, weights, geometry_points)
+
+        def resetForRun(self):
+            coupling.reset()
 
     return MirrorEquilibrium()

@@ -27593,3 +27593,381 @@ Of the 21 resolved plasma tiers (skew, three, gf1, aniso), the faster code:
 and 1025² (skew, aniso), 1025² (three), 65² and 1025² (gf1). MEQ: gf1 at
 PlasmaSize 0.1, L0, k = 1, the case's Newton tolerance, a crawl (8.04e-4 to
 8.03e-4 over its last iterations), the defect M-596 recorded, still open.
+
+### M-603
+
+**MaNTA'S OUTPUT POINTS AS VALUES-ONLY LINES: WHAT THEY COST A SOLVE.**
+manta/adapter (item 4 of the post-race batch), double, OMP 8, MKL 1.
+`meq.manta` on GF1 three-species (`tests/data/mirror-three-species.toml`) at
+k = 3, the adapter test's 16 cells and four Gauss nodes a cell under
+`Superconvergent`: 161 physics lines, and of MaNTA's 301 output points the 296
+that are none of them as values-only lines (`MirrorDecisions::outputLines`). Two
+sessions on the same inputs, A without the output lines and B with them, each
+resolved three times (2 Newton steps, then 0); the extraction is
+`Snapshot`'s, timed at `session.snapshot()`.
+
+| take | A: resolve | A: extraction | B: resolve | B: extraction |
+|---|---|---|---|---|
+| 0 | 5.51 s | 1.53 s | 4.53 s | 3.77 s |
+| 1 | 0.93 s | 1.04 s | 0.80 s | 2.77 s |
+| 2 | 0.76 s | 0.80 s | 0.75 s | 2.34 s |
+
+- The 296 output-only lines add 1.5 to 2.2 s a Solve, 5 to 7 ms a line, about
+  what a physics line costs. The physics lines alone take 0.8 to 1.5 s.
+- The extraction runs three serial per-line loops: `inverseBandFamily()`, a
+  `GridSampler` a line in `sampleField()` (and another in `bandFamily()`'s
+  residual check), each looping over every element, and `deliverContents()`.
+  They are listed in TODO's threading defects.
+- `Geometry` at an output point is a lookup: 19 µs a single-point call, so a
+  NetCDF write of 410 slots at 301 points, one call per point and slot, is
+  about 2.3 s.
+- The output-only lines' values are the extraction at their labels. A session
+  holding the same labels as physics lines gives the same bits
+  (`test_the_output_points_are_served_for_their_values_only`).
+
+### M-604
+
+**MaNTA'S STALLED GF1 RESOLVE: THE BORDERED NEWTON'S GLOBALISATION, NOT ITS
+JACOBIAN OR THE MESH.** manta/adapter, double, OMP 8. mirror-physics
+feat/meq-coupling's `tools/route_a_gate.py` (9ea85cb), run from MEQ's adapter
+build: GF1 two-species (e, D) at k = 3, the electrode at R = 0.051344 m and the
+limiter at 0.312874 m, PlasmaSize 0.02 (15831 elements), MaNTA's 8 cells at
+k = 3, its initial GF1 contents. The session opens on the file's tables and
+resolves to MaNTA's inputs.
+
+**1. The failure, reproduced to every printed digit of MaNTA's log.** The
+residual is 2.06e-3 at the start and 0.179 of it after 9 iterations. The
+10th residual meets 20 elements cut by both labels, and the solve stops.
+
+**2. The step table** (`Session(profile=True)`):
+- Iterations 0–2 take full steps.
+- From iteration 4 on, every step is cut back to between 1/16 and 1/1024 of
+  the Newton step (damping 3.1e-2, 6.3e-2, 7.8e-3, 9.8e-4, 2.0e-3).
+- The rejected trials throw at `maxBoltzmannExponent`: the electrons'
+  exponent is 357 to 1275 at R ≈ 0.31, Ψ ≈ 0.004 to 0.04, the outer label.
+  Other trials give an overflowing merit (2e125, 5e98).
+- Consecutive residuals are collinear (cos 0.96 to 0.999), and the direction's
+  norm grows from 3.3 to 89–100.
+- The 20 doubly cut elements are centred at R = 0.294 to 0.310, z ≈ 0: on the
+  midplane at the outer label, not at the throat. The iterate's ψ_inner
+  contour has moved out to the outer label.
+
+**3. A continuation reaches MaNTA's inputs.** Linear in MaNTA's variables,
+from the table state's own inputs at the nodes to MaNTA's, at
+λ = 0, 0.25, 0.5, 0.75, 1:
+
+| λ | Newton steps | first residual | pair orders |
+|---|---|---|---|
+| 0 | 3 | 5.4e-6 | 1.96 |
+| 0.25 | 5 | 3.0e-4 | 2.25, 1.22, 1.78 |
+| 0.5 | 4 | 3.4e-4 | 2.58, 2.11 |
+| 0.75 | 5 | 4.6e-4 | 2.06, 2.19, 2.17 |
+| 1 | 5 | 7.2e-4 | 1.50, 2.49, 2.22 |
+
+Every step of every stage is full (damping 1, Armijo accepted), down to
+1e-16. MaNTA's inputs lie far from the table state's: contents ×0.55 to 2.8,
+W_i ×1.1 to 8.9, W_e ×1.1 to 10.6, L ×2 to 15, and T at the band's edges 500 eV
+against the files' 133 to 221 eV.
+
+**4. What this settles.**
+- The Newton direction is exact, and a root exists at MaNTA's inputs, with no
+  doubly cut element there.
+- The stall is the line search's on a residual exponential in the potential.
+  The full step from the table state overflows the electrons' Boltzmann
+  exponent at the outer label, and Armijo halving crawls into an unphysical
+  iterate.
+- The doubly cut refusal needs neither the mesh nor `[adaptivity]`.
+- The crawl is a defect (TODO). Its fix is the user's choice.
+
+### M-605
+
+**THE LINE'S DERIVATIVES ACROSS LINES, WHAT MaNTA'S MIRROR CASE READS AS
+x-DERIVATIVES: EACH IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ EXACTLY.**
+Branch `manta/second-order`, double build, `MKL_NUM_THREADS = 1`.
+`MirrorFieldLine::vPrimePrime`, `lengthLowerPrime`, `lengthUpperPrime`, and
+at the nodes at fixed s `radiusPrime`, `zPrime` (X_psi + X_sigma
+dsigma_j/dpsi) and `fieldPrime` (grad| B | . dX_j/dpsi), from
+meq::inverseBandFamily(), served by `meq.manta` as `dVprime_dx`,
+`dL_par_lower_dx`, `dL_par_upper_dx`, `dR_j_dx_<i>` and `dB_j_dx_<i>`. The
+nodes' motion is the map's (the user's choice, 2026-12-02); dR/dV, the
+`.nc`'s column, stays q~'s (M-591).
+
+**1. The circle band against its closed form** (`InverseBandFamilyTests`,
+`theLinesDerivativesAcrossLinesAreTheClosedForm`; derived counts, four lines,
+17 nodes; each kind relative to its largest value; symmetric ends, tilted):
+
+| | dV'/dpsi | dL_half/dpsi | dR_j | dZ_j | dB_j |
+|---|---|---|---|---|---|
+| off the map | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
+| from the exact field and gradient | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
+
+dV'/dpsi and the map's B read X_psi-psi; the rest read X once, at the
+ladder's tail tolerance. Each is asserted at the accuracy target.
+
+**2. The same against the family's own values at shifted labels**
+(`theLinesDerivativesAreTheServedValuesDifferenced`, Richardson at h/2 and h
+of 1e-4 of the band, spread from h and 2h): every kind on both routes 8e-12
+to 2.3e-10, inside spreads of 2.7e-10 to 1.6e-9.
+
+**3. The vacuum ladder against the traced coil field** (`MirrorGeometry`'s
+`theFamilyConvergesOnTheTracedCoilField`, B and its gradient from q_h; RMS
+relative to each kind's largest reference value; the reference Richardson-
+differenced across its own lines):
+
+| | dV'/dpsi | dL/dpsi | dR/dpsi | dZ/dpsi | dB/dpsi |
+|---|---|---|---|---|---|
+| k = 1, levels 0-3 | 7.5e-2, 2.0e-2, 1.5e-2, 3.8e-3 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
+| k = 1 rate | 1.44 | 2.64 | 2.33 | 2.43 | 0.99 |
+| k = 2, levels 0-2 | 7.8e-3, 5.3e-5, 1.3e-5 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
+| k = 2 rate | 4.63 | 3.91 | 3.63 | 3.84 | 1.81 |
+| k = 3, levels 0-1 | 1.9e-4, 7.5e-6 | 1.4e-4, 5.0e-6 | 3.3e-5, 1.4e-6 | 9.1e-5, 3.3e-6 | 4.5e-4, 5.0e-5 |
+| k = 3 rate | 4.70 | 4.77 | 4.54 | 4.79 | 3.17 |
+
+Asserted at k + 1 - 0.3 for dL/dpsi, dR/dpsi and dZ/dpsi, and k - 0.3 for
+dV'/dpsi, which reads X_psi-psi, and dB/dpsi, which reads q_h's gradient.
+dB/dpsi's k = 2 rate, 1.81, clears 1.7 by 0.11.
+
+**4. GF1 at k = 3, the adapter's session** (`PythonMantaAdapter`, three
+lines at x = 0.23, 0.51, 0.77 with neighbours at x -+ h/2, h, 2h, 4h,
+h = 1e-3, one band; each slot against its served value's central
+differences, the kind's worst relative to the slot's largest value):
+
+| | h/2, h, 2h, 4h |
+|---|---|
+| dVprime_dx | 3.4e-7, 1.4e-6, 5.4e-6, 2.2e-5 |
+| dL_par_*_dx | 6.2e-8, 2.5e-7, 9.9e-7, 4.0e-6 |
+| dR_j_dx | 1.7e-7, 6.6e-7, 2.7e-6, 1.1e-5 |
+| dB_j_dx | 5.8e-7, 8.0e-4, 2.2e-3, 2.7e-3 |
+
+Each falls fourfold a halving, and every slot meets its Richardson
+extrapolation inside the ladder's spread and rounding beside MEQ's target.
+dB_j_dx's larger steps carry q~'s kinks: B_j is C0 in x where a node's
+read point crosses an element face (M-593), and a step that straddles one
+misses by the jump in slope, which the spread carries. The control: read
+through q~'s motion (fieldDRdV(), dR/dV's), dR_j_dx sits 6.0e-5 and dZ_j
+6.7e-3 from the served values' derivatives at every h.
+
+### M-606
+
+**E'' OF THE LINE'S DERIVATIVES ACROSS LINES: dV'/dpsi's AND THE LENGTHS'
+TANGENTS AGAINST THE FROZEN BAND RE-SOLVED; dV'/dpsi's MISS IS THE
+DIFFERENCE'S NOISE, NO MISSING TERM DOWN TO 2e-9.** Branch
+`manta/second-order`, double, `InverseBandFamilyTests`'
+`theFamilysTangentIsTheCentralDifference` (the circle band, symmetric and
+tilted ends, the flux, F, both labels and q_h moved at once), each kind
+relative to its largest tangent; Richardson's extrapolation of central
+differences at e and 2e.
+
+| step tolerance, base e | dV'/dpsi (symmetric, tilted) | dL_lower/dpsi | dL_upper/dpsi |
+|---|---|---|---|
+| derived, 1e-2 | 3.9e-8, 6.5e-8 | 9.1e-11, 2.0e-10 | 8.9e-11, 1.3e-9 |
+| 1e-14, 4e-2 | 2.1e-9, 9.7e-9 | | |
+| 1e-14, 1e-2 | 9.8e-9, 1.3e-8 | 2.1e-10, 8.0e-11 | 2.8e-10, 4.1e-10 |
+| 1e-14, 2.5e-3 | 3.7e-8, 7.7e-8 | | |
+
+- At the tight tolerance dV'/dpsi's miss grows as 1/e: the re-solved X's
+  round-off through X_psi-psi, the difference's noise. No missing term
+  down to 2.1e-9 (symmetric) and 9.7e-9 (tilted) of it.
+- At the derived tolerance the kept LU's lag (M-592) adds to it the same
+  way: 3.9e-8 and 6.5e-8, against a re-solve noise over the step of
+  6.0e-8 and 3.0e-8. The test holds the derivatives across lines to the
+  accuracy target beside that noise, measured.
+- The adjoint pair agrees to 6e-12 relative, the round-off of the
+  transposed side's sum, whose terms carry the second psi-derivative
+  weights (11979 against 3.86 for the sums).
+
+### M-607
+
+**ROUTE A's ELECTRONS' CONTENT AND THE LINE'S dV'/dx AND dL/dx ALONG G' dp,
+AGAINST THE RESOLVES DIFFERENCED.** Branch `manta/second-order`, double,
+`ContentResponse`'s `theResponseIsTheResolvesDifferenced` (GF1, e/D/C⁶⁺,
+k = 3, the five directions, Richardson at 5e-4 and 1e-3 of each, the guard
+ContentResponse's: 16 eps over the step, the rungs' spread, and the
+resolves' noise measured at the thread count), `OMP_NUM_THREADS = 8`.
+
+| direction | electrons' moments | dV'/dx | dL_half/dx |
+|---|---|---|---|
+| the contents | 2.2e-11 | 4.3e-6 (spread 3.1e-8 abs) | 8.2e-5 (scale 1.1e-5) |
+| the angular momentum | 7.9e-6 | 2.2e-6 | 6.2e-5 |
+| T_e | 3.8e-5 | 4.2e-5 | 7.6e-4 (scale 9.7e-7) |
+| T_i | 7.9e-5 | 4.8e-5 | 8.8e-4 (scale 1.1e-6) |
+| the T_i tables | 4.3e-5 | 6.4e-5 | 4.7e-4 (scale 1.1e-6) |
+
+Each relative to its kind's largest response.
+- **The electrons' moments** along the contents meet the response to
+  2.2e-11. Along the other four they barely move (scale 2e9 against a value
+  of 4e15), and the miss, 1.1e5 to 1.8e5 absolute, is the value's rounding
+  over the step (the guard, 3.2e5).
+- **dV'/dx** misses by its rungs' spread every time (3.2e-8 against 3.1e-8
+  along the contents): the difference's noise, V'' reading X_psi-psi,
+  whose resolves scatter by 2.9e-11 between starts (guard 8.8e-8). Its
+  tangent is checked to 2e-9 on the circle band (M-606).
+- **dL_half/dx** barely moves along any direction (1e-6 to 1.8e-5 against
+  a value of 1e-2); its miss, 5e-10 to 1.1e-9 absolute, is its spread's
+  size: the difference's noise. Along the contents it reads 9.3e-10, 1.2e-9
+  and 2.1e-9 at eps = 5e-4, 2.5e-4 and 1.25e-4 (OMP 8, 8 and 6), growing as
+  eps falls. The resolves' noise in it, the base resolved again from the
+  -+ 2 eps states, read 2.6e-13 at OMP 1, 4.2e-13 at OMP 8 and 2.5e-13 to
+  3.9e-13 in the other runs; at OMP 1 that guard, 7.7e-10, fell under the
+  miss, 9.2e-10, which needs 3.1e-13. Sampled from all twenty differenced
+  states it reads 3.9e-13 at OMP 1, 3.9e-13 at OMP 2 and 4.2e-13 at OMP 8
+  (guards 1.2e-9), and the test is green at each.
+
+### M-608
+
+**WHAT ONE CONTINUATION STAGE OF MaNTA's GF1 COSTS, AND THE CONTINUATION
+THAT REACHES IT.** manta/adapter, double, OMP 8, MKL 1, at a load of 10 to 13
+from other jobs, so every wall is inflated. M-604's case: MaNTA's GF1 at
+`[mesh.generate] PlasmaSize` 0.02 and k = 3, its 8 cells at k = 3, with 41
+physics lines and 296 output-only lines.
+
+**1. The mesh.** 15831 elements at k = 3, 158310 potential nodes, 2998 plasma
+elements and 690 on the plasma boundary. M-602's GF1 at 1e-4 ran PlasmaSize
+0.05 at k = 2, 3295 elements and 14988 unknowns, so this case has 4.8 times
+the elements and about 10 times the unknowns. The electrode at 0.0513 m
+leaves the mesh as it is, since the generator's plasma box is R in [0, 0.75]
+whatever the labels.
+
+**2. One stage, λ 0 → 0.25, 85 s.**
+- **The resolve: 73 s, 5 Newton steps.** The leg table, from the run before
+  at 64.2 s and 5.31 cores:
+
+  | leg | wall | cores |
+  |---|---|---|
+  | other (remainder) | 46.2 s, of which 14.9 s the content rows' preparation | 5.28 |
+  | content refresh, 18 calls | 16.0 s | 7.78 |
+  | NPC reduce+recover | 3.9 s | 6.70 |
+  | trace backsolve, 515 calls | 3.8 s | 1.00 |
+  | border assembly | 3.5 s | 7.67 |
+  | residual | 2.8 s | 7.84 |
+  | gradient | 1.7 s | 7.82 |
+  | trace factorisation | 1.6 s | 1.31 |
+
+  At MKL_NUM_THREADS=8, the same stage at a load of 21: trace backsolve 1.03 s
+  at 6.25 cores, trace factorisation 0.95 s at 5.72. The 1.00 and 1.31 cores
+  above are MKL_NUM_THREADS=1's.
+
+- **The snapshot's extraction: 11.9 s.** From temporary timers; their
+  cores come from the process's CPU, which threads spinning while idle may
+  inflate:
+  - the band solve and postProcess: 8.6 s at 7.4 cores, and 13.8 s at 6.3
+    at λ = 0;
+  - inverseBandFamily's per-line loop: 0.22 s for the 41 lines and 2.0 s for
+    the 296, at 1.04 to 1.43 cores;
+  - bandFamily's residual check: 0.01 to 0.14 s;
+  - deliverContents: 0.02 to 0.03 s.
+- **Π and the Answer tables:** under 0.01 s.
+
+**3. The continuation** (`MirrorCoupling.continue_to()`), on the same case at
+PlasmaSize 0.05 (`tests/data/mirror-manta-gf1.toml` with MaNTA's initial state,
+`manta-gf1-initial.dat`):
+- The whole way in one resolve converged only by crawling: 23 Newton steps,
+  4 of them damped below 1/64. That stage is rejected and halved.
+- λ = 0.5 then took 7 steps and λ = 1 took 5, neither crawling.
+- Resolved again at MaNTA's inputs from the answer, the state moves by
+  7.9e-13 in one step.
+
+### M-609
+
+**THE MIRROR FAMILY'S EXTRACTION THREADED: ONE FIELD CALL FOR EVERY LINE.**
+manta/adapter, double, OMP 8, MKL 1. M-603's case: GF1 three-species at k = 3,
+16 cells, 161 physics lines and 296 output-only lines, each line's B read at
+about 1200 points. Timed at one `session.snapshot()` after a resolve; cores
+from the process CPU over the wall.
+
+| part | before | after |
+|---|---|---|
+| inverseBandFamily, 161 lines | 0.65 s at 1.15 cores | 0.13 s at 6.6 |
+| inverseBandFamily, 296 lines | 1.18 s at 1.08 cores | 0.34 s at 5.3 |
+| deliverContents, both families | 0.157 s at 1.6 cores | 0.022 s at 7.3 |
+| the whole extraction, the band included | 3.46 s at 2.45 cores | 2.11 s at 5.67 |
+
+- **What moved.** `inverseBandFamily()` now runs in three passes: each line's
+  reading and read points, threaded over lines; one field call for every
+  line's points; then each line's slots, threaded over lines.
+- **Where the time was.** Inside the field call (`Run::Impl::sampleField()`),
+  before threading, for the 161 lines' 193200 points:
+  - locating them: 0.04 s, now one pass over the mesh instead of one a line;
+  - sampling q~: 0.15 s;
+  - the conductors' closed-form B: 0.35 s.
+
+  Sampling now runs over threads by element group, and the conductors point
+  by point, so they take 0.024 s and 0.057 s.
+  `GridFunction::GetVectorValue()` and `GetVectorGradient()` read the space's
+  scratch, so a node needing either is read one thread at a time.
+- **deliverContents.** Its delivered contents, angular momentum and content
+  lines run over threads line by line.
+- **The bits do not move.** Every array a session's snapshot carries is the
+  same bits after as before, at OMP 8: the state, both families' line columns
+  and route A's content lines, 89 arrays in all. Each line, point and node is
+  written once, by one thread.
+- **Against the thread count, a red that is not this change's.** The state
+  was solved at OMP 8 and then extracted at 1 and at 2 threads in the same
+  process (omp_set_num_threads before `snapshot()`), with the state the same
+  bits. The band's columns still differ, R and Z included: R by 8.3e-16 and Z
+  by 7.4e-16 of their largest, V' by 6.6e-15 at 1 thread and 1.3e-14 at 2, B by
+  1.8e-15, φ_j by 2.5e-15, n_j by 1.4e-14. R and Z are read off the band's map
+  by a per-line function whose bits do not depend on the thread count, so
+  the band solve itself (InverseBand.cpp) answers differently with the
+  thread count. That is a determinism defect in TODO; M-597's V' scatter of
+  2e-14 between resolves is the same size. The cause is not measured.
+
+### M-610
+
+**E'' OF THE NODES' MAP MOTION, AND ROUTE A's dphi_j/dx AND dn_j/dx ALONG
+G' dp: THE NODES' dR/dx AND dB/dx, AND phi's AND EACH DENSITY's
+x-DERIVATIVES, AGAINST THEIR DIFFERENCES.** Branch `manta/second-order`,
+double.
+
+**1. The circle band** (`InverseBandFamilyTests`'
+`theFamilysTangentIsTheCentralDifference`, everything the family reads
+moved at once, q~'s direction with its gradient and the field's own second
+derivatives; Richardson at e = 1e-2 and 2e-2; symmetric ends, tilted), each
+relative to its kind's largest tangent:
+
+| | dR_j/dpsi | dB_j/dpsi |
+|---|---|---|
+| Richardson against the tangent | 8.8e-11, 2.3e-10 | 1.7e-10, 2.2e-10 |
+| the re-solves' noise over the step | 4.1e-10, 2.7e-10 | 8.0e-11, 1.3e-10 |
+
+**2. GF1 at k = 3** (`ContentResponse`, the five directions, Richardson at
+5e-4 and 1e-3 of each, `OMP_NUM_THREADS = 8`), each relative to its kind's
+largest response:
+
+| direction | dR_j/dx | dB_j/dx | dphi_j/dx | dn_j/dx |
+|---|---|---|---|---|
+| the contents | 3.4e-7 | 2.8e-7 | 2.9e-9 | 6.4e-9 |
+| the angular momentum | 1.9e-7 | 4.5e-7 | 9.4e-10 | 6.5e-9 |
+| T_e | 2.3e-6 | 2.1e-6 | 2.2e-8 | 2.1e-8 |
+| T_i | 2.3e-6 | 2.1e-6 | 2.1e-9 | 1.5e-8 |
+| the T_i tables | 2.0e-6 | 1.4e-6 | 4.1e-9 | 1.4e-8 |
+
+- Along the temperatures dR_j/dx and dB_j/dx barely move (responses 1.8e-5
+  and 4.6e-4 against values of about 1e-2 and 1), and their misses, 4e-11
+  to 1.1e-10 and 1e-9 absolute, sit at the resolves' noise over the step.
+  Sampled from the base alone the noise read 3.8e-14 and 5.2e-13 at OMP 8
+  and 3.5e-14 for dR_j/dx at OMP 2, where T_i's miss, 1.13e-10, met its
+  guard, 1.13e-10, to 0.1%. Each rung's inputs resolved again from its
+  partner on the same side read 4.6e-14 and 6.6e-13 at OMP 8: the rungs'
+  own noise, which the test now samples beside the base's.
+- phi's and the densities' x-derivatives meet the resolves to 1e-9 to 2e-8:
+  the second derivatives of the quasineutrality root
+  (`ContentSource::readSecond()`) with the nodes' motion's E''.
+
+**3. PythonMantaAdapter's response against the adapter's solves** (MaNTA's
+direction, Richardson at 1e-3 and 2e-3, the same guard). Every slot passes
+at OMP 1, 2 and 8. The closest is dB_j_dx at node 9 at OMP 1: 7.62e-6 of a
+response of 2.5e-5 against a value of order 1, so a slot that barely moves.
+Its central differences along that direction miss by 1.2e-5, 6.0e-6,
+2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and 4e-3. The miss falls as h
+grows, so it is the solves' noise over the step. The guard is 1.5/eps times
+the noise sampled as follows:
+
+| noise sampled from | guard (relative) |
+|---|---|
+| the base re-solved from the four answers | 6.2e-6 |
+| also each answer re-solved from its partner on the same side | 6.8e-6 |
+| also each answer re-solved from its mirror on the other side | 7.1e-6 |
+
+The miss passes only in the last row, beside MEQ's 5e-7 target, and by
+under 1% (`TODO`, *The response checks' noise guard is a sample*).

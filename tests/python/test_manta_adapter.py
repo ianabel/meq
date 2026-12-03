@@ -22,6 +22,12 @@ temperatures. Asserted:
 - Pi' against central differences of Pi;
 - applyResponse against Richardson's extrapolation of the adapter's solves;
 - a content that is not positive is refused by name;
+- MaNTA's output points are served for their values only, the same bits as
+  physics lines at the same labels, and a response there is refused;
+- MaNTA's first GF1 Solve from its initial state (mirror-manta-gf1.toml,
+  manta-gf1-initial.dat) is reached by continuation from the tables, the
+  whole way in one stage crawling; a continuation that cannot step is
+  refused by name;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
 In this process, which imports meq first (meq/__init__.py).
@@ -292,7 +298,7 @@ def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
     together = adapter.response(coupling, answer, states, dp, points, weights, both)
     apart = adapter.response(coupling, answer, states, dp, points, weights, points)
     assert together.shape == (len(coupling.slot_names()), both.size)
-    assert numpy.array_equal(together[:, star.size:], apart)
+    assert numpy.array_equal(together[:, star.size:], apart, equal_nan=True)
 
 
 def direction_of(coupling, points):
@@ -377,11 +383,19 @@ def test_the_response_is_the_solves_differenced(coupled):
     # answer to its conditioning times round-off -- phi beside s = 0 to the
     # quasineutrality root's stopping test -- differently from each start
     # and at each thread count.
+    # And each rung's own: its state solved again from its partner on the
+    # same side (2 eps from eps, eps from 2 eps), as ContentResponse samples
+    # it, and from its mirror on the other side (MEASUREMENTS.md M-610).
     base = answer.geometry(points)
     noise = numpy.zeros(base.shape[0])
     for start in answers:
         again = coupling.solve(states, points, weights, start).geometry(points)
         noise = numpy.maximum(noise, numpy.max(numpy.abs(again - base), axis=1))
+    for r, e in enumerate((2 * eps, -2 * eps, eps, -eps)):
+        moved = {"Variable": states["Variable"] + e * dp["Variable"]}
+        for start in (answers[(r + 2) % 4], answers[r ^ 1]):
+            again = coupling.solve(moved, points, weights, start).geometry(points)
+            noise = numpy.maximum(noise, numpy.max(numpy.abs(again - served[r]), axis=1))
     coupling.solve(states, points, weights, answer)
     over = []
     worst = []
@@ -399,6 +413,20 @@ def test_the_response_is_the_solves_differenced(coupled):
     print("  G' dp against the solves differenced, the worst slots:",
           ", ".join(f"{n} {m:.2e} (guard {g:.1e})" for m, n, g in worst[:10]))
     assert not over, "over MEQ's target beside the guard: " + ", ".join(over)
+
+
+def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
+    """MaNTA's resetForRun(): a solver reused for a second run starts cold, as
+    a fresh one does. After reset() the coupling opens a new session at the
+    next solve, its lines frozen again, and repeats the first run's answer
+    to the bit; without it the second run would start warm from the first's
+    last state."""
+    coupling, states, points, weights, answer, here = coupled
+    coupling.reset()
+    assert coupling.session is None and coupling.lines_x is None
+    again = coupling.solve(states, points, weights)
+    assert numpy.array_equal(again.snapshot.state, answer.snapshot.state)
+    assert numpy.array_equal(again.geometry(points), answer.geometry(points))
 
 
 def test_a_content_that_is_not_positive_is_refused(coupled):
@@ -433,3 +461,228 @@ def test_the_model_registers_with_manta(coupled):
     manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(config, grid, mesh_ready=True))
     equilibrium = made.Solve(states, points, weights, 0.0, None)
     assert numpy.array_equal(made.Geometry(equilibrium, points), answer.geometry(points))
+    # resetForRun() through MaNTA's base: the next run repeats the first.
+    made.resetForRun()
+    repeated = made.Solve(states, points, weights, 0.0, None)
+    assert numpy.array_equal(made.Geometry(repeated, points), answer.geometry(points))
+
+
+def test_the_output_points_are_served_for_their_values_only(coupled):
+    """MaNTA's output points, x_i = lo + i ( hi - lo )/( n - 1 ) with n its
+    [configuration] OutputPoints (301 by default), where its NetCDF output
+    and its restart file read every slot: frozen at the first solve, those
+    that are no physics line as lines for their values only. Each is served
+    by Geometry; the values there are the extraction at that label, the
+    same bits as a session that holds it as a physics line; an
+    applyResponse asked there is refused by name, and none is assembled."""
+    coupling, states, points, weights, answer, here = coupled
+    count = adapter.OUTPUT_POINTS_DEFAULT
+    grid = numpy.array([0.0 + i * (1.0 - 0.0) / (count - 1) for i in range(count)])
+    only = coupling.output_x
+    assert only.size + numpy.intersect1d(grid, coupling.lines_x).size == count
+    assert numpy.array_equal(numpy.union1d(only, numpy.intersect1d(grid, coupling.lines_x)), grid)
+    assert numpy.array_equal(answer.snapshot.decisions()["output_psi_n"], coupling.psi_n(only))
+    names = coupling.slot_names()
+    g = answer.geometry(grid)
+    assert g.shape == (len(names), count)
+    # One point a call, as MaNTA writes: the same columns.
+    timed = __import__("time").perf_counter()
+    one = numpy.column_stack([answer.geometry([x]) for x in grid])
+    timed = __import__("time").perf_counter() - timed
+    print(f"  {count} single-point Geometry calls: {timed * 1e3:.1f} ms, {timed / count * 1e6:.1f} us a call")
+    assert numpy.array_equal(one, g)
+
+    # The same labels as physics lines: a session whose physics lines are
+    # this one's output-only lines (and the band's two ends, the faces 0 and
+    # 1) and whose output-only lines are this one's interior physics lines.
+    swapped = adapter.coupling_from(WHOLE, faces(), mesh_ready=True)
+    swapped.lines_for = lambda points: numpy.concatenate([[0.0], only, [1.0]])
+    swapped.output_points_for = lambda lines: coupling.lines_x[1:-1]
+    theirs = swapped.solve(states, points, weights)
+    assert numpy.array_equal(theirs.snapshot.state, answer.snapshot.state)
+    mine_out, theirs_in = answer.snapshot.lines(output=True), theirs.snapshot.lines()
+    mine_in, theirs_out = answer.snapshot.lines(), theirs.snapshot.lines(output=True)
+    for key in mine_out:
+        if key == "s":
+            continue
+        assert numpy.array_equal(mine_out[key], theirs_in[key][1:-1]), key
+        assert numpy.array_equal(mine_in[key][1:-1], theirs_out[key]), key
+    assert numpy.array_equal(answer.geometry(only), theirs.geometry(only))
+    assert numpy.array_equal(answer.geometry(coupling.lines_x[1:-1]), theirs.geometry(coupling.lines_x[1:-1]))
+
+    # No response there: refused by name, alone or beside a physics point.
+    dp = direction_of(coupling, points)(states)
+    for asked in (only[:1], numpy.concatenate([points[:2], only[3:4]])):
+        with pytest.raises(ValueError, match=r"one of MaNTA's output points.*no response is assembled there"):
+            adapter.response(coupling, answer, states, dp, points, weights, asked)
+    # A point that is neither is refused as before.
+    with pytest.raises(ValueError, match="not one of the session's lines"):
+        answer.geometry([0.5 * (only[0] + only[1])])
+
+
+def test_the_output_count_is_manta_s():
+    """[configuration] OutputPoints sets the count, MaNTA's 301 where it is
+    absent; fewer than two is refused, as MaNTA's grid formula needs two."""
+    points, weights = nodes_and_weights()
+    for shape in (lambda c: c, TomlLike):
+        default = adapter.coupling_from(shape(WHOLE), faces())
+        assert default.output_count == adapter.OUTPUT_POINTS_DEFAULT
+        eleven = adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
+                                                                         "OutputPoints": 11}}), faces())
+        lines = eleven.lines_for(points)
+        out = eleven.output_points_for(lines)
+        grid = numpy.array([i * 1.0 / 10 for i in range(11)])
+        # x = 0.5 and the ends are faces; the other eight are no line.
+        assert numpy.array_equal(out, numpy.setdiff1d(grid, faces()))
+        with pytest.raises(ValueError, match="OutputPoints = 1"):
+            adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
+                                                                    "OutputPoints": 1}}), faces())
+
+
+#: The line's x-derivatives the band's polynomial in psi gives exactly, and
+#: the values they are of, by slot.
+X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
+
+
+def _lines_differenced(coupled, pairs, exact_slots):
+    """The x-derivatives in ``pairs`` ({derivative: value}) at three lines
+    against Richardson's extrapolation of the served values on neighbouring
+    lines at x -+ h/2, h, 2h and 4h of one session (one band, so the values
+    are one function of x), at matched s: each held to the ladder's spread
+    and the rungs' rounding, and beside them, for a slot not in
+    ``exact_slots``, MEQ's accuracy target of its scale. Prints each kind's
+    central differences' miss as h halves; returns the slots over."""
+    coupling, states, points, weights, answer, here = coupled
+    centres = numpy.array([0.23, 0.51, 0.77])
+    h = 1.0e-3
+    steps = numpy.array([0.5, 1.0, 2.0, 4.0])
+    extra = numpy.concatenate([centres[:, None] - h * steps[None, :], centres[:, None] + h * steps[None, :]],
+                              axis=1).ravel()
+    lined = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+    lined.open(numpy.concatenate([points, centres, extra]))
+    at = lined.solve(states, points, weights)
+    row = {name: k for k, name in enumerate(lined.slot_names())}
+    exact = at.geometry(centres)
+    eps = numpy.finfo(float).eps
+    differences = []
+    for step in steps:
+        plus, minus = at.geometry(centres + h * step), at.geometry(centres - h * step)
+        differences.append((plus - minus) / (2.0 * h * step))
+    size = numpy.max(numpy.abs(numpy.stack([at.geometry(centres + h * s) for s in numpy.concatenate([steps, -steps])])),
+                     axis=0)
+    fine = (4.0 * differences[0] - differences[1]) / 3.0
+    coarse = (4.0 * differences[1] - differences[2]) / 3.0
+    over, ladder = [], {}
+    for name, value in pairs.items():
+        d, v = row[name], row[value]
+        kind = name.rstrip("0123456789").rstrip("_")
+        scale = numpy.max(numpy.abs(exact[d]))
+        misses = [numpy.max(numpy.abs(diff[v] - exact[d])) / scale for diff in differences]
+        ladder[kind] = numpy.maximum(ladder.get(kind, numpy.zeros(len(steps))), misses)
+        spread = numpy.abs(fine[v] - coarse[v])
+        rounding = 16.0 * eps * numpy.max(size[v]) * 3.0 / h
+        limit = spread + rounding + (0.0 if name in exact_slots else TARGET * scale)
+        miss = numpy.abs(fine[v] - exact[d])
+        if numpy.any(miss > limit):
+            k = int(numpy.argmax(miss - limit))
+            over.append(f"{name} at x = {centres[k]}: {miss[k] / scale:.3e} of its scale, bound {limit[k] / scale:.3e}")
+    for kind, misses in ladder.items():
+        print(f"  {kind}: central differences at h/2, h, 2h, 4h miss by " + ", ".join(f"{m:.2e}" for m in misses))
+    return over
+
+
+def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(coupled):
+    """dVprime_dx and dL_par_*_dx are the band's own psi-derivatives under V''s
+    and L's rule: the served values' derivatives, to the ladder's spread and
+    rounding, the central differences falling at their order as h halves."""
+    over = _lines_differenced(coupled, X_DERIVATIVES, tuple(X_DERIVATIVES))
+    assert not over, "an x-derivative is not its served values differenced: " + "; ".join(over)
+
+
+def test_the_nodes_x_derivatives_are_the_lines_differenced(coupled):
+    """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
+    fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
+    spread and rounding: the band's map read exactly, B_j's through q~'s
+    gradient (MEASUREMENTS.md M-605). B_j kinks where a node's read point
+    crosses an element face (M-593), which the spread carries."""
+    pairs = {}
+    for j in range(NODES):
+        pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
+        pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
+    over = _lines_differenced(coupled, pairs, ())
+    assert not over, "a node's x-derivative is not its served value's: " + "; ".join(over[:6])
+#: MaNTA's GF1 (tests/data/mirror-manta-gf1.toml) and its initial state at its
+#: basis nodes (manta-gf1-initial.dat): the first Solve whose resolve from the
+#: tables crawls (MEASUREMENTS.md M-604).
+MANTA_GF1 = FIXTURES / "mirror-manta-gf1.toml"
+MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": "electron",
+                   "Charges": {"deuterium": 1.0}, "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3,
+                   "AngularMomentum": 1, "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
+                   "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65, "MirrorBandEdge": 0.08}
+
+
+def test_manta_s_first_gf1_solve_continues_from_the_tables():
+    """MaNTA's first Solve on its GF1 from its initial state: the whole way
+    from the configuration's tables in one resolve crawls or is refused, so
+    the adapter continues, halving the stage that does, and reaches MaNTA's
+    inputs themselves with no stage crawling."""
+    rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
+    points, weights = rows[:, 0], rows[:, 1]
+    states = {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    mesh = fresh("manta-gf1/mesh")
+    assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
+    here = fresh("manta-gf1/run")
+    for one in mesh.iterdir():
+        if one.suffix in (".msh", ".meq-mesh"):
+            shutil.copy(one, here / one.name)
+    old = os.getcwd()
+    os.chdir(here)
+    try:
+        coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": 3}, "MEQEquilibrium": MANTA_GF1_TABLE},
+                                         numpy.linspace(0.0, 1.0, 9), mesh_ready=True)
+        answer = coupling.solve(states, points, weights)
+        print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
+        refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
+        assert refused and refused[0][0] == 1.0, "the whole way in one stage was not refused"
+        assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
+        assert answer.snapshot.longest_crawl == 0
+        # Its inputs are MaNTA's own: resolved at them again from the answer,
+        # the state moves by the Newton's own tolerance, in at most one step.
+        coupling.session.resolve(species=answer.species, angular_momentum=answer.momentum)
+        again = coupling.session.snapshot()
+        gap = numpy.max(numpy.abs(again.state - answer.snapshot.state)) / numpy.max(numpy.abs(answer.snapshot.state))
+        print(f"  resolved again at MaNTA's inputs: {again.newton_iterations} Newton steps, the state moved {gap:.3e}")
+        assert again.newton_iterations <= 1 and gap <= 1.0e-10
+    finally:
+        os.chdir(old)
+
+
+def test_a_continuation_that_cannot_step_is_refused_by_name(coupled):
+    """Every stage refused: the step halves from the whole way down to
+    [MEQEquilibrium] ContinuationMinimumStep, and the first Solve is refused
+    naming where the continuation stopped and the key. The session's resolve
+    is stood in for by one that refuses, from the coupled session's own
+    opening state."""
+    coupling, states, points, weights, answer, here = coupled
+    stingy = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.25}}, faces(),
+                                   mesh_ready=True)
+    stingy.open(points)
+
+    class Refusing:
+        def __init__(self, session):
+            self.session = session
+
+        def snapshot(self):
+            return self.session.snapshot()
+
+        def resolve(self, **kwargs):
+            raise meq.SolveError("meq: resolve() did not converge (a stand-in)")
+
+    stingy.session = Refusing(stingy.session)
+    with pytest.raises(meq.SolveError, match=r"continuation .* stopped at lambda = 0\.0: the stage to lambda = "
+                                             r"0\.25 refused \(meq: resolve\(\) did not converge \(a stand-in\)\).*"
+                                             r"ContinuationMinimumStep = 0\.25"):
+        stingy.continue_to(states, points, weights)
+    assert [stage[0] for stage in stingy.stages] == [1.0, 0.5, 0.25]
+    with pytest.raises(ValueError, match="ContinuationMinimumStep = 0.0"):
+        adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.0}}, faces())

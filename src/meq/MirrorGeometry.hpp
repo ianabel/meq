@@ -164,6 +164,26 @@ namespace meq
 		std::vector<double> z;
 		std::vector<double> field;
 		std::vector<double> dRdV;
+
+		/*
+		 * THE LINE'S DERIVATIVES ACROSS LINES, which MaNTA's mirror case reads
+		 * as x-derivatives (each times dpsi/dx), every one per unit psi and
+		 * the psi-derivative of the value served: the band's map read exactly
+		 * (the user's choice, MEASUREMENTS.md M-605). The band's family fills
+		 * them (meq::inverseBandFamily()); the traced extraction leaves the
+		 * scalars zero and the arrays empty. dRdV above is q~'s, the file's
+		 * column (M-591), and not these.
+		 */
+		/// dV'/dpsi, m^3 rad^2/Wb^2: V''s own integrand differentiated in psi.
+		double vPrimePrime = 0.0;
+		/// dL_lower/dpsi and dL_upper/dpsi, m rad/Wb.
+		double lengthLowerPrime = 0.0;
+		double lengthUpperPrime = 0.0;
+		/// At the s nodes, at fixed s: dR/dpsi and dZ/dpsi, X_psi + X_sigma
+		/// dsigma_j/dpsi off the map, and dB/dpsi, grad| B | . ( dR, dZ )/dpsi.
+		std::vector<double> radiusPrime;
+		std::vector<double> zPrime;
+		std::vector<double> fieldPrime;
 	};
 
 	/// A quantity of a line, for MirrorGeometry::at().
@@ -229,6 +249,13 @@ namespace meq
 	{
 		/// psi_N of each line, ascending, in [ alpha, 1 - alpha ].
 		std::vector<double> lines;
+		/// psi_N OF THE LINES READ FOR THEIR VALUES ONLY, ascending, in
+		/// [ alpha, 1 - alpha ]: a transport code's output points that are
+		/// none of `lines` (MaNTA's OutputPoints). Extracted at every state
+		/// beside `lines`, at the same counts, and never among the family
+		/// tangent's or a response's lines, so no derivative is assembled
+		/// for them. Empty for none; not a decision the first state makes.
+		std::vector<double> outputLines;
 		/// s nodes per line, odd and at least 3; 0 derives it.
 		std::size_t nodes = 0;
 		/// THE BAND'S COUNTS (meq::inverseBandFamily()): psi nodes, sigma

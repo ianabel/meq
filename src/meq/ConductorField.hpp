@@ -187,6 +187,22 @@ namespace meq
 			void poloidalFieldGradient( double radius, double z, double &bRR, double &bRZ, double &bZR,
 			                            double &bZZ ) const;
 
+			/// ( psi_RRR, psi_RRZ, psi_RZZ, psi_ZZZ ) of psi_c, in closed form
+			/// (meq::filamentThirdPsi(), meq::coilThirdPsi()), at R > 0 off
+			/// every filament and outside every coil.
+			void thirdPsi( double radius, double z, double &psiRRR, double &psiRRZ, double &psiRZZ,
+			               double &psiZZZ ) const;
+
+			/**
+			 * B_pol's second derivatives at R > 0: ( B_R,RR, B_R,RZ, B_R,ZZ ) and
+			 * ( B_Z,RR, B_Z,RZ, B_Z,ZZ ), from thirdPsi(), hessianPsi() and
+			 * gradPsi(). What the band's E'' moves a node's grad| B | by.
+			 * Host-only.
+			 * @throws std::invalid_argument at R <= 0, and as thirdPsi() does.
+			 */
+			void poloidalFieldHessian( double radius, double z, double &bRRR, double &bRRZ, double &bRZZ,
+			                           double &bZRR, double &bZRZ, double &bZZZ ) const;
+
 			/**
 			 * B_pol of the conductors: `B_R = -q_z`, `B_Z = +q_r`, the same
 			 * relabelling meq::poloidalField() applies to a solved flux.

@@ -694,7 +694,12 @@ MaNTA's faces, the basis nodes every `Solve` is handed and, under MaNTA's
 `Superconvergent`, each cell's `k + 2` star nodes, placed from the grid as MaNTA
 places them at the degree the first `Solve`'s points fix, all frozen there, so `Geometry` and
 `applyResponse` read the snapshot at those points exactly — the star and basis
-nodes in one call — and refuse any other by name. MaNTA's scheme and degree are read from the
+nodes in one call — and refuse any other by name. MaNTA's output points
+(`[configuration] OutputPoints`, the NetCDF output's and the restart file's
+grid) that are none of them are frozen beside them as values-only lines
+(`MirrorDecisions::outputLines`): extracted at every `Solve` off the same band at
+the same counts, read by `Geometry` as a lookup, and never in the family's
+tangent or a response, so `applyResponse` there is refused by name. MaNTA's scheme and degree are read from the
 `[configuration]` of the whole config its factory is handed on both run paths
 (`coupling_from()`), the degree required except on a restart and checked
 against the first `Solve`'s points, which fix `k`; `[MEQEquilibrium]` repeats
@@ -706,7 +711,15 @@ face-knot basis with MaNTA's own quadrature (the face values through
 its L2 projection on the same space, one `T_i` (Q6); a content that is not
 positive is refused. `Π′` is the same maps linearised, and `applyResponse`
 re-poses the session at the equilibrium asked about before reading its
-response. MaNTA's half, the mirror case reading the slots, is requested in
+response. `resetForRun()` drops the session and its frozen lines, so a solver
+reused for a second run opens a new session at its first `Solve` and repeats
+the first run to the bit. The first `Solve` reaches MaNTA's state from the session's
+opening state (its configuration's tables) by continuation, linear in MaNTA's
+variables: the whole way first, a stage the bordered Newton refuses or reaches
+only by crawling halved, down to `[MEQEquilibrium] ContinuationMinimumStep`
+(2⁻⁶), below which the solve is refused naming where it stopped; the last
+stage is MaNTA's own inputs (`continue_to()`, M-604). The step limited in the
+potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
 (`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
 `fix/scalars-with-geometry`, under which `SystemSolver::checkGeometrySource`
@@ -1099,7 +1112,9 @@ half's Chebyshev–Gauss–Lobatto nodes in `s`. Each half's `s` is its normalis
 arc length, so `dl_j = L_half w_j` reproduces the case's `dl` exactly. A fixed
 slot count needs `MirrorNodeCount` fixed for the run, never re-derived per
 equilibrium. The mirror ratios and the status code are derived or bits, not
-slots. SI.
+slots. SI. Beside them, what the mirror case reads as `x`-derivatives:
+`dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx`, and `dR_j_dx`, `dB_j_dx`
+at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**).
 
 **DM5. The coupled acceptance's working point — decided 2026-11-21: GF1 at a
 voltage where the loose loop converges.** Separately, at MC-5, the 400 kV stall
@@ -1409,11 +1424,13 @@ decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
 Built: the snapshot's `contentLines` (`Snapshot.content_lines`: `crossing`,
 `omega`, `phi_j`, `n_hat`, `n_j`, and `domega_dx`, `dphi_j_dx`, `dn_hat_dx`,
 `dn_j_dx` at fixed `s` — through `Ψ` at fixed `R` and through the node's
-`R( x )`, `dR/dV V′ dψ/dx`), `contentElectronMoments`
+`R( x )`, the band map's `dR/dψ` at fixed `s` times `dψ/dx`), `contentElectronMoments`
 (`Snapshot.electron_moments`), and in `apply_response` the responses of
-`omega`, `domega_dx`, `phi_j`, `n_hat`, `dn_hat_dx` and `n_j`. **Owed**
-(`TODO`): the responses of `dphi_j_dx` and `dn_j_dx`, which need second
-derivatives, and of the electron content. MaNTA passes `φ` and the field
+`omega`, `domega_dx`, `phi_j`, `dphi_j_dx`, `n_hat`, `dn_hat_dx`, `n_j`,
+`dn_j_dx` and the electron content (`electron_moments`,
+→ **[M-607](MEASUREMENTS.md#m-607)**, **[M-610](MEASUREMENTS.md#m-610)**): the
+`x`-derivatives' through the point reading's second derivatives
+(`ContentSource::readSecond()`) and `E″` of the nodes' map motion. MaNTA passes `φ` and the field
 densities to gffp and to mirror-physics' physics: gffp's inputs `ψ_s( l )`
 and `n_b( l )` are MEQ's line solve, carried by MaNTA.
 

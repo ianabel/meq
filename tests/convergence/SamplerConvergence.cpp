@@ -2,6 +2,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <cmath>
@@ -362,6 +363,48 @@ BOOST_AUTO_TEST_CASE( theSampledFieldsMatchTheExactSolution )
 	                                 meq::tests::exactAgreementFloor( 1.0 ) ) );
 	BOOST_TEST( worstB < std::max( 4.0e-6,
 	                               meq::tests::exactAgreementFloor( 1.0 ) ) );
+}
+
+/*
+ * THE SECOND DERIVATIVES OF A COMPONENT (sampleComponentHessian(), what the band
+ * family's E'' moves a node's grad| B | by): on a quadratic vector field held
+ * exactly by H1 at k = 3, every located node's ( d2/dR2, d2/dRdZ, d2/dZ2 ) of
+ * each component is the field's own, to round-off of the field's size.
+ */
+BOOST_AUTO_TEST_CASE( theSampledSecondDerivativesAreTheFieldsOwn )
+{
+	mfem::Mesh mesh = meq::tests::makeMesh( box(), 8 );
+	mfem::H1_FECollection collection( 3, 2 );
+	mfem::FiniteElementSpace space( &mesh, &collection, 2, mfem::Ordering::byNODES );
+	mfem::GridFunction field( &space );
+	mfem::VectorFunctionCoefficient quadratic( 2, []( mfem::Vector const &x, mfem::Vector &v )
+	{
+		double const r = x( 0 ), z = x( 1 );
+		v( 0 ) = r*r + 2.0*r*z - z*z + 0.3;
+		v( 1 ) = 3.0*z*z - r*z + r;
+	} );
+	field.ProjectCoefficient( quadratic );
+	double const inset = 0.05;
+	meq::GridSampler sampler( mesh, box().minRadius + inset, box().maxRadius - inset, 17,
+	                          box().zMin + inset, box().zMax - inset, 17 );
+	// The exact second derivatives: ( 2, 2, -2 ) of the first, ( 0, -1, 6 ) of the second.
+	double const exact[ 2 ][ 3 ] = { { 2.0, 2.0, -2.0 }, { 0.0, -1.0, 6.0 } };
+	double worst = 0.0;
+	for ( int component = 0; component < 2; ++component )
+	{
+		std::vector<double> rr, rz, zz;
+		sampler.sampleComponentHessian( field, component, rr, rz, zz, std::nan( "" ) );
+		for ( std::size_t at = 0; at < rr.size(); ++at )
+		{
+			worst = std::max( { worst, std::abs( rr[ at ] - exact[ component ][ 0 ] ),
+			                    std::abs( rz[ at ] - exact[ component ][ 1 ] ),
+			                    std::abs( zz[ at ] - exact[ component ][ 2 ] ) } );
+		}
+	}
+	std::printf( "  the sampled second derivatives of a quadratic field at k = 3: worst %.3e\n", worst );
+	// The field is O( 1 ) on an element of size 0.1, so its second derivative
+	// reads its nodal values' rounding times about 1/h^2.
+	BOOST_TEST( worst <= 1.0e4*std::numeric_limits<double>::epsilon()/( 0.1*0.1 ) );
 }
 
 /*
