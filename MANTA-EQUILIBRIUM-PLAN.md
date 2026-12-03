@@ -1420,11 +1420,11 @@ Built: the snapshot's `contentLines` (`Snapshot.content_lines`: `crossing`,
 `dn_j_dx` at fixed `s` — through `Ψ` at fixed `R` and through the node's
 `R( x )`, the band map's `dR/dψ` at fixed `s` times `dψ/dx`), `contentElectronMoments`
 (`Snapshot.electron_moments`), and in `apply_response` the responses of
-`omega`, `domega_dx`, `phi_j`, `n_hat`, `dn_hat_dx`, `n_j` and the electron
-content (`electron_moments`, → **[M-607](MEASUREMENTS.md#m-607)**). **Owed**
-(`TODO`): the responses of `dphi_j_dx` and `dn_j_dx`, which need the point
-reading's second derivatives (`ContentSource::readSecond()`, built) and `E″`
-of the nodes' `dR/dx`. MaNTA passes `φ` and the field
+`omega`, `domega_dx`, `phi_j`, `dphi_j_dx`, `n_hat`, `dn_hat_dx`, `n_j`,
+`dn_j_dx` and the electron content (`electron_moments`,
+→ **[M-607](MEASUREMENTS.md#m-607)**, **[M-610](MEASUREMENTS.md#m-610)**): the
+`x`-derivatives' through the point reading's second derivatives
+(`ContentSource::readSecond()`) and `E″` of the nodes' map motion. MaNTA passes `φ` and the field
 densities to gffp and to mirror-physics' physics: gffp's inputs `ψ_s( l )`
 and `n_b( l )` are MEQ's line solve, carried by MaNTA.
 

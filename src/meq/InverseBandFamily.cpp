@@ -1,6 +1,8 @@
 #include "InverseBandFamily.hpp"
 
 #include <algorithm>
+#include <array>
+#include <exception>
 #include <cmath>
 #include <limits>
 #include <sstream>
@@ -952,6 +954,9 @@ namespace meq
 			std::vector<double> sigma, kappa, pointRs, pointZs;
 			std::vector<std::size_t> nodePoint;
 			std::vector<double> bR, bZ, b, gRR, gRZ, gZR, gZZ;
+			/// The field's second derivatives at the read points, where given:
+			/// B_R,RR, B_R,RZ, B_R,ZZ, B_Z,RR, B_Z,RZ, B_Z,ZZ.
+			std::array<std::vector<double>, 6> h;
 			/// At the band's sigma nodes: Clenshaw-Curtis weights, D, | X_sigma |.
 			std::vector<double> weights, d, speed;
 		};
@@ -1096,6 +1101,132 @@ namespace meq
 			}
 		}
 
+		/*
+		 * E'' OF THE NODES' MOTION AND OF B_j's x-DERIVATIVE, for one line and
+		 * one direction: u is lineForward()'s input, y its output (the nodes'
+		 * own motion at fixed s, R_j then Z_j). At a node at sigma_j = sigma_0
+		 * + s ( 1 -+ sigma_0 ), with s' = 1 -+ s,
+		 *
+		 *   v = X_psi + X_sigma s' sigma_0',
+		 *   dv = t( X_psi ) + X_psi-sigma dsigma_j + ( dX_sigma + X_sigma-sigma
+		 *        dsigma_j ) s' sigma_0' + X_sigma s' d( sigma_0' ),
+		 *
+		 * dsigma_j = s' dsigma_0, t( X_psi ) the psi-derivative's direction with
+		 * the psi scale's motion; a throat (s' = 0) moves at fixed sigma. And
+		 * dB_j/dpsi = g . v, g = grad| B | = ( B_R grad B_R + B_Z grad B_Z )/| B |:
+		 *
+		 *   d( g . v ) = dg . v + g . dv,
+		 *   dg = ( dB_R grad B_R + B_R d grad B_R + dB_Z grad B_Z + B_Z d grad B_Z
+		 *        - g ( B . dB )/| B | )/| B |,
+		 *
+		 * each dB the direction's plus grad B . dP, each d grad B the direction's
+		 * gradient plus the field's second derivatives times dP; a throat's is
+		 * its three points' extrapolation, each at fixed sigma.
+		 */
+		void nodesAcross( LineBase const &base, BandAxis const &axis, double const *u, double const *y,
+		                  std::size_t nodes, BandFieldGradient const *gradient, std::size_t firstPoint,
+		                  BandLineSlots &slots )
+		{
+			std::size_t const ns = axis.size(), points = base.sigma.size();
+			Line const &line = base.line;
+			std::vector<double> const dR( u, u + ns ), dZ( u + ns, u + 2*ns );
+			double const w = u[ 4*ns ]/base.width;
+			double const *const dBR = u + 4*ns + 1;
+			double const *const dBZ = dBR + points;
+			std::vector<double> tRp( ns ), tZp( ns );
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				tRp[ j ] = u[ 2*ns + j ] - line.rp[ j ]*w;
+				tZp[ j ] = u[ 3*ns + j ] - line.zp[ j ]*w;
+			}
+			auto derivative = [ & ]( std::vector<double> const &v )
+			{
+				std::vector<double> d( ns, 0.0 );
+				for ( std::size_t j = 0; j < ns; ++j )
+					for ( std::size_t k = 0; k < ns; ++k )
+						d[ j ] += axis.derivative[ j*ns + k ]*v[ k ];
+				return d;
+			};
+			std::vector<double> const dRs = derivative( dR ), dZs = derivative( dZ );
+			auto at = [ & ]( std::vector<double> const &v, double sigma ) { return chebyshevInterpolate( axis, v, sigma ); };
+			double const s0 = base.s0;
+			double const ds0 = -at( dZ, s0 )/base.zs0;
+			double const dS0Prime = -( at( tZp, s0 ) + base.zps0*ds0 )/base.zs0
+			                        + base.zp0*( at( dZs, s0 ) + base.zss0*ds0 )/( base.zs0*base.zs0 );
+
+			// grad| B | at read point p, and its direction for the point's motion.
+			auto slope = [ & ]( std::size_t p, double &gR, double &gZ )
+			{
+				gR = ( base.bR[ p ]*base.gRR[ p ] + base.bZ[ p ]*base.gZR[ p ] )/base.b[ p ];
+				gZ = ( base.bR[ p ]*base.gRZ[ p ] + base.bZ[ p ]*base.gZZ[ p ] )/base.b[ p ];
+			};
+			auto slopeDirection = [ & ]( std::size_t p, double dPR, double dPZ, double &dgR, double &dgZ )
+			{
+				std::size_t const q = firstPoint + p;
+				double const bR = base.bR[ p ], bZ = base.bZ[ p ], b = base.b[ p ];
+				double const totalR = dBR[ p ] + base.gRR[ p ]*dPR + base.gRZ[ p ]*dPZ;
+				double const totalZ = dBZ[ p ] + base.gZR[ p ]*dPR + base.gZZ[ p ]*dPZ;
+				double const dRR = gradient->bRR[ q ] + base.h[ 0 ][ p ]*dPR + base.h[ 1 ][ p ]*dPZ;
+				double const dRZ = gradient->bRZ[ q ] + base.h[ 1 ][ p ]*dPR + base.h[ 2 ][ p ]*dPZ;
+				double const dZR = gradient->bZR[ q ] + base.h[ 3 ][ p ]*dPR + base.h[ 4 ][ p ]*dPZ;
+				double const dZZ = gradient->bZZ[ q ] + base.h[ 4 ][ p ]*dPR + base.h[ 5 ][ p ]*dPZ;
+				double gR = 0.0, gZ = 0.0;
+				slope( p, gR, gZ );
+				double const db = ( bR*totalR + bZ*totalZ )/b;
+				dgR = ( totalR*base.gRR[ p ] + bR*dRR + totalZ*base.gZR[ p ] + bZ*dZR - gR*db )/b;
+				dgZ = ( totalR*base.gRZ[ p ] + bR*dRZ + totalZ*base.gZZ[ p ] + bZ*dZZ - gZ*db )/b;
+			};
+
+			slots.radiusPrime.assign( nodes, 0.0 );
+			if ( gradient != nullptr )
+				slots.fieldPrime.assign( nodes, 0.0 );
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				bool const end = j == 0 || j + 1 == nodes;
+				if ( end )
+				{
+					// At fixed sigma: the node's motion is X_psi there, moved by
+					// t( X_psi ); B's the three points' extrapolation.
+					double const sigma = base.nodeSigma[ j ];
+					slots.radiusPrime[ j ] = at( tRp, sigma );
+					if ( gradient == nullptr )
+						continue;
+					double const weight[ 3 ] = { 3.0, -3.0, 1.0 };
+					double sum = 0.0;
+					for ( std::size_t k = 0; k < 3; ++k )
+					{
+						std::size_t const p = base.nodePoint[ j ] + k;
+						double const sk = base.sigma[ p ];
+						double const vR = at( line.rp, sk ), vZ = at( line.zp, sk );
+						double const dvR = at( tRp, sk ), dvZ = at( tZp, sk );
+						double gR = 0.0, gZ = 0.0, dgR = 0.0, dgZ = 0.0;
+						slope( p, gR, gZ );
+						slopeDirection( p, at( dR, sk ), at( dZ, sk ), dgR, dgZ );
+						sum += weight[ k ]*( dgR*vR + dgZ*vZ + gR*dvR + gZ*dvZ );
+					}
+					slots.fieldPrime[ j ] = sum;
+					continue;
+				}
+				double const sigma = base.nodeSigma[ j ], shift = base.shift[ j ];
+				double const dSigma = shift*ds0, sigmaPrime = shift*base.s0Prime;
+				double const rs = at( line.rs, sigma ), zs = at( line.zs, sigma );
+				double const vR = at( line.rp, sigma ) + rs*sigmaPrime;
+				double const vZ = at( line.zp, sigma ) + zs*sigmaPrime;
+				double const dvR = at( tRp, sigma ) + at( line.rps, sigma )*dSigma
+				                   + ( at( dRs, sigma ) + at( line.rss, sigma )*dSigma )*sigmaPrime + rs*shift*dS0Prime;
+				double const dvZ = at( tZp, sigma ) + at( line.zps, sigma )*dSigma
+				                   + ( at( dZs, sigma ) + at( line.zss, sigma )*dSigma )*sigmaPrime + zs*shift*dS0Prime;
+				slots.radiusPrime[ j ] = dvR;
+				if ( gradient == nullptr )
+					continue;
+				std::size_t const p = base.nodePoint[ j ];
+				double gR = 0.0, gZ = 0.0, dgR = 0.0, dgZ = 0.0;
+				slope( p, gR, gZ );
+				slopeDirection( p, y[ lineSlots + j ], y[ lineSlots + nodes + j ], dgR, dgZ );
+				slots.fieldPrime[ j ] = dgR*vR + dgZ*vZ + gR*dvR + gZ*dvZ;
+			}
+		}
+
 		std::vector<double> slotsToVector( BandLineSlots const &slots, std::size_t nodes )
 		{
 			if ( slots.radius.size() != nodes || slots.z.size() != nodes || slots.field.size() != nodes )
@@ -1146,6 +1277,9 @@ namespace meq
 			std::vector<double> matrix;   ///< slots x inputs, row-major
 		};
 		std::vector<LineMap> lines;
+		/// Each line's base state: what E'' of the nodes' motion reads.
+		std::vector<LineBase> bases;
+		bool hessian = false;
 	};
 
 	InverseBandFamilyTangent::InverseBandFamilyTangent( InverseBandProblem const &problem,
@@ -1256,18 +1390,39 @@ namespace meq
 		options.field( m.readRadius, m.readZ, bR, bZ );
 		gradient( m.readRadius, m.readZ, gRR, gRZ, gZR, gZZ );
 		std::size_t const total = m.readRadius.size();
+		std::array<std::vector<double>, 6> hessian;
+		m.hessian = static_cast<bool>( options.hessian );
+		if ( m.hessian )
+		{
+			options.hessian( m.readRadius, m.readZ, hessian );
+			for ( std::vector<double> const &v : hessian )
+				if ( v.size() != total )
+					throw std::invalid_argument( "meq::InverseBandFamilyTangent: the field's second derivatives gave "
+					                             + std::to_string( v.size() ) + " values for "
+					                             + std::to_string( total ) + " points" );
+		}
 		for ( std::vector<double> const *v : { &bR, &bZ, &gRR, &gRZ, &gZR, &gZZ } )
 			if ( v->size() != total )
 				throw std::invalid_argument( "meq::InverseBandFamilyTangent: the field or its gradient gave "
 				                             + std::to_string( v->size() ) + " values for " + std::to_string( total )
 				                             + " points" );
 
+		/*
+		 * EACH LINE'S MAP, threaded over the lines, each writing its own base
+		 * and matrix; host work, as the band is.
+		 */
+		std::exception_ptr failure;
+		#pragma omp parallel for schedule( dynamic, 1 )
 		for ( std::size_t l = 0; l < bases.size(); ++l )
+		try
 		{
 			LineBase &base = bases[ l ];
 			Impl::LineMap &map = m.lines[ l ];
 			auto const from = static_cast<std::ptrdiff_t>( map.firstPoint );
 			auto const to = from + static_cast<std::ptrdiff_t>( map.points );
+			if ( m.hessian )
+				for ( std::size_t c = 0; c < 6; ++c )
+					base.h[ c ].assign( hessian[ c ].begin() + from, hessian[ c ].begin() + to );
 			base.bR.assign( bR.begin() + from, bR.begin() + to );
 			base.bZ.assign( bZ.begin() + from, bZ.begin() + to );
 			base.gRR.assign( gRR.begin() + from, gRR.begin() + to );
@@ -1300,6 +1455,17 @@ namespace meq
 					map.matrix[ r*map.inputs + c ] = y[ r ];
 			}
 		}
+		catch ( ... )
+		{
+			#pragma omp critical( meqBandFamilyTangent )
+			{
+				if ( !failure )
+					failure = std::current_exception();
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		m.bases = std::move( bases );
 	}
 
 	InverseBandFamilyTangent::~InverseBandFamilyTangent() = default;
@@ -1311,19 +1477,31 @@ namespace meq
 
 	std::vector<BandLineSlots> InverseBandFamilyTangent::apply( BandDataDirection const &data,
 	                                                            std::vector<double> const &dBR,
-	                                                            std::vector<double> const &dBZ ) const
+	                                                            std::vector<double> const &dBZ,
+	                                                            BandFieldGradient const *gradient ) const
 	{
 		Impl const &m = *impl;
-		if ( dBR.size() != m.readRadius.size() || dBZ.size() != m.readRadius.size() )
+		std::size_t const total = m.readRadius.size();
+		if ( dBR.size() != total || dBZ.size() != total )
 			throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: q_h's direction at "
 			                             + std::to_string( dBR.size() ) + " points, where it is read at "
-			                             + std::to_string( m.readRadius.size() ) );
+			                             + std::to_string( total ) );
+		if ( gradient != nullptr )
+			for ( std::vector<double> const *v : { &gradient->bRR, &gradient->bRZ, &gradient->bZR, &gradient->bZZ } )
+				if ( v->size() != total )
+					throw std::invalid_argument( "meq::InverseBandFamilyTangent::apply: q_h's direction's gradient "
+					                             "at " + std::to_string( v->size() ) + " points, where it is read at "
+					                             + std::to_string( total ) );
 		std::vector<double> dX, dY;
 		inverseBandTangent( *m.problem, *m.band, data, dX, dY );
 		std::size_t const np = m.np, ns = m.ns;
-		std::vector<BandLineSlots> out;
-		for ( Impl::LineMap const &map : m.lines )
+		BandAxis const &axis = m.band->sigmaAxis;
+		std::vector<BandLineSlots> out( m.lines.size() );
+		// Threaded over the lines, each writing its own slots.
+		#pragma omp parallel for schedule( dynamic, 1 )
+		for ( std::size_t l = 0; l < m.lines.size(); ++l )
 		{
+			Impl::LineMap const &map = m.lines[ l ];
 			std::vector<double> u( map.inputs, 0.0 );
 			std::size_t const second = 4*ns + 1 + 2*map.points;
 			for ( std::size_t k = 0; k < np; ++k )
@@ -1347,7 +1525,9 @@ namespace meq
 			for ( std::size_t r = 0; r < slots; ++r )
 				for ( std::size_t c = 0; c < map.inputs; ++c )
 					y[ r ] += map.matrix[ r*map.inputs + c ]*u[ c ];
-			out.push_back( vectorToSlots( y, m.nodes ) );
+			out[ l ] = vectorToSlots( y, m.nodes );
+			nodesAcross( m.bases[ l ], axis, u.data(), y.data(), m.nodes,
+			             m.hessian && gradient != nullptr ? gradient : nullptr, map.firstPoint, out[ l ] );
 		}
 		return out;
 	}
@@ -1368,6 +1548,9 @@ namespace meq
 		for ( std::size_t l = 0; l < m.lines.size(); ++l )
 		{
 			Impl::LineMap const &map = m.lines[ l ];
+			if ( !bar[ l ].radiusPrime.empty() || !bar[ l ].fieldPrime.empty() )
+				throw std::logic_error( "meq::InverseBandFamilyTangent::applyTransposed: the nodes' dX/dpsi and "
+				                        "dB/dpsi have no transpose (G'^T is deferred)" );
 			std::vector<double> const y = slotsToVector( bar[ l ], m.nodes );
 			std::vector<double> u( map.inputs, 0.0 );
 			std::size_t const second = 4*ns + 1 + 2*map.points;

@@ -470,6 +470,8 @@ namespace meq
 			{
 				BandDataDirection data;
 				std::vector<double> bR, bZ;
+				/// The q~ direction's gradient at the same points.
+				BandFieldGradient gradient;
 			};
 			/// @a tables, where the direction moves them too, adds F's own
 			/// motion at the band's source nodes, dF/dT dT at fixed psi
@@ -566,6 +568,10 @@ namespace meq
 				/// dV'/dx and each half's dL/dx, each the psi-derivative
 				/// times dpsi/dx.
 				double vPrimeX = 0.0, lengthLowerX = 0.0, lengthUpperX = 0.0;
+				/// At the s nodes, R's and B's x-derivatives at fixed s, the
+				/// band map's motion (E'' of MirrorFieldLine::radiusPrime and
+				/// fieldPrime, times dpsi/dx).
+				std::vector<double> radiusX, fieldX;
 				double rThroatLower = 0.0, rThroatUpper = 0.0;
 				double bThroatLower = 0.0, bThroatUpper = 0.0;
 				std::vector<double> radius, z, field;

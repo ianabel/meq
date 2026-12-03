@@ -64,9 +64,9 @@ LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_thro
 #: DM4's per-node slots, each at every s node, and their x-derivatives at
 #: fixed s.
 NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
-#: The slots whose response apply_response() does not serve yet: G' dp has
-#: NaN in their rows (TODO, "The response of the line's x-derivatives").
-RESPONSE_OWED = ("dR_j_dx", "dB_j_dx")
+#: Route A's per-node outputs beside the species': phi and its x-derivative
+#: at fixed s.
+ROUTE_A_NODE_SLOTS = ("phi_j", "dphi_j_dx")
 
 
 def hermite_basis(knots, psi):
@@ -398,10 +398,12 @@ class MirrorCoupling:
         """Every slot, in the order geometry() and the response give them."""
         names = list(LINE_SLOTS) + ["omega", "domega_dx"]
         names += [f"n_hat_{s}" for s in self.species_names()] + [f"dn_hat_dx_{s}" for s in self.species_names()]
-        for slot in NODE_SLOTS + ("phi_j",):
+        for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
             names += [f"{slot}_{j}" for j in range(self.nodes)]
         for s in self.species_names():
             names += [f"n_j_{s}_{j}" for j in range(self.nodes)]
+        for s in self.species_names():
+            names += [f"dn_j_dx_{s}_{j}" for j in range(self.nodes)]
         return names
 
     def species_names(self):
@@ -445,21 +447,17 @@ class MirrorCoupling:
 
     def table(self, per_line):
         """(slots, lines) from a dict of the per-line slots, the node slots
-        (lines, nodes), route A's outputs and the species' by name. A slot of
-        RESPONSE_OWED that ``per_line`` does not carry is NaN."""
-        count = numpy.asarray(per_line["psi"]).size
-        per_line = dict(per_line)
-        for name in RESPONSE_OWED:
-            if name not in per_line:
-                per_line[name] = numpy.full((count, self.nodes) if name in NODE_SLOTS else count, numpy.nan)
+        (lines, nodes), route A's outputs and the species' by name."""
         rows = [per_line[name] for name in LINE_SLOTS]
         rows += [per_line["omega"], per_line["domega_dx"]]
         rows += [per_line["n_hat"][s] for s in self.species_names()]
         rows += [per_line["dn_hat_dx"][s] for s in self.species_names()]
-        for slot in NODE_SLOTS + ("phi_j",):
+        for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
             rows += list(numpy.asarray(per_line[slot]).T)
         for s in self.species_names():
             rows += list(numpy.asarray(per_line["n_j"][s]).T)
+        for s in self.species_names():
+            rows += list(numpy.asarray(per_line["dn_j_dx"][s]).T)
         return numpy.vstack([numpy.asarray(r, dtype=float) for r in rows])
 
 
@@ -502,7 +500,8 @@ def _per_line(coupling, snapshot, lines, content):
             "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
             "R_j": lines["R"], "B_j": lines["B"],
             "omega": content["omega"], "domega_dx": content["domega_dx"], "phi_j": content["phi_j"],
-            "n_hat": content["n_hat"], "dn_hat_dx": content["dn_hat_dx"], "n_j": content["n_j"]}
+            "dphi_j_dx": content["dphi_j_dx"], "n_hat": content["n_hat"], "dn_hat_dx": content["dn_hat_dx"],
+            "n_j": content["n_j"], "dn_j_dx": content["dn_j_dx"]}
 
 
 def response(coupling, answer, states, dp, points, weights, geometry_points):

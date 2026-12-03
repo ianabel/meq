@@ -377,11 +377,19 @@ def test_the_response_is_the_solves_differenced(coupled):
     # answer to its conditioning times round-off -- phi beside s = 0 to the
     # quasineutrality root's stopping test -- differently from each start
     # and at each thread count.
+    # And each rung's own: its state solved again from its partner on the
+    # same side (2 eps from eps, eps from 2 eps), as ContentResponse samples
+    # it, and from its mirror on the other side (MEASUREMENTS.md M-610).
     base = answer.geometry(points)
     noise = numpy.zeros(base.shape[0])
     for start in answers:
         again = coupling.solve(states, points, weights, start).geometry(points)
         noise = numpy.maximum(noise, numpy.max(numpy.abs(again - base), axis=1))
+    for r, e in enumerate((2 * eps, -2 * eps, eps, -eps)):
+        moved = {"Variable": states["Variable"] + e * dp["Variable"]}
+        for start in (answers[(r + 2) % 4], answers[r ^ 1]):
+            again = coupling.solve(moved, points, weights, start).geometry(points)
+            noise = numpy.maximum(noise, numpy.max(numpy.abs(again - served[r]), axis=1))
     coupling.solve(states, points, weights, answer)
     over = []
     worst = []
@@ -588,22 +596,12 @@ def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(couple
 def test_the_nodes_x_derivatives_are_the_lines_differenced(coupled):
     """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
     fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
-    spread and rounding. B_j kinks where a node's read point crosses an
-    element face (M-593), which the spread carries.
-
-    RED (MEASUREMENTS.md M-605, TODO): the nodes' motion is q~'s (dR/dV from
-    the field, M-591) and the values the band's map; on GF1 at k = 3 the two
-    part by 6e-5 of dR_j_dx's scale, and dZ's tangential part by 7e-3 of its,
-    which dB_j_dx = grad| B | . ( dR, dZ ) carries. What fixes it is a
-    decision put to the user: (a) keep q~'s motion and its gap; (b) the
-    map's own x-derivatives, exact to the served values in double, at
-    single's N^2 amplification (M-591); (c) the normal part from q~ and the
-    tangential from the map."""
+    spread and rounding: the band's map read exactly, B_j's through q~'s
+    gradient (MEASUREMENTS.md M-605). B_j kinks where a node's read point
+    crosses an element face (M-593), which the spread carries."""
     pairs = {}
     for j in range(NODES):
         pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
         pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
     over = _lines_differenced(coupled, pairs, ())
-    assert not over, ("the nodes' x-derivatives are q~'s motion and not the served values' (M-605): decide between "
-                      "(a) q~'s motion, (b) the map's x-derivatives and (c) q~'s normal part with the map's tangential "
-                      "one -- " + "; ".join(over[:6]))
+    assert not over, "a node's x-derivative is not its served value's: " + "; ".join(over[:6])

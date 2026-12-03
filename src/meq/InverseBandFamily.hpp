@@ -39,6 +39,7 @@
  * MFEM-FREE, as MirrorGeometry.hpp is.
  */
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -81,6 +82,18 @@ namespace meq
 	                                                    std::vector<double> &bRR, std::vector<double> &bRZ,
 	                                                    std::vector<double> &bZR, std::vector<double> &bZZ )>;
 
+	/// The field's second derivatives at each ( R, Z ) of a batch: B_R,RR,
+	/// B_R,RZ, B_R,ZZ, then B_Z's, in that order.
+	using BandFamilyFieldHessian = std::function<void( std::vector<double> const &radius,
+	                                                   std::vector<double> const &z,
+	                                                   std::array<std::vector<double>, 6> &out )>;
+
+	/// A field's gradient at points: d B_R/dR, d B_R/dZ, d B_Z/dR, d B_Z/dZ.
+	struct BandFieldGradient
+	{
+		std::vector<double> bRR, bRZ, bZR, bZZ;
+	};
+
 	/// What to read off. A zero is DERIVED, as each says.
 	struct BandFamilyOptions
 	{
@@ -114,6 +127,10 @@ namespace meq
 		/// fieldPrime is left empty; without a field, B and its derivative are
 		/// the map's.
 		BandFamilyFieldGradient gradient;
+		/// Its second derivatives at points, batched: what the family's
+		/// tangent moves a node's grad| B | by (E'' of dB_j/dpsi). Unused by
+		/// the family itself.
+		BandFamilyFieldHessian hessian;
 	};
 
 	/**
@@ -155,7 +172,13 @@ namespace meq
  *   dV'/dpsi        its integrand's direction, X_psi-psi's from the psi nodes'
  *                   second derivative weights, the psi scale's square with it;
  *   dL/dpsi, halves L' ( 1 -+ sigma_0 )/2 -+ L sigma_0'/2, sigma_0' = -Z_psi/Z_sigma
- *                   at sigma_0, each factor moved.
+ *                   at sigma_0, each factor moved;
+ *   dX_j/dpsi       X_psi + X_sigma s' sigma_0' at the node, s' each half's
+ *                   ( 1 -+ s ), every factor moved with the node's sigma;
+ *   dB_j/dpsi       grad| B | . dX_j/dpsi, grad| B | moved by the field's
+ *                   direction's gradient and its own second derivatives times
+ *                   the node's motion (options.hessian), a throat's by its
+ *                   three points' at fixed sigma.
 	 *
 	 * B at a point P is | q |( P ), q the field given (q~ from meq::Run):
 	 * d| B | = ( B . ( dq( P ) + grad q dP ) )/| B |,
@@ -181,8 +204,10 @@ namespace meq
 		/// lengthLowerPrime, lengthUpperPrime): their directions, E''s.
 		double vPrimePrime = 0.0, lengthLowerPrime = 0.0, lengthUpperPrime = 0.0;
 		/// The nodes' dR/dpsi and dB/dpsi at fixed s (MirrorFieldLine's
-		/// dRdV and dBdV times V'): their directions, empty until E'' of the
-		/// nodes' motion is served.
+		/// radiusPrime and fieldPrime, the map's motion): their directions,
+		/// E''s. fieldPrime is served where the tangent has the field's
+		/// second derivatives and apply() the direction's gradient, and is
+		/// empty otherwise. Forward only: the transpose refuses them.
 		std::vector<double> radiusPrime, fieldPrime;
 	};
 
@@ -207,9 +232,13 @@ namespace meq
 		std::vector<double> const &readZ() const;
 
 		/// The slots' direction, line by line, for the band's data direction
-		/// @a data and q_h's direction ( @a dBR, @a dBZ ) at the read points.
+		/// @a data and q_h's direction ( @a dBR, @a dBZ ) at the read points,
+		/// and with @a gradient, that direction's gradient there, the nodes'
+		/// dB/dpsi's (BandLineSlots::fieldPrime). Threaded over the lines,
+		/// each its own; host work, as the band is.
 		std::vector<BandLineSlots> apply( BandDataDirection const &data, std::vector<double> const &dBR,
-		                                  std::vector<double> const &dBZ ) const;
+		                                  std::vector<double> const &dBZ,
+		                                  BandFieldGradient const *gradient = nullptr ) const;
 
 		/// The transpose: for the slots' cotangent @a bar, the data's and q_h's
 		/// at the read points, so that < bar, apply( d, b ) > = < dataBar, d >

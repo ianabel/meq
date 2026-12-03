@@ -1598,6 +1598,10 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "R_j" ] = block( &meq::Run::ResponseLine::radius );
 		              d[ "Z_j" ] = block( &meq::Run::ResponseLine::z );
 		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
+		              if ( lines > 0 && !r.lines.front().radiusX.empty() )
+		                  d[ "dR_j_dx" ] = block( &meq::Run::ResponseLine::radiusX );
+		              if ( lines > 0 && !r.lines.front().fieldX.empty() )
+		                  d[ "dB_j_dx" ] = block( &meq::Run::ResponseLine::fieldX );
 		              if ( lines > 0 && !r.lines.front().phi.empty() )
 		              {
 		                  d[ "omega" ] = column( &meq::Run::ResponseLine::omega );
@@ -1666,10 +1670,12 @@ PYBIND11_MODULE( _meq, m )
 		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', 'Vprime' (dV/dpsi), "
 		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
 		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
-		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j'; on a "
+		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j' and their "
+		      "x-derivatives 'dR_j_dx' and 'dB_j_dx'; on a "
 		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
 		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
-		      "and the densities at the nodes 'n_j', and the electrons' content found, "
+		      "and the densities at the nodes 'n_j', with 'dphi_j_dx' and 'dn_j_dx', "
+		      "and the electrons' content found, "
 		      "'electron_moments' (Snapshot.electron_moments' layout); the labels 'psi_inner' and "
 		      "'psi_boundary', the 'midplane_gauge_crossings', and the solver's "
 		      "'state'. Forward only: transpose=True is refused, G'^T being deferred." )

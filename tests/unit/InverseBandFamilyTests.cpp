@@ -21,6 +21,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -601,23 +602,54 @@ namespace
 		};
 	}
 
-	meq::BandFamilyFieldGradient circleGradient( CircleBand const &band )
+	/// The direction's gradient: d dB_R/dR, d dB_R/dZ, d dB_Z/dR, d dB_Z/dZ.
+	void directionGradient( double r, double z, double &rr, double &rz, double &zr, double &zz )
 	{
-		return [ centre = band.centre ]( std::vector<double> const &radius, std::vector<double> const &z,
-		                                 std::vector<double> &bRR, std::vector<double> &bRZ, std::vector<double> &bZR,
-		                                 std::vector<double> &bZZ )
+		rr = 6.0e-2*std::cos( 2.0*r )*std::cos( z );
+		rz = -3.0e-2*std::sin( 2.0*r )*std::sin( z );
+		zr = 2.0e-2*z;
+		zz = 2.0e-2*r;
+	}
+
+	/// The circle's field moved by e along the direction: its gradient.
+	meq::BandFamilyFieldGradient circleGradient( CircleBand const &band, double e = 0.0 )
+	{
+		return [ centre = band.centre, e ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                    std::vector<double> &bRR, std::vector<double> &bRZ,
+		                                    std::vector<double> &bZR, std::vector<double> &bZZ )
 		{
 			std::size_t const n = radius.size();
 			bRR.resize( n );
 			bRZ.resize( n );
 			bZR.resize( n );
-			bZZ.assign( n, 0.0 );
+			bZZ.resize( n );
 			for ( std::size_t m = 0; m < n; ++m )
 			{
 				double const r = radius[ m ];
-				bRR[ m ] = z[ m ]/( r*r );
-				bRZ[ m ] = -1.0/r;
-				bZR[ m ] = centre/( r*r );
+				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
+				directionGradient( r, z[ m ], rr, rz, zr, zz );
+				bRR[ m ] = z[ m ]/( r*r ) + e*rr;
+				bRZ[ m ] = -1.0/r + e*rz;
+				bZR[ m ] = centre/( r*r ) + e*zr;
+				bZZ[ m ] = e*zz;
+			}
+		};
+	}
+
+	/// The circle's field's second derivatives: B_R = -z/R, B_Z = 1 - R_c/R.
+	meq::BandFamilyFieldHessian circleHessian( CircleBand const &band )
+	{
+		return [ centre = band.centre ]( std::vector<double> const &radius, std::vector<double> const &z,
+		                                 std::array<std::vector<double>, 6> &out )
+		{
+			for ( std::vector<double> &v : out )
+				v.assign( radius.size(), 0.0 );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double const r = radius[ m ];
+				out[ 0 ][ m ] = -2.0*z[ m ]/( r*r*r );
+				out[ 1 ][ m ] = 1.0/( r*r );
+				out[ 3 ][ m ] = -2.0*centre/( r*r*r );
 			}
 		};
 	}
@@ -684,6 +716,8 @@ namespace
 		options.labels = { 0.1, 0.3, 0.55, 0.75, 0.9 };
 		options.nodes = 17;
 		options.field = circleField( band, e );
+		options.gradient = circleGradient( band, e );
+		options.hessian = circleHessian( band );
 		return options;
 	}
 
@@ -709,6 +743,8 @@ namespace
 			s.vPrimePrime = line.vPrimePrime;
 			s.lengthLowerPrime = line.lengthLowerPrime;
 			s.lengthUpperPrime = line.lengthUpperPrime;
+			s.radiusPrime = line.radiusPrime;
+			s.fieldPrime = line.fieldPrime;
 			s.radius = line.radius;
 			s.z = line.z;
 			s.field = line.field;
@@ -720,7 +756,7 @@ namespace
 	/// Each kind of slot as one list, for kind-by-kind comparison.
 	std::vector<std::vector<double>> kinds( std::vector<meq::BandLineSlots> const &slots )
 	{
-		std::vector<std::vector<double>> out( 12 );
+		std::vector<std::vector<double>> out( 14 );
 		for ( meq::BandLineSlots const &s : slots )
 		{
 			out[ 0 ].push_back( s.rMidplane );
@@ -735,11 +771,14 @@ namespace
 			out[ 9 ].push_back( s.vPrimePrime );
 			out[ 10 ].push_back( s.lengthLowerPrime );
 			out[ 11 ].push_back( s.lengthUpperPrime );
+			out[ 12 ].insert( out[ 12 ].end(), s.radiusPrime.begin(), s.radiusPrime.end() );
+			out[ 13 ].insert( out[ 13 ].end(), s.fieldPrime.begin(), s.fieldPrime.end() );
 		}
 		return out;
 	}
-	char const *const kindName[ 12 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
-		                                 "B_j", "dV'/dpsi", "dL_lower/dpsi", "dL_upper/dpsi" };
+	char const *const kindName[ 14 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
+		                                 "B_j", "dV'/dpsi", "dL_lower/dpsi", "dL_upper/dpsi", "dR_j/dpsi",
+		                                 "dB_j/dpsi" };
 
 	meq::InverseBandOptions frozenAt( meq::InverseBandSolution const &s )
 	{
@@ -792,6 +831,24 @@ BOOST_AUTO_TEST_CASE( theMidplaneSlopeIsTheClosedForm )
  * ones (sigma_0 off 0). FROZEN EQUALS FREE: the ladder run again on the moved
  * data picks the same counts, and its slots are the frozen ones.
  */
+namespace
+{
+	/// The direction's gradient at a tangent's read points.
+	meq::BandFieldGradient const &directionGradientAt( meq::InverseBandFamilyTangent const &tangent )
+	{
+		thread_local meq::BandFieldGradient out;
+		std::size_t const n = tangent.readRadius().size();
+		out.bRR.resize( n );
+		out.bRZ.resize( n );
+		out.bZR.resize( n );
+		out.bZZ.resize( n );
+		for ( std::size_t p = 0; p < n; ++p )
+			directionGradient( tangent.readRadius()[ p ], tangent.readZ()[ p ], out.bRR[ p ], out.bRZ[ p ],
+			                   out.bZR[ p ], out.bZZ[ p ] );
+		return out;
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 {
 	for ( CircleBand const band : { CircleBand(), tilted() } )
@@ -808,7 +865,8 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 			dBR.push_back( directionBR( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
 			dBZ.push_back( directionBZ( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
 		}
-		std::vector<std::vector<double>> const exact = kinds( tangent.apply( dataDirection( s ), dBR, dBZ ) );
+		std::vector<std::vector<double>> const exact = kinds( tangent.apply( dataDirection( s ), dBR, dBZ,
+		                                                                     &directionGradientAt( tangent ) ) );
 
 		/*
 		 * Central differences at 2e and e, and their Richardson extrapolation,
@@ -925,7 +983,14 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
 		dBZ.push_back( directionBZ( tangent.readRadius()[ p ], tangent.readZ()[ p ] ) );
 	}
 	meq::BandDataDirection const d = dataDirection( s );
-	std::vector<meq::BandLineSlots> const forward = tangent.apply( d, dBR, dBZ );
+	// The nodes' derivatives across lines have no transpose (G'^T is
+	// deferred): the pair is the rest of the slots'.
+	std::vector<meq::BandLineSlots> forward = tangent.apply( d, dBR, dBZ );
+	for ( meq::BandLineSlots &f : forward )
+	{
+		BOOST_TEST( f.fieldPrime.empty() );
+		f.radiusPrime.clear();
+	}
 	std::vector<meq::BandLineSlots> bar = forward;
 	double phase = 0.0;
 	auto next = [ &phase ]() { return std::cos( phase += 0.37 ); };

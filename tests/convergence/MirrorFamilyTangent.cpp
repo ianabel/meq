@@ -294,6 +294,26 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 				left += weights[ k ][ m ]*forward[ k ][ m ];
 				size += std::abs( weights[ k ][ m ]*forward[ k ][ m ] );
 			}
+		// The derivatives across lines: V''s and the lengths' are in the
+		// pair; the nodes' have no transpose (G'^T is deferred) and are
+		// cleared.
+		std::vector<meq::BandLineSlots> const moved = tangent.apply( data.data, data.bR, data.bZ );
+		for ( std::size_t l = 0; l < bar.size(); ++l )
+		{
+			meq::BandLineSlots &b = bar[ l ];
+			b.radiusPrime.clear();
+			b.fieldPrime.clear();
+			b.vPrimePrime = next();
+			b.lengthLowerPrime = next();
+			b.lengthUpperPrime = next();
+			for ( double const term : { b.vPrimePrime*moved[ l ].vPrimePrime,
+			                            b.lengthLowerPrime*moved[ l ].lengthLowerPrime,
+			                            b.lengthUpperPrime*moved[ l ].lengthUpperPrime } )
+			{
+				left += term;
+				size += std::abs( term );
+			}
+		}
 	}
 	meq::BandDataDirection dataBar;
 	std::vector<double> bRBar, bZBar;
@@ -305,6 +325,17 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 		right += dataBar.source[ k ]*data.data.source[ k ];
 	for ( std::size_t p = 0; p < data.bR.size(); ++p )
 		right += bRBar[ p ]*data.bR[ p ] + bZBar[ p ]*data.bZ[ p ];
-	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right );
+	// The round-off is the larger side's: the transposed side's terms carry
+	// the second psi-derivative weights of V''s, far larger than the slots.
+	double transposedSize = std::abs( dataBar.psiInner*data.data.psiInner )
+	                        + std::abs( dataBar.psiOuter*data.data.psiOuter );
+	for ( std::size_t k = 0; k < data.data.flux.size(); ++k )
+		transposedSize += std::abs( dataBar.flux[ k ]*data.data.flux[ k ] );
+	for ( std::size_t k = 0; k < data.data.source.size(); ++k )
+		transposedSize += std::abs( dataBar.source[ k ]*data.data.source[ k ] );
+	for ( std::size_t p = 0; p < data.bR.size(); ++p )
+		transposedSize += std::abs( bRBar[ p ]*data.bR[ p ] ) + std::abs( bZBar[ p ]*data.bZ[ p ] );
+	size = std::max( size, transposedSize );
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size );
 	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
 }

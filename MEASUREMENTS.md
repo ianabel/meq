@@ -27812,3 +27812,63 @@ Each relative to its kind's largest response.
   miss, 9.2e-10, which needs 3.1e-13. Sampled from all twenty differenced
   states it reads 3.9e-13 at OMP 1, 3.9e-13 at OMP 2 and 4.2e-13 at OMP 8
   (guards 1.2e-9), and the test is green at each.
+
+### M-610
+
+**E'' OF THE NODES' MAP MOTION, AND ROUTE A's dphi_j/dx AND dn_j/dx ALONG
+G' dp: THE NODES' dR/dx AND dB/dx, AND phi's AND EACH DENSITY's
+x-DERIVATIVES, AGAINST THEIR DIFFERENCES.** Branch `manta/second-order`,
+double.
+
+**1. The circle band** (`InverseBandFamilyTests`'
+`theFamilysTangentIsTheCentralDifference`, everything the family reads
+moved at once, q~'s direction with its gradient and the field's own second
+derivatives; Richardson at e = 1e-2 and 2e-2; symmetric ends, tilted), each
+relative to its kind's largest tangent:
+
+| | dR_j/dpsi | dB_j/dpsi |
+|---|---|---|
+| Richardson against the tangent | 8.8e-11, 2.3e-10 | 1.7e-10, 2.2e-10 |
+| the re-solves' noise over the step | 4.1e-10, 2.7e-10 | 8.0e-11, 1.3e-10 |
+
+**2. GF1 at k = 3** (`ContentResponse`, the five directions, Richardson at
+5e-4 and 1e-3 of each, `OMP_NUM_THREADS = 8`), each relative to its kind's
+largest response:
+
+| direction | dR_j/dx | dB_j/dx | dphi_j/dx | dn_j/dx |
+|---|---|---|---|---|
+| the contents | 3.4e-7 | 2.8e-7 | 2.9e-9 | 6.4e-9 |
+| the angular momentum | 1.9e-7 | 4.5e-7 | 9.4e-10 | 6.5e-9 |
+| T_e | 2.3e-6 | 2.1e-6 | 2.2e-8 | 2.1e-8 |
+| T_i | 2.3e-6 | 2.1e-6 | 2.1e-9 | 1.5e-8 |
+| the T_i tables | 2.0e-6 | 1.4e-6 | 4.1e-9 | 1.4e-8 |
+
+- Along the temperatures dR_j/dx and dB_j/dx barely move (responses 1.8e-5
+  and 4.6e-4 against values of about 1e-2 and 1), and their misses, 4e-11
+  to 1.1e-10 and 1e-9 absolute, sit at the resolves' noise over the step.
+  Sampled from the base alone the noise read 3.8e-14 and 5.2e-13 at OMP 8
+  and 3.5e-14 for dR_j/dx at OMP 2, where T_i's miss, 1.13e-10, met its
+  guard, 1.13e-10, to 0.1%. Each rung's inputs resolved again from its
+  partner on the same side read 4.6e-14 and 6.6e-13 at OMP 8: the rungs'
+  own noise, which the test now samples beside the base's.
+- phi's and the densities' x-derivatives meet the resolves to 1e-9 to 2e-8:
+  the second derivatives of the quasineutrality root
+  (`ContentSource::readSecond()`) with the nodes' motion's E''.
+
+**3. PythonMantaAdapter's response against the adapter's solves** (MaNTA's
+direction, Richardson at 1e-3 and 2e-3, the same guard). Every slot passes
+at OMP 1, 2 and 8. The closest is dB_j_dx at node 9 at OMP 1: 7.62e-6 of a
+response of 2.5e-5 against a value of order 1, so a slot that barely moves.
+Its central differences along that direction miss by 1.2e-5, 6.0e-6,
+2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and 4e-3. The miss falls as h
+grows, so it is the solves' noise over the step. The guard is 1.5/eps times
+the noise sampled as follows:
+
+| noise sampled from | guard (relative) |
+|---|---|
+| the base re-solved from the four answers | 6.2e-6 |
+| also each answer re-solved from its partner on the same side | 6.8e-6 |
+| also each answer re-solved from its mirror on the other side | 7.1e-6 |
+
+The miss passes only in the last row, beside MEQ's 5e-7 target, and by
+under 1% (`TODO`, *The response checks' noise guard is a sample*).

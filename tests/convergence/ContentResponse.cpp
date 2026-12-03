@@ -10,8 +10,10 @@
  * psi_inner, psi_bnd and the gauge's knots), every DM4 slot, and route A's
  * outputs -- omega, phi at the nodes, each species' n-hat and its density at
  * the nodes, omega's and n-hat's x-derivatives, and the electrons' content
- * found, its moments, and the line's derivatives across lines dV'/dx and
- * each half's dL/dx -- each kind to MEQ's accuracy target of its own scale.
+ * found, its moments, and the line's derivatives across lines -- dV'/dx,
+ * each half's dL/dx, and at the nodes R's, B's, phi's and each density's
+ * x-derivatives at fixed s -- each kind to MEQ's accuracy target of its own
+ * scale.
  *
  * THE FIXTURE is GF1 (tests/data/mirror-three-species.toml: electrons,
  * deuterons and fully stripped carbon on the cut rule, SessionCases.hpp), at
@@ -19,8 +21,7 @@
  * table state, under the host's following tau (theta = 10, the file setting
  * no Tau).
  *
- * WHAT THIS DOES NOT COVER: the response of phi's and the densities'
- * x-derivatives (owed, TODO); the transpose
+ * WHAT THIS DOES NOT COVER: the transpose
  * (deferred, section 4.4); single precision.
  *
  * theProbeForPython is the C++ half of PythonSession's bit-for-bit check:
@@ -222,7 +223,7 @@ namespace
 		return out;
 	}
 
-	std::size_t const slotCount = 23;
+	std::size_t const slotCount = 27;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
 	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s, double alpha )
 	{
@@ -266,6 +267,17 @@ namespace
 			out[ 21 ].push_back( line.vPrimePrime*dPsiDx );
 			out[ 22 ].push_back( line.lengthLowerPrime*dPsiDx );
 			out[ 22 ].push_back( line.lengthUpperPrime*dPsiDx );
+			for ( std::size_t j = 0; j < line.radiusPrime.size(); ++j )
+			{
+				out[ 23 ].push_back( line.radiusPrime[ j ]*dPsiDx );
+				out[ 24 ].push_back( line.fieldPrime[ j ]*dPsiDx );
+			}
+		}
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : s.contentLines )
+		{
+			out[ 25 ].insert( out[ 25 ].end(), line.phiX.begin(), line.phiX.end() );
+			for ( std::string const &name : species )
+				out[ 26 ].insert( out[ 26 ].end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
 		}
 		return out;
 	}
@@ -312,6 +324,14 @@ namespace
 			out[ 21 ].push_back( line.vPrimeX );
 			out[ 22 ].push_back( line.lengthLowerX );
 			out[ 22 ].push_back( line.lengthUpperX );
+			out[ 23 ].insert( out[ 23 ].end(), line.radiusX.begin(), line.radiusX.end() );
+			out[ 24 ].insert( out[ 24 ].end(), line.fieldX.begin(), line.fieldX.end() );
+		}
+		for ( meq::Run::ResponseLine const &line : r.lines )
+		{
+			out[ 25 ].insert( out[ 25 ].end(), line.phiX.begin(), line.phiX.end() );
+			for ( std::string const &name : species )
+				out[ 26 ].insert( out[ 26 ].end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
 		}
 		return out;
 	}
@@ -320,7 +340,8 @@ namespace
 		                                        "L_upper", "R_throat", "B_throat", "R_j", "Z_j", "B_j",
 		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
 		                                        "n-hat", "dn-hat/dx", "n_j", "the electrons' moments",
-		                                        "dV'/dx", "dL_half/dx" };
+		                                        "dV'/dx", "dL_half/dx", "dR_j/dx", "dB_j/dx", "dphi_j/dx",
+		                                        "dn_j/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
 	/// that state, then resolved by content.
@@ -409,8 +430,10 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	};
 	std::vector<SlotMiss> slotMisses;
 	// Each direction's differenced states, all four: the warm starts the
-	// noise is sampled from.
+	// noise is sampled from; and each rung's own noise, measured below.
 	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> moved;
+	double rungNoise = 0.0;
+	std::vector<double> rungSlotNoise( slotCount, 0.0 );
 	auto richardson = [ & ]( double a2, double b2, double a1, double b1 )
 	{
 		return ( 4.0*( a1 - b1 )/( 2.0*eps ) - ( a2 - b2 )/( 4.0*eps ) )/3.0;
@@ -419,7 +442,9 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	{
 		std::vector<std::vector<double>> states;
 		std::vector<std::vector<std::vector<double>>> served;
-		for ( double e : { 2.0*eps, -2.0*eps, eps, -eps } )
+		double const steps[ 4 ] = { 2.0*eps, -2.0*eps, eps, -eps };
+		std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> rungs;
+		for ( double e : steps )
 		{
 			BOOST_TEST_REQUIRE( run->resolve( directions[ d ].moved( base, e ).session(), at ) == meq::Solved,
 			                    directions[ d ].name << " at " << e );
@@ -427,6 +452,23 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			states.push_back( s->state );
 			served.push_back( servedSlots( *s, alpha ) );
 			moved.push_back( s );
+			rungs.push_back( s );
+		}
+		// Each rung's own noise: its inputs resolved again from its partner
+		// on the same side (2 eps from eps, eps from 2 eps), the departure.
+		for ( std::size_t r = 0; r < 4; ++r )
+		{
+			std::size_t const partner = ( r + 2 ) % 4;
+			BOOST_TEST_REQUIRE( run->resolve( directions[ d ].moved( base, steps[ r ] ).session(), rungs[ partner ] )
+			                    == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+			for ( std::size_t i = 0; i < again->state.size(); ++i )
+				rungNoise = std::max( rungNoise, std::abs( again->state[ i ] - states[ r ][ i ] ) );
+			std::vector<std::vector<double>> const servedAgain = servedSlots( *again, alpha );
+			for ( std::size_t k = 0; k < slotCount; ++k )
+				for ( std::size_t m = 0; m < served[ r ][ k ].size(); ++m )
+					rungSlotNoise[ k ] = std::max( rungSlotNoise[ k ],
+					                               std::abs( servedAgain[ k ][ m ] - served[ r ][ k ][ m ] ) );
 		}
 
 		// The state's response.
@@ -488,20 +530,19 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	 * count, PARDISO threading its factorisation -- and Richardson's
 	 * combination carries a quantity's noise times 1.5/eps into the
 	 * difference, its four coefficients' magnitudes summed. The noise is
-	 * measured at the thread count the test runs at: the base resolved again
-	 * from each of the twenty differenced states, its worst departure from
-	 * the base resolved from the table state, the state's and each served
-	 * slot's (whose line extraction carries its own). Sampled from the -+ 2
-	 * eps states alone, ten starts, it read dL_half/dx's noise as 2.6e-13 at
-	 * one thread, where its Richardson miss, 9.2e-10 along the contents,
-	 * needs 3.1e-13, and the noise read 2.5e-13 to 4.2e-13 over four runs:
-	 * a quantity that barely moves (its response 1e-5 of a value of 1e-2)
-	 * whose difference is its noise, the miss growing as eps falls
-	 * (MEASUREMENTS.md M-607).
+	 * measured at the thread count the test runs at, from the very states
+	 * the differences read and from the base: each rung's inputs resolved
+	 * again from its partner on the same side, and the base resolved again
+	 * from each of the twenty differenced states, the worst departure, the
+	 * state's and each served slot's (whose line extraction carries its own).
+	 * Sampled from the base alone it read the noise of slots that barely
+	 * move -- dL_half/dx at one thread, dR_j/dx along T_i at two, whose
+	 * differences are their noise -- a little under what their Richardson
+	 * misses need (MEASUREMENTS.md M-607, M-610).
 	 */
 	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
-	double noise = 0.0;
-	std::vector<double> slotNoise( slotCount, 0.0 );
+	double noise = rungNoise;
+	std::vector<double> slotNoise = rungSlotNoise;
 	for ( std::shared_ptr<meq::EquilibriumSnapshot const> const &start : moved )
 	{
 		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
@@ -514,7 +555,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 				slotNoise[ k ] = std::max( slotNoise[ k ], std::abs( servedAgain[ k ][ m ] - servedBase[ k ][ m ] ) );
 	}
 	double const guard = 1.5*noise/eps;
-	std::printf( "  the base resolved from %zu differenced states against the base: %.3e, dx's noise guard %.3e\n",
+	std::printf( "  each rung resolved again, and the base from %zu differenced states: %.3e, dx's noise guard %.3e\n",
 	             moved.size(), noise, guard );
 	for ( std::size_t d = 0; d < dxMisses.size(); ++d )
 		BOOST_TEST( dxMisses[ d ].first <= meq::defaultAccuracyTarget*dxMisses[ d ].second + guard,
@@ -611,7 +652,8 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 		                                                "L_par_lower", "L_par_upper", "R_throat", "B_throat", "R_j",
 		                                                "Z_j", "B_j", "labels", "omega", "domega_dx", "phi_j", "n_hat",
 		                                                "dn_hat_dx", "n_j", "electron_moments",
-		                                                "dVprime_dx", "dL_par_dx" };
+		                                                "dVprime_dx", "dL_par_dx", "dR_j_dx", "dB_j_dx",
+		                                                "dphi_j_dx", "dn_j_dx" };
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 			writeNumbers( f, "result " + std::to_string( d ) + " " + names[ k ], slots[ k ] );
 		writeNumbers( f, "result " + std::to_string( d ) + " state", responses[ d ].state.state );

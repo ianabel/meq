@@ -1234,6 +1234,17 @@ struct meq::Run::Impl
 	void sampleField( std::vector<double> const &radius, std::vector<double> const &z,
 	                  mfem::GridFunction const &poloidal, bool withConductors, std::vector<double> &bR,
 	                  std::vector<double> &bZ );
+	/// sampleField()'s B's gradient ( dB_R/dR, dB_R/dZ, dB_Z/dR, dB_Z/dZ ) and
+	/// its second derivatives ( B_R,RR, B_R,RZ, B_R,ZZ, then B_Z's ) at the
+	/// same points, the conductors' in closed form where @a withConductors.
+	void sampleFieldGradient( std::vector<double> const &radius, std::vector<double> const &z,
+	                          mfem::GridFunction const &poloidal, bool withConductors, std::vector<double> &bRR,
+	                          std::vector<double> &bRZ, std::vector<double> &bZR, std::vector<double> &bZZ );
+	void sampleFieldHessian( std::vector<double> const &radius, std::vector<double> const &z,
+	                         mfem::GridFunction const &poloidal, bool withConductors,
+	                         std::array<std::vector<double>, 6> &out );
+	/// A sampler at the points, continued past Gamma_h as sampleField()'s.
+	meq::GridSampler fieldSampler( std::vector<double> const &radius, std::vector<double> const &z ) const;
 	/// The family's options at @a labels and @a lineNodes, B from @a poloidal.
 	meq::BandFamilyOptions familyOptions( std::vector<double> const &labels, std::size_t lineNodes,
 	                                      std::shared_ptr<mfem::GridFunction const> poloidal );
@@ -9568,6 +9579,9 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 	// q~'s direction as B, at the tangent's read points; the coils hold.
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( *continuous.flux );
 	sampleField( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.bR, out.bZ );
+	// Its gradient there, for E'' of the nodes' dB/dpsi.
+	sampleFieldGradient( tangent.readRadius(), tangent.readZ(), *poloidal, false, out.gradient.bRR,
+	                     out.gradient.bRZ, out.gradient.bZR, out.gradient.bZZ );
 	return out;
 }
 
@@ -9934,7 +9948,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	{
 		MirrorState const &r = responses[ d ];
 		MirrorDataDirection const data = m.dataDirection( r, inputs[ d ] );
-		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ );
+		std::vector<meq::BandLineSlots> const slots = tangent.apply( data.data, data.bR, data.bZ, &data.gradient );
 		if ( slots.size() != family.lines.size() )
 			throw std::logic_error( "meq::Run::applyResponse(): the tangent's lines are not the family's" );
 		// ROUTE A's OUTPUTS' RESPONSE: the unknowns' motion du, the gauge's
@@ -9993,11 +10007,14 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 				line.bThroatLower = s.field.front();
 				line.bThroatUpper = s.field.back();
 			}
-			// The nodes' dR/dx's direction: dR_j/dpsi's by E'' and the labels'
-			// motion through dpsi/dx; not served until E'' of the nodes is.
+			// The nodes' dR/dx's and dB/dx's directions: dR_j/dpsi's and
+			// dB_j/dpsi's by E'' and the labels' motion through dpsi/dx.
 			std::vector<double> radiusX;
 			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
 				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.radiusPrime[ j ]*dDPsiDx );
+			line.radiusX = radiusX;
+			for ( std::size_t j = 0; j < s.fieldPrime.size(); ++j )
+				line.fieldX.push_back( s.fieldPrime[ j ]*dPsiDx + held.fieldPrime[ j ]*dDPsiDx );
 			if ( content != nullptr )
 				m.contentResponse( *content, family.lines[ k ], s.radius, radiusX, du, gaugeBasis.get(), r.gaugeCrossings,
 				                   inputs[ d ], tableOffsets, line );
@@ -10443,33 +10460,106 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	                                       std::vector<double> &bRR, std::vector<double> &bRZ,
 	                                       std::vector<double> &bZR, std::vector<double> &bZZ )
 	{
-		meq::GridSampler sampler( *self->solveMesh, radius, z );
-		if ( self->shape )
-		{
-			meq::BoundaryShape const *curve = self->shape.get();
-			sampler.extendOutward( 1.0,
-				[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
-				[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
-		}
-		double const outside = std::numeric_limits<double>::quiet_NaN();
-		sampler.sampleComponentGradient( *poloidal, 0, bRR, bRZ, outside );
-		sampler.sampleComponentGradient( *poloidal, 1, bZR, bZZ, outside );
-		if ( self->conductorField )
-			for ( int i = 0; i < sampler.nodesR(); ++i )
-			{
-				if ( !sampler.located( i, 0 ) )
-					continue;
-				double rr = 0.0, rz = 0.0, zr = 0.0, zz = 0.0;
-				self->conductorField->poloidalFieldGradient( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), rr, rz,
-				                                             zr, zz );
-				std::size_t const k = static_cast<std::size_t>( i );
-				bRR[ k ] += rr;
-				bRZ[ k ] += rz;
-				bZR[ k ] += zr;
-				bZZ[ k ] += zz;
-			}
+		self->sampleFieldGradient( radius, z, *poloidal, true, bRR, bRZ, bZR, bZZ );
+	};
+	// Its second derivatives: what E'' of the nodes' dB/dpsi moves grad| B | by.
+	options.hessian = [ self, poloidal ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                      std::array<std::vector<double>, 6> &out )
+	{
+		self->sampleFieldHessian( radius, z, *poloidal, true, out );
 	};
 	return options;
+}
+
+meq::GridSampler meq::Run::Impl::fieldSampler( std::vector<double> const &radius, std::vector<double> const &z ) const
+{
+	meq::GridSampler sampler( *solveMesh, radius, z );
+	if ( shape )
+	{
+		meq::BoundaryShape const *curve = shape.get();
+		sampler.extendOutward( 1.0,
+			[ curve ]( double r, double zz ) { return curve->levelSet( r, zz ) <= 0.0; },
+			[ curve ]( double r, double zz ) { return -curve->levelSet( r, zz ); } );
+	}
+	return sampler;
+}
+
+namespace
+{
+	/// @a add( i, x ) at every located node of @a sampler, threaded, each its
+	/// own entries; the first exception is rethrown after the loop.
+	template<typename Add>
+	void atLocatedNodes( meq::GridSampler const &sampler, Add const &add )
+	{
+		std::exception_ptr failure;
+		MEQ_OMP( parallel for schedule( dynamic ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int i = 0; i < sampler.nodesR(); ++i )
+		{
+			if ( !sampler.located( i, 0 ) )
+				continue;
+			try
+			{
+				add( static_cast<std::size_t>( i ), sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ) );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqRunLocatedNodes ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+	}
+}
+
+void meq::Run::Impl::sampleFieldGradient( std::vector<double> const &radius, std::vector<double> const &z,
+                                          mfem::GridFunction const &poloidal, bool withConductors,
+                                          std::vector<double> &bRR, std::vector<double> &bRZ,
+                                          std::vector<double> &bZR, std::vector<double> &bZZ )
+{
+	// q~'s element gradient at each point's reference point (the Taylor
+	// step's, past Gamma_h), the conductors' in closed form.
+	meq::GridSampler const sampler = fieldSampler( radius, z );
+	double const outside = std::numeric_limits<double>::quiet_NaN();
+	sampler.sampleComponentGradient( poloidal, 0, bRR, bRZ, outside );
+	sampler.sampleComponentGradient( poloidal, 1, bZR, bZZ, outside );
+	if ( withConductors && conductorField )
+	{
+		meq::ConductorField const *field = conductorField.get();
+		atLocatedNodes( sampler, [ & ]( std::size_t k, double r, double zz )
+		{
+			double rr = 0.0, rz = 0.0, zr = 0.0, zzz = 0.0;
+			field->poloidalFieldGradient( r, zz, rr, rz, zr, zzz );
+			bRR[ k ] += rr;
+			bRZ[ k ] += rz;
+			bZR[ k ] += zr;
+			bZZ[ k ] += zzz;
+		} );
+	}
+}
+
+void meq::Run::Impl::sampleFieldHessian( std::vector<double> const &radius, std::vector<double> const &z,
+                                         mfem::GridFunction const &poloidal, bool withConductors,
+                                         std::array<std::vector<double>, 6> &out )
+{
+	meq::GridSampler const sampler = fieldSampler( radius, z );
+	double const outside = std::numeric_limits<double>::quiet_NaN();
+	sampler.sampleComponentHessian( poloidal, 0, out[ 0 ], out[ 1 ], out[ 2 ], outside );
+	sampler.sampleComponentHessian( poloidal, 1, out[ 3 ], out[ 4 ], out[ 5 ], outside );
+	if ( withConductors && conductorField )
+	{
+		meq::ConductorField const *field = conductorField.get();
+		atLocatedNodes( sampler, [ & ]( std::size_t k, double r, double zz )
+		{
+			double h[ 6 ] = {};
+			field->poloidalFieldHessian( r, zz, h[ 0 ], h[ 1 ], h[ 2 ], h[ 3 ], h[ 4 ], h[ 5 ] );
+			for ( std::size_t c = 0; c < 6; ++c )
+				out[ c ][ k ] += h[ c ];
+		} );
+	}
 }
 
 void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector<double> const &z,

@@ -177,48 +177,21 @@ Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597).
     which in single measures the format's floor and not the equations'.
 
 ================================================================================
-Route A: two responses MaNTA's answers ask for are owed
-Raised 2026-11-30, on manta/route-a (MANTA-EQUILIBRIUM-PLAN.md 8.5.9).
-================================================================================
-
-  The snapshot returns phi and each species' density at the s nodes with
-  their x-derivatives at fixed s (content_lines' dphi_j_dx, dn_j_dx), and
-  the electrons' content found (electron_moments). apply_response returns
-  the tier-1 response of omega, domega_dx, phi_j, n_hat, dn_hat_dx, n_j and
-  the electrons' content (M-607), and NOT of dphi_j_dx and dn_j_dx: d/dx at
-  fixed s reads d/dPsi at fixed R and dR/dx at fixed s, so their response
-  needs the point reading's second derivatives -- built,
-  ContentSource::readSecond(), against its ladders in ContentSourceTests --
-  and E'' of the map's dR/dx at the nodes (the nodes' x-derivatives'
-  response, below). Accepted for now by the user
-  (2026-11-29); owed before MaNTA reads them.
-
-================================================================================
-The response of the nodes' x-derivatives is owed
-Raised 2026-12-02, on manta/second-order.
-================================================================================
-
-  The snapshot serves dVprime_dx, dL_par_lower_dx, dL_par_upper_dx,
-  dR_j_dx and dB_j_dx (meq.manta). apply_response serves the first three's
-  responses (E'' of V' and the lengths, M-606, M-607) and not the nodes':
-  dR_j_dx's and dB_j_dx's rows of G' dp are NaN (meq.manta.RESPONSE_OWED).
-  Theirs is E'' of the nodes' motion, which waits on the choice of that
-  motion, the map's (the user's choice), and dB_j_dx's needs the field's
-  second derivatives at the nodes (GridSampler::sampleComponentHessian(),
-  ConductorField::poloidalFieldHessian(), built) and the direction's
-  gradient there. Route A's dphi_j/dx and dn_j/dx responses share it.
-
-================================================================================
-Single precision: the line's x-derivatives have not been run in single
-Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605).
+Single precision: the line's x-derivatives and their responses have not been run in single
+Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605 to M-608).
 ================================================================================
 
   POSTPONED WITH THE REST OF THE SINGLE-PRECISION WORK. MirrorFieldLine's
-  vPrimePrime, lengthLowerPrime, lengthUpperPrime, dZdV and dBdV are built
+  vPrimePrime, lengthLowerPrime, lengthUpperPrime, radiusPrime, zPrime and
+  fieldPrime, their E'' (InverseBandFamilyTangent), ContentSource::
+  readSecond(), the conductors' third derivatives, GridSampler::
+  sampleComponentHessian() and the electrons' content's response are built
   and measured in double only. What they owe there, with the same bounds:
-  InverseBandFamilyTests' theLinesDerivativesAcrossLinesAreTheClosedForm
-  and theLinesDerivativesAreTheServedValuesDifferenced, MirrorGeometry's
-  vacuum ladder across lines, and PythonMantaAdapter's x-derivative cases.
+  InverseBandFamilyTests (the derivatives across lines and the tangent),
+  MirrorGeometry's vacuum ladder across lines, ContentSourceTests'
+  second derivatives, CoilsTests' and ConductorFieldTests' third
+  derivatives, SamplerConvergence's second derivatives, ContentResponse's
+  new slots, and PythonMantaAdapter's x-derivative cases.
   dV'/dpsi reads X_psi-psi, which single's node noise amplifies past
   M-591's N^2. A NAMED RISK: the nodes' dR_j_dx and dZ_j_dx (and dB_j_dx
   through them) are the band map's own psi-derivatives (the user's choice,
@@ -226,6 +199,25 @@ Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605).
   about N^2 at the band's edge lines: dR/dV 3.8e-5 between single and double
   at the midplane node of psi_N = 0.05 and 0.95, where every other slot
   agreed to 1e-7. Expect the same of dR_j_dx there.
+
+================================================================================
+The response checks' noise guard is a sample
+Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-607, M-610).
+================================================================================
+
+  ContentResponse and PythonMantaAdapter hold each slot of G' dp to MEQ's
+  target beside 1.5/eps times the solves' noise, and that noise is a sample:
+  re-solves from a handful of starts, the worst departure. A slot that
+  barely moves along a direction is its difference's noise there --
+  dL_half/dx (response 1e-5 of a value of 1e-2), dR_j/dx along T_i, and
+  dB_j_dx at node 9 along MaNTA's direction (2.5e-5 of a value of order 1)
+  -- and its Richardson miss has met the sampled guard to within 0.1% to 10%
+  at one thread count or another (OMP 1 or 2), each fixed by sampling more
+  starts (each rung re-solved from its partner and its mirror). With more
+  slots the next will land on the same edge. What would settle it: a bound
+  on the noise that is not a sample -- the solve's stopping test carried to
+  each slot -- or a test that does not difference a slot whose response is
+  below its value's noise over the step.
 
 ================================================================================
 Route A: GF1's content-driven state has a kink near its base, not located

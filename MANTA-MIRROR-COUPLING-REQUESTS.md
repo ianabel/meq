@@ -102,9 +102,6 @@ In place of the case's vacuum-field geometry, per line at `x`, SI:
 Each is the served value's own `x`-derivative: the band's polynomial in `ψ`
 read exactly.
 
-The `x`-derivatives are served at every tier; the tier-1 response of
-`dR_j_dx_<i>` and `dB_j_dx_<i>` is not yet (section 5).
-
 ## 4. Read route A's outputs where `solve_line` serves them now
 
 MEQ runs the line solve in its own Newton (route A, Q1), so `φ` between the
@@ -119,6 +116,7 @@ on GF1 at the physical `m_e` as with it negligible). Per line:
 | `n_hat_<s>`, `dn_hat_dx_<s>` | each species' midplane density and its `x`-slope |
 | `phi_j_<i>` | `φ` (V) at each node, 0 at the gauge's crossing |
 | `n_j_<s>_<i>` | each species' density at each node |
+| `dphi_j_dx_<i>`, `dn_j_dx_<s>_<i>` | `φ`'s and each density's `x`-derivative at each node at fixed `s` |
 
 **The electrons' mass** is in both codes: MEQ's, in each species' centrifugal
 energy and in `L̃`, and mirror-physics' `solve_line` and `moment_of_inertia`
@@ -129,12 +127,10 @@ as with it negligible (M-597 item 7).
 ## 5. Tier 1
 
 `applyResponse` is MEQ's own, exact, every direction through one
-factorisation at the equilibrium it is asked at. Not yet served: its
-transpose (MaNTA's default assembles `G′` column by column), and the response
-of `dφ_j/dx`, `dn_j/dx` and the nodes' `x`-derivatives `dR_j_dx_<i>`,
-`dB_j_dx_<i>`, whose rows of `G′ dp` are NaN until it is (MEQ's `TODO`).
-`apply_response` serves the electrons' content's response as
-`electron_moments`.
+factorisation at the equilibrium it is asked at, every slot of sections 3
+and 4 included, and the electrons' content's response as
+`electron_moments`. Not yet served: its transpose (MaNTA's default
+assembles `G′` column by column).
 
 ## 6. Where to run it
 

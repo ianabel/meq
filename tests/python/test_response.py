@@ -138,6 +138,10 @@ def flat(answer):
     out["electron_moments"] = answer["electron_moments"]
     out["dVprime_dx"] = answer["dVprime_dx"]
     out["dL_par_dx"] = numpy.column_stack([answer["dL_par_lower_dx"], answer["dL_par_upper_dx"]]).reshape(2 * lines)
+    out["dR_j_dx"] = answer["dR_j_dx"].reshape(-1)
+    out["dB_j_dx"] = answer["dB_j_dx"].reshape(-1)
+    out["dphi_j_dx"] = answer["dphi_j_dx"].reshape(-1)
+    out["dn_j_dx"] = numpy.concatenate([answer["dn_j_dx"][name] for name in SPECIES], axis=1).reshape(-1)
     return out
 
 
