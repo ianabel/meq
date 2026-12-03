@@ -1212,6 +1212,8 @@ namespace
 			double const edge = normalised->plasmaSupportAxialEdge();
 			mfem::Mesh *mesh = space.GetMesh();
 			axialMembership.resize( static_cast< std::size_t >( space.GetNE() ) );
+			// Each element its own entry.
+			MEQ_OMP_ELEMENT_LOOP
 			for ( int e = 0; e < space.GetNE(); ++e )
 			{
 				mfem::IsoparametricTransformation map;
@@ -3893,17 +3895,18 @@ namespace
 		int const elements = mesh.GetNE();
 		cacheOffset.assign( static_cast< std::size_t >( elements ) + 1, 0 );
 
-		// Sizes first, serially: the offsets are a prefix sum and the rule
-		// lookup is a cheap table read.
+		// Each element's point count over the threads, then the offsets as
+		// their prefix sum, in element order.
+		MEQ_OMP_ELEMENT_LOOP
 		for ( int e = 0; e < elements; ++e )
 		{
 			mfem::FiniteElement const &el = *space.GetFE( e );
 			mfem::IsoparametricTransformation shapeOnly;
 			mesh.GetElementTransformation( e, &shapeOnly );
-			cacheOffset[ static_cast< std::size_t >( e ) + 1 ]
-				= cacheOffset[ static_cast< std::size_t >( e ) ]
-				  + rule( el, shapeOnly ).GetNPoints();
+			cacheOffset[ static_cast< std::size_t >( e ) + 1 ] = rule( el, shapeOnly ).GetNPoints();
 		}
+		for ( int e = 0; e < elements; ++e )
+			cacheOffset[ static_cast< std::size_t >( e ) + 1 ] += cacheOffset[ static_cast< std::size_t >( e ) ];
 
 		conductorCache.assign(
 			static_cast< std::size_t >(
@@ -5382,10 +5385,20 @@ namespace
 					}
 					if ( failure )
 						std::rethrow_exception( failure );
-					for ( Side const &side : sides )
+					// Each element's sides in the walk's order, then each
+					// element's list made from them over the threads.
+					std::vector<std::vector<int>> ofElement( faceShift.size() );
+					for ( int k = 0; k < count; ++k )
+						ofElement[ static_cast<std::size_t>( sides[ static_cast<std::size_t>( k ) ].element ) ].push_back( k );
+					MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( long e = 0; e < static_cast<long>( faceShift.size() ); ++e )
 					{
-						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( side.element ) ];
-						into.insert( into.end(), side.points.begin(), side.points.end() );
+						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( e ) ];
+						for ( int k : ofElement[ static_cast<std::size_t>( e ) ] )
+						{
+							Side const &side = sides[ static_cast<std::size_t>( k ) ];
+							into.insert( into.end(), side.points.begin(), side.points.end() );
+						}
 					}
 				}
 
@@ -11907,6 +11920,8 @@ namespace
 			return;
 		if ( !linearSource && !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver: no source has been set" );
+		LegTimer const formsTimer( buildProfileValue.formsSeconds, buildProfileValue.formsCpuSeconds,
+		                           buildProfileValue.forms );
 
 		darcy = std::make_unique<mfem::DarcyForm>( fluxFes.get(), potentialFes.get() );
 		fluxMassRadius = std::make_unique<mfem::GridFunctionCoefficient>(
@@ -12202,6 +12217,8 @@ namespace
 			if ( following )
 			{
 				following->setSource( sourceTerm );
+				LegTimer const timer( buildProfileValue.faceCacheSeconds, buildProfileValue.faceCacheCpuSeconds,
+				                      buildProfileValue.faceCaches );
 				following->buildFaceCache( *potentialFes, *traceFes, fittedMarker, conductorFieldSet );
 			}
 			// AND THE CACHE HERE RATHER THAN IN prepare(), because this is
@@ -12225,7 +12242,11 @@ namespace
 						pendingConductorCache.quadratureOffset );
 
 				if ( !adopted )
+				{
+					LegTimer const timer( buildProfileValue.conductorCacheSeconds,
+					                      buildProfileValue.conductorCacheCpuSeconds, buildProfileValue.conductorCaches );
 					sourceTerm->buildConductorCache( *potentialFes );
+				}
 
 				conductorCacheAdopted = adopted;
 			}
@@ -12245,7 +12266,11 @@ namespace
 			if ( cutPlasmaEdgeChoice.enabled )
 			{
 				checkCutPlasmaEdge();
-				sourceTerm->buildCutTables( *potentialFes );
+				{
+					LegTimer const timer( buildProfileValue.cutTablesSeconds, buildProfileValue.cutTablesCpuSeconds,
+					                      buildProfileValue.cutTableBuilds );
+					sourceTerm->buildCutTables( *potentialFes );
+				}
 				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
@@ -12307,6 +12332,8 @@ namespace
 				darcy->SetFaceConstraintMode( mfem::DarcyForm::FaceConstraintMode::Live );
 			try
 			{
+				LegTimer const timer( buildProfileValue.hybridizationSeconds,
+				                      buildProfileValue.hybridizationCpuSeconds, buildProfileValue.hybridizations );
 				darcy->EnableHybridization( traceFes.get(), new mfem::NormalTraceJumpIntegrator(),
 				                            essentialFluxTdofs );
 			}

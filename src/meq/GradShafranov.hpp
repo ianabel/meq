@@ -9095,6 +9095,23 @@ namespace meq
 			/// The leg split of the last solve(). See StepProfile.
 			StepProfile const &stepProfile() const;
 
+			/// MAKING THE FORMS, BY PIECE (buildForms(), inside makeSolver()):
+			/// wall and process CPU seconds, so each piece's busy cores, summed
+			/// over every build -- the following tau's face cache, the
+			/// conductors' quadrature cache, the cut rule's tables, MFEM's
+			/// EnableHybridization(), and buildForms() whole.
+			struct BuildProfile
+			{
+				double faceCacheSeconds = 0.0, faceCacheCpuSeconds = 0.0;
+				double conductorCacheSeconds = 0.0, conductorCacheCpuSeconds = 0.0;
+				double cutTablesSeconds = 0.0, cutTablesCpuSeconds = 0.0;
+				double hybridizationSeconds = 0.0, hybridizationCpuSeconds = 0.0;
+				/// The whole of buildForms(), the four above included.
+				double formsSeconds = 0.0, formsCpuSeconds = 0.0;
+				long faceCaches = 0, conductorCaches = 0, cutTableBuilds = 0, hybridizations = 0, forms = 0;
+			};
+			BuildProfile const &buildProfile() const { return buildProfileValue; }
+
 			/// Element-local NON-LINEAR iterations, summed over elements and over
 			/// every residual and gradient evaluation since the forms were built.
 			///
@@ -10000,6 +10017,7 @@ namespace meq
 			mutable StepProfile profile;
 			/// Every solve() added together; see runStepProfile().
 			mutable StepProfile runProfile;
+			BuildProfile buildProfileValue;
 			/// solve() re-entry depth, so the run accumulator counts an
 			/// outermost solve once. solveByPicardThenNewton() is the caller
 			/// that makes it more than one.

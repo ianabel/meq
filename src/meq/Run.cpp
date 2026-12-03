@@ -12342,6 +12342,14 @@ int meq::Run::Impl::write()
 		leg( "outside solve()", solveSeconds - p.totalSeconds,
 		     solveCpuSeconds - p.totalCpuSeconds, p.solves );
 		leg( "  of which makeSolver", buildSeconds, buildCpuSeconds, 1 );
+		{
+			meq::GradShafranovSolver::BuildProfile const &b = solver->buildProfile();
+			leg( "    buildForms", b.formsSeconds, b.formsCpuSeconds, b.forms );
+			leg( "    tau's face cache", b.faceCacheSeconds, b.faceCacheCpuSeconds, b.faceCaches );
+			leg( "    conductor cache", b.conductorCacheSeconds, b.conductorCacheCpuSeconds, b.conductorCaches );
+			leg( "    cut tables", b.cutTablesSeconds, b.cutTablesCpuSeconds, b.cutTableBuilds );
+			leg( "    EnableHybridization", b.hybridizationSeconds, b.hybridizationCpuSeconds, b.hybridizations );
+		}
 		leg( "  of which support move", supportSeconds, supportCpuSeconds,
 		     p.solves );
 		// The axis diagnostics, which root the mesh and are the driver's own.

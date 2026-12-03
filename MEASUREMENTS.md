@@ -28292,3 +28292,47 @@ delivered contents are byte for byte M-615's.
 - **The warm start** runs at 3.9 to 6.4 cores. The rays' end curves are asked
   from one thread by the problem's contract, and the root finds call the flux
   in batches that shrink as rays converge.
+
+### M-617
+
+**makeSolver BY PIECE ON THE k = 2 MIRRORS: EnableHybridization() IS THE ONE
+LEG ON ONE CORE, AND IT IS MFEM's; THE THREE OF MEQ's PIECES BELOW EIGHT ARE
+TENS OF MILLISECONDS AND DID NOT MOVE MEASURABLY WHEN THREADED.** Branch
+`threading`, double, M-600's raced mirrors `skew` and `three` (PlasmaSize
+0.025, k = 2, 10,638 elements) through `meq --mesh-ready --profile`, OMP = MKL
+= 8, `OMP_WAIT_POLICY=passive`, pinned to eight CPUs, at a load of 6 to 7
+from other jobs (3 to 5 CPUs busy). The leg table now splits makeSolver
+(`GradShafranovSolver::buildProfile()`).
+
+Seconds and busy cores, two takes before and two after (skew's third take
+after adds `buildForms` whole):
+
+| piece | skew, before | skew, after | three, before | three, after |
+|---|---|---|---|---|
+| makeSolver | 0.372 (3.49), 0.363 (3.64) | 0.338 (3.69), 0.360 (3.42), 0.336 (3.79) | 0.348 (3.68), 0.346 (3.67) | 0.298 (4.28), 0.379 (3.14) |
+| of which buildForms | | 0.249 (4.24) | | |
+| tau's face cache | 0.058 (3.95), 0.054 (5.10) | 0.051 (4.61), 0.046 (5.58) | 0.050 (5.16), 0.055 (4.54) | 0.038 (6.85), 0.054 (4.51) |
+| conductor cache | 0.057 (6.70), 0.060 (6.71) | 0.056 (6.79), 0.064 (5.91) | 0.069 (5.83), 0.070 (5.42) | 0.050 (7.84), 0.072 (4.92) |
+| cut tables | 0.045 (4.22), 0.044 (4.06) | 0.039 (4.39), 0.042 (3.95) | 0.035 (4.82), 0.032 (5.31) | 0.030 (5.68), 0.040 (4.14) |
+| EnableHybridization | 0.071 (1.00), 0.074 (1.00) | 0.070 (1.00), 0.078 (1.00) | 0.073 (1.00), 0.068 (1.00) | 0.070 (1.02), 0.074 (1.00) |
+
+- **Threaded, the same bits:**
+  - the conductor cache's point counts per element (the offsets their prefix
+    sum, in element order);
+  - the axial membership's per-element centroid test in the cut tables;
+  - the face cache's append, each element's list from its sides in the walk's
+    order.
+
+  Every variable of both runs' `.nc` is the same before and after. The legs
+  moved within the takes' spread, ±20% at these sizes and load.
+- **What is left of makeSolver** beyond buildForms is about 0.09 s: the
+  spaces, the solver's set-up and the warm start's interpolation. buildForms
+  less its four timed pieces is about 0.04 s.
+- **`EnableHybridization()`**, 0.07 s at 1.00 core, is MFEM's: its constraint
+  block and its blocks' sizing. The request is
+  `../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md`.
+- **The solve's own remainder** (`other (remainder)`) is 0.144 to 0.171 s of
+  the 3.4 to 3.9 s solve phase on these runs. Its cores print as a dash: the
+  legs' process CPU sums past the solve's own, by up to 0.1 s on skew's third
+  take (14.8 against 14.7 CPU seconds), so the remainder's CPU is lost in the
+  legs' and cannot be read off the process clock.
