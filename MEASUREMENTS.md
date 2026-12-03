@@ -28336,3 +28336,40 @@ after adds `buildForms` whole):
   legs' process CPU sums past the solve's own, by up to 0.1 s on skew's third
   take (14.8 against 14.7 CPU seconds), so the remainder's CPU is lost in the
   legs' and cannot be read off the process clock.
+
+### M-618
+
+**PARDISO ON THE RUN'S OPENMP THREADS FOR ITS OWN CALLS ALONE: THE TRACE LEGS
+2.0 AND 3.8 TIMES FASTER, BIT FOR BIT MKL_NUM_THREADS = 8's, WITH MKL AT 1
+EVERYWHERE ELSE.** Branch `threading` at 78ea3f0, double, with a prototype
+that was not committed:
+- a scope around the trace solver's `SetOperator()`, `Mult()` and
+  `ArrayMult()` (`TimedSolver`, `GradShafranov.cpp`) set MKL's threads for
+  the calling thread to `MEQ_TRACE_MKL_THREADS`, by
+  `MKL_Set_Num_Threads_Local()`, and put them back after.
+
+MaNTA's GF1 (`tests/data/mirror-manta-gf1.toml`, PlasmaSize 0.05, k = 3) from
+`manta-gf1-initial.dat` through the adapter's continuation, OMP 8,
+`OMP_WAIT_POLICY=passive`, the leg table of its last stage (λ = 1, 5 Newton
+steps). Two takes of each arm, interleaved, at a load of 5 to 10 from other
+jobs:
+
+| arm | trace factorisation, 5 | trace backsolve, 515 | the stage's solve phase | its cores |
+|---|---|---|---|---|
+| MKL_NUM_THREADS = 1 | 0.199 / 0.207 s (1.00) | 0.681 / 0.712 s (1.00) | 10.16 / 10.33 s | 6.70 / 6.64 |
+| MKL_NUM_THREADS = 8 | 0.101 / 0.104 s (4.64) | 0.179 / 0.181 s (5.6 to 5.9) | 9.61 / 9.75 s | 7.23 / 7.26 |
+| MKL 1, the trace solver's calls at 8 | 0.099 s (4.69) | 0.179 s (5.52) | 9.34 / 9.70 s | 7.19 / 7.21 |
+
+- **The bits.**
+  - Within each arm the two takes' final states are the same bytes.
+  - The scoped arm's state is MKL 8's, byte for byte.
+  - Both differ from MKL 1's by 1.75e-14 relative: PARDISO's sums at another
+    thread count (M-186's neutral perturbation).
+- **What the scope leaves alone.** Every other MKL call stays at the
+  inherited count. So does MFEM's element-local dense LU, which under
+  AssemblyMode threaded runs inside an OpenMP region. A serial element loop
+  with MKL threads is the trap CLAUDE.md records (12.4 s against 0.069 s at
+  k = 3, at OMP 1 with MKL 8). At OMP 1 the scope's count, the OpenMP
+  budget, is 1, so the trap cannot be reached through it.
+- **The factorisation at 4.7 cores** is MKL's own threading at its count.
+  Nothing in MEQ sits below it.

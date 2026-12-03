@@ -3535,7 +3535,6 @@ current stack of work is done (the user, 2026-12-02).
     cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
     outside buildForms() (the spaces, the set-up, the warm start's
     interpolation) is not yet split.
-  - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
   - THE BAND SOLVE runs at 4.2 cores at the session's 2244 unknowns and 7.1
     at 8580 (M-616). Below eight are its LU on a small band (4.5 cores: each
     192-column panel's dgetrf is on the critical path, which a recursive,
@@ -3549,12 +3548,19 @@ current stack of work is done (the user, 2026-12-02).
     The production band takes meq::lapackDenseSolver(), blocked and threaded
     with the same bits at every thread count (M-614); Eigen's would take the
     same blocking.
-  - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
-    MaNTA's GF1 at PlasmaSize 0.02 and k = 3, at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
-    ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
-    factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
-    at 5.72 (M-608). So it is the setting, not the code. What is open is
-    whether a run should set MKL's threads itself rather than inherit 1.
+  - THE TRACE SOLVER RUNS AT THE INHERITED MKL THREAD COUNT, which ctest and
+    MaNTA's scripts set to 1: on MaNTA's GF1 at PlasmaSize 0.05 its
+    backsolve is 0.68 to 0.71 s at 1.00 core against 0.18 s at 5.5 to 5.9
+    under MKL 8, and its factorisation 0.20 s at 1.00 against 0.10 s at 4.7
+    (M-618). At a given count PARDISO's factorisation, 4.7 cores at 8, is
+    MKL's own threading. A DECISION FOR THE USER, NOT YET TAKEN: whether a
+    run sets MKL's threads for the trace solver's calls alone to its OpenMP
+    budget (MKL_Set_Num_Threads_Local() around SetOperator(), Mult() and
+    ArrayMult()), leaving MKL at the inherited count everywhere else.
+    Measured as a prototype it gives MKL 8's trace legs and MKL 8's bits
+    with MKL at 1 elsewhere, so the serial element loop's 40x trap is never
+    reached. The default changes the answer at round-off (1.75e-14 of the
+    state on that case) and stays as it is until the user decides.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).
