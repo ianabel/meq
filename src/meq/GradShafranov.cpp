@@ -69,10 +69,6 @@
 #error "MEQ needs MFEM built with SuiteSparse (UMFPack) or oneMKL PARDISO"
 #endif
 
-#ifdef MFEM_USE_MKL_PARDISO
-#include <mkl_service.h>
-#endif
-
 namespace meq
 {
 namespace
@@ -354,22 +350,31 @@ namespace
 
 
 
-#ifdef MFEM_USE_CUDSS
+#if defined( MFEM_USE_CUDSS ) || defined( MFEM_USE_MKL_PARDISO )
 	/*
-	 * cuDSS, REPRODUCIBLE: deterministic mode, and every right-hand side its
-	 * own solve. cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a
-	 * solve in double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with
-	 * it on it refuses more than one right-hand side, so ArrayMult() walks the
-	 * columns one Mult() at a time on the one factorisation. In single the
-	 * noise is eps-sized per solve and the limited tokamak amplified it to a
-	 * 4.8e-5 spread in psi_ax over five identical runs; PARDISO under the
-	 * same device repeated to the bit, and so does this (MEASUREMENTS.md
-	 * M-546).
+	 * A DIRECT SOLVER THAT SOLVES EVERY RIGHT-HAND SIDE ON ITS OWN, on the one
+	 * factorisation: ArrayMult() walks the columns one Mult() at a time. It is
+	 * what makes two packages reproducible, and costs the blocked solve.
+	 *
+	 * - cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a solve in
+	 *   double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with it on it
+	 *   refuses more than one right-hand side. In single the noise is eps-sized
+	 *   per solve and the limited tokamak amplified it to a 4.8e-5 spread in
+	 *   psi_ax over five identical runs; PARDISO under the same device repeated
+	 *   to the bit, and so does this (MEASUREMENTS.md M-546).
+	 * - PARDISO's reproducible mode, iparm[33] = N > 0, gives the same bits at
+	 *   every thread count for one right-hand side and NOT for several: on
+	 *   oneMKL 2026.2 a blocked solve of 2 or 8 columns on the same factors
+	 *   differs between thread counts at every N, matrix type and precision
+	 *   tried, and the same columns solved one at a time do not
+	 *   (MEASUREMENTS.md M-612). So under setTraceSolverReproducible() the
+	 *   trace solver is this, and otherwise the bare blocked PardisoSolver.
 	 */
-	class ColumnwiseCuDSS : public mfem::Solver
+	template <class Package>
+	class Columnwise : public mfem::Solver
 	{
 		public:
-			explicit ColumnwiseCuDSS( std::unique_ptr<mfem::CuDSSSolver> solverIn )
+			explicit Columnwise( std::unique_ptr<Package> solverIn )
 				: inner( std::move( solverIn ) ) {}
 
 			void SetOperator( // NOLINT(readability-identifier-naming)
@@ -396,9 +401,54 @@ namespace
 					inner->Mult( *b[ i ], *x[ i ] );
 			}
 
+			/// The package underneath, whose counters a profile reads.
+			Package &package() const
+			{
+				return *inner;
+			}
+
 		private:
-			std::unique_ptr<mfem::CuDSSSolver> inner;
+			std::unique_ptr<Package> inner;
 	};
+#endif
+
+#ifdef MFEM_USE_MKL_PARDISO
+	/*
+	 * THE `iparm` ENTRIES MEQ READS AND SETS, in MKL's 0-based numbering,
+	 * through mfem::PardisoSolver::GetIparm() and SetIparm().
+	 */
+	namespace pardisoParameter
+	{
+		/// Output of a solve phase: the refinement steps it took.
+		constexpr int refinementSteps = 6;
+		/// Output of a numerical factorisation: the pivots it perturbed.
+		constexpr int perturbedPivots = 13;
+		/// Nonzeros in the factors, reported by the analysis only when the
+		/// entry is negative on entry.
+		constexpr int factorNonzeros = 17;
+		/// The factorisation's MFLOP count, reported as the entry above.
+		constexpr int factorMflops = 18;
+	}
+
+	/// The PARDISO in @a solver, bare or solving column by column, or null.
+	mfem::PardisoSolver *asPardiso( mfem::Solver &solver )
+	{
+		if ( auto *bare = dynamic_cast<mfem::PardisoSolver *>( &solver ) )
+			return bare;
+		if ( auto *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> *>( &solver ) )
+			return &columns->package();
+		return nullptr;
+	}
+
+	/// asPardiso(), read only.
+	mfem::PardisoSolver const *asPardiso( mfem::Solver const &solver )
+	{
+		if ( auto const *bare = dynamic_cast<mfem::PardisoSolver const *>( &solver ) )
+			return bare;
+		if ( auto const *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> const *>( &solver ) )
+			return &columns->package();
+		return nullptr;
+	}
 #endif
 
 	/*
@@ -418,97 +468,15 @@ namespace
 	 * than the object, so a matrix rebuilt into a fresh object with the same
 	 * structure still hits the reuse.
 	 */
-#ifdef MFEM_USE_MKL_PARDISO
-	/*
-	 * PARDISO ON A GIVEN NUMBER OF MKL THREADS, MKL's OWN SETTING PUT BACK
-	 * AFTER EACH CALL (GradShafranovSolver::setTraceSolverThreads()).
-	 *
-	 * PARDISO's threaded factorisation sums in an order that follows its
-	 * threads, so the same matrix factorises to different bits run to run and
-	 * thread count to thread count: the q-driven solve in single read
-	 * 1.2e-7 to 6.0e-7 at eight threads where one thread reads 3.501e-7, every
-	 * run, at 1, 4 and 8 (MEASUREMENTS.md M-599). MEQ's own loops are
-	 * deterministic; this is the one that was not. The setting is PARDISO's
-	 * domain alone, held for the factorisation and each solve and restored
-	 * after, so MKL's BLAS and every other caller of MKL in the process keep
-	 * theirs.
-	 */
-	class ThreadedPardiso : public mfem::Solver
-	{
-		public:
-			ThreadedPardiso( std::unique_ptr<mfem::PardisoSolver> innerIn, int threadsIn )
-				: inner( std::move( innerIn ) ), threads( threadsIn )
-			{
-			}
-
-			void SetOperator( // NOLINT(readability-identifier-naming)
-				mfem::Operator const &op ) override
-			{
-				Hold const hold( threads );
-				inner->SetOperator( op );
-				height = inner->Height();
-				width = inner->Width();
-			}
-
-			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
-			           mfem::Vector &x ) const override
-			{
-				Hold const hold( threads );
-				inner->iterative_mode = iterative_mode;
-				inner->Mult( b, x );
-			}
-
-			void ArrayMult( // NOLINT(readability-identifier-naming)
-				mfem::Array<mfem::Vector const *> const &b,
-				mfem::Array<mfem::Vector *> &x ) const override
-			{
-				Hold const hold( threads );
-				inner->iterative_mode = iterative_mode;
-				inner->ArrayMult( b, x );
-			}
-
-			/// The PARDISO underneath, whose counters a profile reads.
-			mfem::PardisoSolver const &pardiso() const
-			{
-				return *inner;
-			}
-
-		private:
-			/// PARDISO's MKL domain at @a count threads for this scope; 0
-			/// leaves MKL's setting as it is.
-			struct Hold
-			{
-				explicit Hold( int count )
-					: active( count > 0 ),
-					  saved( count > 0 ? mkl_domain_get_max_threads( MKL_DOMAIN_PARDISO ) : 0 )
-				{
-					if ( active )
-						mkl_domain_set_num_threads( count, MKL_DOMAIN_PARDISO );
-				}
-				~Hold()
-				{
-					if ( active )
-						mkl_domain_set_num_threads( saved, MKL_DOMAIN_PARDISO );
-				}
-				Hold( Hold const & ) = delete;
-				Hold &operator=( Hold const & ) = delete;
-				bool active;
-				int saved;
-			};
-
-			std::unique_ptr<mfem::PardisoSolver> inner;
-			int threads;
-	};
-#endif
 
 	std::unique_ptr<mfem::Solver>
 	makeTraceSolver( GradShafranovSolver::TraceSolver choice, bool reuseSymbolic,
-	                 bool statistics, int refinementCap, int pardisoThreads )
+	                 bool statistics, int refinementCap, int reproducible )
 	{
 		// Read by PARDISO alone, so a build without it has nothing to read them.
 		(void)statistics;
 		(void)refinementCap;
-		(void)pardisoThreads;
+		(void)reproducible;
 		switch ( choice )
 		{
 			case GradShafranovSolver::TraceSolver::UMFPack:
@@ -542,10 +510,22 @@ namespace
 				solver->SetMaxRefinementSteps( refinementCap );
 				if ( reuseSymbolic )
 					solver->SetReuseSymbolic();
-				// setTraceSolverThreads(): PARDISO's own threads, MKL's unless
-				// a caller asked; 1 makes a factorisation the same bits at
-				// every thread count.
-				return std::make_unique<ThreadedPardiso>( std::move( solver ), pardisoThreads );
+				// setTraceSolverReproducible(): MKL's conditional numerical
+				// reproducibility, iparm[33] = N, the same bits at every thread
+				// count; 0, the default, leaves it off. The
+				// analysis reads it, so it is set HERE, before the first
+				// SetOperator() of every PARDISO MEQ builds -- after the
+				// analysis it reproduces nothing.
+				solver->SetReproducible( reproducible );
+				// The factors' size and cost, which the analysis reports only
+				// when asked before it runs; TimedSolver reads them.
+				solver->SetIparm( pardisoParameter::factorNonzeros, -1 );
+				solver->SetIparm( pardisoParameter::factorMflops, -1 );
+				// One column at a time when reproducible: the blocked solve of
+				// several is not, whatever N (Columnwise).
+				if ( reproducible > 0 )
+					return std::make_unique<Columnwise<mfem::PardisoSolver>>( std::move( solver ) );
+				return solver;
 #else
 				break;
 #endif
@@ -564,7 +544,7 @@ namespace
 				if ( reuseSymbolic )
 					solver->SetReorderingReuse( true );
 				solver->SetDeterministic( true );
-				return std::make_unique<ColumnwiseCuDSS>( std::move( solver ) );
+				return std::make_unique<Columnwise<mfem::CuDSSSolver>>( std::move( solver ) );
 #else
 				break;
 #endif
@@ -594,12 +574,7 @@ namespace
 		}
 #endif
 #ifdef MFEM_USE_MKL_PARDISO
-		mfem::PardisoSolver const *par = dynamic_cast<mfem::PardisoSolver const *>( &solver );
-		// PARDISO on its thread count (setTraceSolverThreads()), the counts
-		// its own.
-		if ( auto const *held = dynamic_cast<ThreadedPardiso const *>( &solver ) )
-			par = &held->pardiso();
-		if ( par )
+		if ( auto const *par = asPardiso( solver ) )
 		{
 			symbolic = par->GetNumSymbolicFactorizations();
 			numeric = par->GetNumNumericFactorizations();
@@ -7378,9 +7353,7 @@ namespace
 				  inner( solverIn ), profile( profileIn )
 			{
 #ifdef MFEM_USE_MKL_PARDISO
-				pardiso = dynamic_cast<mfem::PardisoSolver const *>( &inner );
-				if ( auto const *held = dynamic_cast<ThreadedPardiso const *>( &inner ) )
-					pardiso = &held->pardiso();
+				pardiso = asPardiso( inner );
 #endif
 			}
 
@@ -7388,6 +7361,16 @@ namespace
 			void SetOperator( // NOLINT(readability-identifier-naming)
 				mfem::Operator const &op ) override
 			{
+#ifdef MFEM_USE_MKL_PARDISO
+				// Asked again before every factorisation: MKL reports the two
+				// only when they are negative on entry, so a value left from
+				// the last analysis would silence the next one's.
+				if ( pardiso )
+				{
+					pardiso->SetIparm( pardisoParameter::factorNonzeros, -1 );
+					pardiso->SetIparm( pardisoParameter::factorMflops, -1 );
+				}
+#endif
 				double const t0 = profileNow();
 				double const c0 = profileCpuNow();
 				inner.SetOperator( op );
@@ -7396,7 +7379,18 @@ namespace
 				++profile.traceFactorCalls;
 #ifdef MFEM_USE_MKL_PARDISO
 				if ( pardiso )
-					profile.tracePerturbedPivots += pardiso->GetNumPerturbedPivots();
+				{
+					profile.tracePerturbedPivots +=
+						pardiso->GetIparm( pardisoParameter::perturbedPivots );
+					// A factorisation that reused the analysis reports neither,
+					// and leaves the entries as they were asked.
+					long const nonzeros = pardiso->GetIparm( pardisoParameter::factorNonzeros );
+					long const mflops = pardiso->GetIparm( pardisoParameter::factorMflops );
+					if ( nonzeros >= 0 )
+						profile.traceFactorNonzeros = std::max( profile.traceFactorNonzeros, nonzeros );
+					if ( mflops >= 0 )
+						profile.traceFactorMflops = std::max( profile.traceFactorMflops, mflops );
+				}
 #endif
 				// The wrapper's own shape follows the wrapped solver's, which only
 				// becomes known here: a direct solver sizes itself on its matrix.
@@ -7464,7 +7458,7 @@ namespace
 #ifdef MFEM_USE_MKL_PARDISO
 				if ( !pardiso )
 					return;
-				int const steps = pardiso->GetNumRefinementSteps();
+				int const steps = pardiso->GetIparm( pardisoParameter::refinementSteps );
 				++profile.traceSolvePhases;
 				profile.traceRefinementSteps += steps;
 				profile.traceRefinementMost = std::max( profile.traceRefinementMost,
@@ -7475,8 +7469,9 @@ namespace
 			mfem::Solver &inner;
 			GradShafranovSolver::StepProfile &profile;
 #ifdef MFEM_USE_MKL_PARDISO
-			/// `inner` when it is PARDISO, whose counters the profile reads.
-			mfem::PardisoSolver const *pardiso = nullptr;
+			/// `inner` when it is PARDISO, whose counters the profile reads and
+			/// whose report of its factors' size it asks for.
+			mfem::PardisoSolver *pardiso = nullptr;
 #endif
 	};
 
@@ -8008,7 +8003,7 @@ namespace
 		// system's sparsity does not change between them.
 		std::unique_ptr<mfem::Solver> const traceOwned =
 			makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                 traceRefinementCapValue, traceSolverThreadsValue );
+			                 traceRefinementCapValue, traceSolverReproducibleValue );
 		mfem::Solver &trace = *traceOwned;
 		mfem::DarcyNPCSolver correction( trace );
 
@@ -8559,17 +8554,17 @@ namespace
 		return traceRefinementCapValue;
 	}
 
-	void GradShafranovSolver::setTraceSolverThreads( int threads )
+	void GradShafranovSolver::setTraceSolverReproducible( int threads )
 	{
 		if ( threads < 0 )
-			throw std::invalid_argument( "meq::GradShafranovSolver::setTraceSolverThreads: a thread count, or 0 for "
-			                             "MKL's own" );
-		traceSolverThreadsValue = threads;
+			throw std::invalid_argument( "meq::GradShafranovSolver::setTraceSolverReproducible: 0 for off, or the "
+			                             "fixed N > 0 PARDISO's reproducible mode sums for" );
+		traceSolverReproducibleValue = threads;
 	}
 
-	int GradShafranovSolver::traceSolverThreads() const
+	int GradShafranovSolver::traceSolverReproducible() const
 	{
-		return traceSolverThreadsValue;
+		return traceSolverReproducibleValue;
 	}
 
 	void GradShafranovSolver::setBorderFolding( bool wanted )
@@ -20027,7 +20022,7 @@ namespace
 		mfem::Vector residual( held->npc->Height() );
 		held->npc->Mult( state, residual );
 		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-		                               traceRefinementCapValue, traceSolverThreadsValue );
+		                               traceRefinementCapValue, traceSolverReproducibleValue );
 		held->linear = std::make_unique<mfem::DarcyNPCSolver>( *held->trace );
 		held->linear->SetOperator( held->npc->GetGradient( state ) );
 		held->generation = hybridizationGeneration;
@@ -25457,11 +25452,11 @@ namespace
 		std::unique_ptr<mfem::Solver> const linearOwned =
 			traceAnalysisRetainedValue && retainedTraceSolver ? nullptr
 			: makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                   traceRefinementCapValue, traceSolverThreadsValue );
+			                   traceRefinementCapValue, traceSolverReproducibleValue );
 		if ( traceAnalysisRetainedValue && !retainedTraceSolver )
 			retainedTraceSolver = makeTraceSolver( traceSolverChoice, true,
 			                                       traceSolverStatisticsValue,
-			                                       traceRefinementCapValue, traceSolverThreadsValue );
+			                                       traceRefinementCapValue, traceSolverReproducibleValue );
 		mfem::Solver &linear = traceAnalysisRetainedValue ? *retainedTraceSolver : *linearOwned;
 
 		// Under NPC the border is solved against the FULL Jacobian, and A^-1 is
@@ -29310,7 +29305,7 @@ namespace
 			// pattern that did change is re-analysed and the answer is unaffected.
 			std::unique_ptr<mfem::Solver> const linearOwned =
 				makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-				                 traceRefinementCapValue, traceSolverThreadsValue );
+				                 traceRefinementCapValue, traceSolverReproducibleValue );
 			mfem::Solver &linear = *linearOwned;
 
 			// The trace leg. Wrapped HERE, before mfem::DarcyNPCSolver receives
@@ -29743,7 +29738,7 @@ namespace
 			// would buy nothing and cost a copy of the pattern.
 			std::unique_ptr<mfem::Solver> const solver =
 				makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-				                 traceRefinementCapValue, traceSolverThreadsValue );
+				                 traceRefinementCapValue, traceSolverReproducibleValue );
 			solver->SetOperator( *reduced.Ptr() );
 			solver->Mult( traceB, traceX );
 		}

@@ -1365,16 +1365,23 @@ since that is an ellipse.
        merely inherits is downgraded. See :ref:`linear-trace-solver`.
        ``"cudss"`` is a third value and it needs ``--device`` on the command
        line — see the note below.
-   * - ``TraceSolverThreads``
+   * - ``TraceSolverReproducible``
      - ``0``
-     - PARDISO's own MKL threads for the trace factorisation and its solves:
-       ``0`` for MKL's setting, or a count. ``1`` makes a run the same bits
-       at every thread count; a threaded factorisation sums in an order that
-       follows its threads and so changes the last bits run to run (in single,
-       the q-driven solve's answer by up to 6e-7). Threads speed a large
-       trace: on the DIII-D filament case at :math:`k = 2`, one refinement,
-       four cores, one thread costs about a second of nine. MEQ's own
-       threads and MKL's other work are not affected. PARDISO only.
+     - PARDISO's conditional numerical reproducibility. ``0`` is off: a
+       threaded factorisation sums in an order that follows its threads, so
+       the last bits change run to run and with the thread count (in single,
+       the q-driven solve's answer by up to 6e-7). A number ``N > 0`` makes
+       a run the same bits at every thread count, more than ``N`` included.
+       **The bits depend on** ``N``, so hold it fixed across the runs you
+       compare rather than setting it to each run's thread count. It costs
+       the solve phase and not the factorisation: on it, PARDISO solves each
+       right-hand side on its own, since its reproducible mode does not cover
+       a blocked solve of several, and that solve runs on one core whatever
+       the thread count. The factorisation stays threaded. Measure what it
+       costs your case with ``--profile``, whose ``trace backsolve`` leg is
+       the one that grows. PARDISO only, and
+       only PARDISO: MKL's other work in the run is not covered. The old key
+       ``TraceSolverThreads`` is refused with a pointer here.
 
 .. note::
 

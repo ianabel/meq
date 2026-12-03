@@ -17,6 +17,10 @@
 	#include <omp.h>
 #endif
 
+#ifdef MFEM_USE_MKL_PARDISO
+	#include <mkl_service.h>
+#endif
+
 #include "RoundOffFloor.hpp"
 
 #include "meq/Config.hpp"
@@ -1433,6 +1437,138 @@ BOOST_AUTO_TEST_CASE( theRefinementCapReachesPardisoAndTheProfileReadsIt )
 		            "cap " << cap << ": the equilibrium moved by " << relative
 		            << " relative against a cap of 2" );
 	}
+}
+
+/*
+ * PARDISO'S REPRODUCIBLE MODE REACHES THE SOLVER, AND A SOLVE IS THEN THE SAME
+ * BITS AT EVERY PARDISO THREAD COUNT -- ON ONE RIGHT-HAND SIDE AND ON SEVERAL.
+ *
+ * setTraceSolverReproducible( N ) writes `iparm[33] = N` before each trace
+ * solver's analysis, and has the trace solver solve each right-hand side on
+ * its own, since MKL's mode does not cover a blocked solve of several
+ * (MEASUREMENTS.md M-612). Two solves at PARDISO 1, 2 and 4 threads (its own
+ * MKL domain, set here, since ctest pins MKL_NUM_THREADS to 1) must write the
+ * same field to the bit with it on: Example 5, whose Newton solves one column
+ * a step, and a normalised source, whose bordered Newton solves several
+ * through ArrayMult(). The arm with it off is printed and not asserted --
+ * that it differs is MKL's behaviour, not a contract -- so a reader can see
+ * the instrument resolves a difference on these traces.
+ *
+ * Beside it: the default is off, a negative N is refused, the bordered arm
+ * did solve several columns at once, and the profile reads the factors' size
+ * and cost, which the analysis reports only when asked before it runs
+ * (`iparm[17]`, `iparm[18]`).
+ */
+BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount )
+{
+	using TS = meq::GradShafranovSolver::TraceSolver;
+	if ( !meq::GradShafranovSolver::traceSolverAvailable( TS::Pardiso ) )
+	{
+		std::printf( "\n  PARDISO's reproducible mode: SKIPPED -- no PARDISO "
+		             "in this build\n" );
+		return;
+	}
+#ifdef MFEM_USE_MKL_PARDISO
+	meq::analytic::ManufacturedNonlinear const eq
+		= meq::analytic::ManufacturedNonlinear::example5();
+	EquilibriumSource<meq::analytic::ManufacturedNonlinear> const example5( eq );
+	mfem::FunctionCoefficient exact( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.psi( x( 0 ), x( 1 ) );
+	} );
+	mfem::Mesh exampleMesh = makeMesh( 32 );
+
+	meq::tests::Rectangle const box = meq::tests::standardBox();
+	mfem::Mesh boxMesh = meq::tests::makeMesh( box, 32 );
+	auto pPrime = std::make_shared<meq::ConstantProfile const>( 0.45 );
+	auto flat = std::make_shared<meq::ConstantProfile const>( 0.0 );
+	meq::NormalisedMHDSource normalised( pPrime, flat, 0.30, 1.0 );
+	mfem::ConstantCoefficient zero( 0.0 );
+	mfem::FunctionCoefficient bump( [ box ]( mfem::Vector const &x )
+	{
+		return 0.30*std::sin( M_PI*( x( 0 ) - box.minRadius )/box.width() )
+		       *std::sin( M_PI*( x( 1 ) - box.zMin )/box.height() );
+	} );
+
+	{
+		meq::GradShafranovSolver solver( exampleMesh, 2 );
+		BOOST_TEST( solver.traceSolverReproducible() == 0,
+		            "PARDISO's reproducible mode is on by default, at N = "
+		            << solver.traceSolverReproducible() << "; it costs the solve "
+		            "phase and is a test's choice (M-612)" );
+		BOOST_CHECK_THROW( solver.setTraceSolverReproducible( -1 ), std::invalid_argument );
+	}
+
+	int const saved = mkl_domain_get_max_threads( MKL_DOMAIN_PARDISO );
+	auto solveAt = [ & ]( bool bordered, int reproducible, int threads,
+	                      meq::GradShafranovSolver::StepProfile *profile )
+	{
+		mkl_domain_set_num_threads( threads, MKL_DOMAIN_PARDISO );
+		meq::GradShafranovSolver solver( bordered ? boxMesh : exampleMesh, 2 );
+		solver.setTraceSolver( TS::Pardiso );
+		solver.setTraceSolverReproducible( reproducible );
+		if ( bordered )
+		{
+			solver.setSource( normalised, 0.30 );
+			solver.setBoundaryData( zero );
+			solver.setInitialGuess( bump );
+			solver.setNewtonControl( 1.0e-12, 1.0e-14, 60 );
+		}
+		else
+		{
+			solver.setSource( example5 );
+			solver.setBoundaryData( exact );
+		}
+		solver.solve();
+		mkl_domain_set_num_threads( saved, MKL_DOMAIN_PARDISO );
+		if ( profile )
+			*profile = solver.stepProfile();
+		return mfem::Vector( solver.potential() );
+	};
+	auto unequal = []( mfem::Vector const &a, mfem::Vector const &b )
+	{
+		int count = 0;
+		for ( int i = 0; i < a.Size(); ++i )
+			count += ( a( i ) != b( i ) ) ? 1 : 0;
+		return count;
+	};
+
+	int const n = meq::tests::reproducibleTraceThreads;
+	std::printf( "\n  PARDISO's reproducible mode, k = 2, n = 32: potential "
+	             "entries unequal to 1 PARDISO thread's\n" );
+	std::printf( "    %-22s %10s %8s %8s\n", "", "iparm[33]", "2 thr", "4 thr" );
+	for ( bool bordered : { false, true } )
+		for ( int reproducible : { n, 0 } )
+		{
+			char const *const name = bordered ? "bordered, ArrayMult" : "Example 5, Mult";
+			meq::GradShafranovSolver::StepProfile profile;
+			mfem::Vector const one = solveAt( bordered, reproducible, 1, &profile );
+			int const two = unequal( one, solveAt( bordered, reproducible, 2, nullptr ) );
+			int const four = unequal( one, solveAt( bordered, reproducible, 4, nullptr ) );
+			std::printf( "    %-22s %10d %8d %8d   of %d; %ld columns over %ld solve phases\n",
+			             name, reproducible, two, four, one.Size(),
+			             profile.traceSolveCalls, profile.traceSolvePhases );
+			std::fflush( stdout );
+			if ( reproducible == 0 )
+				continue;
+			BOOST_TEST( two == 0, name << ", N = " << n << ": " << two << " of " << one.Size()
+			            << " potential entries differ between 1 and 2 PARDISO threads" );
+			BOOST_TEST( four == 0, name << ", N = " << n << ": " << four << " of " << one.Size()
+			            << " potential entries differ between 1 and 4 PARDISO threads" );
+			if ( bordered )
+				BOOST_TEST( profile.traceSolveCalls > profile.traceSolvePhases,
+				            "the bordered arm solved " << profile.traceSolveCalls
+				            << " columns in " << profile.traceSolvePhases << " phases, so it "
+				            "never asked for several at once and cannot test the blocked solve" );
+			BOOST_TEST( profile.traceFactorNonzeros > 0L,
+			            "the profile read no nonzeros in PARDISO's factors: "
+			            "iparm[17] was not asked for before the analysis" );
+			BOOST_TEST( profile.traceFactorMflops > 0L,
+			            "the profile read no MFLOP count for PARDISO's "
+			            "factorisation: iparm[18] was not asked for before the "
+			            "analysis" );
+		}
+#endif
 }
 
 /*

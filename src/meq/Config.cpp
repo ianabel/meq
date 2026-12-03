@@ -2794,7 +2794,8 @@ namespace meq
 			                            "NewtonMaxIterations", "NewtonRelativeTolerance", "NewtonAbsoluteTolerance",
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
 			                            			                            "AssemblyMode",
-			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverThreads",
+			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverReproducible",
+			                            "TraceSolverThreads",
 			                            "LinearMaxIterations", "LinearTolerance",
 			                            "CompensatedResidual", "CompensatedAssembly" } );
 
@@ -3018,11 +3019,18 @@ namespace meq
 					solver.fail( "TraceSolver", "must be one of umfpack, pardiso, cudss, "
 					             "but is \"" + trace + "\"" );
 			}
-			solverOptions.traceSolverThreads = solver.getIntegerOr( "TraceSolverThreads",
-			                                                        solverOptions.traceSolverThreads );
-			if ( solverOptions.traceSolverThreads < 0 )
-				solver.fail( "TraceSolverThreads", "is PARDISO's own thread count, or 0 for MKL's setting, and "
-				             "cannot be negative" );
+			// TraceSolverThreads is refused by name: reproducibility is
+			// PARDISO's own mode, TraceSolverReproducible, and a file naming
+			// the other key is told so rather than that the key is unknown.
+			if ( solver.has( "TraceSolverThreads" ) )
+				solver.fail( "TraceSolverThreads", "is replaced by TraceSolverReproducible = N: PARDISO's own "
+				             "reproducible mode, the same bits at every thread count with its factorisation threaded. Hold N "
+				             "fixed across the runs you compare, since the bits depend on it; 0 is off" );
+			solverOptions.traceSolverReproducible = solver.getIntegerOr( "TraceSolverReproducible",
+			                                                             solverOptions.traceSolverReproducible );
+			if ( solverOptions.traceSolverReproducible < 0 )
+				solver.fail( "TraceSolverReproducible", "is 0 for off, or the fixed N > 0 PARDISO's reproducible "
+				             "mode sums for, and cannot be negative" );
 
 			if ( solverOptions.newtonMaxIterations < 1 )
 				solver.fail( "NewtonMaxIterations", "must be at least 1" );

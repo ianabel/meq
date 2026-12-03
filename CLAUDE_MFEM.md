@@ -5,23 +5,26 @@
 **The standing rules are `CLAUDE.md`'s.** Measurement tables live in `MEASUREMENTS.md` under stable `M-nn` anchors, which are not renumbered. The file is written in the present tense: what is, what is open and what the rule is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
 ## Which MFEM, and why not master
 
-**MEQ builds against `../../mfem/install`** — MFEM **4.10.1** on branch
-**`meq-integration`**, CMake-built in `../../mfem/build` from sources in
-`../../mfem/mfem-src`. The options actually set, read out of
+**MEQ builds against two installs** — MFEM **4.10.1** on branch
+**`meq-integration`**, CMake-built from sources in `../../mfem/mfem-src`:
+**`../../mfem/install-nocuda`** (built in `../../mfem/build-nocuda`; double,
+host only; `builds/double`) and **`../../mfem/install-single`** (built in
+`../../mfem/build-single`; single, CUDA; `builds/single`). There is no CUDA
+double install. The options actually set, read out of each
 `share/mfem/config.mk` — re-read it rather than remember it:
 
 | | |
 |---|---|
 | `MFEM_USE_SUNDIALS` | KINSol, so `KINSolver(KIN_LINESEARCH)` is reachable. **`../../sundials/cuda-single-install` on the CUDA install**, `../../sundials/install` on `install-nocuda` — see the CUDA row |
-| `MFEM_USE_GSLIB` | `FindPointsGSLIB`; gslib v1.0.9 built alongside at `../../mfem/gslib` |
+| `MFEM_USE_GSLIB` | `FindPointsGSLIB`; gslib v1.0.9 built alongside at `../../mfem/gslib`. On `install-nocuda` only: MEQ's warm start is its own `meq::PointLocator`, so gslib is optional |
 | `MFEM_USE_SUITESPARSE` | UMFPACK, the direct solver MEQ's own solver runs on. **`../../suitesparse/install`, not Debian's** — v7.12.2, the same version Debian ships, built against oneAPI MKL. Debian's carried a `NEEDED` on `libblas.so.3` -> `libmkl_rt.so`; see `CLAUDE_HDGGS.md`, *PARDISO and the MKL link line* |
 | `MFEM_USE_MKL_PARDISO` | `PardisoSolver`, oneAPI MKL 2026.1, **on the threaded `mkl_gnu_thread` layer**. Resolving it to Debian's `mkl_sequential` instead is a bigger deal than it sounds — see *Rebuilding MFEM* below |
 | `MFEM_USE_EXCEPTIONS` | `MFEM_ERROR_THROW` by default, which is what makes the driver's exit code 2 reachable |
 | `MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE` | **both, and both load bearing.** `DarcyHybridization::SetAssemblyMode( Threaded )` needs both and **aborts** rather than falling back without them. MEQ reaches it through `setAssemblyMode()` |
-| `MFEM_USE_LAPACK`, `MFEM_USE_ZLIB`, `MFEM_USE_DOUBLE`, `MFEM_USE_MEMALLOC` | |
+| `MFEM_USE_LAPACK`, `MFEM_USE_ZLIB`, `MFEM_USE_MEMALLOC` | and `MFEM_USE_DOUBLE` on `install-nocuda`, `MFEM_USE_SINGLE` on `install-single` |
 | `MFEM_USE_MPI = NO` | MEQ is serial throughout; `../../mfem-hdg-dev-par` exists for parallel work |
-| **`MFEM_USE_CUDA = YES`**, `CUDA_ARCH = sm_75` | CUDA 13.3. **`sm_75` because the card is compute capability 7.5**; MFEM's cache defaults to `sm_60`, which is wrong here and nothing warns you |
-| **`MFEM_USE_CUDSS = YES`** | cuDSS 0.8.0 from Debian (`/usr/include/cudss.h`), found with `-DCUDSS_DIR=/usr`. `mfem::CuDSSSolver` agrees with UMFPACK to 3.5e-14; its **timings on this machine are not reproducible**; under a Device it is the driver's default trace solver (`CLAUDE_DEVICE.md`). See `CLAUDE_HDGGS.md`, *Threading, measured* |
+| **`MFEM_USE_CUDA = YES`** on `install-single`, `CUDA_ARCH = sm_75` | CUDA 13.3. **`sm_75` because the card is compute capability 7.5**; MFEM's cache defaults to `sm_60`, which is wrong here and nothing warns you |
+| **`MFEM_USE_CUDSS = YES`** on `install-single` | cuDSS 0.8.0 from Debian (`/usr/include/cudss.h`), found with `-DCUDSS_DIR=/usr`. `mfem::CuDSSSolver` agrees with UMFPACK to 3.5e-14; its **timings on this machine are not reproducible**; under a Device it is the driver's default trace solver (`CLAUDE_DEVICE.md`). See `CLAUDE_HDGGS.md`, *Threading, measured* |
 | `RAJA`, `OCCA`, `CEED`, `SIMD`, `AMGX` all `NO` | |
 | **`CMAKE_POSITION_INDEPENDENT_CODE = ON`** | **Load bearing for the Python module**, and not in `config.mk`, so only the build's `CMakeCache.txt` shows it. `libmfem.a` is linked into `_meq`, a shared object, and the compiler's default `-fPIE` reaches libstdc++'s data PC-relatively, which a shared object cannot: the link fails with *relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object*. A refresh that reconfigures from scratch must pass it again. **And for the tests**: `meq_core_tests`, the shared library every test links, carries `libmfem.a` whole, and with it gslib's `../../mfem/gslib/build/lib/libgs.a`, which must then be position independent too (`make MPI=0 CFLAGS="-O2 -fPIC"`); against an archive that is not, configure names it and falls back to a copy of MFEM per test executable (`CLAUDE_TRAPS.md`, *Linking*). `meq_core`'s objects are position independent by `CMakeLists.txt` itself. **`install-single` is not built with it**, so `builds/single` is configured `-DMEQ_PYTHON=OFF` and its tests each carry MFEM: single precision is the solver's test, not the module's |
 
@@ -79,10 +82,10 @@ launch in `src/meq`. Without CUDA those compile to host stubs and the build is h
 correct, which is what CI builds. → **[M-223](MEASUREMENTS.md#m-223)**.
 
 **AND IT IS NOT FREE — IT COSTS 7% OF THE WALL CLOCK ON THE CPU PATH, MEASURED
-AGAINST AN OTHERWISE IDENTICAL INSTALL.** `../../mfem/install-nocuda` differs from
-`../../mfem/install` in `MFEM_USE_CUDA` and the `MFEM_USE_CUDSS` that must follow
-it, and in nothing else; the two produce **byte-identical output** on the machine
-case, so this is cost and not answers. **"Nothing else" includes the cached
+AGAINST AN OTHERWISE IDENTICAL INSTALL.** Measured between a CUDA double
+install and `../../mfem/install-nocuda`, which differ in `MFEM_USE_CUDA` and the
+`MFEM_USE_CUDSS` that must follow it and in nothing else; the two produce
+**byte-identical output** on the machine case, so this is cost and not answers. **"Nothing else" includes the cached
 `MKL_PARDISO_*` results**: configured fresh, the nocuda build resolves PARDISO to
 `lib/intel64/libmkl_sequential.so` beside BLAS's `mkl_gnu_thread`, `meq` then
 binds the sequential layer and the Python module's static MKL the threaded one,
@@ -136,7 +139,7 @@ missing from it:
 | **`intrules-triangle-high-order`** | `c6693d5f09`, the simplex-rule ceiling. Triangle rules are tabulated to **order 25** and above that `GrundmannMollerSimplexRule()` returns partly NEGATIVE weights — correct in exact arithmetic, destructive in double, and returned with a one-time warning rather than refused. **MEQ is clear of it**: `SourceIntegrator::rule()` asks for `2k + OrderW + 4`, which is 12 at the suite's `k = 4`, and `PlasmaEdgeConvergence`'s triangle rules are `2k + 14` over `k <= 3`, so 20. `setSourceQuadratureOrder()`'s doxygen states the bound | merge 12 |
 | **`gf-interp-hdg-dev`** | **CCSZ INTERPOLATORY HDG** — `fem/darcy/reaction_hdg.{hpp,cpp}` with `HDGInterpolatoryReactionIntegrator`, `NodalReactionFunction` and a quadrature control, plus `HDGPostprocessBlocks` in `postprocess_hdg.*` and `DarcyHybridization::Bg_data`. **15,024 insertions across `fem/darcy/`**, verified in `libmfem.a` by `nm`. MEQ does not call any of it yet; `INTERPOLATORY-HDG-PLAN.md` is the plan | merge 8 |
 | **`sundials-real-t`** | **`linalg/sundials.{hpp,cpp}` in `real_t` rather than `double`**, plus a `static_assert` that `real_t` and `sunrealtype` agree and a makefile that stops refusing SUNDIALS in a single-precision build. **MEQ needs it**: without it MFEM does not compile at all in the `MFEM_PRECISION = single` + `MFEM_USE_SUNDIALS` pairing, which is `install-single`, and KINSOL is what backs `AndersonPicard` and `PicardThenNewton`. It is a branch off `origin/master` rather than one of the HDG line, merged as `hdgdev/sundials-real-t` | merge 13 |
-| **`pardiso-refinement-control`** | `PardisoSolver::SetMaxRefinementSteps()`, `GetNumRefinementSteps()` and `GetNumPerturbedPivots()` — `iparm[7]` settable, `iparm[6]` and `iparm[13]` readable ([M-300](MEASUREMENTS.md#m-300)): `setTraceRefinementCap()` and `StepProfile`'s refinement counts call it, so **its absence is a compile error**. The same merge carries `DarcyHybridization::GetNPCReduceTime()`, `GetNPCRecoverTime()` and `GetNumElementColours()`, on `gf-hdg-linearise-first` and `gf-interp-hdg-dev` | merge 14 |
+| **`pardiso-refinement-control`** | `PardisoSolver::SetMaxRefinementSteps()`, `GetNumRefinementSteps()` and `GetNumPerturbedPivots()` — `iparm[7]` settable, `iparm[6]` and `iparm[13]` readable ([M-300](MEASUREMENTS.md#m-300)) — and `SetIparm()`, `GetIparm()` and `SetReproducible()` (`1cb3b613dc`, MKL's conditional numerical reproducibility, `iparm[33]`): `setTraceRefinementCap()`, `setTraceSolverReproducible()` and `StepProfile`'s PARDISO counts call them, so **its absence is a compile error**. The same merge carries `DarcyHybridization::GetNPCReduceTime()`, `GetNPCRecoverTime()` and `GetNumElementColours()`, on `gf-hdg-linearise-first` and `gf-interp-hdg-dev` | merge 14 |
 | **`transformback-single-tolerance`** | `d10e8c48e7`: `TransformBack()`'s default `tol_0` is `1e-6` in single, the value `meq::inverseTransformTolerance()` passes at MEQ's own sites, so the default and MEQ's call are the same arithmetic (`CLAUDE_DEVICE.md`, *What is not a tolerance*). MEQ passes its own tolerance, so its absence moves nothing MEQ calls. Merged as `transformback-single-tolerance`, not `hdgdev/…`, so the `hdgdev/`-anchored half of the pattern below cannot see it | merge 15 |
 | **`densematrixsvd-ldvt`** | `cee6a378af`: `DenseMatrixSVD` with `jobvt = 'S'` hands LAPACK an `LDVT` equal to `Vt`'s height, rather than writing past its own buffer for a wide matrix. MEQ calls nothing from it, the inverse corner being Eigen's `JacobiSVD`. Merged under its local name, like merge 15 | merge 16 |
 | **`batched-linalg-persistent-pointers`** | **Off MFEM master**, as merges 9 and 15 are. Three changes to `linalg/batched/`: the GPU BLAS and MAGMA `AddMult` take a correct `lda` on a rectangular block under `Op::T` rather than `op(A)`'s shape; `NativeBatchedLinAlg::LUSolve` solves against `x`'s data rather than a `x.Write()` that, on a device, is whatever device memory held; and the GPU BLAS LU keeps its pointer and info arrays between calls. **MEQ reaches it under a Device**: the batched local factorisation is `BatchedLinAlg::LUFactor()` (`GradShafranov.hpp`, `Config.hpp`'s `LocalFactorisation`). Its absence compiles and runs. The listing below finds it; the loop cannot | merge 17 |
@@ -250,8 +253,9 @@ merge comes from that remote, and the first branch that does not is invisible to
 it. Widen the pattern or read the merge subjects unfiltered.
 
 **BUT THE LOOP CHECKS THE BRANCH, NOT THE INSTALL.** Every command in it runs
-in `../../mfem/mfem-src` and says nothing whatever about `../../mfem/install`,
-which is what MEQ actually links: it reads *all contained* over an install
+in `../../mfem/mfem-src` and says nothing whatever about
+`../../mfem/install-nocuda` and `install-single`, which are what MEQ actually
+links: it reads *all contained* over an install
 that is hundreds of lines of `fem/darcy/` fixes behind the branch, and every
 measurement taken on that install is taken against the older library.
 
@@ -265,7 +269,7 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `964b9394c4`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`):
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `14230f06bb`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`):
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
 `BuildReconstructionOperator()`, `HDGFaceColours()`,
 `DarcyHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
@@ -273,7 +277,15 @@ binaries on one library survives.
 `DarcyForm::Reconstruct()`'s device flux-law overload,
 `DarcyForm::ReconstructTangent()` and `DarcyTangentDirection`, and
 `NPCGradient()`'s overload taking `tau` and `dtau` with the per-element
-`tau` gradient, in both installs' headers, the twenty contained.
+`tau` gradient, and `PardisoSolver::SetIparm()`, `GetIparm()` and
+`SetReproducible()`, in both installs' headers. **The containment loop reads
+six branches NOT CONTAINED at that commit** — `gf-hdg-subdomains-dev`,
+`direct-solver-symbolic-reuse`, `gf-hdg-linearise-first`, `gf-hdg-dev`,
+`gf-hdg-p-adaptivity` and `gf-interp-hdg-dev`, each 773 to 798 commits ahead
+with tips of 2026-12-01: upstream has moved them, so a re-creation is
+available. The install's `MFEM_GIT_STRING` names
+`heads/backup/before-mixedsystem-meq-integration`, a branch at the same commit that
+`git describe` prefers; the hash is the check.
 
 **THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
 CMake runs `git describe` at configure time, so `cmake --build --clean-first`
@@ -397,13 +409,11 @@ is a `.cpp` fix behind leaves every installed header byte-identical and reports
 **Ask the TIMESTAMPS instead, which cannot miss a translation unit:**
 
 ```sh
-test ../../mfem/install/lib/libmfem.a -nt \
-     <( git -C ../../mfem/mfem-src log -1 --format=%cd --date=iso meq-integration >/dev/null; \
-        echo ) 2>/dev/null
-# or, plainly:
-[ "$( date -r ../../mfem/install/lib/libmfem.a +%s )" -ge \
-  "$( git -C ../../mfem/mfem-src log -1 --format=%ct meq-integration )" ] \
-  && echo "install is newer than the branch tip" || echo "INSTALL IS STALE"
+for i in install-nocuda install-single; do
+  [ "$( date -r ../../mfem/$i/lib/libmfem.a +%s )" -ge \
+    "$( git -C ../../mfem/mfem-src log -1 --format=%ct meq-integration )" ] \
+    && echo "$i is newer than the branch tip" || echo "$i IS STALE"
+done
 ```
 
 The header diff still earns its place — it catches a *layout* change, which is
@@ -470,7 +480,11 @@ destroys the file. Match the conflict marker exactly, alone on its line.
 Then rebuild:
 
 ```sh
-cd /home/ian/projects/mfem && cmake --build build -j4 && cmake --install build
+cd /home/ian/projects/mfem
+for t in nocuda single; do
+  cmake -S mfem-src -B build-$t && cmake --build build-$t -j4 --clean-first \
+    && cmake --install build-$t
+done
 ```
 
 ## `../../mfem-hdg-dev` is receive-only
@@ -588,7 +602,11 @@ Rebuilding the install, after fetching whatever is wanted into `../../mfem/mfem-
 
 ```sh
 cd /home/ian/projects/mfem
-cmake --build build -j4 && cmake --install build
+for t in nocuda single; do
+  cmake -S mfem-src -B build-$t && cmake --build build-$t -j4 --clean-first \
+    && cmake --install build-$t
+done
+find install-{nocuda,single}/include -name '*.hpp' -exec touch {} +
 ```
 
 The finder reads `share/mfem/config.mk` from an install and `config/config.mk`

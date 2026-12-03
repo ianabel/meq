@@ -692,7 +692,7 @@ answer.
 **cuDSS runs deterministic, one right-hand side a solve.** cuDSS 0.8.0
 reassociates run to run unless `CUDSS_CONFIG_DETERMINISTIC_MODE` is on (6.7e-16,
 1.8e-15 and 3.6e-15 at `K = 1, 4, 16` in double), and with it on it refuses more
-than one right-hand side. So `ColumnwiseCuDSS` walks the bordered step's `N + 4`
+than one right-hand side. So `Columnwise` walks the bordered step's `N + 4`
 columns one `Mult()` at a time on the one factorisation. In single the
 blocked solve spread the limited tokamak's `psi_ax` by 4.8e-5 over five runs;
 column by column it repeats to the bit (→ **[M-546](MEASUREMENTS.md#m-546)**).
@@ -1041,7 +1041,7 @@ residual.
 * **`TransformBack()`'s tolerance in single is `meq::inverseTransformTolerance()`,
   `1e-6`** (`1e-15` in double), passed explicitly at MEQ's five
   verdict-consuming sites so it does not depend on the install; upstream's
-  default `tol_0` agrees from `meq-integration` `81ecf3281e`.
+  default `tol_0` agrees from `meq-integration` `a98f3e04ec` (merge 15, `d10e8c48e7`).
   * A tolerance of `1e-7`, 0.84 of one float epsilon, is tighter than the
     `phys_rtol` of the `InverseElementTransformation` that `TransformBack()`
     constructs, so on a straight triangle the Newton reaches neither exit and

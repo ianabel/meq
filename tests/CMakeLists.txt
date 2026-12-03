@@ -838,6 +838,10 @@ endif()
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/performance/NpcThreadScaling.cpp")
 	add_executable(NpcThreadScaling "performance/NpcThreadScaling.cpp")
+	# PARDISO's reproducible mode on one right-hand side and on several, raw
+	# MKL calls with MFEM's settings: MEASUREMENTS.md M-612's reproducer.
+	add_executable(PardisoReproducibilityProbe "performance/PardisoReproducibilityProbe.cpp")
+	target_link_libraries(PardisoReproducibilityProbe PRIVATE ${MEQ_TEST_CORE})
 	target_include_directories(NpcThreadScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(NpcThreadScaling PRIVATE ${MEQ_TEST_CORE})
 

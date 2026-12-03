@@ -24630,7 +24630,7 @@ output, from inputs identical to the bit. Under the same device with
 deterministic only in its deterministic mode, which it supports for one
 right-hand side; MEQ solves `N + 4` columns on one factorisation. So the
 trace solver now runs deterministic and walks the columns one `Mult()` at a
-time (`ColumnwiseCuDSS`).
+time (`Columnwise`).
 
 | | `psi_ax`, five runs | solve, mean of five, s |
 |---|---|---|
@@ -27129,12 +27129,12 @@ PARDISO's threaded factorisation is not: with PARDISO's MKL domain at one
 thread and the rest threaded the loop reads 3.501e-7 at 1, 4 and 8 threads,
 and with BLAS at one and PARDISO threaded it wanders (1.15e-7 to 1.94e-7).
 `MKL_CBWR=AUTO,STRICT` makes 4 and 8 threads agree (1.241e-7) but not 1
-(6.612e-7). So `[solver] TraceSolverThreads` holds PARDISO's MKL domain to
-a count of its own, MKL's other domains untouched: 1 is the reproducible
-setting, and 0, MKL's own count, the default (M-600). At 1 the DIII-D case
-writes the same `meq.nc` to the bit at 1, 4 and 8 threads in double and in
-single, where threaded it differs between 1 and 4 threads by 5.1e-15 in ψ.
-One thread costs that case at four cores about 0.7 to 1.3 s of about 9 s, from two takes each at load 9 to 12 (factorisation 0.61
+(6.612e-7). With PARDISO's MKL domain held to one thread, MKL's other
+domains untouched, the DIII-D case writes the same `meq.nc` to the bit at 1,
+4 and 8 threads in double and in single, where threaded it differs between
+1 and 4 threads by 5.1e-15 in ψ. MEQ's reproducible setting is PARDISO's
+own mode at a fixed N, which stays threaded (`[solver]
+TraceSolverReproducible`, M-612). One thread costs that case at four cores about 0.7 to 1.3 s of about 9 s, from two takes each at load 9 to 12 (factorisation 0.61
 to 0.64 s threaded, 0.99 to 1.45 s on one; solves 0.27 against 0.54 to
 0.77 s).
 
@@ -27150,8 +27150,8 @@ loaded machine, and the 1-core m sweep does not order.
 **THE ORDER LADDER, PARDISO THREADED AGAIN, THE AXIS ON AN ELEMENT EDGE AND
 THE SERIAL LEGS: geq's MIRRORS AT k = 2 1.2 TO 1.5 TIMES FASTER THAN THE
 FIXED DERIVED ORDER AND 2.0 TO 3.0 TIMES FASTER THAN MAIN, THE RACE ERROR
-THE SAME TO THE PRINTED DIGIT; A RUN THE SAME BITS AT 1, 4 AND 8 THREADS AT
-`TraceSolverThreads = 1`; THE TOKAMAK MOVED AT ROUND-OFF BY THE ASSEMBLED
+THE SAME TO THE PRINTED DIGIT; A RUN THE SAME BITS AT 1, 4 AND 8 THREADS
+WITH PARDISO ON ONE THREAD; THE TOKAMAK MOVED AT ROUND-OFF BY THE ASSEMBLED
 FIRST COLUMN ALONE.** Branch `perf/mirror-source`: PARDISO's default a192d22
 and 6e2f8de, the axis and 2a e0104c6, threading 62c168a, the ladder
 462bd92; against `main` cb5e95f and M-599's b30e30b. Double. Ryzen 7
@@ -27324,17 +27324,17 @@ median of three, run beside a single-precision suite (load 5 to 8):
   against 19.0 and 18.5 s). The axis search runs under constraint
   location, 0.000 s.
 
-On both mirrors at k = 2 with `TraceSolverThreads = 1` the answer is the
+On both mirrors at k = 2 with PARDISO on one thread the answer is the
 same bits at 1, 4 and 8 threads and the same field as 462bd92; the report's
 inside sum, re-associated per element, moved in its last digits
 (`source_inside_gamma` 0.024594273744705086 to ...155).
 
-**5. PARDISO threaded by default** (`[solver] TraceSolverThreads = 0`, MKL's
-count; 1 the reproducible setting, M-599). On the tip at 0.025, k = 2, the
+**5. PARDISO threaded by default** (MKL's count; the reproducible setting
+is M-612's). On the tip at 0.025, k = 2, the
 factorisation and back-solves take 0.32 to 0.33 s at eight cores and 0.39
 to 0.43 s at four, against 0.76 to 0.77 and 0.79 to 0.90 s on one thread; the wall moves
 within the noise (trace1 4.31 and 4.69 s at eight cores against 4.15 and
-4.56). At `TraceSolverThreads = 1` the tip writes the same `meq.nc` to the
+4.56). With PARDISO on one thread the tip writes the same `meq.nc` to the
 bit at 1, 4 and 8 threads on both mirrors at k = 2, ladder and all; at 0
 two thread counts differ by 1.1e-16 in ψ.
 
@@ -27971,3 +27971,107 @@ the noise sampled as follows:
 
 The miss passes only in the last row, beside MEQ's 5e-7 target, and by
 under 1% (`TODO`, *The response checks' noise guard is a sample*).
+
+### M-612
+
+**PARDISO'S REPRODUCIBLE MODE (`[solver] TraceSolverReproducible = N`,
+`iparm[33]`): THE DIII-D FILAMENT CASE AND THE SKEW MIRROR AT k = 2 WRITE THE
+SAME `meq.nc` TO THE BIT AT 1, 4 AND 8 THREADS IN DOUBLE AND SINGLE AT N = 8;
+MKL'S MODE COVERS A SOLVE OF ONE RIGHT-HAND SIDE AND NOT A BLOCKED SOLVE OF
+SEVERAL, SO MEQ SOLVES COLUMN BY COLUMN, AND THAT SOLVE RUNS ON ONE CORE: THE
+BACKSOLVE LEG COSTS 6 TO 13 TIMES THE DEFAULT'S.** Branch `pardiso-cnr` off
+`main` c0829c3, MFEM `meq-integration` 14230f06bb (`PardisoSolver::
+SetReproducible()`, `SetIparm()`, `GetIparm()`), oneMKL 2026.2, Ryzen 7
+3800X, WSL2.
+
+**1. The solve phase, alone** (`tests/performance/PardisoReproducibilityProbe`,
+MFEM's `iparm`, MEQ's refinement cap of 0, `mtype` 1, the 9-point operator
+of upstream's probe, factorised once; PARDISO's MKL domain at the thread
+count, the process at 8; the solution's hash and the solve phase's seconds):
+
+| | 1 thread | 2 | 4 | 8 |
+|---|---|---|---|---|
+| double, n = 400, 16 columns, off, blocked | 0.273 s `37a2967e` | 0.167 `5b340703` | 0.126 `1c9c3213` | 0.115 `20229710` |
+| off, one by one | 0.478 `83aa48d2` | 0.281 `58f506a2` | 0.206 `d7659c08` | 0.193 `d8b2d15c` |
+| N = 8, blocked | 0.277 `3cc1dfa3` | 0.169 `3cc1dfa3` | 0.126 `3cc1dfa3` | 0.121 `705ffcf0` |
+| N = 8, one by one | 1.046 `bfa15f94` | 1.050 `bfa15f94` | 1.033 `bfa15f94` | 1.035 `bfa15f94` |
+| single, n = 200, 8 columns, N = 8, blocked | 0.036 `76e7c90e` | 0.028 `76e7c90e` | 0.016 `03bd472d` | 0.018 `3a21d5a0` |
+| N = 8, one by one | 0.116 `b8c9cabb` | 0.095 `b8c9cabb` | 0.099 `b8c9cabb` | 0.094 `b8c9cabb` |
+
+The blocked solve under N = 8 differed between thread counts in every
+variant tried: `mtype` 1 and 11, double and single, N = 4 and 8, 2, 8 and 16
+columns, `iparm[24]` 0, 1 and 2, `iparm[23]` 1 and 10, `MKL_CBWR` AUTO,
+COMPATIBLE and AUTO,STRICT. One column at a time it is the same bits at every
+thread count and does not get faster with threads (1.03 to 1.05 s); off, the
+same column-by-column solve takes 0.48 s on one thread and 0.19 s on eight.
+A single right-hand side is what upstream's measurement covered.
+
+**2. MEQ's contract** (`SolverContract`'s
+`thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount`, k = 2, n = 32,
+12,288 potential entries, PARDISO at 1, 2 and 4 threads): Example 5's Newton
+(4 columns over 4 solve phases) and a normalised source's bordered Newton
+(10 columns over 5 phases, through `ArrayMult()`) are the same bits at
+N = 8 on both. Off, 10,345 to 10,766 entries differ. With the column-by-column
+solve removed and N = 8 kept, the bordered arm differs in 11,547 entries at
+2 and at 4 threads and the case fails; the single-column arm stays equal.
+
+**3. The acceptance** (`meq --mesh-ready --profile`; the DIII-D filament case
+at k = 2, one refinement, `runtok.sh`'s input; the tier race's skew mirror
+`meq-0.025-0-2`; `OMP = MKL = OPENBLAS` threads, pinned to CPU 8, to 8, 10,
+12, 14, or to 0, 2, ... 14). At N = 8 `bitdiff.py` reads every variable and
+every float attribute identical between 1 and 4 and between 1 and 8 threads,
+both cases, both precisions. Off, 1 against 8 threads:
+
+| | ψ, unequal of 16,641 or 4,225 | max \|Δψ\| |
+|---|---|---|
+| double, DIII-D | 12,595 | 6.4e-15 |
+| double, skew | 834 | 1.1e-16 |
+| single, DIII-D | 12,647 | 5.7e-06 |
+| single, skew | 3,562 | 2.9e-10 |
+
+**4. The cost**, the `--profile` legs, median of three takes at 4 and 8
+threads (one at 1), off against N = 8; seconds, busy cores in brackets,
+columns the backsolve's per run. Load before each take 2.2 to 5.6 in double
+and 4.5 to 8.8 in single, from other sessions' work, so the 8-thread walls
+in single are noise:
+
+| | threads | factorise | backsolve | wall |
+|---|---|---|---|---|
+| double DIII-D (196 columns) | 1 | 0.880 → 0.823 | 0.447 → 1.452 | 19.09 → 19.79 |
+| | 4 | 0.542 (3.45) → 0.443 (3.39) | 0.209 (3.99) → 1.518 (1.30) | 6.40 → 8.37 |
+| | 8 | 0.439 (6.40) → 0.384 (6.42) | 0.186 (7.98) → 1.512 (1.77) | 4.46 → 5.69 |
+| double skew (201) | 1 | 0.363 → 0.357 | 0.692 → 2.712 | 15.20 → 16.94 |
+| | 4 | 0.210 (3.23) → 0.201 (3.12) | 0.250 (3.75) → 2.743 (1.01) | 5.17 → 7.83 |
+| | 8 | 0.352 (6.04) → 0.227 (5.65) | 0.354 (5.78) → 2.815 (1.04) | 6.80 → 7.47 |
+| single DIII-D (140) | 4 | 0.393 (3.25) → 0.346 (3.17) | 0.131 (3.97) → 0.784 (1.39) | 8.12 → 8.10 |
+| | 8 | 0.379 (5.94) → 0.626 (5.91) | 0.113 (7.61) → 0.820 (1.91) | 5.69 → 10.10 |
+| single skew (134) | 4 | 0.163 (3.03) → 0.147 (2.90) | 0.160 (3.63) → 1.388 (1.00) | 11.42 → 12.15 |
+| | 8 | 0.146 (5.21) → 0.140 (5.31) | 0.105 (6.72) → 1.417 (1.00) | 8.01 → 9.45 |
+
+The factorisation costs what it did. The backsolve costs 7 to 11 times in
+double and 6 to 13 in single at 4 and 8 threads, on 1.0 to 1.9 cores: the
+reproducible solve is serial (`TODO`, *PARDISO's reproducible solve is
+serial*).
+
+**5. `SafetyFactorSolver` in single** (`theLoopRecoversTheFieldItsTargetWasBuiltFrom`,
+bound 5e-7). Run directly at `OMP = 8` with MKL at 1, 4 and 8 threads, the
+host's whole output is the same bits, the loop's worst knot at 9.311e-08. The
+blocked solve at N = 8 read 3.536e-07 with PARDISO on one thread and
+7.243e-07 on four or eight, any other MKL domain at either count. Under ctest
+(MKL 1) the loop's worst knot over N, host and `SafetyFactorSolverDevice_cuda`:
+
+| N | 0 (off) | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|
+| host | 4.034e-07 | 9.311e-08 | 9.311e-08 | 9.162e-07 | 9.311e-08 | 9.311e-08 |
+| `cuda` | 1.661e-07 | 1.181e-06 | 1.181e-06 | 8.523e-08 | 1.181e-06 | 1.181e-06 |
+
+Each is deterministic; which side of 5e-7 a run lands on is the round-off's
+draw, single's floor on this map (`TODO`, *The q-driven solve in single
+precision*), and at the suite's N = 8 the `cuda` arm is red.
+
+**What this does not cover.** MKL's BLAS outside PARDISO: neither case's
+`meq.nc` moved with the thread count at N = 8, which says nothing about a
+case that reaches threaded BLAS elsewhere (the mirror's inverse band's LU,
+M-584). cuDSS and the device arms' reproducibility across thread counts, and
+any MKL other than 2026.2. N = 8 alone in the acceptance. The probe's solve
+timings are of the solve phase on one matrix, not of a MEQ run.
