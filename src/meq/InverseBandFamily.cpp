@@ -366,25 +366,23 @@ namespace meq
 					c = cMid + ( integral[ j ] - integral[ mid ] ) + upperPrime*s[ j ];
 				Local const l = local( nodeSigma[ j ], fieldAt[ 3 + j ] );
 				out.dRdV[ j ] = ( l.a*l.nR + c*l.tR )/out.vPrime;
-				out.dZdV[ j ] = ( l.a*l.nZ + c*l.tZ )/out.vPrime;
 			}
 		}
 
 		/*
-		 * dB/dV AT FIXED s FROM THE FIELD: B_j = | B |( X_j ), so dB_j = grad| B |
-		 * . dX_j, the node's motion at fixed s being fieldDRdV()'s ( dR/dV,
-		 * dZ/dV ) per unit V, and grad| B | = ( B_R grad B_R + B_Z grad B_Z )/| B |
-		 * from the field's gradient. A throat's B is three points' quadratic
-		 * extrapolation from inside the end, at fixed sigma; their gradients
-		 * are extrapolated the same way and dotted with the end's own motion:
-		 * the three points' motions at fixed sigma part from the end's by
-		 * O( k throatStep ), which the extrapolation takes to O( throatStep^3 ).
-		 * One gradient call a line, at the nodes' read points.
+		 * dB/dpsi AT FIXED s FROM THE FIELD: B_j = | B |( X_j ), so dB_j = grad| B |
+		 * . dX_j, the node's motion at fixed s the map's ( MirrorFieldLine::
+		 * radiusPrime, zPrime ), and grad| B | = ( B_R grad B_R + B_Z grad B_Z )/
+		 * | B | from the field's gradient: the served B_j's own derivative. A
+		 * throat's B is three points' quadratic extrapolation from inside the
+		 * end, at fixed sigma, so its derivative is the same extrapolation of
+		 * grad| B | . X_psi at each of the three. One gradient call a line, at
+		 * the nodes' read points.
 		 */
 		void fieldDerivative( BandFamilyFieldGradient const &gradient, std::vector<double> const &readRadius,
 		                      std::vector<double> const &readZ, std::vector<double> const &readBR,
 		                      std::vector<double> const &readBZ, std::vector<std::size_t> const &pointOf,
-		                      MirrorFieldLine &out )
+		                      Line const &line, MirrorFieldLine &out )
 		{
 			std::size_t const nodes = out.radius.size();
 			std::vector<std::size_t> first( nodes ), at;
@@ -425,22 +423,29 @@ namespace meq
 					throw std::runtime_error( "meq::inverseBandFamily: the field's gradient is not finite at ( "
 					                          + std::to_string( radius[ q ] ) + ", " + std::to_string( z[ q ] )
 					                          + " ), on the line at psi_N = " + std::to_string( out.normalisedFlux ) );
-			out.dBdV.resize( nodes );
+			out.fieldPrime.resize( nodes );
 			#pragma omp parallel for schedule( static )
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
-				double nR = gR[ first[ j ] ], nZ = gZ[ first[ j ] ];
 				if ( j == 0 || j + 1 == nodes )
 				{
-					nR = 3.0*gR[ first[ j ] ] - 3.0*gR[ first[ j ] + 1 ] + gR[ first[ j ] + 2 ];
-					nZ = 3.0*gZ[ first[ j ] ] - 3.0*gZ[ first[ j ] + 1 ] + gZ[ first[ j ] + 2 ];
+					double const end = j == 0 ? -1.0 : 1.0, weight[ 3 ] = { 3.0, -3.0, 1.0 };
+					double sum = 0.0;
+					for ( int k = 0; k < 3; ++k )
+					{
+						double const sigma = throatPoint( k + 1, end );
+						std::size_t const q = first[ j ] + static_cast<std::size_t>( k );
+						sum += weight[ k ]*( gR[ q ]*line.at( line.rp, sigma ) + gZ[ q ]*line.at( line.zp, sigma ) );
+					}
+					out.fieldPrime[ j ] = sum;
 				}
-				out.dBdV[ j ] = nR*out.dRdV[ j ] + nZ*out.dZdV[ j ];
+				else
+					out.fieldPrime[ j ] = gR[ first[ j ] ]*out.radiusPrime[ j ] + gZ[ first[ j ] ]*out.zPrime[ j ];
 			}
 		}
 
 		/*
-		 * dB/dV AT FIXED s OFF THE MAP, where no field is given: B = | X_sigma |
+		 * dB/dpsi AT FIXED s OFF THE MAP, where no field is given: B = | X_sigma |
 		 * /( R | D | ) at sigma_j( psi ), so d ln B/dpsi = d_psi ln B + sigma_j'
 		 * d_sigma ln B, each of ln | X_sigma | - ln R - ln | D |.
 		 */
@@ -448,7 +453,7 @@ namespace meq
 		                         std::vector<double> const &nodeSigmaPrime, MirrorFieldLine &out )
 		{
 			std::size_t const nodes = nodeSigma.size();
-			out.dBdV.resize( nodes );
+			out.fieldPrime.resize( nodes );
 			// Each node writes its own entry: threaded, bit for bit at any count.
 			#pragma omp parallel for schedule( static )
 			for ( std::size_t j = 0; j < nodes; ++j )
@@ -467,7 +472,7 @@ namespace meq
 				double const inPsi = ( rs*rps + zs*zps )/speed2 - rp/r - dPsi/d;
 				double const inSigma = ( rs*rss + zs*zss )/speed2 - rs/r - dSigma/d;
 				double const b = std::sqrt( speed2 )/( r*std::abs( d ) );
-				out.dBdV[ j ] = b*( inPsi + nodeSigmaPrime[ j ]*inSigma )/out.vPrime;
+				out.fieldPrime[ j ] = b*( inPsi + nodeSigmaPrime[ j ]*inSigma );
 			}
 		}
 
@@ -810,15 +815,17 @@ namespace meq
 			out.z.resize( nodes );
 			out.field.resize( nodes );
 			out.dRdV.resize( nodes );
-			out.dZdV.resize( nodes );
+			out.radiusPrime.resize( nodes );
+			out.zPrime.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				double const sigma = nodeSigma[ j ];
 				out.radius[ j ] = line.at( line.r, sigma );
 				out.z[ j ] = line.at( line.z, sigma );
 				out.field[ j ] = fieldAt[ 3 + j ];
-				out.dRdV[ j ] = ( line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ] )/out.vPrime;
-				out.dZdV[ j ] = ( line.at( line.zp, sigma ) + line.at( line.zs, sigma )*nodeSigmaPrime[ j ] )/out.vPrime;
+				out.radiusPrime[ j ] = line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ];
+				out.zPrime[ j ] = line.at( line.zp, sigma ) + line.at( line.zs, sigma )*nodeSigmaPrime[ j ];
+				out.dRdV[ j ] = out.radiusPrime[ j ]/out.vPrime;
 			}
 			if ( options.field )
 				fieldDRdV( line, s0, nodeSigma, family.s, fieldAt, quadratureAt, quadrature, endsOf, out );
@@ -835,7 +842,7 @@ namespace meq
 			if ( !options.field )
 				mapFieldDerivative( line, nodeSigma, nodeSigmaPrime, out );
 			else if ( options.gradient )
-				fieldDerivative( options.gradient, readRadius, readZ, readBR, readBZ, pointOf, out );
+				fieldDerivative( options.gradient, readRadius, readZ, readBR, readBZ, pointOf, line, out );
 
 			// THE STATUS, off B along the line; its floor the tail of B's
 			// interpolant at the band's nodes, domain by domain.

@@ -1418,7 +1418,7 @@ decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
 Built: the snapshot's `contentLines` (`Snapshot.content_lines`: `crossing`,
 `omega`, `phi_j`, `n_hat`, `n_j`, and `domega_dx`, `dphi_j_dx`, `dn_hat_dx`,
 `dn_j_dx` at fixed `s` — through `Ψ` at fixed `R` and through the node's
-`R( x )`, `dR/dV V′ dψ/dx`), `contentElectronMoments`
+`R( x )`, the band map's `dR/dψ` at fixed `s` times `dψ/dx`), `contentElectronMoments`
 (`Snapshot.electron_moments`), and in `apply_response` the responses of
 `omega`, `domega_dx`, `phi_j`, `n_hat`, `dn_hat_dx`, `n_j` and the electron
 content (`electron_moments`, → **[M-607](MEASUREMENTS.md#m-607)**). **Owed**

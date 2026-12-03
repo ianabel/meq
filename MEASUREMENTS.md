@@ -27682,13 +27682,15 @@ against the files' 133 to 221 eV.
 ### M-605
 
 **THE LINE'S DERIVATIVES ACROSS LINES, WHAT MaNTA'S MIRROR CASE READS AS
-x-DERIVATIVES: V''s AND THE LENGTHS' ARE THE SERVED VALUES' OWN; THE NODES'
-MOTION FROM q~ IS NOT, BY 6e-5 IN R AND 7e-3 IN Z ON GF1.** Branch
-`manta/second-order`, double build, `MKL_NUM_THREADS = 1`.
-`MirrorFieldLine::vPrimePrime`, `lengthLowerPrime`, `lengthUpperPrime`,
-`dZdV` and `dBdV` (meq::inverseBandFamily()), served by `meq.manta` as
-`dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx`, `dR_j_dx_<i>`,
-`dB_j_dx_<i>`.
+x-DERIVATIVES: EACH IS THE SERVED VALUE'S OWN, THE BAND'S MAP READ EXACTLY.**
+Branch `manta/second-order`, double build, `MKL_NUM_THREADS = 1`.
+`MirrorFieldLine::vPrimePrime`, `lengthLowerPrime`, `lengthUpperPrime`, and
+at the nodes at fixed s `radiusPrime`, `zPrime` (X_psi + X_sigma
+dsigma_j/dpsi) and `fieldPrime` (grad| B | . dX_j/dpsi), from
+meq::inverseBandFamily(), served by `meq.manta` as `dVprime_dx`,
+`dL_par_lower_dx`, `dL_par_upper_dx`, `dR_j_dx_<i>` and `dB_j_dx_<i>`. The
+nodes' motion is the map's (the user's choice, 2026-12-02); dR/dV, the
+`.nc`'s column, stays q~'s (M-591).
 
 **1. The circle band against its closed form** (`InverseBandFamilyTests`,
 `theLinesDerivativesAcrossLinesAreTheClosedForm`; derived counts, four lines,
@@ -27697,58 +27699,53 @@ MOTION FROM q~ IS NOT, BY 6e-5 IN R AND 7e-3 IN Z ON GF1.** Branch
 | | dV'/dpsi | dL_half/dpsi | dR_j | dZ_j | dB_j |
 |---|---|---|---|---|---|
 | off the map | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.9e-8, 4.2e-7 |
-| from the exact field and gradient | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 2.2e-10, 1.6e-9 | 8.4e-10, 3.6e-9 | 3.0e-10, 2.2e-9 |
+| from the exact field and gradient | 1.8e-8, 1.1e-7 | 8.9e-10, 5.6e-9 | 4.0e-10, 2.9e-9 | 1.2e-9, 4.8e-9 | 4.5e-10, 3.1e-9 |
 
 dV'/dpsi and the map's B read X_psi-psi; the rest read X once, at the
 ladder's tail tolerance. Each is asserted at the accuracy target.
 
 **2. The same against the family's own values at shifted labels**
 (`theLinesDerivativesAreTheServedValuesDifferenced`, Richardson at h/2 and h
-of 1e-4 of the band, spread from h and 2h): off the map every kind 1e-11 to
-2e-10, inside a spread of 3e-10 to 1.6e-9; from the field V' and L the
-same, R, Z and B 2e-10 to 2.1e-9, the field's motion against the band's.
+of 1e-4 of the band, spread from h and 2h): every kind on both routes 8e-12
+to 2.3e-10, inside spreads of 2.7e-10 to 1.6e-9.
 
 **3. The vacuum ladder against the traced coil field** (`MirrorGeometry`'s
 `theFamilyConvergesOnTheTracedCoilField`, B and its gradient from q_h; RMS
 relative to each kind's largest reference value; the reference Richardson-
 differenced across its own lines):
 
-| | dV'/dpsi | dL/dpsi | dZ/dV | dB/dV |
-|---|---|---|---|---|
-| k = 1, levels 0-3 | 7.5e-2, 2.0e-2, 1.5e-2, 3.8e-3 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 3.1e-1, 9.8e-2, 7.6e-2, 6.4e-4 | 1.2, 6.1e-1, 3.0e-1, 1.6e-1 |
-| k = 1 rate | 1.44 | 2.64 | 2.98 | 0.99 |
-| k = 2, levels 0-2 | 7.8e-3, 5.3e-5, 1.3e-5 | 6.5e-4, 3.2e-5, 2.9e-6 | 4.0e-4, 1.0e-4, 2.6e-5 | 1.2e-2, 3.4e-3, 1.0e-3 |
-| k = 2 rate | 4.63 | 3.91 | 1.96 | 1.81 |
-| k = 3, levels 0-1 | 1.9e-4, 7.5e-6 | 1.4e-4, 5.0e-6 | 7.2e-5, 2.3e-6 | 4.5e-4, 5.0e-5 |
-| k = 3 rate | 4.70 | 4.77 | 4.96 | 3.17 |
+| | dV'/dpsi | dL/dpsi | dR/dpsi | dZ/dpsi | dB/dpsi |
+|---|---|---|---|---|---|
+| k = 1, levels 0-3 | 7.5e-2, 2.0e-2, 1.5e-2, 3.8e-3 | 9.0e-3, 2.3e-3, 2.8e-4, 3.7e-5 | 2.6e-3, 7.8e-4, 4.6e-4, 2.1e-5 | 7.1e-3, 1.8e-3, 3.3e-4, 4.6e-5 | 1.2, 6.0e-1, 3.0e-1, 1.5e-1 |
+| k = 1 rate | 1.44 | 2.64 | 2.33 | 2.43 | 0.99 |
+| k = 2, levels 0-2 | 7.8e-3, 5.3e-5, 1.3e-5 | 6.5e-4, 3.2e-5, 2.9e-6 | 1.4e-4, 9.6e-6, 8.9e-7 | 4.1e-4, 1.8e-5, 2.0e-6 | 1.2e-2, 3.3e-3, 9.9e-4 |
+| k = 2 rate | 4.63 | 3.91 | 3.63 | 3.84 | 1.81 |
+| k = 3, levels 0-1 | 1.9e-4, 7.5e-6 | 1.4e-4, 5.0e-6 | 3.3e-5, 1.4e-6 | 9.1e-5, 3.3e-6 | 4.5e-4, 5.0e-5 |
+| k = 3 rate | 4.70 | 4.77 | 4.54 | 4.79 | 3.17 |
 
-Asserted at k + 1 - 0.3 for dL/dpsi and k - 0.3 for the others: V'' reads
-X_psi-psi; dZ/dV at fixed s is c t_Z, c the tangential motion that
-integrates the band's curvature along the line, which dR/dV (a n_R where
-the lines run along z) does not see; dB/dV reads q_h's gradient. dB/dV's
-k = 2 rate, 1.81, clears 1.7 by 0.11.
+Asserted at k + 1 - 0.3 for dL/dpsi, dR/dpsi and dZ/dpsi, and k - 0.3 for
+dV'/dpsi, which reads X_psi-psi, and dB/dpsi, which reads q_h's gradient.
+dB/dpsi's k = 2 rate, 1.81, clears 1.7 by 0.11.
 
 **4. GF1 at k = 3, the adapter's session** (`PythonMantaAdapter`, three
 lines at x = 0.23, 0.51, 0.77 with neighbours at x -+ h/2, h, 2h, 4h,
-h = 1e-3, one band; each slot against its served value's Richardson
-difference, relative to the slot's largest value over the three lines):
+h = 1e-3, one band; each slot against its served value's central
+differences, the kind's worst relative to the slot's largest value):
 
-| | central differences at h/2, h, 2h, 4h | Richardson |
-|---|---|---|
-| dVprime_dx | 3.4e-7, 1.4e-6, 5.4e-6, 2.2e-5 | inside the spread |
-| dL_par_*_dx | 6.2e-8, 2.5e-7, 9.9e-7, 4.0e-6 | inside the spread |
-| dR_j_dx | 6.0e-5, 6.0e-5, 5.8e-5, 5.0e-5 | 6.0e-5, a floor |
-| dB_j_dx | 6.8e-3, 6.8e-3, 6.8e-3, 6.8e-3 | 6.8e-3, a floor |
+| | h/2, h, 2h, 4h |
+|---|---|
+| dVprime_dx | 3.4e-7, 1.4e-6, 5.4e-6, 2.2e-5 |
+| dL_par_*_dx | 6.2e-8, 2.5e-7, 9.9e-7, 4.0e-6 |
+| dR_j_dx | 1.7e-7, 6.6e-7, 2.7e-6, 1.1e-5 |
+| dB_j_dx | 5.8e-7, 8.0e-4, 2.2e-3, 2.7e-3 |
 
-Against each line's own scale (`lines()`'s dR_dV, dZ_dV, dB_dV times
-V' dpsi/dx, at x = 0.23): R misses by up to 6.0e-5, worst at the midplane,
-Z by 6.7e-3, rising linearly from 0 at the midplane to the throats, and B by
-4.8e-4, worst at s = -+0.7 where B climbs to the throats. The normal part
-a = 1/( R | B | ) from q~ and the band's | grad psi~ | part by 6e-5; the
-tangential part c, pinned on the fitted ends, by 7e-3 of dZ's scale. So
-q~'s motion is not the served R_j's and B_j's x-derivative to MEQ's target
-on GF1, and route A's phi_X and n_X, which read the same dR/dV, carry the
-6e-5 (`TODO`, *MaNTA's node x-derivatives are q~'s motion*).
+Each falls fourfold a halving, and every slot meets its Richardson
+extrapolation inside the ladder's spread and rounding beside MEQ's target.
+dB_j_dx's larger steps carry q~'s kinks: B_j is C0 in x where a node's
+read point crosses an element face (M-593), and a step that straddles one
+misses by the jump in slope, which the spread carries. The control: read
+through q~'s motion (fieldDRdV(), dR/dV's), dR_j_dx sits 6.0e-5 and dZ_j
+6.7e-3 from the served values' derivatives at every h.
 
 ### M-606
 

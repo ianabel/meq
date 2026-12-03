@@ -21,15 +21,18 @@
  *                   inner label's line's, the caps int_0^R R^2 g'( R ) dR on a
  *                   polygon end z = g( R ), zero on a plane;
  *   dR/dV at s      ( R_psi + R_sigma dsigma/dpsi|_s )/V', sigma_0's motion
- *                   carried by dsigma/dpsi|_s; dZ/dV the same in Z;
+ *                   carried by dsigma/dpsi|_s; with a field given, q~'s
+ *                   instead (fieldDRdV(), M-591);
+ *   dX/dpsi at s    R_psi + R_sigma dsigma/dpsi|_s and its Z, the map's own,
+ *                   always: the served nodes' x-derivatives (M-605);
  *   dV'/dpsi        V''s integrand differentiated in psi under the same rule,
  *                   R_psi | D | + R sign( D ) D_psi, X_psi-psi and X_psi-sigma
  *                   the band's own: the psi-derivative of the V' served;
  *   dL/dpsi, halves int ( X_sigma . X_psi-sigma )/| X_sigma | dsigma, and each
  *                   half's L ( 1 -+ sigma_0 )/2 differentiated with sigma_0;
- *   dB/dV at s      grad| B | . ( dR/dV, dZ/dV ) from a given field and its
- *                   gradient (BandFamilyOptions::gradient), off the map's
- *                   d ln B/dpsi at fixed s otherwise;
+ *   dB/dpsi at s    grad| B | . dX/dpsi from a given field and its gradient
+ *                   (BandFamilyOptions::gradient), off the map's d ln B/dpsi
+ *                   at fixed s otherwise;
  *   R_max, R_min    along the line, by Newton on R_sigma = 0 from a sampling;
  *   the status      off B along the line, its floor the B interpolant's tail.
  *
@@ -107,8 +110,9 @@ namespace meq
 		BandFamilyField field;
 		/// The field's gradient at points, batched: with a field, what B_j's
 		/// derivative across lines reads, dB_j = grad| B | . dX_j at fixed s
-		/// (MirrorFieldLine::dBdV). Without one beside a field, dBdV is left
-		/// empty; without a field, B and its derivative are the map's.
+		/// (MirrorFieldLine::fieldPrime). Without one beside a field,
+		/// fieldPrime is left empty; without a field, B and its derivative are
+		/// the map's.
 		BandFamilyFieldGradient gradient;
 	};
 

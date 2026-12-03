@@ -189,30 +189,9 @@ Raised 2026-11-30, on manta/route-a (MANTA-EQUILIBRIUM-PLAN.md 8.5.9).
   fixed s reads d/dPsi at fixed R and dR/dx at fixed s, so their response
   needs the point reading's second derivatives -- built,
   ContentSource::readSecond(), against its ladders in ContentSourceTests --
-  and E'' of dR/dx at the nodes, which waits on the choice of the nodes'
-  motion (MaNTA's node x-derivatives, below). Accepted for now by the user
+  and E'' of the map's dR/dx at the nodes (the nodes' x-derivatives'
+  response, below). Accepted for now by the user
   (2026-11-29); owed before MaNTA reads them.
-
-================================================================================
-MaNTA's node x-derivatives are q~'s motion, not the served values' derivatives
-Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605).
-================================================================================
-
-  dR_j_dx = dR/dV V' dpsi/dx and dB_j_dx = grad| B | . ( dR, dZ ) take the
-  node's motion at fixed s from q~ (fieldDRdV(), the user's M-591 choice
-  for dR/dV), where R_j, Z_j and the line's lengths are the band's map. On
-  GF1 at k = 3 the two part by 6e-5 of dR_j_dx's scale and 6.7e-3 of dZ's,
-  the tangential part c pinned on the fitted ends and growing from the
-  midplane to the throats; dB_j_dx carries it, 4.8e-4 of its line's scale.
-  On the vacuum ladder c converges at k (dR/dV at k + 1 hides it, t_R being
-  small where the lines run along z). PythonMantaAdapter's
-  test_the_nodes_x_derivatives_are_the_lines_differenced asserts the
-  served values' derivatives at MEQ's target, and is red until it is
-  decided which motion is served: (a) q~'s, with its gap; (b) the map's
-  own, exact to the served values in double, at single's N^2
-  amplification at the band's edge lines (M-591); (c) q~'s normal part
-  and the map's tangential one. Put to the user, 2026-12-02. Route A's
-  phi_X and n_X read the same dR/dV.
 
 ================================================================================
 The response of the nodes' x-derivatives is owed
@@ -224,8 +203,9 @@ Raised 2026-12-02, on manta/second-order.
   responses (E'' of V' and the lengths, M-606, M-607) and not the nodes':
   dR_j_dx's and dB_j_dx's rows of G' dp are NaN (meq.manta.RESPONSE_OWED).
   Theirs is E'' of the nodes' motion, which waits on the choice of that
-  motion (above), and dB_j_dx's needs the field's second derivatives at the
-  nodes (GridSampler::sampleComponentHessian(), built) and the direction's
+  motion, the map's (the user's choice), and dB_j_dx's needs the field's
+  second derivatives at the nodes (GridSampler::sampleComponentHessian(),
+  ConductorField::poloidalFieldHessian(), built) and the direction's
   gradient there. Route A's dphi_j/dx and dn_j/dx responses share it.
 
 ================================================================================
@@ -240,7 +220,12 @@ Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605).
   and theLinesDerivativesAreTheServedValuesDifferenced, MirrorGeometry's
   vacuum ladder across lines, and PythonMantaAdapter's x-derivative cases.
   dV'/dpsi reads X_psi-psi, which single's node noise amplifies past
-  M-591's N^2.
+  M-591's N^2. A NAMED RISK: the nodes' dR_j_dx and dZ_j_dx (and dB_j_dx
+  through them) are the band map's own psi-derivatives (the user's choice,
+  2026-12-02), which M-591 measured amplifying the nodes' float noise by
+  about N^2 at the band's edge lines: dR/dV 3.8e-5 between single and double
+  at the midplane node of psi_N = 0.05 and 0.95, where every other slot
+  agreed to 1e-7. Expect the same of dR_j_dx there.
 
 ================================================================================
 Route A: GF1's content-driven state has a kink near its base, not located

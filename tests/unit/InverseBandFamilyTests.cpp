@@ -993,12 +993,9 @@ namespace
 		out.vPrime = line.vPrimePrime;
 		out.lower = line.lengthLowerPrime;
 		out.upper = line.lengthUpperPrime;
-		for ( std::size_t j = 0; j < line.radius.size(); ++j )
-		{
-			out.radius.push_back( line.dRdV[ j ]*line.vPrime );
-			out.z.push_back( line.dZdV[ j ]*line.vPrime );
-			out.field.push_back( line.dBdV[ j ]*line.vPrime );
-		}
+		out.radius = line.radiusPrime;
+		out.z = line.zPrime;
+		out.field = line.fieldPrime;
 		return out;
 	}
 
@@ -1095,7 +1092,7 @@ namespace
  * a step whose truncation and rounding are far below the bound: off the map
  * (no field: B = | X_sigma |/( R | D | ) and its derivative the map's), and
  * from the closed form's own field and its gradient (B and its gradient the
- * field's, the nodes' motion fieldDRdV()'s), on the symmetric ends and the
+ * field's, the nodes' motion the map's), on the symmetric ends and the
  * tilted ones whose midplane is off sigma = 0. Each kind against its largest
  * value, to the accuracy target asked of every final quantity: the band's
  * counts hold X to a hundredth of it once differentiated
@@ -1127,8 +1124,9 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAcrossLinesAreTheClosedForm )
 			std::vector<std::vector<double>> mine, theirs;
 			for ( meq::MirrorFieldLine const &line : family.lines )
 			{
-				BOOST_TEST_REQUIRE( line.dZdV.size() == nodes );
-				BOOST_TEST_REQUIRE( line.dBdV.size() == nodes );
+				BOOST_TEST_REQUIRE( line.radiusPrime.size() == nodes );
+				BOOST_TEST_REQUIRE( line.zPrime.size() == nodes );
+				BOOST_TEST_REQUIRE( line.fieldPrime.size() == nodes );
 				Differenced const d = differenced(
 					[ & ]( double psi ) { return closedForm( band, psi, family.s ); }, line.psi, 1.0e-4 );
 				mine.push_back( flat( servedAcross( line ) ) );
@@ -1157,11 +1155,10 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAcrossLinesAreTheClosedForm )
 /*
  * THEY ARE THE DERIVATIVES OF THE VALUES SERVED: each against Richardson's
  * extrapolation of the family's own values, read at shifted labels, at the
- * same s. V' and each half's length are the band's polynomial in psi read
- * exactly, so theirs are held to the ladder's spread and its rounding; off
- * the map so are R, Z and B's. From the field, R and Z's motion is the
- * field's (fieldDRdV()) and R and Z the band's, two discretisations of one
- * motion: theirs, and B's through them, to the ladder's tail tolerance.
+ * same s. Every one is the band's polynomial in psi read exactly -- V',
+ * each half's length, and R and Z at fixed s, with B's through them from the
+ * field's gradient or off the map -- so each is held to the ladder's spread
+ * and its rounding.
  */
 BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 {
@@ -1217,12 +1214,10 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 				for ( std::size_t k = 0; k < mine.size(); ++k )
 				{
 					std::size_t const kind = kindOf( k, nodes );
-					bool const exact = !field || kind < 2;
 					// The ladder's spread, and the finer rungs' rounding over the
 					// step, the kind's values' rounding (the four values'
 					// coefficients sum to 3/h at h/2).
-					double const guard = d.spread[ k ] + 16.0*eps*size[ kind ]*3.0/( 1.0e-4*span );
-					double const limit = exact ? guard : meq::bandAccuracyTarget/100.0*scale[ kind ] + guard;
+					double const limit = d.spread[ k ] + 16.0*eps*size[ kind ]*3.0/( 1.0e-4*span );
 					double const miss = std::abs( mine[ k ] - d.value[ k ] );
 					worst[ kind ] = std::max( worst[ kind ], miss/scale[ kind ] );
 					allowed[ kind ] = std::max( allowed[ kind ], limit/scale[ kind ] );

@@ -96,8 +96,11 @@ In place of the case's vacuum-field geometry, per line at `x`, SI:
 | `R_throat_lower`, `R_throat_upper`, `B_throat_lower`, `B_throat_upper` | each throat |
 | `L_par_lower`, `L_par_upper` | each half's length |
 | `R_j_<i>`, `B_j_<i>` | `i = 0 … MirrorNodeCount − 1`, each half's Chebyshev–Gauss–Lobatto nodes in `s`, the lower throat first, so `dl_j = L_half w_j` reproduces the case's `dl` |
-| `dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx` | `dV′/dx` and each half's `dL/dx`: the served values' own `x`-derivatives (the band's polynomial in `ψ` read exactly) |
-| `dR_j_dx_<i>`, `dB_j_dx_<i>` | `dR/dx` and `dB/dx` at each node at fixed `s`: the node's motion from `q̃` (`dR/dV V′ dψ/dx`), and `∇|B| ·` that motion |
+| `dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx` | `dV′/dx` and each half's `dL/dx` |
+| `dR_j_dx_<i>`, `dB_j_dx_<i>` | `dR/dx` and `dB/dx` at each node at fixed `s`: the node's motion off the band's map, and `∇|B| ·` that motion |
+
+Each is the served value's own `x`-derivative: the band's polynomial in `ψ`
+read exactly.
 
 The `x`-derivatives are served at every tier; the tier-1 response of
 `dR_j_dx_<i>` and `dB_j_dx_<i>` is not yet (section 5).

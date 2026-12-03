@@ -1300,25 +1300,28 @@ PYBIND11_MODULE( _meq, m )
 		          out[ "dR_midplane_dpsi" ] = numbers( slope, { count } );
 		          // The lines' derivatives across lines (MirrorFieldLine), each
 		          // DM1's x-derivative times dpsi/dx; the band's family fills them.
-		          std::vector<double> vPrimePrime, lowerPrime, upperPrime, dZdV, dBdV;
+		          std::vector<double> vPrimePrime, lowerPrime, upperPrime, rPrime, zPrime, bPrime;
 		          bool across = true;
 		          for ( meq::MirrorFieldLine const &line : family.lines )
 		          {
 		              vPrimePrime.push_back( line.vPrimePrime );
 		              lowerPrime.push_back( line.lengthLowerPrime );
 		              upperPrime.push_back( line.lengthUpperPrime );
-		              across = across && line.dZdV.size() == static_cast<std::size_t>( nodes )
-		                       && line.dBdV.size() == static_cast<std::size_t>( nodes );
-		              dZdV.insert( dZdV.end(), line.dZdV.begin(), line.dZdV.end() );
-		              dBdV.insert( dBdV.end(), line.dBdV.begin(), line.dBdV.end() );
+		              std::size_t const n = static_cast<std::size_t>( nodes );
+		              across = across && line.radiusPrime.size() == n && line.zPrime.size() == n
+		                       && line.fieldPrime.size() == n;
+		              rPrime.insert( rPrime.end(), line.radiusPrime.begin(), line.radiusPrime.end() );
+		              zPrime.insert( zPrime.end(), line.zPrime.begin(), line.zPrime.end() );
+		              bPrime.insert( bPrime.end(), line.fieldPrime.begin(), line.fieldPrime.end() );
 		          }
 		          if ( across )
 		          {
 		              out[ "dV_prime_dpsi" ] = numbers( vPrimePrime, { count } );
 		              out[ "dL_parallel_lower_dpsi" ] = numbers( lowerPrime, { count } );
 		              out[ "dL_parallel_upper_dpsi" ] = numbers( upperPrime, { count } );
-		              out[ "dZ_dV" ] = numbers( dZdV, { count, nodes } );
-		              out[ "dB_dV" ] = numbers( dBdV, { count, nodes } );
+		              out[ "dR_dpsi" ] = numbers( rPrime, { count, nodes } );
+		              out[ "dZ_dpsi" ] = numbers( zPrime, { count, nodes } );
+		              out[ "dB_dpsi" ] = numbers( bPrime, { count, nodes } );
 		          }
 		          return out;
 		      },
@@ -1327,8 +1330,9 @@ PYBIND11_MODULE( _meq, m )
 		      "B and dR_dV shaped (lines, s), and s; beside them dR_midplane_dpsi, "
 		      "R_midplane's psi-derivative, shaped (lines,), and the lines' other "
 		      "derivatives across lines: dV_prime_dpsi, dL_parallel_lower_dpsi and "
-		      "dL_parallel_upper_dpsi (lines,), and dZ_dV and dB_dV at fixed s, as "
-		      "dR_dV is, (lines, s). No interpolation: the lines are "
+		      "dL_parallel_upper_dpsi (lines,), and dR_dpsi, dZ_dpsi and dB_dpsi at "
+		      "fixed s, (lines, s): the served values' own psi-derivatives, the band's "
+		      "map read exactly (dR_dV is q~'s, the file's column). No interpolation: the lines are "
 		      "at the psi_n the session was given (mirror_lines), or the ones its "
 		      "first state decided. With `output`, the same at the values-only lines "
 		      "(output_lines), extracted at the same counts and never differentiated.",

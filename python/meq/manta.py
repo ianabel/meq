@@ -490,15 +490,13 @@ def _per_line(coupling, snapshot, lines, content):
     """The slots by name from the snapshot's lines and route A's outputs on
     them (Snapshot.lines() and its content lines)."""
     dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
-    # At fixed s, per unit V: d/dx = V' dpsi/dx d/dV.
-    per_v = (lines["V_prime"] * dpsi_dx)[:, None]
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
             "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_midplane_dpsi"] * dpsi_dx,
             "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,
             "dL_par_lower_dx": lines["dL_parallel_lower_dpsi"] * dpsi_dx,
             "dL_par_upper_dx": lines["dL_parallel_upper_dpsi"] * dpsi_dx,
-            "dR_j_dx": lines["dR_dV"] * per_v, "dB_j_dx": lines["dB_dV"] * per_v,
+            "dR_j_dx": lines["dR_dpsi"] * dpsi_dx, "dB_j_dx": lines["dB_dpsi"] * dpsi_dx,
             "R_throat_lower": lines["R"][:, 0], "R_throat_upper": lines["R"][:, -1],
             "B_throat_lower": lines["B"][:, 0], "B_throat_upper": lines["B"][:, -1],
             "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],

@@ -1942,7 +1942,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		for ( std::size_t j = 0; j < nodes; ++j )
 		{
 			content->read( line.radius[ j ], x, reading );
-			double const dRdX = line.dRdV[ j ]*line.vPrime*dpsiDx;
+			double const dRdX = line.radiusPrime[ j ]*dpsiDx;
 			out.phi.push_back( reading.y/meq::elementaryCharge );
 			out.phiX.push_back( ( reading.dYdPsi*dPsiDx + reading.dYdR*dRdX )/meq::elementaryCharge );
 			for ( std::size_t s = 0; s < species; ++s )
@@ -9997,7 +9997,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			// motion through dpsi/dx; not served until E'' of the nodes is.
 			std::vector<double> radiusX;
 			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
-				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.dRdV[ j ]*held.vPrime*dDPsiDx );
+				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.radiusPrime[ j ]*dDPsiDx );
 			if ( content != nullptr )
 				m.contentResponse( *content, family.lines[ k ], s.radius, radiusX, du, gaugeBasis.get(), r.gaugeCrossings,
 				                   inputs[ d ], tableOffsets, line );
@@ -10140,7 +10140,7 @@ void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::Mi
 			direction.dR = dR;
 			meq::ContentSource::SecondReading second;
 			content.readSecond( line.radius[ j ], x, direction, second );
-			double const dRX = line.dRdV[ j ]*line.vPrime*dpsiDx;
+			double const dRX = line.radiusPrime[ j ]*dpsiDx;
 			out.phiX[ j ] = ( second.dYPsi*dPsiDx + second.dYR*dRX + reading.dYdR*dRadiusX[ j ] )
 			                /meq::elementaryCharge;
 			for ( std::size_t t = 0; t < species; ++t )

@@ -285,10 +285,10 @@ namespace
 		std::vector<double> volumes;
 		double sign = 1.0;
 		/// The line's other derivatives across lines, by the same
-		/// differences: dV'/dpsi, each half's dL/dpsi, and dZ/dV and dB/dV at
-		/// fixed s.
+		/// differences, per unit psi: dV'/dpsi, each half's dL/dpsi, and R, Z
+		/// and B's at fixed s.
 		std::vector<double> vPrimePrime, lengthLowerPrime, lengthUpperPrime;
-		std::vector<std::vector<double>> dZdV, dBdV;
+		std::vector<std::vector<double>> dRdPsi, dZdPsi, dBdPsi;
 	};
 
 	ReferenceFamily referenceFamily( Reference const &reference,
@@ -306,7 +306,8 @@ namespace
 			ReferenceLine const m1 = reference.line( m.normalisedFlux - delta );
 			ReferenceLine const p2 = reference.line( m.normalisedFlux + 2.0*delta );
 			ReferenceLine const m2 = reference.line( m.normalisedFlux - 2.0*delta );
-			std::vector<double> d( family.s.size() ), dZ( family.s.size() ), dB( family.s.size() );
+			std::vector<double> d( family.s.size() ), dRp( family.s.size() ), dZ( family.s.size() ),
+			    dB( family.s.size() );
 			double const vPrime = out.sign*2.0*M_PI*line.inverseField;
 			// Richardson's extrapolation of the central differences at delta
 			// and 2 delta of psi_N, per unit psi.
@@ -318,13 +319,15 @@ namespace
 			};
 			for ( std::size_t j = 0; j < d.size(); ++j )
 			{
-				d[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.radius[ j ]; } )/vPrime;
-				dZ[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.z[ j ]; } )/vPrime;
-				dB[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.field[ j ]; } )/vPrime;
+				dRp[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.radius[ j ]; } );
+				d[ j ] = dRp[ j ]/vPrime;
+				dZ[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.z[ j ]; } );
+				dB[ j ] = across( [ j ]( ReferenceLine const &l ) { return l.field[ j ]; } );
 			}
 			out.dRdV.push_back( d );
-			out.dZdV.push_back( dZ );
-			out.dBdV.push_back( dB );
+			out.dRdPsi.push_back( dRp );
+			out.dZdPsi.push_back( dZ );
+			out.dBdPsi.push_back( dB );
 			double const sign = out.sign;
 			out.vPrimePrime.push_back( across( [ sign ]( ReferenceLine const &l ) { return sign*2.0*M_PI*l.inverseField; } ) );
 			out.lengthLowerPrime.push_back( across( []( ReferenceLine const &l ) { return l.lengthLower; } ) );
@@ -409,25 +412,22 @@ namespace
 	/*
 	 * THE LINE'S DERIVATIVES ACROSS LINES (MirrorFieldLine::vPrimePrime and
 	 * its kin, what MaNTA's mirror case reads as x-derivatives) against the
-	 * reference's differences across its own lines: V''s and each half's
-	 * length's per unit psi, and Z and B's at fixed s per unit V. dR/dV is
-	 * compare()'s. Each an RMS over the family relative to its kind's
-	 * largest reference value.
+	 * reference's differences across its own lines, every one per unit psi:
+	 * V''s, each half's length's, and R, Z and B's at fixed s, the map's. Each
+	 * an RMS over the family relative to its kind's largest reference value.
 	 *
 	 * THE ORDERS EACH IS HELD TO, k + 1 less what it differentiates beyond
-	 * the family's own slots: dL/dpsi reads X_psi-sigma, one psi-derivative
-	 * of the band as V' and dR/dV do, at k + 1; dV'/dpsi reads X_psi-psi, a
-	 * second, at k; dZ/dV at fixed s is c t_Z, c the tangential motion that
-	 * integrates the band's curvature X_sigma-sigma along the line (dR/dV is
-	 * a n_R where the line runs along z, and does not see c), at k; and dB/dV
-	 * reads q_h's gradient, at k (MEASUREMENTS.md M-605).
+	 * the family's own slots: dL/dpsi and the nodes' dR/dpsi and dZ/dpsi at
+	 * fixed s read X_psi and X_psi-sigma, one psi-derivative of the band as
+	 * V' does, at k + 1; dV'/dpsi reads X_psi-psi, a second, at k; and
+	 * dB/dpsi reads q_h's gradient, at k (MEASUREMENTS.md M-605).
 	 */
 	enum AcrossQuantity
 	{
-		VPrimePrime, LengthPrime, DZDV, DBDV, AcrossQuantities
+		VPrimePrime, LengthPrime, DRDPSI, DZDPSI, DBDPSI, AcrossQuantities
 	};
-	char const *const acrossName[ AcrossQuantities ] = { "dV'/dpsi", "dL/dpsi", "dZ/dV", "dB/dV" };
-	double const acrossOrderOffset[ AcrossQuantities ] = { 0.0, 1.0, 0.0, 0.0 };
+	char const *const acrossName[ AcrossQuantities ] = { "dV'/dpsi", "dL/dpsi", "dR/dpsi", "dZ/dpsi", "dB/dpsi" };
+	double const acrossOrderOffset[ AcrossQuantities ] = { 0.0, 1.0, 1.0, 1.0, 0.0 };
 
 	struct AcrossErrors
 	{
@@ -446,8 +446,9 @@ namespace
 			                                   std::abs( exact.lengthUpperPrime[ l ] ) } );
 			for ( std::size_t j = 0; j < family.s.size(); ++j )
 			{
-				scale[ DZDV ] = std::max( scale[ DZDV ], std::abs( exact.dZdV[ l ][ j ] ) );
-				scale[ DBDV ] = std::max( scale[ DBDV ], std::abs( exact.dBdV[ l ][ j ] ) );
+				scale[ DRDPSI ] = std::max( scale[ DRDPSI ], std::abs( exact.dRdPsi[ l ][ j ] ) );
+				scale[ DZDPSI ] = std::max( scale[ DZDPSI ], std::abs( exact.dZdPsi[ l ][ j ] ) );
+				scale[ DBDPSI ] = std::max( scale[ DBDPSI ], std::abs( exact.dBdPsi[ l ][ j ] ) );
 			}
 		}
 		auto add = [ & ]( AcrossQuantity q, double mine, double theirs )
@@ -459,15 +460,17 @@ namespace
 		for ( std::size_t l = 0; l < family.size(); ++l )
 		{
 			meq::MirrorFieldLine const &m = family.lines[ l ];
-			BOOST_TEST_REQUIRE( m.dZdV.size() == family.s.size() );
-			BOOST_TEST_REQUIRE( m.dBdV.size() == family.s.size() );
+			BOOST_TEST_REQUIRE( m.radiusPrime.size() == family.s.size() );
+			BOOST_TEST_REQUIRE( m.zPrime.size() == family.s.size() );
+			BOOST_TEST_REQUIRE( m.fieldPrime.size() == family.s.size() );
 			add( VPrimePrime, m.vPrimePrime, exact.vPrimePrime[ l ] );
 			add( LengthPrime, m.lengthLowerPrime, exact.lengthLowerPrime[ l ] );
 			add( LengthPrime, m.lengthUpperPrime, exact.lengthUpperPrime[ l ] );
 			for ( std::size_t j = 0; j < family.s.size(); ++j )
 			{
-				add( DZDV, m.dZdV[ j ], exact.dZdV[ l ][ j ] );
-				add( DBDV, m.dBdV[ j ], exact.dBdV[ l ][ j ] );
+				add( DRDPSI, m.radiusPrime[ j ], exact.dRdPsi[ l ][ j ] );
+				add( DZDPSI, m.zPrime[ j ], exact.dZdPsi[ l ][ j ] );
+				add( DBDPSI, m.fieldPrime[ j ], exact.dBdPsi[ l ][ j ] );
 			}
 		}
 		for ( int q = 0; q < AcrossQuantities; ++q )
