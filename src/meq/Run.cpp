@@ -1117,6 +1117,9 @@ struct meq::Run::Impl
 	/// psi_c cache the new one adopts.
 	std::shared_ptr<meq::EquilibriumSnapshot const> sessionWarm;
 	std::unique_ptr<mfem::GridFunction> sessionGuess;
+	/// While a resolve solves: its SessionInput::stallLimit, which a box's
+	/// solver takes (makeSolver()); zero otherwise.
+	int sessionStallLimit = 0;
 	meq::GradShafranovSolver const *cacheDonor = nullptr;
 	/*
 	 * THE SPARE SOLVER: the solver of the state before the current one, kept
@@ -2046,6 +2049,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		{
 			impl.sessionWarm.reset();
 			impl.sessionGuess.reset();
+			impl.sessionStallLimit = 0;
 			impl.cacheDonor = nullptr;
 			if ( !committed )
 				saved.swapWith( impl );
@@ -2148,6 +2152,13 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	}
 
 	sessionWarm = start;
+	if ( input.stallLimit < 0 )
+	{
+		std::fprintf( stderr, "MEQ: a resolve's stall limit is a count of crawls, 0 to run on: %d\n",
+		              input.stallLimit );
+		return ConfigurationError;
+	}
+	sessionStallLimit = input.stallLimit;
 	cacheDonor = transaction.saved.solver.get();
 	if ( solverReusable() )
 		reusable = std::move( spareSolver );
@@ -2215,6 +2226,7 @@ namespace
 		out.profiles = input.profiles;
 		out.bandProfiles = input.bandProfiles;
 		out.angularMomentum = input.angularMomentum;
+		out.stallLimit = input.stallLimit;
 		auto state = [ & ]( std::string const &slot, meq::BandProfile const &table )
 		{
 			if ( table.x.empty() || !refusal.empty() )
@@ -5039,6 +5051,7 @@ int meq::Run::Impl::setUp()
 			if ( contentSystem && contentUnknownsWarm.size() == contentSystem->size() )
 				reused->setContentUnknowns( contentUnknownsWarm );
 			reused->setPlasmaSupportFrozen( false );
+			reused->setStallLimit( config->getSource().supportIsBox() ? sessionStallLimit : crawlWarning );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
 			if ( normalised && config->getSource().plasmaCurrent() != 0.0 && profileScaleSeed )
@@ -5059,9 +5072,13 @@ int meq::Run::Impl::setUp()
 		 * rung converged in 15. runRetryRung() turns it off for itself, and a
 		 * box support has no rung (M-277), so there it stays off: the library's
 		 * own suite has bordered solves that crawl 69 steps and then converge.
+		 * A resolve that would reject a crawling answer anyway asks for its own
+		 * (SessionInput::stallLimit).
 		 */
 		if ( !config->getSource().supportIsBox() )
 			fresh->setStallLimit( crawlWarning );
+		else
+			fresh->setStallLimit( sessionStallLimit );
 		// Before any source, so before the forms can exist; a mesh reaching
 		// R < 0 is refused here with the solver's own message.
 		if ( config->getDiscretisation().tauScaling == meq::TauScalingType::Diffusion )

@@ -26,8 +26,8 @@ temperatures. Asserted:
   physics lines at the same labels, and a response there is refused;
 - MaNTA's first GF1 Solve from its initial state (mirror-manta-gf1.toml,
   manta-gf1-initial.dat) is reached by continuation from the tables, the
-  whole way in one stage crawling; a continuation that cannot step is
-  refused by name;
+  whole way in one stage stopped at its first crawl; a continuation that
+  cannot step is refused by name;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
 In this process, which imports meq first (meq/__init__.py).
@@ -623,8 +623,8 @@ MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": 
 
 def test_manta_s_first_gf1_solve_continues_from_the_tables():
     """MaNTA's first Solve on its GF1 from its initial state: the whole way
-    from the configuration's tables in one resolve crawls or is refused, so
-    the adapter continues, halving the stage that does, and reaches MaNTA's
+    from the configuration's tables in one resolve crawls, so the adapter
+    stops that stage at its first crawl, halves it, and reaches MaNTA's
     inputs themselves with no stage crawling."""
     rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
     points, weights = rows[:, 0], rows[:, 1]
@@ -644,6 +644,10 @@ def test_manta_s_first_gf1_solve_continues_from_the_tables():
         print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
         refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
         assert refused and refused[0][0] == 1.0, "the whole way in one stage was not refused"
+        # Stopped at its first crawl (Session.resolve's stall_limit), not
+        # run on to an answer it would be rejected for: the whole way
+        # converges after crawling when nothing stops it (M-604).
+        assert refused[0][1].startswith("refused or stopped at a crawl"), refused[0]
         assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
         assert answer.snapshot.longest_crawl == 0
         # Its inputs are MaNTA's own: resolved at them again from the answer,
@@ -680,8 +684,8 @@ def test_a_continuation_that_cannot_step_is_refused_by_name(coupled):
 
     stingy.session = Refusing(stingy.session)
     with pytest.raises(meq.SolveError, match=r"continuation .* stopped at lambda = 0\.0: the stage to lambda = "
-                                             r"0\.25 refused \(meq: resolve\(\) did not converge \(a stand-in\)\).*"
-                                             r"ContinuationMinimumStep = 0\.25"):
+                                             r"0\.25 refused or stopped at a crawl \(meq: resolve\(\) did not "
+                                             r"converge \(a stand-in\)\).*ContinuationMinimumStep = 0\.25"):
         stingy.continue_to(states, points, weights)
     assert [stage[0] for stage in stingy.stages] == [1.0, 0.5, 0.25]
     with pytest.raises(ValueError, match="ContinuationMinimumStep = 0.0"):

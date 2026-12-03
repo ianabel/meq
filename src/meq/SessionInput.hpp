@@ -160,6 +160,14 @@ namespace meq
 		/// omega Sum_s m_s V' < n_s R^2 > per unit x, kg m^2/s, in the
 		/// contents' layout and on their knots. Stated with the contents.
 		BandProfile angularMomentum;
+
+		/// CONSECUTIVE CRAWLS AFTER WHICH THIS RESOLVE GIVES UP
+		/// (GradShafranovSolver::setStallLimit(): a crawl is a step damped
+		/// below 1/64 of the Newton step), beside a box, whose solves
+		/// otherwise run a crawl on. Zero runs it on. A caller that would
+		/// reject a crawling answer anyway -- meq.manta's continuation --
+		/// stops the resolve at the crawl rather than waiting it out.
+		int stallLimit = 0;
 	};
 }
 
