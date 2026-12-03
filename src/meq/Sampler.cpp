@@ -1,4 +1,5 @@
 #include "Sampler.hpp"
+#include "Threading.hpp"
 
 #include "Threading.hpp"
 
@@ -449,14 +450,29 @@ namespace meq
 		buildGroups();
 
 		mfem::FiniteElementSpace const &space = *field.FESpace();
-		mfem::Array<int> vdofs;
-		mfem::DofTransformation doftrans;
-		mfem::Vector local, shape, vector;
-		mfem::DenseMatrix gradient;
-		mfem::IsoparametricTransformation transformation;
 
-		for ( int e = 0; e + 1 < static_cast<int>( groupStart.size() ); ++e )
+		/*
+		 * THE ELEMENTS' GROUPS SHARED OUT OVER THREADS, each node written by
+		 * its own element's group alone, so the bits do not move with the
+		 * thread count; scratch inside the body (Threading.hpp). Under a
+		 * Device only where the field and the mesh's nodes are unregistered
+		 * (setupLoopMayThread()). GridFunction::GetVectorValue() and
+		 * GetVectorGradient() read the space's own DofTransformation scratch,
+		 * so a node that needs either -- a non-nodal element, or one past
+		 * Gamma_h -- is read one thread at a time.
+		 */
+		mfem::GridFunction const *nodes = mesh.GetNodes();
+		bool const threaded = setupLoopMayThread( { field.GetData(), nodes != nullptr ? nodes->GetData() : nullptr } );
+		static_cast<void>( threaded );
+		int const groups = static_cast<int>( groupStart.size() ) - 1;
+		MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( threaded ) )
+		for ( int e = 0; e < groups; ++e )
 		{
+			mfem::Array<int> vdofs;
+			mfem::DofTransformation doftrans;
+			mfem::Vector local, shape, vector;
+			mfem::DenseMatrix gradient;
+			mfem::IsoparametricTransformation transformation;
 			int const from = groupStart[ static_cast<std::size_t>( e ) ];
 			int const to = groupStart[ static_cast<std::size_t>( e ) + 1 ];
 			if ( from == to )
@@ -488,6 +504,7 @@ namespace meq
 				}
 				else
 				{
+					MEQ_OMP( critical( meqSamplerSpaceScratch ) )
 					field.GetVectorValue( e, point[ at ], vector );
 					value = vector( component );
 				}
@@ -502,6 +519,7 @@ namespace meq
 						transformed = true;
 					}
 					transformation.SetIntPoint( &point[ at ] );
+					MEQ_OMP( critical( meqSamplerSpaceScratch ) )
 					field.GetVectorGradient( transformation, gradient );
 
 					// grad( i, j ) = d u_i / d x_j: COMPONENT first, DIRECTION

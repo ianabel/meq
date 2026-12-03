@@ -3519,48 +3519,59 @@ race's full re-run (M-596 is provisional).
     (0.07 s at 2.0 cores; MFEM's, so an upstream request in
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
-  - THE MIRROR FAMILY'S EXTRACTION, every Solve of a box session, three
-    serial per-line loops (M-603): GF1 three-species at k = 3, 16 cells,
-    OMP 8, 5 to 7 ms a line; 161 physics lines 0.8 to 1.5 s a Solve, and
-    MaNTA's 296 output-only lines (meq.manta's OutputPoints) another 1.5 to
-    2.2 s, beside a 0.8 to 5.5 s resolve.
-    - inverseBandFamily()'s per-line loop (InverseBandFamily.cpp): each
-      line's reading, status samples and B read in turn.
-    - Run::Impl::sampleField()'s GridSampler, one a line (and bandFamily()'s
-      residual check, another): each constructor loops over every element of
-      the mesh, where one sampler over all the lines' points would locate
-      them in one pass.
-    - Run::Impl::deliverContents(): route A's content lines, a quasineutral
-      root at every node of every line, in turn.
+  - THE CONTENT STEP'S REMAINDER ON A FINE MESH: on MaNTA's GF1 (PlasmaSize
+    0.02, k = 3, 15831 elements, M-608) "other (remainder)" is 46.2 s at
+    5.28 cores of a 64.2 s resolve, 14.9 s of it the content rows'
+    preparation and about 31 s not attributed: the entry above's 7.7 s,
+    four to six times over.
+  - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
+    7.4 cores on the same case (M-608), with postProcess. Where its cores go
+    below eight is not measured.
+  - THE BAND SOLVE'S ANSWER MOVES WITH THE THREAD COUNT, a determinism
+    defect under the serial rule's fixed-order reductions: from one state,
+    solved once and extracted at 1, 2 and 8 threads, the band's R and Z
+    differ by 8e-16, V' by up to 1.3e-14 and the content lines' n_j by up to
+    1.4e-14 (M-609). Every per-line read after the band is fixed-order, so
+    the order that moves is the band solve's own. Whether it is a threaded
+    dense LU (Eigen's GEMM), a reduction or the warm start is not measured;
+    find which, and fix the order.
+  - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
+    the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
+    ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
+    factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
+    at 5.72 (M-608). So it is the setting, not the code. What is open is
+    whether a run should set MKL's threads itself rather than inherit 1.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).
 
 
 ================================================================================
-MC-8: a resolve from the file's tables to MaNTA's GF1 state crawls and stops
-Raised 2026-12-02, on manta/adapter (MEASUREMENTS.md M-604). A defect: a crawl.
+The bordered Newton's step is not limited in the potential: owed, the proper fix
+for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
+Raised 2026-12-02, on manta/adapter; the user's option (c).
 ================================================================================
 
-  MaNTA's first coupled Solve on GF1 (two species, electrode 0.051344 m,
-  limiter 0.312874 m, its initial contents) resolves the session from the
-  file's tables to MaNTA's inputs. The bordered Newton crawls (0.18 of its
-  first residual after 9 iterations, steps cut to 1/16 to 1/1024) and stops
-  when an iterate meets 20 doubly cut elements at the outer label.
-  - The Jacobian is exact: a continuation in the inputs (lambda = 0, 0.25,
-    0.5, 0.75, 1) converges quadratically with full steps at every stage,
-    lambda = 1 included.
-  - The stall is the line search's: the full step overflows the electrons'
-    Boltzmann exponent at the outer label (357 to 1275 at the cap), and
-    halving walks a collinear crawl.
-  - The doubly cut elements are the wandering iterate's, never the root's:
-    not a mesh or [adaptivity] matter.
-  WHICH FIX is the user's choice, put to them on 2026-12-02: (a) the
-  adapter's first Solve continues from the session's opening state to
-  MaNTA's inputs; (b) the same inside Session.resolve as a retry; (c) a
-  Newton step limited in the potential, each node's exponent moving by
-  O( 1 ) at most; (d) the adapter opens its session at MaNTA's first
-  state's temperatures.
+  A resolve from the file's tables to MaNTA's GF1 state (two species,
+  electrode 0.051344 m, limiter 0.312874 m, its initial contents) crawls:
+  the full Newton step overflows the electrons' Boltzmann exponent at the
+  outer label (357 to 1275 at the cap), and Armijo halving walks a
+  collinear crawl to 0.18 of the first residual, then into doubly cut
+  elements at the outer label. The Jacobian is exact: a continuation in
+  the inputs converges quadratically with full steps at every stage.
 
-  Closes: route_a_gate.py's resolve converges from MaNTA's GF1 initial state
-  with no crawl in its step table, and a test drives the same jump.
+  meq.manta's first Solve now reaches such a state by continuation
+  (MirrorCoupling.continue_to(), the user's option (a)): a workaround in
+  the adapter, outside the solver, and an outer loop of resolves.
+
+  WHAT IS OWED. The step limited inside the one Newton loop, the way
+  device simulators limit a Boltzmann update: each node's exponent moved
+  by O( 1 ) at most a step, so a step that would overflow is shortened in
+  the potential before the line search sees it. Measured on GF1 against
+  MaNTA's initial state (tests/data/mirror-manta-gf1.toml,
+  manta-gf1-initial.dat): the resolve from the tables converges in one
+  Newton loop with no crawl, and the content-driven GF1 cases' steps and
+  rates unchanged.
+
+  Closes: that resolve converges with no crawl in its step table, and the
+  adapter's continuation takes one stage on it.

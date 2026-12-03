@@ -378,71 +378,46 @@ namespace meq
 		 * | B | from the field's gradient: the served B_j's own derivative. A
 		 * throat's B is three points' quadratic extrapolation from inside the
 		 * end, at fixed sigma, so its derivative is the same extrapolation of
-		 * grad| B | . X_psi at each of the three. One gradient call a line, at
-		 * the nodes' read points.
+		 * grad| B | . X_psi at each of the three. The gradient is read once for
+		 * every line's nodes (inverseBandFamily()'s second pass), @a nodePoints
+		 * naming each node's read points, a throat's three in turn.
 		 */
-		void fieldDerivative( BandFamilyFieldGradient const &gradient, std::vector<double> const &readRadius,
-		                      std::vector<double> const &readZ, std::vector<double> const &readBR,
-		                      std::vector<double> const &readBZ, std::vector<std::size_t> const &pointOf,
-		                      Line const &line, MirrorFieldLine &out )
+		void fieldDerivative( std::vector<std::size_t> const &nodePoints, std::vector<double> const &readBR,
+		                      std::vector<double> const &readBZ, std::vector<double> const &bRR,
+		                      std::vector<double> const &bRZ, std::vector<double> const &bZR,
+		                      std::vector<double> const &bZZ, Line const &line, MirrorFieldLine &out )
 		{
-			std::size_t const nodes = out.radius.size();
-			std::vector<std::size_t> first( nodes ), at;
-			std::vector<double> radius, z;
-			for ( std::size_t j = 0; j < nodes; ++j )
-			{
-				first[ j ] = at.size();
-				std::size_t const count = j == 0 || j + 1 == nodes ? 3 : 1;
-				for ( std::size_t k = 0; k < count; ++k )
-				{
-					std::size_t const p = pointOf[ 3 + j ] + k;
-					at.push_back( p );
-					radius.push_back( readRadius[ p ] );
-					z.push_back( readZ[ p ] );
-				}
-			}
-			std::vector<double> bRR, bRZ, bZR, bZZ;
-			gradient( radius, z, bRR, bRZ, bZR, bZZ );
-			for ( std::vector<double> const *v : { &bRR, &bRZ, &bZR, &bZZ } )
-				if ( v->size() != radius.size() )
-					throw std::invalid_argument( "meq::inverseBandFamily: the field's gradient gave "
-					                             + std::to_string( v->size() ) + " values for "
-					                             + std::to_string( radius.size() ) + " points" );
-			// grad| B | at each read point, then each node's; every point and
-			// node writes its own entries, so the bits do not move with the
-			// threads. The family is host work (InverseBand.hpp): no device route.
-			std::size_t const points = radius.size();
+			std::size_t const nodes = out.radius.size(), points = nodePoints.size();
 			std::vector<double> gR( points ), gZ( points );
-			#pragma omp parallel for schedule( static )
 			for ( std::size_t q = 0; q < points; ++q )
 			{
-				double const bR = readBR[ at[ q ] ], bZ = readBZ[ at[ q ] ], b = std::hypot( bR, bZ );
+				double const bR = readBR[ nodePoints[ q ] ], bZ = readBZ[ nodePoints[ q ] ], b = std::hypot( bR, bZ );
 				gR[ q ] = ( bR*bRR[ q ] + bZ*bZR[ q ] )/b;
 				gZ[ q ] = ( bR*bRZ[ q ] + bZ*bZZ[ q ] )/b;
-			}
-			for ( std::size_t q = 0; q < points; ++q )
 				if ( !( std::isfinite( gR[ q ] ) && std::isfinite( gZ[ q ] ) ) )
-					throw std::runtime_error( "meq::inverseBandFamily: the field's gradient is not finite at ( "
-					                          + std::to_string( radius[ q ] ) + ", " + std::to_string( z[ q ] )
-					                          + " ), on the line at psi_N = " + std::to_string( out.normalisedFlux ) );
+					throw std::runtime_error( "meq::inverseBandFamily: the field's gradient is not finite on the line "
+					                          "at psi_N = " + std::to_string( out.normalisedFlux ) );
+			}
 			out.fieldPrime.resize( nodes );
-			#pragma omp parallel for schedule( static )
+			std::size_t q = 0;
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				if ( j == 0 || j + 1 == nodes )
 				{
 					double const end = j == 0 ? -1.0 : 1.0, weight[ 3 ] = { 3.0, -3.0, 1.0 };
 					double sum = 0.0;
-					for ( int k = 0; k < 3; ++k )
+					for ( int k = 0; k < 3; ++k, ++q )
 					{
 						double const sigma = throatPoint( k + 1, end );
-						std::size_t const q = first[ j ] + static_cast<std::size_t>( k );
 						sum += weight[ k ]*( gR[ q ]*line.at( line.rp, sigma ) + gZ[ q ]*line.at( line.zp, sigma ) );
 					}
 					out.fieldPrime[ j ] = sum;
 				}
 				else
-					out.fieldPrime[ j ] = gR[ first[ j ] ]*out.radiusPrime[ j ] + gZ[ first[ j ] ]*out.zPrime[ j ];
+				{
+					out.fieldPrime[ j ] = gR[ q ]*out.radiusPrime[ j ] + gZ[ q ]*out.zPrime[ j ];
+					++q;
+				}
 			}
 		}
 
@@ -456,8 +431,6 @@ namespace meq
 		{
 			std::size_t const nodes = nodeSigma.size();
 			out.fieldPrime.resize( nodes );
-			// Each node writes its own entry: threaded, bit for bit at any count.
-			#pragma omp parallel for schedule( static )
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				double const sigma = nodeSigma[ j ];
@@ -638,253 +611,385 @@ namespace meq
 		                                    : polygonEnd( ends.lowerRadius, ends.lowerZ ),
 		                        ends.smooth ? splineEnd( ends.upperRadius, ends.upperZ )
 		                                    : polygonEnd( ends.upperRadius, ends.upperZ ) };
-		for ( double const psiN : labels )
+		/*
+		 * THREE PASSES, THE LINES SHARED OUT OVER THREADS IN THE FIRST AND THE
+		 * LAST, AND THE FIELD READ ONCE FOR EVERY LINE BETWEEN THEM: each
+		 * line's reading and the points B is read at; then B at all of them
+		 * in one call, so a sampler locates every line's points in one pass
+		 * over the mesh rather than one pass a line (MEASUREMENTS.md M-609);
+		 * then each line's slots from its own points. A point's B is its
+		 * own -- the first element containing it, whatever else is asked --
+		 * so the batch gives each line the bits its own call did. Every line
+		 * writes its own entry and nothing else; the first line to fail, in
+		 * label order, is the one reported, as when they ran in turn.
+		 */
+		struct Pending
 		{
-			double const psi = psiInner + psiN*( psiBoundary - psiInner );
-			Reading const reading = read( data, psi, psiN, sign, ends );
-			Line const &line = reading.line;
-			double const s0 = reading.sigmaMidplane;
-
+			Reading reading;
 			MirrorFieldLine out;
-			out.psi = psi;
-			out.normalisedFlux = psiN;
-			out.rMidplane = reading.rMidplane;
-			out.vPrime = reading.vPrime;
-			out.volume = reading.rawVolume - innerVolumeOffset;
-			out.length = reading.length;
-			out.lengthLower = reading.length*( s0 + 1.0 )/2.0;
-			out.lengthUpper = reading.length*( 1.0 - s0 )/2.0;
-			out.modes = domainNodes;
-
-			// A dense sampling of each domain: R's extremes and B's shape.
-			std::vector<double> samples;
-			{
-				std::vector<double> bounds{ -1.0 };
-				for ( std::size_t left : band.sigmaAxis.interfaces )
-					bounds.push_back( band.sigmaAxis.nodes[ left ] );
-				bounds.push_back( 1.0 );
-				std::size_t const per = 8*domainNodes;
-				for ( std::size_t d = 0; d + 1 < bounds.size(); ++d )
-					for ( std::size_t k = 0; k <= per; ++k )
-						samples.push_back( bounds[ d ] + ( bounds[ d + 1 ] - bounds[ d ] )*static_cast<double>( k )
-						                                   /static_cast<double>( per ) );
-			}
-			auto extreme = [ & ]( bool largest )
-			{
-				double bestSigma = samples.front(), best = line.at( line.r, bestSigma );
-				for ( double sigma : samples )
-				{
-					double const r = line.at( line.r, sigma );
-					if ( largest ? r > best : r < best )
-					{
-						best = r;
-						bestSigma = sigma;
-					}
-				}
-				double sigma = bestSigma;
-				for ( int iteration = 0; iteration < 30; ++iteration )
-				{
-					double const rss = line.at( line.rss, sigma );
-					if ( !( rss != 0.0 ) )
-						break;
-					double const next = sigma - line.at( line.rs, sigma )/rss;
-					if ( !( next > -1.0 && next < 1.0 ) )
-						break;
-					double const moved = std::abs( next - sigma );
-					sigma = next;
-					if ( moved <= 4.0*std::numeric_limits<double>::epsilon() )
-						break;
-				}
-				double const r = line.at( line.r, sigma );
-				return largest ? std::max( best, r ) : std::min( best, r );
-			};
-			out.rMax = extreme( true );
-			out.rMin = extreme( false );
-
-			// The nodes' sigma.
-			std::vector<double> nodeSigma, nodeSigmaPrime;
-			nodeSigmas( s0, family.s, nodeSigma, nodeSigmaPrime );
-			for ( double &prime : nodeSigmaPrime )
-				prime *= reading.sigmaMidplanePrime;
-
-			/*
-			 * EVERY B THE LINE IS READ FOR, AT ONCE: the midplane, the two
-			 * throats, the nodes, the band's own sigma nodes (the status's
-			 * floor) and the dense samples (the status). From the solved
-			 * field at the line's points where one is given, off the map
-			 * otherwise.
-			 */
-			std::vector<double> sigmas{ s0, -1.0, 1.0 };
-			sigmas.insert( sigmas.end(), nodeSigma.begin(), nodeSigma.end() );
-			std::size_t const bandAt = sigmas.size();
-			sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
-			std::size_t const samplesAt = sigmas.size();
-			sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
-			// dR/dV's quadrature along the line, Gauss on each interval
-			// between consecutive nodes (fieldDRdV below).
-			// Split at the band's sigma interfaces, where X_sigma-sigma jumps.
-			std::size_t const quadratureAt = sigmas.size();
+			std::vector<double> samples, nodeSigma, nodeSigmaPrime, sigmas;
+			std::size_t bandAt = 0, samplesAt = 0, quadratureAt = 0;
 			Quadrature quadrature;
-			if ( options.field )
+			std::vector<double> radius, z, bR, bZ;
+			/// Where the nodes are read among radius and z, a throat's three
+			/// in turn, and the field's gradient there: B_j's derivative
+			/// across lines.
+			std::vector<std::size_t> nodePoints;
+			std::vector<double> gRR, gRZ, gZR, gZZ;
+		};
+		std::size_t const count = labels.size();
+		std::vector<Pending> pending( count );
+		std::vector<std::exception_ptr> failed( count );
+		auto const rethrowFirst = [ & ]()
+		{
+			for ( std::exception_ptr const &failure : failed )
+				if ( failure )
+					std::rethrow_exception( failure );
+		};
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 1 )
+#endif
+		for ( std::size_t index = 0; index < count; ++index )
+		{
+			double const psiN = labels[ index ];
+			try
 			{
-				quadrature = alongTheLine( nodeSigma, band.sigmaAxis );
-				sigmas.insert( sigmas.end(), quadrature.sigma.begin(), quadrature.sigma.end() );
-			}
-			std::vector<double> fieldAt( sigmas.size() );
-			// The field's read points, kept for its gradient at the nodes:
-			// sigma m's first point is pointOf[ m ], a throat's three in turn.
-			std::vector<double> readRadius, readZ, readBR, readBZ;
-			std::vector<std::size_t> pointOf( sigmas.size(), 0 );
-			if ( options.field )
-			{
+				double const psi = psiInner + psiN*( psiBoundary - psiInner );
+				Pending &p = pending[ index ];
+				p.reading = read( data, psi, psiN, sign, ends );
+				Reading const &reading = p.reading;
+				Line const &line = reading.line;
+				double const s0 = reading.sigmaMidplane;
+
+				MirrorFieldLine &out = p.out;
+				out.psi = psi;
+				out.normalisedFlux = psiN;
+				out.rMidplane = reading.rMidplane;
+				out.vPrime = reading.vPrime;
+				out.volume = reading.rawVolume - innerVolumeOffset;
+				out.length = reading.length;
+				out.lengthLower = reading.length*( s0 + 1.0 )/2.0;
+				out.lengthUpper = reading.length*( 1.0 - s0 )/2.0;
+				out.modes = domainNodes;
+
+				// A dense sampling of each domain: R's extremes and B's shape.
+				std::vector<double> &samples = p.samples;
+				{
+					std::vector<double> bounds{ -1.0 };
+					for ( std::size_t left : band.sigmaAxis.interfaces )
+						bounds.push_back( band.sigmaAxis.nodes[ left ] );
+					bounds.push_back( 1.0 );
+					std::size_t const per = 8*domainNodes;
+					for ( std::size_t d = 0; d + 1 < bounds.size(); ++d )
+						for ( std::size_t k = 0; k <= per; ++k )
+							samples.push_back( bounds[ d ] + ( bounds[ d + 1 ] - bounds[ d ] )*static_cast<double>( k )
+							                                   /static_cast<double>( per ) );
+				}
+				auto extreme = [ & ]( bool largest )
+				{
+					double bestSigma = samples.front(), best = line.at( line.r, bestSigma );
+					for ( double sigma : samples )
+					{
+						double const r = line.at( line.r, sigma );
+						if ( largest ? r > best : r < best )
+						{
+							best = r;
+							bestSigma = sigma;
+						}
+					}
+					double sigma = bestSigma;
+					for ( int iteration = 0; iteration < 30; ++iteration )
+					{
+						double const rss = line.at( line.rss, sigma );
+						if ( !( rss != 0.0 ) )
+							break;
+						double const next = sigma - line.at( line.rs, sigma )/rss;
+						if ( !( next > -1.0 && next < 1.0 ) )
+							break;
+						double const moved = std::abs( next - sigma );
+						sigma = next;
+						if ( moved <= 4.0*std::numeric_limits<double>::epsilon() )
+							break;
+					}
+					double const r = line.at( line.r, sigma );
+					return largest ? std::max( best, r ) : std::min( best, r );
+				};
+				out.rMax = extreme( true );
+				out.rMin = extreme( false );
+
+				// The nodes' sigma.
+				std::vector<double> &nodeSigma = p.nodeSigma, &nodeSigmaPrime = p.nodeSigmaPrime;
+				nodeSigmas( s0, family.s, nodeSigma, nodeSigmaPrime );
+				for ( double &prime : nodeSigmaPrime )
+					prime *= reading.sigmaMidplanePrime;
+
 				/*
-				 * THE THROATS FROM INSIDE THE BOX. A line's ends lie on the
-				 * box's ends, which on a fitted mesh are element faces, and
-				 * q_h is two-valued there: the sampler takes whichever
-				 * element it locates the point in. Beyond the end, outside
-				 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
-				 * 4.8 on the support's side (MEASUREMENTS.md M-589), and
-				 * the band lies on that side. So a point at sigma = -+1 is
-				 * read by quadratic extrapolation from three points inside,
-				 * at 1, 2 and 3 times throatStep of sigma: in the element on
-				 * the support's side, O( throatStep^3 ) from the end, and a
-				 * distance a single build's coordinates resolve -- a nudge
-				 * of 1e-9, under float's resolution of z, located on the
-				 * face again.
+				 * EVERY B THE LINE IS READ FOR, AT ONCE: the midplane, the two
+				 * throats, the nodes, the band's own sigma nodes (the status's
+				 * floor) and the dense samples (the status). From the solved
+				 * field at the line's points where one is given, off the map
+				 * otherwise.
 				 */
-				std::vector<double> &radius = readRadius, &z = readZ, &bR = readBR, &bZ = readBZ;
-				// An end to round-off: a node's s = -+1 maps to sigma within an ulp.
-				auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
-				for ( std::size_t m = 0; m < sigmas.size(); ++m )
+				std::vector<double> &sigmas = p.sigmas;
+				sigmas = { s0, -1.0, 1.0 };
+				sigmas.insert( sigmas.end(), nodeSigma.begin(), nodeSigma.end() );
+				p.bandAt = sigmas.size();
+				sigmas.insert( sigmas.end(), band.sigmaAxis.nodes.begin(), band.sigmaAxis.nodes.end() );
+				p.samplesAt = sigmas.size();
+				sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
+				// dR/dV's quadrature along the line, Gauss on each interval
+				// between consecutive nodes (fieldDRdV below).
+				// Split at the band's sigma interfaces, where X_sigma-sigma jumps.
+				p.quadratureAt = sigmas.size();
+				Quadrature &quadrature = p.quadrature;
+				if ( options.field )
 				{
-					pointOf[ m ] = radius.size();
-					if ( !atEnd( m ) )
+					quadrature = alongTheLine( nodeSigma, band.sigmaAxis );
+					sigmas.insert( sigmas.end(), quadrature.sigma.begin(), quadrature.sigma.end() );
+				}
+				if ( options.field )
+				{
+					/*
+					 * THE THROATS FROM INSIDE THE BOX. A line's ends lie on the
+					 * box's ends, which on a fitted mesh are element faces, and
+					 * q_h is two-valued there: the sampler takes whichever
+					 * element it locates the point in. Beyond the end, outside
+					 * the support, q_h converges at 1.3 to 2.7 against 3.5 to
+					 * 4.8 on the support's side (MEASUREMENTS.md M-589), and
+					 * the band lies on that side. So a point at sigma = -+1 is
+					 * read by quadratic extrapolation from three points inside,
+					 * at 1, 2 and 3 times throatStep of sigma: in the element on
+					 * the support's side, O( throatStep^3 ) from the end, and a
+					 * distance a single build's coordinates resolve -- a nudge
+					 * of 1e-9, under float's resolution of z, located on the
+					 * face again.
+					 */
+					std::vector<double> &radius = p.radius, &z = p.z;
+					// An end to round-off: a node's s = -+1 maps to sigma within an ulp.
+					auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
+					for ( std::size_t m = 0; m < sigmas.size(); ++m )
 					{
-						radius.push_back( line.at( line.r, sigmas[ m ] ) );
-						z.push_back( line.at( line.z, sigmas[ m ] ) );
-						continue;
-					}
-					for ( int k = 1; k <= 3; ++k )
-					{
-						double const at = throatPoint( k, sigmas[ m ] );
-						radius.push_back( line.at( line.r, at ) );
-						z.push_back( line.at( line.z, at ) );
+						if ( m >= 3 && m < 3 + nodes )
+							for ( std::size_t k = 0; k < ( atEnd( m ) ? 3u : 1u ); ++k )
+								p.nodePoints.push_back( radius.size() + k );
+						if ( !atEnd( m ) )
+						{
+							radius.push_back( line.at( line.r, sigmas[ m ] ) );
+							z.push_back( line.at( line.z, sigmas[ m ] ) );
+							continue;
+						}
+						for ( int k = 1; k <= 3; ++k )
+						{
+							double const at = throatPoint( k, sigmas[ m ] );
+							radius.push_back( line.at( line.r, at ) );
+							z.push_back( line.at( line.z, at ) );
+						}
 					}
 				}
-				options.field( radius, z, bR, bZ );
-				if ( bR.size() != radius.size() || bZ.size() != radius.size() )
-					throw std::invalid_argument( "meq::inverseBandFamily: the field gave " + std::to_string( bR.size() )
-					                             + " values for " + std::to_string( radius.size() ) + " points" );
-				std::size_t at = 0;
-				for ( std::size_t m = 0; m < sigmas.size(); ++m )
-				{
-					auto magnitude = [ & ]( std::size_t i )
-					{
-						double const b = std::hypot( bR[ i ], bZ[ i ] );
-						if ( !std::isfinite( b ) )
-							throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
-							                          + std::to_string( radius[ i ] ) + ", " + std::to_string( z[ i ] )
-							                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
-						return b;
-					};
-					if ( !atEnd( m ) )
-						fieldAt[ m ] = magnitude( at++ );
-					else
-					{
-						fieldAt[ m ] = 3.0*magnitude( at ) - 3.0*magnitude( at + 1 ) + magnitude( at + 2 );
-						at += 3;
-					}
-				}
 			}
-			else
-				for ( std::size_t m = 0; m < sigmas.size(); ++m )
-					fieldAt[ m ] = line.field( sigmas[ m ] );
-
-			out.bMidplane = fieldAt[ 0 ];
-			out.rMidplanePrime = reading.rMidplanePrime;
-			if ( options.field )
+			catch ( ... )
 			{
-				double orientation = 0.0;
-				out.rMidplanePrime = midplaneSlope( line, s0, fieldAt[ 0 ], orientation );
+				failed[ index ] = std::current_exception();
 			}
-			out.bThroatLower = fieldAt[ 1 ];
-			out.bThroatUpper = fieldAt[ 2 ];
-			out.ratioLower = out.bThroatLower/out.bMidplane;
-			out.ratioUpper = out.bThroatUpper/out.bMidplane;
-
-			// The nodes.
-			out.radius.resize( nodes );
-			out.z.resize( nodes );
-			out.field.resize( nodes );
-			out.dRdV.resize( nodes );
-			out.radiusPrime.resize( nodes );
-			out.zPrime.resize( nodes );
-			for ( std::size_t j = 0; j < nodes; ++j )
-			{
-				double const sigma = nodeSigma[ j ];
-				out.radius[ j ] = line.at( line.r, sigma );
-				out.z[ j ] = line.at( line.z, sigma );
-				out.field[ j ] = fieldAt[ 3 + j ];
-				out.radiusPrime[ j ] = line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ];
-				out.zPrime[ j ] = line.at( line.zp, sigma ) + line.at( line.zs, sigma )*nodeSigmaPrime[ j ];
-				out.dRdV[ j ] = out.radiusPrime[ j ]/out.vPrime;
-			}
-			if ( options.field )
-				fieldDRdV( line, s0, nodeSigma, family.s, fieldAt, quadratureAt, quadrature, endsOf, out );
-
-			/*
-			 * THE LINE'S DERIVATIVES ACROSS LINES, per unit psi: V''s and each
-			 * half's length, L_lower = L ( 1 + sigma_0 )/2 and L_upper =
-			 * L ( 1 - sigma_0 )/2, sigma being arc length's; and B_j's at fixed
-			 * s (nodeDerivatives()).
-			 */
-			out.vPrimePrime = reading.vPrimePrime;
-			out.lengthLowerPrime = reading.lengthPrime*( 1.0 + s0 )/2.0 + reading.length*reading.sigmaMidplanePrime/2.0;
-			out.lengthUpperPrime = reading.lengthPrime*( 1.0 - s0 )/2.0 - reading.length*reading.sigmaMidplanePrime/2.0;
-			if ( !options.field )
-				mapFieldDerivative( line, nodeSigma, nodeSigmaPrime, out );
-			else if ( options.gradient )
-				fieldDerivative( options.gradient, readRadius, readZ, readBR, readBZ, pointOf, line, out );
-
-			// THE STATUS, off B along the line; its floor the tail of B's
-			// interpolant at the band's nodes, domain by domain.
-			double residual = 0.0;
-			{
-				std::size_t first = 0;
-				std::vector<std::size_t> lasts = band.sigmaAxis.interfaces;
-				lasts.push_back( band.sigmaAxis.size() - 1 );
-				for ( std::size_t last : lasts )
-				{
-					std::vector<double> const b( fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + first ),
-					                             fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + last + 1 ) );
-					std::vector<double> const c = chebyshevCoefficients( b );
-					residual = std::max( residual, std::abs( c.back() ) );
-					first = last + 1;
-				}
-			}
-			out.fieldFitResidual = residual;
-			out.statusTolerance = std::max( options.statusTolerance, residual/out.bMidplane );
-			double const below = 1.0 - out.statusTolerance;
-			double least = std::min( { out.bThroatLower, out.bThroatUpper, out.bMidplane } );
-			double mostLower = std::max( out.bThroatLower, out.bMidplane );
-			double mostUpper = std::max( out.bThroatUpper, out.bMidplane );
-			for ( std::size_t k = 0; k < samples.size(); ++k )
-			{
-				double const sigma = samples[ k ];
-				double const b = fieldAt[ samplesAt + k ];
-				least = std::min( least, b );
-				if ( sigma <= s0 )
-					mostLower = std::max( mostLower, b );
-				else
-					mostUpper = std::max( mostUpper, b );
-			}
-			out.status = 0;
-			if ( least < below*out.bMidplane )
-				out.status |= MirrorMinimumOffMidplane;
-			if ( out.bThroatLower < below*mostLower || out.bThroatUpper < below*mostUpper )
-				out.status |= MirrorMaximumOffThroat;
-			family.lines.push_back( std::move( out ) );
 		}
+		rethrowFirst();
+
+		// B AT EVERY LINE'S POINTS, in one call, in label order.
+		if ( options.field )
+		{
+			std::vector<double> radius, z, bR, bZ;
+			for ( Pending const &p : pending )
+			{
+				radius.insert( radius.end(), p.radius.begin(), p.radius.end() );
+				z.insert( z.end(), p.z.begin(), p.z.end() );
+			}
+			options.field( radius, z, bR, bZ );
+			if ( bR.size() != radius.size() || bZ.size() != radius.size() )
+				throw std::invalid_argument( "meq::inverseBandFamily: the field gave " + std::to_string( bR.size() )
+				                             + " values for " + std::to_string( radius.size() ) + " points" );
+			std::size_t first = 0;
+			for ( Pending &p : pending )
+			{
+				auto const from = bR.begin() + static_cast<std::ptrdiff_t>( first );
+				auto const fromZ = bZ.begin() + static_cast<std::ptrdiff_t>( first );
+				std::ptrdiff_t const size = static_cast<std::ptrdiff_t>( p.radius.size() );
+				p.bR.assign( from, from + size );
+				p.bZ.assign( fromZ, fromZ + size );
+				first += p.radius.size();
+			}
+			// ITS GRADIENT AT EVERY LINE'S NODES, in one call, in label order:
+			// what B_j's derivative across lines reads.
+			if ( options.gradient )
+			{
+				std::vector<double> nodeRadius, nodeZ, gRR, gRZ, gZR, gZZ;
+				for ( Pending const &p : pending )
+					for ( std::size_t i : p.nodePoints )
+					{
+						nodeRadius.push_back( p.radius[ i ] );
+						nodeZ.push_back( p.z[ i ] );
+					}
+				options.gradient( nodeRadius, nodeZ, gRR, gRZ, gZR, gZZ );
+				for ( std::vector<double> const *v : { &gRR, &gRZ, &gZR, &gZZ } )
+					if ( v->size() != nodeRadius.size() )
+						throw std::invalid_argument( "meq::inverseBandFamily: the field's gradient gave "
+						                             + std::to_string( v->size() ) + " values for "
+						                             + std::to_string( nodeRadius.size() ) + " points" );
+				std::size_t from = 0;
+				for ( Pending &p : pending )
+				{
+					auto const begin = static_cast<std::ptrdiff_t>( from );
+					auto const end = begin + static_cast<std::ptrdiff_t>( p.nodePoints.size() );
+					p.gRR.assign( gRR.begin() + begin, gRR.begin() + end );
+					p.gRZ.assign( gRZ.begin() + begin, gRZ.begin() + end );
+					p.gZR.assign( gZR.begin() + begin, gZR.begin() + end );
+					p.gZZ.assign( gZZ.begin() + begin, gZZ.begin() + end );
+					from += p.nodePoints.size();
+				}
+			}
+		}
+
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 1 )
+#endif
+		for ( std::size_t index = 0; index < count; ++index )
+		{
+			try
+			{
+				Pending &p = pending[ index ];
+				double const psiN = p.out.normalisedFlux;
+				Reading const &reading = p.reading;
+				Line const &line = reading.line;
+				double const s0 = reading.sigmaMidplane;
+				MirrorFieldLine &out = p.out;
+				std::vector<double> const &samples = p.samples, &nodeSigma = p.nodeSigma,
+				                          &nodeSigmaPrime = p.nodeSigmaPrime, &sigmas = p.sigmas;
+				std::size_t const bandAt = p.bandAt, samplesAt = p.samplesAt, quadratureAt = p.quadratureAt;
+				Quadrature const &quadrature = p.quadrature;
+				std::vector<double> fieldAt( sigmas.size() );
+				if ( options.field )
+				{
+					std::vector<double> const &radius = p.radius, &z = p.z, &bR = p.bR, &bZ = p.bZ;
+					auto atEnd = [ & ]( std::size_t m ) { return std::abs( sigmas[ m ] ) >= 1.0 - 1.0e-12; };
+					std::size_t at = 0;
+					for ( std::size_t m = 0; m < sigmas.size(); ++m )
+					{
+						auto magnitude = [ & ]( std::size_t i )
+						{
+							double const b = std::hypot( bR[ i ], bZ[ i ] );
+							if ( !std::isfinite( b ) )
+								throw std::runtime_error( "meq::inverseBandFamily: the field is not finite at ( "
+								                          + std::to_string( radius[ i ] ) + ", " + std::to_string( z[ i ] )
+								                          + " ), on the line at psi_N = " + std::to_string( psiN ) );
+							return b;
+						};
+						if ( !atEnd( m ) )
+							fieldAt[ m ] = magnitude( at++ );
+						else
+						{
+							fieldAt[ m ] = 3.0*magnitude( at ) - 3.0*magnitude( at + 1 ) + magnitude( at + 2 );
+							at += 3;
+						}
+					}
+				}
+				else
+					for ( std::size_t m = 0; m < sigmas.size(); ++m )
+						fieldAt[ m ] = line.field( sigmas[ m ] );
+
+				out.bMidplane = fieldAt[ 0 ];
+				out.rMidplanePrime = reading.rMidplanePrime;
+				if ( options.field )
+				{
+					double orientation = 0.0;
+					out.rMidplanePrime = midplaneSlope( line, s0, fieldAt[ 0 ], orientation );
+				}
+				out.bThroatLower = fieldAt[ 1 ];
+				out.bThroatUpper = fieldAt[ 2 ];
+				out.ratioLower = out.bThroatLower/out.bMidplane;
+				out.ratioUpper = out.bThroatUpper/out.bMidplane;
+
+				// The nodes.
+				out.radius.resize( nodes );
+				out.z.resize( nodes );
+				out.field.resize( nodes );
+				out.dRdV.resize( nodes );
+				out.radiusPrime.resize( nodes );
+				out.zPrime.resize( nodes );
+				for ( std::size_t j = 0; j < nodes; ++j )
+				{
+					double const sigma = nodeSigma[ j ];
+					out.radius[ j ] = line.at( line.r, sigma );
+					out.z[ j ] = line.at( line.z, sigma );
+					out.field[ j ] = fieldAt[ 3 + j ];
+					out.radiusPrime[ j ] = line.at( line.rp, sigma ) + line.at( line.rs, sigma )*nodeSigmaPrime[ j ];
+					out.zPrime[ j ] = line.at( line.zp, sigma ) + line.at( line.zs, sigma )*nodeSigmaPrime[ j ];
+					out.dRdV[ j ] = out.radiusPrime[ j ]/out.vPrime;
+				}
+				if ( options.field )
+					fieldDRdV( line, s0, nodeSigma, family.s, fieldAt, quadratureAt, quadrature, endsOf, out );
+
+				/*
+				 * THE LINE'S DERIVATIVES ACROSS LINES, per unit psi: V''s and
+				 * each half's length, L_lower = L ( 1 + sigma_0 )/2 and L_upper =
+				 * L ( 1 - sigma_0 )/2, sigma being arc length's; and B_j's at
+				 * fixed s, through the field's gradient or off the map.
+				 */
+				out.vPrimePrime = reading.vPrimePrime;
+				out.lengthLowerPrime = reading.lengthPrime*( 1.0 + s0 )/2.0
+				                       + reading.length*reading.sigmaMidplanePrime/2.0;
+				out.lengthUpperPrime = reading.lengthPrime*( 1.0 - s0 )/2.0
+				                       - reading.length*reading.sigmaMidplanePrime/2.0;
+				if ( !options.field )
+					mapFieldDerivative( line, nodeSigma, nodeSigmaPrime, out );
+				else if ( options.gradient )
+					fieldDerivative( p.nodePoints, p.bR, p.bZ, p.gRR, p.gRZ, p.gZR, p.gZZ, line, out );
+
+				// THE STATUS, off B along the line; its floor the tail of B's
+				// interpolant at the band's nodes, domain by domain.
+				double residual = 0.0;
+				{
+					std::size_t first = 0;
+					std::vector<std::size_t> lasts = band.sigmaAxis.interfaces;
+					lasts.push_back( band.sigmaAxis.size() - 1 );
+					for ( std::size_t last : lasts )
+					{
+						std::vector<double> const b( fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + first ),
+						                             fieldAt.begin() + static_cast<std::ptrdiff_t>( bandAt + last + 1 ) );
+						std::vector<double> const c = chebyshevCoefficients( b );
+						residual = std::max( residual, std::abs( c.back() ) );
+						first = last + 1;
+					}
+				}
+				out.fieldFitResidual = residual;
+				out.statusTolerance = std::max( options.statusTolerance, residual/out.bMidplane );
+				double const below = 1.0 - out.statusTolerance;
+				double least = std::min( { out.bThroatLower, out.bThroatUpper, out.bMidplane } );
+				double mostLower = std::max( out.bThroatLower, out.bMidplane );
+				double mostUpper = std::max( out.bThroatUpper, out.bMidplane );
+				for ( std::size_t k = 0; k < samples.size(); ++k )
+				{
+					double const sigma = samples[ k ];
+					double const b = fieldAt[ samplesAt + k ];
+					least = std::min( least, b );
+					if ( sigma <= s0 )
+						mostLower = std::max( mostLower, b );
+					else
+						mostUpper = std::max( mostUpper, b );
+				}
+				out.status = 0;
+				if ( least < below*out.bMidplane )
+					out.status |= MirrorMinimumOffMidplane;
+				if ( out.bThroatLower < below*mostLower || out.bThroatUpper < below*mostUpper )
+					out.status |= MirrorMaximumOffThroat;
+			}
+			catch ( ... )
+			{
+				failed[ index ] = std::current_exception();
+			}
+		}
+		rethrowFirst();
+		family.lines.reserve( count );
+		for ( Pending &p : pending )
+			family.lines.push_back( std::move( p.out ) );
 		return family;
 	}
 

@@ -27813,6 +27813,105 @@ Each relative to its kind's largest response.
   states it reads 3.9e-13 at OMP 1, 3.9e-13 at OMP 2 and 4.2e-13 at OMP 8
   (guards 1.2e-9), and the test is green at each.
 
+### M-608
+
+**WHAT ONE CONTINUATION STAGE OF MaNTA's GF1 COSTS, AND THE CONTINUATION
+THAT REACHES IT.** manta/adapter, double, OMP 8, MKL 1, at a load of 10 to 13
+from other jobs, so every wall is inflated. M-604's case: MaNTA's GF1 at
+`[mesh.generate] PlasmaSize` 0.02 and k = 3, its 8 cells at k = 3, with 41
+physics lines and 296 output-only lines.
+
+**1. The mesh.** 15831 elements at k = 3, 158310 potential nodes, 2998 plasma
+elements and 690 on the plasma boundary. M-602's GF1 at 1e-4 ran PlasmaSize
+0.05 at k = 2, 3295 elements and 14988 unknowns, so this case has 4.8 times
+the elements and about 10 times the unknowns. The electrode at 0.0513 m
+leaves the mesh as it is, since the generator's plasma box is R in [0, 0.75]
+whatever the labels.
+
+**2. One stage, λ 0 → 0.25, 85 s.**
+- **The resolve: 73 s, 5 Newton steps.** The leg table, from the run before
+  at 64.2 s and 5.31 cores:
+
+  | leg | wall | cores |
+  |---|---|---|
+  | other (remainder) | 46.2 s, of which 14.9 s the content rows' preparation | 5.28 |
+  | content refresh, 18 calls | 16.0 s | 7.78 |
+  | NPC reduce+recover | 3.9 s | 6.70 |
+  | trace backsolve, 515 calls | 3.8 s | 1.00 |
+  | border assembly | 3.5 s | 7.67 |
+  | residual | 2.8 s | 7.84 |
+  | gradient | 1.7 s | 7.82 |
+  | trace factorisation | 1.6 s | 1.31 |
+
+  At MKL_NUM_THREADS=8, the same stage at a load of 21: trace backsolve 1.03 s
+  at 6.25 cores, trace factorisation 0.95 s at 5.72. The 1.00 and 1.31 cores
+  above are MKL_NUM_THREADS=1's.
+
+- **The snapshot's extraction: 11.9 s.** From temporary timers; their
+  cores come from the process's CPU, which threads spinning while idle may
+  inflate:
+  - the band solve and postProcess: 8.6 s at 7.4 cores, and 13.8 s at 6.3
+    at λ = 0;
+  - inverseBandFamily's per-line loop: 0.22 s for the 41 lines and 2.0 s for
+    the 296, at 1.04 to 1.43 cores;
+  - bandFamily's residual check: 0.01 to 0.14 s;
+  - deliverContents: 0.02 to 0.03 s.
+- **Π and the Answer tables:** under 0.01 s.
+
+**3. The continuation** (`MirrorCoupling.continue_to()`), on the same case at
+PlasmaSize 0.05 (`tests/data/mirror-manta-gf1.toml` with MaNTA's initial state,
+`manta-gf1-initial.dat`):
+- The whole way in one resolve converged only by crawling: 23 Newton steps,
+  4 of them damped below 1/64. That stage is rejected and halved.
+- λ = 0.5 then took 7 steps and λ = 1 took 5, neither crawling.
+- Resolved again at MaNTA's inputs from the answer, the state moves by
+  7.9e-13 in one step.
+
+### M-609
+
+**THE MIRROR FAMILY'S EXTRACTION THREADED: ONE FIELD CALL FOR EVERY LINE.**
+manta/adapter, double, OMP 8, MKL 1. M-603's case: GF1 three-species at k = 3,
+16 cells, 161 physics lines and 296 output-only lines, each line's B read at
+about 1200 points. Timed at one `session.snapshot()` after a resolve; cores
+from the process CPU over the wall.
+
+| part | before | after |
+|---|---|---|
+| inverseBandFamily, 161 lines | 0.65 s at 1.15 cores | 0.13 s at 6.6 |
+| inverseBandFamily, 296 lines | 1.18 s at 1.08 cores | 0.34 s at 5.3 |
+| deliverContents, both families | 0.157 s at 1.6 cores | 0.022 s at 7.3 |
+| the whole extraction, the band included | 3.46 s at 2.45 cores | 2.11 s at 5.67 |
+
+- **What moved.** `inverseBandFamily()` now runs in three passes: each line's
+  reading and read points, threaded over lines; one field call for every
+  line's points; then each line's slots, threaded over lines.
+- **Where the time was.** Inside the field call (`Run::Impl::sampleField()`),
+  before threading, for the 161 lines' 193200 points:
+  - locating them: 0.04 s, now one pass over the mesh instead of one a line;
+  - sampling q~: 0.15 s;
+  - the conductors' closed-form B: 0.35 s.
+
+  Sampling now runs over threads by element group, and the conductors point
+  by point, so they take 0.024 s and 0.057 s.
+  `GridFunction::GetVectorValue()` and `GetVectorGradient()` read the space's
+  scratch, so a node needing either is read one thread at a time.
+- **deliverContents.** Its delivered contents, angular momentum and content
+  lines run over threads line by line.
+- **The bits do not move.** Every array a session's snapshot carries is the
+  same bits after as before, at OMP 8: the state, both families' line columns
+  and route A's content lines, 89 arrays in all. Each line, point and node is
+  written once, by one thread.
+- **Against the thread count, a red that is not this change's.** The state
+  was solved at OMP 8 and then extracted at 1 and at 2 threads in the same
+  process (omp_set_num_threads before `snapshot()`), with the state the same
+  bits. The band's columns still differ, R and Z included: R by 8.3e-16 and Z
+  by 7.4e-16 of their largest, V' by 6.6e-15 at 1 thread and 1.3e-14 at 2, B by
+  1.8e-15, φ_j by 2.5e-15, n_j by 1.4e-14. R and Z are read off the band's map
+  by a per-line function whose bits do not depend on the thread count, so
+  the band solve itself (InverseBand.cpp) answers differently with the
+  thread count. That is a determinism defect in TODO; M-597's V' scatter of
+  2e-14 between resolves is the same size. The cause is not measured.
+
 ### M-610
 
 **E'' OF THE NODES' MAP MOTION, AND ROUTE A's dphi_j/dx AND dn_j/dx ALONG

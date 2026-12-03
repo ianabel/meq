@@ -267,8 +267,9 @@ BOOST_AUTO_TEST_CASE( theFamilysDefaultsAreTheBandsOwnNodes )
  * nodes' B, the midplane's and the ratios are the closed form at the nodes'
  * positions to round-off, and the throats' to their extrapolation from inside
  * the ends; R, Z and V' are the same family's as without it, to the bit
- * (dR/dV comes from the field too: dRdVFromAGivenFieldIsTheClosedForm); and a
- * field that answers the wrong number of points is refused.
+ * (dR/dV comes from the field too: dRdVFromAGivenFieldIsTheClosedForm); the
+ * field is asked once, for every line's points together; and a field that
+ * answers the wrong number of points is refused.
  */
 BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 {
@@ -295,7 +296,8 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 	};
 	meq::MirrorGeometry const sampled = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
 	                                                           0.0, endsOf( band ), options );
-	BOOST_TEST( calls == 5u );
+	// One call for the whole family, every line's points in it (M-609).
+	BOOST_TEST( calls == 1u );
 	double worst = 0.0;
 	for ( std::size_t l = 0; l < sampled.lines.size(); ++l )
 	{

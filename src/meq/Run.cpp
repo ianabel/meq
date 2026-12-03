@@ -949,6 +949,36 @@ namespace
 
 namespace
 {
+	/**
+	 * body( i ) for every i in [ 0, count ), shared out over threads: each
+	 * call writes its own entries and nothing else, so the bits do not move
+	 * with the thread count. The first failure in index order is rethrown,
+	 * as a serial loop's would be. For host loops that touch no mfem object
+	 * (Threading.hpp's hazards are mfem's), so plain OpenMP.
+	 */
+	template <typename Body>
+	void forEachIndex( std::size_t count, Body const &body )
+	{
+		std::vector<std::exception_ptr> failed( count );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 1 )
+#endif
+		for ( std::size_t i = 0; i < count; ++i )
+		{
+			try
+			{
+				body( i );
+			}
+			catch ( ... )
+			{
+				failed[ i ] = std::current_exception();
+			}
+		}
+		for ( std::exception_ptr const &failure : failed )
+			if ( failure )
+				std::rethrow_exception( failure );
+	}
+
 	/// BS-5's cap on the retry rung, as a fraction of `[boundary.exterior]
 	/// Radius`. MEASUREMENTS.md M-247 measured 0.03, 0.05 and 0.10 to give the
 	/// same answers on all fourteen cold configurations and 0.25 to close
@@ -1857,6 +1887,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		}
 	}
 	out->newtonIterations = solver->newtonIterations();
+	out->longestCrawl = answerCrawl;
 	return out;
 }
 
@@ -1916,29 +1947,41 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	};
 	for ( std::size_t s = 0; s < species; ++s )
 	{
-		std::vector<double> &out = snapshot.deliveredContents[ named[ s ].name ];
+		std::vector<double> &out = snapshot.deliveredTemperatures[ named[ s ].name ];
 		for ( meq::MirrorFieldLine const &line : family.lines )
-			out.push_back( lineIntegral( line, [ & ]( std::size_t j )
+			out.push_back( ( *speciesData[ s ].temperature )( 1.0 - line.normalisedFlux ) );
+	}
+	// THE LINES SHARED OUT OVER THREADS, each writing its own entries: a
+	// density is a quasineutral root at every node, and a session's lines
+	// number in the hundreds with MaNTA's output points (M-603).
+	std::size_t const count = family.lines.size();
+	std::vector<std::vector<double>> contents( species, std::vector<double>( count ) );
+	std::vector<double> momentum( count );
+	forEachIndex( count, [ & ]( std::size_t l )
+	{
+		meq::MirrorFieldLine const &line = family.lines[ l ];
+		for ( std::size_t s = 0; s < species; ++s )
+			contents[ s ][ l ] = lineIntegral( line, [ & ]( std::size_t j )
 			{
 				return rotating->density( s, line.radius[ j ], line.psi );
-			} ) );
-	}
-	for ( meq::MirrorFieldLine const &line : family.lines )
-	{
+			} );
 		double const omega = omegaProfile ? ( *omegaProfile )( 1.0 - line.normalisedFlux ) : 0.0;
-		snapshot.deliveredAngularMomentum.push_back( omega*lineIntegral( line, [ & ]( std::size_t j )
+		momentum[ l ] = omega*lineIntegral( line, [ & ]( std::size_t j )
 		{
 			double inertia = 0.0;
 			for ( std::size_t s = 0; s < species; ++s )
 				inertia += speciesData[ s ].mass*rotating->density( s, line.radius[ j ], line.psi );
 			return inertia*line.radius[ j ]*line.radius[ j ];
-		} ) );
-	}
+		} );
+	} );
+	for ( std::size_t s = 0; s < species; ++s )
+		snapshot.deliveredContents[ named[ s ].name ] = std::move( contents[ s ] );
+	snapshot.deliveredAngularMomentum = std::move( momentum );
 	if ( content == nullptr )
 		return;
-	meq::ContentSource::PointReading reading;
 	auto contentLine = [ & ]( meq::MirrorFieldLine const &line )
 	{
+		meq::ContentSource::PointReading reading;
 		meq::EquilibriumSnapshot::ContentLine out;
 		double const x = 1.0 - line.normalisedFlux;
 		out.crossing = ( *content->unnormalised().midplaneCrossing() )( x );
@@ -1969,11 +2012,17 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 		}
 		return out;
 	};
-	for ( meq::MirrorFieldLine const &line : family.lines )
-		snapshot.contentLines.push_back( contentLine( line ) );
+	snapshot.contentLines.resize( count );
+	forEachIndex( count, [ & ]( std::size_t l ) { snapshot.contentLines[ l ] = contentLine( family.lines[ l ] ); } );
 	if ( snapshot.outputMirror )
-		for ( meq::MirrorFieldLine const &line : snapshot.outputMirror->lines )
-			snapshot.outputContentLines.push_back( contentLine( line ) );
+	{
+		std::vector<meq::MirrorFieldLine> const &lines = snapshot.outputMirror->lines;
+		snapshot.outputContentLines.resize( lines.size() );
+		forEachIndex( lines.size(), [ & ]( std::size_t l )
+		{
+			snapshot.outputContentLines[ l ] = contentLine( lines[ l ] );
+		} );
+	}
 }
 
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
@@ -10581,16 +10630,20 @@ void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector
 	double const outside = std::numeric_limits<double>::quiet_NaN();
 	sampler.sampleComponentWithGradient( poloidal, 0, bR, outside );
 	sampler.sampleComponentWithGradient( poloidal, 1, bZ, outside );
+	// The conductors' B in closed form, point by point over threads: a sum
+	// over every filament at each of a family's hundreds of thousands of
+	// points, each writing its own.
 	if ( withConductors && conductorField )
-		for ( int i = 0; i < sampler.nodesR(); ++i )
+		forEachIndex( static_cast<std::size_t>( sampler.nodesR() ), [ & ]( std::size_t at )
 		{
+			int const i = static_cast<int>( at );
 			if ( !sampler.located( i, 0 ) )
-				continue;
+				return;
 			double dbR = 0.0, dbZ = 0.0;
 			conductorField->poloidalField( sampler.nodeR( i, 0 ), sampler.nodeZ( i, 0 ), dbR, dbZ );
-			bR[ static_cast<std::size_t>( i ) ] += dbR;
-			bZ[ static_cast<std::size_t>( i ) ] += dbZ;
-		}
+			bR[ at ] += dbR;
+			bZ[ at ] += dbZ;
+		} );
 }
 
 /*

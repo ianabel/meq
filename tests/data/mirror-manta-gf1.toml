@@ -1,0 +1,101 @@
+# TEST FIXTURE: MaNTA's GF1 as mirror-physics' tools/gf1_meq.py writes it
+# (feat/meq-coupling 9ea85cb) -- examples/mirror-rotating.toml with its
+# electrode and limiter at the vacuum table's labels (R = 0.10 and 0.30 m at
+# psi_N = 0.08 and 0.92 in vacuum), the midplane gauge, MirrorBandEdge 0.08 and
+# 65 nodes a line -- at PlasmaSize 0.05 where MaNTA runs the example's 0.02,
+# its data paths relative to here. With manta-gf1-initial.dat, MaNTA's initial
+# GF1 state, it is the first Solve whose resolve from the tables crawls
+# (MEASUREMENTS.md M-604), and which meq.manta reaches by continuation.
+
+[mesh]
+File = "mirror-manta-gf1.msh"
+
+[mesh.generate]
+Tool = "halfdisc"
+Radius = 3.4
+Size = 0.4
+PlasmaRMin = 0.0
+PlasmaRMax = 0.75
+PlasmaZMin = -1.5
+PlasmaZMax = 1.5
+PlasmaSize = 0.05
+AlignPlasma = true
+
+[discretisation]
+PolynomialDegree = 2
+
+[solver]
+NewtonRelativeTolerance = 1.0e-12
+NewtonAbsoluteTolerance = 1.0e-14
+NewtonMaxIterations = 30
+
+[source]
+Type = "rotating"
+Normalised = true
+ConfineToPlasma = true
+SupportShape = "box"
+AxialEdge = 1.5
+Gauge = "midplane"
+Mu0 = 1.2566370614359173e-06
+GGPrime = 0.0
+OmegaFile = "../../tools/geq-benchmark/reference/rotating/omega.dat"
+
+[[source.species]]
+Name = "electron"
+Mass = 9.1093837139e-31
+Charge = -1.0
+TemperatureFile = "../../tools/geq-benchmark/reference/rotating/T_electron.dat"
+DensityFile = "../../tools/geq-benchmark/reference/rotating/n_electron.dat"
+
+[[source.species]]
+Name = "deuterium"
+Mass = 3.3435837768e-27
+Charge = 1.0
+TemperatureFile = "../../tools/geq-benchmark/reference/rotating/T_deuterium.dat"
+Neutralising = true
+
+[boundary]
+Type = "zero"
+
+[boundary.electrode]
+R = 0.05134397804954699
+Z = 0.0
+
+[boundary.limiter]
+R = 0.31287368458788667
+Z = 0.0
+
+[boundary.exterior]
+Radius = 3.0
+Modes = 32
+
+[conductors]
+Model = "filament"
+
+[[coils]]
+Name = "lower"
+CentreR = 0.82078441790868473
+CentreZ = -1.5
+HalfWidth = 0.035284417908684695
+HalfHeight = 0.5
+Current = 5927782.2086590333
+FilamentsR = 1
+FilamentsZ = 10
+
+[[coils]]
+Name = "upper"
+CentreR = 0.82078441790868473
+CentreZ = 1.5
+HalfWidth = 0.035284417908684695
+HalfHeight = 0.5
+Current = 5927782.2086590333
+FilamentsR = 1
+FilamentsZ = 10
+
+[output]
+MirrorBandEdge = 0.08
+MirrorNodeCount = 65
+Directory = "."
+Prefix = "mirror-manta-gf1"
+GridNR = 129
+GridNZ = 129
