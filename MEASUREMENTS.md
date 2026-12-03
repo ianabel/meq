@@ -27679,7 +27679,7 @@ against the files' 133 to 221 eV.
 - The doubly cut refusal needs neither the mesh nor `[adaptivity]`.
 - The crawl is a defect (TODO). Its fix is the user's choice.
 
-### M-605
+### M-608
 
 **WHAT ONE CONTINUATION STAGE OF MaNTA's GF1 COSTS, AND THE CONTINUATION
 THAT REACHES IT.** manta/adapter, double, OMP 8, MKL 1, at a load of 10 to 13
@@ -27733,7 +27733,7 @@ PlasmaSize 0.05 (`tests/data/mirror-manta-gf1.toml` with MaNTA's initial state,
 - Resolved again at MaNTA's inputs from the answer, the state moves by
   7.9e-13 in one step.
 
-### M-606
+### M-609
 
 **THE MIRROR FAMILY'S EXTRACTION THREADED: ONE FIELD CALL FOR EVERY LINE.**
 manta/adapter, double, OMP 8, MKL 1. M-603's case: GF1 three-species at k = 3,

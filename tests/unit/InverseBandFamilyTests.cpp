@@ -293,7 +293,7 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 	};
 	meq::MirrorGeometry const sampled = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
 	                                                           0.0, endsOf( band ), options );
-	// One call for the whole family, every line's points in it (M-606).
+	// One call for the whole family, every line's points in it (M-609).
 	BOOST_TEST( calls == 1u );
 	double worst = 0.0;
 	for ( std::size_t l = 0; l < sampled.lines.size(); ++l )

@@ -3495,24 +3495,26 @@ race's full re-run (M-596 is provisional).
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
   - THE CONTENT STEP'S REMAINDER ON A FINE MESH: on MaNTA's GF1 (PlasmaSize
-    0.02, k = 3, 15831 elements, M-605) "other (remainder)" is 46.2 s at
+    0.02, k = 3, 15831 elements, M-608) "other (remainder)" is 46.2 s at
     5.28 cores of a 64.2 s resolve, 14.9 s of it the content rows'
     preparation and about 31 s not attributed: the entry above's 7.7 s,
     four to six times over.
   - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
-    7.4 cores on the same case (M-605), with postProcess. Where its cores go
+    7.4 cores on the same case (M-608), with postProcess. Where its cores go
     below eight is not measured.
   - THE BAND SOLVE'S ANSWER MOVES WITH THE THREAD COUNT, a determinism
-    defect: from one state, the band's R and Z differ by 8e-16 and V' by up
-    to 1.3e-14 between 1, 2 and 8 threads (M-606). Every per-line read after
-    it is fixed-order. Whether it comes from a threaded dense LU (Eigen's
-    GEMM), a reduction or the warm start is not measured; find which, and
-    fix the order.
+    defect under the serial rule's fixed-order reductions: from one state,
+    solved once and extracted at 1, 2 and 8 threads, the band's R and Z
+    differ by 8e-16, V' by up to 1.3e-14 and the content lines' n_j by up to
+    1.4e-14 (M-609). Every per-line read after the band is fixed-order, so
+    the order that moves is the band solve's own. Whether it is a threaded
+    dense LU (Eigen's GEMM), a reduction or the warm start is not measured;
+    find which, and fix the order.
   - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
     the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
     ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
     factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
-    at 5.72 (M-605). So it is the setting, not the code. What is open is
+    at 5.72 (M-608). So it is the setting, not the code. What is open is
     whether a run should set MKL's threads itself rather than inherit 1.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a

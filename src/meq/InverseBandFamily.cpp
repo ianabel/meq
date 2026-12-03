@@ -497,7 +497,7 @@ namespace meq
 		 * LAST, AND THE FIELD READ ONCE FOR EVERY LINE BETWEEN THEM: each
 		 * line's reading and the points B is read at; then B at all of them
 		 * in one call, so a sampler locates every line's points in one pass
-		 * over the mesh rather than one pass a line (MEASUREMENTS.md M-606);
+		 * over the mesh rather than one pass a line (MEASUREMENTS.md M-609);
 		 * then each line's slots from its own points. A point's B is its
 		 * own -- the first element containing it, whatever else is asked --
 		 * so the batch gives each line the bits its own call did. Every line
