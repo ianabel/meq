@@ -2101,17 +2101,22 @@ Raised 2026-08-25. A survey, not yet a decision.
 
 
 ================================================================================
-PARDISO: settle reproducibility
-Raised 2026-08-25.
+PARDISO's reproducible solve is serial
+Raised 2026-12-03.
 ================================================================================
 
-  WHAT IS LEFT IS ONE QUESTION. PARDISO's advantage IS the threading, and
-  threaded reduction order is the same non-determinism that decides the pedestal
-  knife edge -- see CLAUDE.md under "On SUNDIALS", where MFEM_USE_LAPACK tips a
-  marginal Newton by changing the rounding and nothing else. This suite asserts
-  Newton iteration counts. iparm[33], conditional numerical reproducibility,
-  exists for exactly this; it costs some of the speed back, and the question is
-  how much. Measure it, do not assume it.
+  [solver] TraceSolverReproducible = N (PARDISO's iparm[33]) makes a run the
+  same bits at every thread count, and its FACTORISATION threads. Its SOLVE
+  PHASE does not: on oneMKL 2026.2 a reproducible solve of one right-hand
+  side runs on one core at any thread count, and the blocked solve of
+  several, which threads, is not reproducible at any N, matrix type or
+  precision tried, so MEQ solves column by column. On the k = 2 DIII-D
+  filament case and skew mirror the backsolve leg costs 6 to 13 times the
+  default's, on 1.0 to 1.9 cores at four and eight threads (MEASUREMENTS.md
+  M-612). A reproducible run is a test's choice and not the default, but a
+  serial leg is a defect by CLAUDE.md's rule. What would fix it is upstream
+  of MEQ: a reproducible blocked solve in MKL, or a threaded reproducible
+  single-column one. M-612's probe is the reproducer.
 
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies

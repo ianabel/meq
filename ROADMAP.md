@@ -200,10 +200,11 @@ answer by 1e-14 (→ **[M-301](MEASUREMENTS.md#m-301)**); the MKL version and th
 cap each move single precision's knife edges, so an MKL upgrade is a library
 refresh (→ **[M-302](MEASUREMENTS.md#m-302)**).
 
-**Open**: reproducibility under threading, `TODO`, *PARDISO: settle
-reproducibility*. `iparm[33]` has no setter on MFEM's `PardisoSolver`, so
-measuring it needs an upstream request first. `CLAUDE_HDGGS.md`, *Threading,
-measured*, has the tables.
+A run is the same bits at every thread count under `[solver]
+TraceSolverReproducible = N`, PARDISO's own reproducible mode
+(→ **[M-612](MEASUREMENTS.md#m-612)**). **Open**: its solve phase runs on one
+core, `TODO`, *PARDISO's reproducible solve is serial*. `CLAUDE_HDGGS.md`,
+*Threading, measured*, has the tables.
 
 ## 7. §4.4, the current hole — a known answer that must stay out of the driver
 

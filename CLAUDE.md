@@ -145,8 +145,12 @@ the beginning.**
 - A profile leg whose busy cores sit well below its thread count is a defect,
   fixed when found, never accepted as tuning. `--profile` prints busy cores per
   leg.
-- Holding a library serial for bit-reproducibility (PARDISO's factorisation,
-  say) is an option that tests switch on, never the default.
+- Bit-reproducibility across thread counts is an option that tests switch
+  on, never the default: PARDISO's own reproducible mode at a fixed `N`
+  (`[solver] TraceSolverReproducible`, → **[M-612](MEASUREMENTS.md#m-612)**).
+  Its factorisation threads; its solve phase runs on one core, which is an
+  open defect (`TODO`, *PARDISO's reproducible solve is serial*). MKL's BLAS
+  elsewhere is not covered by it.
 
 **The warm start is MEQ's own `meq::PointLocator`**, so `MFEM_USE_GSLIB` is
 optional; it carries a stored guess across meshes and each adaptive cycle into
@@ -297,8 +301,10 @@ whole, so a warm resolve converges quadratically from it in both builds; a
 start from another problem's answer, or a neighbour whose coupled step
 would be damped, keeps the decoupled first step
 (→ **[M-542](MEASUREMENTS.md#m-542)**).
-`SafetyFactorSolverDevice_cuda`'s round trip (6.5e-7 against 5e-7, where
-the host's `SafetyFactorSolver` meets it at 3.5e-7) and `QDrivenCurvedBoundary`
+`SafetyFactorSolverDevice_cuda`'s loop (1.18e-6 against 5e-7 at the
+suite's reproducible `N = 8`, where the host's `SafetyFactorSolver` reads
+9.3e-8; over `N` from 1 to 16 the two arms read 8.5e-8 to 1.18e-6, each
+deterministic, M-612) and `QDrivenCurvedBoundary`
 (converged, `g²` 1.1e-5 against 2.4e-6) read the map's own floor (`TODO`,
 *The q-driven solve in single precision*).
 `QDrivenScalePin`'s three pins sample that floor, `g²` 2.3e-8 to 5.4e-6 apart
@@ -741,7 +747,7 @@ tests/       SourceTree.hpp (how a test names a source file), unit/ (Boost.Test)
              (pytest: PythonDriverParity, the module against meq), analytic/
              (closed forms), performance/ (timings, none a ctest:
              TraceSolverScaling, NpcThreadScaling, NewtonStepProfile,
-             InversionScaling, DeviceAudit).
+             InversionScaling, DeviceAudit, PardisoReproducibilityProbe).
 tools/       meqpaths.py (the layout, for every tool), plot_equilibrium.py (both NetCDF files; tools/README.md says which
              format goes with which reader), mesh/halfdisc.py (FB-6's gmsh
              geometry; --symmetric meshes z >= 0 and reflects it for

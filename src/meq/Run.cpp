@@ -3923,7 +3923,7 @@ int meq::Run::Impl::configure()
 	 * **AND IT REPRODUCES TO THE BIT.** cuDSS 0.8.0 is deterministic only in
 	 * its deterministic mode, which it supports for one right-hand side, so
 	 * the trace solver walks MEQ's N + 4 columns one solve at a time on one
-	 * factorisation (ColumnwiseCuDSS, MEASUREMENTS.md M-546): five runs of the
+	 * factorisation (Columnwise, MEASUREMENTS.md M-546): five runs of the
 	 * limited tokamak in single read the same digits, where the blocked solve
 	 * spread psi_ax by 4.8e-5.
 	 *
@@ -5436,7 +5436,7 @@ int meq::Run::Impl::setUp()
 				: meq::GradShafranovSolver::TraceAssemblyMode::Serial );
 		fresh->setTraceSolver( traceSolver );
 		fresh->setTraceSolverStatistics( wantTraceSolverStats );
-		fresh->setTraceSolverThreads( config->getSolver().traceSolverThreads );
+		fresh->setTraceSolverReproducible( config->getSolver().traceSolverReproducible );
 		if ( traceRefinementCap )
 			fresh->setTraceRefinementCap( *traceRefinementCap );
 
@@ -12362,6 +12362,15 @@ int meq::Run::Impl::write()
 			             p.traceRefinementSteps, p.traceSolvePhases,
 			             p.traceRefinementMost, solver->traceRefinementCap(),
 			             p.tracePerturbedPivots, p.traceFactorCalls );
+		// The factors' size and cost as PARDISO's analysis reported them, and
+		// whether it ran reproducibly: iparm[17], iparm[18] and iparm[33].
+		if ( p.traceFactorNonzeros > 0 )
+			std::printf( "MEQ:   trace factors %ld nonzeros, %ld MFLOP to "
+			             "factorise; reproducible %s\n",
+			             p.traceFactorNonzeros, p.traceFactorMflops,
+			             solver->traceSolverReproducible() > 0
+			                 ? ( "at N = " + std::to_string( solver->traceSolverReproducible() ) ).c_str()
+			                 : "off" );
 		if ( p.elementColours > 0 )
 			std::printf( "MEQ:   element colours %d, the passes NPCReduce runs\n",
 			             p.elementColours );

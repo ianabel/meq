@@ -1094,6 +1094,27 @@ BOOST_AUTO_TEST_CASE( the_two_performance_keys_parse_and_default_to_the_measured
 	BOOST_TEST( explicitDefaults.getSolver().traceSolverWasGiven == true );
 }
 
+/*
+ * PARDISO'S REPRODUCIBLE MODE: off by default, a fixed N > 0 when asked, a
+ * negative N refused. And the key it replaced, which held PARDISO to a
+ * thread count of its own, refused BY NAME, so an old file is told what
+ * replaced it rather than that the key is unknown.
+ */
+BOOST_AUTO_TEST_CASE( the_trace_solvers_reproducible_mode_is_off_by_default_and_replaces_its_thread_count )
+{
+	BOOST_TEST( parse( minimal() ).getSolver().traceSolverReproducible == 0 );
+	BOOST_TEST( parse( minimal() + "\n[solver]\nTraceSolverReproducible = 8\n" )
+	                .getSolver().traceSolverReproducible == 8 );
+	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverReproducible = -1\n" ), ConfigError,
+		[]( ConfigError const & e ) { return e.getKey() == "solver.TraceSolverReproducible"; } );
+	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverThreads = 1\n" ), ConfigError,
+		[]( ConfigError const & e )
+		{
+			return e.getKey() == "solver.TraceSolverThreads"
+			       && std::string( e.what() ).find( "TraceSolverReproducible" ) != std::string::npos;
+		} );
+}
+
 // ---------------------------------------------------------------------------
 // The keys reserved for the unwritten NetCDF profile facility
 // ---------------------------------------------------------------------------

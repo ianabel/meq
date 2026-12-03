@@ -86,42 +86,33 @@ namespace meq
 	}
 
 	/**
-	 * The physical relative tolerance to hand `TransformBack()`, because on an
-	 * install older than meq-integration 81ecf3281e its own single default is
-	 * BELOW ONE `float` EPSILON and therefore unreachable.
+	 * The physical relative tolerance MEQ hands `TransformBack()`: MFEM's own
+	 * default, `ElementTransformation::tol_0`, passed explicitly.
 	 *
-	 * **THERE, `ElementTransformation::TransformBack( v, ip, phys_rel_tol =
-	 * tol_0 )` DEFAULTS TO A TIGHTER NUMBER THAN THE CLASS IT CONSTRUCTS.**
-	 * `eltrans.hpp` carries `tol_0 = 1e-15` in double and `1e-7` in single,
-	 * while `InverseElementTransformation`'s own constructor carries
-	 * `phys_rtol( 4e-15 )` and `phys_rtol( 1e-6 )`. The two disagree in both
-	 * formats and only in one does the disagreement bite: `1e-15` is **4.5
-	 * eps** of a double and `1e-7` is **0.84 eps** of a float. `tol_0` was
-	 * scaled by the ratio of the two formats' decimal digits and not by the
-	 * ratio of their epsilons, and it landed under the floor.
+	 * `eltrans.hpp` carries `tol_0 = 1e-15` in double and `1e-6` in single
+	 * (`transformback-single-tolerance`, d10e8c48e7, merged into
+	 * meq-integration at a98f3e04ec), and `InverseElementTransformation`'s
+	 * constructor `phys_rtol( 4e-15 )` and `phys_rtol( 1e-6 )`. In single the
+	 * two agree, at 8.4 eps of a float.
 	 *
-	 * **WHAT THAT COSTS IS THE WHOLE VERDICT, NOT A DIGIT.** `NewtonSolve()`
-	 * exits on `err_phys < phys_rtol*|pt|_inf` or on `dx_norm < ref_tol`, and
-	 * in single an affine triangle reaches NEITHER. The physical residual of an
-	 * exactly-inverted affine map is round-off, `eps*|pt|`, which is not
-	 * strictly below `0.84 eps*|pt|`; the reference increment that round-off
-	 * then produces is `eps*|pt|/h`, which exceeds `ref_tol = 4e-7` for every
-	 * `h` below `0.31`. So the solve runs to `max_iter` and returns
-	 * **`Unknown`** -- the third answer, which a caller testing `== Inside`
-	 * reads as *not this element* for the element the point is actually in.
-	 * Measured on `ContourTracer`'s element walk: **108, 240 and 95** falls
-	 * back to `Mesh::FindPoints` over three surfaces where the double build
-	 * falls back none, which is the trace going quadratic in the mesh.
+	 * **THE SINGLE VALUE MUST SIT ABOVE ONE `float` EPSILON, OR THE VERDICT
+	 * IS LOST, NOT A DIGIT.** `NewtonSolve()` exits on `err_phys <
+	 * phys_rtol*|pt|_inf` or on `dx_norm < ref_tol`. The physical residual of
+	 * an exactly inverted affine map is round-off, `eps*|pt|`, and the
+	 * reference increment that round-off produces is `eps*|pt|/h`, which
+	 * exceeds `ref_tol = 4e-7` for every `h` below `0.31`. At a tolerance
+	 * under one eps (`1e-7` is 0.84 eps) an affine triangle meets neither
+	 * exit, the solve runs to `max_iter` and returns **`Unknown`**, which a
+	 * caller testing `== Inside` reads as *not this element* for the element
+	 * the point is in: 108, 240 and 95 falls back to `Mesh::FindPoints` over
+	 * three surfaces of `ContourTracer`'s element walk, the trace going
+	 * quadratic in the mesh. M-222.
 	 *
-	 * So this is `samplerInsideTolerance()`'s sibling with the sign of the
-	 * finding reversed. There, MFEM already scaled `ip_tol` with the format and
-	 * MEQ's own floor was six times TIGHTER than upstream's; here a default of
-	 * 1e-7 is the thing that does not survive the format. The class default is
-	 * taken instead -- 8.4 eps, comfortably reachable -- and the double arm is
-	 * `tol_0` itself, so every double call is the call it always was, to the
-	 * bit. M-222. Upstream's single `tol_0` is this same 1e-6 from
-	 * meq-integration 81ecf3281e; the argument stays explicit so that
-	 * MEQ is right against an install older than that.
+	 * So this is `samplerInsideTolerance()`'s sibling: one shared expression,
+	 * passed at MEQ's own sites, so every call is the arithmetic of MFEM's
+	 * default and stays right against an MFEM whose single default is not
+	 * reachable. The double arm is `tol_0` itself, so every double call is the
+	 * default call to the bit.
 	 */
 	inline double inverseTransformTolerance()
 	{
