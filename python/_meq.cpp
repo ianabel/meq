@@ -1519,15 +1519,18 @@ PYBIND11_MODULE( _meq, m )
 		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
-		                     py::object const &angularMomentum, py::object const &warm )
+		                     py::object const &angularMomentum, py::object const &warm, int stallLimit )
 		      {
 		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
 		          if ( !warm.is_none() )
 		              start = py::cast<Snapshot const &>( warm ).held;
-		          self.resolve( sessionInput( profiles, species, angularMomentum ), start );
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          input.stallLimit = stallLimit;
+		          self.resolve( input, start );
 		      },
 		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
 		      py::arg( "angular_momentum" ) = py::none(), py::arg( "warm" ) = py::none(),
+		      py::arg( "stall_limit" ) = 0,
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
@@ -1536,7 +1539,9 @@ PYBIND11_MODULE( _meq, m )
 		      "meq.BandTable, a content as its moments against MEQ's face-knot basis -- "
 		      "and `angular_momentum` the angular momentum's moments, stated with the "
 		      "contents (route A: omega, the midplane densities and phi are MEQ's); "
-		      "what MEQ's source cannot read yet is refused. A resolve that fails "
+		      "what MEQ's source cannot read yet is refused. `stall_limit`, beside a box: "
+		      "give up after that many consecutive Newton steps damped below 1/64 "
+		      "(a crawl), 0 to run a crawl on. A resolve that fails "
 		      "leaves the session as it was." )
 		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
 		      "The solved state as a meq.Snapshot, the same until the next resolve()." )

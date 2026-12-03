@@ -27971,3 +27971,34 @@ the noise sampled as follows:
 
 The miss passes only in the last row, beside MEQ's 5e-7 target, and by
 under 1% (`TODO`, *The response checks' noise guard is a sample*).
+
+### M-613
+
+**THE CONTINUATION STOPS A CRAWLING STAGE AT ITS FIRST CRAWL.**
+manta/adapter on main c0829c3, double. MaNTA's GF1 fixture:
+`tests/data/mirror-manta-gf1.toml` (PlasmaSize 0.05, 3295 elements, k = 3) with
+`manta-gf1-initial.dat`, 8 cells and 32 MaNTA nodes. Measured from the adapter's
+first Solve, with the session's opening solve not counted.
+
+The two rules compared:
+- **before:** a stage's resolve ran its crawl on to an answer and was rejected
+  after it (`Snapshot.longest_crawl`).
+- **after:** a stage's resolve gives up at its first step damped below 1/64
+  (`Session.resolve(stall_limit=1)`).
+
+The stall limit is the solver's own `setStallLimit()`, with its own 1/64. The
+count is one more than the crawls a stage may take, which is none.
+
+| threads | rule | stages | whole-way stage | continuation |
+|---|---|---|---|---|
+| OMP 8, MKL 8 | before | crawled, 0.5 (7 steps), 1 (5 steps) | 72.2 s | 110.1 s |
+| OMP 8, MKL 8 | after | stopped at its crawl, 0.5 (7), 1 (5) | 24.7 s | 60.4 s |
+| OMP 1, MKL 1 | before | crawled, 0.5 (7), 1 (5) | 333.1 s | 478.9 s |
+| OMP 1, MKL 1 | after | stopped at its crawl, 0.5 (7), 1 (5) | 115.2 s | 257.5 s |
+
+- The stages and the final state are the same bits under both rules, at each
+  thread count: the λ = 0.5 stage starts from the opening state either way.
+- The load was 4 to 11 from other jobs.
+- The first crawl comes at the whole-way stage's iteration 7, counting from
+  0 (damping 2.0e-3), so that stage still costs 8 of the 23 Newton steps it
+  took to converge.

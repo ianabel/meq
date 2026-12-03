@@ -439,10 +439,12 @@ class MirrorCoupling:
         v_0 the opening state's own (opening_variables(), read only once a
         stage short of MaNTA's state is needed), warm from the last stage
         reached. The whole way is tried first; a stage the
-        bordered Newton refuses, or reaches only by crawling (a step damped
-        below 1/64, Snapshot.longest_crawl), is halved and tried again from
-        the last stage reached, and the step doubles again after a stage
-        that converges cleanly. Below ``ContinuationMinimumStep`` the solve
+        bordered Newton refuses, or would reach only by crawling (a step
+        damped below 1/64, Snapshot.longest_crawl), is halved and tried again
+        from the last stage reached, and the step doubles again after a stage
+        that converges cleanly. A stage takes no crawl, so its resolve gives
+        up at the first (Session.resolve's stall_limit) rather than crawling
+        on to an answer it would be rejected for. Below ``ContinuationMinimumStep`` the solve
         is refused, naming where it stopped. The last stage is MaNTA's own
         inputs, bit for bit. Why: a full Newton step from the tables to a
         state far from them can overflow the Boltzmann exponents near a
@@ -453,6 +455,8 @@ class MirrorCoupling:
         opening, start = held, None
         target = numpy.asarray(states["Variable"], dtype=float)
         self.stages = []
+        # The crawls a stage may take: none. Its resolve stops at one more.
+        accepted = 0
         reached, step = 0.0, 1.0
         while reached < 1.0:
             to = 1.0 if step >= 1.0 - reached else reached + step
@@ -462,12 +466,13 @@ class MirrorCoupling:
             species, momentum = self.inputs(moved, points, weights)
             why = None
             try:
-                self.session.resolve(species=species, angular_momentum=momentum, warm=held)
+                self.session.resolve(species=species, angular_momentum=momentum, warm=held,
+                                     stall_limit=accepted + 1)
                 got = self.session.snapshot()
-                if got.longest_crawl > 0:
+                if got.longest_crawl > accepted:
                     why = f"crawled ({got.longest_crawl} steps damped below 1/64)"
             except SolveError as failure:
-                why = f"refused ({str(failure).splitlines()[0]})"
+                why = f"refused or stopped at a crawl ({str(failure).splitlines()[0]})"
             if why is None:
                 held, reached = got, to
                 self.stages.append((to, got.newton_iterations))

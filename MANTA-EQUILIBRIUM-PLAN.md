@@ -715,8 +715,10 @@ response. `resetForRun()` drops the session and its frozen lines, so a solver
 reused for a second run opens a new session at its first `Solve` and repeats
 the first run to the bit. The first `Solve` reaches MaNTA's state from the session's
 opening state (its configuration's tables) by continuation, linear in MaNTA's
-variables: the whole way first, a stage the bordered Newton refuses or reaches
-only by crawling halved, down to `[MEQEquilibrium] ContinuationMinimumStep`
+variables: the whole way first, a stage the bordered Newton refuses or would
+reach only by crawling halved -- its resolve stops at its first step damped
+below 1/64 (`Session.resolve`'s `stall_limit`), not at its answer -- down to
+`[MEQEquilibrium] ContinuationMinimumStep`
 (2⁻⁶), below which the solve is refused naming where it stopped; the last
 stage is MaNTA's own inputs (`continue_to()`, M-604). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
