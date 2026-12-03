@@ -1070,6 +1070,13 @@ namespace
 		             "%zu LUs, last %zu unknowns\n", what, wall, b.setupSeconds, t.warmStart, t.residual, t.flux,
 		             t.source, t.assembly, t.equilibration, t.factor, t.triangular, t.folds,
 		             wall - b.setupSeconds - t.total(), t.factorisations, t.unknowns );
+		auto cores = []( double seconds, double cpu ) { return seconds > 0.0 ? cpu/seconds : 0.0; };
+		std::printf( "  %s: cores warm %.2f, residual %.2f, flux %.2f, source %.2f, assembly %.2f, equilibration "
+		             "%.2f, LU %.2f, triangular %.2f, folds %.2f\n", what, cores( t.warmStart, t.warmStartCpu ),
+		             cores( t.residual, t.residualCpu ), cores( t.flux, t.fluxCpu ), cores( t.source, t.sourceCpu ),
+		             cores( t.assembly, t.assemblyCpu ), cores( t.equilibration, t.equilibrationCpu ),
+		             cores( t.factor, t.factorCpu ), cores( t.triangular, t.triangularCpu ),
+		             cores( t.folds, t.foldsCpu ) );
 	}
 }
 
@@ -1109,17 +1116,29 @@ namespace
 
 /// The LU's cost: the blocked LU on the derived threads against plain dgetrf
 /// on the MKL threads in force (run with MKL_NUM_THREADS = OMP_NUM_THREADS for
-/// main's LU), one solve each at 33 x 2 x 65 on GF1 at PlasmaSize 0.05.
+/// main's LU), one solve each, by default at 33 x 2 x 65 on GF1 at PlasmaSize
+/// 0.05 (MEQ_BAND_LU_CASE).
 BOOST_AUTO_TEST_CASE( printBandLuCost, *boost::unit_test::disabled() )
 {
-	auto run = solved( gf1, "0.05" );
+	// MEQ_BAND_LU_CASE = "size,psi,sigma" (default "0.05,33,65").
+	std::string size = "0.05";
+	std::size_t psiNodes = 33, sigmaNodes = 65;
+	if ( char const *given = std::getenv( "MEQ_BAND_LU_CASE" ) )
+	{
+		std::string const text( given );
+		std::size_t const a = text.find( ',' ), b = text.find( ',', a + 1 );
+		size = text.substr( 0, a );
+		psiNodes = std::stoul( text.substr( a + 1, b - a - 1 ) );
+		sigmaNodes = std::stoul( text.substr( b + 1 ) );
+	}
+	auto run = solved( gf1, size == "0.1" ? std::string() : size );
 	for ( int take = 0; take < 2; ++take )
 		for ( int plain = 0; plain < 2; ++plain )
 		{
 			double wall = 0.0, cpu = 0.0;
 			meq::Run::InverseBandRequest request;
-			request.options.psiNodes = 33;
-			request.options.sigmaNodes = 65;
+			request.options.psiNodes = psiNodes;
+			request.options.sigmaNodes = sigmaNodes;
 			request.options.sigmaDomains = 2;
 			request.options.denseSolver = [ &, plain ]( std::size_t threads ) -> std::unique_ptr<meq::BandDenseSolver>
 			{

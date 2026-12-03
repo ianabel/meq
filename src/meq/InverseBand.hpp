@@ -58,6 +58,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meq
@@ -186,6 +187,18 @@ namespace meq
 			return static_cast<T *>( ::operator new( count*sizeof( T ), alignment ) );
 		}
 		void deallocate( T *p, std::size_t ) noexcept { ::operator delete( p, alignment ); }
+		/// A resize default-initialises, so it does not zero: the assembly
+		/// zeroes each row on the thread that writes it.
+		template <typename U>
+		void construct( U *p ) noexcept
+		{
+			::new( static_cast<void *>( p ) ) U;
+		}
+		template <typename U, typename... Arguments>
+		void construct( U *p, Arguments &&... arguments )
+		{
+			::new( static_cast<void *>( p ) ) U( std::forward<Arguments>( arguments )... );
+		}
 		template <typename U>
 		bool operator==( BandAlignedAllocator<U> const & ) const noexcept { return true; }
 	};
@@ -237,6 +250,10 @@ namespace meq
 		double folds = 0.0;          ///< D's sign at every node of each trial
 		std::size_t factorisations = 0;
 		std::size_t unknowns = 0;    ///< of the last factorisation
+		/// The same phases' process CPU seconds: CPU over wall is the
+		/// phase's busy cores.
+		double warmStartCpu = 0.0, residualCpu = 0.0, fluxCpu = 0.0, sourceCpu = 0.0, assemblyCpu = 0.0,
+		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0;
 
 		void add( InverseBandTimings const &other );
 		double total() const;

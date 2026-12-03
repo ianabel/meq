@@ -14194,20 +14194,24 @@ namespace
 		 * them; the scratch is the field's own, so it can be copied and called
 		 * without touching the solver's state.
 		 */
-		std::shared_ptr<mfem::Vector> fluxShape = std::make_shared<mfem::Vector>();
-		std::shared_ptr<mfem::Array<int>> fluxDofs = std::make_shared<mfem::Array<int>>();
-		auto qR = [ this, &state, fluxShape, fluxDofs ]( int element, double radius ) -> double
+		// REENTRANT, so a caller may read the field from several threads
+		// (tabulateMidplaneCrossing()): each thread its own scratch, and the
+		// space's dofs by the overload that leaves its DoFTrans alone.
+		auto qR = [ this, &state ]( int element, double radius ) -> double
 		{
 			mfem::IntegrationPoint reference;
 			midplaneReference( element, radius, reference );
 			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			fluxShape->SetSize( fluxFe->GetDof() );
-			fluxFe->CalcShape( reference, *fluxShape );
-			fluxFes->GetElementDofs( element, *fluxDofs );
-			fluxFes->DofsToVDofs( 0, *fluxDofs );
+			thread_local mfem::Vector fluxShape;
+			thread_local mfem::Array<int> fluxDofs;
+			fluxShape.SetSize( fluxFe->GetDof() );
+			fluxFe->CalcShape( reference, fluxShape );
+			mfem::DofTransformation transformation;
+			fluxFes->GetElementDofs( element, fluxDofs, transformation );
+			fluxFes->DofsToVDofs( 0, fluxDofs );
 			double value = 0.0;
-			for ( int i = 0; i < fluxDofs->Size(); ++i )
-				value -= ( *fluxShape )( i )*state( ( *fluxDofs )[ i ] );
+			for ( int i = 0; i < fluxDofs.Size(); ++i )
+				value -= fluxShape( i )*state( fluxDofs[ i ] );
 			return value;
 		};
 
@@ -14237,7 +14241,8 @@ namespace
 			mfem::Vector shape( potentialFe->GetDof() );
 			potentialFe->CalcShape( reference, shape );
 			mfem::Array<int> dofs;
-			potentialFes->GetElementDofs( element, dofs );
+			mfem::DofTransformation transformation;
+			potentialFes->GetElementDofs( element, dofs, transformation );
 			double value = 0.0;
 			for ( int i = 0; i < dofs.Size(); ++i )
 				value += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
@@ -24352,7 +24357,7 @@ namespace
 				countedHostRead( unknown, __LINE__ );
 				std::shared_ptr<SplineProfile const> const start = tabulateMidplaneCrossing(
 					normalisedMidplane( unknown ), midplaneRMin, midplaneRMax, 0.0, 1.0,
-					static_cast<unsigned int>( nGauge - 1 ) );
+					static_cast<unsigned int>( nGauge - 1 ), midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 				for ( std::size_t k = 0; k < gaugeR.size(); ++k )
 					gaugeR[ k ] = start->knots()[ k ].value;
 				++midplaneRefreshCount;
@@ -25907,7 +25912,8 @@ namespace
 						{
 							countedHostRead( unknown, __LINE__ );
 							tabulateMidplaneCrossing( normalisedMidplane( unknown ), midplaneRMin,
-								midplaneRMax, 0.0, 1.0, static_cast<unsigned int>( nGauge - 1 ) );
+								midplaneRMax, 0.0, 1.0, static_cast<unsigned int>( nGauge - 1 ),
+								midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 						}
 						catch ( std::runtime_error const &folded )
 						{

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include <omp.h>
+#include <time.h>
 
 #include "meq/Accuracy.hpp"
 #include "meq/ContentSource.hpp"
@@ -1067,8 +1068,50 @@ BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabl
 	t0 = std::chrono::steady_clock::now();
 	BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved );
 	double const contentSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
-	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps\n", contentSeconds,
-	             run->snapshot()->newtonIterations );
+	// The extraction, timed apart: snapshot() solves the band at the frozen
+	// counts and reads the lines and the contents off it.
+	auto cpu = []()
+	{
+		timespec now{};
+		clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &now );
+		return static_cast<double>( now.tv_sec ) + 1.0e-9*static_cast<double>( now.tv_nsec );
+	};
+	t0 = std::chrono::steady_clock::now();
+	double c0 = cpu();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const content = run->snapshot();
+	double wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps; its snapshot %.3f s at %.2f cores\n",
+	             contentSeconds, content->newtonIterations, wall, ( cpu() - c0 )/wall );
+	// The band alone at the session's counts, its phases with their cores.
+	{
+		meq::MirrorDecisions const &d = content->mirrorDecisions;
+		meq::Run::InverseBandRequest request;
+		request.options.psiNodes = d.bandPsiNodes;
+		request.options.sigmaNodes = d.bandSigmaNodes;
+		request.options.sigmaDomains = d.bandSigmaDomains;
+		t0 = std::chrono::steady_clock::now();
+		c0 = cpu();
+		meq::Run::InverseBandResult const b = run->inverseBand( request );
+		wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+		meq::InverseBandTimings const &t = b.solution.timings;
+		auto leg = []( char const *name, double seconds, double cpuSeconds )
+		{
+			std::printf( "PROFILE   %-14s %7.3f s %6.2f cores\n", name, seconds, seconds > 0.0 ? cpuSeconds/seconds : 0.0 );
+		};
+		std::printf( "PROFILE band %zu x %zu x %zu, %zu unknowns, %zu LUs: %.3f s at %.2f cores\n", d.bandPsiNodes,
+		             d.bandSigmaDomains, d.bandSigmaNodes, t.unknowns, t.factorisations, wall, ( cpu() - c0 )/wall );
+		leg( "set-up", b.setupSeconds, b.setupCpuSeconds );
+		leg( "warm start", t.warmStart, t.warmStartCpu );
+		leg( "residual", t.residual, t.residualCpu );
+		leg( "flux", t.flux, t.fluxCpu );
+		leg( "source", t.source, t.sourceCpu );
+		leg( "assembly", t.assembly, t.assemblyCpu );
+		leg( "equilibration", t.equilibration, t.equilibrationCpu );
+		leg( "LU", t.factor, t.factorCpu );
+		leg( "triangular", t.triangular, t.triangularCpu );
+		leg( "folds", t.folds, t.foldsCpu );
+		leg( "rest", wall - b.setupSeconds - t.total(), 0.0 );
+	}
 	std::fflush( stdout );
 	run->write();
 	// MEQ_PROFILE_DUMP: the content state's state, open lines and content

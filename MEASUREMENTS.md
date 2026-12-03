@@ -28235,3 +28235,60 @@ any thread count.
 **4. The bits.** GF1's content state, open lines, content lines and delivered
 contents, and MaNTA's continuation's final state, are byte for byte the same
 before and after. `theSnapshotIsTheSameBitsAtEveryThreadCount` (M-614) holds.
+
+### M-616
+
+**WHERE THE BAND SOLVE'S CORES WENT BELOW EIGHT, AND THREE OF THEM THREADED: THE
+SAME BITS.** Branch `threading`, double, OMP 8, MKL 1,
+`OMP_WAIT_POLICY=passive`, at a load of 5 to 7 from other jobs.
+`InverseBandTimings` carries each phase's process CPU beside its wall, and
+`Run::InverseBandResult` its set-up's.
+- **The session's band**: `RunSession`'s `profileOneContentDrivenGF1Solve`,
+  GF1 at k = 3 after its content resolve, the band at the session's counts,
+  17 × 2 × 33 (2244 unknowns, 3 LUs).
+- **A large band**: `MirrorInverseBand`'s `printBandLuCost`, GF1 at
+  PlasmaSize 0.05, 33 × 2 × 65 (8580 unknowns, 4 LUs), two takes.
+
+Seconds and busy cores:
+
+| phase | 2244, before | 2244, after | 8580, before | 8580, after |
+|---|---|---|---|---|
+| the solve | 0.494 (3.35) | 0.380 (4.20) | 10.3 to 10.6 (6.75) | 9.9 to 10.0 (7.07) |
+| set-up | 0.081 to 0.092 (1.00) | 0.019 (5.81) | 0.077 | 0.018 |
+| warm start | 0.110 (4.09) | 0.105 (3.91) | 0.37 (6.4) | 0.38 to 0.39 (6.1 to 6.4) |
+| source | 0.005 (1.00) | 0.002 (3.5) | 0.065 (1.00) | 0.007 to 0.010 (4.9 to 5.5) |
+| assembly | 0.033 (1.54) | 0.008 (5.75) | 0.51 to 0.53 (1.9) | 0.21 to 0.22 (7.5) |
+| row scaling | 0.008 (6.2) | 0.009 (6.8) | 0.19 (7.4) | 0.20 (7.4) |
+| LU | 0.204 (4.57) | 0.197 (4.52) | 8.9 to 9.0 (7.25) | 8.8 to 8.9 (7.2) |
+| triangular | 0.010 (1.2) | 0.010 (1.5) | 0.12 to 0.14 (1.0) | 0.13 to 0.14 (1.0) |
+
+**What was serial, and what changed.**
+- **The assembly** zeroed the 2N × 2N matrix on one thread, 590 MB at 8580.
+  Each row is now zeroed by the thread that assembles it. `meq::BandMatrix`'s
+  resize no longer zeroes it.
+- **The source callback** ran over the nodes on one thread. It now runs over
+  threads, as the element loops read the source.
+- **The set-up** was the midplane crossing table, which the rays' bracket reads
+  (`Run::Impl::answerCrossing()`): 4097 samples and 1025 knots on one thread.
+  - `tabulateMidplaneCrossing()` now shares its samples and knots over the
+    threads where its caller asks. It throws the first failure in the serial
+    order.
+  - The solver's midplane field is now safe to call from several threads, with
+    per-thread scratch and dofs read without the space's shared DoFTrans.
+  - Run's two readings and the bordered gauge's two take the threaded table
+    on the host-loop terms (`meq::hostLoopsAreSafe()`).
+
+Every sum keeps its order, and GF1's content state, lines, content lines and
+delivered contents are byte for byte M-615's.
+
+**What is still below eight, measured.**
+- **The triangular solves** run on one thread (dgetrs), on purpose. A version
+  blocked as the LU, with its updates threaded over fixed chunks, took 0.22 s
+  at 3.5 cores against dgetrs's 0.13 s at 1.0 over four solves at 8580, and
+  0.024 s against 0.009 at 2244. The cost is one barrier per 192-row block,
+  for an O(N²) solve that reads the matrix once.
+- **The LU on the session's band** runs at 4.5 cores. At 12 panels of 192,
+  each panel's dgetrf on one thread is on the critical path.
+- **The warm start** runs at 3.9 to 6.4 cores. The rays' end curves are asked
+  from one thread by the problem's contract, and the root finds call the flux
+  in batches that shrink as rays converge.

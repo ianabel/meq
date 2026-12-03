@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -260,7 +261,7 @@ namespace meq
 
 	std::shared_ptr<SplineProfile const> tabulateMidplaneCrossing(
 		MidplaneField const &field, double rMin, double rMax,
-		double lower, double upper, unsigned int intervals, unsigned int samples )
+		double lower, double upper, unsigned int intervals, unsigned int samples, bool threaded )
 	{
 		if ( !field )
 			throw std::invalid_argument( "meq::tabulateMidplaneCrossing: the field is empty" );
@@ -276,8 +277,13 @@ namespace meq
 		std::size_t const count = static_cast<std::size_t>( samples ) + 1;
 		std::vector<double> radius( count ), x( count ), slope( count );
 		std::vector<char> found( count, 0 );
-		for ( std::size_t j = 0; j < count; ++j )
+		static_cast<void>( threaded );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( static ) if ( threaded )
+#endif
+		for ( long sample = 0; sample < static_cast<long>( count ); ++sample )
 		{
+			std::size_t const j = static_cast<std::size_t>( sample );
 			radius[ j ] = rMin + ( rMax - rMin )*static_cast<double>( j )/samples;
 			found[ j ] = field( radius[ j ], x[ j ], slope[ j ] )
 			             && std::isfinite( x[ j ] ) && std::isfinite( slope[ j ] );
@@ -340,75 +346,90 @@ namespace meq
 		 * at its own discretisation error, so the end condition is the bracket's
 		 * width as well as the residual's size.
 		 */
-		std::vector<Knot> knots;
-		knots.reserve( intervals + 1 );
-		for ( unsigned int i = 0; i <= intervals; ++i )
+		std::vector<Knot> knots( static_cast<std::size_t>( intervals ) + 1 );
+		std::vector<std::exception_ptr> failures( knots.size() );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 16 ) if ( threaded )
+#endif
+		for ( long knot = 0; knot <= static_cast<long>( intervals ); ++knot )
 		{
-			double const target = lower + ( upper - lower )*static_cast<double>( i )/intervals;
-
-			// The bracket: the samples either side of target, by bisection over
-			// a run that is monotone in the sense found above.
-			std::size_t lo = a, hi = b;
-			while ( hi - lo > 1 )
+			try
 			{
-				std::size_t const mid = lo + ( hi - lo )/2;
-				if ( sense*( x[ mid ] - target ) <= 0.0 )
-					lo = mid;
+				unsigned int const i = static_cast<unsigned int>( knot );
+				double const target = lower + ( upper - lower )*static_cast<double>( i )/intervals;
+
+				// The bracket: the samples either side of target, by bisection over
+				// a run that is monotone in the sense found above.
+				std::size_t lo = a, hi = b;
+				while ( hi - lo > 1 )
+				{
+					std::size_t const mid = lo + ( hi - lo )/2;
+					if ( sense*( x[ mid ] - target ) <= 0.0 )
+						lo = mid;
+					else
+						hi = mid;
+				}
+
+				double rLo = radius[ lo ], rHi = radius[ hi ];
+				double r = 0.0, value = 0.0, d = 0.0;
+				bool done = false;
+				if ( x[ lo ] == target )
+				{
+					r = radius[ lo ];
+					d = slope[ lo ];
+					done = true;
+				}
+				else if ( x[ hi ] == target )
+				{
+					r = radius[ hi ];
+					d = slope[ hi ];
+					done = true;
+				}
 				else
-					hi = mid;
-			}
+				{
+					r = rLo + ( rHi - rLo )*( target - x[ lo ] )/( x[ hi ] - x[ lo ] );
+				}
 
-			double rLo = radius[ lo ], rHi = radius[ hi ];
-			double r = 0.0, value = 0.0, d = 0.0;
-			bool done = false;
-			if ( x[ lo ] == target )
+				for ( int k = 0; k < 100 && !done; ++k )
+				{
+					if ( !field( r, value, d ) )
+						throw std::runtime_error( "meq::tabulateMidplaneCrossing: the field was not found at R = "
+							+ std::to_string( r ) + ", between two samples it was found at" );
+
+					double const residual = value - target;
+					if ( std::fabs( residual ) <= 4.0*std::numeric_limits<double>::epsilon()*std::max( 1.0, std::fabs( target ) ) )
+						break;
+
+					if ( sense*residual < 0.0 )
+						rLo = r;
+					else
+						rHi = r;
+					if ( rHi - rLo <= 4.0*std::numeric_limits<double>::epsilon()*rHi )
+						break;
+
+					double next = r - residual/d;
+					if ( !( next > rLo && next < rHi ) )
+						next = 0.5*( rLo + rHi );
+					r = next;
+				}
+
+				if ( !done && !field( r, value, d ) )
+					throw std::runtime_error( "meq::tabulateMidplaneCrossing: the field was not found at R = " + std::to_string( r ) );
+				if ( !( sense*d > 0.0 ) )
+					throw std::runtime_error( "meq::tabulateMidplaneCrossing: dpsi/dR at the crossing R = " + std::to_string( r )
+						+ " has the wrong sense, so 1/( dpsi/dR ) is not the crossing's slope" );
+
+				knots[ i ] = Knot{ target, r, 1.0/d };
+			}
+			catch ( ... )
 			{
-				r = radius[ lo ];
-				d = slope[ lo ];
-				done = true;
+				failures[ static_cast<std::size_t>( knot ) ] = std::current_exception();
 			}
-			else if ( x[ hi ] == target )
-			{
-				r = radius[ hi ];
-				d = slope[ hi ];
-				done = true;
-			}
-			else
-			{
-				r = rLo + ( rHi - rLo )*( target - x[ lo ] )/( x[ hi ] - x[ lo ] );
-			}
-
-			for ( int k = 0; k < 100 && !done; ++k )
-			{
-				if ( !field( r, value, d ) )
-					throw std::runtime_error( "meq::tabulateMidplaneCrossing: the field was not found at R = "
-						+ std::to_string( r ) + ", between two samples it was found at" );
-
-				double const residual = value - target;
-				if ( std::fabs( residual ) <= 4.0*std::numeric_limits<double>::epsilon()*std::max( 1.0, std::fabs( target ) ) )
-					break;
-
-				if ( sense*residual < 0.0 )
-					rLo = r;
-				else
-					rHi = r;
-				if ( rHi - rLo <= 4.0*std::numeric_limits<double>::epsilon()*rHi )
-					break;
-
-				double next = r - residual/d;
-				if ( !( next > rLo && next < rHi ) )
-					next = 0.5*( rLo + rHi );
-				r = next;
-			}
-
-			if ( !done && !field( r, value, d ) )
-				throw std::runtime_error( "meq::tabulateMidplaneCrossing: the field was not found at R = " + std::to_string( r ) );
-			if ( !( sense*d > 0.0 ) )
-				throw std::runtime_error( "meq::tabulateMidplaneCrossing: dpsi/dR at the crossing R = " + std::to_string( r )
-					+ " has the wrong sense, so 1/( dpsi/dR ) is not the crossing's slope" );
-
-			knots.push_back( Knot{ target, r, 1.0/d } );
 		}
+		// The first knot's failure in the serial order, whatever thread met it.
+		for ( std::exception_ptr const &failure : failures )
+			if ( failure )
+				std::rethrow_exception( failure );
 
 		return std::make_shared<SplineProfile const>( std::move( knots ) );
 	}

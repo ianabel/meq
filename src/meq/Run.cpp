@@ -2470,7 +2470,9 @@ std::vector<meq::Knot> meq::Run::Impl::answerCrossing()
 		dXdR = slope/( axis - boundary );
 		return true;
 	};
-	return meq::tabulateMidplaneCrossing( inPsi, rMin, rMax, 0.0, 1.0 )->knots();
+	// The solver's midplane field is reentrant (midplaneFieldOf()).
+	return meq::tabulateMidplaneCrossing( inPsi, rMin, rMax, 0.0, 1.0, meq::midplaneCrossingIntervals,
+	                                      meq::midplaneCrossingSamples, meq::hostLoopsAreSafe() )->knots();
 }
 
 std::vector<meq::Knot> meq::Run::midplaneCrossing()
@@ -10320,8 +10322,12 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 			value.resize( count );
 			dFdR.resize( count );
 			dFdZ.resize( count );
-			for ( std::size_t m = 0; m < count; ++m )
+			// Each node its own, read as the threaded element loops read the
+			// source.
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long node = 0; node < static_cast<long>( count ); ++node )
 			{
+				std::size_t const m = static_cast<std::size_t>( node );
 				value[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
 				source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], dFdR[ m ], dFdZ[ m ] );
 			}
@@ -10331,8 +10337,12 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 		                                     std::vector<double> &dFdPsi )
 		{
 			dFdPsi.resize( radius.size() );
-			for ( std::size_t m = 0; m < radius.size(); ++m )
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long node = 0; node < static_cast<long>( radius.size() ); ++node )
+			{
+				std::size_t const m = static_cast<std::size_t>( node );
 				dFdPsi[ m ] = source->scaledDFdPsiInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+			}
 		};
 	}
 	double const axialEdge = config->getSource().axialEdge;
@@ -10374,8 +10384,10 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	out.bandEdge = request.bandEdge > 0.0 ? request.bandEdge : config->getOutput().mirrorBandEdge;
 	meq::BandWarmStartOptions rays = request.warmStart;
 	auto const setup = std::chrono::steady_clock::now();
+	double const setupCpu = cpuNow();
 	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
 	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
+	out.setupCpuSeconds = cpuNow() - setupCpu;
 
 	// THE ACCURACY TARGET AND ITS BAND KEYS, where the request left them
 	// unsaid: [accuracy], and [output]'s MirrorBandStartNodes and MaxNodes.
@@ -10407,11 +10419,14 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		out.solution = meq::solveInverseBand( problem, options, rays );   // the counts' ladder
 	else
 	{
+		double const warmCpu = cpuNow();
 		meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
 		                           meq::inverseBandSigmaAxis( options ), rays, out.startRadius, out.startZ );
 		out.warmSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+		double const warmCpuSeconds = cpuNow() - warmCpu;
 		out.solution = meq::solveInverseBand( problem, options, out.startRadius, out.startZ );
 		out.solution.timings.warmStart += out.warmSeconds;
+		out.solution.timings.warmStartCpu += warmCpuSeconds;
 	}
 	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
 	                   - out.warmSeconds;
@@ -11080,8 +11095,10 @@ int meq::Run::Impl::write()
 						dXdR = slope/( axis - boundary );
 						return true;
 					};
-					trueCrossing = meq::tabulateMidplaneCrossing( inPsi, rMin, rMax,
-					                                              0.0, 1.0 );
+					trueCrossing = meq::tabulateMidplaneCrossing( inPsi, rMin, rMax, 0.0, 1.0,
+					                                              meq::midplaneCrossingIntervals,
+					                                              meq::midplaneCrossingSamples,
+					                                              meq::hostLoopsAreSafe() );
 					for ( std::size_t sp = 0; sp < scaled->unnormalised().species().size(); ++sp )
 						trueDensities.push_back( meq::densityOnCurve( scaled->unnormalised(),
 						                                              sp, *trueCrossing ) );

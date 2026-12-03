@@ -3529,17 +3529,21 @@ current stack of work is done (the user, 2026-12-02).
     (0.07 s at 2.0 cores; MFEM's, so an upstream request in
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
-  - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
-    7.4 cores on MaNTA's GF1 at PlasmaSize 0.02 and k = 3 (M-608), with
-    postProcess. Where its cores go
-    below eight is not measured.
+  - THE BAND SOLVE runs at 4.2 cores at the session's 2244 unknowns and 7.1
+    at 8580 (M-616). Below eight are its LU on a small band (4.5 cores: each
+    192-column panel's dgetrf is on the critical path, which a recursive,
+    threaded panel factorisation in the same fixed order would take off) and
+    its warm start (3.9 to 6.4: the end curves asked from one thread, and the
+    root finds' shrinking batches). Its triangular solves stay on one thread
+    for a measured reason: blocked and threaded they took 1.7 to 2.7 times
+    dgetrs's time.
   - EIGEN'S LU OF THE BAND, the MFEM-free default (meq::eigenDenseSolver())
     and every single-precision band's (BandPrecision::Single), is serial.
     The production band takes meq::lapackDenseSolver(), blocked and threaded
     with the same bits at every thread count (M-614); Eigen's would take the
     same blocking.
   - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
-    that case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
+    MaNTA's GF1 at PlasmaSize 0.02 and k = 3, at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
     ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
     factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
     at 5.72 (M-608). So it is the setting, not the code. What is open is
