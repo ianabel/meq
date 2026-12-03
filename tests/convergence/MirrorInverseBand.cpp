@@ -18,6 +18,7 @@
 
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
+#include "meq/InverseBandField.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/Run.hpp"
 
@@ -26,12 +27,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <type_traits>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <omp.h>
+#include <time.h>
 
 #ifndef MEQ_RUN_PATH
 #error "MirrorInverseBand makes its meshes with meq-run; tests/CMakeLists.txt defines MEQ_RUN_PATH"
@@ -344,6 +349,7 @@ namespace
  *     step of the ladder against the finest, down to where the boundary data
  *     stop being smooth -- psi~'s face kinks on the edges, the throat
  *     polygon's corners at the ends.
+ *   - the same bits from this state at every thread count (M-614).
  *
  * On the default sigma axis, two domains split at the midplane, from the rays.
  */
@@ -369,22 +375,38 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 		gap = std::max( gap, std::abs( g ) );
 	BOOST_TEST( gap <= 3.0e-7 );
 
-	// The LU on one thread and on four (InverseBandOptions::threads):
-	// the same answer, to Newton's round-off rather than its tolerance.
-	for ( std::size_t threads : { 1u, 4u } )
+	// THE SAME BITS AT EVERY THREAD COUNT (MEASUREMENTS.md M-614): the
+	// band from this state at OpenMP 1, 2 and 8 threads, and with the LU's
+	// own threads at 1 and 4 (InverseBandOptions::threads), every array
+	// it answers with the same bits as the derived count's.
 	{
-		meq::Run::InverseBandRequest request;
-		request.options.psiNodes = 17;
-		request.options.sigmaNodes = 17;
-		request.options.threads = threads;
-		meq::Run::InverseBandResult const t = run->inverseBand( request );
-		double apart = 0.0;
-		for ( std::size_t m = 0; m < t.solution.radius.size(); ++m )
-			apart = std::max( apart, std::hypot( t.solution.radius[ m ] - b.solution.radius[ m ],
-			                                     t.solution.z[ m ] - b.solution.z[ m ] ) );
-		BOOST_TEST_MESSAGE( "the LU on " << threads << " threads: " << apart/b.solution.extent
-		                    << " of the extent from the derived count's" );
-		BOOST_TEST( apart <= 1.0e-12*b.solution.extent );
+		auto same = []( std::vector<double> const &a, std::vector<double> const &b )
+		{
+			return a.size() == b.size() && std::memcmp( a.data(), b.data(), a.size()*sizeof( double ) ) == 0;
+		};
+		int const ambient = omp_get_max_threads();
+		for ( int omp : { 1, 2, 8 } )
+			for ( std::size_t threads : { 0u, 1u, 4u } )
+			{
+				omp_set_num_threads( omp );
+				meq::Run::InverseBandRequest request;
+				request.options.psiNodes = 17;
+				request.options.sigmaNodes = 17;
+				request.options.threads = threads;
+				meq::Run::InverseBandResult const t = run->inverseBand( request );
+				omp_set_num_threads( ambient );
+				BOOST_TEST_CONTEXT( "OpenMP " << omp << ", the LU on " << threads << " threads (0: derived)" )
+				{
+					BOOST_TEST( same( t.solution.radius, b.solution.radius ) );
+					BOOST_TEST( same( t.solution.z, b.solution.z ) );
+					BOOST_TEST( same( t.solution.jacobian, b.solution.jacobian ) );
+					BOOST_TEST( same( t.solution.length, b.solution.length ) );
+					BOOST_TEST( same( t.fluxGap, b.fluxGap ) );
+					BOOST_TEST( same( t.normalGap, b.normalGap ) );
+					BOOST_TEST( same( t.solution.lastRowScales, b.solution.lastRowScales ) );
+					BOOST_TEST( t.solution.steps.size() == b.solution.steps.size() );
+				}
+			}
 	}
 
 	// sigma a half, psi held at 33; then psi, sigma held at 25 a half.
@@ -539,6 +561,119 @@ BOOST_AUTO_TEST_CASE( gf1sBandSolvesWhereItsFirstRungCannot )
 	BOOST_TEST( b.solution.rungs[ 1 ].sigmaNodes == 5u );
 	BOOST_TEST( std::isfinite( b.solution.rungs[ 1 ].psiTail ) );
 	BOOST_TEST( std::isfinite( b.solution.rungs.back().gap ) );
+}
+
+extern "C"
+{
+	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+}
+
+namespace
+{
+	/// LAPACK's own dgetrf on the MKL threads in force (ctest's one): the
+	/// blocked LU's control.
+	class PlainDgetrf : public meq::BandDenseSolver
+	{
+		public:
+			void factor( std::size_t size, meq::BandMatrix &&matrix ) override
+			{
+				stored = std::move( matrix );
+				n = static_cast<int>( size );
+				pivots.assign( size, 0 );
+				int info = 0;
+				dgetrf_( &n, &n, stored.data(), &n, pivots.data(), &info );
+			}
+			void solve( double *rhs ) const override { trs( 'T', rhs ); }
+			void solveTransposed( double *rhs ) const override { trs( 'N', rhs ); }
+
+		private:
+			void trs( char how, double *rhs ) const
+			{
+				int one = 1, info = 0, size = n;
+				dgetrs_( &how, &size, &one, const_cast<double *>( stored.data() ), &size,
+				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
+			}
+			meq::BandMatrix stored;
+			std::vector<int> pivots;
+			int n = 0;
+	};
+}
+
+/*
+ * STUDY (THREADING, M-609): the band from one state at OpenMP 1, 2 and 8,
+ * with the LU on the derived threads and on one, against OpenMP 8's.
+ */
+BOOST_AUTO_TEST_CASE( printBandAgainstThreads, *boost::unit_test::disabled() )
+{
+	auto diff = []( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t m = 0; m < a.size(); ++m )
+		{
+			worst = std::max( worst, std::abs( a[ m ] - b[ m ] ) );
+			scale = std::max( scale, std::abs( b[ m ] ) );
+		}
+		return scale > 0.0 ? worst/scale : worst;
+	};
+	int const ambient = omp_get_max_threads();
+	auto study = [ & ]( meq::Run &run, char const *name, std::size_t np, std::size_t ns )
+	{
+		for ( int luOne = 0; luOne < 3; ++luOne )
+		{
+			auto take = [ & ]( int threads )
+			{
+				omp_set_num_threads( threads );
+				meq::Run::InverseBandRequest request;
+				request.options.psiNodes = np;
+				request.options.sigmaNodes = ns;
+				if ( luOne == 1 )
+					request.options.denseSolver = []( std::size_t ) { return meq::lapackDenseSolver( 1 ); };
+				if ( luOne == 2 )
+					request.options.denseSolver = []( std::size_t ) { return std::make_unique<PlainDgetrf>(); };
+				meq::Run::InverseBandResult b = run.inverseBand( request );
+				omp_set_num_threads( ambient );
+				return b;
+			};
+			meq::Run::InverseBandResult const reference = take( 8 );
+			for ( int threads : { 1, 2, 8 } )
+			{
+				meq::Run::InverseBandResult const b = take( threads );
+				std::printf( "%s %zu x %zu, LU %s, OMP %d: start R %.2e Z %.2e; R %.2e Z %.2e D %.2e L %.2e; "
+				             "steps %zu (ref %zu)\n",
+				             name, np, ns, luOne == 0 ? "derived" : luOne == 1 ? "1 thread" : "plain dgetrf", threads,
+				             diff( b.startRadius, reference.startRadius ), diff( b.startZ, reference.startZ ),
+				             diff( b.solution.radius, reference.solution.radius ),
+				             diff( b.solution.z, reference.solution.z ),
+				             diff( b.solution.jacobian, reference.solution.jacobian ),
+				             diff( b.solution.length, reference.solution.length ), b.solution.steps.size(),
+				             reference.solution.steps.size() );
+			}
+		}
+	};
+	auto run = solved( rotating );
+	{
+		// The blocked LU against plain dgetrf, one thread each, from one start.
+		auto take = [ & ]( bool plain )
+		{
+			meq::Run::InverseBandRequest request;
+			request.options.psiNodes = 33;
+			request.options.sigmaNodes = 25;
+			if ( plain )
+				request.options.denseSolver = []( std::size_t ) { return std::make_unique<PlainDgetrf>(); };
+			else
+				request.options.denseSolver = []( std::size_t ) { return meq::lapackDenseSolver( 1 ); };
+			return run->inverseBand( request );
+		};
+		meq::Run::InverseBandResult const blocked = take( false ), plain = take( true );
+		std::printf( "rotating 33 x 25, blocked against plain dgetrf: R %.2e Z %.2e D %.2e L %.2e\n",
+		             diff( blocked.solution.radius, plain.solution.radius ), diff( blocked.solution.z, plain.solution.z ),
+		             diff( blocked.solution.jacobian, plain.solution.jacobian ),
+		             diff( blocked.solution.length, plain.solution.length ) );
+	}
+	study( *run, "rotating", 17, 17 );
+	study( *run, "rotating", 33, 25 );
+	study( gf1Run(), "gf1", 17, 33 );
 }
 
 /*
@@ -936,6 +1071,75 @@ namespace
 		             t.source, t.assembly, t.equilibration, t.factor, t.triangular, t.folds,
 		             wall - b.setupSeconds - t.total(), t.factorisations, t.unknowns );
 	}
+}
+
+namespace
+{
+	double processCpu()
+	{
+		timespec t{};
+		clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &t );
+		return static_cast<double>( t.tv_sec ) + 1.0e-9*static_cast<double>( t.tv_nsec );
+	}
+
+	/// A dense solver's factorisations timed, wall and process CPU.
+	class TimedSolver : public meq::BandDenseSolver
+	{
+		public:
+			TimedSolver( std::unique_ptr<meq::BandDenseSolver> inner, double &wall, double &cpu )
+				: inner( std::move( inner ) ), wall( wall ), cpu( cpu ) {}
+			void factor( std::size_t size, meq::BandMatrix &&matrix ) override
+			{
+				auto const start = std::chrono::steady_clock::now();
+				double const c = processCpu();
+				inner->factor( size, std::move( matrix ) );
+				cpu += processCpu() - c;
+				wall += std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			}
+			void solve( double *rhs ) const override { inner->solve( rhs ); }
+			void solveTransposed( double *rhs ) const override { inner->solveTransposed( rhs ); }
+			meq::BandMatrix release() override { return inner->release(); }
+
+		private:
+			std::unique_ptr<meq::BandDenseSolver> inner;
+			double &wall;
+			double &cpu;
+	};
+}
+
+/// The LU's cost: the blocked LU on the derived threads against plain dgetrf
+/// on the MKL threads in force (run with MKL_NUM_THREADS = OMP_NUM_THREADS for
+/// main's LU), one solve each at 33 x 2 x 65 on GF1 at PlasmaSize 0.05.
+BOOST_AUTO_TEST_CASE( printBandLuCost, *boost::unit_test::disabled() )
+{
+	auto run = solved( gf1, "0.05" );
+	for ( int take = 0; take < 2; ++take )
+		for ( int plain = 0; plain < 2; ++plain )
+		{
+			double wall = 0.0, cpu = 0.0;
+			meq::Run::InverseBandRequest request;
+			request.options.psiNodes = 33;
+			request.options.sigmaNodes = 65;
+			request.options.sigmaDomains = 2;
+			request.options.denseSolver = [ &, plain ]( std::size_t threads ) -> std::unique_ptr<meq::BandDenseSolver>
+			{
+				std::unique_ptr<meq::BandDenseSolver> inner;
+				if ( plain )
+					inner = std::make_unique<PlainDgetrf>();
+				else
+					inner = meq::lapackDenseSolver( threads );
+				return std::make_unique<TimedSolver>( std::move( inner ), wall, cpu );
+			};
+			auto const start = std::chrono::steady_clock::now();
+			double const c0 = processCpu();
+			meq::Run::InverseBandResult const b = run->inverseBand( request );
+			double const solveWall = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			double const solveCpu = processCpu() - c0;
+			std::printf( "take %d, %s: %zu LUs, %.3f s at %.2f cores; the solve %.3f s at %.2f cores\n", take,
+			             plain ? "plain dgetrf" : "blocked", b.solution.timings.factorisations, wall, cpu/wall,
+			             solveWall, solveCpu/solveWall );
+			printTimings( plain ? "plain" : "blocked", solveWall, b );
+		}
 }
 
 /// Where one band solve's time goes: the ladder at the derived counts, then

@@ -27904,16 +27904,8 @@ from the process CPU over the wall.
   same bits after as before, at OMP 8: the state, both families' line columns
   and route A's content lines, 89 arrays in all. Each line, point and node is
   written once, by one thread.
-- **Against the thread count, a red that is not this change's.** The state
-  was solved at OMP 8 and then extracted at 1 and at 2 threads in the same
-  process (omp_set_num_threads before `snapshot()`), with the state the same
-  bits. The band's columns still differ, R and Z included: R by 8.3e-16 and Z
-  by 7.4e-16 of their largest, V' by 6.6e-15 at 1 thread and 1.3e-14 at 2, B by
-  1.8e-15, φ_j by 2.5e-15, n_j by 1.4e-14. R and Z are read off the band's map
-  by a per-line function whose bits do not depend on the thread count, so
-  the band solve itself (InverseBand.cpp) answers differently with the
-  thread count. That is a determinism defect in TODO; M-597's V' scatter of
-  2e-14 between resolves is the same size. The cause is not measured.
+- **Against the thread count** the extraction is the same bits at 1, 2 and 8
+  threads, the band's LU blocked in an order fixed by its size (M-614).
 
 ### M-610
 
@@ -28131,3 +28123,62 @@ On GF1 at k = 3 (PythonMantaAdapter's `test_r_mid_is_the_midplane_node`),
 the adapter's `R_mid` and `dR_mid_dx` slots are `R_j` and `dR_j_dx` at the
 midplane node to the bit, and their G' dp rows agree to 0 and 1.6e-15 of
 their scales.
+
+### M-614
+
+**THE BAND'S LU BLOCKED IN AN ORDER FIXED BY ITS SIZE: THE BAND, AND A
+CONTENT-DRIVEN SNAPSHOT, THE SAME BITS AT 1, 2 AND 8 THREADS; THE LU 0.99 TO
+1.05 TIMES MKL's THREADED dgetrf.** Branch `threading` on main d0d27e6,
+double, MKL 1 (ctest's), `MirrorInverseBand`'s studies
+`printBandAgainstThreads` and `printBandLuCost`.
+
+**1. What moved with the thread count.** From one solved state and one start
+(the rays' warm start, the same bits at every count), the band at OpenMP 1
+and 2 against OpenMP 8, largest difference over largest value:
+
+| case, counts | LU | R | Z | D | L |
+|---|---|---|---|---|---|
+| rotating, 17 x 17 | main's: dgetrf on MKL's threads, OMP 1 / 2 | 5.0e-16 / 5.0e-16 | 3.0e-16 / 4.4e-16 | 7.7e-14 / 4.7e-14 | 4.4e-16 / 5.9e-16 |
+| rotating, 33 x 25 | main's, OMP 1 / 2 | 7.4e-16 / 1.1e-15 | 9.9e-16 / 1.0e-15 | 5.5e-13 / 2.7e-13 | 7.4e-16 / 5.9e-16 |
+| GF1, 17 x 33 | main's, OMP 1 / 2 | 1.3e-15 / 1.6e-15 | 1.0e-15 / 1.5e-15 | 2.0e-13 / 7.0e-14 | 7.3e-16 / 4.4e-16 |
+| all three | dgetrf on one thread | 0 | 0 | 0 | 0 |
+| all three | blocked, derived threads | 0 | 0 | 0 | 0 |
+
+The warm start, the assembly and the row scaling are the same bits at every
+count; with the LU alone on one thread every array is. So the order that
+moved was MKL's threaded dgetrf's, which shares its work out by the thread
+count.
+
+**2. The fix.** `meq::lapackDenseSolver()` runs LAPACK's right-looking
+blocked LU by hand: each 192-column panel by dgetrf, each tile to its right
+swapped, solved (dtrsm) and updated (dgemm), every call sequential on blocks
+fixed by the matrix's size, the tiles shared over the threads with a
+lookahead of one; the factors are dgetrf's and dgetrs solves on them on one
+thread. The matrix lies on a 64-byte boundary (`meq::BandMatrix`), since MKL
+may sum by another path at another alignment. Against plain dgetrf on one
+thread, from one start, on the rotating mirror at 33 x 25: R 9.1e-16, Z
+7.7e-16, D 5.5e-13, L 8.8e-16 apart, the two sums' round-off.
+
+**3. What it costs.** GF1 at PlasmaSize 0.05, one solve at 33 x 2 x 65 (8580
+unknowns, 4 LUs), OMP 8 and MKL 8 so that dgetrf is main's threaded one, two
+takes each, interleaved, at a load of 6 to 9 from other jobs (4 CPUs busy):
+
+| panel width | blocked, 4 LUs | dgetrf, 4 LUs | ratio |
+|---|---|---|---|
+| 64 | 11.95 / 11.06 s | 8.55 / 8.80 s | 1.26 to 1.40 |
+| 128 | 9.97 / 9.19 s | 9.35 / 8.81 s | 1.04 to 1.07 |
+| 192 | 8.86 / 8.98 s | 8.43 / 9.10 s | 0.99 to 1.05 |
+| 256 | 9.92 / 9.36 s | 9.04 / 8.70 s | 1.08 to 1.10 |
+
+Both at 7.8 to 8.0 cores over the LU. 192 is the default.
+
+**4. Asserted.** `MirrorInverseBand`'s
+`theShippedMirrorsBandSolvesWarmFromItsContours`: the band at OpenMP 1, 2 and
+8, each with the LU's own threads derived, 1 and 4, every array the same bits.
+`RunSession`'s `theSnapshotIsTheSameBitsAtEveryThreadCount`: GF1 at k = 3,
+its content-driven resolve, solved and extracted at OpenMP 8, 1 and 2 with
+`TraceSolverReproducible = 8`: the state, the band's line columns, route A's
+content lines and the delivered contents the same bits (78 s). With main's LU
+put back, the first fails on every array and the second on the state, by
+6.0e-14: route A's content rows read the band inside the Newton, so the
+band's order reached the state.

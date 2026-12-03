@@ -16,6 +16,8 @@
 #include <variant>
 #include <vector>
 
+#include <omp.h>
+
 #include "meq/Accuracy.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/EquilibriumSnapshot.hpp"
@@ -1121,6 +1123,91 @@ BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
 	std::printf( "  GF1 content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
 	             run->snapshot()->newtonIterations, gap );
 	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+}
+
+/*
+ * THE EXTRACTION IS THE SAME BITS AT EVERY THREAD COUNT (MEASUREMENTS.md
+ * M-614; CLAUDE.md, fixed-order reductions): GF1 at k = 3, its content-driven
+ * resolve from the table state, solved and extracted at OpenMP 8, 1 and 2
+ * threads, PARDISO in its reproducible mode at a fixed N (M-612) so that the
+ * state is one state. The state first, then every array the snapshot
+ * carries: the band's lines, route A's content lines, the delivered contents.
+ */
+BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount )
+{
+	auto take = []( int threads )
+	{
+		int const ambient = omp_get_max_threads();
+		omp_set_num_threads( threads );
+		meq::RunOptions options = gf1Options( 3 );
+		std::size_t const at = options.configText.find( "\n[solver]\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		options.configText.insert( at + 10, "TraceSolverReproducible = 8\n" );
+		auto run = solvedMirror( options );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const out = run->snapshot();
+		omp_set_num_threads( ambient );
+		return out;
+	};
+	auto lines = []( std::vector<meq::EquilibriumSnapshot::ContentLine> const &c )
+	{
+		std::vector<std::vector<double>> out;
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : c )
+		{
+			out.push_back( { line.crossing, line.omega, line.omegaX } );
+			out.push_back( line.phi );
+			out.push_back( line.phiX );
+			for ( auto const &m : { line.prefactor, line.prefactorX } )
+				for ( auto const &entry : m )
+					out.push_back( { entry.second } );
+			for ( auto const &m : { line.density, line.densityX } )
+				for ( auto const &entry : m )
+					out.push_back( entry.second );
+		}
+		return out;
+	};
+	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = take( 8 );
+	BOOST_TEST_REQUIRE( reference->mirror );
+	for ( int threads : { 1, 2 } )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const s = take( threads );
+		BOOST_TEST_CONTEXT( "OpenMP " << threads << " against 8" )
+		{
+			BOOST_TEST_REQUIRE( sameBits( s->state, reference->state ),
+			                    "the state moved by " << relativeGap( s->state, reference->state ) );
+			BOOST_TEST( s->psiInner == reference->psiInner );
+			BOOST_TEST( s->psiBoundary == reference->psiBoundary );
+			BOOST_TEST( sameBits( s->contentUnknowns, reference->contentUnknowns ) );
+			BOOST_TEST( sameBits( s->contentElectronMoments, reference->contentElectronMoments ) );
+			BOOST_TEST_REQUIRE( s->mirror );
+			std::vector<std::vector<double>> const a = columnsOf( *s->mirror ), b = columnsOf( *reference->mirror );
+			BOOST_TEST_REQUIRE( a.size() == b.size() );
+			for ( std::size_t c = 0; c < a.size(); ++c )
+				BOOST_TEST( sameBits( a[ c ], b[ c ] ), "column " << c << " of the open lines moved by "
+				            << ( a[ c ].size() == b[ c ].size() ? relativeGap( a[ c ], b[ c ] ) : -1.0 ) );
+			BOOST_TEST( ( !s->outputMirror ) == ( !reference->outputMirror ) );
+			if ( s->outputMirror && reference->outputMirror )
+			{
+				std::vector<std::vector<double>> const oa = columnsOf( *s->outputMirror );
+				std::vector<std::vector<double>> const ob = columnsOf( *reference->outputMirror );
+				for ( std::size_t c = 0; c < oa.size(); ++c )
+					BOOST_TEST( sameBits( oa[ c ], ob[ c ] ), "column " << c << " of the output lines moved" );
+			}
+			for ( auto const &pair : { std::make_pair( &s->contentLines, &reference->contentLines ),
+			                           std::make_pair( &s->outputContentLines, &reference->outputContentLines ) } )
+			{
+				std::vector<std::vector<double>> const la = lines( *pair.first ), lb = lines( *pair.second );
+				BOOST_TEST_REQUIRE( la.size() == lb.size() );
+				for ( std::size_t c = 0; c < la.size(); ++c )
+					BOOST_TEST( sameBits( la[ c ], lb[ c ] ), "content line array " << c << " moved by "
+					            << ( la[ c ].size() == lb[ c ].size() ? relativeGap( la[ c ], lb[ c ] ) : -1.0 ) );
+			}
+			for ( auto const &entry : reference->deliveredContents )
+				BOOST_TEST( sameBits( s->deliveredContents.at( entry.first ), entry.second ), entry.first );
+			BOOST_TEST( sameBits( s->deliveredAngularMomentum, reference->deliveredAngularMomentum ) );
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

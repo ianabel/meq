@@ -141,8 +141,8 @@ namespace meq
 
 		// The Jacobian is ROW-MAJOR, 2 N x 2 N: every write of a row lands in
 		// that row's own 2 N entries.
-		template <typename T>
-		void addLocal( std::vector<T> &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
+		template <typename T, typename Matrix>
+		void addLocal( Matrix &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
 		               Local<T> const &c, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis )
 		{
@@ -180,11 +180,11 @@ namespace meq
 		 * THE RESIDUAL, AND ITS JACOBIAN WHERE ASKED, AT ( radius, z ), in the
 		 * working precision T. The callbacks are double.
 		 */
-		template <typename T>
+		template <typename T, typename Matrix>
 		void evaluate( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis, bool periodic,
 		               std::vector<T> const &radius, std::vector<T> const &z,
-		               std::vector<T> &residual, std::vector<T> *jacobian, std::size_t threads,
+		               std::vector<T> &residual, Matrix *jacobian, std::size_t threads,
 		               InverseBandTimings *timings = nullptr )
 		{
 			std::size_t const np = psiAxis.size();
@@ -544,7 +544,7 @@ namespace meq
 		class EigenLU
 		{
 			public:
-				void factor( std::size_t size, std::vector<T> &&matrix )
+				void factor( std::size_t size, BandMatrixOf<T> &&matrix )
 				{
 					stored = std::move( matrix );
 					Eigen::Map<Matrix<T>> transposed( stored.data(), static_cast<Eigen::Index>( size ),
@@ -568,17 +568,17 @@ namespace meq
 					b = x;
 				}
 
-				std::vector<T> release() { return std::move( stored ); }
+				BandMatrixOf<T> release() { return std::move( stored ); }
 
 			private:
-				std::vector<T> stored;
+				BandMatrixOf<T> stored;
 				Eigen::PartialPivLU<Matrix<T>> lu;
 		};
 
 		class EigenDenseSolver : public BandDenseSolver
 		{
 			public:
-				void factor( std::size_t size, std::vector<double> &&matrix ) override
+				void factor( std::size_t size, BandMatrix &&matrix ) override
 				{
 					lu.factor( size, std::move( matrix ) );
 				}
@@ -590,7 +590,7 @@ namespace meq
 				{
 					lu.solveTransposed( rhs );
 				}
-				std::vector<double> release() override
+				BandMatrix release() override
 				{
 					return lu.release();
 				}
@@ -640,7 +640,7 @@ namespace meq
 			out.extent = extent;
 
 			std::vector<T> residual;
-			std::vector<T> jacobian;
+			BandMatrixOf<T> jacobian;
 			std::vector<T> step( 2*n );
 			std::size_t const size = 2*n;
 			std::vector<T> scales( size );

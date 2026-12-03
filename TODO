@@ -3540,14 +3540,11 @@ current stack of work is done (the user, 2026-12-02).
   - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
     7.4 cores on the same case (M-608), with postProcess. Where its cores go
     below eight is not measured.
-  - THE BAND SOLVE'S ANSWER MOVES WITH THE THREAD COUNT, a determinism
-    defect under the serial rule's fixed-order reductions: from one state,
-    solved once and extracted at 1, 2 and 8 threads, the band's R and Z
-    differ by 8e-16, V' by up to 1.3e-14 and the content lines' n_j by up to
-    1.4e-14 (M-609). Every per-line read after the band is fixed-order, so
-    the order that moves is the band solve's own. Whether it is a threaded
-    dense LU (Eigen's GEMM), a reduction or the warm start is not measured;
-    find which, and fix the order.
+  - EIGEN'S LU OF THE BAND, the MFEM-free default (meq::eigenDenseSolver())
+    and every single-precision band's (BandPrecision::Single), is serial.
+    The production band takes meq::lapackDenseSolver(), blocked and threaded
+    with the same bits at every thread count (M-614); Eigen's would take the
+    same blocking.
   - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
     the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
     ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the

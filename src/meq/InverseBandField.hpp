@@ -38,8 +38,10 @@ namespace meq
 	BandFlux inverseBandFlux( mfem::GridFunction const &potential, ConductorField const *conductors = nullptr );
 
 	/// LAPACK's LU of the band's Newton matrix, kept (meq::BandDenseSolver):
-	/// MFEM's LAPACK, MKL's on an MKL build, whose threads it sets to
-	/// @a threads for its own calls alone where the layer is a threaded one.
+	/// LAPACK's blocked algorithm on MFEM's LAPACK and BLAS, MKL's on an MKL
+	/// build, its column tiles shared over @a threads threads, each BLAS call
+	/// sequential on blocks fixed by the matrix's size, so the factors are the
+	/// same bits at every thread count (MEASUREMENTS.md M-614).
 	std::unique_ptr<BandDenseSolver> lapackDenseSolver( std::size_t threads );
 
 	/// @a options as a solve on a solved field takes them: LAPACK's LU where

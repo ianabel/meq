@@ -123,9 +123,11 @@ a slot.
   unknown, since ∂_ψ acts on a quantity built from X_σ: the Jacobian is 47% full
   at 33 × 65, so a sparse direct solve has no structure to exploit. The LU is
   66% to 90% of a band solve on one thread. It runs on `InverseBandOptions::
-  threads` threads, derived from the OpenMP budget: MKL LAPACK's, handed in
-  through `InverseBandOptions::denseSolver`, on MKL's threads for those calls
-  alone; Eigen's, the MFEM-free default, serial. The assembly and the rows'
+  threads` threads, derived from the OpenMP budget: LAPACK's algorithm
+  blocked by hand, handed in through `InverseBandOptions::denseSolver`, each
+  tile of 192 columns updated by sequential BLAS calls on one thread, so the
+  band is the same bits at every thread count; Eigen's, the MFEM-free
+  default, serial (→ **[M-614](MEASUREMENTS.md#m-614)**). The assembly and the rows'
   scaling share the nodes over the same threads, each σ sum over its own
   domain. The last step's LU is kept with the answer (`InverseBandSolution::
   solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it

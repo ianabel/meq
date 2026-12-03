@@ -6,7 +6,9 @@
 #include "meq/PointLocator.hpp"
 #include "meq/Threading.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <map>
 #include <memory>
@@ -15,23 +17,42 @@
 #include <vector>
 
 /*
- * LAPACK'S LU FOR THE BAND'S NEWTON, meq::lapackDenseSolver():
- * MFEM links LAPACK (MFEM_USE_LAPACK),
- * MKL's on this tree, and J's row-major storage is J transposed in LAPACK's
- * column-major, so it is factored as it lies and solved transposed.
+ * LAPACK'S LU FOR THE BAND'S NEWTON, meq::lapackDenseSolver(): MFEM links
+ * LAPACK (MFEM_USE_LAPACK), MKL's on this tree, and J's row-major storage is J
+ * transposed in LAPACK's column-major, so it is factored as it lies and solved
+ * transposed.
  *
- * ON meq::InverseBandOptions::threads THREADS where MKL's layer is a
- * threaded one (MEQ_MKL_THREADED, set by CMake from MFEM's link line): the LU
- * is 66% to 90% of a band solve on one thread and BLAS-3 throughout, so it is the
- * one place MKL's threads pay (MEASUREMENTS.md M-584). They are set for these
- * calls alone, MKL_Set_Num_Threads_Local(), so MKL_NUM_THREADS=1 -- which
- * keeps PARDISO's and UMFPACK's small frontal calls off barriers -- still
- * holds everywhere else. Elsewhere the LU runs on the BLAS's own setting.
+ * THE LU IS BLOCKED HERE AND THREADED OVER FIXED COLUMN TILES, SO ITS BITS DO
+ * NOT MOVE WITH THE THREAD COUNT (MEASUREMENTS.md M-614). MKL's own threaded
+ * dgetrf shares its work out by the thread count, and from one state the
+ * band's R and Z then moved by 1.6e-15 and D by 5.5e-13 between one, two and
+ * eight threads (M-609, M-614). Here LAPACK's right-looking algorithm is
+ * written out: each panel of panelWidth columns is factored by dgetrf, and
+ * each tile of columns to its right is swapped (dlaswp), solved against the
+ * panel's L (dtrsm) and updated (dgemm), every call sequential on blocks
+ * fixed by the matrix's size alone. So every sum runs in one order whatever
+ * the threads, and the tiles are shared over meq::InverseBandOptions::threads
+ * threads. The next panel's tile is taken first and its panel factored by the
+ * thread that took it while the others update theirs (a lookahead of one);
+ * the swaps left of each panel are applied at the end, tile by tile. The
+ * factors are dgetrf's, so dgetrs solves on them, on one thread: a solve is
+ * O( n^2 ), and one thread keeps its bits too.
+ *
+ * MKL's threads are set to one for these calls alone,
+ * MKL_Set_Num_Threads_Local(), where MKL's layer is a threaded one
+ * (MEQ_MKL_THREADED, set by CMake from MFEM's link line): inside the tiles'
+ * parallel region a nested MKL call runs on one thread anyway, and the panel
+ * before it is told so.
  */
 extern "C"
 {
 	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
 	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+	void dlaswp_( int *, double *, int *, int *, int *, int const *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
+	void dtrsm_( char *, char *, char *, char *, int *, int *, double const *, double const *, int *, double *,   // NOLINT(readability-identifier-naming): BLAS's name
+	             int * );
+	void dgemm_( char *, char *, int *, int *, int *, double const *, double const *, int *, double const *, int *,   // NOLINT(readability-identifier-naming): BLAS's name
+	             double const *, double *, int * );
 #ifdef MEQ_MKL_THREADED
 	// The C entry point, mkl_service.h's. Its lower-case alias as a linker
 	// symbol is the Fortran one, which takes a pointer.
@@ -41,23 +62,29 @@ extern "C"
 
 namespace
 {
-	/// LAPACK's LU, kept: dgetrf on J's transpose as it lies, dgetrs 'T'.
+	/// The panel and tile width of the blocked LU: at 8580 unknowns on eight
+	/// threads, 64, 128, 192 and 256 took 1.26 to 1.40, 1.04 to 1.07, 0.99 to
+	/// 1.05 and 1.08 to 1.10 times MKL's threaded dgetrf (MEASUREMENTS.md
+	/// M-614). Any fixed width gives the same bits at every thread count;
+	/// another width gives other bits.
+	int const panelWidth = 192;
+
+	/// LAPACK's LU, kept: J's transpose as it lies, blocked and threaded as
+	/// above, then dgetrs 'T'.
 	class LapackDenseSolver : public meq::BandDenseSolver
 	{
 		public:
 			explicit LapackDenseSolver( std::size_t threadCount ) : threads( static_cast<int>( threadCount ) ) {}
 
-			void factor( std::size_t size, std::vector<double> &&matrix ) override
+			void factor( std::size_t size, meq::BandMatrix &&matrix ) override
 			{
 				stored = std::move( matrix );
 				n = static_cast<int>( size );
 				pivots.assign( size, 0 );
-				int info = 0;
-				Threads const scope( threads );
-				dgetrf_( &n, &n, stored.data(), &n, pivots.data(), &info );
-				if ( info != 0 )
+				int const singular = factorBlocked();
+				if ( singular != 0 )
 					throw std::runtime_error( "meq::lapackDenseSolver: the band's Newton matrix is singular "
-					                          "(LAPACK dgetrf info " + std::to_string( info ) + ")" );
+					                          "(a zero pivot at column " + std::to_string( singular ) + ")" );
 			}
 
 			void solveTransposed( double *rhs ) const override
@@ -65,7 +92,7 @@ namespace
 				// The stored matrix is J^T as it lies: J^T x = b is dgetrs 'N'.
 				char plain = 'N';
 				int one = 1, info = 0, size = n;
-				Threads const scope( threads );
+				Threads const scope( 1 );
 				dgetrs_( &plain, &size, &one, const_cast<double *>( stored.data() ), &size,
 				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
 				if ( info != 0 )
@@ -76,14 +103,14 @@ namespace
 			{
 				char transposed = 'T';
 				int one = 1, info = 0, size = n;
-				Threads const scope( threads );
+				Threads const scope( 1 );
 				dgetrs_( &transposed, &size, &one, const_cast<double *>( stored.data() ), &size,
 				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
 				if ( info != 0 )
 					throw std::runtime_error( "meq::lapackDenseSolver: LAPACK dgetrs info " + std::to_string( info ) );
 			}
 
-			std::vector<double> release() override
+			meq::BandMatrix release() override
 			{
 				pivots.clear();
 				n = 0;
@@ -105,7 +132,81 @@ namespace
 #endif
 			};
 
-			std::vector<double> stored;
+			/// The blocked LU in place, dgetrf's factors and pivots. The first
+			/// zero pivot's column (1-based), or 0.
+			int factorBlocked()
+			{
+				int const size = n;
+				int const tiles = ( size + panelWidth - 1 )/panelWidth;
+				double *const a = stored.data();
+				int *const ipiv = pivots.data();
+				auto at = [ a, size ]( int row, int column )
+				{
+					return a + row + static_cast<std::ptrdiff_t>( column )*size;
+				};
+				auto widthOf = [ size ]( int t ) { return std::min( panelWidth, size - t*panelWidth ); };
+				// Tile t's panel: rows t w to the end, its own columns. The
+				// pivots are made global.
+				auto panel = [ & ]( int t )
+				{
+					int const k0 = t*panelWidth;
+					int rows = size - k0, width = widthOf( t ), lda = size, info = 0;
+					dgetrf_( &rows, &width, at( k0, k0 ), &lda, ipiv + k0, &info );
+					for ( int i = 0; i < width; ++i )
+						ipiv[ k0 + i ] += k0;
+					return info > 0 ? info + k0 : 0;
+				};
+				// Tile t taken through panel p: its rows swapped, its U block
+				// solved against p's unit L, the rows below updated.
+				auto update = [ & ]( int p, int t )
+				{
+					int const k0 = p*panelWidth;
+					int width = widthOf( t ), rank = widthOf( p ), lda = size, one = 1;
+					int first = k0 + 1, last = k0 + rank, below = size - k0 - rank;
+					char left = 'L', lower = 'L', plain = 'N', unit = 'U';
+					double const unity = 1.0, minusOne = -1.0;
+					double *const tile = at( 0, t*panelWidth );
+					dlaswp_( &width, tile, &lda, &first, &last, ipiv, &one );
+					dtrsm_( &left, &lower, &plain, &unit, &rank, &width, &unity, at( k0, k0 ), &lda, tile + k0, &lda );
+					if ( below > 0 )
+						dgemm_( &plain, &plain, &below, &width, &rank, &minusOne, at( k0 + rank, k0 ), &lda, tile + k0,
+						        &lda, &unity, tile + k0 + rank, &lda );
+				};
+				int singular = 0;
+				{
+					Threads const scope( 1 );
+					singular = panel( 0 );
+				}
+				for ( int p = 0; p + 1 < tiles; ++p )
+				{
+					int next = 0;
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( threads )
+#endif
+					for ( int t = p + 1; t < tiles; ++t )
+					{
+						Threads const scope( 1 );
+						update( p, t );
+						if ( t == p + 1 )
+							next = panel( t );
+					}
+					if ( singular == 0 )
+						singular = next;
+				}
+				// Each panel's L takes the later panels' swaps.
+#ifdef _OPENMP
+				#pragma omp parallel for schedule( dynamic, 1 ) num_threads( threads )
+#endif
+				for ( int t = 0; t < tiles - 1; ++t )
+				{
+					Threads const scope( 1 );
+					int width = widthOf( t ), lda = size, one = 1, first = ( t + 1 )*panelWidth + 1, last = size;
+					dlaswp_( &width, at( 0, t*panelWidth ), &lda, &first, &last, ipiv, &one );
+				}
+				return singular;
+			}
+
+			meq::BandMatrix stored;
 			std::vector<int> pivots;
 			int n = 0;
 			int threads = 1;
