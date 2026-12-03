@@ -13,6 +13,7 @@
 
 #ifdef _OPENMP
 #include <omp.h>
+#include <time.h>
 #endif
 
 namespace meq
@@ -40,6 +41,15 @@ namespace meq
 		double secondsSince( Clock::time_point start )
 		{
 			return std::chrono::duration<double>( Clock::now() - start ).count();
+		}
+
+		/// The process's CPU seconds so far, every thread's.
+		double cpuNow()
+		{
+			timespec now{};
+			if ( clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &now ) != 0 )
+				return 0.0;
+			return static_cast<double>( now.tv_sec ) + 1.0e-9*static_cast<double>( now.tv_nsec );
 		}
 
 		enum class NodeKind
@@ -141,8 +151,8 @@ namespace meq
 
 		// The Jacobian is ROW-MAJOR, 2 N x 2 N: every write of a row lands in
 		// that row's own 2 N entries.
-		template <typename T>
-		void addLocal( std::vector<T> &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
+		template <typename T, typename Matrix>
+		void addLocal( Matrix &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
 		               Local<T> const &c, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis )
 		{
@@ -180,18 +190,19 @@ namespace meq
 		 * THE RESIDUAL, AND ITS JACOBIAN WHERE ASKED, AT ( radius, z ), in the
 		 * working precision T. The callbacks are double.
 		 */
-		template <typename T>
+		template <typename T, typename Matrix>
 		void evaluate( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis, bool periodic,
 		               std::vector<T> const &radius, std::vector<T> const &z,
-		               std::vector<T> &residual, std::vector<T> *jacobian, std::size_t threads,
+		               std::vector<T> &residual, Matrix *jacobian, std::size_t threads,
 		               InverseBandTimings *timings = nullptr )
 		{
 			std::size_t const np = psiAxis.size();
 			std::size_t const ns = sigmaAxis.size();
 			std::size_t const n = np*ns;
 			Clock::time_point const start = Clock::now();
-			double callbacks = 0.0;
+			double const startCpu = cpuNow();
+			double callbacks = 0.0, callbacksCpu = 0.0;
 
 			// The first derivatives at every node.
 			std::vector<T> rp( n, T( 0 ) ), zp( n, T( 0 ) ), rs( n, T( 0 ) ), zs( n, T( 0 ) );
@@ -258,11 +269,16 @@ namespace meq
 			if ( !interior.empty() )
 			{
 				Clock::time_point const call = Clock::now();
+				double const callCpu = cpuNow();
 				problem.source( sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ );
-				double const spent = secondsSince( call );
+				double const spent = secondsSince( call ), spentCpu = cpuNow() - callCpu;
 				callbacks += spent;
+				callbacksCpu += spentCpu;
 				if ( timings )
+				{
 					timings->source += spent;
+					timings->sourceCpu += spentCpu;
+				}
 			}
 
 			std::vector<double> fluxR, fluxZ, psi, psiR, psiZ;
@@ -274,19 +290,30 @@ namespace meq
 			if ( !onFlux.empty() )
 			{
 				Clock::time_point const call = Clock::now();
+				double const callCpu = cpuNow();
 				problem.flux( fluxR, fluxZ, psi, psiR, psiZ );
-				double const spent = secondsSince( call );
+				double const spent = secondsSince( call ), spentCpu = cpuNow() - callCpu;
 				callbacks += spent;
+				callbacksCpu += spentCpu;
 				if ( timings )
+				{
 					timings->flux += spent;
+					timings->fluxCpu += spentCpu;
+				}
 			}
 			Clock::time_point const rows = Clock::now();
+			double const rowsCpu = cpuNow();
 			if ( timings )
+			{
 				timings->residual += std::chrono::duration<double>( rows - start ).count() - callbacks;
+				timings->residualCpu += rowsCpu - startCpu - callbacksCpu;
+			}
 
 			residual.assign( 2*n, T( 0 ) );
+			// Each row is zeroed by the thread that assembles it, below: a
+			// band matrix's resize leaves its entries unset (BandAlignedAllocator).
 			if ( jacobian )
-				jacobian->assign( 4*n*n, T( 0 ) );
+				jacobian->resize( 4*n*n );
 			auto entry = [ & ]( std::size_t row, std::size_t col ) -> T &
 			{
 				return ( *jacobian )[ row*2*n + col ];
@@ -396,6 +423,11 @@ namespace meq
 				{
 					std::size_t const node = i*ns + j;
 					std::size_t const fluxIndex = slot[ node ];
+					if ( jacobian )
+					{
+						std::fill_n( jacobian->begin() + static_cast<std::ptrdiff_t>( node*2*n ), 2*n, T( 0 ) );
+						std::fill_n( jacobian->begin() + static_cast<std::ptrdiff_t>( ( n + node )*2*n ), 2*n, T( 0 ) );
+					}
 					double const level = psiAxis.nodes[ i ];
 					switch ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces ) )
 					{
@@ -481,7 +513,10 @@ namespace meq
 			// The rows' own residual arithmetic is a few flops each; the time
 			// here is the Jacobian's entries where it is asked for.
 			if ( timings )
+			{
 				( jacobian ? timings->assembly : timings->residual ) += secondsSince( rows );
+				( jacobian ? timings->assemblyCpu : timings->residualCpu ) += cpuNow() - rowsCpu;
+			}
 		}
 
 		template <typename T>
@@ -544,7 +579,7 @@ namespace meq
 		class EigenLU
 		{
 			public:
-				void factor( std::size_t size, std::vector<T> &&matrix )
+				void factor( std::size_t size, BandMatrixOf<T> &&matrix )
 				{
 					stored = std::move( matrix );
 					Eigen::Map<Matrix<T>> transposed( stored.data(), static_cast<Eigen::Index>( size ),
@@ -568,17 +603,17 @@ namespace meq
 					b = x;
 				}
 
-				std::vector<T> release() { return std::move( stored ); }
+				BandMatrixOf<T> release() { return std::move( stored ); }
 
 			private:
-				std::vector<T> stored;
+				BandMatrixOf<T> stored;
 				Eigen::PartialPivLU<Matrix<T>> lu;
 		};
 
 		class EigenDenseSolver : public BandDenseSolver
 		{
 			public:
-				void factor( std::size_t size, std::vector<double> &&matrix ) override
+				void factor( std::size_t size, BandMatrix &&matrix ) override
 				{
 					lu.factor( size, std::move( matrix ) );
 				}
@@ -590,7 +625,7 @@ namespace meq
 				{
 					lu.solveTransposed( rhs );
 				}
-				std::vector<double> release() override
+				BandMatrix release() override
 				{
 					return lu.release();
 				}
@@ -640,7 +675,7 @@ namespace meq
 			out.extent = extent;
 
 			std::vector<T> residual;
-			std::vector<T> jacobian;
+			BandMatrixOf<T> jacobian;
 			std::vector<T> step( 2*n );
 			std::size_t const size = 2*n;
 			std::vector<T> scales( size );
@@ -666,6 +701,7 @@ namespace meq
 				}
 				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, &jacobian, threads, &timings );
 				Clock::time_point const equilibrate = Clock::now();
+				double const equilibrateCpu = cpuNow();
 
 				// ROW EQUILIBRATION: the rows carry four units (F, an arc
 				// length's square per sigma, flux, length), so each is scaled
@@ -691,7 +727,9 @@ namespace meq
 					residualNorm = std::max( residualNorm, std::abs( static_cast<double>( step[ row ] ) ) );
 				}
 				timings.equilibration += secondsSince( equilibrate );
+				timings.equilibrationCpu += cpuNow() - equilibrateCpu;
 				Clock::time_point const factorStart = Clock::now();
+				double const factorStartCpu = cpuNow();
 				if constexpr ( std::is_same_v<T, double> )
 				{
 					// A fresh solver each step, so that the last one's factors
@@ -704,13 +742,16 @@ namespace meq
 				else
 					own.factor( size, std::move( jacobian ) );
 				timings.factor += secondsSince( factorStart );
+				timings.factorCpu += cpuNow() - factorStartCpu;
 				++timings.factorisations;
 				Clock::time_point const solveStart = Clock::now();
+				double const solveStartCpu = cpuNow();
 				if constexpr ( std::is_same_v<T, double> )
 					given->solve( step.data() );
 				else
 					own.solve( step.data() );
 				timings.triangular += secondsSince( solveStart );
+				timings.triangularCpu += cpuNow() - solveStartCpu;
 				jacobian.clear();
 				double stepNorm = 0.0;
 				for ( std::size_t m = 0; m < size; ++m )
@@ -731,8 +772,10 @@ namespace meq
 						trialZ[ m ] = z[ m ] + T( damping )*step[ n + m ];
 					}
 					Clock::time_point const foldStart = Clock::now();
+					double const foldStartCpu = cpuNow();
 					bool const folded = folds( determinants( psiAxis, sigmaAxis, trialR, trialZ ), orientation, where );
 					timings.folds += secondsSince( foldStart );
+					timings.foldsCpu += cpuNow() - foldStartCpu;
 					if ( !folded )
 						break;
 					if ( halving == maxHalvings )
@@ -922,6 +965,15 @@ namespace meq
 		folds += other.folds;
 		factorisations += other.factorisations;
 		unknowns = other.unknowns;
+		warmStartCpu += other.warmStartCpu;
+		residualCpu += other.residualCpu;
+		fluxCpu += other.fluxCpu;
+		sourceCpu += other.sourceCpu;
+		assemblyCpu += other.assemblyCpu;
+		equilibrationCpu += other.equilibrationCpu;
+		factorCpu += other.factorCpu;
+		triangularCpu += other.triangularCpu;
+		foldsCpu += other.foldsCpu;
 	}
 
 	double InverseBandTimings::total() const
@@ -1590,9 +1642,11 @@ namespace meq
 		while ( true )
 		{
 			Clock::time_point const warm = Clock::now();
+			double const warmCpu = cpuNow();
 			inverseBandWarmStart( problem, inverseBandPsiAxis( problem, rung ), inverseBandSigmaAxis( rung ), rays,
 			                      radius, z );
 			spent.warmStart += secondsSince( warm );
+			spent.warmStartCpu += cpuNow() - warmCpu;
 			try
 			{
 				solution = solveInverseBand( problem, rung, radius, z );
@@ -1617,8 +1671,10 @@ namespace meq
 			here.newtonSteps = solution.steps.size();
 			bandTails( solution, here.psiTail, here.sigmaTail );
 			Clock::time_point const gapStart = Clock::now();
+			double const gapCpu = cpuNow();
 			here.gap = gapOf( solution );
 			spent.flux += secondsSince( gapStart );
+			spent.fluxCpu += cpuNow() - gapCpu;
 			// THE DATA'S OWN ERROR: a gap that held from the last rung is the
 			// data's, not the band's truncation, and a direction whose tail is
 			// below a fraction of it is resolved past what the data can tell. A

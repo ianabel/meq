@@ -3997,6 +3997,12 @@ namespace meq
 				/// every residual.
 				double refreshSeconds = 0.0;
 				double refreshCpuSeconds = 0.0;
+				/// The bordered step's elimination of the content unknowns,
+				/// wall and CPU: the Schur complement A - B J^-1 C and every
+				/// back-solve taken to the bordered system's
+				/// (factorBorderedStep(), correctBordered()).
+				double eliminationSeconds = 0.0;
+				double eliminationCpuSeconds = 0.0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -9089,6 +9095,23 @@ namespace meq
 			/// The leg split of the last solve(). See StepProfile.
 			StepProfile const &stepProfile() const;
 
+			/// MAKING THE FORMS, BY PIECE (buildForms(), inside makeSolver()):
+			/// wall and process CPU seconds, so each piece's busy cores, summed
+			/// over every build -- the following tau's face cache, the
+			/// conductors' quadrature cache, the cut rule's tables, MFEM's
+			/// EnableHybridization(), and buildForms() whole.
+			struct BuildProfile
+			{
+				double faceCacheSeconds = 0.0, faceCacheCpuSeconds = 0.0;
+				double conductorCacheSeconds = 0.0, conductorCacheCpuSeconds = 0.0;
+				double cutTablesSeconds = 0.0, cutTablesCpuSeconds = 0.0;
+				double hybridizationSeconds = 0.0, hybridizationCpuSeconds = 0.0;
+				/// The whole of buildForms(), the four above included.
+				double formsSeconds = 0.0, formsCpuSeconds = 0.0;
+				long faceCaches = 0, conductorCaches = 0, cutTableBuilds = 0, hybridizations = 0, forms = 0;
+			};
+			BuildProfile const &buildProfile() const { return buildProfileValue; }
+
 			/// Element-local NON-LINEAR iterations, summed over elements and over
 			/// every residual and gradient evaluation since the forms were built.
 			///
@@ -9994,6 +10017,7 @@ namespace meq
 			mutable StepProfile profile;
 			/// Every solve() added together; see runStepProfile().
 			mutable StepProfile runProfile;
+			BuildProfile buildProfileValue;
 			/// solve() re-entry depth, so the run accumulator counts an
 			/// outermost solve once. solveByPicardThenNewton() is the caller
 			/// that makes it more than one.
@@ -10325,6 +10349,14 @@ namespace meq
 			/// right-hand side @a g: z <- y, @a n the unknowns' part.
 			void correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
 			                      std::vector<double> &n ) const;
+			/// The same for every back-solve of a step at once: @a z[ m ]
+			/// with @a g[ m ] (null: no right-hand side), @a n[ m ] its
+			/// unknowns' part. Each z[ m ] is the bits correctBordered()
+			/// gives it; the rows and the solved columns are read once for
+			/// all of them rather than once each.
+			void correctBordered( ContentStep const &step, std::vector<mfem::Vector *> const &z,
+			                      std::vector<std::vector<double> const *> const &g,
+			                      std::vector<std::vector<double> *> const &n ) const;
 
 			/// The rows at the last refresh, less b, and relative to each
 			/// block's max |b|: the merit's share once scaled by

@@ -3519,41 +3519,48 @@ current stack of work is done (the user, 2026-12-02).
   RunSession's disabled profileOneContentDrivenGF1Solve). Each fix keeps
   its reduction order, so the bits do not move with the thread count.
 
-  - THE CONTENT STEP'S REMAINDER: 7.7 s at 3.5 cores of GF1's 10.4 s
-    content resolve at k = 3, in the leg table's "other (remainder)". It is
-    route A's content step and is not yet attributed. The largest of these.
-  - THE SOLVE'S OWN REMAINDER: 0.27 s at 2.3 cores on the k = 2 mirror.
-    Many small pieces (M-600 sampled them): midplane point location, freeing
-    buffers at the end of the solve, the line search's Vector::Add (a
-    device-aware MFEM call), the multi-arc and doubly-cut scans, and the
-    gauge's inverse maps.
-  - makeSolver: 4.3 to 5.2 cores. What is left below eight is the conductor
-    cache (4.6 cores), the cut tables (5.5) and MFEM's EnableHybridization()
-    (0.07 s at 2.0 cores; MFEM's, so an upstream request in
-    ../mfem-hdg-dev/doc).
-  - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
-  - THE CONTENT STEP'S REMAINDER ON A FINE MESH: on MaNTA's GF1 (PlasmaSize
-    0.02, k = 3, 15831 elements, M-608) "other (remainder)" is 46.2 s at
-    5.28 cores of a 64.2 s resolve, 14.9 s of it the content rows'
-    preparation and about 31 s not attributed: the entry above's 7.7 s,
-    four to six times over.
-  - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
-    7.4 cores on the same case (M-608), with postProcess. Where its cores go
-    below eight is not measured.
-  - THE BAND SOLVE'S ANSWER MOVES WITH THE THREAD COUNT, a determinism
-    defect under the serial rule's fixed-order reductions: from one state,
-    solved once and extracted at 1, 2 and 8 threads, the band's R and Z
-    differ by 8e-16, V' by up to 1.3e-14 and the content lines' n_j by up to
-    1.4e-14 (M-609). Every per-line read after the band is fixed-order, so
-    the order that moves is the band solve's own. Whether it is a threaded
-    dense LU (Eigen's GEMM), a reduction or the warm start is not measured;
-    find which, and fix the order.
-  - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
-    the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
-    ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
-    factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
-    at 5.72 (M-608). So it is the setting, not the code. What is open is
-    whether a run should set MKL's threads itself rather than inherit 1.
+  - THE SOLVE'S OWN REMAINDER: 0.14 to 0.17 s of the k = 2 mirrors' 3.4 to
+    3.9 s solve phase (M-617), its cores unreadable: the legs' process CPU
+    sums past the solve's own by up to 0.1 s, so the remainder needs the main
+    thread's own clock or a sample to attribute. M-600 sampled its pieces:
+    midplane point location (threaded), freeing buffers at the end of the
+    solve, the line search's Vector::Add (a device-aware MFEM call), the
+    multi-arc and doubly-cut scans (threaded), and the gauge's inverse maps,
+    whose crossing tables are threaded (M-616).
+  - makeSolver: 0.30 to 0.38 s at 3.1 to 4.3 cores on the k = 2 mirrors
+    (M-617). Its one leg on one core is MFEM's EnableHybridization() (0.07 s
+    at 1.00), requested of upstream
+    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md);
+    closes when it lands. Of MEQ's pieces the face cache, conductor cache and
+    cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
+    outside buildForms() (the spaces, the set-up, the warm start's
+    interpolation) is not yet split.
+  - THE BAND SOLVE runs at 4.2 cores at the session's 2244 unknowns and 7.1
+    at 8580 (M-616). Below eight are its LU on a small band (4.5 cores: each
+    192-column panel's dgetrf is on the critical path, which a recursive,
+    threaded panel factorisation in the same fixed order would take off) and
+    its warm start (3.9 to 6.4: the end curves asked from one thread, and the
+    root finds' shrinking batches). Its triangular solves stay on one thread
+    for a measured reason: blocked and threaded they took 1.7 to 2.7 times
+    dgetrs's time.
+  - EIGEN'S LU OF THE BAND, the MFEM-free default (meq::eigenDenseSolver())
+    and every single-precision band's (BandPrecision::Single), is serial.
+    The production band takes meq::lapackDenseSolver(), blocked and threaded
+    with the same bits at every thread count (M-614); Eigen's would take the
+    same blocking.
+  - THE TRACE SOLVER RUNS AT THE INHERITED MKL THREAD COUNT, which ctest and
+    MaNTA's scripts set to 1: on MaNTA's GF1 at PlasmaSize 0.05 its
+    backsolve is 0.68 to 0.71 s at 1.00 core against 0.18 s at 5.5 to 5.9
+    under MKL 8, and its factorisation 0.20 s at 1.00 against 0.10 s at 4.7
+    (M-618). At a given count PARDISO's factorisation, 4.7 cores at 8, is
+    MKL's own threading. A DECISION FOR THE USER, NOT YET TAKEN: whether a
+    run sets MKL's threads for the trace solver's calls alone to its OpenMP
+    budget (MKL_Set_Num_Threads_Local() around SetOperator(), Mult() and
+    ArrayMult()), leaving MKL at the inherited count everywhere else.
+    Measured as a prototype it gives MKL 8's trace legs and MKL 8's bits
+    with MKL at 1 elsewhere, so the serial element loop's 40x trap is never
+    reached. The default changes the answer at round-off (1.75e-14 of the
+    state on that case) and stays as it is until the user decides.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).

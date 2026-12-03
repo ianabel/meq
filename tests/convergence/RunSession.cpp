@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <regex>
@@ -15,6 +16,9 @@
 #include <string>
 #include <variant>
 #include <vector>
+
+#include <omp.h>
+#include <time.h>
 
 #include "meq/Accuracy.hpp"
 #include "meq/ContentSource.hpp"
@@ -1064,10 +1068,78 @@ BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabl
 	t0 = std::chrono::steady_clock::now();
 	BOOST_TEST_REQUIRE( run->resolve( in ) == meq::Solved );
 	double const contentSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
-	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps\n", contentSeconds,
-	             run->snapshot()->newtonIterations );
+	// The extraction, timed apart: snapshot() solves the band at the frozen
+	// counts and reads the lines and the contents off it.
+	auto cpu = []()
+	{
+		timespec now{};
+		clock_gettime( CLOCK_PROCESS_CPUTIME_ID, &now );
+		return static_cast<double>( now.tv_sec ) + 1.0e-9*static_cast<double>( now.tv_nsec );
+	};
+	t0 = std::chrono::steady_clock::now();
+	double c0 = cpu();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const content = run->snapshot();
+	double wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+	std::printf( "PROFILE content resolve: %.1f s, %d Newton steps; its snapshot %.3f s at %.2f cores\n",
+	             contentSeconds, content->newtonIterations, wall, ( cpu() - c0 )/wall );
+	// The band alone at the session's counts, its phases with their cores.
+	{
+		meq::MirrorDecisions const &d = content->mirrorDecisions;
+		meq::Run::InverseBandRequest request;
+		request.options.psiNodes = d.bandPsiNodes;
+		request.options.sigmaNodes = d.bandSigmaNodes;
+		request.options.sigmaDomains = d.bandSigmaDomains;
+		t0 = std::chrono::steady_clock::now();
+		c0 = cpu();
+		meq::Run::InverseBandResult const b = run->inverseBand( request );
+		wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+		meq::InverseBandTimings const &t = b.solution.timings;
+		auto leg = []( char const *name, double seconds, double cpuSeconds )
+		{
+			std::printf( "PROFILE   %-14s %7.3f s %6.2f cores\n", name, seconds, seconds > 0.0 ? cpuSeconds/seconds : 0.0 );
+		};
+		std::printf( "PROFILE band %zu x %zu x %zu, %zu unknowns, %zu LUs: %.3f s at %.2f cores\n", d.bandPsiNodes,
+		             d.bandSigmaDomains, d.bandSigmaNodes, t.unknowns, t.factorisations, wall, ( cpu() - c0 )/wall );
+		leg( "set-up", b.setupSeconds, b.setupCpuSeconds );
+		leg( "warm start", t.warmStart, t.warmStartCpu );
+		leg( "residual", t.residual, t.residualCpu );
+		leg( "flux", t.flux, t.fluxCpu );
+		leg( "source", t.source, t.sourceCpu );
+		leg( "assembly", t.assembly, t.assemblyCpu );
+		leg( "equilibration", t.equilibration, t.equilibrationCpu );
+		leg( "LU", t.factor, t.factorCpu );
+		leg( "triangular", t.triangular, t.triangularCpu );
+		leg( "folds", t.folds, t.foldsCpu );
+		leg( "rest", wall - b.setupSeconds - t.total(), 0.0 );
+	}
 	std::fflush( stdout );
 	run->write();
+	// MEQ_PROFILE_DUMP: the content state's state, open lines and content
+	// lines as raw doubles, for a bit comparison of two binaries.
+	if ( char const *dump = std::getenv( "MEQ_PROFILE_DUMP" ) )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
+		std::ofstream out( dump, std::ios::binary );
+		auto put = [ &out ]( std::vector<double> const &v )
+		{
+			out.write( reinterpret_cast<char const *>( v.data() ), static_cast<std::streamsize>( v.size()*sizeof( double ) ) );
+		};
+		put( s->state );
+		put( s->contentUnknowns );
+		for ( std::vector<double> const &c : columnsOf( *s->mirror ) )
+			put( c );
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : s->contentLines )
+		{
+			put( line.phi );
+			put( line.phiX );
+			for ( auto const &entry : line.density )
+				put( entry.second );
+			for ( auto const &entry : line.densityX )
+				put( entry.second );
+		}
+		for ( auto const &entry : s->deliveredContents )
+			put( entry.second );
+	}
 }
 
 BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
@@ -1121,6 +1193,91 @@ BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
 	std::printf( "  GF1 content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
 	             run->snapshot()->newtonIterations, gap );
 	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
+}
+
+/*
+ * THE EXTRACTION IS THE SAME BITS AT EVERY THREAD COUNT (MEASUREMENTS.md
+ * M-614; CLAUDE.md, fixed-order reductions): GF1 at k = 3, its content-driven
+ * resolve from the table state, solved and extracted at OpenMP 8, 1 and 2
+ * threads, PARDISO in its reproducible mode at a fixed N (M-612) so that the
+ * state is one state. The state first, then every array the snapshot
+ * carries: the band's lines, route A's content lines, the delivered contents.
+ */
+BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount )
+{
+	auto take = []( int threads )
+	{
+		int const ambient = omp_get_max_threads();
+		omp_set_num_threads( threads );
+		meq::RunOptions options = gf1Options( 3 );
+		std::size_t const at = options.configText.find( "\n[solver]\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		options.configText.insert( at + 10, "TraceSolverReproducible = 8\n" );
+		auto run = solvedMirror( options );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const out = run->snapshot();
+		omp_set_num_threads( ambient );
+		return out;
+	};
+	auto lines = []( std::vector<meq::EquilibriumSnapshot::ContentLine> const &c )
+	{
+		std::vector<std::vector<double>> out;
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : c )
+		{
+			out.push_back( { line.crossing, line.omega, line.omegaX } );
+			out.push_back( line.phi );
+			out.push_back( line.phiX );
+			for ( auto const &m : { line.prefactor, line.prefactorX } )
+				for ( auto const &entry : m )
+					out.push_back( { entry.second } );
+			for ( auto const &m : { line.density, line.densityX } )
+				for ( auto const &entry : m )
+					out.push_back( entry.second );
+		}
+		return out;
+	};
+	std::shared_ptr<meq::EquilibriumSnapshot const> const reference = take( 8 );
+	BOOST_TEST_REQUIRE( reference->mirror );
+	for ( int threads : { 1, 2 } )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const s = take( threads );
+		BOOST_TEST_CONTEXT( "OpenMP " << threads << " against 8" )
+		{
+			BOOST_TEST_REQUIRE( sameBits( s->state, reference->state ),
+			                    "the state moved by " << relativeGap( s->state, reference->state ) );
+			BOOST_TEST( s->psiInner == reference->psiInner );
+			BOOST_TEST( s->psiBoundary == reference->psiBoundary );
+			BOOST_TEST( sameBits( s->contentUnknowns, reference->contentUnknowns ) );
+			BOOST_TEST( sameBits( s->contentElectronMoments, reference->contentElectronMoments ) );
+			BOOST_TEST_REQUIRE( s->mirror );
+			std::vector<std::vector<double>> const a = columnsOf( *s->mirror ), b = columnsOf( *reference->mirror );
+			BOOST_TEST_REQUIRE( a.size() == b.size() );
+			for ( std::size_t c = 0; c < a.size(); ++c )
+				BOOST_TEST( sameBits( a[ c ], b[ c ] ), "column " << c << " of the open lines moved by "
+				            << ( a[ c ].size() == b[ c ].size() ? relativeGap( a[ c ], b[ c ] ) : -1.0 ) );
+			BOOST_TEST( ( !s->outputMirror ) == ( !reference->outputMirror ) );
+			if ( s->outputMirror && reference->outputMirror )
+			{
+				std::vector<std::vector<double>> const oa = columnsOf( *s->outputMirror );
+				std::vector<std::vector<double>> const ob = columnsOf( *reference->outputMirror );
+				for ( std::size_t c = 0; c < oa.size(); ++c )
+					BOOST_TEST( sameBits( oa[ c ], ob[ c ] ), "column " << c << " of the output lines moved" );
+			}
+			for ( auto const &pair : { std::make_pair( &s->contentLines, &reference->contentLines ),
+			                           std::make_pair( &s->outputContentLines, &reference->outputContentLines ) } )
+			{
+				std::vector<std::vector<double>> const la = lines( *pair.first ), lb = lines( *pair.second );
+				BOOST_TEST_REQUIRE( la.size() == lb.size() );
+				for ( std::size_t c = 0; c < la.size(); ++c )
+					BOOST_TEST( sameBits( la[ c ], lb[ c ] ), "content line array " << c << " moved by "
+					            << ( la[ c ].size() == lb[ c ].size() ? relativeGap( la[ c ], lb[ c ] ) : -1.0 ) );
+			}
+			for ( auto const &entry : reference->deliveredContents )
+				BOOST_TEST( sameBits( s->deliveredContents.at( entry.first ), entry.second ), entry.first );
+			BOOST_TEST( sameBits( s->deliveredAngularMomentum, reference->deliveredAngularMomentum ) );
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

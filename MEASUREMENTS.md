@@ -27904,16 +27904,8 @@ from the process CPU over the wall.
   same bits after as before, at OMP 8: the state, both families' line columns
   and route A's content lines, 89 arrays in all. Each line, point and node is
   written once, by one thread.
-- **Against the thread count, a red that is not this change's.** The state
-  was solved at OMP 8 and then extracted at 1 and at 2 threads in the same
-  process (omp_set_num_threads before `snapshot()`), with the state the same
-  bits. The band's columns still differ, R and Z included: R by 8.3e-16 and Z
-  by 7.4e-16 of their largest, V' by 6.6e-15 at 1 thread and 1.3e-14 at 2, B by
-  1.8e-15, φ_j by 2.5e-15, n_j by 1.4e-14. R and Z are read off the band's map
-  by a per-line function whose bits do not depend on the thread count, so
-  the band solve itself (InverseBand.cpp) answers differently with the
-  thread count. That is a determinism defect in TODO; M-597's V' scatter of
-  2e-14 between resolves is the same size. The cause is not measured.
+- **Against the thread count** the extraction is the same bits at 1, 2 and 8
+  threads, the band's LU blocked in an order fixed by its size (M-614).
 
 ### M-610
 
@@ -28131,3 +28123,253 @@ On GF1 at k = 3 (PythonMantaAdapter's `test_r_mid_is_the_midplane_node`),
 the adapter's `R_mid` and `dR_mid_dx` slots are `R_j` and `dR_j_dx` at the
 midplane node to the bit, and their G' dp rows agree to 0 and 1.6e-15 of
 their scales.
+
+### M-614
+
+**THE BAND'S LU BLOCKED IN AN ORDER FIXED BY ITS SIZE: THE BAND, AND A
+CONTENT-DRIVEN SNAPSHOT, THE SAME BITS AT 1, 2 AND 8 THREADS; THE LU 0.99 TO
+1.05 TIMES MKL's THREADED dgetrf.** Branch `threading` on main d0d27e6,
+double, MKL 1 (ctest's), `MirrorInverseBand`'s studies
+`printBandAgainstThreads` and `printBandLuCost`.
+
+**1. What moved with the thread count.** From one solved state and one start
+(the rays' warm start, the same bits at every count), the band at OpenMP 1
+and 2 against OpenMP 8, largest difference over largest value:
+
+| case, counts | LU | R | Z | D | L |
+|---|---|---|---|---|---|
+| rotating, 17 x 17 | main's: dgetrf on MKL's threads, OMP 1 / 2 | 5.0e-16 / 5.0e-16 | 3.0e-16 / 4.4e-16 | 7.7e-14 / 4.7e-14 | 4.4e-16 / 5.9e-16 |
+| rotating, 33 x 25 | main's, OMP 1 / 2 | 7.4e-16 / 1.1e-15 | 9.9e-16 / 1.0e-15 | 5.5e-13 / 2.7e-13 | 7.4e-16 / 5.9e-16 |
+| GF1, 17 x 33 | main's, OMP 1 / 2 | 1.3e-15 / 1.6e-15 | 1.0e-15 / 1.5e-15 | 2.0e-13 / 7.0e-14 | 7.3e-16 / 4.4e-16 |
+| all three | dgetrf on one thread | 0 | 0 | 0 | 0 |
+| all three | blocked, derived threads | 0 | 0 | 0 | 0 |
+
+The warm start, the assembly and the row scaling are the same bits at every
+count; with the LU alone on one thread every array is. So the order that
+moved was MKL's threaded dgetrf's, which shares its work out by the thread
+count.
+
+**2. The fix.** `meq::lapackDenseSolver()` runs LAPACK's right-looking
+blocked LU by hand: each 192-column panel by dgetrf, each tile to its right
+swapped, solved (dtrsm) and updated (dgemm), every call sequential on blocks
+fixed by the matrix's size, the tiles shared over the threads with a
+lookahead of one; the factors are dgetrf's and dgetrs solves on them on one
+thread. The matrix lies on a 64-byte boundary (`meq::BandMatrix`), since MKL
+may sum by another path at another alignment. Against plain dgetrf on one
+thread, from one start, on the rotating mirror at 33 x 25: R 9.1e-16, Z
+7.7e-16, D 5.5e-13, L 8.8e-16 apart, the two sums' round-off.
+
+**3. What it costs.** GF1 at PlasmaSize 0.05, one solve at 33 x 2 x 65 (8580
+unknowns, 4 LUs), OMP 8 and MKL 8 so that dgetrf is main's threaded one, two
+takes each, interleaved, at a load of 6 to 9 from other jobs (4 CPUs busy):
+
+| panel width | blocked, 4 LUs | dgetrf, 4 LUs | ratio |
+|---|---|---|---|
+| 64 | 11.95 / 11.06 s | 8.55 / 8.80 s | 1.26 to 1.40 |
+| 128 | 9.97 / 9.19 s | 9.35 / 8.81 s | 1.04 to 1.07 |
+| 192 | 8.86 / 8.98 s | 8.43 / 9.10 s | 0.99 to 1.05 |
+| 256 | 9.92 / 9.36 s | 9.04 / 8.70 s | 1.08 to 1.10 |
+
+Both at 7.8 to 8.0 cores over the LU. 192 is the default.
+
+**4. Asserted.** `MirrorInverseBand`'s
+`theShippedMirrorsBandSolvesWarmFromItsContours`: the band at OpenMP 1, 2 and
+8, each with the LU's own threads derived, 1 and 4, every array the same bits.
+`RunSession`'s `theSnapshotIsTheSameBitsAtEveryThreadCount`: GF1 at k = 3,
+its content-driven resolve, solved and extracted at OpenMP 8, 1 and 2 with
+`TraceSolverReproducible = 8`: the state, the band's line columns, route A's
+content lines and the delivered contents the same bits (78 s). With main's LU
+put back, the first fails on every array and the second on the state, by
+6.0e-14: route A's content rows read the band inside the Newton, so the
+band's order reached the state.
+
+### M-615
+
+**ROUTE A's CONTENT STEP ATTRIBUTED: ITS REMAINDER WAS THE BORDERED
+ELIMINATION ON ONE CORE, NOW 7.1 CORES; GF1's CONTENT RESOLVE 9.8 s TO 6.6 s,
+THE SAME BITS.** Branch `threading`, double, OMP 8, MKL 1,
+`OMP_WAIT_POLICY=passive`, at a load of 6 to 9 from other jobs (4 to 6 CPUs
+busy).
+
+- **GF1 at k = 3**: `RunSession`'s disabled `profileOneContentDrivenGF1Solve`,
+  the content-driven resolve from the table state, 4 Newton steps.
+- **MaNTA's GF1**: `tests/data/mirror-manta-gf1.toml` (PlasmaSize 0.05, k = 3)
+  from `manta-gf1-initial.dat`, through the adapter's continuation, with the
+  leg table of its last stage (λ = 1, 5 Newton steps).
+
+**1. Where the remainder went.** A perf sample of the main thread put a third
+of its samples in `correctBordered()` and `factorBorderedStep()`: the Schur
+complement A − B J⁻¹ C (k² dot products of state-sized vectors) and the
+correction of every back-solve of the step (k dots and k updates each), all
+serial. They are now timed as the leg `content elimination`. The content
+rows' preparation and the content refresh, the remainder's other two parts,
+already ran near eight.
+
+**2. Leg table, before and after** (seconds, busy cores):
+
+| leg | GF1, before | GF1, after | MaNTA, before | MaNTA, after |
+|---|---|---|---|---|
+| the resolve | 9.8 | 6.6 | 13.5 (solve phase) | 11.0 |
+| other (remainder) | 7.38 (3.58) | 4.02 (7.01) | 9.55 (5.06) | 6.87 (7.32) |
+| of it, the content rows' preparation | 1.93 | 2.06 | 3.13 | 3.22 |
+| of it, content refresh | 1.12 (7.52) | 1.20 (7.52) | 2.89 (7.72) | 3.02 (7.70) |
+| of it, content elimination | about 4.2, untimed | 0.63 (7.15) | 3.43 (1.00) | 0.53 (7.08) |
+| of it, unattributed | about 0.1 | 0.13 | 0.10 | 0.10 |
+
+GF1's before has no elimination timer: its share is the remainder less the
+other two parts. MaNTA's before is the timer on the serial code.
+
+**3. What changed.**
+- Every dot product of the elimination comes from one threaded table
+  (`dotTable()`), tiled 8 × 8 over pairs and 2048 entries over the index.
+- Every back-solve of the step is corrected in one pass, so the rows and the
+  solved columns are read once for all of them.
+- The updates are threaded over chunks of the index.
+- The linearisation's `contentVt()`, `factorContentStep()` and
+  `correctWithContent()` take the same routines.
+
+Each sum runs over the index in order from zero, and each entry takes its
+terms in the serial loop's order. So every number is the serial code's, at
+any thread count.
+
+**4. The bits.** GF1's content state, open lines, content lines and delivered
+contents, and MaNTA's continuation's final state, are byte for byte the same
+before and after. `theSnapshotIsTheSameBitsAtEveryThreadCount` (M-614) holds.
+
+### M-616
+
+**WHERE THE BAND SOLVE'S CORES WENT BELOW EIGHT, AND THREE OF THEM THREADED: THE
+SAME BITS.** Branch `threading`, double, OMP 8, MKL 1,
+`OMP_WAIT_POLICY=passive`, at a load of 5 to 7 from other jobs.
+`InverseBandTimings` carries each phase's process CPU beside its wall, and
+`Run::InverseBandResult` its set-up's.
+- **The session's band**: `RunSession`'s `profileOneContentDrivenGF1Solve`,
+  GF1 at k = 3 after its content resolve, the band at the session's counts,
+  17 × 2 × 33 (2244 unknowns, 3 LUs).
+- **A large band**: `MirrorInverseBand`'s `printBandLuCost`, GF1 at
+  PlasmaSize 0.05, 33 × 2 × 65 (8580 unknowns, 4 LUs), two takes.
+
+Seconds and busy cores:
+
+| phase | 2244, before | 2244, after | 8580, before | 8580, after |
+|---|---|---|---|---|
+| the solve | 0.494 (3.35) | 0.380 (4.20) | 10.3 to 10.6 (6.75) | 9.9 to 10.0 (7.07) |
+| set-up | 0.081 to 0.092 (1.00) | 0.019 (5.81) | 0.077 | 0.018 |
+| warm start | 0.110 (4.09) | 0.105 (3.91) | 0.37 (6.4) | 0.38 to 0.39 (6.1 to 6.4) |
+| source | 0.005 (1.00) | 0.002 (3.5) | 0.065 (1.00) | 0.007 to 0.010 (4.9 to 5.5) |
+| assembly | 0.033 (1.54) | 0.008 (5.75) | 0.51 to 0.53 (1.9) | 0.21 to 0.22 (7.5) |
+| row scaling | 0.008 (6.2) | 0.009 (6.8) | 0.19 (7.4) | 0.20 (7.4) |
+| LU | 0.204 (4.57) | 0.197 (4.52) | 8.9 to 9.0 (7.25) | 8.8 to 8.9 (7.2) |
+| triangular | 0.010 (1.2) | 0.010 (1.5) | 0.12 to 0.14 (1.0) | 0.13 to 0.14 (1.0) |
+
+**What was serial, and what changed.**
+- **The assembly** zeroed the 2N × 2N matrix on one thread, 590 MB at 8580.
+  Each row is now zeroed by the thread that assembles it. `meq::BandMatrix`'s
+  resize no longer zeroes it.
+- **The source callback** ran over the nodes on one thread. It now runs over
+  threads, as the element loops read the source.
+- **The set-up** was the midplane crossing table, which the rays' bracket reads
+  (`Run::Impl::answerCrossing()`): 4097 samples and 1025 knots on one thread.
+  - `tabulateMidplaneCrossing()` now shares its samples and knots over the
+    threads where its caller asks. It throws the first failure in the serial
+    order.
+  - The solver's midplane field is now safe to call from several threads, with
+    per-thread scratch and dofs read without the space's shared DoFTrans.
+  - Run's two readings and the bordered gauge's two take the threaded table
+    on the host-loop terms (`meq::hostLoopsAreSafe()`).
+
+Every sum keeps its order, and GF1's content state, lines, content lines and
+delivered contents are byte for byte M-615's.
+
+**What is still below eight, measured.**
+- **The triangular solves** run on one thread (dgetrs), on purpose. A version
+  blocked as the LU, with its updates threaded over fixed chunks, took 0.22 s
+  at 3.5 cores against dgetrs's 0.13 s at 1.0 over four solves at 8580, and
+  0.024 s against 0.009 at 2244. The cost is one barrier per 192-row block,
+  for an O(N²) solve that reads the matrix once.
+- **The LU on the session's band** runs at 4.5 cores. At 12 panels of 192,
+  each panel's dgetrf on one thread is on the critical path.
+- **The warm start** runs at 3.9 to 6.4 cores. The rays' end curves are asked
+  from one thread by the problem's contract, and the root finds call the flux
+  in batches that shrink as rays converge.
+
+### M-617
+
+**makeSolver BY PIECE ON THE k = 2 MIRRORS: EnableHybridization() IS THE ONE
+LEG ON ONE CORE, AND IT IS MFEM's; THE THREE OF MEQ's PIECES BELOW EIGHT ARE
+TENS OF MILLISECONDS AND DID NOT MOVE MEASURABLY WHEN THREADED.** Branch
+`threading`, double, M-600's raced mirrors `skew` and `three` (PlasmaSize
+0.025, k = 2, 10,638 elements) through `meq --mesh-ready --profile`, OMP = MKL
+= 8, `OMP_WAIT_POLICY=passive`, pinned to eight CPUs, at a load of 6 to 7
+from other jobs (3 to 5 CPUs busy). The leg table now splits makeSolver
+(`GradShafranovSolver::buildProfile()`).
+
+Seconds and busy cores, two takes before and two after (skew's third take
+after adds `buildForms` whole):
+
+| piece | skew, before | skew, after | three, before | three, after |
+|---|---|---|---|---|
+| makeSolver | 0.372 (3.49), 0.363 (3.64) | 0.338 (3.69), 0.360 (3.42), 0.336 (3.79) | 0.348 (3.68), 0.346 (3.67) | 0.298 (4.28), 0.379 (3.14) |
+| of which buildForms | | 0.249 (4.24) | | |
+| tau's face cache | 0.058 (3.95), 0.054 (5.10) | 0.051 (4.61), 0.046 (5.58) | 0.050 (5.16), 0.055 (4.54) | 0.038 (6.85), 0.054 (4.51) |
+| conductor cache | 0.057 (6.70), 0.060 (6.71) | 0.056 (6.79), 0.064 (5.91) | 0.069 (5.83), 0.070 (5.42) | 0.050 (7.84), 0.072 (4.92) |
+| cut tables | 0.045 (4.22), 0.044 (4.06) | 0.039 (4.39), 0.042 (3.95) | 0.035 (4.82), 0.032 (5.31) | 0.030 (5.68), 0.040 (4.14) |
+| EnableHybridization | 0.071 (1.00), 0.074 (1.00) | 0.070 (1.00), 0.078 (1.00) | 0.073 (1.00), 0.068 (1.00) | 0.070 (1.02), 0.074 (1.00) |
+
+- **Threaded, the same bits:**
+  - the conductor cache's point counts per element (the offsets their prefix
+    sum, in element order);
+  - the axial membership's per-element centroid test in the cut tables;
+  - the face cache's append, each element's list from its sides in the walk's
+    order.
+
+  Every variable of both runs' `.nc` is the same before and after. The legs
+  moved within the takes' spread, ±20% at these sizes and load.
+- **What is left of makeSolver** beyond buildForms is about 0.09 s: the
+  spaces, the solver's set-up and the warm start's interpolation. buildForms
+  less its four timed pieces is about 0.04 s.
+- **`EnableHybridization()`**, 0.07 s at 1.00 core, is MFEM's: its constraint
+  block and its blocks' sizing. The request is
+  `../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md`.
+- **The solve's own remainder** (`other (remainder)`) is 0.144 to 0.171 s of
+  the 3.4 to 3.9 s solve phase on these runs. Its cores print as a dash: the
+  legs' process CPU sums past the solve's own, by up to 0.1 s on skew's third
+  take (14.8 against 14.7 CPU seconds), so the remainder's CPU is lost in the
+  legs' and cannot be read off the process clock.
+
+### M-618
+
+**PARDISO ON THE RUN'S OPENMP THREADS FOR ITS OWN CALLS ALONE: THE TRACE LEGS
+2.0 AND 3.8 TIMES FASTER, BIT FOR BIT MKL_NUM_THREADS = 8's, WITH MKL AT 1
+EVERYWHERE ELSE.** Branch `threading` at 78ea3f0, double, with a prototype
+that was not committed:
+- a scope around the trace solver's `SetOperator()`, `Mult()` and
+  `ArrayMult()` (`TimedSolver`, `GradShafranov.cpp`) set MKL's threads for
+  the calling thread to `MEQ_TRACE_MKL_THREADS`, by
+  `MKL_Set_Num_Threads_Local()`, and put them back after.
+
+MaNTA's GF1 (`tests/data/mirror-manta-gf1.toml`, PlasmaSize 0.05, k = 3) from
+`manta-gf1-initial.dat` through the adapter's continuation, OMP 8,
+`OMP_WAIT_POLICY=passive`, the leg table of its last stage (λ = 1, 5 Newton
+steps). Two takes of each arm, interleaved, at a load of 5 to 10 from other
+jobs:
+
+| arm | trace factorisation, 5 | trace backsolve, 515 | the stage's solve phase | its cores |
+|---|---|---|---|---|
+| MKL_NUM_THREADS = 1 | 0.199 / 0.207 s (1.00) | 0.681 / 0.712 s (1.00) | 10.16 / 10.33 s | 6.70 / 6.64 |
+| MKL_NUM_THREADS = 8 | 0.101 / 0.104 s (4.64) | 0.179 / 0.181 s (5.6 to 5.9) | 9.61 / 9.75 s | 7.23 / 7.26 |
+| MKL 1, the trace solver's calls at 8 | 0.099 s (4.69) | 0.179 s (5.52) | 9.34 / 9.70 s | 7.19 / 7.21 |
+
+- **The bits.**
+  - Within each arm the two takes' final states are the same bytes.
+  - The scoped arm's state is MKL 8's, byte for byte.
+  - Both differ from MKL 1's by 1.75e-14 relative: PARDISO's sums at another
+    thread count (M-186's neutral perturbation).
+- **What the scope leaves alone.** Every other MKL call stays at the
+  inherited count. So does MFEM's element-local dense LU, which under
+  AssemblyMode threaded runs inside an OpenMP region. A serial element loop
+  with MKL threads is the trap CLAUDE.md records (12.4 s against 0.069 s at
+  k = 3, at OMP 1 with MKL 8). At OMP 1 the scope's count, the OpenMP
+  budget, is 1, so the trap cannot be reached through it.
+- **The factorisation at 4.7 cores** is MKL's own threading at its count.
+  Nothing in MEQ sits below it.

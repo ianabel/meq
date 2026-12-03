@@ -1212,6 +1212,8 @@ namespace
 			double const edge = normalised->plasmaSupportAxialEdge();
 			mfem::Mesh *mesh = space.GetMesh();
 			axialMembership.resize( static_cast< std::size_t >( space.GetNE() ) );
+			// Each element its own entry.
+			MEQ_OMP_ELEMENT_LOOP
 			for ( int e = 0; e < space.GetNE(); ++e )
 			{
 				mfem::IsoparametricTransformation map;
@@ -3893,17 +3895,18 @@ namespace
 		int const elements = mesh.GetNE();
 		cacheOffset.assign( static_cast< std::size_t >( elements ) + 1, 0 );
 
-		// Sizes first, serially: the offsets are a prefix sum and the rule
-		// lookup is a cheap table read.
+		// Each element's point count over the threads, then the offsets as
+		// their prefix sum, in element order.
+		MEQ_OMP_ELEMENT_LOOP
 		for ( int e = 0; e < elements; ++e )
 		{
 			mfem::FiniteElement const &el = *space.GetFE( e );
 			mfem::IsoparametricTransformation shapeOnly;
 			mesh.GetElementTransformation( e, &shapeOnly );
-			cacheOffset[ static_cast< std::size_t >( e ) + 1 ]
-				= cacheOffset[ static_cast< std::size_t >( e ) ]
-				  + rule( el, shapeOnly ).GetNPoints();
+			cacheOffset[ static_cast< std::size_t >( e ) + 1 ] = rule( el, shapeOnly ).GetNPoints();
 		}
+		for ( int e = 0; e < elements; ++e )
+			cacheOffset[ static_cast< std::size_t >( e ) + 1 ] += cacheOffset[ static_cast< std::size_t >( e ) ];
 
 		conductorCache.assign(
 			static_cast< std::size_t >(
@@ -5382,10 +5385,20 @@ namespace
 					}
 					if ( failure )
 						std::rethrow_exception( failure );
-					for ( Side const &side : sides )
+					// Each element's sides in the walk's order, then each
+					// element's list made from them over the threads.
+					std::vector<std::vector<int>> ofElement( faceShift.size() );
+					for ( int k = 0; k < count; ++k )
+						ofElement[ static_cast<std::size_t>( sides[ static_cast<std::size_t>( k ) ].element ) ].push_back( k );
+					MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( long e = 0; e < static_cast<long>( faceShift.size() ); ++e )
 					{
-						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( side.element ) ];
-						into.insert( into.end(), side.points.begin(), side.points.end() );
+						std::vector<FacePoint> &into = faceShift[ static_cast<std::size_t>( e ) ];
+						for ( int k : ofElement[ static_cast<std::size_t>( e ) ] )
+						{
+							Side const &side = sides[ static_cast<std::size_t>( k ) ];
+							into.insert( into.end(), side.points.begin(), side.points.end() );
+						}
 					}
 				}
 
@@ -11907,6 +11920,8 @@ namespace
 			return;
 		if ( !linearSource && !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver: no source has been set" );
+		LegTimer const formsTimer( buildProfileValue.formsSeconds, buildProfileValue.formsCpuSeconds,
+		                           buildProfileValue.forms );
 
 		darcy = std::make_unique<mfem::DarcyForm>( fluxFes.get(), potentialFes.get() );
 		fluxMassRadius = std::make_unique<mfem::GridFunctionCoefficient>(
@@ -12202,6 +12217,8 @@ namespace
 			if ( following )
 			{
 				following->setSource( sourceTerm );
+				LegTimer const timer( buildProfileValue.faceCacheSeconds, buildProfileValue.faceCacheCpuSeconds,
+				                      buildProfileValue.faceCaches );
 				following->buildFaceCache( *potentialFes, *traceFes, fittedMarker, conductorFieldSet );
 			}
 			// AND THE CACHE HERE RATHER THAN IN prepare(), because this is
@@ -12225,7 +12242,11 @@ namespace
 						pendingConductorCache.quadratureOffset );
 
 				if ( !adopted )
+				{
+					LegTimer const timer( buildProfileValue.conductorCacheSeconds,
+					                      buildProfileValue.conductorCacheCpuSeconds, buildProfileValue.conductorCaches );
 					sourceTerm->buildConductorCache( *potentialFes );
+				}
 
 				conductorCacheAdopted = adopted;
 			}
@@ -12245,7 +12266,11 @@ namespace
 			if ( cutPlasmaEdgeChoice.enabled )
 			{
 				checkCutPlasmaEdge();
-				sourceTerm->buildCutTables( *potentialFes );
+				{
+					LegTimer const timer( buildProfileValue.cutTablesSeconds, buildProfileValue.cutTablesCpuSeconds,
+					                      buildProfileValue.cutTableBuilds );
+					sourceTerm->buildCutTables( *potentialFes );
+				}
 				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
@@ -12307,6 +12332,8 @@ namespace
 				darcy->SetFaceConstraintMode( mfem::DarcyForm::FaceConstraintMode::Live );
 			try
 			{
+				LegTimer const timer( buildProfileValue.hybridizationSeconds,
+				                      buildProfileValue.hybridizationCpuSeconds, buildProfileValue.hybridizations );
 				darcy->EnableHybridization( traceFes.get(), new mfem::NormalTraceJumpIntegrator(),
 				                            essentialFluxTdofs );
 			}
@@ -14194,20 +14221,24 @@ namespace
 		 * them; the scratch is the field's own, so it can be copied and called
 		 * without touching the solver's state.
 		 */
-		std::shared_ptr<mfem::Vector> fluxShape = std::make_shared<mfem::Vector>();
-		std::shared_ptr<mfem::Array<int>> fluxDofs = std::make_shared<mfem::Array<int>>();
-		auto qR = [ this, &state, fluxShape, fluxDofs ]( int element, double radius ) -> double
+		// REENTRANT, so a caller may read the field from several threads
+		// (tabulateMidplaneCrossing()): each thread its own scratch, and the
+		// space's dofs by the overload that leaves its DoFTrans alone.
+		auto qR = [ this, &state ]( int element, double radius ) -> double
 		{
 			mfem::IntegrationPoint reference;
 			midplaneReference( element, radius, reference );
 			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			fluxShape->SetSize( fluxFe->GetDof() );
-			fluxFe->CalcShape( reference, *fluxShape );
-			fluxFes->GetElementDofs( element, *fluxDofs );
-			fluxFes->DofsToVDofs( 0, *fluxDofs );
+			thread_local mfem::Vector fluxShape;
+			thread_local mfem::Array<int> fluxDofs;
+			fluxShape.SetSize( fluxFe->GetDof() );
+			fluxFe->CalcShape( reference, fluxShape );
+			mfem::DofTransformation transformation;
+			fluxFes->GetElementDofs( element, fluxDofs, transformation );
+			fluxFes->DofsToVDofs( 0, fluxDofs );
 			double value = 0.0;
-			for ( int i = 0; i < fluxDofs->Size(); ++i )
-				value -= ( *fluxShape )( i )*state( ( *fluxDofs )[ i ] );
+			for ( int i = 0; i < fluxDofs.Size(); ++i )
+				value -= fluxShape( i )*state( fluxDofs[ i ] );
 			return value;
 		};
 
@@ -14237,7 +14268,8 @@ namespace
 			mfem::Vector shape( potentialFe->GetDof() );
 			potentialFe->CalcShape( reference, shape );
 			mfem::Array<int> dofs;
-			potentialFes->GetElementDofs( element, dofs );
+			mfem::DofTransformation transformation;
+			potentialFes->GetElementDofs( element, dofs, transformation );
 			double value = 0.0;
 			for ( int i = 0; i < dofs.Size(); ++i )
 				value += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
@@ -24352,7 +24384,7 @@ namespace
 				countedHostRead( unknown, __LINE__ );
 				std::shared_ptr<SplineProfile const> const start = tabulateMidplaneCrossing(
 					normalisedMidplane( unknown ), midplaneRMin, midplaneRMax, 0.0, 1.0,
-					static_cast<unsigned int>( nGauge - 1 ) );
+					static_cast<unsigned int>( nGauge - 1 ), midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 				for ( std::size_t k = 0; k < gaugeR.size(); ++k )
 					gaugeR[ k ] = start->knots()[ k ].value;
 				++midplaneRefreshCount;
@@ -25907,7 +25939,8 @@ namespace
 						{
 							countedHostRead( unknown, __LINE__ );
 							tabulateMidplaneCrossing( normalisedMidplane( unknown ), midplaneRMin,
-								midplaneRMax, 0.0, 1.0, static_cast<unsigned int>( nGauge - 1 ) );
+								midplaneRMax, 0.0, 1.0, static_cast<unsigned int>( nGauge - 1 ),
+								midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 						}
 						catch ( std::runtime_error const &folded )
 						{
@@ -27195,21 +27228,37 @@ namespace
 				 */
 				if ( foldActive )
 					throw std::logic_error( "meq::GradShafranovSolver::solve: the border fold beside content rows" );
+				double const eliminationStart = profileNow();
+				double const eliminationCpu = profileCpuNow();
 				factorBorderedStep( contentStep );
-				correctBordered( contentStep, y, contentRowResidual, contentNY );
-				correctBordered( contentStep, z, contentStep.againstAxis, contentNZ );
+				// Every back-solve of the step corrected in one pass.
+				std::vector<mfem::Vector *> corrected{ &y, &z };
+				std::vector<std::vector<double> const *> rowsSide{ &contentRowResidual, &contentStep.againstAxis };
+				std::vector<std::vector<double> *> unknownsPart{ &contentNY, &contentNZ };
 				if ( boundaryFluxIsUnknown )
-					correctBordered( contentStep, zB, contentStep.againstBoundary, contentNB );
+				{
+					corrected.push_back( &zB );
+					rowsSide.push_back( &contentStep.againstBoundary );
+					unknownsPart.push_back( &contentNB );
+				}
 				contentNM.assign( static_cast<std::size_t>( nModes ), {} );
 				for ( int mode = 0; mode < nModes; ++mode )
-					correctBordered( contentStep, exteriorZ[ static_cast<std::size_t>( mode ) ], {},
-					                 contentNM[ static_cast<std::size_t>( mode ) ] );
+				{
+					corrected.push_back( &exteriorZ[ static_cast<std::size_t>( mode ) ] );
+					rowsSide.push_back( nullptr );
+					unknownsPart.push_back( &contentNM[ static_cast<std::size_t>( mode ) ] );
+				}
 				contentNK.assign( static_cast<std::size_t>( nGauge ), {} );
 				for ( int k = 0; k < nGauge; ++k )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
-					correctBordered( contentStep, gaugeZ[ at ], contentStep.againstKnot[ at ], contentNK[ at ] );
+					corrected.push_back( &gaugeZ[ at ] );
+					rowsSide.push_back( &contentStep.againstKnot[ at ] );
+					unknownsPart.push_back( &contentNK[ at ] );
 				}
+				correctBordered( contentStep, corrected, rowsSide, unknownsPart );
+				contentStateValue.eliminationSeconds += profileNow() - eliminationStart;
+				contentStateValue.eliminationCpuSeconds += profileCpuNow() - eliminationCpu;
 				++contentStateValue.correctedSteps;
 			}
 

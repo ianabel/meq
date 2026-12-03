@@ -56,7 +56,9 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace meq
@@ -167,6 +169,46 @@ namespace meq
 	};
 
 	/**
+	 * STORAGE ON A 64-BYTE BOUNDARY, for the band's Newton matrix: BLAS kernels
+	 * may take another path, and so another order of sums, by the alignment of
+	 * the matrix they are handed (MKL's reproducibility conditions), so the
+	 * matrix's alignment is fixed rather than left to the allocator.
+	 */
+	template <typename T>
+	struct BandAlignedAllocator
+	{
+		using value_type = T;   // NOLINT(readability-identifier-naming): the name std::allocator_traits reads
+		static constexpr std::align_val_t alignment{ 64 };
+		BandAlignedAllocator() = default;
+		template <typename U>
+		BandAlignedAllocator( BandAlignedAllocator<U> const & ) noexcept {}
+		T *allocate( std::size_t count )
+		{
+			return static_cast<T *>( ::operator new( count*sizeof( T ), alignment ) );
+		}
+		void deallocate( T *p, std::size_t ) noexcept { ::operator delete( p, alignment ); }
+		/// A resize default-initialises, so it does not zero: the assembly
+		/// zeroes each row on the thread that writes it.
+		template <typename U>
+		void construct( U *p ) noexcept
+		{
+			::new( static_cast<void *>( p ) ) U;
+		}
+		template <typename U, typename... Arguments>
+		void construct( U *p, Arguments &&... arguments )
+		{
+			::new( static_cast<void *>( p ) ) U( std::forward<Arguments>( arguments )... );
+		}
+		template <typename U>
+		bool operator==( BandAlignedAllocator<U> const & ) const noexcept { return true; }
+	};
+
+	/// The band's Newton matrix as the dense solver takes it.
+	template <typename T>
+	using BandMatrixOf = std::vector<T, BandAlignedAllocator<T>>;
+	using BandMatrix = BandMatrixOf<double>;
+
+	/**
 	 * A DENSE LU OF THE BAND'S NEWTON MATRIX, KEPT. factor() takes J, size x
 	 * size and row-major, and keeps its factors; solve() then answers J x = b
 	 * in place, as often as asked. The solve keeps its last one
@@ -177,7 +219,7 @@ namespace meq
 	{
 		public:
 			virtual ~BandDenseSolver() = default;
-			virtual void factor( std::size_t size, std::vector<double> &&matrix ) = 0;
+			virtual void factor( std::size_t size, BandMatrix &&matrix ) = 0;
 			virtual void solve( double *rhs ) const = 0;
 			/// J^T x = b in place, on the same factors: an adjoint's solve.
 			virtual void solveTransposed( double *rhs ) const = 0;
@@ -185,7 +227,7 @@ namespace meq
 			/// Newton step assembles into it, where a fresh one pays its page
 			/// faults, as much as the assembly itself at 8580 unknowns
 			/// (MEASUREMENTS.md M-584). Empty: nothing to give back.
-			virtual std::vector<double> release() { return {}; }
+			virtual BandMatrix release() { return {}; }
 	};
 	/// A fresh solver, whose LU may take @a threads threads
 	/// (InverseBandOptions::threads, derived).
@@ -208,6 +250,10 @@ namespace meq
 		double folds = 0.0;          ///< D's sign at every node of each trial
 		std::size_t factorisations = 0;
 		std::size_t unknowns = 0;    ///< of the last factorisation
+		/// The same phases' process CPU seconds: CPU over wall is the
+		/// phase's busy cores.
+		double warmStartCpu = 0.0, residualCpu = 0.0, fluxCpu = 0.0, sourceCpu = 0.0, assemblyCpu = 0.0,
+		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0;
 
 		void add( InverseBandTimings const &other );
 		double total() const;
@@ -321,8 +367,9 @@ namespace meq
 		/// The threads the Newton's assembly and row scaling share its nodes
 		/// over, and a caller's dense solver is handed for its LU, which is
 		/// most of a solve (MEASUREMENTS.md M-584). Derived: the OpenMP
-		/// budget the process was given, omp_get_max_threads(). Eigen's LU
-		/// is serial whatever it says.
+		/// budget the process was given, omp_get_max_threads(). The answer
+		/// is the same bits whatever it says (meq::lapackDenseSolver(),
+		/// M-614). Eigen's LU is serial whatever it says.
 		std::size_t threads = 0;
 	};
 

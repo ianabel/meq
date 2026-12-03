@@ -200,6 +200,13 @@ namespace meq
 	 *               suite measures by doubling it.
 	 * @param samples  how many points along [ rMin, rMax ] bracket the roots
 	 *               and judge monotonicity.
+	 * @param threaded  the samples and the knots shared over the OpenMP
+	 *               threads, which the caller asks only of a field that is
+	 *               safe to call from several at once (and on the host loops'
+	 *               terms, meq::hostLoopsAreSafe()). Each sample and each knot
+	 *               is its own, and the first failure in the serial order is
+	 *               the one thrown, so the table and its errors are the
+	 *               serial ones at any thread count.
 	 *
 	 * **THE PRECONDITION IS CHECKED, NOT ASSUMED.** The samples carrying x in
 	 * [ lower, upper ], with one beyond each end, must lie in the domain without
@@ -214,10 +221,15 @@ namespace meq
 	 * @throws std::runtime_error if the precondition fails, or if the midplane
 	 *         inside [ rMin, rMax ] does not reach every x in [ lower, upper ].
 	 */
+	/// tabulateMidplaneCrossing()'s default knot intervals and samples.
+	inline constexpr unsigned int midplaneCrossingIntervals = 1024;
+	inline constexpr unsigned int midplaneCrossingSamples = 4096;
+
 	std::shared_ptr<SplineProfile const> tabulateMidplaneCrossing(
 		MidplaneField const &field, double rMin, double rMax,
 		double lower, double upper,
-		unsigned int intervals = 1024, unsigned int samples = 4096 );
+		unsigned int intervals = midplaneCrossingIntervals, unsigned int samples = midplaneCrossingSamples,
+		bool threaded = false );
 
 	/**
 	 * HOW LARGE F MAY STAND AT A LABEL, against its own peak, before

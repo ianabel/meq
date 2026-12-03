@@ -398,8 +398,12 @@ namespace meq
 				/// state, so it answers for that state only.
 				std::shared_ptr<InverseBandProblem const> problem;
 				/// The problem's set-up: the post-processed field on a
-				/// state's first call, the point locator, the ends.
+				/// state's first call, the point locator, the ends, and the
+				/// midplane crossing table the rays' bracket reads.
 				double setupSeconds = 0.0;
+				/// The set-up's process CPU seconds: over setupSeconds, its
+				/// busy cores.
+				double setupCpuSeconds = 0.0;
 				double warmSeconds = 0.0;   ///< the warm start's root finds
 				double solveSeconds = 0.0;  ///< the Newton
 			};
