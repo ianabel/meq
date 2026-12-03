@@ -177,6 +177,113 @@ namespace meq
 				total += static_cast<double>( a( i ) )*static_cast<double>( b( i ) );
 			return total;
 		}
+
+		/// The pairs and the index chunk dotTable() tiles by: eight vectors a
+		/// side and 2048 entries each, 256 KB, are read once a chunk for 64
+		/// sums rather than once a sum.
+		constexpr std::size_t dotTile = 8;
+		constexpr int dotChunk = 2048;
+
+		/**
+		 * @a a[ j ] . @a b[ c ] for every pair, into @a out[ j*b.size() + c ],
+		 * threaded over tiles of pairs. Each sum runs over the index in order
+		 * from zero as dot() runs it -- a tile only interleaves its sums chunk
+		 * by chunk -- so every entry is dot()'s, bit for bit, at any thread
+		 * count. Serial under a Device (meq::hostLoopsAreSafe()).
+		 */
+		void dotTable( std::vector<mfem::Vector const *> const &a, std::vector<mfem::Vector const *> const &b,
+		               double *out )
+		{
+			std::size_t const rows = a.size(), columns = b.size();
+			if ( rows == 0 || columns == 0 )
+				return;
+			int const n = a[ 0 ]->Size();
+			std::vector<mfem::real_t const *> pa( rows ), pb( columns );
+			for ( std::size_t j = 0; j < rows; ++j )
+				pa[ j ] = a[ j ]->GetData();
+			for ( std::size_t c = 0; c < columns; ++c )
+				pb[ c ] = b[ c ]->GetData();
+			std::size_t const rowTiles = ( rows + dotTile - 1 )/dotTile;
+			std::size_t const columnTiles = ( columns + dotTile - 1 )/dotTile;
+			MEQ_OMP( parallel for schedule( dynamic, 1 ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long t = 0; t < static_cast<long>( rowTiles*columnTiles ); ++t )
+			{
+				std::size_t const j0 = ( static_cast<std::size_t>( t )/columnTiles )*dotTile;
+				std::size_t const c0 = ( static_cast<std::size_t>( t )%columnTiles )*dotTile;
+				std::size_t const j1 = std::min( rows, j0 + dotTile ), c1 = std::min( columns, c0 + dotTile );
+				double total[ dotTile ][ dotTile ] = {};
+				for ( int i0 = 0; i0 < n; i0 += dotChunk )
+				{
+					int const i1 = std::min( n, i0 + dotChunk );
+					for ( std::size_t j = j0; j < j1; ++j )
+						for ( std::size_t c = c0; c < c1; ++c )
+						{
+							double sum = total[ j - j0 ][ c - c0 ];
+							mfem::real_t const *const x = pa[ j ];
+							mfem::real_t const *const y = pb[ c ];
+							for ( int i = i0; i < i1; ++i )
+								sum += static_cast<double>( x[ i ] )*static_cast<double>( y[ i ] );
+							total[ j - j0 ][ c - c0 ] = sum;
+						}
+				}
+				for ( std::size_t j = j0; j < j1; ++j )
+					for ( std::size_t c = c0; c < c1; ++c )
+						out[ j*columns + c ] = total[ j - j0 ][ c - c0 ];
+			}
+		}
+
+		/// @a rows[ j ] . @a z for every j, each dot()'s, threaded over j.
+		std::vector<double> dots( std::vector<mfem::Vector> const &rows, mfem::Vector const &z )
+		{
+			std::vector<mfem::Vector const *> a, b{ &z };
+			for ( mfem::Vector const &row : rows )
+				a.push_back( &row );
+			std::vector<double> out( rows.size() );
+			dotTable( a, b, out.data() );
+			return out;
+		}
+
+		/**
+		 * z_m( i ) += sign t_m[ c ] y_c( i ) for every target m, c in order at
+		 * each i, threaded over chunks of i: each entry takes its terms in the
+		 * serial loop's order, so the bits are the serial loop's at any
+		 * thread count, and a chunk of each y_c is read once for every m.
+		 */
+		void addColumns( std::vector<mfem::Vector *> const &z, std::vector<mfem::Vector> const &y,
+		                 std::vector<std::vector<double> const *> const &t, bool subtract )
+		{
+			if ( z.empty() )
+				return;
+			int const n = z[ 0 ]->Size();
+			std::vector<mfem::real_t *> into;
+			std::vector<std::vector<std::pair<double, mfem::real_t const *>>> terms( z.size() );
+			for ( std::size_t m = 0; m < z.size(); ++m )
+			{
+				into.push_back( z[ m ]->GetData() );
+				for ( std::size_t c = 0; c < t[ m ]->size(); ++c )
+					if ( ( *t[ m ] )[ c ] != 0.0 )
+						terms[ m ].emplace_back( ( *t[ m ] )[ c ], y[ c ].GetData() );
+			}
+			long const chunks = ( n + dotChunk - 1 )/dotChunk;
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long chunk = 0; chunk < chunks; ++chunk )
+			{
+				int const i0 = static_cast<int>( chunk*dotChunk );
+				int const i1 = std::min( n, i0 + dotChunk );
+				for ( std::size_t m = 0; m < z.size(); ++m )
+				{
+					mfem::real_t *const out = into[ m ];
+					for ( int i = i0; i < i1; ++i )
+						for ( std::pair<double, mfem::real_t const *> const &term : terms[ m ] )
+						{
+							if ( subtract )
+								out[ i ] -= static_cast<mfem::real_t>( term.first*term.second[ i ] );
+							else
+								out[ i ] += static_cast<mfem::real_t>( term.first*term.second[ i ] );
+						}
+				}
+			}
+		}
 	}
 
 	void GradShafranovSolver::setContentSystem( std::shared_ptr<ContentSystem const> system )
@@ -1039,9 +1146,7 @@ namespace meq
 	std::vector<double> GradShafranovSolver::contentVt( ContentStep const &step, mfem::Vector const &z ) const
 	{
 		// V^T z = -A^-1 ( B z ): the unknowns' motion with the state, the rows held.
-		std::vector<double> bz( step.size );
-		for ( std::size_t i = 0; i < step.size; ++i )
-			bz[ i ] = dot( step.rows[ i ], z );
+		std::vector<double> const bz = dots( step.rows, z );
 		std::vector<double> v = luSolve( step.aLu, step.aPivot, bz );
 		for ( double &x : v )
 			x = -x;
@@ -1062,11 +1167,24 @@ namespace meq
 	{
 		std::size_t const k = step.size;
 		step.lu.assign( k*k, 0.0 );
+		// B Y, every row against every solved column at once (dotTable()),
+		// then each column of V^T Y = -A^-1 B Y as contentVt() takes it.
+		std::vector<mfem::Vector const *> rows, solved;
 		for ( std::size_t j = 0; j < k; ++j )
 		{
-			std::vector<double> const column = contentVt( step, step.solved[ j ] );
+			rows.push_back( &step.rows[ j ] );
+			solved.push_back( &step.solved[ j ] );
+		}
+		std::vector<double> by( k*k );
+		dotTable( rows, solved, by.data() );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			std::vector<double> bz( k );
 			for ( std::size_t i = 0; i < k; ++i )
-				step.lu[ i*k + j ] = column[ i ] + ( i == j ? 1.0 : 0.0 );
+				bz[ i ] = by[ i*k + j ];
+			std::vector<double> column = luSolve( step.aLu, step.aPivot, bz );
+			for ( std::size_t i = 0; i < k; ++i )
+				step.lu[ i*k + j ] = -column[ i ] + ( i == j ? 1.0 : 0.0 );
 		}
 		luFactor( step.lu, k, step.pivot, "the content rows' correction I + V^T J^-1 C" );
 	}
@@ -1084,14 +1202,7 @@ namespace meq
 			for ( std::size_t i = 0; i < u.size(); ++i )
 				u[ i ] += ( *chain )[ i ];
 		std::vector<double> const t = luSolve( step.lu, step.pivot, u );
-		for ( std::size_t j = 0; j < step.size; ++j )
-		{
-			if ( t[ j ] == 0.0 )
-				continue;
-			mfem::Vector const &y = step.solved[ j ];
-			for ( int i = 0; i < z.Size(); ++i )
-				z( i ) += static_cast<mfem::real_t>( t[ j ]*y( i ) );
-		}
+		addColumns( { &z }, step.solved, { &t }, false );
 	}
 
 	/*
@@ -1431,10 +1542,18 @@ namespace meq
 	{
 		// The Schur complement A - B J^-1 C on the unknowns.
 		std::size_t const k = step.size;
+		std::vector<mfem::Vector const *> rows, solved;
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			rows.push_back( &step.rows[ j ] );
+			solved.push_back( &step.solved[ j ] );
+		}
+		std::vector<double> by( k*k );
+		dotTable( rows, solved, by.data() );
 		step.small.assign( k*k, 0.0 );
-		for ( std::size_t c = 0; c < k; ++c )
-			for ( std::size_t j = 0; j < k; ++j )
-				step.small[ j*k + c ] = step.fullMatrix[ j*k + c ] - dot( step.rows[ j ], step.solved[ c ] );
+		for ( std::size_t j = 0; j < k; ++j )
+			for ( std::size_t c = 0; c < k; ++c )
+				step.small[ j*k + c ] = step.fullMatrix[ j*k + c ] - by[ j*k + c ];
 		luFactor( step.small, k, step.smallPivot, "the content rows' Schur complement A - B J^-1 C" );
 	}
 
@@ -1444,18 +1563,40 @@ namespace meq
 		// [ J C; B A ][ y; n ] = [ J z; g ]: n = S^-1 ( g - B z ), y = z - J^-1 C n.
 		std::size_t const k = step.size;
 		countedHostReadWrite( z, __LINE__ );
-		std::vector<double> rhs( k, 0.0 );
+		std::vector<double> rhs = dots( step.rows, z );
 		for ( std::size_t j = 0; j < k; ++j )
-			rhs[ j ] = ( g.empty() ? 0.0 : g[ j ] ) - dot( step.rows[ j ], z );
+			rhs[ j ] = ( g.empty() ? 0.0 : g[ j ] ) - rhs[ j ];
 		n = luSolve( step.small, step.smallPivot, rhs );
-		for ( std::size_t c = 0; c < k; ++c )
+		addColumns( { &z }, step.solved, { &n }, true );
+	}
+
+	void GradShafranovSolver::correctBordered( ContentStep const &step, std::vector<mfem::Vector *> const &z,
+	                                           std::vector<std::vector<double> const *> const &g,
+	                                           std::vector<std::vector<double> *> const &n ) const
+	{
+		// Every right-hand side's B z at once, each dot()'s; then each n as
+		// the single form takes it; then every update in one pass.
+		std::size_t const k = step.size, columns = z.size();
+		std::vector<mfem::Vector const *> rows, targets;
+		for ( std::size_t j = 0; j < k; ++j )
+			rows.push_back( &step.rows[ j ] );
+		for ( mfem::Vector *one : z )
 		{
-			if ( n[ c ] == 0.0 )
-				continue;
-			mfem::Vector const &y = step.solved[ c ];
-			for ( int i = 0; i < z.Size(); ++i )
-				z( i ) -= static_cast<mfem::real_t>( n[ c ]*y( i ) );
+			countedHostReadWrite( *one, __LINE__ );
+			targets.push_back( one );
 		}
+		std::vector<double> bz( k*columns );
+		dotTable( rows, targets, bz.data() );
+		std::vector<std::vector<double> const *> solved;
+		for ( std::size_t m = 0; m < columns; ++m )
+		{
+			std::vector<double> rhs( k );
+			for ( std::size_t j = 0; j < k; ++j )
+				rhs[ j ] = ( g[ m ] == nullptr || g[ m ]->empty() ? 0.0 : ( *g[ m ] )[ j ] ) - bz[ j*columns + m ];
+			*n[ m ] = luSolve( step.small, step.smallPivot, rhs );
+			solved.push_back( n[ m ] );
+		}
+		addColumns( z, step.solved, solved, true );
 	}
 
 	void GradShafranovSolver::luFactorDense( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot )

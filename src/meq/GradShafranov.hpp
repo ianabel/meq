@@ -3997,6 +3997,12 @@ namespace meq
 				/// every residual.
 				double refreshSeconds = 0.0;
 				double refreshCpuSeconds = 0.0;
+				/// The bordered step's elimination of the content unknowns,
+				/// wall and CPU: the Schur complement A - B J^-1 C and every
+				/// back-solve taken to the bordered system's
+				/// (factorBorderedStep(), correctBordered()).
+				double eliminationSeconds = 0.0;
+				double eliminationCpuSeconds = 0.0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -10325,6 +10331,14 @@ namespace meq
 			/// right-hand side @a g: z <- y, @a n the unknowns' part.
 			void correctBordered( ContentStep const &step, mfem::Vector &z, std::vector<double> const &g,
 			                      std::vector<double> &n ) const;
+			/// The same for every back-solve of a step at once: @a z[ m ]
+			/// with @a g[ m ] (null: no right-hand side), @a n[ m ] its
+			/// unknowns' part. Each z[ m ] is the bits correctBordered()
+			/// gives it; the rows and the solved columns are read once for
+			/// all of them rather than once each.
+			void correctBordered( ContentStep const &step, std::vector<mfem::Vector *> const &z,
+			                      std::vector<std::vector<double> const *> const &g,
+			                      std::vector<std::vector<double> *> const &n ) const;
 
 			/// The rows at the last refresh, less b, and relative to each
 			/// block's max |b|: the merit's share once scaled by

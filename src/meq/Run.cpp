@@ -12285,8 +12285,9 @@ int meq::Run::Impl::write()
 		leg( "border assembly", p.borderAssemblySeconds,
 		     p.borderAssemblyCpuSeconds, p.borderAssemblyCalls );
 		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation
-		// beside the legs above, in no leg of them, and the moments each
-		// residual refreshes, inside "residual".
+		// and its elimination beside the legs above, in no leg of them and
+		// so inside "other (remainder)", and the moments each residual
+		// refreshes, inside "residual".
 		if ( solver->contentSource() != nullptr )
 		{
 			meq::GradShafranovSolver::ContentState const &c = solver->contentState();
@@ -12298,6 +12299,7 @@ int meq::Run::Impl::write()
 			for ( std::size_t i = 0; i < c.stepPartSeconds.size(); ++i )
 				leg( parts[ i ], c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ], c.stepsPrepared );
 			leg( "content refresh", c.refreshSeconds, c.refreshCpuSeconds, c.refreshes );
+			leg( "content elimination", c.eliminationSeconds, c.eliminationCpuSeconds, c.correctedSteps );
 		}
 		// PRINTED UNDER ITS OWN PARENT. This is exteriorTransmissionRows()
 		// sweeping Gamma for the exterior modes, which is inside `border

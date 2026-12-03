@@ -27195,21 +27195,37 @@ namespace
 				 */
 				if ( foldActive )
 					throw std::logic_error( "meq::GradShafranovSolver::solve: the border fold beside content rows" );
+				double const eliminationStart = profileNow();
+				double const eliminationCpu = profileCpuNow();
 				factorBorderedStep( contentStep );
-				correctBordered( contentStep, y, contentRowResidual, contentNY );
-				correctBordered( contentStep, z, contentStep.againstAxis, contentNZ );
+				// Every back-solve of the step corrected in one pass.
+				std::vector<mfem::Vector *> corrected{ &y, &z };
+				std::vector<std::vector<double> const *> rowsSide{ &contentRowResidual, &contentStep.againstAxis };
+				std::vector<std::vector<double> *> unknownsPart{ &contentNY, &contentNZ };
 				if ( boundaryFluxIsUnknown )
-					correctBordered( contentStep, zB, contentStep.againstBoundary, contentNB );
+				{
+					corrected.push_back( &zB );
+					rowsSide.push_back( &contentStep.againstBoundary );
+					unknownsPart.push_back( &contentNB );
+				}
 				contentNM.assign( static_cast<std::size_t>( nModes ), {} );
 				for ( int mode = 0; mode < nModes; ++mode )
-					correctBordered( contentStep, exteriorZ[ static_cast<std::size_t>( mode ) ], {},
-					                 contentNM[ static_cast<std::size_t>( mode ) ] );
+				{
+					corrected.push_back( &exteriorZ[ static_cast<std::size_t>( mode ) ] );
+					rowsSide.push_back( nullptr );
+					unknownsPart.push_back( &contentNM[ static_cast<std::size_t>( mode ) ] );
+				}
 				contentNK.assign( static_cast<std::size_t>( nGauge ), {} );
 				for ( int k = 0; k < nGauge; ++k )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
-					correctBordered( contentStep, gaugeZ[ at ], contentStep.againstKnot[ at ], contentNK[ at ] );
+					corrected.push_back( &gaugeZ[ at ] );
+					rowsSide.push_back( &contentStep.againstKnot[ at ] );
+					unknownsPart.push_back( &contentNK[ at ] );
 				}
+				correctBordered( contentStep, corrected, rowsSide, unknownsPart );
+				contentStateValue.eliminationSeconds += profileNow() - eliminationStart;
+				contentStateValue.eliminationCpuSeconds += profileCpuNow() - eliminationCpu;
 				++contentStateValue.correctedSteps;
 			}
 

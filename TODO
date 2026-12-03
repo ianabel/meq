@@ -3519,9 +3519,6 @@ current stack of work is done (the user, 2026-12-02).
   RunSession's disabled profileOneContentDrivenGF1Solve). Each fix keeps
   its reduction order, so the bits do not move with the thread count.
 
-  - THE CONTENT STEP'S REMAINDER: 7.7 s at 3.5 cores of GF1's 10.4 s
-    content resolve at k = 3, in the leg table's "other (remainder)". It is
-    route A's content step and is not yet attributed. The largest of these.
   - THE SOLVE'S OWN REMAINDER: 0.27 s at 2.3 cores on the k = 2 mirror.
     Many small pieces (M-600 sampled them): midplane point location, freeing
     buffers at the end of the solve, the line search's Vector::Add (a
@@ -3532,13 +3529,9 @@ current stack of work is done (the user, 2026-12-02).
     (0.07 s at 2.0 cores; MFEM's, so an upstream request in
     ../mfem-hdg-dev/doc).
   - PARDISO's factorisation: 5.3 to 5.8 cores, MKL's own threading.
-  - THE CONTENT STEP'S REMAINDER ON A FINE MESH: on MaNTA's GF1 (PlasmaSize
-    0.02, k = 3, 15831 elements, M-608) "other (remainder)" is 46.2 s at
-    5.28 cores of a 64.2 s resolve, 14.9 s of it the content rows'
-    preparation and about 31 s not attributed: the entry above's 7.7 s,
-    four to six times over.
   - THE BAND SOLVE at every Solve of a box session: 8.6 to 13.8 s at 6.3 to
-    7.4 cores on the same case (M-608), with postProcess. Where its cores go
+    7.4 cores on MaNTA's GF1 at PlasmaSize 0.02 and k = 3 (M-608), with
+    postProcess. Where its cores go
     below eight is not measured.
   - EIGEN'S LU OF THE BAND, the MFEM-free default (meq::eigenDenseSolver())
     and every single-precision band's (BandPrecision::Single), is serial.
@@ -3546,7 +3539,7 @@ current stack of work is done (the user, 2026-12-02).
     with the same bits at every thread count (M-614); Eigen's would take the
     same blocking.
   - THE TRACE BACKSOLVE AND FACTORISATION run at the MKL thread count: on
-    the same case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
+    that case at MKL_NUM_THREADS=1 (route_a_gate.py's setting, and
     ctest's) the backsolve took 3.8 s at 1.00 core over 515 calls and the
     factorisation 1.6 s at 1.31; at MKL 8, 1.03 s at 6.25 cores and 0.95 s
     at 5.72 (M-608). So it is the setting, not the code. What is open is

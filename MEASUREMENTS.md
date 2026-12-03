@@ -28182,3 +28182,56 @@ content lines and the delivered contents the same bits (78 s). With main's LU
 put back, the first fails on every array and the second on the state, by
 6.0e-14: route A's content rows read the band inside the Newton, so the
 band's order reached the state.
+
+### M-615
+
+**ROUTE A's CONTENT STEP ATTRIBUTED: ITS REMAINDER WAS THE BORDERED
+ELIMINATION ON ONE CORE, NOW 7.1 CORES; GF1's CONTENT RESOLVE 9.8 s TO 6.6 s,
+THE SAME BITS.** Branch `threading`, double, OMP 8, MKL 1,
+`OMP_WAIT_POLICY=passive`, at a load of 6 to 9 from other jobs (4 to 6 CPUs
+busy).
+
+- **GF1 at k = 3**: `RunSession`'s disabled `profileOneContentDrivenGF1Solve`,
+  the content-driven resolve from the table state, 4 Newton steps.
+- **MaNTA's GF1**: `tests/data/mirror-manta-gf1.toml` (PlasmaSize 0.05, k = 3)
+  from `manta-gf1-initial.dat`, through the adapter's continuation, with the
+  leg table of its last stage (λ = 1, 5 Newton steps).
+
+**1. Where the remainder went.** A perf sample of the main thread put a third
+of its samples in `correctBordered()` and `factorBorderedStep()`: the Schur
+complement A − B J⁻¹ C (k² dot products of state-sized vectors) and the
+correction of every back-solve of the step (k dots and k updates each), all
+serial. They are now timed as the leg `content elimination`. The content
+rows' preparation and the content refresh, the remainder's other two parts,
+already ran near eight.
+
+**2. Leg table, before and after** (seconds, busy cores):
+
+| leg | GF1, before | GF1, after | MaNTA, before | MaNTA, after |
+|---|---|---|---|---|
+| the resolve | 9.8 | 6.6 | 13.5 (solve phase) | 11.0 |
+| other (remainder) | 7.38 (3.58) | 4.02 (7.01) | 9.55 (5.06) | 6.87 (7.32) |
+| of it, the content rows' preparation | 1.93 | 2.06 | 3.13 | 3.22 |
+| of it, content refresh | 1.12 (7.52) | 1.20 (7.52) | 2.89 (7.72) | 3.02 (7.70) |
+| of it, content elimination | about 4.2, untimed | 0.63 (7.15) | 3.43 (1.00) | 0.53 (7.08) |
+| of it, unattributed | about 0.1 | 0.13 | 0.10 | 0.10 |
+
+GF1's before has no elimination timer: its share is the remainder less the
+other two parts. MaNTA's before is the timer on the serial code.
+
+**3. What changed.**
+- Every dot product of the elimination comes from one threaded table
+  (`dotTable()`), tiled 8 × 8 over pairs and 2048 entries over the index.
+- Every back-solve of the step is corrected in one pass, so the rows and the
+  solved columns are read once for all of them.
+- The updates are threaded over chunks of the index.
+- The linearisation's `contentVt()`, `factorContentStep()` and
+  `correctWithContent()` take the same routines.
+
+Each sum runs over the index in order from zero, and each entry takes its
+terms in the serial loop's order. So every number is the serial code's, at
+any thread count.
+
+**4. The bits.** GF1's content state, open lines, content lines and delivered
+contents, and MaNTA's continuation's final state, are byte for byte the same
+before and after. `theSnapshotIsTheSameBitsAtEveryThreadCount` (M-614) holds.

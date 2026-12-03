@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <regex>
@@ -1070,6 +1071,32 @@ BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabl
 	             run->snapshot()->newtonIterations );
 	std::fflush( stdout );
 	run->write();
+	// MEQ_PROFILE_DUMP: the content state's state, open lines and content
+	// lines as raw doubles, for a bit comparison of two binaries.
+	if ( char const *dump = std::getenv( "MEQ_PROFILE_DUMP" ) )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
+		std::ofstream out( dump, std::ios::binary );
+		auto put = [ &out ]( std::vector<double> const &v )
+		{
+			out.write( reinterpret_cast<char const *>( v.data() ), static_cast<std::streamsize>( v.size()*sizeof( double ) ) );
+		};
+		put( s->state );
+		put( s->contentUnknowns );
+		for ( std::vector<double> const &c : columnsOf( *s->mirror ) )
+			put( c );
+		for ( meq::EquilibriumSnapshot::ContentLine const &line : s->contentLines )
+		{
+			put( line.phi );
+			put( line.phiX );
+			for ( auto const &entry : line.density )
+				put( entry.second );
+			for ( auto const &entry : line.densityX )
+				put( entry.second );
+		}
+		for ( auto const &entry : s->deliveredContents )
+			put( entry.second );
+	}
 }
 
 BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
