@@ -161,10 +161,8 @@ namespace meq
 	 *                   throats the first and last (B extrapolated from inside,
 	 *                   as the family reads it);
 	 *   R_mid, B_mid    at sigma_0, d sigma_0 = -dZ( sigma_0 )/Z_sigma;
-	 *   dR_mid/dpsi     a/n_R at sigma_0, a = 1/( R | B | ) from the field and n the
-	 *                   line's unit normal toward rising psi: the q_h route,
-	 *                   first sigma-derivatives of the map and the field's gradient,
-	 *                   with no psi-derivative of the band;
+	 *   dR_mid/dpsi     R_psi + R_sigma sigma_0' at sigma_0, the map's, the
+	 *                   midplane node's own dX/dpsi below;
 	 *   V'              the band's, 2 pi int R | D | dsigma, so its tangent
 	 *                   carries X_psi's, the psi scale 1/( psi_b - psi_a )
 	 *                   included;

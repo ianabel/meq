@@ -690,3 +690,23 @@ def test_a_continuation_that_cannot_step_is_refused_by_name(coupled):
     assert [stage[0] for stage in stingy.stages] == [1.0, 0.5, 0.25]
     with pytest.raises(ValueError, match="ContinuationMinimumStep = 0.0"):
         adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.0}}, faces())
+
+
+def test_r_mid_is_the_midplane_node(coupled):
+    """R_mid and dR_mid_dx are the s = 0 node's R_j and dR_j_dx, the band's
+    map read at sigma_0, to the bit (MEASUREMENTS.md M-611); and in G' dp
+    to round-off, E' and E'' summing their terms in another order."""
+    coupling, states, points, weights, answer, here = coupled
+    names = coupling.slot_names()
+    mid = (NODES - 1) // 2
+    row = {name: k for k, name in enumerate(names)}
+    pairs = (("R_mid", f"R_j_{mid}"), ("dR_mid_dx", f"dR_j_dx_{mid}"))
+    for a, b in pairs:
+        assert numpy.array_equal(answer.slots[row[a]], answer.slots[row[b]]), a
+    dp = direction_of(coupling, points)(states)
+    response = adapter.response(coupling, answer, states, dp, points, weights, points)
+    for a, b in pairs:
+        scale = numpy.max(numpy.abs(response[row[a]]))
+        miss = numpy.max(numpy.abs(response[row[a]] - response[row[b]]))
+        print(f"  G' dp {a} against {b}: {miss / scale:.3e} of its scale")
+        assert miss <= 1.0e3 * numpy.finfo(float).eps * scale, a
