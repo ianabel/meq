@@ -1423,6 +1423,13 @@ decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
   field densities `n_b( l )`);
 - the electron content found, as a check.
 
+The reference `φ = 0` and `n̂_s` are taken at, the gauge's crossing `R_0(Ψ)`
+at the line's label, is served as `R_midplane` with `dR_midplane_dx`
+(`Snapshot.lines()`' `R_crossing` and `dR_crossing_dpsi`), and its response
+is the gauge knots' motion through the gauge's spline
+(→ **[M-619](MEASUREMENTS.md#m-619)**). It is not `R_mid`, the line's own
+midplane radius off the band's map.
+
 Built: the snapshot's `contentLines` (`Snapshot.content_lines`: `crossing`,
 `omega`, `phi_j`, `n_hat`, `n_j`, and `domega_dx`, `dphi_j_dx`, `dn_hat_dx`,
 `dn_j_dx` at fixed `s` — through `Ψ` at fixed `R` and through the node's

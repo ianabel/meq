@@ -12,8 +12,9 @@
  * the nodes, omega's and n-hat's x-derivatives, and the electrons' content
  * found, its moments, and the line's derivatives across lines -- dV'/dx,
  * each half's dL/dx, and at the nodes R's, B's, phi's and each density's
- * x-derivatives at fixed s -- each kind to MEQ's accuracy target of its own
- * scale.
+ * x-derivatives at fixed s -- and the gauge's crossing R_0( Psi ) on each
+ * line with its x-derivative (MaNTA's R_midplane and dR_midplane_dx), each
+ * kind to MEQ's accuracy target of its own scale.
  *
  * THE FIXTURE is GF1 (tests/data/mirror-three-species.toml: electrons,
  * deuterons and fully stripped carbon on the cut rule, SessionCases.hpp), at
@@ -223,7 +224,7 @@ namespace
 		return out;
 	}
 
-	std::size_t const slotCount = 27;
+	std::size_t const slotCount = 29;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
 	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s, double alpha )
 	{
@@ -279,6 +280,9 @@ namespace
 			for ( std::string const &name : species )
 				out[ 26 ].insert( out[ 26 ].end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
 		}
+		out[ 27 ] = s.gaugeCrossing;
+		for ( double const slope : s.gaugeCrossingPrime )
+			out[ 28 ].push_back( slope*dPsiDx );
 		return out;
 	}
 
@@ -333,6 +337,11 @@ namespace
 			for ( std::string const &name : species )
 				out[ 26 ].insert( out[ 26 ].end(), line.densityX.at( name ).begin(), line.densityX.at( name ).end() );
 		}
+		for ( meq::Run::ResponseLine const &line : r.lines )
+		{
+			out[ 27 ].push_back( line.crossing );
+			out[ 28 ].push_back( line.crossingX );
+		}
 		return out;
 	}
 
@@ -341,7 +350,7 @@ namespace
 		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
 		                                        "n-hat", "dn-hat/dx", "n_j", "the electrons' moments",
 		                                        "dV'/dx", "dL_half/dx", "dR_j/dx", "dB_j/dx", "dphi_j/dx",
-		                                        "dn_j/dx" };
+		                                        "dn_j/dx", "R_midplane (the gauge's crossing)", "dR_midplane/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
 	/// that state, then resolved by content.
@@ -653,7 +662,7 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 		                                                "Z_j", "B_j", "labels", "omega", "domega_dx", "phi_j", "n_hat",
 		                                                "dn_hat_dx", "n_j", "electron_moments",
 		                                                "dVprime_dx", "dL_par_dx", "dR_j_dx", "dB_j_dx",
-		                                                "dphi_j_dx", "dn_j_dx" };
+		                                                "dphi_j_dx", "dn_j_dx", "R_midplane", "dR_midplane_dx" };
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 			writeNumbers( f, "result " + std::to_string( d ) + " " + names[ k ], slots[ k ] );
 		writeNumbers( f, "result " + std::to_string( d ) + " state", responses[ d ].state.state );

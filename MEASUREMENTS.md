@@ -28373,3 +28373,93 @@ jobs:
   budget, is 1, so the trap cannot be reached through it.
 - **The factorisation at 4.7 cores** is MKL's own threading at its count.
   Nothing in MEQ sits below it.
+
+### M-619
+
+**R_midplane, THE GAUGE'S CROSSING, SERVED PER LINE: THE REFERENCE n_hat AND
+phi = 0 ARE TAKEN AT, SO MaNTA'S LINE REPRODUCES MEQ'S n_j/n_hat TO
+ROUND-OFF; AND HOW FAR IT SITS FROM THE SOLVED CROSSING AND FROM R_mid.**
+Branch `manta/rphi0` off main ba398fe, double.
+- `R_midplane` is `R_0( Psi )` at the line's label. It is the solve's knots
+  `R_0k`, border unknowns of the bordered Newton, joined by the gauge's
+  cardinal spline in `W = R_0²/2` (`crossingThroughKnots()`). That table is
+  the one the source reads in `h = ( R² − R_0² )/2`.
+- `dR_midplane_dx` is `R_0′( Psi ) dPsi/dx`.
+- In `Snapshot.lines()` they are `R_crossing` and `dR_crossing_dpsi`.
+- The response is `dR_0 = dW/R_0`, `dW = Σ_k R_0k φ_k dR_0k`, over the
+  knots' motion along the direction. A line's `Psi` is fixed at fixed `x`,
+  and `dPsi/dx = −( 1 − 2α )` is a constant, so the label adds nothing.
+
+**On the adapter's GF1** (`tests/data/mirror-three-species.toml`,
+PlasmaSize 0.1, k = 3, its content state; PythonMantaAdapter, OMP 8):
+
+| | |
+|---|---|
+| `R_midplane` against `content_lines["crossing"]`, physics and output lines | equal, to the bit |
+| `R_midplane` against `R_mid`, worst relative | 2.36e-5 |
+| `dR_midplane_dx` against central differences across lines at h/2, h, 2h, 4h | 1.6e-7, 6.2e-7, 2.5e-6, 9.9e-6 of its scale (h²) |
+
+`n_j/n_hat` against `exp A`, `A = [ m ω² ( R_j² − R0² )/2 − Z e φ_j ]/T`,
+worst over lines and nodes, with `R0` each of the two:
+
+| species | `R0 = R_midplane` (bound) | `R0 = R_mid` |
+|---|---|---|
+| electron | 1.4e-14 (9.7e-13) | 6.0e-7 |
+| deuterium | 4.3e-14 (2.6e-12) | 1.8e-3 |
+| carbon | 2.8e-13 (1.5e-11) | 1.1e-2 |
+
+**The response** (ContentResponse, GF1 at k = 3, OMP 2). Relative miss
+against Richardson's extrapolation of resolves, each of its own scale:
+
+| direction | `R_midplane` | `dR_midplane_dx` |
+|---|---|---|
+| the contents | 1.1e-8 | 1.0e-7 |
+| the angular momentum | 7.5e-9 | 8.4e-8 |
+| `T_e` | 6.6e-8 | 1.2e-6 |
+| `T_i` | 4.2e-8 | 7.3e-7 |
+| the `T_i` tables | 7.4e-8 | 8.5e-7 |
+
+- The three `dR_midplane_dx` misses above 5e-7 pass on the bound beside
+  the target: the ladder's spread plus the round-off guard. Along `T_e` the
+  miss is 2.1e-11 absolute, against a spread of 2.0e-11 and a guard of
+  2.4e-12.
+- Along a temperature the slot's scale is 1.8e-5 to 2.4e-5. Along the
+  contents and the angular momentum it is 1.9e-4 and 2.5e-4.
+
+**THREE RADII ON ONE CASE.** These are the table state solved at k = 3
+with 85 lines from ψ_N = 0.08 to 0.92. "Exact" is `Run::midplaneCrossing()`,
+which is 1025 roots of the gauge's own midplane field joined by a Hermite
+spline. At the gauge's knots it meets `R_0k` to 1.6e-12 to 3.2e-10 (1.3e-8
+at K = 128 on the 0.1 mesh). Worst relative gap over the lines:
+
+| fixture, K | spline − exact | `R_mid` − exact | `R_mid` − spline |
+|---|---|---|---|
+| MaNTA's GF1 (PlasmaSize 0.05), 8 | 1.94e-4 | 5.16e-7 | 1.94e-4 |
+| MaNTA's GF1, 16 | 1.30e-6 | 5.12e-7 | 1.62e-6 |
+| MaNTA's GF1, 32 | 2.94e-7 | 5.15e-7 | 5.30e-7 |
+| MaNTA's GF1, 64 | 1.27e-7 | 5.15e-7 | 5.17e-7 |
+| adapter's GF1 (PlasmaSize 0.1), 16 | 1.19e-5 | 2.34e-5 | 1.88e-5 |
+| adapter's GF1, 32 | 5.28e-6 | 2.34e-5 | 2.37e-5 |
+| adapter's GF1, 64 | 1.83e-6 | 2.34e-5 | 2.33e-5 |
+| adapter's GF1, 128 | 3.30e-7 | 2.34e-5 | 2.34e-5 |
+
+- **The spline's gap** falls with K, but slower than h⁴ past K = 16. That
+  is M-283 §5's plateau: the midplane flux's slope jumps at every element
+  face, so `R_0( Psi )` has kinks a spline cannot follow. The plateau falls
+  with the mesh.
+- **`R_mid`'s gap** does not move with K, so none of it is the spline's.
+  The band is its own solve of the inverse equation, which reads the
+  forward field only on its boundary. The radius where the .nc's ψ
+  (`Run::sampleAt`) crosses each label is 2.7e-7 and 1.5e-5 from the exact
+  crossing on the two meshes, the same order. The band's and the forward
+  solve's shares of the gap are not separated.
+- **`R_mid` is on z = 0.** `|Z|` at the s = 0 node is below 3e-24 m.
+
+**WHAT THIS DOES NOT COVER:**
+- single precision;
+- the transpose;
+- a direct measurement of `n_hat`'s gap if the exact crossing were served
+  in the spline's place. From the two tables it would be about each
+  species' sensitivity times the spline's gap. The sensitivity is the
+  density's relative shift per relative shift of `R0`: 0.025 (e), 78 (D),
+  470 (C) on the adapter's GF1.

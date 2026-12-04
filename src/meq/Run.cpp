@@ -1093,6 +1093,11 @@ struct meq::Run::Impl
 	/// deliveredAngularMomentum), and a content-driven session's lines
 	/// (contentLines); nothing otherwise.
 	void deliverContents( meq::EquilibriumSnapshot &snapshot ) const;
+	/// The bordered midplane gauge's crossing on @a snapshot's lines and
+	/// its values-only lines (EquilibriumSnapshot::gaugeCrossing and
+	/// gaugeCrossingPrime, and their output twins); nothing without the
+	/// gauge's knots.
+	void deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
 	int resolve( meq::SessionInput const &input,
 	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
@@ -2028,6 +2033,40 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	}
 }
 
+/*
+ * THE GAUGE'S CROSSING ON EACH LINE: R_0( Psi ) at the line's label, the
+ * state's own knots R_0k (border unknowns of the bordered Newton) joined by
+ * the gauge's cardinal spline in W = R_0^2/2 as the source reads them
+ * (crossingThroughKnots()), so that it is the crossing phi = 0 and n-hat_s
+ * are taken at; and dR_0/dpsi = R_0'( Psi ) dPsi/dpsi, Psi = 1 - psi_N and
+ * psi_N = ( psi - psi_inner )/( psi_bnd - psi_inner ). The lines shared out
+ * over threads, each writing its own entries.
+ */
+void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const
+{
+	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() )
+		return;
+	std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
+		std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, snapshot.midplaneGaugeCrossings.size() ),
+		snapshot.midplaneGaugeCrossings );
+	double const dPsiDpsi = -1.0/( snapshot.psiBoundary - snapshot.psiInner );
+	auto along = [ & ]( std::vector<meq::MirrorFieldLine> const &lines, std::vector<double> &value,
+	                    std::vector<double> &slope )
+	{
+		value.assign( lines.size(), 0.0 );
+		slope.assign( lines.size(), 0.0 );
+		forEachIndex( lines.size(), [ & ]( std::size_t l )
+		{
+			double const x = 1.0 - lines[ l ].normalisedFlux;
+			value[ l ] = ( *crossing )( x );
+			slope[ l ] = crossing->prime( x )*dPsiDpsi;
+		} );
+	};
+	along( snapshot.mirror->lines, snapshot.gaugeCrossing, snapshot.gaugeCrossingPrime );
+	if ( snapshot.outputMirror )
+		along( snapshot.outputMirror->lines, snapshot.outputGaugeCrossing, snapshot.outputGaugeCrossingPrime );
+}
+
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
 {
@@ -2382,6 +2421,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes ) );
 			}
 			impl->deliverContents( *taken );
+			impl->deliverGaugeCrossings( *taken );
 		}
 		else
 		{
@@ -10011,6 +10051,20 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	meq::MirrorGeometry const family = m.bandMirror();
 	double const alpha = m.familyTangentBand->bandEdge;
 	double const dPsiDx = ( 1.0 - 2.0*alpha )*( solver.psiBoundary() - solver.psiAxis() );
+	/*
+	 * THE GAUGE'S CROSSING's DIRECTION, R_midplane's: R_0( Psi ) = sqrt( 2 W ),
+	 * W = Sum_k phi_k( Psi ) R_0k^2/2 (crossingThroughKnots()), moves with
+	 * the knots alone, dW = Sum_k R_0k phi_k dR_0k, so dR_0 = dW/R_0 and
+	 * d( R_0' ) = ( dW' - R_0' dR_0 )/R_0. A line's Psi = 1 - psi_N is fixed
+	 * at fixed x and dPsi/dx = -( 1 - 2 alpha ) is a constant, so the
+	 * label adds nothing: d( dR_0/dx ) = d( R_0' ) dPsi/dx.
+	 */
+	std::vector<double> const &gaugeKnots = solver.midplaneGaugeCrossings();
+	std::shared_ptr<meq::CardinalSpline const> const gaugeSpline = gaugeKnots.empty()
+		? nullptr : std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, gaugeKnots.size() );
+	std::shared_ptr<meq::Profile const> const gaugeCrossing = gaugeKnots.empty()
+		? nullptr : meq::crossingThroughKnots( gaugeSpline, gaugeKnots );
+	double const dLabelDx = -( 1.0 - 2.0*alpha );
 	std::vector<Response> out;
 	for ( std::size_t d = 0; d < responses.size(); ++d )
 	{
@@ -10057,6 +10111,24 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			line.psiX = dDPsiDx;
 			line.rMidplane = s.rMidplane;
 			line.rMidplaneX = s.rMidplanePrime*dPsiDx + family.lines[ k ].rMidplanePrime*dDPsiDx;
+			if ( gaugeCrossing )
+			{
+				if ( r.gaugeCrossings.size() != gaugeKnots.size() )
+					throw std::logic_error( "meq::Run::applyResponse(): the response's gauge knots are not the "
+					                        "solve's" );
+				double const x = 1.0 - psiN;
+				std::vector<double> phi( gaugeKnots.size() ), phiPrime( gaugeKnots.size() );
+				gaugeSpline->basis( x, phi.data(), phiPrime.data(), nullptr );
+				double dW = 0.0, dWPrime = 0.0;
+				for ( std::size_t knot = 0; knot < phi.size(); ++knot )
+				{
+					dW += gaugeKnots[ knot ]*phi[ knot ]*r.gaugeCrossings[ knot ];
+					dWPrime += gaugeKnots[ knot ]*phiPrime[ knot ]*r.gaugeCrossings[ knot ];
+				}
+				double const r0 = ( *gaugeCrossing )( x ), r0Prime = gaugeCrossing->prime( x );
+				line.crossing = dW/r0;
+				line.crossingX = ( dWPrime - r0Prime*line.crossing )/r0*dLabelDx;
+			}
 			line.bMidplane = s.bMidplane;
 			line.vPrime = s.vPrime;
 			line.lengthLower = s.lengthLower;

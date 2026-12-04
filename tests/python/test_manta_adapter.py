@@ -28,6 +28,9 @@ temperatures. Asserted:
   manta-gf1-initial.dat) is reached by continuation from the tables, the
   whole way in one stage stopped at its first crawl; a continuation that
   cannot step is refused by name;
+- R_midplane is the gauge's crossing, content_lines' 'crossing' to the bit,
+  dR_midplane_dx its served values differenced, and with it as the
+  reference n_j/n_hat = exp A at every node to round-off;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
 In this process, which imports meq first (meq/__init__.py).
@@ -36,6 +39,7 @@ In this process, which imports meq first (meq/__init__.py).
 import importlib.util
 import os
 import shutil
+import tomllib
 
 import meq
 from meq import manta as adapter
@@ -710,3 +714,65 @@ def test_r_mid_is_the_midplane_node(coupled):
         miss = numpy.max(numpy.abs(response[row[a]] - response[row[b]]))
         print(f"  G' dp {a} against {b}: {miss / scale:.3e} of its scale")
         assert miss <= 1.0e3 * numpy.finfo(float).eps * scale, a
+
+
+def test_r_midplane_is_the_gauges_crossing(coupled):
+    """R_midplane is the gauge's crossing R_0( Psi ) at each line's label,
+    where phi = 0 and n_hat are taken: Snapshot.lines()' R_crossing, which is
+    content_lines' 'crossing' (the source's own crossing table) to the bit,
+    on the physics lines and the values-only lines alike. The old key
+    dR_midplane_dpsi is refused by name, saying what it is now."""
+    coupling, states, points, weights, answer, here = coupled
+    snapshot = answer.snapshot
+    row = {name: k for k, name in enumerate(coupling.slot_names())}
+    for output in (False, True):
+        lines = snapshot.lines(output=output)
+        content = snapshot.output_content_lines if output else snapshot.content_lines
+        assert numpy.array_equal(lines["R_crossing"], content["crossing"]), f"output = {output}"
+        mine = answer.columns[:, answer.slots.shape[1]:] if output else answer.slots
+        assert numpy.array_equal(mine[row["R_midplane"]], lines["R_crossing"]), f"output = {output}"
+    # Not the line's own midplane radius: the two differ by the gauge's
+    # interpolation and the band's discretisation.
+    lines = snapshot.lines()
+    gap = numpy.max(numpy.abs(lines["R_crossing"] - lines["R_midplane"]) / lines["R_midplane"])
+    print(f"  R_midplane (the gauge's crossing) against R_mid (the s = 0 node): {gap:.3e} relative at worst")
+    with pytest.raises(KeyError, match="dR_mid_dpsi.*R_crossing"):
+        lines["dR_midplane_dpsi"]
+
+
+def test_dr_midplane_dx_is_the_lines_differenced(coupled):
+    """dR_midplane_dx is the served R_midplane's x-derivative: the gauge's
+    spline differentiated exactly, so to the ladder's spread and rounding."""
+    over = _lines_differenced(coupled, {"dR_midplane_dx": "R_midplane"}, ("dR_midplane_dx",))
+    assert not over, "dR_midplane_dx is not R_midplane differenced: " + "; ".join(over)
+
+
+def test_the_densities_are_boltzmann_from_r_midplane(coupled):
+    """With R_midplane as the reference, MaNTA's C = omega^2 ( R0^2 - R^2 )/2
+    reproduces MEQ's line: n_j/n_hat = exp A at every node and species,
+    A = [ m omega^2 ( R_j^2 - R0^2 )/2 - Z e phi_j ]/T, to round-off -- so
+    n_j = n_hat where h = 0, and no re-zeroing is needed. The same read with
+    R_mid in R0's place misses by the gap's centrifugal term, printed."""
+    coupling, states, points, weights, answer, here = coupled
+    with open(GF1, "rb") as f:
+        species = {one["Name"]: one for one in tomllib.load(f)["source"]["species"]}
+    snapshot = answer.snapshot
+    lines, content = snapshot.lines(), snapshot.content_lines
+    R, R0 = lines["R"], lines["R_crossing"][:, None]
+    omega, phi = content["omega"][:, None], content["phi_j"]
+    eps = numpy.finfo(float).eps
+    for name, one in species.items():
+        m, z = one["Mass"], one["Charge"]
+        t = numpy.asarray(snapshot.delivered_temperatures[name])[:, None]
+        centrifugal = m * omega**2 * 0.5 * (R**2 - R0**2) / t
+        electric = z * EV * phi / t
+        a = centrifugal - electric
+        ratio = content["n_j"][name] / content["n_hat"][name][:, None]
+        miss = numpy.abs(ratio / numpy.exp(a) - 1.0)
+        # exp's relative rounding is |A|'s: each term's own, the subtraction's.
+        bound = 64.0 * eps * (1.0 + numpy.abs(centrifugal) + numpy.abs(electric))
+        mid = m * omega**2 * 0.5 * (R**2 - lines["R_midplane"][:, None] ** 2) / t - electric
+        wrong = numpy.max(numpy.abs(ratio / numpy.exp(mid) - 1.0))
+        print(f"  {name}: n_j/n_hat against exp A misses by {numpy.max(miss):.3e} (bound "
+              f"{numpy.max(bound):.3e}); with R_mid as R0, by {wrong:.3e}")
+        assert numpy.all(miss <= bound), name

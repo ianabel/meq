@@ -565,6 +565,13 @@ namespace meq
 				double psiX = 0.0;
 				double rMidplane = 0.0;
 				double rMidplaneX = 0.0;
+				/// The gauge's crossing R_0( Psi ) at the line's label and
+				/// its x-derivative (EquilibriumSnapshot::gaugeCrossing),
+				/// MaNTA's R_midplane and dR_midplane_dx: the knots'
+				/// motion through the gauge's spline. Zero without the
+				/// bordered midplane gauge.
+				double crossing = 0.0;
+				double crossingX = 0.0;
 				double bMidplane = 0.0;
 				double vPrime = 0.0;
 				double lengthLower = 0.0, lengthUpper = 0.0;

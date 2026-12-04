@@ -92,7 +92,7 @@ In place of the case's vacuum-field geometry, per line at `x`, SI:
 |---|---|
 | `psi`, `dpsi_dx` | the line's flux and `dψ/dx` |
 | `Vprime` | `dV/dψ` |
-| `R_mid`, `B_mid`, `dR_mid_dx` | the midplane radius and field, `dR_mid/dx` |
+| `R_mid`, `B_mid`, `dR_mid_dx` | the line's own midplane radius and field, `dR_mid/dx`: the band map's `s = 0` node, `R_j` and `dR_j_dx` there to the bit |
 | `R_throat_lower`, `R_throat_upper`, `B_throat_lower`, `B_throat_upper` | each throat |
 | `L_par_lower`, `L_par_upper` | each half's length |
 | `R_j_<i>`, `B_j_<i>` | `i = 0 … MirrorNodeCount − 1`, each half's Chebyshev–Gauss–Lobatto nodes in `s`, the lower throat first, so `dl_j = L_half w_j` reproduces the case's `dl` |
@@ -113,10 +113,21 @@ on GF1 at the physical `m_e` as with it negligible). Per line:
 | slot | |
 |---|---|
 | `omega`, `domega_dx` | `ω` and `dω/dx` |
-| `n_hat_<s>`, `dn_hat_dx_<s>` | each species' midplane density and its `x`-slope |
-| `phi_j_<i>` | `φ` (V) at each node, 0 at the gauge's crossing |
+| `R_midplane`, `dR_midplane_dx` | the gauge's crossing `R_0(Ψ)` at the line's label, where `φ = 0` and `n_hat_<s>` are taken, and its `x`-derivative: the case's `R0` |
+| `n_hat_<s>`, `dn_hat_dx_<s>` | each species' density at `R_midplane` and its `x`-slope |
+| `phi_j_<i>` | `φ` (V) at each node, 0 at `R_midplane` |
 | `n_j_<s>_<i>` | each species' density at each node |
 | `dphi_j_dx_<i>`, `dn_j_dx_<s>_<i>` | `φ`'s and each density's `x`-derivative at each node at fixed `s` |
+
+**`R_mid` and `R_midplane` are two radii.** `R_mid` is the flux surface's
+own midplane radius, the band map's `s = 0` node. `R_midplane` is the
+midplane gauge's crossing: the solve's crossings at the gauge's knots,
+border unknowns of its Newton, joined by the gauge's cardinal spline in
+`R_0²/2`. They differ by the gauge's interpolation and the band's
+discretisation (M-619). With `R_midplane` as `R0` in `C = ½ω²(R0² − R²)`,
+`n_j/n_hat = exp A` holds at every node to round-off, so the case needs no
+re-zeroing. In `Snapshot.lines()` the gauge's crossing is `R_crossing` with
+`dR_crossing_dpsi`, and `dR_mid_dpsi` is `R_mid`'s.
 
 **The electrons' mass** is in both codes: MEQ's, in each species' centrifugal
 energy and in `L̃`, and mirror-physics' `solve_line` and `moment_of_inertia`

@@ -69,6 +69,13 @@ LINE_SLOTS = ("psi", "dpsi_dx", "Vprime", "R_mid", "B_mid", "dR_mid_dx", "R_thro
 #: DM4's per-node slots, each at every s node, and their x-derivatives at
 #: fixed s.
 NODE_SLOTS = ("R_j", "B_j", "dR_j_dx", "dB_j_dx")
+#: Route A's per-line outputs beside the species': omega and its
+#: x-derivative, and the reference phi = 0 and n_hat_<s> are taken at --
+#: R_midplane, the midplane gauge's crossing R_0( Psi ) at the line's label
+#: (Snapshot.lines()' R_crossing), and dR_midplane_dx. R_midplane is not
+#: R_mid, the line's own midplane radius (the band map's s = 0 node): the
+#: two differ by the gauge's interpolation and the band's discretisation.
+ROUTE_A_LINE_SLOTS = ("omega", "domega_dx", "R_midplane", "dR_midplane_dx")
 #: Route A's per-node outputs beside the species': phi and its x-derivative
 #: at fixed s.
 ROUTE_A_NODE_SLOTS = ("phi_j", "dphi_j_dx")
@@ -489,7 +496,7 @@ class MirrorCoupling:
     # ---- the geometry ----------------------------------------------------
     def slot_names(self):
         """Every slot, in the order geometry() and the response give them."""
-        names = list(LINE_SLOTS) + ["omega", "domega_dx"]
+        names = list(LINE_SLOTS) + list(ROUTE_A_LINE_SLOTS)
         names += [f"n_hat_{s}" for s in self.species_names()] + [f"dn_hat_dx_{s}" for s in self.species_names()]
         for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
             names += [f"{slot}_{j}" for j in range(self.nodes)]
@@ -542,7 +549,7 @@ class MirrorCoupling:
         """(slots, lines) from a dict of the per-line slots, the node slots
         (lines, nodes), route A's outputs and the species' by name."""
         rows = [per_line[name] for name in LINE_SLOTS]
-        rows += [per_line["omega"], per_line["domega_dx"]]
+        rows += [per_line[name] for name in ROUTE_A_LINE_SLOTS]
         rows += [per_line["n_hat"][s] for s in self.species_names()]
         rows += [per_line["dn_hat_dx"][s] for s in self.species_names()]
         for slot in NODE_SLOTS + ROUTE_A_NODE_SLOTS:
@@ -583,7 +590,8 @@ def _per_line(coupling, snapshot, lines, content):
     dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
             "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
-            "dR_mid_dx": lines["dR_midplane_dpsi"] * dpsi_dx,
+            "dR_mid_dx": lines["dR_mid_dpsi"] * dpsi_dx,
+            "R_midplane": lines["R_crossing"], "dR_midplane_dx": lines["dR_crossing_dpsi"] * dpsi_dx,
             "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,
             "dL_par_lower_dx": lines["dL_parallel_lower_dpsi"] * dpsi_dx,
             "dL_par_upper_dx": lines["dL_parallel_upper_dpsi"] * dpsi_dx,

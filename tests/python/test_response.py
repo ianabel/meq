@@ -142,6 +142,8 @@ def flat(answer):
     out["dB_j_dx"] = answer["dB_j_dx"].reshape(-1)
     out["dphi_j_dx"] = answer["dphi_j_dx"].reshape(-1)
     out["dn_j_dx"] = numpy.concatenate([answer["dn_j_dx"][name] for name in SPECIES], axis=1).reshape(-1)
+    out["R_midplane"] = answer["R_midplane"]
+    out["dR_midplane_dx"] = answer["dR_midplane_dx"]
     return out
 
 
@@ -223,7 +225,8 @@ def test_the_electron_temperature_against_the_resolves(probed):
                        "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
                        "R_j": lines["R"], "Z_j": lines["Z"], "B_j": lines["B"],
                        "labels": numpy.array([s.psi_inner, s.psi_boundary]),
-                       "omega": s.content_lines["omega"], "phi_j": s.content_lines["phi_j"]})
+                       "omega": s.content_lines["omega"], "phi_j": s.content_lines["phi_j"],
+                       "R_midplane": lines["R_crossing"]})
     session.resolve(species=species_input(inputs), angular_momentum=inputs["momentum"], warm=base)
     exact["labels"] = numpy.array([exact["psi_inner"], exact["psi_boundary"]])
     for name in served[0]:

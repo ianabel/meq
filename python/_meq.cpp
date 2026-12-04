@@ -22,6 +22,7 @@
  */
 
 #include <pybind11/pybind11.h>
+#include <pybind11/eval.h>
 #include <pybind11/numpy.h>
 #include <pybind11/stl.h>
 
@@ -845,6 +846,27 @@ PYBIND11_MODULE( _meq, m )
 	py::register_exception<OutputFailure>( m, "OutputError", error.ptr() );
 
 	m.attr( "__version__" ) = MEQ_VERSION;
+	// Snapshot.lines()' dict: a key renamed is refused by name, saying what
+	// it is now, where a plain dict would say only that it is absent.
+	{
+		py::dict scope;
+		scope[ "__builtins__" ] = py::module_::import( "builtins" );
+		py::exec( R"(
+class Lines(dict):
+    """Snapshot.lines()' columns by name: a dict that refuses a renamed key
+    by name."""
+    __module__ = "meq._meq"
+    RENAMED = {"dR_midplane_dpsi": "is now 'dR_mid_dpsi', R_mid's psi-derivative (the band map's s = 0 node, "
+                                   "the .nc's R_midplane column); the gauge's crossing, where phi = 0 and "
+                                   "n_hat are taken, is 'R_crossing' with 'dR_crossing_dpsi'"}
+
+    def __missing__(self, key):
+        if key in Lines.RENAMED:
+            raise KeyError(f"meq: Snapshot.lines()' {key!r} {Lines.RENAMED[key]}")
+        raise KeyError(key)
+)", scope );
+		m.attr( "Lines" ) = scope[ "Lines" ];
+	}
 	// [accuracy] Target's default, MEQ's accuracy (src/meq/Accuracy.hpp): what
 	// a front end's own checks are bounded by.
 	m.attr( "DEFAULT_ACCURACY_TARGET" ) = meq::defaultAccuracyTarget;
@@ -1277,7 +1299,7 @@ PYBIND11_MODULE( _meq, m )
 		          meq::MirrorGeometry const &family = output ? *s.held->outputMirror : *s.held->mirror;
 		          py::ssize_t const count = static_cast<py::ssize_t>( family.lines.size() );
 		          py::ssize_t const nodes = static_cast<py::ssize_t>( family.s.size() );
-		          py::dict out;
+		          py::dict out = py::module_::import( "meq._meq" ).attr( "Lines" )();
 		          out[ "s" ] = numbers( family.s, { nodes } );
 		          for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
 		          {
@@ -1297,7 +1319,17 @@ PYBIND11_MODULE( _meq, m )
 		          std::vector<double> slope;
 		          for ( meq::MirrorFieldLine const &line : family.lines )
 		              slope.push_back( line.rMidplanePrime );
-		          out[ "dR_midplane_dpsi" ] = numbers( slope, { count } );
+		          out[ "dR_mid_dpsi" ] = numbers( slope, { count } );
+		          // The gauge's crossing, where phi = 0 and n-hat are taken:
+		          // MaNTA's R_midplane, and not R_mid.
+		          std::vector<double> const &crossing = output ? s.held->outputGaugeCrossing : s.held->gaugeCrossing;
+		          std::vector<double> const &crossingPrime =
+		              output ? s.held->outputGaugeCrossingPrime : s.held->gaugeCrossingPrime;
+		          if ( crossing.size() == static_cast<std::size_t>( count ) )
+		          {
+		              out[ "R_crossing" ] = numbers( crossing, { count } );
+		              out[ "dR_crossing_dpsi" ] = numbers( crossingPrime, { count } );
+		          }
 		          // The lines' derivatives across lines (MirrorFieldLine), each
 		          // DM1's x-derivative times dpsi/dx; the band's family fills them.
 		          std::vector<double> vPrimePrime, lowerPrime, upperPrime, rPrime, zPrime, bPrime;
@@ -1327,8 +1359,12 @@ PYBIND11_MODULE( _meq, m )
 		      },
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
-		      "B and dR_dV shaped (lines, s), and s; beside them dR_midplane_dpsi, "
-		      "R_midplane's psi-derivative, shaped (lines,), and the lines' other "
+		      "B and dR_dV shaped (lines, s), and s; beside them dR_mid_dpsi, the "
+		      "R_midplane column's psi-derivative (R_mid, the line's own midplane "
+		      "radius, the band map's s = 0 node), shaped (lines,); in the midplane gauge "
+		      "R_crossing, the gauge's crossing R_0( Psi ) at the line's label, where "
+		      "phi = 0 and n_hat are taken (MaNTA's R_midplane), and dR_crossing_dpsi, "
+		      "(lines,); and the lines' other "
 		      "derivatives across lines: dV_prime_dpsi, dL_parallel_lower_dpsi and "
 		      "dL_parallel_upper_dpsi (lines,), and dR_dpsi, dZ_dpsi and dB_dpsi at "
 		      "fixed s, (lines, s): the served values' own psi-derivatives, the band's "
@@ -1604,6 +1640,11 @@ PYBIND11_MODULE( _meq, m )
 		              d[ "R_mid" ] = column( &meq::Run::ResponseLine::rMidplane );
 		              d[ "B_mid" ] = column( &meq::Run::ResponseLine::bMidplane );
 		              d[ "dR_mid_dx" ] = column( &meq::Run::ResponseLine::rMidplaneX );
+		              if ( !r.gaugeCrossings.empty() )
+		              {
+		                  d[ "R_midplane" ] = column( &meq::Run::ResponseLine::crossing );
+		                  d[ "dR_midplane_dx" ] = column( &meq::Run::ResponseLine::crossingX );
+		              }
 		              d[ "Vprime" ] = column( &meq::Run::ResponseLine::vPrime );
 		              d[ "L_par_lower" ] = column( &meq::Run::ResponseLine::lengthLower );
 		              d[ "L_par_upper" ] = column( &meq::Run::ResponseLine::lengthUpper );
@@ -1686,7 +1727,9 @@ PYBIND11_MODULE( _meq, m )
 		      "{slot: meq.BandTable} on the band's knots, as resolve() takes them; and "
 		      "'tables' {slot: entries} -- a table by slot in its own entries. One "
 		      "dict gives one answer, a list a list. Each answer is a dict: per line "
-		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', 'Vprime' (dV/dpsi), "
+		      "'psi', 'dpsi_dx', 'R_mid', 'B_mid', 'dR_mid_dx', in the midplane gauge "
+		      "'R_midplane' and 'dR_midplane_dx' (the gauge's crossing, Snapshot.lines()' "
+		      "R_crossing, the knots' motion through its spline), 'Vprime' (dV/dpsi), "
 		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
 		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
 		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j' and their "

@@ -123,6 +123,19 @@ namespace meq
 		std::vector<double> midplaneGaugeKnots;
 		std::vector<double> midplaneGaugeCrossings;
 
+		/// THE GAUGE'S CROSSING ON EACH OF mirror's LINES, and on
+		/// outputMirror's: R_0( Psi ) at the line's label, m, where phi is
+		/// zero and n-hat_s is taken -- midplaneGaugeCrossings joined by
+		/// the gauge's cardinal spline in W = R_0^2/2
+		/// (crossingThroughKnots()) -- and dR_0/dpsi, the spline's
+		/// Psi-derivative times dPsi/dpsi = -1/( psi_bnd - psi_inner ).
+		/// Not the line's own midplane radius, the band map's s = 0 node
+		/// (MirrorFieldLine::rMidplane): the two differ by the gauge's
+		/// interpolation and the band's discretisation. Empty without the
+		/// bordered midplane gauge.
+		std::vector<double> gaugeCrossing, gaugeCrossingPrime;
+		std::vector<double> outputGaugeCrossing, outputGaugeCrossingPrime;
+
 		/// A CONTENT-DRIVEN SESSION's UNKNOWNS at this state (route A,
 		/// MANTA-EQUILIBRIUM-PLAN.md section 8.5): ContentSystem's layout,
 		/// each ion's N_s then omega on the face-knot basis -- what a warm
