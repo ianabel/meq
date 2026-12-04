@@ -147,10 +147,17 @@ the beginning.**
   leg.
 - Bit-reproducibility across thread counts is an option that tests switch
   on, never the default: PARDISO's own reproducible mode at a fixed `N`
-  (`[solver] TraceSolverReproducible`, → **[M-612](MEASUREMENTS.md#m-612)**).
+  (`[solver] TraceSolverReproducible`, `meq --trace-solver-reproducible N`,
+  the module's `trace_solver_reproducible`, → **[M-612](MEASUREMENTS.md#m-612)**).
   Its factorisation threads; its solve phase runs on one core, which is an
   open defect (`TODO`, *PARDISO's reproducible solve is serial*). MKL's BLAS
   elsewhere is not covered by it.
+- **PARDISO's own calls run on the run's OpenMP threads**, set around each
+  call alone (`[solver] TraceSolverThreads`, default `"openmp"`), so
+  `MKL_NUM_THREADS=1` holds every other MKL call and not the trace solve
+  (→ **[M-620](MEASUREMENTS.md#m-620)**). Threaded, PARDISO's bits move
+  from run to run at a fixed count as well as with the count: **a test that
+  compares two separate solves to the bit switches the reproducible mode on**.
 
 **The warm start is MEQ's own `meq::PointLocator`**, so `MFEM_USE_GSLIB` is
 optional; it carries a stored guess across meshes and each adaptive cycle into
@@ -517,7 +524,9 @@ The checklist; the measurement and the story of each is in the file named.
 * **`MKL_NUM_THREADS=1`** on every run of the serial element loop: MFEM's
   element-local dense LU at `k ≥ 3` is 40× slower with MKL threading, which looks
   like a solver problem. Threaded assembly suppresses it, which is why PARDISO
-  is the default trace solver (`CLAUDE_HDGGS.md`, M-59, M-78).
+  is the default trace solver (`CLAUDE_HDGGS.md`, M-59, M-78). PARDISO's own
+  calls take the OpenMP budget whatever `MKL_NUM_THREADS` says
+  (`[solver] TraceSolverThreads`, M-620).
 * **Never a bare `make -j`.** WSL2 falls over. `-j6` for MEQ, **`make -j4` at
   most for MFEM**, and `make clean` after editing an MFEM header (no dependency
   tracking).

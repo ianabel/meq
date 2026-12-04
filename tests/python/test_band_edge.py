@@ -28,7 +28,7 @@ import meq
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary, run_module
+from harness import EXAMPLES, FIXTURES, REPRODUCIBLE_ARG, compare, fresh, run_binary, run_module
 
 MIRROR = FIXTURES / "mirror-rotating.toml"
 # The fixture's tables are uniform in Psi at 1/2048, so alpha = 102/2048 is a
@@ -147,14 +147,15 @@ def test_the_operator_refuses_what_its_parameters_cannot_be():
 
 def run_mirror(here, profiles_expr, source_keys="", alpha=ALPHA):
     """mirror-rotating in `here` from a dict, the profiles an expression of
-    the child's, and its report."""
+    the child's, and its report; in PARDISO's reproducible mode, since arms
+    are compared to the bit (harness.REPRODUCIBLE)."""
     preamble = ("import tomllib\n"
                 f"from test_band_edge import band_from_file, read_table\n"
                 f"cfg = tomllib.loads(open({str(MIRROR)!r}).read())\n"
                 f"cfg['output']['MirrorBandEdge'] = {alpha!r}\n"
                 f"cfg['source'].update(dict({source_keys}))\n")
     run_module(here, f"meq.Equilibrium.from_dict(cfg, base_dir={str(FIXTURES)!r}, mesh_ready=True, "
-                     f"profiles={profiles_expr})", preamble)
+                     f"profiles={profiles_expr}, {REPRODUCIBLE_ARG})", preamble)
     return (here / "report.txt").read_text()
 
 

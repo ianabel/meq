@@ -345,6 +345,40 @@ namespace
 		return out;
 	}
 
+	/*
+	 * EACH ENTRY'S BOUND ON THE NOISE Richardson's extrapolation of the rungs
+	 * at +2 eps, -2 eps, +eps and -eps carries. Under a noise of one size on
+	 * every resolve, Richardson's coefficients ( -1/12, 2/3, -2/3, 1/12 )/eps
+	 * have Sum c^2 = 0.9028/eps^2 and the fourth difference a2 - 4 a1 + 6 f0
+	 * - 4 b1 + b2 has Sum c^2 = 70, so Richardson's standard deviation is
+	 * sqrt( 0.9028/70 )/eps = 0.1136/eps times the fourth difference's; the
+	 * two are odd and even in the step, so uncorrelated. The fourth
+	 * difference's scale is the largest over eleven neighbouring entries (the
+	 * window shifted inside the kind at its ends), and the bound is ten of
+	 * those: with the noise's size one over the window and Gaussian, a draw
+	 * beyond it has probability 2.1e-9 (MEASUREMENTS.md M-621).
+	 */
+	std::vector<double> noiseBound( std::vector<double> const &a2, std::vector<double> const &b2,
+	                                std::vector<double> const &a1, std::vector<double> const &b1,
+	                                std::vector<double> const &base, double eps )
+	{
+		std::size_t const n = base.size();
+		std::size_t const window = std::min<std::size_t>( 11, n );
+		double const perFourth = std::sqrt( ( 2.0/144.0 + 8.0/9.0 )/70.0 );
+		std::vector<double> fourth( n ), out( n );
+		for ( std::size_t m = 0; m < n; ++m )
+			fourth[ m ] = std::abs( a2[ m ] - 4.0*a1[ m ] + 6.0*base[ m ] - 4.0*b1[ m ] + b2[ m ] );
+		for ( std::size_t m = 0; m < n; ++m )
+		{
+			std::size_t const first = std::min( m - std::min( m, window/2 ), n - window );
+			double largest = 0.0;
+			for ( std::size_t i = first; i < first + window; ++i )
+				largest = std::max( largest, fourth[ i ] );
+			out[ m ] = 10.0*perFourth/eps*largest;
+		}
+		return out;
+	}
+
 	char const *const slotName[ slotCount ] = { "psi", "dpsi/dx", "R_mid", "dR_mid/dx", "B_mid", "V'", "L_lower",
 		                                        "L_upper", "R_throat", "B_throat", "R_j", "Z_j", "B_j",
 		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
@@ -353,10 +387,13 @@ namespace
 		                                        "dn_j/dx", "R_midplane (the gauge's crossing)", "dR_midplane/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
-	/// that state, then resolved by content.
+	/// that state, then resolved by content. In PARDISO's reproducible mode:
+	/// each applyResponse() call factorises the linearisation afresh, and the
+	/// case compares one call's answer with a batched call's to the bit
+	/// (ReproducibleTrace.hpp, M-620).
 	std::unique_ptr<meq::Run> baseSession( Inputs &base )
 	{
-		std::unique_ptr<meq::Run> run = solvedMirror( gf1Options( 3 ) );
+		std::unique_ptr<meq::Run> run = solvedMirror( reproducible( gf1Options( 3 ) ) );
 		base = inputsOf( *run->snapshot() );
 		BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved, "the base content resolve" );
 		return run;
@@ -393,7 +430,8 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	std::vector<meq::Run::Response> const responses = run->applyResponse( asked );
 	BOOST_TEST_REQUIRE( responses.size() == directions.size() );
 
-	// One at a time is the same, to the bit: the factorisation is shared and
+	// One at a time is the same, to the bit: each call factorises the same
+	// linearisation, in the reproducible mode one answer (baseSession()), and
 	// nothing in a direction's answer reads another's.
 	{
 		std::vector<meq::Run::Response> const alone = run->applyResponse( { directions[ 1 ].direction } );
@@ -431,28 +469,74 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	 * direction is about a tenth of its input, so 1e-3 of it stays inside.
 	 */
 	double const eps = 5.0e-4;
-	std::vector<std::pair<double, double>> dxMisses;
-	struct SlotMiss
-	{
-		std::size_t direction, kind;
-		double error, scale, guard;
-	};
-	std::vector<SlotMiss> slotMisses;
-	// Each direction's differenced states, all four: the warm starts the
-	// noise is sampled from; and each rung's own noise, measured below.
-	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> moved;
-	double rungNoise = 0.0;
-	std::vector<double> rungSlotNoise( slotCount, 0.0 );
 	auto richardson = [ & ]( double a2, double b2, double a1, double b1 )
 	{
 		return ( 4.0*( a1 - b1 )/( 2.0*eps ) - ( a2 - b2 )/( 4.0*eps ) )/3.0;
 	};
+	/*
+	 * THE BOUNDS, entry by entry (MEASUREMENTS.md M-621): MEQ's accuracy
+	 * target of each response's scale, beside
+	 * - 4/3 of the ladder's spread, D1 - D2, the fine central difference's
+	 *   departure from the coarse. Richardson is D2 + ( 4/3 )( D1 - D2 )
+	 *   exactly, so whatever error the fine rungs carry beyond the coarse
+	 *   reaches it at 4/3 of the spread, and at no more. On the slots that
+	 *   barely move the miss reads 1.3 times the spread with its sign, line
+	 *   by line: the fine rungs carry the error;
+	 * - a served value's last bits over the step, 16 eps max |value|/eps;
+	 * - a bound on the resolves' noise over the inputs, noiseBound(): the
+	 *   fourth difference of the rungs and the base, which annihilates the
+	 *   cubic the step leaves. The noise between resolves of one input from
+	 *   different starts, which this sampled before, is ten times smaller
+	 *   on the lines' lengths' x-derivatives and missed it.
+	 * A kind whose noise bound is within the target of its response is
+	 * resolved by the differences and held to the target; one whose bound is
+	 * not can only be shown consistent with them within that bound, and the
+	 * test prints which kinds those are.
+	 */
+	struct Check
+	{
+		double scale = 0.0, miss = 0.0, ratio = 0.0, noise = 0.0;
+		std::size_t at = 0;
+	};
+	auto check = [ & ]( std::vector<double> const &exact, std::vector<std::vector<double>> const &rungs,
+	                    std::vector<double> const &base )
+	{
+		Check out;
+		std::size_t const n = exact.size();
+		BOOST_TEST_REQUIRE( base.size() == n );
+		for ( std::vector<double> const &r : rungs )
+			BOOST_TEST_REQUIRE( r.size() == n );
+		std::vector<double> const noise = noiseBound( rungs[ 0 ], rungs[ 1 ], rungs[ 2 ], rungs[ 3 ], base, eps );
+		for ( std::size_t m = 0; m < n; ++m )
+			out.scale = std::max( out.scale, std::abs( exact[ m ] ) );
+		for ( std::size_t m = 0; m < n; ++m )
+		{
+			double const r = richardson( rungs[ 0 ][ m ], rungs[ 1 ][ m ], rungs[ 2 ][ m ], rungs[ 3 ][ m ] );
+			double const fine = ( rungs[ 2 ][ m ] - rungs[ 3 ][ m ] )/( 2.0*eps );
+			double const coarse = ( rungs[ 0 ][ m ] - rungs[ 1 ][ m ] )/( 4.0*eps );
+			double size = 0.0;
+			for ( std::vector<double> const &rung : rungs )
+				size = std::max( size, std::abs( rung[ m ] ) );
+			double const rounding = 16.0*std::numeric_limits<double>::epsilon()*size/eps;
+			double const bound = meq::defaultAccuracyTarget*out.scale + 4.0/3.0*std::abs( fine - coarse ) + rounding
+			                     + noise[ m ];
+			double const miss = std::abs( r - exact[ m ] );
+			out.miss = std::max( out.miss, miss );
+			out.noise = std::max( out.noise, noise[ m ] );
+			if ( miss/bound > out.ratio )
+			{
+				out.ratio = miss/bound;
+				out.at = m;
+			}
+		}
+		return out;
+	};
+	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
 	for ( std::size_t d = 0; d < directions.size(); ++d )
 	{
 		std::vector<std::vector<double>> states;
 		std::vector<std::vector<std::vector<double>>> served;
 		double const steps[ 4 ] = { 2.0*eps, -2.0*eps, eps, -eps };
-		std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> rungs;
 		for ( double e : steps )
 		{
 			BOOST_TEST_REQUIRE( run->resolve( directions[ d ].moved( base, e ).session(), at ) == meq::Solved,
@@ -460,122 +544,45 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
 			states.push_back( s->state );
 			served.push_back( servedSlots( *s, alpha ) );
-			moved.push_back( s );
-			rungs.push_back( s );
-		}
-		// Each rung's own noise: its inputs resolved again from its partner
-		// on the same side (2 eps from eps, eps from 2 eps), the departure.
-		for ( std::size_t r = 0; r < 4; ++r )
-		{
-			std::size_t const partner = ( r + 2 ) % 4;
-			BOOST_TEST_REQUIRE( run->resolve( directions[ d ].moved( base, steps[ r ] ).session(), rungs[ partner ] )
-			                    == meq::Solved );
-			std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
-			for ( std::size_t i = 0; i < again->state.size(); ++i )
-				rungNoise = std::max( rungNoise, std::abs( again->state[ i ] - states[ r ][ i ] ) );
-			std::vector<std::vector<double>> const servedAgain = servedSlots( *again, alpha );
-			for ( std::size_t k = 0; k < slotCount; ++k )
-				for ( std::size_t m = 0; m < served[ r ][ k ].size(); ++m )
-					rungSlotNoise[ k ] = std::max( rungSlotNoise[ k ],
-					                               std::abs( servedAgain[ k ][ m ] - served[ r ][ k ][ m ] ) );
 		}
 
 		// The state's response.
-		double scale = 0.0, error = 0.0;
-		std::vector<double> const &dx = responses[ d ].state.state;
-		BOOST_TEST_REQUIRE( dx.size() == states[ 0 ].size() );
-		for ( std::size_t i = 0; i < dx.size(); ++i )
-		{
-			scale = std::max( scale, std::abs( dx[ i ] ) );
-			error = std::max( error, std::abs( richardson( states[ 0 ][ i ], states[ 1 ][ i ], states[ 2 ][ i ],
-			                                               states[ 3 ][ i ] ) - dx[ i ] ) );
-		}
-		std::printf( "  %s: dx against the resolves %.3e of its scale %.3e (%.3e absolute)\n",
-		             directions[ d ].name.c_str(), error/scale, scale, error );
-		dxMisses.push_back( { error, scale } );
+		Check const state = check( responses[ d ].state.state, states, at->state );
+		std::printf( "  %s: dx against the resolves %.3e of its scale %.3e, %.2f of its bound (the noise bound "
+		             "%.3e of the scale)\n", directions[ d ].name.c_str(), state.miss/state.scale, state.scale,
+		             state.ratio, state.noise/state.scale );
+		BOOST_TEST( state.ratio <= 1.0, directions[ d ].name << ": dx at entry " << state.at << ", "
+		                                     << state.ratio << " of its bound" );
 
-		/*
-		 * G' dp, SLOT BY SLOT, to MEQ's accuracy target of the slot's own
-		 * response, beside a guard (checked below, with dx's): a served
-		 * slot's last bits over the difference's step, 16 eps max |slot|/eps,
-		 * its measured noise there, or the ladder's own spread, where a slot
-		 * barely moves (the lines' lengths and Z_j respond by about 1e-6 of
-		 * themselves along these directions) or carries more than round-off:
-		 * V' from the band's family scatters by about 3e-14 of itself between
-		 * resolves, which 1.5/eps carries past 5e-7 of a response as small as
-		 * the T_i tables' (MEASUREMENTS.md M-597).
-		 */
+		// G' dp, slot by slot.
 		std::vector<std::vector<double>> const exact = responseSlots( responses[ d ] );
+		std::string unresolved;
 		for ( std::size_t k = 0; k < exact.size(); ++k )
 		{
-			double kindScale = 0.0, kindError = 0.0, slotSize = 0.0, spread = 0.0;
-			BOOST_TEST_REQUIRE( exact[ k ].size() == served[ 0 ][ k ].size() );
-			for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
+			std::vector<std::vector<double>> rungs;
+			for ( auto const &rung : served )
+				rungs.push_back( rung[ k ] );
+			Check const slot = check( exact[ k ], rungs, servedBase[ k ] );
+			bool const resolved = slot.noise <= meq::defaultAccuracyTarget*slot.scale;
+			if ( !resolved )
 			{
-				double const r = richardson( served[ 0 ][ k ][ m ], served[ 1 ][ k ][ m ], served[ 2 ][ k ][ m ],
-				                             served[ 3 ][ k ][ m ] );
-				kindScale = std::max( kindScale, std::abs( exact[ k ][ m ] ) );
-				kindError = std::max( kindError, std::abs( r - exact[ k ][ m ] ) );
-				// The ladder's own spread, its two rungs' disagreement: what a
-				// slot's noise over the step reads as.
-				double const fine = ( served[ 2 ][ k ][ m ] - served[ 3 ][ k ][ m ] )/( 2.0*eps );
-				double const coarse = ( served[ 0 ][ k ][ m ] - served[ 1 ][ k ][ m ] )/( 4.0*eps );
-				spread = std::max( spread, std::abs( fine - coarse ) );
-				for ( auto const &at : served )
-					slotSize = std::max( slotSize, std::abs( at[ k ][ m ] ) );
+				char text[ 96 ];
+				std::snprintf( text, sizeof text, "%s%s %.1e", unresolved.empty() ? "" : ", ", slotName[ k ],
+				               slot.noise/slot.scale );
+				unresolved += text;
 			}
-			double const guard = std::max( 16.0*std::numeric_limits<double>::epsilon()*slotSize/eps, spread );
-			std::printf( "    G' dp %-24s %.3e of its scale %.3e (%.3e absolute, the round-off guard %.3e, the "
-			             "rungs' spread %.3e)\n", slotName[ k ], kindError/kindScale, kindScale, kindError,
-			             16.0*std::numeric_limits<double>::epsilon()*slotSize/eps, spread );
-			slotMisses.push_back( { d, k, kindError, kindScale, guard } );
+			std::printf( "    G' dp %-24s %.3e of its scale %.3e, %.2f of its bound%s\n", slotName[ k ],
+			             slot.miss/slot.scale, slot.scale, slot.ratio, resolved ? "" : " (not resolvable)" );
+			BOOST_TEST( slot.ratio <= 1.0,
+			            directions[ d ].name << ", " << slotName[ k ] << " at entry " << slot.at << ": "
+			                                 << slot.ratio << " of its bound, "
+			                                 << ( resolved ? "resolved by the differences and held to the target"
+			                                               : "not resolvable at this step and held within its noise "
+			                                                 "bound" ) );
 		}
+		std::printf( "  %s: not resolvable by differencing at eps = %.1e (the noise bound, of each kind's "
+		             "scale): %s\n", directions[ d ].name.c_str(), eps, unresolved.empty() ? "none" : unresolved.c_str() );
 	}
-	/*
-	 * THE BOUNDS: MEQ's accuracy target of each response's scale, beside the
-	 * resolves' own noise over the difference's step. Each resolve lands on
-	 * the discrete answer to its conditioning times round-off, not to the
-	 * bit -- by a different amount from each start, and at each thread
-	 * count, PARDISO threading its factorisation -- and Richardson's
-	 * combination carries a quantity's noise times 1.5/eps into the
-	 * difference, its four coefficients' magnitudes summed. The noise is
-	 * measured at the thread count the test runs at, from the very states
-	 * the differences read and from the base: each rung's inputs resolved
-	 * again from its partner on the same side, and the base resolved again
-	 * from each of the twenty differenced states, the worst departure, the
-	 * state's and each served slot's (whose line extraction carries its own).
-	 * Sampled from the base alone it read the noise of slots that barely
-	 * move -- dL_half/dx at one thread, dR_j/dx along T_i at two, whose
-	 * differences are their noise -- a little under what their Richardson
-	 * misses need (MEASUREMENTS.md M-607, M-610).
-	 */
-	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
-	double noise = rungNoise;
-	std::vector<double> slotNoise = rungSlotNoise;
-	for ( std::shared_ptr<meq::EquilibriumSnapshot const> const &start : moved )
-	{
-		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
-		std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
-		for ( std::size_t i = 0; i < again->state.size(); ++i )
-			noise = std::max( noise, std::abs( again->state[ i ] - at->state[ i ] ) );
-		std::vector<std::vector<double>> const servedAgain = servedSlots( *again, alpha );
-		for ( std::size_t k = 0; k < slotCount; ++k )
-			for ( std::size_t m = 0; m < servedBase[ k ].size(); ++m )
-				slotNoise[ k ] = std::max( slotNoise[ k ], std::abs( servedAgain[ k ][ m ] - servedBase[ k ][ m ] ) );
-	}
-	double const guard = 1.5*noise/eps;
-	std::printf( "  each rung resolved again, and the base from %zu differenced states: %.3e, dx's noise guard %.3e\n",
-	             moved.size(), noise, guard );
-	for ( std::size_t d = 0; d < dxMisses.size(); ++d )
-		BOOST_TEST( dxMisses[ d ].first <= meq::defaultAccuracyTarget*dxMisses[ d ].second + guard,
-		            directions[ d ].name << ": dx, " << dxMisses[ d ].first/dxMisses[ d ].second << " of its scale" );
-	for ( std::size_t k = 0; k < slotCount; ++k )
-		std::printf( "    %-24s noise %.3e, its guard %.3e\n", slotName[ k ], slotNoise[ k ], 1.5*slotNoise[ k ]/eps );
-	for ( SlotMiss const &miss : slotMisses )
-		BOOST_TEST( miss.error <= meq::defaultAccuracyTarget*miss.scale
-		                          + std::max( miss.guard, 1.5*slotNoise[ miss.kind ]/eps ),
-		            directions[ miss.direction ].name << ", " << slotName[ miss.kind ] << ": "
-		                << miss.error/miss.scale );
 	BOOST_TEST_REQUIRE( run->resolve( base.session(), at ) == meq::Solved );
 }
 
@@ -607,8 +614,14 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 	char const *const path = std::getenv( "MEQ_RESPONSE_DUMP" );
 	BOOST_TEST_REQUIRE( path != nullptr, "MEQ_RESPONSE_DUMP names the file the probe writes" );
 	// The configuration as a file beside the mesh, which its paths are read
-	// from as the run reads its text's: the working directory.
-	meq::RunOptions const options = gf1Options( 3 );
+	// from as the run reads its text's: the working directory. In PARDISO's
+	// reproducible mode, written into the file the module's session reads,
+	// since the two processes' answers are compared to the bit (M-620).
+	meq::RunOptions options = gf1Options( 3 );
+	std::size_t const at = options.configText.find( "\n[solver]\n" );
+	BOOST_TEST_REQUIRE( at != std::string::npos );
+	options.configText.insert( at + 10, "TraceSolverReproducible = "
+	                                        + std::to_string( meq::tests::reproducibleTraceThreads ) + "\n" );
 	std::string const written = "response-session.toml";
 	std::ofstream( written ) << options.configText;
 	std::unique_ptr<meq::Run> const run = solvedMirror( options );

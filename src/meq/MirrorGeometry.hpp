@@ -42,7 +42,9 @@
  *     g = 0 is 2 pi int dl/B, signed so that V grows towards psi_bnd; psi( V ),
  *     V served as a label; and dR/dV at fixed s.
  *   * The labels: Psi, psi_n, sqrt_psi_n, psi, R_midplane -- the profile
- *     abscissae (meq::ProfileAbscissa) -- and V.
+ *     abscissae (meq::ProfileAbscissa) -- and V. Each is its own column but
+ *     R_midplane, whose column is R_mid (MaNTA's R_midplane is another
+ *     radius, the midplane gauge's crossing); "R_mid" asks for it too.
  *
  * B IS THE POLOIDAL FIELD, and with g = 0 it is the field: a box run with a
  * toroidal field is refused (meq::Run).
@@ -110,7 +112,7 @@ namespace meq
 		PsiN,           ///< "psi_n": 1 - Psi
 		SqrtPsiN,       ///< "sqrt_psi_n"
 		PoloidalFlux,   ///< "psi": the level, Wb/rad
-		RMidplane,      ///< "R_midplane": where the line crosses z = 0, m
+		RMidplane,      ///< "R_midplane", or "R_mid", its column: where the line crosses z = 0, m
 		Volume          ///< "V": the volume from the inner label, m^3
 	};
 
@@ -206,7 +208,8 @@ namespace meq
 	};
 
 	/// The per-line doubles, the six labels first in mirrorLabelName()'s
-	/// spelling, then the geometry and the provenance.
+	/// spelling but R_midplane's, whose column is "R_mid", then the geometry
+	/// and the provenance.
 	std::vector<MirrorLineColumn> const &mirrorLineColumns();
 
 	/// The per-node arrays, ( line, s ).

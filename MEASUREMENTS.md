@@ -26855,14 +26855,8 @@ direction has one inside 1e-3 of it, which a tenth keeps outside.
   round-off, the guard carries it: `V′` from the band's family scatters
   between resolves by about 2e-14 of itself (its central difference along the
   `T_i` tables misses by 6e-12 at 4e-3 and by 4e-11 to 2.4e-10 below, with no
-  order). That scatter is each resolve's landing, which moves with the start
-  and with the thread count (PARDISO's factorisation threaded), so the guard
-  is measured at the count the test runs at: the base resolved again from
-  each direction's differenced states at `±2ε`, ten samples, `1.5/ε` times
-  the worst departure. `V′` along `T_e`, the slot nearest its bound, misses
-  by 3.2e-11, 4.0e-10 and 2.0e-10 at OMP 1, 2 and 8 against a target plus
-  guard of 4.6e-10, 8.0e-10 and 6.7e-10; its measured noise 1.2e-13, 2.3e-13
-  and 1.9e-13.
+  order). The test bounds that scatter from the rungs' own fourth
+  difference → [M-621](#m-621).
 - **The module against the C++ call** (`PythonResponse`): to the bit, with
   `MKL_CBWR=COMPATIBLE` in both processes. Without it the module's static
   MKL and the probe's shared one part in the last bits on this case — the
@@ -27940,32 +27934,18 @@ largest response:
 - Along the temperatures dR_j/dx and dB_j/dx barely move (responses 1.8e-5
   and 4.6e-4 against values of about 1e-2 and 1), and their misses, 4e-11
   to 1.1e-10 and 1e-9 absolute, sit at the resolves' noise over the step.
-  Sampled from the base alone the noise read 3.8e-14 and 5.2e-13 at OMP 8
-  and 3.5e-14 for dR_j/dx at OMP 2, where T_i's miss, 1.13e-10, met its
-  guard, 1.13e-10, to 0.1%. Each rung's inputs resolved again from its
-  partner on the same side read 4.6e-14 and 6.6e-13 at OMP 8: the rungs'
-  own noise, which the test now samples beside the base's.
+  The test's bound on that noise is [M-621](#m-621)'s.
 - phi's and the densities' x-derivatives meet the resolves to 1e-9 to 2e-8:
   the second derivatives of the quasineutrality root
   (`ContentSource::readSecond()`) with the nodes' motion's E''.
 
 **3. PythonMantaAdapter's response against the adapter's solves** (MaNTA's
-direction, Richardson at 1e-3 and 2e-3, the same guard). Every slot passes
-at OMP 1, 2 and 8. The closest is dB_j_dx at node 9 at OMP 1: 7.62e-6 of a
-response of 2.5e-5 against a value of order 1, so a slot that barely moves.
-Its central differences along that direction miss by 1.2e-5, 6.0e-6,
-2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and 4e-3. The miss falls as h
-grows, so it is the solves' noise over the step. The guard is 1.5/eps times
-the noise sampled as follows:
-
-| noise sampled from | guard (relative) |
-|---|---|
-| the base re-solved from the four answers | 6.2e-6 |
-| also each answer re-solved from its partner on the same side | 6.8e-6 |
-| also each answer re-solved from its mirror on the other side | 7.1e-6 |
-
-The miss passes only in the last row, beside MEQ's 5e-7 target, and by
-under 1% (`TODO`, *The response checks' noise guard is a sample*).
+direction, Richardson at 1e-3 and 2e-3): every slot within
+[M-621](#m-621)'s bound at OMP 1, 2 and 8. The slots that barely move along
+it -- dB_j_dx, a response of 2.5e-5 against a value of order 1 -- miss by
+their solves' noise over the step: dB_j_dx at node 9's central differences
+miss by 1.2e-5, 6.0e-6, 2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and
+4e-3, falling as h grows.
 
 ### M-612
 
@@ -28463,3 +28443,241 @@ at K = 128 on the 0.1 mesh). Worst relative gap over the lines:
   species' sensitivity times the spline's gap. The sensitivity is the
   density's relative shift per relative shift of `R0`: 0.025 (e), 78 (D),
   470 (C) on the adapter's GF1.
+
+### M-620
+
+**PARDISO'S OWN CALLS ON THE RUN'S OPENMP THREADS BY DEFAULT (`[solver]
+TraceSolverThreads = "openmp"`): WITH MKL AT 1 EVERYWHERE ELSE, THE TRACE
+FACTORISATION 2.0 TIMES AND THE BACKSOLVE 3.1 TIMES FASTER ON MaNTA's GF1, AND
+THE ANSWER IS MKL_NUM_THREADS = 8's TO THE BYTE. THREADED, PARDISO'S BITS ARE
+NOT FIXED FROM RUN TO RUN, SO EVERY TEST THAT COMPARES TWO SEPARATE SOLVES TO
+THE BIT NOW RUNS IN ITS REPRODUCIBLE MODE.** Branch `mkl-budget` off `main`
+03c3a69, double, oneMKL 2026.2.
+- `BudgetedPardiso` (`GradShafranov.cpp`) is `mfem::PardisoSolver` with
+  `SetOperator()`, `Mult()` and `ArrayMult()` each inside a scope. The scope
+  sets MKL's threads for the calling thread, `MKL_Set_Num_Threads_Local()`,
+  and puts the previous local setting back after. The column-by-column
+  reproducible solve calls `Mult()`, so it is scoped too.
+- The count is `omp_get_max_threads()` at the call, or 1 inside an active
+  parallel region. 0 leaves MKL's inherited count; N > 0 is N. Under the
+  reproducible mode, `iparm[33] = N` stands.
+- `--profile` prints the count MKL reported inside the last factorisation.
+- At OpenMP 3 with MKL 1 outside, `SolverContract`'s
+  `pardisosOwnCallsTakeTheOpenMPBudgetByDefault` reads 3 by default, 1 at 0
+  and 2 at 2, and 1 outside the calls afterwards.
+
+**1. The trace legs.** MaNTA's GF1, `tests/data/mirror-manta-gf1.toml`
+(PlasmaSize 0.05, 3295 elements) at k = 3, solved cold through
+`meq --mesh-ready --profile` (3 Newton steps). `OMP_NUM_THREADS = 8`,
+`MKL_NUM_THREADS = 1`, `OMP_WAIT_POLICY = passive`. "Before" is the branch's
+first commit 86e1ed7 and "after" is this one; the takes were interleaved,
+two each, at a load of 7.4 to 7.9 from other jobs:
+
+| arm | trace factorisation, 3 | trace backsolve, 201 | the solve phase | the run's cores |
+|---|---|---|---|---|
+| before | 0.158 / 0.188 s (1.00) | 0.293 / 0.275 s (1.00) | 2.879 / 2.875 s | 5.40 / 5.38 |
+| after | 0.086 / 0.082 s (4.05 / 4.07) | 0.088 / 0.095 s (5.60 / 5.59) | 2.502 / 2.541 s | 6.01 / 5.99 |
+| before at `MKL_NUM_THREADS = 8` | 0.082 s (4.15) | 0.101 s (5.69) | 2.606 s | 6.08 |
+
+**2. The bits.**
+- Each arm's two takes write the same `.nc` to the bit.
+- After against before: 220,838 of 376,333 finite float entries differ.
+  - The state (q_h, psi_h, psi-hat) moves by 1.7e-13 of its largest entry,
+    and psi_h by 2.0e-15 absolute.
+  - psi_h here is the remainder beside the conductors' psi_c. Its largest
+    entry is 3.9e-4, so the move is 5.2e-12 of that, and 1.2e-15 of the
+    total psi's 1.70 on the grid.
+  - This is PARDISO's sums at another thread count, M-186's neutral
+    perturbation. M-618 read 1.75e-14 of the state on the adapter's
+    continuation of the same fixture.
+- After against before at `MKL_NUM_THREADS = 8`: equal, every float entry.
+  The scope changes PARDISO's thread count and nothing else.
+
+**3. The suite.** Under ctest, `MKL_NUM_THREADS = 1` no longer holds PARDISO
+to one thread. Threaded, PARDISO is not deterministic from run to run at a
+fixed count: M-599 section 7 has `SafetyFactorSolver`'s loop at 8 threads
+reading 1.15e-7 to 1.94e-7 across runs. So every test comparing two separate
+solves to the bit, or two runs' printed digits, switches the reproducible mode
+on at the suite's N = 8 (`tests/convergence/ReproducibleTrace.hpp`):
+- through `setTraceSolverReproducible()`;
+- through `RunOptions::traceSolverReproducible`;
+- through the new `meq --trace-solver-reproducible N`;
+- through the module's `trace_solver_reproducible` (Equilibrium, Session,
+  both from_dicts);
+- or through `[MEQEquilibrium] TraceSolverReproducible` in `meq.manta`.
+
+The cases converted:
+
+| suite | the cases | how |
+|---|---|---|
+| `RunSession` | every rotating-normalised case (`prepared()`); `theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute`; `theSnapshotIsTheSameBitsAtEveryThreadCount` | `RunOptions` |
+| `SolverReuse` | `aReusedSolverIsAFreshOneToTheBit` | solver |
+| `SolverContract` | `threadedAssemblyReproducesSerialAssemblyOnANonlinearSource`, `theLocalRefinementTakesAndMovesTheAnswerOnlyAtRoundOff`, `theGuessCanBeSetAndCleared`; `thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount` sets PARDISO's threads through `setTraceSolverThreads()`, where it set MKL's PARDISO domain, which the scope overrides | solver |
+| `AnisotropicConvergence` | `zeroAnisotropyIsTheIsotropicSolveBitForBit`, and the flux and field laws' threaded assembly against serial | solver |
+| `AnisotropicMirror` | `aZeroBumpIsTheMeshedMirrorBitForBit`, vacuum solves included | solver |
+| `NewtonConvergence` | `andersonAtDepthZeroIsPicardAtTheSameDamping` | solver |
+| `LinearisedSolve` | `theRetainedFactorisationAnswersAsAFreshOneDoes` | solver |
+| `MirrorBoxCutRule` | `theSharedRuleMotionIsTheSameSolveToTheBit` (`solveBox()`) | solver |
+| `ConductorSubtraction` | `theConductorCacheSurvivesAFileBitForBit` | solver |
+| `FreeBoundaryCoupling` | `theLimiterConstraintIsEvaluatedWhereItIsAsked`, the control's repeats | solver |
+| `PlasmaConnectivity` | `theFillDoesNotMoveASingleLobeAnswer` | solver |
+| `PlasmaEdgeConvergence` | `aLinearisationPolicyChangesTheDirectionAndNotTheAnswer` | solver |
+| `FollowingTauSeam`, `CutRuleMultiArc` | the step counts of two solves | solver |
+| `ContentResponse` | `theResponseIsTheResolvesDifferenced` (one call against a batched one, each factorising afresh), and `theProbeForPython`'s file | `RunOptions`, the file |
+| `InverseSolve` | IV-5, the driver against the library | flag, solver |
+| `DriverAcceptance` | `theDriverAddsTheCoilsToF`, and the printed-digit comparisons of `theProfileScaleCrossesEachAdaptiveCycle`, `theProfileScaleCrossesThePicardPreStage`, `theHostsDefaultTauFollowsTheReaction` | flag |
+| `OutputConversion` | `theNetCDFRestartsAtTheAnswer`, `theRestartCarriesTheWholeState` | flag |
+| `PythonDriverParity` | the four file cases, the dict, the anisotropic mirror's dict, numpy after meq | flag, kwarg |
+| `PythonSession`, `PythonResolve`, `PythonProfiles`, `PythonBandEdge` | the cases comparing two solves' `.nc` or state | kwarg |
+| `PythonMantaAdapter` | every session (the fresh session, the reset run, the output points swapped, MaNTA's model) | `[MEQEquilibrium]` |
+| `PythonResponse` | through `theProbeForPython`'s file | the file |
+
+No bound moved. Cases that compare at a tolerance or a noise sample were left
+in the default and run, so their result at the new default is measured.
+
+**4. The tests at the new default.**
+- At OMP 8, `-j2`, the converted suites and `SessionSmoothness`,
+  `RotatingMirror` and every Python suite: 28 of 31 green.
+  - `PlasmaEdgeConvergence` and `AnisotropicMirror` fail on the reds this
+    file's index lists as deliberate, the same cases main's last run failed.
+  - `PythonMantaAdapter`'s `test_the_response_is_the_solves_differenced` is red:
+
+| slot | Richardson's miss | the guard (sampled noise), beside the 5e-7 target |
+|---|---|---|
+| `dL_par_lower_dx` | 3.122e-5 | 2.893e-5 |
+| `dL_par_upper_dx` | 3.099e-5 | 2.638e-5 |
+
+  This is the open item `TODO`, *The response checks' noise guard is a
+  sample*: the slots barely move along MaNTA's direction, and the miss is
+  their difference's noise over the step, held to a sample of that noise. At
+  M-610 the closest slot passed it by under 1%. The suite's sessions now run
+  reproducibly, which its bit-for-bit cases need, and the misses land 6.1%
+  and 15.3% over the guard and target together. Being reproducible, it
+  reads the same digits at OMP 1, 2
+  and 8.
+- At OMP 1 and OMP 2, the determinism suites (`RunSession`, `SolverReuse`,
+  `SafetyFactorSolver`, `MirrorInverseBand`, `SolverContract`),
+  `ContentResponse`, `ConfigTests` and every Python suite: 14 of 15 green at
+  each. The red is the same `PythonMantaAdapter` case, with the same digits.
+- `naming`: 69 of 69 green.
+
+**WHAT THIS DOES NOT COVER:**
+- single precision;
+- an MKL other than 2026.2;
+- a sequential MKL layer, where the scope has nothing to set;
+- a case whose trace solve is called inside an OpenMP region. None is known.
+  There the count is 1.
+
+On the timing:
+- One fixture, a cold solve, at one load.
+- The trace legs here are 6% of the before arm's solve phase. M-618's
+  continuation stage had 515 backsolves against 201.
+
+On the audit:
+- It read every test that compares two solves; the tests were not each run
+  repeatedly at OMP > 1.
+- A comparison that relied on the run-to-run determinism and was missed reads
+  as an intermittent red at OMP > 1.
+
+### M-621
+
+**THE RESPONSE CHECKS' NOISE BOUND: THE RUNGS' OWN FOURTH DIFFERENCE AND
+4/3 OF THE LADDER'S SPREAD, NOT A SAMPLE OF RE-SOLVES.** Branch
+`mkl-budget`, double. Both checks difference the resolves at four rungs, at
++2ε, −2ε, +ε and −ε of a direction. They are PythonMantaAdapter's
+`test_the_response_is_the_solves_differenced` (MaNTA's direction,
+ε = 1e-3) and ContentResponse's `theResponseIsTheResolvesDifferenced` (five
+directions, ε = 5e-4). Both run on GF1 at k = 3, in PARDISO's reproducible
+mode at N = 8, so every number below is the same at OMP 1, 2 and 8.
+
+**What the sample missed.** The old guard was 1.5/ε times the worst
+departure of a resolve of one input from different starts. Under it,
+`dL_par_lower_dx` and `dL_par_upper_dx` went red. They missed by 3.12e-5 and
+3.10e-5 of their responses, against guards of 2.89e-5 and 2.64e-5. The miss
+is noise in the served values over the inputs. It is not noise between
+starts, as the table shows (`dL_par_lower_dx`, the adapter's check):
+
+| ε | miss, of the response | spread, of the response | 1.5/ε × the worst departure between starts (12 re-solves) |
+|---|---|---|---|
+| 1e-3 | 3.12e-5 | 2.39e-5 | 4.86e-5 |
+| 4e-3 | 4.96e-6 | 4.37e-6 | 9.46e-6 |
+| 1.6e-2 | 1.24e-6 | 9.36e-7 | 2.95e-6 |
+
+- The miss falls as the step grows, by 6.3 and then 4.0 per factor of 4.
+  So it is noise, carried at 1/ε, not truncation.
+- Each rung was resolved again from five other starts, and the six
+  landings were averaged. Richardson of those means still misses by 8.5
+  times the landings' own scatter, line by line. The departure between
+  starts, σ a median 1e-14 over the lines, is a sixth of the noise the
+  miss carries in rms (6e-14 a value). Sampling it, however many times, cannot bound the miss.
+
+**The bound, entry by entry:**
+
+  target × scale + (4/3) |D1 − D2| + 16 ε_mach max|value|/ε + noise.
+
+D1 and D2 are the fine and the coarse central differences.
+
+- **4/3 of the spread.** Richardson is D2 + (4/3)(D1 − D2) exactly. So any
+  error the fine rungs carry beyond the coarse ones reaches Richardson at
+  4/3 of the spread, and no more. On the slots that barely move, the miss
+  is that:
+  - `dL_par_lower_dx`: miss/spread is 1.31 at ε = 1e-3, 1.14 at 4e-3 and
+    1.32 at 1.6e-2.
+  - ContentResponse's dV′/dx along the angular momentum: 1.2 to 1.6 on
+    lines 1 to 13, with the spread's sign, line by line.
+  - The old guard took the spread once, not 4/3 of it.
+  - Why the fine rungs carry the error is not located.
+- **noise.** It is 10 × sqrt(0.9028/70)/ε times the largest |fourth
+  difference| a2 − 4a1 + 6f0 − 4b1 + b2 over eleven neighbouring entries.
+  f0 is the base, and the window is shifted inside the slot at its ends.
+  - The fourth difference annihilates the cubic the step leaves, so it
+    reads each solve's own noise over the inputs. It is even in the step
+    where Richardson is odd, so the two are uncorrelated.
+  - Under noise of one size on every solve, Richardson's standard deviation
+    is sqrt(0.9028/70)/ε = 0.1136/ε times the fourth difference's.
+  - Assume that size is uniform over the window and Gaussian. Then a draw
+    beyond ten windowed maxima has probability 2.1e-9 per entry, by
+    quadrature. About 1e-4 is expected over the checks' roughly 5e4 entries
+    a direction.
+  - On the adapter's check at ε = 1e-3, the rms Richardson miss against the
+    rms single-entry fourth-difference estimate:
+
+| `dL_par_lower_dx` | `dL_par_upper_dx` | `phi_j` (node 31) | `B_j` (node 10) | `Vprime` | `L_par_lower` | `dVprime_dx` | `dR_j_dx` (node 32) |
+|---|---|---|---|---|---|---|---|
+| 1.05 | 1.06 | 1.00 | 1.09 | 1.26 | 1.39 | 2.31 | 2.92 |
+
+**Resolvable or not.** A slot is resolvable when its largest noise bound is
+within the target of its response. Then the differences hold it to the
+target. When it is not, the check asserts only that the response is
+consistent with the differences within that bound. Each check prints which
+slots are not resolvable, and a failure says which class failed.
+- In the adapter's check, 161 of 805 slots are not resolvable at ε = 1e-3.
+  They are the lines' lengths and their x-derivatives, `dVprime_dx`,
+  `domega_dx`, `dR_midplane_dx`, the throats' `B`, and most nodes' `B_j`,
+  `dR_j_dx` and `dB_j_dx`. A few nodes' `phi_j` and `dphi_j_dx` join them.
+- In ContentResponse every direction has some. They range from
+  `dR_midplane/dx` at 1.2e-6 of its scale to `dL_half/dx` at 3.4e-3, along
+  `T_e`.
+
+**The checks, at OMP 1, 2 and 8 alike:**
+- The adapter's nearest slot is `dB_j_dx` at node 55, at 0.42 of its bound.
+- ContentResponse's nearest is dV′/dx along the angular momentum, at 0.74.
+  Its edge line misses by 7.39e-8 against 4/3 of a 5.40e-8 spread. The rest,
+  1.9e-9, is 0.9 of that line's single fourth-difference estimate.
+- Its `dx` is at 0.01 to 0.12 of its bound across the five directions.
+- Neither check resolves again from other starts now. The adapter's check
+  makes 4 resolves and one back to the base, where it made 16. ContentResponse
+  makes 20, where it made 60.
+
+**A response error is still caught.** `dL_par_lower_dx`'s response was
+multiplied by 1.03 in `Run::applyResponse()`, then reverted:
+- The adapter's check fails at 2.9e-2 of its scale, against a bound of
+  5.0e-5.
+- ContentResponse fails `dL_half/dx` along all five directions, at 45 to
+  885 times its bound.
+
+**WHAT THIS DOES NOT COVER:**
+- **The window's assumption.** If an entry's noise is far above its ten
+  neighbours', its bound is its own single fourth difference.
+- **The cause** of the fine rungs' error.
+- **Single precision.**

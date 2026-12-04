@@ -1675,6 +1675,11 @@ namespace meq
 		// (GradShafranovSolver::setTraceSolverReproducible()).
 		int traceSolverReproducible = 0;
 
+		// TraceSolverThreads: MKL's threads for PARDISO's own calls alone,
+		// "openmp" by default, the run's OpenMP budget (-1 here); 0 for MKL's
+		// inherited count, or N > 0 (GradShafranovSolver::setTraceSolverThreads()).
+		int traceSolverThreads = -1;
+
 		// Whether the file SAID "threaded" or "pardiso" or merely inherited
 		// them, and the two must behave differently on a build that lacks the
 		// backing package. A file that asks is refused, because a caller naming

@@ -78,6 +78,7 @@
 
 #include "analytic/PlasmaEdge.hpp"
 #include "BorderedEdgeSource.hpp"
+#include "ReproducibleTrace.hpp"
 
 namespace
 {
@@ -2701,6 +2702,9 @@ BOOST_AUTO_TEST_CASE( aLinearisationPolicyChangesTheDirectionAndNotTheAnswer )
 		if ( globalisation )
 			solver.setGlobalisation( meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
 		solver.setLinearisationPolicy( policy );
+		// Two solves' residual histories compared to the bit: PARDISO's
+		// reproducible mode (ReproducibleTrace.hpp).
+		solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		Outcome out;
 		try
 		{

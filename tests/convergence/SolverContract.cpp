@@ -6,14 +6,16 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 #include "mfem.hpp"
 
-#if defined( MFEM_USE_OPENMP ) && defined( MFEM_THREAD_SAFE )
-	// For omp_get_max_threads() alone, so that the nonlinear threaded-assembly
-	// case can say whether the run it is reporting could have exhibited a race.
+#if defined( MFEM_USE_OPENMP ) && defined( MFEM_THREAD_SAFE ) || defined( _OPENMP )
+	// omp_get_max_threads(), so that the nonlinear threaded-assembly case can
+	// say whether the run it is reporting could have exhibited a race, and
+	// omp_set_num_threads() for PARDISO's thread budget.
 	#include <omp.h>
 #endif
 
@@ -449,6 +451,9 @@ BOOST_AUTO_TEST_CASE( theGuessCanBeSetAndCleared )
 	meq::GradShafranovSolver solver( mesh, 2 );
 	solver.setSource( source );
 	solver.setBoundaryData( exact );
+	// Two solves compared at round-off: PARDISO's reproducible mode, since
+	// threaded its bits move from run to run (ReproducibleTrace.hpp).
+	solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 
 	BOOST_TEST( !solver.hasInitialGuess(), "a fresh solver reports a guess" );
 	solver.setInitialGuess( exact );
@@ -465,6 +470,7 @@ BOOST_AUTO_TEST_CASE( theGuessCanBeSetAndCleared )
 	meq::GradShafranovSolver cold( reference, 2 );
 	cold.setSource( source );
 	cold.setBoundaryData( exact );
+	cold.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	cold.solve();
 
 	std::printf( "\n  cleared %d iterations, never-guessed %d iterations\n",
@@ -1076,6 +1082,9 @@ BOOST_AUTO_TEST_CASE( threadedAssemblyReproducesSerialAssemblyOnANonlinearSource
 			serialSolver->setAssemblyMode( AM::Serial );
 			serialSolver->setSource( source );
 			serialSolver->setBoundaryData( psi );
+			// The two solves compared to the bit: PARDISO's reproducible
+			// mode (ReproducibleTrace.hpp).
+			serialSolver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			serialSolver->solve();
 
 			auto threadedSolver = std::make_unique<meq::GradShafranovSolver>( mesh, order, tau );
@@ -1083,6 +1092,7 @@ BOOST_AUTO_TEST_CASE( threadedAssemblyReproducesSerialAssemblyOnANonlinearSource
 			threadedSolver->setAssemblyMode( AM::Threaded );
 			threadedSolver->setSource( source );
 			threadedSolver->setBoundaryData( psi );
+			threadedSolver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			threadedSolver->solve();
 
 			mfem::GridFunction const &a = serialSolver->potential();
@@ -1446,8 +1456,8 @@ BOOST_AUTO_TEST_CASE( theRefinementCapReachesPardisoAndTheProfileReadsIt )
  * setTraceSolverReproducible( N ) writes `iparm[33] = N` before each trace
  * solver's analysis, and has the trace solver solve each right-hand side on
  * its own, since MKL's mode does not cover a blocked solve of several
- * (MEASUREMENTS.md M-612). Two solves at PARDISO 1, 2 and 4 threads (its own
- * MKL domain, set here, since ctest pins MKL_NUM_THREADS to 1) must write the
+ * (MEASUREMENTS.md M-612). Two solves at PARDISO 1, 2 and 4 threads
+ * (setTraceSolverThreads(), whatever OpenMP and MKL_NUM_THREADS say) must write the
  * same field to the bit with it on: Example 5, whose Newton solves one column
  * a step, and a normalised source, whose bordered Newton solves several
  * through ArrayMult(). The arm with it off is printed and not asserted --
@@ -1499,14 +1509,13 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 		BOOST_CHECK_THROW( solver.setTraceSolverReproducible( -1 ), std::invalid_argument );
 	}
 
-	int const saved = mkl_domain_get_max_threads( MKL_DOMAIN_PARDISO );
 	auto solveAt = [ & ]( bool bordered, int reproducible, int threads,
 	                      meq::GradShafranovSolver::StepProfile *profile )
 	{
-		mkl_domain_set_num_threads( threads, MKL_DOMAIN_PARDISO );
 		meq::GradShafranovSolver solver( bordered ? boxMesh : exampleMesh, 2 );
 		solver.setTraceSolver( TS::Pardiso );
 		solver.setTraceSolverReproducible( reproducible );
+		solver.setTraceSolverThreads( threads );
 		if ( bordered )
 		{
 			solver.setSource( normalised, 0.30 );
@@ -1520,7 +1529,6 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 			solver.setBoundaryData( exact );
 		}
 		solver.solve();
-		mkl_domain_set_num_threads( saved, MKL_DOMAIN_PARDISO );
 		if ( profile )
 			*profile = solver.stepProfile();
 		return mfem::Vector( solver.potential() );
@@ -1541,10 +1549,15 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 		for ( int reproducible : { n, 0 } )
 		{
 			char const *const name = bordered ? "bordered, ArrayMult" : "Example 5, Mult";
-			meq::GradShafranovSolver::StepProfile profile;
+			meq::GradShafranovSolver::StepProfile profile, profileFour;
 			mfem::Vector const one = solveAt( bordered, reproducible, 1, &profile );
 			int const two = unequal( one, solveAt( bordered, reproducible, 2, nullptr ) );
-			int const four = unequal( one, solveAt( bordered, reproducible, 4, nullptr ) );
+			int const four = unequal( one, solveAt( bordered, reproducible, 4, &profileFour ) );
+			// The count reached PARDISO's calls, as MKL reports it inside them.
+			if ( meq::GradShafranovSolver::traceSolverThreadsSettable() )
+				BOOST_TEST( ( profile.traceThreads == 1 && profileFour.traceThreads == 4 ),
+				            name << ": PARDISO ran at " << profile.traceThreads << " and "
+				            << profileFour.traceThreads << " MKL threads where 1 and 4 were set" );
 			std::printf( "    %-22s %10d %8d %8d   of %d; %ld columns over %ld solve phases\n",
 			             name, reproducible, two, four, one.Size(),
 			             profile.traceSolveCalls, profile.traceSolvePhases );
@@ -1568,6 +1581,75 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 			            "factorisation: iparm[18] was not asked for before the "
 			            "analysis" );
 		}
+#endif
+}
+
+/*
+ * PARDISO'S OWN CALLS TAKE THE RUN'S OPENMP BUDGET BY DEFAULT, AND ONLY THEY DO
+ * (setTraceSolverThreads(), MEASUREMENTS.md M-620).
+ *
+ * The default is traceThreadsFromOpenMP: Example 5's trace factorisation runs
+ * at omp_get_max_threads() -- 3 here, set for the case -- as MKL reports it
+ * inside the call, whatever MKL_NUM_THREADS says (ctest's 1). 0 leaves MKL's
+ * inherited count, the count MKL reports outside; N is N. Outside the calls
+ * the calling thread's count is what it was: the scope puts it back. Below
+ * traceThreadsFromOpenMP is refused.
+ */
+BOOST_AUTO_TEST_CASE( pardisosOwnCallsTakeTheOpenMPBudgetByDefault )
+{
+	using TS = meq::GradShafranovSolver::TraceSolver;
+	if ( !meq::GradShafranovSolver::traceSolverAvailable( TS::Pardiso )
+	     || !meq::GradShafranovSolver::traceSolverThreadsSettable() )
+	{
+		std::printf( "\n  PARDISO's thread budget: SKIPPED -- no PARDISO on a threaded "
+		             "MKL layer in this build\n" );
+		return;
+	}
+#ifdef MFEM_USE_MKL_PARDISO
+	meq::analytic::ManufacturedNonlinear const eq
+		= meq::analytic::ManufacturedNonlinear::example5();
+	EquilibriumSource<meq::analytic::ManufacturedNonlinear> const example5( eq );
+	mfem::FunctionCoefficient exact( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.psi( x( 0 ), x( 1 ) );
+	} );
+	mfem::Mesh mesh = makeMesh( 16 );
+	int const inherited = mkl_get_max_threads();
+	int const ambient = omp_get_max_threads();
+	int const budget = 3;
+	omp_set_num_threads( budget );
+
+	auto threadsAt = [ & ]( std::optional<int> setting )
+	{
+		meq::GradShafranovSolver solver( mesh, 2 );
+		solver.setTraceSolver( TS::Pardiso );
+		BOOST_TEST( solver.traceSolverThreads() == meq::GradShafranovSolver::traceThreadsFromOpenMP );
+		if ( setting )
+			solver.setTraceSolverThreads( *setting );
+		solver.setSource( example5 );
+		solver.setBoundaryData( exact );
+		solver.solve();
+		return solver.stepProfile().traceThreads;
+	};
+	int const byDefault = threadsAt( std::nullopt );
+	int const fromOpenMP = threadsAt( meq::GradShafranovSolver::traceThreadsFromOpenMP );
+	int const asInherited = threadsAt( 0 );
+	int const two = threadsAt( 2 );
+	int const after = mkl_get_max_threads();
+	omp_set_num_threads( ambient );
+
+	std::printf( "\n  PARDISO's MKL threads at OpenMP %d, MKL %d outside: default %d, "
+	             "openmp %d, 0 (inherited) %d, 2 -> %d; MKL %d outside after\n",
+	             budget, inherited, byDefault, fromOpenMP, asInherited, two, after );
+	BOOST_TEST( byDefault == budget );
+	BOOST_TEST( fromOpenMP == budget );
+	BOOST_TEST( asInherited == inherited );
+	BOOST_TEST( two == 2 );
+	BOOST_TEST( after == inherited, "the scope did not put MKL's count back" );
+
+	meq::GradShafranovSolver solver( mesh, 2 );
+	BOOST_CHECK_THROW( solver.setTraceSolverThreads( meq::GradShafranovSolver::traceThreadsFromOpenMP - 1 ),
+	                   std::invalid_argument );
 #endif
 }
 
@@ -1784,6 +1866,9 @@ BOOST_AUTO_TEST_CASE( theLocalRefinementTakesAndMovesTheAnswerOnlyAtRoundOff )
 		{
 			solver.setSource( sourceCoeff );
 			solver.setBoundaryData( psiCoeff );
+			// The two solves compared to the bit: PARDISO's reproducible
+			// mode (ReproducibleTrace.hpp).
+			solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver.solve();
 			solver.postProcess();
 		};

@@ -22,7 +22,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary, run_module
+from harness import EXAMPLES, FIXTURES, REPRODUCIBLE_ARG, compare, fresh, run_binary, run_module
 
 CASE = "rotating-normalised"
 SLOT = "species.D.Density"
@@ -70,14 +70,15 @@ def unscaled():
 
 def solve(name, config, profiles=None):
     """One arm in a child process: the dict from `config`, `profiles` as
-    {slot: (x, value, derivative, abscissa)}."""
+    {slot: (x, value, derivative, abscissa)}; in PARDISO's reproducible mode,
+    since the arms are compared to the bit (harness.REPRODUCIBLE)."""
     where = fresh(name)
     preamble = f"import json\ntables = json.load(open({str(config)!r}))\n"
     preamble += "profiles = {}\n"
     for slot, (x, f, d, abscissa) in (profiles or {}).items():
         preamble += (f"profiles[{slot!r}] = meq.Table({list(x)!r}, {list(f)!r}, "
                      f"{list(d)!r}, abscissa={abscissa!r})\n")
-    run_module(where, "meq.Equilibrium.from_dict(tables, name='rotating', profiles=profiles)",
+    run_module(where, f"meq.Equilibrium.from_dict(tables, name='rotating', profiles=profiles, {REPRODUCIBLE_ARG})",
                preamble)
     return where
 

@@ -11,7 +11,11 @@ There are no subcommands, and the flags there are describe the *process*
 rather than the equilibrium: ``--device``, ``--mesh-command``, ``--mesh-ready``,
 ``--version``, the two that print diagnostics, ``--profile`` and
 ``--trace-solver-stats``, one that sets a diagnostic of the trace solve,
-``--trace-refinement-cap`` (see :doc:`linear_solvers`), one that bounds a
+``--trace-refinement-cap`` (see :doc:`linear_solvers`), one that runs a file
+to the same bits from run to run and at every thread count,
+``--trace-solver-reproducible N`` (``[solver] TraceSolverReproducible`` for
+that run, in place of the file's; the Python module's
+``trace_solver_reproducible``), one that bounds a
 :math:`q`-driven run's outer loop, ``--q-iteration-cap`` (see
 :ref:`configuration-q-driven`), and the two that ask
 for files beside the ``.nc``, ``--gf`` and ``--vtk`` (see

@@ -3707,6 +3707,10 @@ BOOST_AUTO_TEST_CASE( theLimiterConstraintIsEvaluatedWhereItIsAsked )
 			solver.setLimiterConstraint( choice );
 			solver.setBoundaryFluxPoint( limiterR, 0.0 );
 			solver.setExteriorCoupling( dtn );
+			// The control's repeats are separate solves compared to the bit:
+			// PARDISO's reproducible mode, since threaded its bits move from
+			// run to run (ReproducibleTrace.hpp).
+			solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver.solve();
 			values.push_back( solver.psiBoundary() );
 		}

@@ -117,10 +117,13 @@ misleading.
    * - Variable
      - Drives
    * - ``OMP_NUM_THREADS``
-     - The threaded element assembly, if enabled.
+     - The threaded element assembly, if enabled, and PARDISO's own calls,
+       set around each call alone (``[solver] TraceSolverThreads``, by
+       default ``"openmp"``).
    * - ``MKL_NUM_THREADS``
-     - The trace solver's BLAS, PARDISO's internals, **and the element-local
-       dense factorisations**.
+     - UMFPACK's BLAS, every other MKL call, PARDISO's internals only under
+       ``TraceSolverThreads = 0``, **and the element-local dense
+       factorisations**.
 
 That third entry is the surprise, and it is why the axes must be separated.
 

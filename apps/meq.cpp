@@ -45,6 +45,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -90,6 +91,13 @@ namespace
 			"                       perturbed pivot; MFEM's own default is 2. A\n"
 			"                       diagnostic: --profile reports the steps each\n"
 			"                       solve took and the pivots perturbed.\n"
+			"  --trace-solver-reproducible N\n"
+			"                       [solver] TraceSolverReproducible = N for this\n"
+			"                       run: PARDISO's reproducible mode, the same bits\n"
+			"                       at every thread count and from run to run, its\n"
+			"                       backsolve on one core; 0 is off. In place of the\n"
+			"                       file's, so one file runs to the same bits here\n"
+			"                       and through the Python module.\n"
 			"  --q-iteration-cap N  the q-driven loop's Gauss-Newton iteration\n"
 			"                       cap, 30 by default. Each iteration costs a\n"
 			"                       whole equilibrium or more, m tangents and\n"
@@ -399,6 +407,7 @@ int main( int argc, char **argv )
 	bool wantTraceSolverStats = false;
 	// Unset leaves the solver's own default.
 	std::optional<int> traceRefinementCap;
+	std::optional<int> traceSolverReproducible;
 	// Unset leaves meq::LeastSquaresOptions' own default.
 	std::optional<int> qIterationCap;
 	bool wantGridFunctions = false;
@@ -435,6 +444,23 @@ int main( int argc, char **argv )
 				return ConfigurationError;
 			}
 			traceRefinementCap = static_cast<int>( value );
+			++i;
+		}
+		else if ( arg == "--trace-solver-reproducible" )
+		{
+			// N >= 0, as the key takes it: 0 is off.
+			char *end = nullptr;
+			long const value = ( i + 1 < argc )
+				? std::strtol( argv[ i + 1 ], &end, 10 ) : -1;
+			if ( i + 1 >= argc || end == argv[ i + 1 ] || *end != '\0'
+			     || value < 0 || value > std::numeric_limits<int>::max() )
+			{
+				std::fprintf( stderr,
+					"MEQ: --trace-solver-reproducible needs a count N >= 0, for example "
+					"--trace-solver-reproducible 8; 0 is off.\n" );
+				return ConfigurationError;
+			}
+			traceSolverReproducible = static_cast<int>( value );
 			++i;
 		}
 		else if ( arg == "--q-iteration-cap" )
@@ -580,6 +606,7 @@ int main( int argc, char **argv )
 	options.wantProfile = wantProfile;
 	options.wantTraceSolverStats = wantTraceSolverStats;
 	options.traceRefinementCap = traceRefinementCap;
+	options.traceSolverReproducible = traceSolverReproducible;
 	options.qIterationCap = qIterationCap;
 	options.wantGridFunctions = wantGridFunctions;
 	options.wantVtk = wantVtk;

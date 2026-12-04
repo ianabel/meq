@@ -354,9 +354,9 @@ by hand needs the same one thing, from a directory it may write into:
    where the threshold sits in your BLAS, so **measure it on yours** before
    concluding it does not apply; the safe setting is 1.
 
-   This is in tension with the threaded trace solvers, which want MKL threads,
-   and the tension is real rather than an oversight — ``MKL_NUM_THREADS`` is
-   process-wide. :doc:`linear_solvers` discusses it.
+   The threaded trace solver is not held to it: PARDISO's own calls take the
+   run's OpenMP threads by default, set around each call alone
+   (``[solver] TraceSolverThreads`` in :doc:`configuration`).
 
 Building the documentation
 --------------------------

@@ -1782,7 +1782,7 @@ namespace meq
 		group.putAtt( "axial_edge", netCDF::ncDouble, family.axialEdge );
 		group.putAtt( "band_edge", netCDF::ncDouble, family.bandEdge );
 		group.putAtt( "status_threshold", netCDF::ncDouble, family.statusThreshold );
-		group.putAtt( "labels", "Psi psi_n sqrt_psi_n psi R_midplane V" );
+		group.putAtt( "labels", "Psi psi_n sqrt_psi_n psi R_mid V" );
 		group.putAtt( "field", "B is the poloidal field, the whole field at g = 0" );
 		if ( family.bandPsiNodes > 0 )
 		{

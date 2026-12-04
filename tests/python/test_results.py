@@ -333,7 +333,10 @@ def test_the_surfaces_at_labels_are_the_familys(where):
 
 # ---- a mirror's open field lines (PY-5) ------------------------------------------
 
-MIRROR_LABELS = ("Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane", "V")
+# Each label and the column its values are: R_midplane's is R_mid, the line's
+# own midplane radius, a name the label is also asked by.
+MIRROR_LABELS = {"Psi": "Psi", "psi_n": "psi_n", "sqrt_psi_n": "sqrt_psi_n", "psi": "psi",
+                 "R_midplane": "R_mid", "R_mid": "R_mid", "V": "V"}
 
 
 def mirror_tables(**output):
@@ -402,7 +405,8 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
 
 def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
     """surfaces(x, label=...) at the family's own labels is its columns to the
-    bit, in each of the six labels; between them each label's own line, read
+    bit, in each of the six labels (and R_mid, R_midplane's column, as a
+    name for it); between them each label's own line, read
     off the band; outside the family refused, and an unknown label refused by
     name."""
     here = where("surfaces/mirror-labels")
@@ -411,8 +415,9 @@ def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
                                    base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]["variables"]
-    for label in MIRROR_LABELS:
-        at = eq.surfaces(mirror[label]["values"], label=label)
+    assert "R_midplane" not in mirror, "the _surfaces.nc's column is R_mid"
+    for label, column in MIRROR_LABELS.items():
+        at = eq.surfaces(mirror[column]["values"], label=label)
         for name, variable in mirror.items():
             if variable["dimensions"] == ("line",) and variable["values"].dtype.kind == "f":
                 assert numpy.array_equal(at[name], variable["values"]), f"{label}: {name}"

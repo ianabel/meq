@@ -224,9 +224,14 @@ namespace
 	}
 
 	meq::RunOptions optionsFrom( bool meshReady, bool gridFunctions, bool vtk,
-	                             bool profile, py::dict const &profiles )
+	                             bool profile, py::dict const &profiles,
+	                             std::optional<int> reproducible )
 	{
+		if ( reproducible && *reproducible < 0 )
+			throw ConfigFailure( "meq: trace_solver_reproducible is 0 for off or a count N > 0, not "
+			                     + std::to_string( *reproducible ) );
 		meq::RunOptions options;
+		options.traceSolverReproducible = reproducible;
 		options.version = MEQ_VERSION;
 		splitProfiles( profiles, options.profiles, options.bandProfiles );
 		options.meshReady = meshReady;
@@ -861,8 +866,11 @@ class Lines(dict):
     """Snapshot.lines()' columns by name: a dict that refuses a renamed key
     by name."""
     __module__ = "meq._meq"
-    RENAMED = {"dR_midplane_dpsi": "is now 'dR_mid_dpsi', R_mid's psi-derivative (the band map's s = 0 node, "
-                                   "the .nc's R_midplane column); the gauge's crossing, where phi = 0 and "
+    RENAMED = {"R_midplane": "is now 'R_mid', the flux surface's midplane radius (the band map's s = 0 node, "
+                             "the _surfaces.nc's R_mid column); MaNTA's R_midplane, the gauge's crossing, where "
+                             "phi = 0 and n_hat are taken, is 'R_crossing'",
+               "dR_midplane_dpsi": "is now 'dR_mid_dpsi', R_mid's psi-derivative (the band map's s = 0 node, "
+                                   "the _surfaces.nc's R_mid column); the gauge's crossing, where phi = 0 and "
                                    "n_hat are taken, is 'R_crossing' with 'dR_crossing_dpsi'"}
 
     def __missing__(self, key):
@@ -1114,19 +1122,21 @@ class Lines(dict):
 	py::class_<Equilibrium>( m, "Equilibrium" )
 		.def( py::init( []( std::string const &path, bool meshReady,
 		                    bool gridFunctions, bool vtk, bool profile,
-		                    py::dict const &profiles )
+		                    py::dict const &profiles, std::optional<int> reproducible )
 		      {
 		          meq::RunOptions options
-		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
+		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles, reproducible );
 		          options.configPath = path;
 		          return std::make_unique<Equilibrium>( options );
 		      } ),
 		      py::arg( "path" ), py::kw_only(),
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = py::dict(),
+		      py::arg( "profiles" ) = py::dict(), py::arg( "trace_solver_reproducible" ) = py::none(),
 		      "Read a configuration file and set the run up, as `meq path` "
-		      "does before it solves. `profiles` maps a slot -- \"Omega\", "
+		      "does before it solves. `trace_solver_reproducible` is meq's "
+		      "--trace-solver-reproducible: [solver] TraceSolverReproducible for "
+		      "this run in place of the file's. `profiles` maps a slot -- \"Omega\", "
 		      "\"GGPrime\", \"species.<Name>.Density\" or "
 		      "\"species.<Name>.Temperature\", a rotating source's -- to a "
 		      "meq.Table that replaces the profile the configuration gives it, or "
@@ -1136,10 +1146,11 @@ class Lines(dict):
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir,
 		          std::string const &name, bool meshReady, bool gridFunctions,
-		          bool vtk, bool profile, py::dict const &profiles )
+		          bool vtk, bool profile, py::dict const &profiles,
+		          std::optional<int> reproducible )
 		      {
 		          meq::RunOptions options
-		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles );
+		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles, reproducible );
 		          options.configPath = name;
 		          options.configText = toml::format( tomlFromPy( config ) );
 		          options.baseDirectory = baseDir;
@@ -1149,7 +1160,7 @@ class Lines(dict):
 		      py::arg( "name" ) = "<dict>",
 		      py::arg( "mesh_ready" ) = false, py::arg( "grid_functions" ) = false,
 		      py::arg( "vtk" ) = false, py::arg( "profile" ) = false,
-		      py::arg( "profiles" ) = py::dict(),
+		      py::arg( "profiles" ) = py::dict(), py::arg( "trace_solver_reproducible" ) = py::none(),
 		      "The same from a dict of the TOML's tables. Relative input paths "
 		      "resolve against base_dir, as a file's do against its own "
 		      "directory; empty leaves them relative to the working directory. "
@@ -1223,7 +1234,7 @@ class Lines(dict):
 		      "family there under the file's names, by its monotone cubic: for a "
 		      "closed family rho is sqrt(Psi_N) and the 1-D quantities come back; "
 		      "for a mirror `label` names the abscissa -- 'sqrt_psi_n' (the "
-		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' or 'V' -- and every "
+		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' (or 'R_mid', its column) or 'V' -- and every "
 		      "per-line column comes back shaped as rho, and R, Z, B and dR_dV "
 		      "shaped rho's shape + (s,), at the nodes 's' -- -1 at the lower "
 		      "throat, 0 at the midplane, 1 at the upper, each half normalised by "
@@ -1365,7 +1376,7 @@ class Lines(dict):
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
 		      "B and dR_dV shaped (lines, s), and s; beside them dR_mid_dpsi, the "
-		      "R_midplane column's psi-derivative (R_mid, the line's own midplane "
+		      "R_mid column's psi-derivative (R_mid, the line's own midplane "
 		      "radius, the band map's s = 0 node), shaped (lines,); in the midplane gauge "
 		      "R_crossing, the gauge's crossing R_0( Psi ) at the line's label, where "
 		      "phi = 0 and n_hat are taken (MaNTA's R_midplane), and dR_crossing_dpsi, "
@@ -1503,9 +1514,9 @@ class Lines(dict):
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
 		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile,
-		                    py::object const &outputLines )
+		                    py::object const &outputLines, std::optional<int> reproducible )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = path;
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
@@ -1520,7 +1531,7 @@ class Lines(dict):
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
 		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
-		      py::arg( "output_lines" ) = py::none(),
+		      py::arg( "output_lines" ) = py::none(), py::arg( "trace_solver_reproducible" ) = py::none(),
 		      "Read a configuration, set the run up and solve it, as "
 		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
 		      "Equilibrium's: `profile` prints the bordered Newton's step table "
@@ -1532,15 +1543,16 @@ class Lines(dict):
 		      "band the lines are read off, 0 deriving each; `output_lines`, the psi_n "
 		      "of lines read for their values only (a transport code's output "
 		      "points), at every state beside mirror_lines and never among a "
-		      "response's (Snapshot.lines( output = True )). Raises meq.ConfigError where "
+		      "response's (Snapshot.lines( output = True )). `trace_solver_reproducible` as "
+		      "Equilibrium's. Raises meq.ConfigError where "
 		      "meq exits 1 and meq.SolveError where it exits 2." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
 		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
-		          bool profile, py::object const &outputLines )
+		          bool profile, py::object const &outputLines, std::optional<int> reproducible )
 		      {
-		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles );
+		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = name;
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
@@ -1558,7 +1570,9 @@ class Lines(dict):
 		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
 		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
-		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict." )
+		      py::arg( "trace_solver_reproducible" ) = py::none(),
+		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict; "
+		      "`trace_solver_reproducible` as Equilibrium's." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
 		                     py::object const &angularMomentum, py::object const &warm, int stallLimit )
 		      {

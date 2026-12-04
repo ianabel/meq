@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <cstdlib>
 #include <cstring>
 #include <type_traits>
@@ -439,8 +440,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
  *   - the band's counts derived from its coefficient tails, each rung's
  *     Newton full steps, every node within HDG's error of psi~'s contours;
  *   - every line of the family within that error too, at its own nodes;
- *   - a line asked for by R_midplane or by V is the line whose R_midplane
- *     or V that is (bandLabelToPsiN()), its psi_N to 1e-12;
+ *   - a line asked for by R_midplane (its column R_mid, a name it is also
+ *     asked by) or by V is the line whose R_mid or V that is
+ *     (bandLabelToPsiN()), its psi_N to 1e-12;
  *   - z = 0 at s = 0, the halves summing to L_par, V rising across lines.
  */
 BOOST_AUTO_TEST_CASE( theMirrorFamilyIsReadOffTheBand )
@@ -485,9 +487,12 @@ BOOST_AUTO_TEST_CASE( theMirrorFamilyIsReadOffTheBand )
 		if ( k > 0 )
 			BOOST_TEST( volume[ k ] > volume[ k - 1 ] );
 	}
-	for ( std::string const label : { "R_midplane", "V" } )
+	// Each label against the column its values are: R_midplane's is R_mid,
+	// a name it is also asked by.
+	for ( auto const &[ label, name ] : { std::pair<std::string, std::string>{ "R_midplane", "R_mid" },
+	                                     { "R_mid", "R_mid" }, { "V", "V" } } )
 	{
-		meq::Run::MirrorSurfaces const back = run->mirrorSurfacesAt( column( at.lines, label ), label, file );
+		meq::Run::MirrorSurfaces const back = run->mirrorSurfacesAt( column( at.lines, name ), label, file );
 		std::vector<double> const again = column( back.lines, "psi_n" );
 		for ( std::size_t k = 0; k < psiN.size(); ++k )
 			BOOST_TEST( std::abs( again[ k ] - psiN[ k ] ) <= 1.0e-12, label << " at line " << k );

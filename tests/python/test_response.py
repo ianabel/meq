@@ -175,10 +175,10 @@ def test_its_shape_and_what_a_direction_names(probed):
     lines = session.snapshot().lines()
     one = session.apply_response(inputs["directions"][1])
     assert isinstance(one, dict)
-    assert one["R_mid"].shape == lines["R_midplane"].shape
+    assert one["R_mid"].shape == lines["R_mid"].shape
     assert one["B_j"].shape == lines["B"].shape
     assert one["phi_j"].shape == lines["B"].shape
-    assert one["omega"].shape == lines["R_midplane"].shape
+    assert one["omega"].shape == lines["R_mid"].shape
     assert set(one["n_j"]) == set(SPECIES)
     assert one["state"].shape == session.snapshot().state.shape
     assert len(session.apply_response(inputs["directions"][:2])) == 2
@@ -221,7 +221,7 @@ def test_the_electron_temperature_against_the_resolves(probed):
         session.resolve(species=species_input(inputs, moved), angular_momentum=inputs["momentum"], warm=base)
         s = session.snapshot()
         lines = s.lines()
-        served.append({"R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"], "Vprime": lines["V_prime"],
+        served.append({"R_mid": lines["R_mid"], "B_mid": lines["B_midplane"], "Vprime": lines["V_prime"],
                        "L_par_lower": lines["L_parallel_lower"], "L_par_upper": lines["L_parallel_upper"],
                        "R_j": lines["R"], "Z_j": lines["Z"], "B_j": lines["B"],
                        "labels": numpy.array([s.psi_inner, s.psi_boundary]),

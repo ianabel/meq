@@ -164,7 +164,11 @@ class MirrorCoupling:
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
-      smallest step (continue_to()), 2^-6 by default.
+      smallest step (continue_to()), 2^-6 by default;
+    * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
+      session: PARDISO's reproducible mode at a fixed N, the same bits at
+      every thread count and from run to run, its backsolve on one core;
+      MEQ's TOML's, else off, by default.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -206,6 +210,9 @@ class MirrorCoupling:
         output["MirrorNodeCount"] = self.nodes
         self.meq_config.setdefault("discretisation", {})["PolynomialDegree"] = int(
             get("PolynomialDegree", DEGREE_DEFAULT))
+        reproducible = get("TraceSolverReproducible")
+        if reproducible is not None:
+            self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)
         self.ions = [str(name) for name in get("Ions")]
         self.electron = str(get("Electron"))
         charges, contents = get("Charges"), get("Contents")
@@ -589,7 +596,7 @@ def _per_line(coupling, snapshot, lines, content):
     them (Snapshot.lines() and its content lines)."""
     dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
-            "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
+            "Vprime": lines["V_prime"], "R_mid": lines["R_mid"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_mid_dpsi"] * dpsi_dx,
             "R_midplane": lines["R_crossing"], "dR_midplane_dx": lines["dR_crossing_dpsi"] * dpsi_dx,
             "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,

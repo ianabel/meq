@@ -44,11 +44,21 @@
 #include <sys/wait.h>
 
 #include "SourceTree.hpp"
+#include "convergence/ReproducibleTrace.hpp"
 #include "convergence/RoundOffFloor.hpp"
 
 namespace
 {
 	char const *driver() { return MEQ_DRIVER_PATH; }
+
+	/// The driver in PARDISO's reproducible mode at the suite's N, for runs a
+	/// case compares with another to the printed digit: threaded, PARDISO's
+	/// bits move from run to run (ReproducibleTrace.hpp, M-620).
+	std::string reproducibleDriver()
+	{
+		return std::string( driver() ) + " --trace-solver-reproducible "
+		       + std::to_string( meq::tests::reproducibleTraceThreads );
+	}
 	char const *converter() { return MEQ_CONVERT_PATH; }
 
 	std::string slurp( std::string const &path )
@@ -327,7 +337,7 @@ BOOST_AUTO_TEST_CASE( theConverterWritesTheRunsOwnFiles )
 BOOST_AUTO_TEST_CASE( theNetCDFRestartsAtTheAnswer )
 {
 	std::string const directory = fresh( "restart" );
-	BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " --gf "
+	BOOST_TEST_REQUIRE( runIn( directory, reproducibleDriver() + " --gf "
 	                           + meq::test::sourcePath( "examples/fixed-h-circular.toml" ) )
 	                    == 0 );
 	std::string const original = slurp( directory + "/log" );
@@ -350,7 +360,7 @@ BOOST_AUTO_TEST_CASE( theNetCDFRestartsAtTheAnswer )
 				return std::regex_replace( out, std::regex( "Prefix = \"[^\"]*\"" ),
 				                           "Prefix = \"" + prefix + "\"" );
 			} );
-		BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " --gf " + config )
+		BOOST_TEST_REQUIRE( runIn( directory, reproducibleDriver() + " --gf " + config )
 		                    == 0, slurp( directory + "/log" ) );
 		return slurp( directory + "/log" );
 	};
@@ -538,7 +548,7 @@ BOOST_AUTO_TEST_CASE( theRestartCarriesTheWholeState )
 		std::string const directory = fresh( "state-" + stem );
 		std::string const original = variant( directory, stem, "original",
 			[]( std::string const &text ) { return text; } );
-		BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " " + original ) == 0,
+		BOOST_TEST_REQUIRE( runIn( directory, reproducibleDriver() + " " + original ) == 0,
 		                    slurp( directory + "/log" ) );
 		std::string const cold = slurp( directory + "/log" );
 		std::string const here = std::filesystem::absolute( directory ).string();
@@ -564,7 +574,7 @@ BOOST_AUTO_TEST_CASE( theRestartCarriesTheWholeState )
 					                          "Prefix = \"" + prefix + "\"" );
 					return more( out );
 				} );
-			BOOST_TEST_REQUIRE( runIn( directory, std::string( driver() ) + " " + config ) == 0,
+			BOOST_TEST_REQUIRE( runIn( directory, reproducibleDriver() + " " + config ) == 0,
 			                    slurp( directory + "/log" ) );
 			return slurp( directory + "/log" );
 		};

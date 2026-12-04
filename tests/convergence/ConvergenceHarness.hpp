@@ -57,6 +57,7 @@
 
 #include "mfem.hpp"
 
+#include "ReproducibleTrace.hpp"
 #include "RoundOffFloor.hpp"
 
 #include "meq/GradShafranov.hpp"
@@ -171,15 +172,6 @@ namespace tests
 		solver.setAssemblyMode( meq::GradShafranovSolver::AssemblyMode::Serial );
 		solver.setTraceAssemblyMode( meq::GradShafranovSolver::TraceAssemblyMode::Serial );
 	}
-
-	/**
-	 * THE N A TEST HANDS setTraceSolverReproducible(), one constant for the
-	 * suite: PARDISO's reproducible mode gives the same bits at every thread
-	 * count for a FIXED N, and different bits for a different N, so a test
-	 * whose bound was measured at one N is measured again if this moves.
-	 * Eight, the most threads a suite run gives a test here.
-	 */
-	inline constexpr int reproducibleTraceThreads = 8;
 
 	/// The box of examples/manufactured.toml, which encloses the ITER-like
 	/// double-null boundary refs/HDG-GradShafranov.pdf poses its Example 5 on,

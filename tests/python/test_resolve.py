@@ -17,7 +17,7 @@ import netCDF4
 import numpy
 import pytest
 
-from harness import EXAMPLES, compare, fresh
+from harness import EXAMPLES, REPRODUCIBLE, compare, fresh
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -100,14 +100,15 @@ def test_a_failed_resolve_leaves_the_equilibrium_as_it_was():
     """Omega at 3e6 does not solve. The SolveError leaves the Equilibrium
     holding the last state: what it writes is the file a solve of the first
     profiles writes, every attribute and variable, and it solves again
-    afterwards from there."""
+    afterwards from there. Both solves in PARDISO's reproducible mode:
+    threaded, its bits move from run to run (harness.REPRODUCIBLE)."""
     reference, after = fresh("failed/reference"), fresh("failed/after")
     with inside(reference):
-        once = meq.Equilibrium(TOML)
+        once = meq.Equilibrium(TOML, trace_solver_reproducible=REPRODUCIBLE)
         once.solve()
         once.write()
 
-    eq = meq.Equilibrium(TOML)
+    eq = meq.Equilibrium(TOML, trace_solver_reproducible=REPRODUCIBLE)
     with inside(fresh("failed/start")):
         eq.solve()
     eq.set_profile("Omega", omega(3.0e6))
@@ -127,14 +128,15 @@ def test_a_failed_resolve_leaves_the_equilibrium_as_it_was():
 
 def test_profiles_set_before_the_first_solve_are_the_constructors():
     """set_profile() before any solve is profiles= at construction, to the
-    bit: the run is prepared again, cold."""
+    bit: the run is prepared again, cold. Both in PARDISO's reproducible
+    mode (harness.REPRODUCIBLE)."""
     given, set_after = fresh("before/given"), fresh("before/set")
     with inside(given):
-        a = meq.Equilibrium(TOML, profiles={"Omega": omega(4.4e5)})
+        a = meq.Equilibrium(TOML, profiles={"Omega": omega(4.4e5)}, trace_solver_reproducible=REPRODUCIBLE)
         a.solve()
         a.write()
     with inside(set_after):
-        b = meq.Equilibrium(TOML)
+        b = meq.Equilibrium(TOML, trace_solver_reproducible=REPRODUCIBLE)
         b.set_profile("Omega", omega(4.4e5))
         b.solve()
         b.write()

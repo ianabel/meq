@@ -27,7 +27,8 @@
  * solved. On this box at n = 48 the located axis a solve leaves is what
  * differs without the reset: the next axis search starts from it, and the
  * answer moves by 4.7e-14 (M-SESSION-5). At n = 24 it does not move, which is
- * why the case is at 48.
+ * why the case is at 48. Every solver in PARDISO's reproducible mode: threaded,
+ * its bits move from run to run, which would read as a reuse defect (M-620).
  */
 namespace
 {
@@ -59,6 +60,7 @@ namespace
 		s.solver->setBoundaryData( zero );
 		s.solver->setNewtonControl( 1.0e-12, 1.0e-14, 60 );
 		s.solver->setTraceAnalysisRetained( retained );
+		s.solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		return s;
 	}
 

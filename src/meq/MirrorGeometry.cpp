@@ -19,12 +19,14 @@ namespace meq
 			return MirrorLabel::SqrtPsiN;
 		if ( name == "psi" )
 			return MirrorLabel::PoloidalFlux;
-		if ( name == "R_midplane" )
+		// "R_mid" is the column the label reads (mirrorLineColumns()), the
+		// line's own midplane radius, and asks for the same lines.
+		if ( name == "R_midplane" || name == "R_mid" )
 			return MirrorLabel::RMidplane;
 		if ( name == "V" )
 			return MirrorLabel::Volume;
 		throw std::invalid_argument( "meq: a mirror family's label is \"Psi\", \"psi_n\", "
-		                             "\"sqrt_psi_n\", \"psi\", \"R_midplane\" or \"V\", not \""
+		                             "\"sqrt_psi_n\", \"psi\", \"R_midplane\" (or \"R_mid\") or \"V\", not \""
 		                             + name + "\"" );
 	}
 
@@ -191,7 +193,7 @@ namespace meq
 			  []( L l ) { return std::sqrt( l.normalisedFlux ); } },
 			{ "psi", "Poloidal flux per radian on the line", "Wb/rad",
 			  []( L l ) { return l.psi; } },
-			{ "R_midplane", "Major radius where the line crosses z = 0", "m",
+			{ "R_mid", "Major radius where the line crosses z = 0, its node s = 0 (the label R_midplane)", "m",
 			  []( L l ) { return l.rMidplane; } },
 			{ "V", "Volume between the inner label's line and this one, inside the throats",
 			  "m^3", []( L l ) { return l.volume; } },

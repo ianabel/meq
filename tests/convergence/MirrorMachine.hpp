@@ -497,9 +497,11 @@ namespace mirror
 	/// The meshed route: the packs are a domain source, the [[coils]] route.
 	/// @param coupled false drops the exterior coupling, leaving psi = 0 on
 	///        Gamma_h -- VacuumMirror (a)'s control.
+	/// @param reproducible PARDISO's reproducible N, 0 for off: a case that
+	///        compares two solves to the bit sets it (ReproducibleTrace.hpp).
 	inline std::unique_ptr<VacuumSolve> solveMeshed( Domain &d, int order, int modes,
 	                                                 std::shared_ptr<meq::CoilSet> coils,
-	                                                 bool coupled = true )
+	                                                 bool coupled = true, int reproducible = 0 )
 	{
 		auto s = std::make_unique<VacuumSolve>();
 		s->coils = std::move( coils );
@@ -507,6 +509,7 @@ namespace mirror
 			std::make_shared<EmptyInterior>(), s->coils );
 		s->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, modes );
 		s->solver = mirrorSolver( *d.sub, order );
+		s->solver->setTraceSolverReproducible( reproducible );
 		s->solver->setSource( *s->source );
 		s->solver->setBoundaryData( s->zero );
 		s->solver->setExtension( *d.path, d.gammaHMarker );
@@ -540,13 +543,15 @@ namespace mirror
 	/// remainder psi_p and the interior equation has no source at all.
 	inline std::unique_ptr<VacuumSolve> solveSubtracted( Domain &d, int order,
 	                                                     int modes,
-	                                                     meq::ConductorField const &field )
+	                                                     meq::ConductorField const &field,
+	                                                     int reproducible = 0 )
 	{
 		auto s = std::make_unique<VacuumSolve>();
 		s->source = std::make_unique<EmptyInterior>();
 		s->subtracted = std::make_unique<meq::ConductorField>( field );
 		s->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, modes );
 		s->solver = mirrorSolver( *d.sub, order );
+		s->solver->setTraceSolverReproducible( reproducible );
 		s->solver->setSource( *s->source );
 		s->solver->setBoundaryData( s->zero );
 		s->solver->setExtension( *d.path, d.gammaHMarker );

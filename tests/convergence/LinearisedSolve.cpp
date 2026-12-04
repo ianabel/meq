@@ -584,6 +584,9 @@ BOOST_AUTO_TEST_CASE( theInitialStateIsWhereTheSolveStarts )
 BOOST_AUTO_TEST_CASE( theRetainedFactorisationAnswersAsAFreshOneDoes )
 {
 	auto s = solveManufactured( 0.2, 2, 8 );
+	// Two factorisations compared to the bit: PARDISO's reproducible mode,
+	// read by the trace solver linearise() builds (ReproducibleTrace.hpp).
+	s->solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	s->solver->linearise( s->solver->state() );
 	int const size = s->solver->state().Size();
 	mfem::Vector b1( size ), b2( size ), x1, x2, x1Again, x1Fresh;

@@ -1023,9 +1023,15 @@ so their count is odd:
 
    * - Variable
      - What it is
-   * - ``Psi``, ``psi_n``, ``sqrt_psi_n``, ``psi``, ``R_midplane``, ``V`` (``line``)
-     - The six labels: the profile abscissae of :doc:`profiles`, and the
-       volume. ``R_midplane`` is where the line crosses :math:`z = 0`.
+   * - ``Psi``, ``psi_n``, ``sqrt_psi_n``, ``psi``, ``R_mid``, ``V`` (``line``)
+     - The six labels' values: the profile abscissae of :doc:`profiles`, and
+       the volume. ``R_mid`` is where the line crosses :math:`z = 0`, its node
+       :math:`s = 0`: the label and abscissa ``R_midplane``, under a column
+       name of its own because MaNTA's ``R_midplane`` is another radius, the
+       midplane gauge's crossing, which ``Snapshot.lines()`` serves as
+       ``R_crossing``. ``eq.surfaces()`` takes ``label="R_midplane"`` or
+       ``label="R_mid"`` for the same lines. The group's ``labels`` attribute
+       names the six columns.
    * - ``R``, ``Z``, ``B``, ``dR_dV`` (``line, s``)
      - The line, :math:`|B|` on it, and :math:`\partial R/\partial V` at fixed
        :math:`s`: the line's normal displacement per unit volume and the slide

@@ -1054,6 +1054,7 @@ struct meq::Run::Impl
 		  wantProfile( options.wantProfile ),
 		  wantTraceSolverStats( options.wantTraceSolverStats ),
 		  traceRefinementCap( options.traceRefinementCap ),
+		  traceSolverReproducible( options.traceSolverReproducible ),
 		  qIterationCap( options.qIterationCap ),
 		  wantGridFunctions( options.wantGridFunctions ),
 		  wantVtk( options.wantVtk )
@@ -1351,6 +1352,7 @@ struct meq::Run::Impl
 	bool wantProfile = false;
 	bool wantTraceSolverStats = false;
 	std::optional<int> traceRefinementCap;
+	std::optional<int> traceSolverReproducible;
 	std::optional<int> qIterationCap;
 	bool wantGridFunctions = false;
 	bool wantVtk = false;
@@ -5531,7 +5533,9 @@ int meq::Run::Impl::setUp()
 				: meq::GradShafranovSolver::TraceAssemblyMode::Serial );
 		fresh->setTraceSolver( traceSolver );
 		fresh->setTraceSolverStatistics( wantTraceSolverStats );
-		fresh->setTraceSolverReproducible( config->getSolver().traceSolverReproducible );
+		fresh->setTraceSolverReproducible( traceSolverReproducible.value_or(
+			config->getSolver().traceSolverReproducible ) );
+		fresh->setTraceSolverThreads( config->getSolver().traceSolverThreads );
 		if ( traceRefinementCap )
 			fresh->setTraceRefinementCap( *traceRefinementCap );
 
@@ -10105,7 +10109,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	double const alpha = m.familyTangentBand->bandEdge;
 	double const dPsiDx = ( 1.0 - 2.0*alpha )*( solver.psiBoundary() - solver.psiAxis() );
 	/*
-	 * THE GAUGE'S CROSSING's DIRECTION, R_midplane's: R_0( Psi ) = sqrt( 2 W ),
+	 * THE GAUGE'S CROSSING's DIRECTION, MaNTA's R_midplane's: R_0( Psi ) = sqrt( 2 W ),
 	 * W = Sum_k phi_k( Psi ) R_0k^2/2 (crossingThroughKnots()), moves with
 	 * the knots alone, dW = Sum_k R_0k phi_k dR_0k, so dR_0 = dW/R_0 and
 	 * d( R_0' ) = ( dW' - R_0' dR_0 )/R_0. A line's Psi = 1 - psi_N is fixed
@@ -12514,15 +12518,20 @@ int meq::Run::Impl::write()
 			             p.traceRefinementSteps, p.traceSolvePhases,
 			             p.traceRefinementMost, solver->traceRefinementCap(),
 			             p.tracePerturbedPivots, p.traceFactorCalls );
-		// The factors' size and cost as PARDISO's analysis reported them, and
-		// whether it ran reproducibly: iparm[17], iparm[18] and iparm[33].
+		// The factors' size and cost as PARDISO's analysis reported them,
+		// whether it ran reproducibly, iparm[17], iparm[18] and iparm[33], and
+		// the MKL threads its calls ran at ([solver] TraceSolverThreads).
 		if ( p.traceFactorNonzeros > 0 )
 			std::printf( "MEQ:   trace factors %ld nonzeros, %ld MFLOP to "
-			             "factorise; reproducible %s\n",
+			             "factorise; reproducible %s; on %d MKL threads (%s)\n",
 			             p.traceFactorNonzeros, p.traceFactorMflops,
 			             solver->traceSolverReproducible() > 0
 			                 ? ( "at N = " + std::to_string( solver->traceSolverReproducible() ) ).c_str()
-			                 : "off" );
+			                 : "off",
+			             p.traceThreads,
+			             solver->traceSolverThreads() == meq::GradShafranovSolver::traceThreadsFromOpenMP
+			                 ? "the OpenMP budget"
+			                 : solver->traceSolverThreads() == 0 ? "MKL's inherited count" : "TraceSolverThreads" );
 		if ( p.elementColours > 0 )
 			std::printf( "MEQ:   element colours %d, the passes NPCReduce runs\n",
 			             p.elementColours );

@@ -47,7 +47,7 @@ from meq import manta as adapter
 import numpy
 import pytest
 
-from harness import FIXTURES, fresh, run_binary
+from harness import FIXTURES, REPRODUCIBLE, fresh, run_binary
 
 GF1 = FIXTURES / "mirror-three-species.toml"
 TARGET = meq.DEFAULT_ACCURACY_TARGET
@@ -63,7 +63,11 @@ TRANSPORT_DEGREE = 3
 CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES}
+          "MirrorNodeCount": NODES,
+          # Sessions compared to the bit (a fresh one, a reset run, the output
+          # points swapped): PARDISO's reproducible mode, since threaded its
+          # bits move from run to run (harness.REPRODUCIBLE).
+          "TraceSolverReproducible": REPRODUCIBLE}
 
 #: The whole config, as MaNTA hands a registered factory on both run paths:
 #: its solver keys under [configuration], the model's own table beside them.
@@ -358,65 +362,94 @@ def test_pi_prime_is_pi_differenced(coupled):
         assert miss <= spread + guard, name
 
 
+#: Richardson's noise against the fourth difference's, per unit of the step:
+#: under a noise of one size on every solve, Richardson's coefficients
+#: ( -1/12, 2/3, -2/3, 1/12 )/eps have Sum c^2 = 0.9028/eps^2, and the fourth
+#: difference's ( 1, -4, 6, -4, 1 ) Sum c^2 = 70, so Richardson's standard
+#: deviation is sqrt( 0.9028/70 )/eps = 0.1136/eps times the fourth
+#: difference's. The two combinations are odd and even in the step, so their
+#: noises are uncorrelated.
+RICHARDSON_PER_FOURTH_DIFFERENCE = (0.9027777777777778 / 70.0) ** 0.5
+
+#: The fourth differences a noise scale is pooled over: eleven neighbouring
+#: entries of a slot, the window shifted inside the slot at its ends.
+NOISE_WINDOW = 11
+
+#: How many of those scales bound a Richardson noise: with the noise's size
+#: one over the window and Gaussian, a draw beyond ten times the window's
+#: largest fourth difference (times RICHARDSON_PER_FOURTH_DIFFERENCE/eps) has
+#: probability 2.1e-9 (MEASUREMENTS.md M-621).
+NOISE_BOUND = 10.0
+
+
+def noise_bound(rungs, base, eps):
+    """Each entry's bound on the noise Richardson's extrapolation of
+    ``rungs`` (at +2 eps, -2 eps, +eps, -eps, entries on the last axis)
+    carries: NOISE_BOUND times RICHARDSON_PER_FOURTH_DIFFERENCE/eps times
+    the largest fourth difference a2 - 4 a1 + 6 f0 - 4 b1 + b2 over the
+    entry's window. The fourth difference annihilates the cubic the step
+    leaves, so it is the solves' noise over the inputs -- each solve's own,
+    whatever its start -- and nothing of the response."""
+    a2, b2, a1, b1 = rungs
+    fourth = numpy.abs(a2 - 4.0 * a1 + 6.0 * base - 4.0 * b1 + b2)
+    count = fourth.shape[-1]
+    width = min(NOISE_WINDOW, count)
+    windows = numpy.lib.stride_tricks.sliding_window_view(fourth, width, axis=-1).max(axis=-1)
+    first = numpy.clip(numpy.arange(count) - width // 2, 0, count - width)
+    return NOISE_BOUND * RICHARDSON_PER_FOURTH_DIFFERENCE / eps * windows[..., first]
+
+
 def test_the_response_is_the_solves_differenced(coupled):
     """applyResponse's G' dp against Richardson's extrapolation of the
-    adapter's solves at -+ 1e-3 and -+ 2e-3 of dp, each slot to MEQ's
-    accuracy target of its own scale beside its ladder's spread and a
-    round-off guard (ContentResponse's bound, MEASUREMENTS.md M-597) and the
-    solves' own noise, measured at the thread count the test runs at. phi at
-    the nodes beside s = 0 carries the quasineutrality root's stopping noise,
-    which the difference carries over its step, doubling as it halves
-    (MEASUREMENTS.md M-601)."""
+    adapter's solves at -+ 1e-3 and -+ 2e-3 of dp, entry by entry, to MEQ's
+    accuracy target of each slot's scale beside 4/3 of the ladder's spread
+    D1 - D2 (Richardson is D2 + ( 4/3 )( D1 - D2 ) exactly, so whatever
+    error the fine rungs carry beyond the coarse reaches it at 4/3 of the
+    spread, and on the slots that barely move it is theirs), a round-off
+    guard, and a bound on the solves' noise over the inputs (noise_bound():
+    the fourth difference of the rungs and the base, MEASUREMENTS.md M-621).
+    A slot whose noise bound is within the target of its response is
+    resolved by the differences and held to the target; one whose bound
+    is not -- the lines' lengths and their x-derivatives, which move by
+    1e-3 of themselves along this direction -- can only be shown
+    consistent with the differences within that bound, and the test says
+    which slots those are and by how much."""
     coupling, states, points, weights, answer, here = coupled
     dp = direction_of(coupling, points)(states)
     exact = adapter.response(coupling, answer, states, dp, points, weights, points)
     eps = 1.0e-3
-    served, answers = [], []
+    served = []
     for e in (2 * eps, -2 * eps, eps, -eps):
         moved = {"Variable": states["Variable"] + e * dp["Variable"]}
-        answers.append(coupling.solve(moved, points, weights, answer))
-        served.append(answers[-1].geometry(points))
+        served.append(coupling.solve(moved, points, weights, answer).geometry(points))
+    coupling.solve(states, points, weights, answer)
     a2, b2, a1, b1 = served
     richardson = (4.0 * (a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps)) / 3.0
     spread = numpy.abs((a1 - b1) / (2 * eps) - (a2 - b2) / (4 * eps))
     size = numpy.max(numpy.abs(numpy.stack(served)), axis=0)
-    # The solves' own noise at this thread count: the base solved again from
-    # each differenced answer, its worst departure from the base's slots,
-    # which Richardson's combination carries times 1.5/eps (its four
-    # coefficients' magnitudes summed). Each solve lands on the discrete
-    # answer to its conditioning times round-off -- phi beside s = 0 to the
-    # quasineutrality root's stopping test -- differently from each start
-    # and at each thread count.
-    # And each rung's own: its state solved again from its partner on the
-    # same side (2 eps from eps, eps from 2 eps), as ContentResponse samples
-    # it, and from its mirror on the other side (MEASUREMENTS.md M-610).
-    base = answer.geometry(points)
-    noise = numpy.zeros(base.shape[0])
-    for start in answers:
-        again = coupling.solve(states, points, weights, start).geometry(points)
-        noise = numpy.maximum(noise, numpy.max(numpy.abs(again - base), axis=1))
-    for r, e in enumerate((2 * eps, -2 * eps, eps, -eps)):
-        moved = {"Variable": states["Variable"] + e * dp["Variable"]}
-        for start in (answers[(r + 2) % 4], answers[r ^ 1]):
-            again = coupling.solve(moved, points, weights, start).geometry(points)
-            noise = numpy.maximum(noise, numpy.max(numpy.abs(again - served[r]), axis=1))
-    coupling.solve(states, points, weights, answer)
-    over = []
-    worst = []
+    rounding = 16 * numpy.finfo(float).eps * size / eps
+    noise = noise_bound(served, answer.geometry(points), eps)
+    over, worst, unresolved = [], [], []
     for k, name in enumerate(coupling.slot_names()):
         scale = numpy.max(numpy.abs(exact[k]))
         if scale == 0.0:
             continue
-        miss = numpy.max(numpy.abs(richardson[k] - exact[k]))
-        guard = max(16 * numpy.finfo(float).eps * numpy.max(size[k]) / eps, numpy.max(spread[k]),
-                    1.5 * noise[k] / eps)
-        worst.append((miss / scale, name, guard / scale))
-        if miss > TARGET * scale + guard:
-            over.append(f"{name} {miss / scale:.3e} (guard {guard / scale:.3e})")
+        miss = numpy.abs(richardson[k] - exact[k])
+        bound = TARGET * scale + 4.0 / 3.0 * spread[k] + rounding[k] + noise[k]
+        resolved = numpy.max(noise[k]) <= TARGET * scale
+        if not resolved:
+            unresolved.append(f"{name} {numpy.max(noise[k]) / scale:.1e}")
+        j = int(numpy.argmax(miss - bound))
+        worst.append((numpy.max(miss / bound), name, numpy.max(miss) / scale))
+        if miss[j] > bound[j]:
+            what = "resolved, held to the target" if resolved else "not resolvable at this step, held within its noise bound"
+            over.append(f"{name} ({what}) at line {j}: {miss[j] / scale:.3e} of its scale, bound {bound[j] / scale:.3e}")
     worst.sort(reverse=True)
-    print("  G' dp against the solves differenced, the worst slots:",
-          ", ".join(f"{n} {m:.2e} (guard {g:.1e})" for m, n, g in worst[:10]))
-    assert not over, "over MEQ's target beside the guard: " + ", ".join(over)
+    print("  G' dp against the solves differenced, the slots nearest their bounds (miss over bound; the worst "
+          "miss of its scale):", ", ".join(f"{n} {r:.2f} ({m:.1e})" for r, n, m in worst[:10]))
+    print(f"  not resolvable by differencing at eps = {eps} (the noise bound, of each slot's scale):",
+          ", ".join(unresolved) if unresolved else "none")
+    assert not over, "G' dp is not the solves differenced: " + "; ".join(over)
 
 
 def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
@@ -721,7 +754,9 @@ def test_r_midplane_is_the_gauges_crossing(coupled):
     where phi = 0 and n_hat are taken: Snapshot.lines()' R_crossing, which is
     content_lines' 'crossing' (the source's own crossing table) to the bit,
     on the physics lines and the values-only lines alike. The old key
-    dR_midplane_dpsi is refused by name, saying what it is now."""
+    dR_midplane_dpsi is refused by name, saying what it is now, and so is
+    R_midplane, which is R_mid: the line's own midplane radius, the
+    _surfaces.nc's column."""
     coupling, states, points, weights, answer, here = coupled
     snapshot = answer.snapshot
     row = {name: k for k, name in enumerate(coupling.slot_names())}
@@ -734,10 +769,12 @@ def test_r_midplane_is_the_gauges_crossing(coupled):
     # Not the line's own midplane radius: the two differ by the gauge's
     # interpolation and the band's discretisation.
     lines = snapshot.lines()
-    gap = numpy.max(numpy.abs(lines["R_crossing"] - lines["R_midplane"]) / lines["R_midplane"])
+    gap = numpy.max(numpy.abs(lines["R_crossing"] - lines["R_mid"]) / lines["R_mid"])
     print(f"  R_midplane (the gauge's crossing) against R_mid (the s = 0 node): {gap:.3e} relative at worst")
     with pytest.raises(KeyError, match="dR_mid_dpsi.*R_crossing"):
         lines["dR_midplane_dpsi"]
+    with pytest.raises(KeyError, match="'R_midplane' is now 'R_mid'.*R_crossing"):
+        lines["R_midplane"]
 
 
 def test_dr_midplane_dx_is_the_lines_differenced(coupled):
@@ -771,7 +808,7 @@ def test_the_densities_are_boltzmann_from_r_midplane(coupled):
         miss = numpy.abs(ratio / numpy.exp(a) - 1.0)
         # exp's relative rounding is |A|'s: each term's own, the subtraction's.
         bound = 64.0 * eps * (1.0 + numpy.abs(centrifugal) + numpy.abs(electric))
-        mid = m * omega**2 * 0.5 * (R**2 - lines["R_midplane"][:, None] ** 2) / t - electric
+        mid = m * omega**2 * 0.5 * (R**2 - lines["R_mid"][:, None] ** 2) / t - electric
         wrong = numpy.max(numpy.abs(ratio / numpy.exp(mid) - 1.0))
         print(f"  {name}: n_j/n_hat against exp A misses by {numpy.max(miss):.3e} (bound "
               f"{numpy.max(bound):.3e}); with R_mid as R0, by {wrong:.3e}")
