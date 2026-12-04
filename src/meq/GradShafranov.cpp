@@ -14465,6 +14465,11 @@ namespace
 		initialStateExact = true;
 	}
 
+	void GradShafranovSolver::setInitialStateHeld()
+	{
+		initialStateHeld = true;
+	}
+
 	mfem::Vector const &GradShafranovSolver::state() const
 	{
 		solution.HostRead();
@@ -25921,15 +25926,17 @@ namespace
 			 * run stops at: RotatingMirror's differenced-column vacuum gauge
 			 * stopped one step earlier than with the two reads.
 			 */
-			bool const stopping = norm <= phaseTarget || roundOffMet( norm );
+			// A HELD START IS THE ANSWER (setInitialStateHeld()): no step.
+			bool const held = stateHeldThisSolve && iteration == 0;
+			bool const stopping = norm <= phaseTarget || roundOffMet( norm ) || held;
 			if ( ask( StepRecord::Site::Head, norm ) )
 				borderStepHistory.back().handedOff = true;
 			if ( stopping )
 			{
 				bool const requested = norm <= phaseTarget;
-				if ( requested || roundOffMet( norm ) )
+				if ( requested || roundOffMet( norm ) || held )
 				{
-					stoppedAtRoundOff = !requested;
+					stoppedAtRoundOff = !requested && !held;
 					// The knots satisfy their rows, but a fold BETWEEN them would
 					// give a surface two crossings: the precondition, asked of the
 					// answer as the knots' start asks it of the starting iterate.
@@ -29287,10 +29294,15 @@ namespace
 			// and the second of those is the one Newton starts from.
 			stateGivenThisSolve = initialStateGiven;
 			stateExactThisSolve = initialStateGiven && initialStateExact;
+			stateHeldThisSolve = initialStateGiven && initialStateHeld;
 			initialStateGiven = false;
 			initialStateExact = false;
+			initialStateHeld = false;
 		}
 
+		if ( stateHeldThisSolve && !( normalisedSource || exteriorCoupling || cutPlasmaEdgeSolve() ) )
+			throw std::logic_error( "meq::GradShafranovSolver::solve: a held start (setInitialStateHeld()) is "
+			                        "the bordered solve's, and this one is not bordered" );
 		if ( normalisedSource || exteriorCoupling || cutPlasmaEdgeSolve() )
 		{
 			solveWithNormalisation();

@@ -168,6 +168,13 @@ namespace meq
 		/// reject a crawling answer anyway -- meq.manta's continuation --
 		/// stops the resolve at the crawl rather than waiting it out.
 		int stallLimit = 0;
+
+		/// HOLD THE WARM SNAPSHOT, NOT SOLVE FROM IT (meq::Run::hold()): the
+		/// resolve reinstates the warm snapshot as the run's state, with no
+		/// Newton step, these inputs being the ones it answers (its
+		/// inputFingerprint); refused otherwise, and refused without a warm
+		/// snapshot.
+		bool hold = false;
 	};
 }
 

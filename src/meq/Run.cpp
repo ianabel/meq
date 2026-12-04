@@ -1115,6 +1115,9 @@ struct meq::Run::Impl
 	/// it has completed.
 	std::uint64_t const sessionId = nextSessionId();
 	std::uint64_t sequence = 0;
+	/// The highest sequence this run has issued: a resolve's answer takes the
+	/// next, so no two states share one, a hold's reinstated one included.
+	std::uint64_t issuedSequence = 0;
 	/// What Run::snapshot() returns, until the next successful resolve.
 	std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
 	/// While a resolve solves: the state its first solver starts at, psi_h
@@ -1125,6 +1128,9 @@ struct meq::Run::Impl
 	/// While a resolve solves: its SessionInput::stallLimit, which a box's
 	/// solver takes (makeSolver()); zero otherwise.
 	int sessionStallLimit = 0;
+	/// While a resolve solves: its SessionInput::hold, which seedFromSession()
+	/// hands the solver as a held start.
+	bool sessionHold = false;
 	meq::GradShafranovSolver const *cacheDonor = nullptr;
 	/*
 	 * THE SPARE SOLVER: the solver of the state before the current one, kept
@@ -1720,7 +1726,10 @@ int meq::Run::solve()
 	int const code = runPhase( [ this ]() { return impl->solve(); } );
 	stage = code == Solved ? Stage::Solved : Stage::Failed;
 	if ( code == Solved )
+	{
 		impl->sequence = 1;
+		impl->issuedSequence = 1;
+	}
 	return code;
 }
 
@@ -1754,6 +1763,9 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 	// (M-480), so a change of any size registers.
 	if ( !sessionWarm->inputFingerprint.empty() && sessionWarm->inputFingerprint == inputDigest )
 		solverIn.setInitialStateExact();
+	// A HOLD: the warm snapshot is the answer, taken without a step.
+	if ( sessionHold )
+		solverIn.setInitialStateHeld();
 	if ( sessionWarm->psiBoundaryIsUnknown )
 		solverIn.setBoundaryFluxInitial( sessionWarm->psiBoundary );
 	// A box's inner label at the warm state's, exactly, as psi_bnd: not
@@ -2089,6 +2101,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			impl.sessionWarm.reset();
 			impl.sessionGuess.reset();
 			impl.sessionStallLimit = 0;
+			impl.sessionHold = false;
 			impl.cacheDonor = nullptr;
 			if ( !committed )
 				saved.swapWith( impl );
@@ -2198,6 +2211,18 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		return ConfigurationError;
 	}
 	sessionStallLimit = input.stallLimit;
+	/*
+	 * A HOLD REINSTATES ITS SNAPSHOT AT THE INPUTS IT ANSWERS, OR NOTHING: a
+	 * state taken as the answer to other inputs would be served as theirs.
+	 */
+	if ( input.hold
+	     && ( !warm || warm->inputFingerprint.empty() || warm->inputFingerprint != inputDigest ) )
+	{
+		std::fprintf( stderr, "MEQ: a hold reinstates a snapshot at the inputs it was solved at: %s\n",
+		              warm ? "these inputs are not the ones it answers" : "no snapshot was named" );
+		return ConfigurationError;
+	}
+	sessionHold = input.hold;
 	cacheDonor = transaction.saved.solver.get();
 	if ( solverReusable() )
 		reusable = std::move( spareSolver );
@@ -2239,7 +2264,28 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	                             transaction.saved.plasmaSource,
 	                             transaction.saved.toroidalDriven };
 	reusable.reset();
-	++sequence;
+	/*
+	 * A HOLD IS ITS SNAPSHOT: the state, the labels and the gauge's knots
+	 * the bits it holds, checked here, and the run's snapshot that very
+	 * object, under its own sequence, so a caller comparing sequences sees
+	 * the state it asked for and its extraction is not done twice.
+	 */
+	if ( sessionHold )
+	{
+		mfem::Vector const &held = solver->state();
+		bool const same = solver->newtonIterations() == 0
+		                  && static_cast<std::size_t>( held.Size() ) == start->state.size()
+		                  && std::equal( held.HostRead(), held.HostRead() + held.Size(), start->state.begin() )
+		                  && solver->midplaneGaugeCrossings() == start->midplaneGaugeCrossings
+		                  && solver->psiBoundary() == start->psiBoundary
+		                  && ( !start->hasPsiInner || solver->psiAxis() == start->psiInner );
+		if ( !same )
+			throw std::logic_error( "meq::Run::resolve(): a held snapshot did not come back to the bit" );
+		sequence = start->sequence;
+		currentSnapshot = start;
+	}
+	else
+		sequence = ++issuedSequence;
 	transaction.committed = true;
 	return nextPhase;
 }
@@ -2266,6 +2312,7 @@ namespace
 		out.bandProfiles = input.bandProfiles;
 		out.angularMomentum = input.angularMomentum;
 		out.stallLimit = input.stallLimit;
+		out.hold = input.hold;
 		auto state = [ & ]( std::string const &slot, meq::BandProfile const &table )
 		{
 			if ( table.x.empty() || !refusal.empty() )
@@ -2352,6 +2399,12 @@ namespace
 			return {};
 		return out;
 	}
+}
+
+void meq::Run::releaseSpareSolver()
+{
+	impl->spareSolver.reset();
+	impl->spareSources = {};
 }
 
 int meq::Run::resolve( SessionInput const &given,
