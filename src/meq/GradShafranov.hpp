@@ -6281,6 +6281,40 @@ namespace meq
 			/// setTraceSolverReproducible().
 			int traceSolverReproducible() const;
 
+			/// setTraceSolverThreads()'s default: the run's OpenMP budget.
+			static constexpr int traceThreadsFromOpenMP = -1;
+
+			/**
+			 * MKL'S THREADS FOR PARDISO'S OWN CALLS -- the trace factorisation,
+			 * its solves and the column-by-column reproducible solve -- set for
+			 * the calling thread around each call alone, and the previous
+			 * setting put back after (MKL_Set_Num_Threads_Local()). Every
+			 * other MKL call in the process keeps the count it inherits.
+			 *
+			 * traceThreadsFromOpenMP, the default, is omp_get_max_threads() at
+			 * the call, 1 inside an active parallel region; 0 is MKL's
+			 * inherited count (MKL_NUM_THREADS); N > 0 is N. With MKL at 1
+			 * elsewhere, as ctest and MaNTA's scripts set it, the default gives
+			 * PARDISO the threads MKL_NUM_THREADS = OMP_NUM_THREADS would, and
+			 * the same bits, while the serial element loop's dense LU, which
+			 * is 40 times slower on threaded MKL (CLAUDE.md, Traps), stays at
+			 * one (MEASUREMENTS.md M-618, M-620). The threads change the last
+			 * bits of a threaded factorisation, run to run as well as count to
+			 * count; setTraceSolverReproducible() makes them one answer, and
+			 * its N stands at any count set here. PARDISO only; read by the
+			 * next trace solver built.
+			 *
+			 * @throws std::invalid_argument below traceThreadsFromOpenMP.
+			 */
+			void setTraceSolverThreads( int threads );
+
+			/// setTraceSolverThreads().
+			int traceSolverThreads() const;
+
+			/// Whether this build's MKL layer is a threaded one, so that
+			/// setTraceSolverThreads() has a count to set (MEQ_MKL_THREADED).
+			static bool traceSolverThreadsSettable();
+
 			/// Whether this build can honour a given choice. Lets a caller offer
 			/// only what is there instead of catching to find out.
 			static bool traceSolverAvailable( TraceSolver choice );
@@ -8961,6 +8995,11 @@ namespace meq
 				long traceFactorNonzeros = 0;
 				long traceFactorMflops = 0;
 
+				/// The threads MKL ran the last trace factorisation at, as MKL
+				/// reported them inside setTraceSolverThreads()'s scope; 0
+				/// under any other trace solver and on the unwrapped paths.
+				int traceThreads = 0;
+
 				/// The remainder leg, which is never negative in practice but is
 				/// clamped so that a caller printing shares cannot get a negative
 				/// one out of clock noise on a solve that did almost nothing.
@@ -9071,6 +9110,8 @@ namespace meq
 					tracePerturbedPivots += other.tracePerturbedPivots;
 					traceFactorNonzeros = std::max( traceFactorNonzeros, other.traceFactorNonzeros );
 					traceFactorMflops = std::max( traceFactorMflops, other.traceFactorMflops );
+					if ( other.traceThreads > 0 )
+						traceThreads = other.traceThreads;
 					++solves;
 				}
 
@@ -9836,6 +9877,8 @@ namespace meq
 			/// setTraceRefinementCap().
 			int traceRefinementCapValue = 0;
 			int traceSolverReproducibleValue = 0;
+			/// setTraceSolverThreads().
+			int traceSolverThreadsValue = traceThreadsFromOpenMP;
 
 			/// setBorderFolding(). On in both formats: one algorithm.
 			bool borderFoldingWanted = true;

@@ -36,6 +36,7 @@
 #include "meq/Profiles.hpp"
 #include "meq/Run.hpp"
 
+#include "ReproducibleTrace.hpp"
 #include "SourceTree.hpp"
 
 namespace meq::test::session
@@ -530,6 +531,15 @@ namespace meq::test::session
 		options.meshReady = true;
 		options.version = "session";
 		options.mirrorDecisions.lines = bandKnots( knots );
+		return options;
+	}
+
+	/// @a options in PARDISO's reproducible mode at the suite's N
+	/// (ReproducibleTrace.hpp), for a case that compares two separate solves
+	/// to the bit.
+	inline meq::RunOptions reproducible( meq::RunOptions options )
+	{
+		options.traceSolverReproducible = meq::tests::reproducibleTraceThreads;
 		return options;
 	}
 

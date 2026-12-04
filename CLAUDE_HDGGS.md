@@ -1717,8 +1717,8 @@ in-process sweep would measure the first setting five times.
 
 | | drives |
 |---|---|
-| `OMP_NUM_THREADS` | `DarcyHybridization`'s threaded element assembly |
-| `MKL_NUM_THREADS` | UMFPACK's BLAS, PARDISO's internals, **and MFEM's element-local dense LU** |
+| `OMP_NUM_THREADS` | `DarcyHybridization`'s threaded element assembly, and PARDISO's own calls (`[solver] TraceSolverThreads`, default `"openmp"`, M-620) |
+| `MKL_NUM_THREADS` | UMFPACK's BLAS, every other MKL call, PARDISO only under `TraceSolverThreads = 0`, **and MFEM's element-local dense LU** |
 
 That third entry is the surprise, and it is why the axes must be separated: swept
 together, the `k = 3` assembly blow-up swamps every other column. Full account
@@ -1870,8 +1870,11 @@ more).
 
 **AND THOSE THREADS ARE SPENDABLE: THREADED ASSEMBLY UNLOCKS THEM.**
 `MKL_NUM_THREADS` is process-wide, and the setting that makes PARDISO fast would
-make the serial element loop's dense work slower at `k = 3`; no
-`mkl_set_num_threads_local()` around the trace solve is needed, because:
+make the serial element loop's dense work slower at `k = 3`. PARDISO's own calls
+take the OpenMP budget for the calling thread alone
+(`MKL_Set_Num_Threads_Local()`, `[solver] TraceSolverThreads`, M-620), so a run
+keeps `MKL_NUM_THREADS=1` and the trace solve still threads. Raising
+`MKL_NUM_THREADS` as well is safe under threaded assembly, because:
 
 **MKL SUPPRESSES ITS OWN THREADING INSIDE AN ACTIVE OpenMP REGION.** Once the
 element loop is itself such a region, the element-local dense work is *nested*,
@@ -1881,8 +1884,8 @@ still takes all of them. Measured on a whole nonlinear solve, `k = 3, n = 16`,
 `OMP_NUM_THREADS=8`:
 
 **1285x between the two modes at `MKL=8`.** The recipe is therefore
-`AssemblyMode::Threaded` + `TraceSolver::Pardiso` + `OMP_NUM_THREADS` and
-`MKL_NUM_THREADS` set to the **same** value above one. What PARDISO's threads
+`AssemblyMode::Threaded` + `TraceSolver::Pardiso` + `OMP_NUM_THREADS` above one,
+PARDISO taking the same count by default. What PARDISO's threads
 themselves add on top is modest — 0.1313 s to 0.1163 s at `k = 2, n = 24`, about
 **1.13x** — so the threading win is overwhelmingly the assembly and PARDISO is
 the part that makes it *safe* to ask for MKL threads at all.

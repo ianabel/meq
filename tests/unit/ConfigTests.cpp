@@ -1096,23 +1096,28 @@ BOOST_AUTO_TEST_CASE( the_two_performance_keys_parse_and_default_to_the_measured
 
 /*
  * PARDISO'S REPRODUCIBLE MODE: off by default, a fixed N > 0 when asked, a
- * negative N refused. And the key it replaced, which held PARDISO to a
- * thread count of its own, refused BY NAME, so an old file is told what
- * replaced it rather than that the key is unknown.
+ * negative N refused. ITS THREADS, TraceSolverThreads: "openmp" by default
+ * (-1, the run's OpenMP budget), 0 for MKL's inherited count, or N; a
+ * negative count or another word refused, pointing at the reproducible mode.
  */
-BOOST_AUTO_TEST_CASE( the_trace_solvers_reproducible_mode_is_off_by_default_and_replaces_its_thread_count )
+BOOST_AUTO_TEST_CASE( the_trace_solvers_reproducible_mode_is_off_and_its_threads_are_the_openmp_budget_by_default )
 {
 	BOOST_TEST( parse( minimal() ).getSolver().traceSolverReproducible == 0 );
 	BOOST_TEST( parse( minimal() + "\n[solver]\nTraceSolverReproducible = 8\n" )
 	                .getSolver().traceSolverReproducible == 8 );
 	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverReproducible = -1\n" ), ConfigError,
 		[]( ConfigError const & e ) { return e.getKey() == "solver.TraceSolverReproducible"; } );
-	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverThreads = 1\n" ), ConfigError,
-		[]( ConfigError const & e )
-		{
-			return e.getKey() == "solver.TraceSolverThreads"
-			       && std::string( e.what() ).find( "TraceSolverReproducible" ) != std::string::npos;
-		} );
+
+	BOOST_TEST( parse( minimal() ).getSolver().traceSolverThreads == -1 );
+	BOOST_TEST( parse( minimal() + "\n[solver]\nTraceSolverThreads = \"openmp\"\n" )
+	                .getSolver().traceSolverThreads == -1 );
+	BOOST_TEST( parse( minimal() + "\n[solver]\nTraceSolverThreads = 0\n" ).getSolver().traceSolverThreads == 0 );
+	BOOST_TEST( parse( minimal() + "\n[solver]\nTraceSolverThreads = 4\n" ).getSolver().traceSolverThreads == 4 );
+	for ( std::string const bad : { "-1", "\"auto\"", "2.5" } )
+		BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverThreads = " + bad + "\n" ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "solver.TraceSolverThreads"; } );
+	BOOST_CHECK_EXCEPTION( parse( minimal() + "\n[solver]\nTraceSolverThreads = \"auto\"\n" ), ConfigError,
+		[]( ConfigError const & e ) { return std::string( e.what() ).find( "TraceSolverReproducible" ) != std::string::npos; } );
 }
 
 // ---------------------------------------------------------------------------

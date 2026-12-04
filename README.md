@@ -191,7 +191,8 @@ factorises a great many *small* dense matrices, and above a block size that
 depends on your BLAS each of those calls pays for a thread fork and a barrier
 that dwarfs the arithmetic — measured here, the effect was dramatic and grew
 rapidly with polynomial degree. Every registered test sets the variable for
-itself; a direct invocation does not.
+itself; a direct invocation does not. The trace solver keeps its threads: PARDISO's
+own calls take the run's OpenMP threads (`[solver] TraceSolverThreads`).
 
 ## Testing
 

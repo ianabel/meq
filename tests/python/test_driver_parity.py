@@ -26,7 +26,8 @@ import meq
 import netCDF4
 import pytest
 
-from harness import (DRIVER, EXAMPLES, FIXTURES, SOURCE, compare, fresh, run_binary, run_module)
+from harness import (DRIVER, EXAMPLES, FIXTURES, REPRODUCIBLE, REPRODUCIBLE_ARG, SOURCE, compare, fresh,
+                     run_binary, run_module)
 
 # ---- the binary and the module, file for file ----------------------------------
 
@@ -46,7 +47,9 @@ def test_the_module_writes_what_meq_writes(name, generated):
     binary_dir = fresh(f"{name}/meq")
     module_dir = fresh(f"{name}/module")
 
-    assert run_binary(toml, binary_dir, wrapper=generated) == 0, \
+    # Both in PARDISO's reproducible mode: threaded, its bits move from run to
+    # run, and the two files are compared to the bit (harness.REPRODUCIBLE).
+    assert run_binary(toml, binary_dir, wrapper=generated, reproducible=True) == 0, \
         f"meq did not solve {name}; its report is {binary_dir / 'report.txt'}"
 
     if generated:
@@ -56,7 +59,7 @@ def test_the_module_writes_what_meq_writes(name, generated):
             if made.suffix in (".msh", ".meq-mesh"):
                 shutil.copy2(made, module_dir / made.name)
 
-    met = run_module(module_dir, f"meq.Equilibrium({str(toml)!r}, mesh_ready={generated})")
+    met = run_module(module_dir, f"meq.Equilibrium({str(toml)!r}, mesh_ready={generated}, {REPRODUCIBLE_ARG})")
     assert met is True
     compare(binary_dir, module_dir, name)
 
@@ -70,12 +73,12 @@ def test_a_dict_is_the_file_it_was_read_from():
     toml = EXAMPLES / "mhd-rectangle.toml"
     binary_dir = fresh("from_dict/meq")
     module_dir = fresh("from_dict/module")
-    assert run_binary(toml, binary_dir) == 0
+    assert run_binary(toml, binary_dir, reproducible=True) == 0
 
     tables = tomllib.loads(toml.read_text())
     run_module(module_dir,
                f"meq.Equilibrium.from_dict(__import__('tomllib').loads(open({str(toml)!r}).read()), "
-               f"base_dir={str(EXAMPLES)!r}, name={str(toml)!r})")
+               f"base_dir={str(EXAMPLES)!r}, name={str(toml)!r}, {REPRODUCIBLE_ARG})")
     compare(binary_dir, module_dir, "mhd-rectangle", skip={"input_toml"})
 
     with netCDF4.Dataset(module_dir / "mhd-rectangle.nc") as written:
@@ -187,7 +190,7 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     module_dir = fresh("anisotropic/module")
     here_dir = fresh("anisotropic/here")
     toml = anisotropic_mirror(binary_dir)
-    assert run_binary(toml, binary_dir, wrapper=True) == 0, \
+    assert run_binary(toml, binary_dir, wrapper=True, reproducible=True) == 0, \
         f"meq did not solve the anisotropic mirror; its report is {binary_dir / 'report.txt'}"
     for made in binary_dir.iterdir():
         if made.suffix in (".msh", ".meq-mesh"):
@@ -198,7 +201,7 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     # file-for-file cases run it.
     run_module(module_dir,
                f"meq.Equilibrium.from_dict(__import__('tomllib').loads(open({str(toml)!r}).read()), "
-               f"base_dir={str(binary_dir)!r}, name={str(toml)!r}, mesh_ready=True)")
+               f"base_dir={str(binary_dir)!r}, name={str(toml)!r}, mesh_ready=True, {REPRODUCIBLE_ARG})")
     compare(binary_dir, module_dir, "mirror-rotating", skip={"input_toml"})
 
     # at(), in this process: a field-level check, not a bit-level one.
@@ -363,11 +366,11 @@ def test_numpy_after_meq_changes_nothing(name):
     toml = EXAMPLES / f"{name}.toml"
     binary_dir = fresh(f"beside-numpy/{name}/meq")
     module_dir = fresh(f"beside-numpy/{name}/module")
-    assert run_binary(toml, binary_dir) == 0
+    assert run_binary(toml, binary_dir, reproducible=True) == 0
     previous = os.getcwd()
     os.chdir(module_dir)
     try:
-        eq = meq.Equilibrium(str(toml))
+        eq = meq.Equilibrium(str(toml), trace_solver_reproducible=REPRODUCIBLE)
         eq.solve()
         assert eq.write() is True
     finally:

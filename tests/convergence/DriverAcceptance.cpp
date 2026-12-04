@@ -3,6 +3,7 @@
 
 #include "mfem.hpp"
 
+#include "ReproducibleTrace.hpp"
 #include "RoundOffFloor.hpp"
 #include "SourceTree.hpp"
 #include "VtuReader.hpp"
@@ -99,13 +100,24 @@ namespace
 	/// files from it, is OutputConversion's to assert.
 	char const *const formats = " --gf --vtk";
 
-	int run( std::string const &configFile )
+	/// The driver's flag for PARDISO's reproducible mode at the suite's N, for
+	/// runs a case compares with another to the bit or to the printed digit:
+	/// threaded, PARDISO's bits move from run to run (ReproducibleTrace.hpp,
+	/// M-620).
+	std::string reproducibleFlag()
+	{
+		return " --trace-solver-reproducible " + std::to_string( meq::tests::reproducibleTraceThreads );
+	}
+
+	int run( std::string const &configFile, bool reproducible = false )
 	{
 		// MKL_NUM_THREADS=1 is inherited from the ctest environment, which
 		// CMake sets for exactly the reason the other convergence tests record.
 		// MKL_THREADING_LAYER is deliberately not set anywhere any more; see
-		// tests/CMakeLists.txt.
+		// tests/CMakeLists.txt. PARDISO's own calls take the OpenMP threads
+		// whatever it says ([solver] TraceSolverThreads).
 		std::string const command = std::string( driver() ) + formats + " " + configFile
+		                            + ( reproducible ? reproducibleFlag() : std::string() )
 		                            + " > /dev/null 2>&1";
 		int const status = std::system( command.c_str() );
 		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
@@ -2101,8 +2113,8 @@ BOOST_AUTO_TEST_CASE( theDriverAddsTheCoilsToF )
 	BOOST_TEST_REQUIRE( write( "driver-acceptance-zerocoil.toml", zeroed, "zerocoil" ) );
 	BOOST_TEST_REQUIRE( write( "driver-acceptance-nocoil.toml", stripped, "nocoil" ) );
 
-	BOOST_TEST_REQUIRE( run( "driver-acceptance-zerocoil.toml" ) == 0 );
-	BOOST_TEST_REQUIRE( run( "driver-acceptance-nocoil.toml" ) == 0 );
+	BOOST_TEST_REQUIRE( run( "driver-acceptance-zerocoil.toml", true ) == 0 );
+	BOOST_TEST_REQUIRE( run( "driver-acceptance-nocoil.toml", true ) == 0 );
 
 	mfem::Mesh zeroMesh( "zerocoil.mesh", 1, 1 );
 	mfem::Mesh noMesh( "nocoil.mesh", 1, 1 );
@@ -3881,8 +3893,10 @@ namespace
 				<< replaceAll( adaptiveLimitedTokamak(), "Prefix = \"limited-tokamak\"",
 				               "Prefix = \"" + name + "\"" );
 			DriverRun made;
-			made.text =
-				driverLog( std::string( driver() ) + " " + name + ".toml", made.status );
+			// Reproducible: theProfileScaleCrossesEachAdaptiveCycle compares
+			// another run with this one to the printed digit.
+			made.text = driverLog( std::string( driver() ) + " " + name + ".toml" + reproducibleFlag(),
+			                       made.status );
 			return made;
 		}();
 		return outcome;
@@ -3979,8 +3993,8 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesEachAdaptiveCycle )
 		}
 		std::ofstream( name + ".toml" ) << text;
 		int status = -1;
-		std::string const log = driverLog( std::string( driver() ) + " " + name + ".toml",
-		                                   status );
+		std::string const log = driverLog( std::string( driver() ) + " " + name + ".toml"
+		                                   + reproducibleFlag(), status );
 		BOOST_TEST_REQUIRE( status == 0, name << " exited " << status << ":\n" << log );
 		return log;
 	};
@@ -4070,8 +4084,8 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesThePicardPreStage )
 		// The wrapper: the file carries [mesh.generate], and both runs share
 		// the mesh it makes.
 		int status = -1;
-		std::string const log = driverLog( std::string( wrapper() ) + " " + name + ".toml",
-		                                   status );
+		std::string const log = driverLog( std::string( wrapper() ) + " " + name + ".toml"
+		                                   + reproducibleFlag(), status );
 		BOOST_TEST_REQUIRE( status == 0, name << " exited " << status << ":\n" << log );
 		return log;
 	};
@@ -6255,7 +6269,8 @@ BOOST_AUTO_TEST_CASE( theHostsDefaultTauFollowsTheReaction )
 		text = replaceAll( text, "Prefix = \"limited-tokamak\"", "Prefix = \"" + name + "\"" );
 		std::ofstream( name + ".toml" ) << text;
 		Outcome out;
-		out.text = driverLog( std::string( driver() ) + " " + name + ".toml " + extra, out.status );
+		out.text = driverLog( std::string( driver() ) + " " + name + ".toml " + extra + reproducibleFlag(),
+		                      out.status );
 		out.psiAxis = summaryPsiAxis( out.text );
 		out.following = out.text.find( "MEQ: tau follows the reaction" ) != std::string::npos;
 		out.saidDefault = out.text.find( "the host's default" ) != std::string::npos;

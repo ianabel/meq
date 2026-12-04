@@ -90,6 +90,7 @@
 
 #include "mfem.hpp"
 
+#include "ReproducibleTrace.hpp"
 #include "RoundOffFloor.hpp"
 
 #include "meq/Coils.hpp"
@@ -1649,6 +1650,10 @@ BOOST_AUTO_TEST_CASE( theFillDoesNotMoveASingleLobeAnswer )
 			solver.setBoundaryData( zero );
 			solver.setExtension( *d.path, d.gammaHMarker );
 			solver.setExteriorCoupling( dtn );
+			// The two connectivities compared to the bit: PARDISO's
+			// reproducible mode, since threaded its bits move from run to run
+			// (ReproducibleTrace.hpp).
+			solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver.solve();
 
 			Result out;

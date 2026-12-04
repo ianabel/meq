@@ -22,6 +22,14 @@ DRIVER = os.environ["MEQ_DRIVER_PATH"]
 WRAPPER = os.environ["MEQ_RUN_PATH"]
 WORK = pathlib.Path.cwd()
 
+# PARDISO'S REPRODUCIBLE MODE AT THE SUITE'S N (tests/convergence/
+# ReproducibleTrace.hpp): threaded, PARDISO's bits move with the thread count
+# and from run to run at a fixed count, so a case that compares two separate
+# solves to the bit runs both with it -- meq's --trace-solver-reproducible,
+# the module's trace_solver_reproducible (MEASUREMENTS.md M-620).
+REPRODUCIBLE = 8
+REPRODUCIBLE_ARG = f"trace_solver_reproducible={REPRODUCIBLE}"
+
 # THE ATTRIBUTES THAT MAY DIFFER, and why each may. meq_version: the binary and
 # the module are linked separately and each stamps its own commit, which is
 # the same commit with or without "-dirty" and nothing else.
@@ -36,9 +44,12 @@ def fresh(name):
     return path
 
 
-def run_binary(toml, where, wrapper=False):
-    """`meq toml` (or `meq-run toml`) in `where`, and its exit code."""
+def run_binary(toml, where, wrapper=False, reproducible=False):
+    """`meq toml` (or `meq-run toml`) in `where`, and its exit code; with
+    `reproducible`, in PARDISO's reproducible mode at the suite's N."""
     command = [WRAPPER if wrapper else DRIVER, str(toml)]
+    if reproducible:
+        command += ["--trace-solver-reproducible", str(REPRODUCIBLE)]
     done = subprocess.run(command, cwd=where, capture_output=True, text=True)
     (where / "report.txt").write_text(done.stdout + done.stderr)
     return done.returncode

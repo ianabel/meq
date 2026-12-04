@@ -59,6 +59,8 @@
 #include "meq/Sampler.hpp"
 #include "meq/LevelSet.hpp"
 
+#include "convergence/ReproducibleTrace.hpp"
+
 namespace
 {
 	// A vacuum: no plasma current anywhere. The whole right-hand side of the
@@ -2047,6 +2049,9 @@ BOOST_AUTO_TEST_CASE( theConductorCacheSurvivesAFileBitForBit )
 	first.setSource( source );
 	first.setBoundaryData( physicalDatum );
 	first.setConductorField( conductors );
+	// Two solves compared to the bit: PARDISO's reproducible mode, since
+	// threaded its bits move from run to run (ReproducibleTrace.hpp).
+	first.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	first.solve();
 
 	meq::ConductorCache const built = first.conductorCacheSnapshot();
@@ -2093,6 +2098,7 @@ BOOST_AUTO_TEST_CASE( theConductorCacheSurvivesAFileBitForBit )
 	second.setSource( source );
 	second.setBoundaryData( physicalDatum );
 	second.setConductorField( conductors );
+	second.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 
 	std::string reason;
 	BOOST_TEST_REQUIRE( second.adoptConductorCache( *loaded, reason ),

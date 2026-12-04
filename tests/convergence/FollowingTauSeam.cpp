@@ -33,6 +33,7 @@
 #include "meq/SourceView.hpp"
 
 #include "convergence/RoundOffFloor.hpp"
+#include "convergence/ReproducibleTrace.hpp"
 
 #include "mfem.hpp"
 
@@ -111,6 +112,9 @@ namespace
 		source.setPlasmaSupport( true );
 
 		GradShafranovSolver solver( mesh, 2 );
+		// Two solves compared step by step: PARDISO's reproducible mode,
+		// since threaded its bits move from run to run (ReproducibleTrace.hpp).
+		solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		solver.setAssemblyMode( GradShafranovSolver::AssemblyMode::Batched );
 		solver.setFaceTauSeam( seam );
 		if ( theta > 0.0 )

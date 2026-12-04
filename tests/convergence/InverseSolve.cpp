@@ -57,6 +57,7 @@
 #include "RoundOffFloor.hpp"
 
 #include "SourceTree.hpp"
+#include "ReproducibleTrace.hpp"
 
 namespace
 {
@@ -906,13 +907,18 @@ namespace
 {
 	std::string const inverseFile = meq::test::sourcePath( "examples/machine-f-diiid-inverse.toml" );
 
-	/// Run the shipped wrapper, capturing everything it prints.
+	/// Run the shipped wrapper, capturing everything it prints, in PARDISO's
+	/// reproducible mode at the suite's N: the case below compares the run
+	/// with the library's to round-off, and threaded PARDISO's bits move from
+	/// run to run (ReproducibleTrace.hpp, M-620).
 	int runDriver( std::string const &file, std::string const &log )
 	{
 		// --gf: the case below reads the run's .mesh and _psi.gf back, and the
 		// driver writes only the .nc unless asked.
 		std::string const command = "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH )
-		                            + " " + file + " --gf > " + log + " 2>&1";
+		                            + " " + file + " --gf --trace-solver-reproducible "
+		                            + std::to_string( meq::tests::reproducibleTraceThreads )
+		                            + " > " + log + " 2>&1";
 		int const status = std::system( command.c_str() );
 		return WIFEXITED( status ) ? WEXITSTATUS( status ) : -1;
 	}
@@ -978,8 +984,10 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 	BOOST_TEST( printed.find( "sweeps and settled", at ) != std::string::npos,
 	            "the driver's support did not settle" );
 
-	// THE SAME FILE THROUGH THE LIBRARY, by the one translation the driver uses.
+	// THE SAME FILE THROUGH THE LIBRARY, by the one translation the driver
+	// uses, in the driver's reproducible mode.
 	Machine m = buildMachine( inverseFile );
+	m.solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	meq::poseInverse( *m.solver, m.coils, m.config->getCoils(),
 	                  m.config->getInverse() );
 	int librarySweeps = 0;

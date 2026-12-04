@@ -52,8 +52,18 @@
 #include <functional>
 #include <stdexcept>
 
-#if defined( MFEM_USE_OPENMP ) && defined( MFEM_THREAD_SAFE )
+#if defined( MFEM_USE_OPENMP ) && defined( MFEM_THREAD_SAFE ) || defined( _OPENMP )
 #include <omp.h>
+#endif
+
+#if defined( MFEM_USE_MKL_PARDISO ) && defined( MEQ_MKL_THREADED )
+extern "C"
+{
+	// mkl_service.h's C entry points: the calling thread's own count, and
+	// the count MKL would run at on it.
+	int MKL_Set_Num_Threads_Local( int );   // NOLINT(readability-identifier-naming): MKL's name
+	int MKL_Get_Max_Threads( void );        // NOLINT(readability-identifier-naming): MKL's name
+}
 #endif
 
 // MEQ_OMP(), and the three hazards it does not excuse. One place, so the
@@ -414,6 +424,108 @@ namespace
 
 #ifdef MFEM_USE_MKL_PARDISO
 	/*
+	 * PARDISO ON THE RUN'S OPENMP THREADS FOR ITS OWN CALLS ALONE
+	 * (setTraceSolverThreads(), MEASUREMENTS.md M-618 and M-620).
+	 *
+	 * A run inherits MKL_NUM_THREADS, which ctest and MaNTA's scripts set to 1
+	 * so that MFEM's element-local dense LU never meets threaded MKL outside
+	 * an OpenMP region (CLAUDE.md, Traps: 40 times slower at k = 3). That pin
+	 * also held the trace factorisation and its backsolves to one core. So
+	 * each of PARDISO's own calls -- SetOperator(), Mult(), ArrayMult(), and
+	 * through Mult() the column-by-column reproducible solve -- sets MKL's
+	 * threads FOR THE CALLING THREAD to the setting's count,
+	 * MKL_Set_Num_Threads_Local(), and puts the previous local setting back
+	 * after. Every other MKL call keeps the inherited count.
+	 *
+	 * The setting: traceThreadsFromOpenMP (the default) is
+	 * omp_get_max_threads() at the call, so a run at OpenMP 1 keeps PARDISO
+	 * on one thread; inside an active parallel region it is 1, where MKL
+	 * would run on one thread anyway. 0 is MKL's inherited count, no scope at
+	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) PARDISO's
+	 * own N stands: its sums are the same at any count of threads. A build
+	 * whose MKL layer is sequential (no MEQ_MKL_THREADED) has nothing to set.
+	 */
+	[[maybe_unused]] int traceThreadCount( int setting )
+	{
+		if ( setting >= 0 )
+			return setting;
+#ifdef _OPENMP
+		return omp_in_parallel() ? 1 : std::max( omp_get_max_threads(), 1 );
+#else
+		return 1;
+#endif
+	}
+
+	class BudgetedPardiso : public mfem::PardisoSolver
+	{
+		public:
+			explicit BudgetedPardiso( int settingIn ) : setting( settingIn ) {}
+
+			void SetOperator( // NOLINT(readability-identifier-naming)
+				mfem::Operator const &op ) override
+			{
+				Scope const scope( *this );
+				mfem::PardisoSolver::SetOperator( op );
+			}
+
+			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
+			           mfem::Vector &x ) const override
+			{
+				Scope const scope( *this );
+				mfem::PardisoSolver::Mult( b, x );
+			}
+
+			void ArrayMult( // NOLINT(readability-identifier-naming)
+				mfem::Array<mfem::Vector const *> const &b,
+				mfem::Array<mfem::Vector *> &x ) const override
+			{
+				Scope const scope( *this );
+				mfem::PardisoSolver::ArrayMult( b, x );
+			}
+
+			/// The threads MKL ran PARDISO's last call at, as MKL reported
+			/// them inside the scope (1 on a sequential layer); 0 before any.
+			int threadsInForce() const
+			{
+				return lastThreads;
+			}
+
+		private:
+			/// MKL's threads for this thread's calls, for one call.
+			struct Scope
+			{
+				explicit Scope( BudgetedPardiso const &owner )
+				{
+#ifdef MEQ_MKL_THREADED
+					int const count = traceThreadCount( owner.setting );
+					if ( count > 0 )
+					{
+						previous = MKL_Set_Num_Threads_Local( count );
+						set = true;
+					}
+					owner.lastThreads = MKL_Get_Max_Threads();
+#else
+					owner.lastThreads = 1;
+#endif
+				}
+				~Scope()
+				{
+#ifdef MEQ_MKL_THREADED
+					if ( set )
+						MKL_Set_Num_Threads_Local( previous );
+#endif
+				}
+				Scope( Scope const & ) = delete;
+				Scope &operator=( Scope const & ) = delete;
+				int previous = 0;
+				bool set = false;
+			};
+
+			int const setting;
+			mutable int lastThreads = 0;
+	};
+
+	/*
 	 * THE `iparm` ENTRIES MEQ READS AND SETS, in MKL's 0-based numbering,
 	 * through mfem::PardisoSolver::GetIparm() and SetIparm().
 	 */
@@ -471,12 +583,13 @@ namespace
 
 	std::unique_ptr<mfem::Solver>
 	makeTraceSolver( GradShafranovSolver::TraceSolver choice, bool reuseSymbolic,
-	                 bool statistics, int refinementCap, int reproducible )
+	                 bool statistics, int refinementCap, int reproducible, int threads )
 	{
 		// Read by PARDISO alone, so a build without it has nothing to read them.
 		(void)statistics;
 		(void)refinementCap;
 		(void)reproducible;
+		(void)threads;
 		switch ( choice )
 		{
 			case GradShafranovSolver::TraceSolver::UMFPack:
@@ -494,7 +607,8 @@ namespace
 			case GradShafranovSolver::TraceSolver::Pardiso:
 			{
 #ifdef MFEM_USE_MKL_PARDISO
-				auto solver = std::make_unique<mfem::PardisoSolver>();
+				// setTraceSolverThreads(): MKL's threads for PARDISO's own calls.
+				std::unique_ptr<mfem::PardisoSolver> solver = std::make_unique<BudgetedPardiso>( threads );
 				// STRUCTURE symmetric, not symmetric. The trace matrix is
 				// symmetric to 2e-16 on a fitted mesh and asymmetric at 5.4e-1 on
 				// the extension path, where HDGExtensionIntegrator deposits an
@@ -7391,6 +7505,8 @@ namespace
 				profile.traceFactorCpuSeconds += profileCpuNow() - c0;
 				++profile.traceFactorCalls;
 #ifdef MFEM_USE_MKL_PARDISO
+				if ( auto const *budgeted = dynamic_cast<BudgetedPardiso const *>( pardiso ) )
+					profile.traceThreads = budgeted->threadsInForce();
 				if ( pardiso )
 				{
 					profile.tracePerturbedPivots +=
@@ -8016,7 +8132,8 @@ namespace
 		// system's sparsity does not change between them.
 		std::unique_ptr<mfem::Solver> const traceOwned =
 			makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                 traceRefinementCapValue, traceSolverReproducibleValue );
+			                 traceRefinementCapValue, traceSolverReproducibleValue,
+			                 traceSolverThreadsValue );
 		mfem::Solver &trace = *traceOwned;
 		mfem::DarcyNPCSolver correction( trace );
 
@@ -8578,6 +8695,28 @@ namespace
 	int GradShafranovSolver::traceSolverReproducible() const
 	{
 		return traceSolverReproducibleValue;
+	}
+
+	void GradShafranovSolver::setTraceSolverThreads( int threads )
+	{
+		if ( threads < traceThreadsFromOpenMP )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setTraceSolverThreads: "
+			                             "traceThreadsFromOpenMP, 0 for MKL's inherited count, or N > 0" );
+		traceSolverThreadsValue = threads;
+	}
+
+	int GradShafranovSolver::traceSolverThreads() const
+	{
+		return traceSolverThreadsValue;
+	}
+
+	bool GradShafranovSolver::traceSolverThreadsSettable()
+	{
+#if defined( MFEM_USE_MKL_PARDISO ) && defined( MEQ_MKL_THREADED )
+		return true;
+#else
+		return false;
+#endif
 	}
 
 	void GradShafranovSolver::setBorderFolding( bool wanted )
@@ -20054,7 +20193,8 @@ namespace
 		mfem::Vector residual( held->npc->Height() );
 		held->npc->Mult( state, residual );
 		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-		                               traceRefinementCapValue, traceSolverReproducibleValue );
+		                               traceRefinementCapValue, traceSolverReproducibleValue,
+		                               traceSolverThreadsValue );
 		held->linear = std::make_unique<mfem::DarcyNPCSolver>( *held->trace );
 		held->linear->SetOperator( held->npc->GetGradient( state ) );
 		held->generation = hybridizationGeneration;
@@ -25484,11 +25624,13 @@ namespace
 		std::unique_ptr<mfem::Solver> const linearOwned =
 			traceAnalysisRetainedValue && retainedTraceSolver ? nullptr
 			: makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-			                   traceRefinementCapValue, traceSolverReproducibleValue );
+			                   traceRefinementCapValue, traceSolverReproducibleValue,
+			                   traceSolverThreadsValue );
 		if ( traceAnalysisRetainedValue && !retainedTraceSolver )
 			retainedTraceSolver = makeTraceSolver( traceSolverChoice, true,
 			                                       traceSolverStatisticsValue,
-			                                       traceRefinementCapValue, traceSolverReproducibleValue );
+			                                       traceRefinementCapValue, traceSolverReproducibleValue,
+			                                       traceSolverThreadsValue );
 		mfem::Solver &linear = traceAnalysisRetainedValue ? *retainedTraceSolver : *linearOwned;
 
 		// Under NPC the border is solved against the FULL Jacobian, and A^-1 is
@@ -29354,7 +29496,8 @@ namespace
 			// pattern that did change is re-analysed and the answer is unaffected.
 			std::unique_ptr<mfem::Solver> const linearOwned =
 				makeTraceSolver( traceSolverChoice, true, traceSolverStatisticsValue,
-				                 traceRefinementCapValue, traceSolverReproducibleValue );
+				                 traceRefinementCapValue, traceSolverReproducibleValue,
+				                 traceSolverThreadsValue );
 			mfem::Solver &linear = *linearOwned;
 
 			// The trace leg. Wrapped HERE, before mfem::DarcyNPCSolver receives
@@ -29787,7 +29930,8 @@ namespace
 			// would buy nothing and cost a copy of the pattern.
 			std::unique_ptr<mfem::Solver> const solver =
 				makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
-				                 traceRefinementCapValue, traceSolverReproducibleValue );
+				                 traceRefinementCapValue, traceSolverReproducibleValue,
+				                 traceSolverThreadsValue );
 			solver->SetOperator( *reduced.Ptr() );
 			solver->Mult( traceB, traceX );
 		}

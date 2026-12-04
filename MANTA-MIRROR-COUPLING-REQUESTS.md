@@ -47,6 +47,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `MirrorBandEdge`, `PolynomialDegree` | `α` (MEQ's 0.08 by default) and MEQ's degree (3, D8) |
+| `TraceSolverReproducible` | MEQ's `[solver]` key for the session: PARDISO's reproducible mode at a fixed `N`, the same bits at every thread count and from run to run (off unless MEQ's TOML sets it) |
 
 **From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`
 (false where absent) is the scheme, and `PolynomialDegree` (or its alias

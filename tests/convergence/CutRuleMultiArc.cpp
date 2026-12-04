@@ -58,6 +58,10 @@ namespace
 		} );
 		mfem::ConstantCoefficient zero( 0.0 );
 		meq::GradShafranovSolver solver( mesh, 2 );
+		// Iteration counts compared between two solves: PARDISO's
+		// reproducible mode, since threaded its bits move from run to run
+		// (ReproducibleTrace.hpp).
+		solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		solver.setSource( source );
 		solver.setBoundaryData( zero );
 		solver.setInitialGuess( guess );

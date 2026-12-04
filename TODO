@@ -227,7 +227,12 @@ Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-607, M-610).
   -- and its Richardson miss has met the sampled guard to within 0.1% to 10%
   at one thread count or another (OMP 1 or 2), each fixed by sampling more
   starts (each rung re-solved from its partner and its mirror). With more
-  slots the next will land on the same edge. What would settle it: a bound
+  slots the next will land on the same edge, and it has: PythonMantaAdapter's
+  test_the_response_is_the_solves_differenced is RED with its sessions in
+  PARDISO's reproducible mode at N = 8 (which its bit-for-bit cases need,
+  M-620), dL_par_lower_dx missing by 3.12e-5 and dL_par_upper_dx by 3.10e-5
+  of their responses against guards of 2.89e-5 and 2.64e-5 beside the 5e-7
+  target, at OMP 8. What would settle it: a bound
   on the noise that is not a sample -- the solve's stopping test carried to
   each slot -- or a test that does not difference a slot whose response is
   below its value's noise over the step.
@@ -3553,19 +3558,6 @@ current stack of work is done (the user, 2026-12-02).
     The production band takes meq::lapackDenseSolver(), blocked and threaded
     with the same bits at every thread count (M-614); Eigen's would take the
     same blocking.
-  - THE TRACE SOLVER RUNS AT THE INHERITED MKL THREAD COUNT, which ctest and
-    MaNTA's scripts set to 1: on MaNTA's GF1 at PlasmaSize 0.05 its
-    backsolve is 0.68 to 0.71 s at 1.00 core against 0.18 s at 5.5 to 5.9
-    under MKL 8, and its factorisation 0.20 s at 1.00 against 0.10 s at 4.7
-    (M-618). At a given count PARDISO's factorisation, 4.7 cores at 8, is
-    MKL's own threading. A DECISION FOR THE USER, NOT YET TAKEN: whether a
-    run sets MKL's threads for the trace solver's calls alone to its OpenMP
-    budget (MKL_Set_Num_Threads_Local() around SetOperator(), Mult() and
-    ArrayMult()), leaving MKL at the inherited count everywhere else.
-    Measured as a prototype it gives MKL 8's trace legs and MKL 8's bits
-    with MKL at 1 elsewhere, so the serial element loop's 40x trap is never
-    reached. The default changes the answer at round-off (1.75e-14 of the
-    state on that case) and stays as it is until the user decides.
 
   Closes: each leg near its thread count in the leg table at OMP 8, or a
   measured reason it cannot be (an upstream request filed).

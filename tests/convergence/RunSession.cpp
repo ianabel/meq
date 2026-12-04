@@ -80,6 +80,11 @@ namespace
 		options.profiles = profiles;
 		options.restartFrom = restart;
 		options.version = "RunSession";
+		// Every case below compares one solve with another to the bit (a
+		// resolve, a file restart, a reused solver), so in PARDISO's
+		// reproducible mode: threaded, its bits move from run to run
+		// (ReproducibleTrace.hpp, M-620).
+		options.traceSolverReproducible = meq::tests::reproducibleTraceThreads;
 		auto run = std::make_unique<meq::Run>( options );
 		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
 		return run;
@@ -717,12 +722,14 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 	for ( std::string const &slot : mirrorSlots() )
 		bands[ slot ] = slot == "Omega" ? faster : mirrorBand( slot );
 
-	// The band tables through resolve() against a cold run handed them.
-	auto tables = solvedMirror( mirrorOptions( text ) );
+	// The band tables through resolve() against a cold run handed them. Each
+	// run in PARDISO's reproducible mode: the isotropic content below is
+	// held to these tables' state to the bit (M-620).
+	auto tables = solvedMirror( reproducible( mirrorOptions( text ) ) );
 	meq::SessionInput banded;
 	banded.bandProfiles = bands;
 	BOOST_TEST_REQUIRE( tables->resolve( banded ) == meq::Solved );
-	meq::RunOptions coldOptions = mirrorOptions( text );
+	meq::RunOptions coldOptions = reproducible( mirrorOptions( text ) );
 	coldOptions.profiles.clear();
 	coldOptions.bandProfiles = bands;
 	auto cold = solvedMirror( coldOptions );
@@ -735,7 +742,7 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 		"the resolve's extended tables are not the cold run's" );
 
 	// The same profiles as the content.
-	auto content = solvedMirror( mirrorOptions( text ) );
+	auto content = solvedMirror( reproducible( mirrorOptions( text ) ) );
 	meq::SessionInput input;
 	meq::AnalyticMaxwellian electron;
 	electron.density = bands.at( "species.electron.Density" );
@@ -1209,11 +1216,7 @@ BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount )
 	{
 		int const ambient = omp_get_max_threads();
 		omp_set_num_threads( threads );
-		meq::RunOptions options = gf1Options( 3 );
-		std::size_t const at = options.configText.find( "\n[solver]\n" );
-		BOOST_TEST_REQUIRE( at != std::string::npos );
-		options.configText.insert( at + 10, "TraceSolverReproducible = 8\n" );
-		auto run = solvedMirror( options );
+		auto run = solvedMirror( reproducible( gf1Options( 3 ) ) );
 		std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
 		BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
 		std::shared_ptr<meq::EquilibriumSnapshot const> const out = run->snapshot();

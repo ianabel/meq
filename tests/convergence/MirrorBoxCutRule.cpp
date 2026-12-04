@@ -2417,6 +2417,10 @@ namespace
 		} );
 		mfem::FunctionCoefficient &guess = cold ? vacuum : exact;
 		meq::GradShafranovSolver solver( mesh, k );
+		// Solves compared to the bit (theSharedRuleMotionIsTheSameSolveToTheBit):
+		// PARDISO's reproducible mode, since threaded its bits move from run
+		// to run (ReproducibleTrace.hpp).
+		solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		double const innerStart = sigma*( cold ? eq.levelSet( electrodeR( eq ), electrodeZ( eq ) )
 		                                       : eq.psi( electrodeR( eq ), electrodeZ( eq ) ) );
 		double const outerStart = sigma*( cold ? eq.levelSet( limiterR( eq ), limiterZ( eq ) )

@@ -192,6 +192,14 @@ namespace meq
 
 				bool has( std::string const & key ) const { return find( key ) != nullptr; };
 
+				/// Whether the key is present and a string, for a key that
+				/// takes a word or a number.
+				bool holdsString( std::string const & key ) const
+				{
+					toml::value const * value = find( key );
+					return value != nullptr && value->is_string();
+				};
+
 				double getFloat( std::string const & key ) const { return asFloat( key, require( key ) ); };
 				int getInteger( std::string const & key ) const { return asInteger( key, require( key ) ); };
 				std::string getString( std::string const & key ) const { return asString( key, require( key ) ); };
@@ -3019,13 +3027,25 @@ namespace meq
 					solver.fail( "TraceSolver", "must be one of umfpack, pardiso, cudss, "
 					             "but is \"" + trace + "\"" );
 			}
-			// TraceSolverThreads is refused by name: reproducibility is
-			// PARDISO's own mode, TraceSolverReproducible, and a file naming
-			// the other key is told so rather than that the key is unknown.
-			if ( solver.has( "TraceSolverThreads" ) )
-				solver.fail( "TraceSolverThreads", "is replaced by TraceSolverReproducible = N: PARDISO's own "
-				             "reproducible mode, the same bits at every thread count with its factorisation threaded. Hold N "
-				             "fixed across the runs you compare, since the bits depend on it; 0 is off" );
+			// TraceSolverThreads: MKL's threads for PARDISO's own calls,
+			// "openmp" (the run's OpenMP budget) or a count, 0 for MKL's own.
+			// Reproducibility is TraceSolverReproducible's, not this key's.
+			if ( solver.holdsString( "TraceSolverThreads" ) )
+			{
+				if ( solver.getString( "TraceSolverThreads" ) != "openmp" )
+					solver.fail( "TraceSolverThreads", "is \"openmp\" (the run's OpenMP threads), 0 for MKL's "
+					             "inherited count, or a count N > 0, not \"" + solver.getString( "TraceSolverThreads" )
+					             + "\". The same bits at every thread count is TraceSolverReproducible = N" );
+				solverOptions.traceSolverThreads = -1;
+			}
+			else if ( solver.has( "TraceSolverThreads" ) )
+			{
+				solverOptions.traceSolverThreads = solver.getInteger( "TraceSolverThreads" );
+				if ( solverOptions.traceSolverThreads < 0 )
+					solver.fail( "TraceSolverThreads", "is \"openmp\" (the run's OpenMP threads), 0 for MKL's "
+					             "inherited count, or a count N > 0, and cannot be negative. The same bits at every "
+					             "thread count is TraceSolverReproducible = N" );
+			}
 			solverOptions.traceSolverReproducible = solver.getIntegerOr( "TraceSolverReproducible",
 			                                                             solverOptions.traceSolverReproducible );
 			if ( solverOptions.traceSolverReproducible < 0 )

@@ -353,10 +353,13 @@ namespace
 		                                        "dn_j/dx", "R_midplane (the gauge's crossing)", "dR_midplane/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
-	/// that state, then resolved by content.
+	/// that state, then resolved by content. In PARDISO's reproducible mode:
+	/// each applyResponse() call factorises the linearisation afresh, and the
+	/// case compares one call's answer with a batched call's to the bit
+	/// (ReproducibleTrace.hpp, M-620).
 	std::unique_ptr<meq::Run> baseSession( Inputs &base )
 	{
-		std::unique_ptr<meq::Run> run = solvedMirror( gf1Options( 3 ) );
+		std::unique_ptr<meq::Run> run = solvedMirror( reproducible( gf1Options( 3 ) ) );
 		base = inputsOf( *run->snapshot() );
 		BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved, "the base content resolve" );
 		return run;
@@ -393,7 +396,8 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	std::vector<meq::Run::Response> const responses = run->applyResponse( asked );
 	BOOST_TEST_REQUIRE( responses.size() == directions.size() );
 
-	// One at a time is the same, to the bit: the factorisation is shared and
+	// One at a time is the same, to the bit: each call factorises the same
+	// linearisation, in the reproducible mode one answer (baseSession()), and
 	// nothing in a direction's answer reads another's.
 	{
 		std::vector<meq::Run::Response> const alone = run->applyResponse( { directions[ 1 ].direction } );
@@ -607,8 +611,14 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 	char const *const path = std::getenv( "MEQ_RESPONSE_DUMP" );
 	BOOST_TEST_REQUIRE( path != nullptr, "MEQ_RESPONSE_DUMP names the file the probe writes" );
 	// The configuration as a file beside the mesh, which its paths are read
-	// from as the run reads its text's: the working directory.
-	meq::RunOptions const options = gf1Options( 3 );
+	// from as the run reads its text's: the working directory. In PARDISO's
+	// reproducible mode, written into the file the module's session reads,
+	// since the two processes' answers are compared to the bit (M-620).
+	meq::RunOptions options = gf1Options( 3 );
+	std::size_t const at = options.configText.find( "\n[solver]\n" );
+	BOOST_TEST_REQUIRE( at != std::string::npos );
+	options.configText.insert( at + 10, "TraceSolverReproducible = "
+	                                        + std::to_string( meq::tests::reproducibleTraceThreads ) + "\n" );
 	std::string const written = "response-session.toml";
 	std::ofstream( written ) << options.configText;
 	std::unique_ptr<meq::Run> const run = solvedMirror( options );

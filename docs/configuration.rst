@@ -1380,8 +1380,22 @@ since that is an ellipse.
        the thread count. The factorisation stays threaded. Measure what it
        costs your case with ``--profile``, whose ``trace backsolve`` leg is
        the one that grows. PARDISO only, and
-       only PARDISO: MKL's other work in the run is not covered. The old key
-       ``TraceSolverThreads`` is refused with a pointer here.
+       only PARDISO: MKL's other work in the run is not covered.
+   * - ``TraceSolverThreads``
+     - ``"openmp"``
+     - MKL's threads for PARDISO's own calls — the trace factorisation and its
+       solves — set around each call alone, so every other MKL call in the run
+       keeps the count it inherits. ``"openmp"`` is the run's OpenMP thread
+       count (``OMP_NUM_THREADS``); ``0`` is MKL's inherited count
+       (``MKL_NUM_THREADS``); a number ``N`` is ``N``. The default lets a run
+       keep ``MKL_NUM_THREADS=1``, which MFEM's element-local dense work wants
+       (see the warning below), and still factorise and solve the trace on
+       every thread: on MaNTA's mirror at :math:`k = 3` the backsolves take a
+       quarter of their one-thread time. Threads change the last bits of a
+       factorisation, from run to run as well as with the count, so set
+       ``TraceSolverReproducible`` where runs must agree to the bit; its
+       ``N`` stands whatever count this key gives. ``--profile`` prints the
+       count the calls ran at. PARDISO on a threaded MKL only.
 
 .. note::
 
@@ -1472,7 +1486,8 @@ since that is an ellipse.
    MEQ warns about it at startup. A one-thread OpenMP team does not get MKL's
    nested-region suppression, so the element-local dense work pays full MKL
    threading on every call: measured 12.4 s against 0.069 s at :math:`k = 3`.
-   Either raise ``OMP_NUM_THREADS`` or set ``MKL_NUM_THREADS=1``.
+   Either raise ``OMP_NUM_THREADS`` or set ``MKL_NUM_THREADS=1``; with the
+   latter PARDISO keeps its threads (``TraceSolverThreads``).
 
 .. note::
 

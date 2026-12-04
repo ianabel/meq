@@ -22,6 +22,7 @@
 
 #include "convergence/GeqReference.hpp"
 #include "convergence/MirrorMachine.hpp"
+#include "convergence/ReproducibleTrace.hpp"
 #include "convergence/RoundOffFloor.hpp"
 
 /*
@@ -255,9 +256,14 @@ namespace
 		return "";
 	}
 
+	/// @param reproducible every solve in PARDISO's reproducible mode at the
+	///        suite's N, for a case comparing two runs to the bit
+	///        (ReproducibleTrace.hpp).
 	std::unique_ptr<Run> run( int order, int level, Delta kind, double amplitude,
-	                          bool tauFollows = false, bool subtracted = false )
+	                          bool tauFollows = false, bool subtracted = false,
+	                          bool reproducible = false )
 	{
+		int const traceN = reproducible ? meq::tests::reproducibleTraceThreads : 0;
 		meqtest::geq::GeqCase const &p = problem();
 		auto r = std::make_unique<Run>();
 		PlasmaMesh mesh;
@@ -272,7 +278,7 @@ namespace
 			// The labels are the TOTAL flux at their points: the vacuum's
 			// remainder there plus psi_c, exactly.
 			r->conductors = std::make_unique<meq::ConductorField>( packsField() );
-			r->vacuum = solveSubtracted( *r->domain, order, defaultModes, *r->conductors );
+			r->vacuum = solveSubtracted( *r->domain, order, defaultModes, *r->conductors, traceN );
 			labels = valuesAt( r->vacuum->solver->potential(), { p.axisPointR, p.boundaryPointR },
 			                   { p.axisPointZ, p.boundaryPointZ } );
 			labels[ 0 ] += r->conductors->psi( p.axisPointR, p.axisPointZ );
@@ -280,7 +286,7 @@ namespace
 		}
 		else
 		{
-			r->vacuum = solveMeshed( *r->domain, order, defaultModes, machineCoils() );
+			r->vacuum = solveMeshed( *r->domain, order, defaultModes, machineCoils(), true, traceN );
 			labels = valuesAt( r->vacuum->solver->potential(), { p.axisPointR, p.boundaryPointR },
 			                   { p.axisPointZ, p.boundaryPointZ } );
 		}
@@ -295,6 +301,7 @@ namespace
 
 		r->dtn = std::make_unique<meq::ExteriorDtN>( 0.0, rhoGamma, defaultModes );
 		r->solver = mirrorSolver( *r->domain->sub, order );
+		r->solver->setTraceSolverReproducible( traceN );
 		meq::GradShafranovSolver &solver = *r->solver;
 		if ( kind == Delta::Bump )
 			r->anisotropy = std::make_unique<MirrorBump>( amplitude );
@@ -448,11 +455,12 @@ namespace
 
 /// Delta = 0 through the interface is the meshed mirror to the bit: the
 /// position path's weight is R times exactly one, the extension's coefficient
-/// is R either way, and nothing else moves.
+/// is R either way, and nothing else moves. Both in PARDISO's reproducible
+/// mode, since threaded its bits move from run to run (M-620).
 BOOST_AUTO_TEST_CASE( aZeroBumpIsTheMeshedMirrorBitForBit )
 {
-	auto const plain = run( 2, 0, Delta::None, 0.0 );
-	auto const zero = run( 2, 0, Delta::Bump, 0.0 );
+	auto const plain = run( 2, 0, Delta::None, 0.0, false, false, true );
+	auto const zero = run( 2, 0, Delta::Bump, 0.0, false, false, true );
 	BOOST_TEST_REQUIRE( plain->converged, plain->failure );
 	BOOST_TEST_REQUIRE( zero->converged, zero->failure );
 

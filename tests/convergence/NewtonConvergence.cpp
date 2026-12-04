@@ -977,6 +977,9 @@ BOOST_AUTO_TEST_CASE( andersonAtDepthZeroIsPicardAtTheSameDamping )
 		solver.setAndersonDepth( 0 );
 		solver.setPicardDamping( 0.5 );
 		solver.setNewtonControl( 1.0e-10, 1.0e-14, 500 );
+		// The two paths compared to the bit: PARDISO's reproducible mode,
+		// since threaded its bits move from run to run (ReproducibleTrace.hpp).
+		solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 		try
 		{
 			solver.solve();

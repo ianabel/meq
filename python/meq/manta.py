@@ -164,7 +164,11 @@ class MirrorCoupling:
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
-      smallest step (continue_to()), 2^-6 by default.
+      smallest step (continue_to()), 2^-6 by default;
+    * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
+      session: PARDISO's reproducible mode at a fixed N, the same bits at
+      every thread count and from run to run, its backsolve on one core;
+      MEQ's TOML's, else off, by default.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -206,6 +210,9 @@ class MirrorCoupling:
         output["MirrorNodeCount"] = self.nodes
         self.meq_config.setdefault("discretisation", {})["PolynomialDegree"] = int(
             get("PolynomialDegree", DEGREE_DEFAULT))
+        reproducible = get("TraceSolverReproducible")
+        if reproducible is not None:
+            self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)
         self.ions = [str(name) for name in get("Ions")]
         self.electron = str(get("Electron"))
         charges, contents = get("Charges"), get("Contents")

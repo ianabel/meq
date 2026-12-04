@@ -19,7 +19,7 @@ import meq
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, compare, fresh, run_binary
+from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, run_binary
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -94,13 +94,14 @@ def test_a_resolve_writes_what_set_profile_and_solve_write(where):
     """rotating-normalised, Omega 10% up: the session's resolve and an
     Equilibrium's set_profile() and solve() write the same .nc, bit for bit
     -- both restart exactly from the same state, one in memory and one
-    through a file."""
+    through a file. Both in PARDISO's reproducible mode: threaded, its bits
+    move from run to run (harness.REPRODUCIBLE)."""
     session_dir = where("parity/session")
-    s = meq.Session(TOML)
+    s = meq.Session(TOML, trace_solver_reproducible=REPRODUCIBLE)
     s.resolve(profiles={"Omega": omega(4.4e5)})
     assert s.write()
     equilibrium_dir = where("parity/equilibrium")
-    eq = meq.Equilibrium(TOML)
+    eq = meq.Equilibrium(TOML, trace_solver_reproducible=REPRODUCIBLE)
     eq.solve()
     eq.set_profile("Omega", omega(4.4e5))
     eq.solve()
@@ -164,7 +165,9 @@ def test_a_snapshot_is_a_value_at_the_sessions_labels(where, mirror_mesh):
     with_mesh(mirror_mesh, here)
     labels = list(numpy.linspace(ALPHA, 1.0 - ALPHA, 9))
     labels[-1] = 1.0 - ALPHA
-    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=labels)
+    # Two resolves compared to the bit below: PARDISO's reproducible mode.
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=labels,
+                              trace_solver_reproducible=REPRODUCIBLE)
     first = s.snapshot()
     lines = first.lines()
     assert list(lines["psi_n"]) == labels

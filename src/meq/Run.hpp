@@ -134,6 +134,12 @@ namespace meq
 		/// `--trace-refinement-cap`; unset leaves the solver's own default.
 		std::optional<int> traceRefinementCap;
 
+		/// `--trace-solver-reproducible N` (the module's
+		/// trace_solver_reproducible): [solver] TraceSolverReproducible for
+		/// this run, in place of the file's, so that two front ends can run
+		/// one file to the same bits; unset leaves the file's.
+		std::optional<int> traceSolverReproducible;
+
 		/// `--q-iteration-cap`; unset leaves meq::LeastSquaresOptions' own.
 		std::optional<int> qIterationCap;
 

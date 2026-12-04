@@ -47,7 +47,7 @@ from meq import manta as adapter
 import numpy
 import pytest
 
-from harness import FIXTURES, fresh, run_binary
+from harness import FIXTURES, REPRODUCIBLE, fresh, run_binary
 
 GF1 = FIXTURES / "mirror-three-species.toml"
 TARGET = meq.DEFAULT_ACCURACY_TARGET
@@ -63,7 +63,11 @@ TRANSPORT_DEGREE = 3
 CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES}
+          "MirrorNodeCount": NODES,
+          # Sessions compared to the bit (a fresh one, a reset run, the output
+          # points swapped): PARDISO's reproducible mode, since threaded its
+          # bits move from run to run (harness.REPRODUCIBLE).
+          "TraceSolverReproducible": REPRODUCIBLE}
 
 #: The whole config, as MaNTA hands a registered factory on both run paths:
 #: its solver keys under [configuration], the model's own table beside them.

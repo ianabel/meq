@@ -28463,3 +28463,138 @@ at K = 128 on the 0.1 mesh). Worst relative gap over the lines:
   species' sensitivity times the spline's gap. The sensitivity is the
   density's relative shift per relative shift of `R0`: 0.025 (e), 78 (D),
   470 (C) on the adapter's GF1.
+
+### M-620
+
+**PARDISO'S OWN CALLS ON THE RUN'S OPENMP THREADS BY DEFAULT (`[solver]
+TraceSolverThreads = "openmp"`): WITH MKL AT 1 EVERYWHERE ELSE, THE TRACE
+FACTORISATION 2.0 TIMES AND THE BACKSOLVE 3.1 TIMES FASTER ON MaNTA's GF1, AND
+THE ANSWER IS MKL_NUM_THREADS = 8's TO THE BYTE. THREADED, PARDISO'S BITS ARE
+NOT FIXED FROM RUN TO RUN, SO EVERY TEST THAT COMPARES TWO SEPARATE SOLVES TO
+THE BIT NOW RUNS IN ITS REPRODUCIBLE MODE.** Branch `mkl-budget` off `main`
+03c3a69, double, oneMKL 2026.2.
+- `BudgetedPardiso` (`GradShafranov.cpp`) is `mfem::PardisoSolver` with
+  `SetOperator()`, `Mult()` and `ArrayMult()` each inside a scope. The scope
+  sets MKL's threads for the calling thread, `MKL_Set_Num_Threads_Local()`,
+  and puts the previous local setting back after. The column-by-column
+  reproducible solve calls `Mult()`, so it is scoped too.
+- The count is `omp_get_max_threads()` at the call, or 1 inside an active
+  parallel region. 0 leaves MKL's inherited count; N > 0 is N. Under the
+  reproducible mode, `iparm[33] = N` stands.
+- `--profile` prints the count MKL reported inside the last factorisation.
+- At OpenMP 3 with MKL 1 outside, `SolverContract`'s
+  `pardisosOwnCallsTakeTheOpenMPBudgetByDefault` reads 3 by default, 1 at 0
+  and 2 at 2, and 1 outside the calls afterwards.
+
+**1. The trace legs.** MaNTA's GF1, `tests/data/mirror-manta-gf1.toml`
+(PlasmaSize 0.05, 3295 elements) at k = 3, solved cold through
+`meq --mesh-ready --profile` (3 Newton steps). `OMP_NUM_THREADS = 8`,
+`MKL_NUM_THREADS = 1`, `OMP_WAIT_POLICY = passive`. "Before" is the branch's
+first commit 86e1ed7 and "after" is this one; the takes were interleaved,
+two each, at a load of 7.4 to 7.9 from other jobs:
+
+| arm | trace factorisation, 3 | trace backsolve, 201 | the solve phase | the run's cores |
+|---|---|---|---|---|
+| before | 0.158 / 0.188 s (1.00) | 0.293 / 0.275 s (1.00) | 2.879 / 2.875 s | 5.40 / 5.38 |
+| after | 0.086 / 0.082 s (4.05 / 4.07) | 0.088 / 0.095 s (5.60 / 5.59) | 2.502 / 2.541 s | 6.01 / 5.99 |
+| before at `MKL_NUM_THREADS = 8` | 0.082 s (4.15) | 0.101 s (5.69) | 2.606 s | 6.08 |
+
+**2. The bits.**
+- Each arm's two takes write the same `.nc` to the bit.
+- After against before: 220,838 of 376,333 finite float entries differ.
+  - The state (q_h, psi_h, psi-hat) moves by 1.7e-13 of its largest entry,
+    and psi_h by 2.0e-15 absolute.
+  - psi_h here is the remainder beside the conductors' psi_c. Its largest
+    entry is 3.9e-4, so the move is 5.2e-12 of that, and 1.2e-15 of the
+    total psi's 1.70 on the grid.
+  - This is PARDISO's sums at another thread count, M-186's neutral
+    perturbation. M-618 read 1.75e-14 of the state on the adapter's
+    continuation of the same fixture.
+- After against before at `MKL_NUM_THREADS = 8`: equal, every float entry.
+  The scope changes PARDISO's thread count and nothing else.
+
+**3. The suite.** Under ctest, `MKL_NUM_THREADS = 1` no longer holds PARDISO
+to one thread. Threaded, PARDISO is not deterministic from run to run at a
+fixed count: M-599 section 7 has `SafetyFactorSolver`'s loop at 8 threads
+reading 1.15e-7 to 1.94e-7 across runs. So every test comparing two separate
+solves to the bit, or two runs' printed digits, switches the reproducible mode
+on at the suite's N = 8 (`tests/convergence/ReproducibleTrace.hpp`):
+- through `setTraceSolverReproducible()`;
+- through `RunOptions::traceSolverReproducible`;
+- through the new `meq --trace-solver-reproducible N`;
+- through the module's `trace_solver_reproducible` (Equilibrium, Session,
+  both from_dicts);
+- or through `[MEQEquilibrium] TraceSolverReproducible` in `meq.manta`.
+
+The cases converted:
+
+| suite | the cases | how |
+|---|---|---|
+| `RunSession` | every rotating-normalised case (`prepared()`); `theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute`; `theSnapshotIsTheSameBitsAtEveryThreadCount` | `RunOptions` |
+| `SolverReuse` | `aReusedSolverIsAFreshOneToTheBit` | solver |
+| `SolverContract` | `threadedAssemblyReproducesSerialAssemblyOnANonlinearSource`, `theLocalRefinementTakesAndMovesTheAnswerOnlyAtRoundOff`, `theGuessCanBeSetAndCleared`; `thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount` sets PARDISO's threads through `setTraceSolverThreads()`, where it set MKL's PARDISO domain, which the scope overrides | solver |
+| `AnisotropicConvergence` | `zeroAnisotropyIsTheIsotropicSolveBitForBit`, and the flux and field laws' threaded assembly against serial | solver |
+| `AnisotropicMirror` | `aZeroBumpIsTheMeshedMirrorBitForBit`, vacuum solves included | solver |
+| `NewtonConvergence` | `andersonAtDepthZeroIsPicardAtTheSameDamping` | solver |
+| `LinearisedSolve` | `theRetainedFactorisationAnswersAsAFreshOneDoes` | solver |
+| `MirrorBoxCutRule` | `theSharedRuleMotionIsTheSameSolveToTheBit` (`solveBox()`) | solver |
+| `ConductorSubtraction` | `theConductorCacheSurvivesAFileBitForBit` | solver |
+| `FreeBoundaryCoupling` | `theLimiterConstraintIsEvaluatedWhereItIsAsked`, the control's repeats | solver |
+| `PlasmaConnectivity` | `theFillDoesNotMoveASingleLobeAnswer` | solver |
+| `PlasmaEdgeConvergence` | `aLinearisationPolicyChangesTheDirectionAndNotTheAnswer` | solver |
+| `FollowingTauSeam`, `CutRuleMultiArc` | the step counts of two solves | solver |
+| `ContentResponse` | `theResponseIsTheResolvesDifferenced` (one call against a batched one, each factorising afresh), and `theProbeForPython`'s file | `RunOptions`, the file |
+| `InverseSolve` | IV-5, the driver against the library | flag, solver |
+| `DriverAcceptance` | `theDriverAddsTheCoilsToF`, and the printed-digit comparisons of `theProfileScaleCrossesEachAdaptiveCycle`, `theProfileScaleCrossesThePicardPreStage`, `theHostsDefaultTauFollowsTheReaction` | flag |
+| `OutputConversion` | `theNetCDFRestartsAtTheAnswer`, `theRestartCarriesTheWholeState` | flag |
+| `PythonDriverParity` | the four file cases, the dict, the anisotropic mirror's dict, numpy after meq | flag, kwarg |
+| `PythonSession`, `PythonResolve`, `PythonProfiles`, `PythonBandEdge` | the cases comparing two solves' `.nc` or state | kwarg |
+| `PythonMantaAdapter` | every session (the fresh session, the reset run, the output points swapped, MaNTA's model) | `[MEQEquilibrium]` |
+| `PythonResponse` | through `theProbeForPython`'s file | the file |
+
+No bound moved. Cases that compare at a tolerance or a noise sample were left
+in the default and run, so their result at the new default is measured.
+
+**4. The tests at the new default.**
+- At OMP 8, `-j2`, the converted suites and `SessionSmoothness`,
+  `RotatingMirror` and every Python suite: 28 of 31 green.
+  - `PlasmaEdgeConvergence` and `AnisotropicMirror` fail on the reds this
+    file's index lists as deliberate, the same cases main's last run failed.
+  - `PythonMantaAdapter`'s `test_the_response_is_the_solves_differenced` is red:
+
+| slot | Richardson's miss | the guard (sampled noise), beside the 5e-7 target |
+|---|---|---|
+| `dL_par_lower_dx` | 3.122e-5 | 2.893e-5 |
+| `dL_par_upper_dx` | 3.099e-5 | 2.638e-5 |
+
+  This is the open item `TODO`, *The response checks' noise guard is a
+  sample*: the slots barely move along MaNTA's direction, and the miss is
+  their difference's noise over the step, held to a sample of that noise. At
+  M-610 the closest slot passed it by under 1%. The suite's sessions now run
+  reproducibly, which its bit-for-bit cases need, and the misses land 6.1%
+  and 15.3% over the guard and target together. Being reproducible, it
+  reads the same digits at OMP 1, 2
+  and 8.
+- At OMP 1 and OMP 2, the determinism suites (`RunSession`, `SolverReuse`,
+  `SafetyFactorSolver`, `MirrorInverseBand`, `SolverContract`),
+  `ContentResponse`, `ConfigTests` and every Python suite: 14 of 15 green at
+  each. The red is the same `PythonMantaAdapter` case, with the same digits.
+- `naming`: 69 of 69 green.
+
+**WHAT THIS DOES NOT COVER:**
+- single precision;
+- an MKL other than 2026.2;
+- a sequential MKL layer, where the scope has nothing to set;
+- a case whose trace solve is called inside an OpenMP region. None is known.
+  There the count is 1.
+
+On the timing:
+- One fixture, a cold solve, at one load.
+- The trace legs here are 6% of the before arm's solve phase. M-618's
+  continuation stage had 515 backsolves against 201.
+
+On the audit:
+- It read every test that compares two solves; the tests were not each run
+  repeatedly at OMP > 1.
+- A comparison that relied on the run-to-run determinism and was missed reads
+  as an intermittent red at OMP > 1.

@@ -385,6 +385,9 @@ namespace
 				solver.setAnisotropy( *anisotropy );
 			solver.setSource( sourceCoeff );
 			solver.setBoundaryData( psiCoeff );
+			// Solves compared to the bit: PARDISO's reproducible mode, since
+			// threaded its bits move from run to run (ReproducibleTrace.hpp).
+			solver.setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver.solve();
 		}
 	};
@@ -945,6 +948,9 @@ BOOST_AUTO_TEST_CASE( aFluxLawUnderThreadedAssemblyIsTheSerialSolve )
 			solver->setAnisotropy( anisotropy );
 			solver->setSource( source );
 			solver->setBoundaryData( psiCoeff );
+			// The two assembly modes compared to the bit: PARDISO's
+			// reproducible mode (ReproducibleTrace.hpp).
+			solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver->solve();
 			solver->postProcess();
 			return solver;
@@ -1977,6 +1983,9 @@ BOOST_AUTO_TEST_CASE( aFieldLawUnderThreadedAssemblyIsTheSerialSolve )
 			solver->setAnisotropy( anisotropy );
 			solver->setSource( source );
 			solver->setBoundaryData( psiCoeff );
+			// The two assembly modes compared to the bit: PARDISO's
+			// reproducible mode (ReproducibleTrace.hpp).
+			solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 			solver->solve();
 			solver->postProcess();
 			return solver;
