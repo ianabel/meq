@@ -3600,3 +3600,39 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
 
   Closes: that resolve converges with no crawl in its step table, and the
   adapter's continuation takes one stage on it.
+
+
+================================================================================
+THE MIDPLANE GAUGE WITHOUT A SPLINE: R_0(Psi) as the field's exact root, to measure
+Raised 2026-12-04, the user ("make a note to measure option (b) later").
+================================================================================
+
+  WHAT IS THERE. The gauge's R_0(Psi), where phi = 0 and n_hat are taken, is
+  K knots ([source] MidplaneGaugeKnots, 32 by default), each a bordered
+  unknown whose row holds the gauge field's z = 0 root at its label, joined
+  by a C^2 cardinal spline in R_0^2/2. Between knots it is the spline, and
+  MaNTA's R_midplane serves it (M-619). Its gap to the field's exact
+  crossing at a line's label is 2.9e-7 (MaNTA's GF1, PlasmaSize 0.05) and
+  5.3e-6 (PlasmaSize 0.1) at K = 32, and plateaus past K ~ 16, because the
+  midplane flux has a slope jump at every element face (M-283 section 5).
+
+  WHAT TO MEASURE. R_0(Psi) as the gauge field's exact z = 0 root at every
+  quadrature point's Psi, inside the one Newton.
+  - The midplane field is linear in the state, so each point's R_0 moves
+    with its own covector. The coupling's rank is bounded by the q dofs on
+    the elements along z = 0, plus the anchor: tens to a few hundred
+    bordered columns, each costing what a knot costs (M-283: about 45 to
+    50 ms a column at level 2).
+  - It carries the field's element-face kinks into F and into route A's
+    content rows. So Newton's quadratic convergence is re-measured on the
+    mirrors and GF1, and the content rows' Galerkin integrals are checked
+    for the kinks.
+  - Compare against K = 32 and K = 64 (the spline's gap under 5e-7 on
+    MaNTA's mesh at 25% more solve time), and against tying K to the mesh
+    so the gap stays under the target.
+  - It makes R_midplane the gauge field's crossing exactly. It still differs
+    from R_mid (the band's s = 0 node) and from the .nc psi's crossing by
+    the discretisation error (5e-7 and 2.3e-5 on the two meshes).
+
+  Closes: the cost, the convergence and the gap measured for (b), against
+  the spline at K = 32 and K = 64, and the user's choice recorded.
