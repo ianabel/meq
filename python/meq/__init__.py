@@ -40,7 +40,8 @@ whole .nc), `eq.at(R, Z)` (psi and B at points, the grid's own sampling) and
 `eq.surfaces()` or `eq.surfaces(rho)` (the _surfaces.nc: closed surfaces
 against rho = sqrt(psi_n), or a box mirror's open field lines in its group
 'mirror', served on `label=` any of 'Psi', 'psi_n', 'sqrt_psi_n', 'psi',
-'R_midplane' and 'V').
+'R_midplane' and 'V', R_midplane's values being the file's column
+R_mid, a name it is also asked by).
 
 A session re-solves in memory where an Equilibrium restarts from a file:
 `s = meq.Session(path, mirror_lines=psi_n)` prepares and solves one run;

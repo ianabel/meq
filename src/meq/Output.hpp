@@ -670,7 +670,8 @@ namespace meq
 	 *     double  s( s )                   arc length, -1 at the lower throat, 0 at
  *                                      the midplane, 1 at the upper, each half
  *                                      normalised by its own
- *     double  <label>( line )          Psi, psi_n, sqrt_psi_n, psi, R_midplane, V
+ *     double  <label>( line )          Psi, psi_n, sqrt_psi_n, psi, R_mid (the label
+ *                                      R_midplane), V
  *     double  <quantity>( line )       V_prime, L_parallel, L_parallel_lower,
  *                                      L_parallel_upper, R_max, R_min,
  *                                      B_midplane, B_throat_lower,

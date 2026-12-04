@@ -239,7 +239,8 @@ namespace meq
 
 			/**
 			 * A BOX MIRROR'S LINES AT LABELS OF ONE'S CHOOSING, in @a label --
-			 * "Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane" or "V" -- each
+			 * "Psi", "psi_n", "sqrt_psi_n", "psi", "R_midplane" (or "R_mid", its
+			 * column's name) or "V" -- each
 			 * label's own line read off the band fluxSurfaces() solved, which
 			 * is called first (meq::bandLabelToPsiN(), meq::inverseBandFamily()):
 			 * no interpolation across lines. Every per-line column under the file's
@@ -320,11 +321,9 @@ namespace meq
 			 * re-solve cannot restart on the state it holds: [adaptivity],
 			 * whose mesh is the loop's; an R_midplane table, mapped through a
 			 * crossing held for one solve and iterated across solves (PY-2b);
-			 * the midplane gauge, whose densities are stated at the crossings
-			 * the solve moves (MANTA-EQUILIBRIUM-PLAN.md, DM3: a session's
-			 * gauge is the fixed radius); [inverse], whose coil set is shared
-			 * state; and an mfem::Device, since a session is MaNTA's and MaNTA
-			 * is double and host (the plan's D5).
+			 * [inverse], whose coil set is shared state; and an mfem::Device,
+			 * since a session is MaNTA's and MaNTA is double and host (the
+			 * plan's D5).
 			 *
 			 * @throws std::logic_error before a successful solve.
 			 * @throws std::invalid_argument for a snapshot of another run.

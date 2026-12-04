@@ -589,7 +589,7 @@ def _per_line(coupling, snapshot, lines, content):
     them (Snapshot.lines() and its content lines)."""
     dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
-            "Vprime": lines["V_prime"], "R_mid": lines["R_midplane"], "B_mid": lines["B_midplane"],
+            "Vprime": lines["V_prime"], "R_mid": lines["R_mid"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_mid_dpsi"] * dpsi_dx,
             "R_midplane": lines["R_crossing"], "dR_midplane_dx": lines["dR_crossing_dpsi"] * dpsi_dx,
             "dVprime_dx": lines["dV_prime_dpsi"] * dpsi_dx,

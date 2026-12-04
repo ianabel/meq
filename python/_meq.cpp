@@ -856,8 +856,11 @@ class Lines(dict):
     """Snapshot.lines()' columns by name: a dict that refuses a renamed key
     by name."""
     __module__ = "meq._meq"
-    RENAMED = {"dR_midplane_dpsi": "is now 'dR_mid_dpsi', R_mid's psi-derivative (the band map's s = 0 node, "
-                                   "the .nc's R_midplane column); the gauge's crossing, where phi = 0 and "
+    RENAMED = {"R_midplane": "is now 'R_mid', the flux surface's midplane radius (the band map's s = 0 node, "
+                             "the _surfaces.nc's R_mid column); MaNTA's R_midplane, the gauge's crossing, where "
+                             "phi = 0 and n_hat are taken, is 'R_crossing'",
+               "dR_midplane_dpsi": "is now 'dR_mid_dpsi', R_mid's psi-derivative (the band map's s = 0 node, "
+                                   "the _surfaces.nc's R_mid column); the gauge's crossing, where phi = 0 and "
                                    "n_hat are taken, is 'R_crossing' with 'dR_crossing_dpsi'"}
 
     def __missing__(self, key):
@@ -1218,7 +1221,7 @@ class Lines(dict):
 		      "family there under the file's names, by its monotone cubic: for a "
 		      "closed family rho is sqrt(Psi_N) and the 1-D quantities come back; "
 		      "for a mirror `label` names the abscissa -- 'sqrt_psi_n' (the "
-		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' or 'V' -- and every "
+		      "default), 'Psi', 'psi_n', 'psi', 'R_midplane' (or 'R_mid', its column) or 'V' -- and every "
 		      "per-line column comes back shaped as rho, and R, Z, B and dR_dV "
 		      "shaped rho's shape + (s,), at the nodes 's' -- -1 at the lower "
 		      "throat, 0 at the midplane, 1 at the upper, each half normalised by "
@@ -1360,7 +1363,7 @@ class Lines(dict):
 		      "A box mirror's open field lines at the session's own labels, under "
 		      "the _surfaces.nc's names: each per-line column shaped (lines,), R, Z, "
 		      "B and dR_dV shaped (lines, s), and s; beside them dR_mid_dpsi, the "
-		      "R_midplane column's psi-derivative (R_mid, the line's own midplane "
+		      "R_mid column's psi-derivative (R_mid, the line's own midplane "
 		      "radius, the band map's s = 0 node), shaped (lines,); in the midplane gauge "
 		      "R_crossing, the gauge's crossing R_0( Psi ) at the line's label, where "
 		      "phi = 0 and n_hat are taken (MaNTA's R_midplane), and dR_crossing_dpsi, "

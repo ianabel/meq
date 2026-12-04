@@ -10052,7 +10052,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	double const alpha = m.familyTangentBand->bandEdge;
 	double const dPsiDx = ( 1.0 - 2.0*alpha )*( solver.psiBoundary() - solver.psiAxis() );
 	/*
-	 * THE GAUGE'S CROSSING's DIRECTION, R_midplane's: R_0( Psi ) = sqrt( 2 W ),
+	 * THE GAUGE'S CROSSING's DIRECTION, MaNTA's R_midplane's: R_0( Psi ) = sqrt( 2 W ),
 	 * W = Sum_k phi_k( Psi ) R_0k^2/2 (crossingThroughKnots()), moves with
 	 * the knots alone, dW = Sum_k R_0k phi_k dR_0k, so dR_0 = dW/R_0 and
 	 * d( R_0' ) = ( dW' - R_0' dR_0 )/R_0. A line's Psi = 1 - psi_N is fixed

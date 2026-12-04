@@ -721,7 +721,9 @@ def test_r_midplane_is_the_gauges_crossing(coupled):
     where phi = 0 and n_hat are taken: Snapshot.lines()' R_crossing, which is
     content_lines' 'crossing' (the source's own crossing table) to the bit,
     on the physics lines and the values-only lines alike. The old key
-    dR_midplane_dpsi is refused by name, saying what it is now."""
+    dR_midplane_dpsi is refused by name, saying what it is now, and so is
+    R_midplane, which is R_mid: the line's own midplane radius, the
+    _surfaces.nc's column."""
     coupling, states, points, weights, answer, here = coupled
     snapshot = answer.snapshot
     row = {name: k for k, name in enumerate(coupling.slot_names())}
@@ -734,10 +736,12 @@ def test_r_midplane_is_the_gauges_crossing(coupled):
     # Not the line's own midplane radius: the two differ by the gauge's
     # interpolation and the band's discretisation.
     lines = snapshot.lines()
-    gap = numpy.max(numpy.abs(lines["R_crossing"] - lines["R_midplane"]) / lines["R_midplane"])
+    gap = numpy.max(numpy.abs(lines["R_crossing"] - lines["R_mid"]) / lines["R_mid"])
     print(f"  R_midplane (the gauge's crossing) against R_mid (the s = 0 node): {gap:.3e} relative at worst")
     with pytest.raises(KeyError, match="dR_mid_dpsi.*R_crossing"):
         lines["dR_midplane_dpsi"]
+    with pytest.raises(KeyError, match="'R_midplane' is now 'R_mid'.*R_crossing"):
+        lines["R_midplane"]
 
 
 def test_dr_midplane_dx_is_the_lines_differenced(coupled):
@@ -771,7 +775,7 @@ def test_the_densities_are_boltzmann_from_r_midplane(coupled):
         miss = numpy.abs(ratio / numpy.exp(a) - 1.0)
         # exp's relative rounding is |A|'s: each term's own, the subtraction's.
         bound = 64.0 * eps * (1.0 + numpy.abs(centrifugal) + numpy.abs(electric))
-        mid = m * omega**2 * 0.5 * (R**2 - lines["R_midplane"][:, None] ** 2) / t - electric
+        mid = m * omega**2 * 0.5 * (R**2 - lines["R_mid"][:, None] ** 2) / t - electric
         wrong = numpy.max(numpy.abs(ratio / numpy.exp(mid) - 1.0))
         print(f"  {name}: n_j/n_hat against exp A misses by {numpy.max(miss):.3e} (bound "
               f"{numpy.max(bound):.3e}); with R_mid as R0, by {wrong:.3e}")

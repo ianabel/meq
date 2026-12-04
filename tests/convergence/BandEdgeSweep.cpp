@@ -650,7 +650,7 @@ BOOST_AUTO_TEST_CASE( theFamiliesDisagreeByTheFieldsFaceJumps, *boost::unit_test
 		};
 		std::printf( "  %d, %d     %10.2e %10.2e %10.2e %10.2e %10.2e %10.2e\n", level.degree, level.refinements,
 		             gap( "B_midplane" ), std::max( gap( "B_throat_lower" ), gap( "B_throat_upper" ) ),
-		             gap( "B(psi,s)" ), gap( "V_prime" ), gap( "R_midplane" ), jump );
+		             gap( "B(psi,s)" ), gap( "V_prime" ), gap( "R_mid" ), jump );
 		std::fflush( stdout );
 	}
 	std::printf( "  B_Z( R, 0 ) at 41 fixed radii against the finest (k = 3, level 1), relative to its max:\n" );
