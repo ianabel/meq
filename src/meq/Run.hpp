@@ -333,6 +333,15 @@ namespace meq
 			             std::shared_ptr<EquilibriumSnapshot const> const &warm = nullptr );
 
 			/**
+			 * DROP THE SPARE SOLVER: the last state's solver, which the next
+			 * resolve reuses as its first rather than build one. The next
+			 * resolve builds a fresh solver, as the first after solve() does.
+			 * It frees the spare's memory; the answer is the same either way
+			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesToTheBit).
+			 */
+			void releaseSpareSolver();
+
+			/**
 			 * THE SOLVED STATE AS A VALUE: meq::EquilibriumSnapshot, with its
 			 * flux-surface family extracted at [output]'s FluxSurfaceCount,
 			 * FluxAngleCount and cuts -- beside a box, the mirror's open field

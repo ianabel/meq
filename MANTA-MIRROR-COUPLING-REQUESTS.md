@@ -143,6 +143,16 @@ and 4 included, and the electrons' content's response as
 `electron_moments`. Not yet served: its transpose (MaNTA's default
 assembles `G′` column by column).
 
+**A `Solve` between two steps leaves the run as it was** (PR #105's
+output-time equilibria), provided `warm` is passed on every `Solve`. Each
+`Solve` starts from `warm`'s own state, and the solver a resolve reuses is a
+fresh one's to the bit. An `applyResponse` at an `Equilibrium` the session
+has since moved off holds its snapshot again, with no Newton step. So the
+next step's `Solve` and every `applyResponse` are the same bits with an
+extra `Solve` between as without it. For whole runs to repeat to the bit,
+run MEQ with `[solver] TraceSolverReproducible` (PARDISO's reproducible
+mode).
+
 ## 6. Where to run it
 
 MaNTA's module is `build/release/python` at e279d76; the `manta` in

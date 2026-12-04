@@ -563,8 +563,8 @@ class MirrorCoupling:
 
 class Answer:
     """One equilibrium: the snapshot, its slots at the session's lines, and
-    the inputs it answers (what a response re-poses where the session has
-    moved on, section 4.3)."""
+    the inputs it answers (what a response holds the snapshot at, where the
+    session has solved elsewhere since, section 4.3)."""
 
     def __init__(self, coupling, snapshot, species, momentum):
         self.coupling = coupling
@@ -610,11 +610,15 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     of the same shape as ``states``) to MEQ's -- the contents' and L's
     moments linear, the temperatures' L2 projections of
     dT = ( 2/3 )( dW/N - W dN/N^2 ) -- and the session's response is read at
-    ``geometry_points``. The session is re-posed at ``answer`` first where it
-    has moved on (its response is the held state's, section 4.3)."""
+    ``geometry_points``. Where the session has solved elsewhere since
+    (another Solve, at an output time or a step MaNTA rejected), it holds
+    ``answer``'s snapshot again first (Session.hold(): no Newton step, the
+    state to the bit), since its response is the held state's (section 4.3).
+    So the response at ``answer`` is the same bits whatever was solved
+    between."""
     session = coupling.session
     if session.snapshot().sequence != answer.snapshot.sequence:
-        session.resolve(species=answer.species, angular_momentum=answer.momentum, warm=answer.snapshot)
+        session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
     direction = coupling.direction(states, dp, points, weights)
     table = coupling.table(session.apply_response(direction))
     return table[:, coupling.line_index(geometry_points)]

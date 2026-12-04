@@ -1280,6 +1280,125 @@ BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount )
 	}
 }
 
+
+/*
+ * A RESOLVE THROUGH THE SPARE SOLVER IS A FRESH ONE'S, TO THE BIT: each
+ * resolve's first solver is the last state's, reused (the source replaced,
+ * PARDISO's symbolic analysis kept), and Run::releaseSpareSolver() makes the
+ * next one fresh. GF1 at k = 3 in two runs with the same history -- the
+ * table state, its content-driven resolve -- then a changed content resolved
+ * warm from that answer, through the spare in one and a fresh solver in the
+ * other. PARDISO in its reproducible mode (M-612), so the two runs are one
+ * computation where the solver objects are the same.
+ */
+namespace
+{
+	meq::RunOptions reproducibleGf1()
+	{
+		meq::RunOptions options = gf1Options( 3 );
+		std::size_t const at = options.configText.find( "\n[solver]\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		options.configText.insert( at + 10, "TraceSolverReproducible = 8\n" );
+		return options;
+	}
+
+	void requireSameState( meq::EquilibriumSnapshot const &a, meq::EquilibriumSnapshot const &b )
+	{
+		BOOST_TEST_REQUIRE( sameBits( a.state, b.state ), "the state moved by " << relativeGap( a.state, b.state ) );
+		BOOST_TEST( a.psiInner == b.psiInner );
+		BOOST_TEST( a.psiBoundary == b.psiBoundary );
+		BOOST_TEST( sameBits( a.midplaneGaugeCrossings, b.midplaneGaugeCrossings ) );
+		BOOST_TEST( sameBits( a.contentUnknowns, b.contentUnknowns ) );
+		BOOST_TEST( a.newtonIterations == b.newtonIterations );
+		BOOST_TEST_REQUIRE( a.mirror );
+		BOOST_TEST_REQUIRE( b.mirror );
+		std::vector<std::vector<double>> const x = columnsOf( *a.mirror ), y = columnsOf( *b.mirror );
+		BOOST_TEST_REQUIRE( x.size() == y.size() );
+		for ( std::size_t c = 0; c < x.size(); ++c )
+			BOOST_TEST( sameBits( x[ c ], y[ c ] ), "column " << c << " of the open lines moved" );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit )
+{
+	auto history = []()
+	{
+		auto run = solvedMirror( reproducibleGf1() );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+		return std::make_pair( std::move( run ), table );
+	};
+	auto [ spared, table ] = history();
+	auto [ fresh, tableToo ] = history();
+	requireSameState( *spared->snapshot(), *fresh->snapshot() );
+	fresh->releaseSpareSolver();
+	meq::SessionInput const changed = gf1RouteAInput( *table, 1.01, 1.01 );
+	BOOST_TEST_REQUIRE( spared->resolve( changed, spared->snapshot() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( fresh->resolve( gf1RouteAInput( *tableToo, 1.01, 1.01 ), fresh->snapshot() ) == meq::Solved );
+	std::printf( "\n  a changed content resolved through the spare and through a fresh solver: %d and %d "
+	             "Newton steps\n", spared->snapshot()->newtonIterations, fresh->snapshot()->newtonIterations );
+	requireSameState( *spared->snapshot(), *fresh->snapshot() );
+}
+
+/*
+ * A HOLD REINSTATES ITS SNAPSHOT TO THE BIT (SessionInput::hold): GF1 at
+ * k = 3, a content-driven answer, its response, then another resolve, then
+ * the answer held again at its own inputs. The run's snapshot is that very
+ * answer, under its sequence; the response read again is the first's to the
+ * bit; the next resolve takes a sequence no state has had. A hold at other
+ * inputs, or with no snapshot named, is refused with the run untouched.
+ */
+BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit )
+{
+	auto run = solvedMirror( reproducibleGf1() );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	meq::SessionInput const first = gf1RouteAInput( *table );
+	BOOST_TEST_REQUIRE( run->resolve( first ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const answer = run->snapshot();
+	meq::Run::InputDirection direction;
+	direction.contents[ "deuterium" ] = first.species.at( "deuterium" ).maxwellians.front().content;
+	direction.contents[ "carbon" ] = first.species.at( "carbon" ).maxwellians.front().content;
+	direction.angularMomentum = first.angularMomentum;
+	std::vector<meq::Run::Response> const before = run->applyResponse( { direction } );
+
+	meq::SessionInput const other = gf1RouteAInput( *table, 1.01, 1.01 );
+	BOOST_TEST_REQUIRE( run->resolve( other, answer ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const elsewhere = run->snapshot();
+	BOOST_TEST_REQUIRE( !sameBits( elsewhere->state, answer->state ) );
+
+	// Refused: other inputs, and no snapshot named.
+	meq::SessionInput wrong = other;
+	wrong.hold = true;
+	BOOST_TEST( run->resolve( wrong, answer ) == meq::ConfigurationError );
+	meq::SessionInput unnamed = first;
+	unnamed.hold = true;
+	BOOST_TEST( run->resolve( unnamed ) == meq::ConfigurationError );
+	BOOST_TEST( run->snapshot() == elsewhere, "a refused hold moved the run" );
+
+	meq::SessionInput held = first;
+	held.hold = true;
+	BOOST_TEST_REQUIRE( run->resolve( held, answer ) == meq::Solved );
+	BOOST_TEST( run->snapshot() == answer, "the run's snapshot is not the one held" );
+	std::vector<meq::Run::Response> const after = run->applyResponse( { direction } );
+	BOOST_TEST_REQUIRE( after.size() == before.size() );
+	BOOST_TEST( sameBits( after.front().state.state, before.front().state.state ),
+	            "the response moved by " << relativeGap( after.front().state.state, before.front().state.state ) );
+	BOOST_TEST( after.front().psiInner == before.front().psiInner );
+	BOOST_TEST( after.front().psiBoundary == before.front().psiBoundary );
+	BOOST_TEST( sameBits( after.front().gaugeCrossings, before.front().gaugeCrossings ) );
+	BOOST_TEST_REQUIRE( after.front().lines.size() == before.front().lines.size() );
+	for ( std::size_t k = 0; k < after.front().lines.size(); ++k )
+	{
+		BOOST_TEST( sameBits( after.front().lines[ k ].radius, before.front().lines[ k ].radius ) );
+		BOOST_TEST( sameBits( after.front().lines[ k ].field, before.front().lines[ k ].field ) );
+		BOOST_TEST( after.front().lines[ k ].vPrime == before.front().lines[ k ].vPrime );
+	}
+
+	// The next resolve's sequence is one no state has had.
+	BOOST_TEST_REQUIRE( run->resolve( other, answer ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->sequence > elsewhere->sequence );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 #endif

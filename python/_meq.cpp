@@ -532,6 +532,11 @@ namespace
 				raiseFor( code, "resolve" );
 			}
 
+			void releaseSpareSolver()
+			{
+				run->releaseSpareSolver();
+			}
+
 			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
 			{
 				try
@@ -1579,6 +1584,23 @@ class Lines(dict):
 		      "give up after that many consecutive Newton steps damped below 1/64 "
 		      "(a crawl), 0 to run a crawl on. A resolve that fails "
 		      "leaves the session as it was." )
+		.def( "hold", []( Session &self, Snapshot const &snapshot, py::dict const &profiles,
+		                  py::object const &species, py::object const &angularMomentum )
+		      {
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          input.hold = true;
+		          self.resolve( input, snapshot.held );
+		      },
+		      py::arg( "snapshot" ), py::kw_only(), py::arg( "profiles" ) = py::dict(),
+		      py::arg( "species" ) = py::none(), py::arg( "angular_momentum" ) = py::none(),
+		      "Hold `snapshot` (a Snapshot of this session) as the session's state, "
+		      "with no Newton step: its state, labels and gauge knots to the bit, and "
+		      "snapshot() that very Snapshot. The inputs are the ones it was solved at, "
+		      "as resolve() takes them; others are refused (meq.ConfigError). What "
+		      "apply_response() linearises at, after a resolve elsewhere." )
+		.def( "release_spare_solver", &Session::releaseSpareSolver,
+		      "Drop the spare solver the next resolve would reuse, so it builds a "
+		      "fresh one; the answer is the same either way." )
 		.def( "snapshot", []( Session &self ) { return Snapshot{ self.snapshot() }; },
 		      "The solved state as a meq.Snapshot, the same until the next resolve()." )
 		.def_property_readonly( "midplane_gauge_knots", []( Session &self )

@@ -776,3 +776,56 @@ def test_the_densities_are_boltzmann_from_r_midplane(coupled):
         print(f"  {name}: n_j/n_hat against exp A misses by {numpy.max(miss):.3e} (bound "
               f"{numpy.max(bound):.3e}); with R_mid as R0, by {wrong:.3e}")
         assert numpy.all(miss <= bound), name
+
+
+def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
+    """MaNTA's output-time Solve (PR #105): an equilibrium solved between two
+    steps at an interpolated state, warm from the latest step's, leaves the
+    run as it was. With warm passed on every Solve, as MaNTA passes it, the
+    next step's Solve and the applyResponse before and after it are the same
+    bits as in a run without the extra Solve: the response holds its
+    Answer's snapshot again (Session.hold()) rather than solving to it. PARDISO
+    in its reproducible mode (TraceSolverReproducible), at OpenMP 1, 2 and 8
+    threads, each against its own run without the extra Solve."""
+    import ctypes
+
+    coupling, states, points, weights, answer, here = coupled
+    gomp = ctypes.CDLL("libgomp.so.1")
+    gomp.omp_get_max_threads.restype = ctypes.c_int
+    ambient = gomp.omp_get_max_threads()
+    shape = direction_of(coupling, points)(states)["Variable"]
+    at = lambda h: {"Variable": states["Variable"] + h * shape, "Scalars": numpy.zeros(0)}  # noqa: E731
+    dp = direction_of(coupling, points)(states)
+
+    def run(interleaved):
+        # Two output points, the faces' ends: the output lines are not what
+        # this checks, and 301 of them would be most of its time.
+        steps = adapter.coupling_from({**WHOLE, "configuration": {**WHOLE["configuration"], "OutputPoints": 2}},
+                                      faces(), mesh_ready=True)
+        steps.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = 8
+        first = steps.solve(at(0.0), points, weights)
+        second = steps.solve(at(0.02), points, weights, first)
+        if interleaved:
+            steps.solve(at(0.03), points, weights, second)
+            assert steps.session.snapshot().sequence != second.snapshot.sequence
+        before = adapter.response(steps, second, at(0.02), dp, points, weights, points)
+        assert steps.session.snapshot().sequence == second.snapshot.sequence
+        third = steps.solve(at(0.04), points, weights, second)
+        after = adapter.response(steps, third, at(0.04), dp, points, weights, points)
+        return second, before, third, after
+
+    try:
+        for threads in (1, 2, 8):
+            gomp.omp_set_num_threads(threads)
+            plain, interleaved = run(False), run(True)
+            for name, a, b in (("the second step's state", plain[0].snapshot.state, interleaved[0].snapshot.state),
+                               ("the response at the second step", plain[1], interleaved[1]),
+                               ("the third step's state", plain[2].snapshot.state, interleaved[2].snapshot.state),
+                               ("the third step's slots", plain[2].slots, interleaved[2].slots),
+                               ("the response at the third step", plain[3], interleaved[3])):
+                gap = numpy.max(numpy.abs(numpy.asarray(a) - numpy.asarray(b)))
+                print(f"  OpenMP {threads}: {name} with and without the output-time Solve: {gap:.3e} apart")
+                assert numpy.array_equal(a, b), f"OpenMP {threads}: {name} moved by {gap}"
+            assert interleaved[2].snapshot.newton_iterations == plain[2].snapshot.newton_iterations
+    finally:
+        gomp.omp_set_num_threads(ambient)

@@ -403,8 +403,13 @@ solver bumps a generation, and `solveLinearised()` refuses a stale
 linearisation rather than answering from it. The tangent converges at ψ's own
 rates (M-373, M-375), and towards a fold its error grows as `1/σ` (M-374).
 
-**What remains for this branch is the session's half, and none of it is
-built:**
+**What remains for this branch is the session's half.** A response at an
+`Equilibrium` older than the session's state is served today by holding its
+snapshot again (`Session.hold()`, `SessionInput::hold`: its state, labels and
+gauge knots reinstated to the bit, with no Newton step, at the inputs its
+fingerprint names), which rebuilds the sources and re-solves the band. The
+linearisation solver below would keep that state's factorisation instead.
+None of the following is built:
 
 * the session's **linearisation solver**, on the session's mesh and spaces,
   that `linearise()` is called on and no Newton touches — the session's own
@@ -709,9 +714,12 @@ each ion's content and `L` per unit `x` to their moments against MEQ's
 face-knot basis with MaNTA's own quadrature (the face values through
 `meq.content_moments` the fallback), and `T_s = (2/3) W_s/Ñ_s` at the nodes to
 its L2 projection on the same space, one `T_i` (Q6); a content that is not
-positive is refused. `Π′` is the same maps linearised, and `applyResponse`
-re-poses the session at the equilibrium asked about before reading its
-response. `resetForRun()` drops the session and its frozen lines, so a solver
+positive is refused. `Π′` is the same maps linearised, and where the session
+has solved elsewhere since (an output-time `Solve`, MaNTA's PR #105),
+`applyResponse` holds the equilibrium asked about again before reading its
+response: `Session.hold()` reinstates its snapshot at the inputs it answers,
+with no Newton step, so the response is the same bits whatever was solved
+between. `resetForRun()` drops the session and its frozen lines, so a solver
 reused for a second run opens a new session at its first `Solve` and repeats
 the first run to the bit. The first `Solve` reaches MaNTA's state from the session's
 opening state (its configuration's tables) by continuation, linear in MaNTA's

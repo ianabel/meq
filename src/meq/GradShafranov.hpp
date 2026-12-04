@@ -3816,6 +3816,18 @@ namespace meq
 			 */
 			void setInitialStateExact();
 
+			/**
+			 * THE NEXT setInitialState() IS THE ANSWER, TAKEN AS IT IS: the
+			 * bordered solve takes no Newton step and returns the state, its
+			 * labels and its gauge's knots to the bit, whatever its residual.
+			 * For a caller that holds a state this problem already solved at
+			 * these inputs -- meq::Run's hold, which reinstates a session's
+			 * earlier answer to linearise at it -- and nothing else: a state
+			 * that is not an answer is returned as one. Consumed by the next
+			 * solve, as the state is.
+			 */
+			void setInitialStateHeld();
+
 			/// The whole iterate ( q, psi, psihat ) after solve(), for
 			/// setInitialState() on another solver over the same mesh.
 			mfem::Vector const &state() const;
@@ -9659,6 +9671,8 @@ namespace meq
 			bool initialStateGiven = false;
 			/// setInitialStateExact(), consumed with the state.
 			bool initialStateExact = false;
+			/// setInitialStateHeld(), consumed with the state.
+			bool initialStateHeld = false;
 
 			/// setLimiterConstraint().
 			LimiterConstraint limiterConstraintChoice = LimiterConstraint::ExactPoint;
@@ -10005,6 +10019,8 @@ namespace meq
 			bool stateGivenThisSolve = false;
 			/// setInitialStateExact() for this solve.
 			bool stateExactThisSolve = false;
+			/// setInitialStateHeld() for this solve.
+			bool stateHeldThisSolve = false;
 
 			/// Extra quadrature order for meq::SourceIntegrator; see
 			/// setSourceQuadratureOrder().

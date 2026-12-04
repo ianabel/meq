@@ -253,19 +253,23 @@ Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597, item 8).
   Jacobian that is one side's.
 
 ================================================================================
-MC-8: the tier-1 response is at the state the session holds, not at a snapshot
+MC-8: a response at an older Equilibrium re-holds its snapshot every time
 Raised 2026-11-29, on manta/adapter (MANTA-EQUILIBRIUM-PLAN.md 4.3).
 ================================================================================
 
   meq::Run::applyResponse() and meq.Session.apply_response() linearise at
   the session's held state, once a call, every direction back-solved on
   that one factorisation. MaNTA calls applyResponse on an Equilibrium that
-  need not be the latest (plan section 1): section 4.3's snapshot-keyed
-  linearisation solver -- the snapshot's state loaded into a solver no
-  Newton touches, keyed to the snapshot's identity -- is what serves that,
-  and is not built. Batched
-  back-solves (ArrayMult over a fixed blocking) are not built either: the
-  directions are solved one after another on the held factors.
+  need not be the latest (plan section 1, and its output-time Solves under
+  PR #105). meq.manta's response() then holds that Equilibrium's snapshot
+  again (Session.hold(): no Newton step, the state to the bit), so the
+  response is exact. But each switch rebuilds the sources and re-solves the
+  band, about the band's cost: 9 to 14 s on MaNTA's fine GF1 (M-608).
+  Section 4.3's snapshot-keyed linearisation solver -- the snapshot's
+  factorisation kept in a solver no Newton touches -- would serve it
+  without that cost, and is not built. Batched back-solves (ArrayMult over
+  a fixed blocking) are not built either: the directions are solved one
+  after another on the held factors.
 
 ================================================================================
 Single precision: the bordered operator's norm differs 7000-fold from double's
