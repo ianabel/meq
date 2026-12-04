@@ -214,30 +214,6 @@ Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-605 to M-608).
   spacing.
 
 ================================================================================
-The response checks' noise guard is a sample
-Raised 2026-12-02, on manta/second-order (MEASUREMENTS.md M-607, M-610).
-================================================================================
-
-  ContentResponse and PythonMantaAdapter hold each slot of G' dp to MEQ's
-  target beside 1.5/eps times the solves' noise, and that noise is a sample:
-  re-solves from a handful of starts, the worst departure. A slot that
-  barely moves along a direction is its difference's noise there --
-  dL_half/dx (response 1e-5 of a value of 1e-2), dR_j/dx along T_i, and
-  dB_j_dx at node 9 along MaNTA's direction (2.5e-5 of a value of order 1)
-  -- and its Richardson miss has met the sampled guard to within 0.1% to 10%
-  at one thread count or another (OMP 1 or 2), each fixed by sampling more
-  starts (each rung re-solved from its partner and its mirror). With more
-  slots the next will land on the same edge, and it has: PythonMantaAdapter's
-  test_the_response_is_the_solves_differenced is RED with its sessions in
-  PARDISO's reproducible mode at N = 8 (which its bit-for-bit cases need,
-  M-620), dL_par_lower_dx missing by 3.12e-5 and dL_par_upper_dx by 3.10e-5
-  of their responses against guards of 2.89e-5 and 2.64e-5 beside the 5e-7
-  target, at OMP 8. What would settle it: a bound
-  on the noise that is not a sample -- the solve's stopping test carried to
-  each slot -- or a test that does not difference a slot whose response is
-  below its value's noise over the step.
-
-================================================================================
 Route A: GF1's content-driven state has a kink near its base, not located
 Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597, item 8).
 ================================================================================
