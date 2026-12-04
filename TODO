@@ -3608,3 +3608,19 @@ Raised 2026-12-04, the user ("make a note to measure option (b) later").
 
   Closes: the cost, the convergence and the gap measured for (b), against
   the spline at K = 32 and K = 64, and the user's choice recorded.
+
+
+================================================================================
+dB_j_dx's response at the edge line: a systematic miss above the target
+Raised 2026-12-04 (MEASUREMENTS.md M-621).
+================================================================================
+
+  On the adapter's GF1 response check, dB_j_dx at node 52 of line 0 (the
+  band's edge line) misses the differenced resolves' Richardson value by
+  6.5e-6 of its scale. That is about 1.4 times the rungs' spread, so the
+  check's (4/3)|spread| term passes it, but it is systematic and above the
+  5e-7 target. Whether it is a real error in the node motion's E'' or the
+  slot's own non-smoothness (B_j kinks where a read point crosses an element
+  face, M-593) is not measured. Find out: move the node off any face
+  crossing, refine, or read B from a C^1 field (C1-FLUX-PLAN.md), and see
+  whether the miss stays.
