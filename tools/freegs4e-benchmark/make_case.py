@@ -201,8 +201,14 @@ def build(npz_path, outdir, stem=None, degree=2, target_elements=4000,
 
     def wrap(values, per_line=4):
         """The coefficient list across several lines, which TOML allows and a
-        400-character line does not deserve."""
-        items = [f"{v: .10e}" for v in values]
+        400-character line does not deserve.
+
+        EVERY DIGIT OF THE FIT, here and in R0, Z0, MinorRadius and
+        Elongation: CHEASE and ECOM are posed from -meta.json's copy of the
+        same curve, at full precision, and at ten decimals the TOML's curve
+        is a different one by enough to move psi_ax 1.7e-10 on
+        fixed-h-circular (MEASUREMENTS.md M-622)."""
+        items = [f"{v: .16e}" for v in values]
         rows = [", ".join(items[i:i + per_line])
                 for i in range(0, len(items), per_line)]
         return "[\n\t" + ",\n\t".join(rows) + "\n]"
@@ -340,10 +346,10 @@ Type = "zero"
 # continued with the SOLVED flux. This is what MEQ is for, and this curve is
 # the only thing in this file that is not a number out of the reference.
 Type = "mxh"
-R0 = {R0:.10f}
-Z0 = {Z0:.10f}
-MinorRadius = {a:.10f}
-Elongation = {kappa:.10f}
+R0 = {R0:.17g}
+Z0 = {Z0:.17g}
+MinorRadius = {a:.17g}
+Elongation = {kappa:.17g}
 CosCoefficients = {cos_list}
 SinCoefficients = {sin_list}
 

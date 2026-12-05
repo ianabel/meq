@@ -28681,3 +28681,39 @@ multiplied by 1.03 in `Run::applyResponse()`, then reverted:
   neighbours', its bound is its own single fourth difference.
 - **The cause** of the fine rungs' error.
 - **Single precision.**
+
+### M-622
+
+**MEQ, ECOM AND CHEASE AGREE IN `psi_ax` TO 7e-12 ON `fixed-h-circular`
+WHEN ALL THREE ARE GIVEN ONE CURVE AND CHEASE'S NONLINEAR TOLERANCE SITS
+BELOW ITS DISCRETISATION ERROR.** Double, `2bec2dd`. Relative differences in
+`psi_ax`, measured against MEQ at k = 5, RefinementLevels = 3 (74,655
+elements) on the shipped TOML, whose MXH curve is written to every digit of
+the fit. CHEASE's `psi_ax` is the amplitude closure's `sqrt( A0 A_C )`, with
+`A0 = 0.06354531905`. ECOM's runs are those of
+`runs/paper-figures/ecom-fixed`.
+
+| run | relative difference from MEQ |
+|---|---|
+| MEQ k = 5, level 2 | −4.1e-13 |
+| MEQ k = 4, level 3 | −4.1e-12 |
+| MEQ k = 5, level 3, MXH curve rounded to ten decimals | +1.67e-10 |
+| ECOM, `nt1` = 257, 513, 1025, 1537, 2049 | −3.0e-13, −5.5e-13, +5.6e-13, −3.4e-13, +4.2e-13 |
+| CHEASE NS = 128 / 192 / 256, `EPSLON` = 1e-10 | +8.6e-10 / +1.10e-9 / +1.10e-9 |
+| CHEASE NS = 128 / 192, `EPSLON` = 1e-12 | −2.4e-10 / −8.6e-11 |
+| CHEASE NS = 256, `EPSLON` = 1e-14 | −7.0e-12 |
+
+- **The curve.** The rounded curve and the full one are different problems.
+  The 1.67e-10 between them is the whole of the gap between MEQ and ECOM
+  under the rounded TOML. On `fixed-a-testtokamak` (k = 5, level 2) the
+  rounding moves `psi_ax` by 2.8e-11 and MEQ–ECOM goes from 2.8e-11 to
+  1.2e-13.
+- **`EPSLON`.** At 1e-10, CHEASE's answer is the same at NS = 192 and 256 to
+  every printed digit. It is also unchanged at NS = 192 by 513 or 1025
+  profile points in place of 257, and by 1024 boundary points in place of
+  2048. At 1e-12 its nonlinear iteration converges. At 1e-14 CHEASE prints
+  `ITERATION OVER NON LINEARITY DID NOT CONVERGED` and every printed digit
+  is the same as at 1e-12. `tools/chease-benchmark/convert_chease.py` writes
+  1e-12.
+- The CHEASE runs at 1e-12 and 1e-14 ran concurrently, so their CPU times
+  are not quoted.

@@ -275,6 +275,14 @@ def namelist_text(case, psi_ax, ns=40, nt=40, npsi=100, nchi=100, niso=100,
 	    CPRESS = 1, CFNRESS = 1  no one-shot multipliers on either table
 	    TENSPROF = 0, TENSBND = 0  do not smooth the inputs.  Both default to
 	                             -0.3 and the smoothing is silent
+	    EPSLON = 1e-12           the nonlinear (Picard) iteration's stopping
+	                             tolerance.  At 1e-10 it stops 1.1e-9 short
+	                             in psi_ax on fixed-h-circular, the same at
+	                             NS = 192 and 256, so the ladder floors there
+	                             whatever NS does; at 1e-12 NS = 256 meets MEQ
+	                             and ECOM to 7e-12.  1e-14 hits CHEASE's
+	                             iteration cap and changes no printed digit
+	                             (MEASUREMENTS.md M-622)
 
 	`NCSCAL = 4` must be paired with `NSTTP = 1` and not with 3 or 4:
 	`src-f90/guess.f90:424-445` has no `NCSCAL = 4` branch, so `SCALE` keeps its
@@ -310,7 +318,7 @@ def namelist_text(case, psi_ax, ns=40, nt=40, npsi=100, nchi=100, niso=100,
 	fkv = [("R0EXP", R0), ("B0EXP", B0), ("CPRESS", 1.0), ("CFNRESS", 1.0),
 	       ("PSISCL", 1.0), ("TENSPROF", 0.0), ("TENSBND", 0.0),
 	       ("SIGNIPXP", 1.0), ("SIGNB0XP", 1.0),
-	       ("EPSLON", 1.0e-10), ("RELAX", 0.0), ("GAMMA", 1.6666666666666667)]
+	       ("EPSLON", 1.0e-12), ("RELAX", 0.0), ("GAMMA", 1.6666666666666667)]
 	if box is not None:
 		Rmin, Rmax, zmin, zmax = box
 		fkv += [("RBOXLFT", Rmin), ("RBOXLEN", Rmax - Rmin),
