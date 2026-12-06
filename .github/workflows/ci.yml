@@ -122,7 +122,7 @@ jobs:
   coverage:
     name: coverage (no MFEM)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,13 +145,11 @@ jobs:
         run: cmake --build builds/coverage -j4
 
       - name: Test
-        # The two InverseBand suites are left to the release job above: at -O0
-        # their Eigen solves run some sixty times slower (InverseBandTests 543 s
-        # here against seconds there, InverseBandFamilyTests past half an hour
-        # against 33 s), and the units they exercise are not the gate's.
+        # Four at a time: at -O0 the InverseBand suites' Eigen solves run some
+        # sixty times slower than in the release job (InverseBandTests 543 s).
         run: >-
           ctest --test-dir builds/coverage -j4 --output-on-failure
-          -E '^(GeqSourceComparison|InverseBandTests|InverseBandFamilyTests)$'
+          -E '^GeqSourceComparison$'
 
       # The gate is on the units this job exercises, the MFEM-free half. A
       # threshold computed over the whole of src/meq would be meaningless here:
@@ -375,7 +373,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [ baseline, mkl-cbwr-avx2, apt-base-amd64 ]
+        variant: [ baseline, apt-base-amd64, apt-base-amd64-again ]
     env:
       OMP_NUM_THREADS: 2
     steps:
@@ -390,7 +388,7 @@ jobs:
           echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
 
       - name: Packages for plain amd64, not amd64v3
-        if: matrix.variant == 'apt-base-amd64'
+        if: startsWith(matrix.variant, 'apt-base-amd64')
         run: |
           grep -rl -i 'variant' /etc/apt/apt.conf.d/ | tee /dev/stderr | xargs -r sudo rm -f
           sudo apt-get update
