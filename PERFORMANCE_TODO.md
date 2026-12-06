@@ -19,6 +19,31 @@ None. The inverse race's MEQ arms on F, C and D shaped are
 [M-343](MEASUREMENTS.md#m-343) and [M-344](MEASUREMENTS.md#m-344), and IH-0's
 five repeats are [M-314](MEASUREMENTS.md#m-314).
 
+## The next hotspots, after the face table and the once-per-step column
+
+Callgrind on fixed-g-mastu at k = 4, one thread, at the M-628 build
+([M-627](MEASUREMENTS.md#m-627), [M-628](MEASUREMENTS.md#m-628)), shares of
+the whole process:
+
+* **`postProcess()` is 40 %.** It is `DarcyForm::ReconstructFluxAndPot()`'s
+  per-element LU back-substitutions (`DGETRS`, 25 %) and
+  `ReconstructTotalFlux()` (17 %). It runs once, after `solve()`, so a timing
+  of setup + solve does not see it, but a user's wall time does.
+* **Inside `solve()`, the gradient is the largest leg** (17 % of the
+  process): the tabulated face gradient (8.1 %, of which the dense
+  accumulation into the face matrix is 2.9 % self) and `ComputeElementH()`
+  (7.4 %).
+* **`L2_TriangleElement::CalcShape()` is still called 1.12M times** (14 %
+  inclusive, most of it the Vandermonde solve). The callers are
+  `CalcPhysShape()` in the per-solve re-assembly of the flux mass and
+  divergence blocks, and `GridFunction::GetVectorValue()` in the axis search
+  (`CriticalPointFinder`, 5.6 %). Tabulating those two the way M-624 and
+  M-627 tabulate the source and the faces is the obvious next step. Neither
+  is measured in wall time.
+* **Owed: the face table under a device.** This tree has no device build.
+  A device run takes MFEM's batched face kernels where it is allowed them,
+  and the table serves only the per-face host route.
+
 ## Before any timing that follows a fix
 
 * **A quiet machine.** The race enforces this itself (`--load-max`,

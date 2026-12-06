@@ -28801,3 +28801,215 @@ Nothing else ran on cpu 10 or 11 above 5 % in any snapshot.
 - **Free-boundary, mirror and rotating runs**, and other degrees of
   refinement.
 - **The device routes.**
+
+### M-627
+
+**THE HDG FACE TERM READS A TABLE BUILT ONCE PER MESH. THAT TAKES 24.8 % OF
+THE INSTRUCTIONS OUT OF `solve()` ON MAST-U k = 4, CHANGES NO BIT, AND HOLDS
+3.92 MB ON THE LARGEST SHIPPED TOKAMAK MESH AT k = 5.**
+`meq::FaceQuadratureTable` holds, for every face side, the side element's
+reference points and shape values at the face quadrature points, the trace's
+shape values, and the two per-point weights MFEM's face integrator forms
+from the face Jacobian and `Q = R`. `meq::TabulatedHDGDiffusionIntegrator`
+reads them in `AssembleHDGFaceVector()`, `AssembleHDGFaceGrad()` and
+`AssembleHDGFaceMatrix( side )` (CLAUDE_HDGGS.md, *The face term reads a
+table built once per mesh*). Arm A is `975109c`. Arm B is `2c13190`, which
+is A plus the table.
+
+**WHERE IT COMES FROM.** Callgrind, `race_desc.meq_config( "fixed-g-mastu",
+out, 4, 0, grid=65 )`, one thread, whole process:
+
+| | A | B |
+|---|---|---|
+| whole process | 29.94G | 25.21G |
+| `GradShafranovSolver::solveBody()` | 18.08G | 13.60G |
+| the residual, `DarcyHybridization::MultNL()` | 8.53G | 3.91G |
+| the gradient, `DarcyNPCOperator::GetGradient()` | 5.39G | 4.15G |
+| `AssembleHDGFaceVector()` | 4.57G | 0.95G |
+| `AssembleHDGFaceGrad()` | 3.21G | 1.97G |
+| `buildForms()`, which builds the table | 1.67G | 1.81G |
+
+- **The table's build** is 0.14G instructions, once per `buildForms()`.
+- **What A spent at a face point** was the side's
+  `FaceElementTransformations::SetAllIntPoints()`, `CalcOrtho()` and the
+  element and trace `CalcShape()`. Each L2 `CalcShape()` is a Vandermonde
+  solve (`DenseMatrixInverse::Mult`).
+- **`postProcess()` does not move** (10.05G in A, 9.81G in B). Its face
+  matrices are a small part of it (M-628, *the next hotspot*).
+
+**THE SAME ANSWER.** `psi_axis` and every numeric variable of the `.nc` are
+identical to the bit, with the same Newton counts, at OMP 1 on:
+- fixed-a at k = 2, 3; fixed-d and fixed-f at k = 2; fixed-e at k = 3;
+  fixed-g and fixed-h at k = 1–4;
+- machine-a, c, e, f (and its inverse and filament variants) and g;
+- limited-tokamak and diverted-tokamak (and their filament and X-point
+  variants), free-boundary-halfdisc, limiter-halfdisc;
+- q-driven, rotating-normalised, mastu-nke, coils-, mhd- and
+  rotating-rectangle, manufactured-driver, soloviev-nstx, miller-adaptive,
+  miller-curved and flux-surfaces;
+- mirror-rotating and mirror-three-species.
+
+The same holds on eight of these (fixed-g k = 4, fixed-h k = 3, fixed-f
+k = 2, machine-g, machine-f k = 3, limited-tokamak k = 2, diverted-tokamak,
+free-boundary-halfdisc) at OMP 8 pinned to cpus 0–7, and under
+`AssemblyMode = "batched"`, `LocalFactorMode = "batched"` at OMP 2. Under the
+batched modes MFEM allows no batched face assembly on these configurations
+(`--profile`: "face assembly NO"), so the faces take the table there too.
+`FaceQuadratureTableTests` compares the integrator against MFEM's by `memcmp`
+on straight and curved meshes, k = 1–4, four stabilizations and every face
+route. Changing the association of either product it accumulates fails
+thousands of its comparisons.
+
+**MEMORY.** mastu-nke.toml (9052 elements) at k = 5, one thread:
+- **The table:** 3.92 MB, for 162936 face points, 6 element shape tables
+  and 1 trace shape table (`--profile`).
+- **Peak RSS:** 1060872 and 1060484 kB in A over two runs, 1064908 kB in B.
+- **For scale:** the trace factors hold 13.9M nonzeros.
+
+The element tables are shared between sides with the same reference points.
+On straight triangles there are at most six per degree.
+
+**WHAT THIS DOES NOT COVER:**
+- **Wall time.** See M-628 for the timed A/B of this change and the next.
+- **The device routes.** This tree has no device build. A device run takes
+  MFEM's batched face kernels where it is allowed them, and those do not
+  call the integrator.
+- **Non-conforming meshes.** The table declines them and the faces keep
+  MFEM's body. Curved meshes are covered by the unit test only; no shipped
+  example has one.
+
+### M-628
+
+**psi_ax's BORDER COLUMN IS ASSEMBLED ONCE PER NEWTON STEP, AND ITS FACE
+PART READS M-627's TABLE. TOGETHER THEY TAKE A FURTHER 6.9 % OF THE
+INSTRUCTIONS OUT OF `solve()` ON MAST-U k = 4 AND CHANGE NO BIT. FUSING
+THE COLUMN INTO MFEM's GRADIENT SWEEP COULD TAKE AT MOST 2.9 % MORE, AND IT
+IS NOT BUILT.**
+- **Once per step.** The bordered Newton loop marks the column stale where a
+  step moves the iterate. The next step assembles it after the stopping
+  test and the budget check (CLAUDE_HDGGS.md, *What works: `ψ_ax` inside
+  the residual*), so the converged step no longer assembles one that nothing
+  reads.
+- **The face part.** `addReactionFaceColumns()` reads
+  `meq::FaceQuadratureTable` for the side's points, shapes and `w |n|`.
+- **The profile.** `--profile`'s `border assembly` leg times and counts a
+  nested assembly (the face columns inside a column) once, at the outermost
+  call. Earlier builds count it twice, so that leg is not comparable across
+  this change. `--profile` also prints the face table's size.
+
+Arm B is `2c13190` (M-627). Arm C is `d9cf1ae`, which is B plus this change.
+
+**WHERE IT COMES FROM.** Callgrind, `race_desc.meq_config( "fixed-g-mastu",
+out, 4, 0, grid=65 )`, one thread, whole process:
+
+| | B | C |
+|---|---|---|
+| whole process | 25.21G | 24.28G |
+| `GradShafranovSolver::solveBody()` | 13.60G | 12.67G |
+| `assembleNormalisationColumn()` | 1.58G over 6 calls | 0.65G over 5 calls |
+| of which `addReactionFaceColumns()` | 1.13G | 0.27G |
+| `L2_TriangleElement::CalcShape()` calls | 1.32M | 1.12M |
+
+A column costs 264M instructions in B and 129M in C. The lazy assembly
+removes one of the six; the table halves the rest.
+
+**WHAT FUSION COULD STILL BUY, AS A BOUND RATHER THAN A MEASUREMENT.** In C
+the column's two sweeps are, over the five calls:
+- **The element sweep:** 370M instructions, of which 221M (60 %) is
+  `NormalisedMHDSource::normalisationDerivatives()`.
+- **The face sweep:** 270M, of which 50M is `dFdPsi()`.
+
+Folding both into the gradient's element and face sweeps cannot remove the
+derivative evaluations. So the most it could save is about 0.37G: 1.5 % of
+the process and 2.9 % of `solveBody()`. That bound assumes the gradient
+sweep absorbs every interpolation and every transformation for nothing.
+Against it stand the cost and the reach:
+- MFEM drives the gradient sweep, so fusion needs a hook in
+  `SourceIntegrator`'s and the face integrator's gradient for a quantity
+  that is not theirs.
+- The batched and device gradient routes bypass those integrators.
+
+Not built. Two other options are not measured:
+- **The face sweep's 41M of `IsoparametricTransformation::Transform()`**
+  could also come from a table of the face points' coordinates.
+- **psi_bnd's column**, on free-boundary runs, could share the axis
+  column's sweep. That would move psi_bnd's column from after
+  `refreshPlasmaComponent()` and `refreshContent()` to before them, which
+  is bit-identical only if those two are idempotent on an unchanged
+  iterate.
+
+**A LEAK THIS CHANGE HAD AND DOES NOT.** Wrapping the table's shapes into
+`mfem::Vector`s that owned storage leaked that storage on every column
+call. MFEM's `SetDataAndSize()` is for a Vector that owns nothing. The leak
+put peak RSS 106 MB above M-627's on mastu-nke at k = 2 and 232 MB above
+at k = 5. Massif traced it to 82 MB live in `addReactionFaceColumns()` at
+machine-g-mastu's peak. With the fix, peak RSS against B is:
+
+| case | B (kB) | C (kB) |
+|---|---|---|
+| machine-g-mastu | 205300 | 205812 |
+| mastu-nke at k = 2 | 263952 | 263216 |
+| fixed-h-circular at k = 3 | 76072 | 75848 |
+
+**WALL TIME, M-627 AND M-628 TOGETHER.** Arm A is `975109c`, arm B is
+`2c13190` (M-627) and arm C is `d9cf1ae` (this entry). The configurations
+are `race_desc.meq_config( stem, out, k, 0, grid=65 )`.
+- **Protocol:** pinned to cpu 10 (core 5), `OMP_NUM_THREADS=1
+  MKL_NUM_THREADS=1 OMP_WAIT_POLICY=passive`. The three arms are
+  interleaved, their order rotating by repeat and case.
+- **Each cell** is the minimum of 7 repeats; the legs are those of the run
+  that gives it.
+- **The machine:** the 1-minute load was 2.40 to 4.78 over the runs, with
+  other agents' jobs on other cores. Every run read 0.98–1.00 cores in
+  `--profile`. The sibling cpu 11 was sampled only once, at 1 %.
+
+| case | k | setup + solve A → B → C (s) | B/A | C/A | residual | gradient (incl. ComputeH) | NPC reduce+recover | re-assembly |
+|---|---|---|---|---|---|---|---|---|
+| MAST-U | 1 | 0.746 → 0.540 → 0.509 | 0.724 | 0.682 | 0.223 → 0.077 → 0.076 | 0.175 → 0.112 → 0.110 | 0.054 → 0.054 → 0.054 | 0.025 → 0.031 → 0.031 |
+| MAST-U | 2 | 1.152 → 0.881 → 0.799 | 0.765 | 0.694 | 0.328 → 0.115 → 0.110 | 0.284 → 0.203 → 0.193 | 0.117 → 0.119 → 0.115 | 0.054 → 0.070 → 0.062 |
+| MAST-U | 3 | 1.815 → 1.354 → 1.265 | 0.746 | 0.697 | 0.498 → 0.157 → 0.160 | 0.471 → 0.323 → 0.322 | 0.184 → 0.189 → 0.186 | 0.119 → 0.132 → 0.133 |
+| MAST-U | 4 | 2.664 → 2.041 → 1.900 | 0.766 | 0.713 | 0.655 → 0.204 → 0.204 | 0.727 → 0.550 → 0.540 | 0.279 → 0.283 → 0.275 | 0.220 → 0.236 → 0.235 |
+| circular | 1 | 0.348 → 0.260 → 0.241 | 0.747 | 0.693 | 0.100 → 0.034 → 0.033 | 0.077 → 0.050 → 0.050 | 0.024 → 0.025 → 0.025 | 0.012 → 0.016 → 0.015 |
+| circular | 2 | 0.538 → 0.391 → 0.365 | 0.727 | 0.678 | 0.151 → 0.047 → 0.047 | 0.130 → 0.088 → 0.088 | 0.052 → 0.049 → 0.050 | 0.025 → 0.029 → 0.029 |
+| circular | 3 | 0.844 → 0.627 → 0.596 | 0.743 | 0.706 | 0.235 → 0.072 → 0.076 | 0.211 → 0.148 → 0.150 | 0.087 → 0.087 → 0.089 | 0.057 → 0.063 → 0.062 |
+| circular | 4 | 1.058 → 0.826 → 0.761 | 0.781 | 0.719 | 0.263 → 0.082 → 0.079 | 0.268 → 0.205 → 0.199 | 0.102 → 0.104 → 0.100 | 0.103 → 0.114 → 0.108 |
+
+- **The border assembly leg is not in the table.** A and B count a nested
+  assembly twice and C once, so A → C reads 0.324 → 0.069 s on MAST-U
+  k = 4 with most of the drop being the count. The setup + solve column is
+  not affected.
+- **`re-assembly` rises by 4–16 ms from A to B.** That leg is `prepare()`,
+  whose `buildForms()` builds the face table (0.14G instructions on MAST-U
+  k = 4).
+- **The spread.** Each arm's median is 1.8–8.0 % above its minimum. On every
+  rung the slowest C run is faster than the fastest A run. The slowest B
+  run is also faster than the fastest A run on every rung.
+- **The other legs.** The trace factorisation and constraint location move
+  by at most 0.005 s between arms.
+
+**AT EIGHT THREADS.** `OMP_NUM_THREADS=8`, one logical cpu per physical core
+(cpus 0, 2, …, 14, `race_desc.physical_cpu_list()`, all under 2 % busy when
+the run started), `MKL_NUM_THREADS=1`, `OMP_WAIT_POLICY=passive`. The
+protocol is otherwise as above: 7 interleaved repeats, the minimum taken.
+The 1-minute load was 2.51 to 3.73, and the runs read 4.2–5.2 cores.
+
+| case | k | setup + solve A → B → C (s) | B/A | C/A | residual | gradient (incl. ComputeH) | trace factorisation | re-assembly |
+|---|---|---|---|---|---|---|---|---|
+| MAST-U | 3 | 0.483 → 0.414 → 0.398 | 0.857 | 0.824 | 0.082 → 0.029 → 0.029 | 0.101 → 0.082 → 0.082 | 0.062 → 0.062 → 0.063 | 0.064 → 0.068 → 0.067 |
+| MAST-U | 4 | 0.706 → 0.618 → 0.598 | 0.875 | 0.847 | 0.106 → 0.040 → 0.041 | 0.157 → 0.131 → 0.131 | 0.097 → 0.103 → 0.097 | 0.114 → 0.116 → 0.116 |
+| circular | 4 | 0.297 → 0.262 → 0.253 | 0.882 | 0.852 | 0.042 → 0.017 → 0.017 | 0.056 → 0.047 → 0.046 | 0.038 → 0.038 → 0.037 | 0.057 → 0.056 → 0.054 |
+
+- **The share is smaller than on one core.** The two legs these changes
+  shorten are already threaded, and the trace factorisation and the
+  re-assembly, which they do not touch, are a larger part of the total at
+  eight threads.
+- **The spread.** Each arm's median is 0.4–2.0 % above its minimum. In
+  each case the slowest C run is faster than the fastest A run.
+
+**THE SAME ANSWER.** Against `975109c`, `psi_axis` and every numeric
+variable of the `.nc` are identical to the bit, with the same Newton counts:
+- at OMP 1 on the 43 runs of M-627's list;
+- at OMP 8, pinned to cpus 0–7, on the nine runs of M-627's OMP 8 list plus
+  mastu-nke;
+- on the same nine under `AssemblyMode = "batched"` and
+  `LocalFactorMode = "batched"` at OMP 2.

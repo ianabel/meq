@@ -3624,3 +3624,35 @@ Raised 2026-12-04 (MEASUREMENTS.md M-621).
   face, M-593) is not measured. Find out: move the node off any face
   crossing, refine, or read B from a C^1 field (C1-FLUX-PLAN.md), and see
   whether the miss stays.
+
+
+================================================================================
+machine-g-mastu moves its last digits between OMP 1 and OMP 8
+Raised 2026-12-05, found during the M-627 answer check; not investigated.
+================================================================================
+
+  At 975109c, machine-g-mastu.toml at its own degree (k = 2) reads
+  psi_axis 8.804161032147187e-02 at OMP_NUM_THREADS=1 and
+  8.804161032147198e-02 at OMP_NUM_THREADS=8 (MKL_NUM_THREADS=1,
+  OMP_WAIT_POLICY=passive, pinned to cpus 0-7, PARDISO not reproducible).
+  The relative difference is 1.2e-15. Under AssemblyMode = "batched" and
+  LocalFactorMode = "batched" at OMP 2 it reads ...7201e-02. The same
+  difference appears at OMP 8 on limited-tokamak k = 2 (...829680e-02
+  serial, ...829702e-02), diverted-tokamak k = 0 (...539047e-02,
+  ...539097e-02), machine-f-diiid k = 3 (...956294e-01, ...956264e-01)
+  and free-boundary-halfdisc (...741664e-01, ...741663e-01).
+  The fixed-boundary cases checked (fixed-g-mastu k = 4, fixed-h-circular
+  k = 3, fixed-f-diiid k = 2) are identical across thread counts, though
+  the batched modes move fixed-g-mastu k = 4 too (...738910e-02 at OMP 1,
+  ...738935e-02 batched at OMP 2). Each
+  reading is identical between 975109c and the M-627 build, so neither
+  change made it.
+
+  CLAUDE_HDGGS.md's rule ("OMP_NUM_THREADS MUST NOT CHANGE A PRINTED
+  DIGIT") is about MEQ's own loops at MKL 1, and the full-precision value
+  is not a printed digit. So this may be within the rule: PARDISO's own
+  ordering at more than one OpenMP thread, or an MFEM loop. That is not
+  established. Find out: rerun with [solver] TraceSolverReproducible, then
+  bisect the free-boundary-only loops (exterior coupling, the limiter and
+  X-point location, the coil terms) with MEQ_STAGE_CHECKSUM=1 at OMP 1
+  against OMP 8, and name the first stage that differs.
