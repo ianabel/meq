@@ -3372,12 +3372,13 @@ Raised 2026-11-01, when the mirror plan was retired.
      cause found, or the two shown to converge to their own answers at one
      rate.
 
-  11. THE VACUUM-MIDPLANE GAUGE'S LABEL REFUSAL HAS NO END-TO-END TEST.  The
-     driver's exit 1 on a profile set above meq::labelTolerance (1e-6 of the
-     peak) at a label is asserted only at library level, and the tolerance's
-     cost in order at the label is argued, not measured; Newton is
-     unaffected up to 1e-3 (M-281).  Closes: a driver case exiting 1 on such
-     a set, and the order measured against F at a label from 1e-6 to 1e-3.
+  11. THE VACUUM-MIDPLANE GAUGE'S LABEL REFUSAL HAS NO END-TO-END TEST.  With
+     [discretisation] CutRule = false (a rotating box under a Device), whose
+     Jacobian has no edge term for a jump of F at a label, the driver exits 1
+     on a profile set above meq::labelTolerance (1e-6 of the peak) at a label;
+     that is asserted only at library level.  On the exact cut rule nothing is
+     refused: the jump costs the order alone (CE-8).  Closes: a driver case
+     exiting 1 on such a set under CutRule = false.
 
   12. THE AXIAL CUTOFF IS REPORTED AND NOTHING WARNS ON IT.
      checkAxialCutoff() prints the current density on |z| = AxialEdge beside
@@ -3499,8 +3500,9 @@ touching numerics that decide a converged answer or the solver's robustness.
     diagnostic threshold near 5e-7.
   - src/meq/GradShafranov.hpp:7393, ExteriorSourceCheck::warningFraction
     1e-4: a warning derived from what the mode count leaves.
-  - src/meq/RotatingSource.hpp:212, labelTolerance 1e-6: a refusal threshold
-    on a label read at a fraction of the peak (M-281), two digits above the
+  - src/meq/RotatingSource.hpp, labelTolerance 1e-6: the threshold of the
+    label report, and of the vacuum-midplane refusal off the cut rule, on a
+    label read at a fraction of the peak (M-281), two digits above the
     default target.
   - src/meq/InverseBand.cpp:1336, gapFraction 0.1 and gapHold 0.25: the
     ladder's stop relative to the data's measured gap, not to a target.

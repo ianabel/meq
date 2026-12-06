@@ -14658,7 +14658,10 @@ namespace
 
 		double rMin = 0.0, rMax = 0.0, psiAxis = 0.0, psiBoundary = 0.0;
 		MidplaneField const vacuum = vacuumMidplaneField( rMin, rMax, psiAxis, psiBoundary );
-		normalisedSource->setVacuumMidplaneField( vacuum, rMin, rMax, psiAxis, psiBoundary );
+		// The cut rule integrates a jump of F at a label and carries its
+		// edge term, so only the fixed rule needs F to vanish there.
+		normalisedSource->setVacuumMidplaneField( vacuum, rMin, rMax, psiAxis, psiBoundary,
+		                                          cutPlasmaEdgeChoice.enabled );
 		++vacuumInstallCount;
 	}
 

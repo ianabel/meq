@@ -265,9 +265,11 @@ that it would buy back.
 
 **The coils are meshed inside `Γ = 3.0`**, so `ρ_Γ` is set by the copper and
 not the plasma (`CLAUDE_FB.md`, FB-7). **`Ψ = 1` is a moving edge of the box**,
-so a mirror's `F` must vanish at the inner label as well as the outer one
-(`docs/rotation.rst`, *A magnetic mirror*), which is how MR-4 writes its
-profiles and transfers geq's. **On MR-4's case** ([M-262](MEASUREMENTS.md#m-262)): the bordered Newton converges with a negative
+so a mirror's `F` keeps the design order only where it vanishes at the inner
+label as well as the outer one (`docs/rotation.rst`, *A magnetic mirror*),
+which is how MR-4 writes its profiles and transfers geq's; on the exact cut
+rule a jump there costs the order, `ψ_h` at `min( k + 1, j + 1.5 )`, and
+nothing else (CE-8, M-472, M-473). **On MR-4's case** ([M-262](MEASUREMENTS.md#m-262)): the bordered Newton converges with a negative
 span from a vacuum guess, undamped; geq's `N_D` hold works inside geq; the
 stopping target, relative to the cold residual, is not loose against the
 plasma's own flux; and zero initial exterior coefficients cost nothing.
@@ -335,11 +337,14 @@ never refreshed. `F` is pointwise again and Newton quadratic; the transfer to
 the solved crossing is only the plasma's own displacement of its surfaces
 (→ [M-281](MEASUREMENTS.md#m-281)). Three things to know. **The
 vacuum is `ψ_c`**, so the gauge is refused without `[conductors]` subtracting.
-**The box's precondition is checked before the solve** —
+**`F` at the labels is read before the solve** —
 `RotatingSource::labelCheck()`, each label swept only over the radii its surface
 reaches, `meq::labelTolerance` of the peak — and refused as a configuration
-error; under the midplane gauge the same check can only be made on the answer,
-which the driver reports. **The pressure cap is not the freeze**: on the
+error only with the cut rule off (`CutRule = false`, a rotating box under a
+Device), where the Jacobian has no edge term for the jump; on the exact cut
+rule the jump costs only the order. Under the midplane gauge the same reading
+can only be made on the answer, which the driver reports, warning above the
+tolerance. **The pressure cap is not the freeze**: on the
 vacuum's curve, with an exact Jacobian, three species at `M = 6` stall on the
 coarsest mesh at the density where the midplane gauge does and converge on the
 finer ones at constant `τ = 1`. **That cap is the HDG stabilisation's, not the

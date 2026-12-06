@@ -1483,7 +1483,7 @@ namespace meq
 			bool readsVacuumMidplane() const override;
 			void setVacuumMidplaneField( MidplaneField const &field, double rMin,
 			                             double rMax, double psiAxis,
-			                             double psiBoundary ) override;
+			                             double psiBoundary, bool labelEdgeTerms ) override;
 			/// And the bordered gauge's two, for the same reason: the coil
 			/// term reads no crossing, so the plasma's answer is the whole one.
 			void setMidplaneCrossing( std::shared_ptr<Profile const> crossing ) override;

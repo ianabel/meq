@@ -975,10 +975,17 @@ inner surface down to :math:`R = 0` and, beyond the throat, the expander.
 
 .. warning::
 
-   **The source must vanish at both labels.** :math:`\Psi = 1` is an edge of
-   the box as well as :math:`\Psi = 0`, so ``ConfineToPlasma``'s precondition
-   — :math:`F \to 0` at the edge, or the Newton Jacobian is missing the edge
-   term — holds at the inner label too. Nothing can check that for you.
+   **A source that does not vanish at a label costs order.** :math:`\Psi = 1`
+   is an edge of the box as well as :math:`\Psi = 0`. On the exact cut rule,
+   the box's default (``[discretisation] CutRule``), a jump of :math:`F` at a
+   label is integrated exactly and the Newton Jacobian carries the label's edge
+   term, so Newton stays quadratic, and what the jump costs is the order:
+   :math:`\psi_h` at :math:`\min(k+1, j+1.5)` for :math:`F \sim t^j` at the
+   label, :math:`j = 0` for a jump. With ``CutRule = false``, as a rotating box
+   runs under ``--device``, the Jacobian has no edge term for a jump, and the
+   vacuum-midplane gauge refuses a profile set whose :math:`F` stands at a
+   label (:doc:`rotation`). Let the source vanish at the labels to keep the
+   design order.
 
 **The cutoff is a modelling approximation.** ``AxialEdge`` is prescribed, and
 where current still flows at the throat it is a jump in :math:`F`. Every mirror

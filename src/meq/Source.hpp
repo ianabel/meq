@@ -1177,17 +1177,22 @@ namespace meq
 			 * solve's starting one -- which is a guess and must not decide what
 			 * the profiles mean.
 			 *
+			 * @param labelEdgeTerms whether the solve integrates a jump of `F`
+			 *         at a label exactly and its Jacobian carries the label's
+			 *         edge term: the exact cut rule ([discretisation] CutRule).
 			 * @throws std::invalid_argument if the profiles cannot be posed on
-			 *         that curve: for the box, `F` not vanishing at both labels
-			 *         -- a precondition that a fixed curve makes checkable
+			 *         that curve: for the box without @a labelEdgeTerms, `F`
+			 *         not vanishing at both labels, where the Jacobian would
+			 *         miss the edge term -- which a fixed curve makes checkable
 			 *         before the solve. The base does nothing and is never
 			 *         called, since readsVacuumMidplane() is false.
 			 */
 			virtual void setVacuumMidplaneField( MidplaneField const &field,
 			                                     double rMin, double rMax,
-			                                     double psiAxis, double psiBoundary )
+			                                     double psiAxis, double psiBoundary,
+			                                     bool labelEdgeTerms )
 			{
-				(void)field; (void)rMin; (void)rMax; (void)psiAxis; (void)psiBoundary;
+				(void)field; (void)rMin; (void)rMax; (void)psiAxis; (void)psiBoundary; (void)labelEdgeTerms;
 			}
 
 			/**
