@@ -5,7 +5,7 @@ Everything in :doc:`testing` checks MEQ against closed forms, manufactured
 solutions and its own refinement. Those catch a great deal, but they share one
 blind spot: a convention MEQ has misread stays misread in the fixture that
 checks it. The Solov'ev coefficients, the sign of :math:`\tau`, and
-``DarcyForm``'s :math:`-q` were each settled by measurement only after an
+``MixedSystemForm``'s :math:`-q` were each settled by measurement only after an
 argument said otherwise, and a self-consistent tree cannot find that class of
 error at all.
 

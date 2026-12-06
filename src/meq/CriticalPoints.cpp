@@ -1735,7 +1735,7 @@ namespace meq
 
 		// ONE STATE, laid out as the solver's: the flux block, then the
 		// potential at potentialOffset. The kernel NEGATES the flux on read,
-		// because it is written for mfem::DarcyForm's `-q`, and this finder
+		// because it is written for mfem::MixedSystemForm's `-q`, and this finder
 		// holds `q` -- so `-q` goes in, or every Maximum comes back a Minimum.
 		// All three copies are kernels, so a field already on the device never
 		// visits the host.

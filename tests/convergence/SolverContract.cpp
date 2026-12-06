@@ -58,7 +58,7 @@
  *     drifts into a segfault or, worse, into silently doing the thing.
  *   - THE QUANTITIES NOTHING READ. trace(), totalFlux() and postProcessedFlux()
  *     are computed on every solve and were checked by nothing. Two of them carry
- *     DarcyForm's sign convention, which is the single most expensive convention
+ *     MixedSystemForm's sign convention, which is the single most expensive convention
  *     in this tree to get wrong.
  */
 
@@ -675,7 +675,7 @@ BOOST_AUTO_TEST_CASE( theNormalisedPathRefusesWhatItCannotDo )
  * THE ESSENTIAL TRACE CONDITION REALLY IMPOSES THE DATUM, ON BOTH PATHS.
  *
  * CLAUDE.md flags this as the combination with no regression behind it:
- * DarcyHybridization::SetEssentialBC together with a NON-LINEAR reduced operator
+ * MixedSystemHybridization::SetEssentialBC together with a NON-LINEAR reduced operator
  * was broken on the MFEM branch until recently -- EliminateTraceTrueDofsInRHS
  * returned early for non-linear problems and the essential condition was
  * silently ignored, so the solver answered a different problem -- and that file
@@ -743,7 +743,7 @@ BOOST_AUTO_TEST_CASE( theEssentialTraceConditionImposesTheDatum )
 			            << ": an essential trace dof sits " << worst
 			            << " from the datum. A constant projects exactly onto the "
 			            "trace space, so this should be round-off. See CLAUDE.md on "
-			            "DarcyHybridization::SetEssentialBC with a non-linear "
+			            "MixedSystemHybridization::SetEssentialBC with a non-linear "
 			            "reduced operator" );
 		}
 	}
@@ -753,10 +753,10 @@ BOOST_AUTO_TEST_CASE( theEssentialTraceConditionImposesTheDatum )
  * AND THE QUANTITIES NOTHING READ. trace(), totalFlux() and postProcessedFlux()
  * are computed on every solve and post-process and were checked by nothing.
  *
- * Two of them carry DarcyForm's sign convention, which CLAUDE.md records as the
+ * Two of them carry MixedSystemForm's sign convention, which CLAUDE.md records as the
  * most expensive convention in this tree to get wrong -- flux() negates what
- * DarcyForm holds and totalFlux() deliberately does NOT, because it is defined
- * by the constraint equation which is written in DarcyForm's convention
+ * MixedSystemForm holds and totalFlux() deliberately does NOT, because it is defined
+ * by the constraint equation which is written in MixedSystemForm's convention
  * throughout. A test that never looks at totalFlux() cannot notice that drifting.
  */
 BOOST_AUTO_TEST_CASE( theReconstructedQuantitiesAreThereAndSigned )
@@ -804,7 +804,7 @@ BOOST_AUTO_TEST_CASE( theReconstructedQuantitiesAreThereAndSigned )
 		double const enrichedError =
 			solver.postProcessedFlux().ComputeL2Error( fluxCoeff );
 
-		// totalFlux() is in DarcyForm's convention and flux() has been negated out
+		// totalFlux() is in MixedSystemForm's convention and flux() has been negated out
 		// of it, so the two should be opposites. They live on different spaces --
 		// the total flux is enriched -- so this is a norm comparison rather than a
 		// dof one: || q + q_total || against || q ||.
@@ -858,7 +858,7 @@ BOOST_AUTO_TEST_CASE( theReconstructedQuantitiesAreThereAndSigned )
 		// two conventions agree rather than happening to be close on one mesh.
 		BOOST_TEST( mismatch < 0.05,
 		            "k = " << order << ": || q - ( -q_total ) || / || q || is "
-		            << mismatch << ". flux() negates DarcyForm's convention and "
+		            << mismatch << ". flux() negates MixedSystemForm's convention and "
 		            "totalFlux() deliberately does not, so the two must be "
 		            "opposites; if one of those negations has moved, this is where "
 		            "it shows" );
@@ -868,7 +868,7 @@ BOOST_AUTO_TEST_CASE( theReconstructedQuantitiesAreThereAndSigned )
 /*
  * Threading the element-local assembly must not change the answer.
  *
- * MFEM's DarcyHybridization::SetAssemblyMode() parallelises the element half of
+ * MFEM's MixedSystemHybridization::SetAssemblyMode() parallelises the element half of
  * ComputeH() and documents that the two modes agree BIT FOR BIT -- not to a
  * tolerance. That is a strong claim and it rests on something specific: the
  * element-local arithmetic is per element and so reassociates nothing, and the
@@ -1001,7 +1001,7 @@ BOOST_AUTO_TEST_CASE( threadedAssemblyReproducesSerialAssemblyExactly )
  * structural rather than a matter of coverage. It builds its source as an
  * mfem::FunctionCoefficient, which takes meq's LINEAR path:
  * usesNonlinearForms() is false, meq::SourceIntegrator is never installed, and
- * DarcyHybridization::MultNL() is never called. So it exercises ComputeH()'s
+ * MixedSystemHybridization::MultNL() is never called. So it exercises ComputeH()'s
  * element loop and nothing else -- which was the only threaded loop in the
  * class when it was written.
  *
@@ -1707,7 +1707,7 @@ BOOST_AUTO_TEST_CASE( theOrderingNeverIteratesInsideAnElement )
 		            "k = " << order << ": the solve ran " << local
 		            << " element-local NON-LINEAR iterations, and NPC has none by "
 		            "construction. Either the solve did not take the NPC path, or "
-		            "DarcyNPCOperator is reaching a condensation somewhere. This "
+		            "MixedSystemNPCOperator is reaching a condensation somewhere. This "
 		            "is the acceptance signal for the ordering and it is an "
 		            "equality, not a tolerance" );
 
@@ -1816,7 +1816,7 @@ BOOST_AUTO_TEST_CASE( aPrescribedAxisPointIsRefusedRatherThanDefaulted )
  * ROUND-OFF.
  *
  * GradShafranovSolver::setLocalRefinement() is upstream's
- * DarcyHybridization::SetLocalRefinement(), applied before every
+ * MixedSystemHybridization::SetLocalRefinement(), applied before every
  * FormLinearSystem(): one refinement pass with a double residual on the
  * element-local recovery and a double load on Reconstruct() (MEASUREMENTS.md
  * M-379 to M-381, M-387). On the linear path both reach the answer, so:

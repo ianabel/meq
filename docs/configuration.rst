@@ -1404,7 +1404,7 @@ since that is an ellipse.
      - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Evaluate MFEM's residual, and the element-local recovery it rests on,
        with error-free products and compensated sums in working precision
-       (``DarcyHybridization::SetCompensatedResidual()``): under ``--device
+       (``MixedSystemHybridization::SetCompensatedResidual()``): under ``--device
        cuda`` through MEQ's device integrand, and on the host wherever MFEM's
        compensated element loop applies (``CanCompensateElementLoop()``);
        where it does not, the solve stops and says so. Its cost is below
@@ -1417,7 +1417,7 @@ since that is an ellipse.
      - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Assemble MFEM's flux divergence ``B`` and trace constraint ``C`` from
        bases, exact monomial integrals and exact geometry, each entry rounded
-       once (``DarcyHybridization::SetCompensatedAssembly()``). In single
+       once (``MixedSystemHybridization::SetCompensatedAssembly()``). In single
        precision MFEM's own assembly breaks their discrete divergence
        identity by an element-common half to two ulps, which biases the
        answer; with this on, the limited tokamak's :math:`\psi_{ax}` comes

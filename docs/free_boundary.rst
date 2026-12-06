@@ -265,7 +265,7 @@ step, which is how the coupling is tested.
 .. note::
 
    **The coupled Jacobian can be inverted but not applied.** MFEM's
-   ``DarcyNPCOperator`` gradient is solve-only — after its local factorisations
+   ``MixedSystemNPCOperator`` gradient is solve-only — after its local factorisations
    its ``Mult()`` aborts — so any scheme wanting a product with the full coupled
    operator, a Jacobian-free Krylov method over the border included, has that
    constraint to design around.

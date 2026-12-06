@@ -2776,7 +2776,7 @@ BOOST_AUTO_TEST_CASE( theDriverRefusesAFreeCurrentWithNothingToDetermineIt )
  * exists -- Memory<T>::MakeAlias(), SetDeviceMemoryType() and the device arms
  * of Read/Write/ReadWrite -- into general/mem_manager.cpp's `maps->memories`
  * and `maps->aliases`, two bare std::unordered_maps carrying no mutex, no
- * critical section and no atomic. DarcyForm's assembly element loops are
+ * critical section and no atomic. MixedSystemForm's assembly element loops are
  * `#pragma omp parallel`, so with a Device configured those insertions arrive
  * from every thread at once and the container corrupts. Without a Device those
  * arms are never taken, which is why host threaded assembly has always been
@@ -3330,7 +3330,7 @@ BOOST_AUTO_TEST_CASE( theDriverRefinesOverAnExteriorCoupling )
  * WHY THAT IS WORTH MORE THAN A FINER MESH. Every other check MEQ makes shares
  * MEQ's conventions, and this file's own history records three occasions where
  * a convention was misread and the fixture checking it was misread the same way
- * -- the Solov'ev coefficients, tau in eq (8e), DarcyForm's -q. A
+ * -- the Solov'ev coefficients, tau in eq (8e), MixedSystemForm's -q. A
  * self-consistent tree cannot find that class of error at all.
  *
  * WHY THIS CASE AND NOT A DIVERTED ONE. meq::NormalisedSource::insidePlasma is

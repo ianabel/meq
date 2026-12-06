@@ -666,7 +666,7 @@ in single. gslib's device kernels are tensor-only anyway
 
 **Recorded as the direction, not as work.** Everything MEQ runs on a device is
 vendor-neutral except the trace solve: `gpu_blas.cpp` is one source behind
-`MFEM_CU_or_HIP`, `fem/darcy/`'s kernels are `mfem::forall`, and MEQ's device
+`MFEM_CU_or_HIP`, `fem/mixed_system/`'s kernels are `mfem::forall`, and MEQ's device
 translation units guard on `MFEM_USE_CUDA_OR_HIP_LANG`. There is no `hipDSS`.
 `rocsolver_csrrf_*` (analysis, `sumlu`, `splitlu`, `refactlu`, `solve`) is
 refactorisation given an existing pattern, like `cusolverRf`: the host does the
@@ -711,7 +711,7 @@ stopped at the same tolerance:
 ([M-348](MEASUREMENTS.md#m-348), [M-349](MEASUREMENTS.md#m-349)). It makes `τ`
 a function of the state, so `IsConstant()` is false, `AssembleHDGFaceMatrix()`
 refuses it, and the face constraint goes on
-`DarcyForm::FaceConstraintMode::Live`'s non-linear slot. **The residual and the
+`MixedSystemForm::FaceConstraintMode::Live`'s non-linear slot. **The residual and the
 gradient take upstream's seam** wherever MEQ's device integrand does — a
 `NormalisedMHD` source, plain or coil-augmented: `ReactionFollowingStabilization`
 says `EvaluatedByCaller()` where its floor is an `HDGStabilizationRule`, and

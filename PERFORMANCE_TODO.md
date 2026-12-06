@@ -25,7 +25,7 @@ Callgrind on fixed-g-mastu at k = 4, one thread, at the M-628 build
 ([M-627](MEASUREMENTS.md#m-627), [M-628](MEASUREMENTS.md#m-628)), shares of
 the whole process:
 
-* **`postProcess()` is 40 %.** It is `DarcyForm::ReconstructFluxAndPot()`'s
+* **`postProcess()` is 40 %.** It is `MixedSystemForm::ReconstructFluxAndPot()`'s
   per-element LU back-substitutions (`DGETRS`, 25 %) and
   `ReconstructTotalFlux()` (17 %). It runs once, after `solve()`, so a timing
   of setup + solve does not see it, but a user's wall time does.

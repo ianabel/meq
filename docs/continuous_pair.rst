@@ -242,7 +242,7 @@ in :math:`H^1` of degree :math:`k+1` from :math:`\psi_h`, the :math:`P_{k-1}`
 moments of :math:`\hat\psi` on interior edges, :math:`\psi_h`'s own trace on
 boundary ones and its cell moments; :math:`\tilde q_h` in :math:`[H^1]^2` of
 degree :math:`k` from :math:`q_h`, which is minus the unknown's flux block
-(``DarcyForm`` holds :math:`-q`). Its inputs are indices of the unknown
+(``MixedSystemForm`` holds :math:`-q`). Its inputs are indices of the unknown
 :math:`(q\,|\,\psi\,|\,\hat\psi)`, so it reads an iterate where it lies, on the
 device under one. It exists for the *located axis* below: a functional of the
 pair at a point is a functional of the unknown, and ``pullBack()`` is the

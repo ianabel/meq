@@ -955,7 +955,7 @@ BOOST_AUTO_TEST_CASE( theTransmissionRowIsTheBoundaryIntegralItClaims )
 
 	mfem::FiniteElementSpace &fluxFes = c.solver->fluxSpace();
 
-	/// Contract a row against a flux field, in DarcyForm's convention: the
+	/// Contract a row against a flux field, in MixedSystemForm's convention: the
 	/// block holds -q, so that is what is put there.
 	auto contract = [ & ]( mfem::Vector const &row,
 	                       mfem::VectorCoefficient &q )
@@ -1104,7 +1104,7 @@ BOOST_AUTO_TEST_CASE( theTransmissionRowIsTheBoundaryIntegralItClaims )
 	            "the transmission row disagrees with a quadrature of the same "
 	            "integral by " << worst << " relative, on a field its own space "
 	            "represents exactly. Suspect, in order: the vdof ordering "
-	            "( dof*d + j, byNODES ), the sign against DarcyForm's -q, a 1/R "
+	            "( dof*d + j, byNODES ), the sign against MixedSystemForm's -q, a 1/R "
 	            "that should not be there, or std::abs on a signed weight" );
 }
 
@@ -1590,7 +1590,7 @@ BOOST_AUTO_TEST_CASE( theSolverReachesTheExteriorDatumOnTheHalfDisc )
 		 * datum is imposed on nothing.
 		 *
 		 * WHERE TO LOOK NEXT, IN ORDER. CLAUDE.md already names the first:
-		 * DarcyHybridization's EliminateTraceTrueDofsInRHS "was broken until
+		 * MixedSystemHybridization's EliminateTraceTrueDofsInRHS "was broken until
 		 * recently ... and no MFEM regression covers the combination; if a
 		 * converged answer ever looks wrong near Gamma, look there before looking
 		 * here". Then whether HDGExtensionIntegrator's lifting OVERRIDES the
@@ -1695,7 +1695,7 @@ BOOST_AUTO_TEST_CASE( theTransmissionConditionSolvesForTheExteriorCoefficients )
 
 	/// One solve, returning the transmission integrals INT E_h( q_h ).nu C_m dGamma.
 	///
-	/// The rows are a covector on DarcyForm's flux block, which holds -q, so the
+	/// The rows are a covector on MixedSystemForm's flux block, which holds -q, so the
 	/// contraction is against -flux(). Building the rows inside is deliberate:
 	/// they depend on the geometry alone, so a run-to-run difference in them
 	/// would be a defect, and constructing them per solve is how that would show.

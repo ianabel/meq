@@ -83,7 +83,7 @@ namespace meq
 			 * directly and skip the dof list, which is the other host object
 			 * it would otherwise need.
 			 *
-			 * NEGATED, because mfem::DarcyForm holds `-q`.
+			 * NEGATED, because mfem::MixedSystemForm holds `-q`.
 			 */
 			for ( int c = 0; c < 2; ++c )
 			{
@@ -191,7 +191,7 @@ namespace meq
 
 		/*
 		 * THE SIGN DOES NOT MATTER HERE AND IT DOES EVERYWHERE ELSE.
-		 * `locateAxisPoint()` negates the flux block because mfem::DarcyForm
+		 * `locateAxisPoint()` negates the flux block because mfem::MixedSystemForm
 		 * holds `-q`; this is a magnitude, and `( -a )*( -a )` is `a*a` to the
 		 * bit, so the raw block gives the same scale. Said rather than left to
 		 * be noticed, because every other reader of this block must negate.
@@ -412,7 +412,7 @@ namespace meq
 
 			// The same gather the axis kernel makes, with the element fixed:
 			// blocked L2 dofs, byNODES components, and the flux NEGATED
-			// because mfem::DarcyForm holds -q.
+			// because mfem::MixedSystemForm holds -q.
 			for ( int c = 0; c < 2; ++c )
 			{
 				for ( int i = 0; i < fluxDofs; ++i )

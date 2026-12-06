@@ -497,7 +497,7 @@ BOOST_AUTO_TEST_CASE( theXPointBorderClosesOnTheSaddle )
 		"saddle at ( " << border.saddleR << ", " << border.saddleZ << " ), "
 		<< apart << " m away. The two rows q_r = q_z = 0 are exactly the "
 		"equations that root find solves, so a disagreement is the rows being "
-		"built wrong -- suspect the sign that undoes DarcyForm's -q, which is "
+		"built wrong -- suspect the sign that undoes MixedSystemForm's -q, which is "
 		"right in magnitude and wrong in direction if it is missed." );
 
 	/*

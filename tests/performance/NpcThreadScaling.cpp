@@ -550,7 +550,7 @@ int main( int argc, char **argv )
 	 *   OMP_NUM_THREADS=8   aborts, and from several threads at once, in
 	 *                       MemoryManager::CheckHostMemoryType_ reached through
 	 *                       Vector::AddElementVector inside
-	 *                       DarcyHybridization::MultNL's own OpenMP region --
+	 *                       MixedSystemHybridization::MultNL's own OpenMP region --
 	 *                       "host pointer is not registered". MFEM_USE_EXCEPTIONS
 	 *                       makes it a throw, which cannot leave a parallel
 	 *                       region, so it lands as `terminate called recursively`.
@@ -573,7 +573,7 @@ int main( int argc, char **argv )
 	 * reads of MEQ's own -- prepare()'s alias seeding and GetEssentialTrueDofs()
 	 * -- and with them fixed the case solves on a device in 2 steps to the
 	 * host's every digit (M-130). The plain path's rate degradation, 5 Newton
-	 * steps becoming 9 on examples/mhd-rectangle.toml, was mfem::DarcyNPCOperator
+	 * steps becoming 9 on examples/mhd-rectangle.toml, was mfem::MixedSystemNPCOperator
 	 * writing a block vector's blocks without carrying them up, and upstream's
 	 * ce744b84de closes it: the case takes 5 under --device debug against 5
 	 * on the host, agreeing on every printed line but the final residual

@@ -212,7 +212,7 @@ namespace
 	}
 
 	/// The potential and flux blocks of a state as fields -- the flux with
-	/// the solver's sign, q = -( the DarcyForm block ) -- and its psi*.
+	/// the solver's sign, q = -( the MixedSystemForm block ) -- and its psi*.
 	struct Fields
 	{
 		mfem::GridFunction psi, q, psiStar;

@@ -52,7 +52,7 @@
  *   flux reported without the sign flip      q   flat at 6.5e-1, rate 0.00
  *   no boundary face integrator on B         psi flat at 1.5e-1, rate 0.01
  *   B's face integrator coefficients changed no change in any digit
- *   DarcyForm built with bsymmetrize = false psi flat at 3.1e-1 for all four
+ *   MixedSystemForm built with bsymmetrize = false psi flat at 3.1e-1 for all four
  *                                            sign combinations
  *
  * and the one that converges, at the right rate, to the wrong place:

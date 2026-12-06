@@ -477,7 +477,7 @@ endif()
 # THE BORDER FOLD ON THE DEVICE INTEGRAND'S BATCHED ROUTE: PlasmaConnectivity's
 # confined control again, under an mfem::Device that MEQ_TEST_DEVICE configures
 # before any case runs. The fold reaches the batched local block only through
-# DarcyHybridization::AddNextGradientCorrection(), so this is the case that
+# MixedSystemHybridization::AddNextGradientCorrection(), so this is the case that
 # shows it does; the case itself asserts that the device integrand was taken.
 # `debug` needs no GPU, and `cuda` is registered only where MFEM has it.
 if(TARGET PlasmaConnectivity)

@@ -101,7 +101,7 @@ namespace
 			mfem::VectorFunctionCoefficient minusQ(
 				2, [ = ]( mfem::Vector const &x, mfem::Vector &out )
 				{
-					// The state's flux block holds -q, as mfem::DarcyForm
+					// The state's flux block holds -q, as mfem::MixedSystemForm
 					// does; q = -grad psi, so the block holds +grad psi.
 					out( 0 ) = -a*std::sin( a*x( 0 ) )*std::cos( b*x( 1 ) );
 					out( 1 ) = -b*std::cos( a*x( 0 ) )*std::sin( b*x( 1 ) );

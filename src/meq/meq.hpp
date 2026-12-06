@@ -23,7 +23,7 @@
  * everything else here already pulls in; a consumer who wants only the disc
  * basis, or only the geometry cache, should include it directly instead.
  *
- * meq/Solution.hpp is not missing but gone: DarcyForm owns the spaces and the
+ * meq/Solution.hpp is not missing but gone: MixedSystemForm owns the spaces and the
  * block structure it used to wrap, and GradShafranovSolver owns the rest.
  * v0-legacy has the original.
  */

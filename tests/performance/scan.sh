@@ -7,7 +7,7 @@
 # TWO AXES, SWEPT SEPARATELY, because they drive different things and sweeping
 # them together produces a table that means nothing:
 #
-#   OMP_NUM_THREADS  drives DarcyHybridization's threaded element assembly.
+#   OMP_NUM_THREADS  drives MixedSystemHybridization's threaded element assembly.
 #   MKL_NUM_THREADS  drives UMFPACK's BLAS and PARDISO's internal parallelism.
 #
 # Holding the other at 1 is what isolates each. Sweeping both at once was tried

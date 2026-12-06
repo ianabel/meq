@@ -282,7 +282,7 @@ namespace
 	{
 		/*
 		 * BUILD-CONDITIONAL, AND IT HAS TO BE. buildForms() hands this straight
-		 * to DarcyHybridization::SetAssemblyMode(), and the comment there says
+		 * to MixedSystemHybridization::SetAssemblyMode(), and the comment there says
 		 * setAssemblyMode() has already refused Threaded if the build cannot
 		 * honour it -- a guarantee that holds for the SETTER only. The
 		 * constructor assigns this value directly, so a Threaded default on a
@@ -4301,7 +4301,7 @@ namespace
 	{
 		int const dof = el.GetDof();
 #ifdef MFEM_THREAD_SAFE
-		// Local, because this runs on DarcyHybridization::MultNL()'s threaded
+		// Local, because this runs on MixedSystemHybridization::MultNL()'s threaded
 		// element loop. See the declaration in the header. Sized only where
 		// the quadrature table does not serve.
 		mfem::Vector shape;
@@ -4937,7 +4937,7 @@ namespace
 	 *
 	 *     R/( 1 - Delta ) u - ( Delta/( 1 - Delta ) ) grad_bar psi_c
 	 *
-	 * in DarcyForm's u = -q, the load present only beside setConductorField().
+	 * in MixedSystemForm's u = -q, the load present only beside setConductorField().
 	 * Delta is read at the total psi + psi_c, through anisotropyAt(), the one
 	 * place psi is mapped to Delta's argument. The psi-Jacobian is
 	 *
@@ -5802,7 +5802,7 @@ namespace
 
 		/*
 		 * A FOLLOWING tau's DERIVATIVE ALONG ONE TANGENT, AS MFEM's
-		 * DarcyForm::ReconstructTangent() TAKES IT on its per-element route:
+		 * MixedSystemForm::ReconstructTangent() TAKES IT on its per-element route:
 		 * Eval() returns d tau at the point, read off the state's psi and the
 		 * direction's on the side's own element, as the frozen tau reads the
 		 * solved psi_h -- the arguments MFEM passes are not the state's
@@ -7169,7 +7169,7 @@ namespace
 
 		// The potential right hand side is -( F/R, w ), and both signs in that are
 		// real. The 1/R is the equation's: the right hand side is F/R, not F. The
-		// minus is DarcyForm's: constructed with its default bsymmetrize = true it
+		// minus is MixedSystemForm's: constructed with its default bsymmetrize = true it
 		// assembles the second block row as -B q - Mp psi = bp, so the datum handed
 		// to it is the negative of the source of div q. Measured: with +F/R the L2
 		// error against the exact solution is flat at 7.3e-2 through four
@@ -7405,14 +7405,14 @@ namespace
 	 * THE LEG TIMERS -- HDG-NEWTON-STEP-PROFILE-FROM-HDGDEV.md's level 1.
 	 *
 	 * Two wrappers, and WHERE THEY GO IN THE CHAIN IS THE WHOLE DESIGN. The
-	 * operator one is placed INNERMOST, around the bare mfem::DarcyNPCOperator
+	 * operator one is placed INNERMOST, around the bare mfem::MixedSystemNPCOperator
 	 * and inside both ComponentRefreshed and ShiftedResidual, so that the flood
 	 * fill and the right-hand-side shift are charged to their own leg and to the
 	 * remainder respectively rather than to the integrators. The solver one
-	 * wraps the direct solver MEQ owns BEFORE mfem::DarcyNPCSolver receives it,
+	 * wraps the direct solver MEQ owns BEFORE mfem::MixedSystemNPCSolver receives it,
 	 * so it catches the factorisation and the backsolve wherever MFEM calls them
 	 * from -- which is the point, since MEQ does not have to know whether
-	 * DarcyNPCSolver::SetOperator or ::Mult reaches the package.
+	 * MixedSystemNPCSolver::SetOperator or ::Mult reaches the package.
 	 *
 	 * Neither wrapper allocates, and neither copies a vector. That matters
 	 * because the request names allocation-attributed-to-arithmetic as one of
@@ -7990,7 +7990,7 @@ namespace
 	 * factorisation per element, which is the same work assembling the flux mass
 	 * matrix costs once.
 	 *
-	 * The sign is DarcyForm's: the block holds -q, for the reason recorded
+	 * The sign is MixedSystemForm's: the block holds -q, for the reason recorded
 	 * against flux(), so the projection is negated on the way in.
 	 */
 	void GradShafranovSolver::seedFluxFromGuess( mfem::GridFunction const &psiGuess )
@@ -8232,7 +8232,7 @@ namespace
 
 		// Newton's own operator and elimination: see solve(). `darcyRhs` is held
 		// by reference and is a member, so it outlives both.
-		mfem::DarcyNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
+		mfem::MixedSystemNPCOperator npc( *darcy->GetHybridization(), blockOffsets, darcyRhs );
 		// Held across iterations so its symbolic analysis is reused: the trace
 		// system's sparsity does not change between them.
 		std::unique_ptr<mfem::Solver> const traceOwned =
@@ -8240,7 +8240,7 @@ namespace
 			                 traceRefinementCapValue, traceSolverReproducibleValue,
 			                 traceSolverThreadsValue );
 		mfem::Solver &trace = *traceOwned;
-		mfem::DarcyNPCSolver correction( trace );
+		mfem::MixedSystemNPCSolver correction( trace );
 
 		mfem::Vector residual( npc.Height() );
 		mfem::Vector step( npc.Height() );
@@ -8398,7 +8398,7 @@ namespace
 		 * The first version of this grouped Batched in with it, conservatively,
 		 * on the grounds that whether a face kernel needs MFEM_THREAD_SAFE was
 		 * not obvious. Read rather than assumed --
-		 * DarcyHybridization::SetAssemblyMode aborts for Threaded and for
+		 * MixedSystemHybridization::SetAssemblyMode aborts for Threaded and for
 		 * nothing else -- it is a kernel and not an OpenMP loop, and it needs
 		 * neither flag. The conservative grouping was not free: Batched is the
 		 * DEFAULT on a device, and a device build without OpenMP would then
@@ -8434,7 +8434,7 @@ namespace
 		if ( on && !compensatedResidualAvailable() )
 			throw std::logic_error(
 				"meq::GradShafranovSolver::setCompensatedResidual: this MFEM has no "
-				"DarcyHybridization::SetCompensatedResidual(), the compensated residual "
+				"MixedSystemHybridization::SetCompensatedResidual(), the compensated residual "
 				"MEQ has asked for (../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md); "
 				"it is refused until that is in the install" );
 		compensatedResidualValue = on;
@@ -8460,7 +8460,7 @@ namespace
 		if ( on && !compensatedAssemblyAvailable() )
 			throw std::logic_error(
 				"meq::GradShafranovSolver::setCompensatedAssembly: this MFEM has no "
-				"DarcyHybridization::SetCompensatedAssembly()" );
+				"MixedSystemHybridization::SetCompensatedAssembly()" );
 		compensatedAssemblyValue = on;
 		built = false;
 		prepared = false;
@@ -9988,7 +9988,7 @@ namespace
 			bool reached = true;
 
 			// q.nu from the element's flux dofs at a reference point. The minus
-			// undoes DarcyForm's convention, exactly as the transmission rows
+			// undoes MixedSystemForm's convention, exactly as the transmission rows
 			// do: the block holds -q and the identity is written for q.
 			auto normalFlux = [ & ]( mfem::IntegrationPoint const &eip,
 			                         mfem::Vector const &nu )
@@ -12029,7 +12029,7 @@ namespace
 					{
 						int const n = ExteriorDtN::firstMode() + m;
 						// pt.weight is SIGNED and is used as it stands. The minus
-						// undoes DarcyForm's convention: the flux block holds -q, so
+						// undoes MixedSystemForm's convention: the flux block holds -q, so
 						// the row that multiplies it must carry the sign that turns
 						// it back into q. See the file comment.
 						piece.factor.push_back( -pt.weight*exterior.basis( n, pt.y( 0 ), pt.y( 1 ) ) );
@@ -12167,18 +12167,18 @@ namespace
 		LegTimer const formsTimer( buildProfileValue.formsSeconds, buildProfileValue.formsCpuSeconds,
 		                           buildProfileValue.forms );
 
-		darcy = std::make_unique<mfem::DarcyForm>( fluxFes.get(), potentialFes.get() );
+		darcy = std::make_unique<mfem::MixedSystemForm>( fluxFes.get(), potentialFes.get() );
 		fluxMassRadius = std::make_unique<mfem::GridFunctionCoefficient>(
 			&coordinates->field(), 1 );
 
-		// ( R q, v ). DarcyForm's flux mass form holds the INVERSE of the diffusion
+		// ( R q, v ). MixedSystemForm's flux mass form holds the INVERSE of the diffusion
 		// coefficient -- convdiff puts 1/k there -- and the coefficient here is
 		// 1/R, so this is R. Measured rather than assumed: putting 1/R here instead
 		// still converges, to a different function, with the L2 error against the
 		// exact Solov'ev solution flat at 1.9e-2 through four refinements.
 		//
 		// A Delta THAT READS psi puts no DOMAIN integrator on the flux mass
-		// form: DarcyForm::Reconstruct() refuses a flux law beside one. The form
+		// form: MixedSystemForm::Reconstruct() refuses a flux law beside one. The form
 		// is asked for only where something goes on it -- the linear mass off
 		// that branch, the extension's face integrator on either -- so a flux
 		// law away from the extension builds exactly what it always did.
@@ -12281,7 +12281,7 @@ namespace
 			// form itself is given 1/R.
 			//
 			// The sign is +1, HDGExtensionIntegrator's own default, and it is the
-			// default for the same reason it is right here: DarcyForm's flux block
+			// default for the same reason it is right here: MixedSystemForm's flux block
 			// holds -q, which is precisely the u = -K grad p of the Darcy problem
 			// the extension was written for, so MEQ's convention and the
 			// integrator's coincide. Measured: with -1 the rates collapse. See
@@ -12374,7 +12374,7 @@ namespace
 		if ( usesNonlinearForms() )
 		{
 			// THE WHOLE POTENTIAL BLOCK GOES ON THE NON-LINEAR FORM, not just the
-			// source. This is not tidiness, it is what DarcyHybridization requires,
+			// source. This is not tidiness, it is what MixedSystemHybridization requires,
 			// and it is the one structural decision in this file that is not
 			// obvious from the weak form.
 			//
@@ -12511,7 +12511,7 @@ namespace
 			// rebuilding anything -- which it could not do if the choice were a
 			// value on the integrator, because reaching the integrator means
 			// rebuilding the form that owns it and buildForms() replaces the
-			// DarcyForm the live DarcyNPCOperator is built on.
+			// MixedSystemForm the live MixedSystemNPCOperator is built on.
 			sourceTerm->setFieldLinearisation( &fieldLinearisationChoice );
 			sourceTerm->setLinearisationChoice( &linearisationChoiceValue );
 			// And the cut rule at the plasma edge, borrowed for the same
@@ -12551,7 +12551,7 @@ namespace
 		// ( div_bar q, w ) and, by transposition, ( psi, div_bar v ).
 		//
 		// The two face integrators need a word, because under hybridization their
-		// numerical values are never used. DarcyForm::Assemble() builds B from
+		// numerical values are never used. MixedSystemForm::Assemble() builds B from
 		// ComputeElementMatrix(), which sums domain integrators only; the flux-trace
 		// coupling < psihat, v.n > comes instead from the transpose of the
 		// constraint operator below. What the boundary face integrator does do is
@@ -12584,16 +12584,16 @@ namespace
 		 * next solver in the process may not be batched.
 		 */
 		{
-			using HybridMode = mfem::DarcyHybridization::AssemblyMode;
-			HybridMode const previous = mfem::DarcyHybridization::GetDefaultAssemblyMode();
+			using HybridMode = mfem::MixedSystemHybridization::AssemblyMode;
+			HybridMode const previous = mfem::MixedSystemHybridization::GetDefaultAssemblyMode();
 			if ( assemblyModeChoice == AssemblyMode::Batched )
-				mfem::DarcyHybridization::SetDefaultAssemblyMode( HybridMode::Batched );
+				mfem::MixedSystemHybridization::SetDefaultAssemblyMode( HybridMode::Batched );
 			// A STATE-DEPENDENT tau MUST STAY ON THE NON-LINEAR SLOT. Frozen,
 			// EnableHybridization() folds every HDGDiffusionIntegrator into the
 			// linear constraint because it is a BilinearFormIntegrator, and
 			// AssembleHDGFaceMatrix() then refuses the state it cannot see.
 			if ( reactionStabilization )
-				darcy->SetFaceConstraintMode( mfem::DarcyForm::FaceConstraintMode::Live );
+				darcy->SetFaceConstraintMode( mfem::MixedSystemForm::FaceConstraintMode::Live );
 			try
 			{
 				LegTimer const timer( buildProfileValue.hybridizationSeconds,
@@ -12603,10 +12603,10 @@ namespace
 			}
 			catch ( ... )
 			{
-				mfem::DarcyHybridization::SetDefaultAssemblyMode( previous );
+				mfem::MixedSystemHybridization::SetDefaultAssemblyMode( previous );
 				throw;
 			}
-			mfem::DarcyHybridization::SetDefaultAssemblyMode( previous );
+			mfem::MixedSystemHybridization::SetDefaultAssemblyMode( previous );
 		}
 		darcy->GetHybridization()->SetEssentialBC( dirichletMarker );
 #ifdef MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY
@@ -12615,7 +12615,7 @@ namespace
 		// kernels (setCompensatedAssembly(), M-552).
 		if ( compensatedAssemblyValue )
 		{
-			mfem::DarcyHybridization &hybridization = *darcy->GetHybridization();
+			mfem::MixedSystemHybridization &hybridization = *darcy->GetHybridization();
 			std::string why;
 			if ( !hybridization.CanCompensateAssembly( &why ) )
 				throw std::logic_error( "meq::GradShafranovSolver: setCompensatedAssembly( true ), "
@@ -12640,7 +12640,7 @@ namespace
 		 * this gets the abort.
 		 *
 		 * MEQ MAY MAKE IT, AND THE AUDIT IS THE WHOLE JUSTIFICATION. Two sets
-		 * are covered, because DarcyForm::CanThreadAssembly() gates the
+		 * are covered, because MixedSystemForm::CanThreadAssembly() gates the
 		 * assembly element loops on this same flag and those loops exist to
 		 * evaluate the LINEAR domain integrators:
 		 *
@@ -12666,13 +12666,13 @@ namespace
 		 * is contained in the meq-integration MEQ links.
 		 *
 		 * AND THE PROMISE NOW COVERS THE RECONSTRUCTION, WHICH IS THREADED.
-		 * DarcyForm::ReconstructFluxAndPot() runs its element loop under
+		 * MixedSystemForm::ReconstructFluxAndPot() runs its element loop under
 		 * OpenMP and reaches, per element and per face:
 		 *
 		 *   M_u, B domain integrators    the two stock classes above
 		 *   Mp_nl                        meq::SourceIntegrator, above
 		 *   c_bfi_p                      HDGDiffusionIntegrator, guarded in
-		 *                                fem/darcy/bilininteg_hdg.hpp
+		 *                                fem/mixed_system/bilininteg_hdg.hpp
 		 *   c_bfi                        NormalTraceJumpIntegrator -- the
 		 *                                object EnableHybridization() takes
 		 *                                above -- guarded in fem/bilininteg.hpp
@@ -12680,7 +12680,7 @@ namespace
 		 * M_p and c_nlfi_p are null on the Newton path, and the extension
 		 * integrator is not reached, the reconstruction taking only the flux
 		 * mass's DOMAIN integrators. That last is a property of one line of
-		 * darcyform.cpp, so re-read it when that loop changes.
+		 * mixed_system_form.cpp, so re-read it when that loop changes.
 		 * CLAUDE_MFEM.md records the promise's scope, and psi* is
 		 * byte-identical at OMP_NUM_THREADS 1 and 8.
 		 *
@@ -12754,15 +12754,15 @@ namespace
 		{
 			case AssemblyMode::Threaded:
 				darcy->GetHybridization()->SetAssemblyMode(
-					mfem::DarcyHybridization::AssemblyMode::Threaded );
+					mfem::MixedSystemHybridization::AssemblyMode::Threaded );
 				break;
 			case AssemblyMode::Batched:
 				darcy->GetHybridization()->SetAssemblyMode(
-					mfem::DarcyHybridization::AssemblyMode::Batched );
+					mfem::MixedSystemHybridization::AssemblyMode::Batched );
 				break;
 			case AssemblyMode::Serial:
 				darcy->GetHybridization()->SetAssemblyMode(
-					mfem::DarcyHybridization::AssemblyMode::Serial );
+					mfem::MixedSystemHybridization::AssemblyMode::Serial );
 				break;
 		}
 
@@ -12774,12 +12774,12 @@ namespace
 		// how a caller finds out.
 		darcy->GetHybridization()->SetLocalFactorMode(
 			localFactorChoice == LocalFactorMode::Batched
-				? mfem::DarcyHybridization::LocalFactorMode::Batched
-				: mfem::DarcyHybridization::LocalFactorMode::Serial );
+				? mfem::MixedSystemHybridization::LocalFactorMode::Batched
+				: mfem::MixedSystemHybridization::LocalFactorMode::Serial );
 		darcy->GetHybridization()->SetTraceAssemblyMode(
 			traceAssemblyChoice == TraceAssemblyMode::Batched
-				? mfem::DarcyHybridization::TraceAssemblyMode::Batched
-				: mfem::DarcyHybridization::TraceAssemblyMode::Serial );
+				? mfem::MixedSystemHybridization::TraceAssemblyMode::Batched
+				: mfem::MixedSystemHybridization::TraceAssemblyMode::Serial );
 
 		if ( usesNonlinearForms() )
 		{
@@ -12800,24 +12800,24 @@ namespace
 			// the default GMRES on the local Jacobian, so that neither the inner
 			// rate nor an inner linear tolerance can be what a stalled outer
 			// history is blamed on.
-			mfem::DarcyHybridization::LSsolveType localType =
-				mfem::DarcyHybridization::LSsolveType::Newton;
+			mfem::MixedSystemHybridization::LSsolveType localType =
+				mfem::MixedSystemHybridization::LSsolveType::Newton;
 			switch ( localSolverChoice )
 			{
 				case LocalSolver::Newton:
-					localType = mfem::DarcyHybridization::LSsolveType::Newton;
+					localType = mfem::MixedSystemHybridization::LSsolveType::Newton;
 					break;
 				case LocalSolver::Lbfgs:
-					localType = mfem::DarcyHybridization::LSsolveType::LBFGS;
+					localType = mfem::MixedSystemHybridization::LSsolveType::LBFGS;
 					break;
 				case LocalSolver::Lbb:
-					localType = mfem::DarcyHybridization::LSsolveType::LBB;
+					localType = mfem::MixedSystemHybridization::LSsolveType::LBB;
 					break;
 			}
 			darcy->GetHybridization()->SetLocalNLSolver(
 				localType, 100, 1.0e-12, 1.0e-16, -1 );
 			darcy->GetHybridization()->SetLocalNLPreconditioner(
-				mfem::DarcyHybridization::LPrecType::LU );
+				mfem::MixedSystemHybridization::LPrecType::LU );
 
 			// AND NEITHER OF THE TWO ABOVE MEANS ANYTHING UNDER
 			// NonlinearOrdering::NPC, which is MEQ's default. They are set
@@ -12828,7 +12828,7 @@ namespace
 			// There is nothing to select here: NPC is NOT A MODE OF THIS OBJECT.
 			// MFEM used to offer SetNonlinearOrdering() with a third value that
 			// claimed to be NPC and was a condensation in disguise; it is deleted,
-			// and NPC is a separate mfem::DarcyNPCOperator over the full
+			// and NPC is a separate mfem::MixedSystemNPCOperator over the full
 			// ( q, psi, psihat ) vector, built in solve(). So the ordering choice
 			// changes which OPERATOR the outer iteration drives, not how this one
 			// is configured.
@@ -13119,7 +13119,7 @@ namespace
 		// path this is doubly load bearing -- the reduced operator masks its
 		// residual to zero on the essential trace dofs and puts a unit row in the
 		// Jacobian there, so the value Newton starts from on those dofs is the
-		// value it finishes with. That path through DarcyHybridization was broken
+		// value it finishes with. That path through MixedSystemHybridization was broken
 		// until recently (EliminateTraceTrueDofsInRHS returned early for non-linear
 		// problems and the condition was ignored outright) and no MFEM regression
 		// covers the combination; if a converged answer ever looks wrong near
@@ -13282,7 +13282,7 @@ namespace
 		 * validity flags exactly as they were.
 		 *
 		 * The two views built below inherit `solution`'s flags at the moment
-		 * they are made, so they inherit the lie: DarcyHybridization then reads
+		 * they are made, so they inherit the lie: MixedSystemHybridization then reads
 		 * x.GetBlock(0) and x.GetBlock(1) on the host, out of a buffer whose
 		 * live copy is on the device. Under "debug" that is a named fault in
 		 * EliminateVDofsInRHS; under CUDA nothing is protected, the stale host
@@ -13310,7 +13310,7 @@ namespace
 		traceX.MakeRef( solution, blockOffsets[ 2 ], traceFes->GetVSize() );
 		traceB.MakeRef( rhs, blockOffsets[ 2 ], traceFes->GetVSize() );
 
-		// DarcyForm knows about two blocks, not three; see the header.
+		// MixedSystemForm knows about two blocks, not three; see the header.
 		darcySolution.Update( solution, darcy->GetOffsets() );
 		darcyRhs.Update( rhs, darcy->GetOffsets() );
 
@@ -13399,7 +13399,7 @@ namespace
 		// silent corruption of exactly the field the answer is read from.
 		//
 		// What the element-local Newtons inside ComputeSolution() start from is
-		// NOT this vector -- DarcyHybridization keeps a copy taken at
+		// NOT this vector -- MixedSystemHybridization keeps a copy taken at
 		// FormLinearSystem() time and every local solve begins there. That is why
 		// solveWithNormalisation() re-forms the system once per Newton step; see
 		// the comment on the seed there, which is the single thing that made
@@ -13512,7 +13512,7 @@ namespace
 	 * would need the sensitivity of the element-local eliminations -- for c the
 	 * derivative of each local solve with respect to a parameter of its own
 	 * source, for b the derivative of the recovered potential with respect to the
-	 * trace -- and DarcyHybridization exposes neither. So they are obtained by
+	 * trace -- and MixedSystemHybridization exposes neither. So they are obtained by
 	 * differencing the assembled residual, which is the same principle CEDRES++
 	 * states for the local term (refs/CEDRES.pdf): differentiate the DISCRETE
 	 * residual, never the continuous equation, because the continuous formula
@@ -13530,7 +13530,7 @@ namespace
 	 *
 	 * THE ORDER OF OPERATIONS IS LOAD BEARING. Every finite difference here runs
 	 * ComputeSolution() through recoverPeak(), which refreshes the factored local
-	 * Jacobians DarcyHybridization keeps; GetGradient() must therefore be the
+	 * Jacobians MixedSystemHybridization keeps; GetGradient() must therefore be the
 	 * LAST thing called before the linear solve, or the matrix handed to UMFPACK
 	 * belongs to a trace that has since been perturbed and put back.
 	 *
@@ -14464,7 +14464,7 @@ namespace
 		 * THE FLUX ALONG z = 0 IS INTEGRATED FROM THE SOLVED q, NOT READ OFF
 		 * psi_h, AND THAT IS MEASURED RATHER THAN A PREFERENCE.
 		 *
-		 * dpsi/dR = R q_R, q = grad_bar( psi )/R, and DarcyForm's flux block
+		 * dpsi/dR = R q_R, q = grad_bar( psi )/R, and MixedSystemForm's flux block
 		 * holds -q -- the sign refreshXPoint() undoes the same way. psi_h is
 		 * discontinuous between elements, and on the mirror's level-0 mesh at
 		 * k = 3 it jumps by 1.3e-03 Wb/rad across a face -- the plasma's own
@@ -15102,7 +15102,7 @@ namespace
 		{
 			auto const &following =
 				static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
-			mfem::DarcyHybridization const &hyb = *darcy->GetHybridization();
+			mfem::MixedSystemHybridization const &hyb = *darcy->GetHybridization();
 			DeviceFaceTauInputs tau;
 			if ( following.describeForDevice( tau ) && hyb.CanBatchFaceStabilization() )
 			{
@@ -17748,7 +17748,7 @@ namespace
 	 *     b_flux( a ) = b_flux( 0 ) + sum_m a_m L[ -phi_m ]
 	 *
 	 * with `L` that one boundary-face assembly, and the residual is affine in
-	 * the load with a state-independent operator -- DarcyNPCOperator holds the
+	 * the load with a state-independent operator -- MixedSystemNPCOperator holds the
 	 * load by reference and NPCGradient substitutes ZeroLoad, so the JACOBIAN
 	 * does not read it. The column is therefore a single Gamma_h face assembly
 	 * per mode, constant for the life of the mesh.
@@ -17824,14 +17824,14 @@ namespace
 	 */
 	bool GradShafranovSolver::batchedPotFaceAssemblyTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchPotFaceAssembly();
 	}
 
 	bool GradShafranovSolver::batchedConstraintAssemblyTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchConstraintAssembly();
 	}
@@ -17855,7 +17855,7 @@ namespace
 
 	bool GradShafranovSolver::batchedReconstructionTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		if ( h == nullptr || !isPostProcessed() || totalFluxGf.FESpace() == nullptr )
 			return false;
@@ -17866,28 +17866,28 @@ namespace
 
 	bool GradShafranovSolver::fluxMassIsPrefactored() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->FluxMassIsPrefactored();
 	}
 
 	bool GradShafranovSolver::condensationCacheTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanCacheCondensation();
 	}
 
 	bool GradShafranovSolver::batchedNonlinearResidualTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchNonlinearResidual( faceTauSeamInUse() );
 	}
 
 	bool GradShafranovSolver::batchedNonlinearGradientTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchNonlinearGradient( faceTauSeamInUse() );
 	}
@@ -18015,14 +18015,14 @@ namespace
 
 	bool GradShafranovSolver::batchedLocalFactorTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchLocalFactor();
 	}
 
 	bool GradShafranovSolver::batchedLocalSolveTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchLocalSolve();
 	}
@@ -18038,14 +18038,14 @@ namespace
 		 * solve did, like every other route predicate here, and reads false on
 		 * a solver that has not run.
 		 */
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchNPCTraversal();
 	}
 
 	bool GradShafranovSolver::batchedTraceAssemblyTaken() const
 	{
-		mfem::DarcyHybridization const *h =
+		mfem::MixedSystemHybridization const *h =
 			darcy ? darcy->GetHybridization() : nullptr;
 		return h != nullptr && h->CanBatchTraceAssembly();
 	}
@@ -19654,7 +19654,7 @@ namespace
 		 */
 		++hybridizationGeneration;
 		std::vector<int> flags;
-		std::unique_ptr<mfem::DarcyNPCOperator> const npc = newtonOperator( flags );
+		std::unique_ptr<mfem::MixedSystemNPCOperator> const npc = newtonOperator( flags );
 		// MC-7: N_s explicit at this state, as at every residual of a solve.
 		refreshContent( state );
 		out.SetSize( npc->Height() );
@@ -19666,7 +19666,7 @@ namespace
 		/// Whether MFEM compensates the element loop for this problem
 		/// (CanCompensateElementLoop()): where it does, the switch needs no
 		/// batched route (M-552); where it does not, MFEM aborts.
-		bool elementLoopCompensable( mfem::DarcyHybridization const &hyb )
+		bool elementLoopCompensable( mfem::MixedSystemHybridization const &hyb )
 		{
 #ifdef MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP
 			return hyb.CanCompensateElementLoop();
@@ -19677,7 +19677,7 @@ namespace
 		}
 	}
 
-	std::unique_ptr<mfem::DarcyNPCOperator> GradShafranovSolver::newtonOperator( std::vector<int> &flags )
+	std::unique_ptr<mfem::MixedSystemNPCOperator> GradShafranovSolver::newtonOperator( std::vector<int> &flags )
 	{
 		/*
 		 * buildNpc()'s choice, made the same way: the device integrand's
@@ -19686,7 +19686,7 @@ namespace
 		 * step evaluates, on the card, and its constants are the plasma loops'
 		 * too (plasmaLoopsAvailable()). M-409.
 		 */
-		mfem::DarcyHybridization &hyb = *darcy->GetHybridization();
+		mfem::MixedSystemHybridization &hyb = *darcy->GetHybridization();
 		deviceIntegrandInUse = false;
 		if ( linearisedDeviceAllowed && !reactionStabilization )
 		{
@@ -19702,7 +19702,7 @@ namespace
 				"residual, which this source takes only through MEQ's device integrand (a CUDA "
 				"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 				"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-		return std::make_unique<mfem::DarcyNPCOperator>( hyb, blockOffsets, darcyRhs );
+		return std::make_unique<mfem::MixedSystemNPCOperator>( hyb, blockOffsets, darcyRhs );
 	}
 
 	void GradShafranovSolver::sourceTerm( PlasmaQuantity quantity, mfem::Vector const &state,
@@ -19989,7 +19989,7 @@ namespace
 		                            psi, dpsi, motion );
 		mfem::GridFunction stateTotalFlux( totalFluxGf ), stateFlux( enrichedFluxGf ),
 			statePotential( postProcessedGf ), stateTrace( enrichedTraceGf );
-		std::vector<mfem::DarcyTangentDirection> directions( 1 );
+		std::vector<mfem::MixedSystemTangentDirection> directions( 1 );
 		directions[ 0 ].dsol = &dsol;
 		directions[ 0 ].dsol_r = &dtrace;
 		directions[ 0 ].dut = &totalFlux;
@@ -20134,9 +20134,9 @@ namespace
 
 	struct GradShafranovSolver::RetainedLinearisation
 	{
-		std::unique_ptr<mfem::DarcyNPCOperator> npc;
+		std::unique_ptr<mfem::MixedSystemNPCOperator> npc;
 		std::unique_ptr<mfem::Solver> trace;
-		std::unique_ptr<mfem::DarcyNPCSolver> linear;
+		std::unique_ptr<mfem::MixedSystemNPCSolver> linear;
 		mfem::Vector state;
 		std::uint64_t generation = 0;
 		int borders = 0;
@@ -20370,7 +20370,7 @@ namespace
 		held->trace = makeTraceSolver( traceSolverChoice, false, traceSolverStatisticsValue,
 		                               traceRefinementCapValue, traceSolverReproducibleValue,
 		                               traceSolverThreadsValue );
-		held->linear = std::make_unique<mfem::DarcyNPCSolver>( *held->trace );
+		held->linear = std::make_unique<mfem::MixedSystemNPCSolver>( *held->trace );
 		held->linear->SetOperator( held->npc->GetGradient( state ) );
 		held->generation = hybridizationGeneration;
 		retained = held;
@@ -21669,7 +21669,7 @@ namespace
 		 * AND THE WHOLE FROZEN-SEED APPARATUS GOES AWAY UNDER NPC. The re-forming
 		 * of the system after every accepted step -- the single thing that made
 		 * these differences derivatives rather than noise under the condensation,
-		 * see the note on it below -- exists because DarcyHybridization freezes
+		 * see the note on it below -- exists because MixedSystemHybridization freezes
 		 * the element-local Newton's initial guess at FormLinearSystem() time.
 		 * NPC has no element-local non-linear solve at all, so there is no seed,
 		 * nothing to go stale, and nothing to re-form.
@@ -21721,7 +21721,7 @@ namespace
 		 * invalidation hook.
 		 */
 
-		auto buildNpc = [ & ]() -> std::unique_ptr<mfem::DarcyNPCOperator>
+		auto buildNpc = [ & ]() -> std::unique_ptr<mfem::MixedSystemNPCOperator>
 		{
 			/*
 			 * THIS IS PHASE B, AND IT RUNS INSIDE PHASE C -- WHICH IS A FACT
@@ -21737,7 +21737,7 @@ namespace
 			 */
 			PhaseScope const residency( Phase::Upload );
 
-			mfem::DarcyHybridization &hyb = *darcy->GetHybridization();
+			mfem::MixedSystemHybridization &hyb = *darcy->GetHybridization();
 
 			DeviceIntegrandInputs const inputs =
 				deviceIntegrandInputs( npcPlasmaFlags );
@@ -21756,11 +21756,11 @@ namespace
 					"residual, which this source takes only through MEQ's device integrand (a CUDA "
 					"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 					"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-			return std::make_unique<mfem::DarcyNPCOperator>(
+			return std::make_unique<mfem::MixedSystemNPCOperator>(
 				hyb, blockOffsets, darcyRhs );
 		};
 
-		std::unique_ptr<mfem::DarcyNPCOperator> npc = buildNpc();
+		std::unique_ptr<mfem::MixedSystemNPCOperator> npc = buildNpc();
 
 		/*
 		 * RE-ASSEMBLE THE RIGHT HAND SIDE AND REBUILD THE NPC OPERATOR.
@@ -21774,7 +21774,7 @@ namespace
 		 * other rather than a Newton converging. On an AFFINE problem.
 		 *
 		 * prepare() re-runs FormLinearSystem(), which re-finalises the
-		 * hybridization, and mfem::DarcyNPCOperator caches what it found there
+		 * hybridization, and mfem::MixedSystemNPCOperator caches what it found there
 		 * when it was built -- so the operator is rebuilt with it. Without that
 		 * the second residual evaluation reads through a stale handle and the
 		 * process dies inside this function with nothing in the trace to say so.
@@ -21870,7 +21870,7 @@ namespace
 		 * `mfem::Vector v( n )` has `UseDevice()` false and is host-valid, and
 		 * these five -- `y`, `z`, `zL`, `zB` and each `exteriorZ` -- are the
 		 * outputs of the blocked trace solve. Handed to
-		 * `DarcyNPCSolver::ArrayMult()` like that, they are written on the
+		 * `MixedSystemNPCSolver::ArrayMult()` like that, they are written on the
 		 * device by `NPCRecover` and then DOWNLOADED inside it, because its
 		 * `SyncFromBlocks()` makes each block match a base that says host:
 		 * fourteen columns a Newton step, 140 MB over `machine-f-diiid`.
@@ -22736,7 +22736,7 @@ namespace
 			 * iterate would be the most expensive thing on this path by a wide
 			 * margin.
 			 *
-			 * AND THE SIGN: DarcyForm's flux block holds -q, which is the trap
+			 * AND THE SIGN: MixedSystemForm's flux block holds -q, which is the trap
 			 * CriticalPoints.hpp records as the one to watch. It is undone here,
 			 * so `xFlux` and `xFluxJacobian` are q's, and the border rows carry
 			 * the negation back explicitly where they are built.
@@ -23855,7 +23855,7 @@ namespace
 				// the whole argument, and DEVICE-PLAN.md section 1.2 for the sweep.
 				countedHostRead( searchState, __LINE__ );
 
-				// q, NOT the raw block. DarcyForm holds -q, and in even dimension
+				// q, NOT the raw block. MixedSystemForm holds -q, and in even dimension
 				// index( -v ) = index( v ), so a finder handed the raw block puts
 				// every Maximum where a Minimum is and the classification below
 				// silently picks the wrong extremum. CriticalPoints.hpp records this
@@ -24154,7 +24154,7 @@ namespace
 				 * the same relation, and why q_h converges a full order better than
 				 * grad psi_h. That gap IS the mixed method.
 				 *
-				 * THE SIGN TRAP IS DarcyForm'S -q AND IT BITES TWICE. The unknown's
+				 * THE SIGN TRAP IS MixedSystemForm'S -q AND IT BITES TWICE. The unknown's
 				 * flux block holds -q, so with q_d = -sum_j u_(j,d) phi_j,
 				 *
 				 *   dq_d/du_(j,d')  = -phi_j delta_(dd')
@@ -24208,7 +24208,7 @@ namespace
 					 * potential and flux dofs, applied where the iterate is -- on
 					 * the device when it is resident there, so the envelope row
 					 * reads no iterate on the host (M-410). grad q, NOT
-					 * grad( -q ): the minus is DarcyForm's and sits in the
+					 * grad( -q ): the minus is MixedSystemForm's and sits in the
 					 * weights. DofToVDof rather than GetElementVDofs, so the layout
 					 * is asked for rather than assumed: a space's ordering is its
 					 * own and byNODES against byVDIM would silently transpose the
@@ -24757,7 +24757,7 @@ namespace
 		 * and the mode alone -- exteriorTransmissionRows() sweeps Gamma with
 		 * mfem::ExtensionBoundaryQuadrature and contracts the extended flux
 		 * against each mode. They are a covector on the FLUX BLOCK of the
-		 * unknown. DarcyForm's flux block holds -q and the rows are built for
+		 * unknown. MixedSystemForm's flux block holds -q and the rows are built for
 		 * flux(), which undoes that sign, so contracting the row against the
 		 * unknown directly is the right thing and no negation belongs here.
 		 *
@@ -24893,7 +24893,7 @@ namespace
 
 			// NO NEGATION, AND THE FIRST VERSION HAD ONE. The rows are built
 			// to be contracted against flux(), which is the SIGN-CORRECTED
-			// field; the unknown carries DarcyForm's raw block, which is -q.
+			// field; the unknown carries MixedSystemForm's raw block, which is -q.
 			// So contracting the row against the unknown directly is already
 			// what FB-1b writes as rows[ m ] . ( -flux() ), and negating
 			// again gives a border that is right in magnitude and wrong in
@@ -25113,7 +25113,7 @@ namespace
 		 *                  functions, two elements, weight 1: a flux like
 		 *                  every other border row.
 		 *   CriticalPoint  q_r( P ), q_z( P ). Flux shape functions on one
-		 *                  element, NEGATED because DarcyForm's flux block
+		 *                  element, NEGATED because MixedSystemForm's flux block
 		 *                  holds -q -- XP-3's rows' own sign. Weight R h at P,
 		 *                  which is xScale's conversion of q into a change of
 		 *                  psi across one element.
@@ -25307,7 +25307,7 @@ namespace
 			 * converge, which is the same disguise as a stale load.
 			 *
 			 * row . state IS int_Gamma ( q_h . nu ) C_m dGamma: the row carries
-			 * -pt.weight to undo DarcyForm's -q, so the two negations cancel.
+			 * -pt.weight to undo MixedSystemForm's -q, so the two negations cancel.
 			 * The condition is that the interior flux match the EXTERIOR one,
 			 * which with a conductor outside is q_coil . nu plus the modal part,
 			 * so the conductor's moment is SUBTRACTED.
@@ -25850,7 +25850,7 @@ namespace
 		// border's N+2 backsolves against ONE factorisation then fall out of the
 		// call counts rather than having to be argued for.
 		TimedSolver timedLinear( linear, profile );
-		mfem::DarcyNPCSolver npcLinear( timedLinear );
+		mfem::MixedSystemNPCSolver npcLinear( timedLinear );
 
 		/*
 		 * THE PHASE LADDER, AND WHY IT IS ONE LOOP RATHER THAN TWO CALLS.
@@ -26605,7 +26605,7 @@ namespace
 			 * two columns are the exception and cost nothing at all; see
 			 * columnZ() below for why they are exactly zero.
 			 *
-			 * mfem::DarcyNPCSolver::ArrayMult() is the entry point for precisely
+			 * mfem::MixedSystemNPCSolver::ArrayMult() is the entry point for precisely
 			 * that case, and MEQ is what it was built for. One pass over the mesh
 			 * in NPCReduce(), one call to the trace solver's own ArrayMult(), one
 			 * pass back in NPCRecover(). What is saved is the TRAVERSAL --
@@ -26719,7 +26719,7 @@ namespace
 				 * THE OUTPUTS ARE MADE DEVICE-VALID BEFORE THE SOLVE WRITES THEM,
 				 * OR THE SOLVE DOWNLOADS THEM.
 				 *
-				 * `DarcyNPCSolver::ArrayMult()` writes each column's three blocks
+				 * `MixedSystemNPCSolver::ArrayMult()` writes each column's three blocks
 				 * on the device -- NPCRecover is a kernel -- through a
 				 * BlockVector over `Y[ j ]`, then calls `SyncFromBlocks()`, which
 				 * makes every BLOCK match its BASE. A base that is host-valid,
@@ -26783,7 +26783,7 @@ namespace
 				 * read protects its host range under the debug backend without
 				 * telling the base, whose flags still say host-valid. The next
 				 * writer of `residual` is the host element loop inside
-				 * `DarcyNPCOperator::Mult()` whenever the device integrand is
+				 * `MixedSystemNPCOperator::Mult()` whenever the device integrand is
 				 * not in use -- always, on a build whose device files are host
 				 * stubs -- and it copies into the protected page. Asked only of
 				 * a column whose host copy is valid, so this moves no data on
@@ -26957,7 +26957,7 @@ namespace
 				// The queue is consumed by the next NPCGradient() alone. It is
 				// emptied first so that one left behind by a gradient that
 				// threw never reaches this one.
-				mfem::DarcyHybridization &hybridization = *darcy->GetHybridization();
+				mfem::MixedSystemHybridization &hybridization = *darcy->GetHybridization();
 				hybridization.ClearNextGradientCorrections();
 				if ( foldActive )
 					hybridization.AddNextGradientCorrection( foldElement, foldCorrection );
@@ -27220,7 +27220,7 @@ namespace
 					 * psi_ax being an unknown or held fixed; q_h( x ) = 0 is a
 					 * statement about the field, true either way.
 					 *
-					 * The minus undoes DarcyForm's -q, as refreshXPoint() does
+					 * The minus undoes MixedSystemForm's -q, as refreshXPoint() does
 					 * for the value -- so the two are consistent, which is the
 					 * thing a sign error here would break silently: a border
 					 * that is right in magnitude and wrong in sign does not
@@ -29138,7 +29138,7 @@ namespace
 			 * STARTING POINT -- and under the condensation this is the single
 			 * thing that makes the border a derivative rather than noise.
 			 *
-			 * DarcyHybridization takes its local initial guess from the solution
+			 * MixedSystemHybridization takes its local initial guess from the solution
 			 * blocks at FormLinearSystem() time and keeps it for the life of the
 			 * reduced system. Left alone, every local Newton in every residual
 			 * evaluation restarts from the ORIGINAL guess, however far the trace
@@ -29513,9 +29513,9 @@ namespace
 
 		// Level 2. Process-wide and static, so it is reset here beside the legs
 		// and read in the same destructor that closes the total. See StepProfile.
-		mfem::DarcyHybridization::ResetComputeHTime();
-		mfem::DarcyHybridization::ResetNPCTraversalTime();
-		mfem::DarcyNPCSolver::ResetStagingTime();
+		mfem::MixedSystemHybridization::ResetComputeHTime();
+		mfem::MixedSystemHybridization::ResetNPCTraversalTime();
+		mfem::MixedSystemNPCSolver::ResetStagingTime();
 
 		double const profileStart = profileNow();
 		/*
@@ -29554,11 +29554,11 @@ namespace
 			{
 				p.totalSeconds = profileNow() - t0;
 				p.totalCpuSeconds = profileCpuNow() - c0;
-				p.computeHSeconds = mfem::DarcyHybridization::GetComputeHTime();
-				p.computeHCalls = mfem::DarcyHybridization::GetComputeHCalls();
-				p.npcReduceSeconds = mfem::DarcyHybridization::GetNPCReduceTime();
-				p.npcRecoverSeconds = mfem::DarcyHybridization::GetNPCRecoverTime();
-				p.npcStagingSeconds = mfem::DarcyNPCSolver::GetStagingTime();
+				p.computeHSeconds = mfem::MixedSystemHybridization::GetComputeHTime();
+				p.computeHCalls = mfem::MixedSystemHybridization::GetComputeHCalls();
+				p.npcReduceSeconds = mfem::MixedSystemHybridization::GetNPCReduceTime();
+				p.npcRecoverSeconds = mfem::MixedSystemHybridization::GetNPCRecoverTime();
+				p.npcStagingSeconds = mfem::MixedSystemNPCSolver::GetStagingTime();
 				if ( --depth == 0 )
 					run.add( p );
 			}
@@ -29711,7 +29711,7 @@ namespace
 			 */
 			auto coldNorm = [ & ]()
 			{
-				mfem::DarcyNPCOperator cold( *darcy->GetHybridization(),
+				mfem::MixedSystemNPCOperator cold( *darcy->GetHybridization(),
 				                             blockOffsets, darcyRhs );
 				mfem::Vector coldResidual( cold.Height() );
 				cold.Mult( solution, coldResidual );
@@ -29753,14 +29753,14 @@ namespace
 				                 traceSolverThreadsValue );
 			mfem::Solver &linear = *linearOwned;
 
-			// The trace leg. Wrapped HERE, before mfem::DarcyNPCSolver receives
+			// The trace leg. Wrapped HERE, before mfem::MixedSystemNPCSolver receives
 			// it, so that the factorisation and the backsolve are timed wherever
 			// MFEM chooses to call them from -- and so that ONE wrapper covers
 			// both orderings, the condensation handing this straight to Newton
 			// while NPC hands it to the elimination.
 			TimedSolver timedLinear( linear, profile );
 
-			// The reduced operator is DarcyHybridization itself, whose GetGradient()
+			// The reduced operator is MixedSystemHybridization itself, whose GetGradient()
 			// differentiates the assembled residual rather than the continuous
 			// equation. That is the point of doing it this way: CEDRES++ rejected
 			// the continuous-level derivative because it "seems to blow up if psi
@@ -29771,10 +29771,10 @@ namespace
 			/*
 			 * NPC: THE UNKNOWN IS THE WHOLE SYSTEM, AND MEQ ALREADY HAD IT.
 			 *
-			 * mfem::DarcyNPCOperator is an Operator on ( q, psi, psihat )
+			 * mfem::MixedSystemNPCOperator is an Operator on ( q, psi, psihat )
 			 * together -- Nguyen, Peraire & Cockburn eqs (14)-(18) -- with the
 			 * Jacobian solved by hybridized elimination inside
-			 * mfem::DarcyNPCSolver: reduce to the trace, solve there once, recover
+			 * mfem::MixedSystemNPCSolver: reduce to the trace, solve there once, recover
 			 * the local increments. Every element-local operation is ONE linear
 			 * solve against ONE factorisation, and GetNumLocalNLIterations()
 			 * staying at zero is the acceptance signal that it really is NPC.
@@ -29795,11 +29795,11 @@ namespace
 			 * by the operator, so it must outlive it; it is a member, and
 			 * formSystem() has already pointed it at rhs's first two blocks.
 			 */
-			std::unique_ptr<mfem::DarcyNPCOperator> npc =
-				std::make_unique<mfem::DarcyNPCOperator>(
+			std::unique_ptr<mfem::MixedSystemNPCOperator> npc =
+				std::make_unique<mfem::MixedSystemNPCOperator>(
 					*darcy->GetHybridization(), blockOffsets, darcyRhs );
-			std::unique_ptr<mfem::DarcyNPCSolver> npcLinear =
-				std::make_unique<mfem::DarcyNPCSolver>( timedLinear );
+			std::unique_ptr<mfem::MixedSystemNPCSolver> npcLinear =
+				std::make_unique<mfem::MixedSystemNPCSolver>( timedLinear );
 
 			mfem::Operator &bareOperator = *npc;
 
@@ -29951,7 +29951,7 @@ namespace
 						"or refuse it" );
 			}
 
-			// The reduced operator is DarcyHybridization itself, whose GetGradient()
+			// The reduced operator is MixedSystemHybridization itself, whose GetGradient()
 			// differentiates the assembled residual rather than the continuous
 			// equation. That is the point of doing it this way: CEDRES++ rejected
 			// the continuous-level derivative because it "seems to blow up if psi
@@ -29970,7 +29970,7 @@ namespace
 
 			// The Jacobian solve. Under NPC it is the hybridized elimination
 			// rather than a trace solve, and the difference is not optional: the
-			// handle DarcyNPCOperator::GetGradient() returns is SOLVE-ONLY -- the
+			// handle MixedSystemNPCOperator::GetGradient() returns is SOLVE-ONLY -- the
 			// local blocks are factored in place, so J cannot be applied out of
 			// them and its Mult() aborts. Handing the trace solver straight to
 			// Newton would fail loudly, which is upstream's design and better
@@ -30291,7 +30291,7 @@ namespace
 
 		// THIS USED TO REFUSE THE NON-LINEAR PATH, AND NO LONGER DOES.
 		//
-		// DarcyForm::ReconstructFluxAndPot() consulted only the LINEAR potential
+		// MixedSystemForm::ReconstructFluxAndPot() consulted only the LINEAR potential
 		// mass form M_p, and MEQ's Newton path puts the whole potential block on
 		// Mnl_p -- see buildForms() -- so the local problem got no potential mass
 		// and no face constraint, was singular, and was factored and solved
@@ -30316,9 +30316,9 @@ namespace
 		// thePostProcessedPotentialSurvivesNewton is that measurement as an
 		// assertion, and it is what would notice the defect returning.
 
-		// DarcyForm::Reconstruct() builds the spaces on first use, so the second
+		// MixedSystemForm::Reconstruct() builds the spaces on first use, so the second
 		// call reuses them. The block vector handed in is the TWO-block view over
-		// DarcyForm's own offsets, not the three-block solution: the trace arrives
+		// MixedSystemForm's own offsets, not the three-block solution: the trace arrives
 		// separately as sol_r, and a three-block vector is the size mismatch
 		// CLAUDE.md records against ReduceRHS().
 		//
@@ -30366,9 +30366,9 @@ namespace
 		                    postProcessedGf, enrichedTraceGf );
 
 		// The same negation solve() applies to fluxGf, for the same reason: what
-		// Reconstruct() writes is DarcyForm's -q. The total flux is deliberately
+		// Reconstruct() writes is MixedSystemForm's -q. The total flux is deliberately
 		// left alone -- it is defined by the constraint equation, which is written
-		// in DarcyForm's convention throughout.
+		// in MixedSystemForm's convention throughout.
 		enrichedFluxGf.Neg();
 
 		/*

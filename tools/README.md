@@ -26,7 +26,7 @@ meq-convert run.nc          # run.mesh, run_*.gf and run/run.pvd, from the .nc
 `_psi.gf` and `psi_coefficients` carry the same P_k coefficients, so a restart
 from either is bit-identical to the answer that was written. Nothing outside
 MFEM reads the `.gf`s. Note `_grad_psi.gf` is the HDG flux
-`q`, in `DarcyForm`'s sign convention — **not** the poloidal field. The two
+`q`, in `MixedSystemForm`'s sign convention — **not** the poloidal field. The two
 differ by a relabelling (`B_R = −q_z`, `B_Z = +q_r`); see `src/meq/Field.hpp`.
 
 ```sh

@@ -10,7 +10,7 @@ that tree. The measurements behind it are MEQ's M-631.
 
 ## What MEQ sees
 
-`MixedSystemHybridization::CanCacheCondensation()` (`DarcyHybridization` in
+`MixedSystemHybridization::CanCacheCondensation()` (`MixedSystemHybridization` in
 the installs, `14230f06bb`) refuses whenever `c_nlfi_p` is set:
 
 ```cpp
@@ -22,7 +22,7 @@ if (c_nlfi_p || c_nlfi) { return false; }
 On the host, MEQ's default stabilisation is state dependent:
 `τ = max( τ_b, θ (|K|/|∂K|)/(k+1) c₊(x, ψ) )`, where c₊ is the positive part
 of the source's reaction `(1/R) ∂F/∂ψ`. It is installed through
-`DarcyForm::SetFaceConstraintMode( FaceConstraintMode::Live )`, so it fills
+`MixedSystemForm::SetFaceConstraintMode( FaceConstraintMode::Live )`, so it fills
 `c_nlfi_p`. Every one of the JCP paper's cases runs at this default, and on
 every one `--profile` prints `condensation cache NO`. That includes the seven
 fixed-boundary cases and the DIII-D free-boundary machine. So every gradient
@@ -132,8 +132,8 @@ Newton history.
 on the live slot under a state-dependent `HDGStabilization`. The trace
 operator and the Newton history must be `BitwiseEqual()` with the cache and
 without it, and the counter must show one fill and `N − 1` replays.
-`Reset()` must drop the cache. `tests/unit/fem/darcy_plain_npc.hpp` (around
-line 1641) and `test_darcy_batched_residual.cpp` (around line 876) already
+`Reset()` must drop the cache. `tests/unit/fem/mixed_system_plain_npc.hpp` (around
+line 1641) and `test_mixed_system_batched_residual.cpp` (around line 876) already
 build a problem on the live slot, and may serve as the starting point.
 
 **Acceptance, MEQ:** on the seven fixed-boundary cases and `machine-f-diiid`

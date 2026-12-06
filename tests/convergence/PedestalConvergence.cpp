@@ -839,7 +839,7 @@ BOOST_AUTO_TEST_CASE( kinsolAgreesWithNewtonWhereBothConverge )
 	 * WHY KIN_LINESEARCH FAILS UNDER NPC IS NOT ESTABLISHED, and it is recorded
 	 * as a measurement rather than explained. What is ruled out is the wiring:
 	 * KIN_NONE going through the same ShiftedResidual, the same
-	 * DarcyNPCOperator and the same DarcyNPCSolver reproduces plain Newton
+	 * MixedSystemNPCOperator and the same MixedSystemNPCSolver reproduces plain Newton
 	 * step for step, so the residual, the Jacobian and the sign convention are
 	 * all right and the fault is in the globalisation alone. Note that upstream
 	 * does not recommend KINSOL's line search for NPC in the first place: the

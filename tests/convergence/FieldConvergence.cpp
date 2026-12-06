@@ -22,7 +22,7 @@
  * src/meq/Field.hpp derives B_R = -q_z, B_Z = +q_r from refs/Miller.pdf eq (1).
  * That is a derivation, and this project's record on convention questions
  * settled by derivation is one in four -- the Solov'ev source sign, tau in
- * eq (8e) and DarcyForm holding -q all went the other way. So the derivation is
+ * eq (8e) and MixedSystemForm holding -q all went the other way. So the derivation is
  * not trusted here; it is measured, three ways:
  *
  *   1. against the analytic flux of the exact Solov'ev solution, which tests

@@ -34,7 +34,7 @@
 #include "Source.hpp"
 
 /*
- * The HDG discretisation of the Grad-Shafranov operator, on MFEM's DarcyForm.
+ * The HDG discretisation of the Grad-Shafranov operator, on MFEM's MixedSystemForm.
  *
  * MEQ solves the fixed-boundary problem
  *
@@ -80,7 +80,7 @@
  *
  * Without it the domain is polygonal and fitted, Gamma_h == Gamma, and psi = g_D
  * is an essential condition on the trace: setBoundaryData() supplies g_D,
- * DarcyHybridization::SetEssentialBC eliminates those trace dofs, and that is the
+ * MixedSystemHybridization::SetEssentialBC eliminates those trace dofs, and that is the
  * whole of it. That is stages 2 and 4, and it stays the simpler configuration.
  *
  * With it the true boundary Gamma is a curved level set that the mesh does not
@@ -91,7 +91,7 @@
  *
  *     phi_h( x ) = g( a( x ) ) + int_sigma C E_h( u_h ) . m ds
  *
- * -- with C = R, u_h the flux as DarcyForm holds it, which is -q, and m the unit
+ * -- with C = R, u_h the flux as MixedSystemForm holds it, which is -q, and m the unit
  * tangent of the path from x on Gamma_h to a( x ) on Gamma -- depends on the
  * unknown flux through the second term, so it is not data to be eliminated; it
  * is a coupling into the operator. See setExtension() for how that
@@ -102,7 +102,7 @@
  *
  * WHAT IS AND IS NOT MEQ'S SIGN CONVENTION FOR q -- read before using flux().
  *
- * DarcyForm is built for the mixed system
+ * MixedSystemForm is built for the mixed system
  *
  *     ┌         ┐ ┌   ┐   ┌    ┐
  *     | Mu  -Bt | | u |   | bu |
@@ -115,8 +115,8 @@
  * that sign baked in and take no scaling argument, so the flux block of the
  * assembled system necessarily holds -q, not q. That negation is undone once,
  * in solve(), and only in the separate GridFunction that flux() returns; the
- * block vector itself stays in DarcyForm's convention throughout, because the
- * Newton residual is assembled by DarcyForm and expects it there. Do not "fix"
+ * block vector itself stays in MixedSystemForm's convention throughout, because the
+ * Newton residual is assembled by MixedSystemForm and expects it there. Do not "fix"
  * one without the other.
  */
 
@@ -493,7 +493,7 @@ namespace meq
 	 * constant tau assembles exactly < tau psi, w >.
 	 *
 	 * IsConstant() is true, which means EvalGrad() is never called. That matters
-	 * more than it looks: fem/darcy/bilininteg_hdg.hpp warns that omitting
+	 * more than it looks: fem/mixed_system/bilininteg_hdg.hpp warns that omitting
 	 * EvalGrad for a state-dependent stabilisation gives "no wrong answer, only
 	 * slow Newton convergence -- a failure that survives a passing regression
 	 * suite". A constant tau cannot fall into that hole, which is a further
@@ -667,7 +667,7 @@ namespace meq
 	 * exactly the same numbers -- which is worth knowing, because it makes the
 	 * Solov'ev benchmark usable as a cross-check of the Newton path.
 	 *
-	 * The sign is not a free choice. DarcyForm assembles the potential row as
+	 * The sign is not a free choice. MixedSystemForm assembles the potential row as
 	 * -B q - Mp psi = bp, and under hybridization the local solve is handed the
 	 * negated datum, so the local potential residual reads
 	 *
@@ -1407,7 +1407,7 @@ namespace meq
 			 *
 			 * The element number comes from ElementTransformation::ElementNo,
 			 * which mfem::Mesh::GetElementTransformation sets and
-			 * DarcyHybridization's own element workspaces carry through
+			 * MixedSystemHybridization's own element workspaces carry through
 			 * unchanged -- checked rather than assumed, in
 			 * tests/convergence/PlasmaConnectivity.cpp.
 			 */
@@ -1504,8 +1504,8 @@ namespace meq
 			 *        can flip it between iterations of one solve without
 			 *        rebuilding a form -- exactly as setPlasmaComponent()'s mask
 			 *        is flipped by a support refresh. Rebuilding is not an
-			 *        option here: buildForms() replaces the DarcyForm outright,
-			 *        and the bordered solve holds a DarcyNPCOperator onto its
+			 *        option here: buildForms() replaces the MixedSystemForm outright,
+			 *        and the bordered solve holds a MixedSystemNPCOperator onto its
 			 *        hybridization.
 			 *
 			 * Only AssembleElementGrad reads it. AssembleElementVector is the
@@ -2224,11 +2224,11 @@ namespace meq
 			/// every MFEM integrator", which was true when it was written and
 			/// is now false: MFEM converted its own -- HDGDiffusionIntegrator's
 			/// dozen scratch members are guarded exactly like this
-			/// (fem/darcy/bilininteg_hdg.hpp), and the installed library has
+			/// (fem/mixed_system/bilininteg_hdg.hpp), and the installed library has
 			/// MFEM_THREAD_SAFE = YES, so in MEQ's build they do not exist.
 			///
 			/// **AND THIS INTEGRATOR IS ON THE LOOP MFEM HAS JUST THREADED.**
-			/// DarcyHybridization::MultNL() -- the residual and the Jacobian
+			/// MixedSystemHybridization::MultNL() -- the residual and the Jacobian
 			/// assembly, and so NPCResidual() and NPCGradient() -- now walks its
 			/// elements in colour order under OpenMP when
 			/// AssemblyMode::Threaded is asked for, and calls
@@ -2253,7 +2253,7 @@ namespace meq
 	/**
 	 * The hybridized HDG Grad-Shafranov solver, linear or semi-linear.
 	 *
-	 * Owns the three finite element spaces, the DarcyForm built on them and the
+	 * Owns the three finite element spaces, the MixedSystemForm built on them and the
 	 * solution block vector. The mesh is borrowed and must outlive the solver;
 	 * so must the source and boundary-data coefficients handed to setSource()
 	 * and setBoundaryData().
@@ -2562,7 +2562,7 @@ namespace meq
 			 * to one potential row `j` of the element the row's potential half
 			 * lives on. The field block becomes `J' = J + kappa e_j b_p^T`,
 			 * which is ELEMENT-LOCAL -- it is queued on
-			 * `DarcyHybridization::AddNextGradientCorrection()`, which adds it
+			 * `MixedSystemHybridization::AddNextGradientCorrection()`, which adds it
 			 * to that element's potential block after assembly and before the
 			 * local factorisation, on the element loop and the batched route
 			 * alike, so the NPC elimination and the trace solve are untouched
@@ -2955,7 +2955,7 @@ namespace meq
 			/**
 			 * **ONE REFINEMENT PASS ON THE ELEMENT-LOCAL RECOVERY AND ON THE
 			 * RECONSTRUCTION, ON BY DEFAULT IN BOTH PRECISIONS, AND NOT A KEY.**
-			 * Upstream's `DarcyHybridization::SetLocalRefinement()`, applied
+			 * Upstream's `MixedSystemHybridization::SetLocalRefinement()`, applied
 			 * in formSystem() before every `FormLinearSystem()`, which is when
 			 * the recovery's copies of `A` and `D` are taken.
 			 *
@@ -3862,7 +3862,7 @@ namespace meq
 			 * THE ASSEMBLED FIELD RESIDUAL R( @a state ) INTO @a out, AT THE
 			 * SOURCE AS IT STANDS -- its tables, its labels, its scale -- and
 			 * the support and conductor shift the last solve left: the
-			 * residual the bordered Newton evaluates (mfem::DarcyNPCOperator
+			 * residual the bordered Newton evaluates (mfem::MixedSystemNPCOperator
 			 * on ( q, psi, psihat ), the border rows not included), and what
 			 * a derivative of it is checked against. After a solve().
 			 *
@@ -4197,8 +4197,8 @@ namespace meq
 			 * After a postProcess().
 			 *
 			 * At a fixed tau the reconstruction is linear in the state, and
-			 * this is DarcyForm::Reconstruct() of @a direction. Under a
-			 * reaction-following tau it is DarcyForm::ReconstructTangent()
+			 * this is MixedSystemForm::Reconstruct() of @a direction. Under a
+			 * reaction-following tau it is MixedSystemForm::ReconstructTangent()
 			 * with tau held at the solved psi_h and its derivative along the
 			 * tangent as data: d tau/d psi along @a direction, and
 			 * ( 1/R ) @a motion for what else the tangent moves
@@ -4250,7 +4250,7 @@ namespace meq
 
 			/**
 			 * psi* AND q* OF @a state AS postProcess() WOULD MAKE THEM WERE
-			 * @a state THE SOLUTION: DarcyForm::Reconstruct() with every
+			 * @a state THE SOLUTION: MixedSystemForm::Reconstruct() with every
 			 * coefficient it freezes -- a reaction-following tau
 			 * (setTauFollowsReaction()), a field anisotropy's B -- read at
 			 * @a frozenAt, or at @a state itself when that is null. Null makes
@@ -4273,7 +4273,7 @@ namespace meq
 			 * J AT A RETAINED LINEARISATION, WITH THE BORDER. Assembles and
 			 * factorises the Newton matrix
 			 * of the bordered system at @a state and the source's labels as
-			 * they stand -- the field Jacobian J (mfem::DarcyNPCOperator's
+			 * they stand -- the field Jacobian J (mfem::MixedSystemNPCOperator's
 			 * gradient, the solve's own trace solver), and, where psi_ax is an
 			 * unknown, its column c = dR/dpsi_ax, its row r = dC/dx of
 			 * C = psi_ax - psi_h( x_ax ) and the corner dC/dpsi_ax = 1 -- and
@@ -4531,7 +4531,7 @@ namespace meq
 			/**
 			 * A DIAGNOSTIC, NOT A SOLVER PATH: each listed element's local
 			 * block, linearised at the state and with psihat held, as
-			 * DarcyForm assembles it under bsymmetrize, [ Mu, -B^T; -B, -Mp ]
+			 * MixedSystemForm assembles it under bsymmetrize, [ Mu, -B^T; -B, -Mp ]
 			 * with Mu the flux mass (the solver's own integrator, weight R),
 			 * B the divergence, and Mp the source integrator's gradient plus
 			 * the face tau mass the HDG face integrators put on the element.
@@ -4749,7 +4749,7 @@ namespace meq
 			 * mfem::MixedConductionNLFIntegrator with weight R/( 1 - Delta( psi ) ),
 			 * whose Jacobian carries R Delta'/( 1 - Delta )^2 in the flux-potential
 			 * block -- the whole of it, and not the linear R plus a correction,
-			 * because DarcyForm::Reconstruct() refuses a law beside a flux mass
+			 * because MixedSystemForm::Reconstruct() refuses a law beside a flux mass
 			 * with domain integrators. Under FieldLinearisation::Picard
 			 * that block is zero, as the source's reaction term is.
 			 *
@@ -4771,7 +4771,7 @@ namespace meq
 			 *    checked on the SOLVED psi, by solve(), as the firehose limit
 			 *    is. Beside the extension a flux law takes a flux mass form
 			 *    holding the extension's face integrator alone, which
-			 *    DarcyForm::Reconstruct() treats as no form at all;
+			 *    MixedSystemForm::Reconstruct() treats as no form at all;
 			 *  - under an mfem::Device, since the weight is a host coefficient
 			 *    and the device path assembles R as a field;
 			 *  - a meq::FieldAnisotropy beside a source that reads the
@@ -4785,14 +4785,14 @@ namespace meq
 			 *
 			 * BESIDE setConductorField() EVERY Delta, a position one included,
 			 * goes on the flux law, and the law is AFFINE. The solved flux is
-			 * the remainder's, u_p = -q_p in DarcyForm's sign, and the
+			 * the remainder's, u_p = -q_p in MixedSystemForm's sign, and the
 			 * conductors' q_c is not divided by 1 - Delta, so the remainder's
 			 * flux row carries a load:
 			 *
 			 *     R/( 1 - Delta ) u_p - ( Delta/( 1 - Delta ) ) grad_bar psi_c,
 			 *
 			 * with Delta read at the TOTAL psi_p + psi_c. A linear flux mass
-			 * cannot carry the load into DarcyForm::Reconstruct(), which takes
+			 * cannot carry the load into MixedSystemForm::Reconstruct(), which takes
 			 * a law's value at zero flux and nothing on the linear mass's
 			 * right-hand side. psi_c and its gradient are tabulated once per
 			 * mesh at the law's own quadrature points; anywhere else they are
@@ -5243,7 +5243,7 @@ namespace meq
 			 * THE ONE THING TO GET RIGHT HERE. `mfem::PathLiftCoefficient`
 			 * evaluates the same `HDGExtensionIntegrator` the assembly used, so
 			 * it wants the same convention that integrator was assembled
-			 * against: `DarcyForm`'s block, which holds `-q`. `flux()` is a copy
+			 * against: `MixedSystemForm`'s block, which holds `-q`. `flux()` is a copy
 			 * with the sign undone and would give a lifting of the wrong sign --
 			 * a silent error, since the result stays smooth and merely converges
 			 * to the wrong datum.
@@ -5826,7 +5826,7 @@ namespace meq
 			 * MEQ solves Newton on the FULL ( q, psi, psihat ) system with the
 			 * Jacobian solved by hybridized elimination -- Nguyen, Peraire &
 			 * Cockburn, refs/HDG-NPC-2.pdf section 2.6, eqs (14)-(18), through
-			 * mfem::DarcyNPCOperator and mfem::DarcyNPCSolver.
+			 * mfem::MixedSystemNPCOperator and mfem::MixedSystemNPCSolver.
 			 *
 			 * `NonlinearOrdering` used to name a second route,
 			 * `CondenseThenLinearise`: condense first, so eliminating flux and
@@ -5868,7 +5868,7 @@ namespace meq
 			 * entirely rather than needing rework.
 			 *
 			 * **And it removes a trap rather than working around one.**
-			 * `DarcyHybridization` freezes the element-local Newton's initial
+			 * `MixedSystemHybridization` freezes the element-local Newton's initial
 			 * guess at `FormLinearSystem()` time, which cost the bordered Newton
 			 * its correctness until `formSystem()` was factored out. NPC has no
 			 * element-local non-linear solve, so there is no seed to go stale.
@@ -5901,7 +5901,7 @@ namespace meq
 				/// see setAssemblyMode() for why an automatic gate was tried and
 				/// removed.
 				Serial,
-				/// Thread EVERY element-local loop in DarcyHybridization, which is
+				/// Thread EVERY element-local loop in MixedSystemHybridization, which is
 				/// more than this option used to mean and is the reason to re-read it.
 				///
 				/// It once covered ComputeH() alone -- the factorisation of A, the
@@ -6044,11 +6044,11 @@ namespace meq
 			static bool assemblyModeAvailable( AssemblyMode choice );
 
 			/**
-			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's DarcyHybridization
+			 * THE RESIDUAL WITHOUT ITS ROUND-OFF: MFEM's MixedSystemHybridization
 			 * residual and element-local recovery evaluated with error-free
 			 * products (TwoProduct by FMA) and compensated sums (Dot2), in
 			 * working precision (MEASUREMENTS.md M-481; MFEM's
-			 * DarcyHybridization::SetCompensatedResidual()). Off by default.
+			 * MixedSystemHybridization::SetCompensatedResidual()). Off by default.
 			 *
 			 * **IT REACHES MFEM's BATCHED RESIDUAL, AND THE ELEMENT LOOP WHERE
 			 * MFEM COMPENSATES IT** (CanCompensateElementLoop()). MEQ's source
@@ -6073,7 +6073,7 @@ namespace meq
 
 			/**
 			 * B and C ASSEMBLED EXACTLY, ROUNDED ONCE: MFEM's
-			 * DarcyHybridization::SetCompensatedAssembly(), the flux
+			 * MixedSystemHybridization::SetCompensatedAssembly(), the flux
 			 * divergence ( psi, div v ) and the trace constraint
 			 * < psihat, v.n > built from bases, exact monomial integrals and
 			 * exact geometry in double-word real_t. In single, MFEM's own
@@ -6146,7 +6146,7 @@ namespace meq
 				/// IS THE BATCHED ONE RATHER THAN PARTIAL ASSEMBLY.** PA's
 				/// economic case is sum factorisation on tensor-product
 				/// elements and MEQ is triangles everywhere, so it would buy
-				/// nothing here whether or not `fem/darcy/` had it. What
+				/// nothing here whether or not `fem/mixed_system/` had it. What
 				/// carries the work is MFEM's batched element and face kernels,
 				/// asked for through AssemblyMode, LocalFactorMode and
 				/// TraceAssemblyMode, beside the five translation units in
@@ -7471,7 +7471,7 @@ namespace meq
 			 *
 			 * WHAT IT COSTS IS N + 2 EXTRA BACKSOLVES AND NO EXTRA
 			 * FACTORISATION, which is the whole reason the border is the right
-			 * structure: `DarcyNPCSolver::Mult()` is reduce, backsolve, recover,
+			 * structure: `MixedSystemNPCSolver::Mult()` is reduce, backsolve, recover,
 			 * and `SetReuseSymbolic()` keeps the symbolic analysis across the
 			 * Newton run.
 			 *
@@ -8298,7 +8298,7 @@ namespace meq
 			 *
 			 * This is the local post-processing of Stenberg that
 			 * refs/HDG-GradShafranov-Adaptive.pdf section 2.7 uses, and MEQ does
-			 * not implement it: DarcyForm does. Reconstruct() takes the
+			 * not implement it: MixedSystemForm does. Reconstruct() takes the
 			 * hybridized solution, projects the normally continuous total flux
 			 * onto RT_k through the constraint equation, and then solves one
 			 * small mixed problem per element on spaces one order higher, with
@@ -8404,7 +8404,7 @@ namespace meq
 			/// spaces change. @throws std::logic_error before postProcess().
 			ContinuousInterpolant const &continuousInterpolant() const;
 
-			/// The normally continuous total flux qhat_h in RT_k, in DarcyForm's
+			/// The normally continuous total flux qhat_h in RT_k, in MixedSystemForm's
 			/// sign convention because that is the one the constraint equation it
 			/// is projected through is written in. Valid after postProcess().
 			mfem::GridFunction &totalFlux();
@@ -8416,7 +8416,7 @@ namespace meq
 
 			/// The reduced trace system, valid after prepare(). On the linear path
 			/// the operator is the assembled matrix; on the semi-linear path it is
-			/// the non-linear DarcyHybridization operator itself, whose Mult() is
+			/// the non-linear MixedSystemHybridization operator itself, whose Mult() is
 			/// the residual and whose GetGradient() differentiates that residual
 			/// rather than the continuous equation. CEDRES++ rejected the
 			/// continuous derivative deliberately -- see CLAUDE.md -- and this is
@@ -8788,15 +8788,15 @@ namespace meq
 			 * The split is by CALL SITE and not by guesswork, which is what makes
 			 * the legs disjoint and the remainder meaningful:
 			 *
-			 *   residual   mfem::DarcyNPCOperator::Mult, through a timing wrapper
+			 *   residual   mfem::MixedSystemNPCOperator::Mult, through a timing wrapper
 			 *              placed INNERMOST in the operator chain -- inside
 			 *              ComponentRefreshed and ShiftedResidual, so neither the
 			 *              flood fill nor the shift is charged to it.
-			 *   gradient   mfem::DarcyNPCOperator::GetGradient, which MFEM
+			 *   gradient   mfem::MixedSystemNPCOperator::GetGradient, which MFEM
 			 *              documents as "assemble and factor the Jacobian at x",
 			 *              so ComputeH() is inside this leg and not beside it.
 			 *   trace      the direct solver MEQ owns and hands to
-			 *              mfem::DarcyNPCSolver, wrapped the same way: its
+			 *              mfem::MixedSystemNPCSolver, wrapped the same way: its
 			 *              SetOperator() is the numeric factorisation and its
 			 *              Mult() the backsolve, wherever MFEM calls them from.
 			 *              Split, because they scale differently in the trace dof
@@ -8877,14 +8877,14 @@ namespace meq
 				 * SERIAL ITEM IN A BORDERED STEP AND HAD NO NAME.
 				 *
 				 * `J^-1` applied to a border column is three things:
-				 * `DarcyHybridization::NPCReduce()` down to the trace, the trace
+				 * `MixedSystemHybridization::NPCReduce()` down to the trace, the trace
 				 * solve itself, and `NPCRecover()` back to the element-local
 				 * increments. Only the middle one was timed -- `TimedSolver`
 				 * decorates the TRACE solver -- so the two element loops landed
 				 * in `otherSeconds()`, which is why that remainder was 45% of a
 				 * threaded step and named nothing.
 				 *
-				 * This leg is the wall time of `DarcyNPCSolver::ArrayMult()`
+				 * This leg is the wall time of `MixedSystemNPCSolver::ArrayMult()`
 				 * MINUS the trace solve inside it, so it is disjoint from
 				 * `traceSolveSeconds` and adds with the other legs rather than
 				 * containing one. That is the two loops AND `ArrayMult()`'s own
@@ -8978,7 +8978,7 @@ namespace meq
 
 				/*
 				 * LEVEL 2, AND IT IS A SUB-SPLIT OF `gradientSeconds` RATHER THAN A
-				 * SIXTH LEG. `DarcyHybridization::ComputeH()` runs INSIDE
+				 * SIXTH LEG. `MixedSystemHybridization::ComputeH()` runs INSIDE
 				 * GetGradient(), so this is already counted in the gradient leg and
 				 * adding it to the others double-counts. It answers the one question
 				 * the four-leg split cannot: how much of the gradient leg is the
@@ -8986,7 +8986,7 @@ namespace meq
 				 * (a), caching the state-independent half, would act on.
 				 *
 				 * The accumulator upstream exposes is a STATIC over a function-local,
-				 * so it is process-wide and counts every DarcyHybridization alive.
+				 * so it is process-wide and counts every MixedSystemHybridization alive.
 				 * MEQ is serial and solves one at a time, so that is exact here; what
 				 * it does NOT survive is re-entry, since solveByPicardThenNewton()
 				 * calls solve() again and the inner call resets the accumulator. The
@@ -8998,7 +8998,7 @@ namespace meq
 
 				/*
 				 * THE TWO HALVES OF `npcTraversalSeconds`, FROM UPSTREAM'S OWN
-				 * ACCUMULATORS: `DarcyHybridization::GetNPCReduceTime()` and
+				 * ACCUMULATORS: `MixedSystemHybridization::GetNPCReduceTime()` and
 				 * `GetNPCRecoverTime()`. Slices, not legs, and process-wide
 				 * statics with computeHSeconds' re-entry limitation. They are
 				 * threaded differently -- NPCReduce() scatters into the trace and
@@ -9008,7 +9008,7 @@ namespace meq
 				 * the threaded loops used, 0 where none ran.
 				 *
 				 * `npcStagingSeconds` is the rest of the leg, from
-				 * `DarcyNPCSolver::GetStagingTime()`: moving each column into
+				 * `MixedSystemNPCSolver::GetStagingTime()`: moving each column into
 				 * and out of the local layout, and the sign flip. It is the part
 				 * that does not thread: about 7 ms a call on TCV with upstream's
 				 * views, where the copies they replaced cost 32 (MEASUREMENTS.md
@@ -9276,7 +9276,7 @@ namespace meq
 			std::unique_ptr<mfem::FiniteElementSpace> potentialFes;
 			std::unique_ptr<mfem::FiniteElementSpace> traceFes;
 
-			std::unique_ptr<mfem::DarcyForm> darcy;
+			std::unique_ptr<mfem::MixedSystemForm> darcy;
 
 			ConstantStabilization stabilization;
 			/// The same number read as tau0, with the floor radius; buildForms()
@@ -9296,7 +9296,7 @@ namespace meq
 			/// R, the weight of the flux mass form, as component 1 of
 			/// `coordinates`: exactly R on an affine mesh, and the form
 			/// upstream's batched element mass evaluates on the device. The
-			/// diffusion coefficient of the operator is 1/R, and DarcyForm's
+			/// diffusion coefficient of the operator is 1/R, and MixedSystemForm's
 			/// flux mass form wants its inverse -- verified by experiment, see
 			/// the .cpp. Rebuilt with the forms.
 			std::unique_ptr<mfem::GridFunctionCoefficient> fluxMassRadius;
@@ -9328,7 +9328,7 @@ namespace meq
 			/// that it is checked on the solved answer rather than before it.
 			bool anisotropyReadsTheSolution() const;
 
-			/// The remainder flux u_p, DarcyForm's -q, at @a point of @a element,
+			/// The remainder flux u_p, MixedSystemForm's -q, at @a point of @a element,
 			/// from @a flux, the flux block's host values, and the flux space's
 			/// own shape: reentrant, and reaching no memory manager.
 			void solvedFluxAt( mfem::real_t const *flux, int element,
@@ -9526,7 +9526,7 @@ namespace meq
 			void dropGuessSeed();
 
 			/// Solve `( R q_h, v ) = ( grad psi_g, v )` on each element and put
-			/// `-q_h` -- DarcyForm's convention -- into the flux block.
+			/// `-q_h` -- MixedSystemForm's convention -- into the flux block.
 			void seedFluxFromGuess( mfem::GridFunction const &psiGuess );
 
 			/// Interpolate a coefficient onto the trace space, face by face.
@@ -10206,7 +10206,7 @@ namespace meq
 			 * psi( R, 0 ) AS A COVECTOR ON THE WHOLE STATE, midplaneFieldOf()'s
 			 * own sum written out: the anchor's potential shape functions, then
 			 * every panel's Gauss-Legendre weights times r against the flux
-			 * block's R component -- DarcyForm's -q undone -- up to @a radius.
+			 * block's R component -- MixedSystemForm's -q undone -- up to @a radius.
 			 * psi_c( R, 0 ) is not in it; the field adds it exactly. The
 			 * bordered gauge's rows. Indices are into the state, and an index
 			 * appears once.
@@ -10524,7 +10524,7 @@ namespace meq
 			/// Newton's operator as a step builds it: the device integrand's
 			/// where makeDeviceNPCOperator() takes the source, MFEM's
 			/// otherwise. @a flags must outlive it.
-			std::unique_ptr<mfem::DarcyNPCOperator> newtonOperator( std::vector<int> &flags );
+			std::unique_ptr<mfem::MixedSystemNPCOperator> newtonOperator( std::vector<int> &flags );
 
 			/// @a out = the source term S( @a state ) (SourceValue) or
 			/// S'( @a state ) @a along (SourceSlope), state-sized: the plasma
@@ -10667,7 +10667,7 @@ namespace meq
 
 			/// Re-form the reduced system from whatever the solution blocks hold,
 			/// which is how the element-local non-linear solves are given a fresh
-			/// starting point: DarcyHybridization captures one at
+			/// starting point: MixedSystemHybridization captures one at
 			/// FormLinearSystem() time and keeps it. See solveWithNormalisation().
 			void formSystem();
 
@@ -10702,23 +10702,23 @@ namespace meq
 			mfem::Array<int> fittedMarker;
 
 			/// Empty, and a member rather than a local so that it outlives the
-			/// DarcyHybridization that was handed a reference to it. A discontinuous
+			/// MixedSystemHybridization that was handed a reference to it. A discontinuous
 			/// flux space has no essential flux dofs -- the Dirichlet condition on
 			/// psi is carried entirely by the trace.
 			mfem::Array<int> essentialFluxTdofs;
 
-			/// Four entries: flux, potential, trace, end. DarcyForm::GetOffsets()
+			/// Four entries: flux, potential, trace, end. MixedSystemForm::GetOffsets()
 			/// gives only the first three -- it does not know about the trace space
 			/// until hybridization is enabled, and never grows to include it. The
-			/// miniapp spells this DarcyOperator::ConstructOffsets(), which lives
-			/// in miniapps/hdg and is not part of libmfem.
+			/// miniapp spells this MixedSystemOperator::ConstructOffsets(), which lives
+			/// in miniapps/hdg/mixed_system_op.hpp and is not part of libmfem.
 			mfem::Array<int> blockOffsets;
 
 			mfem::BlockVector solution;
 			mfem::BlockVector rhs;
 
 			/// Two-block views -- flux and potential only -- over the first two
-			/// blocks of solution and rhs. DarcyForm's own offsets stop at the
+			/// blocks of solution and rhs. MixedSystemForm's own offsets stop at the
 			/// potential, and BlockVector::operator= checks the block count, so
 			/// handing it the three-block vector aborts inside ReduceRHS() on the
 			/// semi-linear path ("Number of Blocks don't match"). The linear path
@@ -10727,7 +10727,7 @@ namespace meq
 			/// MFEM_DEBUG, which the installed MFEM sets to NO, and NOT on
 			/// NDEBUG, so building MEQ itself in Debug does not revive them.
 			/// miniapps/hdg's
-			/// DarcyOperator::ImplicitSolve() takes the same view for the same
+			/// MixedSystemOperator::ImplicitSolve() takes the same view for the same
 			/// reason.
 			mfem::BlockVector darcySolution;
 			mfem::BlockVector darcyRhs;
@@ -10741,7 +10741,7 @@ namespace meq
 			mfem::GridFunction fluxGf;
 
 			/// The post-processed quantities, filled by postProcess(). Each owns
-			/// the collection and space DarcyForm::Reconstruct() builds for it on
+			/// the collection and space MixedSystemForm::Reconstruct() builds for it on
 			/// first use -- RT_k for the total flux, and the primary collections
 			/// cloned at k+1 for the rest -- which is why they are default
 			/// constructed here and not given a space.

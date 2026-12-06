@@ -591,7 +591,7 @@ coupled run is in double, and the build slots are two.
   band's flux nodes, F at its source nodes, the levels, and B at the read
   points). To the HDG state ( q, psi, psihat ) and the borders it needs the
   transposes of the point sampling, the continuous interpolant and
-  DarcyForm::Reconstruct() (the element-local post-processing), the last
+  MixedSystemForm::Reconstruct() (the element-local post-processing), the last
   not written. MaNTA's assembled default builds G' from applyResponse
   meanwhile, forward.
 
@@ -1710,7 +1710,7 @@ Raised 2026-11-09 (MEASUREMENTS.md M-402).
   rows the bordered current solve's own row and corner and
   assembleSourceDerivative(), their contractions meq::doubleDotKernel(),
   accumulated in double. What stays on the host, and why:
-  reconstructFields() is DarcyForm::Reconstruct(), upstream's and host-only
+  reconstructFields() is MixedSystemForm::Reconstruct(), upstream's and host-only
   (CLAUDE.md, the device path); the flux-surface tracer (out of this
   branch's scope), which is now most of the loop's time; the axis root's
   derivative, one point's 2 x 2; the retained linearisation's border rows
@@ -2267,7 +2267,7 @@ accuracy and not for patience.
 
   3. DONE UPSTREAM, AND IN THE LIBRARY MEQ LINKS.
      HDG-ELEMENT-LOCAL-PARALLELISM.md records every element-local loop in
-     DarcyHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
+     MixedSystemHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
      ComputeSolution, EliminateVDofsInRHS, EliminateTrueDofsInRHS, ReduceRHS,
      and the two MEQ asked for, NPCReduce and NPCRecover, at 4.35x on eight
      threads bit for bit. GetNPCTraversalTime is in the installed header, and
@@ -2287,7 +2287,7 @@ accuracy and not for patience.
 
      ELEMENT-LOCAL PARALLELISM, WHICH IS UPSTREAM'S.
      ../mfem-hdg-dev/doc/HDG-ELEMENT-LOCAL-PARALLELISM.md maps all twelve
-     sequential element loops in darcyhybridization.cpp, separates the two
+     sequential element loops in mixed_system_hybridization.cpp, separates the two
      hazards -- loop-hoisted scratch, which is easy, from write conflicts on
      trace dofs shared between adjacent elements, which is not -- and names two
      pieces MFEM already has: Mesh::GetElementColoring for a conflict-free
@@ -2342,7 +2342,7 @@ accuracy and not for patience.
   TWO ARGUMENTS THAT DECIDE THE REST, AND NEITHER HAS CHANGED.
 
   PARTIAL ASSEMBLY WANTS TENSOR-PRODUCT ELEMENTS AND MEQ USES TRIANGLES. There
-  are no AssemblePA or AddMultPA methods anywhere in fem/darcy/, so asking for
+  are no AssemblePA or AddMultPA methods anywhere in fem/mixed_system/, so asking for
   AssemblyLevel::PARTIAL gets an unimplemented path rather than a fast one, and
   writing those kernels is upstream work. But the performance case for PA is sum
   factorisation, which wants quads in 2D, and MEQ meshes are triangles

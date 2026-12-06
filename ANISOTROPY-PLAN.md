@@ -59,7 +59,7 @@ reason the mirror comes first and the tokamak is not on this plan's path.
 
 ### 1. The flux mass, and with it the meaning of `q`
 
-`GradShafranovSolver::buildForms()` puts `( R q, v )` in `DarcyForm`'s flux
+`GradShafranovSolver::buildForms()` puts `( R q, v )` in `MixedSystemForm`'s flux
 mass, the inverse of the diffusion coefficient `1/R`, with `q = (1/R)∇̄ψ`. The
 anisotropic operator makes that `( R/(1 − Δ) q, v )`, with
 `q = ( (1 − Δ)/R )∇̄ψ`.
@@ -68,9 +68,9 @@ anisotropic operator makes that `( R/(1 − Δ) q, v )`, with
   later on `B = |q|/(1 − Δ)`. **So the flux mass becomes non-linear and couples
   to the potential.** MEQ uses only the potential-mass non-linear slot today
   (`GetPotentialMassNonlinearForm()`). The installed MFEM has the block slot,
-  `DarcyHybridization::SetBlockNonlinearIntegrator()`, and a block form forces
+  `MixedSystemHybridization::SetBlockNonlinearIntegrator()`, and a block form forces
   `LocalOpType::FullNL`. **`FullNL` has no factored Schur complement**
-  (`darcyhybridization.hpp`, beside `LocalOpType::FluxNL`'s), so every element
+  (`mixed_system_hybridization.hpp`, beside `LocalOpType::FluxNL`'s), so every element
   solve gets dearer; that cost is open (*Open*, below).
 * **The linear `( R q, v )` leaves the bilinear form whole** once the law is
   on (AN-2a). *A nonlinear potential mass and a linear one do not mix* is the
@@ -105,7 +105,7 @@ every filament. It is non-linear in `ψ` through `Δ`. **`Δ` and `B` read the
 total flux**: `B = |q_r + q_c|/(1 − Δ)`.
 
 AN-0 checks it by substitution (`tools/anisotropic_equation.py`). In
-`DarcyForm`'s `u = −q` (`CLAUDE_HDGGS.md`) the remainder's dual flux is
+`MixedSystemForm`'s `u = −q` (`CLAUDE_HDGGS.md`) the remainder's dual flux is
 `R/(1 − Δ) u_p − (Δ/(1 − Δ))∇̄ψ_c`, and AN-3b measures it
 (→ **[M-334](MEASUREMENTS.md#m-334)**).
 
@@ -269,7 +269,7 @@ and keeps the linear flux mass bit for bit.
 **The flux law.** A `Δ` that reads `ψ` puts **the whole** flux mass on
 `mfem::MixedConductionNLFIntegrator( FunctionDiffusionFlux )`, with weight
 `R/(1 − Δ)` and derivative `R Δ′/(1 − Δ)²`; there is no linear `M_u`.
-`DarcyForm::Reconstruct()` lifts `M_u` whenever it exists and would drop a law
+`MixedSystemForm::Reconstruct()` lifts `M_u` whenever it exists and would drop a law
 beside it, so `M_u` is never asked for on this branch. Under Picard the
 derivative is zero, as the source's reaction term is.
 
@@ -356,7 +356,7 @@ residual's differences, in either gauge.
 **Split in two: the meshed machine, then the subtracted one.** Under
 subtraction the remainder's flux row carries `−(Δ/(1 − Δ))∇ψ_c` (*What
 changes* §2, verified at AN-0). That is an **affine** flux law, `f u + g`,
-with `g` depending on `ψ`. `DarcyForm::Reconstruct()` carries a law's value
+with `g` depending on `ψ`. `MixedSystemForm::Reconstruct()` carries a law's value
 at zero flux, `g` frozen at `ψ_h`, as the local flux right-hand side, so `ψ*`
 sees it.
 
@@ -409,7 +409,7 @@ included, goes on MEQ's own law, `GradShafranovSolver::AnisotropicFluxLaw`:
 R/(1 − Δ) u_p − (Δ/(1 − Δ)) ∇̄ψ_c,    Δ at ψ_p + ψ_c
 ```
 
-in `DarcyForm`'s `u = −q`. Its `ψ`-Jacobian is
+in `MixedSystemForm`'s `u = −q`. Its `ψ`-Jacobian is
 `Δ′/(1 − Δ)² (R u_p − ∇̄ψ_c)`. A position `Δ` cannot stay on the linear mass:
 `Reconstruct()` carries a law's value at zero flux, but nothing on a linear
 mass's right-hand side. Without a conductor field the law is

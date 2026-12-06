@@ -41,7 +41,7 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   elements named from the device (`DeviceCutRoute::doublyCut()`) -- K2's list
   (`mfem::CopyFlagged`), K3's rule construction and K4's source on the
   device, into upstream's additive element-local term
-  (`DarcyHybridization::NPCResidual()`/`NPCGradient()` with an element list)
+  (`MixedSystemHybridization::NPCResidual()`/`NPCGradient()` with an element list)
   while the uniform batched integrand returns zero on the cut elements.
   `meq::SolverSourceHooks` drives it at every evaluation of the Newton
   operator, and the borders' columns and rows and the delivered current
@@ -358,8 +358,8 @@ comment says so and says what is owed.
     fixed factor of about ten, which is what an inexact Jacobian looks like.
   * Neither `debug` nor any assertion can see it; the stage checksum does.
 
-**Upstream's half is `bf27f5a928`.** `DarcyNPCOperator::Mult` and
-`DarcyNPCSolver::Mult` sync a `BlockVector`'s blocks after writing them. In the
+**Upstream's half is `bf27f5a928`.** `MixedSystemNPCOperator::Mult` and
+`MixedSystemNPCSolver::Mult` sync a `BlockVector`'s blocks after writing them. In the
 second, **order is a constraint**: `Neg()` acts on `xb`'s own `Memory`, so the
 blocks are carried up to `xb` *before* it and `xb` up to `x` *after* it.
 **Upstream's half alone repairs the iteration count and leaves `max|ψ_h|`
@@ -386,7 +386,7 @@ is the one that was written, and useless when the write went through an alias.
   page protected — unreachable only while another funnel runs first on every
   path, so **deleting** a funnel can expose it.
 * **A view is a copy of the `Memory` object, not an alias.** In
-  `DarcyHybridization::NonlinearGradientFinish()`, `Df_data += Df_lin_data`
+  `MixedSystemHybridization::NonlinearGradientFinish()`, `Df_data += Df_lin_data`
   reads stale data unless synced: the caller-integrand residual reads
   `Df_lin_data` on the device through `DenseTensor::NewMemoryAndSize()`, and
   that device read is recorded in the view's flags alone. Reproducing it needs a
@@ -395,7 +395,7 @@ is the one that was written, and useless when the write went through an alias.
 * **`BlockVector::SyncFromBlocks()` makes each block match its BASE.** A kernel
   writing the blocks of a vector whose base says *host* therefore has its output
   downloaded on the spot — on every backsolved column of
-  `DarcyNPCSolver::ArrayMult()`, fourteen columns a step, 140 MB over
+  `MixedSystemNPCSolver::ArrayMult()`, fourteen columns a step, 140 MB over
   `machine-f-diiid`. The repair is `Write()` on the base before the blocks are
   written, plus `UseDevice( true )` on each block by name where `Update()` kept
   blocks made before the base was device-capable.
@@ -446,15 +446,15 @@ wherever work is hoisted out of a loop onto a device.
   still satisfied at 1e-12. `countedDeviceRead()`'s per-site table shows it as
   **`2 device reads, 1 upload`** on the flag buffer: a fill beside a transfer
   that did not happen.
-* **Upstream's `DarcyNPCSolver` reuses `b_tr`**, written through an alias in
+* **Upstream's `MixedSystemNPCSolver` reuses `b_tr`**, written through an alias in
   `NPCReduce()`'s host route, so it is carried back: otherwise the previous
   call's `b_tr -= r_tr` leaves it device-valid over a stale copy, which is
   M-187's 4× work. MEQ's
   `xLoc.SyncFromBlocks()` stays because the flags should be honest, and its
   comment says it is not load-bearing. **Name the member by running the same
   Newton two ways in one process, not by analogy** — nothing in
-  `DarcyHybridization` reads `x_loc` as a whole, which reading two functions
-  shows. `mhd-rectangle` takes `mfem::DarcyNPCOperator` directly (upstream's
+  `MixedSystemHybridization` reads `x_loc` as a whole, which reading two functions
+  shows. `mhd-rectangle` takes `mfem::MixedSystemNPCOperator` directly (upstream's
   `ce744b84de`): 5 Newton steps under `debug` against 5 on the host.
 
 ### An upload of host state is a snapshot → [M-239](MEASUREMENTS.md#m-239)
@@ -516,7 +516,7 @@ operator:
 
 ### Element blocks read in a host loop → [M-214](MEASUREMENTS.md#m-214)
 
-`DarcyHybridization::ReconstructTotalFlux()` reads `Ct_data` in a host
+`MixedSystemHybridization::ReconstructTotalFlux()` reads `Ct_data` in a host
 `GOMP_parallel` loop, so under `LocalFactorMode::Batched` the two batched NPC
 traversal kernels hand it back with `HostRead()`, as every other kernel reading
 those blocks does (upstream's `d720f02d62`). Without that, `Serial` passes and
@@ -557,7 +557,7 @@ batched key `"serial"`, `debug` still segfaults at 8**, in
   leaves owners unregistered, where `debug`'s `HOST_DEBUG` registers them.
 
 **MEQ's half is one condition, stated once.** `meq::hostLoopsAreSafe()` in
-`src/meq/Threading.hpp` copies `DarcyHybridization::ThreadHostLoops()`'s
+`src/meq/Threading.hpp` copies `MixedSystemHybridization::ThreadHostLoops()`'s
 `if ( Device::Allows( Backend::DEVICE_MASK ) ) { return false; }` and is carried
 into MEQ's eight element loops by `MEQ_OMP()`'s `if` clause. **`--device cpu` is
 not a device by that test**, so every host measurement stands and the host path
@@ -746,11 +746,11 @@ The library can see which integrator objects it will call, and nothing about
 whether they are reentrant. MFEM's convention is `#ifndef MFEM_THREAD_SAFE`
 around the scratch, which is a build switch rather than a property of the class,
 and 67 of the 99 scratch-carrying classes do not use it.
-`DarcyHybridization::SetIntegratorsThreadSafe()` is where a caller who has read
+`MixedSystemHybridization::SetIntegratorsThreadSafe()` is where a caller who has read
 their integrators says so. It is off by default.
 
 **MEQ calls it in `buildForms()`, beside `SetAssemblyMode()`, and the audit is
-the justification.** `DarcyForm::CanThreadAssembly()` gates the assembly loops on
+the justification.** `MixedSystemForm::CanThreadAssembly()` gates the assembly loops on
 the same flag, so two sets of integrators are covered:
 * `meq::SourceIntegrator`, whose per-point scratch is already under
   `#ifndef MFEM_THREAD_SAFE`.
@@ -787,7 +787,7 @@ Hybridized assembly goes through `BilinearForm::ComputeElementMatrix()`. Partial
 assembly stays out of the plan anyway, because its economic case is sum
 factorisation and MEQ is triangles.
 
-**`AssemblyMode = "batched"` IS the route.** `DarcyForm::Assemble()` calls the
+**`AssemblyMode = "batched"` IS the route.** `MixedSystemForm::Assemble()` calls the
 four `Assemble*Batched()` routines **in front of** each element loop. Each
 returns false having done nothing unless `Batched` was asked for, and only then
 does `ComputeElementMatrix()` run. *A doxygen comment on a member declaration
@@ -799,7 +799,7 @@ every digit (M-185).
 **MEQ's face constraint takes the LINEAR route**, and so is in
 `CanBatchPotFaceAssembly()`'s domain. The obvious inference runs the other way —
 both HDG face integrators sit on the potential-mass **non-linear** form, by the
-decision in `buildForms()` — and it is wrong, as `darcyform.cpp` shows:
+decision in `buildForms()` — and it is wrong, as `mixed_system_form.cpp` shows:
 * `GetPotentialMassForm()` is called only on the Picard/Anderson path, so on the
   Newton path `M_p` is null.
 * `EnableHybridization()` falls past `if (M_p)` to
@@ -821,7 +821,7 @@ else's translation unit.*
   default everywhere.
 * **`AssemblyMode::Batched` is a 15–27% LOSS on the host** (M-99) — a
   measurement of the host and not a verdict on the route. It is the device route,
-  carrying the 25 `forall` launch sites in `fem/darcy/` and `BatchedLinAlg`.
+  carrying the 25 `forall` launch sites in `fem/mixed_system/` and `BatchedLinAlg`.
   *A cost is a property of a target, not of a route.*
 * **`LocalFactorMode::Batched`** keeps the condensation cache
   (`condensationCacheTaken()` reads yes) and is a small consistent gain on the
@@ -1139,7 +1139,7 @@ checked bit for bit against the fields MFEM recovers.
 * **Upstream's fix is one refinement pass with the residual in double**, on the
   factors already held, on the per-element and the batched routes, and the
   reconstruction's load formed and held in double with one pass against it:
-  `DarcyHybridization::SetLocalRefinement()`, off by default upstream.
+  `MixedSystemHybridization::SetLocalRefinement()`, off by default upstream.
   **MEQ turns it on in both precisions, with no key**:
   `GradShafranovSolver::setLocalRefinement()` is true by default and is
   applied in `formSystem()` before every `FormLinearSystem()`, which is where

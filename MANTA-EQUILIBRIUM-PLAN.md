@@ -128,10 +128,10 @@ exactly tiers 0 and 1; nothing needs MaNTA's tier 2.
    eliminates the border — ψ_ax, ψ_bnd, the X-point, the current scale, DtN
    modes, gauge knots, free coil currents — against **one** trace
    factorisation, pushing the residual and every border column through one
-   blocked `DarcyNPCSolver::ArrayMult`; that trace solver is a local of the
+   blocked `MixedSystemNPCSolver::ArrayMult`; that trace solver is a local of the
    solve. **The retained linearisation is on `main`**: `linearise()`,
    `solveLinearised()`, `linearisedTangent()` (§4.3). There is **no transpose
-   solve**; MFEM's `DarcyNPCSolver` has `Mult`/`ArrayMult` only. The field
+   solve**; MFEM's `MixedSystemNPCSolver` has `Mult`/`ArrayMult` only. The field
    Jacobian and the border columns are each checked against differences
    (`NewtonConvergence`, `HighBetaConvergence`, `FreeBoundaryCoupling`,
    `RotatingMirror`), and the retained bordered tangent against two converged
@@ -439,7 +439,7 @@ solve. At 2 species × (n, T) on 32 cells at `k = 3`, 512 read columns, batched
 through `ArrayMult`: seconds, once per equilibrium. **That serves steady-state
 adjoints with no transpose solve.** An exact `applyResponseTranspose` needs
 `J^{-T}`: transposed element-local solves and reduce/recover with the roles
-swapped in `DarcyHybridization` — an upstream request to MFEM HDG dev — plus
+swapped in `MixedSystemHybridization` — an upstream request to MFEM HDG dev — plus
 the transposed border corner. Only gradients through transients need it.
 Requested when tier 1's forward response is measured, not before.
 

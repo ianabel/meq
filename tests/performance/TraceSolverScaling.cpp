@@ -14,7 +14,7 @@
  * Three things are measured, and they are three different questions:
  *
  *   1. ASSEMBLY, serial against threaded. MFEM gained
- *      DarcyHybridization::SetAssemblyMode(); the element-local half of
+ *      MixedSystemHybridization::SetAssemblyMode(); the element-local half of
  *      ComputeH() threads and the scatter into the trace matrix cannot. This
  *      measures what that is worth on meq's own problem rather than on the
  *      library's benchmark, and the serial scatter is the Amdahl ceiling.

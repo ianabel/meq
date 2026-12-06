@@ -617,7 +617,7 @@ BOOST_AUTO_TEST_CASE( theSourceIsGenuinelyNonlinearInPsi )
  * elimination, or the essential trace condition, all of which are in this one.
  *
  * The perturbation is zero on the essential trace dofs deliberately.
- * DarcyHybridization carries the Dirichlet condition the way a NonlinearForm
+ * MixedSystemHybridization carries the Dirichlet condition the way a NonlinearForm
  * does: the values ride in the iterate, the residual is masked to zero on those
  * rows and the Jacobian is given a unit row. A difference quotient of a masked
  * row is zero while the Jacobian row is the identity, so probing those

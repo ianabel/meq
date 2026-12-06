@@ -77,7 +77,7 @@ namespace meq
 			/**
 			 * THE SOLVER'S WHOLE ITERATE, ( q, psi, psihat ) as
 			 * GradShafranovSolver::state() lays it out -- the flux block being
-			 * DarcyForm's -q, which flux() negates -- assembled from the file's
+			 * MixedSystemForm's -q, which flux() negates -- assembled from the file's
 			 * flux, potential and trace coefficients, bit for bit what the run
 			 * held. Empty when the file carries no trace, from before it did.
 			 *
