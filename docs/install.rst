@@ -275,6 +275,16 @@ Configure-time options
    * - ``MEQ_BUILD_TESTS``
      - ``ON``
      - Build the test binaries and register them with CTest.
+   * - ``MEQ_SMALL_DENSE``
+     - ``ON``
+     - Compile MFEM's small element-local ``dgetrf``, ``dgetrs`` and ``dgemm``
+       calls (every dimension up to 48) into the ``meq`` executable, in place
+       of the BLAS/LAPACK library's. Larger calls still go to the library.
+       Taken only where MFEM is a static archive built with LAPACK in double
+       precision. The answers differ from the library's by rounding, not to
+       the bit. On the two fixed-boundary cases of ``MEASUREMENTS.md``
+       M-630, setup and solve take 0.71–0.79 of MKL's time on one core. ``MEQ_SMALL_DENSE=0`` in the environment
+       sends every call to the library, for comparing the two with one binary.
    * - ``MEQ_ENABLE_COVERAGE``
      - ``OFF``
      - Instrument with ``--coverage -O0 -g``. See :ref:`testing-coverage` for

@@ -28859,3 +28859,158 @@ four codes. The figures in the first table are MEQ's alone, and
 form (`I_p` to 3e-7, `beta_p` to 4e-6). The branch check is of MEQ's start,
 not of the other codes'. No timing here is a measurement: the runs shared
 the machine.
+
+### M-630
+
+**MFEM'S ELEMENT-LOCAL DENSE CALLS IN COMPILED KERNELS: SETUP + SOLVE AT
+0.71–0.79 OF MKL'S ON ONE CORE, 0.77–0.85 ON TOP OF THE FACE TABLES,
+0.78–0.88 AT EIGHT THREADS, AND `psi_ax` TO 1e-14.**
+`src/meq/SmallDense.cpp` (`MEQ_SMALL_DENSE`, `perf/small-dense`) defines
+`dgetrf_`, `dgetrs_` and `dgemm_` in the `meq` executable, hidden, so the
+static MFEM binds to them. Calls up to 48 square run compiled kernels whose
+leading size is a template argument. Every other call goes to MKL. Arm A is
+main at `44afb4a`. Arm H is the same objects with the layer linked in, which
+is the code of `217f92c`. Both use `Release`, `-O3`, no `-march`, MFEM 4.10.1
+`install-nocuda` (static, `MFEM_USE_LAPACK`), oneMKL 2026.2 and GCC 15.2. The
+CPU is a Ryzen 7 3800X, and MKL runs its generic `Intel(R) Architecture
+processors` code path on it.
+
+**What the layer replaces**, per element per Newton step. n_k = (k+1)(k+2)/2
+is the potential's size, nq = 2 n_k the flux's, f = k+1 a face's trace. The
+calls are counted by an `LD_PRELOAD` census on `fixed-g-mastu`.
+
+| where | calls (shape) |
+|---|---|
+| `ComputeElementH`, gradient mode (A factored once in setup) | getrs(nq, np), getrs(nq, nt), getrs(np, nt), getrf(np), gemm np×np×nq, np×nt×nq, 3× TN f×np×nq, 9× TN f×f×nq, 9× f×f×np |
+| `NPCReduce`/`NPCRecover` → `MultInvBlocked`, c = 3, twice | 2× getrs(nq, 3), getrs(np, 3), gemm np×3×nq, TN nq×3×np, and 6 face products f×3 |
+| `L2_TriangleElement::CalcShape`, each quadrature point | getrs(n_k, 1) |
+| `ElementTransformation::Weight`/`Jacobian`, each point | gemm 2×2×3 (element), 2×1×2 (face) |
+
+The shape and geometry calls are 50–65% of the MKL time the census
+forwards; the condensation and the NPC traversal are 8–15% each.
+
+**Kernels against MKL**, ns per element. Cold means 2355 elements' data are
+cycled. Min over 2 × 9 repeats, one pinned core. `hand` is the layer's
+kernels with every size fixed. The layer itself fixes the leading size only,
+and is within 25% of `hand` at k = 1–2 and level with it at k ≥ 3.
+
+| operation | backend | k = 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| condensation | MKL | 3283 | 7118 | 12703 | 23808 | 47357 |
+| | MKL `MKL_DIRECT_CALL_SEQ` | 2053 | 5812 | 10334 | 21104 | 43880 |
+| | MFEM native (`DenseMatrix`, no LAPACK) | 1023 | 4397 | 12476 | 29932 | 61818 |
+| | Eigen 3.4 fixed-size, `-march=native` | 863 | 3447 | 8217 | 19244 | 34198 |
+| | `hand` | 486 | 2433 | 7208 | 18227 | 46328 |
+| NPC reduce + recover | MKL | 2797 | 5947 | 10133 | 15163 | 22698 |
+| | `hand` | 547 | 1588 | 3935 | 7906 | 14837 |
+| geometry, 2×2×3 + 2×1×2 | MKL | 191 | 194 | 194 | 191 | 199 |
+| | `hand` | 10 | 11 | 11 | 10 | 11 |
+| shape solve, n_k × 1 | MKL | 28 | 71 | 167 | 211 | 334 |
+| | `hand` | 24 | 62 | 126 | 200 | 294 |
+
+**End to end, one core.** This is M-624's protocol: arms interleaved in
+alternating order, `OMP_NUM_THREADS=MKL_NUM_THREADS=1`,
+`OMP_WAIT_POLICY=passive`, pinned to cpu 4. Configurations are
+`race_desc.meq_config( stem, out, k, 0, grid = 65 )`. The figures are min of
+7. The 1-minute load average is 2.1–4.8, and a valgrind process sat on cpu 4's
+sibling for part of the run.
+
+| case | k | elements | A setup + solve (s) | H | H / A | A output (s) | H output | Newton |
+|---|---|---|---|---|---|---|---|---|
+| `fixed-g-mastu` | 1 | 2355 | 0.952 | 0.691 | 0.726 | 0.185 | 0.130 | 5 |
+| `fixed-g-mastu` | 2 | 2355 | 1.435 | 1.102 | 0.768 | 0.355 | 0.239 | 5 |
+| `fixed-g-mastu` | 3 | 2355 | 2.405 | 1.741 | 0.724 | 0.636 | 0.479 | 5 |
+| `fixed-g-mastu` | 4 | 2355 | 3.543 | 2.755 | 0.778 | 1.106 | 0.881 | 5 |
+| `fixed-h-circular` | 1 | 1086 | 0.451 | 0.336 | 0.745 | 0.091 | 0.067 | 5 |
+| `fixed-h-circular` | 2 | 1086 | 0.665 | 0.509 | 0.765 | 0.172 | 0.115 | 5 |
+| `fixed-h-circular` | 3 | 1086 | 1.119 | 0.794 | 0.710 | 0.303 | 0.227 | 5 |
+| `fixed-h-circular` | 4 | 1086 | 1.378 | 1.085 | 0.787 | 0.515 | 0.419 | 4 |
+
+- **Where it goes.** On `fixed-g-mastu` at k = 2, the legs of the fastest
+  run, A then H, in seconds:
+
+  | leg | A | H |
+  |---|---|---|
+  | residual | 0.441 | 0.309 |
+  | gradient | 0.374 | 0.254 |
+  | NPC reduce + recover | 0.114 | 0.068 |
+  | border assembly | 0.255 | 0.223 |
+  | output | 0.355 | 0.239 |
+
+- **The trace factorisation leg is slower with the layer.** It is
+  PARDISO's own, in MKL, and none of its calls reach the layer. Over the
+  three single-core runs, the minimum of 7 rises by 2–7 ms a run
+  (5 factorisations, 3–15%) at k = 1–3. At k = 4 it moves by −2 to +4 ms.
+  The rise is the same exported or hidden. With the layer present but
+  switched off (`MEQ_SMALL_DENSE=0`) it is absent. **Not explained.**
+- **The layer's controls.** Exported or hidden, the layer gives the same
+  output bits on all eight rungs, and it times the same to within 2%.
+  Compiling MEQ alone with `-march=native` gives 0.97–1.00 of A. Compiling
+  the layer alone with it gives 0.95–0.99 of the layer without.
+
+**Eight threads**, threaded assembly. `OMP_NUM_THREADS=MKL_NUM_THREADS=8`,
+passive, on cpus 0, 2, 4, 6, 8, 10, 1 and 3 (six cores). Min of 7. The load
+is 4.5–7.8, with valgrind on cpus 4, 5, 7 and 11 during the run, so the
+medians spread by up to 25%.
+
+| case | k = 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `fixed-g-mastu`, A (s) | 0.336 | 0.469 | 0.687 | 1.034 |
+| `fixed-g-mastu`, H / A | 0.842 | 0.787 | 0.783 | 0.799 |
+| `fixed-h-circular`, A (s) | 0.170 | 0.233 | 0.350 | 0.414 |
+| `fixed-h-circular`, H / A | 0.876 | 0.858 | 0.797 | 0.857 |
+
+**ON TOP OF THE QUADRATURE TABLES.** One binary on `975109c` plus the
+layer runs with the layer on (D) and switched off (D0). The protocol is the
+same, on cpu 10, with load 4.1–4.3. Setup + solve, D / D0:
+
+| case | k = 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `fixed-g-mastu` | 0.771 | 0.766 | 0.739 | 0.799 |
+| `fixed-h-circular` | 0.759 | 0.757 | 0.723 | 0.805 |
+
+**On top of both face-border commits.** `d9cf1ae` (M-627, M-628) plus the
+layer, F against F0, is run the same way on cpu 12. The load is 6.1–7.0, and
+another agent's test suite ran on cpu 12's sibling throughout. F0 is A's
+output to the bit. Setup + solve, F / F0:
+
+| case | k = 1 | 2 | 3 | 4 |
+|---|---|---|---|---|
+| `fixed-g-mastu` | 0.846 | 0.833 | 0.814 | 0.835 |
+| `fixed-h-circular` | 0.830 | 0.852 | 0.774 | 0.850 |
+
+The face tables have already removed the shape and geometry calls from the
+residual, so with them the layer leaves the residual leg unchanged
+(0.079 against 0.081 s on `fixed-g-mastu` at k = 1). What it takes is the
+condensation (gradient 0.216 → 0.154 s at k = 2), the NPC traversal
+(0.130 → 0.069 s) and the output (0.386 → 0.255 s).
+
+**The answers.** Arm H against A, single runs on every rung:
+
+- `psi_ax` agrees to ≤ 9.2e-15 relative, with the same Newton counts.
+- Over every float variable of the `.nc`, the worst difference is in B_R:
+  3.6e-12 at k = 4 against its largest value. It is 3.9e-13 or less at
+  k ≤ 3.
+- MKL's own `MKL_CBWR=COMPATIBLE` moves A by as much: `psi_ax` 1.5e-15,
+  B_R 4.6e-12.
+- `MEQ_SMALL_DENSE=0` reproduces A to the bit on all eight rungs.
+- At eight threads, H against A is the same size as one thread. Main
+  itself is not bit-identical between `OMP_NUM_THREADS` 8 and 1 at
+  `MKL_NUM_THREADS=1` on these outputs: B_R differs by 5.3e-12, `psi_ax` by
+  1.1e-15.
+
+`SmallDenseTests` checks the kernels against MKL at every size to 48. The LU
+must pick the same pivots and report the same `info`. Solves and products
+must agree to rounding (3.8e-14 and 1.4e-14), and an out-of-limits call
+must be MKL's to the bit. The test fails under `MEQ_SMALL_DENSE=0`.
+
+**What this does not cover.**
+
+- Fixed-boundary cases only; no free-boundary or inverse run.
+- No other CPU or BLAS: on Intel hardware MKL takes its AVX2/AVX-512 path,
+  and the factor may be smaller.
+- The tests' `meq_core` and the Python module do not have the layer. A test
+  that drives MFEM in-process runs MKL, as before.
+- The device build is single precision, so the layer is not configured into
+  it.
+- The 8-thread table shared the machine with valgrind.
