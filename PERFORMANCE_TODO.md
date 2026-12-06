@@ -40,6 +40,15 @@ the whole process:
   (`CriticalPointFinder`, 5.6 %). Tabulating those two the way M-624 and
   M-627 tabulate the source and the faces is the obvious next step. Neither
   is measured in wall time.
+* **The condensation cache is refused at the host default.** The
+  reaction-following `τ` is a live face constraint, and MFEM's
+  `CanCacheCondensation()` refuses beside one. So every gradient redoes
+  A⁻¹Bᵀ, A⁻¹Cᵀ and their products, none of which moves. Keeping them is
+  MFEM's to build. It is projected at 3.2–8.9 % of setup + solve on one core
+  and 0–4.1 % at eight threads, and is bit-identical by construction
+  ([M-631](MEASUREMENTS.md#m-631)). That is not worth upstream's work, so the
+  request, `HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`, is a draft held
+  here and not sent. Send it if `ComputeH`'s share of a profile grows.
 * **Owed: the face table under a device.** This tree has no device build.
   A device run takes MFEM's batched face kernels where it is allowed them,
   and the table serves only the per-face host route.

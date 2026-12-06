@@ -2081,6 +2081,21 @@ gain of about 4% on `ComputeH`, inside the serial arm's spread on the wall, so t
 because it is the route that moves the element-local dense algebra at all
 (`CLAUDE_DEVICE.md`, *Which integrators need device offload, and the batched routes*).
 
+**MFEM's condensation cache is refused under the host's default `τ`.**
+`CanCacheCondensation()` keeps A⁻¹(∓Bᵀ), A⁻¹Cᵀ and their products with B
+and C across a Newton loop under `PotNL`. It refuses beside a live potential
+face constraint (`c_nlfi_p`), and `TauFollowsReaction` is one:
+`buildForms()` sets `FaceConstraintMode::Live` for it. So every paper case
+at default prints `condensation cache NO`. A file that names `Tau`,
+`TauScaling` or `TauFloorRadius` takes the cache, as do a Solov'ev source
+and `--device`. The live term moves only D, E, G and H, so all but the
+E- and G-carrying parts of the cache stay valid. Keeping them needs MFEM;
+the request is drafted and held, not sent
+(`HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`): ComputeH
+per gradient falls to 0.41–0.60, which is 3.2–8.9 % of setup + solve on one
+core and 0–4.1 % at eight threads (→ **[M-631](MEASUREMENTS.md#m-631)**).
+Where the cache is taken, its peak RSS is 12.6 kB per element at k = 4.
+
 **Symbolic reuse and a run-time trace solver are both in.**
 `theSymbolicAnalysisIsReusedAcrossNewtonSteps` asserts the reuse by count —
 about 23% off each step for no numerical change, on both paths — and

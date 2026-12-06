@@ -91,6 +91,12 @@ has changed** — a new library, mesh or case can move a cost.
   declined. The writers are about 4–6% of a run and serialization, not
   arithmetic; the remainder is MFEM `Vector` arithmetic MEQ cannot thread, and
   its vectors are already hoisted.
+* **Handing the reaction-following `τ` to MFEM as a linear face constraint,
+  to take the condensation cache** — declined. `τ` moves with `ψ` through
+  `c₊`, and on `fixed-h-circular` the default moves the answer by 1.0e-2
+  against a frozen `τ_b`. A frozen constraint is another discretisation,
+  and its Jacobian lacks `∂τ/∂ψ`. The cache's invariant half needs
+  upstream; that request is drafted and held, not sent (M-631).
 * **MEQ's own threading: the routes not taken** — declined.
   * Threading the border's dense solve or a BLAS-3 GEMM: it was a sparsity
     problem, and dropping the zeros is exact where a GEMM reassociates.
