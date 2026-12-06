@@ -28717,3 +28717,87 @@ the fit. CHEASE's `psi_ax` is the amplitude closure's `sqrt( A0 A_C )`, with
   1e-12.
 - The CHEASE runs at 1e-12 and 1e-14 ran concurrently, so their CPU times
   are not quoted.
+
+### M-624
+
+**TABULATING THE SOURCE'S QUADRATURE ONCE PER MESH, AND FINDING A TABLE'S
+INTERVAL FROM A LATTICE OF BUCKETS, TAKE 22–28 % OFF SETUP + SOLVE ON ONE
+CORE AND CHANGE NO BIT.** `meq::QuadratureTable` holds each element's
+quadrature weights, points and shape functions for `SourceIntegrator`'s
+residual and Jacobian and for `assembleNormalisationColumn()`.
+`SplineProfile::findInterval()` finds an unequally spaced table's interval
+from a lattice of buckets, and each single-level evaluation computes only
+its own level. Arm A is `bca0dd9`. Arm B is that commit plus the change,
+uncommitted, so its `meq --version` reads `bca0dd9-dirty`. Both are built
+Release in the same configuration. The configurations are
+`race_desc.meq_config( stem, out, k, 0, grid=65 )`, at RefinementLevels 0.
+Runs are pinned to cpu 10 (core 5), with `OMP_NUM_THREADS=1
+MKL_NUM_THREADS=1 OMP_WAIT_POLICY=passive`. A and B are interleaved, their
+order alternating by repeat. Each cell is the minimum of 7 repeats; the legs
+are those of the run that gives it. The 1-minute load average was 1.11 to
+2.93 over the runs, falling from 2.93 as the machine's builds finished.
+Nothing else ran on cpu 10 or 11 above 5 % in any snapshot.
+
+| case | k | setup + solve A → B (s) | B/A | residual | gradient (incl. ComputeH) | border assembly | re-assembly |
+|---|---|---|---|---|---|---|---|
+| MAST-U | 1 | 0.928 → 0.696 | 0.750 | 0.298 → 0.207 | 0.224 → 0.156 | 0.186 → 0.102 | 0.020 → 0.023 |
+| MAST-U | 2 | 1.391 → 1.067 | 0.767 | 0.428 → 0.301 | 0.356 → 0.260 | 0.254 → 0.142 | 0.044 → 0.049 |
+| MAST-U | 3 | 2.342 → 1.737 | 0.742 | 0.716 → 0.482 | 0.623 → 0.438 | 0.422 → 0.224 | 0.104 → 0.115 |
+| MAST-U | 4 | 3.459 → 2.570 | 0.743 | 0.987 → 0.642 | 0.965 → 0.705 | 0.597 → 0.305 | 0.207 → 0.217 |
+| circular | 1 | 0.444 → 0.334 | 0.752 | 0.135 → 0.096 | 0.103 → 0.072 | 0.108 → 0.064 | 0.009 → 0.011 |
+| circular | 2 | 0.644 → 0.500 | 0.776 | 0.194 → 0.140 | 0.163 → 0.118 | 0.132 → 0.084 | 0.021 → 0.024 |
+| circular | 3 | 1.095 → 0.793 | 0.724 | 0.335 → 0.216 | 0.283 → 0.198 | 0.209 → 0.112 | 0.051 → 0.054 |
+| circular | 4 | 1.374 → 1.018 | 0.741 | 0.385 → 0.248 | 0.354 → 0.254 | 0.235 → 0.119 | 0.094 → 0.102 |
+
+- **The other legs.** Their largest differences, in either direction, are
+  4.8 % for NPC reduce+recover, 3.1 % for the trace factorisation and
+  6.3 % for constraint location. The trace backsolve's is 1 ms, the timer's
+  printed resolution. `outside solve()` differs by up to 21 % (circular
+  k = 4: 0.086 s in A, 0.068 s in B). Each leg is a single run's, the one
+  with the least setup + solve, so a difference this size in a leg this
+  short is not separated from noise here.
+- **`re-assembly` rises by 3–11 ms.** That leg is `prepare()`, whose
+  `buildForms()` builds the table. Callgrind puts `buildForms()` at 350M
+  instructions in A and 425M in B, on MAST-U k = 2.
+- **The spread.** The median of each arm sits 4–8 % above its minimum. Every
+  rung's slowest B run is faster than its fastest A run.
+- **The same answer.** `psi_axis` and all 33 variables of the `.nc` are
+  identical to the bit on all eight rungs at OMP 1. The same holds for both
+  cases at k = 3 at OMP 8, pinned to the eight physical cores with
+  `--trace-solver-reproducible 8`. The only attributes that differ are
+  `meq_version` and `input_toml`'s output `Directory`.
+
+**WHERE IT COMES FROM.** Callgrind, MAST-U k = 2, whole process:
+- **Instructions:** 14.83G in A, 12.14G in B.
+- **The three loops:** the residual's element loop goes from 1.107G to
+  0.157G, the Jacobian's from 0.852G to 0.162G, and the normalisation
+  column's from 1.077G to 0.186G. Each A loop spent most of its
+  instructions in `ElementTransformation::Weight()`, which runs MFEM's
+  Jacobian as a dgemm through MKL, and in `L2_TriangleElement::CalcShape()`,
+  which allocates its scratch under `MFEM_THREAD_SAFE`.
+- **Allocations:** `malloc` calls fall from 11.70M to 8.92M.
+- **The table lookup:** `findInterval()` goes from 411M instructions to
+  149M, and the cubic's evaluation from 374M to 177M. The shipped
+  fixed-boundary tables are unequally spaced (a first interval of 1.03e-3,
+  the rest 4.13e-3), so A searches them by binary search.
+
+**Flat profile, MAST-U k = 2, whole process**: `perf record -e cpu-clock:u -F
+4000`, cpu 10, output phase included. A ran 1.816 s and B 1.501 s.
+
+| share of samples | A | B |
+|---|---|---|
+| malloc, free, memmove, memset, operator new/delete, `DenseMatrix::SetSize` | 8.9 % (≈ 0.162 s) | 9.4 % (≈ 0.141 s) |
+| `SplineProfile::*` | 7.2 % (≈ 0.131 s) | 3.7 % (≈ 0.056 s) |
+
+**WHAT THIS DOES NOT COVER:**
+- **The allocation left.** Most of it is MFEM's own: its HDG face
+  integrators, `DarcyHybridization`'s element loops and `GridFunction`
+  evaluation in the axis search.
+- **Other meshes and sources.** Curved meshes are not measured. On them the
+  rule differs per element, and the table holds each element's own. A cut
+  element's rule is not tabulated and keeps the per-point calls. A table
+  whose narrowest interval is under 1/8 of the mean interval keeps the
+  binary search.
+- **Free-boundary, mirror and rotating runs**, and other degrees of
+  refinement.
+- **The device routes.**

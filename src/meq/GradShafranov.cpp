@@ -4127,6 +4127,23 @@ namespace
 			+ static_cast< std::size_t >( quadraturePoint ) ];
 	}
 
+	void SourceIntegrator::buildQuadratureTable( mfem::FiniteElementSpace const &space )
+	{
+		// On rule(), so every reader asks for the rule it already integrates
+		// on and the table holds exactly that; a reader on another rule is not
+		// served (QuadratureTable::points()).
+		quadratureTableValue.build( space,
+			[ this ]( mfem::FiniteElement const &el, mfem::ElementTransformation &tr ) -> mfem::IntegrationRule const &
+			{
+				return rule( el, tr );
+			} );
+	}
+
+	QuadratureTable const &SourceIntegrator::quadratureTable() const
+	{
+		return quadratureTableValue;
+	}
+
 	double SourceIntegrator::reaction( int element, double radius, double z, double psi,
 	                                   double *dReaction ) const
 	{
@@ -4285,10 +4302,9 @@ namespace
 		int const dof = el.GetDof();
 #ifdef MFEM_THREAD_SAFE
 		// Local, because this runs on DarcyHybridization::MultNL()'s threaded
-		// element loop. See the declaration in the header.
-		mfem::Vector shape( dof );
-#else
-		shape.SetSize( dof );
+		// element loop. See the declaration in the header. Sized only where
+		// the quadrature table does not serve.
+		mfem::Vector shape;
 #endif
 		elvect.SetSize( dof );
 		elvect = 0.0;
@@ -4315,6 +4331,30 @@ namespace
 		}
 
 		mfem::IntegrationRule const &ir = rule( el, tr );
+
+		// THE QUADRATURE TABLE where it holds this element on this rule: the
+		// weights, points and shapes the calls in the loop below return, read
+		// back, so the sum is the same to the bit (meq::QuadratureTable).
+		mfem::real_t const *tabulated = nullptr;
+		if ( QuadratureTable::Point const *const at
+		     = tr.mesh ? quadratureTableValue.points( *tr.mesh, tr.ElementNo, el, ir, tabulated ) : nullptr )
+		{
+			mfem::Vector shapeAt;
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				shapeAt.SetDataAndSize( const_cast< mfem::real_t * >( tabulated ) + i*dof, dof );
+				double const radius = at[ i ].radius;
+				double const z = at[ i ].z;
+				double const psi = shapeAt*elfun;
+				double const weight = at[ i ].weight;
+				elvect.Add( -weight*sourceValue( radius, z,
+				                                 psi + conductorShiftAt( tr.ElementNo, i ),
+				                                 tr.ElementNo )/radius, shapeAt );
+			}
+			return;
+		}
+
+		shape.SetSize( dof );
 		mfem::Vector point;
 
 		for ( int i = 0; i < ir.GetNPoints(); ++i )
@@ -4353,9 +4393,8 @@ namespace
 	{
 		int const dof = el.GetDof();
 #ifdef MFEM_THREAD_SAFE
-		mfem::Vector shape( dof );
-#else
-		shape.SetSize( dof );
+		// Sized only where the quadrature table does not serve.
+		mfem::Vector shape;
 #endif
 		elmat.SetSize( dof );
 		elmat = 0.0;
@@ -4395,9 +4434,34 @@ namespace
 		}
 
 		mfem::IntegrationRule const &ir = rule( el, tr );
-		mfem::Vector point;
 		// theta of a meq::LinearisationPolicy; one unless a policy blends.
 		double const reactionWeight = linearisationChoice ? linearisationChoice->reaction : 1.0;
+
+		// The quadrature table, as AssembleElementVector() reads it, with the
+		// loop below's arithmetic on the same doubles.
+		mfem::real_t const *tabulated = nullptr;
+		if ( QuadratureTable::Point const *const at
+		     = tr.mesh ? quadratureTableValue.points( *tr.mesh, tr.ElementNo, el, ir, tabulated ) : nullptr )
+		{
+			if ( !elementCarriesPlasma( tr.ElementNo ) )
+				return;
+			mfem::Vector shapeAt;
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				shapeAt.SetDataAndSize( const_cast< mfem::real_t * >( tabulated ) + i*dof, dof );
+				double const radius = at[ i ].radius;
+				double const z = at[ i ].z;
+				double const psi = shapeAt*elfun;
+				double const weight = at[ i ].weight;
+				double const totalPsi = psi + conductorShiftAt( tr.ElementNo, i );
+				mfem::AddMult_a_VVt( -reactionWeight*weight*source->dFdPsi( radius, z, totalPsi )/radius,
+				                     shapeAt, elmat );
+			}
+			return;
+		}
+
+		shape.SetSize( dof );
+		mfem::Vector point;
 
 		for ( int i = 0; i < ir.GetNPoints(); ++i )
 		{
@@ -12388,6 +12452,10 @@ namespace
 				}
 
 				conductorCacheAdopted = adopted;
+
+				// The quadrature of every element, tabulated once per mesh
+				// on the rule just set (SourceIntegrator::rule()).
+				sourceTerm->buildQuadratureTable( *potentialFes );
 			}
 
 			// THE SAME BORROWING, AND FOR THE SAME REASON. The bordered solve
@@ -21157,7 +21225,6 @@ namespace
 
 				potentialFes->GetElementDofs( e, dofs, doftrans );
 				int const dof = el.GetDof();
-				shape.SetSize( dof );
 
 				/*
 				 * ON THE RESIDUAL'S RULE where it certifies the element cut:
@@ -21215,19 +21282,40 @@ namespace
 				mfem::IntegrationRule const &ir =
 					mfem::IntRules.Get( el.GetGeomType(), quadratureOrder );
 
+				// The residual's quadrature table, where it holds this element
+				// on this rule: the same weights, points and shapes as the
+				// calls below (meq::QuadratureTable).
+				mfem::real_t const *tabulated = nullptr;
+				QuadratureTable::Point const *const at = sourceIntegrator
+					? sourceIntegrator->quadratureTable().points( mesh, e, el, ir, tabulated ) : nullptr;
+				if ( at == nullptr )
+					shape.SetSize( dof );
+
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
-					tr.SetIntPoint( &ip );
-					el.CalcShape( ip, shape );
-					tr.Transform( ip, point );
-
-					double const radius = point( 0 );
-					double const z = point( 1 );
+					mfem::real_t const *shapeAt = nullptr;
+					double radius = 0.0;
+					double z = 0.0;
+					if ( at != nullptr )
+					{
+						shapeAt = tabulated + i*dof;
+						radius = at[ i ].radius;
+						z = at[ i ].z;
+					}
+					else
+					{
+						tr.SetIntPoint( &ip );
+						el.CalcShape( ip, shape );
+						tr.Transform( ip, point );
+						shapeAt = shape.GetData();
+						radius = point( 0 );
+						z = point( 1 );
+					}
 
 					double psi = 0.0;
 					for ( int j = 0; j < dof; ++j )
-						psi += shape( j )*state( potentialStart + dofs[ j ] );
+						psi += shapeAt[ j ]*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
 
 					double dFdAxis = 0.0;
@@ -21242,7 +21330,7 @@ namespace
 					}
 
 					double const derivative = axis ? dFdAxis : dFdBoundary;
-					double const weight = ip.weight*tr.Weight();
+					double const weight = at != nullptr ? at[ i ].weight : ip.weight*tr.Weight();
 
 					// EXACTLY SourceIntegrator's sign. It adds -w F/R against the
 					// shape functions, so the derivative of that is -w (dF/ds)/R
@@ -21251,7 +21339,7 @@ namespace
 					// theAnalyticColumnAgreesWithTheDifferencedOne exists.
 					double const factor = -weight*derivative/radius;
 					for ( int j = 0; j < dof; ++j )
-						out( potentialStart + dofs[ j ] ) += factor*shape( j );
+						out( potentialStart + dofs[ j ] ) += factor*shapeAt[ j ];
 				}
 			}
 			catch ( ... )

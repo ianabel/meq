@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <iosfwd>
@@ -572,8 +573,11 @@ namespace meq
 			 * uniform ones -- which on a host is a mispredict per quadrature
 			 * point and on a device is warp divergence in the innermost loop of
 			 * the source kernel, where neighbouring points sit in different
-			 * intervals and the whole warp walks every branch. Every profile
-			 * MEQ ships is already uniform; this is for one that is not.
+			 * intervals and the whole warp walks every branch. On the host a
+			 * table of unequal knots takes a lattice of buckets instead
+			 * (findInterval()) and needs none of this; the shipped
+			 * fixed-boundary tables are such tables, their first interval a
+			 * quarter of the rest.
 			 *
 			 * **IT IS NOT THE SAME FUNCTION, AND THAT IS WHY IT IS A METHOD
 			 * RATHER THAN SOMETHING THE LOADER DOES.** The result interpolates
@@ -629,25 +633,46 @@ namespace meq
 		private:
 			// Index of the interval containing psi, clamped into
 			// [ 0, numIntervals() - 1 ] for a psi outside the table:
-			// std::upper_bound's answer, which on equally spaced knots is
-			// reached from one multiply and a correction of at most a knot
-			// (indexKnots()).
+			// std::upper_bound's answer, reached from one multiply and a
+			// correction of at most a knot or two on equally spaced knots and
+			// on any table whose narrowest interval is within
+			// maxBucketsPerInterval of the mean, and by the binary search on
+			// one more uneven than that (indexKnots()).
 			std::size_t findInterval( double psi ) const;
 
 			// The interval's cubic at psi, inside the table: value, slope
 			// and curvature as HermiteCubicSpline's three calls give them, to
-			// the operation, with no cubic built.
+			// the operation, with no cubic built. The three single-level
+			// calls are each one of them, the same expression, so
+			// intervalValues() is the three to the bit.
 			void intervalValues( std::size_t i, double psi, double &value, double &slope,
 			                     double &curvature ) const;
+			double intervalValue( std::size_t i, double psi ) const;
+			double intervalSlope( std::size_t i, double psi ) const;
+			double intervalCurvature( std::size_t i, double psi ) const;
 
-			// Whether the knots are equally spaced (uniformKnots()), and the
-			// first knot and the inverse spacing findInterval() guesses from.
+			// Whether the knots are equally spaced (uniformKnots()), the first
+			// knot, and the lattice findInterval() guesses from: on equally
+			// spaced knots the knots themselves; on unequal ones buckets no
+			// wider than the narrowest interval, each holding the interval its
+			// left edge lies in, so a bucket holds at most one interior knot.
 			void indexKnots();
+
+			// The most buckets per interval the lattice takes before the
+			// binary search is kept instead: what bounds the lattice's memory
+			// on a table whose narrowest interval is a small fraction of the
+			// mean.
+			static constexpr double maxBucketsPerInterval = 8.0;
 
 			std::vector<Knot> knotData;
 			bool equallySpaced = false;
 			double firstKnot = 0.0;
+			// The inverse spacing of the lattice: the knots' on equally
+			// spaced knots, the buckets' on unequal ones.
 			double inverseSpacing = 0.0;
+			// Per bucket, the interval its left edge lies in; empty on
+			// equally spaced knots and where the binary search is kept.
+			std::vector<std::uint32_t> bucketStart;
 	};
 
 	/**

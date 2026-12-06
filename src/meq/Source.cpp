@@ -432,10 +432,15 @@ namespace meq
 		 */
 		double const span = psiAxisValue - psiBoundaryValue;
 		double const psiN = ( psi - psiBoundaryValue )/span;
-		double const gPrime = permeability*radius*radius*pPrimeProfile->prime( psiN )
-		                      + ggPrimeProfile->prime( psiN );
-		double const gDouble = permeability*radius*radius*pPrimeProfile->doublePrime( psiN )
-		                       + ggPrimeProfile->doublePrime( psiN );
+		// Each table read once, by Profile::valueAndDerivatives(): its slope
+		// and curvature the separate calls' to the bit, and this already
+		// reads doublePrime(), which is all the default adds to.
+		double pValue = 0.0, pSlope = 0.0, pCurvature = 0.0;
+		double ggValue = 0.0, ggSlope = 0.0, ggCurvature = 0.0;
+		pPrimeProfile->valueAndDerivatives( psiN, pValue, pSlope, pCurvature );
+		ggPrimeProfile->valueAndDerivatives( psiN, ggValue, ggSlope, ggCurvature );
+		double const gPrime = permeability*radius*radius*pSlope + ggSlope;
+		double const gDouble = permeability*radius*radius*pCurvature + ggCurvature;
 		double const cube = span*span*span;
 		dAxis = -currentScale()*( gDouble*psiN + 2.0*gPrime )/cube;
 		dBoundary = currentScale()*( gDouble*( psiN - 1.0 ) + 2.0*gPrime )/cube;

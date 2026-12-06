@@ -359,6 +359,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp
 	src/meq/Profiles.cpp
+	src/meq/QuadratureTable.cpp
 	src/meq/RegularisedLeastSquares.cpp
 	src/meq/ResidentIterate.cpp
 	src/meq/ResidentIterateDevice.cpp
@@ -414,6 +415,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp
+	src/meq/QuadratureTable.cpp
 	src/meq/ResidentIterate.cpp
 	src/meq/ResidentIterateDevice.cpp
 	# The run: meq's and every front end's, so the solver and the output.
