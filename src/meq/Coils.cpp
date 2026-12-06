@@ -2327,9 +2327,9 @@ namespace meq
 	void CoilAugmentedNormalisedSource::setVacuumMidplaneField( MidplaneField const &field,
 	                                                             double rMin, double rMax,
 	                                                             double psiAxis,
-	                                                             double psiBoundary )
+	                                                             double psiBoundary, bool labelEdgeTerms )
 	{
-		plasmaSource->setVacuumMidplaneField( field, rMin, rMax, psiAxis, psiBoundary );
+		plasmaSource->setVacuumMidplaneField( field, rMin, rMax, psiAxis, psiBoundary, labelEdgeTerms );
 	}
 
 	void CoilAugmentedNormalisedSource::setMidplaneCrossing( std::shared_ptr<Profile const> crossing )

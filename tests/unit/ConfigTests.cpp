@@ -5045,6 +5045,7 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		BOOST_TEST( !d.bandEdgeOrder );
 		BOOST_TEST( d.bandEdgeSmoothness == 1 );
 		BOOST_TEST( d.bandEdgeIntervals == 0 );
+		BOOST_TEST( !d.bandEdgeKnee );
 		BOOST_TEST( !d.bandEdgeWarningRatio );
 		BOOST_TEST( d.midplaneGaugeKnots == 0 );
 		// The held profiles held, by default.
@@ -5064,8 +5065,10 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 	            .getSource().midplaneGaugeKnots == 40 );
 	{
 		meq::SourceConfig const c = parse( rotatingSource( boxScalars
-			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n",
+			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n"
+			  "BandEdgeKnee = 0.3\n",
 			box ) ).getSource();
+		BOOST_TEST( c.bandEdgeKnee.value_or( 0.0 ) == 0.3 );
 		BOOST_TEST( c.bandEdgeOrder.value_or( -1 ) == 0 );
 		BOOST_TEST( c.bandEdgeSmoothness == 2 );
 		BOOST_TEST( c.bandEdgeIntervals == 7 );
@@ -5088,6 +5091,11 @@ BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
 		  "source.BandEdgeIntervals" },
 		{ "BandEdgeWarningRatio without the box", rotatingSource( oneSided + "BandEdgeWarningRatio = 0.1\n", "" ),
 		  "source.BandEdgeWarningRatio" },
+		{ "BandEdgeKnee without the box", rotatingSource( oneSided + "BandEdgeKnee = 0.5\n", "" ),
+		  "source.BandEdgeKnee" },
+		{ "BandEdgeKnee = 0", rotatingSource( boxScalars + "BandEdgeKnee = 0\n", box ), "source.BandEdgeKnee" },
+		{ "BandEdgeKnee = 1", rotatingSource( boxScalars + "BandEdgeKnee = 1\n", box ), "source.BandEdgeKnee" },
+		{ "BandEdgeKnee = nan", rotatingSource( boxScalars + "BandEdgeKnee = nan\n", box ), "source.BandEdgeKnee" },
 		{ "MidplaneGaugeKnots without the box", rotatingSource( oneSided + "MidplaneGaugeKnots = 16\n", "" ),
 		  "source.MidplaneGaugeKnots" },
 		{ "MidplaneGaugeKnots = 3", rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ),

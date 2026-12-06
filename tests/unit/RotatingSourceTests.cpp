@@ -2341,7 +2341,7 @@ BOOST_AUTO_TEST_CASE( theVacuumCurveIsTheVacuumsAndItsColumnsAreExact )
 	BOOST_TEST( !source.readsMidplane() );
 	BOOST_CHECK_THROW( source.setMidplaneField( mirrorPhysical(), 0.0, 3.0 ), std::logic_error );
 
-	source.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter );
+	source.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter, false );
 	BOOST_TEST( !source.readsVacuumMidplane() );
 	meq::Profile const *table = source.unnormalised().midplaneCrossing();
 	BOOST_TEST_REQUIRE( table != nullptr );
@@ -2349,7 +2349,7 @@ BOOST_AUTO_TEST_CASE( theVacuumCurveIsTheVacuumsAndItsColumnsAreExact )
 		BOOST_TEST( ( *table )( x ) == mirrorCrossing( x ), boost::test_tools::tolerance( 1.0e-11 ) );
 	BOOST_TEST( ( *table )( 1.0 ) == mirrorInner, boost::test_tools::tolerance( 1.0e-14 ) );
 	BOOST_TEST( ( *table )( 0.0 ) == mirrorOuter, boost::test_tools::tolerance( 1.0e-14 ) );
-	BOOST_CHECK_THROW( source.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter ),
+	BOOST_CHECK_THROW( source.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter, true ),
 	                   std::logic_error );
 	BOOST_TEST( table == source.unnormalised().midplaneCrossing() );
 
@@ -2397,13 +2397,17 @@ BOOST_AUTO_TEST_CASE( theVacuumCurveIsTheVacuumsAndItsColumnsAreExact )
 }
 
 /*
- * THE BOX'S PRECONDITION, CHECKED BEFORE THE SOLVE. On the vacuum's curve a
- * density FLAT at a label still carries -n m omega^2 R_g R_g'/T in dn/dpsi where
- * omega does not vanish, so the flat profile set is refused at rotation and
- * accepted without it -- which is exactly the claim -- and refused WITHOUT the
- * curve going in. Densities vanishing with their slope pass at any rotation.
+ * F AT A LABEL ON THE VACUUM'S CURVE, REFUSED ONLY WHERE THE SOLVE WOULD MISS
+ * ITS EDGE TERM. On the vacuum's curve a density FLAT at a label still carries
+ * -n m omega^2 R_g R_g'/T in dn/dpsi where omega does not vanish, so F stands
+ * at the label. With the cut rule off (labelEdgeTerms false) the flat set is
+ * refused at rotation, naming the cut rule, and accepted without rotation --
+ * which is exactly the claim -- and refused WITHOUT the curve going in. On the
+ * exact cut rule, which integrates the jump and carries its edge term (CE-8),
+ * the same set is accepted and the curve goes in. Densities vanishing with
+ * their slope pass at any rotation either way.
  */
-BOOST_AUTO_TEST_CASE( aDensityFlatAtALabelIsRefusedOnTheVacuumCurve )
+BOOST_AUTO_TEST_CASE( aDensityFlatAtALabelIsRefusedOnTheVacuumCurveOnlyOffTheCutRule )
 {
 	double const psiInner = mirrorPsi( mirrorInner );
 	double const psiOuter = mirrorPsi( mirrorOuter );
@@ -2411,17 +2415,29 @@ BOOST_AUTO_TEST_CASE( aDensityFlatAtALabelIsRefusedOnTheVacuumCurve )
 
 	meq::NormalisedRotatingSource flat = fixedCurveSource( labelledPair( flatDensity( 1.0e19 ) ), rotationConstant );
 	std::string const refused = refusal( [ & ]
-		{ flat.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter ); } );
-	std::printf( "\n  A DENSITY FLAT AT A LABEL, ROTATING: %s\n", refused.c_str() );
+		{ flat.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter, false ); } );
+	std::printf( "\n  A DENSITY FLAT AT A LABEL, ROTATING, OFF THE CUT RULE: %s\n", refused.c_str() );
 	BOOST_TEST( refused.find( "label" ) != std::string::npos, refused );
+	BOOST_TEST( refused.find( "CutRule" ) != std::string::npos, refused );
 	BOOST_TEST( flat.readsVacuumMidplane(), "a refused curve must not be installed" );
 
-	meq::NormalisedRotatingSource still = fixedCurveSource( labelledPair( flatDensity( 1.0e19 ) ), nullptr );
-	BOOST_TEST( refusal( [ & ] { still.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter ); } ).empty() );
+	meq::NormalisedRotatingSource onTheCutRule = fixedCurveSource( labelledPair( flatDensity( 1.0e19 ) ),
+	                                                               rotationConstant );
+	BOOST_TEST( refusal( [ & ] { onTheCutRule.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter,
+	                                                                  true ); } ).empty() );
+	BOOST_TEST( !onTheCutRule.readsVacuumMidplane(), "on the cut rule the curve goes in" );
 
-	meq::NormalisedRotatingSource vanishing = fixedCurveSource( labelledPair( vanishingDensity( 1.0e19 ) ),
-	                                                            rotationProfile( 2.0 ) );
-	BOOST_TEST( refusal( [ & ] { vanishing.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter ); } ).empty() );
+	meq::NormalisedRotatingSource still = fixedCurveSource( labelledPair( flatDensity( 1.0e19 ) ), nullptr );
+	BOOST_TEST( refusal( [ & ] { still.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter,
+	                                                           false ); } ).empty() );
+
+	for ( bool cut : { false, true } )
+	{
+		meq::NormalisedRotatingSource vanishing = fixedCurveSource( labelledPair( vanishingDensity( 1.0e19 ) ),
+		                                                            rotationProfile( 2.0 ) );
+		BOOST_TEST( refusal( [ & ] { vanishing.setVacuumMidplaneField( mirrorPhysical(), 0.0, 3.0, psiInner, psiOuter,
+		                                                               cut ); } ).empty() );
+	}
 
 	// What the check measured, on the curve the solver would have installed.
 	meq::NormalisedRotatingSource probe = fixedCurveSource( labelledPair( flatDensity( 1.0e19 ) ), rotationConstant );

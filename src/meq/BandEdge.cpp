@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace
 {
@@ -221,7 +222,7 @@ namespace meq
 		BandEdgeKind const kind = bandEdgeKindOfSlot( slot );
 		int const order = slotOrder( options, slot );
 		if ( order == 0 )
-			return BandEdgeExtension( options, kind );
+			return BandEdgeExtension( options, kind, bandEdgeSignFree( slot ) );
 		BandEdgeOptions at = options;
 		at.edgeOrder = order - 1;
 		return BandEdgeExtension( at, BandEdgeKind::Vanishing );
@@ -304,8 +305,167 @@ namespace meq
 		                        "extension within " + number( tolerance ) );
 	}
 
-	BandEdgeExtension::BandEdgeExtension( BandEdgeOptions const &options, BandEdgeKind kindIn )
-		: given( options ), profileKind( kindIn ), steps( 0 )
+	namespace
+	{
+		/// The knee at t for one component: f = v + c v tanh( P/( c v ) ), its
+		/// slope in t, the argument z = P/( c v ), and, with @a jacobian, the
+		/// derivatives of f and of its slope in ( v, w, kappa ), six of them.
+		void kneeAt( int smoothness, double c, double t, double v, double w, double kappa, double &f, double &ft,
+		             double &z, double *jacobian )
+		{
+			double const u = t - 1.0;
+			// P = w Pw + kappa Pk, and its slope in t, Pt = w Ptw + kappa Ptk.
+			double pw, ptw, pk, ptk;
+			if ( smoothness == 1 )
+			{
+				pw = u + 0.5*u*u;
+				ptw = 1.0 + u;
+				pk = 0.0;
+				ptk = 0.0;
+			}
+			else
+			{
+				pw = u - u*u*u/3.0;
+				ptw = 1.0 - u*u;
+				pk = 0.5*u*u + u*u*u/3.0;
+				ptk = u + u*u;
+			}
+			double const p = w*pw + kappa*pk;
+			double const pt = w*ptw + kappa*ptk;
+			double const scale = c*v;
+			z = p/scale;
+			double const th = std::tanh( z );
+			// sech^2 as 1/cosh^2, which is accurate where 1 - tanh^2 is not,
+			// and zero, not a NaN, once cosh overflows.
+			double const ch = std::cosh( z );
+			double const sech2 = 1.0/( ch*ch );
+			f = v + scale*th;
+			ft = sech2*pt;
+			if ( jacobian == nullptr )
+				return;
+			double const second = -2.0*th*sech2;  // tanh''( z )
+			jacobian[ 0 ] = 1.0 + c*( th - z*sech2 );
+			jacobian[ 1 ] = sech2*pw;
+			jacobian[ 2 ] = sech2*pk;
+			jacobian[ 3 ] = -second*z*pt/v;
+			jacobian[ 4 ] = second*( pw/scale )*pt + sech2*ptw;
+			jacobian[ 5 ] = second*( pk/scale )*pt + sech2*ptk;
+		}
+
+		void checkKnee( double knee, char const *who )
+		{
+			if ( !( knee > 0.0 && knee < 1.0 ) )
+				throw std::invalid_argument( std::string( who ) + ": the knee c must be in ( 0, 1 ): a held "
+				                             "temperature stays within ( 1 -/+ c ) of its band edge's value, so "
+				                             "c >= 1 could take it to zero; it is " + number( knee ) );
+		}
+	}
+
+	std::vector<double> bandEdgeKneeKnots( std::vector<double> const &v, std::vector<double> const &w,
+	                                       std::vector<double> const &kappa, int smoothness, double knee,
+	                                       double tolerance )
+	{
+		char const *const who = "meq::bandEdgeKneeKnots";
+		std::size_t const width = v.size();
+		if ( width == 0 || w.size() != width || kappa.size() != width )
+			throw std::invalid_argument( std::string( who ) + ": one value, slope and curvature a component" );
+		if ( smoothness != 1 && smoothness != 2 )
+			throw std::invalid_argument( std::string( who ) + ": the smoothness must be 1 or 2" );
+		checkKnee( knee, who );
+		if ( !( tolerance > 0.0 ) )
+			throw std::invalid_argument( std::string( who ) + ": the tolerance must be positive" );
+		for ( std::size_t c = 0; c < width; ++c )
+		{
+			if ( !std::isfinite( w[ c ] ) || !std::isfinite( kappa[ c ] ) )
+				throw std::invalid_argument( std::string( who ) + ": an edge slope or curvature is not finite" );
+			if ( !( v[ c ] != 0.0 ) || !std::isfinite( v[ c ] ) )
+				throw std::invalid_argument(
+					std::string( who ) + ": the band edge's value of component " + std::to_string( c ) + " is "
+					+ number( v[ c ] ) + ", and the knee keeps a held profile within ( 1 -/+ c ) of it: a "
+					"temperature is not zero" );
+		}
+
+		// Beyond |z| = zs the knee is flat to the tolerance: c |v| ( 1 -
+		// tanh zs ) <= 2 c |v| e^( -2 zs ) = tolerance |v|.
+		double const zs = std::max( 0.0, 0.5*std::log( 2.0*knee/tolerance ) );
+		// |dz/dt| <= ( |w| + |kappa|/4 )/( c |v| ): |Ptw| <= 1, |Ptk| <= 1/4.
+		std::vector<double> steepness( width );
+		for ( std::size_t c = 0; c < width; ++c )
+			steepness[ c ] = ( std::fabs( w[ c ] ) + 0.25*std::fabs( kappa[ c ] ) )/( knee*std::fabs( v[ c ] ) );
+		double const narrowest = 1024.0*std::numeric_limits<double>::epsilon();
+
+		auto split = [ & ]( double a, double b )
+		{
+			double const h = b - a;
+			for ( std::size_t c = 0; c < width; ++c )
+			{
+				double f0, ft0, f1, ft1, z;
+				kneeAt( smoothness, knee, a, v[ c ], w[ c ], kappa[ c ], f0, ft0, z, nullptr );
+				kneeAt( smoothness, knee, b, v[ c ], w[ c ], kappa[ c ], f1, ft1, z, nullptr );
+				double const limit = tolerance*std::fabs( v[ c ] );
+				double const step = steepness[ c ]*h/bandEdgeSamples;
+				double nearest = std::numeric_limits<double>::infinity();
+				for ( int k = 0; k <= bandEdgeSamples; ++k )
+				{
+					double const s = static_cast<double>( k )/bandEdgeSamples;
+					double f, ft;
+					kneeAt( smoothness, knee, a + s*h, v[ c ], w[ c ], kappa[ c ], f, ft, z, nullptr );
+					if ( std::fabs( hermite( s, f0, ft0*h, f1, ft1*h ) - f ) > limit )
+						return true;
+					nearest = std::min( nearest, std::fabs( z ) );
+				}
+				// Points too far apart in z to see a turn, where one could be.
+				if ( step > 1.0 && nearest - step <= zs )
+					return true;
+			}
+			return false;
+		};
+
+		std::vector<std::pair<double, double>> pending{ { 0.0, 1.0 } }, accepted;
+		while ( !pending.empty() )
+		{
+			std::vector<char> halve( pending.size(), 0 );
+			long const count = static_cast<long>( pending.size() );
+#pragma omp parallel for schedule( dynamic ) if ( count > 8 )
+			for ( long k = 0; k < count; ++k )
+				halve[ static_cast<std::size_t>( k ) ] = split( pending[ static_cast<std::size_t>( k ) ].first,
+				                                                pending[ static_cast<std::size_t>( k ) ].second )
+				                                         ? 1 : 0;
+			std::vector<std::pair<double, double>> next;
+			for ( std::size_t k = 0; k < pending.size(); ++k )
+			{
+				double const a = pending[ k ].first, b = pending[ k ].second;
+				if ( !halve[ k ] )
+				{
+					accepted.push_back( pending[ k ] );
+					continue;
+				}
+				double const middle = 0.5*( a + b );
+				if ( middle - a < narrowest )
+				{
+					double worst = 0.0;
+					for ( std::size_t c = 0; c < width; ++c )
+						worst = std::max( worst, std::fabs( w[ c ]/v[ c ] ) );
+					throw std::invalid_argument(
+						std::string( who ) + ": the knee turns within " + number( knee/worst ) + " of the gap "
+						"from the band edge, narrower than an interval of 1024 epsilon can tabulate: an edge "
+						"slope " + number( worst ) + " times its value across the gap" );
+				}
+				next.emplace_back( a, middle );
+				next.emplace_back( middle, b );
+			}
+			pending = std::move( next );
+		}
+		std::sort( accepted.begin(), accepted.end() );
+		std::vector<double> out;
+		out.reserve( accepted.size() );
+		for ( auto const &interval : accepted )
+			out.push_back( interval.first );
+		return out;
+	}
+
+	BandEdgeExtension::BandEdgeExtension( BandEdgeOptions const &options, BandEdgeKind kindIn, bool signFree )
+		: given( options ), profileKind( kindIn ), knee( kindIn == BandEdgeKind::Held && !signFree ), steps( 0 )
 	{
 		if ( !( options.alpha > 0.0 && options.alpha < 0.5 ) )
 			throw std::invalid_argument( "meq::BandEdgeExtension: alpha must be in ( 0, 1/2 ), the band "
@@ -323,7 +483,14 @@ namespace meq
 		if ( options.intervals < 0 )
 			throw std::invalid_argument( "meq::BandEdgeExtension: the interval count must be at least 1, "
 			                             "or 0 to derive it" );
+		checkKnee( options.knee, "meq::BandEdgeExtension" );
 
+		if ( knee )
+		{
+			// The knee's layout is its band's (sideKnots()) unless given.
+			steps = options.intervals;
+			return;
+		}
 		steps = options.intervals > 0
 		        ? options.intervals
 		        : bandEdgeIntervals( kindIn, options.edgeOrder, options.smoothness,
@@ -357,6 +524,14 @@ namespace meq
 			std::size_t edge, next;
 			double distance;
 			double kEdgeValue, kEdgeSlope, kNextValue, kNextSlope;
+
+			/// kappa for component @a c of @a band, `width` to a knot.
+			double curvature( BandProfile const &band, std::size_t c ) const
+			{
+				std::size_t const width = band.width;
+				return kEdgeValue*band.value[ edge*width + c ] + kEdgeSlope*band.derivative[ edge*width + c ]
+				       + kNextValue*band.value[ next*width + c ] + kNextSlope*band.derivative[ next*width + c ];
+			}
 		};
 
 		Side sideOf( BandProfile const &band, int side )
@@ -380,49 +555,139 @@ namespace meq
 		}
 	}
 
-	BandProfile BandEdgeExtension::apply( BandProfile const &band ) const
+	/// One side's knots off the band: their t from the label, t[ 0 ] = 0;
+	/// for the knee each component's value and slope in t at band, and the
+	/// Jacobian of those in ( v, w, kappa ), six to a knot and component;
+	/// for a linear map the weights, six to a knot, shared by the components.
+	struct BandEdgeExtension::SideKnots
 	{
-		checkEnds( band, "meq::BandEdgeExtension::apply" );
+		double label = 0.0;
+		double distance = 0.0;
+		std::vector<double> t;
+		std::vector<double> value, slope;
+		std::vector<double> jacobian;
+		std::size_t stride = 1;  // components a knot in jacobian: width for the knee, 1 otherwise
+
+		double const *row( std::size_t i, std::size_t c ) const
+		{
+			return &jacobian[ 6*( i*stride + ( stride == 1 ? 0 : c ) ) ];
+		}
+	};
+
+	BandEdgeExtension::SideKnots BandEdgeExtension::sideKnots( BandProfile const &band, int side ) const
+	{
+		Side const s = sideOf( band, side );
+		SideKnots out;
+		out.label = s.label;
+		out.distance = s.distance;
+		if ( !knee )
+		{
+			for ( int i = 0; i < steps; ++i )
+				out.t.push_back( static_cast<double>( i )/steps );
+			out.jacobian = weights;
+			out.stride = 1;
+			return out;
+		}
+
+		std::size_t const width = band.width;
+		std::vector<double> v( width ), w( width ), kappa( width, 0.0 );
+		for ( std::size_t c = 0; c < width; ++c )
+		{
+			v[ c ] = band.value[ s.edge*width + c ];
+			w[ c ] = s.distance*band.derivative[ s.edge*width + c ];
+			if ( given.smoothness == 2 )
+				kappa[ c ] = s.curvature( band, c );
+			if ( !( v[ c ] != 0.0 ) )
+				throw std::invalid_argument(
+					std::string( "meq::BandEdgeExtension: the " ) + ( side == 0 ? "inner" : "outer" )
+					+ " band edge's value of component " + std::to_string( c ) + " is 0, and a held "
+					"temperature's extension keeps within ( 1 -/+ c ) of it: a temperature is not zero" );
+		}
+		double const tolerance = given.tolerance > 0.0 ? given.tolerance : bandEdgeTolerance;
+		if ( steps > 0 )
+			for ( int i = 0; i < steps; ++i )
+				out.t.push_back( static_cast<double>( i )/steps );
+		else
+			out.t = bandEdgeKneeKnots( v, w, kappa, given.smoothness, given.knee, tolerance );
+
+		// Each knot and component its own: threaded where a block is wide
+		// enough to pay for the region (a temperature is one component and a
+		// few dozen knots, microseconds).
+		std::size_t const knots = out.t.size();
+		out.stride = width;
+		out.value.resize( knots*width );
+		out.slope.resize( knots*width );
+		out.jacobian.resize( 6*knots*width );
+		long const entries = static_cast<long>( knots*width );
+#pragma omp parallel for schedule( static ) if ( entries >= 4096 )
+		for ( long e = 0; e < entries; ++e )
+		{
+			std::size_t const i = static_cast<std::size_t>( e )/width, c = static_cast<std::size_t>( e )%width;
+			double z = 0.0;
+			kneeAt( given.smoothness, given.knee, out.t[ i ], v[ c ], w[ c ], kappa[ c ], out.value[ i*width + c ],
+			        out.slope[ i*width + c ], z, &out.jacobian[ 6*( i*width + c ) ] );
+		}
+		return out;
+	}
+
+	int BandEdgeExtension::intervals( BandProfile const &band ) const
+	{
+		if ( !knee || steps > 0 )
+			return steps;
+		checkEnds( band, "meq::BandEdgeExtension::intervals" );
+		return static_cast<int>( std::max( sideKnots( band, 0 ).t.size(), sideKnots( band, 1 ).t.size() ) );
+	}
+
+	BandProfile BandEdgeExtension::map( BandProfile const &band, BandProfile const &direction, bool image,
+	                                    std::size_t *innerCount, std::size_t *outerCount ) const
+	{
 		std::size_t const width = band.width;
 		std::size_t const n = band.size();
-		std::size_t const extra = static_cast<std::size_t>( steps );
+		SideKnots const sides[ 2 ] = { sideKnots( band, 0 ), sideKnots( band, 1 ) };
+		std::size_t const inner = sides[ 0 ].t.size(), outer = sides[ 1 ].t.size();
+		if ( innerCount != nullptr )
+			*innerCount = inner;
+		if ( outerCount != nullptr )
+			*outerCount = outer;
 
 		BandProfile out;
 		out.width = width;
-		out.x.resize( n + 2*extra );
+		out.x.resize( inner + n + outer );
 		out.value.assign( out.x.size()*width, 0.0 );
 		out.derivative.assign( out.x.size()*width, 0.0 );
 
 		for ( std::size_t i = 0; i < n; ++i )
 		{
-			out.x[ extra + i ] = band.x[ i ];
+			out.x[ inner + i ] = band.x[ i ];
 			for ( std::size_t c = 0; c < width; ++c )
 			{
-				out.value[ ( extra + i )*width + c ] = band.value[ i*width + c ];
-				out.derivative[ ( extra + i )*width + c ] = band.derivative[ i*width + c ];
+				out.value[ ( inner + i )*width + c ] = direction.value[ i*width + c ];
+				out.derivative[ ( inner + i )*width + c ] = direction.derivative[ i*width + c ];
 			}
 		}
 
-		// Inner: rows 0 .. extra - 1, ascending in t. Outer: from the last
+		// Inner: rows 0 .. inner - 1, ascending in t. Outer: from the last
 		// row down, ascending in t.
 		for ( int side = 0; side < 2; ++side )
 		{
 			Side const s = sideOf( band, side );
-			for ( std::size_t i = 0; i < extra; ++i )
+			SideKnots const &k = sides[ side ];
+			for ( std::size_t i = 0; i < k.t.size(); ++i )
 			{
-				double const *w = &weights[ 6*i ];
-				double const t = static_cast<double>( i )/steps;
 				std::size_t const row = side == 0 ? i : out.x.size() - 1 - i;
-				out.x[ row ] = i == 0 ? s.label : s.label + s.distance*t;
+				out.x[ row ] = i == 0 ? s.label : s.label + s.distance*k.t[ i ];
 				for ( std::size_t c = 0; c < width; ++c )
 				{
-					double const v = band.value[ s.edge*width + c ];
-					double const slope = band.derivative[ s.edge*width + c ];
-					double const inT = s.distance*slope;
-					double const kappa = given.smoothness == 2
-						? s.kEdgeValue*v + s.kEdgeSlope*slope + s.kNextValue*band.value[ s.next*width + c ]
-						  + s.kNextSlope*band.derivative[ s.next*width + c ]
-						: 0.0;
+					if ( image && knee )
+					{
+						out.value[ row*width + c ] = k.value[ i*width + c ];
+						out.derivative[ row*width + c ] = k.slope[ i*width + c ]/s.distance;
+						continue;
+					}
+					double const *w = k.row( i, c );
+					double const v = direction.value[ s.edge*width + c ];
+					double const inT = s.distance*direction.derivative[ s.edge*width + c ];
+					double const kappa = given.smoothness == 2 ? s.curvature( direction, c ) : 0.0;
 					out.value[ row*width + c ] = w[ 0 ]*v + w[ 1 ]*inT + w[ 2 ]*kappa;
 					out.derivative[ row*width + c ] = ( w[ 3 ]*v + w[ 4 ]*inT + w[ 5 ]*kappa )/s.distance;
 				}
@@ -431,19 +696,27 @@ namespace meq
 		return out;
 	}
 
+	BandProfile BandEdgeExtension::apply( BandProfile const &band ) const
+	{
+		checkEnds( band, "meq::BandEdgeExtension::apply" );
+		return map( band, band, true );
+	}
+
 	BandProfile BandEdgeExtension::extend( BandProfile const &band, bool signFree ) const
 	{
-		BandProfile out = apply( band );
+		checkEnds( band, "meq::BandEdgeExtension::extend" );
+		std::size_t counts[ 2 ] = { 0, 0 };
+		BandProfile out = map( band, band, true, &counts[ 0 ], &counts[ 1 ] );
 		if ( signFree )
 			return out;
 
 		std::size_t const width = out.width;
-		std::size_t const extra = static_cast<std::size_t>( steps );
 		std::size_t const last = out.size() - 1;
 		bool const vanishing = profileKind == BandEdgeKind::Vanishing;
 		for ( int side = 0; side < 2; ++side )
 			for ( std::size_t c = 0; c < width; ++c )
 			{
+				std::size_t const extra = counts[ side ];
 				std::size_t const edgeRow = side == 0 ? extra : last - extra;
 				double const v = out.value[ edgeRow*width + c ];
 				double const s = out.derivative[ edgeRow*width + c ];
@@ -463,10 +736,11 @@ namespace meq
 				{
 					std::size_t const a = side == 0 ? i : last - i - 1;
 					std::size_t const b = a + 1;
-					low = std::min( low, hermiteMinimum( out.x[ a ], out.value[ a*width + c ],
-					                                     out.derivative[ a*width + c ], out.x[ b ],
-					                                     out.value[ b*width + c ],
-					                                     out.derivative[ b*width + c ] ) );
+					double const sign = v >= 0.0 ? 1.0 : -1.0;
+					low = std::min( low, hermiteMinimum( out.x[ a ], sign*out.value[ a*width + c ],
+					                                     sign*out.derivative[ a*width + c ], out.x[ b ],
+					                                     sign*out.value[ b*width + c ],
+					                                     sign*out.derivative[ b*width + c ] ) );
 				}
 				// And the polynomial itself, which the first knot's cubic can
 				// hide in a sliver beside the label: a density's t^p g( u ),
@@ -476,11 +750,7 @@ namespace meq
 					double const p = given.edgeOrder + 1.0;
 					Side const sd = sideOf( band, side );
 					double const slopeT = sd.distance*band.derivative[ sd.edge*width + c ];
-					double const kappa = given.smoothness == 2
-						? sd.kEdgeValue*v + sd.kEdgeSlope*band.derivative[ sd.edge*width + c ]
-						  + sd.kNextValue*band.value[ sd.next*width + c ]
-						  + sd.kNextSlope*band.derivative[ sd.next*width + c ]
-						: 0.0;
+					double const kappa = given.smoothness == 2 ? sd.curvature( band, c ) : 0.0;
 					double const c1 = slopeT - p*v;
 					double const c2 = given.smoothness == 2 ? 0.5*( kappa - p*( p - 1.0 )*v - 2.0*p*c1 ) : 0.0;
 					double g = std::min( v, v - c1 + c2 );
@@ -492,25 +762,27 @@ namespace meq
 					}
 					low = std::min( low, g );
 				}
-				double const signedLow = v >= 0.0 ? low : -low;
 				// A density's zero at its label is reached by a cubic whose
 				// rounding may sit a few ulps of the edge value below it.
 				double const floor = -64.0*std::numeric_limits<double>::epsilon()*std::fabs( v );
-				if ( vanishing ? signedLow < floor : !( signedLow > 0.0 ) )
+				if ( vanishing ? low < floor : !( low > 0.0 ) )
 				{
 					double const w = s*( out.x[ edgeRow ] - ( side == 0 ? 0.0 : 1.0 ) );
+					std::string const fix = vanishing
+						? "At C^1 a density extended at edge order j stays non-negative while that product is "
+						  "at most ( j + 2 ) times the value: raise BandEdgeOrder, or let the profile fall less "
+						  "steeply into the band edge"
+						: ( knee ? "The knee keeps its sign for any slope, so its tabulation has lost it: "
+						           "tighten [accuracy] BandEdgeTolerance, or leave [source] BandEdgeIntervals "
+						           "at 0 to derive the knots from the knee"
+						         : "The polynomial keeps its sign while that product is less than twice the "
+						           "value at C^1" );
 					throw std::invalid_argument(
 						std::string( "meq::BandEdgeExtension: the " ) + where + " extension of component "
 						+ std::to_string( c ) + ( vanishing ? " goes negative" : " changes sign" )
-						+ ", reaching " + number( low ) + ", from the band edge's value " + number( v )
-						+ " and slope " + number( s ) + " in psi_N, " + number( w )
-						+ " across the gap to the label. "
-						+ ( vanishing
-						    ? "At C^1 a density extended at edge order j stays non-negative while that "
-						      "product is at most ( j + 2 ) times the value: raise BandEdgeOrder, or let "
-						      "the profile fall less steeply into the band edge"
-						    : "At C^1 a held profile keeps its sign while that product is less than "
-						      "twice the value: let the profile reach the band edge less steeply" ) );
+						+ ", reaching " + number( v >= 0.0 ? low : -low ) + ", from the band edge's value "
+						+ number( v ) + " and slope " + number( s ) + " in psi_N, " + number( w )
+						+ " across the gap to the label. " + fix );
 				}
 			}
 		return out;
@@ -518,11 +790,12 @@ namespace meq
 
 	BandProfile BandEdgeExtension::derivative( BandProfile const &band, BandProfile const &direction ) const
 	{
-		band.check( "meq::BandEdgeExtension::derivative" );
+		checkEnds( band, "meq::BandEdgeExtension::derivative" );
 		if ( direction.x != band.x || direction.width != band.width )
 			throw std::invalid_argument( "meq::BandEdgeExtension::derivative: the direction must be on "
 			                             "the band's own knots, at its width" );
-		return apply( direction );
+		direction.check( "meq::BandEdgeExtension::derivative" );
+		return map( band, direction, false );
 	}
 
 	BandProfile BandEdgeExtension::transpose( BandProfile const &band, BandProfile const &cotangent ) const
@@ -530,12 +803,14 @@ namespace meq
 		checkEnds( band, "meq::BandEdgeExtension::transpose" );
 		std::size_t const width = band.width;
 		std::size_t const n = band.size();
-		std::size_t const extra = static_cast<std::size_t>( steps );
-		if ( cotangent.width != width || cotangent.size() != n + 2*extra
+		SideKnots const sides[ 2 ] = { sideKnots( band, 0 ), sideKnots( band, 1 ) };
+		std::size_t const inner = sides[ 0 ].t.size(), outer = sides[ 1 ].t.size();
+		std::size_t const total = inner + n + outer;
+		if ( cotangent.width != width || cotangent.size() != total
 		     || cotangent.value.size() != cotangent.size()*width
 		     || cotangent.derivative.size() != cotangent.size()*width )
 			throw std::invalid_argument( "meq::BandEdgeExtension::transpose: the cotangent must be on "
-			                             "apply( band )'s knots, " + std::to_string( n + 2*extra )
+			                             "apply( band )'s knots, " + std::to_string( total )
 			                             + " of them, at the band's width" );
 
 		BandProfile out;
@@ -547,21 +822,22 @@ namespace meq
 		for ( std::size_t i = 0; i < n; ++i )
 			for ( std::size_t c = 0; c < width; ++c )
 			{
-				out.value[ i*width + c ] = cotangent.value[ ( extra + i )*width + c ];
-				out.derivative[ i*width + c ] = cotangent.derivative[ ( extra + i )*width + c ];
+				out.value[ i*width + c ] = cotangent.value[ ( inner + i )*width + c ];
+				out.derivative[ i*width + c ] = cotangent.derivative[ ( inner + i )*width + c ];
 			}
 
 		for ( int side = 0; side < 2; ++side )
 		{
 			Side const s = sideOf( band, side );
+			SideKnots const &k = sides[ side ];
 			for ( std::size_t c = 0; c < width; ++c )
 			{
 				// The cotangents of v, of w = D slope and of kappa, summed over
 				// the side's knots, then carried back to the band's data.
 				double barV = 0.0, barW = 0.0, barKappa = 0.0;
-				for ( std::size_t i = 0; i < extra; ++i )
+				for ( std::size_t i = 0; i < k.t.size(); ++i )
 				{
-					double const *w = &weights[ 6*i ];
+					double const *w = k.row( i, c );
 					std::size_t const row = side == 0 ? i : cotangent.size() - 1 - i;
 					double const barValue = cotangent.value[ row*width + c ];
 					double const barSlope = cotangent.derivative[ row*width + c ]/s.distance;

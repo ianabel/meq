@@ -1215,7 +1215,8 @@ families give out at an X-point.
 `∂F/∂ψ` also acquires the surface term `F·δ(Ψ)` that `meq::Source` structurally
 cannot carry, so on the fixed rule `j ≥ 1` is a **precondition** of MEQ's
 free-boundary path rather than a convention; on the cut rule the surface term
-is the edge term `J^Γ`, and the driver does not reach it until CE-5.
+is the edge term `J^Γ`, which the driver carries beside a box, at both labels
+(CE-8, its default there), and elsewhere from CE-5.
 
 At `j ≥ 1` the residual is `C¹` and Newton is ordinary — 3 to 4 iterations at
 every mesh and degree, `2.71e-01 → 9.22e-04 → 8.88e-07 → 4.20e-12` at `j = 1`,

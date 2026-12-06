@@ -232,15 +232,19 @@ namespace meq
 		bool threaded = false );
 
 	/**
-	 * HOW LARGE F MAY STAND AT A LABEL, against its own peak, before
-	 * NormalisedRotatingSource::setVacuumMidplaneField() refuses the profiles:
-	 * the bound on RotatingSource::LabelCheck::relative, and the amplitude MR-4a
-	 * accepts geq's own state at. What it guards is the ORDER: F jumping across
-	 * a label's contour, which cuts elements, caps the convergence rate as a
-	 * plasma edge does (CLAUDE_FB.md, *The plasma edge caps the order*). The
-	 * Jacobian's missing edge term is the lesser cost -- MEASURED, F at a label
-	 * at 1e-3 of its peak leaves Newton quadratic in three steps;
-	 * [M-281](MEASUREMENTS.md#m-281).
+	 * HOW LARGE F MAY STAND AT A LABEL, against its own peak, before a box
+	 * run says so: the bound on RotatingSource::LabelCheck::relative, and the
+	 * amplitude MR-4a accepts geq's own state at. Above it the run warns, on
+	 * the answer's crossings, that the jump costs the order -- psi_h at
+	 * min( k + 1, j + 1.5 ), j = 0 for a jump (EDGE-NEWTON-PLAN.md section 0,
+	 * CE-8) -- and nothing else on the exact cut rule, which integrates the
+	 * jump and whose Jacobian carries each label's edge term. Only with the
+	 * cut rule off ([discretisation] CutRule = false, as a rotating box runs
+	 * under a Device) is the edge term missing, and there
+	 * NormalisedRotatingSource::setVacuumMidplaneField() refuses such a
+	 * profile set on the vacuum's fixed curve before the solve. MEASURED on
+	 * the fixed rule: F at a label at 1e-3 of its peak leaves Newton
+	 * quadratic in three steps; [M-281](MEASUREMENTS.md#m-281).
 	 */
 	inline constexpr double labelTolerance = 1.0e-6;
 
@@ -460,20 +464,20 @@ namespace meq
 			void setMidplaneCrossing( std::shared_ptr<Profile const> table );
 
 			/**
-			 * F -> 0 AT BOTH LABELS, x = 0 AND x = 1, ON A CURVE: the box's
-			 * precondition, which setPlasmaSupport() documents -- where F does
-			 * not vanish at an edge of the support it jumps across a contour
-			 * that cuts elements, which caps the order, and the Jacobian
-			 * misses the edge term F delta( Psi ).
+			 * F AT BOTH LABELS, x = 0 AND x = 1, ON A CURVE, against its peak.
+			 * Where F does not vanish at an edge of the support it jumps
+			 * across a contour that cuts elements, which caps the order at
+			 * min( k + 1, j + 1.5 ) with j = 0; on the exact cut rule that is
+			 * the whole cost, and on the fixed rule the Jacobian also misses
+			 * the edge term F delta( Psi ) (meq::labelTolerance).
 			 *
-			 * CHECKABLE BEFORE THE SOLVE ON A FIXED CURVE ONLY. In the gauge
-			 * on R_g a density flat at a label still carries
+			 * KNOWN BEFORE THE SOLVE ON A FIXED CURVE ONLY. In the gauge on
+			 * R_g a density flat at a label still carries
 			 * -n_s m_s omega^2 R_g R_g'/T_s in dn_s/dpsi wherever omega does
 			 * not vanish there, and on a fixed curve R_g' is known in advance,
-			 * so whether a profile set meets the precondition is too. Under
-			 * Gauge::Midplane the R_0' at a label is the ANSWER's, and the
-			 * vacuum's is not an estimate of it good enough to refuse on --
-			 * [M-281](MEASUREMENTS.md#m-281).
+			 * so F at a label is too. Under Gauge::Midplane the R_0' at a
+			 * label is the ANSWER's, and the vacuum's is not an estimate of it
+			 * -- [M-281](MEASUREMENTS.md#m-281).
 			 *
 			 * @param curve  R at each x, in this source's flux variable. The
 			 *               source's own table is neither read nor replaced.
@@ -1057,8 +1061,9 @@ namespace meq
 			/**
 			 * TABULATE THE GAUGE CURVE R_g( Psi ) OVER [ 0, 1 ] FROM THE
 			 * VACUUM ALONG z = 0, NORMALISED BY THE VACUUM'S OWN LABELS, check
-			 * the box's precondition on it, and give it to the source
-			 * underneath for good.
+			 * F at the labels on it where the solve would miss their edge
+			 * terms (@a labelEdgeTerms false: the cut rule off), and give it
+			 * to the source underneath for good.
 			 *
 			 * In Psi, for setMidplaneField()'s reason: the class stays a pure
 			 * wrapper, so normalisationDerivatives() is exact -- and with the
@@ -1070,13 +1075,14 @@ namespace meq
 			 * @throws std::logic_error under any gauge but FixedCurve, or once
 			 *         the curve is in.
 			 * @throws std::runtime_error as tabulateMidplaneCrossing() does.
-			 * @throws std::invalid_argument if labelCheck() on the curve finds
-			 *         F at a label above meq::labelTolerance of its peak, naming
-			 *         the label; the curve is then NOT installed.
+			 * @throws std::invalid_argument without @a labelEdgeTerms, if
+			 *         labelCheck() on the curve finds F at a label above
+			 *         meq::labelTolerance of its peak, naming the label and
+			 *         the cut rule; the curve is then NOT installed.
 			 */
 			void setVacuumMidplaneField( MidplaneField const &field, double rMin,
 			                             double rMax, double psiAxis,
-			                             double psiBoundary ) override;
+			                             double psiBoundary, bool labelEdgeTerms ) override;
 
 			/// The source underneath, whose arguments are Psi rather than psi.
 			RotatingSource const & unnormalised() const;

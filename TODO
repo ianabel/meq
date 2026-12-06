@@ -7,6 +7,42 @@ is known and the open questions are named.
 
 
 ================================================================================
+A density's band-edge extension keeps no sign, and route A's basis is linear
+Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
+design decision for the user. The temperatures' knee is built.
+================================================================================
+
+  WHAT IS ESTABLISHED. A held temperature now extends by the knee,
+  v + c v tanh( P/( c v ) ), within ( 1 -/+ c ) v at any slope. A density's
+  extension is still the polynomial v t^p( 1 + a u + b u^2 ): it goes
+  negative for a steep positive edge slope, w > ( p + 1 ) v, and bulges to
+  about |w|/e for a steep negative one. A sign-keeping shape such as
+  v t^p exp( a u + b u^2 ) blows up as e^|a| for a steep negative slope; the
+  bounded form v t^p exp( c_n tanh( ( a u + b u^2 )/c_n ) ) matches the
+  value, slope and curvature and keeps the sign.
+  WHY IT IS NOT BUILT. Route A (MC-7) carries each density as Hermite
+  coefficients on face knots and extends them through ContentBasis's
+  precomputed linear columns (entryMap), read at GradShafranovContent's three
+  Jacobian sites, prefactor() and the response paths. A nonlinear shape
+  needs a state-dependent basis. Its derived layout is piecewise constant in
+  the data, so it would have to be frozen for a solve; otherwise its switches
+  step the residual. The exp form also needs v > 0 at every iterate, while
+  a = w/v - p diverges as v goes to 0. ContentBasis now refuses a bounded map
+  (logic_error) rather than tabulate one as linear.
+  THE OPTIONS, with their costs:
+    A. The bounded exp shape for tier 0's band tables only; route A stays
+       linear. Small, but one quantity then has two extensions.
+    B. A state-dependent ContentBasis in route A: the layout frozen per
+       solve, the columns re-derived at each Newton iterate, and a positivity
+       safeguard on v. Medium to large, about 1 to 2 days with its tests.
+    C. Route A keeps the polynomial, and a reported check on its sign. Small,
+       but it is a slope bound again.
+    D. Route A in log N. Large: every content moment and response changes.
+  ALSO: python/meq/__init__.py's module docstring (line 26) still says the run
+  extends "by MEQ's linear map". The knee makes a temperature's map nonlinear;
+  the text is to be reworded wherever python/meq is edited.
+
+================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured
 Raised 2026-12-05 (MEASUREMENTS.md M-623), open; no test is red for it.
 ================================================================================
@@ -3372,12 +3408,13 @@ Raised 2026-11-01, when the mirror plan was retired.
      cause found, or the two shown to converge to their own answers at one
      rate.
 
-  11. THE VACUUM-MIDPLANE GAUGE'S LABEL REFUSAL HAS NO END-TO-END TEST.  The
-     driver's exit 1 on a profile set above meq::labelTolerance (1e-6 of the
-     peak) at a label is asserted only at library level, and the tolerance's
-     cost in order at the label is argued, not measured; Newton is
-     unaffected up to 1e-3 (M-281).  Closes: a driver case exiting 1 on such
-     a set, and the order measured against F at a label from 1e-6 to 1e-3.
+  11. THE VACUUM-MIDPLANE GAUGE'S LABEL REFUSAL HAS NO END-TO-END TEST.  With
+     [discretisation] CutRule = false (a rotating box under a Device), whose
+     Jacobian has no edge term for a jump of F at a label, the driver exits 1
+     on a profile set above meq::labelTolerance (1e-6 of the peak) at a label;
+     that is asserted only at library level.  On the exact cut rule nothing is
+     refused: the jump costs the order alone (CE-8).  Closes: a driver case
+     exiting 1 on such a set under CutRule = false.
 
   12. THE AXIAL CUTOFF IS REPORTED AND NOTHING WARNS ON IT.
      checkAxialCutoff() prints the current density on |z| = AxialEdge beside
@@ -3499,8 +3536,9 @@ touching numerics that decide a converged answer or the solver's robustness.
     diagnostic threshold near 5e-7.
   - src/meq/GradShafranov.hpp:7393, ExteriorSourceCheck::warningFraction
     1e-4: a warning derived from what the mode count leaves.
-  - src/meq/RotatingSource.hpp:212, labelTolerance 1e-6: a refusal threshold
-    on a label read at a fraction of the peak (M-281), two digits above the
+  - src/meq/RotatingSource.hpp, labelTolerance 1e-6: the threshold of the
+    label report, and of the vacuum-midplane refusal off the cut rule, on a
+    label read at a fraction of the peak (M-281), two digits above the
     default target.
   - src/meq/InverseBand.cpp:1336, gapFraction 0.1 and gapHold 0.25: the
     ladder's stop relative to the data's measured gap, not to a target.

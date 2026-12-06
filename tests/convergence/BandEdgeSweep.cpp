@@ -29,7 +29,7 @@
 //
 // THE BOUND: each moves by at most C r( alpha ), r the largest edge ratio the
 // run reports (band_edge_*: each n_s and |F|/R at both band edges against its
-// peak), C the measured multiple -> MEASUREMENTS.md M-570.
+// peak), C the measured multiple -> MEASUREMENTS.md M-632.
 
 #define BOOST_TEST_MODULE BandEdgeSweep
 #ifndef BOOST_TEST_DYN_LINK
@@ -215,7 +215,7 @@ namespace
 	double const bandLow = 0.15, bandHigh = 0.85;
 
 	/// C, the multiple of the edge ratio the key results may move by: the
-	/// largest over the sweep is 8.2e-3, at alpha = 123/1024 (M-570).
+	/// largest over the sweep is 7.4e-3, at alpha = 123/1024 (M-632).
 	double const bandEdgeSweepMultiple = 1.0e-2;
 	int const lineCount = 12;
 
@@ -263,7 +263,9 @@ namespace
 			o.edgeOrder = config.getSource().bandEdgeOrder.value_or( config.getDiscretisation().polynomialDegree );
 			o.smoothness = config.getSource().bandEdgeSmoothness;
 			o.intervals = config.getSource().bandEdgeIntervals;
-			all[ entry.first ] = meq::BandEdgeExtension( o, meq::bandEdgeKindOfSlot( entry.first ) )
+			o.tolerance = config.getAccuracy().bandEdge();
+			o.knee = config.getSource().bandEdgeKnee.value_or( meq::bandEdgeKneeDefault );
+			all[ entry.first ] = meq::bandEdgeExtensionOf( o, entry.first )
 			                         .table( entry.second, meq::bandEdgeSignFree( entry.first ) );
 		}
 		std::shared_ptr<meq::NormalisedSource> const made
@@ -495,22 +497,29 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 	}
 
 	// THE EXTENSION'S PARAMETERS OFF THEIR DEFAULTS, through the solve, at
-	// alpha = 82/1024: the edge order j = 3 against the default k = 2, and a
-	// C^2 join against C^1, each against the same control.
+	// alpha = 82/1024: the edge order j = 3 against the default k = 2, a C^2
+	// join against C^1, and the temperatures' knee at c = 1/4 and 3/4 against
+	// 1/2, each against the same control.
+	struct OffDefault
+	{
+		char const *keys, *prefix, *label;
+	};
+	OffDefault const offDefaults[] = { { "BandEdgeOrder = 3\n", "order3", "j = 3" },
+	                                   { "BandEdgeSmoothness = 2\n", "smooth2", "C^2" },
+	                                   { "BandEdgeKnee = 0.25\n", "knee025", "c = 0.25" },
+	                                   { "BandEdgeKnee = 0.75\n", "knee075", "c = 0.75" } };
 	std::vector<std::pair<double, std::map<std::string, double>>> offDefault;
-	for ( std::string const keys : { std::string( "BandEdgeOrder = 3\n" ), std::string( "BandEdgeSmoothness = 2\n" ) } )
+	for ( OffDefault const &off : offDefaults )
 	{
 		int const m = 82;
-		bool const order = keys.find( "Order" ) != std::string::npos;
-		Reading const band = solveAndRead( order ? "order3" : "smooth2", m/1024.0, meq::ProfileTables(),
-		                                   bandsAt( m ), radii, keys );
-		std::map<std::string, double> const d = row( order ? "j = 3" : "C^2", band, controls[ m ] );
+		Reading const band = solveAndRead( off.prefix, m/1024.0, meq::ProfileTables(), bandsAt( m ), radii, off.keys );
+		std::map<std::string, double> const d = row( off.label, band, controls[ m ] );
 		offDefault.push_back( { band.edgeRatio, d } );
 	}
 
 	/*
 	 * THE BOUND, the same in both builds: each quantity's change at most
-	 * C r + 1e-6, C the measured multiple with room (M-570) and 1e-6 two
+	 * C r + 1e-6, C the measured multiple with room (M-632) and 1e-6 two
 	 * runs' worth of MEQ's 5e-7 accuracy target for a final quantity, below
 	 * which a difference between two solves is not a claim either build
 	 * makes.
@@ -526,8 +535,8 @@ BOOST_AUTO_TEST_CASE( theKeyResultsMoveByAMeasuredMultipleOfTheEdgeRatios )
 	};
 	for ( std::size_t i = 0; i < rows.size(); ++i )
 		bounded( "alpha = " + std::to_string( steps[ i ] ) + "/1024", rows[ i ].first, rows[ i ].second );
-	bounded( "j = 3", offDefault[ 0 ].first, offDefault[ 0 ].second );
-	bounded( "C^2", offDefault[ 1 ].first, offDefault[ 1 ].second );
+	for ( std::size_t i = 0; i < offDefault.size(); ++i )
+		bounded( offDefaults[ i ].label, offDefault[ i ].first, offDefault[ i ].second );
 
 	std::map<std::string, double> byGroup;
 	for ( auto const &q : worstMultiple )
@@ -1652,4 +1661,94 @@ BOOST_AUTO_TEST_CASE( gf1ResolvesWarmInTheMidplaneGauge )
 	BOOST_TEST( state < 5.0e-7, "the warm resolve's state is " << state << " of its max from the cold run's" );
 	BOOST_TEST( labels < 5.0e-7, "a label is " << labels << " from the cold run's" );
 	BOOST_TEST( knots < 5.0e-7, "a knot is " << knots << " from the cold run's" );
+}
+
+/*
+ * MaNTA'S GF1 EDGE, WHICH THE POLYNOMIAL REFUSED, EXTENDS AND SOLVES. MaNTA's
+ * tier-0 GF1 runs handed MEQ a deuterium temperature of 8.02e-17 J at the band
+ * edge psi_N = 0.08, its slope 2.05e-15 per psi_N from a cold start and 6.6e-14
+ * warm and at GF1's own steady state: w/v = 2.05 and 66 across the gap, where
+ * the held polynomial keeps its sign only below 2. Here GF1's own tables on the
+ * band [ 0.08, 0.92 ] (their knots inside it, the ends interpolated), the
+ * deuterium temperature's inner edge replaced by MaNTA's: T + a e^( -x/l ),
+ * x = psi_N - 0.08, a and l giving the edge value and slope, with knots at
+ * l/8 .. 8 l beside the file's so the band resolves its own rise. Asserted:
+ * the polynomial refuses the band, and the run takes it through the knee,
+ * prepares, solves and writes.
+ */
+BOOST_AUTO_TEST_CASE( theGF1EdgeThePolynomialRefusedExtendsAndSolves )
+{
+	std::filesystem::create_directories( scratch );
+	{
+		std::string const config = std::string( scratch ) + "/mesh.toml";
+		std::ofstream( config ) << configText( "mesh", 0.05, false );
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + config + " > " + scratch + "/mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make GF1's mesh; see " << scratch << "/mesh.log" );
+	}
+	double const alpha = 0.08, edgeValue = 8.02e-17;
+	for ( double edgeSlope : { 2.05e-15, 6.6e-14 } )
+	{
+		meq::BandProfiles bands;
+		for ( Slot const &s : slots )
+		{
+			double const scale = s.inElectronVolts ? electronVolt : 1.0;
+			meq::SplineProfile const file( readTable( s.file ) );  // in Psi = 1 - psi_N
+			bool const steep = std::string( s.slot ) == "species.deuterium.Temperature";
+			double const t0 = scale*file( 1.0 - alpha ), d0 = -scale*file.prime( 1.0 - alpha );
+			double const a = edgeValue - t0;
+			double const length = steep ? -a/( edgeSlope - d0 ) : 1.0;
+			BOOST_TEST_REQUIRE( ( !steep || length > 0.0 ), "the edge cannot be posed as a rise from GF1's own" );
+			std::vector<double> x = { alpha, 1.0 - alpha };
+			for ( int i = 1; i < 1024; ++i )
+				if ( i/1024.0 > alpha + 1.0e-9 && i/1024.0 < 1.0 - alpha - 1.0e-9 )
+					x.push_back( i/1024.0 );
+			if ( steep )
+				for ( double f : { 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0 } )
+					x.push_back( alpha + f*length );
+			std::sort( x.begin(), x.end() );
+			meq::BandProfile b;
+			for ( double psiN : x )
+			{
+				if ( !b.x.empty() && psiN - b.x.back() < 1.0e-9 )
+					continue;
+				double value = scale*file( 1.0 - psiN ), slope = -scale*file.prime( 1.0 - psiN );
+				if ( steep )
+				{
+					double const e = std::exp( -( psiN - alpha )/length );
+					value += a*e;
+					slope -= a*e/length;
+				}
+				b.x.push_back( psiN );
+				b.value.push_back( value );
+				b.derivative.push_back( slope );
+			}
+			bands[ s.slot ] = b;
+		}
+		meq::BandProfile const &temperature = bands.at( "species.deuterium.Temperature" );
+		BOOST_TEST( std::fabs( temperature.value.front() - edgeValue ) <= 1.0e-12*edgeValue );
+		BOOST_TEST( std::fabs( temperature.derivative.front() - edgeSlope ) <= 1.0e-9*edgeSlope );
+
+		meq::BandEdgeOptions o;
+		o.alpha = alpha;
+		o.edgeOrder = 2;
+		meq::BandEdgeExtension const polynomial( o, meq::BandEdgeKind::Held, true );
+		BOOST_CHECK_THROW( polynomial.extend( temperature ), std::invalid_argument );
+
+		char prefix[ 32 ];
+		std::snprintf( prefix, sizeof prefix, "steep%.0e", edgeSlope );
+		meq::RunOptions options;
+		options.configPath = std::string( prefix ) + ".toml";
+		options.configText = configText( prefix, alpha, true );
+		options.meshReady = true;
+		options.version = "BandEdgeSweep";
+		options.bandProfiles = bands;
+		meq::Run run( options );
+		BOOST_TEST_REQUIRE( run.prepare() == 0, prefix << " did not prepare" );
+		BOOST_TEST_REQUIRE( run.solve() == 0, prefix << " did not solve" );
+		BOOST_TEST_REQUIRE( run.write() == 0, prefix << " did not write" );
+		std::printf( "  GF1 with MaNTA's deuterium edge, slope %.3g per psi_N (w/v %.3g): solved\n", edgeSlope,
+		             alpha*edgeSlope/edgeValue );
+		std::fflush( stdout );
+	}
 }

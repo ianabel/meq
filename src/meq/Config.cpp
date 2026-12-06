@@ -1002,7 +1002,7 @@ namespace meq
 		void readBandEdge( Table const & source, SourceConfig & options )
 		{
 			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-			                              "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+			                              "BandEdgeKnee", "BandEdgeWarningRatio", "MidplaneGaugeKnots",
 			                              "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
 			                              "BandEdgeOmegaOrder" };
 			if ( !options.supportIsBox() )
@@ -1039,6 +1039,13 @@ namespace meq
 			options.bandEdgeIntervals = source.getIntegerOr( "BandEdgeIntervals", options.bandEdgeIntervals );
 			if ( options.bandEdgeIntervals < 0 )
 				source.fail( "BandEdgeIntervals", "must be at least 1, or 0 to derive it" );
+			if ( source.has( "BandEdgeKnee" ) )
+			{
+				options.bandEdgeKnee = source.getFloat( "BandEdgeKnee" );
+				if ( !( *options.bandEdgeKnee > 0.0 && *options.bandEdgeKnee < 1.0 ) )
+					source.fail( "BandEdgeKnee", "must be in ( 0, 1 ): a held temperature's extension stays within "
+					             "( 1 -/+ BandEdgeKnee ) of its band edge's value, so 1 or more could take it to zero" );
+			}
 			options.midplaneGaugeKnots = source.getIntegerOr( "MidplaneGaugeKnots", options.midplaneGaugeKnots );
 			if ( options.midplaneGaugeKnots != 0 && options.midplaneGaugeKnots < 4 )
 				source.fail( "MidplaneGaugeKnots", "must be 0, which takes the default of 32, or at least 4: "
@@ -2113,7 +2120,7 @@ namespace meq
 					                            "ConfineToPlasma", "ExcludeAttributes", "PlasmaCurrent", "ProfileFile",
 					                            "axis", "SupportShape", "AxialEdge", "ThroatWarningRatio", "Gauge",
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-					                            "BandEdgeWarningRatio", "MidplaneGaugeKnots",
+					                            "BandEdgeKnee", "BandEdgeWarningRatio", "MidplaneGaugeKnots",
 					                            "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
 					                            "BandEdgeOmegaOrder", "anisotropy" } );
 					refuseReservedProfileFile( source );
