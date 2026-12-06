@@ -647,17 +647,20 @@ place of a `meq.Table` and `meq.BandExtension` as the operator.
   with the one producer of band tables. What any `α` costs is the sweep's
   measured multiple of its edge ratios, below. A band table must run from `α` to `1 − α`, to
   1e-12, or it is refused.
-* **One linear map, per quantity, per component.** The identity on the band;
-  outside it a fixed combination of the edge's value, slope and (at
+* **One map, per quantity, per component.** The identity on the band;
+  outside it a function of the edge's value, slope and (at
   `BandEdgeSmoothness = 2`) curvature, tabulated as Hermite knots
   (→ **[M-571](MEASUREMENTS.md#m-571)**). Each density vanishes at its label
   as `t^( j + 1 )`, so `F` does as `t^j`: `j` is `BandEdgeOrder`, by default
   the polynomial degree `k`, the smallest that leaves the label at
   `EDGE-NEWTON-PLAN.md` §0's design orders. Temperatures and `ω` are held,
-  flat at the label. The join is C^1 by default, a Hermite table being C^1
-  at every knot of its own; C^2 is measured against it. A density the
-  extension would take negative, or a temperature it would take through
-  zero, is refused, naming the fix. **The inputs are per species the
+  flat at the label: `ω` by a polynomial, linear in the edge data, and a
+  temperature by the knee `v + c v tanh( P/( c v ) )`, within `( 1 ∓ c ) v`
+  for any edge slope (`[source] BandEdgeKnee`, `c = 1/2`), its knots
+  following the slope (→ **[M-632](MEASUREMENTS.md#m-632)**). The join is
+  C^1 by default, a Hermite table being C^1 at every knot of its own; C^2 is
+  measured against it. A density the extension would take negative is
+  refused, naming the fix. **The inputs are per species the
   analytic Maxwellians' profiles (density, temperature, rotation drift), the
   numerical part `f_s` and the potential `φ( l )` along each line**: each
   knot carries a block of components, and the map acts on each alike, so
@@ -665,15 +668,16 @@ place of a `meq.Table` and `meq.BandExtension` as the operator.
   have their slots in `meq::bandEdgeKindOfSlot()` with no change of
   signature. The run refuses those two until a source reads them; the
   Maxwellians' profiles are what runs and what is tested.
-* **Its derivative and transpose are operators**: `derivative()` is the map
-  itself, `transpose()` its adjoint applied without forming the matrix.
+* **Its derivative and transpose are operators**: `derivative()` is the
+  map's exact linearisation at a band -- the map itself where it is linear --
+  and `transpose()` its adjoint, applied without forming the matrix.
 * **The extension is an invention, kept controllable.** Every rotating box
   solve reports each species' true-midplane density and `|F|/R` at both band
   edges against its peak along the solved midplane crossing
   (`band_edge_*`), and warns above `[source] BandEdgeWarningRatio`, default
   8e-3: the edge ratio at which GF1's key results move by MEQ's 5e-7 target
-  for a final quantity, 8.3e-3 rounded down
-  (→ **[M-570](MEASUREMENTS.md#m-570)**). MaNTA's ends at 1 to 5% of peak
+  for a final quantity, 8.1e-3 rounded down
+  (→ **[M-632](MEASUREMENTS.md#m-632)**). MaNTA's ends at 1 to 5% of peak
   sit above it. Small ratios are a requirement on MaNTA's
   boundary conditions, not something MEQ can supply.
 * **Where every density vanishes at once** — on the label, which the cut rule
@@ -693,13 +697,13 @@ place of a `meq.Table` and `meq.BandExtension` as the operator.
   `BandEdgeSweep`: on a sweep of `α` from 20/1024 to 123/1024, each against
   the case's own tables at the same `α`, the profiles at fixed radii, PY-5's
   geometry on `ψ_N ∈ [0.15, 0.85]`, the midplane field and the tube contents
-  move by at most 8.2e-3 times the edge ratio, from 2.8e-5 of it at
-  `r = 3.0e-3` (8.5e-8 at most) to 8.2e-3 at `r = 0.165`; asserted at
-  `1e-2 r + 1e-6` in both builds (→ **[M-570](MEASUREMENTS.md#m-570)**).
-  **Red in single** at `α = 20/1024`, where the bound is tightest: carbon's
-  tube content moves 3.9e-5 between two single solves, single's GF1 being
-  6.5e-6 from double's in `ψ_inner` and 5.4e-5 in the carbon density
-  (`TODO`, *Single precision at double's standard*).
+  move by at most 7.4e-3 times the edge ratio, from 2.7e-5 of it at
+  `r = 3.0e-3` (8.2e-8 at most) to 7.4e-3 at `r = 0.165`; asserted at
+  `1e-2 r + 1e-6` in both builds (→ **[M-632](MEASUREMENTS.md#m-632)**).
+  Single meets the bound at every `α`; at `α = 20/1024`, where it is
+  tightest, carbon's density at fixed radii moves 6.6e-6 against 3.1e-5,
+  single's GF1 being 6.5e-6 from double's in `ψ_inner` and 5.4e-5 in the
+  carbon density (`TODO`, *Single precision at double's standard*).
   The contraction of the loop on MEQ's extension is MaNTA's side's to
   measure (Open, 2).
 

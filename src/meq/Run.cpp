@@ -205,6 +205,7 @@ namespace
 		options.smoothness = source.bandEdgeSmoothness;
 		options.intervals = source.bandEdgeIntervals;
 		options.tolerance = config.getAccuracy().bandEdge();
+		options.knee = source.bandEdgeKnee.value_or( meq::bandEdgeKneeDefault );
 		// The held profiles' vanishing orders by slot, the electrons the
 		// negative species and every other an ion.
 		if ( source.type == meq::SourceType::Rotating )
@@ -243,9 +244,10 @@ namespace
 				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
 				           + ( kind == meq::BandEdgeKind::Vanishing
-				               ? "vanishing as t^" + std::to_string( extension.power() ) : std::string( "held" ) ) + ", "
+				               ? "vanishing as t^" + std::to_string( extension.power() )
+				               : std::string( extension.bounded() ? "held, the knee" : "held" ) ) + ", "
 				           + std::to_string( entry.second.size() ) + " knots, "
-				           + std::to_string( extension.intervals() ) + " intervals a side)";
+				           + std::to_string( extension.intervals( entry.second ) ) + " intervals a side at most)";
 			}
 			catch ( std::invalid_argument const &error )
 			{
@@ -10062,8 +10064,10 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 		if ( !sameKnots( entry.second, held->second.x ) )
 			throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + entry.first
 			                             + "\" is not on its band table's knots, width one" );
+		// The map's derivative at the band in force, on its tables' knots:
+		// a temperature's knee is not linear in the band.
 		meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( bandEdge, entry.first );
-		meq::BandProfile const extended = extension.apply( entry.second );
+		meq::BandProfile const extended = extension.derivative( held->second, entry.second );
 		meq::ProfileTable table;
 		table.abscissa = meq::ProfileAbscissa::PsiN;
 		std::vector<double> delta;

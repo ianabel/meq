@@ -155,6 +155,12 @@ namespace meq
 			BandEdgeExtension const extension = kind == BandEdgeKind::Vanishing
 				? BandEdgeExtension( edge, kind ) : bandEdgeExtensionOf( edge, "Omega" );
 			Extended &out = kind == BandEdgeKind::Vanishing ? vanishing : held;
+			// The columns below are the map's own only where it is linear:
+			// the density's and omega's polynomials, and not a temperature's
+			// knee, which never enters this basis.
+			if ( extension.bounded() )
+				throw std::logic_error( "meq::ContentBasis: the basis needs a linear band-edge map, and this "
+				                        "one is the knee" );
 			out.knots = knotsInPsi( extension.apply( unit ) );
 			out.shape = std::make_shared<SplineProfile const>( out.knots );
 			out.entryMap.assign( 2*out.knots.size(), {} );

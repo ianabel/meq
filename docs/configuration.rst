@@ -715,10 +715,25 @@ under a Solov'ev source is an unknown key, not an ignored one.
    * - ``BandEdgeIntervals``
      - 0
      - A rotating box's only: the Hermite intervals each side of the band the
-       extension is tabulated on. ``0`` derives it: one where the extension is
-       a cubic, otherwise the fewest that hold it within the accuracy target
+       extension is tabulated on. ``0`` derives it: for a density or
+       :math:`\omega`, one where the extension is a cubic, otherwise the
+       fewest equal ones that hold it within the accuracy target
        (:ref:`configuration-accuracy`, :math:`5 \times 10^{-7}` by default)
-       of the edge data, or within ``[accuracy] BandEdgeTolerance``.
+       of the edge data, or within ``[accuracy] BandEdgeTolerance``; for a
+       temperature's knee, intervals halved until each holds the knee within
+       that tolerance of the edge value, so the knots follow the edge's
+       slope. Given, equal intervals, which may not resolve a steep knee.
+   * - ``BandEdgeKnee``
+     - 0.5
+     - A rotating box's only, in :math:`(0, 1)`: the bound :math:`c` of a
+       held temperature's extension, which stays within :math:`(1 \mp c)\,v`
+       of its band-edge value :math:`v` whatever the edge's slope
+       (:ref:`configuration-band-edge`). The default lets the extension halve
+       or half again the edge temperature at most, so the Boltzmann exponents
+       beyond the band at most double; a smaller :math:`c` holds the
+       temperature closer to its edge value, a larger one follows a gentle
+       edge's slope further. The default was measured against 0.25 and 0.75 on
+       GF1 (``MEASUREMENTS.md`` M-632); measure your own case's.
    * - ``MidplaneGaugeKnots``
      - ``0``
      - A rotating box's only: the knots of the midplane crossing
@@ -1053,9 +1068,10 @@ A transport code coupled to a box mirror solves on the band
 label, with :math:`\alpha` ``[output] MirrorBandEdge``, one value both codes
 read; the box needs its source on all of :math:`[0, 1]`. From Python a profile
 can come on the band alone, as a ``meq.BandTable`` in place of a ``meq.Table``
-(the ``meq`` module's own documentation), and the run **extends it to the labels by a linear map**:
-the band's knots unchanged, and beyond each edge a fixed combination of the
-edge's value and slope (and at ``BandEdgeSmoothness = 2`` its curvature).
+(the ``meq`` module's own documentation), and the run **extends it to the labels**:
+the band's knots unchanged, and beyond each edge a function of the edge's
+value and slope (and at ``BandEdgeSmoothness = 2`` its curvature) that matches
+them at the edge.
 
 * **A density vanishes at each label** as :math:`t^{j+1}`, :math:`t` the
   fraction of the way from the label to the band edge, so :math:`F` vanishes
@@ -1063,15 +1079,32 @@ edge's value and slope (and at ``BandEdgeSmoothness = 2`` its curvature).
   degree. A density whose edge slope is too steep for its value would go
   negative in the extension and is refused, naming what would fix it.
 * **A temperature and** :math:`\omega` **are held by default**: each reaches
-  its label with zero slope and does not vanish. A temperature that would
-  change sign is refused; :math:`\omega` may. Either may vanish instead, as
-  :math:`t^{j_T}` and :math:`t^{j_\omega}`, at its own order
-  (``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``,
+  its label with zero slope and does not vanish. :math:`\omega`'s is the
+  polynomial :math:`v + P(u)`, :math:`u = t - 1`, :math:`P = w(u + u^2/2)` at
+  :math:`C^1`, :math:`w` the edge slope across the gap; its sign is a
+  direction, so it may change sign. **A temperature's is the knee**,
+
+  .. math::
+
+     T = v + c\,v \tanh\bigl(P(u)/(c\,v)\bigr), \qquad c = \texttt{BandEdgeKnee},
+
+  which matches the same edge data and stays within :math:`(1 \mp c)\,v` for
+  **any** edge slope, of either sign and any size: a steep edge, such as a
+  transport code's cold-wall temperature, is physics and is not refused.
+  Where the slope is gentle, :math:`|w| \ll c|v|`, the knee is the polynomial
+  to a relative :math:`(w/2cv)^2/3` at the label; where it is steep it turns
+  within about :math:`c|v|/|w|` of the band edge and is flat beyond. Either
+  may vanish instead, as :math:`t^{j_T}` and :math:`t^{j_\omega}`, at its own
+  order (``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``,
   ``BandEdgeOmegaOrder``), by the density's map at that power.
-* **The map is linear**, so its derivative is the map itself and its transpose
-  is exact; ``meq.BandExtension`` is the same map as an operator, with
-  ``apply``, ``derivative`` and ``transpose``, for a coupling that carries a
-  linearisation through it.
+* **The density's and** :math:`\omega` **'s maps are linear, the knee is
+  not.** ``meq.BandExtension`` is the map as an operator, with ``apply``,
+  ``derivative`` -- the map's exact linearisation at a band, the map itself
+  where it is linear -- and ``transpose``, its adjoint, for a coupling that
+  carries a linearisation through it. The knee's knots follow its band's edge
+  slope, so its tabulation is piecewise constant in the band: where a change
+  of the band moves the knots the extension steps by at most twice the
+  tolerance of the edge value, and the derivative is exact everywhere else.
 
 **Which vanishing orders survive.** Each species' Boltzmann exponent is
 :math:`A_s = (m_s \omega^2 (R^2 - R_0^2)/2 - Z_s e \phi)/T_s`, and it goes as

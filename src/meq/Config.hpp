@@ -937,8 +937,12 @@ namespace meq
 		 * smallest that leaves the label at the design orders.
 		 * `BandEdgeSmoothness`, 1 or 2, the join's C^n at the band edge.
 		 * `BandEdgeIntervals` >= 1, the Hermite intervals on each side; 0
-		 * derives it (meq::bandEdgeIntervals()). `BandEdgeWarningRatio` > 0,
-		 * the edge ratio above which the run warns; absent is
+		 * derives it (meq::bandEdgeIntervals(), and for a temperature's
+		 * knee meq::bandEdgeKneeKnots()). `BandEdgeKnee` in ( 0, 1 ), the
+		 * knee's bound c: a held temperature's extension stays within
+		 * ( 1 -/+ c ) of its band edge's value; absent is
+		 * meq::bandEdgeKneeDefault's. `BandEdgeWarningRatio` > 0, the edge
+		 * ratio above which the run warns; absent is
 		 * meq::bandEdgeWarningRatioDefault's.
 		 */
 		/// `[source.anisotropy]`; see AnisotropyConfig.
@@ -960,6 +964,7 @@ namespace meq
 		std::optional< int > bandEdgeOmegaOrder;
 		int bandEdgeSmoothness = 1;
 		int bandEdgeIntervals = 0;
+		std::optional< double > bandEdgeKnee;
 		std::optional< double > bandEdgeWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is

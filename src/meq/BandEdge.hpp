@@ -10,11 +10,12 @@
  * inner label and 1 at psi_bnd, and a box needs its source on all of
  * [ 0, 1 ]. This file is the map from the profile values and slopes MaNTA
  * hands over on the band to the Hermite knots MEQ's source reads on
- * [ 0, 1 ]: the IDENTITY ON THE BAND, and outside it a fixed combination of
- * the band edge's value and slope. **IT IS LINEAR**, so its derivative is
- * itself and its transpose is its matrix's transpose, applied here without
- * forming the matrix: that is what lets a tight coupling carry a
- * linearisation through it in both directions.
+ * [ 0, 1 ]: the IDENTITY ON THE BAND, and outside it a function of the band
+ * edge's value and slope (and at C^2 its curvature). A density's and omega's
+ * are LINEAR in those data; a temperature's, the knee below, is not, so
+ * derivative() and transpose() are the map's exact linearisation at a band,
+ * applied without forming a matrix: that is what lets a tight coupling
+ * carry a linearisation through it in both directions.
  *
  *
  * THE EXTENSION, ON ONE SIDE
@@ -30,18 +31,32 @@
  *       C^1:  f = t^p ( v + ( w - p v ) u )
  *       C^2:  f = t^p ( v + ( w - p v ) u + c2 u^2 ),
  *             c2 = ( kappa - p ( p - 1 ) v - 2 p ( w - p v ) )/2
- *   HELD (a temperature, omega):
- *       C^1:  f = v + w ( u + u^2/2 )
- *       C^2:  f = v + w ( u - u^3/3 ) + kappa ( u^2/2 + u^3/3 )
+ *   HELD, SIGN FREE (omega): f = v + P( u ), the polynomial
+ *       C^1:  P = w ( u + u^2/2 )
+ *       C^2:  P = w ( u - u^3/3 ) + kappa ( u^2/2 + u^3/3 )
+ *   HELD, SIGN KEPT (a temperature), THE KNEE:
+ *             f = v + c v tanh( P( u )/( c v ) ),  c = BandEdgeOptions::knee
  *
- * Each matches the band edge's value, slope and, at C^2, curvature. A density
- * vanishes at its label as t^( j + 1 ), so F, which carries dp/dpsi, vanishes
- * as t^j: j IS THE EDGE ORDER OF EDGE-NEWTON-PLAN.md section 0, F ~ Psi^j at
- * the label, and its derived default (meq::Run) is the polynomial degree k,
- * the smallest at which the label leaves psi_h, q_h and psi* at their design
- * orders, min( k + 1, j + 1.5 ) and min( k + 2, j + 2.5 ). A held profile
- * reaches its label with zero slope and does not vanish, as gf1.py's taper
- * leaves the temperatures and omega.
+ * Each matches the band edge's value, slope and, at C^2, curvature -- the
+ * knee too, tanh being odd, so tanh''( 0 ) = 0 -- and each held one reaches
+ * its label with zero slope, P'( -1 ) = 0. A density vanishes at its label
+ * as t^( j + 1 ), so F, which carries dp/dpsi, vanishes as t^j: j IS THE
+ * EDGE ORDER OF EDGE-NEWTON-PLAN.md section 0, F ~ Psi^j at the label, and
+ * its derived default (meq::Run) is the polynomial degree k, the smallest at
+ * which the label leaves psi_h, q_h and psi* at their design orders,
+ * min( k + 1, j + 1.5 ) and min( k + 2, j + 2.5 ). A held profile does not
+ * vanish, as gf1.py's taper leaves the temperatures and omega.
+ *
+ * THE KNEE KEEPS A TEMPERATURE WITHIN ( 1 - c ) v AND ( 1 + c ) v FOR ANY
+ * EDGE SLOPE, of either sign and any size, so no slope is refused: the
+ * polynomial alone keeps its sign only while w < 2 v at C^1, and a steep
+ * edge is physics (MaNTA's Dirichlet wall temperature), not an error. It is
+ * smooth in ( v, w, kappa ) wherever v is not zero, through w = 0, and where
+ * |P| << c |v| it is the polynomial, f = v + P - P^3/( 3 c^2 v^2 ) + ...;
+ * where |w| >> c |v| it turns within about c |v|/|w| of the band edge and is
+ * flat at v -/+ c |v| beyond. omega keeps the polynomial: its sign is a
+ * direction, its edge value may be zero, where a bound relative to v would
+ * be a step, and route A's ContentBasis needs its map linear.
  *
  * C^1 IS THE DEFAULT because a Hermite table, which is what MaNTA's values
  * and slopes are, is C^1 at every one of its own knots, so C^2 at the band
@@ -49,15 +64,28 @@
  * offered: every table becomes a C^1 SplineProfile, so a kink at the edge
  * would be smoothed over an interval and not be what was asked for.
  *
- * THE EXTENSION IS TABULATED, as Hermite knots at `intervals` equal steps in
- * t, because every table becomes a SplineProfile (meq::profileFromTable()). A
- * profile of degree three or less is reproduced exactly on one interval; the
- * derived count otherwise is the fewest equal intervals whose cubic holds each
- * shape function within bandEdgeTolerance, measured. Where a density
- * vanishes as t^p with p >= 3 the first knot off the label carries the slope
- * 3 f/( t D ), so the cubic from the label's double zero is f( t_1 ) tau^3
- * and cannot go negative, as the polynomial's own Hermite cubic there can
- * (t^p's is h^p tau^2 ( ( 3 - p ) + ( p - 2 ) tau )).
+ * THE EXTENSION IS TABULATED as Hermite knots in t, because every table
+ * becomes a SplineProfile (meq::profileFromTable()). The linear shapes sit
+ * at `intervals` equal steps: a profile of degree three or less is
+ * reproduced exactly on one interval, and the derived count otherwise is the
+ * fewest equal intervals whose cubic holds each shape function within
+ * bandEdgeTolerance, measured. Where a density vanishes as t^p with p >= 3
+ * the first knot off the label carries the slope 3 f/( t D ), so the cubic
+ * from the label's double zero is f( t_1 ) tau^3 and cannot go negative, as
+ * the polynomial's own Hermite cubic there can (t^p's is
+ * h^p tau^2 ( ( 3 - p ) + ( p - 2 ) tau )).
+ *
+ * THE KNEE'S KNOTS FOLLOW ITS DATA, since its scale, c |v|/|w| in t, does:
+ * dyadic intervals in t, each halved until its cubic holds the knee within
+ * the tolerance of |v| on bandEdgeSamples points, and while those points
+ * are too far apart in tanh's argument to see a turn it could hide
+ * (bandEdgeKneeKnots()). So the layout is piecewise constant in the data:
+ * derivative() and transpose() hold it at their `band`'s, and are the exact
+ * derivative of apply() wherever a small change of the band leaves the
+ * layout where it is, which is everywhere but where an interval's measured
+ * error crosses the tolerance; there apply() steps by at most twice the
+ * tolerance of |v|. A run's tables in force and their linearisation share
+ * one layout, the one their band makes.
  *
  * THE EXTENSION IS AN INVENTION. Small edge ratios, n_s( alpha )/n_s,peak and
  * F( alpha )/F_peak, are a requirement on MaNTA's boundary conditions;
@@ -125,8 +153,9 @@ namespace meq
 	BandEdgeKind bandEdgeKindOfSlot( std::string const &slot, BandEdgeOptions const &options );
 
 	/// Whether a slot's held profile may change sign through the extension:
-	/// "Omega", whose sign is a direction. Every other held
-	/// profile keeps its band edge's sign, and a vanishing one stays
+	/// "Omega", whose sign is a direction, and which keeps the linear
+	/// polynomial. Every other held profile takes the knee, which keeps its
+	/// band edge's sign whatever the slope, and a vanishing one stays
 	/// non-negative (BandEdgeExtension::extend()).
 	bool bandEdgeSignFree( std::string const &slot );
 
@@ -134,11 +163,29 @@ namespace meq
 	/// density, temperature and rotation, and not yet f_s.
 	bool bandEdgeSlotIsRead( std::string const &slot );
 
-	/// How closely the tabulated extension reproduces its polynomial, against
-	/// |v| + |w|, when the interval count is derived: the accuracy target
-	/// (`[accuracy] Target`), which is this value at its default. A run's own
-	/// is BandEdgeOptions::tolerance.
+	/// How closely the tabulated extension reproduces its closed form, where
+	/// its knots are derived: a polynomial against |v| + |w|, the knee
+	/// against |v|. The accuracy target (`[accuracy] Target`), which is this
+	/// value at its default. A run's own is BandEdgeOptions::tolerance.
 	inline constexpr double bandEdgeTolerance = defaultAccuracyTarget;
+
+	/// The points an interval at which a derived layout measures its cubic
+	/// against the closed form.
+	inline constexpr int bandEdgeSamples = 64;
+
+	/**
+	 * THE KNEE'S BOUND, c, absent `[source] BandEdgeKnee`: a held
+	 * temperature's extension stays within ( 1 - c ) v and ( 1 + c ) v of its
+	 * band edge's value v, whatever the edge's slope. One half, so the
+	 * extension can at most halve or half again the edge temperature: what it
+	 * may do to the Boltzmann exponents m omega^2 R^2/( 2 T ) beyond the band
+	 * is at most to double them, the Mach number by sqrt( 2 ), and a
+	 * temperature MaNTA hands over at a cold wall cannot be taken towards
+	 * zero, which MaNTA cannot take at a label. A gentle edge reads the
+	 * polynomial's drop to a relative ( w/( 2 c v ) )^2/3 at the label at C^1,
+	 * 1% at w = 0.17 v. Measured on GF1 against c = 1/4 and 3/4 in M-632.
+	 */
+	inline constexpr double bandEdgeKneeDefault = 0.5;
 
 	/// How far a band's first and last knots may sit from alpha and
 	/// 1 - alpha: a front end computes psi_N = alpha + ( 1 - 2 alpha ) x in
@@ -176,8 +223,8 @@ namespace meq
 	/// scaled by `[accuracy] Target`: a modelling warning about the extension,
 	/// whose own key is `[source] BandEdgeWarningRatio`. On GF1 the key
 	/// results -- the profiles at fixed radii, PY-5's geometry, the midplane field and the tube contents -- move by
-	/// MEQ's 5e-7 target for a final quantity at an edge ratio of 8.3e-3
-	/// (MEASUREMENTS.md M-570), rounded down here.
+	/// MEQ's 5e-7 target for a final quantity at an edge ratio of 8.1e-3
+	/// (MEASUREMENTS.md M-632), rounded down here.
 	inline constexpr double bandEdgeWarningRatioDefault = 8.0e-3;
 
 	/// The extension's parameters. `alpha` and `edgeOrder` have no default
@@ -193,9 +240,13 @@ namespace meq
 		/// Hermite intervals on each side, >= 1; 0 derives it
 		/// (bandEdgeIntervals()).
 		int intervals = 0;
-		/// The derived interval count's tolerance, against |v| + |w|: zero
-		/// takes bandEdgeTolerance, the accuracy target at its default.
+		/// The derived layout's tolerance, against |v| + |w| for a
+		/// polynomial and |v| for the knee: zero takes bandEdgeTolerance,
+		/// the accuracy target at its default.
 		double tolerance = 0.0;
+		/// The knee's bound c, in ( 0, 1 ): a held temperature stays within
+		/// ( 1 -/+ c ) v of its band edge's value (bandEdgeKneeDefault).
+		double knee = bandEdgeKneeDefault;
 		/**
 		 * THE HELD QUANTITIES' VANISHING ORDERS, by slot: a temperature
 		 * ("species.<Name>.Temperature") or omega ("Omega") named here with
@@ -220,51 +271,85 @@ namespace meq
 	int bandEdgeIntervals( BandEdgeKind kind, int edgeOrder, int smoothness,
 	                       double tolerance = bandEdgeTolerance );
 
+	/**
+	 * THE KNEE'S LAYOUT for one side: the knots in t from the label, t = 0
+	 * first, ascending and short of the band edge at t = 1, for the edge data
+	 * of each component, @a v (non-zero), @a w = D f' and @a kappa = D^2 f''
+	 * (zeros at C^1). Dyadic intervals, each halved until its Hermite cubic,
+	 * from the knee's own values and slopes at its ends, holds the knee within
+	 * @a tolerance |v| at bandEdgeSamples + 1 points and in every component,
+	 * and while the argument z = P/( c v ) may change by more than one
+	 * between two of those points in an interval where |z| comes within
+	 * that of the saturation z_s = log( 2 c/tolerance )/2, beyond which the
+	 * knee is flat within the tolerance. A pass over the intervals runs on
+	 * OpenMP, each interval's decision its own, so the layout does not depend
+	 * on the thread count.
+	 * @throws std::invalid_argument for a zero or non-finite v, a knee
+	 *         outside ( 0, 1 ), a non-positive tolerance, or a knee narrower
+	 *         than an interval of 1024 epsilon of the gap.
+	 */
+	std::vector<double> bandEdgeKneeKnots( std::vector<double> const &v, std::vector<double> const &w,
+	                                       std::vector<double> const &kappa, int smoothness, double knee,
+	                                       double tolerance = bandEdgeTolerance );
+
 	class BandEdgeExtension
 	{
 		public:
+			/// A HELD profile takes the knee unless @a signFree, when it keeps
+			/// the polynomial (omega's); @a signFree means nothing to a
+			/// vanishing one.
 			/// @throws std::invalid_argument for alpha outside ( 0, 1/2 ), a
 			///         negative edge order, a smoothness other than 1 or 2,
-			///         or a negative interval count.
-			BandEdgeExtension( BandEdgeOptions const &options, BandEdgeKind kind );
+			///         a negative interval count, or a knee outside ( 0, 1 ).
+			BandEdgeExtension( BandEdgeOptions const &options, BandEdgeKind kind, bool signFree = false );
 
 			BandEdgeOptions const &options() const { return given; }
 			BandEdgeKind kind() const { return profileKind; }
-			/// The interval count in force, derived or given.
+			/// Whether this is the knee, the one map not linear in the band.
+			bool bounded() const { return knee; }
+			/// The interval count a side where it does not depend on the
+			/// band, derived or given; 0 for the knee's derived layout, whose
+			/// count intervals( band ) gives.
 			int intervals() const { return steps; }
+			/// The larger of the two sides' interval counts at @a band.
+			int intervals( BandProfile const &band ) const;
 
 			/**
 			 * THE MAP: @a band, whose first knot is alpha and last 1 - alpha to
 			 * bandEdgeAbscissaTolerance, as knots on [ 0, 1 ]: `intervals()`
 			 * knots from each label up to the band, then the band's own,
 			 * unchanged. Each side reads the band's edge knot, and at C^2 its
-			 * neighbour too. Linear in the band's values and derivatives, so it is
-			 * also the derivative's action (derivative()).
-			 * @throws std::invalid_argument as BandProfile::check(), or for
-			 *         ends away from alpha and 1 - alpha, naming both.
+			 * neighbour too. Linear in the band's values and derivatives but
+			 * for the knee (bounded()).
+			 * @throws std::invalid_argument as BandProfile::check(), for ends
+			 *         away from alpha and 1 - alpha, naming both, or, for the
+			 *         knee, as bandEdgeKneeKnots() does, a zero edge value
+			 *         among them.
 			 */
 			BandProfile apply( BandProfile const &band ) const;
 
 			/**
-			 * apply() with the profile's sign checked first, on the knots the
-			 * source will read: a VANISHING profile must be non-negative and a
-			 * HELD one must keep its band edge's sign, through every extended
-			 * interval's cubic. omega is held and may change sign
-			 * (@a signFree): its sign is a direction, not a positivity.
+			 * apply() with the profile's sign checked, on the knots the source
+			 * will read: a VANISHING profile must be non-negative and a HELD
+			 * one must keep its band edge's sign, through every extended
+			 * interval's cubic -- which the knee does by construction, for
+			 * any slope. omega is held and may change sign (@a signFree): its
+			 * sign is a direction, not a positivity.
 			 * @throws std::invalid_argument naming the side, the component and
 			 *         the edge's value and slope, and what would fix it.
 			 */
 			BandProfile extend( BandProfile const &band, bool signFree = false ) const;
 
-			/// The derivative of apply() at @a band in @a direction: apply(
-			/// direction ), the map being linear. @a band fixes the knots and
-			/// must share @a direction's.
+			/// The derivative of apply() at @a band in @a direction, on apply(
+			/// band )'s knots: apply( direction ) where the map is linear, and
+			/// the knee's exact Jacobian at @a band, its layout held, where it
+			/// is not. @a direction must be on @a band's knots.
 			BandProfile derivative( BandProfile const &band, BandProfile const &direction ) const;
 
 			/**
 			 * THE TRANSPOSE: for @a cotangent on apply( band )'s knots, the
-			 * cotangent on @a band's, so that
-			 * < cotangent, apply( u ) > = < transpose( band, cotangent ), u >
+			 * cotangent on @a band's, derivative()'s adjoint at @a band, so that
+			 * < cotangent, derivative( band, u ) > = < transpose( band, cotangent ), u >
 			 * with < , > the sum over knots and components of value times
 			 * value plus derivative times derivative.
 			 */
@@ -277,10 +362,20 @@ namespace meq
 			int power() const { return profileKind == BandEdgeKind::Vanishing ? given.edgeOrder + 1 : 0; }
 
 		private:
+			struct SideKnots;
 			void checkEnds( BandProfile const &band, char const *who ) const;
+			/// One side's knots off the band at @a band: their t, and for each
+			/// component the value and slope in t and their derivatives in
+			/// ( v, w, kappa ).
+			SideKnots sideKnots( BandProfile const &band, int side ) const;
+			/// The map's derivative at @a band applied to @a direction, which
+			/// is @a band itself for apply().
+			BandProfile map( BandProfile const &band, BandProfile const &direction, bool image,
+			                 std::size_t *innerCount = nullptr, std::size_t *outerCount = nullptr ) const;
 
 			BandEdgeOptions given;
 			BandEdgeKind profileKind;
+			bool knee;
 			int steps;
 			/// Knot i, t = i/n: its value and its slope in t from v, w and
 			/// kappa, row-major, six to a knot.

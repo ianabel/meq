@@ -25161,8 +25161,9 @@ counts. Double.
 | 3 | 37 | 2.2e-7 | 49 | 1.8e-7 |
 | 4 | 49 | 2.0e-7 | 60 | 1.8e-7 |
 
-A held profile (a temperature, omega) is a quadratic at C^1 and a cubic at
-C^2: one interval, 3.9e-16 and 1.1e-15. From `j = 2` the first knot off the
+Omega's held polynomial is a quadratic at C^1 and a cubic at C^2: one
+interval, 3.9e-16 and 1.1e-15. A temperature's is the knee, whose layout is
+derived from its edge data (M-632). From `j = 2` the first knot off the
 label carries the slope `3 f/( t D )`, which keeps the cubic from the label's
 double zero non-negative where `t^p`'s own Hermite cubic,
 `h^p tau^2 ( ( 3 - p ) + ( p - 2 ) tau )`, is not; at `j = 1`, C^2 (`p = 2`,
@@ -29388,3 +29389,117 @@ element: nq·np + nq·nt + 2·np·nt + nt² doubles, which is 1.0, 3.0, 6.6 and
   device run takes.
 - **Setup + solve only.** `postProcess()` is outside the timing, and the
   cache does not reach it.
+
+### M-632
+
+**THE KNEE FOR A HELD TEMPERATURE. THE TEMPERATURE STAYS WITHIN
+( 1 ∓ c ) v FOR ANY EDGE SLOPE. ITS DERIVATIVE IS EXACT TO ROUND-OFF. ITS
+LAYOUT HOLDS 5e-7 OF |v| IN AT MOST 49 INTERVALS A SIDE UP TO w/v = 1e3. ON
+GF1 IT MOVES THE KEY RESULTS WITHIN M-570's BOUND, AND THE WARNING RATIO
+STAYS AT 8e-3. GF1 WITH MaNTA's STEEP DEUTERIUM EDGES, WHICH THE POLYNOMIAL
+REFUSED, NOW SOLVES.** This is `feature/band-edge-knee` on `main` `8ae0bad`.
+
+**The shape.** A held temperature extends as
+`T = v + c v tanh( P/( c v ) )`, where `P` is the held polynomial
+`w( u + u²/2 )` (C^1) or `w( u − u³/3 ) + κ( u²/2 + u³/3 )` (C^2). `tanh`
+is odd, so the knee matches the band edge's value, slope and curvature, and
+it is flat at the label. `c = [source] BandEdgeKnee`, by default 1/2. Omega
+keeps the polynomial: its sign is a direction, its edge value may be zero,
+and route A's basis needs it linear. A density keeps its polynomial too
+(`TODO`, *A density's band-edge extension keeps no sign*).
+
+**The layout and the derivative** (`BandEdgeTests`, double; single passes
+the same cases). Each side is bisected in `t` until every interval's Hermite
+cubic holds the knee within `tol |v|` on 65 samples. The table below gives
+each side's count at the default `tol` = 5e-7, and the central difference
+of `apply()` against `derivative()`. The difference is taken at `h`, then at
+`h/10`, where `h` is shrunk until the layout holds across the step:
+
+| `w/v` | intervals C^1 | intervals C^2 | `h` | miss at `h` | miss at `h/10` | scale |
+|---|---|---|---|---|---|---|
+| ±1e3 | 49 | 49 | 5.0e-7 | 3e-23 to 5e-23 | 3e-22 to 4e-22 | 8.0e-14 |
+| ±66 | 42 | 42 | 7.5e-6 | 2e-25 to 4e-24 | 1e-24 to 2e-24 | 5.3e-15 |
+| ±2.05 | 32 | 33 to 34 | 2.0e-4 | 1e-24 to 5e-22 | 1e-26 to 5e-24 | 1.8e-16 to 3.4e-16 |
+| ±1 | 20 | 22 | 3.3e-4 | 8e-24 to 1e-20 | 8e-26 to 1e-22 | 1.9e-16 to 2.9e-16 |
+| 0, ±1e-3 | 1 | 5 | 2.5e-4 to 1e-3 | 1e-25 to 3e-21 | 1e-27 to 3e-23 | 2.4e-16 |
+
+The miss falls as `h²` where the difference's truncation leads. At
+`w/v = ±1e3` and ±66 it reaches the round-off of the scale.
+`transpose()` passes the dot-product test against `derivative()`. Over
+`w/v` from −1e3 to 1e3, the most intervals a side are:
+
+* 41 (`c` = 0.2), 49 (0.5) and 49 (0.9) at `tol` = 5e-7;
+* 72, 88 and 92 to 97 at `tol/16`.
+
+**GF1 with MaNTA's steep edges.** The deuterium temperature's edge at
+`α = 0.08` is set to `v` = 8.02e-17 J, with slopes 2.05e-15 and 6.6e-14 per
+`ψ_N` (`w/v` = 2.04 and 65.8). The polynomial refuses both. At `w/v` = 2.04
+it would reach `v( 1 − w/( 2v ) )` = −0.02 `v` at the label. The knee
+tabulates 32 and 42 intervals a side, and reads 0.5165 `v` and 0.5 `v` at
+the label: the closed form `1 − c tanh( w/( 2 c v ) )` is 0.51647 and
+0.50000. `BandEdgeSweep`'s `theGF1EdgeThePolynomialRefusedExtendsAndSolves`
+solves both through `meq::Run`, each in 7 Newton steps (GF1's own count),
+and writes them.
+
+**The sweep, one change.** This is M-570's case and columns, re-run on
+`8ae0bad` with the polynomial (`main`) and on the branch with the knee, in
+the same session and with the same build settings. Double. The only
+difference is a temperature's extension. Each cell is the group's largest
+change against its control, relative to the control's largest value:
+
+| `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
+|---|---|---|---|---|---|---|
+| 20/1024 | 3.04e-03 | 8.0e-8 → 8.2e-8 | 2.5e-8 → 2.5e-8 | 2.2e-8 → 2.2e-8 | 6.5e-8 → 6.8e-8 | 2.6e-5 → 2.7e-5 |
+| 41/1024 | 2.26e-02 | 2.9e-6 → 3.1e-6 | 2.6e-7 → 2.6e-7 | 1.7e-7 → 1.9e-7 | 3.0e-6 → 3.2e-6 | 1.3e-4 → 1.4e-4 |
+| 61/1024 | 5.97e-02 | 1.6e-5 → 1.7e-5 | 1.8e-6 → 2.1e-6 | 1.4e-6 → 1.7e-6 | 5.6e-6 → 5.8e-6 | 2.6e-4 → 2.8e-4 |
+| 82/1024 | 1.04e-01 | 1.4e-5 → 1.4e-5 | 3.6e-6 → 5.6e-6 | 2.3e-6 → 4.0e-6 | 9.5e-6 → 1.8e-5 | 1.4e-4 → 1.7e-4 |
+| 102/1024 | 1.35e-01 | 3.9e-5 → 5.9e-5 | 1.2e-4 → 1.1e-4 | 1.1e-4 → 9.9e-5 | 1.4e-4 → 7.9e-5 | 1.1e-3 → 8.3e-4 |
+| 123/1024 | 1.65e-01 | 6.0e-4 → 4.7e-4 | 5.4e-4 → 5.2e-4 | 5.2e-4 → 4.9e-4 | 1.6e-3 → 1.2e-3 | 9.6e-3 → 7.4e-3 |
+| 82/1024, `j = 3` | 1.04e-01 | 2.4e-4 → 2.5e-4 | 7.3e-5 → 7.1e-5 | 6.3e-5 → 6.1e-5 | 1.4e-4 → 1.5e-4 | 2.4e-3 → 2.4e-3 |
+| 82/1024, C^2 | 1.04e-01 | 4.8e-5 → 4.6e-5 | 1.1e-5 → 1.4e-5 | 9.1e-6 → 1.2e-5 | 1.8e-5 → 1.8e-5 | 4.6e-4 → 4.4e-4 |
+| 82/1024, `c` = 0.25 | 1.04e-01 | 1.2e-5 | 1.1e-5 | 9.6e-6 | 4.8e-5 | 4.6e-4 |
+| 82/1024, `c` = 0.75 | 1.04e-01 | 1.4e-5 | 4.5e-6 | 2.7e-6 | 1.1e-5 | 1.3e-4 |
+
+The knee moves the rows by a few percent at `r` ≤ 0.06. At 82/1024 it
+roughly doubles the geometry, field and content changes: carbon's content
+moves 1.8e-5 instead of 9.5e-6. It lowers the two largest rows. `main`
+re-run differs from M-570's own figures in places, for example geometry
+3.6e-6 at 82/1024 against M-570's 8.9e-6. Those differences come from the
+solver's changes since M-570, not from the extension, which is why this
+comparison is drawn against `main` re-run.
+
+At 82/1024, the polynomial is the knee's limit as `c` grows. Against it,
+the largest change goes from 1.4e-5 (`c` = 0.75) to 1.8e-5 (`c` = 1/2) to
+4.8e-5 (`c` = 1/4). The whole spread is 4.6e-4 `r` or less, inside the
+sweep's bound.
+
+The bound `1e-2 r + 1e-6` holds at every row. The largest multiple, 7.4e-3,
+is carbon's content at 123/1024 (M-570 read 9.5e-3; `main` re-run reads
+9.6e-3). The largest change reaches 5e-7 at `r` = 8.1e-3, interpolated in
+`log r` between the two smallest rows as in M-570 (`main` re-run: 8.4e-3).
+So `meq::bandEdgeWarningRatioDefault` stays at 8e-3.
+
+**In single** every row is within the bound. At 20/1024 carbon's density
+at fixed radii moves 6.6e-6 against `1e-2 r + 1e-6` = 3.1e-5. Its content
+moves 1.6e-6. The largest multiple is 7.4e-3, at 123/1024, which is
+double's to two figures. `gf1ResolvesWarmInTheMidplaneGauge` is red in single, 2.78e-6
+warm against cold. `main` at `8ae0bad` reads the same 2.7776e-6, so it is
+not the knee (`TODO`, the session's single precision).
+
+**Why c = 1/2.** The bound is physical rather than a fit. At `c` = 1/2 an
+extension can at most halve the edge temperature or raise it by half. The
+Boltzmann exponents `m ω² R²/( 2T )` beyond the band can therefore at most
+double, and the Mach number grow by `√2`. A temperature handed over at a
+cold wall cannot be driven towards zero at the label. A gentle edge reads
+the polynomial to a relative `( w/( 2 c v ) )²/3` at the label, which is 1%
+at `w/v` = 0.17. The sweep above prices the choice on GF1 between `c` = 1/4
+and 3/4.
+
+**What this does not cover.** It does not cover the knee in route A
+(MC-7): ContentBasis refuses a bounded map, and route A takes no
+temperature through it. It does not cover a steep edge on the other
+species, or on several species at once. It does not cover a steep
+temperature edge on a mesh finer than GF1's coarsest. It does not cover the
+coupled loop's contraction with the knee in it, which is MaNTA's side to
+measure. The sweep is a single case; the warning ratio is GF1's, not a
+general law.
