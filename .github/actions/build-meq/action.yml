@@ -30,7 +30,9 @@ runs:
           python3-dev python3-numpy python3-netcdf4 python3-pytest python3-gmsh
         lscpu | grep -E '^(Model name|CPU\(s\))'
         grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd' '
-        dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev libboost-dev libsuitesparse-dev python3-numpy python3-gmsh libopenblas0 2>/dev/null || true
+        dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev libsuitesparse-dev python3-numpy python3-gmsh libopenblas0 2>/dev/null || true
+        grep -rh -i variant /etc/apt/apt.conf.d/ || true
+        apt-cache policy libc6 | head -8
 
     - name: Restore the dependency prefix
       uses: actions/cache/restore@v4

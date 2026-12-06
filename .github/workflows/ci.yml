@@ -100,7 +100,9 @@ jobs:
             cmake g++ libboost-test-dev libeigen3-dev clang-tidy libomp-dev
           lscpu | grep -E '^(Model name|CPU\(s\))'
           grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd' '
-          dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev libboost-dev
+          dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev || true
+          grep -rh -i variant /etc/apt/apt.conf.d/ || true
+          apt-cache policy libc6 | head -8
 
       - name: Configure
         # MFEM_DIR is pointed at nothing on purpose. The default is a sibling
@@ -128,10 +130,12 @@ jobs:
           submodules: recursive
 
       - name: Install dependencies
+        # libomp-dev for clang-tidy, which the image carries, so the naming
+        # tests are registered here too.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake g++ libboost-test-dev libeigen3-dev
+            cmake g++ libboost-test-dev libeigen3-dev libomp-dev
           pipx install gcovr
 
       - name: Configure with instrumentation
@@ -358,3 +362,49 @@ jobs:
             builds/double/ctest-*.log
             builds/double/Testing/Temporary/LastTest*.log
           if-no-files-found: warn
+
+  # TEMPORARY, removed before merge: which runner difference moves the tests
+  # that are red on the runner and green on the development machine. Each
+  # variant changes one thing against the baseline.
+  diagnose:
+    name: diagnose (${{ matrix.variant }})
+    needs: dependencies
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ baseline, mkl-cbwr-avx2, apt-base-amd64 ]
+    env:
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          submodules: recursive
+
+      - name: Read the pins
+        run: |
+          grep -E '^[A-Z_]+=' source/tools/ci/dependencies.env >> "$GITHUB_ENV"
+          echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
+
+      - name: Packages for plain amd64, not amd64v3
+        if: matrix.variant == 'apt-base-amd64'
+        run: |
+          grep -rl -i 'variant' /etc/apt/apt.conf.d/ | xargs -r sudo rm -f
+          echo 'APT::Architecture-Variants "amd64";' | sudo tee /etc/apt/apt.conf.d/99-base-variant
+          sudo apt-get update
+          apt-cache policy libc6 | head -8
+          sudo apt-get install -y --reinstall --allow-downgrades libc6 libstdc++6 libgcc-s1 libgomp1
+          apt-cache policy libc6 | head -8
+
+      - uses: ./source/.github/actions/build-meq
+
+      - name: The runner-only reds
+        run: |
+          if [ "${{ matrix.variant }}" = mkl-cbwr-avx2 ]; then export MKL_CBWR=AVX2; fi
+          ctest --test-dir builds/double -j2 --timeout 1800 --output-on-failure \
+            -R '^(CutRuleTests|CutRouteTests|CutRouteTests_debug|SourceViewTests|WarmStartTests|LinearisedSolve|MirrorFamilyTangent|InverseSolve|PythonDriverParity|PythonProfiles)$' \
+            | tee ctest.txt || true
+          grep -E 'Test +#[0-9]+:' ctest.txt >> "$GITHUB_STEP_SUMMARY"
