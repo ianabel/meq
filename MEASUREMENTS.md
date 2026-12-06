@@ -28718,6 +28718,83 @@ the fit. CHEASE's `psi_ax` is the amplitude closure's `sqrt( A0 A_C )`, with
 - The CHEASE runs at 1e-12 and 1e-14 ran concurrently, so their CPU times
   are not quoted.
 
+### M-623
+
+**ON THE SHIPPED MACHINES THE ERROR IN `ψ_ax` IS THE LOCATED AXIS'S LABEL,
+`ψ_h` AT THE ZERO OF `q_h`, AND IT IS `k+1` AND IRREGULAR. READ FROM `ψ*` IN
+THE LABEL'S OWN ELEMENT, `ψ_ax` CONVERGES AT `k+2`.** Double, a build of
+`bca0dd9` with the located axis under `LabelReading::PostProcessed`;
+`examples/fixed-*.toml` as shipped with `PolynomialDegree` and
+`RefinementLevels` edited (`race_desc.meq_config()`), OMP = MKL = 8.
+Relative error in `psi_ax` against MEQ at k = 5, level 3 on the same file:
+6.354531983544490e-02, 4.778913877018954e-02 and 1.755694539050589e-02
+(level 2 is within 4.1e-13, 1.2e-13 and 4.8e-12 of each). *Before* is
+`LabelReading::Potential`, which the driver runs; *after* is
+`LabelReading::PostProcessed`, set on the driver's solver after
+`setSource()` for these runs. Before matches the installed `2bec2dd` binary
+to every digit on `fixed-h-circular` k = 2, levels 0 to 3.
+
+| case | k | label | level 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|---|---|
+| `fixed-h-circular` | 1 | before | +7.13e-04 | −2.86e-04 | −2.80e-05 | −1.93e-05 | |
+| `fixed-h-circular` | 1 | after | +1.38e-04 | +1.95e-05 | +1.99e-06 | +2.57e-07 | |
+| `fixed-h-circular` | 2 | before | −8.00e-05 | +7.35e-06 | +4.88e-07 | +4.17e-07 | +2.90e-08 |
+| `fixed-h-circular` | 2 | after | −2.04e-05 | −9.57e-07 | −6.24e-08 | −3.74e-09 | −2.20e-10 |
+| `fixed-a-testtokamak` | 1 | before | −1.96e-04 | −3.53e-05 | −2.88e-06 | +1.01e-06 | −9.74e-08 |
+| `fixed-a-testtokamak` | 1 | after | +1.47e-05 | +6.32e-07 | +2.07e-09 | −5.81e-09 | −9.92e-10 |
+| `fixed-a-testtokamak` | 2 | before | −2.92e-06 | −1.38e-07 | −6.25e-09 | −3.15e-09 | |
+| `fixed-a-testtokamak` | 2 | after | −6.42e-06 | −4.70e-07 | −2.77e-08 | −1.71e-09 | |
+| `fixed-d-tcv` | 1 | before | +2.63e-04 | +3.39e-05 | +2.04e-06 | +1.42e-06 | +2.69e-07 |
+| `fixed-d-tcv` | 1 | after | +1.98e-04 | +3.25e-05 | +3.07e-06 | +3.31e-07 | +3.81e-08 |
+| `fixed-d-tcv` | 2 | before | −3.59e-05 | −4.59e-06 | −2.63e-07 | −1.89e-08 | |
+| `fixed-d-tcv` | 2 | after | −3.33e-05 | −4.65e-06 | −2.59e-07 | −1.47e-08 | |
+
+- **After, the rates are `k+2`.** `fixed-h-circular` k = 2 reads 4.4, 3.9,
+  4.1, 4.1; k = 1 reads 2.8, 3.3, 3.0. `fixed-d-tcv` k = 1 reads 2.6, 3.4,
+  3.2, 3.1. `fixed-a-testtokamak` k = 1 changes sign between levels 2 and 3;
+  from level 1 to 4 it reads 3.1 a level.
+- **Before, the stalls are lulls in an irregular sequence, not floors.**
+  `fixed-h-circular` k = 2 goes from 4.17e-07 at level 3 to 2.90e-08 at
+  level 4, and `fixed-d-tcv` k = 1 from 1.42e-06 to 2.69e-07.
+- **The error follows the label.** On `fixed-h-circular` k = 2, before,
+  `(ψ* − ψ_h)` at the label's point is 1.249e-06, 8.275e-08, 6.328e-08 on
+  levels 1 to 3, and the error in `psi_ax` is −0.374, −0.375 and −0.419
+  times it.
+- **The whole `ψ*` moves with it.** Relative L2 of `ψ*` on the 65² output
+  grid, inside and not extrapolated (2,979 to 3,140 nodes), against k = 5
+  level 2, `fixed-h-circular`:
+
+  | k | label | level 0 | 1 | 2 | 3 |
+  |---|---|---|---|---|---|
+  | 1 | before | 1.98e-03 | 1.03e-03 | 1.02e-04 | 6.52e-05 |
+  | 1 | after | 1.23e-04 | 2.70e-05 | 4.14e-06 | 4.75e-07 |
+  | 2 | before | 2.40e-04 | 2.59e-05 | 1.72e-06 | 1.39e-06 |
+  | 2 | after | 6.13e-05 | 2.87e-06 | 1.85e-07 | 1.13e-08 |
+
+- **The correction is read in the label's element.** Read instead in the
+  element `locateReferencePoint()` finds at the located point,
+  `fixed-h-circular` k = 1 reads +1.38e-04, −1.24e-04, −7.12e-06,
+  −8.38e-06: at level 3 the label sits 1.30e-06 above `ψ*` at the axis, the
+  two elements' `ψ_h` differing there. k = 2 moves by under 1e-15.
+  `AnisotropicConvergence`'s analytic fixture reads `ψ*` at 0.18, 5.9, −1.6
+  for k = 1 under the same mistake.
+- **Passes and cost.** 2 to 5 passes; 1 at k = 5, whose first correction is
+  under the tolerance. Wall time after/before on seven pairs run back to
+  back at levels 3 and 4: 1.8× to 3.5×, on a shared machine.
+
+**On the analytic fixture**, M-330's problem with `ψ_ax` at the located
+axis: `ψ*` at `k+2` for k = 1, 2, 3, `|ψ_ax − 1|` at n = 32 reading
+3.19e-06, 7.38e-09 and 3.93e-10, in 2 to 6 passes. Without the correction
+on the located value it reads M-330's 0.63 at k = 1.
+
+**Suites:** `AnisotropicConvergence` green, with
+`theLocatedAxisLabelReadFromPsiStarGivesPsiStarItsOrder` and
+`theLocatedAxisLabelFromPsiStarIsRefusedOnTheContinuousPair`.
+
+**Reproduce.** `... ./AnisotropicConvergence --run_test='theLocatedAxis*'`.
+The machine ladders are `meq` with `[discretisation] LabelReading =
+"post-processed"` for *after*, and without it for *before*.
+
 ### M-624
 
 **TABULATING THE SOURCE'S QUADRATURE ONCE PER MESH, AND FINDING A TABLE'S

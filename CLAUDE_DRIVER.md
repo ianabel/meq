@@ -603,6 +603,23 @@ host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
 device run on the cut rule prints the route's host share — K3's overflow and
 the X-point's patch — beside the Newton count.
 
+**`[discretisation] LabelReading` IS ONE TOO.** `"potential"`, the
+default, reads each label at a point as `ψ_h` there; `"post-processed"`
+reads it as `ψ*` there, by `GradShafranovSolver::setLabelReading()`'s
+defect-correction passes, on the bordered solver only (the Picard
+pre-stage's has no label). The labels at a point are the located axis,
+`[source.axis]`, `[boundary.electrode]` and `[boundary.limiter] R, Z`. It
+moves `ψ_ax` at a fixed mesh by the label's own error, `k+1` against `k+2`:
+`fixed-h-circular` at `k = 2`, levels 1 to 3, reads +7.35e-06, +4.88e-07,
++4.17e-07 under the default and −9.57e-07, −6.24e-08, −3.74e-09 under the
+key (→ **[M-623](MEASUREMENTS.md#m-623)**). Refused at parse without
+`Normalised = true`, where no label is an unknown, and at startup under any
+`--device`, where the passes have not run. The choice is in the inputs'
+fingerprint, as every `[discretisation]` key is, and in the `.nc` as
+`label_reading`; a matched restart begins the passes from no correction and
+lands within round-off of the file's `ψ_ax`, not on it
+(`OutputConversion`'s `aLabelReadFromPsiStarMovesPsiAxisAndTheDefaultDoesNot`).
+
 Two asymmetries in how the pair is handled, both deliberate. A wrong
 **spelling** fails at parse (`Config` is MFEM-free and can only check the
 string); an unavailable **choice** fails at startup (only the linked library

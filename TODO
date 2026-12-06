@@ -7,6 +7,56 @@ is known and the open questions are named.
 
 
 ================================================================================
+The labels from psi* through the driver: what the passes leave unmeasured
+Raised 2026-12-05 (MEASUREMENTS.md M-623), open; no test is red for it.
+================================================================================
+
+  WHAT IS ESTABLISHED. Every normalised run labels psi_ax as psi_h at the
+  zero of q_h by default, k+1 with a constant set by where the zero sits in
+  its element, and the source divides by it, so psi_ax and psi* carry that
+  error and stall wherever the axis lands on a bad spot. [discretisation]
+  LabelReading = "post-processed" reads every label at a point from psi*
+  (GradShafranovSolver::setLabelReading()), and with it the six ladders
+  M-623 reports reach k+2 from level 1; through meq, fixed-h-circular k = 2
+  reads -9.57e-07, -6.24e-08, -3.74e-09 on levels 1 to 3, M-623's digits.
+  The default stays "potential", so no table quoting a psi_ax moves; the key
+  off writes every variable and attribute bit for bit as before on that
+  ladder, levels 0 to 3, label_reading = "potential" added.
+  WHAT IS OPEN:
+    * the default. As a default it moves every normalised psi_ax by its
+      label error, so every table quoting one at k <= 3 is re-measured, and
+      the passes took 1.8x to 3.5x the wall time on M-623's level-3 and
+      level-4 pairs (2 to 5 passes, timed on a shared machine).
+    * the restart. The correction is not handed back to the solver, so a
+      restart begins its passes from zero correction: from the
+      post-processed file of fixed-h-circular k = 2 level 0 with the same
+      inputs it lands 3 ulp from the file's psi_axis (4 passes), not on it.
+      A session resolve starts its passes the same way; RunSession's
+      bit-exact resolve is asserted, and run, only without the key. The .nc
+      carries axis_label_correction, which a solver able to start its passes
+      from a given correction could take; whether that makes the restart
+      exact is not measured.
+    * the q-driven loop. examples/q-driven.toml under the key converges in
+      the same 6 Gauss-Newton iterations, but with a misfit of 7.6e-07 at the
+      knots, removable 8.9e-11, against 8.6e-12 without it. Its target
+      q-driven-q.dat was measured on this mesh under the potential's label,
+      which would leave a misfit no g^2 removes; that this is the whole of it,
+      rather than the tangent's axis row not seeing the passes, is not
+      measured.
+    * the other readers of the axis. meq::labelledAxis() takes psiAxis(), c
+      included; linearise() is not checked under the passes. The console
+      names the label rows without their correction: "constraint psi_ax -
+      max psi_h" at the located axis, "psi_inner - psi_h( R, Z )" at an
+      electrode.
+    * the other labels through meq. limited-tokamak (k = 3, limiter at a
+      point) takes 6 passes and moves psi_ax by -7.0e-05 relative and
+      psi_bnd by -8.5e-06; mirror-rotating takes 2 and moves psi_inner by
+      -5.3e-08 and psi_bnd by -1.6e-07. Neither ladder is measured, nor an
+      adaptive or [inverse] run under the key.
+    * a Device. The driver refuses the key under --device; no device arm of
+      the passes ran.
+
+================================================================================
 The q-driven loop in single: the misses its own floor leaves
 Raised 2026-12-01 (MEASUREMENTS.md M-600), known; the test passes.
 ================================================================================

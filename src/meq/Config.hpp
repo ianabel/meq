@@ -359,6 +359,18 @@ namespace meq
 		Diffusion
 	};
 
+	// [discretisation] LabelReading. Mirrors
+	// meq::GradShafranovSolver::LabelReading, which this MFEM-free header
+	// cannot name.
+	enum class LabelReadingType
+	{
+		// "potential": each label at a point is psi_h there. The default.
+		Potential,
+		// "post-processed": each label at a point is psi* there, by the
+		// solver's defect-correction passes.
+		PostProcessed
+	};
+
 	/**
 	 * THE MIRROR'S STABILISATION: tau = tau0/max( R, floorRadius ), what a
 	 * `[source] SupportShape = "box"` run gets when `[discretisation]` does not
@@ -462,6 +474,21 @@ namespace meq
 		// mhd source; refused there for a source with no device form and beside
 		// a target q (Run.cpp).
 		bool cutRule = false;
+
+		// LabelReading: where a label at a point is read from --
+		// GradShafranovSolver::setLabelReading(). "potential", the default,
+		// is psi_h at the point, k+1 with a constant that moves with where the
+		// point falls in its element; "post-processed" is psi* there, k+2, by
+		// defect-correction passes (2 to 5 on MEASUREMENTS.md M-623's
+		// ladders, 6 on limited-tokamak). The labels at a point are the located axis
+		// (a zero of q_h), [source.axis], [boundary.electrode] and
+		// [boundary.limiter] R, Z; psi_bnd at an X-point or at a limiter
+		// surface is not at a prescribed point and is read as before. A
+		// discretisation choice, not a solver knob: it moves psi_ax, and
+		// psi with it through every profile written in Psi, by the label's
+		// own error. Refused without Normalised = true, where no label is an
+		// unknown, and under --device (Run.cpp).
+		LabelReadingType labelReading = LabelReadingType::Potential;
 
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for

@@ -422,6 +422,34 @@ are read at.
        refused: under ``[adaptivity]`` the loop refines either and solves the
        cycle again from the same start; without it the run exits 2 naming the
        elements.
+   * - ``LabelReading``
+     - ``"potential"``
+     - Where a label at a point is read from: :math:`\psi_h` there
+       (``"potential"``) or the post-processed :math:`\psi^*` there
+       (``"post-processed"``). The labels at a point are
+       :math:`\psi_{\mathrm{ax}}` at the located magnetic axis, a zero of
+       :math:`q_h`, or at ``[source.axis]`` or ``[boundary.electrode]``, and
+       :math:`\psi_{\mathrm{bnd}}` at ``[boundary.limiter] R, Z``;
+       :math:`\psi_{\mathrm{bnd}}` at an X-point or over a limiter surface
+       is read as it is under ``"potential"``. :math:`\psi_h` at a point
+       converges at :math:`k+1` with a constant that moves with where the
+       point falls in its element, and a normalised source divides every
+       profile by :math:`\psi_{\mathrm{ax}}`, so that error is in the source
+       and the whole solution carries it; read from :math:`\psi^*`,
+       :math:`\psi_{\mathrm{ax}}` and :math:`\psi^*` converge at
+       :math:`k+2` on the shipped machines. A discretisation choice: it moves
+       :math:`\psi_{\mathrm{ax}}` at a fixed mesh by the label's own error.
+       ``"post-processed"`` solves by defect correction, each pass a solve
+       whose label rows carry the last pass's :math:`\psi^* - \psi_h` at the
+       label's point: 2 to 6 passes on the shipped cases measured, and 1.8 to
+       3.5 times the wall time. Refused without ``[source] Normalised = true``,
+       where no label is an unknown, and under ``--device``. The choice is
+       one of the inputs a restart compares, so a restart at the other
+       choice is a changed problem; one at the same choice starts its passes
+       from no correction and lands within round-off of the file's
+       :math:`\psi_{\mathrm{ax}}`, not on it. Any other value is refused.
+       See :ref:`the output's label_reading <output-label-reading>` for
+       what the ``.nc`` records.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~

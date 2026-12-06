@@ -318,6 +318,21 @@ mirror's ``[boundary.electrode]``, it is a **label** at a prescribed point — a
 mirror's :math:`\psi_{\mathrm{inner}}` — and the file carries
 ``axis_constraint = "prescribed point"`` with ``axis_point_r`` and
 ``axis_point_z`` instead: no magnetic axis was asked for, so none is reported.
+
+.. _output-label-reading:
+
+A normalised run also carries ``label_reading``, ``"potential"`` or ``"post-processed"``:
+``[discretisation] LabelReading``, whether each label at a point was read
+from :math:`\psi_h` or from :math:`\psi^*` there. The two
+``psi_axis`` differ by the label's own error, so two files are compared only
+at the same ``label_reading``. Under ``"post-processed"`` the file adds
+``label_reading_passes``, the passes the last solve made, and
+``axis_label_correction``, the :math:`\psi^* - \psi_h` at the axis label's
+point the last pass solved with, so ``psi_axis`` is :math:`\psi_h` there plus
+it; ``boundary_label_correction`` is the same at ``[boundary.limiter] R, Z``
+when the run has one. The console prints :math:`\psi^*` at the zero of
+:math:`q_h` beside ``psi_ax`` on the line after the axis's.
+
 A magnetic mirror's run (``[source] SupportShape = "box"``) also carries:
 
 .. list-table::

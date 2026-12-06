@@ -315,8 +315,11 @@ residual's differences, in either gauge.
 
 **The axis label at a point, and what it costs `ψ*`.**
 
-* Under the located axis, `ψ_ax`'s irregular error, MEQ's open defect, goes
-  straight into the operator.
+* Under the located axis read from `ψ_h`, `ψ_ax`'s irregular error goes
+  straight into the operator. `LabelReading::PostProcessed` reads the located
+  axis's label from `ψ*` as well, below; the driver asks for it with
+  `[discretisation] LabelReading = "post-processed"`, and its default is
+  `ψ_h`.
 * With the label at a prescribed point, as a mirror reads its labels, Newton
   is quadratic.
 * **Read from `ψ_h`, `ψ*` is not at `k+2`.** The label is `ψ_h` at a point,
@@ -331,6 +334,14 @@ residual's differences, in either gauge.
   fixed point the label is `ψ*(x)`. `ψ*` is back at `k+2` for `k = 1…3`, in 2
   to 6 passes. The corrections are exactly zero by default, so every other
   path is unchanged.
+* **At the located axis the same passes read `c` in the label's own
+  element**, at the root's reference coordinates there, which may lie a
+  little outside it. Read in the element that contains the point instead,
+  `c` corrects a different polynomial from the one the label is read from,
+  and `ψ*` reads 0.18, 5.9, −1.6 at `k = 1`. Read in the label's element,
+  `ψ*` is at `k+2` for `k = 1…3`
+  (`theLocatedAxisLabelReadFromPsiStarGivesPsiStarItsOrder`,
+  → **[M-623](MEASUREMENTS.md#m-623)**).
 
 **Refused.**
 
