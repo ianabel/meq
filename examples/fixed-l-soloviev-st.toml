@@ -1,0 +1,177 @@
+# AN EXACT HIGH-BETA SPHERICAL-TOKAMAK SOLOV'EV EQUILIBRIUM: fixed-l-soloviev-st
+#
+#     meq ../../source/examples/fixed-l-soloviev-st.toml
+#
+# GENERATED -- edit tools/analytic-fixed/make_analytic_cases.py, not this file,
+# and re-run it. MEASUREMENTS.md M-625 has what each code reports on it.
+#
+# WHAT THIS IS.
+# Cerfon & Freidberg's spherical-tokamak Solov'ev equilibrium at their NSTX-like
+# shape (eps = 0.78, kappa = 2, delta = 0.35), driven to high beta by A = -0.52,
+# the value HDG-GS-2 section 4.1 uses for its NSTX case. It is the exact
+# companion of fixed-i: the same regime of aspect ratio, elongation, shift and
+# beta, with an answer every code can be scored against in absolute terms.
+#
+# THE EXACT SOLUTION. Cerfon & Freidberg, Phys. Plasmas 17 (2010) 032502, eq (8)
+# with their seven smooth-surface constraints, eq (10), at
+#
+#     eps = 0.78   kappa = 2.0   delta = 0.35   A = -0.52
+#
+# (alpha = arcsin( delta ) in their eq (11); tests/analytic/Soloviev.hpp says
+# why), scaled to R0 = 0.85 m and to C&F's q* = 2.0 with the vacuum
+# field B0 = 1.0 T at R0 (their eq (18)):
+#
+#     psi_MEQ( R, Z ) = -Psi0 psi_CF( R/R0, Z/R0 ),   Psi0 = 0.7922122581921566 Wb/rad
+#     c_1..c_7 = -1.538712921309582e-03, -3.668804170216335e-01, -2.028172570135141e-03,
+#                -2.420376445038469e-02, -2.194040421896958e-04,
+#                -9.373781889335804e-04, -1.635316021641103e-05
+#
+# THE ANSWER EVERY CODE IS SCORED AGAINST:
+#
+#     psi_ax = 0.211830680582882 Wb/rad      EXACT
+#     R_axis = 1.1200201942587567 m
+#
+# found by Newton on the closed form's own psi_x and psi_xx, to round-off.
+# [source] PsiAxis and the bump's Amplitude below are that number.
+#
+# C&F's figures of merit for it, by quadrature over the exact surface:
+# beta_p 2.8023, beta_t 0.4262, beta 0.3700,
+# shift/a 0.4073. C&F's Table I has the same shape at A = 0 as
+# beta_p 1.07, beta_t 0.16 and shift/a 0.34, which soloviev_cf.py reproduces
+# as 1.065, 0.162 and 0.344: the check that the closed form is transcribed
+# right.
+#
+# THE BOUNDARY IS THE psi = 0 CONTOUR OF THE CLOSED FORM, written as MXH. Its
+# R0, a and kappa are EXACT -- the contour passes through ( R0( 1 +- eps ), 0 )
+# with a vertical tangent and through ( R0( 1 - delta eps ), kappa eps R0 ) with
+# a horizontal one, by C&F's own constraints -- and up-down symmetry makes
+# every cosine coefficient zero. The 36 sines are the discrete
+# sine transform of tR( t ) - t on the contour, found to round-off by
+# continuation in t. The curve below lies 7.4e-15 m from the
+# exact contour at its worst, measured as |psi|/|grad psi| on 20001 of its
+# points, so the closed form's psi_ax is this file's to that order.
+#
+# THE INBOARD FIELD IS WEAK. A < 0 makes the toroidal current density negative
+# for R < 0.585 R0, and the closed form has a saddle of psi 0.069 R0 inboard of
+# the inner equatorial point, where psi exceeds its value on Gamma by 0.5% of
+# psi_ax; C&F's equilibrium limit, where that saddle reaches Gamma, is at
+# A = -0.7317 for this shape. Nothing in the fixed-boundary problem sees the
+# saddle, but the smallest |grad psi| on the outer surfaces falls to 0.18 of
+# its value at mid-radius and q rises steeply towards Gamma (below), which is
+# the stress this case adds to the comparison.
+#
+# THE PROFILES ARE THE SOLOV'EV CONSTANTS. mu0 dp/dpsi = Psi0 ( 1 - A )/R0^4 and
+# g dg/dpsi = Psi0 A/R0^2, so in MEQ's normalised tables
+#
+#     P = psi_ax dp/dpsi    = 388855.6743315661 Pa
+#     G = psi_ax g dg/dpsi  = -0.12078024656865345 T^2 m^2
+#
+# both constant, which every code's interpolation reproduces exactly. g on
+# Gamma is R0 B0 = 0.85 T m and p on Gamma is zero.
+#
+# WHAT MEQ REACHES (MEASUREMENTS.md M-625):
+#
+# psi_ax 0.2118306810 Wb/rad at PolynomialDegree 4, RefinementLevels 1, 4.5e-10
+# from the exact value (MEASUREMENTS.md M-625 has the ladders)
+# beta_t 0.4262, beta_p 2.8022, I_p 1.99909 MA, shift/a 0.4073
+# q on the axis 0.683, below one, which is a property of this Solov'ev at
+# q* = 2; q95 8.74, and q 27.8 at the 99.5% surface
+#
+# WHAT THIS FILE DOES NOT CARRY: no conductors, no exterior coupling, no
+# X-point, no limiter and no plasma-current border. Gamma is the plasma edge
+# and the problem is one Dirichlet problem with psi = 0 on it, which is what
+# the four codes of the comparison (MEQ, CHEASE, ECOM, NICE) can all be handed
+# identically: the MXH curve below and the two tables beside this file. The
+# -meta.json beside it carries the same curve and the same two polynomials for
+# their drivers.
+
+[mesh]
+# The background the curved boundary is cut FROM. Omega_h is the union of these
+# elements lying inside Gamma, so about 37% of them survive and
+# 1528 elements are predicted here; MEASUREMENTS.md M-625 has what MEQ
+# actually reported. Cells are near square, NZ/NR following the elongation.
+#
+# RefinementLevels IS THE SIZE KNOB AND THE REFINEMENT STUDY. Bisection of
+# triangles is exact, so raising it gives a mesh NESTED in this one and the
+# geometry does not move; raising NR or NZ instead changes which elements fall
+# inside Gamma, which is a different problem rather than a finer one.
+RMin = 0.001000
+RMax = 1.745050
+ZMin = -1.790100
+ZMax = 1.790100
+NR = 32
+NZ = 64
+RefinementLevels = 0
+
+[discretisation]
+PolynomialDegree = 3
+
+[boundary]
+# psi = 0 on Gamma, which is the MXH curve below and NOT the mesh's rectangle.
+Type = "zero"
+
+[boundary.shape]
+# GS-2 section 3's extension technique: Omega_h is inscribed in Gamma, the
+# datum is carried outward along transfer paths, and the band between them is
+# continued with the SOLVED flux. Every digit is written: CHEASE, ECOM and NICE
+# are posed from -meta.json's copy of this curve, and a curve rounded to ten
+# decimals is a different problem (MEASUREMENTS.md M-622).
+Type = "mxh"
+R0 = 0.85
+Z0 = 0.0
+MinorRadius = 0.663
+Elongation = 2.0
+CosCoefficients = [
+	 0.0000000000000000e+00
+]
+SinCoefficients = [
+	 3.5640816482847243e-01,  1.2719218971501424e-03, -8.7535781193129650e-04,  9.3449020094771475e-05,
+	 4.8903495962002240e-04, -4.3669576629944774e-04,  2.0078113293555869e-04, -4.7019888399017063e-05,
+	-3.7227855231847026e-06,  7.7078364472582289e-06, -2.7618387277487703e-06,  1.3983504295736532e-07,
+	 2.4795702687346733e-07, -4.9918454819686584e-08, -5.5970424997735759e-08,  4.4706140630988686e-08,
+	-1.2024358295786518e-08, -2.9271239990579051e-09,  3.9509619251956695e-09, -1.5075120947081335e-09,
+	 7.6924423487170146e-11,  1.8870750028372770e-10, -7.6327563794278268e-11, -8.5023532311989402e-12,
+	 1.9308239628785030e-11, -6.3358044960179912e-12, -1.6084209381152405e-12,  2.3706141308362702e-12,
+	-9.3638220480877183e-13,  2.6098054105583627e-14,  1.4907298490226236e-13, -6.1135637141331539e-14,
+	-1.3427656728297572e-14,  3.1135710683171236e-14, -2.1646363598072282e-14,  1.3666030907236462e-14
+]
+
+# THE GUESS IS A CORE, BUILT FROM NOTHING BUT [boundary.shape] AND PsiAxis:
+# a paraboloid on the curve's own ellipse (MEASUREMENTS.md M-296 for why not a
+# ramp), at the axis height PsiAxis states. See the header for the branch it
+# reaches and how that was checked.
+[initialguess]
+Type = "bump"
+Amplitude = 0.211830680582882
+CentreR = 0.8500000000
+CentreZ = 0.0000000000
+RadiusR = 0.6630000000
+RadiusZ = 1.3260000000
+
+[source]
+Type = "mhd"
+# dp/dPsi and g dg/dPsi against MEQ's NORMALISED flux -- one on the axis, zero
+# on Gamma -- both LINEAR in Psi and written to seventeen digits with an exact
+# derivative column; see the tables' own headers and
+# tools/analytic-fixed/profiles.py for why linear.
+PPrimeFile = "fixed-l-soloviev-st-pprime.dat"
+GGPrimeFile = "fixed-l-soloviev-st-ggprime.dat"
+
+# psi_ax IS AN UNKNOWN OF THE SOLVE AND THIS IS ITS STARTING VALUE.
+#
+# Normalised = true closes the system with psi_ax - max psi = 0 in the border,
+# so Psi is confined to [ 0, 1 ] BY CONSTRUCTION and the profiles are never
+# evaluated off their own tables.
+Normalised = true
+PsiAxis = 0.211830680582882
+
+[solver]
+NewtonMaxIterations = 40
+NewtonRelativeTolerance = 1.0e-10
+NewtonAbsoluteTolerance = 1.0e-14
+
+[output]
+Directory = "."
+Prefix = "fixed-l-soloviev-st"
+GridNR = 129
+GridNZ = 129

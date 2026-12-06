@@ -131,7 +131,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "desc-benchmark"))
 sys.path.insert(0, os.path.join(HERE, "..", "freegs4e-benchmark"))
 
 import convert_desc as desc                                    # noqa: E402
-from convert_desc import CASES, MEQ, REFDIR, MU0, load_case     # noqa: E402
+from convert_desc import CASES, ANALYTIC, MEQ, REFDIR, MU0, load_case  # noqa: E402
 from mxh import mxh_boundary                                    # noqa: E402
 
 #: Where the built binary lives, defaulted BESIDE the project directory in the
@@ -396,7 +396,7 @@ def main():
 	ap = argparse.ArgumentParser(
 		description=__doc__,
 		formatter_class=argparse.RawDescriptionHelpFormatter)
-	ap.add_argument("stem", choices=sorted(CASES))
+	ap.add_argument("stem", choices=sorted(CASES) + ANALYTIC)
 	ap.add_argument("--psi-ax", type=float, default=1.0,
 	                help="the TRIAL axis flux; any value is admissible, see "
 	                     "the amplitude closure")

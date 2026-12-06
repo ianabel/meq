@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import convert_chease as conv                                   # noqa: E402
-from convert_chease import CASES, MEQ, CHEASE, load_case        # noqa: E402
+from convert_chease import CASES, ANALYTIC, MEQ, CHEASE, load_case  # noqa: E402
 
 
 def run_once(case, psi_ax, rundir, ns=40, nt=40, npsi=100, nchi=100, niso=100,
@@ -116,7 +116,7 @@ def main():
 	ap = argparse.ArgumentParser(
 		description=__doc__,
 		formatter_class=argparse.RawDescriptionHelpFormatter)
-	ap.add_argument("stem", choices=sorted(CASES))
+	ap.add_argument("stem", choices=sorted(CASES) + ANALYTIC)
 	ap.add_argument("--ns", type=int, default=40, help="radial FE mesh")
 	ap.add_argument("--nt", type=int, default=40, help="poloidal FE mesh")
 	ap.add_argument("--npsi", type=int, default=100)

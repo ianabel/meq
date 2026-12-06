@@ -1,0 +1,194 @@
+# A beta ~ 1 NEGATIVE-TRIANGULARITY TOKAMAK (GAUR ET AL. 2023): fixed-k-negtri-beta1
+#
+#     meq ../../source/examples/fixed-k-negtri-beta1.toml
+#
+# GENERATED -- edit tools/analytic-fixed/make_analytic_cases.py, not this file,
+# and re-run it. MEASUREMENTS.md M-625 has what each code reports on it.
+#
+# WHAT THIS IS.
+# The beta ~ 1 negative-triangularity tokamak of Gaur, Abel, Dickinson & Dorland,
+# J. Plasma Phys. 89 (2023) 905890112, on their Miller boundary (their table 2,
+# delta = -0.4), with profiles tuned to their high-beta case. Their local beta
+# is 0.77 at rho = 0.5; here that gives beta_t = 0.43, a shift of 0.432 a, and a
+# field on the axis depressed to g/R = 0.506 T against the vacuum 0.805 T at
+# R0. beta_N = 20 is far beyond any ideal-MHD limit. The paper studies this
+# equilibrium for microstability, and this case makes no claim that it is a
+# stable operating point.
+#
+# THE TARGETS ARE NOT ALL MET. Their equilibria are VMEC's, from profiles in
+# the toroidal flux (their eq (2.8)), and they are monotone in q. MEQ's
+# profiles here are the five-parameter linear family, and that family:
+#   - meets their table 3's beta( rho = 0.5 ) = 0.77 and beta( rho = 0.8 ) =
+#     0.45 together with table 1's q0 = 1.6 and Phi( Gamma ) = 1.0 T m^2 only
+#     with a paramagnetic edge current, G_e > 0, and q falling to 0.82 at the
+#     95% surface;
+#   - with q95 = 2.04 added as a fifth target, stalls at beta( 0.5 ) = 0.83,
+#     beta( 0.8 ) = 0.40 and q95 = 1.88.
+# Neither is their equilibrium. This case keeps beta( 0.5 ), q0, Phi( Gamma )
+# and q95 = 2.04 and drops beta( rho = 0.8 ). 2.04 is their eq (2.8) q at
+# rho = 0.95; at Psi_N = 0.95, the q95 below, their profile gives 2.07. The
+# case then reaches beta( rho = 0.8 ) = 0.34 against their 0.45, and q is NOT
+# monotone: 1.60 on the axis, a minimum of 1.10 near Psi_N = 0.43, 2.04 at the
+# 95% surface. q exceeds one everywhere.
+#
+# beta( rho ) is THEIR definition, eqs (2.10)-(2.11), with
+# rho = sqrt( Phi/Phi( Gamma ) ) and B_N taken from the area the Miller curve
+# actually encloses, 1.4394 m^2 (a_N = 0.6769 m, B_N = 0.6946 T). The paper
+# quotes a_N = 0.684 m and B_N = 0.681 T, which are the numbers for the
+# delta = 0 ellipse. At B_N = 0.681 T every beta( rho ) below is 4.0% higher
+# (refs/Refs.md has the arithmetic).
+#
+# THE BOUNDARY IS A MILLER CURVE, AND A MILLER CURVE IS AN MXH CURVE EXACTLY:
+#
+#     R = R0 + a cos( t + arcsin( delta ) sin t ),   Z = Z0 + kappa a sin t
+#
+#     R0 1.6 m   a 0.6 m   aspect 2.6667   kappa 1.3   delta -0.4
+#
+# is MXH with s_1 = arcsin( delta ) = -0.41151684606748806 and every other
+# coefficient zero, which is what [boundary.shape] says. There is no fit: the
+# curve below IS the stated shape, to every digit.
+#
+# THE PROFILES ARE LINEAR IN Psi, MEQ's normalised flux (1 on the axis, 0 on
+# Gamma), and that is a decision about the comparison rather than the physics:
+#
+#     p( Psi )   = p_ax Psi ( ( 1 + w ) - w Psi )
+#     g^2( Psi ) = g_e^2 + 2 int_0^Psi G,   G( Psi ) = G_e + ( G_ax - G_e ) Psi
+#
+#     p_ax = 177100.0 Pa
+#     w    = 0.504
+#     G_e  = -0.5076 T^2 m^2
+#     G_ax = -0.2672 T^2 m^2
+#     g_e  = 1.288 T m
+#
+# so the two tables, P = dp/dPsi from 2.663584e+05 on Gamma to 8.784160e+04 Pa on
+# the axis and G = g dg/dPsi from -5.076000e-01 to -2.672000e-01 T^2 m^2, are straight
+# lines. MEQ's Hermite spline, the cubic splines CHEASE and ECOM are handed and
+# NICE's piecewise-linear table all reproduce a straight line EXACTLY, so the
+# four codes solve one source to the last digit; and a polynomial is analytic
+# across Gamma, so no code's order is capped at the edge. g on the axis is
+# 0.940289 T m against 1.288000 on Gamma. P does not
+# vanish on Gamma, so this is not the trivial branch of CLAUDE.md's Traps
+# section.
+#
+# THE TARGETS, which the five numbers above were tuned to by
+# tools/analytic-fixed/tune.py with MEQ in the loop:
+#
+# beta( rho = 0.5 ) = 0.77, q on the axis = 1.6, Phi( Gamma ) = 1.0 T m^2,
+# q95 = 2.04; beta( rho = 0.8 ) = 0.45 is NOT a target (above). The paper
+# states no vacuum field; g_e is free and lands at 1.288 T m, B0 = 0.805 T.
+#
+# WHAT MEQ REACHES ON THEM (tools/analytic-fixed/figures.py on MEQ's answer at
+# PolynomialDegree 4, RefinementLevels 1; figures.py has the definitions and
+# MEASUREMENTS.md M-625 the runs):
+#
+# psi_ax 0.117283285 Wb/rad, magnetic axis at R = 1.859206 m
+# beta( rho = 0.5 ) 0.7705, beta( rho = 0.8 ) 0.3406 (0.8015 and 0.3543 at
+# B_N = 0.681 T), Phi( Gamma ) 0.99975 T m^2
+# beta_t 0.4320, beta_p 3.194, beta_N 20.19 (% m T/MA), I_p 1.03359 MA
+# q on the axis 1.6030, q_min 1.0976, q95 2.0403
+# Shafranov shift ( R_axis - R0 )/a = 0.4320
+#
+# psi_ax IS AN UNKNOWN. [source] PsiAxis and the bump's Amplitude below are a
+# starting value, written to three digits so that nothing reads them as an
+# answer.
+#
+# THE BRANCH.
+# MEQ reaches one answer from PsiAxis and the bump's Amplitude scaled by 0.2,
+# 0.5, 2 and 5 as well as from the values below: at PolynomialDegree 3 and
+# RefinementLevels 0 the five cold starts give psi_ax = 0.117281534676804 Wb/rad
+# with a spread of 7.8e-13 Wb/rad, in 6 or 7 Newton steps. CHEASE's nonlinear
+# iteration does not converge on this case. NICE's p1 elements converge towards
+# MEQ's answer: they are 1.2e-4 from MEQ's 0.1172832854 (degree 4, two
+# refinements) at a maximum triangle area of 6.25e-5 m^2, and that gap shrinks
+# 5.9-fold from the previous area (MEASUREMENTS.md M-625).
+#
+# WHAT THIS FILE DOES NOT CARRY: no conductors, no exterior coupling, no
+# X-point, no limiter and no plasma-current border. Gamma is the plasma edge
+# and the problem is one Dirichlet problem with psi = 0 on it, which is what
+# the four codes of the comparison (MEQ, CHEASE, ECOM, NICE) can all be handed
+# identically: the MXH curve below and the two tables beside this file. The
+# -meta.json beside it carries the same curve and the same two polynomials for
+# their drivers.
+
+[mesh]
+# The background the curved boundary is cut FROM. Omega_h is the union of these
+# elements lying inside Gamma, so about 37% of them survive and
+# 1484 elements are predicted here; MEASUREMENTS.md M-625 has what MEQ
+# actually reported. Cells are near square, NZ/NR following the elongation.
+#
+# RefinementLevels IS THE SIZE KNOB AND THE REFINEMENT STUDY. Bisection of
+# triangles is exact, so raising it gives a mesh NESTED in this one and the
+# geometry does not move; raising NR or NZ instead changes which elements fall
+# inside Gamma, which is a different problem rather than a finer one.
+RMin = 0.790000
+RMax = 2.410000
+ZMin = -1.053000
+ZMax = 1.053000
+NR = 39
+NZ = 51
+RefinementLevels = 0
+
+[discretisation]
+PolynomialDegree = 3
+
+[boundary]
+# psi = 0 on Gamma, which is the MXH curve below and NOT the mesh's rectangle.
+Type = "zero"
+
+[boundary.shape]
+# GS-2 section 3's extension technique: Omega_h is inscribed in Gamma, the
+# datum is carried outward along transfer paths, and the band between them is
+# continued with the SOLVED flux. Every digit is written: CHEASE, ECOM and NICE
+# are posed from -meta.json's copy of this curve, and a curve rounded to ten
+# decimals is a different problem (MEASUREMENTS.md M-622).
+Type = "mxh"
+R0 = 1.6
+Z0 = 0.0
+MinorRadius = 0.6
+Elongation = 1.3
+CosCoefficients = [
+	 0.0000000000000000e+00
+]
+SinCoefficients = [
+	-4.1151684606748806e-01
+]
+
+# THE GUESS IS A CORE, BUILT FROM NOTHING BUT [boundary.shape] AND PsiAxis:
+# a paraboloid on the curve's own ellipse (MEASUREMENTS.md M-296 for why not a
+# ramp), at the axis height PsiAxis states. See the header for the branch it
+# reaches and how that was checked.
+[initialguess]
+Type = "bump"
+Amplitude = 1.17e-01
+CentreR = 1.6000000000
+CentreZ = 0.0000000000
+RadiusR = 0.6000000000
+RadiusZ = 0.7800000000
+
+[source]
+Type = "mhd"
+# dp/dPsi and g dg/dPsi against MEQ's NORMALISED flux -- one on the axis, zero
+# on Gamma -- both LINEAR in Psi and written to seventeen digits with an exact
+# derivative column; see the tables' own headers and
+# tools/analytic-fixed/profiles.py for why linear.
+PPrimeFile = "fixed-k-negtri-beta1-pprime.dat"
+GGPrimeFile = "fixed-k-negtri-beta1-ggprime.dat"
+
+# psi_ax IS AN UNKNOWN OF THE SOLVE AND THIS IS ITS STARTING VALUE.
+#
+# Normalised = true closes the system with psi_ax - max psi = 0 in the border,
+# so Psi is confined to [ 0, 1 ] BY CONSTRUCTION and the profiles are never
+# evaluated off their own tables.
+Normalised = true
+PsiAxis = 1.17e-01
+
+[solver]
+NewtonMaxIterations = 40
+NewtonRelativeTolerance = 1.0e-10
+NewtonAbsoluteTolerance = 1.0e-14
+
+[output]
+Directory = "."
+Prefix = "fixed-k-negtri-beta1"
+GridNR = 129
+GridNZ = 129

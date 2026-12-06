@@ -1,0 +1,153 @@
+{
+  "stem": "fixed-l-soloviev-st",
+  "generator": "tools/analytic-fixed/make_analytic_cases.py",
+  "kind": "soloviev",
+  "reference": null,
+  "psi_axis": 0.211830680582882,
+  "psi_surface": 0.0,
+  "psi_bndry": 0.0,
+  "D": -0.211830680582882,
+  "psi_axis_is": "exact (closed form)",
+  "level": 1.0,
+  "shape_error_m": 7.428512531246076e-15,
+  "minor_radius": 0.663,
+  "R0": 0.85,
+  "Z0": 0.0,
+  "kappa": 2.0,
+  "aspect": 1.282051282051282,
+  "triangularity": 0.34891038098320803,
+  "shaping": 0.0012719218971501424,
+  "asymmetry": 0.0,
+  "box": {
+    "rmin": 0.001,
+    "rmax": 1.74505,
+    "zmin": -1.7901,
+    "zmax": 1.7901
+  },
+  "nr": 32,
+  "nz": 64,
+  "refine": 0,
+  "degree": 3,
+  "predicted_elements": 1527.808,
+  "pprime_at_gamma": 1835691.0021795465,
+  "ggprime_at_gamma": -0.5701735283874345,
+  "p_at_gamma": 0.0,
+  "g_at_gamma": 0.85,
+  "profiles": {
+    "form": "linear in Psi; tools/analytic-fixed/profiles.py",
+    "parameters": {
+      "p_axis": 388855.6743315661,
+      "w": 0.0,
+      "G_edge": -0.12078024656865345,
+      "G_axis": -0.12078024656865345,
+      "g_edge": 0.85
+    },
+    "polynomials": {
+      "p": [
+        0.0,
+        388855.6743315661,
+        -0.0
+      ],
+      "g_squared": [
+        0.7224999999999999,
+        -0.2415604931373069,
+        0.0
+      ],
+      "pprime": [
+        388855.6743315661,
+        -0.0
+      ],
+      "ggprime": [
+        -0.12078024656865345,
+        0.0
+      ]
+    }
+  },
+  "targets": "Cerfon & Freidberg's NSTX shape at q* = 2, A = -0.52",
+  "achieved": "psi_ax 0.2118306810 Wb/rad at PolynomialDegree 4, RefinementLevels 1, 4.5e-10\nfrom the exact value (MEASUREMENTS.md M-625 has the ladders)\nbeta_t 0.4262, beta_p 2.8022, I_p 1.99909 MA, shift/a 0.4073\nq on the axis 0.683, below one, which is a property of this Solov'ev at\nq* = 2; q95 8.74, and q 27.8 at the 99.5% surface",
+  "units": {
+    "psi_axis": "Wb/rad",
+    "psi_surface": "Wb/rad",
+    "D": "Wb/rad",
+    "pprime_at_gamma": "Pa per Wb/rad -- d/dpsi, NOT the -pprime.dat value column's d/dPsi; they differ by psi_ax",
+    "ggprime_at_gamma": "T^2 m^2 per Wb/rad -- d/dpsi, and the same caution",
+    "p_at_gamma": "Pa",
+    "g_at_gamma": "T m",
+    "minor_radius": "m",
+    "R0": "m",
+    "Z0": "m",
+    "shape_error_m": "m",
+    "kappa": "dimensionless",
+    "level": "dimensionless",
+    "profiles": "p_axis Pa, w dimensionless, G_edge and G_axis T^2 m^2 per unit Psi, g_edge T m"
+  },
+  "cos": [
+    0.0
+  ],
+  "sin": [
+    0.35640816482847243,
+    0.0012719218971501424,
+    -0.0008753578119312965,
+    9.344902009477147e-05,
+    0.0004890349596200224,
+    -0.00043669576629944774,
+    0.0002007811329355587,
+    -4.701988839901706e-05,
+    -3.7227855231847026e-06,
+    7.707836447258229e-06,
+    -2.7618387277487703e-06,
+    1.3983504295736532e-07,
+    2.4795702687346733e-07,
+    -4.9918454819686584e-08,
+    -5.597042499773576e-08,
+    4.4706140630988686e-08,
+    -1.2024358295786518e-08,
+    -2.927123999057905e-09,
+    3.9509619251956695e-09,
+    -1.5075120947081335e-09,
+    7.692442348717015e-11,
+    1.887075002837277e-10,
+    -7.632756379427827e-11,
+    -8.50235323119894e-12,
+    1.930823962878503e-11,
+    -6.335804496017991e-12,
+    -1.6084209381152405e-12,
+    2.3706141308362702e-12,
+    -9.363822048087718e-13,
+    2.6098054105583627e-14,
+    1.4907298490226236e-13,
+    -6.113563714133154e-14,
+    -1.3427656728297572e-14,
+    3.1135710683171236e-14,
+    -2.1646363598072282e-14,
+    1.3666030907236462e-14
+  ],
+  "soloviev": {
+    "eps": 0.78,
+    "kappa": 2.0,
+    "delta": 0.35,
+    "A": -0.52,
+    "R0": 0.85,
+    "B0": 1.0,
+    "qstar": 2.0,
+    "c": [
+      -0.0015387129213095818,
+      -0.3668804170216335,
+      -0.002028172570135141,
+      -0.02420376445038469,
+      -0.00021940404218969578,
+      -0.0009373781889335804,
+      -1.6353160216411035e-05
+    ],
+    "Psi0": 0.7922122581921566,
+    "psi_ax_exact": 0.211830680582882,
+    "R_axis_exact": 1.1200201942587567,
+    "beta_p": 2.8022532948511882,
+    "beta_t": 0.4262227261468658,
+    "beta": 0.36995289136955634,
+    "shift_over_a": 0.4072702779166766,
+    "mxh_distance_m": 7.428512531246076e-15,
+    "harmonics": 36,
+    "note": "psi_MEQ( R, Z ) = -Psi0 psi_CF( R/R0, Z/R0 ); tools/analytic-fixed/soloviev_cf.py"
+  }
+}
