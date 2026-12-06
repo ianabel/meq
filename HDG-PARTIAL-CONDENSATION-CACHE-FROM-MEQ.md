@@ -1,9 +1,12 @@
 # The condensation cache beside a live potential face constraint: keep what does not move
 
-**For `../../mfem-hdg-dev`, written in MEQ's tree.** This document is the
-request. MEQ does not write into that tree, so the user delivers it there
-(`doc/HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`). The measurements behind
-it are MEQ's M-631.
+**A draft for `../../mfem-hdg-dev`, held in MEQ's tree and not sent.** At
+3–9 % of setup + solve on one core and 0–4 % at eight threads, the saving
+does not justify upstream's work. It is ready to send if profiling ever
+gives `ComputeH` a larger share: re-measure with M-631's protocol, update
+the tables below, and the user delivers it to that tree as
+`doc/HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`. MEQ does not write into
+that tree. The measurements behind it are MEQ's M-631.
 
 ## What MEQ sees
 

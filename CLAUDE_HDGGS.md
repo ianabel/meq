@@ -2089,8 +2089,9 @@ face constraint (`c_nlfi_p`), and `TauFollowsReaction` is one:
 at default prints `condensation cache NO`. A file that names `Tau`,
 `TauScaling` or `TauFloorRadius` takes the cache, as do a Solov'ev source
 and `--device`. The live term moves only D, E, G and H, so all but the
-E- and G-carrying parts of the cache stay valid. Keeping them needs MFEM and
-is asked of upstream (`HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`): ComputeH
+E- and G-carrying parts of the cache stay valid. Keeping them needs MFEM;
+the request is drafted and held, not sent
+(`HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`): ComputeH
 per gradient falls to 0.41–0.60, which is 3.2–8.9 % of setup + solve on one
 core and 0–4.1 % at eight threads (→ **[M-631](MEASUREMENTS.md#m-631)**).
 Where the cache is taken, its peak RSS is 12.6 kB per element at k = 4.
