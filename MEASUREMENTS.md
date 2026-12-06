@@ -29232,3 +29232,158 @@ variable of the `.nc` are identical to the bit, with the same Newton counts:
   mastu-nke;
 - on the same nine under `AssemblyMode = "batched"` and
   `LocalFactorMode = "batched"` at OMP 2.
+
+### M-631
+
+**MFEM's CONDENSATION CACHE IS REFUSED ON EVERY PAPER CASE AT THE HOST
+DEFAULT, BECAUSE THE REACTION-FOLLOWING τ IS A LIVE FACE CONSTRAINT. THE
+PART OF THE CACHE THAT DOES NOT MOVE WITH E, G AND H WOULD TAKE ComputeH
+PER GRADIENT TO 0.41–0.60, WHICH IS 3.2–8.9 % OF SETUP + SOLVE ON ONE CORE
+AND 0–4.1 % AT EIGHT THREADS. IT CAN ONLY BE BUILT IN MFEM, AND IS ASKED
+FOR IN `HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`.**
+
+**Where the cache is refused, and why.** MEQ `main` is at `2d267d2`, built
+against `install-nocuda` (`14230f06bb`). The configurations are
+`race_desc.meq_config( stem, out, k, 0, grid=65 )`. `--profile` prints
+`condensation cache NO` on every rung of all eight cases, k = 1–4 for the
+seven fixed-boundary cases and k = 2 for `machine-f-diiid`:
+- `fixed-h-circular`, `fixed-f-diiid`, `fixed-g-mastu`,
+  `fixed-i-st-highbeta`, `fixed-j-shaped-highbetap`,
+  `fixed-k-negtri-beta1`, `fixed-l-soloviev-st` (an mhd source, not a
+  Solov'ev one);
+- `machine-f-diiid`.
+
+The chain that refuses it:
+- **The key.** None of these files names `Tau`, `TauScaling`,
+  `TauFloorRadius` or `TauFollowsReaction`. So `Run::Impl::followingTheta()`
+  returns `DiscretisationConfig::defaultTauFollowsReaction` = 10.
+- **The solver.** `setTauFollowsReaction()` takes it, and `buildForms()`
+  builds `ReactionFollowingStabilization` and calls
+  `SetFaceConstraintMode( FaceConstraintMode::Live )`. That fills
+  `c_nlfi_p`.
+- **The refusal.** `CanCacheCondensation()` refuses on
+  `c_nlfi_p || c_nlfi`.
+
+The cache is taken where τ is fixed: a file that names `Tau`, `TauScaling`
+or `TauFloorRadius`, a Solov'ev source, or `--device`. In every case the
+same file with `Tau = 1.0` added prints `condensation cache yes`, so
+`c_nlfi_p` is the only clause refusing it.
+
+**Why MEQ cannot take it by handing the term over as linear.** τ moves with
+ψ through c₊, and on these meshes it does so on one paper case. Against the
+same file with `Tau = 1`, the default's `.nc` moves on `fixed-h-circular` by
+1.0e-2 in `psi_coefficients` and 3.4e-5 in `psi_axis` at k = 1, and by
+1.9e-8 and 1.7e-9 at k = 4. On `fixed-g-mastu`, `fixed-i-st-highbeta` and
+`fixed-k-negtri-beta1` at k = 1 and 4 the two agree to 1.5e-12 or better,
+so τ stays at τ_b there.
+
+**What stays valid under the live constraint.** The live constraint reaches
+the gradient through `ConstructGrad()` → `AssembleHDGGrad(
+NonlinearFormIntegrator & )`, which writes D, E, G and H only. `c_nlfi_p`
+leaves `lop_type` at `PotNL`, so A is factored once. That leaves invariant:
+- A⁻¹(∓Bᵀ), which is `getrs( nq, np )`;
+- A⁻¹Cᵀ, which is `getrs( nq, nt )`;
+- `Bg·A⁻¹Cᵀ`, `Ctᵀ·A⁻¹(∓Bᵀ)` and `Ctᵀ·A⁻¹Cᵀ`.
+
+These are the two large solves of M-630's three, and 13 of its 23 products.
+The cache bakes E into the bracket and G into `C A⁻¹Bᵀ + G`, and adds H
+afresh on every gradient. The request keeps the products before E and G and
+applies those two every gradient. That runs the same arithmetic in the same
+order, so it is bit-identical by construction.
+
+**What the cache is worth: a proxy, because the linked MFEM cannot switch it
+off.** Two configurations of one binary:
+- **live** is the shipped file (cache refused);
+- **fixed** is the file plus `Tau = 1.0` (cache taken).
+
+Only `--profile`'s `of which ComputeH` leg per gradient is compared, because
+a gradient-mode `ComputeElementH()` does the same arithmetic whatever τ's
+value is.
+- **The control.** A third arm, `TauFollowsReaction = 1e-12`, is live with
+  τ = τ_b exactly. On MAST-U at k = 1–4 its ComputeH per gradient is 11.6,
+  21.0, 35.0 and 61.8 ms, against the default's 11.6, 21.0, 35.8 and
+  62.4 ms. Circular is the same to within 0.4 ms. Its `.nc` agrees with the
+  fixed arm's to 1.5e-12 (B_R), with `psi_axis` within 1.0e-15 and the same
+  Newton counts.
+- **The protocol** is M-624's: arms interleaved in alternating order,
+  `OMP_NUM_THREADS=MKL_NUM_THREADS=1`, `OMP_WAIT_POLICY=passive`, pinned to
+  cpu 12, minimum of 7. The 1-minute load is 0.8–1.2.
+- **Replay** is one replayed gradient backed out:
+  r = (N·fixed − live)/(N − 1). It assumes the fill gradient costs what an
+  uncached one does.
+- **The projected saving** is (N − 1)(live − r), as a share of the live
+  arm's setup + solve.
+- **Live and fixed take the same Newton count** on every rung.
+
+| case | k | Newton (gradients) | ComputeH per gradient, live → fixed (ms) | replay / uncached | projected saving (ms) | of setup + solve (live, s) |
+|---|---|---|---|---|---|---|
+| `fixed-h-circular` | 1 | 5 (5) | 5.40 → 3.40 | 0.54 | 10 | 4.4 % of 0.227 |
+| `fixed-h-circular` | 2 | 5 (5) | 9.60 → 5.80 | 0.51 | 19 | 5.6 % of 0.342 |
+| `fixed-h-circular` | 3 | 5 (5) | 16.00 → 9.20 | 0.47 | 34 | 6.2 % of 0.545 |
+| `fixed-h-circular` | 4 | 4 (4) | 28.75 → 17.00 | 0.46 | 47 | 6.4 % of 0.737 |
+| `fixed-f-diiid` | 1 | 4 (4) | 7.50 → 5.25 | 0.60 | 9 | 3.2 % of 0.278 |
+| `fixed-f-diiid` | 2 | 4 (4) | 13.50 → 8.75 | 0.53 | 19 | 4.5 % of 0.418 |
+| `fixed-f-diiid` | 3 | 4 (4) | 23.00 → 14.00 | 0.48 | 36 | 5.4 % of 0.671 |
+| `fixed-f-diiid` | 4 | 4 (4) | 40.00 → 23.50 | 0.45 | 66 | 6.5 % of 1.014 |
+| `fixed-g-mastu` | 1 | 5 (5) | 11.60 → 7.60 | 0.57 | 20 | 4.0 % of 0.501 |
+| `fixed-g-mastu` | 2 | 5 (5) | 21.00 → 13.20 | 0.54 | 39 | 5.0 % of 0.780 |
+| `fixed-g-mastu` | 3 | 5 (5) | 35.80 → 20.80 | 0.48 | 75 | 6.0 % of 1.256 |
+| `fixed-g-mastu` | 4 | 5 (5) | 62.40 → 35.00 | 0.45 | 137 | 7.3 % of 1.867 |
+| `fixed-i-st-highbeta` | 1 | 6 (6) | 7.67 → 4.83 | 0.56 | 17 | 4.9 % of 0.345 |
+| `fixed-i-st-highbeta` | 2 | 6 (6) | 13.50 → 8.00 | 0.51 | 33 | 6.1 % of 0.541 |
+| `fixed-i-st-highbeta` | 3 | 6 (6) | 23.00 → 12.33 | 0.44 | 64 | 7.3 % of 0.881 |
+| `fixed-i-st-highbeta` | 4 | 6 (6) | 40.00 → 20.50 | 0.41 | 117 | 8.9 % of 1.314 |
+| `fixed-j-shaped-highbetap` | 1 | 4 (4) | 7.50 → 5.25 | 0.60 | 9 | 3.5 % of 0.257 |
+| `fixed-j-shaped-highbetap` | 2 | 4 (4) | 13.25 → 8.50 | 0.52 | 19 | 4.8 % of 0.396 |
+| `fixed-j-shaped-highbetap` | 3 | 4 (4) | 22.50 → 14.25 | 0.51 | 33 | 5.1 % of 0.651 |
+| `fixed-j-shaped-highbetap` | 4 | 4 (4) | 39.75 → 23.25 | 0.45 | 66 | 6.7 % of 0.983 |
+| `fixed-k-negtri-beta1` | 1 | 6 (6) | 7.67 → 4.83 | 0.56 | 17 | 4.7 % of 0.359 |
+| `fixed-k-negtri-beta1` | 2 | 6 (6) | 14.00 → 8.33 | 0.51 | 34 | 5.7 % of 0.596 |
+| `fixed-k-negtri-beta1` | 3 | 6 (6) | 23.67 → 12.67 | 0.44 | 66 | 7.1 % of 0.936 |
+| `fixed-k-negtri-beta1` | 4 | 6 (6) | 41.50 → 21.17 | 0.41 | 122 | 8.5 % of 1.436 |
+| `fixed-l-soloviev-st` | 1 | 5 (5) | 8.20 → 5.40 | 0.57 | 14 | 4.2 % of 0.337 |
+| `fixed-l-soloviev-st` | 2 | 5 (5) | 15.40 → 9.00 | 0.48 | 32 | 6.0 % of 0.531 |
+| `fixed-l-soloviev-st` | 3 | 5 (5) | 25.80 → 14.40 | 0.45 | 57 | 6.6 % of 0.866 |
+| `fixed-l-soloviev-st` | 4 | 5 (5) | 43.80 → 24.60 | 0.45 | 96 | 7.6 % of 1.266 |
+| `machine-f-diiid` | 2 | 2 (11) | 44.09 → 22.45 | 0.46 | 238 | 4.6 % of 5.199 |
+
+**Eight threads.** `fixed-g-mastu` and `fixed-h-circular`,
+`OMP_NUM_THREADS=MKL_NUM_THREADS=8`, passive, on cpus 0, 2, 4, 6, 8, 10, 12
+and 13, threaded assembly, minimum of 7, load 1.0–2.6. The leg is printed to
+the millisecond and is 13–84 ms in all, so the k = 1–2 cells are at its
+resolution.
+
+| case | k | ComputeH per gradient, live → fixed (ms) | projected saving (ms) | of setup + solve (live, s) |
+|---|---|---|---|---|
+| `fixed-g-mastu` | 1 | 5.80 → 5.20 | 3 | 1.6 % of 0.193 |
+| `fixed-g-mastu` | 2 | 7.80 → 7.20 | 3 | 1.1 % of 0.269 |
+| `fixed-g-mastu` | 3 | 10.80 → 9.20 | 8 | 2.0 % of 0.407 |
+| `fixed-g-mastu` | 4 | 16.80 → 11.80 | 25 | 4.1 % of 0.604 |
+| `fixed-h-circular` | 1 | 2.60 → 2.60 | 0 | 0.0 % of 0.111 |
+| `fixed-h-circular` | 2 | 3.60 → 3.40 | 1 | 0.7 % of 0.143 |
+| `fixed-h-circular` | 3 | 4.80 → 4.20 | 3 | 1.5 % of 0.202 |
+| `fixed-h-circular` | 4 | 7.25 → 6.00 | 5 | 2.0 % of 0.251 |
+
+**Memory.** The partial cache would keep the full cache's layout per
+element: nq·np + nq·nt + 2·np·nt + nt² doubles, which is 1.0, 3.0, 6.6 and
+12.6 kB at k = 1–4. The fixed arm's peak RSS rise measures the full cache:
+
+| case | k | elements | peak RSS live → fixed (MB) | rise (MB) | cache layout predicted (MB) |
+|---|---|---|---|---|---|
+| `fixed-h-circular` | 2 | 1086 | 59.3 → 62.3 | 3.1 | 3.1 |
+| `fixed-h-circular` | 4 | 1086 | 98.1 → 113.0 | 15.0 | 13.0 |
+| `fixed-g-mastu` | 2 | 2355 | 79.8 → 86.9 | 7.1 | 6.6 |
+| `fixed-g-mastu` | 4 | 2355 | 171.1 → 203.4 | 32.3 | 28.3 |
+
+**What this does not cover.**
+- **No partial cache is built.** The figures are the full cache's, taken on
+  the fixed arm. The partial cache adds, per element per gradient, a copy of
+  nt·np doubles and two element-sized additions (450 doubles at k = 4).
+  That cost is not measured.
+- **The free-boundary machine is measured at k = 2 only.** At k = 1 its
+  live arm takes about 2 minutes.
+- **No device run.** MEQ refuses `TauFollowsReaction` under `--device`, so
+  the live constraint never meets a Device and the full cache is what a
+  device run takes.
+- **Setup + solve only.** `postProcess()` is outside the timing, and the
+  cache does not reach it.
