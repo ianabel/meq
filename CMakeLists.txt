@@ -1137,6 +1137,20 @@ if(MEQ_BUILD_APP)
 	add_executable(meq apps/meq.cpp)
 	target_link_libraries(meq PRIVATE meq_core)
 
+	# The small dense kernels (src/meq/SmallDense.cpp) DEFINE dgetrf_, dgetrs_
+	# and dgemm_, so they are a source of the executable and not of meq_core:
+	# an archive member that only defines symbols nothing has asked for yet is
+	# never pulled into the link, and MFEM's references, which come after
+	# meq_core on the line, would bind to the BLAS. Only where MFEM calls
+	# LAPACK in double precision, and only against a shared BLAS/LAPACK, which
+	# the forwarding finds with dlsym(RTLD_NEXT).
+	option(MEQ_SMALL_DENSE "Compiled kernels for MFEM's small dgetrf/dgetrs/dgemm calls in the meq executable" ON)
+	if(MEQ_SMALL_DENSE AND MFEM_FOUND AND MFEM_USE_LAPACK STREQUAL "YES" AND MFEM_USE_DOUBLE STREQUAL "YES")
+		target_sources(meq PRIVATE src/meq/SmallDense.cpp)
+		target_link_libraries(meq PRIVATE ${CMAKE_DL_LIBS})
+		message(STATUS "  small dense kernels ON (MEQ_SMALL_DENSE)")
+	endif()
+
 	# meq-convert: the GLVis and ParaView files of a run, from its .nc. A
 	# separate program because the .nc is MEQ's one default output and these
 	# formats are views of it, made after the run by the same library calls.
