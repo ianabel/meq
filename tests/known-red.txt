@@ -1,0 +1,18 @@
+# The tests that are red in double on main because of a known defect: each
+# asserts the behaviour that is wanted and fails until it is there (CLAUDE.md,
+# "Testing stance"). One ctest name per line; text after `#` is a comment.
+#
+# CI runs these in a step of their own that reports their status and does not
+# block; the blocking step runs everything else. REMOVING A NAME FROM THIS LIST
+# IS HOW A FIX IS RECORDED: the test then blocks again. A name here that turns
+# green is reported as such and should be removed. tools/ci/ctest-regex.sh
+# turns this file into a ctest regex.
+#
+# The cases and their measurements are in CLAUDE.md (Commands, "The reds are")
+# and TODO.
+
+PlasmaEdgeConvergence   # the staircase plasma edge, and the cut rule's psi* short of j+2.5 at j = 0 (M-434, M-441)
+AnisotropicMirror       # Delta(Psi) crawls towards the firehose limit (M-351; TODO, Anisotropic pressure)
+XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history alternating odd and even (M-410; TODO, Bordered solves that CRAWL)
+CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
+MirrorGeometry          # the shipped mirror's throat B converges at 2.45 under h at k = 2 (TODO, MirrorGeometry)

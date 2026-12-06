@@ -1,47 +1,84 @@
 name: CI
 
-# WHAT THIS CAN AND CANNOT TEST, because the limit is unusual and worth stating
-# once rather than rediscovering.
+# WHAT EACH JOB TESTS.
 #
-# meq's solver is built on a development build of MFEM, published as
-# github.com/ianabel/mfem-meq-integration (branch main). The jobs below that run
-# build only the half of the library that is free of MFEM, which is Config,
-# Profiles, Source and SourceFactory; the full job, which would build that MFEM
-# first, is disabled.
+# MEQ's solver is built on a development build of MFEM, published as a
+# flattened snapshot, github.com/ianabel/mfem-meq-integration. CI builds that
+# MFEM itself, at the commit pinned in tools/ci/dependencies.env, and caches it.
 #
-# That split is not a workaround invented for CI. It is a deliberate layering --
-# those four units take plain doubles and know nothing about finite elements,
-# which is what lets the configuration and profile layers be tested without the
-# numerics. CI gets a real subset for free as a consequence.
+#   build and test (no MFEM)   every push and PR. The half of the library that
+#                              is free of MFEM -- Config, Profiles, Source,
+#                              SourceFactory and the rest of that layer -- its
+#                              unit suites and the `naming` tests, configured
+#                              with no MFEM at all, which is the only place
+#                              that half is compiled as a user without MFEM
+#                              compiles it.
+#   coverage (no MFEM)         every push and PR. The same half instrumented,
+#                              with a 90% gcovr line gate on it.
+#   dependencies               the prefix the full build links: oneMKL from
+#                              Intel's apt repository, SUNDIALS, gslib and the
+#                              pinned MFEM snapshot, built by
+#                              tools/ci/build-dependencies.sh only when its
+#                              cache misses (on a change to the pins or that
+#                              script).
+#   fast tier                  every push and PR. MEQ in double against that
+#                              MFEM, with MKL PARDISO and SuiteSparse, then
+#                              every test without the `long` label -- the HDG
+#                              assembly, Newton, the extension technique, the
+#                              estimator and most convergence rates.
+#   full suite                 pushes to main, nightly, and on demand
+#                              (workflow_dispatch). The same build, then every
+#                              test, `long` included.
 #
-# NOT covered here, and covered only by a developer's local run:
-#   the HDG assembly, Newton, the extension technique, the error estimator,
-#   and every convergence test -- which is to say every claim about rates.
-# See CLAUDE.md; those are the acceptance criteria for stages 2 to 6 and they
-# stay a local responsibility while the full job is disabled.
+# THE TIERS ARE A LABEL, NOT A REGEX HERE: tests/CMakeLists.txt gives the
+# tests that take a minute or more the ctest label `long` and says how that
+# set was measured, so `ctest -LE long` is the fast tier anywhere.
 #
-# AND NOTHING THAT COMPARES AGAINST geq'S ANSWER. GeqSourceComparison is
-# MFEM-free and builds here, but geq's answers are regenerated from ../geq and
-# ../freegs4e rather than committed (tools/geq-benchmark/README.md), and a
-# runner has neither, so it is excluded by name below rather than left to fail
-# on a file it cannot have.
+# TWO LISTS ARE READ, both tests/*.txt, one name per line with its reason:
+#   tests/known-red.txt     red because of a known defect. Run in their own
+#                           step, which reports and does not block; the
+#                           blocking step runs everything else. Removing a
+#                           name is how a fix is recorded.
+#   tests/ci-excluded.txt   not run at all: they read what a runner cannot have
+#                           (geq's answers, regenerated from ../geq and
+#                           ../freegs4e and never committed).
+#
+# DOUBLE ONLY. A single-precision tier would need a second MFEM in the cache
+# (MFEM_PRECISION=single, no SuiteSparse and no gslib, which have no
+# single-precision build, and SUNDIALS built in single), a second MEQ build
+# with MEQ_PYTHON=OFF, and its own known-red list, since the single build's
+# reds are not double's (CLAUDE.md, Commands).
+#
+# What no job here runs: the CUDA device arms (no GPU; their `debug` arms run
+# the host fallbacks, as on any CPU build), the performance harness, which is
+# not a ctest, and the comparisons against geq and freegs4e.
 
 on:
   push:
     branches: [ main ]
   pull_request:
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
 
-# A push that lands while an earlier run is still going supersedes it; there is
-# no value in finishing CI for a commit that is already not the tip.
+# A push that lands while an earlier run of the same kind is still going
+# supersedes it; the event is in the group so that a push to main does not
+# cancel the nightly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
+
+env:
+  # Absolute and identical in every job: MFEM's config.mk, which MEQ reads,
+  # records the paths it was built with.
+  DEPS: /home/runner/deps
+  CCACHE_DIR: /home/runner/.ccache
 
 jobs:
   build-and-test:
     name: build and test (no MFEM)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -68,17 +105,17 @@ jobs:
         run: cmake -S source -B builds/release -DMFEM_DIR=/nonexistent -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build builds/release -j"$(nproc)"
+        run: cmake --build builds/release -j4
 
       - name: Test
         # No MKL environment is needed. MKL_NUM_THREADS=1 is set by CMake on
-        # every registered test and is a no-op on a runner, which links no MKL;
-        # MKL_THREADING_LAYER is no longer set anywhere, see tests/CMakeLists.txt.
+        # every registered test and is a no-op on a runner, which links no MKL.
         run: ctest --test-dir builds/release --output-on-failure -E '^GeqSourceComparison$'
 
   coverage:
     name: coverage (no MFEM)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,19 +133,19 @@ jobs:
         run: cmake -S source -B builds/coverage -DMFEM_DIR=/nonexistent -DMEQ_ENABLE_COVERAGE=ON
 
       - name: Build
-        run: cmake --build builds/coverage -j"$(nproc)"
+        run: cmake --build builds/coverage -j4
 
       - name: Test
         run: ctest --test-dir builds/coverage --output-on-failure -E '^GeqSourceComparison$'
 
-      # The gate is on the units CI actually exercises. A threshold computed
-      # over the whole of src/meq would be meaningless here: GradShafranov.cpp
-      # and Estimator.cpp are not built at all, so they would report 0% and drag
-      # any honest number below any threshold worth having.
+      # The gate is on the units this job exercises, the MFEM-free half. A
+      # threshold computed over the whole of src/meq would be meaningless here:
+      # GradShafranov.cpp and Estimator.cpp are not built in this job, so they
+      # would report 0% and drag any honest number below any threshold worth
+      # having.
       #
-      # 90% against 94.8% measured at the time of writing -- enough headroom
-      # that adding a branch does not fail the build, tight enough that
-      # deleting a test does.
+      # 90%: enough headroom that adding a branch does not fail the build,
+      # tight enough that deleting a test does.
       - name: Coverage report and threshold
         # From the checkout, because gcovr reads a relative --filter against
         # its working directory; the reports go beside it, not into it.
@@ -138,36 +175,175 @@ jobs:
             coverage*.html
           if-no-files-found: warn
 
-  # The full build, against the published MFEM build
-  # (github.com/ianabel/mfem-meq-integration). Disabled -- `if: false` rather
-  # than deletion, so that turning it on is a one-line change once the runner
-  # builds or caches that MFEM.
-  #
-  # This is the job that would test the claims that matter: k+1 convergence for
-  # the HDG assembly, quadratic Newton, the extension technique's optimal order
-  # on a curved boundary, and the error estimator's effectivity.
-  full:
-    name: full build and convergence suite
-    if: false
-    runs-on: self-hosted
+  # oneMKL, SUNDIALS, gslib and the MFEM snapshot, as one cached prefix. Its key
+  # is the snapshot's commit and the hash of the pins and the script that builds
+  # them, so the cold build runs once per change to either and every other run
+  # finds the cache and stops after the lookup.
+  dependencies:
+    name: dependencies (MKL, SUNDIALS, gslib, MFEM)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+
+      - name: Read the pins
+        run: |
+          grep -E '^[A-Z_]+=' source/tools/ci/dependencies.env >> "$GITHUB_ENV"
+          echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
+
+      - name: Look up the cache
+        id: lookup
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.DEPS }}
+          key: ${{ env.DEPS_KEY }}
+          lookup-only: true
+
+      - name: Install packages
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake g++ make curl libsuitesparse-dev libmetis-dev zlib1g-dev
+
+      - name: Build the dependencies
+        if: steps.lookup.outputs.cache-hit != 'true'
+        run: |
+          start=$(date +%s)
+          JOBS=4 source/tools/ci/build-dependencies.sh "$DEPS"
+          echo "dependencies (cold): $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the cache
+        if: steps.lookup.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.DEPS }}
+          key: ${{ env.DEPS_KEY }}
+
+  fast:
+    name: fast tier (MEQ double, MKL PARDISO)
+    needs: dependencies
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 300
+    env:
+      # ctest -j2 at two OpenMP threads each holds the product at the runner's
+      # four cores; MKL_NUM_THREADS=1 is set on every test by CMake.
+      OMP_NUM_THREADS: 2
     steps:
       - uses: actions/checkout@v4
         with:
           path: source
           submodules: recursive
 
-      - name: Configure
-        # MFEM_DIR is expected in the runner's environment, pointing at a built
-        # checkout of the HDG branch.
-        run: cmake -S source -B builds/release -DCMAKE_BUILD_TYPE=Release
+      - name: Read the pins
+        run: |
+          grep -E '^[A-Z_]+=' source/tools/ci/dependencies.env >> "$GITHUB_ENV"
+          echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
 
-      - name: Build
-        run: cmake --build builds/release -j4
+      - uses: ./source/.github/actions/build-meq
 
-      - name: Test
-        # The convergence tests take minutes, not seconds, and they are the
-        # point of this job. The three that read geq's answers are excluded for
-        # the reason at the top of this file.
-        run: >-
-          ctest --test-dir builds/release --output-on-failure --timeout 1800
-          -E '^(GeqSourceComparison|VacuumMirror|RotatingMirrorResolution)$'
+      - name: Test (blocking)
+        run: |
+          skip=$(source/tools/ci/ctest-regex.sh source/tests/known-red.txt source/tests/ci-excluded.txt)
+          start=$(date +%s)
+          status=0
+          ctest --test-dir builds/double -j2 --output-on-failure --timeout 1800 \
+            -LE long -E "$skip" -O builds/double/ctest-blocking.log || status=$?
+          echo "fast tier: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Known reds (not blocking)
+        if: always()
+        continue-on-error: true
+        run: |
+          known=$(source/tools/ci/ctest-regex.sh source/tests/known-red.txt)
+          ctest --test-dir builds/double -j2 --timeout 1800 \
+            -LE long -R "$known" -O builds/double/ctest-known-red.log \
+            | tee builds/double/ctest-known-red.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Known reds in this tier (tests/known-red.txt)"
+            echo '```'
+            grep -E 'Test +#[0-9]+:' builds/double/ctest-known-red.txt || echo "none in this tier"
+            echo '```'
+            echo "A known red that passes here is fixed: remove it from tests/known-red.txt."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload the test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-fast
+          path: |
+            builds/double/ctest-*.log
+            builds/double/Testing/Temporary/LastTest*.log
+          if-no-files-found: warn
+
+  full:
+    name: full suite (MEQ double, MKL PARDISO)
+    needs: dependencies
+    if: >-
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    env:
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          submodules: recursive
+
+      - name: Read the pins
+        run: |
+          grep -E '^[A-Z_]+=' source/tools/ci/dependencies.env >> "$GITHUB_ENV"
+          echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
+
+      - uses: ./source/.github/actions/build-meq
+
+      - name: Test (blocking)
+        # The longest tests take most of an hour on a runner; the per-test
+        # timeout is there to name a hang, not to bound a slow test.
+        run: |
+          skip=$(source/tools/ci/ctest-regex.sh source/tests/known-red.txt source/tests/ci-excluded.txt)
+          start=$(date +%s)
+          status=0
+          ctest --test-dir builds/double -j2 --output-on-failure --timeout 7200 \
+            -E "$skip" -O builds/double/ctest-blocking.log || status=$?
+          echo "full suite: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Known reds (not blocking)
+        if: always()
+        continue-on-error: true
+        run: |
+          known=$(source/tools/ci/ctest-regex.sh source/tests/known-red.txt)
+          start=$(date +%s)
+          ctest --test-dir builds/double -j2 --timeout 7200 \
+            -R "$known" -O builds/double/ctest-known-red.log \
+            | tee builds/double/ctest-known-red.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "known reds: $(( $(date +%s) - start )) s"
+            echo "### Known reds (tests/known-red.txt)"
+            echo '```'
+            grep -E 'Test +#[0-9]+:' builds/double/ctest-known-red.txt || echo "none ran"
+            echo '```'
+            echo "A known red that passes here is fixed: remove it from tests/known-red.txt."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload the test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-full
+          path: |
+            builds/double/ctest-*.log
+            builds/double/Testing/Temporary/LastTest*.log
+          if-no-files-found: warn

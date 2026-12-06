@@ -110,10 +110,9 @@ Two things follow, and the second is what makes it worth the discipline:
 
 * Both layers are **unit-testable without the library**, and they are tested
   that way, exhaustively.
-* **Continuous integration can build them** without MFEM. ``find_package`` is
-  deliberately not ``REQUIRED``, and CI builds this half; its full job, against
-  the published MFEM build, is disabled. See :doc:`testing` for what that does
-  and does not establish.
+* **They build without MFEM.** ``find_package`` is deliberately not
+  ``REQUIRED``, and continuous integration builds and tests this half on its
+  own, beside the full build. See :doc:`testing` for what each job runs.
 
 The data flow of a run
 ----------------------

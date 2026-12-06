@@ -316,16 +316,9 @@ profiles, the source terms, the boundary shapes — skips every file that includ
 ``mfem.hpp``, and skips every test that needs a solver, printing a status line
 for each thing it left out.
 
-This is not a convenience. It is what makes continuous integration possible at
-all: the MFEM branch MEQ needs is not published anywhere a hosted runner can
-fetch it, so CI builds and tests only that half.
-
-.. important::
-
-   **Read a green CI badge as evidence about the configuration and profile
-   layers and about nothing else.** The HDG assembly, Newton, the extension
-   technique, the estimator and every convergence claim are exercised only by a
-   local build against a real MFEM. :doc:`testing` says what that covers.
+Continuous integration builds this half on its own, so that it is compiled as a
+user without MFEM compiles it, and builds the whole of MEQ against the published
+MFEM as well; :doc:`testing` says what each job runs.
 
 Checking the build
 ------------------
