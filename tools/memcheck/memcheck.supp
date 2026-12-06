@@ -1,0 +1,25 @@
+# Suppressions for tools/memcheck/memcheck.py: code MEQ does not own, each
+# entry with why it is not MEQ's. A suppression for MEQ's own code is a
+# defect hidden, not noise.
+
+# MKL PARDISO's threaded inverse permutation reads its own scratch before
+# writing it. The conditional jump is in an OpenMP region of
+# mkl_pds_*inv_perm*pardiso* (libmkl_gnu_thread), on a worker thread whose
+# stack holds no MEQ or MFEM frame, and --track-origins traces the
+# uninitialised bytes to a heap block that PARDISO allocates for itself
+# (mkl_pds_*alloc_data, through mkl_serv_malloc), not to any array MEQ or
+# MFEM passes in. Seen with MKL 2026.2 on every example that factorises
+# through PARDISO under two valgrind threads; the exit codes
+# match the native runs'.
+{
+   mkl-pardiso-inv-perm-own-scratch
+   Memcheck:Cond
+   fun:mkl_pds_*inv_perm*pardiso*
+   ...
+}
+{
+   mkl-pardiso-inv-perm-own-scratch-value
+   Memcheck:Value8
+   fun:mkl_pds_*inv_perm*pardiso*
+   ...
+}
