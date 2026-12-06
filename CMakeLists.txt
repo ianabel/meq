@@ -639,9 +639,34 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# MEANS THE SYMBOL IS IN THE INSTALL'S HEADER (CLAUDE.md), so it is read
 	# there and nowhere else: until it is, the key is refused at run time with
 	# that said. The request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md.
-	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/darcy/darcyhybridization.hpp")
+	#
+	# THE HEADER MOVED IN UPSTREAM'S RENAME (Darcy* to MixedSystem*):
+	# fem/mixed_system/mixed_system_hybridization.hpp after it,
+	# fem/darcy/darcyhybridization.hpp before it. The new path is read first and
+	# the old one is the fallback, in both layouts FindMFEM accepts (an
+	# installed tree's include/mfem/, an in-source build's root), and the one
+	# read is printed: a probe that silently finds no file reads as "not
+	# landed", which is how all three went OFF against the renamed tree.
+	set(_meq_darcy_hyb "")
+	foreach(_meq_candidate
+			"${MFEM_INCLUDE_DIR}/mfem/fem/mixed_system/mixed_system_hybridization.hpp"
+			"${MFEM_INCLUDE_DIR}/fem/mixed_system/mixed_system_hybridization.hpp"
+			"${MFEM_INCLUDE_DIR}/mfem/fem/darcy/darcyhybridization.hpp"
+			"${MFEM_INCLUDE_DIR}/fem/darcy/darcyhybridization.hpp")
+		if(NOT _meq_darcy_hyb AND EXISTS "${_meq_candidate}")
+			set(_meq_darcy_hyb "${_meq_candidate}")
+		endif()
+	endforeach()
+	unset(_meq_candidate)
+	if(_meq_darcy_hyb)
+		message(STATUS "meq: MFEM's hybridization header, read for the compensated probes: ${_meq_darcy_hyb}")
+	else()
+		message(WARNING "meq: neither fem/mixed_system/mixed_system_hybridization.hpp nor "
+			"fem/darcy/darcyhybridization.hpp is under ${MFEM_INCLUDE_DIR}, so the "
+			"compensated-residual probes below read nothing and report OFF")
+	endif()
 	set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL OFF)
-	if(EXISTS "${_meq_darcy_hyb}")
+	if(_meq_darcy_hyb)
 		file(STRINGS "${_meq_darcy_hyb}" _meq_compensated REGEX "SetCompensatedResidual")
 		if(_meq_compensated)
 			set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ON)
@@ -654,7 +679,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# (SetCompensatedAssembly(), [solver] CompensatedAssembly).
 	set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP OFF)
 	set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY OFF)
-	if(EXISTS "${_meq_darcy_hyb}")
+	if(_meq_darcy_hyb)
 		file(STRINGS "${_meq_darcy_hyb}" _meq_loop REGEX "CanCompensateElementLoop")
 		if(_meq_loop)
 			set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP ON)

@@ -102,7 +102,7 @@ jobs:
           grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd' '
           dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev || true
           grep -rh -i variant /etc/apt/apt.conf.d/ || true
-          apt-cache policy libc6 | head -8
+          apt-cache policy libc6 || true
 
       - name: Configure
         # MFEM_DIR is pointed at nothing on purpose. The default is a sibling
@@ -392,12 +392,10 @@ jobs:
       - name: Packages for plain amd64, not amd64v3
         if: matrix.variant == 'apt-base-amd64'
         run: |
-          grep -rl -i 'variant' /etc/apt/apt.conf.d/ | xargs -r sudo rm -f
-          echo 'APT::Architecture-Variants "amd64";' | sudo tee /etc/apt/apt.conf.d/99-base-variant
+          grep -rl -i 'variant' /etc/apt/apt.conf.d/ | tee /dev/stderr | xargs -r sudo rm -f
           sudo apt-get update
-          apt-cache policy libc6 | head -8
           sudo apt-get install -y --reinstall --allow-downgrades libc6 libstdc++6 libgcc-s1 libgomp1
-          apt-cache policy libc6 | head -8
+          apt-cache policy libc6 || true
 
       - uses: ./source/.github/actions/build-meq
 
