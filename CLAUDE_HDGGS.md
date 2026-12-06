@@ -930,6 +930,26 @@ where a control takes one, differences the assembled residual.
 CONTROL.** `setAxisConstraint()` chooses; `AxisConstraint::LocatedAxis` is the
 default and constrains `ψ_ax` at a zero of `q_h`.
 
+**THE LABEL IS `ψ_h` AT THAT ZERO, AND A NORMALISED SOURCE READS IT.**
+`ψ_h` at a point is `k+1`, with a constant that moves with where the point
+sits in its element, and every profile in `Ψ` is divided by `ψ_ax`, so that
+pointwise error is an error in the source and the whole solution carries
+it. On the shipped machines it is what stalls `ψ_ax` and `ψ*` together
+under refinement: `fixed-h-circular` at `k = 2` reads 4.88e-07 then
+4.17e-07 from level 2 to 3, and on levels 1 to 3 its error is −0.37 to
+−0.42 times `(ψ* − ψ_h)` at the label's point
+(→ **[M-623](MEASUREMENTS.md#m-623)**).
+`setLabelReading( LabelReading::PostProcessed )` reads the label from `ψ*`
+by defect correction (ANISOTROPY-PLAN.md, AN-2b), with the correction read
+in the element and at the reference coordinates the label is read from,
+which may lie a little outside that element. Read in the element that
+contains the point instead it corrects a different polynomial, `ψ_h`
+jumping `O(h^{k+1})` across the face, and `k = 1` stays stalled. Under it
+`ψ_ax` converges at `k+2` on the machines. The driver asks for it with
+`[discretisation] LabelReading = "post-processed"`; its default is `ψ_h`
+(`TODO`, *The labels from `ψ*` through the driver: what the passes leave
+unmeasured*).
+
 **`AxisConstraint::PrescribedPoint` IS `setBoundaryFluxPoint()`'s ROW FOR
 `ψ_ax`**, selected by `setAxisFluxPoint( R, z )`: a fixed point, the exact row,
 corner 1, no envelope term, no root find. Unlike `LocatedAxis` its row is live

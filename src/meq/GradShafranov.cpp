@@ -23133,6 +23133,11 @@ namespace
 		// Where the constraint was last evaluated, for the border row: the
 		// element and the shape functions there. Filled by peakAt().
 		int constraintElement = -1;
+		// The root's reference coordinates in constraintElement, when the
+		// label is psi_h there: setLabelReading()'s correction is read at the
+		// same element and point as the value it corrects.
+		mfem::IntegrationPoint constraintReference;
+		bool constraintReferenceIsPotential = false;
 		bool constraintLocated = false;
 		/*
 		 * THE ROW'S VALUE HALF, -dpsi~_h( x* )/du pulled back onto the unknown
@@ -23831,6 +23836,7 @@ namespace
 				}
 
 				constraintElement = best.element;
+				constraintReferenceIsPotential = false;
 				previousAxisR = best.radius;
 				previousAxisZ = best.z;
 				havePreviousAxis = true;
@@ -23936,6 +23942,8 @@ namespace
 					}
 				}
 				constraintElement = best.element;
+				constraintReference = reference;
+				constraintReferenceIsPotential = true;
 				previousAxisR = best.radius;
 				previousAxisZ = best.z;
 				havePreviousAxis = true;
@@ -24241,7 +24249,11 @@ namespace
 				                      element, dof ) )
 				{
 					constraintLocated = true;
-					return located;
+					// setLabelReading()'s defect correction, as on the
+					// prescribed point above: a constant, on the value and
+					// never on the row. Exactly zero under
+					// LabelReading::Potential.
+					return located + axisLabelCorrectionValue;
 				}
 			}
 
@@ -28983,6 +28995,8 @@ namespace
 		axisLocatedValue = constraintLocated;
 		axisRValue = constraintLocated ? previousAxisR : 0.0;
 		axisZValue = constraintLocated ? previousAxisZ : 0.0;
+		axisLabelElementValue = constraintLocated && constraintReferenceIsPotential ? constraintElement : -1;
+		axisLabelReferenceValue = constraintReference;
 		// A PRESCRIBED POINT IS WHERE psi_ax WAS ATTAINED, so it is reported --
 		// but the flag stays false, because nothing was located, and that flag
 		// is what seeds LocatedAxis's warm start on the next solve. A point
@@ -29112,6 +29126,13 @@ namespace
 		       - potential().GetValue( element, reference );
 	}
 
+	double GradShafranovSolver::postProcessedMinusPotentialIn( int element,
+	                                                           mfem::IntegrationPoint const &reference ) const
+	{
+		return postProcessedPotential().GetValue( element, reference )
+		       - potential().GetValue( element, reference );
+	}
+
 	void GradShafranovSolver::solveReadingPostProcessedLabels()
 	{
 		/*
@@ -29131,11 +29152,15 @@ namespace
 		bool const axisPointed = normalisedSource != nullptr
 		                         && axisConstraintChoice == AxisConstraint::PrescribedPoint
 		                         && axisFluxPointIsSet;
+		bool const axisLocated = normalisedSource != nullptr
+		                         && axisConstraintChoice == AxisConstraint::LocatedAxis;
 		bool const boundaryPointed = normalisedSource != nullptr && boundaryFluxIsUnknown
 		                             && !xPointIsUnknown
 		                             && limiterConstraintChoice == LimiterConstraint::ExactPoint;
-		if ( !axisPointed && !boundaryPointed )
-			throw std::logic_error( "meq::GradShafranovSolver::solve: LabelReading::PostProcessed reads a label from psi* at its prescribed point, and neither label is at one: setAxisFluxPoint() with AxisConstraint::PrescribedPoint, or setBoundaryFluxPoint(), on a normalised source" );
+		if ( !axisPointed && !axisLocated && !boundaryPointed )
+			throw std::logic_error( "meq::GradShafranovSolver::solve: LabelReading::PostProcessed reads a label from psi* at its point, and neither label is at one: AxisConstraint::LocatedAxis, setAxisFluxPoint() with AxisConstraint::PrescribedPoint, or setBoundaryFluxPoint(), on a normalised source" );
+		if ( axisLocated && continuousAxisChoice )
+			throw std::logic_error( "meq::GradShafranovSolver::solve: LabelReading::PostProcessed at the located axis reads psi* - psi_h, and setContinuousAxis() labels the axis from the interpolant psi~_h instead: the correction for that pair is not built" );
 
 		axisLabelCorrectionValue = 0.0;
 		boundaryLabelCorrectionValue = 0.0;
@@ -29148,8 +29173,15 @@ namespace
 			++labelReadingPassCount;
 			postProcess();
 
-			double const axisCorrection
-				= axisPointed ? postProcessedMinusPotentialAt( axisFluxR, axisFluxZ ) : 0.0;
+			// At the located axis the point is the pass's own zero of q_h,
+			// and moves with it; with no O-point reached the label is the
+			// nodal maximum, which carries no correction.
+			double axisCorrection = 0.0;
+			if ( axisPointed )
+				axisCorrection = postProcessedMinusPotentialAt( axisFluxR, axisFluxZ );
+			else if ( axisLocated && axisWasLocated() && axisLabelElementValue >= 0 )
+				axisCorrection = postProcessedMinusPotentialIn( axisLabelElementValue,
+				                                                axisLabelReferenceValue );
 			double const boundaryCorrection
 				= boundaryPointed ? postProcessedMinusPotentialAt( boundaryFluxR, boundaryFluxZ ) : 0.0;
 			double const change = std::max( std::abs( axisCorrection - axisLabelCorrectionValue ),

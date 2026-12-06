@@ -1264,7 +1264,8 @@ namespace
 	}
 
 	NormalisedFluxMeasurement measureNormalisedFlux( Fixture const &eq, int order, int n,
-	                                                 bool postProcessedLabels = false )
+	                                                 bool postProcessedLabels = false,
+	                                                 bool locatedAxis = false )
 	{
 		meq::tests::Rectangle const box = meq::tests::standardBox();
 		mfem::Mesh mesh = meq::tests::makeMesh( box, n );
@@ -1291,12 +1292,13 @@ namespace
 		solver.setSource( source, 0.9 );
 		solver.setBoundaryData( psiCoeff );
 		// THE AXIS LABEL AT A PRESCRIBED POINT, as a mirror reads its labels,
-		// and not the located axis. Delta reads psi_ax, so every error in it is
-		// an error in the operator: under the located axis |psi_ax - 1| at k = 1
-		// read 1.05e-02, 1.65e-03, 2.49e-03, 3.28e-04 and psi* went 2.88,
-		// 0.63, 2.94. The point is Example 5's exact maximum,
-		// kr( R + R_0 ) = pi/2, z = 0.
-		solver.setAxisFluxPoint( 0.5 + 1.0/( 2.0*1.15 ), 0.0 );
+		// unless @a locatedAxis asks for the located axis. Delta reads psi_ax,
+		// so every error in it is an error in the operator: under the located
+		// axis read from psi_h, |psi_ax - 1| at k = 1 reads 1.05e-02,
+		// 1.65e-03, 2.49e-03, 3.28e-04 and psi* goes 2.88, 0.63, 2.94. The
+		// point is Example 5's exact maximum, kr( R + R_0 ) = pi/2, z = 0.
+		if ( !locatedAxis )
+			solver.setAxisFluxPoint( 0.5 + 1.0/( 2.0*1.15 ), 0.0 );
 		if ( postProcessedLabels )
 			solver.setLabelReading( meq::GradShafranovSolver::LabelReading::PostProcessed );
 		solver.solve();
@@ -1497,6 +1499,83 @@ BOOST_AUTO_TEST_CASE( labelsReadFromPsiStarGivePsiStarItsOrder )
 			            << " passes; the first carries no correction, and more than six"
 			               " means the correction is not contracting" );
 	}
+}
+
+/// THE LOCATED AXIS'S LABEL FROM psi*. The same problem with psi_ax at the
+/// zero of q_h, as every tokamak run reads it, and LabelReading::PostProcessed:
+/// the correction is psi* - psi_h in the element and at the reference point
+/// the label is read from, so psi* is back at k+2 and psi_ax with it.
+BOOST_AUTO_TEST_CASE( theLocatedAxisLabelReadFromPsiStarGivesPsiStarItsOrder )
+{
+	Fixture const eq = Fixture::flux();
+	for ( int order : { 1, 2, 3 } )
+	{
+		std::vector<AnisotropicMeasurement> points;
+		std::vector<double> axisErrors;
+		std::vector<int> passes;
+		for ( int n : meshSizes )
+		{
+			NormalisedFluxMeasurement const m = measureNormalisedFlux( eq, order, n, true, true );
+			points.push_back( m.point );
+			axisErrors.push_back( std::abs( m.psiAxis - 1.0 ) );
+			passes.push_back( m.passes );
+		}
+		printTable( "Psi Delta = -0.5 Psi^2, located axis, label from psi*", order, points );
+		std::printf( "  |psi_ax - 1|:" );
+		for ( double e : axisErrors )
+			std::printf( " %.3e", e );
+		std::printf( "; passes:" );
+		for ( int p : passes )
+			std::printf( " %d", p );
+		std::printf( "\n" );
+		std::fflush( stdout );
+
+		double const expectedStar = order + 2.0 - rateSlack;
+		if ( !meq::tests::rateIsMeasurable( order ) )
+			BOOST_TEST_MESSAGE( meq::tests::rateNotMeasurableNotice( order ) );
+		else
+			for ( std::size_t i = 1; i < points.size(); ++i )
+			{
+				AnisotropicMeasurement const &c = points[ i - 1 ];
+				AnisotropicMeasurement const &p = points[ i ];
+				double const ratio = c.h/p.h;
+				double const rateStar = meq::tests::rate( c.errorPsiStar, p.errorPsiStar, ratio );
+				if ( p.errorPsiStar < meq::tests::roundOffFloor( p.normPsi ) )
+					BOOST_TEST_MESSAGE( "  k = " << order << ", h = " << p.h
+					                    << ": psi* under the round-off floor, rate not asserted" );
+				else
+					BOOST_TEST( rateStar >= expectedStar, "k = " << order << ", h = " << p.h
+					            << ": psi* converged at " << rateStar << ", wanted " << expectedStar
+					            << " -- the located axis's label is not psi* at its own point" );
+				BOOST_TEST( axisErrors[ i ] < axisErrors[ i - 1 ],
+				            "k = " << order << ", h = " << p.h << ": |psi_ax - 1| rose from "
+				            << axisErrors[ i - 1 ] << " to " << axisErrors[ i ] );
+			}
+		for ( int p : passes )
+			BOOST_TEST( ( p >= 2 && p <= 6 ), "k = " << order << ": " << p
+			            << " passes; the first carries no correction, and more than six"
+			               " means the correction is not contracting" );
+	}
+}
+
+/// The located axis's label from psi* reads psi* - psi_h, and on the
+/// continuous pair the label is psi~_h: refused there, before any step.
+BOOST_AUTO_TEST_CASE( theLocatedAxisLabelFromPsiStarIsRefusedOnTheContinuousPair )
+{
+	Fixture const eq = Fixture::flux();
+	mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x )
+	{
+		return eq.psi( x( 0 ), x( 1 ) );
+	} );
+	NormalisedFixtureSource source( eq );
+	mfem::Mesh mesh = meq::tests::makeMesh( meq::tests::standardBox(), 4 );
+	meq::GradShafranovSolver solver( mesh, 1 );
+	solver.setSource( source, 0.9 );
+	solver.setBoundaryData( psiCoeff );
+	solver.setContinuousAxis( true );
+	solver.setLabelReading( meq::GradShafranovSolver::LabelReading::PostProcessed );
+	BOOST_CHECK_THROW( solver.solve(), std::logic_error );
+	BOOST_TEST( solver.newtonIterations() == 0 );
 }
 
 /*

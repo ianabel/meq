@@ -704,6 +704,141 @@ BOOST_AUTO_TEST_CASE( anAxisOnAMeshLineIsOnePointOnEveryRoute )
 	            << warm );
 }
 
+/*
+ * [discretisation] LabelReading THROUGH THE DRIVER, ON fixed-h-circular k = 2
+ * AS SHIPPED (level 0, 1086 elements).
+ *
+ * Absent and "potential" are one discretisation: the same psi_axis to the bit
+ * (17 significant digits, which round-trip a double), with label_reading =
+ * "potential" in both files. "post-processed" reads the located axis's label
+ * from psi* (GradShafranovSolver::LabelReading::PostProcessed): psi_axis
+ * moves, toward the converged value -- MEQ's k = 5 level 3 on this file,
+ * 6.354531983544490e-02 (MEASUREMENTS.md M-623), where the potential's label
+ * reads -8.00e-05 relative at this level and psi*'s -2.04e-05 -- and the file
+ * says how it was read. The console's line after the axis's prints psi* at the
+ * zero of q_h beside psi_ax, which agree, where the axis line's psi_h does not.
+ *
+ * AND THE CHOICE IS AN INPUT OF THE FINGERPRINT. Restarted from the
+ * post-processed file with the same key, the inputs are the file's; with the
+ * key removed they are not, and the run takes the potential's answer.
+ * A matched restart is not exact under the passes: it begins them from no
+ * correction, and lands within round-off of the file's psi_axis rather than
+ * on it, 3 ulp measured in double; the unmatched one lands 1 ulp from the
+ * default's cold answer. 64 eps of psi_axis bounds both here, 1e-5 relative
+ * in single, which is not measured.
+ *
+ * What this does NOT cover: a limited-at-point run's psi_bnd, [source.axis]
+ * and a mirror's labels under the key, a q-driven or [inverse] run, an
+ * adaptive one, and single precision's floor, none of which is measured here.
+ */
+BOOST_AUTO_TEST_CASE( aLabelReadFromPsiStarMovesPsiAxisAndTheDefaultDoesNot )
+{
+	std::string const directory = fresh( "label-reading" );
+	std::string const here = std::filesystem::absolute( directory ).string();
+	static std::string keyLine, guessBlock, prefix;
+	auto solve = [ & ]( std::string const &name, std::string const &key, std::string const &guess )
+	{
+		keyLine = key;
+		guessBlock = guess;
+		prefix = name;
+		std::string const config = variant( directory, "fixed-h-circular", name,
+			[]( std::string const &text )
+			{
+				std::string const degree = "\n[discretisation]\nPolynomialDegree = 2\n";
+				std::string out = text;
+				std::size_t const at = out.find( degree );
+				if ( at != std::string::npos )
+					out.insert( at + degree.size(), keyLine );
+				if ( !guessBlock.empty() )
+					out = std::regex_replace( out,
+						std::regex( "\n\\[initialguess\\]\n(?:[A-Za-z]+ = [^\n]*\n)+" ),
+						"\n" + guessBlock );
+				return std::regex_replace( out, std::regex( "Prefix = \"[^\"]*\"" ),
+				                           "Prefix = \"" + prefix + "\"" );
+			} );
+		BOOST_TEST_REQUIRE( slurp( directory + "/" + config ).find( keyLine ) != std::string::npos,
+		                    "the shipped file no longer opens [discretisation] with PolynomialDegree = 2" );
+		BOOST_TEST_REQUIRE( runIn( directory, reproducibleDriver() + " " + config ) == 0,
+		                    slurp( directory + "/log" ) );
+		return slurp( directory + "/log" );
+	};
+	// One attribute's text from the header at 17 significant digits.
+	auto attribute = [ & ]( std::string const &stem, std::string const &name )
+	{
+		std::string const nc = directory + "/" + stem + ".nc";
+		std::string const scratch = nc + ".exact";
+		if ( std::system( ( "ncdump -h -p 9,17 " + nc + " > " + scratch + " 2>&1" ).c_str() ) != 0 )
+			return std::string();
+		std::string const text = slurp( scratch );
+		std::remove( scratch.c_str() );
+		std::smatch m;
+		if ( !std::regex_search( text, m, std::regex( "\n\t\t:" + name + " = \"?([^\";]*)\"? ;" ) ) )
+			return std::string();
+		return m[ 1 ].str();
+	};
+
+	std::string const absentLog = solve( "absent", "", "" );
+	std::string const potentialLog = solve( "potential", "LabelReading = \"potential\"\n", "" );
+	std::string const starLog = solve( "star", "LabelReading = \"post-processed\"\n", "" );
+
+	std::string const absent = attribute( "absent", "psi_axis" );
+	std::string const potential = attribute( "potential", "psi_axis" );
+	std::string const star = attribute( "star", "psi_axis" );
+	BOOST_TEST_REQUIRE( !absent.empty() );
+	BOOST_TEST_REQUIRE( !star.empty() );
+	BOOST_TEST( potential == absent, "LabelReading = \"potential\" gave psi_axis " << potential
+	            << " where the default gave " << absent );
+	BOOST_TEST( attribute( "absent", "label_reading" ) == "potential" );
+	BOOST_TEST( attribute( "potential", "label_reading" ) == "potential" );
+	BOOST_TEST( attribute( "absent", "label_reading_passes" ).empty() );
+	BOOST_TEST( attribute( "star", "label_reading" ) == "post-processed" );
+	int const passes = std::atoi( attribute( "star", "label_reading_passes" ).c_str() );
+	BOOST_TEST( passes >= 2 );
+	BOOST_TEST( passes <= 12 );
+	BOOST_TEST( !attribute( "star", "axis_label_correction" ).empty() );
+
+	double const converged = 6.354531983544490e-02;
+	double const offError = ( std::stod( absent ) - converged )/converged;
+	double const onError = ( std::stod( star ) - converged )/converged;
+	std::printf( "\n  LabelReading on fixed-h-circular k = 2 level 0: psi_axis %s (potential, %+.3e) "
+	             "against %s (post-processed, %+.3e, %d passes)\n",
+	             absent.c_str(), offError, star.c_str(), onError, passes );
+	BOOST_TEST( star != absent );
+	BOOST_TEST( std::abs( onError ) < 0.5*std::abs( offError ),
+	            "read from psi*, psi_axis is " << onError << " from the converged value, "
+	            "and read from psi_h " << offError );
+
+	// The console: psi* at the zero beside psi_ax, which agree; and the
+	// default prints no such line.
+	std::smatch line;
+	BOOST_TEST_REQUIRE( std::regex_search( starLog, line, std::regex(
+		"and psi\\* there, which LabelReading = \"post-processed\" reads the label from: "
+		"psi = ([^ ,]+), psi_ax = ([^ ]+) \\(([0-9]+) passes\\)" ) ), starLog );
+	BOOST_TEST( std::abs( std::stod( line[ 1 ] ) - std::stod( line[ 2 ] ) )
+	            <= 1.5e-6*std::abs( std::stod( line[ 2 ] ) ) );
+	BOOST_TEST( std::stoi( line[ 3 ] ) == passes );
+	BOOST_TEST( absentLog.find( "and psi* there" ) == std::string::npos );
+	BOOST_TEST( potentialLog.find( "and psi* there" ) == std::string::npos );
+
+	// The restarts.
+	std::string const fromStar = "[initialguess]\nType = \"gridfunction\"\nFile = \"" + here + "/star.nc\"\n";
+	std::string const sameLog = solve( "same", "LabelReading = \"post-processed\"\n", fromStar );
+	std::string const otherLog = solve( "other", "", fromStar );
+	BOOST_TEST( sameLog.find( "the inputs are the ones" ) != std::string::npos,
+	            "a restart at the same LabelReading did not read its inputs as the file's:\n" << sameLog );
+	BOOST_TEST( otherLog.find( "the inputs are not the ones" ) != std::string::npos,
+	            "a restart at another LabelReading read its inputs as the file's:\n" << otherLog );
+	double const roundOff = ( singlePrecision() ? 1.0e-5 : 64.0*2.220446049250313e-16 )*std::stod( star );
+	BOOST_TEST( std::abs( std::stod( attribute( "same", "psi_axis" ) ) - std::stod( star ) ) <= roundOff,
+	            "restarted at the same LabelReading, psi_axis = " << attribute( "same", "psi_axis" )
+	            << " against the file's " << star );
+	BOOST_TEST( attribute( "other", "label_reading" ) == "potential" );
+	BOOST_TEST( std::abs( std::stod( attribute( "other", "psi_axis" ) ) - std::stod( absent ) )
+	            <= ( singlePrecision() ? 1.0e-5 : 64.0*2.220446049250313e-16 )*std::stod( absent ),
+	            "restarted with the key removed, psi_axis = " << attribute( "other", "psi_axis" )
+	            << " against the default's " << absent );
+}
+
 // AND THE CONVERTER REFUSES WHAT IT CANNOT READ, with meq's own exit codes.
 BOOST_AUTO_TEST_CASE( theConverterRefusesWhatItCannotRead )
 {

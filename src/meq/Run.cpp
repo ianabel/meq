@@ -3637,6 +3637,20 @@ int meq::Run::Impl::configure()
 				"     loop (DEVICE-PLAN.md section 10). Run it on the host.\n" );
 			return ConfigurationError;
 		}
+		// [discretisation] LabelReading = "post-processed" UNDER A DEVICE: each
+		// pass ends in a postProcess() and re-enters the solve, and no device
+		// arm of the passes has run (MEASUREMENTS.md M-623 is host only).
+		// Refused here, `cpu` included, rather than measured on a device run.
+		if ( deviceGiven
+		     && config->getDiscretisation().labelReading == meq::LabelReadingType::PostProcessed )
+		{
+			std::fprintf( stderr,
+				"MEQ: [discretisation] LabelReading = \"post-processed\" is not\n"
+				"     solved under --device: its passes re-enter the solve and\n"
+				"     post-process after each, and that loop has not run on a\n"
+				"     device. Run it on the host, or remove the key.\n" );
+			return ConfigurationError;
+		}
 		// --vtk on the command line, which [output] VTK's refusal cannot see.
 		if ( wantVtk && config->getSource().anisotropy.given )
 		{
@@ -5281,6 +5295,19 @@ int meq::Run::Impl::setUp()
 		meq::AxisPointConfig const &axisPoint = config->getSource().axisPoint;
 		if ( bordered && axisPoint.given )
 			fresh->setAxisFluxPoint( axisPoint.radius, axisPoint.z );
+
+		/*
+		 * `[discretisation] LabelReading = "post-processed"`: EVERY LABEL AT A
+		 * POINT READ FROM psi*, by the solver's defect-correction passes --
+		 * the located axis, and the prescribed points above. Only on the
+		 * bordered solver: the Picard pre-stage's has no label, the
+		 * normalisation being frozen there, and the solver refuses the passes
+		 * without one. Config refuses the key without Normalised = true, and
+		 * configure() under a Device, so on this solver a label exists.
+		 */
+		if ( normalised && bordered
+		     && config->getDiscretisation().labelReading == meq::LabelReadingType::PostProcessed )
+			fresh->setLabelReading( meq::GradShafranovSolver::LabelReading::PostProcessed );
 
 		/*
 		 * THE THIRD BORDER, AND THE FILE SPEAKS AMPERES WHERE THE SOLVER SPEAKS
@@ -8337,6 +8364,28 @@ int meq::Run::Impl::solve()
 			             axisCheck.normalisedFlux );
 
 			/*
+			 * AND psi* THERE, WHEN THAT IS WHAT THE LABEL IS. The line above is
+			 * psi_h at the zero, which under [discretisation] LabelReading =
+			 * "post-processed" is not psi_ax: the label is psi* at the zero,
+			 * psi_h + ( psi* - psi_h ), and the file's psi_axis is that. So
+			 * psi* is read here at the same point, by the same route the
+			 * driver's other point readings take (totalFluxAt(), psi_c
+			 * included), and printed beside psi_ax: the two agree to the
+			 * passes' tolerance, and the console does not contradict the file.
+			 */
+			if ( solver && solver->labelReading()
+			                   == meq::GradShafranovSolver::LabelReading::PostProcessed )
+			{
+				double star = 0.0;
+				if ( totalFluxAt( solver->postProcessedPotential(), axisCheck.axis.radius,
+				                  axisCheck.axis.z, star ) )
+					std::printf( "     and psi* there, which LabelReading = \"post-processed\" "
+					             "reads the label from: psi = %.6e, psi_ax = %.6e "
+					             "(%d passes)\n",
+					             star, solver->psiAxis(), solver->labelReadingPasses() );
+			}
+
+			/*
 			 * ABOVE 1 IS INFORMATIVE UNDER OPTION 3, WHICH IT IS NOT UNDER THE
 			 * NODAL MAXIMUM, AND THAT IS WHY THIS IS HERE RATHER THAN IN THE
 			 * LIBRARY GUARD.
@@ -11342,6 +11391,28 @@ int meq::Run::Impl::write()
 			writer.attribute( "psi_axis", solver->psiAxis() );
 			writer.attribute( "normalisation_residual",
 			                  solver->normalisationResidual() );
+
+			/*
+			 * AND WHERE THE LABELS WERE READ FROM, [discretisation]
+			 * LabelReading: psi_h at their points or psi*. The two psi_axis
+			 * differ by the label's own error, so a reader differencing two
+			 * files needs to know which each holds. Under "post-processed"
+			 * the passes and the last corrections psi* - psi_h come with it:
+			 * psi_axis is psi_h at the label's point plus
+			 * axis_label_correction, to the passes' tolerance.
+			 */
+			bool const fromStar = solver->labelReading()
+			                      == meq::GradShafranovSolver::LabelReading::PostProcessed;
+			writer.attribute( "label_reading",
+			                  std::string( fromStar ? "post-processed" : "potential" ) );
+			if ( fromStar )
+			{
+				writer.attribute( "label_reading_passes", solver->labelReadingPasses() );
+				writer.attribute( "axis_label_correction", solver->axisLabelCorrection() );
+				meq::LimiterConfig const &limiterPoint = config->getBoundary().limiter;
+				if ( limiterPoint.given && limiterPoint.surfaceAttribute <= 0 )
+					writer.attribute( "boundary_label_correction", solver->boundaryLabelCorrection() );
+			}
 		}
 
 		/*

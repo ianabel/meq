@@ -846,6 +846,58 @@ BOOST_AUTO_TEST_CASE( tau_floor_radius_defaults_and_is_refused_beside_a_constant
 			[]( ConfigError const & e ) { return e.getKey() == "discretisation.TauFloorRadius"; } );
 }
 
+/// [discretisation] LabelReading: absent is "potential", psi_h at each label's
+/// point, so every file written before the key existed means what it meant;
+/// "post-processed" reads the labels from psi*; anything else -- a misspelling,
+/// another spelling of the same word, a non-string -- is refused by name, and
+/// so is "post-processed" without Normalised = true, where no label is an
+/// unknown and the solver would refuse the solve instead.
+BOOST_AUTO_TEST_CASE( label_reading_defaults_to_the_potential_and_refuses_an_unknown_value )
+{
+	auto normalised = []( std::string const & line, bool normalisedSource = true )
+	{
+		return
+			"[mesh]\n"
+			"RMin = 0.2\n"
+			"RMax = 1.8\n"
+			"ZMin = -1.6\n"
+			"ZMax = 1.6\n"
+			"\n"
+			"[discretisation]\n"
+			"PolynomialDegree = 2\n"
+			+ line +
+			"\n"
+			"[source]\n"
+			"Type = \"mhd\"\n"
+			"PPrimeFile = \"profiles/pprime.dat\"\n"
+			"GGPrimeFile = \"profiles/ggprime.dat\"\n"
+			+ std::string( normalisedSource ? "Normalised = true\nPsiAxis = 0.1\n" : "" );
+	};
+
+	BOOST_TEST( ( parse( minimal() ).getDiscretisation().labelReading == meq::LabelReadingType::Potential ) );
+	BOOST_TEST( ( parse( normalised( "" ) ).getDiscretisation().labelReading
+	              == meq::LabelReadingType::Potential ) );
+	BOOST_TEST( ( parse( normalised( "LabelReading = \"potential\"\n" ) ).getDiscretisation().labelReading
+	              == meq::LabelReadingType::Potential ) );
+	BOOST_TEST( ( parse( normalised( "LabelReading = \"post-processed\"\n" ) ).getDiscretisation().labelReading
+	              == meq::LabelReadingType::PostProcessed ) );
+	// "potential" asks for nothing a label needs, so it is accepted anywhere.
+	BOOST_TEST( ( parse( normalised( "LabelReading = \"potential\"\n", false ) ).getDiscretisation().labelReading
+	              == meq::LabelReadingType::Potential ) );
+
+	for ( std::string const bad : { "LabelReading = \"postprocessed\"\n", "LabelReading = \"Post-Processed\"\n",
+	                                "LabelReading = \"psistar\"\n", "LabelReading = 1\n",
+	                                "LabelReading = true\n" } )
+		BOOST_CHECK_EXCEPTION( parse( normalised( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.LabelReading"; } );
+
+	BOOST_CHECK_EXCEPTION( parse( normalised( "LabelReading = \"post-processed\"\n", false ) ), ConfigError,
+		[]( ConfigError const & e )
+		{
+			return e.getKey() == "discretisation.LabelReading" && mentions( e, "Normalised = true" );
+		} );
+}
+
 /// [discretisation] TauFollowsReaction: absent reads 0, and the driver
 /// resolves what the run takes (the host's default, meq::Run); a positive
 /// margin theta is read as given; anything else is refused by name, and so is

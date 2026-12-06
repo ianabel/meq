@@ -3198,10 +3198,18 @@ namespace meq
 			 * psi* at k+2 cannot beat its own operator. ANISOTROPY-PLAN.md AN-2b
 			 * measured psi* at 2.92, 0.63 and 2.91 for a design 3.
 			 *
-			 * Applies to setAxisFluxPoint() under AxisConstraint::PrescribedPoint
-			 * and to setBoundaryFluxPoint(); solve() refuses it with neither. Each
-			 * pass ends with postProcess(), so the answer comes back
-			 * post-processed. Resets the corrections.
+			 * Applies to setAxisFluxPoint() under AxisConstraint::PrescribedPoint,
+			 * to the axis under AxisConstraint::LocatedAxis and to
+			 * setBoundaryFluxPoint(); solve() refuses it with none of them, and
+			 * refuses the located axis beside setContinuousAxis(), whose label
+			 * is psi~_h and not psi_h. At the located axis the point is each
+			 * pass's own zero of q_h, and the correction is read in the element
+			 * and at the reference coordinates the label is read from: a root
+			 * of a discontinuous q_h may lie a little outside its element, and
+			 * psi_h's jump across a face is O( h^(k+1) ), so the same
+			 * correction read in the element containing the point is not psi*
+			 * at the label's point. Each pass ends with postProcess(), so the
+			 * answer comes back post-processed. Resets the corrections.
 			 */
 			enum class LabelReading
 			{
@@ -3211,9 +3219,11 @@ namespace meq
 			void setLabelReading( LabelReading choice );
 			LabelReading labelReading() const;
 
-			/// The passes the last solve() made under LabelReading::PostProcessed,
-			/// at least 2 since the first carries no correction; zero under
-			/// Potential.
+			/// The passes the last solve() made under LabelReading::PostProcessed:
+			/// 2 or more, since the first carries no correction, unless the
+			/// first pass's correction is already under the tolerance, as at
+			/// k = 5 on the shipped machines (MEASUREMENTS.md M-623); zero
+			/// under Potential.
 			int labelReadingPasses() const;
 
 			/// The defect corrections ( psi* - psi_h ) at the axis and boundary
@@ -9530,6 +9540,12 @@ namespace meq
 			/// ( psi* - psi_h ) at a point, after postProcess().
 			double postProcessedMinusPotentialAt( double radius, double z ) const;
 
+			/// ( psi* - psi_h ) in one element at reference coordinates, after
+			/// postProcess(): both polynomials of that element, continued past
+			/// it where the coordinates lie outside.
+			double postProcessedMinusPotentialIn( int element,
+			                                      mfem::IntegrationPoint const &reference ) const;
+
 			/// solve() under LabelReading::PostProcessed, and the single solve
 			/// every pass of it is.
 			void solveReadingPostProcessedLabels();
@@ -9831,6 +9847,13 @@ namespace meq
 			bool axisLocatedValue = false;
 			double axisRValue = 0.0;
 			double axisZValue = 0.0;
+			/// The element whose polynomials the located axis's label was read
+			/// from, and the root's reference coordinates in it -- which may lie
+			/// a little outside it, a zero of a discontinuous q_h being a root
+			/// of that element's extension. -1 unless the last solve located
+			/// the axis on the solve's own fields.
+			int axisLabelElementValue = -1;
+			mfem::IntegrationPoint axisLabelReferenceValue;
 
 			/// setAxisFluxPoint(): AxisConstraint::PrescribedPoint's point, and
 			/// whether one was named. Separate from the choice so that switching

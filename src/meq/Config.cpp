@@ -2033,7 +2033,7 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "CutRule", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "LabelReading", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2391,6 +2391,32 @@ namespace meq
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
 				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
 				                     "Remove the key" );
+			/*
+			 * `LabelReading` -- WHERE A LABEL AT A POINT IS READ FROM: psi_h
+			 * there ("potential", the default) or psi* there ("post-processed",
+			 * GradShafranovSolver::LabelReading::PostProcessed). A
+			 * discretisation choice, like CutRule: it moves psi_ax by the
+			 * label's own error, k+1 against k+2 (MEASUREMENTS.md M-623). Read
+			 * after [source] because a label is an unknown only on a
+			 * normalised source; without one there is no label to read, and
+			 * the solver would refuse the solve.
+			 */
+			{
+				std::string const reading = discretisation.getStringOr( "LabelReading", "potential" );
+				if ( reading == "potential" )
+					discretisationOptions.labelReading = LabelReadingType::Potential;
+				else if ( reading == "post-processed" )
+					discretisationOptions.labelReading = LabelReadingType::PostProcessed;
+				else
+					discretisation.fail( "LabelReading", "must be one of potential, post-processed, but is \""
+					                     + reading + "\"" );
+				if ( discretisationOptions.labelReading == LabelReadingType::PostProcessed
+				     && !sourceOptions.isNormalised() )
+					discretisation.fail( "LabelReading", "\"post-processed\" reads the labels psi_ax and "
+					                     "psi_bnd from psi* at their points, and without [source] "
+					                     "Normalised = true neither is an unknown: there is no label to read" );
+			}
+
 			// [discretisation.cut]: the exact cut rule's orders, depth and
 			// tolerance, each absent for derived (meq::CutPlasmaEdge). Ranges
 			// that are the rule's own -- m above 16, a Gauss count it cannot
