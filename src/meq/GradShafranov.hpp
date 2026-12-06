@@ -28,6 +28,7 @@
 #include "Materials.hpp"
 #include "PlasmaComponent.hpp"
 #include "PointLocator.hpp"
+#include "QuadratureTable.hpp"
 #include "ResidentIterate.hpp"
 #include "Source.hpp"
 
@@ -1457,6 +1458,17 @@ namespace meq
 			/// when the cache is empty.
 			double conductorShiftAt( int element, int quadraturePoint ) const;
 
+			/// Tabulate rule()'s points on every element of @a space, once per
+			/// mesh: meq::QuadratureTable, which AssembleElementVector(),
+			/// AssembleElementGrad() and GradShafranovSolver's normalisation
+			/// column read in place of per-point Weight(), Transform() and
+			/// CalcShape() calls, the same doubles. Threaded per element.
+			void buildQuadratureTable( mfem::FiniteElementSpace const &space );
+
+			/// buildQuadratureTable()'s table; empty, and never served from,
+			/// until it is called.
+			QuadratureTable const &quadratureTable() const;
+
 			/// buildConductorCache()'s two arrays, so that
 			/// meq::GradShafranovSolver can write them to a file and read them
 			/// back. Empty when the split is not in use.
@@ -2006,6 +2018,9 @@ namespace meq
 			/// the start of element e. Empty unless the split is in use.
 			std::vector< double > conductorCache;
 			std::vector< int > cacheOffset;
+
+			/// buildQuadratureTable().
+			QuadratureTable quadratureTableValue;
 
 			/// buildConductorInterpolant()'s coefficients, flattened per
 			/// element in its own dof order, interpolantOffset[ e ] the start

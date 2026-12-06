@@ -352,7 +352,39 @@ namespace meq
 	{
 		equallySpaced = uniformKnots();
 		firstKnot = knotData.front().psi;
-		inverseSpacing = static_cast<double>( numIntervals() )/( knotData.back().psi - knotData.front().psi );
+		double const span = knotData.back().psi - knotData.front().psi;
+		inverseSpacing = static_cast<double>( numIntervals() )/span;
+		bucketStart.clear();
+		if ( equallySpaced )
+			return;
+
+		/*
+		 * UNEQUAL KNOTS: buckets no wider than the narrowest interval, each
+		 * holding the interval its left edge lies in (std::upper_bound's, as
+		 * findInterval() would give it), so the guess for any psi is its
+		 * bucket's interval and off by at most a knot, rounding aside. The
+		 * guess decides nothing: findInterval() walks to the interval that
+		 * holds psi, which is unique. More than maxBucketsPerInterval
+		 * buckets an interval keeps the binary search.
+		 */
+		double narrowest = span;
+		for ( std::size_t i = 0; i + 1 < knotData.size(); ++i )
+			narrowest = std::min( narrowest, knotData[ i + 1 ].psi - knotData[ i ].psi );
+		double const wanted = std::ceil( span/narrowest );
+		if ( !( wanted <= maxBucketsPerInterval*static_cast<double>( numIntervals() ) ) )
+			return;
+		std::size_t const buckets = static_cast<std::size_t>( wanted );
+		inverseSpacing = static_cast<double>( buckets )/span;
+		bucketStart.resize( buckets );
+		for ( std::size_t b = 0; b < buckets; ++b )
+		{
+			double const edge = firstKnot + static_cast<double>( b )/inverseSpacing;
+			auto const above = std::upper_bound( knotData.begin(), knotData.end(), edge,
+				[]( double x, Knot const & knot ) { return x < knot.psi; } );
+			std::size_t const index = above == knotData.begin()
+				? 0 : static_cast<std::size_t>( above - knotData.begin() ) - 1;
+			bucketStart[ b ] = static_cast<std::uint32_t>( std::min( index, numIntervals() - 1 ) );
+		}
 	}
 
 	SplineProfile::SplineProfile( RealFunction f, RealFunction fPrime, unsigned int intervals )
@@ -432,7 +464,7 @@ namespace meq
 		 * then moved until knot i is at or below psi and knot i + 1 above it,
 		 * clamped as below -- which is std::upper_bound's answer exactly, the
 		 * guess being off by at most a knot where rounding puts psi beside
-		 * one. Every profile MEQ ships is equally spaced (resampledUniform()).
+		 * one.
 		 */
 		if ( equallySpaced )
 		{
@@ -443,6 +475,28 @@ namespace meq
 				i = last;
 			else if ( guess > 0.0 )
 				i = static_cast<std::size_t>( guess );
+			while ( i > 0 && knotData[ i ].psi > psi )
+				--i;
+			while ( i < last && knotData[ i + 1 ].psi <= psi )
+				++i;
+			return i;
+		}
+
+		/*
+		 * ON UNEQUAL KNOTS, THE BUCKET'S INTERVAL, moved as above to the one
+		 * interval with knot i at or below psi and knot i + 1 above it --
+		 * std::upper_bound's answer, clamped as below -- so the lattice
+		 * changes how the interval is found and never which.
+		 */
+		if ( !bucketStart.empty() )
+		{
+			std::size_t const last = numIntervals() - 1;
+			double const guess = ( psi - firstKnot )*inverseSpacing;
+			std::size_t i = 0;
+			if ( guess >= static_cast<double>( bucketStart.size() ) || std::isnan( guess ) )
+				i = last;
+			else if ( guess > 0.0 )
+				i = bucketStart[ static_cast<std::size_t>( guess ) ];
 			while ( i > 0 && knotData[ i ].psi > psi )
 				--i;
 			while ( i < last && knotData[ i + 1 ].psi <= psi )
@@ -486,9 +540,7 @@ namespace meq
 			return last.value + last.derivative*g;
 		}
 
-		double value = 0.0, slope = 0.0, curvature = 0.0;
-		intervalValues( findInterval( psi ), psi, value, slope, curvature );
-		return value;
+		return intervalValue( findInterval( psi ), psi );
 	}
 
 	double SplineProfile::prime( double psi ) const
@@ -508,9 +560,7 @@ namespace meq
 			return last.derivative*gPrime;
 		}
 
-		double value = 0.0, slope = 0.0, curvature = 0.0;
-		intervalValues( findInterval( psi ), psi, value, slope, curvature );
-		return slope;
+		return intervalSlope( findInterval( psi ), psi );
 	}
 
 	double SplineProfile::doublePrime( double psi ) const
@@ -530,42 +580,60 @@ namespace meq
 			return last.derivative*gDouble;
 		}
 
-		double value = 0.0, slope = 0.0, curvature = 0.0;
-		intervalValues( findInterval( psi ), psi, value, slope, curvature );
-		return curvature;
+		return intervalCurvature( findInterval( psi ), psi );
 	}
 
 	void SplineProfile::intervalValues( std::size_t i, double psi, double &value, double &slope,
 	                                    double &curvature ) const
 	{
-		/*
-		 * HermiteCubicSpline's operator(), prime() and doublePrime() on
-		 * [ knot i, knot i + 1 ], to the operation, sharing t: the clamp in
-		 * value() at either end and the derivatives' zero strictly outside,
-		 * which inside the table only the value's clamp ever takes.
-		 */
+		value = intervalValue( i, psi );
+		slope = intervalSlope( i, psi );
+		curvature = intervalCurvature( i, psi );
+	}
+
+	/*
+	 * HermiteCubicSpline's operator(), prime() and doublePrime() on
+	 * [ knot i, knot i + 1 ], to the operation: the clamp in value() at
+	 * either end and the derivatives' zero strictly outside, which inside
+	 * the table only the value's clamp ever takes.
+	 */
+	double SplineProfile::intervalValue( std::size_t i, double psi ) const
+	{
 		Knot const &lower = knotData[ i ];
 		Knot const &upper = knotData[ i + 1 ];
+		if ( psi <= lower.psi )
+			return lower.value;
+		if ( psi >= upper.psi )
+			return upper.value;
 		double const delta = upper.psi - lower.psi;
 		double const t = ( psi - lower.psi )/delta;
-		if ( psi <= lower.psi )
-			value = lower.value;
-		else if ( psi >= upper.psi )
-			value = upper.value;
-		else
-			value = lower.value*h00( t ) + lower.derivative*delta*h10( t ) + upper.value*h01( t )
-			        + upper.derivative*delta*h11( t );
+		return lower.value*h00( t ) + lower.derivative*delta*h10( t ) + upper.value*h01( t )
+		       + upper.derivative*delta*h11( t );
+	}
+
+	double SplineProfile::intervalSlope( std::size_t i, double psi ) const
+	{
+		Knot const &lower = knotData[ i ];
+		Knot const &upper = knotData[ i + 1 ];
 		if ( psi < lower.psi || psi > upper.psi )
-		{
-			slope = 0.0;
-			curvature = 0.0;
-			return;
-		}
-		slope = ( lower.value*h00Prime( t ) + lower.derivative*delta*h10Prime( t ) + upper.value*h01Prime( t )
-		          + upper.derivative*delta*h11Prime( t ) )/delta;
-		curvature = ( lower.value*h00DoublePrime( t ) + lower.derivative*delta*h10DoublePrime( t )
-		              + upper.value*h01DoublePrime( t ) + upper.derivative*delta*h11DoublePrime( t ) )
-		            /( delta*delta );
+			return 0.0;
+		double const delta = upper.psi - lower.psi;
+		double const t = ( psi - lower.psi )/delta;
+		return ( lower.value*h00Prime( t ) + lower.derivative*delta*h10Prime( t ) + upper.value*h01Prime( t )
+		         + upper.derivative*delta*h11Prime( t ) )/delta;
+	}
+
+	double SplineProfile::intervalCurvature( std::size_t i, double psi ) const
+	{
+		Knot const &lower = knotData[ i ];
+		Knot const &upper = knotData[ i + 1 ];
+		if ( psi < lower.psi || psi > upper.psi )
+			return 0.0;
+		double const delta = upper.psi - lower.psi;
+		double const t = ( psi - lower.psi )/delta;
+		return ( lower.value*h00DoublePrime( t ) + lower.derivative*delta*h10DoublePrime( t )
+		         + upper.value*h01DoublePrime( t ) + upper.derivative*delta*h11DoublePrime( t ) )
+		       /( delta*delta );
 	}
 
 	void SplineProfile::valueAndDerivatives( double psi, double &value, double &slope, double &curvature ) const

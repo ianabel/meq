@@ -700,7 +700,7 @@ BOOST_AUTO_TEST_CASE( resamplingAUniformProfileIsAlreadyExactAtItsOwnSpacing )
 {
 	// A profile already uniform, resampled onto the SAME knots, must come back
 	// unchanged -- otherwise resampledUniform() is doing something to every
-	// profile MEQ ships, all of which are uniform already.
+	// uniform profile it is handed.
 	std::vector<meq::Knot> uniform = {
 		{ 0.00, 1.0, 0.0 },
 		{ 0.25, 1.0, 0.0 },
@@ -800,8 +800,8 @@ namespace
 
 BOOST_AUTO_TEST_CASE( theThreeLevelsComeFromOneSearchAndAreTheCubicsToTheBit )
 {
-	// Equally spaced, as every shipped profile is, at a spacing a third that
-	// rounds: the multiply's guess lands beside a knot and is corrected.
+	// Equally spaced, at a spacing a third that rounds: the multiply's guess
+	// lands beside a knot and is corrected.
 	auto f = []( double x ) { return std::exp( -3.0*x )*std::sin( 7.0*x ) + x*x*x; };
 	auto fp = []( double x ) { return std::exp( -3.0*x )*( 7.0*std::cos( 7.0*x ) - 3.0*std::sin( 7.0*x ) ) + 3.0*x*x; };
 	meq::SplineProfile const uniform( f, fp, 33 );
@@ -820,7 +820,8 @@ BOOST_AUTO_TEST_CASE( theThreeLevelsComeFromOneSearchAndAreTheCubicsToTheBit )
 	checkAgainstCubics( offset );
 	checkFused( offset, probePoints( offset.knots() ) );
 
-	// Unequally spaced: the binary search, unchanged.
+	// Unequally spaced, the narrowest interval 1/13 of the mean: past the
+	// lattice's reach, the binary search.
 	std::vector< meq::Knot > ragged;
 	for ( int i = 0; i <= 40; ++i )
 	{
@@ -831,6 +832,44 @@ BOOST_AUTO_TEST_CASE( theThreeLevelsComeFromOneSearchAndAreTheCubicsToTheBit )
 	BOOST_TEST( !unequal.uniformKnots() );
 	checkAgainstCubics( unequal );
 	checkFused( unequal, probePoints( unequal.knots() ) );
+
+	// The shipped fixed-boundary tables' shape: a first interval a quarter of
+	// the rest, which are equal (examples/fixed-*-pprime.dat), at a spacing
+	// that rounds, so buckets and knots interleave.
+	std::vector< meq::Knot > shipped;
+	shipped.push_back( meq::Knot{ 0.0, f( 0.0 ), fp( 0.0 ) } );
+	for ( int i = 0; i <= 242; ++i )
+	{
+		double const x = 1.0 - ( 242 - i )*( 1.0 - 0.00103199 )/242.0;
+		shipped.push_back( meq::Knot{ x, f( x ), fp( x ) } );
+	}
+	meq::SplineProfile const shippedShape( shipped );
+	BOOST_TEST( !shippedShape.uniformKnots() );
+	checkAgainstCubics( shippedShape );
+	checkFused( shippedShape, probePoints( shippedShape.knots() ) );
+
+	// Clustered towards one end, off [ 0, 1 ], the narrowest interval 1/5.5
+	// of the mean: the bucket's guess, corrected.
+	std::vector< meq::Knot > clustered;
+	for ( int i = 0; i <= 30; ++i )
+	{
+		double const x = -0.2 + 1.3*std::pow( i/30.0, 1.5 );
+		clustered.push_back( meq::Knot{ x, f( x ), fp( x ) } );
+	}
+	meq::SplineProfile const clusteredProfile( clustered );
+	checkAgainstCubics( clusteredProfile );
+	checkFused( clusteredProfile, probePoints( clusteredProfile.knots() ) );
+
+	// Far too uneven for the lattice: the binary search.
+	std::vector< meq::Knot > steep;
+	for ( int i = 0; i <= 20; ++i )
+	{
+		double const x = std::pow( i/20.0, 6.0 );
+		steep.push_back( meq::Knot{ x, f( x ), fp( x ) } );
+	}
+	meq::SplineProfile const steepProfile( steep );
+	checkAgainstCubics( steepProfile );
+	checkFused( steepProfile, probePoints( steepProfile.knots() ) );
 
 	// Two knots, one interval.
 	meq::SplineProfile const single( std::vector< meq::Knot >{ { 0.0, 1.0, -2.0 }, { 1.0, 0.5, 3.0 } } );
