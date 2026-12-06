@@ -101,7 +101,7 @@ namespace
 			mfem::Mesh::MakeCartesian2D( 4, 3, mfem::Element::TRIANGLE, true, 1.2, 1.2 ) );
 		for ( int v = 0; v < mesh->GetNV(); ++v )
 		{
-			double *x = mesh->GetVertex( v );
+			mfem::real_t *x = mesh->GetVertex( v );
 			bool const interior = x[ 0 ] > 1e-12 && x[ 0 ] < 1.2 - 1e-12 && x[ 1 ] > 1e-12 && x[ 1 ] < 1.2 - 1e-12;
 			double const dx = interior ? 0.04*std::sin( 7.0*v ) : 0.0;
 			double const dy = interior ? 0.04*std::cos( 5.0*v ) : 0.0;
