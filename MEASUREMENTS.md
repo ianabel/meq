@@ -28717,3 +28717,145 @@ the fit. CHEASE's `psi_ax` is the amplitude closure's `sqrt( A0 A_C )`, with
   1e-12.
 - The CHEASE runs at 1e-12 and 1e-14 ran concurrently, so their CPU times
   are not quoted.
+
+### M-625
+
+**FOUR STRESS CASES, `fixed-i` TO `fixed-l`: MEQ AND CHEASE AGREE ON THREE,
+ECOM CONVERGES ONLY ON THE SOLOV'EV CASE, AND NICE'S `p1` CONVERGES TOWARDS
+MEQ ON ALL FOUR.** Smoke resolutions only; these are not convergence ladders and
+not timings. MEQ is `builds/double/meq`, `0.1.0 (2bec2dd-dirty)`. The cases
+are `examples/fixed-{i,j,k,l}-*.toml` as
+`tools/analytic-fixed/make_analytic_cases.py` writes them, and each code is
+run through its own existing driver:
+
+- MEQ uses `race_desc.meq_config( stem, out, k, r, grid = 65 )`.
+- CHEASE uses `paper/scripts/chease_study.chease_rung()` after
+  `cheaserun.solve()`'s amplitude closure at NS = NT = 48.
+- ECOM uses `runs/paper-figures/ecom-fixed/tools/ecom_run.run_rung()` with
+  `build/O2-axisfix`.
+- NICE uses `meq-race/fixed/run_rung.rung()` with two sweeps. Sweep 1 is
+  `timing_pass.nice_once()`'s answer.
+
+The script that drives all four is
+`runs/analytic-fixed/smoke_tools/smoke.py`. Every run is pinned off cpus 14
+and 15.
+
+**The closures.** Every code's `psi_ax` is the closed amplitude. MEQ's is its
+own unknown. NICE's second sweep starts with a closure residual of at most
+5.2e-15, so its one-sweep closure is already closed. On `fixed-l`, one
+`sqrt( A0 |A_E| )` step from `A0 = 1` leaves ECOM's closure residual at
+8.6e-2. The driver therefore solves the closure by secant iteration on
+`ln A0` until the residual is below 1e-12, typically in 2 runs per rung.
+CHEASE's closure starts from a trial of 1.0. Where a code fails from 1.0, it
+is retried once from the TOML's `PsiAxis`; the failures listed below fail
+from both.
+
+**What MEQ reaches**, by `tools/analytic-fixed/figures.py` at
+PolynomialDegree 4, RefinementLevels 1. Every figure moves by less than 1e-4
+relative from degree 3, level 0.
+
+| case | `psi_ax` (Wb/rad) | `beta_t` | `beta_p` | `beta_N` | q axis / q95 | shift/a | other |
+|---|---|---|---|---|---|---|---|
+| `fixed-i-st-highbeta` | 0.0813070361 | 0.34995 | 1.74993 | 8.517 | 1.3002 / 9.977 | 0.4351 | `I_p` 1.47915 MA, q monotone |
+| `fixed-j-shaped-highbetap` | 0.3075058133 | 0.06237 | 1.74996 | 3.955 | 1.4999 / 4.9998 | 0.1770 | `I_p` 1.89228 MA, q monotone |
+| `fixed-k-negtri-beta1` | 0.1172832836 | 0.4320 | 3.194 | 20.19 | 1.6030 / 2.0403 | 0.4320 | q_min 1.0976 near `Psi_N` 0.43; `beta( rho )` 0.7705 at 0.5, 0.3406 at 0.8; `Phi( Gamma )` 0.99975 T m² |
+| `fixed-l-soloviev-st` | 0.2118306810 | 0.4262 | 2.8022 | 14.14 | 0.683 / 8.74 | 0.4073 | `I_p` 1.99909 MA (closed form 1.99909146 MA) |
+
+**The branch.** Cold starts from the shipped TOML of `fixed-i`, `j` and `k`
+use `PsiAxis` and the bump's `Amplitude` scaled together by 0.2, 0.5, 1, 2
+and 5. At degree 3, level 0 each case reaches one `psi_ax` from all five
+starts:
+
+| case | `psi_ax` | spread (Wb/rad) | Newton steps |
+|---|---|---|---|
+| `fixed-i-st-highbeta` | 0.0813069410039146 | 1.4e-16 | 6–7 |
+| `fixed-j-shaped-highbetap` | 0.307505810417774 | 6.5e-14 | 4–7 |
+| `fixed-k-negtri-beta1` | 0.117281534676804 | 7.8e-13 | 6–7 |
+| `fixed-l-soloviev-st` | 0.211830750093716 | 3.1e-12 | 5–7 |
+
+CHEASE confirms the branch on `i` and `j`, and on `l` it converges to the
+closed form. On `k`, NICE `p1` converges towards MEQ (below); CHEASE gives
+no answer there.
+
+**`psi_ax`, relative to MEQ at k = 4, level 2**, or to the closed form on
+`fixed-l`. Element counts are MEQ's: level 0, 1 and 2 have 1511 / 6268 / 25600
+elements on `i`, 1466 / 6095 / 24843 on `j`, 1559 / 6471 / 26389 on `k`, and
+1665 / 6889 / 28036 on `l`.
+
+| run | `fixed-i` | `fixed-j` | `fixed-k` | `fixed-l` (vs exact) |
+|---|---|---|---|---|
+| MEQ k = 4, level 2 | 0.081307036267820 | 0.307505813325758 | 0.117283285381834 | +3.39e-11 |
+| MEQ k = 2, level 0 / 1 / 2 | −4.93e-5 / −1.47e-6 / +1.15e-7 | +3.38e-6 / +1.65e-7 / −1.47e-8 | −1.75e-4 / −1.04e-5 / +5.21e-7 | +1.74e-6 / −3.46e-7 / +4.95e-8 |
+| MEQ k = 3, level 0 / 1 / 2 | −1.17e-6 / −8.52e-8 / −2.94e-9 | −9.46e-9 / −4.28e-10 / −1.74e-11 | −1.49e-5 / −3.69e-7 / −4.59e-9 | +3.28e-7 / +2.06e-8 / +5.47e-10 |
+| MEQ k = 4, level 0 / 1 | −6.68e-8 / −2.07e-9 | −4.85e-10 / −8.61e-12 | −1.27e-6 / −1.55e-8 | +4.84e-8 / +2.13e-9 |
+| CHEASE NS = NT = 32 / 48 | +1.93e-5 / +4.58e-6 | −2.07e-7 / −2.19e-8 | failed | +3.71e-7 / +3.69e-8 |
+| CHEASE NS = NT = 64 / 96 | +1.18e-6 / +1.34e-7 | −4.31e-9 / −4.09e-10 | failed | +6.69e-9 / +5.53e-10 |
+| ECOM `nt2` = 64 / 128 | failed / failed | −9.57e-2 / −1.13e-1 | failed / failed | failed / +3.27e-2 |
+| ECOM `nt2` = 256 / 512 | failed / failed | failed / failed | failed / failed | +1.81e-3 / +4.12e-5 |
+| NICE `p1`, area 4e-3 / 1e-3 | −1.65e-3 / +5.70e-4 | −1.78e-3 / −4.11e-4 | +5.93e-3 / +3.32e-3 | −1.77e-3 / −4.72e-4 |
+| NICE `p1`, area 2.5e-4 / 6.25e-5 | +3.18e-4 / +2.78e-5 | −1.42e-4 / −5.18e-5 | +6.96e-4 / +1.17e-4 | −1.76e-4 / −3.55e-5 |
+| NICE `rhct`, area 4e-3 / 1e-3 / 2.5e-4 | failed | −4.72e-3 / −2.22e-3 / −7.71e-4 | failed | −5.86e-3 / −2.52e-3 / −7.24e-4 |
+
+ECOM's rungs are `nt1 = nt2 + 1`, `nsub = max( nt2/32, 2 )`, `kcheb` 16 and
+`ksamp` 16; `nt1 = 767` fails at the remap on `fixed-l` (NaN after 2
+iterations). On `fixed-l` at `nt2` = 512, `kcheb` 32 gives +3.33e-5 and
+`nsub` 32 gives −6.19e-6. The sign changes with the knobs, so ECOM's error
+there is not converged.
+
+**MEQ's orders on `fixed-l`, against the closed form** (absolute errors,
+level 0 → 1 → 2, design order k + 2):
+
+| k | errors | observed orders |
+|---|---|---|
+| 2 | +3.69e-7, −7.33e-8, +1.05e-8 | sign changes: no rate |
+| 3 | +6.95e-8, +4.36e-9, +1.16e-10 | 4.0, 5.2 |
+| 4 | +1.03e-8, +4.50e-10, +7.18e-12 | 4.5, 6.0 |
+
+**The failures, each measured.**
+
+- **ECOM on `fixed-i` and `fixed-k`: the Picard iteration does not
+  converge.** It runs 300 iterations, all of them remapped, with `maxdpsi`
+  oscillating near 0.71 on `k`, from `A0 = 1` and from the TOML's `PsiAxis`
+  alike. ECOM's FF′-prescribed path (`iecom = 0`, `solvef.f`) has no
+  relaxation: `relaxiter` is read only by `solveq.f` and `solvej.f`.
+  `fixed-l` has the same `beta_t` but a constant source, so it converges in
+  23 iterations.
+- **ECOM's conformal-map crowding**, the O'Donnell–Rokhlin factor that
+  `stdout.txt` prints for the first map at `nt2` = 256, is:
+
+  | case | crowding factor |
+  |---|---|
+  | `fixed-i` | 1.5e-2 |
+  | `fixed-j` | 1.3e-2 |
+  | `fixed-l` | 6.3e-2 |
+  | `fixed-k` | 0.25 |
+  | `fixed-g-mastu` | 0.147 |
+  | `fixed-a-testtokamak` | 0.229 |
+  | `fixed-h-circular` | 0.88 |
+
+  On `fixed-j`, ECOM converges at `nt2` = 64 and 128 to a `psi_ax` 10–11%
+  below MEQ and CHEASE, and the two values move apart from them. At 256 the
+  remap moves the map centre off the midplane to (1.989, −0.260) m and the
+  answer is NaN. At 512 the answer is NaN after 5 iterations. At 128 from
+  `A0 = 1` the run segfaults in `findmagaxis` (`solvesub.f:361`).
+  **Not explained.**
+- **CHEASE on `fixed-k`: `ITERATION OVER NON LINEARITY DID NOT CONVERGED`**,
+  from a trial of 1.0 and from 0.117. With `NINSCA` = 300 the residual at
+  NS = 48 falls to 4.3e-9 by iteration 41. It then grows by about 1.09 per
+  iteration and stalls at 2.4e-3. `RELAX = 0.5` takes the residual to
+  9.1e-13, but that run writes no EQDSK. Its output stops in the
+  neoclassical profile table, whose `PSI/PSIMAX = 1` row has q = −2.66 and
+  NaN in L31, L32 and alfa. Both are diagnostics in
+  `runs/analytic-fixed/diag/chease-k-ninsca`; the drivers write
+  `RELAX = 0.0` and do not use `NINSCA`.
+- **NICE `rhct` on `fixed-i` and `fixed-k`** exits with SIGSEGV (exit −11)
+  after Newton iteration 1 or 2. This happens at every area tried and from
+  both trials. `p1` runs on both cases.
+
+**What this does not cover.** These are smoke rungs. No code's
+`psi_ax` on `i`, `j` or `k` is checked against anything independent of the
+four codes. The figures in the first table are MEQ's alone, and
+`figures.py`'s definitions are checked only on `fixed-l`, against the closed
+form (`I_p` to 3e-7, `beta_p` to 4e-6). The branch check is of MEQ's start,
+not of the other codes'. No timing here is a measurement: the runs shared
+the machine.

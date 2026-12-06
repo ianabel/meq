@@ -132,6 +132,18 @@ CASES = {
 	"limited-tokamak-filament": "H_limited_circular",
 }
 
+#: The analytic fixed-boundary cases, tools/analytic-fixed/make_analytic_cases.py.
+#: They have NO freegs4e reference -- their meta says `"reference": null` --
+#: so load_case returns `ref = None` for them, and every tool that compares
+#: against a reference (compare_chease, converge, race_desc) cannot take them.
+#: The CHEASE posing reads only the meta and the tables and takes them as is.
+ANALYTIC = [
+	"fixed-i-st-highbeta",
+	"fixed-j-shaped-highbetap",
+	"fixed-k-negtri-beta1",
+	"fixed-l-soloviev-st",
+]
+
 #: stem -> the reference DIRECTORY, where it is not REFDIR.  The 513^2 limited
 #: reference is a different grid from the fixed ladder's 257^2 ones, and the
 #: choice is not free: freegs4e's coil currents are an OUTPUT of its control
@@ -204,7 +216,13 @@ def load_case(stem, examples=None, refdir=None):
 	           else os.path.join(examples, f"{stem}-ggprime.dat"))
 	psi_p, dp = read_profile_table(pprime)
 	psi_g, gg = read_profile_table(ggprime)
-	ref = np.load(os.path.join(refdir, f"{CASES[stem]}.npz"), allow_pickle=True)
+	if stem in CASES:
+		ref = np.load(os.path.join(refdir, f"{CASES[stem]}.npz"), allow_pickle=True)
+	elif meta.get("reference", "") is None:
+		ref = None                       # an analytic case: nothing to load
+	else:
+		raise KeyError(f"{stem}: not a freegs4e case and its meta names no "
+		               f"analytic origin")
 	return dict(stem=stem, meta=meta, pprime=(psi_p, dp), ggprime=(psi_g, gg),
 	            ref=ref)
 

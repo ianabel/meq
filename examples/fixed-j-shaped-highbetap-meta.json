@@ -1,0 +1,90 @@
+{
+  "stem": "fixed-j-shaped-highbetap",
+  "generator": "tools/analytic-fixed/make_analytic_cases.py",
+  "kind": "miller",
+  "reference": null,
+  "psi_axis": 0.308,
+  "psi_surface": 0.0,
+  "psi_bndry": 0.0,
+  "D": -0.308,
+  "psi_axis_is": "starting value (MEQ), not a reference",
+  "level": 1.0,
+  "shape_error_m": 0.0,
+  "minor_radius": 0.6,
+  "R0": 1.8,
+  "Z0": 0.0,
+  "kappa": 2.2,
+  "aspect": 3.0,
+  "triangularity": 0.7,
+  "shaping": 0.0,
+  "asymmetry": 0.0,
+  "box": {
+    "rmin": 0.9900000000000002,
+    "rmax": 2.61,
+    "zmin": -1.782,
+    "zmax": 1.782
+  },
+  "nr": 30,
+  "nz": 66,
+  "refine": 0,
+  "degree": 3,
+  "predicted_elements": 1477.08,
+  "pprime_at_gamma": 731818.1818181819,
+  "ggprime_at_gamma": -1.0727272727272728,
+  "p_at_gamma": 0.0,
+  "g_at_gamma": 3.6,
+  "profiles": {
+    "form": "linear in Psi; tools/analytic-fixed/profiles.py",
+    "parameters": {
+      "p_axis": 225400.0,
+      "w": 0.0,
+      "G_edge": -0.3304,
+      "G_axis": -0.1745,
+      "g_edge": 3.6
+    },
+    "polynomials": {
+      "p": [
+        0.0,
+        225400.0,
+        -0.0
+      ],
+      "g_squared": [
+        12.96,
+        -0.6608,
+        0.15590000000000004
+      ],
+      "pprime": [
+        225400.0,
+        -0.0
+      ],
+      "ggprime": [
+        -0.3304,
+        0.15590000000000004
+      ]
+    }
+  },
+  "targets": "beta_p = 1.75, q on the axis = 1.5, q95 = 5.0, with B0 = g( Gamma )/R0 =\n2.0 T. tools/analytic-fixed/figures.py defines each figure.",
+  "achieved": "psi_ax 0.307505813 Wb/rad, magnetic axis at R = 1.906226 m\nbeta_t 0.06237, beta_p 1.74996, beta_N 3.955 (% m T/MA), I_p 1.89228 MA\nq on the axis 1.4999, q95 4.9998, q monotone\nShafranov shift ( R_axis - R0 )/a = 0.1770",
+  "units": {
+    "psi_axis": "Wb/rad",
+    "psi_surface": "Wb/rad",
+    "D": "Wb/rad",
+    "pprime_at_gamma": "Pa per Wb/rad -- d/dpsi, NOT the -pprime.dat value column's d/dPsi; they differ by psi_ax",
+    "ggprime_at_gamma": "T^2 m^2 per Wb/rad -- d/dpsi, and the same caution",
+    "p_at_gamma": "Pa",
+    "g_at_gamma": "T m",
+    "minor_radius": "m",
+    "R0": "m",
+    "Z0": "m",
+    "shape_error_m": "m",
+    "kappa": "dimensionless",
+    "level": "dimensionless",
+    "profiles": "p_axis Pa, w dimensionless, G_edge and G_axis T^2 m^2 per unit Psi, g_edge T m"
+  },
+  "cos": [
+    0.0
+  ],
+  "sin": [
+    0.775397496610753
+  ]
+}
