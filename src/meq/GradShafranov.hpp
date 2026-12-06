@@ -25,6 +25,7 @@
 #include "DeviceBasis.hpp"
 #include "DeviceNPC.hpp"
 #include "ExteriorDtN.hpp"
+#include "FaceQuadratureTable.hpp"
 #include "Materials.hpp"
 #include "PlasmaComponent.hpp"
 #include "PointLocator.hpp"
@@ -8952,6 +8953,12 @@ namespace meq
 				long currentCalls = 0;
 				long transmissionCalls = 0;
 				long borderAssemblyCalls = 0;
+				/// How many border assemblies are open, so that one called from
+				/// another -- the reaction face columns from the normalisation,
+				/// current and table columns -- is timed and counted once, by
+				/// the outermost (BorderLegTimer in the .cpp). Zero between
+				/// assemblies; never summed.
+				int borderAssemblyDepth = 0;
 				long borderSolveCalls = 0;
 				long prepareCalls = 0;
 				/// Blocked applications of `J^-1`, so one per Newton step on the
@@ -9179,6 +9186,11 @@ namespace meq
 				long faceCaches = 0, conductorCaches = 0, cutTableBuilds = 0, hybridizations = 0, forms = 0;
 			};
 			BuildProfile const &buildProfile() const { return buildProfileValue; }
+
+			/// The HDG face quadrature table the face integrators read
+			/// (meq::FaceQuadratureTable), or null before the forms are built
+			/// or where the potential block is not on the non-linear form.
+			FaceQuadratureTable const *faceQuadratureTable() const { return faceQuadratureTableValue.get(); }
 
 			/// Element-local NON-LINEAR iterations, summed over elements and over
 			/// every residual and gradient evaluation since the forms were built.
@@ -9444,6 +9456,11 @@ namespace meq
 			/// `darcy`'s forms, null before they are built.
 			mfem::BilinearFormIntegrator const *fluxMassIntegrator = nullptr;
 			mfem::HDGDiffusionIntegrator const *interiorFaceIntegrator = nullptr;
+
+			/// The HDG face quadrature of every face side, built by
+			/// buildForms() for the mesh and spaces it builds on and read by
+			/// the two face integrators it installs (meq::FaceQuadratureTable).
+			std::shared_ptr< FaceQuadratureTable > faceQuadratureTableValue;
 
 			/// -1/R, the factor the linear source is multiplied by to form the
 			/// potential right hand side. Both halves of that are load bearing;

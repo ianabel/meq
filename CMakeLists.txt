@@ -341,6 +341,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/DeviceRowsDevice.cpp
 	src/meq/Digest.cpp
 	src/meq/ExteriorDtN.cpp
+	src/meq/FaceQuadratureTable.cpp
 	src/meq/Field.cpp
 	src/meq/FluxExtraction.cpp
 	src/meq/FluxFamily.cpp
@@ -404,6 +405,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/DeviceRows.cpp
 	src/meq/DeviceRowsDevice.cpp
 	src/meq/Estimator.cpp
+	src/meq/FaceQuadratureTable.cpp
 	src/meq/Field.cpp
 	src/meq/FluxExtraction.cpp
 	src/meq/FluxSurfaces.cpp

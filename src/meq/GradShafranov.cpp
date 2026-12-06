@@ -7495,6 +7495,47 @@ namespace
 			double startedCpu;
 	};
 
+	/**
+	 * THE BORDER ASSEMBLY LEG'S TIMER, WHICH COUNTS A NESTED ASSEMBLY ONCE.
+	 *
+	 * The column assemblies call one another: assembleNormalisationColumn(),
+	 * assembleCurrentColumn() and addTableColumns() each end in
+	 * addReactionFaceColumns() under a reaction-following tau. A LegTimer in
+	 * each would add the inner sweep's time to the leg twice and count two
+	 * calls for one column, and the remainder leg, which subtracts the legs
+	 * from the total, would then read low. Only the outermost open assembly
+	 * reads the clocks and counts.
+	 */
+	class BorderLegTimer
+	{
+		public:
+			explicit BorderLegTimer( GradShafranovSolver::StepProfile &profileIn )
+				: profile( profileIn ), outermost( profileIn.borderAssemblyDepth++ == 0 ),
+				  started( outermost ? profileNow() : 0.0 ), startedCpu( outermost ? profileCpuNow() : 0.0 )
+			{
+				if ( outermost )
+					++profile.borderAssemblyCalls;
+			}
+
+			~BorderLegTimer()
+			{
+				--profile.borderAssemblyDepth;
+				if ( !outermost )
+					return;
+				profile.borderAssemblySeconds += profileNow() - started;
+				profile.borderAssemblyCpuSeconds += profileCpuNow() - startedCpu;
+			}
+
+			BorderLegTimer( BorderLegTimer const & ) = delete;
+			BorderLegTimer &operator=( BorderLegTimer const & ) = delete;
+
+		private:
+			GradShafranovSolver::StepProfile &profile;
+			bool outermost;
+			double started;
+			double startedCpu;
+	};
+
 	class TimedOperator : public mfem::Operator
 	{
 		public:
@@ -11820,7 +11861,7 @@ namespace
 		GradShafranovSolver::exteriorTransmissionRows( ExteriorDtN const &exterior,
 		                                              std::vector<int> *support ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		/*
 		 * THE TRANSMISSION SLICE, AND IT IS A SLICE OF THE LINE ABOVE RATHER
 		 * THAN A LEG OF ITS OWN.
@@ -12273,8 +12314,15 @@ namespace
 			tauScalingChoice == TauScaling::Diffusion
 				? static_cast<mfem::HDGStabilization const &>( scaledStabilization )
 				: static_cast<mfem::HDGStabilization const &>( stabilization );
-		auto *interior = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
-		auto *boundary = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		// MFEM's integrator reading the face quadrature tabulated once per
+		// mesh (meq::FaceQuadratureTable): the same doubles in the same order,
+		// without the shapes and Jacobians recomputed at every point of every
+		// live face evaluation. The table is built below, beside the
+		// non-linear forms, which are where the faces are evaluated per
+		// residual; without it the integrators are MFEM's exactly.
+		auto *interior = new TabulatedHDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		auto *boundary = new TabulatedHDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		faceQuadratureTableValue.reset();
 		mfem::HDGStabilization const *chosen = &stab;
 		if ( stabilisationFollowsAnisotropy )
 		{
@@ -12481,6 +12529,15 @@ namespace
 				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
+			// Every face side of the mesh, interior and boundary, with the
+			// coefficient both integrators carry.
+			if ( potentialFes && traceFes )
+			{
+				faceQuadratureTableValue = std::make_shared< FaceQuadratureTable >();
+				faceQuadratureTableValue->build( *potentialFes, *traceFes, &radiusCoefficient );
+				interior->setFaceTable( faceQuadratureTableValue );
+				boundary->setFaceTable( faceQuadratureTableValue );
+			}
 			potentialMass->AddInteriorFaceIntegrator( interior );
 			potentialMass->AddBdrFaceIntegrator( boundary, fittedMarker );
 		}
@@ -17008,7 +17065,7 @@ namespace
 	void GradShafranovSolver::assembleCurrentColumn( mfem::Vector const &state,
 	                                                 mfem::Vector &out ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		out.SetSize( state.Size() );
 		zeroOnHost( out );
 		if ( !normalisedSource )
@@ -17179,7 +17236,7 @@ namespace
 		mfem::Vector const &state, double &againstAxis,
 		double &againstBoundary ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		againstAxis = 0.0;
 		againstBoundary = 0.0;
 
@@ -17453,7 +17510,7 @@ namespace
 	                                              mfem::Vector &out,
 	                                              std::vector<int> *support ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		out.SetSize( state.Size() );
 		zeroOnHost( out );
 
@@ -18031,7 +18088,7 @@ namespace
 	bool GradShafranovSolver::assembleExteriorColumns(
 		std::vector<mfem::Vector> &columns )
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		columns.clear();
 		if ( !exteriorCoupling || !transferPath )
 			return false;
@@ -18329,8 +18386,7 @@ namespace
 	                                                std::vector<double> const &crossings,
 	                                                std::vector<mfem::Vector> &out ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		std::size_t const knots = basis.size();
 		out.resize( knots );
 		for ( mfem::Vector &column : out )
@@ -18539,8 +18595,7 @@ namespace
 		std::function<bool( double, double, double, double * )> const &derivative,
 		std::vector<mfem::Vector *> const &out ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
 		countedHostRead( state, __LINE__ );
 
@@ -18616,36 +18671,75 @@ namespace
 			try
 			{
 				Side const side = sides[ static_cast< std::size_t >( t ) ];
+				int element1 = -1, element2 = -1;
+				mesh.GetFaceElements( side.face, &element1, &element2 );
+				int const element = side.second ? element2 : element1;
+				mfem::FiniteElement const &el = *potentialFes->GetFE( element );
+				mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( side.face );
+				// AssembleHDGFaceVector()'s default rule; the integrators carry none.
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+					mesh.GetFaceGeometry( side.face ), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
+				/*
+				 * THE FACE TERM'S OWN TABLE WHERE IT SERVES THIS SIDE
+				 * (meq::FaceQuadratureTable): the side element's reference
+				 * points and shapes, the trace's shapes and ip.weight |n|, the
+				 * doubles the calls below compute. The side's transformation is
+				 * then the mesh's own for the element, which is what the face
+				 * transformations hand out as Elem1 and Elem2, its point set to
+				 * the table's.
+				 */
+				FaceQuadratureTable::View tabulated;
+				bool const fromTable = faceQuadratureTableValue
+					&& faceQuadratureTableValue->lookup( mesh, side.face, side.second ? 1 : 0, element, el, traceEl,
+					                                     ir, &radiusCoefficient, tabulated );
 				mfem::FaceElementTransformations faceTr;
 				mfem::IsoparametricTransformation elem1, elem2;
-				if ( boundaryOf[ static_cast< std::size_t >( t ) ] >= 0 )
+				if ( fromTable )
+					mesh.GetElementTransformation( element, &elem1 );
+				else if ( boundaryOf[ static_cast< std::size_t >( t ) ] >= 0 )
 					mesh.GetBdrFaceTransformations( boundaryOf[ static_cast< std::size_t >( t ) ], faceTr, elem1,
 					                                elem2 );
 				else
 					mesh.GetFaceElementTransformations( side.face, faceTr, elem1, elem2 );
-				mfem::ElementTransformation &tr = side.second ? *faceTr.Elem2 : *faceTr.Elem1;
-				int const element = side.second ? faceTr.Elem2No : faceTr.Elem1No;
-				mfem::FiniteElement const &el = *potentialFes->GetFE( element );
-				mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( side.face );
+				mfem::ElementTransformation &tr = fromTable ? elem1 : side.second ? *faceTr.Elem2 : *faceTr.Elem1;
 				mfem::Array<int> elementDofs, traceDofs;
 				potentialFes->GetElementDofs( element, elementDofs );
 				traceFes->GetFaceDofs( side.face, traceDofs );
-				mfem::Vector elementShape( el.GetDof() ), traceShape( traceEl.GetDof() );
+				// Storage only where the shapes are computed: from the table
+				// they are views (SetDataAndSize() below), and wrapping a view
+				// into a Vector that owns its data leaks that data -- MFEM's
+				// contract, "only when OwnsData() is false".
+				mfem::Vector elementShape, traceShape;
+				if ( !fromTable )
+				{
+					elementShape.SetSize( el.GetDof() );
+					traceShape.SetSize( traceEl.GetDof() );
+				}
 				mfem::Vector normal( mesh.SpaceDimension() ), point;
 				std::vector<double> slope( count );
 				int const rowsHere = elementDofs.Size() + traceDofs.Size();
 				Piece &piece = pieces[ static_cast< std::size_t >( t ) ];
-				// AssembleHDGFaceVector()'s default rule; the integrators carry none.
-				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-					faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
 				for ( int p = 0; p < ir.GetNPoints(); ++p )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( p );
-					faceTr.SetAllIntPoints( &ip );
-					mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
-					                                                : faceTr.GetElement1IntPoint();
-					el.CalcShape( eip, elementShape );
-					traceEl.CalcShape( ip, traceShape );
+					mfem::IntegrationPoint const *eipAt = nullptr;
+					if ( fromTable )
+					{
+						eipAt = &tabulated.elementPoints[ p ];
+						tr.SetIntPoint( eipAt );
+						elementShape.SetDataAndSize( const_cast< mfem::real_t * >( tabulated.elementShapes )
+						                             + p*el.GetDof(), el.GetDof() );
+						traceShape.SetDataAndSize( const_cast< mfem::real_t * >( tabulated.traceShapes )
+						                           + p*traceEl.GetDof(), traceEl.GetDof() );
+					}
+					else
+					{
+						faceTr.SetAllIntPoints( &ip );
+						eipAt = side.second ? &faceTr.GetElement2IntPoint() : &faceTr.GetElement1IntPoint();
+						el.CalcShape( *eipAt, elementShape );
+						traceEl.CalcShape( ip, traceShape );
+					}
+					mfem::IntegrationPoint const &eip = *eipAt;
 					double u = 0.0, uhat = 0.0;
 					for ( int j = 0; j < elementDofs.Size(); ++j )
 						u += elementShape( j )*state( potentialStart + elementDofs[ j ] );
@@ -18663,8 +18757,16 @@ namespace
 						refused = 1;
 						break;
 					}
-					mfem::CalcOrtho( faceTr.Jacobian(), normal );
-					double const weight = ip.weight*normal.Norml2()*scale*( u - uhat )/radius;
+					// ip.weight |n|, the table's or the face Jacobian's.
+					double faceWeight = 0.0;
+					if ( fromTable )
+						faceWeight = tabulated.points[ p ].faceWeight;
+					else
+					{
+						mfem::CalcOrtho( faceTr.Jacobian(), normal );
+						faceWeight = ip.weight*normal.Norml2();
+					}
+					double const weight = faceWeight*scale*( u - uhat )/radius;
 					if ( piece.rows.empty() )
 					{
 						piece.rows.reserve( static_cast< std::size_t >( rowsHere ) );
@@ -18718,8 +18820,7 @@ namespace
 	void GradShafranovSolver::addReactionFaceExcess( mfem::Vector const &state, mfem::Vector const *along,
 	                                                 mfem::Vector &out ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
 		countedHostRead( state, __LINE__ );
 		if ( along )
@@ -19244,8 +19345,7 @@ namespace
 	                                                std::vector<mfem::Vector> &out )
 	{
 		requireTableDerivative( "applyTableDerivative" );
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		std::vector<std::size_t> const offsets = tableEntryOffsets( tables );
 		for ( std::vector<double> const &direction : directions )
 			if ( direction.size() != offsets.back() )
@@ -19378,8 +19478,7 @@ namespace
 			                        "N reads the tables through the content rows, whose transposed chain is not "
 			                        "built: the transpose is deferred with G'^T (MANTA-EQUILIBRIUM-PLAN.md "
 			                        "section 4.4)" );
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds,
-		                      profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		if ( weights.Size() != state.Size() )
 			throw std::invalid_argument( "meq::GradShafranovSolver::applyTableDerivativeTranspose: "
 			                             "the weights are not state-sized" );
@@ -21112,7 +21211,7 @@ namespace
 	                                                       bool axis,
 	                                                       mfem::Vector &out ) const
 	{
-		LegTimer const timer( profile.borderAssemblySeconds, profile.borderAssemblyCpuSeconds, profile.borderAssemblyCalls );
+		BorderLegTimer const timer( profile );
 		// Under the condensation the residual is the REDUCED trace residual and
 		// this element assembly is not it. NPC's residual is unreduced, which is
 		// what makes the column assemblable at all.
@@ -26049,6 +26148,20 @@ namespace
 		int decoupledDof = -1;
 		bool decoupledLocated = false;
 		int decoupledSeed = -1;
+		/*
+		 * psi_ax's COLUMN IS ASSEMBLED WHERE A STEP READS IT, ONCE PER STEP.
+		 *
+		 * dR/d psi_ax is a function of the iterate, s and psi_bnd, and the
+		 * step that moves them marks it stale; the next step assembles it
+		 * after the stopping test and the budget, so the converged step --
+		 * and a solve that stops for any other reason -- does not pay an
+		 * element sweep for a column nothing reads. Nothing between the mark
+		 * and the assembly moves the iterate, s, psi_bnd or the source, so
+		 * the column is the one the end of the step would have assembled. A
+		 * step that leaves without moving them (`continue`) leaves the mark as
+		 * it was, and the first step reads initialColumn.
+		 */
+		bool columnStale = false;
 		for ( int iteration = 0; iteration <= newtonMaxIterations*phaseCount;
 		      ++iteration, ++phaseIteration )
 		{
@@ -26248,6 +26361,11 @@ namespace
 				if ( !ask( StepRecord::Site::BudgetSpent, norm ) )
 					break;
 				borderStepHistory.back().handedOff = true;
+			}
+			if ( columnStale )
+			{
+				sourceColumn( unknown, s, column );
+				columnStale = false;
 			}
 
 			// AFTER THE TWO HANDOFF SITES ABOVE AND NOT WITH THE REST OF THE
@@ -29037,7 +29155,7 @@ namespace
 			 * for a stale linearisation to corrupt. q and psi are Newton state and
 			 * are already in `unknown`.
 			 */
-			sourceColumn( unknown, s, column );
+			columnStale = true;
 		}
 
 		psiAxisValue = s;

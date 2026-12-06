@@ -3624,3 +3624,62 @@ Raised 2026-12-04 (MEASUREMENTS.md M-621).
   face, M-593) is not measured. Find out: move the node off any face
   crossing, refine, or read B from a C^1 field (C1-FLUX-PLAN.md), and see
   whether the miss stays.
+
+
+================================================================================
+machine-g-mastu moves its last digits between OMP 1 and OMP 8
+Raised 2026-12-05, found during the M-627 answer check; not investigated.
+================================================================================
+
+  At 975109c, machine-g-mastu.toml at its own degree (k = 2) reads
+  psi_axis 8.804161032147187e-02 at OMP_NUM_THREADS=1 and
+  8.804161032147198e-02 at OMP_NUM_THREADS=8 (MKL_NUM_THREADS=1,
+  OMP_WAIT_POLICY=passive, pinned to cpus 0-7, PARDISO not reproducible).
+  The relative difference is 1.2e-15. Under AssemblyMode = "batched" and
+  LocalFactorMode = "batched" at OMP 2 it reads ...7201e-02. The same
+  difference appears at OMP 8 on limited-tokamak k = 2 (...829680e-02
+  serial, ...829702e-02), diverted-tokamak k = 0 (...539047e-02,
+  ...539097e-02), machine-f-diiid k = 3 (...956294e-01, ...956264e-01)
+  and free-boundary-halfdisc (...741664e-01, ...741663e-01).
+  The fixed-boundary cases checked (fixed-g-mastu k = 4, fixed-h-circular
+  k = 3, fixed-f-diiid k = 2) are identical across thread counts, though
+  the batched modes move fixed-g-mastu k = 4 too (...738910e-02 at OMP 1,
+  ...738935e-02 batched at OMP 2). Each
+  reading is identical between 975109c and the M-627 build, so neither
+  change made it.
+
+  CLAUDE_HDGGS.md's rule ("OMP_NUM_THREADS MUST NOT CHANGE A PRINTED
+  DIGIT") is about MEQ's own loops at MKL 1, and the full-precision value
+  is not a printed digit. So this may be within the rule: PARDISO's own
+  ordering at more than one OpenMP thread, or an MFEM loop. That is not
+  established. Find out: rerun with [solver] TraceSolverReproducible, then
+  bisect the free-boundary-only loops (exterior coupling, the limiter and
+  X-point location, the coil terms) with MEQ_STAGE_CHECKSUM=1 at OMP 1
+  against OMP 8, and name the first stage that differs.
+
+
+================================================================================
+MirrorGeometry: mirror-rotating's B at the throats converges at 2.45 under h at k = 2
+Raised 2026-12-06, found in the full ctest on the M-624 and M-623 branches; red, not investigated.
+================================================================================
+
+  driver/theShippedMirrorsFamilyConvergesUnderHAndK (MirrorGeometry.cpp
+  line 1840) asks every node column of examples/mirror-rotating.toml's family
+  to converge under h at k = 2 faster than min(k + 1, 3.5) - 0.3 = 2.7,
+  measured against the finest rung. Every column passes but B_throats, |B|
+  at the two end nodes (s = -1, +1) of each of the five lines, at 2.4535:
+  3.55e-06 at level 1, 6.48e-07 at level 2. B inside the throats converges
+  at 3.24 and dR/dV at 3.05.
+  The same rate, to every printed digit, is red on two branches cut
+  independently from bca0dd9, perf/element-allocations (975109c) and
+  fix/k2-plateau, each of which leaves the default run's answers
+  bit-identical, so it predates both. It is not in CLAUDE.md's list of known
+  reds. B at a throat node is a pointwise reading of q_h at a support end;
+  M-446 saw the midplane node's pointwise B converge slower than the RMS,
+  and M-492 a line's fit near the throats settle on a mesh-dependent mode
+  count.
+  Find out: the commit that first made the test red (bisect from
+  the commit that added B_throats); whether B a micron inside the end (the
+  test's own "|B| inside the end" line) converges at 3 where the node does
+  not; and whether the mode count of the fit changes between levels 1, 2
+  and the finest on the two throat segments.

@@ -12535,6 +12535,13 @@ int meq::Run::Impl::write()
 		if ( p.elementColours > 0 )
 			std::printf( "MEQ:   element colours %d, the passes NPCReduce runs\n",
 			             p.elementColours );
+		// The HDG face term's quadrature table (meq::FaceQuadratureTable):
+		// what tabulating it holds, to set beside the factors above.
+		if ( meq::FaceQuadratureTable const *table = solver->faceQuadratureTable() )
+			std::printf( "MEQ:   face quadrature table %.2f MB: %zu face points, %zu element and %zu trace "
+			             "shape tables\n",
+			             static_cast< double >( table->bytes() )/1.0e6, table->pointCount(),
+			             table->elementShapeTableCount(), table->traceShapeTableCount() );
 		/*
 		 * UPSTREAM'S CALLER-INTEGRAND ROUTE, ASKED OF THE LIBRARY AFTER THE
 		 * SOLVE RATHER THAN INFERRED FROM A PREDICATE LIST.

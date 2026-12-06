@@ -463,6 +463,33 @@ the `q`-driven box and up to 0.4 on the three-species mirror
 its tangent is not built upstream (`CLAUDE_MFEM.md`). `ReconstructionTangent`
 and `RotatingMirror`'s case 5d difference `reconstructState()` against both.
 
+### The face term reads a table built once per mesh
+
+**`meq::TabulatedHDGDiffusionIntegrator` is MFEM's `HDGDiffusionIntegrator`
+reading `meq::FaceQuadratureTable`.** `buildForms()` installs it on both face
+constraints and builds the table beside the non-linear forms. For every face
+side the table holds the side element's reference points and shape values, the
+trace's shape values, and two weights per point that MFEM forms from the face
+Jacobian and `Q = R`: `w Q (n·n)/|J|` and `w |n|`. `AssembleHDGFaceVector()`,
+`AssembleHDGFaceGrad()` and `AssembleHDGFaceMatrix( side )` read them with
+MFEM's arithmetic in MFEM's order, so every double is MFEM's.
+`FaceQuadratureTableTests` compares by `memcmp`, not at a tolerance, because a
+reassociated product passes 1e-15 and moves the pinned `ψ_ax` digits. It covers
+straight and curved meshes, four stabilizations, `k = 1–4`, interior faces and
+both boundary routes. The stabilization is still called at every point, with the
+side's transformation set to the table's point, because a reaction-following `τ`
+reads the state and the position.
+
+**A call the table was not built for gets MFEM's own body.** That covers another
+mesh or mesh sequence, another coefficient, a rule set by the caller, a velocity
+or matrix coefficient, and a trace map that is not VALUE. A side's element table
+is shared with every side that has the same reference points: on straight
+triangles that is at most six per degree (three local faces, two orientations).
+`addReactionFaceColumns()` reads the same table for the border's face columns.
+The build is threaded per face into disjoint slots, and the sharing pass is
+serial. → **[M-627](MEASUREMENTS.md#m-627)** for the cost, the memory and the
+answer check.
+
 ## The NPC port, and its parity gap
 
 **MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::DarcyNPCOperator`
@@ -876,6 +903,16 @@ the same `−w F/R` sign — the flux and trace rows carry no `F`.
 `setBorderColumn()` keeps the differenced route as a control and
 `BorderColumn::Analytic` is the default, falling back silently for a source that
 does not supply the derivatives.
+
+**`ψ_ax`'s column is assembled once per Newton step, where the step reads it.**
+The step that moves the iterate marks it stale. The next step assembles it after
+the stopping test and the budget check, so the converged step does not pay an
+element sweep and a face sweep for a column nothing reads. Nothing between the
+mark and the assembly moves the iterate, `s`, `ψ_bnd` or the source. Under a
+reaction-following `τ` the column's face part, `addReactionFaceColumns()`, reads
+the face term's table. The profile's `border assembly` leg times and counts a
+nested assembly (the face columns inside a column) once, at the outermost call.
+→ **[M-628](MEASUREMENTS.md#m-628)**.
 
 **WHAT IT BUYS, MEASURED BOTH WAYS ON ONE PROBLEM.**
 `theAnalyticColumnAgreesWithTheDifferencedOne` reads `ψ_ax` and `ψ_bnd` agreeing
