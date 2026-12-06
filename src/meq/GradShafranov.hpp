@@ -8953,6 +8953,12 @@ namespace meq
 				long currentCalls = 0;
 				long transmissionCalls = 0;
 				long borderAssemblyCalls = 0;
+				/// How many border assemblies are open, so that one called from
+				/// another -- the reaction face columns from the normalisation,
+				/// current and table columns -- is timed and counted once, by
+				/// the outermost (BorderLegTimer in the .cpp). Zero between
+				/// assemblies; never summed.
+				int borderAssemblyDepth = 0;
 				long borderSolveCalls = 0;
 				long prepareCalls = 0;
 				/// Blocked applications of `J^-1`, so one per Newton step on the
