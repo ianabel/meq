@@ -44,6 +44,7 @@ set(MEQ_UNIT_TESTS
 	CutRouteTests
 	CutRuleTests
 	ExteriorDtNTests
+	FaceQuadratureTableTests
 	FluxFamilyTests
 	InverseBandTests
 	InverseBandFamilyTests

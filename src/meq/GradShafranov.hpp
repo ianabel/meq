@@ -25,6 +25,7 @@
 #include "DeviceBasis.hpp"
 #include "DeviceNPC.hpp"
 #include "ExteriorDtN.hpp"
+#include "FaceQuadratureTable.hpp"
 #include "Materials.hpp"
 #include "PlasmaComponent.hpp"
 #include "PointLocator.hpp"
@@ -9180,6 +9181,11 @@ namespace meq
 			};
 			BuildProfile const &buildProfile() const { return buildProfileValue; }
 
+			/// The HDG face quadrature table the face integrators read
+			/// (meq::FaceQuadratureTable), or null before the forms are built
+			/// or where the potential block is not on the non-linear form.
+			FaceQuadratureTable const *faceQuadratureTable() const { return faceQuadratureTableValue.get(); }
+
 			/// Element-local NON-LINEAR iterations, summed over elements and over
 			/// every residual and gradient evaluation since the forms were built.
 			///
@@ -9444,6 +9450,11 @@ namespace meq
 			/// `darcy`'s forms, null before they are built.
 			mfem::BilinearFormIntegrator const *fluxMassIntegrator = nullptr;
 			mfem::HDGDiffusionIntegrator const *interiorFaceIntegrator = nullptr;
+
+			/// The HDG face quadrature of every face side, built by
+			/// buildForms() for the mesh and spaces it builds on and read by
+			/// the two face integrators it installs (meq::FaceQuadratureTable).
+			std::shared_ptr< FaceQuadratureTable > faceQuadratureTableValue;
 
 			/// -1/R, the factor the linear source is multiplied by to form the
 			/// potential right hand side. Both halves of that are load bearing;

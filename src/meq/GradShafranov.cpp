@@ -12273,8 +12273,15 @@ namespace
 			tauScalingChoice == TauScaling::Diffusion
 				? static_cast<mfem::HDGStabilization const &>( scaledStabilization )
 				: static_cast<mfem::HDGStabilization const &>( stabilization );
-		auto *interior = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
-		auto *boundary = new mfem::HDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		// MFEM's integrator reading the face quadrature tabulated once per
+		// mesh (meq::FaceQuadratureTable): the same doubles in the same order,
+		// without the shapes and Jacobians recomputed at every point of every
+		// live face evaluation. The table is built below, beside the
+		// non-linear forms, which are where the faces are evaluated per
+		// residual; without it the integrators are MFEM's exactly.
+		auto *interior = new TabulatedHDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		auto *boundary = new TabulatedHDGDiffusionIntegrator( radiusCoefficient, stabilization.tau() );
+		faceQuadratureTableValue.reset();
 		mfem::HDGStabilization const *chosen = &stab;
 		if ( stabilisationFollowsAnisotropy )
 		{
@@ -12481,6 +12488,15 @@ namespace
 				cutThroat.SetSize( 0 );
 			}
 			potentialMass->AddDomainIntegrator( sourceTerm );
+			// Every face side of the mesh, interior and boundary, with the
+			// coefficient both integrators carry.
+			if ( potentialFes && traceFes )
+			{
+				faceQuadratureTableValue = std::make_shared< FaceQuadratureTable >();
+				faceQuadratureTableValue->build( *potentialFes, *traceFes, &radiusCoefficient );
+				interior->setFaceTable( faceQuadratureTableValue );
+				boundary->setFaceTable( faceQuadratureTableValue );
+			}
 			potentialMass->AddInteriorFaceIntegrator( interior );
 			potentialMass->AddBdrFaceIntegrator( boundary, fittedMarker );
 		}
