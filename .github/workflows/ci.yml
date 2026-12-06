@@ -92,10 +92,15 @@ jobs:
           submodules: recursive
 
       - name: Install dependencies
+        # libomp-dev for clang-tidy, which reads g++'s -fopenmp compile
+        # commands but searches clang's own headers for omp.h.
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake g++ libboost-test-dev libeigen3-dev clang-tidy
+            cmake g++ libboost-test-dev libeigen3-dev clang-tidy libomp-dev
+          lscpu | grep -E '^(Model name|CPU\(s\))'
+          grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd' '
+          dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev libboost-dev
 
       - name: Configure
         # MFEM_DIR is pointed at nothing on purpose. The default is a sibling
@@ -136,7 +141,13 @@ jobs:
         run: cmake --build builds/coverage -j4
 
       - name: Test
-        run: ctest --test-dir builds/coverage --output-on-failure -E '^GeqSourceComparison$'
+        # The two InverseBand suites are left to the release job above: at -O0
+        # their Eigen solves run some sixty times slower (InverseBandTests 543 s
+        # here against seconds there, InverseBandFamilyTests past half an hour
+        # against 33 s), and the units they exercise are not the gate's.
+        run: >-
+          ctest --test-dir builds/coverage -j4 --output-on-failure
+          -E '^(GeqSourceComparison|InverseBandTests|InverseBandFamilyTests)$'
 
       # The gate is on the units this job exercises, the MFEM-free half. A
       # threshold computed over the whole of src/meq would be meaningless here:

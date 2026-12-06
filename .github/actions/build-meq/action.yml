@@ -16,13 +16,21 @@ runs:
       # distribution's, as on the development machine (python3-gmsh is what
       # every test that meshes a half-disc runs; numpy and netCDF4 are what
       # the module's tests read results with).
+      # libomp-dev is for clang-tidy (the naming tests), which reads g++'s
+      # -fopenmp compile commands but searches clang's own headers for omp.h;
+      # netcdf-bin is ncdump, which the output tests read the .nc back with.
+      # The machine and the runtime libraries are printed, since a red that
+      # is not red on a workstation starts with what differs.
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          cmake g++ make ccache pkg-config clang-tidy \
+          cmake g++ make ccache pkg-config clang-tidy libomp-dev netcdf-bin \
           libboost-dev libboost-test-dev libeigen3-dev libnetcdf-c++4-dev \
           libsuitesparse-dev libmetis-dev zlib1g-dev \
           python3-dev python3-numpy python3-netcdf4 python3-pytest python3-gmsh
+        lscpu | grep -E '^(Model name|CPU\(s\))'
+        grep -o -w -E 'fma|avx2|avx512f' /proc/cpuinfo | sort -u | paste -sd' '
+        dpkg-query -W libc6 libstdc++6 libgomp1 libeigen3-dev libboost-dev libsuitesparse-dev python3-numpy python3-gmsh libopenblas0 2>/dev/null || true
 
     - name: Restore the dependency prefix
       uses: actions/cache/restore@v4

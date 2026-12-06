@@ -10,3 +10,6 @@
 GeqSourceComparison        # compares meq::Source against geq's point sets
 VacuumMirror               # compares the vacuum field against geq's own
 RotatingMirrorResolution   # compares the rotating mirror against geq's answer at geq's resolution
+RotatingMirrorRoute        # its held-start and outer-loop cases start from geq's rotating answer
+RotatingMirrorAnisotropic  # compares against geq's anisotropic answer
+RotatingMirrorAnisotropicMidplane  # starts from geq's rotating answer
