@@ -13,8 +13,15 @@
  * call's entry costs more than its arithmetic.
  *
  * HOW. The three Fortran symbols are defined here, in the executable, so the
- * linker binds MFEM's references (and any shared library's that resolve
- * through the executable) to them. A call inside the limits below runs a
+ * static link binds MFEM's references to them. They are HIDDEN: absent from
+ * the executable's dynamic symbol table, so a shared library's references --
+ * UMFPACK's and CHOLMOD's dgemm_, MKL's own -- resolve to the BLAS directly:
+ * the kernels serve the calls they were measured on, MFEM's, and nothing
+ * else. (UMFPACK's products are op(B) = B^T, which the layer would forward
+ * anyway; on the eight rungs of the A/B study, exported or hidden, MEQ's
+ * output is the same bits.) Hidden symbols bind only what is linked
+ * statically into the executable, so the layer needs MFEM as an archive;
+ * CMakeLists.txt adds it only then. A call inside the limits below runs a
  * compiled kernel; every other call is forwarded, unchanged, to the next
  * definition in the lookup order -- the BLAS/LAPACK the executable links --
  * found once with dlsym(RTLD_NEXT). Only the double-precision entries are
@@ -245,7 +252,7 @@ namespace
 
 extern "C"
 {
-	void dgetrf_( int const *m, int const *n, double *a, int const *lda, int *ipiv, int *info )
+	__attribute__( ( visibility( "hidden" ) ) ) void dgetrf_( int const *m, int const *n, double *a, int const *lda, int *ipiv, int *info )
 	{
 		static GetrfFn const next = forward< GetrfFn >( "dgetrf_" );
 		if ( enabled() && *m == *n && *n >= 1 && *n <= MaxSize && *lda >= *n )
@@ -256,7 +263,7 @@ extern "C"
 		next( m, n, a, lda, ipiv, info );
 	}
 
-	void dgetrs_( char const *trans, int const *n, int const *nrhs, double const *a, int const *lda, int const *ipiv,
+	__attribute__( ( visibility( "hidden" ) ) ) void dgetrs_( char const *trans, int const *n, int const *nrhs, double const *a, int const *lda, int const *ipiv,
 	              double *b, int const *ldb, int *info )
 	{
 		static GetrsFn const next = forward< GetrsFn >( "dgetrs_" );
@@ -270,7 +277,7 @@ extern "C"
 		next( trans, n, nrhs, a, lda, ipiv, b, ldb, info );
 	}
 
-	void dgemm_( char const *transa, char const *transb, int const *m, int const *n, int const *k,
+	__attribute__( ( visibility( "hidden" ) ) ) void dgemm_( char const *transa, char const *transb, int const *m, int const *n, int const *k,
 	             double const *alpha, double const *a, int const *lda, double const *b, int const *ldb,
 	             double const *beta, double *c, int const *ldc )
 	{

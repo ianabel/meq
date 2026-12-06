@@ -1142,12 +1142,16 @@ if(MEQ_BUILD_APP)
 	# an archive member that only defines symbols nothing has asked for yet is
 	# never pulled into the link, and MFEM's references, which come after
 	# meq_core on the line, would bind to the BLAS. Only where MFEM calls
-	# LAPACK in double precision, and only against a shared BLAS/LAPACK, which
-	# the forwarding finds with dlsym(RTLD_NEXT).
+	# LAPACK in double precision; only where MFEM is an archive, because the
+	# symbols are hidden and so bind only what is linked into the executable;
+	# and only against a shared BLAS/LAPACK, which the forwarding finds with
+	# dlsym(RTLD_NEXT).
 	option(MEQ_SMALL_DENSE "Compiled kernels for MFEM's small dgetrf/dgetrs/dgemm calls in the meq executable" ON)
-	if(MEQ_SMALL_DENSE AND MFEM_FOUND AND MFEM_USE_LAPACK STREQUAL "YES" AND MFEM_USE_DOUBLE STREQUAL "YES")
+	if(MEQ_SMALL_DENSE AND MFEM_FOUND AND MFEM_USE_LAPACK STREQUAL "YES" AND MFEM_USE_DOUBLE STREQUAL "YES"
+	   AND NOT MFEM_LIBRARY MATCHES "\\.so(\\.[0-9.]+)?$")
 		target_sources(meq PRIVATE src/meq/SmallDense.cpp)
 		target_link_libraries(meq PRIVATE ${CMAKE_DL_LIBS})
+		set(MEQ_SMALL_DENSE_ACTIVE ON)   # tests/ builds SmallDenseTests
 		message(STATUS "  small dense kernels ON (MEQ_SMALL_DENSE)")
 	endif()
 

@@ -148,6 +148,17 @@ foreach(_test IN LISTS MEQ_UNIT_TESTS)
 	endif()
 endforeach()
 
+# The small dense kernels are a source of the meq executable, not of meq_core
+# (CMakeLists.txt says why), so their test compiles the same file into its own
+# executable and checks it against the BLAS/LAPACK behind it, which it reaches
+# through ${MEQ_TEST_CORE}'s link line.
+if(MEQ_SMALL_DENSE_ACTIVE)
+	add_executable(SmallDenseTests unit/SmallDenseTests.cpp "${PROJECT_SOURCE_DIR}/src/meq/SmallDense.cpp")
+	target_link_libraries(SmallDenseTests PRIVATE ${MEQ_TEST_CORE} Boost::unit_test_framework ${CMAKE_DL_LIBS})
+	add_test(NAME SmallDenseTests COMMAND SmallDenseTests)
+	set_tests_properties(SmallDenseTests PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # ---------------------------------------------------------------------------
 # convergence -- a measured rate, not a tolerance
 # ---------------------------------------------------------------------------
