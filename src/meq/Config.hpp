@@ -514,9 +514,9 @@ namespace meq
 		//   OrderLadder        true: each cut element takes the lowest order
 		//                      from k up that meets InterfaceTolerance
 		//                      unrefined, the derived order where none
-		//                      does; false: the derived order everywhere;
-		//                      absent: true on the host and false under a
-		//                      Device, whose route does not climb yet.
+		//                      does; false, and absent: the derived order
+		//                      everywhere, since the ladder makes the
+		//                      residual jump where a rung changes.
 		//                      A given InterfaceOrder fixes the order, and
 		//                      so does R5 at the precision's floor (single;
 		//                      a target below ~2.8e-11 in double).

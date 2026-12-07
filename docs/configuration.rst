@@ -383,9 +383,16 @@ are read at.
        :math:`\tau = \max(\tau_b, \theta\,c^+\,|K|/((k+1)|\partial K|))` at
        every face point, :math:`\tau_b` the stabilisation the keys above
        give, :math:`c` read at the iterate's own :math:`\psi`, so
-       :math:`\tau` follows the solve and Newton stays quadratic. Where the
-       reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
-       the discretisation where it binds, so the answer at a fixed mesh.
+       :math:`\tau` follows the solve and Newton stays quadratic. Where
+       :math:`\partial F/\partial\psi` reads a profile table's curvature
+       — a rotating source's, whose :math:`F` spends two derivatives of its
+       profiles — :math:`c` reads the curvature's continuous interpolant
+       through the table's knots, since a Hermite table's own curvature
+       jumps at every knot and :math:`\tau`, and the residual, would jump
+       with it as the iterate crossed one; :math:`F` and its Jacobian read
+       the table as it is. Where the reaction is weak :math:`\tau` is
+       :math:`\tau_b` exactly. It changes the discretisation where it binds,
+       so the answer at a fixed mesh.
        Beside ``CutRule = true``, the default beside a box support, each
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
@@ -487,7 +494,7 @@ optional, and an absent one is derived as its row says.
        this default is the order an element takes only where no lower one
        will do; a given order is every cut element's.
    * - ``OrderLadder``
-     - ``true``, ``false`` under ``--device``
+     - ``false``
      - Whether each cut element takes the lowest interface order, from
        :math:`k` up, whose interface element meets ``InterfaceTolerance`` on
        that element without subdividing it, and the ``InterfaceOrder``
@@ -499,10 +506,12 @@ optional, and an absent one is derived as its row says.
        does a default ``InterfaceTolerance`` at the precision's floor — in
        single precision, and in double at a ``[accuracy] Target`` below about
        :math:`2.8\times 10^{-11}` — where a lower order would be held to less
-       than the target asks. Under ``--device`` the default is ``false``: the
-       device route builds the lowest order only and hands every element that
-       climbs back to the host, until it climbs the orders itself. ``true``
-       is honoured there too.
+       than the target asks. Off by default because the order is chosen from
+       the iterate: where an element's choice changes, the discretisation
+       jumps with it, and a Newton step across that jump can stall short of
+       the requested tolerance. ``true`` is honoured on the host and under
+       ``--device``, where the device route builds the lowest order only and
+       hands every element that climbs back to the host.
    * - ``VolumeDegree``
      - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge

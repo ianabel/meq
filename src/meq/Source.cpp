@@ -40,7 +40,7 @@ namespace meq
 		for ( std::size_t t = 0; t < tables.size(); ++t )
 		{
 			scratch.clear();
-			profile.curvatureWeights( argument, *tables[ t ], dFdCurvature, scratch );
+			curvatureLevelWeights( profile, argument, *tables[ t ], dFdCurvature, scratch );
 			for ( std::size_t i = 0; i < scratch.size(); ++i )
 			{
 				TableWeight const &weight = scratch[ i ];

@@ -249,6 +249,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# setTauFollowsReaction()'s face stabilisation through upstream's device
 	# seam, batched against the element loop; its device arms are below.
 	FollowingTauSeam
+	# The following tau's c reads the profiles' continuous curvature: the
+	# residual continuous as a face point crosses a knot, and c's central
+	# difference across one tending to EvalGrad()'s one-sided slopes (M-634).
+	ContinuousReaction
 	# MR-1, the solver's half of a mirror's support: XP-1's fill
 	# is OFF under PlasmaSupportShape::Box, asserted against a one-sided control
 	# on the same field, and checkAxialCutoff() reads the current the prescribed

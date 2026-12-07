@@ -204,9 +204,11 @@ namespace meq
 			}
 		if ( curvature == nullptr )
 			return;
-		// The third level: each weight's value + slope is d( l'' )/d( entry ).
+		// The third level: each weight's value + slope is d( l'' )/d( entry ),
+		// l'' the curvature dF/dpsi reads as a level -- the continuous one
+		// under a meq::ContinuousCurvature (curvatureLevelWeights()).
 		weights.clear();
-		shapeValue->curvatureWeights( psiNormalised, *shapeValue, 1.0, weights );
+		curvatureLevelWeights( *shapeValue, psiNormalised, *shapeValue, 1.0, weights );
 		for ( std::size_t w = 0; w < weights.size(); ++w )
 			for ( auto const &term : entryMap[ weights[ w ].entry ] )
 			{

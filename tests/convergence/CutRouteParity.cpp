@@ -85,9 +85,9 @@ namespace
 		meq::CutPlasmaEdge settings;
 		// MEQ_CUT_PARITY_FIXED_RULE: the control, every case on the fixed rule.
 		settings.enabled = std::getenv( "MEQ_CUT_PARITY_FIXED_RULE" ) == nullptr;
-		// The order ladder named, so that the host child and the device run
-		// build one construction: unset it is on on the host and off under a
-		// Device (cutLadderOrDefault()). CutRouteTests is the route's climb.
+		// The order ladder named off, as it is unset (cutLadderOrDefault()),
+		// so that the host child and the device run build one construction
+		// whatever the default. CutRouteTests is the route's climb.
 		settings.orderLadder = false;
 		if ( char const *const bound = std::getenv( "MEQ_CUT_PARITY_BOUND" ) )
 			settings.devicePointBound = std::atoi( bound );

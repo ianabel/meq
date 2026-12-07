@@ -31,6 +31,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -1601,6 +1602,329 @@ BOOST_AUTO_TEST_CASE( profileFromTableIsTheLinearMapItsEntryMapSays )
 			right += back[ e ]*delta[ e ];
 		BOOST_TEST( std::abs( left - right ) < 1.0e-14*( std::abs( left ) + 1.0 ), name );
 	}
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+/*
+ * Profile::continuousCurvature(): THE CURVATURE A REACTION-FOLLOWING tau's
+ * c READS, continuous where doublePrime() jumps -- at every knot of a C^1
+ * table -- equal to it where it does not, with an exact slope and exact
+ * weights, read through meq::ContinuousCurvature's scope on its own thread
+ * only (MEASUREMENTS.md M-634).
+ */
+BOOST_AUTO_TEST_SUITE( continuous_curvature )
+
+namespace
+{
+	/// The profiles a source reads a table through, each with the points in
+	/// its own argument where the table's curvature jumps: the knots, and
+	/// the two ends of the continuation's taper.
+	struct Wrapped
+	{
+		char const *name;
+		std::shared_ptr<meq::Profile const> profile;
+		std::vector<double> seams;
+	};
+
+	std::shared_ptr<meq::FluxLabels> wavyLabels()
+	{
+		auto labels = std::make_shared<meq::FluxLabels>();
+		labels->axis = 0.8;
+		labels->boundary = 0.1;
+		return labels;
+	}
+
+	std::shared_ptr<meq::SplineProfile const> wavyInner()
+	{
+		return std::make_shared<meq::SplineProfile const>( std::vector<meq::Knot>{
+			{ 0.0, 0.2, 0.5 }, { 0.6, 0.45, 0.4 }, { 1.0, 0.9, 1.6 } } );
+	}
+
+	std::vector<Wrapped> wrappedTables( std::shared_ptr<meq::SplineProfile const> const &table )
+	{
+		std::vector<double> seams;
+		for ( meq::Knot const &knot : table->knots() )
+			seams.push_back( knot.psi );
+		double const width = meq::tableContinuationWidth*( seams.back() - seams.front() );
+		seams.push_back( seams.front() - width );
+		seams.push_back( seams.back() + width );
+		auto const labels = wavyLabels();
+		auto const inPsiN = [ & ]( std::vector<double> const &psi )
+		{
+			std::vector<double> out;
+			for ( double p : psi )
+				out.push_back( ( p - labels->boundary )/( labels->axis - labels->boundary ) );
+			return out;
+		};
+		// The composite's seams are the inner map's knot and where it
+		// reaches the outer table's knots inside its range, by bisection.
+		auto const inner = wavyInner();
+		std::vector<double> composite{ 0.6 };
+		for ( double knot : seams )
+		{
+			double lo = 0.0, hi = 1.0;
+			if ( !( ( *inner )( lo ) < knot && knot < ( *inner )( hi ) ) )
+				continue;
+			for ( int i = 0; i < 200; ++i )
+			{
+				double const mid = 0.5*( lo + hi );
+				( ( *inner )( mid ) < knot ? lo : hi ) = mid;
+			}
+			composite.push_back( 0.5*( lo + hi ) );
+		}
+		return {
+			{ "the table", table, seams },
+			{ "scaled", std::make_shared<meq::ScaledProfile const>( table, -2.5 ), seams },
+			{ "in psi, k = 0", std::make_shared<meq::FluxTableProfile const>( table, labels, 0 ), inPsiN( seams ) },
+			{ "in psi, k = 1", std::make_shared<meq::FluxTableProfile const>( table, labels, 1 ), inPsiN( seams ) },
+			{ "composite", std::make_shared<meq::CompositeProfile const>( table, inner ), composite } };
+	}
+
+	struct Level
+	{
+		double curvature = 0.0, slope = 0.0;
+	};
+
+	Level levelOf( meq::Profile const &profile, double x )
+	{
+		Level out;
+		profile.continuousCurvature( x, out.curvature, out.slope );
+		return out;
+	}
+}
+
+/*
+ * CONTINUOUS ACROSS EVERY SEAM, WHERE doublePrime() JUMPS. Either side of
+ * each knot, and of each end of the taper past the table, by d: the two
+ * reads differ by no more than twice what the one-sided slopes carry them
+ * over the step, 2 d ( |S_-| + |S_+| ) -- room for the slopes' own change
+ * within it on the composite -- and the reads' rounding. The control:
+ * doublePrime() across every interior knot of the plain table jumps by more
+ * than that bound, so the check can see a jump.
+ */
+BOOST_AUTO_TEST_CASE( theContinuousCurvatureIsContinuousAcrossEverySeam )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	double const d = 1.0e-7;
+	double const eps = std::numeric_limits<double>::epsilon();
+	double worst = 0.0, smallestJump = std::numeric_limits<double>::infinity();
+	for ( Wrapped const &w : wrappedTables( table ) )
+		for ( double seam : w.seams )
+		{
+			Level const below = levelOf( *w.profile, seam - d ), above = levelOf( *w.profile, seam + d );
+			double const step = std::abs( above.curvature - below.curvature );
+			double const rounding = 16.0*eps*( std::abs( above.curvature ) + std::abs( below.curvature )
+			                                   + ( std::abs( above.slope ) + std::abs( below.slope ) )
+			                                     *( 1.0 + std::abs( seam ) ) );
+			double const bound = 2.0*d*( std::abs( above.slope ) + std::abs( below.slope ) ) + rounding;
+			worst = std::max( worst, step/bound );
+			BOOST_TEST( step <= bound, w.name << " at " << seam << ": the continuous curvature steps by " << step
+			            << " across 2 d = " << 2.0*d << ", against " << bound );
+		}
+	std::vector<meq::Knot> const knots = table->knots();
+	for ( std::size_t j = 1; j + 1 < knots.size(); ++j )
+	{
+		double const x = knots[ j ].psi;
+		Level const below = levelOf( *table, x - d ), above = levelOf( *table, x + d );
+		double const bound = 2.0*d*( std::abs( above.slope ) + std::abs( below.slope ) )
+		                     + 16.0*eps*( std::abs( above.curvature ) + std::abs( below.curvature ) );
+		double const jump = std::abs( table->doublePrime( x + d ) - table->doublePrime( x - d ) );
+		smallestJump = std::min( smallestJump, jump/bound );
+		BOOST_TEST( jump > bound, "doublePrime() at the knot " << x << " moves by " << jump << ", under the bound "
+		            << bound << ": the check could not see a jump there" );
+	}
+	std::printf( "  continuous curvature across every seam: worst step/bound %.2e; doublePrime()'s smallest "
+	             "jump/bound %.2e\n", worst, smallestJump );
+}
+
+/*
+ * EQUAL TO doublePrime() WHEREVER THAT IS CONTINUOUS: on a table sampled
+ * from one cubic every interval's curvature is the cubic's, so every meeting
+ * value is, and the interpolant is the cubic's linear curvature -- inside
+ * the table to rounding, its slope thirdPrime().
+ */
+BOOST_AUTO_TEST_CASE( theContinuousCurvatureIsTheCubicsWhereThatIsContinuous )
+{
+	meq::SplineProfile const spline = makeCubicSpline( 5 );
+	for ( double x : { 0.0, 0.05, 0.2, 0.33, 0.4, 0.61, 0.8, 0.97, 1.0 } )
+	{
+		Level const level = levelOf( spline, x );
+		checkClose( level.curvature, spline.doublePrime( x ), 1.0e-12, "continuous curvature", x );
+		checkClose( level.slope, spline.thirdPrime( x ), 1.0e-12, "its slope", x );
+	}
+}
+
+/*
+ * THE SLOPE IS THE CURVATURE'S DERIVATIVE: against a ladder of fourth-order
+ * differences (tests/unit/SlopeLadder.hpp) at points away from every seam,
+ * inside the table and in the taper, for the table and each wrapper, and
+ * through the default for a profile whose curvature is continuous (the
+ * cardinal spline, a constant).
+ */
+BOOST_AUTO_TEST_CASE( theContinuousCurvaturesSlopeIsItsDerivative )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	std::vector<Wrapped> cases = wrappedTables( table );
+	auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, 6 );
+	// The cardinal spline is C^2, its slope here its third derivative,
+	// which steps at its knots.
+	cases.push_back( { "cardinal", std::make_shared<meq::CardinalSplineProfile const>(
+		basis, std::vector<double>{ 0.3, 0.7, 0.4, 0.9, 1.1, 0.6 } ), { 0.0, 0.2, 0.4, 0.6, 0.8, 1.0 } } );
+	cases.push_back( { "constant", std::make_shared<meq::ConstantProfile const>( 2.0 ), {} } );
+	double const scale = 1.0e-2;
+	for ( Wrapped const &c : cases )
+		for ( double x : { -0.08, 0.07, 0.22, 0.4, 0.6, 0.85, 1.04 } )
+		{
+			bool near = false;
+			for ( double seam : c.seams )
+				near = near || std::abs( x - seam ) < 4.0*scale;
+			if ( near )
+				continue;
+			double const exact = levelOf( *c.profile, x ).slope;
+			meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+				[ & ]( double d ) { return levelOf( *c.profile, x + d ).curvature; }, scale );
+			BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << " at x = " << x << ": the slope " << exact << " is "
+			                     << r.miss << " from the ladder against its spread " << r.spread );
+		}
+}
+
+/*
+ * THE WEIGHTS ARE EXACT: continuousCurvatureWeights()' value + slope summed
+ * against a move of the table's entries is the move of continuousCurvature(),
+ * as curvatureWeights() is doublePrime()'s -- inside, on the knots, in the
+ * taper and beyond it -- for the table and every wrapper; and local, eight
+ * entries at most for the table.
+ */
+BOOST_AUTO_TEST_CASE( theContinuousCurvatureWeightsAreExact )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	std::vector<double> const delta = deltaFor( table->entryCount(), 0.9 );
+	auto const moved = table->withEntries( plus( table->entries(), delta ) );
+	std::vector<Wrapped> const base = wrappedTables( table );
+	std::vector<Wrapped> const shifted = wrappedTables( moved );
+	double worst = 0.0;
+	std::size_t most = 0;
+	for ( std::size_t c = 0; c < base.size(); ++c )
+		for ( double x : { -0.3, -0.05, 0.0, 0.13, 0.2, 0.31, 0.55, 0.72, 0.9, 1.0, 1.05, 1.25, 1.4 } )
+		{
+			meq::TableWeights weights;
+			base[ c ].profile->continuousCurvatureWeights( x, *table, 1.0, weights );
+			if ( c == 0 )
+				most = std::max( most, weights.size() );
+			double predicted = 0.0;
+			for ( std::size_t i = 0; i < weights.size(); ++i )
+				predicted += ( weights[ i ].value + weights[ i ].slope )*delta[ weights[ i ].entry ];
+			double const at = levelOf( *base[ c ].profile, x ).curvature;
+			double const change = levelOf( *shifted[ c ].profile, x ).curvature - at;
+			double const scale = 1.0 + std::abs( change ) + std::abs( at );
+			worst = std::max( worst, std::abs( change - predicted )/scale );
+			BOOST_TEST( std::abs( change - predicted ) < 1.0e-13*scale, base[ c ].name << " at " << x << ": "
+			            << change << " against the weights' " << predicted );
+		}
+	BOOST_TEST( most <= 8u, "the table's weights at a point read " << most << " entries, not its interval's own "
+	            "and its neighbours'" );
+	std::printf( "  continuous curvature weights against a moved table: worst %.2e, at most %zu entries\n", worst,
+	             most );
+
+	// Not this table: nothing. The composite's inner map: refused.
+	meq::SplineProfile const twin( wavyKnots() );
+	meq::TableWeights none;
+	table->continuousCurvatureWeights( 0.4, twin, 1.0, none );
+	BOOST_TEST( none.size() == 0u );
+	auto const inner = wavyInner();
+	meq::CompositeProfile const composite( table, inner );
+	BOOST_CHECK_THROW( composite.continuousCurvatureWeights( 0.5, *inner, 1.0, none ), std::logic_error );
+}
+
+/*
+ * WHAT NO SOURCE READS IS REFUSED, NOT GUESSED: an end-piece table, which
+ * only a q-driven g g' holds and reads through its slope; and a wrapper that
+ * reads a table and forwards neither curvature nor its weights.
+ */
+BOOST_AUTO_TEST_CASE( theContinuousCurvatureRefusesWhatItCannotRead )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	meq::EndPieceSplineProfile const ends( wavyKnots(), 1.2 );
+	double c = 0.0, s = 0.0;
+	meq::TableWeights none;
+	BOOST_CHECK_THROW( ends.continuousCurvature( 0.4, c, s ), std::logic_error );
+	BOOST_CHECK_THROW( ends.continuousCurvatureWeights( 0.4, ends, 1.0, none ), std::logic_error );
+
+	class Opaque : public meq::Profile
+	{
+		public:
+			explicit Opaque( std::shared_ptr<meq::SplineProfile const> t ) : held( std::move( t ) ) {}
+			double operator()( double x ) const override { return ( *held )( x ); }
+			double prime( double x ) const override { return held->prime( x ); }
+			double doublePrime( double x ) const override { return held->doublePrime( x ); }
+			void tables( std::vector<meq::SplineProfile const *> &out ) const override { held->tables( out ); }
+		private:
+			std::shared_ptr<meq::SplineProfile const> held;
+	};
+	Opaque const opaque( table );
+	BOOST_CHECK_THROW( opaque.continuousCurvature( 0.5, c, s ), std::logic_error );
+	BOOST_CHECK_THROW( opaque.continuousCurvatureWeights( 0.5, *table, 1.0, none ), std::logic_error );
+}
+
+/*
+ * THE SCOPE: curvatureLevel() and curvatureLevelWeights() are doublePrime()
+ * and curvatureWeights() to the bit outside a meq::ContinuousCurvature and
+ * the continuous pair inside one; scopes nest and each restores what it
+ * found; and the state is the thread's own, so a face loop's threads each
+ * open their own.
+ */
+BOOST_AUTO_TEST_CASE( theScopeSwitchesTheLevelOnItsOwnThreadOnly )
+{
+	auto const table = std::make_shared<meq::SplineProfile const>( wavyKnots() );
+	double const x = 0.4;
+	Level const continuous = levelOf( *table, x );
+	BOOST_TEST_REQUIRE( continuous.curvature != table->doublePrime( x ), "the point does not tell the two apart" );
+	auto const read = [ & ]
+	{
+		Level out;
+		meq::curvatureLevel( *table, x, out.curvature, out.slope );
+		BOOST_TEST( meq::curvatureLevel( *table, x ) == out.curvature );
+		return out;
+	};
+	auto const weightsAt = [ & ]
+	{
+		meq::TableWeights weights;
+		meq::curvatureLevelWeights( *table, x, *table, 1.0, weights );
+		return weights;
+	};
+	auto const same = []( meq::TableWeights const &a, meq::TableWeights const &b )
+	{
+		bool equal = a.size() == b.size();
+		for ( std::size_t i = 0; equal && i < a.size(); ++i )
+			equal = a[ i ].entry == b[ i ].entry && a[ i ].value == b[ i ].value && a[ i ].slope == b[ i ].slope;
+		return equal;
+	};
+	meq::TableWeights own, continuousWeights;
+	table->curvatureWeights( x, *table, 1.0, own );
+	table->continuousCurvatureWeights( x, *table, 1.0, continuousWeights );
+
+	BOOST_TEST( !meq::ContinuousCurvature::inForce() );
+	BOOST_TEST( read().curvature == table->doublePrime( x ) );
+	BOOST_TEST( read().slope == table->thirdPrime( x ) );
+	BOOST_TEST( same( weightsAt(), own ) );
+	{
+		meq::ContinuousCurvature const scope;
+		BOOST_TEST( meq::ContinuousCurvature::inForce() );
+		BOOST_TEST( read().curvature == continuous.curvature );
+		BOOST_TEST( read().slope == continuous.slope );
+		BOOST_TEST( same( weightsAt(), continuousWeights ) );
+		{
+			meq::ContinuousCurvature const nested;
+			BOOST_TEST( read().curvature == continuous.curvature );
+		}
+		BOOST_TEST( meq::ContinuousCurvature::inForce() );
+		bool other = true;
+		std::thread( [ & ] { other = meq::ContinuousCurvature::inForce(); } ).join();
+		BOOST_TEST( !other, "a scope opened on one thread is in force on another" );
+	}
+	BOOST_TEST( !meq::ContinuousCurvature::inForce() );
+	BOOST_TEST( read().curvature == table->doublePrime( x ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
