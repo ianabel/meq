@@ -7,6 +7,99 @@ is known and the open questions are named.
 
 
 ================================================================================
+Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
+Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
+section, non-blocking in CI.
+================================================================================
+
+  Red on every GitHub ubuntu-26.04 runner seen (AMD EPYC 7763, 9V74, 9V45;
+  Intel Xeon 6973P-C, 6975P-C, Platinum 8573C), green here, on MFEM
+  mfem-meq-integration 5f9dcf36af (meq-integration 2d1226cfd2) on both, and
+  on the runner at 3baf38aa07 (c5b6412d6a) with main 15ae323 to the same
+  printed digits:
+
+    * MirrorFamilyTangent, theFamilysTangentIsTheFrozenStatesCentralDifference:
+      worst 4.03e-05 against 4 bandStepToleranceFor( bandAccuracyTarget )
+      = 2.0e-09, the same to four digits on every runner.
+    * InverseSolve, theDriverSolvesAnInverseProblem: the driver exits 4 (a
+      best fit), largest target residual 6.461e-06, where the targets are
+      asserted met.
+    * PythonProfiles, test_a_mirror_in_R_midplane_is_held_through_its_crossing:
+      1.33e-11 of max |psi| against < 1e-11.
+    * PythonDriverParity, test_an_answer_past_the_element_fold_raises_solve_error:
+      GF1's L1 k = 3 at tau0 = 3 exits 0 where M-560's fold refusal (exit 2)
+      is asserted.
+  and in the full tier's one run so far (run 47794701349, long tests):
+
+    * DriverAcceptance: theRetryRungClosesAStalledFirstAttempt
+      (machine-d-tcv-shaped converges without the retry rung) and
+      theDriverRefusesAnAnswerPastTheElementFold (GF1 exits 0, the fold
+      case above through the driver).
+    * MirrorTableResponse: every case, the table response against its
+      difference, worst 2.2e-04 to 4.2e-04 against 5e-7 on the cut rule and
+      the fixed rule alike, and on the fixed rule the field 6.8e-05 against
+      5e-7 of its scale.
+    * ContentDrivenMirror, theStepsPiecesMeetTheirLaddersUnderAFollowingTau:
+      the held solve does not converge.
+    * RotatingMirrorVacuumGauge,
+      theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots
+      leave the plasma 7.5e-08 from the one read off, against 32 knots'
+      9.1e-08, where the case asserts a fall with the knots.
+    * RotatingMirrorMidplane, theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau
+      (the difference ladder resolves 34 of 35 quantities), and
+      RotatingMirrorBorder, theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule
+      (no two neighbouring rungs free of a kink). Both tests are in
+      ci-excluded.txt, since other cases of theirs read geq's answers, so a
+      fix for these two cases is checked locally.
+
+  Each of these six is green here on baseline gmsh's meshes and red, with
+  CI's digits, on v3's; why each answer moves is not measured.
+
+  WHAT IS ESTABLISHED. Each of the first four goes green when gmsh alone (libgmsh4.14,
+  python3-gmsh, OCCT 7.9) is swapped to its baseline amd64 build after MEQ
+  and MFEM are built, and stays red with each of libblas3/liblapack3,
+  SuiteSparse, python3-numpy and netcdf/hdf5 swapped instead. These four solve
+  on a mesh tools/mesh/halfdisc.py makes at test time through gmsh, and the
+  image's amd64v3 gmsh makes a DIFFERENT MESH from the same arguments: the
+  boundary is the same, the interior is not. mirror-rotating's: 1278
+  elements and 678 nodes from baseline gmsh, 1276 and 677 from v3; all 76
+  boundary nodes and 504 interior ones agree to the bit, and 98 interior
+  nodes, all in the plasma region, move by up to 0.54 of the median edge;
+  MirrorFamilyTangent's session mirror 1354 against 1352 elements,
+  machine-f-diiid 5132 against 5144. Here, with the image's v3 libgmsh and
+  OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged, all ten go red with
+  CI's digits. So each is a claim that holds on one mesh and not on another
+  equally valid one:
+    * MirrorFamilyTangent: the failing kind is B_j at s = 0.5 -- central
+      difference 5.0e-10 at s and 1.2e-04 at 2s, Richardson 4.0e-05. B_j
+      kinks where its node crosses a face, and the case holds B_j at
+      s = 0.5 because no node crosses within |t| <= 2s = 1; on v3's mesh one
+      does, inside the 2s stencil and outside the s one. The bound is not
+      what moves: the step needs to be chosen clear of each entry's kinks
+      (the case already locates them), on any mesh.
+    * InverseSolve: examples/machine-f-diiid-inverse.toml's targets come from
+      a forward solve on baseline gmsh's mesh, 22 isoflux rows and the
+      X-point against 4 currents. Overdetermined, they are met to the Newton
+      tolerance only on that mesh; on another the best fit leaves a
+      discretisation-sized 6.5e-06 and the driver exits 4, correctly. The
+      targets need to come from the mesh the case runs on, or the mesh needs
+      to be the one they came from.
+    * PythonDriverParity: GF1's L1 k = 3 at tau0 = 3 reaches the spurious
+      branch (5 of 4760 elements past the fold, exit 2) on baseline gmsh's
+      fold.msh and converges in 7 steps with none past the fold (exit 0) on
+      v3's. The case needs an answer past the fold that does not depend on
+      which branch one mesh lands on.
+    * PythonProfiles: the re-solve through the mirror's own crossing reads
+      9.9e-13 of max |psi| on baseline gmsh's mesh and 1.33e-11 on v3's
+      (CI's digits) against a bound of 1e-11: the gap moves 13x from one
+      mesh to the other, and the bound sits between the two, nearly five
+      decades below MEQ's 5e-7 accuracy target. What sets the gap on a
+      given mesh is not measured.
+  WHAT IS OPEN: why the six full-tier tests move on v3's mesh; and the
+  fixes, each a change to its test's fixture, precondition or bound, which
+  wait on a decision. No bound has changed.
+
+================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
 design decision for the user. The temperatures' knee is built, and route A
@@ -2934,6 +3027,19 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      (CLAUDE_DECLINED.md, "Step controls for the unbordered Newton").  What is
      left is a continuation start, or a resolution precondition that refuses or
      warns on a mesh with several roots, not a step control.
+     ONE CASE STILL ASSERTS IT, BY THE DRAW: internalLayerSelfConverges at
+     k = 2 starts at h = 0.05 (n = 16, meshesFor()), where 4.5's ridge,
+     about 0.025 wide, is half a cell. Its first solve takes 49 Newton steps
+     at OMP 1, the same in each of three runs, to max psi 0.31514; at OMP 2
+     on the same binary, 33, 46, 48, 60 and 60 steps in successive runs,
+     max psi 0.35091 or 0.35210 where it converges and inf where it does not
+     (the 60-step cap, the case red), and 58 or 60 at OMP 4 and 8. Taking
+     EnableHybridization()'s Threaded default out changes none of that, so
+     the draw is the threaded route's run-to-run bits (PARDISO's, M-620,
+     not isolated). It went red so in CI's full tier (run 47827147754,
+     ci/full-build at main 15ae323) and green in the run before. Which cure
+     -- n = 24 or 32 for k >= 2 on 4.5, as k = 1 starts at 48, or one of the
+     two above -- is a decision; the case is in no list.
 
   3. WHAT THE ROUND-OFF STOP DOES NOT REACH (M-306).  The two Newton paths
      stop at the residual's round-off floor under the ten-eps gate; four

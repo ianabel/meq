@@ -30,6 +30,26 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # For clangd and everything else that wants to know how a file is compiled.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# NO FLOATING-POINT CONTRACTION IN MEQ'S HOST C++. The premise is that the
+# host rounds every product: the device files take -fmad=false (CUDA) and
+# -ffp-contract=off (HIP) below so that their kernels reproduce the host loops
+# bit for bit, and the tests that compare two routes to the bit rest on it --
+# a host route against its device route's host build (CutRouteTests and
+# CutRouteTests_debug, SourceViewTests' pod integrand) and a threaded route
+# against the serial one and MFEM's (WarmStartTests' guess seed). g++ and clang++
+# contract `a*b + c` into a fused multiply-add wherever the target has one, in
+# C++ at every -std, and differently from one translation unit or inlining to
+# the next. MEQ carries no -march, but the compiler may default to a target
+# with FMA -- Ubuntu's amd64v3 g++ on GitHub's ubuntu-26.04 image is configured
+# --with-arch-64=x86-64-v3 -- and a user's -march=native does the same. So the
+# premise is a flag, not the compiler's default target. On a target without
+# FMA it changes no bit. It does not reach intrinsics: Eigen's packet kernels
+# still use the target's FMA and vector width, and no bit-for-bit contract
+# runs through them. Host C++ only. MFEM is its own build: the tests that
+# hold a MEQ route to MFEM's to the bit need it built without contraction too
+# (INSTALL.md, Running the tests; tools/ci/build-dependencies.sh).
+add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang,IntelLLVM>>:-ffp-contract=off>")
+
 # ---------------------------------------------------------------------------
 # Where things go
 # ---------------------------------------------------------------------------
@@ -95,22 +115,18 @@ option(MEQ_PYTHON "Build the meq Python module" ON)
 # the compile and the link side on every object it reports, and a test binary
 # that merely links an instrumented library produces no .gcda of its own.
 #
-# Deliberately an option rather than a build type: a coverage build wants -O0
-# and a release build wants -O3, and that difference should be chosen rather
-# than inherited from whatever CMAKE_BUILD_TYPE happens to be set to.
+# Deliberately an option rather than a build type, so that the coverage
+# build's optimisation is chosen rather than inherited from whatever
+# CMAKE_BUILD_TYPE holds. It is -Og: -O0's suite wall time varies about 1.7x
+# from one GitHub runner to the next, and InverseBandFamilyTests alone takes
+# 5268 s there, past the job's timeout. -Og runs the CI job's ctest in about
+# 600 s here; gcov maps a few lines fewer than at -O0, where inlining folds
+# them into their callers.
 #
-# THE REASON THAT USED TO BE GIVEN HERE WAS WRONG, and it is worth recording
-# because it sent people to build meq in Debug for nothing. It said forcing -O0
-# through CMAKE_BUILD_TYPE would drop NDEBUG and change which MFEM_ASSERTs are
-# live. It would not. MFEM_ASSERT is gated on MFEM_DEBUG, never on NDEBUG
-# (general/error.hpp), and this install has MFEM_DEBUG = NO -- so every
-# MFEM_ASSERT is already dead in every meq build, and no consumer-side flag can
-# revive one. meq's own sources contain no assert() at all, so -DNDEBUG
-# disables nothing of meq's either: it is inert here.
-#
-# Recovering those assertions needs a SECOND MFEM install configured
-# MFEM_DEBUG=YES, which is a different and much larger undertaking than a
-# CMAKE_BUILD_TYPE. Audited 2026-09-02.
+# A debug build revives no assertion either way: MFEM_ASSERT is gated on
+# MFEM_DEBUG, never on NDEBUG (general/error.hpp), and the install has
+# MFEM_DEBUG = NO; meq's own sources contain no assert(). Recovering MFEM's
+# assertions needs a second MFEM install configured MFEM_DEBUG=YES.
 option(MEQ_ENABLE_COVERAGE "Build with gcov instrumentation" OFF)
 
 if(MEQ_ENABLE_COVERAGE)
@@ -118,9 +134,9 @@ if(MEQ_ENABLE_COVERAGE)
 		message(FATAL_ERROR "MEQ_ENABLE_COVERAGE needs gcc or clang")
 	endif()
 	add_library(meq_coverage INTERFACE)
-	target_compile_options(meq_coverage INTERFACE --coverage -O0 -g)
+	target_compile_options(meq_coverage INTERFACE --coverage -Og -g)
 	target_link_options(meq_coverage INTERFACE --coverage)
-	message(STATUS "meq: coverage instrumentation ON (-O0, --coverage)")
+	message(STATUS "meq: coverage instrumentation ON (-Og, --coverage)")
 endif()
 
 # A single-configuration generator with no build type gets no optimisation at
@@ -826,8 +842,8 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# contraction is not an error -- it rounds ONCE where a separate
 		# multiply and add round twice, so it is the more accurate of the two --
 		# but meq::DeviceRows exists to reproduce meq::CompressedRows::dot()
-		# BIT FOR BIT, and MEQ's host build carries no -march, so baseline
-		# x86-64 has no FMA and the host rounds twice. Measured: with the
+		# BIT FOR BIT, and MEQ's host C++ is built -ffp-contract=off (above),
+		# so the host rounds twice on any target. Measured: with the
 		# contraction left on, the card gives 3037906131.2962995 where the host
 		# gives ...2999, and DeviceRowsTests fails 5 of its rows under
 		# MEQ_TEST_DEVICE=cuda while passing on the debug backend -- which is
@@ -943,7 +959,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 		# -ffp-contract=off is hipcc's spelling of the CUDA arm's -fmad=false,
 		# and it is on DeviceRowsDevice.cpp for the same reason: meq::DeviceRows
 		# exists to reproduce meq::CompressedRows::dot() BIT FOR BIT against a
-		# host build with no -march and therefore no FMA. UNTESTED, as the whole
+		# host build that does not contract either. UNTESTED, as the whole
 		# arm is -- cuDSS restricts MEQ to CUDA today -- so it is written to
 		# follow the CUDA arm's decisions rather than to be discovered later.
 		set_source_files_properties(

@@ -1,5 +1,7 @@
 # MEQ — the Maryland Equilibrium Solver
 
+[![CI](https://github.com/ianabel/meq/actions/workflows/ci.yml/badge.svg)](https://github.com/ianabel/meq/actions/workflows/ci.yml)
+
 MEQ computes axisymmetric plasma equilibria by solving the **Grad–Shafranov**
 equation with a high-order hybridizable discontinuous Galerkin (HDG) method,
 following the algorithms of Sánchez-Vizuet, Solano and Cerfon. It is built on the
@@ -160,10 +162,22 @@ build — and reads the enabled features out of MFEM's own `config.mk`.
 
 `find_package(MFEM)` is deliberately **not** `REQUIRED`. Without it CMake builds
 the MFEM-free half of the library — the configuration parser, the profiles, the
-sources, the boundary shapes — and skips every test that needs a solver. That is
-what continuous integration builds (its full job, against the published MFEM
-build, is disabled); **read a green CI badge as evidence about those layers and
-nothing else.**
+sources, the boundary shapes — and skips every test that needs a solver.
+
+## Continuous integration
+
+The workflow builds MEQ two ways. **Without MFEM**, on every push and pull
+request, it builds and tests the MFEM-free half above, with a line-coverage
+gate on it. **Against MFEM** — the published snapshot at the commit pinned in
+`tools/ci/dependencies.env`, built with MKL PARDISO and SuiteSparse and cached —
+it builds the solver in double and runs the **fast tier** on every push and
+pull request: every test without the ctest label `long`, which is most of the
+convergence suite. The **full suite**, `long` included, runs on pushes to
+`main`, nightly, and on demand. The tests red because of a known defect are
+listed in `tests/known-red.txt` and run in a step that reports and does not
+block; the few that read files a runner cannot have (geq's regenerated answers)
+are listed, with the reason, in `tests/ci-excluded.txt`. Single precision and
+the CUDA device arms are not run in CI.
 
 ## Running
 

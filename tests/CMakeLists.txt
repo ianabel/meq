@@ -1501,6 +1501,37 @@ if(MEQ_TEST_CORE_CARRIES_MFEM AND CMAKE_NM)
 endif()
 
 # ---------------------------------------------------------------------------
+# The `long` label: the tests that take a minute or more
+# ---------------------------------------------------------------------------
+#
+# `ctest -LE long` is the fast tier, which CI runs on every push and pull
+# request; the full suite, `long` included, runs on pushes to main and
+# nightly (.github/workflows/ci.yml). The set is MEASURED, not judged: every
+# test that took 60 s or more in a whole double suite run with ctest -j3 and
+# OMP_NUM_THREADS=2 on an 8-core workstation, 33 of 217 (the other 184 took
+# 60 s or less, 2,270 s of the suite's 12,720). The boundary is wall time, so
+# re-measure when a test grows rather than guessing which side it is on; a
+# test on the boundary (RotatingMirrorAnisotropic and InverseSolve, 59 s) is
+# fast until a run says otherwise. A name not registered in this build is
+# skipped.
+set(MEQ_LONG_TESTS
+	AnisotropicMirror BandEdgeSweep ContentDrivenMirror ContentResponse
+	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
+	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
+	MirrorBoxCutRule MirrorGeometry MirrorTableResponse PedestalConvergence
+	PlasmaConnectivity PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
+	PythonMantaAdapter PythonResponse QDrivenConsistency QDrivenFreeEdge
+	RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorMidplane
+	RotatingMirrorResolution RotatingMirrorVacuumGauge RunSession
+	SafetyFactorShapeDevice_debug SessionSmoothness SurfaceFitConvergence
+	TangentConvergenceDevice_debug VacuumMirror)
+foreach(_test IN LISTS MEQ_LONG_TESTS)
+	if(TEST ${_test})
+		set_property(TEST ${_test} APPEND PROPERTY LABELS long)
+	endif()
+endforeach()
+
+# ---------------------------------------------------------------------------
 # Each test's working directory: output/<test>/ in this build tree
 # ---------------------------------------------------------------------------
 #

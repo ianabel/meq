@@ -149,6 +149,15 @@ The MFEM features MEQ reads out of the configuration, and what each buys:
    * - ``MFEM_USE_MPI``
      - MEQ is serial and does not use it. It is detected only so that a
        parallel MFEM fails intelligibly rather than at link time.
+   * - ``-ffp-contract=off``
+     - Not an MFEM option but a compiler flag in MFEM's ``CXXFLAGS``
+       (``CMAKE_CXX_FLAGS`` under CMake), and **a build requirement**: MFEM
+       must round every product, as MEQ's own host code does. MEQ's test suite
+       holds some of MEQ's routes to MFEM's to the bit, and a compiler whose
+       target has fused multiply-add — ``-march=native``, or one that defaults
+       to x86-64-v3 — contracts ``a*b + c`` in MFEM differently from MEQ.
+       ``INSTALL.md`` names the tests. On a target without FMA the flag changes
+       no bit.
 
 .. _install-precision:
 
@@ -277,7 +286,7 @@ Configure-time options
      - Build the test binaries and register them with CTest.
    * - ``MEQ_ENABLE_COVERAGE``
      - ``OFF``
-     - Instrument with ``--coverage -O0 -g``. See :ref:`testing-coverage` for
+     - Instrument with ``--coverage -Og -g``. See :ref:`testing-coverage` for
        why this is an option rather than a build type.
    * - ``MFEM_DIR``
      - ``../../mfem/install`` from ``source/``
@@ -316,16 +325,9 @@ profiles, the source terms, the boundary shapes — skips every file that includ
 ``mfem.hpp``, and skips every test that needs a solver, printing a status line
 for each thing it left out.
 
-This is not a convenience. It is what makes continuous integration possible at
-all: the MFEM branch MEQ needs is not published anywhere a hosted runner can
-fetch it, so CI builds and tests only that half.
-
-.. important::
-
-   **Read a green CI badge as evidence about the configuration and profile
-   layers and about nothing else.** The HDG assembly, Newton, the extension
-   technique, the estimator and every convergence claim are exercised only by a
-   local build against a real MFEM. :doc:`testing` says what that covers.
+Continuous integration builds this half on its own, so that it is compiled as a
+user without MFEM compiles it, and builds the whole of MEQ against the published
+MFEM as well; :doc:`testing` says what each job runs.
 
 Checking the build
 ------------------

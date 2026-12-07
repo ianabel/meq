@@ -1,0 +1,39 @@
+# The tests that are red in double on main because of a known defect: each
+# asserts the behaviour that is wanted and fails until it is there (CLAUDE.md,
+# "Testing stance"). One ctest name per line; text after `#` is a comment.
+#
+# CI runs these in a step of their own that reports their status and does not
+# block; the blocking step runs everything else. REMOVING A NAME FROM THIS LIST
+# IS HOW A FIX IS RECORDED: the test then blocks again. A name here that turns
+# green is reported as such and should be removed. tools/ci/ctest-regex.sh
+# turns this file into a ctest regex.
+#
+# The cases and their measurements are in CLAUDE.md (Commands, "The reds are")
+# and TODO.
+
+PlasmaEdgeConvergence   # the staircase plasma edge, and the cut rule's psi* short of j+2.5 at j = 0 (M-434, M-441)
+AnisotropicMirror       # Delta(Psi) crawls towards the firehose limit (M-351; TODO, Anisotropic pressure)
+XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history alternating odd and even (M-410; TODO, Bordered solves that CRAWL)
+CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
+MirrorGeometry          # the shipped mirror's throat B converges at 2.45 under h at k = 2 (TODO, MirrorGeometry)
+
+# ------------------------------------------------------------------------------
+# RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and
+# green on the development machine. An answer that is right on one machine
+# only is a MEQ portability defect, so each is listed here, run in the same
+# non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
+# the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
+# Each is red on the development machine too with the image's libgmsh and OCCT
+# in place of baseline amd64's, MEQ and MFEM unchanged, and the first four go
+# green on the runner with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
+# RotatingMirrorMidplane and RotatingMirrorBorder are red there too, and are in
+# ci-excluded.txt, since other cases of theirs read geq's answers.
+
+MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: 4.03e-05 against 2.0e-09
+InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
+PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
+PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
+DriverAcceptance        # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung; theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
+MirrorTableResponse     # the table response against its difference: worst 3.9e-04 (cut rule) and 4.2e-04 (fixed rule) against 5e-7
+ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
+RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08
