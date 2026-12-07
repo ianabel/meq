@@ -12574,20 +12574,27 @@ namespace
 		// EnableHybridization() reaches into the potential mass and flux divergence
 		// forms as it runs and takes what is there at that moment.
 		/*
-		 * AND UNDER THE SOLVER'S OWN MODE WHEN THAT IS BATCHED. The constraint
+		 * AND UNDER THE SOLVER'S OWN MODE, THREADED OR BATCHED. The constraint
 		 * block C is assembled inside EnableHybridization(), before the object
 		 * exists for SetAssemblyMode() below to reach, under the
-		 * hybridization's process-wide DEFAULT mode -- face by face on the host
-		 * unless that default is Batched, which takes upstream's
-		 * HDGNormalTraceJumpBatched(). So a batched solver sets the default for
-		 * this one call and puts the old one back: it is process-wide, and the
-		 * next solver in the process may not be batched.
+		 * hybridization's process-wide DEFAULT mode, and so are Init()'s
+		 * per-element sizes, essential marks and zero-fills. Under a Batched
+		 * default C takes upstream's HDGNormalTraceJumpBatched(); under a
+		 * Threaded one, with no Device, a conforming mesh and the
+		 * NormalTraceJumpIntegrator below, the face loop and Init()'s loops
+		 * run on the OpenMP threads, C the same bits at every count; under
+		 * Serial, MFEM's own default, all of it runs on one core
+		 * (MEASUREMENTS.md M-633). So the solver sets the default to its own
+		 * mode for this one call and puts the old one back: it is
+		 * process-wide, and the next solver in the process may differ.
 		 */
 		{
 			using HybridMode = mfem::MixedSystemHybridization::AssemblyMode;
 			HybridMode const previous = mfem::MixedSystemHybridization::GetDefaultAssemblyMode();
 			if ( assemblyModeChoice == AssemblyMode::Batched )
 				mfem::MixedSystemHybridization::SetDefaultAssemblyMode( HybridMode::Batched );
+			else if ( assemblyModeChoice == AssemblyMode::Threaded )
+				mfem::MixedSystemHybridization::SetDefaultAssemblyMode( HybridMode::Threaded );
 			// A STATE-DEPENDENT tau MUST STAY ON THE NON-LINEAR SLOT. Frozen,
 			// EnableHybridization() folds every HDGDiffusionIntegrator into the
 			// linear constraint because it is a BilinearFormIntegrator, and
