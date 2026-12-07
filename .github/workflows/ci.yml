@@ -386,7 +386,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [ blas-lapack, suitesparse, numpy ]
+        variant: [ gmsh, netcdf-hdf5 ]
     env:
       OMP_NUM_THREADS: 2
     steps:
@@ -407,9 +407,8 @@ jobs:
       - name: One library back to baseline amd64
         run: |
           case "${{ matrix.variant }}" in
-            blas-lapack) packages="libblas3 liblapack3" ;;
-            suitesparse) packages=$(dpkg-query -W -f '${Package}\n' | grep -E '^lib(suitesparse|umfpack|klu|cholmod|amd|camd|ccolamd|colamd|btf|ldl|spqr|rbio|cxsparse|mongoose|paru|spex)[a-z-]*[0-9]+$' | paste -sd' ') ;;
-            numpy) packages="python3-numpy" ;;
+            gmsh) packages=$(dpkg-query -W -f '${Package}\n' | grep -E '^(python3-gmsh|libgmsh|libocct-)' | grep -v -- '-dev$' | paste -sd' ') ;;
+            netcdf-hdf5) packages=$(dpkg-query -W -f '${Package}\n' | grep -E '^lib(netcdf|hdf5)' | grep -v -- '-dev$' | paste -sd' ') ;;
           esac
           echo "swapping: $packages"
           source/tools/ci/use-baseline-amd64.sh $packages

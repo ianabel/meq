@@ -45,8 +45,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # premise is a flag, not the compiler's default target. On a target without
 # FMA it changes no bit. It does not reach intrinsics: Eigen's packet kernels
 # still use the target's FMA and vector width, and no bit-for-bit contract
-# runs through them. Host C++ only; MFEM and the device compilers are not
-# touched.
+# runs through them. Host C++ only. MFEM is its own build: the tests that
+# hold a MEQ route to MFEM's to the bit need it built without contraction too
+# (INSTALL.md, Running the tests; tools/ci/build-dependencies.sh).
 add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang,IntelLLVM>>:-ffp-contract=off>")
 
 # ---------------------------------------------------------------------------

@@ -206,6 +206,14 @@ MFEM rather than found separately.
 cd builds/double && ctest --output-on-failure
 ```
 
+A few tests hold a MEQ route to MFEM's to the bit (`FaceQuadratureTableTests`),
+which needs MFEM to round every product as MEQ's host code does (MEQ builds
+itself `-ffp-contract=off`). An MFEM built for baseline x86-64
+already does; where the compiler's target has FMA — `-march=native`, or a
+compiler that defaults to x86-64-v3, such as Ubuntu's amd64v3 `g++` — build
+MFEM with `-DCMAKE_CXX_FLAGS=-ffp-contract=off` as well, or those tests fail in
+their last bit.
+
 The tests run in their build tree and write nothing into `source/`; they read
 the source tree's files through the path CMake compiles into them. Nothing needs
 to be set in the environment: the test registration puts `MKL_NUM_THREADS=1` on

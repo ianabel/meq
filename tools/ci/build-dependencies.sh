@@ -16,6 +16,13 @@
 # that the link line names one threading layer (MEQ's configure refuses two).
 # SuiteSparse is the distribution's (7.12, as on that machine). The packages
 # this needs are in the workflow's apt step.
+#
+# MFEM is built -ffp-contract=off, as MEQ's host C++ is (CMakeLists.txt, "NO
+# FLOATING-POINT CONTRACTION"): MEQ's tests hold some of its routes to MFEM's
+# to the bit (FaceQuadratureTableTests), which needs both to round every
+# product. The runner's g++ defaults to x86-64-v3 and so
+# would contract; the development machine's MFEM is built for baseline x86-64,
+# which has no FMA, and rounds every product already.
 
 set -euo pipefail
 
@@ -119,6 +126,7 @@ tar -xzf "${work}/mfem.tar.gz" -C "${work}"
 src="${work}/mfem-meq-integration-${MFEM_SNAPSHOT}"
 cmake -S "${src}" -B "${work}/mfem-build" \
 	-DCMAKE_BUILD_TYPE=Release \
+	-DCMAKE_CXX_FLAGS=-ffp-contract=off \
 	-DCMAKE_INSTALL_PREFIX="${prefix}/mfem" \
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON \
 	-DMFEM_PRECISION=double \
