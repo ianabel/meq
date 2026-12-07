@@ -156,6 +156,14 @@ cmake --install "${work}/mfem-build"
 cp "${src}/PROVENANCE.md" "${prefix}/mfem/PROVENANCE.md"
 rm -rf "${work}/mfem-build" "${src}" "${work}/mfem.tar.gz"
 grep -E '^MFEM_USE_[A-Z_]+ += YES' "${prefix}/mfem/share/mfem/config.mk"
+# The installed config.mk's MFEM_CXXFLAGS is the compile line's flags
+# (CMAKE_CXX_FLAGS_RELEASE and CMAKE_CXX_FLAGS), so the build requirement is
+# read off it rather than trusted to the configure line above.
+grep -E '^MFEM_CXXFLAGS ' "${prefix}/mfem/share/mfem/config.mk"
+if ! grep -qE '^MFEM_CXXFLAGS .*-ffp-contract=off' "${prefix}/mfem/share/mfem/config.mk"; then
+	echo "::error::MFEM was not built -ffp-contract=off (config.mk's MFEM_CXXFLAGS)" >&2
+	exit 1
+fi
 echo "::endgroup::"
 
 du -sh "${prefix}"/*
