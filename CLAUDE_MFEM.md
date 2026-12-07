@@ -7,9 +7,14 @@
 
 **MEQ builds against two installs** — MFEM **4.10.1** on branch
 **`meq-integration`**, CMake-built from sources in `../../mfem/mfem-src`:
-**`../../mfem/install-nocuda`** (built in `../../mfem/build-nocuda`; double,
-host only; `builds/double`) and **`../../mfem/install-single`** (built in
-`../../mfem/build-single`; single, CUDA; `builds/single`). There is no CUDA
+**`../../mfem/install-nocuda`** (built in `../../mfem/build-nocuda-2d12`;
+double, host only; `builds/double`) and **`../../mfem/install-single`** (built
+in `../../mfem/build-single-2d12`; single, CUDA; `builds/single`), both from the
+detached worktree `../../mfem/mfem-src-2d12` at `2d1226cfd2`. Each install was
+built under a fresh prefix and moved into its name, with `config.mk` and
+`config/_config.hpp` rewritten to it, since `cmake --install` never removes a
+stale header; the installs they replaced are `install-nocuda-14230` and
+`install-single-14230`, kept until the next refresh. There is no CUDA
 double install. The options actually set, read out of each
 `share/mfem/config.mk` — re-read it rather than remember it:
 
@@ -114,7 +119,10 @@ the dev tree deliberately when testing a fix; otherwise leave it alone.
 against [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration),
 branch `main`: the whole tree as one commit, with no MFEM history, its
 `PROVENANCE.md` naming the `meq-integration` commit and the merged branches.
-Re-publishing it after a refresh is the publisher's step, and `INSTALL.md`
+It is at `3baf38a`, `meq-integration` `c5b6412d6a` (the installs' `2d1226cfd2`
+less the `Darcy*` alias header), and CI (`ci/full-build`, PR #1) pins it in
+`tools/ci/dependencies.env`. Re-publishing it after a refresh is
+`tools/device-timing/mirror.sh`, and `INSTALL.md`
 points users at it. The local branch itself is still never pushed.
 
 MEQ needs work from **twenty branches**, all fetched from `hdgdev`. Several

@@ -100,33 +100,6 @@ section, non-blocking in CI.
   wait on a decision. No bound has changed.
 
 ================================================================================
-The MFEM refresh to meq-integration 2d1226cfd2: the installs swapped in
-Raised 2026-12-06, on mfem/mixedsystem-refresh (MEASUREMENTS.md M-633).
-================================================================================
-
-  WHAT IS BUILT. MEQ spells MFEM's HDG classes MixedSystem* and reads
-  fem/mixed_system/; it compiles in double and single with
-  -DMFEM_MIXED_SYSTEM_DARCY_COMPAT predefined, so it needs none of
-  darcy_compat.hpp's aliases. Both installs are built at 2d1226cfd2 into
-  ../mfem/install-nocuda-2d12 and install-single-2d12 (the old installs'
-  whole caches, so config.mk's options and MFEM_EXT_LIBS match token for
-  token), and both full suites on this branch read main's reds exactly:
-  double's messages to the digit, single's the same 26 tests, cases and
-  assertion counts, with the printed values of seven red cases moving in
-  their second to seventh digit; MirrorBoxCutRule's move as much between
-  three runs of one binary, the other two tests' were not re-drawn.
-
-  OPEN. The swap: the -2d12 prefixes become install-nocuda and
-  install-single (never installed over the old prefixes, which would keep
-  the 13 stale fem/darcy/ headers), every tree under ../builds rebuilt
-  --clean-first. The public snapshot, ianabel/mfem-meq-integration, is at
-  6f5317f94a: it has the rename, so MEQ builds from it, but not the
-  threaded EnableHybridization(); re-publishing at 2d1226cfd2 is the
-  publisher's step. Closes: both installs at 2d1226cfd2 under their usual
-  names, and CLAUDE_MFEM.md's install check reads current.
-
-
-================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
 design decision for the user. The temperatures' knee is built, and route A
