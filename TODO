@@ -291,7 +291,7 @@ Raised 2026-12-06, the merge gate on main ab7bd32.
 
 ================================================================================
 Route A: Newton goes linear or stalls where a density's extension changes sign
-Raised 2026-12-06, on feature/density-sign-report (51074f8, not yet merged).
+Raised 2026-12-06, on feature/density-sign-report.
 ================================================================================
 
   MEASURED, double, PythonSession's mirror warm from its gentle state, the
@@ -304,7 +304,7 @@ Raised 2026-12-06, on feature/density-sign-report (51074f8, not yet merged).
   double at the edge knot. A crawl is a defect (CLAUDE.md). Not yet done:
   the Jacobian against a difference at a sign-changing state, and separating
   the sign change from the slope's size, which rise together in the sweep.
-  The user has not yet started this; the report (51074f8) is what is built.
+  The user has not yet started this; the report (Snapshot.density_sign_changes) is what is built.
 
 ================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
