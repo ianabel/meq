@@ -386,7 +386,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [ libc6-only, gcc-runtime-only ]
+        variant: [ blas-lapack, suitesparse, numpy ]
     env:
       OMP_NUM_THREADS: 2
     steps:
@@ -400,20 +400,23 @@ jobs:
           grep -E '^[A-Z_]+=' source/tools/ci/dependencies.env >> "$GITHUB_ENV"
           echo "DEPS_KEY=deps-ubuntu-26.04-$(grep -E '^MFEM_SNAPSHOT=' source/tools/ci/dependencies.env | cut -d= -f2)-${{ hashFiles('source/tools/ci/dependencies.env', 'source/tools/ci/build-dependencies.sh') }}" >> "$GITHUB_ENV"
 
-      - name: Packages for plain amd64, not amd64v3
-        run: |
-          if [ "${{ matrix.variant }}" = libc6-only ]; then
-            source/tools/ci/use-baseline-amd64.sh libc6
-          else
-            source/tools/ci/use-baseline-amd64.sh libstdc++6 libgcc-s1 libgomp1
-          fi
-          dpkg-query -W -f '${Package} ${Version} ${Architecture-Variant}\n' libc6 libstdc++6 libgcc-s1 libgomp1 2>/dev/null || true
-
       - uses: ./source/.github/actions/build-meq
+
+      # MEQ and MFEM are built on the image's amd64v3 packages; one runtime
+      # library at a time is then swapped for its baseline build.
+      - name: One library back to baseline amd64
+        run: |
+          case "${{ matrix.variant }}" in
+            blas-lapack) packages="libblas3 liblapack3" ;;
+            suitesparse) packages=$(dpkg-query -W -f '${Package}\n' | grep -E '^lib(suitesparse|umfpack|klu|cholmod|amd|camd|ccolamd|colamd|btf|ldl|spqr|rbio|cxsparse|mongoose|paru|spex)[a-z-]*[0-9]+$' | paste -sd' ') ;;
+            numpy) packages="python3-numpy" ;;
+          esac
+          echo "swapping: $packages"
+          source/tools/ci/use-baseline-amd64.sh $packages
+          dpkg-query -W -f '${Package} ${Version} ${Architecture-Variant}\n' $packages 2>/dev/null || true
 
       - name: The runner-only reds
         run: |
-          if [ "${{ matrix.variant }}" = mkl-cbwr-avx2 ]; then export MKL_CBWR=AVX2; fi
           ctest --test-dir builds/double -j2 --timeout 1800 --output-on-failure \
             -R '^(CutRuleTests|CutRouteTests|CutRouteTests_debug|SourceViewTests|WarmStartTests|LinearisedSolve|MirrorFamilyTangent|InverseSolve|PythonDriverParity|PythonProfiles)$' \
             | tee ctest.txt || true
