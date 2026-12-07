@@ -205,6 +205,7 @@ namespace
 		options.smoothness = source.bandEdgeSmoothness;
 		options.intervals = source.bandEdgeIntervals;
 		options.tolerance = config.getAccuracy().bandEdge();
+		options.knee = source.bandEdgeKnee.value_or( meq::bandEdgeKneeDefault );
 		// The held profiles' vanishing orders by slot, the electrons the
 		// negative species and every other an ion.
 		if ( source.type == meq::SourceType::Rotating )
@@ -243,9 +244,10 @@ namespace
 				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
 				           + ( kind == meq::BandEdgeKind::Vanishing
-				               ? "vanishing as t^" + std::to_string( extension.power() ) : std::string( "held" ) ) + ", "
+				               ? "vanishing as t^" + std::to_string( extension.power() )
+				               : std::string( extension.bounded() ? "held, the knee" : "held" ) ) + ", "
 				           + std::to_string( entry.second.size() ) + " knots, "
-				           + std::to_string( extension.intervals() ) + " intervals a side)";
+				           + std::to_string( extension.intervals( entry.second ) ) + " intervals a side at most)";
 			}
 			catch ( std::invalid_argument const &error )
 			{
@@ -1222,6 +1224,17 @@ struct meq::Run::Impl
 	};
 	BandEdgeRatios bandEdgeRatios();
 	BandEdgeRatios bandEdgeReport;
+
+	/**
+	 * ROUTE A's DENSITIES THAT CHANGE SIGN BEYOND THE BAND, on the solved
+	 * unknowns (ContentSystem::densitySigns()): each species' midplane
+	 * density extended to its labels by the linear vanishing map, which
+	 * goes negative for a steep edge. Reported on stderr and in the
+	 * snapshot, NOT refused (the user's decision, 2026-12-06); empty off a
+	 * content-driven session.
+	 */
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySigns() const;
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySignReport;
 	void ensurePostProcessed();
 
 	/*
@@ -1555,6 +1568,8 @@ namespace
 		decltype( Impl::axialCutoff ) axialCutoff{};
 		decltype( Impl::supportNodes ) supportNodes{};
 		decltype( Impl::exteriorSource ) exteriorSource{};
+		decltype( Impl::bandEdgeReport ) bandEdgeReport{};
+		decltype( Impl::densitySignReport ) densitySignReport;
 		decltype( Impl::elementRecord ) elementRecord;
 		decltype( Impl::materialTable ) materialTable{};
 		bool firstFreezeTaken = false;
@@ -1631,6 +1646,8 @@ namespace
 			swap( axialCutoff, impl.axialCutoff );
 			swap( supportNodes, impl.supportNodes );
 			swap( exteriorSource, impl.exteriorSource );
+			swap( bandEdgeReport, impl.bandEdgeReport );
+			swap( densitySignReport, impl.densitySignReport );
 			swap( elementRecord, impl.elementRecord );
 			swap( materialTable, impl.materialTable );
 			swap( firstFreezeTaken, impl.firstFreezeTaken );
@@ -1908,6 +1925,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 			( void )content;
 		}
 	}
+	out->densitySignChanges = densitySignReport;
 	out->newtonIterations = solver->newtonIterations();
 	out->longestCrawl = answerCrawl;
 	return out;
@@ -2542,6 +2560,19 @@ meq::Run::Impl::BandEdgeRatios meq::Run::Impl::bandEdgeRatios()
 	for ( int side = 0; side < 2; ++side )
 		out.source[ side ] = f.peak > 0.0 ? f.values[ side ]/f.peak : 0.0;
 	out.largest = std::max( { out.largest, out.source[ 0 ], out.source[ 1 ] } );
+	return out;
+}
+
+std::vector<meq::EquilibriumSnapshot::DensitySignChange> meq::Run::Impl::densitySigns() const
+{
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> out;
+	if ( !contentSystem || !solver || solver->contentState().unknowns.size() != contentSystem->size() )
+		return out;
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	for ( meq::ContentSystem::DensitySign const &density :
+	      contentSystem->densitySigns( solver->contentState().unknowns ) )
+		if ( density.sign.changesSign )
+			out.push_back( { named[ density.species ].name, density.sign } );
 	return out;
 }
 
@@ -8896,6 +8927,39 @@ int meq::Run::Impl::solve()
 					}
 				}
 			}
+			/*
+			 * ROUTE A's DENSITIES BEYOND THE BAND: each species' midplane
+			 * density extended by the linear vanishing map goes negative for a
+			 * steep edge, w > ( p + 1 ) v at C^1. The densities are this
+			 * solve's own unknowns, so a sign change is REPORTED, NOT REFUSED
+			 * (the user's decision, 2026-12-06; TODO, *A density's band-edge
+			 * extension keeps no sign*), here and in the snapshot.
+			 */
+			densitySignReport = densitySigns();
+			for ( meq::EquilibriumSnapshot::DensitySignChange const &change : densitySignReport )
+			{
+				meq::BandEdgeSign const &sign = change.sign;
+				double const alpha = config->getOutput().mirrorBandEdge;
+				char ratio[ 160 ];
+				if ( sign.value > 0.0 )
+					std::snprintf( ratio, sizeof ratio, "w/v = %.4g across the gap, against p + 1 = %d, the limit\n"
+					               "     at C^1 (p = %d, the edge order plus one)", sign.slopeAcross/sign.value,
+					               sign.power + 1, sign.power );
+				else
+					std::snprintf( ratio, sizeof ratio, "the edge's value is not positive, w = %.4g across the gap",
+					               sign.slopeAcross );
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: warning: route A's midplane density of species \"%s\" goes NEGATIVE beyond the\n"
+					"     %s band edge psi_N = %g, reaching %.6e m^-3 between it and the label, from\n"
+					"     the edge's value %.6e m^-3 and slope %.6e per unit psi_N:\n"
+					"     %s.\n"
+					"     Reported, not refused: the answer stands with that density beyond the band.\n"
+					"     Let the content fall less steeply into the band edge, or raise [source]\n"
+					"     BandEdgeOrder.\n",
+					change.species.c_str(), sign.side == 0 ? "inner" : "outer", sign.side == 0 ? alpha : 1.0 - alpha,
+					sign.minimum, sign.value, sign.slope, ratio );
+			}
 			if ( supportNodes.inside == 0 )
 			{
 				std::fflush( stdout );
@@ -10062,8 +10126,10 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 		if ( !sameKnots( entry.second, held->second.x ) )
 			throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + entry.first
 			                             + "\" is not on its band table's knots, width one" );
+		// The map's derivative at the band in force, on its tables' knots:
+		// a temperature's knee is not linear in the band.
 		meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( bandEdge, entry.first );
-		meq::BandProfile const extended = extension.apply( entry.second );
+		meq::BandProfile const extended = extension.derivative( held->second, entry.second );
 		meq::ProfileTable table;
 		table.abscissa = meq::ProfileAbscissa::PsiN;
 		std::vector<double> delta;
@@ -11281,26 +11347,30 @@ int meq::Run::Impl::write()
 						trueDensities.push_back( meq::densityOnCurve( scaled->unnormalised(),
 						                                              sp, *trueCrossing ) );
 
-					// THE BOX'S PRECONDITION ON THE ANSWER, under the midplane
-					// gauge, which cannot be checked before the solve: its R_0'
-					// at a label is the answer's. A report rather than a
-					// refusal, since the answer is the residual's root either
-					// way; what F standing at a label costs is the order, and
-					// the Jacobian's edge term. The vacuum-midplane gauge
-					// refused at setup.
+					// F AT A LABEL ON THE ANSWER, under the midplane gauge,
+					// whose R_0' at a label is the answer's: a report, since
+					// the answer is the residual's root either way. A jump
+					// there costs the order; with the cut rule off the
+					// Jacobian also misses its edge term. The vacuum-midplane
+					// gauge, its curve known in advance, refused it at setup
+					// with the cut rule off.
 					if ( config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane )
 					{
 						meq::RotatingSource::LabelCheck const check =
 							scaled->unnormalised().labelCheck( trueCrossing );
+						bool const cut = solver->cutPlasmaEdge().enabled;
 						if ( !( check.relative <= meq::labelTolerance ) )
 							std::fprintf( stderr,
 								"MEQ: warning: on the solved midplane crossings F at the %s label "
-								"is %.3e of its peak, at R = %.4g m, above the %.0e the box's "
-								"precondition allows: the jump caps the convergence order and the "
-								"Newton Jacobian misses its edge term. Let the densities or the "
-								"rotation fall away at the labels\n",
+								"is %.3e of its peak, at R = %.4g m, above %.0e: a jump across the "
+								"label's contour holds psi_h to order 1.5, min( k + 1, j + 1.5 ) at "
+								"j = 0%s. Let the "
+								"densities or the rotation fall away at the labels to keep the "
+								"design order\n",
 								check.label == 1.0 ? "inner" : "outer", check.relative,
-								check.radius, meq::labelTolerance );
+								check.radius, meq::labelTolerance,
+								cut ? "" : ", and with [discretisation] CutRule = false the Newton "
+								           "Jacobian has no edge term for it" );
 					}
 				}
 				catch ( std::runtime_error const &folded )

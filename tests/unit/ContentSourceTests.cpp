@@ -241,6 +241,109 @@ BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheBandAndExtendsByItsKind )
 }
 
 /*
+ * ROUTE A REPORTS, AND DOES NOT REFUSE, A DENSITY WHOSE EXTENSION CHANGES SIGN
+ * (ContentSystem::densitySigns()). Two ions and the electrons on eight knots,
+ * p = 3 at C^1, so the extension keeps its sign while w <= 4 v. A gentle state
+ * reports none; one whose deuterons fall into the outer band edge at w = 8 v,
+ * and rise into the inner one at the same ratio, reports both sides, the
+ * electrons' outer side with them -- carbon is a trace, so N_e follows N_D
+ * there -- and no other. Each reported minimum is pinned to the C^1 closed
+ * form, t* = p ( c1 - v )/( ( p + 1 ) c1 ) = 0.6 and f( t* ) = -0.216 v at
+ * c1 = 5 v, within the extension's tabulation tolerance, and is no higher
+ * than the density the source reads (prefactor()), sampled.
+ */
+BOOST_AUTO_TEST_CASE( aDensityExtensionThatChangesSignIsReportedNotRefused )
+{
+	meq::BandEdgeOptions edge;
+	edge.alpha = 0.08;
+	edge.edgeOrder = 2;
+	std::vector<double> knots;
+	for ( int i = 0; i <= 7; ++i )
+		knots.push_back( 0.08 + 0.84*i/7.0 );
+	meq::ContentSystem const system( meq::ContentBasis( knots, edge ), { electronMass, deuteronMass, carbonMass },
+	                                 { -1.0, 1.0, 6.0 }, 6 );
+	std::size_t const k = system.blockSize(), last = knots.size() - 1;
+	// Entries: value then psi_N-slope a knot; a bump, gentle at both edges
+	// (w/v = 0.08 x 0.84/0.8236 = 0.082 on each side).
+	auto gentle = [ & ]( double scale )
+	{
+		std::vector<double> e( k );
+		for ( std::size_t i = 0; i < knots.size(); ++i )
+		{
+			double const x = knots[ i ] - 0.5;
+			e[ 2*i ] = scale*( 1.0 - x*x );
+			e[ 2*i + 1 ] = -scale*2.0*x;
+		}
+		return e;
+	};
+	std::vector<double> unknowns;
+	auto build = [ & ]( std::vector<double> const &deuterium )
+	{
+		unknowns = deuterium;
+		std::vector<double> const carbon = gentle( 1.0e14 );
+		unknowns.insert( unknowns.end(), carbon.begin(), carbon.end() );
+		std::vector<double> const omega = gentle( 1.0e5 );
+		unknowns.insert( unknowns.end(), omega.begin(), omega.end() );
+	};
+	build( gentle( 1.0e19 ) );
+	std::vector<meq::ContentSystem::DensitySign> const calm = system.densitySigns( unknowns );
+	BOOST_TEST( calm.size() == 6u );
+	for ( auto const &d : calm )
+	{
+		BOOST_TEST( !d.sign.changesSign, "species " << d.species << ", side " << d.sign.side );
+		BOOST_TEST( d.sign.minimum <= 0.0 );
+		BOOST_TEST( d.sign.minimum >= -64.0*std::numeric_limits<double>::epsilon()*d.sign.value );
+	}
+
+	// Steep: the deuterons' edges at v = 1e18 with w = 8 v on both sides,
+	// w = D f', D = -0.08 at the outer edge and 0.08 at the inner.
+	double const v = 1.0e18;
+	std::vector<double> steep = gentle( 1.0e19 );
+	steep[ 2*last ] = v;
+	steep[ 2*last + 1 ] = -8.0*v/0.08;
+	steep[ 0 ] = v;
+	steep[ 1 ] = 8.0*v/0.08;
+	build( steep );
+	BOOST_REQUIRE_NO_THROW( system.densitySigns( unknowns ) );
+	std::vector<meq::ContentSystem::DensitySign> const signs = system.densitySigns( unknowns );
+	BOOST_TEST_REQUIRE( signs.size() == 6u );
+	double const exact = std::pow( 0.6, 3.0 )*( v + 5.0*v*( 0.6 - 1.0 ) );
+	BOOST_TEST( std::abs( exact + 0.216*v ) <= 1.0e-12*v );
+	for ( auto const &d : signs )
+	{
+		// The deuterons on both sides, and the electrons with them, N_e =
+		// N_D + 6 N_C following N_D where carbon is a trace; carbon not.
+		bool const deuterium = d.species == 1;
+		BOOST_TEST( d.sign.changesSign == ( d.species != 2 ), "species " << d.species << ", side " << d.sign.side );
+		BOOST_TEST( d.sign.power == 3 );
+		if ( !deuterium )
+			continue;
+		BOOST_TEST( std::abs( d.sign.value - v ) <= 1.0e-14*v );
+		BOOST_TEST( std::abs( d.sign.slopeAcross - 8.0*v ) <= 1.0e-13*v );
+		double const tolerance = meq::bandEdgeTolerance*( v + 8.0*v );
+		BOOST_TEST( d.sign.minimum <= exact + 1.0e-12*v );
+		BOOST_TEST( d.sign.minimum >= exact - tolerance, d.sign.minimum << " against the closed form " << exact );
+		// The density the source reads, in Psi = 1 - psi_N, sampled across
+		// the gap: never below the reported minimum.
+		auto const read = system.prefactor( 0, unknowns );
+		double lowest = 0.0;
+		for ( int i = 0; i <= 4000; ++i )
+		{
+			double const psiN = d.sign.side == 0 ? 0.08*i/4000.0 : 1.0 - 0.08*i/4000.0;
+			lowest = std::min( lowest, ( *read )( 1.0 - psiN ) );
+		}
+		std::printf( "  deuterium, %s side: minimum %.6e, closed form %.6e, the source's sampled %.6e\n",
+		             d.sign.side == 0 ? "inner" : "outer", d.sign.minimum, exact, lowest );
+		BOOST_TEST( d.sign.minimum <= lowest + 1.0e-12*v );
+		BOOST_TEST( lowest <= exact + tolerance );
+	}
+	// The electrons' edge value is N_D + 6 N_C there, quasineutrality's.
+	for ( auto const &d : signs )
+		if ( d.species == 0 )
+			BOOST_TEST( std::abs( d.sign.value - ( v + 6.0*1.0e14*( 1.0 - 0.42*0.42 ) ) ) <= 1.0e-14*v );
+}
+
+/*
  * THE ROWS' ALGEBRA: d( rows )/du and d( rows )/d( moments ) against the rows
  * differenced, and the total content -- the value functions sum to one on the
  * band -- against Sum_i N_i W over the band directly.

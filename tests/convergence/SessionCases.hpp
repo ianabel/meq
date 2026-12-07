@@ -191,11 +191,23 @@ namespace meq::test::session
 	 * uniform-field mirror's surfaces cross the midplane, times
 	 * @a momentumFactor. The electrons state their temperature alone: their
 	 * content is MEQ's.
+	 *
+	 * @a outerEdgeRatio > 0 makes the content fall steeply into the outer
+	 * band edge: its last knot's value a twentieth of the shape's, and its
+	 * slope across the gap that many times the value, w = -alpha f' = ratio f
+	 * -- what a transport code's small edge ratio looks like, and what the
+	 * density's linear extension cannot follow with its sign at C^1 past
+	 * p + 1.
 	 */
 	inline meq::SessionInput routeAInput( double factor = 1.0, double momentumFactor = 1.0, int knots = 17,
-	                                      double alpha = meq::mirrorBandEdgeDefault )
+	                                      double alpha = meq::mirrorBandEdgeDefault, double outerEdgeRatio = 0.0 )
 	{
-		meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06*factor, alpha, knots );
+		meq::BandProfile content = mirrorBand( "species.electron.Density", 0.06*factor, alpha, knots );
+		if ( outerEdgeRatio > 0.0 )
+		{
+			content.value.back() *= 0.05;
+			content.derivative.back() = -outerEdgeRatio*content.value.back()/alpha;
+		}
 		meq::BandProfile const omega = mirrorBand( "Omega", 1.0, alpha, knots );
 		double const deuteronMass = 3.3435837768e-27;
 		double const r2Inner = 0.1*0.1, r2Outer = 0.35*0.35;

@@ -31,6 +31,7 @@
 #include <string>
 #include <vector>
 
+#include "BandEdge.hpp"
 #include "FluxFamily.hpp"
 #include "MirrorGeometry.hpp"
 #include "Profiles.hpp"
@@ -147,6 +148,22 @@ namespace meq
 		std::map<std::string, std::vector<Knot>> contentPrefactors;
 		std::vector<Knot> contentRotation;
 		std::vector<double> contentElectronMoments;
+
+		/**
+		 * ROUTE A's DENSITIES THAT CHANGE SIGN BEYOND THE BAND, at this
+		 * state: each species' midplane density N_s (the electrons'
+		 * included) extended from the band edge to its label by the
+		 * vanishing map, where it goes negative (ContentSystem::
+		 * densitySigns()). REPORTED, NOT REFUSED, and warned on stderr at
+		 * the solve; empty where every extension keeps its sign, and off a
+		 * content-driven session.
+		 */
+		struct DensitySignChange
+		{
+			std::string species;
+			BandEdgeSign sign;
+		};
+		std::vector<DensitySignChange> densitySignChanges;
 
 		/**
 		 * ROUTE A's OUTPUTS ON EACH OF mirror's LINES, at MaNTA's labels

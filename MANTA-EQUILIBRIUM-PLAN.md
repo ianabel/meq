@@ -1015,7 +1015,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | PY-0 to PY-5 | done; PY-5 is the mirror's field-line geometry (M-444 to M-447) | both | — |
 | PY-6, one process | met | both | — |
 | PY-6, the loop | met, run from MaNTA's side | M | it extends the profiles on MaNTA's side |
-| PY-6, MEQ's band-edge extension | **on `main`** (`meq::BandEdgeExtension`, `RunOptions::bandProfiles`, `meq.BandExtension`; → **[M-570](MEASUREMENTS.md#m-570)**, **[M-571](MEASUREMENTS.md#m-571)**) | M | applied by `resolve()`, MC-3's session half |
+| PY-6, MEQ's band-edge extension | **on `main`** (`meq::BandEdgeExtension`, `RunOptions::bandProfiles`, `meq.BandExtension`; → **[M-570](MEASUREMENTS.md#m-570)**, **[M-571](MEASUREMENTS.md#m-571)**, **[M-632](MEASUREMENTS.md#m-632)**) | M | applied by `resolve()`, MC-3's session half |
 | PY-6, the configure-time library check | partly: `manta/plugin-abi` reads `manta.pc`; the SUNDIALS and MKL identity check is not built (the import check is) | both | off the Python route's path |
 | CE-0, CE-1 | done | both | — |
 | CE-2 to CE-5, CE-7 | CE-2, CE-3 measured, with reds in `PlasmaEdgeConvergence` and `CutBorderJacobian`; CE-4, CE-5, CE-7 open | T | nothing: a box has no sweeps, X-point or limiter contact, and CE-8 took of CE-5 only the driver beside a box |
@@ -1072,7 +1072,7 @@ in two parts:
   Maxwellian per species and an empty numerical part. Only `f_s = 0` is
   tested until AN-7 (`ANISOTROPY-PLAN.md`); a numerical part, or more than
   one Maxwellian of a species, is refused by name until MEQ's source reads
-  it. **Each crosses the band by MC-3's one linear map**, per component of a
+  it. **Each crosses the band by MC-3's one map**, per component of a
   per-surface block (`MANTA-COUPLING.md` §3, *The mirror's domain*): a
   Maxwellian's density vanishing, its temperature and rotation held (or
   vanishing at their own orders, §8.5.10), and `f_s` vanishing with the
@@ -1516,11 +1516,12 @@ high-fidelity runs (gffp "may" set it); every line ending at the throat
 
 #### 8.5.10 The band edge's vanishing orders
 
-Beyond the band each quantity is MC-3's linear map of its edge data
+Beyond the band each quantity is MC-3's map of its edge data
 (`meq::BandEdgeExtension`): a density vanishing as `t^( j_n + 1 )`, `j_n` the
 edge order (`[source] BandEdgeOrder`, derived as `k`); **a temperature and
-`ω` held by default, or vanishing as `t^( j_T )` and `t^( j_ω )` at their own
-orders** (the user, 2026-11-30: `[source] BandEdgeIonTemperatureOrder`,
+`ω` held by default** -- a temperature by the knee, within `( 1 ∓ c )` of its
+edge value for any slope, `ω` by its linear polynomial -- **or vanishing as
+`t^( j_T )` and `t^( j_ω )` at their own orders** (the user, 2026-11-30: `[source] BandEdgeIonTemperatureOrder`,
 `BandEdgeElectronTemperatureOrder`, `BandEdgeOmegaOrder`;
 `BandEdgeOptions::slotOrders`), by the density's map at that power, exact
 and linear, its derivative the map applied and its transpose exact

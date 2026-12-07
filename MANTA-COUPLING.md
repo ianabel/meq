@@ -222,12 +222,14 @@ both ends; MEQ reports both on every solve and warns above
 `[source] BandEdgeWarningRatio`. MEQ serves geometry and contents on
 $[\alpha, 1 - \alpha]$ only.
 
-**MEQ extends each quantity from the band's edges to the labels by one linear
-map** (`meq::BandEdgeExtension`, `meq.BandExtension`; `PYTHON-PLAN.md`,
-*The edge*): the identity on the band, and outside it a fixed combination of
-the edge's value and slope. Each density vanishes at its label as
-$t^{j+1}$, so $F$ does as $t^j$, $j$ by default MEQ's polynomial degree; each
-temperature and the rotation are held, flat at the label. The map acts per
+**MEQ extends each quantity from the band's edges to the labels by one map**
+(`meq::BandEdgeExtension`, `meq.BandExtension`; `PYTHON-PLAN.md`, *The edge*):
+the identity on the band, and outside it a function of the edge's value and
+slope. Each density vanishes at its label as $t^{j+1}$, so $F$ does as $t^j$,
+$j$ by default MEQ's polynomial degree; each temperature and the rotation are
+held, flat at the label, the rotation by a polynomial in the edge data and a
+temperature by the knee, $v + c v \tanh(P/cv)$, which stays within
+$(1 \mp c) v$ for any edge slope (`[source] BandEdgeKnee`). The map acts per
 component of a per-surface block, so every quantity MaNTA hands over takes it
 unchanged: per species the parameter profiles of its analytic Maxwellians
 (density, temperature, rotation drift), the numerical part $f_s$, vanishing
@@ -235,9 +237,11 @@ like the density it carries, and the potential $\phi(l)$ along each line,
 held. MEQ's source reads the Maxwellians' profiles today; $f_s$ and $\phi$
 have the map's slots and no source's yet.
 
-**The map is linear**, so the field model's derivative with respect to MaNTA's
-state is exact through it and its transpose is the map's transpose,
-`BandExtension.transpose()`. The loose loop and the tight coupling use the
+**The map's derivative is exact**: the density's and the rotation's maps are
+linear, and the knee's derivative and its transpose are its exact
+linearisation at the band in force (`BandExtension.derivative()`,
+`BandExtension.transpose()`), so the field model's derivative with respect to
+MaNTA's state is exact through it. The loose loop and the tight coupling use the
 same map: the loop hands over `meq.BandTable`s and MEQ extends them.
 
 ---

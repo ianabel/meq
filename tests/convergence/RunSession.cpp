@@ -818,6 +818,10 @@ namespace
 	std::printf( "\n  a content-driven session: the first resolve took %d Newton steps\n", first->newtonIterations );
 	BOOST_TEST( !first->contentUnknowns.empty() );
 	BOOST_TEST( first->contentLines.size() == first->mirror->lines.size() );
+	// A gentle edge: every density's extension beyond the band keeps its sign.
+	for ( auto const &change : first->densitySignChanges )
+		BOOST_ERROR( "species \"" << change.species << "\"'s density changes sign beyond the "
+		             << ( change.sign.side == 0 ? "inner" : "outer" ) << " band edge, reaching " << change.sign.minimum );
 
 	// Unchanged: no step, the same bits.
 	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved );
@@ -853,6 +857,37 @@ namespace
 	electrons.species[ "electron" ].maxwellians.front().content =
 		electrons.species[ "deuterium" ].maxwellians.front().content;
 	refused( electrons, "a content of the electrons" );
+
+	/*
+	 * A CONTENT FALLING STEEPLY INTO THE OUTER BAND EDGE (routeAInput()'s
+	 * outerEdgeRatio): the densities' linear extension goes negative
+	 * beyond it, and route A REPORTS that and does not refuse it -- the
+	 * solve stands, and the snapshot names each species and side.
+	 */
+	if ( fixedTau )
+		return;
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17, meq::mirrorBandEdgeDefault, 12.0 ) ) == meq::Solved,
+	                    "a steep edge solves" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const steep = run->snapshot();
+	std::printf( "  a steep outer edge: %d Newton steps, %zu sign changes reported\n", steep->newtonIterations,
+	             steep->densitySignChanges.size() );
+	bool deuteriumReported = false, electronsReported = false;
+	for ( auto const &change : steep->densitySignChanges )
+	{
+		meq::BandEdgeSign const &sign = change.sign;
+		std::printf( "    %s, %s side: minimum %.6e from the edge's %.6e, w/v = %.4g against p + 1 = %d\n",
+		             change.species.c_str(), sign.side == 0 ? "inner" : "outer", sign.minimum, sign.value,
+		             sign.slopeAcross/sign.value, sign.power + 1 );
+		BOOST_TEST( sign.side == 1, change.species );
+		BOOST_TEST( sign.changesSign );
+		BOOST_TEST( sign.minimum < 0.0 );
+		BOOST_TEST( sign.value > 0.0 );
+		BOOST_TEST( sign.slopeAcross > ( sign.power + 1.0 )*sign.value, change.species );
+		deuteriumReported = deuteriumReported || change.species == "deuterium";
+		electronsReported = electronsReported || change.species == "electron";
+	}
+	BOOST_TEST( deuteriumReported );
+	BOOST_TEST( electronsReported );
 	}
 }
 

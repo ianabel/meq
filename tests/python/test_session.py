@@ -331,3 +331,28 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
         assert numpy.max(numpy.abs(delivered[name] / asked - 1.0)) < 5.0e-2
     neutral = numpy.max(numpy.abs(delivered["electron"] / delivered["deuterium"] - 1.0))
     assert neutral < 1.0e-13, neutral
+    # A gentle edge: every density's extension beyond the band keeps its sign.
+    assert snap.density_sign_changes == []
+
+    # A content falling steeply into the outer band edge, w = 12 f there: the
+    # densities' linear extension goes negative beyond it, and route A reports
+    # that and does not refuse it -- the resolve stands, the snapshot names
+    # each species and side. At the shape's own edge value: at a twentieth of
+    # it this fixture's bordered Newton stalls (TODO, *A density's band-edge
+    # extension keeps no sign*).
+    steep_value, steep_slope = c.copy(), cp.copy()
+    steep_slope[-1] = -12.0 * steep_value[-1] / ALPHA
+    steep = meq.BandTable(list(x), steep_value, steep_slope)
+    steep_momentum = meq.BandTable(list(x), mass * w * steep_value * r2,
+                                   mass * (wp * steep_value * r2 + w * steep_slope * r2
+                                           + w * steep_value * (0.35 ** 2 - 0.1 ** 2)))
+    species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep, ALPHA)
+    s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum, ALPHA))
+    changes = s.snapshot().density_sign_changes
+    print(f"  a steep outer edge: {changes}")
+    assert {change["species"] for change in changes} == {"deuterium", "electron"}
+    for change in changes:
+        assert set(change) == {"species", "side", "minimum", "value", "slope", "slope_across", "power"}
+        assert change["side"] == "outer"
+        assert change["minimum"] < 0.0 < change["value"]
+        assert change["slope_across"] > (change["power"] + 1) * change["value"]

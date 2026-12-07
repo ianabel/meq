@@ -139,7 +139,7 @@ namespace meq
 	// ------------------------------------------------------------------
 
 	ContentBasis::ContentBasis( std::vector<double> knots, BandEdgeOptions const &edge )
-		: knotsPsiN( std::move( knots ) ), edgeOptions( edge )
+		: knotsPsiN( std::move( knots ) ), edgeOptions( edge ), densityExtension( edge, BandEdgeKind::Vanishing )
 	{
 		BandProfile unit;
 		unit.x = knotsPsiN;
@@ -153,8 +153,14 @@ namespace meq
 			// The density's extension, and omega's: held, or vanishing at the
 			// order [source] BandEdgeOmegaOrder gives it.
 			BandEdgeExtension const extension = kind == BandEdgeKind::Vanishing
-				? BandEdgeExtension( edge, kind ) : bandEdgeExtensionOf( edge, "Omega" );
+				? densityExtension : bandEdgeExtensionOf( edge, "Omega" );
 			Extended &out = kind == BandEdgeKind::Vanishing ? vanishing : held;
+			// The columns below are the map's own only where it is linear:
+			// the density's and omega's polynomials, and not a temperature's
+			// knee, which never enters this basis.
+			if ( extension.bounded() )
+				throw std::logic_error( "meq::ContentBasis: the basis needs a linear band-edge map, and this "
+				                        "one is the knee" );
 			out.knots = knotsInPsi( extension.apply( unit ) );
 			out.shape = std::make_shared<SplineProfile const>( out.knots );
 			out.entryMap.assign( 2*out.knots.size(), {} );
@@ -247,6 +253,21 @@ namespace meq
 			knots[ i ].derivative = d;
 		}
 		return std::make_shared<SplineProfile const>( std::move( knots ) );
+	}
+
+	std::vector<BandEdgeSign> ContentBasis::densitySigns( std::vector<double> const &entries ) const
+	{
+		if ( entries.size() != size() )
+			throw std::invalid_argument( "meq::ContentBasis::densitySigns: one entry is needed per basis function" );
+		BandProfile band;
+		band.x = knotsPsiN;
+		band.width = 1;
+		for ( std::size_t i = 0; i < knotsPsiN.size(); ++i )
+		{
+			band.value.push_back( entries[ 2*i ] );
+			band.derivative.push_back( entries[ 2*i + 1 ] );
+		}
+		return densityExtension.signs( band );
 	}
 
 	BandProfile ContentBasis::momentsOf( BandProfile const &profile ) const
@@ -498,6 +519,32 @@ namespace meq
 		return basisValue.profile( std::vector<double>( unknowns.begin() + static_cast<long>( omegaBlock()*k ),
 		                                                unknowns.end() ),
 		                           BandEdgeKind::Held );
+	}
+
+	std::vector<ContentSystem::DensitySign> ContentSystem::densitySigns( std::vector<double> const &unknowns ) const
+	{
+		std::size_t const k = blockSize();
+		if ( unknowns.size() != size() )
+			throw std::invalid_argument( "meq::ContentSystem::densitySigns: not size() unknowns" );
+		double const ze = chargeValues[ electronIndex ];
+		std::vector<DensitySign> out;
+		for ( std::size_t s = 0; s < speciesCount(); ++s )
+		{
+			// The species' entries: an ion's block, or the electrons'
+			// quasineutral combination of every ion's, as evaluate() forms it.
+			std::vector<double> entries( k, 0.0 );
+			for ( std::size_t b = 0; b < ionIndices.size(); ++b )
+			{
+				double const share = s == electronIndex ? -chargeValues[ ionIndices[ b ] ]/ze
+				                                        : ( ionIndices[ b ] == s ? 1.0 : 0.0 );
+				if ( share != 0.0 )
+					for ( std::size_t i = 0; i < k; ++i )
+						entries[ i ] += share*unknowns[ b*k + i ];
+			}
+			for ( BandEdgeSign const &sign : basisValue.densitySigns( entries ) )
+				out.push_back( { s, sign } );
+		}
+		return out;
 	}
 
 	void ContentSystem::evaluate( std::vector<double> const &momentValues, std::vector<double> const &unknowns,

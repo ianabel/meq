@@ -2433,7 +2433,8 @@ namespace meq
 
 	void NormalisedRotatingSource::setVacuumMidplaneField( MidplaneField const &field,
 	                                                       double rMin, double rMax,
-	                                                       double psiAxis, double psiBoundary )
+	                                                       double psiAxis, double psiBoundary,
+	                                                       bool labelEdgeTerms )
 	{
 		if ( inner.gauge() != RotatingSource::Gauge::FixedCurve )
 			throw std::logic_error( "meq::NormalisedRotatingSource::setVacuumMidplaneField: this source is not in Gauge::FixedCurve and has no fixed curve to be given" );
@@ -2459,27 +2460,29 @@ namespace meq
 			tabulateMidplaneCrossing( normalised, rMin, rMax, 0.0, 1.0 );
 
 		/*
-		 * THE BOX'S PRECONDITION, CHECKED BECAUSE IT NOW CAN BE. F must vanish
-		 * at both labels -- a jump across a label's contour caps the order,
-		 * and the Jacobian misses its edge term -- and on a fixed curve
-		 * whether it does is a property of the profiles and R_g alone, so a
-		 * set that fails it is a configuration error and is refused as one.
-		 * See meq::labelTolerance for what the bound guards, MEASURED --
+		 * F AT A LABEL WHERE THE SOLVE WOULD MISS ITS EDGE TERM. On the exact
+		 * cut rule a jump of F at a label is integrated exactly and the
+		 * Jacobian carries the label's edge term (CE-8), so the jump costs
+		 * only the order and nothing is refused. With the cut rule off the
+		 * Jacobian misses it, and on a fixed curve whether F vanishes there
+		 * is a property of the profiles and R_g alone, so a set that does
+		 * not is refused before the solve. See meq::labelTolerance --
 		 * [M-281](MEASUREMENTS.md#m-281).
 		 */
 		RotatingSource::LabelCheck const check = inner.labelCheck( curve );
-		if ( !( check.relative <= labelTolerance ) )
+		if ( !labelEdgeTerms && !( check.relative <= labelTolerance ) )
 		{
 			char buffer[ 768 ];
 			std::snprintf( buffer, sizeof buffer,
 				"F at the %s label, Psi = %g, is %.3e of its peak at R = %.4g m on the "
-				"vacuum's midplane crossing, above the %.0e the box allows: the support "
-				"needs F to vanish at both labels, since a jump across a label's contour "
-				"caps the convergence order and the Newton Jacobian misses its edge "
-				"term. On this gauge's curve R_g a Density flat at a label still "
-				"carries -n m omega^2 R_g R_g'/T in its psi-derivative wherever omega "
-				"does not vanish there, so let the densities or the rotation fall away "
-				"at the labels, or give each Density the slope that cancels it",
+				"vacuum's midplane crossing, above %.0e, and with [discretisation] "
+				"CutRule = false the Newton Jacobian has no edge term for a jump of F at "
+				"a label. Solve on the exact cut rule (CutRule = true, the box's default "
+				"on the host), which integrates the jump and carries its edge term, or "
+				"let F vanish at the labels: on this gauge's curve R_g a Density flat "
+				"at a label still carries -n m omega^2 R_g R_g'/T in its psi-derivative "
+				"wherever omega does not vanish there, so let the densities or the "
+				"rotation fall away there, or give each Density the slope that cancels it",
 				check.label == 1.0 ? "inner" : "outer", check.label, check.relative,
 				check.radius, labelTolerance );
 			throw std::invalid_argument( buffer );

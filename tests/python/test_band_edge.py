@@ -2,13 +2,13 @@
 
 PYTHON-PLAN.md, PY-6, *The edge*: a box mirror's profiles handed over on the
 band psi_N in [alpha, 1 - alpha] alone, as meq.BandTable, which the run extends
-to the labels by MEQ's linear map; meq.BandExtension is that map as an
-operator. Asserted here:
+to the labels by MEQ's map -- linear for a density and omega, the knee for a
+temperature; meq.BandExtension is that map as an operator. Asserted here:
 
   * the operator through the module: its derivative against a central
-    difference, its transpose by the dot-product test, and the run's own
-    extension of a BandTable equal, to the bit, to the same map's meq.Table
-    handed in instead;
+    difference, its transpose by the dot-product test against the derivative,
+    and the run's own extension of a BandTable equal, to the bit, to the same
+    map's meq.Table handed in instead;
   * the edge ratios on every rotating box solve, and the warning either side
     of its threshold;
   * the refusals: a band table off a box, a band that does not span
@@ -107,28 +107,55 @@ def dot(a, b):
     return float(numpy.dot(a.value, b.value) + numpy.dot(a.derivative, b.derivative))
 
 
-@pytest.mark.parametrize("kind", ["vanishing", "held"])
+@pytest.mark.parametrize("kind", ["vanishing", "held", "held-sign-free"])
 @pytest.mark.parametrize("smoothness", [1, 2])
-def test_the_operator_is_linear_and_its_transpose_is_its_adjoint(kind, smoothness):
+def test_the_derivative_is_the_maps_and_its_transpose_is_its_adjoint(kind, smoothness):
     """Through the module: derivative() against a central difference of
-    apply(), to round-off; transpose() by the dot-product test."""
+    apply() -- to round-off where the map is linear, and falling as h^2 to
+    round-off for the knee, a temperature's, whose band edges are positive
+    and steep here -- and transpose() by the dot-product test against
+    derivative()."""
     rng = numpy.random.default_rng(17)
-    e = meq.BandExtension(0.08, kind, order=2, smoothness=smoothness)
+    e = meq.BandExtension(0.08, kind.removesuffix("-sign-free"), order=2, smoothness=smoothness,
+                          sign_free=kind.endswith("sign-free"))
+    assert e.bounded == (kind == "held")
     u, du = random_band(rng, 0.08), random_band(rng, 0.08)
-    h = 1e-3
-    plus = meq.BandTable(u.x, u.value + h * du.value, u.derivative + h * du.derivative)
-    minus = meq.BandTable(u.x, u.value - h * du.value, u.derivative - h * du.derivative)
-    fp, fm, d = e.apply(plus), e.apply(minus), e.derivative(u, du)
-    image = e.apply(u)
+    if e.bounded:
+        u = meq.BandTable(u.x, numpy.abs(u.value) + 0.5, u.derivative * 40.0)
+    eps = numpy.finfo(float).eps
+
+    def gap(h):
+        plus = meq.BandTable(u.x, u.value + h * du.value, u.derivative + h * du.derivative)
+        minus = meq.BandTable(u.x, u.value - h * du.value, u.derivative - h * du.derivative)
+        fp, fm, d = e.apply(plus), e.apply(minus), e.derivative(u, du)
+        if not (numpy.array_equal(fp.x, d.x) and numpy.array_equal(fm.x, d.x)):
+            return None  # the knee's layout switched inside the step
+        return max(numpy.max(numpy.abs((fp.value - fm.value) / (2 * h) - d.value)),
+                   numpy.max(numpy.abs((fp.derivative - fm.derivative) / (2 * h) - d.derivative)))
+
+    image, d = e.apply(u), e.derivative(u, du)
     scale = numpy.max(numpy.abs(numpy.concatenate([image.value, image.derivative])))
-    gap = max(numpy.max(numpy.abs((fp.value - fm.value) / (2 * h) - d.value)),
-              numpy.max(numpy.abs((fp.derivative - fm.derivative) / (2 * h) - d.derivative)))
-    assert gap <= 16 * numpy.finfo(float).eps * scale / h, gap
+    if e.bounded:
+        # The knee's layout is piecewise constant in the data: shrink the step
+        # until it holds across both differences, as BandEdgeTests does.
+        h, pair = 1e-3, None
+        for _ in range(12):
+            coarse, fine = gap(h), gap(h / 10)
+            if coarse is not None and fine is not None:
+                pair = (coarse, fine)
+                break
+            h /= 4
+        assert pair is not None, "the layout moved at every step down to h = %g" % h
+        coarse, fine = pair
+        assert fine <= max(coarse / 50, 64 * eps * scale / (h / 10)), (h, coarse, fine)
+    else:
+        assert gap(1e-3) <= 16 * eps * scale / 1e-3
     assert d.x[0] == 0.0 and d.x[-1] == 1.0
     w = meq.BandTable(image.x, rng.normal(size=image.width * len(image.x)),
                       rng.normal(size=image.width * len(image.x)))
-    left, right = dot(w, e.apply(u)), dot(e.transpose(u, w), u)
-    assert abs(left - right) <= 64 * numpy.finfo(float).eps * (abs(left) + abs(right) + 1), (left, right)
+    left, right = dot(w, d), dot(e.transpose(u, w), du)
+    size = numpy.sqrt(dot(w, w) * dot(d, d)) + numpy.sqrt(dot(e.transpose(u, w), e.transpose(u, w)) * dot(du, du))
+    assert abs(left - right) <= 64 * eps * size, (left, right)
 
 
 def test_the_operator_refuses_what_its_parameters_cannot_be():
@@ -141,6 +168,10 @@ def test_the_operator_refuses_what_its_parameters_cannot_be():
     assert meq.BandExtension.kind_of_slot("species.D.Density") == "vanishing"
     assert meq.BandExtension.kind_of_slot("Omega") == "held"
     assert meq.BandExtension.sign_free("Omega") and not meq.BandExtension.sign_free("species.D.Temperature")
+    with pytest.raises(ValueError, match="knee"):
+        meq.BandExtension(0.1, "held", order=2, knee=1.0)
+    assert meq.BandExtension.for_slot("species.D.Temperature", 0.1, order=2).bounded
+    assert not meq.BandExtension.for_slot("Omega", 0.1, order=2).bounded
 
 
 # ---- through the run -------------------------------------------------------------
@@ -167,7 +198,7 @@ def test_a_band_table_is_the_same_maps_table(where_mesh):
     _, files = mirror_slots()
     bands = "{" + ", ".join(f"{s!r}: band_from_file({str(p)!r})" for s, p in files.items()) + "}"
     tables = ("{" + ", ".join(
-        f"{s!r}: meq.BandExtension({ALPHA!r}, meq.BandExtension.kind_of_slot({s!r}), order=2)"
+        f"{s!r}: meq.BandExtension.for_slot({s!r}, {ALPHA!r}, order=2)"
         f".table(band_from_file({str(p)!r}), meq.BandExtension.sign_free({s!r}))" for s, p in files.items()) + "}")
     a, b = where_mesh("band/as-band"), where_mesh("band/as-table")
     report = run_mirror(a, bands)

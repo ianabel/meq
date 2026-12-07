@@ -249,8 +249,9 @@ makes Newton linear, slower by a factor that grows with the pressure; and
 starting the knots from the same densities solved first on the vacuum's
 crossing saves at most one step and costs more than it saves.
 
-**And it changes what "flat at a label" means.** The support's precondition is
-that :math:`F` vanish at both labels. Under the midplane gauge a ``Density``
+**And it changes what "flat at a label" means.** The design order needs
+:math:`F` to vanish at both labels: a jump there costs the order (and, off the
+exact cut rule, the Jacobian's edge term). Under the midplane gauge a ``Density``
 flat at a label still carries :math:`-m_s\omega^2 R_0 R_0'/T_s` in its
 :math:`\psi`-derivative at fixed :math:`R` wherever :math:`\omega` does not
 vanish there, so it is the densities themselves, or the rotation, that must
@@ -313,20 +314,24 @@ curve read off anything else — the starting guess, a previous answer — would
 make what each ``Density`` means depend on it. For the same reason there is no
 key for a curve of the user's own.
 
-**And the box's precondition is checked before the solve.** The support needs
-:math:`F` to vanish at both labels: a jump there, across a contour that cuts
-elements, caps the convergence order as a plasma edge does, and the Jacobian
-misses its edge term — the lesser cost, which Newton barely notices. On the
-vacuum's curve a ``Density`` flat at a label still carries
+**And** :math:`F` **at the labels is known before the solve.** A jump of
+:math:`F` at a label, across a contour that cuts elements, costs the order:
+:math:`\psi_h` at :math:`\min(k+1, j+1.5)`, :math:`j = 0` for a jump. On the
+exact cut rule, the box's default (``[discretisation] CutRule``), that is the
+whole cost: the residual integrates the jump and the Jacobian carries the
+label's edge term, so Newton stays quadratic. With ``CutRule = false``, as a
+rotating box runs under ``--device``, the Jacobian misses that edge term. On
+the vacuum's curve a ``Density`` flat at a label still carries
 :math:`-n_s m_s\omega^2 R_g R_g'/T_s` in its :math:`\psi`-derivative wherever
 :math:`\omega` does not vanish there; but the curve is known in advance, so
-whether the profiles meet the precondition is too. A run whose :math:`F` at a
-label exceeds a millionth of its peak, at any radius that label's surface can
-reach, is refused before it solves, exit code 1, naming the label. The midplane
-gauge cannot be checked the same way: its :math:`R_0'` at a label is the
-answer's, and the vacuum's is not close enough to it to refuse on — a profile
-set that meets the precondition on its own solved crossings can fail it on the
-vacuum's.
+:math:`F` at the labels is too, and with the cut rule off a run whose
+:math:`F` at a label exceeds a millionth of its peak, at any radius that
+label's surface can reach, is refused before it solves, exit code 1, naming
+the label and the cut rule. Under the midplane gauge :math:`R_0'` at a label is
+the answer's, and the vacuum's is not close enough to it to read :math:`F` there
+in advance — a profile set whose :math:`F` vanishes at the labels on its own
+solved crossings need not on the vacuum's — so the run reads it on the answer
+and warns above the same millionth.
 
 .. code-block:: toml
 
@@ -610,10 +615,12 @@ check is not asked of it.
 **The profiles are in** :math:`\Psi`, **which is** :math:`1 - \psi_N` in
 ``geq``'s convention: :math:`\Psi = 1` at the inner label and 0 at the outer.
 A table carried over from a code that labels the other way round has to have
-its abscissa reversed and its slopes negated. Their slopes, and so the source
-:math:`F`, must vanish at **both** labels, because :math:`\Psi = 1` is an edge
-of the support as well as :math:`\Psi = 0`; the example's slopes fall as
-:math:`(1 - \Psi)^2` and :math:`\Psi^3` at the two.
+its abscissa reversed and its slopes negated. :math:`\Psi = 1` is an edge of
+the support as well as :math:`\Psi = 0`, so the source :math:`F` keeps the
+design order only where it vanishes at **both** labels, as the example's does,
+its slopes falling as :math:`(1 - \Psi)^2` and :math:`\Psi^3` at the two; a
+jump at either costs the order and nothing else on the exact cut rule
+(:ref:`configuration-band-edge` and the vacuum-midplane gauge below).
 
 ``GGPrime = 0``: a mirror has no toroidal field, and that is also what lets the
 plasma's flux reach :math:`R = 0` without an infinite current density there
