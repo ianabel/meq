@@ -115,22 +115,18 @@ option(MEQ_PYTHON "Build the meq Python module" ON)
 # the compile and the link side on every object it reports, and a test binary
 # that merely links an instrumented library produces no .gcda of its own.
 #
-# Deliberately an option rather than a build type: a coverage build wants -O0
-# and a release build wants -O3, and that difference should be chosen rather
-# than inherited from whatever CMAKE_BUILD_TYPE happens to be set to.
+# Deliberately an option rather than a build type, so that the coverage
+# build's optimisation is chosen rather than inherited from whatever
+# CMAKE_BUILD_TYPE holds. It is -Og: -O0's suite wall time varies about 1.7x
+# from one GitHub runner to the next, and InverseBandFamilyTests alone takes
+# 5268 s there, past the job's timeout. -Og runs the CI job's ctest in about
+# 600 s here; gcov maps a few lines fewer than at -O0, where inlining folds
+# them into their callers.
 #
-# THE REASON THAT USED TO BE GIVEN HERE WAS WRONG, and it is worth recording
-# because it sent people to build meq in Debug for nothing. It said forcing -O0
-# through CMAKE_BUILD_TYPE would drop NDEBUG and change which MFEM_ASSERTs are
-# live. It would not. MFEM_ASSERT is gated on MFEM_DEBUG, never on NDEBUG
-# (general/error.hpp), and this install has MFEM_DEBUG = NO -- so every
-# MFEM_ASSERT is already dead in every meq build, and no consumer-side flag can
-# revive one. meq's own sources contain no assert() at all, so -DNDEBUG
-# disables nothing of meq's either: it is inert here.
-#
-# Recovering those assertions needs a SECOND MFEM install configured
-# MFEM_DEBUG=YES, which is a different and much larger undertaking than a
-# CMAKE_BUILD_TYPE. Audited 2026-09-02.
+# A debug build revives no assertion either way: MFEM_ASSERT is gated on
+# MFEM_DEBUG, never on NDEBUG (general/error.hpp), and the install has
+# MFEM_DEBUG = NO; meq's own sources contain no assert(). Recovering MFEM's
+# assertions needs a second MFEM install configured MFEM_DEBUG=YES.
 option(MEQ_ENABLE_COVERAGE "Build with gcov instrumentation" OFF)
 
 if(MEQ_ENABLE_COVERAGE)
@@ -138,9 +134,9 @@ if(MEQ_ENABLE_COVERAGE)
 		message(FATAL_ERROR "MEQ_ENABLE_COVERAGE needs gcc or clang")
 	endif()
 	add_library(meq_coverage INTERFACE)
-	target_compile_options(meq_coverage INTERFACE --coverage -O0 -g)
+	target_compile_options(meq_coverage INTERFACE --coverage -Og -g)
 	target_link_options(meq_coverage INTERFACE --coverage)
-	message(STATUS "meq: coverage instrumentation ON (-O0, --coverage)")
+	message(STATUS "meq: coverage instrumentation ON (-Og, --coverage)")
 endif()
 
 # A single-configuration generator with no build type gets no optimisation at

@@ -428,8 +428,10 @@ cmake --build builds/coverage -j6 && (cd builds/coverage && ctest)
 cd source && gcovr --root . ../builds/coverage --filter 'src/meq/' --print-summary
 ```
 
-`MEQ_ENABLE_COVERAGE` is an option and not a build type so that `-O0` is chosen
-rather than inherited. **A debug build revives no assertion**: `MFEM_ASSERT` is
+`MEQ_ENABLE_COVERAGE` is an option and not a build type so that its
+optimisation is chosen rather than inherited, and it is **`-Og`**: `-O0`'s
+wall time varies about 1.7× from one GitHub runner to the next, and
+`InverseBandFamilyTests` alone takes 5268 s there. **A debug build revives no assertion**: `MFEM_ASSERT` is
 gated on `MFEM_DEBUG`, which the install sets `NO`, and MEQ has no `assert()`
 (`CLAUDE_MFEM.md`). `gcovr` is not installed here — use a venv, with
 `--merge-mode-functions=separate`, from `source/`.
@@ -447,9 +449,11 @@ suite run). **`tests/known-red.txt` lists double's reds** (those above, and
 **runner-only reds**, green here and red on GitHub's x86-64-v3 image: each is a
 portability defect with a `TODO` entry. Both run in a non-blocking step; removing a name is how a fix is recorded, so a fix that
 turns one green removes it in the same commit. **MEQ's host C++ is built
-`-ffp-contract=off`** (`CMakeLists.txt`), and so is CI's MFEM: the
-bit-for-bit tests need every product rounded, and the image's `g++` targets
-FMA by default. `tests/ci-excluded.txt` names
+`-ffp-contract=off`** (`CMakeLists.txt`), and **an MFEM built
+`-ffp-contract=off` is a build requirement** (`INSTALL.md`, *Building MFEM*),
+so CI's is: the bit-for-bit tests need every product rounded on both sides of
+a MEQ-to-MFEM comparison (`FaceQuadratureTableTests`), and the image's `g++`
+targets FMA by default. `tests/ci-excluded.txt` names
 the tests a runner cannot feed (geq's regenerated answers). Single precision
 and the `cuda` arms are not run in CI.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:

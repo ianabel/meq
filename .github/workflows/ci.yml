@@ -153,8 +153,8 @@ jobs:
         run: cmake --build builds/coverage -j4
 
       - name: Test
-        # Four at a time: at -O0 the InverseBand suites' Eigen solves run some
-        # sixty times slower than in the release job (InverseBandTests 543 s).
+        # Four at a time: the coverage build is -Og (CMakeLists.txt), and the
+        # InverseBand suites are its longest tests.
         run: >-
           ctest --test-dir builds/coverage -j4 --output-on-failure
           -E '^GeqSourceComparison$'

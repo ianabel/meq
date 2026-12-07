@@ -211,19 +211,12 @@ Coverage
 ``gcovr`` runs from ``source/`` because it reads a relative ``--filter``
 against its working directory; any report it writes belongs outside it.
 
-``MEQ_ENABLE_COVERAGE`` is an option rather than a build type on purpose: a
-coverage build wants ``-O0`` and a release build wants ``-O3``, and that
-difference should be chosen rather than inherited from whatever
-``CMAKE_BUILD_TYPE`` happens to hold.
-
-.. note::
-
-   A previous version of this page gave a different reason — that routing
-   ``-O0`` through ``CMAKE_BUILD_TYPE`` would drop ``NDEBUG`` and change which
-   ``MFEM_ASSERT``\ s are live. **That was wrong**, and is corrected here rather
-   than quietly removed, because it is the sort of claim that sends someone to
-   build in Debug for nothing. ``MFEM_ASSERT`` is gated on ``MFEM_DEBUG``, not
-   on ``NDEBUG``; see the note in :doc:`install`.
+``MEQ_ENABLE_COVERAGE`` is an option rather than a build type on purpose, so
+that the coverage build's optimisation is chosen rather than inherited from
+whatever ``CMAKE_BUILD_TYPE`` holds. It builds at ``-Og``: at ``-O0`` the suite
+runs several times slower and its wall time varies widely from one CI runner to
+the next. ``MFEM_ASSERT`` is gated on ``MFEM_DEBUG``, not on ``NDEBUG``, so no
+build type of MEQ's revives one; see the note in :doc:`install`.
 
 .. note::
 
