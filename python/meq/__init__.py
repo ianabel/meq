@@ -22,11 +22,15 @@ derivative is always given. The .nc lists them as `profile_tables`.
 A box mirror's profiles can come on the band psi_N in [alpha, 1 - alpha]
 alone, as a transport code solving there hands them over:
 `meq.BandTable(psi_n, value, derivative)` in place of a meq.Table, which the
-run extends to the labels -- each density vanishing there, each temperature
-and omega held -- by MEQ's linear map, alpha being [output] MirrorBandEdge
-(PYTHON-PLAN.md PY-6). `meq.BandExtension` is that map as an operator, with
-its derivative and transpose, for a coupling that carries a linearisation
-through it. Every rotating box solve reports the edge ratios, n_s(alpha) and
+run extends to the labels, alpha being [output] MirrorBandEdge (PYTHON-PLAN.md
+PY-6): each density vanishing there and omega held, by linear maps, and each
+temperature held by the knee, which keeps it within ( 1 -/+ c ) of its band
+edge's value whatever the slope and is not linear. A density table whose
+extension would go negative is refused; in a content-driven session, whose
+densities are MEQ's own unknowns, a sign change is reported instead
+(Snapshot.density_sign_changes). `meq.BandExtension` is the map as an
+operator, with its derivative and transpose, for a coupling that carries a
+linearisation through it. Every rotating box solve reports the edge ratios, n_s(alpha) and
 |F|/R(alpha) against their peaks, in eq.attributes() as band_edge_*.
 
 An Equilibrium solves again after `eq.set_profile(slot, table)`: warm,

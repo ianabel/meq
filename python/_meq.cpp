@@ -1513,6 +1513,33 @@ class Lines(dict):
 		      "The electrons' content found, as its moments against the face-knot "
 		      "basis, in the contents' layout: an output, MaNTA's check against "
 		      "Sum_s Z_s of the ions'." )
+		.def_property_readonly( "density_sign_changes", []( Snapshot const &s )
+		      {
+		          py::list out;
+		          for ( meq::EquilibriumSnapshot::DensitySignChange const &change : s.held->densitySignChanges )
+		          {
+		              meq::BandEdgeSign const &sign = change.sign;
+		              py::dict d;
+		              d[ "species" ] = change.species;
+		              d[ "side" ] = sign.side == 0 ? "inner" : "outer";
+		              d[ "minimum" ] = sign.minimum;
+		              d[ "value" ] = sign.value;
+		              d[ "slope" ] = sign.slope;
+		              d[ "slope_across" ] = sign.slopeAcross;
+		              d[ "power" ] = sign.power;
+		              out.append( d );
+		          }
+		          return out;
+		      },
+		      "Route A's densities that go negative beyond the band, at this state: one "
+		      "dict a species and side, 'species', 'side' ('inner', beside psi_n = 0, or "
+		      "'outer'), 'minimum' (the extension's lowest midplane density, m^-3), "
+		      "'value' and 'slope' (the band edge's N_s and dN_s/dpsi_n), 'slope_across' "
+		      "(w, the slope across the gap to the label) and 'power' (p, the edge "
+		      "order plus one; the extension keeps its sign at C^1 while w <= ( p + 1 ) "
+		      "value). The electrons' included. Reported, not refused: the solve "
+		      "stands, and warns on stderr. Empty where every extension keeps its "
+		      "sign, and off a content-driven session." )
 		.def_property_readonly( "content_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return contentLinesOf( s.held->contentLines );

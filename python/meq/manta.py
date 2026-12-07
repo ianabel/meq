@@ -28,6 +28,13 @@ NetCDF output and restart file read every slot) are frozen beside them for
 their values only: an output point that is no physics line has no response,
 and an ``applyResponse`` asked there is refused by name.
 
+Each density beyond the band is MEQ's own unknown N_s extended from the band
+edge to the label by the linear vanishing map, which goes negative for an edge
+falling steeply into the band, ``w > ( p + 1 ) v`` at C^1. A sign change is
+REPORTED, NOT REFUSED: MEQ warns on stderr, and ``Answer.density_sign_changes``
+(``Snapshot.density_sign_changes``) lists each species and side where it
+happens, empty where none does.
+
 ``MirrorCoupling`` is the model without MaNTA: what a test drives directly.
 ``model( ... )`` wraps it in a ``manta.EquilibriumModel`` subclass, importing
 ``manta`` only then.
@@ -580,6 +587,10 @@ class Answer:
         self.momentum = momentum
         self.slots = coupling.table(_per_line(coupling, snapshot, snapshot.lines(), snapshot.content_lines))
         self.columns = self.slots
+        #: Route A's densities that go negative beyond the band at this
+        #: state (Snapshot.density_sign_changes): empty where none does. A
+        #: report, not a refusal: the solve stands, and MEQ warns on stderr.
+        self.density_sign_changes = snapshot.density_sign_changes
         if coupling.output_x.size:
             output = coupling.table(_per_line(coupling, snapshot, snapshot.lines(output=True),
                                               snapshot.output_content_lines))

@@ -1224,6 +1224,17 @@ struct meq::Run::Impl
 	};
 	BandEdgeRatios bandEdgeRatios();
 	BandEdgeRatios bandEdgeReport;
+
+	/**
+	 * ROUTE A's DENSITIES THAT CHANGE SIGN BEYOND THE BAND, on the solved
+	 * unknowns (ContentSystem::densitySigns()): each species' midplane
+	 * density extended to its labels by the linear vanishing map, which
+	 * goes negative for a steep edge. Reported on stderr and in the
+	 * snapshot, NOT refused (the user's decision, 2026-12-06); empty off a
+	 * content-driven session.
+	 */
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySigns() const;
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySignReport;
 	void ensurePostProcessed();
 
 	/*
@@ -1557,6 +1568,8 @@ namespace
 		decltype( Impl::axialCutoff ) axialCutoff{};
 		decltype( Impl::supportNodes ) supportNodes{};
 		decltype( Impl::exteriorSource ) exteriorSource{};
+		decltype( Impl::bandEdgeReport ) bandEdgeReport{};
+		decltype( Impl::densitySignReport ) densitySignReport;
 		decltype( Impl::elementRecord ) elementRecord;
 		decltype( Impl::materialTable ) materialTable{};
 		bool firstFreezeTaken = false;
@@ -1633,6 +1646,8 @@ namespace
 			swap( axialCutoff, impl.axialCutoff );
 			swap( supportNodes, impl.supportNodes );
 			swap( exteriorSource, impl.exteriorSource );
+			swap( bandEdgeReport, impl.bandEdgeReport );
+			swap( densitySignReport, impl.densitySignReport );
 			swap( elementRecord, impl.elementRecord );
 			swap( materialTable, impl.materialTable );
 			swap( firstFreezeTaken, impl.firstFreezeTaken );
@@ -1910,6 +1925,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 			( void )content;
 		}
 	}
+	out->densitySignChanges = densitySignReport;
 	out->newtonIterations = solver->newtonIterations();
 	out->longestCrawl = answerCrawl;
 	return out;
@@ -2544,6 +2560,19 @@ meq::Run::Impl::BandEdgeRatios meq::Run::Impl::bandEdgeRatios()
 	for ( int side = 0; side < 2; ++side )
 		out.source[ side ] = f.peak > 0.0 ? f.values[ side ]/f.peak : 0.0;
 	out.largest = std::max( { out.largest, out.source[ 0 ], out.source[ 1 ] } );
+	return out;
+}
+
+std::vector<meq::EquilibriumSnapshot::DensitySignChange> meq::Run::Impl::densitySigns() const
+{
+	std::vector<meq::EquilibriumSnapshot::DensitySignChange> out;
+	if ( !contentSystem || !solver || solver->contentState().unknowns.size() != contentSystem->size() )
+		return out;
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	for ( meq::ContentSystem::DensitySign const &density :
+	      contentSystem->densitySigns( solver->contentState().unknowns ) )
+		if ( density.sign.changesSign )
+			out.push_back( { named[ density.species ].name, density.sign } );
 	return out;
 }
 
@@ -8897,6 +8926,39 @@ int meq::Run::Impl::solve()
 							alpha, 1.0 - alpha, bandEdgeReport.largest, bandEdgeReport.warningRatio );
 					}
 				}
+			}
+			/*
+			 * ROUTE A's DENSITIES BEYOND THE BAND: each species' midplane
+			 * density extended by the linear vanishing map goes negative for a
+			 * steep edge, w > ( p + 1 ) v at C^1. The densities are this
+			 * solve's own unknowns, so a sign change is REPORTED, NOT REFUSED
+			 * (the user's decision, 2026-12-06; TODO, *A density's band-edge
+			 * extension keeps no sign*), here and in the snapshot.
+			 */
+			densitySignReport = densitySigns();
+			for ( meq::EquilibriumSnapshot::DensitySignChange const &change : densitySignReport )
+			{
+				meq::BandEdgeSign const &sign = change.sign;
+				double const alpha = config->getOutput().mirrorBandEdge;
+				char ratio[ 160 ];
+				if ( sign.value > 0.0 )
+					std::snprintf( ratio, sizeof ratio, "w/v = %.4g across the gap, against p + 1 = %d, the limit\n"
+					               "     at C^1 (p = %d, the edge order plus one)", sign.slopeAcross/sign.value,
+					               sign.power + 1, sign.power );
+				else
+					std::snprintf( ratio, sizeof ratio, "the edge's value is not positive, w = %.4g across the gap",
+					               sign.slopeAcross );
+				std::fflush( stdout );
+				std::fprintf( stderr,
+					"MEQ: warning: route A's midplane density of species \"%s\" goes NEGATIVE beyond the\n"
+					"     %s band edge psi_N = %g, reaching %.6e m^-3 between it and the label, from\n"
+					"     the edge's value %.6e m^-3 and slope %.6e per unit psi_N:\n"
+					"     %s.\n"
+					"     Reported, not refused: the answer stands with that density beyond the band.\n"
+					"     Let the content fall less steeply into the band edge, or raise [source]\n"
+					"     BandEdgeOrder.\n",
+					change.species.c_str(), sign.side == 0 ? "inner" : "outer", sign.side == 0 ? alpha : 1.0 - alpha,
+					sign.minimum, sign.value, sign.slope, ratio );
 			}
 			if ( supportNodes.inside == 0 )
 			{

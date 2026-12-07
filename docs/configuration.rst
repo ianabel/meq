@@ -1076,8 +1076,22 @@ them at the edge.
 * **A density vanishes at each label** as :math:`t^{j+1}`, :math:`t` the
   fraction of the way from the label to the band edge, so :math:`F` vanishes
   as :math:`t^j`: :math:`j` is ``BandEdgeOrder``, by default the polynomial
-  degree. A density whose edge slope is too steep for its value would go
-  negative in the extension and is refused, naming what would fix it.
+  degree. The extension is the polynomial
+  :math:`t^{j+1}\,(v + (w - (j+1)v)\,u)` at :math:`C^1`, :math:`u = t - 1`,
+  :math:`w` the edge slope across the gap, so it goes negative where the
+  density falls into the band edge more steeply than :math:`w > (j+2)\,v`. A
+  density **table** whose extension would go negative is refused, naming
+  what would fix it. In a **content-driven session** (route A, where MEQ
+  solves for each species' midplane density from its content) the densities
+  are the solve's own unknowns, so the same sign change is **reported, not
+  refused**: the solve stands, a warning on stderr names the species, the
+  side, the extension's lowest value, the band edge's value and slope and
+  :math:`w/v` against :math:`j + 2`, and from Python each
+  ``Snapshot.density_sign_changes`` lists them (the ``meq`` module's own
+  documentation), empty where every extension keeps its sign. Such a state
+  has been seen to cost the Newton its quadratic convergence, or to stall it,
+  so let such a density fall less steeply into the band edge, or raise
+  ``BandEdgeOrder``.
 * **A temperature and** :math:`\omega` **are held by default**: each reaches
   its label with zero slope and does not vanish. :math:`\omega`'s is the
   polynomial :math:`v + P(u)`, :math:`u = t - 1`, :math:`P = w(u + u^2/2)` at

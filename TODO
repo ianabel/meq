@@ -9,18 +9,49 @@ is known and the open questions are named.
 ================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
-design decision for the user. The temperatures' knee is built.
+design decision for the user. The temperatures' knee is built, and route A
+REPORTS a density's sign change (option C without a slope bound, the user's
+decision of 2026-12-06); the sign-keeping fix is still to be decided.
 ================================================================================
+
+  WHAT ROUTE A DOES NOW. After every solve phase of a content-driven
+  session, meq::Run reads each species' extended midplane density, the
+  electrons' included, on both sides (ContentSystem::densitySigns(), on
+  BandEdgeExtension::signs(), extend()'s own check without its refusal: the
+  exact minimum of each tabulated Hermite piece and of the polynomial, at
+  extend()'s round-off floor). A sign change is a warning on stderr and an
+  entry of EquilibriumSnapshot::densitySignChanges (Python:
+  Snapshot.density_sign_changes, meq.manta's Answer.density_sign_changes);
+  it is not refused, and no slope is bounded. Tested: ContentSourceTests'
+  aDensityExtensionThatChangesSignIsReportedNotRefused (the minimum against
+  the C^1 closed form), BandEdgeTests'
+  theSignsAreExtendsCheckWithTheExactMinimum, RunSession's
+  aContentDrivenSessionResolves and PythonSession (a steep outer edge
+  reported and solved, a gentle one not).
+  OPEN, MEASURED 2026-12-06, NO TEST RED FOR IT: A SIGN CHANGE COSTS THE
+  BORDERED NEWTON ITS ORDER. On PythonSession's mirror (17 knots, k = 2,
+  double), resolved warm from the gentle content state with the outer edge
+  knot's content steepened to w = r f: at a twentieth of the edge value,
+  r = 2 and 3 (the extension keeps its sign) solve in 3 steps, r = 6 and 12
+  (it does not) stall, 7.9e-6 to 2.56e-9 in one step and then rising to
+  2.98e-9 over 30; at the full edge value, r = 6 and 12 converge LINEARLY,
+  order 1.000 at a contraction of 0.065 and 0.11 a step, 8 and 9 steps.
+  RunSession's case (routeAInput()'s outerEdgeRatio = 12) converges linearly
+  in double, 11 steps at 0.12 a step, and in single stops after 2 steps at
+  4.5e-3 of its first residual, its edge N 2.4% from double's (8.96e15
+  against 9.18e15 m^-3). The sweep does not separate the sign change from
+  the slope's size, which rise together; the Jacobian is not yet read
+  against a difference at such a state.
 
   WHAT IS ESTABLISHED. A held temperature now extends by the knee,
   v + c v tanh( P/( c v ) ), within ( 1 -/+ c ) v at any slope. A density's
-  extension is still the polynomial v t^p( 1 + a u + b u^2 ): it goes
+  extension is the polynomial v t^p( 1 + a u + b u^2 ): it goes
   negative for a steep positive edge slope, w > ( p + 1 ) v, and bulges to
   about |w|/e for a steep negative one. A sign-keeping shape such as
   v t^p exp( a u + b u^2 ) blows up as e^|a| for a steep negative slope; the
   bounded form v t^p exp( c_n tanh( ( a u + b u^2 )/c_n ) ) matches the
   value, slope and curvature and keeps the sign.
-  WHY IT IS NOT BUILT. Route A (MC-7) carries each density as Hermite
+  WHY THE SIGN-KEEPING SHAPE IS NOT BUILT. Route A (MC-7) carries each density as Hermite
   coefficients on face knots and extends them through ContentBasis's
   precomputed linear columns (entryMap), read at GradShafranovContent's three
   Jacobian sites, prefactor() and the response paths. A nonlinear shape
@@ -35,12 +66,9 @@ design decision for the user. The temperatures' knee is built.
     B. A state-dependent ContentBasis in route A: the layout frozen per
        solve, the columns re-derived at each Newton iterate, and a positivity
        safeguard on v. Medium to large, about 1 to 2 days with its tests.
-    C. Route A keeps the polynomial, and a reported check on its sign. Small,
-       but it is a slope bound again.
+    C. Route A keeps the polynomial, and a reported check on its sign: BUILT,
+       reporting only. It leaves the negative density in the answer.
     D. Route A in log N. Large: every content moment and response changes.
-  ALSO: python/meq/__init__.py's module docstring (line 26) still says the run
-  extends "by MEQ's linear map". The knee makes a temperature's map nonlinear;
-  the text is to be reworded wherever python/meq is edited.
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured
