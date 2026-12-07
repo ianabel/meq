@@ -327,7 +327,21 @@ name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
   cost). The adaptive rung stops in FieldTransfer (TODO on main).
 
 ================================================================================
-Single precision: three reds the merge gate carries with no entry of their own
+BorderDiagnostics' fixture: single's floor in psi_h is 1e-6, and a converged
+state takes 3 to 4 steps to re-solve
+Raised 2026-12-07, writing aWrongJacobianEndsInALinearTail (f4d7d85).
+================================================================================
+
+  MEASURED, not investigated. (1) In single, two solves of the exact
+  Jacobian run to the round-off floor from different starts land 1.11e-6
+  of |psi_h| apart, and the re-solve of an answer already at the floor
+  (r = 8.41e-8) ends higher (1.83e-7) after 3 steps, moving psi_h by
+  8.3e-7: above the 5e-7 final-accuracy target. (2) setInitialState from a
+  converged answer, the same residual, takes 4 steps in double and 3 in
+  single, where a restart should take none or one (M-484). A candidate,
+  unchecked: psi_ax's label restarts from setSource's guess rather than
+  from the state given.
+
 Raised 2026-12-06, the merge gate on main ab7bd32.
 ================================================================================
 
