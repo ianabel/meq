@@ -29594,3 +29594,198 @@ does not cover a nonconforming mesh, where the loop stays serial. It does
 not cover the single-precision CUDA install's host path: the bits and the
 leg were measured in double only. The bits are compared on the `.nc` and
 not on C itself, which MEQ cannot dump.
+
+### M-634
+
+**THE REACTION-FOLLOWING τ READS EACH TABLE'S CONTINUOUS CURVATURE, SO THE
+RESIDUAL IS CONTINUOUS AS A FACE POINT CROSSES A PROFILE KNOT: ITS JUMP AT
+THE KNOT IS 6.5e-18 AGAINST A CONTINUITY BOUND OF 4.9e-17 (6.6e-8 WHEN τ
+READS THE TABLE'S OWN CURVATURE), AND τ'S DERIVATIVE IS THE DIFFERENCE'S
+LIMIT ACROSS THE KNOT. F AND ITS JACOBIAN ARE UNCHANGED.**
+
+**The construction.** `SplineProfile::continuousCurvature()` is the
+piecewise-linear interpolant of each knot's meeting curvature:
+- an interior knot takes the mean of its two intervals' one-sided
+  curvatures (`endPieceCurvature()`);
+- an end knot takes its one interval's;
+- past an end, where the profile is continued, the end's value falls
+  linearly to zero across the continuation's width
+  (`tableContinuationWidth`, 0.1 of the span) and is zero beyond.
+
+Its slope is the exact derivative, constant on each interval. Its weights in
+the entries are linear, at most eight. It equals `doublePrime()` wherever
+that is continuous, since inside an interval the cubic's curvature is linear
+too. The wrappers make theirs from what they wrap: `ScaledProfile`,
+`FluxTableProfile` (span² and span³), `CompositeProfile` (the chain rule),
+and the rotating source's `CombinationProfile`. `EndPieceSplineProfile`
+refuses.
+
+It is read only under a thread-local `meq::ContinuousCurvature` scope,
+which `ReactionFollowingStabilization::reactionAt()` opens. So every read
+of c goes through it: the face loop's residual and `EvalGrad()`, the
+admission test, the reconstruction's tangent (`tangentAt()`), and the
+border columns (`addReactionFaceColumns()`). Under the scope a rotating
+source reads each profile's curvature **as a level** of dF/dψ through
+`curvatureLevel()`. The level's derivative is the continuous curvature's
+slope. A slope's derivative is still the table's own `doublePrime()`. The
+half-delta's h'' reads R₀'s continuous curvature, and h''' its exact
+derivative. The table columns read `curvatureLevelWeights()`. The
+content-driven source's basis and its input motion read the same levels.
+`meq::MHDSource`'s dF/dψ reads its tables' slopes alone, so it does not
+change. Nor do the device's `FaceTau` and `SourceView`.
+
+Why this one and not the alternatives:
+- C² tables change F itself, and every answer with it.
+- A smoothed or quintic surrogate of the whole source changes the MHD and
+  device routes too.
+- Reading the continuous curvature in F as well leaves the Jacobian
+  inexact against the tables F is defined by.
+
+**The tests**, in double unless named.
+
+ProfilesTests, `continuous_curvature`:
+- the step across every seam is at most 0.500 of its bound, where
+  `doublePrime()`'s smallest jump is 7.99e3 times it;
+- it equals the cubic's curvature where that is continuous;
+- the slope passes a ladder of differences;
+- the weights are exact to 6.97e-16, with at most 8 entries;
+- an end-piece table refuses;
+- the scope is per thread.
+
+RotatingSourceTests, `continuous_reaction`, 18 cases (closed form and
+bordered, both gauges, the label tables):
+- under the scope dF/dψ is continuous at every knot, at most 0.500 of the
+  bound, where without it it jumps by 49.6 to 483 times it;
+- the scoped d²F/dψ² is the scoped dF/dψ's slope, the ladder's miss 0.06 to
+  0.14 of its spread;
+- the scoped table columns are the scoped dF/dψ's entry derivatives:
+  - entries 0.38 to 0.84 of the spread;
+  - labels about 0.063;
+  - entries on a crossing knot 0.33 to 0.78;
+- an MHD source's dF/dψ, which reads its tables' slopes alone, is the same
+  bits under the scope.
+
+`ContinuousReaction` (new) runs on TableDerivative's bordered rotating box:
+- five wavy tables on five intervals, confined, on the standard box at
+  n = 16, k = 2, θ = 10;
+- the fixed rule, and the cut rule continued from the fixed rule's answer.
+
+A face point on the following branch is moved across the knot
+ψ_N = 0.8 by a shift of its own element's ψ_h. The readings:
+
+| | fixed rule | cut rule |
+|---|---|---|
+| solve | 9 Newton steps, ψ_ax 0.13946 | 5 steps from the fixed answer, ψ_ax 0.13958 |
+| face points, following | 4608, 581 | 4608, 582 |
+| the residual's jump at the knot | 6.5e-18 | 6.1e-18 |
+| its bound (second differences, rounding) | 4.9e-17 | 4.6e-17 |
+| c's one-sided slopes (the control) | 1475.2, 326.5 | 1471.3, 325.6 |
+| the miss at h = 1.7e-3, 4.4e-4, 1.1e-4 | 10.6, 2.68, 0.671 | 10.6, 2.67, 0.669 |
+
+The residual at the knot is the same bits on one thread and on every
+thread.
+
+**The mutations**, each rebuilt and run, then reverted:
+
+| mutation | caught by |
+|---|---|
+| M1: no scope (τ reads the table's own curvature) | ContinuousReaction: a jump of 6.6e-8 (fixed rule) and 8.8e-8 (cut rule) against 4.4e-17 and 3.7e-17; the miss growing 79, 355, 1430 as h falls |
+| M2: `SplineProfile::continuousCurvature()` returns `doublePrime()` | ProfilesTests (steps 0.03 to 0.78 against bounds of about 1e-5), RotatingSourceTests' continuity, ContinuousReaction as M1 |
+| M3: the curvature level's slope seeds the slope's tangent too | RotatingSourceTests' slope ladder (misses 2e-4 to 1.3 against spreads of 1e-11 to 4e-7). Not ContinuousReaction: at a knot the two one-sided errors are equal and opposite, and the test reads their mean |
+| M4: the table columns read the table's own curvature weights | RotatingSourceTests' columns (misses 0.33 to 29.6 against spreads of about 1e-13) |
+
+**A coarser cut-rule fixture, open.** At n = 8 the same continuation
+does not converge. The field residual falls from 4.85e-3 to 8.9e-5 in two
+steps. It then reaches 6.4e-5, and the line search damps to 4.9e-4 until
+the 40-step cap. At that state:
+- the Newton step is |dx| = 0.36 for a residual of 6.4e-5;
+- the residual along it, the border step (3.7e-5) left out, misses
+  (1 − a)r₀ by a² times 0.024 to 0.10 for a from 1 to 1/1024: no jump;
+- the applied Jacobian agrees with central differences to 6e-11 at
+  h = 1e-6, and to 1.4e-7 to 2.2e-7 at h = 1e-5 and 1e-4: a kink within
+  1e-5 of the state.
+
+That reads as a near-singular Jacobian, not a discontinuity. With M1 the
+same n = 8 continuation converges in 15 steps. Cold from the bump, the cut
+rule at n = 8 converges in 11 steps to another root (ψ_ax 0.0097). At
+n = 16 cold it stops on 36 elements cut into more than one arc.
+
+**GF1, MaNTA's tier-0 mirror.** The captures in `runs/gf1-stall/` were
+replayed through `tools/replay.py` on this branch's module. Each ran under
+the default following τ (θ = 10), with no overrides:
+
+| capture | stages: λ, outcome | the λ = 1 stage's tail |
+|---|---|---|
+| cap-warm | 0→1 refused (element 278 cut by both labels); 0→0.5 in 13 steps; 0.5→1 in 18 | linear: 12 steps at 0.237 a step, to 7.4e-15 |
+| cap-noA | 0→1 refused (element 2447 cut by both labels); 0→0.5 stopped (a step under 1/64); 0→0.25 in 6, →0.75 in 5, →1 in 5 | quadratic: orders 1.5, 2.0, 2.4, to 2.1e-16 |
+| cap-T05 | 0→1 and 0→0.5 stopped (a step under 1/64); then 6, 5, 5 | quadratic: 1.6, 2.0, 2.3, to 2.1e-16 |
+| cap-ps03 | as cap-T05 | quadratic: 1.5, 1.7, 2.8, to 2.2e-16 |
+
+cap-warm's configuration sets `OrderLadder = false` itself, so the ladder
+default does not touch it. The one change is c. On `main` (`0ff0148`) the
+same stage stops at 4.39e-6 after 10 steps: the knot floor. On this branch
+it reaches 7.4e-15.
+
+The other three take the ladder's default. Their stages and step counts are
+`main`'s with `OrderLadder = false`, and the histories agree to four to six
+digits. Their early stages stop or are refused on `main` too.
+
+**What cap-warm's linear tail is.** The capture's electron and deuterium
+densities are negative at the inner band edge (`density_sign_changes`).
+- On `main` under a fixed τ (Tau 5), which reads no c, the same capture
+  converges in one stage of 26 steps. Its tail is linear at 0.234 a step,
+  so the tail does not come from τ.
+- `ContentSource::read()` returns before its derivatives wherever
+  d = Σ Z²n/T ≤ 0. Changed to return only at d = 0, and nothing else
+  changed, the replay goes from λ 0 to 1 in one stage of 13 steps,
+  quadratic: 5.1e-6, 4.6e-10, 4.8e-16.
+- That early return is unchanged on this branch (`TODO`, *A density's
+  band-edge extension keeps no sign*).
+
+**The targeted suites against `main`.**
+
+Double: the 54 tests of the cut rule, the rotating and content sources, the
+mirror, the driver and Python, ContinuousReaction, and `naming` on the
+touched files.
+- Red: XPointBorder, CutBorderJacobian and PlasmaEdgeConvergence, as on
+  `main`.
+- Also red: PythonDriverParity. It is red on `main` at `0ff0148` with the
+  same assertion: the module's `.nc` is not meq's for mhd-rectangle and
+  limited-tokamak.
+- No new red.
+
+Digits moved, from the ladder's default and c together (not separated per
+test):
+- MirrorBoxCutRule's ψ_bnd border column at σ = ±1, k = 2: worst 2.108e-5
+  becomes 4.98e-9.
+- PlasmaEdgeConvergence's delivered current at n = 8: 7.1e-10 relative
+  becomes 7.4e-11. It is still red.
+- RotatingMirrorDriver's ψ_ax: 5.548122209582e-3 becomes
+  5.548122209494e-3.
+- ContentDrivenMirror's cut-rule case, first step: 1.574e-6 becomes
+  1.582e-6.
+- CutRuleMultiArc's refined round: 13 steps become 12.
+- The rest are last digits and timings.
+
+Single: the 49 tests that build there.
+- 14 are red. All 14 are among the 26 known reds at `97e08e8`.
+- XPointBorder and RotatingMirrorMidplane, red at `97e08e8`, pass. That is
+  not attributed: six commits and an MFEM install lie between `97e08e8`
+  and this branch's base, and no single baseline ran at `0ff0148`.
+- ContinuousReaction passes in single. The jump is 3.3e-9 against
+  2.7e-8 (fixed rule) and 3.0e-9 against 2.4e-8 (cut rule).
+
+**What this does not cover.**
+- A face point crossing a LABEL. There c steps between its inside value and
+  zero by the support's design (M-563); the tests' precondition excludes
+  it.
+- The device. It has no rotating source, and the MHD source's c does not
+  change.
+- An `EndPieceSplineProfile` read as a level. It refuses, and no source
+  reads one so.
+- Single precision's power to see the defect. Single's bound, 2.7e-8, is
+  2.5 times under the 6.6e-8 jump M1 leaves in double. M1 was not run in
+  single.
+- c's slope is still discontinuous at a knot. The residual is C⁰ there, not
+  C¹, so Newton reads a kink: a one-sided Jacobian, as F's own has always
+  had.

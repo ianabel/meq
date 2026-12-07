@@ -42,6 +42,18 @@ decision of 2026-12-06); the sign-keeping fix is still to be decided.
   against 9.18e15 m^-3). The sweep does not separate the sign change from
   the slope's size, which rise together; the Jacobian is not yet read
   against a difference at such a state.
+  OPEN, MEASURED 2026-12-07 (MEASUREMENTS.md M-634), NO TEST RED FOR IT:
+  CONTENTSOURCE::READ() DROPS ITS DERIVATIVES WHERE THE DENSITIES ARE
+  NEGATIVE. It returns before them wherever d = Sum_s Z_s^2 n_s/T_s <= 0,
+  which a negative extended density reaches, while the residual still reads
+  those densities. On MaNTA's GF1 warm capture (its electron and deuterium
+  densities negative at the inner band edge) each stage that converges
+  ends in a linear tail. At lambda = 1 that is 12 steps at 0.237 a step, and main's Tau 5
+  run shows the same 0.234, so the tail does not come from tau. With that
+  one line changed to return only at d == 0, the same replay goes from
+  lambda 0 to 1 in one stage of 13 steps, quadratic to 4.8e-16; as built
+  it takes three stages, the first refused. The line is unchanged pending
+  the sign-keeping decision above.
 
   WHAT IS ESTABLISHED. A held temperature now extends by the knee,
   v + c v tanh( P/( c v ) ), within ( 1 -/+ c ) v at any slope. A density's
@@ -154,7 +166,7 @@ Raised 2026-12-01 (MEASUREMENTS.md M-600), known; the test passes.
 
 ================================================================================
 The device order ladder
-Raised 2026-12-01 (MEASUREMENTS.md M-600); the default decided by the user.
+Raised 2026-12-01 (MEASUREMENTS.md M-600).
 ================================================================================
 
   WHAT IS BUILT. The cut rule's order ladder (CutPlasmaEdge::orderLadder,
@@ -165,21 +177,25 @@ Raised 2026-12-01 (MEASUREMENTS.md M-600); the default decided by the user.
   cutOverflowClimb and the host builds and climbs it. On M-425's bump at R5
   = 1e-5 that is 19 to 31 of 31 to 36 cut elements at k = 2 and 3, so a
   device run with the ladder builds most of its cut rules on the host.
-  WHAT IS DECIDED. Unset, OrderLadder is false under a Device
-  (cutLadderOrDefault()); an explicit true is honoured there.
+  The ladder is off unless asked for, on the host and under a Device alike
+  (the next entry), so this is owed only to a run that sets OrderLadder =
+  true under --device.
   WHAT IS OWED. The device's own climb: the route's tables one set per
   rung, an element's rung recorded in its K3 record, the expansion and the
-  construction in double reading the element's rung's tables. Then the
-  default under a Device becomes the host's.
+  construction in double reading the element's rung's tables. Worth doing
+  once the ladder can return as a default (the next entry's condition).
 
 ================================================================================
-The order ladder makes the residual discontinuous: Newton stalls on its jump
-Raised 2026-12-07, on MaNTA's GF1 tier-0 cold start (ab7bd32); route open,
-the user to choose.
+The order ladder makes the residual discontinuous: off by default until it
+is not
+Raised 2026-12-07, on MaNTA's GF1 tier-0 cold start (ab7bd32).
 ================================================================================
 
-  MEASURED. The ladder picks each cut element's rung from the iterate, so
-  the residual jumps where the iterate crosses a rung boundary, with the
+  DECIDED (the user, 2026-12-07). OrderLadder is false unless set, on the
+  host as under a Device (cutLadderOrDefault()), giving up M-600's 1.2 to
+  1.5x on k = 2 mirrors; true is honoured on either.
+  WHY. The ladder picks each cut element's rung from the iterate, so the
+  residual jumps where the iterate crosses a rung boundary, with the
   element's classification unchanged. On GF1 (5 T, band edge 0.03, k = 2,
   PlasmaSize 0.05) the miss r(a) - (1 - a) r_0 along the bordered Newton
   step is 2.5e-13 or less for a <= 0.0625, then a constant 7.566e-8 for a
@@ -187,52 +203,25 @@ the user to choose.
   stalled stage shows a 7.6e-8 to 1.2e-7 jump, so the discrete residual has
   no root there: the line search damps 1/2, 1/2, 1/4, 1/8 and the stage
   stops at about 4e-5 of its first residual, against a tolerance of 1e-12.
-  The Jacobian is exact along the step (central differences fall as eps^2,
-  border columns included). Off the ladder, with nothing else changed
-  (OrderLadder = false, or InterfaceOrder = 7 and InterfaceTolerance = inf,
-  digit for digit the same), all three captured cases reach lambda = 1
-  quadratically to about 2e-16. The replays and captures are in
-  runs/gf1-stall/ (tools/replay.py; tools/step-scan.patch is the
-  diagnostic).
-  OPEN. Which route: OrderLadder = false by default (giving up M-600's 1.2
-  to 1.5x); each rung frozen for a solve (so the answer depends on the
-  start, against warm-equals-cold); or adjacent rungs blended smoothly,
-  with the blend's derivative in the Jacobian. R5's refinement is the same
-  kind of discrete choice and did not fire here. MaNTA runs with
-  OrderLadder = false meanwhile.
+  Off the ladder all three captured cases reach lambda = 1 quadratically
+  to about 2e-16 (runs/gf1-stall/, tools/replay.py).
+  OPEN: THE CONDITION FOR THE LADDER TO RETURN AS A DEFAULT. A residual
+  continuous in the state across a rung change: each rung frozen for a
+  solve (so the answer depends on the start, against warm-equals-cold), or
+  adjacent rungs blended smoothly with the blend's derivative in the
+  Jacobian. R5's refinement depth is the same class of discrete choice made
+  from the iterate; it did not fire on GF1, and nothing makes it continuous.
 
 ================================================================================
-The reaction-following tau jumps at every profile knot: Newton floors on it
-Raised 2026-12-07, on MaNTA's GF1 tier-0 warm start (60b93b7); route open,
-the user to choose.
+Whether meq.manta's continuation refuses a stage that ends in a linear tail
+Raised 2026-12-07, on MaNTA's GF1 tier-0 warm start (60b93b7); the user to
+choose.
 ================================================================================
 
-  MEASURED. tau = max( floor, theta size/( k + 1 ) c ) takes c = (1/R)
-  dF/dpsi (reactionAtCut()), and dF/dpsi reads the C^1 Hermite tables'
-  second derivatives, which jump at every knot, so tau and the residual
-  jump wherever a face point crosses a knot. On GF1 (OrderLadder = false)
-  a face point crossing the content knot psi_N = 0.0326 moves tau from 30
-  (the floor) to 416-452, and the miss along the Newton step is a constant
-  8.43e-6, half in element 2155 and half on the trace: every stage floors
-  at 4.4e-6 whatever its first residual. The field Jacobian agrees with a
-  difference to 1.5e-8; R5's fixed rule, the doubly cut element and the
-  density sign gate each leave the floor where it is. A fixed tau (Tau 3,
-  TauScaling "diffusion", TauFloorRadius 0.1) removes it: lambda 0 to 1 in
-  26 steps, refused by the fold check (1.22x at (0.0911, 0.1726)); Tau 5
-  passes it. How far a fixed tau's answer is from a resolved one is not
-  measured on this case (M-560: tau_0 = 3 lands 6.1e-4 off on GF1).
-  Profiles.hpp's caveat that the jump "does not move a converged answer"
-  and is unmeasured is stale: rewrite it with the fix.
-  OPEN. Which route: C^2 tables, or a continuous (smoothed) second
-  derivative, wherever c reads the profiles; an element-level or smoothed
-  c; c frozen for a solve (against warm-equals-cold); or a fixed tau where
-  following is not needed. The ladder above is the same class: a quantity
-  in the residual that is discontinuous in the state. MaNTA runs with
-  Tau 5 meanwhile.
-  OPEN, the user to choose: whether meq.manta's continuation refuses a
-  stage whose solve ends in a linear tail (Snapshot.linear_tail,
-  GradShafranovSolver::linearTail(); 15 steps on GF1 at Tau 5), as it
-  refuses one that crawls. It is reported and warned, never refused.
+  OPEN. A stage whose solve ends in a linear tail (Snapshot.linear_tail,
+  GradShafranovSolver::linearTail()) is reported and warned, never refused,
+  where one that crawls is refused. GF1 at Tau 5 took a 15-step linear tail.
+  Whether the continuation refuses it too is the user's call.
 
 ================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
