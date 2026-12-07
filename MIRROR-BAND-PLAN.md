@@ -220,8 +220,16 @@ and `dR/dV` does not reach 1e-4 by 37,756 elements at either degree.
 **Raising `k` does not buy it back**: at PlasmaSize 0.0125, `B` on the label
 lines reads 1.0e-4, 7.3e-5 and 4.6e-5 against the reference at `k = 2, 3`
 and 4, where inside it reads 2.3e-5, 2.6e-6 and 3.0e-6 (the last at the
-reference's own level). The jump's cost is local to the label lines, which
-is what MB-2 grades for. The fits `e = c( h^p − h_ref^p )` to the `gf1-jump`
+reference's own level). Both readings lean on a reference the RED above
+says is not known at the ends, so they are checked against the `k = 4` run
+instead: there `k = 3` and `k = 4` at PlasmaSize 0.0125 differ by 3.2e-5 in
+`B` and 7.1e-5 in `dR/dV` on the label lines and by 7.6e-7 and 2.2e-6
+inside, the same `h` and the next `k`, no reference involved; and `B` on
+the label lines at `k = 2` falls 5.0e-4 → 3.3e-4 from PlasmaSize 0.05 to
+0.025 against it (5.5e-4 → 3.5e-4 against the reference), a halving
+resolved to about 20% since the two references sit 4.6e-5 apart there.
+The LAST halving's ratio is not resolved by either. The jump's cost is
+local to the label lines, which is what MB-2 grades for. The fits `e = c( h^p − h_ref^p )` to the `gf1-jump`
 end slots give `p` 0.7 to 0.75 for `B` and `h ≈ 3` to 5 mm for 1e-4 (an
 extrapolation, three points each, a rough guide only).
 
@@ -308,8 +316,12 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
   plasma. So `R`, `B`, `V′`, `L`, `dR/dV` and their tangents at `ψ_N = 0, 1`
   are the map's own values and derivatives at its ends, with no reading
   across the label, where `ψ` is `C¹` and its second derivatives jump when
-  F does. Measured: the ends converge with the inside (MB-1's tables, *ends*
-  against *inside*), no slower.
+  F does. Measured: where F is continuous at the labels the ends converge
+  with the inside, no slower (MB-1's `control` and `gf1`, *ends* against
+  *inside*); where it jumps, the ends' `B` and `dR/dV` converge more slowly
+  than the inside (MB-1, *Does the jump decide it*): MB-2's to buy back.
+  Whether that is the solve's `ψ` near the label or the reading at the
+  ends is not separated.
 * **The band's own expansion converges more slowly once it reaches the
   labels.** `MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours`
   (IE-1's acceptance, M-580, measured on `[0.08, 0.92]`) is RED on the whole
