@@ -3558,9 +3558,9 @@ namespace
 		std::size_t const from = text.find( "\n[source]\n" );
 		std::size_t const to = text.find( "\n[boundary]\n" );
 		BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
-		// The cut rule's order ladder named on both arms: unset it is on under
-		// --device cpu and off under cuda (cutLadderOrDefault()), and the two
-		// arms are compared dof for dof.
+		// The cut rule's order ladder named off on both arms, as it is unset
+		// (cutLadderOrDefault()), since the two arms are compared dof for dof
+		// whatever the default.
 		text.replace( from + 1, to - from,
 			"[discretisation.cut]\nOrderLadder = false\n\n"
 			"[source]\nType = \"mhd\"\nPPrimeFile = \""
@@ -3708,9 +3708,8 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
  * per-label edges in K4, the doubly cut element asked of the device, the
  * fitted throat by element tag -- where the host takes the integrator's
  * element loop (EDGE-NEWTON-PLAN.md CE-6). The driver prints the route's host
- * share, which is asserted zero here but for the order ladder's climbs (the
- * elements its first rung would refine, which the host builds): no K3
- * overflow and no X-point patch on a mirror.
+ * share, which is asserted zero here: no K3 overflow and no X-point patch on
+ * a mirror, and no order ladder to climb (runMhdMirror() names it off).
  */
 BOOST_AUTO_TEST_CASE( theMhdBoxOnTheCutRuleOnTheCardIsTheHosts )
 {

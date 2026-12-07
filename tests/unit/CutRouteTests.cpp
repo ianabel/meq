@@ -496,13 +496,14 @@ namespace
 
 BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 
-/// THE ORDER LADDER'S DEFAULT FOLLOWS THE DEVICE (cutLadderOrDefault()): on
-/// on the host, off under a Device -- whose route builds the first rung only
-/// and hands every climb to the host (TODO, "The device order ladder") --
-/// and an explicit true or false honoured on either. Run by both arms, the
+/// THE ORDER LADDER IS OFF UNLESS ASKED FOR (cutLadderOrDefault()), on the
+/// host and under a Device alike: it chooses each element's interface order
+/// from the iterate, so the residual jumps where an element changes rung
+/// and a Newton step can stall on it (TODO, "The cut rule's order ladder").
+/// An explicit true or false is honoured on either. Run by both arms, the
 /// host's and MEQ_TEST_DEVICE's, so the default is read both ways. At R5 =
 /// 1e-5, where single as double has rungs at k = 2.
-BOOST_AUTO_TEST_CASE( theOrderLaddersDefaultFollowsTheDevice )
+BOOST_AUTO_TEST_CASE( theOrderLadderIsOffUnlessAskedFor )
 {
 	bool const device = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
 	meq::CutPlasmaEdge unset;
@@ -511,10 +512,10 @@ BOOST_AUTO_TEST_CASE( theOrderLaddersDefaultFollowsTheDevice )
 	on.orderLadder = true;
 	meq::CutPlasmaEdge off = unset;
 	off.orderLadder = false;
-	BOOST_TEST( meq::cutLadderOrDefault( unset ) == !device );
+	BOOST_TEST( !meq::cutLadderOrDefault( unset ) );
 	BOOST_TEST( meq::cutLadderOrDefault( on ) );
 	BOOST_TEST( !meq::cutLadderOrDefault( off ) );
-	BOOST_TEST( meq::cutLadderOptions( unset, 2, 4 ).empty() == device );
+	BOOST_TEST( meq::cutLadderOptions( unset, 2, 4 ).empty() );
 	BOOST_TEST( !meq::cutLadderOptions( on, 2, 4 ).empty() );
 	BOOST_TEST( meq::cutLadderOptions( off, 2, 4 ).empty() );
 	std::printf( "\n  the order ladder unset %s %s\n", device ? "under a Device:" : "on the host:",
@@ -608,8 +609,8 @@ BOOST_AUTO_TEST_CASE( theKernelsCertifyBothOfABoxsLabels, *meq::tests::requiresD
 			source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, edge );
 			meq::CutPlasmaEdge settings;
 			settings.enabled = true;
-			// The ladder asked for: unset, it is off under a Device
-			// (cutLadderOrDefault()), and this case is the device's climb.
+			// The ladder asked for: unset, it is off (cutLadderOrDefault()),
+			// and this case is the device's climb.
 			settings.orderLadder = true;
 			// A given tolerance, so that the order ladder climbs in single as
 			// in double: derived, single's R5 is at its floor, where there is

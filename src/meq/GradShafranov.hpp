@@ -1120,11 +1120,14 @@ namespace meq
 		 * would be certified to less than the target's share
 		 * (cutLadderOptions()).
 		 *
-		 * UNSET IS ON ON THE HOST AND OFF UNDER A DEVICE (cutLadderOrDefault()):
-		 * the device route builds the ladder's first rung only and hands every
-		 * element that climbs to the host, most of the cut elements on a
-		 * curved edge, until it climbs the orders itself (TODO, "The device
-		 * order ladder"). An explicit true is honoured under a Device too.
+		 * UNSET IS OFF, ON THE HOST AND UNDER A DEVICE (cutLadderOrDefault()):
+		 * the rung is chosen from the iterate, so the residual jumps where an
+		 * element's choice changes, with its classification unchanged, and a
+		 * Newton whose step crosses such a boundary has no root to converge to
+		 * (TODO, "The order ladder makes the residual discontinuous"). An
+		 * explicit true is honoured on either; the device route builds the
+		 * ladder's first rung and hands every climb to the host (TODO, "The
+		 * device order ladder").
 		 */
 		std::optional< bool > orderLadder;
 		/// q, the degree the volume rules integrate exactly where the interface
@@ -1358,8 +1361,8 @@ namespace meq
 	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,
 	                                                                 int extraOrder );
 
-	/// CutPlasmaEdge::orderLadder, or its default where unset: on, and off
-	/// under an mfem::Device (DEVICE_MASK), whose route does not climb.
+	/// CutPlasmaEdge::orderLadder, or its default where unset: off, on the
+	/// host and under an mfem::Device alike.
 	bool cutLadderOrDefault( CutPlasmaEdge const &settings );
 
 	/**

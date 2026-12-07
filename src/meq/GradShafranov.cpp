@@ -1179,7 +1179,7 @@ namespace
 
 	bool cutLadderOrDefault( CutPlasmaEdge const &settings )
 	{
-		return settings.orderLadder.value_or( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) );
+		return settings.orderLadder.value_or( false );
 	}
 
 	std::vector< CutRuleOptions< mfem::real_t > > cutLadderOptions( CutPlasmaEdge const &settings, int degree,

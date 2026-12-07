@@ -1059,9 +1059,10 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 /// target in single -- there is no ladder, every element at the derived
 /// order. Each element's area is within its
 /// R5 budget, 2 sqrt( 2 ) tau of the reference triangle's 1/2, of the tight
-/// fixed construction's. The ladder off and a given order are the fixed
-/// derived construction, and four threads building at once agree with one
-/// to the bit.
+/// fixed construction's. The ladder off -- the default, set or not -- and a
+/// given order are the fixed derived construction, and four threads building
+/// at once agree with one to the bit. The ladder is set on by name in each
+/// case that is about it.
 BOOST_AUTO_TEST_CASE( theOrderLadderClimbsOnlyWhereR5WouldRefine )
 {
 	meq::CutPlasmaEdge tightFixed;
@@ -1074,6 +1075,7 @@ BOOST_AUTO_TEST_CASE( theOrderLadderClimbsOnlyWhereR5WouldRefine )
 		{
 			meq::CutPlasmaEdge ladder;
 			ladder.accuracyTarget = target;
+			ladder.orderLadder = true;
 			meq::CutPlasmaEdge fixed = ladder;
 			fixed.orderLadder = false;
 			meq::CutRuleOptions< mfem::real_t > const derived = meq::cutRuleOptions( fixed, k, 4 );
@@ -1157,14 +1159,18 @@ BOOST_AUTO_TEST_CASE( theOrderLadderClimbsOnlyWhereR5WouldRefine )
 	// at every target.
 	BOOST_TEST( laddered == ( floor == 1e-12 ? 4 : 0 ) );
 
-	// Off, and a given order: the fixed construction.
+	// Off, unset, and a given order: the fixed construction.
 	meq::CutPlasmaEdge off;
 	off.orderLadder = false;
 	BOOST_TEST( meq::cutLadderOptions( off, 2, 4 ).empty() );
+	BOOST_TEST( meq::cutLadderOptions( meq::CutPlasmaEdge{}, 2, 4 ).empty(), "an unset ladder climbs" );
 	meq::CutPlasmaEdge given;
+	given.orderLadder = true;
 	given.interfaceOrder = 5;
 	BOOST_TEST( meq::cutLadderOptions( given, 2, 4 ).empty() );
-	BOOST_TEST( meq::cutLadderOptions( meq::CutPlasmaEdge{}, 1, 4 ).empty(), "k = 1's derived order is its first" );
+	meq::CutPlasmaEdge on;
+	on.orderLadder = true;
+	BOOST_TEST( meq::cutLadderOptions( on, 1, 4 ).empty(), "k = 1's derived order is its first" );
 	RuleTotals const byGiven = ruleTotals( given );
 	for ( int order : byGiven.order )
 		BOOST_TEST( order == 5 );
@@ -1178,6 +1184,7 @@ BOOST_AUTO_TEST_CASE( theOrderLadderClimbsOnlyWhereR5WouldRefine )
 		meq::CutPlasmaEdge settings;
 		settings.enabled = true;
 		settings.accuracyTarget = 1e-9;
+		settings.orderLadder = true;
 		meq::SourceIntegrator integrator( *source, 4 );
 		integrator.setCutPlasmaEdge( &settings );
 		integrator.buildCutTables( space );
