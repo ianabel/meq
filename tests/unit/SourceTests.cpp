@@ -1110,3 +1110,301 @@ BOOST_AUTO_TEST_CASE( the_border_integrands_psi_derivatives_are_exact )
 	BOOST_TEST( ( d2 == 0.0 && dAxis == 0.0 && dBoundary == 0.0 && none.empty() ) );
 	BOOST_TEST( source.ggPrimeDerivativeOfDFdPsi( 1.0, 0.3, outside, *direction ) == 0.0 );
 }
+
+/*
+ * WHAT A SOURCE PROMISES BY DEFAULT, AND WHAT THE SOLVER READS OF IT.
+ *
+ * The solver asks a source for more than F and dF/dpsi -- d2F/dpsi2 for a
+ * following tau, dF/d( entry ) for a front end's table derivatives, the cut
+ * rule's inside values -- and a source that cannot answer must SAY so, by
+ * returning false or throwing, so that the solver refuses it by name rather
+ * than reading a plausible zero. UnitNormalisedSource implements only what
+ * meq::NormalisedSource leaves pure, so every answer below is the default's.
+ */
+namespace
+{
+	class UnitNormalisedSource : public meq::NormalisedSource
+	{
+		public:
+			using meq::NormalisedSource::setNormalisation;
+
+			double f( double radius, double z, double psi ) const override
+			{
+				return insidePlasma( radius, z, psi ) ? 1.0 : 0.0;
+			}
+
+			double dFdPsi( double, double, double ) const override
+			{
+				return 0.0;
+			}
+
+			void setNormalisation( double psiAxis, double psiBoundary ) override
+			{
+				axis = psiAxis;
+				boundary = psiBoundary;
+			}
+
+			double normalisation() const override
+			{
+				return axis;
+			}
+
+			double boundaryNormalisation() const override
+			{
+				return boundary;
+			}
+
+		private:
+			double axis = 1.0;
+			double boundary = 0.0;
+	};
+
+	/// A two-knot table on [ 0, 1 ] whose value and slope are those of
+	/// a + b x: the Hermite cubic through them is that line.
+	std::shared_ptr<meq::SplineProfile const> lineTable( double a, double b )
+	{
+		return std::make_shared<meq::SplineProfile const>(
+			std::vector<meq::Knot>{ { 0.0, a, b }, { 1.0, a + b, b } } );
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( source_default_tests )
+
+BOOST_AUTO_TEST_CASE( a_source_that_cannot_answer_says_so )
+{
+	UnitNormalisedSource source;
+	source.setNormalisation( 1.0, 0.0 );
+
+	// No second derivative, no table derivatives: false, and nothing left in
+	// the output a caller might read as an answer.
+	double second = 7.0;
+	BOOST_TEST( !source.d2FdPsi2( 1.0, 0.0, 0.5, second ) );
+	BOOST_TEST( second == 0.0 );
+
+	auto const table = lineTable( 1.0, 2.0 );
+	std::vector<meq::SplineProfile const *> const tables{ table.get() };
+	auto const stale = [] { return std::vector<meq::TableDerivative>( 3 ); };
+	std::vector<meq::TableDerivative> out = stale();
+	BOOST_TEST( !source.tableDerivatives( 1.0, 0.0, 0.5, tables, out ) );
+	BOOST_TEST( out.empty() );
+	out = stale();
+	BOOST_TEST( !source.tableDerivativesInsidePlasma( 1.0, 0.0, 0.5, tables, out ) );
+	BOOST_TEST( out.empty() );
+	out = stale();
+	BOOST_TEST( !source.tableDerivativesOfDFdPsi( 1.0, 0.0, 0.5, tables, out ) );
+	BOOST_TEST( out.empty() );
+	out = stale();
+	BOOST_TEST( !source.tableDerivativesOfDFdPsiInsidePlasma( 1.0, 0.0, 0.5, tables, out ) );
+	BOOST_TEST( out.empty() );
+
+	// It reads no table, so lists none and reaches past none.
+	std::vector<meq::SplineProfile const *> listed;
+	source.profileTables( listed );
+	BOOST_TEST( listed.empty() );
+	meq::TableReach reach;
+	source.tableReach( -10.0, 10.0, reach );
+	BOOST_TEST( ( reach.below == 0.0 && reach.above == 0.0 && reach.relative == 0.0 ) );
+
+	// No conductors, no midplane, nothing outside the plasma, and the
+	// borders' integrands are F itself.
+	BOOST_TEST( source.conductors() == nullptr );
+	BOOST_TEST( !source.readsMidplane() );
+	BOOST_TEST( source.fOutsidePlasma( 1.0, 0.0 ) == 0.0 );
+	BOOST_TEST( source.scaledF( 1.0, 0.0, 0.5 ) == source.f( 1.0, 0.0, 0.5 ) );
+	BOOST_TEST( source.scaledDFdPsi( 1.0, 0.0, 0.5 ) == source.dFdPsi( 1.0, 0.0, 0.5 ) );
+}
+
+/// The cut rule at the plasma edge reads F from inside; a source that does not
+/// admit it refuses every one of those reads, so a solver asked for the cut
+/// rule on it refuses instead of integrating the gated F as if it were exact.
+BOOST_AUTO_TEST_CASE( a_source_without_the_cut_rule_refuses_its_inside_reads )
+{
+	UnitNormalisedSource source;
+	source.setNormalisation( 1.0, 0.0 );
+	BOOST_TEST( !source.admitsCutEdge() );
+
+	double a = 0.0, b = 0.0;
+	BOOST_CHECK_THROW( source.fInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
+	BOOST_CHECK_THROW( source.dFdPsiInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
+	BOOST_CHECK_THROW( source.scaledFInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
+	BOOST_CHECK_THROW( source.scaledDFdPsiInsidePlasma( 1.0, 0.0, 0.5 ), std::logic_error );
+	BOOST_CHECK_THROW( source.edgeJump( 1.0, 0.0 ), std::logic_error );
+	BOOST_CHECK_THROW( source.innerEdgeJump( 1.0, 0.0 ), std::logic_error );
+	BOOST_CHECK_THROW( source.fInsidePlasmaSlopes( 1.0, 0.0, 0.5, a, b ), std::logic_error );
+	BOOST_CHECK_THROW( source.scaledFInsidePlasmaSlopes( 1.0, 0.0, 0.5, a, b ), std::logic_error );
+	BOOST_CHECK_THROW( source.normalisationDerivativesInsidePlasma( 1.0, 0.0, 0.5, a, b ), std::logic_error );
+	meq::NormalisedSource::InsideEvaluation inside;
+	BOOST_CHECK_THROW( source.evaluateInsidePlasma( 1.0, 0.0, 0.5, meq::NormalisedSource::InsideValue, inside ),
+	                   std::logic_error );
+
+	double second = 7.0;
+	BOOST_TEST( !source.d2FdPsi2InsidePlasma( 1.0, 0.0, 0.5, second ) );
+	BOOST_TEST( second == 0.0 );
+}
+
+/*
+ * THE SUPPORT'S SHAPE. A box is 0 < Psi <= 1 with |z| <= z_edge, and asking
+ * for one switches the support on; a box with no finite positive edge is
+ * refused and leaves the source as it was; the one-sided shape has no axial
+ * bound; and a box whose ends the mesh fits (setAxialBoundByElement()) leaves
+ * the axial test to the elements.
+ */
+BOOST_AUTO_TEST_CASE( the_support_shape_is_a_box_or_one_sided )
+{
+	UnitNormalisedSource source;
+	source.setNormalisation( 1.0, 0.0 );
+	BOOST_TEST( ( source.plasmaSupportShape() == meq::PlasmaSupportShape::OneSided ) );
+	BOOST_TEST( std::isinf( source.plasmaSupportAxialEdge() ) );
+
+	// Psi = 0.5 throughout; z = 0.3 inside a box of edge 0.5 and z = 0.8 past it.
+	source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 0.5 );
+	BOOST_TEST( ( source.plasmaSupportShape() == meq::PlasmaSupportShape::Box ) );
+	BOOST_TEST( source.plasmaSupportAxialEdge() == 0.5 );
+	BOOST_TEST( source.f( 1.0, 0.3, 0.5 ) == 1.0 );
+	BOOST_TEST( source.f( 1.0, 0.8, 0.5 ) == 0.0, "a box is a confinement: asking for one switches it on" );
+	BOOST_TEST( source.f( 1.0, 0.3, 1.5 ) == 0.0, "Psi = 1.5 is past the inner label" );
+
+	for ( double edge : { 0.0, -1.0, std::numeric_limits<double>::infinity(),
+	                      std::numeric_limits<double>::quiet_NaN() } )
+	{
+		BOOST_CHECK_THROW( source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, edge ),
+		                   std::invalid_argument );
+		BOOST_TEST( source.plasmaSupportAxialEdge() == 0.5, "a refused edge " << edge << " moved the box" );
+	}
+	BOOST_CHECK_THROW( source.setPlasmaSupportShape( static_cast<meq::PlasmaSupportShape>( 99 ), 0.5 ),
+	                   std::invalid_argument );
+	BOOST_TEST( ( source.plasmaSupportShape() == meq::PlasmaSupportShape::Box ) );
+
+	source.setAxialBoundByElement( true );
+	BOOST_TEST( source.axialBoundByElement() );
+	BOOST_TEST( source.f( 1.0, 0.8, 0.5 ) == 1.0, "the elements bound the box, not |z| <= z_edge" );
+	BOOST_TEST( source.f( 1.0, 0.8, 1.5 ) == 0.0, "the labels still do" );
+	source.setAxialBoundByElement( false );
+
+	source.setPlasmaSupportShape( meq::PlasmaSupportShape::OneSided );
+	BOOST_TEST( ( source.plasmaSupportShape() == meq::PlasmaSupportShape::OneSided ) );
+	BOOST_TEST( std::isinf( source.plasmaSupportAxialEdge() ) );
+	BOOST_TEST( source.f( 1.0, 0.8, 1.5 ) == 1.0, "one-sided is Psi > 0, with no bound above or in z" );
+	BOOST_TEST( source.f( 1.0, 0.8, -0.5 ) == 0.0 );
+}
+
+/*
+ * THE MHD SOURCES' PROFILES, AS A CALLER READS THEM BACK: the objects handed
+ * in, the tables among them in order, and how far a read over a range of psi
+ * goes past those tables -- in Psi for the normalised source, through
+ * Psi = ( psi - psi_bnd )/( psi_ax - psi_bnd ) whichever way the span runs.
+ * Both tables span [ 0, 1 ], so a read of Psi over [ -0.25, 1.5 ] reaches
+ * 0.25 below, 0.5 above, and 0.5 of the span.
+ */
+BOOST_AUTO_TEST_CASE( the_mhd_sources_report_the_profiles_they_read )
+{
+	auto const pPrime = lineTable( 1.0, -0.5 );
+	auto const ggPrime = lineTable( 0.25, 0.75 );
+	// A reach read in psi where Psi was meant, or with the span left out, is
+	// off by O( 1 ) here (the span is 2), so a bound at MEQ's accuracy target,
+	// 5e-7, separates them with the mapping's round-off far below it.
+	auto const expectReach = []( meq::TableReach const & reach, char const * what )
+	{
+		double const target = 5.0e-7;
+		BOOST_TEST( std::fabs( reach.below - 0.25 ) <= target, what );
+		BOOST_TEST( std::fabs( reach.above - 0.5 ) <= target, what );
+		BOOST_TEST( std::fabs( reach.relative - 0.5 ) <= target, what );
+	};
+
+	meq::MHDSource const plain( pPrime, ggPrime, 1.3 );
+	BOOST_TEST( &plain.pPrime() == pPrime.get() );
+	BOOST_TEST( &plain.ggPrime() == ggPrime.get() );
+	BOOST_TEST( plain.mu0() == 1.3 );
+	std::vector<meq::SplineProfile const *> listed;
+	plain.profileTables( listed );
+	BOOST_TEST( ( listed == std::vector<meq::SplineProfile const *>{ pPrime.get(), ggPrime.get() } ) );
+	meq::TableReach reach;
+	plain.tableReach( -0.25, 1.5, reach );
+	expectReach( reach, "MHDSource, in psi itself" );
+
+	// An analytic profile is not a table, and is neither listed nor reached.
+	meq::MHDSource const analytic( analyticPressureProfile(), ggPrime, 1.3 );
+	listed.clear();
+	analytic.profileTables( listed );
+	BOOST_TEST( ( listed == std::vector<meq::SplineProfile const *>{ ggPrime.get() } ) );
+
+	meq::NormalisedMHDSource normalised( pPrime, ggPrime, 1.5, 1.3 );
+	BOOST_TEST( &normalised.pPrime() == pPrime.get() );
+	BOOST_TEST( &normalised.ggPrime() == ggPrime.get() );
+	BOOST_TEST( normalised.mu0() == 1.3 );
+	listed.clear();
+	normalised.profileTables( listed );
+	BOOST_TEST( ( listed == std::vector<meq::SplineProfile const *>{ pPrime.get(), ggPrime.get() } ) );
+
+	// Span 2: psi in [ -1, 2.5 ] is Psi in [ -0.25, 1.5 ].
+	normalised.setNormalisation( 1.5, -0.5 );
+	reach = meq::TableReach{};
+	normalised.tableReach( -1.0, 2.5, reach );
+	expectReach( reach, "NormalisedMHDSource, span 2" );
+	// The span reversed: psi = 2 is Psi = -0.25 and psi = -1.5 is Psi = 1.5.
+	normalised.setNormalisation( -0.5, 1.5 );
+	reach = meq::TableReach{};
+	normalised.tableReach( -1.5, 2.0, reach );
+	expectReach( reach, "NormalisedMHDSource, span -2" );
+	// Between the labels it reads only the tables.
+	reach = meq::TableReach{};
+	normalised.tableReach( -0.5, 1.5, reach );
+	BOOST_TEST( ( reach.below == 0.0 && reach.above == 0.0 && reach.relative == 0.0 ) );
+}
+
+/// setGGPrime() replaces the toroidal-field profile, as a q-driven run does
+/// once per map evaluation: the source is then the one built with the new
+/// profile, to the bit. A null is refused, being no profile at all.
+BOOST_AUTO_TEST_CASE( set_ggprime_replaces_the_profile_and_refuses_none )
+{
+	auto const pPrime = lineTable( 1.0, -0.5 );
+	auto const replacement = lineTable( -0.3, 0.9 );
+	meq::NormalisedMHDSource source( pPrime, lineTable( 0.25, 0.75 ), 0.8, 1.3 );
+	meq::NormalisedMHDSource const fresh( pPrime, replacement, 0.8, 1.3 );
+
+	source.setGGPrime( replacement );
+	BOOST_TEST( &source.ggPrime() == replacement.get() );
+	for ( double radius : testRadii )
+		for ( double psi : { 0.1, 0.4, 0.75 } )
+		{
+			BOOST_TEST( source.f( radius, 0.0, psi ) == fresh.f( radius, 0.0, psi ) );
+			BOOST_TEST( source.dFdPsi( radius, 0.0, psi ) == fresh.dFdPsi( radius, 0.0, psi ) );
+		}
+
+	BOOST_CHECK_THROW( source.setGGPrime( nullptr ), std::invalid_argument );
+	BOOST_TEST( &source.ggPrime() == replacement.get(), "a refused profile replaced the one there" );
+}
+
+/// The Solov'ev source's two constants, A and C = 1 - A, as the closed form
+/// F = -( C R^2 + A ) carries them.
+BOOST_AUTO_TEST_CASE( the_soloviev_constants_are_a_and_one_less_a )
+{
+	for ( double a : { -0.52, 0.0, 0.3, 1.0 } )
+	{
+		meq::SolovievSource const source( a );
+		BOOST_TEST( source.a() == a );
+		BOOST_TEST( source.c() == 1.0 - a );
+		// A swapped A and C is off by O( 1 ) at R = 1.7; 5e-7 relative, MEQ's
+		// target, is well clear of both that and round-off.
+		double const closedForm = -( ( 1.0 - a )*1.7*1.7 + a );
+		BOOST_TEST( std::fabs( source.f( 1.7, 0.0, 0.0 ) - closedForm )
+		            <= 5.0e-7*std::max( 1.0, std::fabs( closedForm ) ) );
+
+		// F does not read psi, so a following tau's d2F/dpsi2 is an answer,
+		// zero, and not the default's refusal.
+		double second = 1.0;
+		BOOST_TEST( source.d2FdPsi2( 1.7, 0.0, 0.3, second ) );
+		BOOST_TEST( second == 0.0 );
+	}
+}
+
+/// mu0 multiplies every pressure term, so a non-finite one is refused at
+/// construction rather than turning F into a NaN at the first residual.
+BOOST_AUTO_TEST_CASE( a_normalised_mhd_source_refuses_a_non_finite_mu0 )
+{
+	for ( double mu0 : { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() } )
+		BOOST_CHECK_THROW( meq::NormalisedMHDSource( lineTable( 1.0, -0.5 ), lineTable( 0.25, 0.75 ), 0.8, mu0 ),
+		                   std::invalid_argument );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

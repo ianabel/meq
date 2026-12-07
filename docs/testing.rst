@@ -211,19 +211,12 @@ Coverage
 ``gcovr`` runs from ``source/`` because it reads a relative ``--filter``
 against its working directory; any report it writes belongs outside it.
 
-``MEQ_ENABLE_COVERAGE`` is an option rather than a build type on purpose: a
-coverage build wants ``-O0`` and a release build wants ``-O3``, and that
-difference should be chosen rather than inherited from whatever
-``CMAKE_BUILD_TYPE`` happens to hold.
-
-.. note::
-
-   A previous version of this page gave a different reason — that routing
-   ``-O0`` through ``CMAKE_BUILD_TYPE`` would drop ``NDEBUG`` and change which
-   ``MFEM_ASSERT``\ s are live. **That was wrong**, and is corrected here rather
-   than quietly removed, because it is the sort of claim that sends someone to
-   build in Debug for nothing. ``MFEM_ASSERT`` is gated on ``MFEM_DEBUG``, not
-   on ``NDEBUG``; see the note in :doc:`install`.
+``MEQ_ENABLE_COVERAGE`` is an option rather than a build type on purpose, so
+that the coverage build's optimisation is chosen rather than inherited from
+whatever ``CMAKE_BUILD_TYPE`` holds. It builds at ``-Og``: at ``-O0`` the suite
+runs several times slower and its wall time varies widely from one CI runner to
+the next. ``MFEM_ASSERT`` is gated on ``MFEM_DEBUG``, not on ``NDEBUG``, so no
+build type of MEQ's revives one; see the note in :doc:`install`.
 
 .. note::
 
@@ -237,24 +230,43 @@ difference should be chosen rather than inherited from whatever
    The figure with real headroom in it is **branch** coverage, and it is the one
    nobody has looked at.
 
-What CI can and cannot check
-----------------------------
+What CI checks
+--------------
 
-**Continuous integration does not build the solver.** ``find_package`` is not
-``REQUIRED``, and CI builds the MFEM-free half: the configuration parser, the
-profiles, the sources, the boundary shapes, plus the naming check and a
-line-coverage gate. The MFEM build MEQ needs is published
-(`ianabel/mfem-meq-integration <https://github.com/ianabel/mfem-meq-integration>`_), so a hosted runner could fetch and
-build it, but the workflow's full job is disabled.
+Continuous integration (``.github/workflows/ci.yml``) runs on GitHub's hosted
+Ubuntu runners, in two halves.
+
+**Without MFEM**, on every push and pull request: the MFEM-free half of the
+library — the configuration parser, the profiles, the sources, the boundary
+shapes — built with no MFEM at all, its unit suites, the naming check, and a
+line-coverage gate.
+
+**Against MFEM**: the published snapshot,
+`ianabel/mfem-meq-integration <https://github.com/ianabel/mfem-meq-integration>`_,
+at the commit pinned in ``tools/ci/dependencies.env``, built in double with MKL
+PARDISO, SuiteSparse, SUNDIALS and gslib by ``tools/ci/build-dependencies.sh``
+and cached until a pin changes. Against it MEQ is built in double, with its
+Python module, and tested in two tiers:
+
+* the **fast tier**, on every push and pull request: ``ctest -LE long``, every
+  test without the ``long`` label, which ``tests/CMakeLists.txt`` gives to the
+  tests that took a minute or more in a measured suite run;
+* the **full suite**, on pushes to ``main``, nightly, and on demand.
+
+Two lists beside the tests shape both tiers. ``tests/known-red.txt`` names the
+tests that are red because of a known defect — the suite asserts what is
+wanted, so it is red while a defect stands — and CI runs them in a step that
+reports their status and does not block; a name leaves the list when its
+defect is fixed. ``tests/ci-excluded.txt`` names the few tests that read what a
+runner cannot have, geq's answers regenerated from a sibling checkout, with the
+reason for each.
 
 .. important::
 
-   **Treat a green CI badge as evidence about the configuration and profile
-   layers and about nothing else.** The HDG assembly, Newton, the extension
-   technique, the estimator and every convergence claim in this documentation
-   are exercised only by a local build. A full job exists in the workflow file
-   and is disabled; enabling it means building the published MFEM on the runner
-   (or caching its install), which takes a hosted runner a long time.
+   **What CI does not run**: single precision, whose build and known reds
+   differ from double's; the CUDA device arms, which need a GPU (the ``debug``
+   arms run, on the host fallbacks); the comparisons against geq; and the
+   performance harness. Those stay a local responsibility.
 
 Performance measurements are not tests
 --------------------------------------

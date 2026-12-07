@@ -11,7 +11,11 @@
  * Fries & Omerovic's construction on one reference triangle. CutRule.hpp says
  * what is the paper's and what is EDGE-NEWTON-PLAN.md's; this file is the
  * arithmetic, and every table that does not depend on the polynomial is built
- * once, in the constructor, in double.
+ * once, in the constructor, in long double and rounded to Real once. Every
+ * leaf of every element reads the same tables, so their rounding adds up
+ * across leaves instead of averaging out, and the node maps' sums cancel; built
+ * wide, each table is within about one rounding of exact on any target, with
+ * or without FMA. CutRuleTests' tiling of the weights' motion reads it.
  *
  * Bernstein coefficients of degree d are stored by ( j, l ), the powers of
  * lambda_2 = x and lambda_3 = y, with i = d - j - l the power of
@@ -39,22 +43,23 @@ namespace meq
 		}
 
 		/// Gauss-Legendre on [ -1, 1 ], by Newton on P_n from Tricomi's guess.
-		void gaussLegendre( int points, std::vector< double > &x, std::vector< double > &w )
+		template< typename Wide >
+		void gaussLegendre( int points, std::vector< Wide > &x, std::vector< Wide > &w )
 		{
 			x.assign( static_cast< std::size_t >( points ), 0.0 );
 			w.assign( static_cast< std::size_t >( points ), 0.0 );
-			double const pi = 3.14159265358979323846;
+			Wide const pi = 3.14159265358979323846264338327950288L;
 			for ( int i = 0; i < points; ++i )
 			{
-				double t = std::cos( pi*( i + 0.75 )/( points + 0.5 ) );
-				double derivative = 1.0;
+				Wide t = std::cos( pi*( i + 0.75 )/( points + 0.5 ) );
+				Wide derivative = 1.0;
 				for ( int iteration = 0; iteration < 100; ++iteration )
 				{
-					double p0 = 1.0;
-					double p1 = t;
+					Wide p0 = 1.0;
+					Wide p1 = t;
 					for ( int k = 2; k <= points; ++k )
 					{
-						double const p2 = ( ( 2.0*k - 1.0 )*t*p1 - ( k - 1.0 )*p0 )/k;
+						Wide const p2 = ( ( 2.0*k - 1.0 )*t*p1 - ( k - 1.0 )*p0 )/k;
 						p0 = p1;
 						p1 = p2;
 					}
@@ -64,17 +69,17 @@ namespace meq
 						p0 = 1.0;
 					}
 					derivative = points*( t*p1 - p0 )/( t*t - 1.0 );
-					double const step = p1/derivative;
+					Wide const step = p1/derivative;
 					t -= step;
 					if ( std::abs( step ) < 1.0e-16 )
 						break;
 				}
 				// Recompute the derivative at the converged node.
-				double p0 = 1.0;
-				double p1 = t;
+				Wide p0 = 1.0;
+				Wide p1 = t;
 				for ( int k = 2; k <= points; ++k )
 				{
-					double const p2 = ( ( 2.0*k - 1.0 )*t*p1 - ( k - 1.0 )*p0 )/k;
+					Wide const p2 = ( ( 2.0*k - 1.0 )*t*p1 - ( k - 1.0 )*p0 )/k;
 					p0 = p1;
 					p1 = p2;
 				}
@@ -86,24 +91,25 @@ namespace meq
 
 		/// The equally spaced Lagrange basis of order m on [ -1, 1 ], node
 		/// s at -1 + 2s/m, and its derivative.
-		void lagrangeLine( int m, double u, double *value, double *derivative )
+		template< typename Wide >
+		void lagrangeLine( int m, Wide u, Wide *value, Wide *derivative )
 		{
 			for ( int i = 0; i <= m; ++i )
 			{
-				double const ui = -1.0 + 2.0*i/m;
-				double product = 1.0;
-				double sum = 0.0;
+				Wide const ui = -1.0 + Wide( 2*i )/m;
+				Wide product = 1.0;
+				Wide sum = 0.0;
 				for ( int r = 0; r <= m; ++r )
 				{
 					if ( r == i )
 						continue;
-					double const ur = -1.0 + 2.0*r/m;
-					double term = 1.0/( ui - ur );
+					Wide const ur = -1.0 + Wide( 2*r )/m;
+					Wide term = 1.0/( ui - ur );
 					for ( int s = 0; s <= m; ++s )
 					{
 						if ( s == i || s == r )
 							continue;
-						double const us = -1.0 + 2.0*s/m;
+						Wide const us = -1.0 + Wide( 2*s )/m;
 						term *= ( u - us )/( ui - us );
 					}
 					sum += term;
@@ -117,7 +123,8 @@ namespace meq
 
 		/// Silvester's factor P_a( t ) = prod_{s < a} ( t - s )/( s + 1 ) and
 		/// its derivative.
-		void silvester( int a, double t, double &value, double &derivative )
+		template< typename Wide >
+		void silvester( int a, Wide t, Wide &value, Wide &derivative )
 		{
 			value = 1.0;
 			derivative = 0.0;
@@ -428,8 +435,9 @@ namespace meq
 			latticeInverse.assign( inverse.begin(), inverse.end() );
 		}
 
-		std::vector< double > gx;
-		std::vector< double > gw;
+		using Wide = long double;
+		std::vector< Wide > gx;
+		std::vector< Wide > gw;
 		gaussLegendre( p, gx, gw );
 
 		// The surface rule: p Gauss points on the interface element.
@@ -437,8 +445,8 @@ namespace meq
 		curveDerivative.resize( static_cast< std::size_t >( p*( m + 1 ) ) );
 		curveWeight.resize( static_cast< std::size_t >( p ) );
 		{
-			std::vector< double > value( static_cast< std::size_t >( m + 1 ) );
-			std::vector< double > derivative( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > value( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > derivative( static_cast< std::size_t >( m + 1 ) );
 			for ( int g = 0; g < p; ++g )
 			{
 				lagrangeLine( m, gx[ static_cast< std::size_t >( g ) ], value.data(), derivative.data() );
@@ -453,14 +461,14 @@ namespace meq
 
 		// The sub-triangle. Its reference rule is Gauss-Legendre collapsed at
 		// corner 1, which is also the rule an uncut child gets.
-		std::vector< double > ta;
-		std::vector< double > tb;
-		std::vector< double > tw;
+		std::vector< Wide > ta;
+		std::vector< Wide > tb;
+		std::vector< Wide > tw;
 		for ( int gu = 0; gu < p; ++gu )
 			for ( int gv = 0; gv < p; ++gv )
 			{
-				double const u = 0.5*( gx[ static_cast< std::size_t >( gu ) ] + 1.0 );
-				double const v = 0.5*( gx[ static_cast< std::size_t >( gv ) ] + 1.0 );
+				Wide const u = 0.5*( gx[ static_cast< std::size_t >( gu ) ] + 1.0 );
+				Wide const v = 0.5*( gx[ static_cast< std::size_t >( gv ) ] + 1.0 );
 				ta.push_back( v*( 1.0 - u ) );
 				tb.push_back( v*u );
 				tw.push_back( 0.25*gw[ static_cast< std::size_t >( gu ) ]*gw[ static_cast< std::size_t >( gv ) ]*v );
@@ -470,26 +478,26 @@ namespace meq
 		int const triangleControls = m + 2;
 		// The node map of Fries et al. 2017, appendix 7.1, with edge 2 (corner
 		// 2 to corner 3) the only curved one: control [ L, X_0 .. X_m ].
-		std::vector< double > nodeMap( static_cast< std::size_t >( triangleNodes*triangleControls ), 0.0 );
+		std::vector< Wide > nodeMap( static_cast< std::size_t >( triangleNodes*triangleControls ), 0.0 );
 		{
-			std::vector< double > line( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > line( static_cast< std::size_t >( m + 1 ) );
 			for ( int l = 0; l <= m; ++l )
 				for ( int j = 0; j + l <= m; ++j )
 				{
-					double *row = &nodeMap[ static_cast< std::size_t >( indexOf( m, j, l )*triangleControls ) ];
-					double const a = double( j )/m;
-					double const b = double( l )/m;
+					Wide *row = &nodeMap[ static_cast< std::size_t >( indexOf( m, j, l )*triangleControls ) ];
+					Wide const a = Wide( j )/m;
+					Wide const b = Wide( l )/m;
 					row[ 0 ] += 1.0 - a - b;
 					row[ 1 ] += a;
 					row[ 1 + m ] += b;
-					double const u = b - a;
-					double const n1 = 0.5*( 1.0 - u );
-					double const n2 = 0.5*( 1.0 + u );
-					double const denominator = n1*n2;
+					Wide const u = b - a;
+					Wide const n1 = 0.5*( 1.0 - u );
+					Wide const n2 = 0.5*( 1.0 + u );
+					Wide const denominator = n1*n2;
 					if ( denominator > 0.0 )
 					{
-						double const ramp = a*b/denominator;
-						lagrangeLine( m, u, line.data(), nullptr );
+						Wide const ramp = a*b/denominator;
+						lagrangeLine< Wide >( m, u, line.data(), nullptr );
 						for ( int i = 0; i <= m; ++i )
 							row[ 1 + i ] += ramp*line[ static_cast< std::size_t >( i ) ];
 						row[ 1 ] -= ramp*n1;
@@ -503,25 +511,27 @@ namespace meq
 		triangleWeight.resize( static_cast< std::size_t >( triangleRows ) );
 		fullA.resize( static_cast< std::size_t >( triangleRows ) );
 		fullB.resize( static_cast< std::size_t >( triangleRows ) );
+		// One row per Gauss point, independent of every other: threaded.
+		#pragma omp parallel for schedule( static )
 		for ( int g = 0; g < triangleRows; ++g )
 		{
-			double const a = ta[ static_cast< std::size_t >( g ) ];
-			double const b = tb[ static_cast< std::size_t >( g ) ];
-			std::vector< double > position( static_cast< std::size_t >( triangleControls ), 0.0 );
-			std::vector< double > da( static_cast< std::size_t >( triangleControls ), 0.0 );
-			std::vector< double > db( static_cast< std::size_t >( triangleControls ), 0.0 );
+			Wide const a = ta[ static_cast< std::size_t >( g ) ];
+			Wide const b = tb[ static_cast< std::size_t >( g ) ];
+			std::vector< Wide > position( static_cast< std::size_t >( triangleControls ), 0.0 );
+			std::vector< Wide > da( static_cast< std::size_t >( triangleControls ), 0.0 );
+			std::vector< Wide > db( static_cast< std::size_t >( triangleControls ), 0.0 );
 			for ( int l = 0; l <= m; ++l )
 				for ( int j = 0; j + l <= m; ++j )
 				{
 					int const i = m - j - l;
-					double p1 = 0.0, d1 = 0.0, p2 = 0.0, d2 = 0.0, p3 = 0.0, d3 = 0.0;
+					Wide p1 = 0.0, d1 = 0.0, p2 = 0.0, d2 = 0.0, p3 = 0.0, d3 = 0.0;
 					silvester( i, m*( 1.0 - a - b ), p1, d1 );
 					silvester( j, m*a, p2, d2 );
 					silvester( l, m*b, p3, d3 );
-					double const value = p1*p2*p3;
-					double const ddA = m*( -d1*p2*p3 + p1*d2*p3 );
-					double const ddB = m*( -d1*p2*p3 + p1*p2*d3 );
-					double const *row = &nodeMap[ static_cast< std::size_t >( indexOf( m, j, l )*triangleControls ) ];
+					Wide const value = p1*p2*p3;
+					Wide const ddA = m*( -d1*p2*p3 + p1*d2*p3 );
+					Wide const ddB = m*( -d1*p2*p3 + p1*p2*d3 );
+					Wide const *row = &nodeMap[ static_cast< std::size_t >( indexOf( m, j, l )*triangleControls ) ];
 					for ( int c = 0; c < triangleControls; ++c )
 					{
 						position[ static_cast< std::size_t >( c ) ] += value*row[ c ];
@@ -546,22 +556,22 @@ namespace meq
 		// [ P1, P2, Y_0 .. Y_m ], Y_0 = P3 and Y_m = P4.
 		int const quadControls = m + 3;
 		int const quadNodes = ( m + 1 )*( m + 1 );
-		std::vector< double > quadMap( static_cast< std::size_t >( quadNodes*quadControls ), 0.0 );
+		std::vector< Wide > quadMap( static_cast< std::size_t >( quadNodes*quadControls ), 0.0 );
 		{
-			std::vector< double > line( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > line( static_cast< std::size_t >( m + 1 ) );
 			for ( int t = 0; t <= m; ++t )
 				for ( int s = 0; s <= m; ++s )
 				{
-					double *row = &quadMap[ static_cast< std::size_t >( ( t*( m + 1 ) + s )*quadControls ) ];
-					double const a = -1.0 + 2.0*s/m;
-					double const b = -1.0 + 2.0*t/m;
+					Wide *row = &quadMap[ static_cast< std::size_t >( ( t*( m + 1 ) + s )*quadControls ) ];
+					Wide const a = -1.0 + Wide( 2*s )/m;
+					Wide const b = -1.0 + Wide( 2*t )/m;
 					row[ 0 ] += 0.25*( 1.0 - a )*( 1.0 - b );
 					row[ 1 ] += 0.25*( 1.0 + a )*( 1.0 - b );
 					row[ 2 ] += 0.25*( 1.0 + a )*( 1.0 + b );
 					row[ 2 + m ] += 0.25*( 1.0 - a )*( 1.0 + b );
-					double const u = -a;
-					double const ramp = 0.5*( 1.0 + b );
-					lagrangeLine( m, u, line.data(), nullptr );
+					Wide const u = -a;
+					Wide const ramp = 0.5*( 1.0 + b );
+					lagrangeLine< Wide >( m, u, line.data(), nullptr );
 					for ( int i = 0; i <= m; ++i )
 						row[ 2 + i ] += ramp*line[ static_cast< std::size_t >( i ) ];
 					row[ 2 ] -= ramp*0.5*( 1.0 - u );
@@ -572,44 +582,44 @@ namespace meq
 		quadDa.assign( static_cast< std::size_t >( quadRows*quadControls ), Real( 0 ) );
 		quadDb.assign( static_cast< std::size_t >( quadRows*quadControls ), Real( 0 ) );
 		quadWeight.resize( static_cast< std::size_t >( quadRows ) );
+		// One row per Gauss point, independent of every other: threaded.
+		#pragma omp parallel for schedule( static )
+		for ( int g = 0; g < quadRows; ++g )
 		{
-			std::vector< double > la( static_cast< std::size_t >( m + 1 ) );
-			std::vector< double > dla( static_cast< std::size_t >( m + 1 ) );
-			std::vector< double > lb( static_cast< std::size_t >( m + 1 ) );
-			std::vector< double > dlb( static_cast< std::size_t >( m + 1 ) );
-			for ( int gb = 0; gb < p; ++gb )
-				for ( int ga = 0; ga < p; ++ga )
+			int const ga = g % p;
+			int const gb = g / p;
+			std::vector< Wide > la( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > dla( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > lb( static_cast< std::size_t >( m + 1 ) );
+			std::vector< Wide > dlb( static_cast< std::size_t >( m + 1 ) );
+			lagrangeLine( m, gx[ static_cast< std::size_t >( ga ) ], la.data(), dla.data() );
+			lagrangeLine( m, gx[ static_cast< std::size_t >( gb ) ], lb.data(), dlb.data() );
+			std::vector< Wide > position( static_cast< std::size_t >( quadControls ), 0.0 );
+			std::vector< Wide > da( static_cast< std::size_t >( quadControls ), 0.0 );
+			std::vector< Wide > db( static_cast< std::size_t >( quadControls ), 0.0 );
+			for ( int t = 0; t <= m; ++t )
+				for ( int s = 0; s <= m; ++s )
 				{
-					int const g = gb*p + ga;
-					lagrangeLine( m, gx[ static_cast< std::size_t >( ga ) ], la.data(), dla.data() );
-					lagrangeLine( m, gx[ static_cast< std::size_t >( gb ) ], lb.data(), dlb.data() );
-					std::vector< double > position( static_cast< std::size_t >( quadControls ), 0.0 );
-					std::vector< double > da( static_cast< std::size_t >( quadControls ), 0.0 );
-					std::vector< double > db( static_cast< std::size_t >( quadControls ), 0.0 );
-					for ( int t = 0; t <= m; ++t )
-						for ( int s = 0; s <= m; ++s )
-						{
-							double const value = la[ static_cast< std::size_t >( s ) ]*lb[ static_cast< std::size_t >( t ) ];
-							double const ddA = dla[ static_cast< std::size_t >( s ) ]*lb[ static_cast< std::size_t >( t ) ];
-							double const ddB = la[ static_cast< std::size_t >( s ) ]*dlb[ static_cast< std::size_t >( t ) ];
-							double const *row = &quadMap[ static_cast< std::size_t >( ( t*( m + 1 ) + s )*quadControls ) ];
-							for ( int c = 0; c < quadControls; ++c )
-							{
-								position[ static_cast< std::size_t >( c ) ] += value*row[ c ];
-								da[ static_cast< std::size_t >( c ) ] += ddA*row[ c ];
-								db[ static_cast< std::size_t >( c ) ] += ddB*row[ c ];
-							}
-						}
+					Wide const value = la[ static_cast< std::size_t >( s ) ]*lb[ static_cast< std::size_t >( t ) ];
+					Wide const ddA = dla[ static_cast< std::size_t >( s ) ]*lb[ static_cast< std::size_t >( t ) ];
+					Wide const ddB = la[ static_cast< std::size_t >( s ) ]*dlb[ static_cast< std::size_t >( t ) ];
+					Wide const *row = &quadMap[ static_cast< std::size_t >( ( t*( m + 1 ) + s )*quadControls ) ];
 					for ( int c = 0; c < quadControls; ++c )
 					{
-						std::size_t const at = static_cast< std::size_t >( g*quadControls + c );
-						quadPosition[ at ] = Real( position[ static_cast< std::size_t >( c ) ] );
-						quadDa[ at ] = Real( da[ static_cast< std::size_t >( c ) ] );
-						quadDb[ at ] = Real( db[ static_cast< std::size_t >( c ) ] );
+						position[ static_cast< std::size_t >( c ) ] += value*row[ c ];
+						da[ static_cast< std::size_t >( c ) ] += ddA*row[ c ];
+						db[ static_cast< std::size_t >( c ) ] += ddB*row[ c ];
 					}
-					quadWeight[ static_cast< std::size_t >( g ) ]
-						= Real( gw[ static_cast< std::size_t >( ga ) ]*gw[ static_cast< std::size_t >( gb ) ] );
 				}
+			for ( int c = 0; c < quadControls; ++c )
+			{
+				std::size_t const at = static_cast< std::size_t >( g*quadControls + c );
+				quadPosition[ at ] = Real( position[ static_cast< std::size_t >( c ) ] );
+				quadDa[ at ] = Real( da[ static_cast< std::size_t >( c ) ] );
+				quadDb[ at ] = Real( db[ static_cast< std::size_t >( c ) ] );
+			}
+			quadWeight[ static_cast< std::size_t >( g ) ]
+				= Real( gw[ static_cast< std::size_t >( ga ) ]*gw[ static_cast< std::size_t >( gb ) ] );
 		}
 	}
 

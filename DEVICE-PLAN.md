@@ -466,7 +466,7 @@ order, so its sum has the same terms in the same sequence as the dense walk and
 is bit-identical to it. `meq::DeviceRows` keeps that contract on the card: one
 thread per row, the sum sequential and ascending inside it, and its translation
 unit compiled `-fmad=false`, since nvcc otherwise contracts `total += a*b` into
-an FMA that rounds once where MEQ's host build (no `-march`) rounds twice.
+an FMA that rounds once where MEQ's host C++ (`-ffp-contract=off`) rounds twice.
 `DeviceRowsTests` asserts `==` on the double, on the debug backend and on the
 card under `MEQ_TEST_DEVICE=cuda`. **A contract MEQ has already made outranks
 the library-first order**: a reassociating `mfem::reduce` is the wrong primitive

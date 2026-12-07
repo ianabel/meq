@@ -187,4 +187,4 @@ Three rules the shipped sources all follow, and which are easy to break:
 * **Keep MFEM out of it.** ``Source`` and ``Profile`` take plain ``double``
   arguments deliberately, so that both are unit-testable without the finite
   element library — and they are tested that way, in the half of the build that
-  continuous integration can actually run.
+  continuous integration also builds with no MFEM at all.

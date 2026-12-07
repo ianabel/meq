@@ -6,15 +6,21 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "meq/Coils.hpp"
+#include "meq/ConductorField.hpp"
 #include "meq/Config.hpp"
 #include "meq/RotatingSource.hpp"
 #include "meq/SourceFactory.hpp"
+#include "meq/ThroatPolygon.hpp"
 
 #include "analytic/ManufacturedNonlinear.hpp"
+#include "SourceTree.hpp"
 
 namespace
 {
@@ -1200,6 +1206,365 @@ BOOST_AUTO_TEST_CASE( a_table_in_R_midplane_is_the_table_in_Psi_through_the_cros
 		meq::makeNormalisedSource( tokamak.getSource(), tokamak.getFileName(),
 			oneTable( "species.ion.Density", meq::ProfileAbscissa::RMidplane, inR ), crossing );
 	} ) == "source.SupportShape" );
+}
+
+/*
+ * THE SLOT TABLES A CALLER ASKS FOR ARE THE OBJECTS THE SOURCE READS. A front
+ * end that differentiates with respect to a table's entries tells the tables
+ * apart by identity (meq::Source::tableDerivatives()), so the map
+ * makeNormalisedSource() fills must hold the very SplineProfile the source
+ * holds, under the slot's name, and only this call's tables: a map left over
+ * from an earlier call is cleared, and a profile the configuration's own keys
+ * supplied is not a table.
+ */
+BOOST_AUTO_TEST_CASE( the_slot_tables_are_the_profiles_the_source_reads )
+{
+	meq::Configuration const config = configure( fluxFixture );
+	meq::SlotTables slots;
+	slots[ "species.ion.Temperature" ] = std::make_shared<meq::SplineProfile const>( cubicDensityKnots );
+
+	auto const source = meq::makeNormalisedSource( config.getSource(), config.getFileName(),
+		oneTable( "species.ion.Density", meq::ProfileAbscissa::Psi, cubicDensityKnots ), nullptr, &slots );
+
+	BOOST_TEST_REQUIRE( slots.size() == 1u, "the earlier call's slot is still listed, or a constant is" );
+	auto const found = slots.find( "species.ion.Density" );
+	BOOST_TEST_REQUIRE( ( found != slots.end() && found->second != nullptr ) );
+
+	std::vector<meq::SplineProfile const *> read;
+	source->profileTables( read );
+	// Listed at least once: the neutralising species' density is
+	// quasineutrality's, read through the ion's, so it may list it again.
+	BOOST_TEST( std::count( read.begin(), read.end(), found->second.get() ) >= 1,
+	            "the slot's table is not the object the source reads" );
+
+	// And it is the table handed in: its knots, read back at the knots. A
+	// wrong table -- another slot's, or the configuration's constant 1 --
+	// is off by O( 1 ) at some knot (the values run 1 to 3, the slopes 1 to
+	// 2.3), so MEQ's accuracy target, 5e-7 relative, separates the two with
+	// the round-off of a Hermite read far below it.
+	double const target = 5.0e-7;
+	for ( meq::Knot const &k : cubicDensityKnots )
+	{
+		BOOST_TEST( std::fabs( ( *found->second )( k.psi ) - k.value ) <= target*std::fabs( k.value ) );
+		BOOST_TEST( std::fabs( found->second->prime( k.psi ) - k.derivative )
+		            <= target*std::fabs( k.derivative ) );
+	}
+}
+
+/*
+ * A TABLE IN psi BESIDE A MIDPLANE GAUGE IS REFUSED: the gauge tabulates the
+ * surfaces' midplane crossings in Psi, which would bring the labels back into
+ * an F the table in psi made label-free. The same source with the table in
+ * Psi is the control.
+ */
+BOOST_AUTO_TEST_CASE( a_table_in_psi_refuses_the_midplane_gauge )
+{
+	std::string midplane = boxFixture;
+	midplane.replace( midplane.find( "ReferenceRadius = 1.0\n" ), 22, "Gauge = \"midplane\"\n" );
+	meq::Configuration const config = configure( midplane );
+	BOOST_TEST_REQUIRE( ( config.getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane ) );
+
+	std::vector<meq::Knot> const flatFlux = { { 0.0, 1.0, 0.0 }, { 0.3, 1.0, 0.0 } };
+	BOOST_CHECK_NO_THROW( meq::makeNormalisedSource( config.getSource(), config.getFileName(),
+		oneTable( "species.ion.Density", meq::ProfileAbscissa::Psi, cubicDensityKnots ) ) );
+	BOOST_TEST( refusedKey( [ & ]()
+	{
+		meq::makeNormalisedSource( config.getSource(), config.getFileName(),
+			oneTable( "species.ion.Density", meq::ProfileAbscissa::PoloidalFlux, flatFlux ) );
+	} ) == "source.Gauge" );
+}
+
+/*
+ * THE MANUFACTURED SOURCE'S SECOND DERIVATIVE, which a reaction-following tau
+ * reads: it answers, and it is dFdPsi()'s own derivative. Checked against a
+ * central difference of dFdPsi(), whose truncation error is h^2/6 times the
+ * third derivative, R e^( -psi ) here, so h^2 R e^( -psi ) bounds it with
+ * room for the difference's own rounding, eps |dF/dpsi|/h.
+ */
+BOOST_AUTO_TEST_CASE( manufactured_second_derivative_is_the_derivative_of_dfdpsi )
+{
+	meq::Configuration const config = configure(
+		"[source]\nType = \"manufactured\"\n"
+		"R0 = -0.5\nKr = 3.6128315516282616\nKz = 1.15\n"
+		"\n[boundary]\nType = \"exact\"\n" );
+	auto const built = meq::makeSource( config.getSource(), config.getFileName() );
+
+	double const step = 1.0e-3;
+	for ( double radius = 0.7; radius < 1.35; radius += 0.17 )
+	{
+		for ( double psi = -0.5; psi < 0.6; psi += 0.25 )
+		{
+			double second = 0.0;
+			BOOST_TEST_REQUIRE( built->d2FdPsi2( radius, 0.13, psi, second ) );
+			double const difference =
+				( built->dFdPsi( radius, 0.13, psi + step ) - built->dFdPsi( radius, 0.13, psi - step ) )
+				/( 2.0*step );
+			double const bound = step*step*radius*std::exp( -( psi - step ) )
+			                     + 8.0*std::numeric_limits<double>::epsilon()
+			                       *std::fabs( built->dFdPsi( radius, 0.13, psi ) )/step;
+			BOOST_TEST( std::fabs( second - difference ) <= bound,
+			            "d2F/dpsi2 at R = " << radius << ", psi = " << psi << " is " << second
+			            << " against the difference " << difference );
+		}
+	}
+}
+
+/*
+ * A FILAMENT STACK IS THE BLOCK'S OWN, THEN [conductors] FilamentSize'S, in
+ * that order (makeConductorField()). The size gives
+ * ceil( 2 HalfWidth/FilamentSize ) by ceil( 2 HalfHeight/FilamentSize ) cells,
+ * the extents chosen so neither ratio is near an integer; either way the
+ * block's current is conserved and its centroid stays at its centre.
+ */
+BOOST_AUTO_TEST_CASE( a_filament_stack_is_the_blocks_own_before_the_sized_one )
+{
+	meq::CoilConfig coils;
+	meq::CoilParameters block;
+	block.name = "PF";
+	block.centreR = 1.5;
+	block.centreZ = 0.25;
+	block.halfWidth = 0.0625;
+	block.halfHeight = 0.1875;
+	block.current = 2.4e5;
+	coils.coils.push_back( block );
+
+	meq::ConductorConfig sized;
+	sized.model = meq::ConductorModel::Filament;
+	sized.filamentSize = 0.05;
+
+	auto const check = [ & ]( meq::ConductorField const &field, std::size_t expected, char const *what )
+	{
+		BOOST_TEST_REQUIRE( field.filamentCount() == expected, what );
+		double current = 0.0, momentR = 0.0, momentZ = 0.0;
+		for ( std::size_t i = 0; i < field.filamentCount(); ++i )
+		{
+			meq::CurrentFilament const &one = field.filament( i );
+			BOOST_TEST( std::fabs( one.radius() - block.centreR ) < block.halfWidth, what );
+			BOOST_TEST( std::fabs( one.height() - block.centreZ ) < block.halfHeight, what );
+			current += one.current();
+			momentR += one.current()*one.radius();
+			momentZ += one.current()*one.height();
+		}
+		// A filament lost or counted twice moves the current by 1/expected,
+		// and a stack off centre by a cell; MEQ's accuracy target, 5e-7
+		// relative, is far below both and far above the sum's round-off.
+		double const target = 5.0e-7;
+		BOOST_TEST( std::fabs( current - block.current ) <= target*block.current, what );
+		BOOST_TEST( std::fabs( momentR/current - block.centreR ) <= target*block.centreR, what );
+		BOOST_TEST( std::fabs( momentZ/current - block.centreZ ) <= target*block.centreR, what );
+	};
+
+	// ceil( 0.125/0.05 ) = ceil( 2.5 ) = 3 by ceil( 0.375/0.05 ) = ceil( 7.5 ) = 8.
+	auto const bySize = meq::makeConductorField( coils, sized );
+	BOOST_TEST_REQUIRE( bySize );
+	check( *bySize, 24u, "the stack FilamentSize gives" );
+
+	// The block's own stack overrides the size.
+	coils.coils.front().filamentsR = 2;
+	coils.coils.front().filamentsZ = 5;
+	auto const own = meq::makeConductorField( coils, sized );
+	BOOST_TEST_REQUIRE( own );
+	check( *own, 10u, "the block's own stack" );
+}
+
+/*
+ * THE UNKNOWN CURRENTS OF AN INVERSE SOLVE (makeFreeCircuits()): every free
+ * coil outside a circuit as its own one-member circuit, in file order, then
+ * every free circuit, its members in the order the circuit lists them and
+ * each with its signed multiplier. A circuit that is not free is data and is
+ * not an unknown; nor is a fixed coil.
+ */
+BOOST_AUTO_TEST_CASE( the_free_circuits_are_the_free_coils_then_the_free_circuits )
+{
+	auto const coil = []( std::string const &name, double centreR, double centreZ,
+	                      std::string const &extra )
+	{
+		return "[[coils]]\nName = \"" + name + "\"\nCentreR = " + std::to_string( centreR )
+		       + "\nCentreZ = " + std::to_string( centreZ )
+		       + "\nHalfWidth = 0.05\nHalfHeight = 0.04\n" + extra + "\n";
+	};
+	meq::Configuration const config = configure(
+		"[source]\nType = \"mhd\"\nPPrimeFile = \"pprime.dat\"\nGGPrimeFile = \"ggprime.dat\"\n"
+		"Normalised = true\nPsiAxis = 0.1\n\n[boundary]\nType = \"zero\"\n\n"
+		+ coil( "PU", 1.2, 0.5, "" )
+		+ coil( "F1", 1.2, 0.3, "Current = 1.0e5\nFree = true\n" )
+		+ coil( "PL", 1.2, -0.5, "" )
+		+ coil( "Fixed", 1.2, 0.1, "Current = 3.0e5\n" )
+		+ coil( "F2", 1.2, -0.3, "Current = -2.0e5\nFree = true\n" )
+		+ coil( "QU", 0.9, 0.5, "" )
+		+ coil( "QL", 0.9, -0.5, "" )
+		+ "[[circuits]]\nName = \"Q\"\nCurrent = 5.0e4\n"
+		  "Coils = [ { Name = \"QU\", Multiplier = 1.0 }, { Name = \"QL\", Multiplier = 1.0 } ]\n"
+		  "\n[[circuits]]\nName = \"P\"\nCurrent = 1.0e5\nFree = true\n"
+		  "Coils = [ { Name = \"PL\", Multiplier = -2.0 }, { Name = \"PU\", Multiplier = 2.0 } ]\n"
+		  "\n[inverse]\n[[inverse.isoflux]]\nR1 = 1.0\nZ1 = 0.2\nR2 = 1.0\nZ2 = -0.2\n" );
+
+	std::vector<meq::FreeCircuit> const unknowns = meq::makeFreeCircuits( config.getCoils() );
+	BOOST_TEST_REQUIRE( unknowns.size() == 3u );
+
+	BOOST_TEST( unknowns[ 0 ].name == "F1" );
+	BOOST_TEST( ( unknowns[ 0 ].coils == std::vector<std::size_t>{ 1 } ) );
+	BOOST_TEST( ( unknowns[ 0 ].multipliers == std::vector<double>{ 1.0 } ) );
+
+	BOOST_TEST( unknowns[ 1 ].name == "F2" );
+	BOOST_TEST( ( unknowns[ 1 ].coils == std::vector<std::size_t>{ 4 } ) );
+	BOOST_TEST( ( unknowns[ 1 ].multipliers == std::vector<double>{ 1.0 } ) );
+
+	BOOST_TEST( unknowns[ 2 ].name == "P" );
+	BOOST_TEST( ( unknowns[ 2 ].coils == std::vector<std::size_t>{ 2, 0 } ) );
+	BOOST_TEST( ( unknowns[ 2 ].multipliers == std::vector<double>{ -2.0, 2.0 } ) );
+
+	// Nothing free, nothing unknown.
+	meq::CoilConfig fixed;
+	fixed.coils.push_back( config.getCoils().coils[ 3 ] );
+	BOOST_TEST( meq::makeFreeCircuits( fixed ).empty() );
+}
+
+/*
+ * A MIRROR'S BOX ENDS, FITTED TO THE FIELD (throatPolygonsOf()), on the
+ * suite's mirror, tests/data/mirror-rotating.toml: two equal coil packs at
+ * z = -1.5 and +1.5, AxialEdge = 1.5, the plasma box out to PlasmaRMax = 0.75
+ * and the generator's arc at Radius = 3.4. What a caller relies on:
+ *
+ *   * the lower end first, each starting at its throat ( 0, -+AxialEdge )
+ *     exactly and ending on the arc;
+ *   * each followed along the field to the plasma box's outer radius and
+ *     straight beyond it, unless the caller says how far;
+ *   * the upper end the lower reflected, the coils being an equal pair about
+ *     z = 0. Each end's vertices lie on its curve and a face is off the curve
+ *     by at most its length times the face angle, so the reflection agrees
+ *     to the largest mesh size times the face angle;
+ *   * the geometry the same whether the conductors are meshed or subtracted as
+ *     rectangles: meshed conductors are evaluated as their rectangles.
+ */
+namespace
+{
+	std::string mirrorText()
+	{
+		return meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
+	}
+
+	/// @a text with every occurrence of @a from replaced by @a to; there must
+	/// be @a count of them, so an edit that misses fails here and not later.
+	std::string replaced( std::string text, std::string const &from, std::string const &to, int count = 1 )
+	{
+		int seen = 0;
+		for ( std::size_t at = text.find( from ); at != std::string::npos; at = text.find( from, at + to.size() ) )
+		{
+			text.replace( at, from.size(), to );
+			++seen;
+		}
+		BOOST_TEST_REQUIRE( seen == count, "'" << from << "' occurs " << seen << " times, not " << count );
+		return text;
+	}
+
+	meq::Configuration mirrorConfiguration( std::string const &text )
+	{
+		return meq::Configuration::fromString( text, "<mirror-rotating>" );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( a_mirrors_box_ends_start_at_its_throats_and_end_on_the_arc )
+{
+	double const edge = 1.5, arc = 3.4, plasmaRMax = 0.75, size = 0.4;
+	meq::Configuration const config = mirrorConfiguration( mirrorText() );
+	BOOST_TEST_REQUIRE( meq::boxEndsFitted( config ) );
+
+	std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( config );
+	BOOST_TEST_REQUIRE( ends.size() == 2u );
+	// An end that stops short of the arc, or overshoots it, is off by a
+	// step, O( size ); MEQ's accuracy target, 5e-7 of the arc, is far below
+	// that and far above the projection's round-off.
+	double const onArc = 5.0e-7*arc;
+	for ( std::size_t side = 0; side < 2; ++side )
+	{
+		meq::ThroatPolygon const &end = ends[ side ];
+		BOOST_TEST_REQUIRE( end.radius.size() >= 3u );
+		BOOST_TEST( end.radius.front() == 0.0 );
+		BOOST_TEST( end.z.front() == ( side == 0 ? -edge : edge ) );
+		BOOST_TEST( std::fabs( std::hypot( end.radius.back(), end.z.back() ) - arc ) <= onArc );
+		// Followed to the plasma box's outer radius, then one straight face.
+		BOOST_TEST( end.followedTo + 2 == end.radius.size() );
+		BOOST_TEST( end.radius[ end.followedTo ] >= plasmaRMax );
+		BOOST_TEST( end.radius[ end.followedTo - 1 ] < plasmaRMax );
+	}
+
+	double worst = 0.0;
+	for ( std::size_t i = 0; i < ends[ 1 ].radius.size(); ++i )
+		worst = std::max( worst, std::fabs( meq::aboveThroatPolygon( ends[ 0 ], ends[ 1 ].radius[ i ],
+		                                                             -ends[ 1 ].z[ i ] ) ) );
+	double const faceAngle = std::max( ends[ 0 ].faceAngle, ends[ 1 ].faceAngle );
+	BOOST_TEST_MESSAGE( "  the upper end reflected is off the lower by " << worst << " against "
+	                    << size*faceAngle );
+	BOOST_TEST( worst <= size*faceAngle );
+
+	// A reach the caller gives is the one followed.
+	meq::ThroatPolygonOptions shorter;
+	shorter.followTo = 0.5;
+	std::vector<meq::ThroatPolygon> const shortReach = meq::throatPolygonsOf( config, shorter );
+	BOOST_TEST_REQUIRE( shortReach.size() == 2u );
+	for ( meq::ThroatPolygon const &end : shortReach )
+	{
+		BOOST_TEST( end.radius[ end.followedTo ] >= 0.5 );
+		BOOST_TEST( end.radius[ end.followedTo - 1 ] < 0.5 );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( meshed_conductors_fit_the_ends_as_their_rectangles )
+{
+	std::string const rectangles = replaced( mirrorText(), "FilamentsR = 1\nFilamentsZ = 10\n", "", 2 );
+	auto const ends = [ & ]( std::string const &model )
+	{
+		return meq::throatPolygonsOf( mirrorConfiguration(
+			replaced( rectangles, "Model = \"filament\"", "Model = \"" + model + "\"" ) ) );
+	};
+	std::vector<meq::ThroatPolygon> const meshed = ends( "meshed" );
+	std::vector<meq::ThroatPolygon> const subtracted = ends( "subtracted" );
+	// The same Coil rectangles into the same ConductorField either way, so the
+	// same arithmetic, and the ends agree to the bit.
+	BOOST_TEST_REQUIRE( meshed.size() == 2u );
+	BOOST_TEST_REQUIRE( subtracted.size() == 2u );
+	for ( std::size_t side = 0; side < 2; ++side )
+	{
+		BOOST_TEST( meshed[ side ].radius == subtracted[ side ].radius, boost::test_tools::per_element() );
+		BOOST_TEST( meshed[ side ].z == subtracted[ side ].z, boost::test_tools::per_element() );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( box_ends_are_refused_where_there_is_nothing_to_fit )
+{
+	auto const message = []( meq::Configuration const &config )
+	{
+		try
+		{
+			meq::throatPolygonsOf( config );
+		}
+		catch ( std::invalid_argument const &error )
+		{
+			return std::string( error.what() );
+		}
+		return std::string( "<not refused>" );
+	};
+
+	// A box on a rectangle mesh: no generator, so no ends to fit.
+	meq::Configuration const rectangle = configure( boxFixture );
+	BOOST_TEST( rectangle.getSource().supportIsBox() );
+	BOOST_TEST( !meq::boxEndsFitted( rectangle ) );
+	BOOST_TEST( message( rectangle ).find( "not fitted" ) != std::string::npos, message( rectangle ) );
+
+	// Not a box at all.
+	BOOST_TEST( !meq::boxEndsFitted( configure( fluxFixture ) ) );
+
+	// A fitted box with no conductors: no field to fit them to.
+	std::string text = mirrorText();
+	std::size_t const from = text.find( "\n[conductors]\n" );
+	std::size_t const to = text.find( "\n[output]\n" );
+	BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+	text.erase( from, to - from );
+	meq::Configuration const bare = mirrorConfiguration( text );
+	BOOST_TEST_REQUIRE( bare.getCoils().coils.empty() );
+	BOOST_TEST( meq::boxEndsFitted( bare ) );
+	BOOST_TEST( message( bare ).find( "[[coils]]" ) != std::string::npos, message( bare ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -337,8 +337,8 @@ the whole thing converge near the axis. Both are explained below.
 
    ``SurfaceFit`` and ``Zernike`` are **MFEM-free**: plain doubles in,
    coefficients out. That is what makes them unit-testable without the finite
-   element library and buildable in continuous integration, which cannot obtain
-   the MFEM branch MEQ needs (see :ref:`organization-mfem-free`). The price is
+   element library and buildable with no MFEM at all, as continuous integration
+   also builds them (see :ref:`organization-mfem-free`). The price is
    that a caller writes the two-line loop that turns an ``AngleParametrisation``
    into samples, rather than the fit taking a dependency on the tracer for it.
 
