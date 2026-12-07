@@ -7,6 +7,33 @@ is known and the open questions are named.
 
 
 ================================================================================
+The MFEM refresh to meq-integration 2d1226cfd2: the installs swapped in
+Raised 2026-12-06, on mfem/mixedsystem-refresh (MEASUREMENTS.md M-633).
+================================================================================
+
+  WHAT IS BUILT. MEQ spells MFEM's HDG classes MixedSystem* and reads
+  fem/mixed_system/; it compiles in double and single with
+  -DMFEM_MIXED_SYSTEM_DARCY_COMPAT predefined, so it needs none of
+  darcy_compat.hpp's aliases. Both installs are built at 2d1226cfd2 into
+  ../mfem/install-nocuda-2d12 and install-single-2d12 (the old installs'
+  whole caches, so config.mk's options and MFEM_EXT_LIBS match token for
+  token), and both full suites on this branch read main's reds exactly:
+  double's messages to the digit, single's the same 26 tests, cases and
+  assertion counts, with the printed values of seven red cases moving in
+  their second to seventh digit; MirrorBoxCutRule's move as much between
+  three runs of one binary, the other two tests' were not re-drawn.
+
+  OPEN. The swap: the -2d12 prefixes become install-nocuda and
+  install-single (never installed over the old prefixes, which would keep
+  the 13 stale fem/darcy/ headers), every tree under ../builds rebuilt
+  --clean-first. The public snapshot, ianabel/mfem-meq-integration, is at
+  6f5317f94a: it has the rename, so MEQ builds from it, but not the
+  threaded EnableHybridization(); re-publishing at 2d1226cfd2 is the
+  publisher's step. Closes: both installs at 2d1226cfd2 under their usual
+  names, and CLAUDE_MFEM.md's install check reads current.
+
+
+================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
 design decision for the user. The temperatures' knee is built.
@@ -3606,10 +3633,15 @@ current stack of work is done (the user, 2026-12-02).
     multi-arc and doubly-cut scans (threaded), and the gauge's inverse maps,
     whose crossing tables are threaded (M-616).
   - makeSolver: 0.30 to 0.38 s at 3.1 to 4.3 cores on the k = 2 mirrors
-    (M-617). Its one leg on one core is MFEM's EnableHybridization() (0.07 s
-    at 1.00), requested of upstream
-    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md);
-    closes when it lands. Of MEQ's pieces the face cache, conductor cache and
+    (M-617). MFEM's EnableHybridization() threads its constraint block and
+    Init() from meq-integration 2d1226cfd2, under the solver's Threaded
+    default (M-633): 0.025 s at 3.9 cores by its median at OMP 8, against
+    0.072 s at 1.00, the same bits at OMP 1, 2 and 8. Not near eight: about
+    0.012 s of it still behaves serially (upstream's face-to-dof table,
+    offset prefix loops, free-dof prolongation, boundary faces,
+    allocation), unattributed until profiled; the request
+    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md)
+    stays open on that remainder. Of MEQ's pieces the face cache, conductor cache and
     cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
     outside buildForms() (the spaces, the set-up, the warm start's
     interpolation) is not yet split.

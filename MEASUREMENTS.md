@@ -29503,3 +29503,94 @@ temperature edge on a mesh finer than GF1's coarsest. It does not cover the
 coupled loop's contraction with the knee in it, which is MaNTA's side to
 measure. The sweep is a single case; the warning ratio is GF1's, not a
 general law.
+
+### M-633
+
+**MFEM AT `meq-integration` `2d1226cfd2` THREADS `EnableHybridization()`'s
+CONSTRAINT BLOCK AND ITS `Init()` ON THE HOST, BUT ONLY UNDER A THREADED
+DEFAULT MODE. MEQ SET THAT DEFAULT FOR A BATCHED SOLVER ONLY, SO ON THE NEW
+INSTALL ALONE THE LEG STILL READ 1.00 CORE. WITH MEQ SETTING IT FOR A
+THREADED SOLVER TOO (`5152f88`) THE LEG IS 3.0 TIMES FASTER BY ITS MEDIAN
+AT OMP 8, AT 3.9 BUSY CORES (4.5 AT BEST), NOT NEAR EIGHT. THE SOLVED
+OUTPUT IS THE SAME BITS AT OMP 1, 2 AND 8, AND THE SAME BITS AS THE OLD
+INSTALL'S.**
+
+**The case.** This is M-617's `skew` k = 2 mirror (PlasmaSize 0.025, 10,638
+triangles):
+`runs/race-tiers/skew/runs/meq-0.025-0-2-tol5e-08-t4-time0/meq.toml`, with
+only `[output] Directory` changed, through `meq --mesh-ready --profile`. It
+runs on the host with no Device, `AssemblyMode` threaded (the default), and
+the reaction-following τ (`SetFaceConstraintMode( Live )`). Three binaries,
+all double:
+- **old**: `main` `ab7bd32` on `install-nocuda` at `14230f06bb`;
+- **new**: `d4477fb`, the `MixedSystem*` rename alone, on `2d1226cfd2`;
+- **fix**: `5152f88`, which adds the Threaded default around
+  `EnableHybridization()`, on `2d1226cfd2`.
+
+The new install's `libmfem.a` carries the two threaded regions upstream
+added (`ConstructC()`'s interior face loop, `6a6cdbe548`; `Init()`'s sizes,
+marks and zero-fills, `2d1226cfd2`). `nm` finds six `_omp_fn` symbols in
+`ConstructC` and `Init`; the old install has none.
+
+**The bits.** Each binary ran at OMP 1, 2 and 8 with MKL at 1 and PARDISO in
+its reproducible mode at N = 8 (`--trace-solver-reproducible 8`). Every
+numeric variable of the `.nc`, 50 of them including the `psi_coil` group,
+was compared byte for byte:
+- at OMP 1 and OMP 2 against OMP 8, for each of old, new and fix: no
+  differences;
+- old against new at OMP 8, and old against fix at OMP 8: no differences.
+
+So the threaded face loop leaves C the same bits on this case, as upstream
+designed it to.
+
+**The timing.** OMP = MKL = N, `OMP_WAIT_POLICY=passive`, pinned to CPUs 0,
+2, …, 14. Six takes each, old, new and fix interleaved, OMP 8 then OMP 1
+within a take. Each run started only once other work held fewer than 8 of
+the 16 hardware threads busy, sampled from `/proc/stat` over the 3 s before
+the run: 0.1 to 7.3 busy, load 4.1 to 14.1. Seconds, with busy cores in
+brackets:
+
+| leg, OMP 8 | old | new | fix |
+|---|---|---|---|
+| `EnableHybridization`, min | 0.058 (1.00) | 0.058 (1.00) | 0.018 (4.39) |
+| `EnableHybridization`, median | 0.072 (1.00) | 0.073 (1.00) | 0.025 (3.90) |
+| `EnableHybridization`, busy cores over six takes | 1.00 every take | 1.00 every take | 2.37 to 4.52 |
+| `of which makeSolver`, min | 0.268 | 0.262 | 0.220 |
+| `of which makeSolver`, median | 0.384 | 0.370 | 0.313 |
+
+| leg, OMP 1 | old | new | fix |
+|---|---|---|---|
+| `EnableHybridization`, min | 0.058 | 0.056 | 0.057 |
+| `EnableHybridization`, median | 0.066 | 0.059 | 0.060 |
+
+At OMP 8 the leg is 3.2× faster by its minimum and 2.9× by its median. At
+OMP 1 it is flat, so the OpenMP regions cost nothing measurable at one
+thread. The wall times (2.36 to 5.15 s at OMP 8) are set by the other load
+and do not separate the three.
+
+**Why the new install alone did not move the leg.** `ConstructC()` and
+`Init()` thread only when the hybridization's mode at `Init()` is Threaded
+or Batched, with no Device, a conforming mesh and exactly a
+`NormalTraceJumpIntegrator`. That mode is
+`MixedSystemHybridization::GetDefaultAssemblyMode()`, which is process-wide
+and Serial by default. `buildForms()` set it to Batched around the call for
+a batched solver and left it alone otherwise, so a threaded solver built C
+under Serial. The request's description ("set to MEQ's own mode for that one
+call") was true for Batched only. On a loaded machine (load about 10) the
+fix read 3.86 cores at OMP 8 and 1.77 at OMP 2, against 1.00 before.
+
+**Not near eight cores.** The leg's median is 0.025 s at 3.9 cores. Read
+by Amdahl's law, the minimum (0.018 s of 0.058 s at eight threads) leaves
+about 21% of the leg, some 0.012 s, behaving serially. Upstream's reply lists what it left
+serial: the face-to-dof table (about 2.7 ms on its probe), the offset prefix
+loops, the free-dof marker's prolongation, the shared and boundary faces,
+and the allocation. This measurement does not attribute the remainder; a
+profile of the call would. The leg is 0.6 to 1.0% of the run either way.
+
+**What this does not cover.** One case only: a host run on a conforming
+triangle mesh at k = 2. It does not cover a Batched solver, whose interior faces take
+`HDGNormalTraceJumpBatched()` wherever `CanBatchConstraintAssembly()` holds. It
+does not cover a nonconforming mesh, where the loop stays serial. It does
+not cover the single-precision CUDA install's host path: the bits and the
+leg were measured in double only. The bits are compared on the `.nc` and
+not on C itself, which MEQ cannot dump.

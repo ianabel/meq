@@ -506,6 +506,7 @@ Fetching from the dev tree is reading; everything else is not.
 | **The reconstruction's tangent under a state-dependent stabilization** | **Built upstream at `964b9394c4`, both installs carry it; MEQ takes the per-element route.** `MixedSystemForm::ReconstructTangent()`: per direction `dut = T(τ₀)[δx] + T_τ[x₀] δτ`, `A(τ₀) δy = b − A_τ(δτ) y₀`, `y₀` each element's own local solution. Per-element, `δτ` is a host `HDGStabilization` per direction swapped into every `HDGDiffusionIntegrator` of the constraint (MEQ's `ReactionTangent`, reading the state and the direction itself); batched, `δτ = (∂s/∂u) δu + (∂s/∂û) δû + extra( pt, dir )` on the device from the seam's callable. `reconstructFields()` takes the per-element route (→ **[M-575](MEASUREMENTS.md#m-575)**); the batched one waits on DEVICE-PLAN.md §8. **Open upstream, deferred by the user:** the frozen flux law's tangent (the request's section 5), refused loudly, so MEQ refuses every flux-law anisotropy in `reconstructFields()` |
 | **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `MixedSystemForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `MixedSystemReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
 | **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) fails five of CE-0's cases in double and two in single — an island beside a cut lost, an arc of more than a semicircle over its chord accepted, no a-posteriori resolution check — so `meq::CutRule` stays; `SimplexCutRule` is the adoption gate (EDGE-NEWTON-PLAN.md §4.5, → **[M-427](MEASUREMENTS.md#m-427)**); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
+| **`EnableHybridization()` on the host, threaded** | **Built upstream at `2d1226cfd2` (`ConstructC()`'s interior face loop and `Init()`'s loops), both installs carry it; MEQ takes it under its Threaded default (→ **[M-633](MEASUREMENTS.md#m-633)**).** The same bits at every thread count. OPEN upstream: the leg reaches 3.9 cores by its median at OMP 8, not eight; about 0.012 s of it still behaves serially (the face-to-dof table, the offset prefix loops, the free-dof prolongation, the boundary faces, the allocation, by upstream's list; not yet profiled). The request is `../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md` |
 | **The condensation cache beside a live potential face constraint** | **Drafted and held in MEQ's tree, not sent: at 3–9 % of setup + solve it is not worth upstream's work. The user delivers it if `ComputeH`'s share grows**: `HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`. It asks for the cache's state-independent half (A⁻¹(∓Bᵀ), A⁻¹Cᵀ, and their products before E and G) to be kept while `c_nlfi_p` is set, with E and G applied every gradient. That is bit-identical by construction. Until it lands, every following-`τ` run prints `condensation cache NO` (→ **[M-631](MEASUREMENTS.md#m-631)**). The test of landed is a predicate in the installs that says which cache was taken |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
@@ -543,6 +544,19 @@ all twelve runs. **It is a 5% loss at one thread**, which a speedup table hides:
 1.375 → 1.446 s on the leg and 6.983 → 7.121 s on the run at
 `OMP = MKL = 1`, the OpenMP region and the colouring being paid for and
 unusable.
+
+**`EnableHybridization()` THREADS ON THE HOST ONLY UNDER A THREADED OR
+BATCHED *DEFAULT* MODE** → **[M-633](MEASUREMENTS.md#m-633)**. The constraint
+block C and `Init()`'s sizes, marks and zero-fills are built inside the call,
+before the object exists, under the process-wide
+`MixedSystemHybridization::GetDefaultAssemblyMode()`, which is Serial unless
+set. So `buildForms()` sets the default to the solver's own mode, Threaded or
+Batched, for that one call and puts the old one back. On the k = 2 skew
+mirror the leg reads 0.025 s at 3.9 cores by its median at OMP 8 against
+0.072 s at 1.00, flat at one thread, the `.nc` the same bits at OMP 1, 2 and
+8 and on either install. Not near eight: about 0.012 s still behaves
+serially, which the request leaves open upstream (`TODO`, *THREADING
+DEFECTS OWED*).
 
 **A SHARE IS A PROPERTY OF A PROBLEM, NOT OF A LOOP.** A bordered Newton applies
 `J⁻¹` to `N + 4` columns, so the traversal is `O( elements × columns )` where
