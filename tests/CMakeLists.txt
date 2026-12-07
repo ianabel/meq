@@ -305,6 +305,9 @@ set(MEQ_CONVERGENCE_TESTS
 	# fire on this mesh at this thread count leaves a whole-solve pin looking
 	# perfect.
 	BorderAssembly
+	# What the bordered Newton reports of its own steps: the localisation's
+	# face points against the face integrators'.
+	BorderDiagnostics
 	# [solver] UpDownSymmetry: the dof-for-dof projection onto fields even in z,
 	# which exists so a DOUBLE NULL need not be told which of its two saddles to
 	# follow. Two cases, and the second is the one MAST-U meets: the projection

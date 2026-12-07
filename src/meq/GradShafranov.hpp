@@ -5619,6 +5619,42 @@ namespace meq
 			 */
 			int longestCrawl() const;
 
+			/// localiseBorderStep()'s figure for one element.
+			struct LocalisedElement
+			{
+				/// c_K: the largest ( 1/R ) dF/dpsi over the element's points.
+				double reaction = 0.0;
+				/// lambda_K = ( k + 1 ) int_dK tau ds/|K|, the integral taken on
+				/// the face integrators' own points.
+				double lambda = 0.0;
+				/// The element's centroid.
+				double r = 0.0;
+				double z = 0.0;
+				/// The face points tau was read at: the face integrators' own,
+				/// every side of every face of the element.
+				int facePoints = 0;
+				/// Of them, where a reaction-following tau's branch differs
+				/// between the start state and the state; zero without one.
+				int switched = 0;
+			};
+
+			/**
+			 * ONE ELEMENT OF THE BORDERED STEP'S LOCALISATION
+			 * (localiseBorderStep()), at @a state: c_K, lambda_K and the
+			 * element's centroid, and with @a start the following tau's branch
+			 * switches between it and @a state. tau is read where the face
+			 * integrators read it -- the rule each side is integrated at is
+			 * asked of the integrator -- since a switch between those points is
+			 * no switch the residual sees. A diagnostic: a host loop over one
+			 * element, after the forms are built.
+			 *
+			 * @throws std::logic_error before the forms are built,
+			 *         std::out_of_range for no such element, and
+			 *         std::invalid_argument for a state not this solver's.
+			 */
+			LocalisedElement localisedElement( int element, mfem::Vector const &state,
+			                                   mfem::Vector const *start ) const;
+
 			/// Which linearisation of the axis constraint the border carries.
 			AxisRow axisRow() const;
 
