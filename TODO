@@ -7,6 +7,50 @@ is known and the open questions are named.
 
 
 ================================================================================
+Runner-only reds: the four that read a mesh the image's amd64v3 gmsh made
+Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
+section, non-blocking in CI.
+================================================================================
+
+  Red on every GitHub ubuntu-26.04 runner seen (AMD EPYC 7763, 9V74, 9V45;
+  Intel Xeon 6973P-C, 6975P-C, Platinum 8573C), green here, on MFEM
+  mfem-meq-integration 5f9dcf36af (meq-integration 2d1226cfd2) on both:
+
+    * MirrorFamilyTangent, theFamilysTangentIsTheFrozenStatesCentralDifference:
+      worst 4.03e-05 against 4 bandStepToleranceFor( bandAccuracyTarget )
+      = 2.0e-09, the same to four digits on every runner.
+    * InverseSolve, theDriverSolvesAnInverseProblem: the driver exits 4 (a
+      best fit), largest target residual 6.461e-06, where the targets are
+      asserted met.
+    * PythonProfiles, test_a_mirror_in_R_midplane_is_held_through_its_crossing:
+      1.33e-11 of max |psi| against < 1e-11.
+    * PythonDriverParity, test_an_answer_past_the_element_fold_raises_solve_error:
+      GF1's L1 k = 3 at tau0 = 3 exits 0 where M-560's fold refusal (exit 2)
+      is asserted.
+
+  WHAT IS ESTABLISHED. Each goes green when gmsh alone (libgmsh4.14,
+  python3-gmsh, OCCT 7.9) is swapped to its baseline amd64 build after MEQ
+  and MFEM are built, and stays red with each of libblas3/liblapack3,
+  SuiteSparse, python3-numpy and netcdf/hdf5 swapped instead (the temporary
+  diagnose job, runs 47769009191 and 47774008858). The image's packages are
+  the amd64v3 builds (x86-64-v3, FMA). All four solve on a mesh made at test
+  time by tools/mesh/halfdisc.py through gmsh. The trigger is the mesh, not
+  MEQ's build: the swap flips all four with MEQ and MFEM unchanged, and they
+  were red with MEQ's host C++ and CI's MFEM contracting to FMA and without.
+  WHAT IS OPEN:
+    * whether v3 gmsh's mesh differs from baseline gmsh's in node
+      coordinates only or in its elements: generate each mesh with both and
+      diff them (the diagnose job can upload the .msh files);
+    * then why each answer moves past its bound on that mesh. Nothing is
+      measured yet. A miss of 4.0e-05 against 2.0e-09 is four orders past
+      the bound, so it is unlikely to be coordinate rounding carried
+      through; a decision the test freezes landing the other side of its
+      threshold would fit, but has not been checked. A claim that holds on
+      one mesh and not on a near-identical one is either a precondition to
+      relax (CLAUDE.md, "Relax a precondition, never a tolerance") or a MEQ
+      defect, and finding out which is the work, test by test.
+
+================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured
 Raised 2026-12-05 (MEASUREMENTS.md M-623), open; no test is red for it.
 ================================================================================

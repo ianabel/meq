@@ -16,3 +16,17 @@ AnisotropicMirror       # Delta(Psi) crawls towards the firehose limit (M-351; T
 XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history alternating odd and even (M-410; TODO, Bordered solves that CRAWL)
 CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
 MirrorGeometry          # the shipped mirror's throat B converges at 2.45 under h at k = 2 (TODO, MirrorGeometry)
+
+# ------------------------------------------------------------------------------
+# RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and
+# green on the development machine. An answer that is right on one machine
+# only is a MEQ portability defect, so each is listed here, run in the same
+# non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
+# the four that read a mesh the image's amd64v3 gmsh made", says what is known.
+# Each is green when gmsh (libgmsh, python3-gmsh, OCCT) is swapped to its
+# baseline amd64 build with MEQ and MFEM unchanged (tools/ci/use-baseline-amd64.sh).
+
+MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: 4.03e-05 against 2.0e-09
+InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
+PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
+PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2

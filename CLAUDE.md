@@ -443,8 +443,13 @@ cached on the pins; MEQ in double on top, then **`ctest -LE long`** on every
 push and PR and the whole suite on pushes to `main`, nightly and on demand.
 **`long` is a measured label** (`tests/CMakeLists.txt`, ≥ 60 s in a whole
 suite run). **`tests/known-red.txt` lists double's reds** (those above, and
-`MirrorGeometry`'s throat rate, `TODO`), run in a non-blocking step; removing a name is how a fix is recorded, so a fix that
-turns one green removes it in the same commit. `tests/ci-excluded.txt` names
+`MirrorGeometry`'s throat rate, `TODO`), and in a labelled section the
+**runner-only reds**, green here and red on GitHub's x86-64-v3 image: each is a
+portability defect with a `TODO` entry. Both run in a non-blocking step; removing a name is how a fix is recorded, so a fix that
+turns one green removes it in the same commit. **MEQ's host C++ is built
+`-ffp-contract=off`** (`CMakeLists.txt`), and so is CI's MFEM: the
+bit-for-bit tests need every product rounded, and the image's `g++` targets
+FMA by default. `tests/ci-excluded.txt` names
 the tests a runner cannot feed (geq's regenerated answers). Single precision
 and the `cuda` arms are not run in CI.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:
