@@ -1,8 +1,10 @@
 #define BOOST_TEST_MODULE AxisAgreement
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 #include "mfem.hpp"
@@ -178,6 +180,75 @@ namespace
 		return -1;
 	}
 
+	/**
+	 * HOW FAR BELOW 1 ROUND-OFF ALONE CAN PUT Psi AT A LOCATED AXIS, from the
+	 * quantities that make it. In exact arithmetic a healthy field reads
+	 * Psi >= 1: psi_ax is the largest nodal value and the polynomial's peak is
+	 * at least that. What the guard computes is
+	 * Psi = ( psi_h( x_O ) - psi_bnd )/( psi_ax - psi_bnd ), and three things
+	 * can pull it below 1 that are not a spike:
+	 *
+	 *   * EVALUATING psi_h AT x_O. psi_h( x ) = sum_i phi_i( x ) psi_i over the
+	 *     element's n dofs. Each phi_i of a degree-p tensor Lagrange element is
+	 *     two 1D barycentric values and a product, each 1D value good to
+	 *     gamma_{5( p + 1 )} (Higham 2004, the first barycentric form), and the
+	 *     sum of n terms adds gamma_n: so the error is at most
+	 *     gamma_m sum_i | phi_i( x ) psi_i | with m = n + 10( p + 1 ) + 1. The
+	 *     sum of magnitudes is computed here, at the located point, rather
+	 *     than bounded by a Lebesgue constant.
+	 *   * WHERE x_O IS. The root is a zero of q_h only to its Newton residual
+	 *     | q |, and grad psi = R q, so it sits | dx | <= R | q |/lambda_min
+	 *     from the stationary point, where psi is lower by at most
+	 *     lambda_max | dx |^2/2 -- the eigenvalues of -Hess psi, which the
+	 *     caller knows in closed form.
+	 *   * THE QUOTIENT: one rounding on the difference and one on the division.
+	 *
+	 * u is the unit round-off of real_t, the format the field is carried in.
+	 * On this case's k = 2 paraboloid the allowance is 4.3e-15 in double,
+	 * where Psi reads 1 - 4.4e-16 (two ulps) against an MFEM whose shape
+	 * products contract into FMAs; in single the same derivation gives about
+	 * 2e-6, where Psi has read 1 - 1.5 eps. The smallest spike this case
+	 * plants reads Psi = 0.31, and a guard that read the polynomial 1e-12 low
+	 * is caught.
+	 */
+	double axisFluxAllowance( mfem::GridFunction const &potential,
+	                          meq::CriticalPoint const &axis, double psiBoundary,
+	                          double span, double lambdaMin, double lambdaMax )
+	{
+		mfem::FiniteElementSpace const *space = potential.FESpace();
+		mfem::ElementTransformation *transformation =
+			space->GetMesh()->GetElementTransformation( axis.element );
+		// Unprojected: a root may sit a little outside its element, and the
+		// sum below is the polynomial's own there (CLAUDE_MFEM.md, Traps).
+		mfem::InverseElementTransformation inverse( transformation );
+		inverse.SetSolverType( mfem::InverseElementTransformation::Newton );
+		mfem::Vector where( 2 );
+		where( 0 ) = static_cast<mfem::real_t>( axis.radius );
+		where( 1 ) = static_cast<mfem::real_t>( axis.z );
+		mfem::IntegrationPoint reference;
+		inverse.Transform( where, reference );
+
+		mfem::FiniteElement const *element = space->GetFE( axis.element );
+		mfem::Vector shape( element->GetDof() );
+		element->CalcShape( reference, shape );
+		mfem::Array<int> dofs;
+		space->GetElementDofs( axis.element, dofs );
+		mfem::Vector values;
+		potential.GetSubVector( dofs, values );
+		double magnitude = 0.0;
+		for ( int i = 0; i < shape.Size(); ++i )
+			magnitude += std::abs( static_cast<double>( shape( i ) )*values( i ) );
+
+		double const u = 0.5*static_cast<double>(
+			std::numeric_limits<mfem::real_t>::epsilon() );
+		int const m = element->GetDof() + 10*( element->GetOrder() + 1 ) + 1;
+		double const gamma = m*u/( 1.0 - m*u );
+		double const step = axis.radius*axis.fluxResidual/lambdaMin;
+		double const numerator = gamma*magnitude + 0.5*lambdaMax*step*step
+		                         + u*( std::abs( axis.psi ) + std::abs( psiBoundary ) );
+		return numerator/std::abs( span ) + u;
+	}
+
 	void report( char const *what, meq::AxisAgreement const &found )
 	{
 		std::printf( "    %-22s psi_ax = %12.6e at ( %7.4f, %7.4f )\n",
@@ -267,18 +338,31 @@ BOOST_AUTO_TEST_CASE( aSpikedNodalValueIsNotAMagneticAxis )
 		"the guard fires on a field whose largest nodal value IS its axis: Psi "
 		"read " << healthy.normalisedFlux << ". A guard that refuses a healthy "
 		"run is worse than none." );
-	// FROM ABOVE, TO ROUND-OFF. Psi = ( psi_ax - psi )/( psi_ax - psi_bnd ) is
-	// a quotient of differences, so in single it reads 0.99999982 -- 1.5 eps
-	// below one -- where in double the inequality holds to the bit. A field
-	// whose largest nodal value is NOT its axis reads well under 1, which is
-	// what this guards. exactAgreementFloor() is exactly zero in double, so
-	// the strict >= 1.0 is what still runs there. M-220.
-	BOOST_TEST( healthy.normalisedFlux
-	            >= 1.0 - meq::tests::exactAgreementFloor( 1.0 ),
-		"Psi at the axis read " << healthy.normalisedFlux << ", below 1. psi_ax "
-		"is the largest NODAL value and the peak of a polynomial over a closed "
-		"element is at least its largest nodal value, so a healthy field reaches "
-		"1 from above." );
+	// FROM ABOVE, TO ROUND-OFF. A field whose largest nodal value is NOT its
+	// axis reads well under 1 -- the spikes below read 0.31 and 0.034 -- and
+	// that is what this guards; how far under 1 round-off alone can put a
+	// healthy one is axisFluxAllowance()'s derivation, from the evaluation at
+	// the located point, the root's residual and the quotient. It is not
+	// exactly 1: in single Psi reads 1.5 eps below one, and in double 2 ulps
+	// below where MFEM contracts its shape products into FMAs. M-220.
+	double const curvature = 2.0*peak;
+	double const allowance = axisFluxAllowance(
+		potential, healthy.axis, healthy.psiBoundary,
+		healthy.psiAxis - healthy.psiBoundary,
+		curvature/std::max( halfR*halfR, halfZ*halfZ ),
+		curvature/std::min( halfR*halfR, halfZ*halfZ ) );
+	std::printf( "    healthy Psi - 1 = %.3e against a round-off allowance of %.3e\n",
+	             healthy.normalisedFlux - 1.0, allowance );
+	BOOST_TEST( healthy.normalisedFlux >= 1.0 - allowance,
+		"Psi at the axis read " << healthy.normalisedFlux << ", below 1 by more "
+		"than the round-off allowance " << allowance << ". psi_ax is the largest "
+		"NODAL value and the peak of a polynomial over a closed element is at "
+		"least its largest nodal value, so a healthy field reaches 1 from above." );
+	// AND THE ALLOWANCE IS ROUND-OFF, NOT A TOLERANCE: under a thousandth of
+	// the guard's own, checkAxis()'s default, so it cannot pass a field the
+	// guard would refuse.
+	double const guardTolerance = 0.10;
+	BOOST_TEST( allowance < 1.0e-3*guardTolerance );
 
 	/*
 	 * THE DEFECT, PLANTED: one dof of one element far from the axis raised to a

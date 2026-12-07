@@ -1,0 +1,17 @@
+# The tests CI's full build does not run, because a GitHub-hosted runner cannot
+# have what they read. One ctest name per line, the reason after `#`. This is
+# not a list of failures: each of these passes where its inputs exist, and is
+# run by a developer's local suite. tools/ci/ctest-regex.sh turns this file
+# into a ctest regex.
+#
+# geq's answers are regenerated from ../geq and ../freegs4e into runs/, never
+# committed (tools/geq-benchmark/README.md), and a runner has neither.
+
+GeqSourceComparison        # compares meq::Source against geq's point sets
+VacuumMirror               # compares the vacuum field against geq's own
+RotatingMirrorResolution   # compares the rotating mirror against geq's answer at geq's resolution
+RotatingMirrorRoute        # its held-start and outer-loop cases start from geq's rotating answer
+RotatingMirrorAnisotropic  # compares against geq's anisotropic answer
+RotatingMirrorAnisotropicMidplane  # starts from geq's rotating answer
+RotatingMirrorMidplane     # meqAgreesWithGeqInTheMidplaneGauge reads geq's rotating answer; red on the image's gmsh too (TODO, Runner-only reds)
+RotatingMirrorBorder       # four of its cases start from geq's rotating answer; red on the image's gmsh too (TODO, Runner-only reds)

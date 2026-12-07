@@ -6269,8 +6269,8 @@ done, `MEQ_TEST_DEVICE=cuda` fails 5 rows while the debug backend passes:
 | one failing row | `3037906131.2962995` | `3037906131.2962999` |
 
 **nvcc contracts `total += a*b` into an FMA**, which rounds ONCE where a separate
-multiply and add round twice. MEQ's host build carries no `-march`, so baseline
-x86-64 has no FMA and rounds twice. `-fmad=false` on that one translation unit
+multiply and add round twice. MEQ's host C++ is built `-ffp-contract=off`, so
+it rounds twice on any target. `-fmad=false` on that one translation unit
 closes it, and **both backends then pass**: bit-identical on `debug` and on the
 RTX 2070 SUPER.
 

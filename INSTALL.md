@@ -19,11 +19,13 @@ mkdir meq && cd meq                       # the project directory
 git clone https://github.com/ianabel/mfem-meq-integration.git mfem/src
 make -C mfem/src config PREFIX=$PWD/mfem/install \
      MFEM_USE_SUITESPARSE=YES SUITESPARSE_DIR=/path/to/suitesparse \
-     MFEM_USE_LAPACK=YES MFEM_USE_EXCEPTIONS=YES MFEM_USE_OPENMP=YES MFEM_THREAD_SAFE=YES
+     MFEM_USE_LAPACK=YES MFEM_USE_EXCEPTIONS=YES MFEM_USE_OPENMP=YES MFEM_THREAD_SAFE=YES \
+     CXXFLAGS="-O3 -ffp-contract=off"
 make -C mfem/src -j4 && make -C mfem/src install
 # (MFEM's own INSTALL documents SUITESPARSE_DIR and the other library paths;
 #  MFEM_USE_MKL_PARDISO=YES may replace SuiteSparse. Add MFEM_USE_SUNDIALS for
-#  the Picard globalisations, and CXXFLAGS="-O3 -fPIC" for the Python module.)
+#  the Picard globalisations, and -fPIC to CXXFLAGS for the Python module.
+#  -ffp-contract=off is a build requirement: "Building MFEM" says why.)
 
 # MEQ
 git clone --recursive https://github.com/ianabel/meq.git source
@@ -137,6 +139,7 @@ The options MEQ reads, and what each buys:
 | `MFEM_USE_CUDA`, `MFEM_USE_CUDSS` | for the device path | Three things, not one: the `cuDSS` trace solver; MFEM's batched element and face kernels, reached through `[solver] AssemblyMode`, `LocalFactorMode` and `TraceAssemblyMode`, which **are** the device route; and MEQ's own device translation units, which CMake hands to `nvcc` at the architecture it reads out of `config.mk`. Without CUDA those compile to host stubs and the build is host-only and correct. |
 | `MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE` | optional, **both or neither** | Threaded element assembly, which MEQ exposes as an opt-in. It *aborts* rather than falling back if only one is set. |
 | `MFEM_USE_MPI` | **no** | MEQ is serial. Detected only so that a parallel MFEM fails intelligibly. |
+| `-ffp-contract=off` in `CXXFLAGS` (`CMAKE_CXX_FLAGS` under CMake) | **required** | Not an MFEM option but a compiler flag, and a build requirement: MFEM must round every product, as MEQ's host C++ does (MEQ adds the flag to its own build). Some of MEQ's tests hold a MEQ route to MFEM's to the bit, and a compiler whose target has FMA — `-march=native`, or one that defaults to x86-64-v3, such as Ubuntu's amd64v3 `g++` — contracts `a*b + c` in MFEM differently from MEQ. See *Running the tests* for which tests. On a target without FMA the flag changes no bit. |
 
 MEQ reads all of these out of MFEM's own `share/mfem/config.mk` rather than
 probing, and prints what it found at configure time. It accepts either layout an
@@ -210,6 +213,12 @@ MFEM rather than found separately.
 cd builds/double && ctest --output-on-failure
 ```
 
+**MFEM built without floating-point contraction is a build requirement**
+(*Building MFEM*). `FaceQuadratureTableTests` holds MEQ's face quadrature
+tables to MFEM's own to the bit, which needs MFEM to round every product as
+MEQ's host C++ does; against an MFEM that contracts, it fails in the last bit.
+An MFEM built for baseline x86-64 rounds every product already.
+
 The tests run in their build tree and write nothing into `source/`; they read
 the source tree's files through the path CMake compiles into them. Nothing needs
 to be set in the environment: the test registration puts `MKL_NUM_THREADS=1` on
@@ -244,12 +253,17 @@ it left out.
 cmake -S source -B builds/nomfem -DMFEM_DIR=/nonexistent
 ```
 
-This is not a convenience: it is what continuous integration builds. The
-workflow's full job, which would build against the published MFEM snapshot, is
-disabled, so **read a green CI badge as evidence about the configuration and
-profile layers and about nothing else**: the HDG assembly, Newton, the extension
-technique, the estimator and every convergence claim are exercised only by a
-local build.
+Continuous integration builds it this way, so that the half a user without MFEM
+compiles is compiled as they compile it. CI also builds the whole of MEQ, in
+double, against the published MFEM snapshot at the commit pinned in
+`tools/ci/dependencies.env`, with MKL PARDISO and SuiteSparse
+(`tools/ci/build-dependencies.sh` is the recipe, and a worked example of
+building MFEM for MEQ from public sources). Every push and pull request runs the
+fast tier, `ctest -LE long`; pushes to `main` and a nightly run take the full
+suite. `tests/known-red.txt` lists the tests that are red because of a known
+defect, which CI reports without blocking on, and `tests/ci-excluded.txt` the
+few that read geq's regenerated answers, which a runner cannot have. Single
+precision and the CUDA device arms are tested only by a local build.
 
 ## Where the MFEM build lives
 

@@ -5509,3 +5509,253 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+
+// ---------------------------------------------------------------------------
+// REFUSALS A USER CAN REACH, EACH AT THE KEY TO EDIT. Every refusal sits
+// beside a control that parses, so one that fired for another reason shows
+// as its control failing, not as a pass.
+// ---------------------------------------------------------------------------
+
+namespace
+{
+	/// @a text with @a from replaced by @a to; @a from must occur exactly once.
+	std::string with( std::string text, std::string const & from, std::string const & to )
+	{
+		std::size_t const at = text.find( from );
+		BOOST_TEST_REQUIRE( at != std::string::npos, "no '" << from << "' to replace" );
+		BOOST_TEST_REQUIRE( text.find( from, at + 1 ) == std::string::npos, "'" << from << "' twice" );
+		return text.replace( at, from.size(), to );
+	}
+
+	/// A normalised mhd source on minimal()'s mesh; the profile files are not
+	/// opened by the parse.
+	std::string normalisedMhd( std::string const & head, std::string const & tail = "" )
+	{
+		return withSource( "[source]\nType = \"mhd\"\nPPrimeFile = \"profiles/pprime.dat\"\n"
+		                   "GGPrimeFile = \"profiles/ggprime.dat\"\nNormalised = true\nPsiAxis = 0.1\n"
+		                   + head + tail );
+	}
+
+	/// A half-disc generator block on a Solov'ev source, @a extra in the block.
+	std::string generated( std::string const & extra )
+	{
+		return "[mesh]\nFile = \"m.msh\"\n\n[mesh.generate]\nTool = \"halfdisc\"\n"
+		       "Radius = 3.4\nSize = 0.4\n" + extra +
+		       "\n[discretisation]\nPolynomialDegree = 2\n\n[source]\nType = \"soloviev\"\nA = -0.52\n";
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( refusals_at_their_keys )
+
+/// The document's shape: a required table missing, a table written as a
+/// value, an integer too wide for the int it lands in.
+BOOST_AUTO_TEST_CASE( the_documents_tables_and_integers_are_checked )
+{
+	BOOST_TEST( refusedKey( minimal() ).empty() );
+
+	std::string const noMesh = with( minimal(), "[mesh]\nRMin = 0.2\nRMax = 1.8\nZMin = -1.6\nZMax = 1.6\n", "" );
+	BOOST_TEST( refusedKey( noMesh ) == "mesh" );
+	BOOST_TEST( refusalMessage( noMesh ).find( "required table [mesh] is missing" ) != std::string::npos,
+	            refusalMessage( noMesh ) );
+
+	// A bare key belongs to the table above it, so the value goes first.
+	std::string const scalarTable = "discretisation = 2\n"
+	                                + with( minimal(), "[discretisation]\nPolynomialDegree = 2\n", "" );
+	BOOST_TEST( refusedKey( scalarTable ) == "discretisation" );
+	BOOST_TEST( refusalMessage( scalarTable ).find( "must be a table" ) != std::string::npos,
+	            refusalMessage( scalarTable ) );
+
+	std::string const wide = with( minimal(), "PolynomialDegree = 2", "PolynomialDegree = 4294967298" );
+	BOOST_TEST( refusedKey( wide ) == "discretisation.PolynomialDegree" );
+	BOOST_TEST( refusalMessage( wide ).find( "out of range" ) != std::string::npos, refusalMessage( wide ) );
+}
+
+/// [source] ExcludeAttributes: positive element attributes, as an array, on a
+/// normalised source only -- elsewhere there is no plasma support to take
+/// elements out of.
+BOOST_AUTO_TEST_CASE( exclude_attributes_are_positive_and_normalised_only )
+{
+	{
+		Configuration const c = parse( normalisedMhd( "ExcludeAttributes = [ 30, 31 ]\n" ) );
+		BOOST_TEST( ( c.getSource().excludeAttributes == std::vector< int >{ 30, 31 } ) );
+	}
+	BOOST_TEST( refusedKey( normalisedMhd( "ExcludeAttributes = 30\n" ) ) == "source.ExcludeAttributes" );
+	BOOST_TEST( refusedKey( normalisedMhd( "ExcludeAttributes = [ 30, 0 ]\n" ) ) == "source.ExcludeAttributes[1]" );
+	BOOST_TEST( refusedKey( with( normalisedMhd( "ExcludeAttributes = [ 30 ]\n" ), "Normalised = true\nPsiAxis = 0.1\n",
+	                              "" ) ) == "source.ExcludeAttributes" );
+}
+
+/// A profile's scale must be finite, its file non-empty, and a prescribed
+/// plasma current finite.
+BOOST_AUTO_TEST_CASE( profile_keys_are_refused_at_their_own_key )
+{
+	BOOST_TEST( refusedKey( rotating( "Omega = 1.0\n" ) ).empty() );
+	BOOST_TEST( refusedKey( rotating( "Omega = 1.0\nOmegaScale = inf\n" ) ) == "source.OmegaScale" );
+	BOOST_TEST( refusedKey( rotating( "Omega = 1.0\nOmegaScale = nan\n" ) ) == "source.OmegaScale" );
+	BOOST_TEST( refusedKey( rotating( "OmegaFile = \"\"\n" ) ) == "source.OmegaFile" );
+
+	BOOST_TEST( refusedKey( normalisedMhd( "PlasmaCurrent = 1.0e6\n" ) ).empty() );
+	BOOST_TEST( refusedKey( normalisedMhd( "PlasmaCurrent = inf\n" ) ) == "source.PlasmaCurrent" );
+}
+
+BOOST_AUTO_TEST_CASE( a_misspelt_boundary_type_is_refused )
+{
+	std::string const zero = minimal() + "\n[boundary]\nType = \"zero\"\n";
+	BOOST_TEST( refusedKey( zero ).empty() );
+	std::string const misspelt = with( zero, "Type = \"zero\"", "Type = \"dirichlet\"" );
+	BOOST_TEST( refusedKey( misspelt ) == "boundary.Type" );
+	BOOST_TEST( refusalMessage( misspelt ).find( "\"exact\"" ) != std::string::npos,
+	            "the refusal lists what is accepted" );
+}
+
+/// [boundary.limiter] is a prescribed point OR the meshed limiter surface's
+/// attribute, which is positive.
+BOOST_AUTO_TEST_CASE( a_limiter_is_a_point_or_a_surface )
+{
+	std::string const surface = normalisedMhd( "", "\n[boundary]\nType = \"zero\"\n\n[boundary.limiter]\n"
+	                                               "SurfaceAttribute = 20\n" );
+	{
+		Configuration const c = parse( surface );
+		BOOST_TEST( c.getBoundary().limiter.given );
+		BOOST_TEST( c.getBoundary().limiter.surfaceAttribute == 20 );
+	}
+	BOOST_TEST( refusedKey( with( surface, "SurfaceAttribute = 20", "SurfaceAttribute = 0" ) )
+	            == "boundary.limiter.SurfaceAttribute" );
+	BOOST_TEST( refusedKey( with( surface, "SurfaceAttribute = 20", "SurfaceAttribute = 20\nR = 1.0\nZ = 0.0" ) )
+	            == "boundary.limiter.SurfaceAttribute" );
+}
+
+/// [solver] keys that would be read and do nothing, or describe no solve.
+BOOST_AUTO_TEST_CASE( solver_keys_are_refused_at_their_own_key )
+{
+	BOOST_TEST( refusedKey( minimal() + "\n[solver]\nNewtonRelativeTolerance = 1.0e-10\n" ).empty() );
+	BOOST_TEST( refusedKey( minimal() + "\n[solver]\nNewtonRelativeTolerance = 0.0\n" )
+	            == "solver.NewtonRelativeTolerance" );
+	BOOST_TEST( refusedKey( minimal() + "\n[solver]\nXPointMeritWeight = 1.0\n" ) == "solver.XPointMeritWeight" );
+}
+
+/// [output]'s grid: at least two nodes each way, and a finite extent.
+BOOST_AUTO_TEST_CASE( the_output_grid_is_checked )
+{
+	std::string const grid = minimal() + "\n[output]\nGridNR = 5\nGridNZ = 5\nGridRMin = 0.3\nGridRMax = 1.5\n";
+	{
+		Configuration const c = parse( grid );
+		BOOST_TEST( c.getOutput().gridRMin == 0.3 );
+		BOOST_TEST( c.getOutput().gridRMax == 1.5 );
+	}
+	BOOST_TEST( refusedKey( with( grid, "GridNZ = 5", "GridNZ = 1" ) ) == "output.GridNZ" );
+	BOOST_TEST( refusedKey( with( grid, "GridRMin = 0.3", "GridRMin = nan" ) ) == "output.GridRMin" );
+	BOOST_TEST( refusedKey( with( grid, "GridRMax = 1.5", "GridRMax = inf" ) ) == "output.GridRMax" );
+}
+
+/// [initialguess]: the conductors' guess needs conductors, the grid
+/// function's a file, the bump a positive width.
+BOOST_AUTO_TEST_CASE( an_initial_guess_has_what_it_is_built_from )
+{
+	std::string const coil = "\n[[coils]]\nName = \"PF\"\nCentreR = 1.6\nCentreZ = 0.8\n"
+	                         "HalfWidth = 0.1\nHalfHeight = 0.05\nCurrent = 1.0e5\n";
+	std::string const conductors = "\n[initialguess]\nType = \"conductors\"\n";
+	{
+		Configuration const c = parse( minimal() + conductors + coil );
+		BOOST_TEST( ( c.getInitialGuess().type == meq::InitialGuessType::Conductors ) );
+	}
+	BOOST_TEST( refusedKey( minimal() + conductors ) == "initialguess.Type" );
+	BOOST_TEST( refusedKey( minimal() + "\n[initialguess]\nType = \"gridfunction\"\n" ) == "initialguess.File" );
+
+	std::string const bump = minimal() + "\n[initialguess]\nType = \"bump\"\nCentreR = 1.0\nRadiusR = 0.3\n";
+	BOOST_TEST( refusedKey( bump ).empty() );
+	BOOST_TEST( refusedKey( with( bump, "RadiusR = 0.3", "RadiusR = 0.0" ) ) == "initialguess.RadiusR" );
+	BOOST_TEST( refusedKey( with( bump, "RadiusR = 0.3", "RadiusR = 0.3\nRadiusZ = -0.1" ) ) == "initialguess.RadiusR" );
+}
+
+BOOST_AUTO_TEST_CASE( adaptivity_keys_are_refused_at_their_own_key )
+{
+	std::string const adaptive = minimal() + "\n[adaptivity]\nEnabled = true\nMaxIterations = 3\nTargetError = 1.0e-4\n";
+	BOOST_TEST( refusedKey( adaptive ).empty() );
+	BOOST_TEST( refusedKey( with( adaptive, "MaxIterations = 3", "MaxIterations = 0" ) ) == "adaptivity.MaxIterations" );
+	BOOST_TEST( refusedKey( with( adaptive, "TargetError = 1.0e-4", "TargetError = 0.0" ) ) == "adaptivity.TargetError" );
+}
+
+/// [conductors]: what is read only of subtracted conductors is refused on
+/// meshed ones, and a filament size is positive.
+BOOST_AUTO_TEST_CASE( conductor_keys_need_the_model_that_reads_them )
+{
+	std::string const coil = "\n[[coils]]\nName = \"PF\"\nCentreR = 1.6\nCentreZ = 0.8\n"
+	                         "HalfWidth = 0.1\nHalfHeight = 0.05\nCurrent = 1.0e5\n";
+	std::string const filament = minimal() + "\n[conductors]\nModel = \"filament\"\nFilamentSize = 0.05\n" + coil;
+	{
+		Configuration const c = parse( filament );
+		BOOST_TEST( c.getConductors().filamentSize == 0.05 );
+	}
+	BOOST_TEST( refusedKey( with( filament, "FilamentSize = 0.05", "FilamentSize = -0.05" ) )
+	            == "conductors.FilamentSize" );
+	BOOST_TEST( refusedKey( with( filament, "Model = \"filament\"\nFilamentSize = 0.05",
+	                              "Model = \"meshed\"\nInterpolatedFlux = true" ) ) == "conductors.InterpolatedFlux" );
+	BOOST_TEST( refusedKey( with( filament, "Model = \"filament\"\nFilamentSize = 0.05",
+	                              "Model = \"meshed\"\nCacheFile = \"psi_c.nc\"" ) ) == "conductors.CacheFile" );
+}
+
+/// [mesh] and [mesh.generate]: lengths that are not geometry.
+BOOST_AUTO_TEST_CASE( mesh_lengths_are_checked )
+{
+	BOOST_TEST( refusedKey( with( minimal(), "RMin = 0.2", "RMin = -0.2" ) ) == "mesh.RMin" );
+	BOOST_TEST( refusedKey( with( minimal(), "ZMax = 1.6", "ZMax = 1.6\nRefinementLevels = -1" ) )
+	            == "mesh.RefinementLevels" );
+
+	BOOST_TEST( refusedKey( generated( "CoilSize = 0.05\n" ) ).empty() );
+	BOOST_TEST( refusedKey( generated( "CoilSize = -0.05\n" ) ) == "mesh.generate.CoilSize" );
+
+	// The vessel: an array of alternating R and Z, at least three points, R >= 0.
+	std::string const vessel = "Vessel = [ 0.5, -1.0, 2.0, -1.0, 2.0, 1.0, 0.5, 1.0 ]\n";
+	{
+		Configuration const c = parse( generated( vessel ) );
+		BOOST_TEST( c.getMesh().generate.vessel.size() == 8u );
+	}
+	BOOST_TEST( refusedKey( generated( "Vessel = 0.5\n" ) ) == "mesh.generate.Vessel" );
+	BOOST_TEST( refusedKey( generated( "Vessel = [ 0.5, -1.0, 2.0, -1.0, 2.0 ]\n" ) ) == "mesh.generate.Vessel" );
+	BOOST_TEST( refusedKey( generated( "Vessel = [ 0.5, -1.0, 2.0, -1.0 ]\n" ) ) == "mesh.generate.Vessel" );
+	BOOST_TEST( refusedKey( generated( "Vessel = [ -0.5, -1.0, 2.0, -1.0, 2.0, 1.0 ]\n" ) ) == "mesh.generate.Vessel" );
+}
+
+/// The typed accessors refuse the wrong type rather than reading a variant
+/// that is not there, and the permeability is the source's own.
+BOOST_AUTO_TEST_CASE( a_source_is_read_as_the_type_it_is )
+{
+	Configuration const soloviev = parse( minimal() );
+	BOOST_CHECK_EXCEPTION( soloviev.getSource().getRotating(), ConfigError,
+	                       []( ConfigError const & e ) { return e.getKey() == "source.Type"; } );
+
+	Configuration const spun = parse( rotating( "Mu0 = 2.5\n" ) );
+	BOOST_TEST( spun.getSource().permeability() == 2.5 );
+	BOOST_TEST( spun.getSource().getRotating().mu0 == 2.5 );
+}
+
+/*
+ * INPUT PATHS ARE RELATIVE TO THE FILE THAT NAMES THEM. A text parsed with a
+ * directory reads its relative inputs from there and leaves an absolute one
+ * alone; the document route, parsed once and configured from, is the same
+ * answer; and without a directory nothing is resolved.
+ */
+BOOST_AUTO_TEST_CASE( input_paths_are_resolved_against_the_directory_given )
+{
+	std::string const text = with( normalisedMhd( "" ), "GGPrimeFile = \"profiles/ggprime.dat\"",
+	                               "GGPrimeFile = \"/abs/ggprime.dat\"" )
+	                         + "\n[initialguess]\nType = \"gridfunction\"\nFile = \"guess.nc\"\n";
+	std::string const directory = "/data/run";
+
+	Configuration const resolved = Configuration::fromString( text, "a.toml", directory );
+	BOOST_TEST( resolved.getSource().getMHD().pPrimeFile == "/data/run/profiles/pprime.dat" );
+	BOOST_TEST( resolved.getSource().getMHD().ggPrimeFile == "/abs/ggprime.dat" );
+	BOOST_TEST( resolved.getInitialGuess().file == "/data/run/guess.nc" );
+
+	Configuration const viaDocument = Configuration::fromDocument(
+		Configuration::documentFromString( text, "a.toml" ), "a.toml", directory );
+	BOOST_TEST( viaDocument.getSource().getMHD().pPrimeFile == resolved.getSource().getMHD().pPrimeFile );
+	BOOST_TEST( viaDocument.getSource().getMHD().ggPrimeFile == resolved.getSource().getMHD().ggPrimeFile );
+	BOOST_TEST( viaDocument.getInitialGuess().file == resolved.getInitialGuess().file );
+
+	Configuration const unresolved = Configuration::fromString( text, "a.toml", "" );
+	BOOST_TEST( unresolved.getSource().getMHD().pPrimeFile == "profiles/pprime.dat" );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

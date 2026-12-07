@@ -428,23 +428,40 @@ cmake --build builds/coverage -j6 && (cd builds/coverage && ctest)
 cd source && gcovr --root . ../builds/coverage --filter 'src/meq/' --print-summary
 ```
 
-`MEQ_ENABLE_COVERAGE` is an option and not a build type so that `-O0` is chosen
-rather than inherited. **A debug build revives no assertion**: `MFEM_ASSERT` is
+`MEQ_ENABLE_COVERAGE` is an option and not a build type so that its
+optimisation is chosen rather than inherited, and it is **`-Og`**: `-O0`'s
+wall time varies about 1.7× from one GitHub runner to the next, and
+`InverseBandFamilyTests` alone takes 5268 s there. **A debug build revives no assertion**: `MFEM_ASSERT` is
 gated on `MFEM_DEBUG`, which the install sets `NO`, and MEQ has no `assert()`
 (`CLAUDE_MFEM.md`). `gcovr` is not installed here — use a venv, with
 `--merge-mode-functions=separate`, from `source/`.
 
-**CI DOES NOT BUILD THE SOLVER.** `find_package(MFEM)` is not `REQUIRED` and CI
-builds the MFEM-free half: its unit suites, the `naming` tests and a 90% `gcovr` line
-gate. **A green CI badge is evidence about the configuration and profile layers
-and nothing else.** The `full` job is `if: false`; the MFEM it needs is public
-(`ianabel/mfem-meq-integration`, below), so enabling it is a runner-time question.
+**CI builds MEQ twice** (`.github/workflows/ci.yml`, whose header says what
+each job runs). Without MFEM: the MFEM-free half, its unit suites, the `naming`
+tests and a 90% `gcovr` line gate. Against MFEM: the snapshot at the commit
+pinned in **`tools/ci/dependencies.env`** (with MKL, SUNDIALS and gslib),
+built by `tools/ci/build-dependencies.sh` with `builds/double`'s options and
+cached on the pins; MEQ in double on top, then **`ctest -LE long`** on every
+push and PR and the whole suite on pushes to `main`, nightly and on demand.
+**`long` is a measured label** (`tests/CMakeLists.txt`, ≥ 60 s in a whole
+suite run). **`tests/known-red.txt` lists double's reds** (those above, and
+`MirrorGeometry`'s throat rate, `TODO`), and in a labelled section the
+**runner-only reds**, green here and red on GitHub's x86-64-v3 image: each is a
+portability defect with a `TODO` entry. Both run in a non-blocking step; removing a name is how a fix is recorded, so a fix that
+turns one green removes it in the same commit. **MEQ's host C++ is built
+`-ffp-contract=off`** (`CMakeLists.txt`), and **an MFEM built
+`-ffp-contract=off` is a build requirement** (`INSTALL.md`, *Building MFEM*),
+so CI's is: the bit-for-bit tests need every product rounded on both sides of
+a MEQ-to-MFEM comparison (`FaceQuadratureTableTests`), and the image's `g++`
+targets FMA by default. `tests/ci-excluded.txt` names
+the tests a runner cannot feed (geq's regenerated answers). Single precision
+and the `cuda` arms are not run in CI.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:
 `MfemFreeIncludes` preprocesses each of its files with its own compile command
 and fails on the first MFEM header reached, naming the include chain. It cannot
 see a definition the half calls living in a file it does not build — `Digest`
-is split out of `ConductorStore` for that reason, since CI has no netcdf-cxx4
-either — so a change to the split is checked by configuring with
+is split out of `ConductorStore` for that reason, since CI's MFEM-free job
+has no netcdf-cxx4 either — so a change to the split is checked by configuring with
 `-DMFEM_DIR=/nonexistent` and `PKG_CONFIG_LIBDIR=/nonexistent` and building.
 
 **No coverage percentage is quoted, deliberately.** `gcovr` counts comment-heavy
