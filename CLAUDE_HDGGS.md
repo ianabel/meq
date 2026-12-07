@@ -1329,6 +1329,19 @@ three are in the suite: the finite-difference check on the assembled Jacobian
 order, and the McCarthy rung, whose affine source must finish in exactly one
 step.
 
+**A run sees it too: the bordered solve reports its LINEAR TAIL**
+(`GradShafranovSolver::linearTail()`, `meq::linearTail()`): the full Newton
+steps at its end whose observed order is at most 1.5 — `quadraticTail()`'s
+line — with the step that ends the solve and a round-off floor skipped. The
+driver warns on stderr where the tail took more steps than a quadratic one
+from its first step would, and writes `newton_linear_tail`; the Python
+snapshot carries `linear_tail`. A **crawl** is the other stall, a step the
+line search damps below 1/64 (`longestCrawl()`), and neither sees the other:
+GF1's first Solve at `Tau = 5` ends in fifteen whole steps at 0.21 a step
+with no crawl. Nothing refuses a solve on either; whether a linear tail
+should is the user's call. `BorderDiagnostics` holds a halved `∂F/∂ψ` to a
+linear tail and the exact Jacobian to none.
+
 ### Why MEQ's Newton struggles where other Newton solvers do not
 
 **THREE OF THE FOUR "STIFF" SOURCES ARE MERELY UNDER-RESOLVED.** Raw Newton,

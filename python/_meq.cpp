@@ -1474,6 +1474,11 @@ class Lines(dict):
 		.def_property_readonly( "longest_crawl", []( Snapshot const &s ) { return s.held->longestCrawl; },
 		      "The longest run of Newton steps damped below 1/64 among the solves "
 		      "that produced this state: zero where the Newton never crawled." )
+		.def_property_readonly( "linear_tail", []( Snapshot const &s ) { return s.held->linearTail; },
+		      "The full Newton steps at the end of the solve that produced this "
+		      "state that converged no faster than linearly, order 1.5 or less "
+		      "(meq::linearTail()): zero for a quadratic tail. The crawl longest_crawl "
+		      "cannot see, since no step is damped. Reported, never refused." )
 		.def_property_readonly( "delivered_contents", []( Snapshot const &s )
 		      {
 		          py::dict out;

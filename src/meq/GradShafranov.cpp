@@ -8723,6 +8723,11 @@ namespace
 		return longestCrawlValue;
 	}
 
+	LinearTail const &GradShafranovSolver::linearTail() const
+	{
+		return linearTailValue;
+	}
+
 	void GradShafranovSolver::setTraceSolverStatistics( bool on )
 	{
 		traceSolverStatisticsValue = on;
@@ -29277,6 +29282,14 @@ namespace
 
 		longestCrawlValue = longestCrawl;
 		newtonStoppedAtRoundOffValue = converged && stoppedAtRoundOff;
+		{
+			// Step i, iterate i to i + 1, is borderStepHistory[ i ]'s.
+			std::vector<bool> full( newtonResidualHistory.size() > 0 ? newtonResidualHistory.size() - 1 : 0, false );
+			for ( std::size_t i = 0; i < full.size() && i < borderStepHistory.size(); ++i )
+				full[ i ] = borderStepHistory[ i ].damping == 1.0
+				            && borderStepHistory[ i ].linearisation == FieldLinearisation::Newton;
+			linearTailValue = ::meq::linearTail( newtonResidualHistory, full, newtonStoppedAtRoundOffValue );
+		}
 		/*
 		 * AN ELEMENT ONE LABEL CUTS INTO MORE THAN ONE ARC WHERE THE LOOP
 		 * STOPPED WITHOUT CONVERGING is refused, at the labels just restored
@@ -29479,6 +29492,7 @@ namespace
 	void GradShafranovSolver::solveBody()
 	{
 		longestCrawlValue = 0;
+		linearTailValue = LinearTail{};
 		newtonTargetValue = 0.0;
 		newtonStoppedAtRoundOffValue = false;
 		// IV-3's unknowns are border unknowns, and only the bordered path has a

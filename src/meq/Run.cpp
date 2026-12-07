@@ -1483,6 +1483,8 @@ struct meq::Run::Impl
 	int sweepsRun = 0;
 	bool supportSettled = false;
 	int answerCrawl = 0;
+	// The answer's solve's linear tail: GradShafranovSolver::linearTail().
+	meq::LinearTail answerLinearTail;
 	bool firstFreezeTaken = false;
 	double firstFreezeAxis = 0.0;
 	double firstFreezeBoundary = 0.0;
@@ -1562,6 +1564,7 @@ namespace
 		std::unique_ptr<meq::GradShafranovSolver> solver;
 		decltype( Impl::history ) history;
 		int answerCrawl = 0;
+		meq::LinearTail answerLinearTail;
 		decltype( Impl::axisCheck ) axisCheck{};
 		bool axisChecked = false;
 		bool axisRefused = false;
@@ -1640,6 +1643,7 @@ namespace
 			swap( solver, impl.solver );
 			swap( history, impl.history );
 			swap( answerCrawl, impl.answerCrawl );
+			swap( answerLinearTail, impl.answerLinearTail );
 			swap( axisCheck, impl.axisCheck );
 			swap( axisChecked, impl.axisChecked );
 			swap( axisRefused, impl.axisRefused );
@@ -1928,6 +1932,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->densitySignChanges = densitySignReport;
 	out->newtonIterations = solver->newtonIterations();
 	out->longestCrawl = answerCrawl;
+	out->linearTail = answerLinearTail.steps;
 	return out;
 }
 
@@ -4495,6 +4500,7 @@ int meq::Run::Impl::setUp()
 	// first attempt's, or the retry's once it starts -- for the report and
 	// the .nc. GradShafranovSolver::longestCrawl() says why it is reported.
 	answerCrawl = 0;
+	answerLinearTail = meq::LinearTail{};
 
 	/*
 	 * THE EDGE THE FIRST ATTEMPT STARTED FROM, so the retry can start there too.
@@ -6649,6 +6655,7 @@ int meq::Run::Impl::solve()
 			else
 				solver->solve();
 			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
+			answerLinearTail = solver->linearTail();
 		};
 
 		/// The support loop, or the single solve it degenerates to at zero
@@ -6930,6 +6937,7 @@ int meq::Run::Impl::solve()
 			// The last rung: nothing stands behind it, so a crawl runs on.
 			solver->setStallLimit( 0 );
 			answerCrawl = 0;
+			answerLinearTail = meq::LinearTail{};
 			if ( firstFreezeTaken )
 				normalised->freezePlasmaEdge( firstFreezeAxis, firstFreezeBoundary );
 
@@ -6945,6 +6953,7 @@ int meq::Run::Impl::solve()
 			}
 			solver->solve();
 			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
+			answerLinearTail = solver->linearTail();
 			if ( cap > 0.0 )
 				std::printf( "     the cap rejected %ld line-search trials\n",
 				             solver->xPointCapRejections() );
@@ -7146,6 +7155,7 @@ int meq::Run::Impl::solve()
 
 			firstFreezeTaken = false;
 			answerCrawl = 0;
+			answerLinearTail = meq::LinearTail{};
 			runSolveWithSupportLoop( false );
 
 			/*
@@ -8281,6 +8291,26 @@ int meq::Run::Impl::solve()
 			std::printf( "     the bordered Newton's longest crawl below 1/64 of the "
 			             "Newton step: %d step%s\n",
 			             answerCrawl, answerCrawl == 1 ? "" : "s" );
+		// AND THE STALL NO DAMPING SHOWS: whole steps at a constant
+		// contraction (GradShafranovSolver::linearTail()). Reported, not
+		// refused, where it cost steps over a quadratic tail.
+		if ( answerLinearTail.costsSteps() )
+		{
+			std::fflush( stdout );
+			std::fprintf( stderr,
+				"MEQ: warning: the bordered Newton converged LINEARLY at the end: %d full steps\n"
+				"     from residual %d to %d at %.3e a step, none faster than order %.1f, where a\n"
+				"     quadratic tail from the same first step takes %d. Whole steps converging\n"
+				"     linearly mean the Jacobian is not the residual's derivative there, or the\n"
+				"     residual is not differentiable in the state; the answer stands, but the\n"
+				"     run is a defect report.\n",
+				answerLinearTail.steps, answerLinearTail.first, answerLinearTail.last,
+				answerLinearTail.contraction, meq::linearOrderCeiling, answerLinearTail.quadraticSteps );
+		}
+		else if ( answerLinearTail.steps > 0 )
+			std::printf( "     the bordered Newton's linear tail: %d full step%s, which a quadratic "
+			             "one would take too\n",
+			             answerLinearTail.steps, answerLinearTail.steps == 1 ? "" : "s" );
 
 		/*
 		 * A READ PAST A PROFILE TABLE IS ANSWERED, NOT REFUSED: a table is
@@ -11762,7 +11792,10 @@ int meq::Run::Impl::write()
 			writer.attribute( "plasma_support_settled", supportSettled ? 1 : 0 );
 		}
 		if ( normalised )
+		{
 			writer.attribute( "newton_longest_crawl", answerCrawl );
+			writer.attribute( "newton_linear_tail", answerLinearTail.steps );
+		}
 
 		// A reader is entitled to know which nodes are the solution and which
 		// are a continuation of it past Gamma_h. Zero on the fitted path.

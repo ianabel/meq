@@ -256,16 +256,10 @@ the user to choose.
   following is not needed. The ladder above is the same class: a quantity
   in the residual that is discontinuous in the state. MaNTA runs with
   Tau 5 meanwhile.
-
-  FOUND ON THE WAY, defects with no design question:
-  - meq.manta's continue_to retries the same target after a refusal (a
-    success doubles step to 1 with 0.5 left, the refusal halves it to
-    exactly what is left): every failed stage to 1.0 runs twice. Fix:
-    step = min( step, 1.0 - reached )/2.
-  - localiseBorderStep samples the faces at 2k + 2 where the face
-    integrators use 2k, so it reports tau switches at the wrong points.
-  - longest_crawl stays 0 through a 15-step linear tail: the crawl
-    detector does not flag linear convergence.
+  OPEN, the user to choose: whether meq.manta's continuation refuses a
+  stage whose solve ends in a linear tail (Snapshot.linear_tail,
+  GradShafranovSolver::linearTail(); 15 steps on GF1 at Tau 5), as it
+  refuses one that crawls. It is reported and warned, never refused.
 
 ================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the

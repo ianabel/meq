@@ -355,6 +355,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
+	src/meq/NewtonTail.cpp
 	src/meq/Output.cpp
 	src/meq/PlasmaComponent.cpp
 	src/meq/PointLocator.cpp

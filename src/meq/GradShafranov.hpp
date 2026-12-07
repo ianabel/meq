@@ -27,6 +27,7 @@
 #include "ExteriorDtN.hpp"
 #include "FaceQuadratureTable.hpp"
 #include "Materials.hpp"
+#include "NewtonTail.hpp"
 #include "PlasmaComponent.hpp"
 #include "PointLocator.hpp"
 #include "QuadratureTable.hpp"
@@ -5619,6 +5620,24 @@ namespace meq
 			 */
 			int longestCrawl() const;
 
+			/**
+			 * THE LINEAR TAIL OF THE LAST BORDERED solve(): the full Newton
+			 * steps at its end that converged no faster than linearly
+			 * (meq::linearTail(), which defines it, on newtonResiduals() and
+			 * borderSteps()' dampings and linearisations). Empty on every
+			 * other path.
+			 *
+			 * longestCrawl()'s companion, for the stall it cannot see: a tail
+			 * of whole steps at a constant contraction is never damped, so
+			 * reads no crawl, and converges. It is a defect report all the
+			 * same -- near a root an exact Newton on a differentiable residual
+			 * is quadratic -- and nothing acts on it: a caller that would
+			 * refuse such a solve reads it. The driver warns where the tail
+			 * cost steps (LinearTail::costsSteps()), prints it and writes it
+			 * to the `.nc` as `newton_linear_tail`.
+			 */
+			LinearTail const &linearTail() const;
+
 			/// localiseBorderStep()'s figure for one element.
 			struct LocalisedElement
 			{
@@ -9968,6 +9987,8 @@ namespace meq
 			int stallStepsValue = 0;
 			/// longestCrawl().
 			int longestCrawlValue = 0;
+			/// linearTail().
+			LinearTail linearTailValue;
 
 			/// assemblePlasmaCurrent()'s host loop, the signed sum or, where
 			/// @a absolute, the sum of each point's magnitude.

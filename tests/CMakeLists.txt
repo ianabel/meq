@@ -49,6 +49,7 @@ set(MEQ_UNIT_TESTS
 	InverseBandTests
 	InverseBandFamilyTests
 	MaterialsTests
+	NewtonTailTests
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests
@@ -306,7 +307,8 @@ set(MEQ_CONVERGENCE_TESTS
 	# perfect.
 	BorderAssembly
 	# What the bordered Newton reports of its own steps: the localisation's
-	# face points against the face integrators'.
+	# face points against the face integrators', and the linear tail of a
+	# wrong Jacobian that the crawl detector cannot see.
 	BorderDiagnostics
 	# [solver] UpDownSymmetry: the dof-for-dof projection onto fields even in z,
 	# which exists so a DOUBLE NULL need not be told which of its two saddles to
