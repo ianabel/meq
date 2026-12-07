@@ -120,7 +120,7 @@ against [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-int
 branch `main`: the whole tree as one commit, with no MFEM history, its
 `PROVENANCE.md` naming the `meq-integration` commit and the merged branches.
 It is at `3baf38a`, `meq-integration` `c5b6412d6a` (the installs' `2d1226cfd2`
-less the `Darcy*` alias header), and CI (`ci/full-build`, PR #1) pins it in
+less the `Darcy*` alias header), and CI pins it in
 `tools/ci/dependencies.env`. Re-publishing it after a refresh is
 `tools/device-timing/mirror.sh`, and `INSTALL.md`
 points users at it. The local branch itself is still never pushed.
