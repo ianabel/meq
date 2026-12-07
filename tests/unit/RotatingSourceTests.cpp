@@ -3389,3 +3389,402 @@ BOOST_AUTO_TEST_CASE( theSourcesOwnProfilesReadAllThreeLevelsAsTheirSeparateCall
 	BOOST_TEST( mismatches == 0u );
 }
 
+
+/*
+ * UNDER A meq::ContinuousCurvature -- the scope a reaction-following tau
+ * reads c = ( 1/R ) dF/dpsi in -- dF/dpsi IS CONTINUOUS ACROSS EVERY KNOT,
+ * and every derivative of it the solver assembles is that continuous
+ * dF/dpsi's own (MEASUREMENTS.md M-634). On tables that are not
+ * polynomials of degree two, so their curvature jumps at each knot: both
+ * closures, the fixed radius and the midplane gauge -- a C^1 table crossing,
+ * whose own curvature jumps too, and the bordered gauge's C^2 crossing
+ * through knots -- unnormalised and normalised with a current scale.
+ */
+BOOST_AUTO_TEST_SUITE( continuous_reaction )
+
+namespace
+{
+	using dfdpsi_derivatives::LadderTally;
+	using dfdpsi_derivatives::entryOf;
+
+	/// sampled() on the table's knots 0, 0.2, ..., 1: a wave on top, so
+	/// the Hermite cubic's curvature jumps at every knot.
+	std::vector<std::shared_ptr<meq::SplineProfile const>> wavyTables( std::size_t species )
+	{
+		std::vector<std::shared_ptr<meq::SplineProfile const>> tables;
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			double const t0 = 0.5 + 0.1*s, phase = static_cast<double>( s );
+			tables.push_back( sampled( [ = ]( double x ) { return t0*( 1.0 + 0.3*x*x + 0.05*std::sin( 5.0*x + phase ) ); },
+			                           [ = ]( double x ) { return t0*( 0.6*x + 0.25*std::cos( 5.0*x + phase ) ); } ) );
+		}
+		for ( std::size_t s = 0; s + 1 < species; ++s )
+		{
+			double const n0 = 0.1/( 1.0 + s ), n1 = 1.0 - 0.3*s, phase = static_cast<double>( s );
+			tables.push_back( sampled(
+				[ = ]( double x ) { return n0*( 1.0 + n1*x + 0.2*x*x + 0.05*std::cos( 4.0*x + phase ) ); },
+				[ = ]( double x ) { return n0*( n1 + 0.4*x - 0.2*std::sin( 4.0*x + phase ) ); } ) );
+		}
+		tables.push_back( sampled( []( double x ) { return 1.2*( 1.0 + 0.2*x + 0.04*std::sin( 6.0*x ) ); },
+		                           []( double x ) { return 1.2*( 0.2 + 0.24*std::cos( 6.0*x ) ); } ) );
+		tables.push_back( sampled( []( double x ) { return 0.05*( 1.0 - 0.3*x ); },
+		                           []( double ) { return -0.015; } ) );
+		return tables;
+	}
+
+	/// A midplane crossing that is a C^1 table, its curvature jumping at
+	/// the same knots.
+	std::shared_ptr<meq::Profile const> wavyCrossing()
+	{
+		return sampled( []( double x ) { return crossing( x ) + 0.01*std::sin( 7.0*x ); },
+		                []( double x ) { return crossingPrime( x ) + 0.07*std::cos( 7.0*x ); } );
+	}
+
+	std::vector<double> const crossingKnots{ 1.5, 1.42, 1.3, 1.16, 1.05, 0.98 };
+
+	enum class Crossing { None, Table, Knots };
+
+	struct ReactionCase
+	{
+		std::string name;
+		std::size_t species = 2;
+		meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::ClosedForm;
+		Crossing crossing = Crossing::None;
+		bool normalised = false;
+	};
+
+	std::vector<ReactionCase> reactionCases()
+	{
+		std::vector<ReactionCase> out;
+		for ( ClosureCase const &c : closureCases )
+			for ( Crossing crossing : { Crossing::None, Crossing::Table, Crossing::Knots } )
+				for ( bool normalised : { false, true } )
+				{
+					ReactionCase one;
+					one.name = std::string( c.name )
+					           + ( crossing == Crossing::None ? ", fixed radius"
+					               : crossing == Crossing::Table ? ", midplane on a C^1 table"
+					                                             : ", midplane through knots" )
+					           + ( normalised ? ", normalised" : "" );
+					one.species = c.species;
+					one.closure = c.closure;
+					one.crossing = crossing;
+					one.normalised = normalised;
+					out.push_back( one );
+				}
+		return out;
+	}
+
+	/// The case's source on @a tables, its crossing through @a knots where
+	/// it is the bordered gauge's; @a axis and @a boundary its labels where
+	/// normalised (then the table argument is ( psi - boundary )/span).
+	struct Built
+	{
+		std::shared_ptr<meq::Source> source;
+		meq::NormalisedSource *normalised = nullptr;
+		double boundary = 0.0, span = 1.0;
+	};
+
+	Built build( ReactionCase const &c, std::vector<std::shared_ptr<meq::SplineProfile const>> const &tables,
+	             std::vector<double> const &knots = crossingKnots, double axis = 0.4, double boundary = -0.05 )
+	{
+		auto const profiles = asProfiles( tables );
+		auto const gauge = c.crossing == Crossing::None ? meq::RotatingSource::Gauge::FixedRadius
+		                                                : meq::RotatingSource::Gauge::Midplane;
+		double const reference = c.crossing == Crossing::None ? 1.0 : 0.0;
+		std::shared_ptr<meq::Profile const> crossingTable;
+		if ( c.crossing == Crossing::Table )
+			crossingTable = wavyCrossing();
+		else if ( c.crossing == Crossing::Knots )
+			crossingTable = meq::crossingThroughKnots(
+				std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots.size() ), knots );
+		Built out;
+		if ( c.normalised )
+		{
+			auto source = std::make_shared<meq::NormalisedRotatingSource>(
+				tableSpecies( profiles, c.species ), profiles[ 2*c.species - 1 ], profiles[ 2*c.species ],
+				reference, axis, 1.0, c.closure, gauge );
+			source->setNormalisation( axis, boundary );
+			source->setCurrentScale( 1.7 );
+			source->setPlasmaSupport( true );
+			if ( crossingTable )
+				source->setMidplaneCrossing( crossingTable );
+			out.normalised = source.get();
+			out.boundary = boundary;
+			out.span = axis - boundary;
+			out.source = source;
+		}
+		else
+		{
+			auto source = std::make_shared<meq::RotatingSource>( tableSpecies( profiles, c.species ),
+				profiles[ 2*c.species - 1 ], profiles[ 2*c.species ], reference, 1.0, c.closure, gauge );
+			if ( crossingTable )
+				source->setMidplaneCrossing( crossingTable );
+			out.source = source;
+		}
+		return out;
+	}
+
+	/// dF/dpsi and d2F/dpsi2 under the scope, the inside forms where the
+	/// source is normalised -- what reactionAtCut() reads.
+	struct Reaction
+	{
+		double value = 0.0, slope = 0.0, insideValue = 0.0, insideSlope = 0.0;
+	};
+
+	Reaction continuousReaction( Built const &b, double radius, double psi )
+	{
+		meq::ContinuousCurvature const scope;
+		Reaction out;
+		out.value = b.source->dFdPsi( radius, 0.0, psi );
+		BOOST_TEST_REQUIRE( b.source->d2FdPsi2( radius, 0.0, psi, out.slope ) );
+		if ( b.normalised )
+		{
+			out.insideValue = b.normalised->dFdPsiInsidePlasma( radius, 0.0, psi );
+			BOOST_TEST_REQUIRE( b.normalised->d2FdPsi2InsidePlasma( radius, 0.0, psi, out.insideSlope ) );
+		}
+		return out;
+	}
+
+	std::vector<double> const interiorKnots{ 0.2, 0.4, 0.6, 0.8 };
+	/// sampled()'s five intervals on [ 0, 1 ].
+	double const intervalsPerUnit = 5.0;
+	std::vector<double> const reactionRadii{ 0.7, 1.3, 1.9 };
+
+	/*
+	 * THE LADDERS' SCALE IN AN ENTRY OR A KNOT'S W, four: the entries and
+	 * W are order one, and at one the coarse rung's truncation falls under
+	 * the closure's rounding of a few ulps per evaluation (miss/spread read
+	 * 1.06 on a column of 1e-13) -- dfdpsi_derivatives' ladderScale, for the
+	 * same reason.
+	 */
+	double const entryScale = 4.0;
+}
+
+/*
+ * CONTINUOUS ACROSS EVERY KNOT UNDER THE SCOPE, AND NOT WITHOUT IT. Either
+ * side of each interior knot by d (a millionth of the span): the scoped
+ * dF/dpsi -- and the inside form the cut rule reads -- moves by no more than
+ * twice what its one-sided slopes carry it, 2 d ( |S_-| + |S_+| ), and the
+ * closure's rounding; the control, the same reads outside the scope, jumps
+ * by more than that bound at every knot, so the check can see a jump.
+ */
+BOOST_AUTO_TEST_CASE( theReactionIsContinuousAcrossEveryKnotUnderTheScope )
+{
+	double const eps = std::numeric_limits<double>::epsilon();
+	for ( ReactionCase const &c : reactionCases() )
+	{
+		Built const b = build( c, wavyTables( c.species ) );
+		double const d = 1.0e-6*b.span;
+		double worst = 0.0, control = std::numeric_limits<double>::infinity();
+		for ( double radius : reactionRadii )
+			for ( double x : interiorKnots )
+			{
+				double const psi = b.boundary + x*b.span;
+				Reaction const below = continuousReaction( b, radius, psi - d );
+				Reaction const above = continuousReaction( b, radius, psi + d );
+				auto check = [ & ]( double lo, double hi, double slopeLo, double slopeHi, char const *what )
+				{
+					double const bound = 2.0*d*( std::abs( slopeLo ) + std::abs( slopeHi ) )
+					                     + 1024.0*eps*( std::abs( lo ) + std::abs( hi ) );
+					worst = std::max( worst, std::abs( hi - lo )/bound );
+					BOOST_TEST( std::abs( hi - lo ) <= bound, c.name << ": " << what << " at R = " << radius
+					            << ", the knot " << x << " moves by " << std::abs( hi - lo ) << " across 2 d, "
+					            "against " << bound );
+					return bound;
+				};
+				double const bound = check( below.value, above.value, below.slope, above.slope, "dF/dpsi" );
+				if ( b.normalised )
+					check( below.insideValue, above.insideValue, below.insideSlope, above.insideSlope,
+					       "dF/dpsi from inside" );
+				double const jump = std::abs( b.source->dFdPsi( radius, 0.0, psi + d )
+				                              - b.source->dFdPsi( radius, 0.0, psi - d ) );
+				control = std::min( control, jump/bound );
+				BOOST_TEST( jump > bound, c.name << ": outside the scope dF/dpsi at R = " << radius << ", the knot "
+				            << x << " moves by " << jump << ", under the bound " << bound << ": the check could not "
+				            "see a jump there" );
+			}
+		std::printf( "    %-56s step/bound %.2e; unscoped jump/bound >= %.2e\n", c.name.c_str(), worst, control );
+	}
+	std::fflush( stdout );
+}
+
+/*
+ * d2F/dpsi2 UNDER THE SCOPE IS THE SCOPED dF/dpsi's SLOPE, as EvalGrad()'s
+ * d tau/d psi must be the slope of the tau Eval() reads: against a ladder in
+ * psi at the midpoints between knots, the inside forms too.
+ */
+BOOST_AUTO_TEST_CASE( theScopedSecondDerivativeIsTheScopedReactionsSlope )
+{
+	for ( ReactionCase const &c : reactionCases() )
+	{
+		Built const b = build( c, wavyTables( c.species ) );
+		double worst = 0.0;
+		for ( double radius : reactionRadii )
+			for ( double x : { 0.1, 0.3, 0.5, 0.7, 0.9 } )
+			{
+				double const psi = b.boundary + x*b.span;
+				Reaction const at = continuousReaction( b, radius, psi );
+				for ( bool inside : { false, true } )
+				{
+					if ( inside && !b.normalised )
+						continue;
+					meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( inside ? at.insideSlope : at.slope,
+						[ & ]( double d )
+						{
+							Reaction const moved = continuousReaction( b, radius, psi + d );
+							return inside ? moved.insideValue : moved.value;
+						}, b.span );
+					worst = std::max( worst, r.spread > 0.0 ? r.miss/r.spread : r.miss );
+					BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d2F/dpsi2 " << ( inside ? "from inside " : "" )
+					                     << "under the scope at R = " << radius << ", psi = " << psi << " is "
+					                     << r.miss << " from the ladder against its spread " << r.spread );
+				}
+			}
+		std::printf( "    %-56s d2F/dpsi2 worst miss/spread %.2e\n", c.name.c_str(), worst );
+	}
+	std::fflush( stdout );
+}
+
+/*
+ * THE COLUMNS THE FACE TERM READS ARE THE SCOPED dF/dpsi's DERIVATIVES:
+ * tableDerivativesOfDFdPsi() under the scope against a ladder of the scoped
+ * dF/dpsi in each table entry, the table moved and the source rebuilt on it;
+ * normalisationDerivativesOfDFdPsi() against a ladder in each label, off the
+ * knots, where moving a label moves psi_N across a kink; and the
+ * bordered gauge's crossingDerivativesOfDFdPsi(), composed as the solver
+ * composes knot k's column, against a ladder in that knot's W = R_0^2/2. On
+ * a knot, and inside an interval near one.
+ */
+BOOST_AUTO_TEST_CASE( theScopedColumnsAreTheScopedReactionsDerivatives )
+{
+	for ( ReactionCase const &c : reactionCases() )
+	{
+		auto const tables = wavyTables( c.species );
+		Built const b = build( c, tables );
+		std::vector<meq::SplineProfile const *> handed;
+		for ( auto const &table : tables )
+			handed.push_back( table.get() );
+		LadderTally entries, labels, knots;
+		for ( double radius : { 0.7, 1.9 } )
+			for ( double x : { 0.4, 0.43, 0.93 } )
+			{
+				double const psi = b.boundary + x*b.span;
+				std::vector<meq::TableDerivative> slope;
+				{
+					meq::ContinuousCurvature const scope;
+					BOOST_TEST_REQUIRE( b.source->tableDerivativesOfDFdPsi( radius, 0.0, psi, handed, slope ) );
+				}
+				for ( std::size_t t = 0; t < tables.size(); ++t )
+					for ( std::size_t e = 0; e < tables[ t ]->entryCount(); ++e )
+					{
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( entryOf( slope, t, e ),
+							[ & ]( double d )
+							{
+								auto moved = tables;
+								std::vector<double> shifted = tables[ t ]->entries();
+								shifted[ e ] += d;
+								moved[ t ] = tables[ t ]->withEntries( shifted );
+								return continuousReaction( build( c, moved ), radius, psi ).value;
+							}, entryScale );
+						entries.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": table " << t << " entry " << e
+						                     << " at R = " << radius << ", x = " << x << ": the scoped column is "
+						                     << r.miss << " from the ladder against its spread " << r.spread );
+					}
+				// The labels move psi_N at fixed psi, and the scoped dF/dpsi has
+				// a kink at a knot, so their ladder is off the knots.
+				bool const onKnot = std::abs( x*intervalsPerUnit - std::round( x*intervalsPerUnit ) ) < 1.0e-12;
+				if ( b.normalised && !onKnot )
+				{
+					double dAxis = 0.0, dBoundary = 0.0;
+					{
+						meq::ContinuousCurvature const scope;
+						BOOST_TEST_REQUIRE( b.normalised->normalisationDerivativesOfDFdPsi( radius, 0.0, psi, dAxis,
+						                                                                     dBoundary ) );
+					}
+					for ( bool axis : { true, false } )
+					{
+						meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( axis ? dAxis : dBoundary,
+							[ & ]( double d )
+							{
+								Built const moved = build( c, tables, crossingKnots, 0.4 + ( axis ? d : 0.0 ),
+								                           -0.05 + ( axis ? 0.0 : d ) );
+								return continuousReaction( moved, radius, psi ).value;
+							}, b.span );
+						labels.add( r );
+						BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": d( dF/dpsi )/d"
+						                     << ( axis ? "psi_ax" : "psi_bnd" ) << " under the scope at R = " << radius
+						                     << ", x = " << x << " is " << r.miss << " from the ladder against its "
+						                     "spread " << r.spread );
+					}
+				}
+				if ( c.crossing != Crossing::Knots )
+					continue;
+				double dW = 0.0, dWPrime = 0.0, dWDouble = 0.0;
+				{
+					meq::ContinuousCurvature const scope;
+					if ( b.normalised )
+						BOOST_TEST_REQUIRE( b.normalised->crossingDerivativesOfDFdPsi( radius, 0.0, psi, dW, dWPrime,
+						                                                               dWDouble ) );
+					else
+						static_cast<meq::RotatingSource const &>( *b.source ).crossingDerivativesOfDFdPsi(
+							radius, psi, dW, dWPrime, dWDouble );
+				}
+				meq::CardinalSpline const basis( 0.0, 1.0, crossingKnots.size() );
+				std::vector<double> phi( crossingKnots.size() ), phiPrime( crossingKnots.size() ),
+				                    phiCurvature( crossingKnots.size() );
+				basis.basis( x, phi.data(), phiPrime.data(), phiCurvature.data() );
+				for ( std::size_t k = 0; k < crossingKnots.size(); ++k )
+				{
+					// Knot k's column in W_k, composed as the solver composes it.
+					double const exact = dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDouble*phiCurvature[ k ];
+					meq::tests::SlopeMiss const r = meq::tests::slopeAgainstLadder( exact,
+						[ & ]( double d )
+						{
+							std::vector<double> moved = crossingKnots;
+							moved[ k ] = std::sqrt( moved[ k ]*moved[ k ] + 2.0*d );
+							return continuousReaction( build( c, tables, moved ), radius, psi ).value;
+						}, entryScale );
+					knots.add( r );
+					BOOST_CHECK_MESSAGE( r.miss <= r.spread, c.name << ": knot " << k << "'s scoped column at R = "
+					                     << radius << ", x = " << x << " is " << r.miss << " from the ladder against "
+					                     "its spread " << r.spread );
+				}
+			}
+		std::printf( "    %-56s entries %.2e, labels %.2e, crossing knots %.2e\n", c.name.c_str(), entries.worst,
+		             labels.worst, knots.worst );
+	}
+	std::fflush( stdout );
+}
+
+/*
+ * A SOURCE WHOSE dF/dpsi READS ITS TABLES THROUGH THEIR SLOPES ALONE IS NOT
+ * MOVED BY THE SCOPE: the MHD source's p' and g g' tables, to the bit -- so
+ * the device's FaceTau, which has no scope, still matches the host's.
+ */
+BOOST_AUTO_TEST_CASE( theScopeLeavesTheMhdReactionToTheBit )
+{
+	auto const tables = wavyTables( 2 );
+	meq::NormalisedMHDSource source( tables[ 0 ], tables[ 1 ], 0.4, 1.0 );
+	source.setNormalisation( 0.4, -0.05 );
+	source.setPlasmaSupport( true );
+	std::size_t points = 0, moved = 0;
+	for ( double radius : reactionRadii )
+		for ( double x = 0.0; x <= 1.0; x += 0.0173 )
+		{
+			double const psi = -0.05 + 0.45*x;
+			double plainSlope = 0.0, scopedSlope = 0.0;
+			double const plain = source.dFdPsi( radius, 0.0, psi );
+			BOOST_TEST_REQUIRE( source.d2FdPsi2( radius, 0.0, psi, plainSlope ) );
+			meq::ContinuousCurvature const scope;
+			double const scoped = source.dFdPsi( radius, 0.0, psi );
+			BOOST_TEST_REQUIRE( source.d2FdPsi2( radius, 0.0, psi, scopedSlope ) );
+			moved += ( plain != scoped || plainSlope != scopedSlope ) ? 1 : 0;
+			++points;
+		}
+	BOOST_TEST( points > 150u );
+	BOOST_TEST( moved == 0u );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

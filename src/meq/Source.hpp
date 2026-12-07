@@ -91,8 +91,10 @@ namespace meq
 	                             std::vector<TableDerivative> &out,
 	                             TableWeights &scratch );
 
-	/// The same with a third level, @a dFdCurvature, through
-	/// Profile::curvatureWeights(): what a source's dF/dpsi appends, since it
+	/// The same with a third level, @a dFdCurvature, through the weights of
+	/// the curvature dF/dpsi reads as a level (meq::curvatureLevelWeights():
+	/// Profile::curvatureWeights(), or under a meq::ContinuousCurvature the
+	/// continuous curvature's): what a source's dF/dpsi appends, since it
 	/// reads each profile through its curvature too
 	/// (Source::tableDerivativesOfDFdPsi()).
 	void appendTableDerivatives( Profile const &profile, double argument,
@@ -156,7 +158,9 @@ namespace meq
 			 * tau following c = ( 1/R ) dF/dpsi, so Newton's face term is
 			 * differentiated through it (GradShafranovSolver::
 			 * setTauFollowsReaction()). Zero outside the plasma, as dFdPsi()
-			 * is.
+			 * is. Read under a meq::ContinuousCurvature, as the tau reads
+			 * dFdPsi(), it is the exact derivative of the dFdPsi() read under
+			 * one -- and so are the *OfDFdPsi() families below.
 			 *
 			 * @return false for a source that cannot answer, which is the
 			 *         default; the solver then refuses, naming it, rather than

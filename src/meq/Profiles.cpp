@@ -1,6 +1,7 @@
 #include "Profiles.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <istream>
@@ -162,6 +163,68 @@ namespace meq
 				                        "(Source::tableDerivativesOfDFdPsi())" );
 	}
 
+	void Profile::continuousCurvature( double psi, double &curvature, double &slope ) const
+	{
+		curvature = doublePrime( psi );
+		slope = thirdPrime( psi );
+	}
+
+	void Profile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                          TableWeights &out ) const
+	{
+		curvatureWeights( psi, table, scale, out );
+	}
+
+	namespace
+	{
+		thread_local bool continuousCurvatureActive = false;
+	}
+
+	ContinuousCurvature::ContinuousCurvature()
+		: previous( continuousCurvatureActive )
+	{
+		continuousCurvatureActive = true;
+	}
+
+	ContinuousCurvature::~ContinuousCurvature()
+	{
+		continuousCurvatureActive = previous;
+	}
+
+	bool ContinuousCurvature::inForce()
+	{
+		return continuousCurvatureActive;
+	}
+
+	void curvatureLevel( Profile const &profile, double psi, double &curvature, double &slope )
+	{
+		if ( continuousCurvatureActive )
+		{
+			profile.continuousCurvature( psi, curvature, slope );
+			return;
+		}
+		curvature = profile.doublePrime( psi );
+		slope = profile.thirdPrime( psi );
+	}
+
+	double curvatureLevel( Profile const &profile, double psi )
+	{
+		if ( !continuousCurvatureActive )
+			return profile.doublePrime( psi );
+		double curvature = 0.0, slope = 0.0;
+		profile.continuousCurvature( psi, curvature, slope );
+		return curvature;
+	}
+
+	void curvatureLevelWeights( Profile const &profile, double psi, SplineProfile const &table, double scale,
+	                            TableWeights &out )
+	{
+		if ( continuousCurvatureActive )
+			profile.continuousCurvatureWeights( psi, table, scale, out );
+		else
+			profile.curvatureWeights( psi, table, scale, out );
+	}
+
 	ConstantProfile::ConstantProfile( double value )
 		: constantValue( value )
 	{
@@ -225,6 +288,19 @@ namespace meq
 	                                      TableWeights &out ) const
 	{
 		innerProfile->curvatureWeights( psi, table, scaleFactor*scale, out );
+	}
+
+	void ScaledProfile::continuousCurvature( double psi, double &curvature, double &slope ) const
+	{
+		innerProfile->continuousCurvature( psi, curvature, slope );
+		curvature *= scaleFactor;
+		slope *= scaleFactor;
+	}
+
+	void ScaledProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                TableWeights &out ) const
+	{
+		innerProfile->continuousCurvatureWeights( psi, table, scaleFactor*scale, out );
 	}
 
 	void ScaledProfile::tableWeights( double psi, SplineProfile const &table,
@@ -1091,6 +1167,148 @@ namespace meq
 			out.add( first + i, scale*( second[ i ] + d*third[ i ] ), 0.0 );
 	}
 
+	void EndPieceSplineProfile::continuousCurvature( double, double &, double & ) const
+	{
+		throw std::logic_error( "meq::EndPieceSplineProfile::continuousCurvature: no source reads an end-piece "
+		                        "table's curvature as a level of dF/dpsi, and SplineProfile's continuation past "
+		                        "the ends is not this profile's" );
+	}
+
+	void EndPieceSplineProfile::continuousCurvatureWeights( double, SplineProfile const &, double,
+	                                                        TableWeights & ) const
+	{
+		throw std::logic_error( "meq::EndPieceSplineProfile::continuousCurvatureWeights: no source reads an "
+		                        "end-piece table's curvature as a level of dF/dpsi" );
+	}
+
+	double SplineProfile::meetingCurvature( std::size_t knot ) const
+	{
+		// endPieceCurvature()'s one-sided curvatures: an end knot's from its
+		// one interval, an interior knot's the mean of its two.
+		std::size_t const n = numIntervals();
+		double second = 0.0, third = 0.0;
+		if ( knot == 0 )
+		{
+			endPieceCurvature( knotData[ 0 ], knotData[ 1 ], false, second, third );
+			return second;
+		}
+		if ( knot == n )
+		{
+			endPieceCurvature( knotData[ n - 1 ], knotData[ n ], true, second, third );
+			return second;
+		}
+		double left = 0.0, right = 0.0;
+		endPieceCurvature( knotData[ knot - 1 ], knotData[ knot ], true, left, third );
+		endPieceCurvature( knotData[ knot ], knotData[ knot + 1 ], false, right, third );
+		return 0.5*( left + right );
+	}
+
+	void SplineProfile::meetingCurvatureWeights( std::size_t knot, double scale, TableWeights &out ) const
+	{
+		// meetingCurvature()'s terms by entry: interval j's end curvature is
+		// linear in its four entries, 2j to 2j + 3 (endPieceCurvatureWeights()).
+		std::size_t const n = numIntervals();
+		auto add = [ & ]( std::size_t interval, bool atRight, double share )
+		{
+			double second[ 4 ], third[ 4 ];
+			endPieceCurvatureWeights( knotData[ interval + 1 ].psi - knotData[ interval ].psi, atRight, second,
+			                          third );
+			for ( std::size_t i = 0; i < 4; ++i )
+				out.add( 2*interval + i, share*second[ i ], 0.0 );
+		};
+		if ( knot == 0 )
+			add( 0, false, scale );
+		else if ( knot == n )
+			add( n - 1, true, scale );
+		else
+		{
+			add( knot - 1, true, 0.5*scale );
+			add( knot, false, 0.5*scale );
+		}
+	}
+
+	void SplineProfile::continuousCurvature( double psi, double &curvature, double &slope ) const
+	{
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		std::size_t const n = numIntervals();
+		curvature = 0.0;
+		slope = 0.0;
+		if ( psi < first.psi || psi > last.psi )
+		{
+			// Past an end: the end's meeting value carried linearly to zero
+			// across the continuation, zero beyond it.
+			bool const below = psi < first.psi;
+			double const d = below ? first.psi - psi : psi - last.psi;
+			if ( !( d < width ) )
+				return;
+			double const meeting = meetingCurvature( below ? 0 : n );
+			curvature = meeting*( 1.0 - d/width );
+			slope = below ? meeting/width : -meeting/width;
+			return;
+		}
+		std::size_t const i = findInterval( psi );
+		double const delta = knotData[ i + 1 ].psi - knotData[ i ].psi;
+		double const t = ( psi - knotData[ i ].psi )/delta;
+		double const lower = meetingCurvature( i );
+		double const upper = meetingCurvature( i + 1 );
+		curvature = ( 1.0 - t )*lower + t*upper;
+		slope = ( upper - lower )/delta;
+	}
+
+	void SplineProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                TableWeights &out ) const
+	{
+		if ( &table != this )
+			return;
+		/*
+		 * continuousCurvature()'s branches. The two meeting values of an
+		 * interval read at most four knots' eight entries between them, some
+		 * twice: they are summed here by entry and appended once each, so a
+		 * point costs out no more than eight entries.
+		 */
+		Knot const &first = knotData.front();
+		Knot const &last = knotData.back();
+		double const width = tableContinuationWidth*( last.psi - first.psi );
+		std::size_t const n = numIntervals();
+		TableWeights local;
+		if ( psi < first.psi || psi > last.psi )
+		{
+			bool const below = psi < first.psi;
+			double const d = below ? first.psi - psi : psi - last.psi;
+			if ( !( d < width ) )
+				return;
+			meetingCurvatureWeights( below ? 0 : n, scale*( 1.0 - d/width ), local );
+		}
+		else
+		{
+			std::size_t const i = findInterval( psi );
+			double const delta = knotData[ i + 1 ].psi - knotData[ i ].psi;
+			double const t = ( psi - knotData[ i ].psi )/delta;
+			meetingCurvatureWeights( i, scale*( 1.0 - t ), local );
+			meetingCurvatureWeights( i + 1, scale*t, local );
+		}
+		std::array<std::size_t, TableWeights::capacity> entry{};
+		std::array<double, TableWeights::capacity> weight{};
+		std::size_t distinct = 0;
+		for ( std::size_t w = 0; w < local.size(); ++w )
+		{
+			std::size_t at = 0;
+			while ( at < distinct && entry[ at ] != local[ w ].entry )
+				++at;
+			if ( at == distinct )
+			{
+				entry[ distinct ] = local[ w ].entry;
+				weight[ distinct ] = 0.0;
+				++distinct;
+			}
+			weight[ at ] += local[ w ].value;
+		}
+		for ( std::size_t at = 0; at < distinct; ++at )
+			out.add( entry[ at ], weight[ at ], 0.0 );
+	}
+
 	std::shared_ptr<SplineProfile const> EndPieceSplineProfile::withEntries(
 		std::vector<double> const &entries ) const
 	{
@@ -1492,6 +1710,23 @@ namespace meq
 		inPsi->curvatureWeights( labels->boundary + span*psi, table, factor*span*span*scale, out );
 	}
 
+	void FluxTableProfile::continuousCurvature( double psi, double &curvature, double &slope ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const scale = power == 1 ? span : 1.0;
+		inPsi->continuousCurvature( labels->boundary + span*psi, curvature, slope );
+		curvature *= scale*span*span;
+		slope *= scale*span*span*span;
+	}
+
+	void FluxTableProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                   TableWeights &out ) const
+	{
+		double const span = labels->axis - labels->boundary;
+		double const factor = power == 1 ? span : 1.0;
+		inPsi->continuousCurvatureWeights( labels->boundary + span*psi, table, factor*span*span*scale, out );
+	}
+
 	void FluxTableProfile::tableWeights( double psi, SplineProfile const &table,
 	                                     double valueScale, double slopeScale,
 	                                     TableWeights &out ) const
@@ -1564,6 +1799,37 @@ namespace meq
 		double const slope = inner->prime( psi );
 		outer->curvatureWeights( x, table, scale*slope*slope, out );
 		outer->tableWeights( x, table, 0.0, scale*inner->doublePrime( psi ), out );
+	}
+
+	void CompositeProfile::continuousCurvature( double psi, double &curvature, double &slope ) const
+	{
+		double const x = ( *inner )( psi );
+		double const innerSlope = inner->prime( psi );
+		double const innerCurvature = inner->doublePrime( psi );
+		double innerLevel = 0.0, innerLevelSlope = 0.0, outerLevel = 0.0, outerLevelSlope = 0.0;
+		inner->continuousCurvature( psi, innerLevel, innerLevelSlope );
+		outer->continuousCurvature( x, outerLevel, outerLevelSlope );
+		double const outerSlope = outer->prime( x );
+		curvature = outerLevel*innerSlope*innerSlope + outerSlope*innerLevel;
+		slope = outerLevelSlope*innerSlope*innerSlope*innerSlope + 2.0*outerLevel*innerSlope*innerCurvature
+		        + outer->doublePrime( x )*innerSlope*innerLevel + outerSlope*innerLevelSlope;
+	}
+
+	void CompositeProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                   TableWeights &out ) const
+	{
+		std::vector<SplineProfile const *> held;
+		inner->tables( held );
+		for ( SplineProfile const *one : held )
+			if ( one == &table )
+				throw std::logic_error( "meq::CompositeProfile::continuousCurvatureWeights: the table is the "
+				                        "inner map's, and outer( inner( x ) ) is not linear in it" );
+		double const x = ( *inner )( psi );
+		double const innerSlope = inner->prime( psi );
+		double innerLevel = 0.0, innerLevelSlope = 0.0;
+		inner->continuousCurvature( psi, innerLevel, innerLevelSlope );
+		outer->continuousCurvatureWeights( x, table, scale*innerSlope*innerSlope, out );
+		outer->tableWeights( x, table, 0.0, scale*innerLevel, out );
 	}
 
 	void CompositeProfile::tableWeights( double psi, SplineProfile const &table,

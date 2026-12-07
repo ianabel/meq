@@ -1529,11 +1529,13 @@ namespace meq
 			std::array<double, 3*maxSpecies> dN{};
 			std::array<double, 3> dOmega{};
 			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
+			// The curvature as dF/dpsi reads it: the continuous one under the
+			// face term's meq::ContinuousCurvature (curvatureLevel()).
 			for ( std::size_t b = 0; b < du.prefactors.size(); ++b )
 				out += dN[ 3*b ]*( *du.prefactors[ b ] )( x ) + dN[ 3*b + 1 ]*du.prefactors[ b ]->prime( x )
-				       + dN[ 3*b + 2 ]*du.prefactors[ b ]->doublePrime( x );
+				       + dN[ 3*b + 2 ]*curvatureLevel( *du.prefactors[ b ], x );
 			out += dOmega[ 0 ]*( *du.rotation )( x ) + dOmega[ 1 ]*du.rotation->prime( x )
-			       + dOmega[ 2 ]*du.rotation->doublePrime( x );
+			       + dOmega[ 2 ]*curvatureLevel( *du.rotation, x );
 			return out;
 		};
 	}

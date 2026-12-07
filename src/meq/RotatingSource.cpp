@@ -114,6 +114,26 @@ namespace
 					partData[ i ]->curvatureWeights( psi, table, weightData[ i ]*scale, out );
 			}
 
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override
+			{
+				curvature = 0.0;
+				slope = 0.0;
+				for ( std::size_t i = 0; i < partData.size(); ++i )
+				{
+					double c = 0.0, s = 0.0;
+					partData[ i ]->continuousCurvature( psi, c, s );
+					curvature += weightData[ i ]*c;
+					slope += weightData[ i ]*s;
+				}
+			}
+
+			void continuousCurvatureWeights( double psi, meq::SplineProfile const &table, double scale,
+			                                 meq::TableWeights &out ) const override
+			{
+				for ( std::size_t i = 0; i < partData.size(); ++i )
+					partData[ i ]->continuousCurvatureWeights( psi, table, weightData[ i ]*scale, out );
+			}
+
 			void tables( std::vector<meq::SplineProfile const *> &out ) const override
 			{
 				for ( auto const &part : partData )
@@ -563,14 +583,26 @@ namespace meq
 		// Every profile's three levels through one valueAndDerivatives()
 		// each: one interval search a table, each level the separate call's
 		// to the bit.
+		// Under a meq::ContinuousCurvature each curvature is then the
+		// profile's continuous one: the level dF/dpsi reads.
 		Samples<double> x{};
+		bool const continuous = ContinuousCurvature::inForce();
 		for ( std::size_t s = 0; s < speciesData.size(); ++s )
 		{
 			speciesData[ s ].temperature->valueAndDerivatives( psi, x.t[ s ], x.tPrime[ s ], x.tDoublePrime[ s ] );
 			speciesData[ s ].density->valueAndDerivatives( psi, x.n[ s ], x.nPrime[ s ], x.nDoublePrime[ s ] );
+			if ( continuous )
+			{
+				x.tDoublePrime[ s ] = curvatureLevel( *speciesData[ s ].temperature, psi );
+				x.nDoublePrime[ s ] = curvatureLevel( *speciesData[ s ].density, psi );
+			}
 		}
 		if ( omegaProfile )
+		{
 			omegaProfile->valueAndDerivatives( psi, x.w0, x.wPrime0, x.wDoublePrime0 );
+			if ( continuous )
+				x.wDoublePrime0 = curvatureLevel( *omegaProfile, psi );
+		}
 		return x;
 	}
 
@@ -1108,8 +1140,12 @@ namespace meq
 		if ( !midplaneTable )
 			throw std::logic_error( "meq::RotatingSource: Gauge::Midplane has no midplane crossing R_0( psi ) yet. GradShafranovSolver supplies it at every residual of the bordered solve, as the interpolant through its crossings' knots, so a midplane-gauged source is solved as a meq::NormalisedRotatingSource; elsewhere call setMidplaneCrossing() first" );
 
+		// Under a meq::ContinuousCurvature, h'' is a level dF/dpsi reads and
+		// takes R_0's continuous curvature (curvatureLevel()).
 		double r0 = 0.0, r0Prime = 0.0, r0DoublePrime = 0.0;
 		midplaneTable->valueAndDerivatives( psi, r0, r0Prime, r0DoublePrime );
+		if ( ContinuousCurvature::inForce() )
+			r0DoublePrime = curvatureLevel( *midplaneTable, psi );
 
 		value = ( radius*radius - r0*r0 )/2.0;
 		prime = -r0*r0Prime;
@@ -1628,9 +1664,18 @@ namespace meq
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 		// h'' = -( R_0'^2 + R_0 R_0'' ), so h''' = -( 3 R_0' R_0'' + R_0 R_0''' ).
+		// Under a meq::ContinuousCurvature h'' reads C, R_0's continuous
+		// curvature, as its level, and h''' = -( 2 R_0' R_0'' + R_0' C + R_0 C' ):
+		// R_0'^2's derivative still reads the table's own R_0''.
 		double const r0 = ( *midplaneTable )( psi );
 		double const r0Prime = midplaneTable->prime( psi );
 		double const r0DoublePrime = midplaneTable->doublePrime( psi );
+		if ( ContinuousCurvature::inForce() )
+		{
+			double level = 0.0, levelSlope = 0.0;
+			curvatureLevel( *midplaneTable, psi, level, levelSlope );
+			return -( 2.0*r0Prime*r0DoublePrime + r0Prime*level + r0*levelSlope );
+		}
 		double const r0Third = midplaneTable->thirdPrime( psi );
 		return -( 3.0*r0Prime*r0DoublePrime + r0*r0Third );
 	}
@@ -1722,34 +1767,68 @@ namespace meq
 		 * slope with its curvature, its curvature with its thirdPrime(), and
 		 * h, h', h'' with h', h'', h''' -- so the dual's tangent is
 		 * d( mu0 R^2 p'' )/dpsi by the chain rule through the same code.
+		 *
+		 * UNDER A meq::ContinuousCurvature the curvature level is the
+		 * profile's continuous curvature, seeded with that curvature's own
+		 * slope (curvatureLevel()), while a SLOPE is still seeded with the
+		 * profile's own curvature, its exact derivative -- and h' with the
+		 * table's own h'' -- so the tangent is the exact derivative of the
+		 * dF/dpsi read under the scope.
 		 */
 		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
 		auto seeded = []( double value, double slope )
 		{
 			return D( value, Eigen::Matrix<double, 1, 1>( slope ) );
 		};
+		bool const continuous = ContinuousCurvature::inForce();
+		// The slope's own derivative @a curvature, and the curvature level's.
+		auto tangents = [ & ]( Profile const &profile, double &curvature, double &levelSlope )
+		{
+			if ( !continuous )
+			{
+				levelSlope = profile.thirdPrime( psi );
+				return;
+			}
+			double level = 0.0;
+			curvatureLevel( profile, psi, level, levelSlope );
+			curvature = profile.doublePrime( psi );
+		};
 		Samples<double> const base = sampleAt( psi );
 		Samples<D> x;
 		for ( std::size_t s = 0; s < maxSpecies; ++s )
 		{
 			bool const live = s < speciesData.size();
-			double const tThird = live ? speciesData[ s ].temperature->thirdPrime( psi ) : 0.0;
-			double const nThird = live ? speciesData[ s ].density->thirdPrime( psi ) : 0.0;
+			double tCurvature = base.tDoublePrime[ s ], nCurvature = base.nDoublePrime[ s ];
+			double tThird = 0.0, nThird = 0.0;
+			if ( live )
+			{
+				tangents( *speciesData[ s ].temperature, tCurvature, tThird );
+				tangents( *speciesData[ s ].density, nCurvature, nThird );
+			}
 			x.t[ s ] = seeded( base.t[ s ], base.tPrime[ s ] );
-			x.tPrime[ s ] = seeded( base.tPrime[ s ], base.tDoublePrime[ s ] );
+			x.tPrime[ s ] = seeded( base.tPrime[ s ], tCurvature );
 			x.tDoublePrime[ s ] = seeded( base.tDoublePrime[ s ], tThird );
 			x.n[ s ] = seeded( base.n[ s ], base.nPrime[ s ] );
-			x.nPrime[ s ] = seeded( base.nPrime[ s ], base.nDoublePrime[ s ] );
+			x.nPrime[ s ] = seeded( base.nPrime[ s ], nCurvature );
 			x.nDoublePrime[ s ] = seeded( base.nDoublePrime[ s ], nThird );
 		}
-		double const wThird = omegaProfile ? omegaProfile->thirdPrime( psi ) : 0.0;
+		double wCurvature = base.wDoublePrime0, wThird = 0.0;
+		if ( omegaProfile )
+			tangents( *omegaProfile, wCurvature, wThird );
 		x.w0 = seeded( base.w0, base.wPrime0 );
-		x.wPrime0 = seeded( base.wPrime0, base.wDoublePrime0 );
+		x.wPrime0 = seeded( base.wPrime0, wCurvature );
 		x.wDoublePrime0 = seeded( base.wDoublePrime0, wThird );
 		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
 		halfDelta( radius, psi, h, hPrime, hDoublePrime );
 		double const hThird = halfDeltaThird( radius, psi );
-		D const reaction = dFdPsiDual( radius, psi, x, base, seeded( h, hPrime ), seeded( hPrime, hDoublePrime ),
+		// h' = -R_0 R_0', whose derivative reads the table's own R_0''.
+		double hCurvature = hDoublePrime;
+		if ( continuous && gaugeChoice != Gauge::FixedRadius )
+		{
+			double const r0Prime = midplaneTable->prime( psi );
+			hCurvature = -( r0Prime*r0Prime + ( *midplaneTable )( psi )*midplaneTable->doublePrime( psi ) );
+		}
+		D const reaction = dFdPsiDual( radius, psi, x, base, seeded( h, hPrime ), seeded( hPrime, hCurvature ),
 		                               seeded( hDoublePrime, hThird ), h );
 		out = reaction.derivatives()( 0 ) + ggPrimeProfile->doublePrime( psi );
 		return true;

@@ -5716,6 +5716,8 @@ namespace
 				{
 					if ( !source )
 						return 0.0;
+					// The motion reads dF/dpsi's derivatives as c does.
+					ContinuousCurvature const continuous;
 					double const floor = base.Eval( 0.0, 0.0, u, u, tr );
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
@@ -5733,11 +5735,19 @@ namespace
 					return out;
 				}
 
-				/// c at a point of @a element whose total (the side's psi plus
-				/// shiftAt()) is @a total: reactionAtCut() under the cut
-				/// rule's reading, reactionAtTotal() otherwise.
+				/*
+				 * c at a point of @a element whose total (the side's psi plus
+				 * shiftAt()) is @a total: reactionAtCut() under the cut
+				 * rule's reading, reactionAtTotal() otherwise -- under a
+				 * meq::ContinuousCurvature, so that c is continuous in the
+				 * state where dF/dpsi reads a profile's curvature: the tables'
+				 * own jumps at every knot, and the residual with it wherever
+				 * a face point crosses one (MEASUREMENTS.md M-634). F and its
+				 * Jacobian are read without it.
+				 */
 				double reactionAt( int element, double radius, double z, double total, double *dReaction ) const
 				{
+					ContinuousCurvature const continuous;
 					return cutReading() ? source->reactionAtCut( element, radius, z, total, dReaction )
 					                    : source->reactionAtTotal( element, radius, z, total, dReaction );
 				}
@@ -5752,7 +5762,7 @@ namespace
 						return false;
 					if ( cutReading() )
 						return source->cutAdmits( element, total );
-					return radius > 0.0 && source->reactionAtTotal( element, radius, z, total, nullptr ) != 0.0;
+					return radius > 0.0 && reactionAt( element, radius, z, total, nullptr ) != 0.0;
 				}
 
 			private:
@@ -16256,7 +16266,8 @@ namespace
 				reading.z = point( 1 );
 				reading.psi = u;
 				reading.total = u + following.shiftAt( tr );
-				reading.reaction = following.reactionAt( element, reading.radius, reading.z, reading.total, nullptr );
+				reading.reaction = following.reactionAt( element, reading.radius, reading.z, reading.total,
+				                                         &reading.reactionSlope );
 				reading.admitted = following.admits( element, reading.radius, reading.z, reading.total );
 				reading.following = following.followScale( tr, u, uhat ) > 0.0;
 				out.push_back( reading );
@@ -18783,7 +18794,13 @@ namespace
 					tr.Transform( eip, point );
 					double const radius = point( 0 ), z = point( 1 );
 					double const total = u + following.shiftAt( tr );
-					if ( !derivative( radius, z, total, slope.data() ) )
+					// d c/d p_j, as c is read (ReactionFollowingStabilization::reactionAt()).
+					bool answered = false;
+					{
+						ContinuousCurvature const continuous;
+						answered = derivative( radius, z, total, slope.data() );
+					}
+					if ( !answered )
 					{
 						MEQ_OMP( atomic write )
 						refused = 1;

@@ -617,7 +617,11 @@ The checklist; the measurement and the story of each is in the file named.
   **`TauFollowsReaction = θ` makes `τ` a function of the state**, raised only
   where the reaction would fold an element, with an exact Jacobian; beside
   the exact cut rule each face point reads `c` as the rule classifies it
-  (`SourceIntegrator::cutAdmits()`, M-563). **It is the HOST's default at
+  (`SourceIntegrator::cutAdmits()`, M-563). **`c` reads each table's
+  continuous curvature** (`meq::ContinuousCurvature`, M-634): a Hermite
+  table's own jumps at every knot, and a rotating source's `∂F/∂ψ` takes it
+  as a level, so on the table's own `τ` and the residual would jump wherever
+  a face point crosses a knot; `F` and its Jacobian read the table's own. **It is the HOST's default at
   `θ = 10`** wherever the file sets no `Tau`, `TauScaling` or
   `TauFloorRadius` (`Run::Impl::followingTheta()`; an empirical margin, the
   user's exception to derived defaults, M-348, M-349, M-564), and not beside

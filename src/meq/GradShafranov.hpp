@@ -4490,8 +4490,10 @@ namespace meq
 				/// at: psi_h + I_r psi_c where the cut rule applies, psi_h +
 				/// psi_c otherwise.
 				double psi = 0.0, total = 0.0;
-				/// c = ( 1/R ) dF/dpsi as the face term reads it.
-				double reaction = 0.0;
+				/// c = ( 1/R ) dF/dpsi as the face term reads it, and its
+				/// derivative in the total, d tau/d psi's over the following
+				/// branch's scale as EvalGrad() reads it.
+				double reaction = 0.0, reactionSlope = 0.0;
 				/// Whether c is read at the point at all: the cut rule's
 				/// classification where it applies
 				/// (SourceIntegrator::cutAdmits()), c != 0 otherwise.

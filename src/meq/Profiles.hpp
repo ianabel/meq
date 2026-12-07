@@ -170,11 +170,17 @@ namespace meq
 			/// spends a second. There is no reparametrisation that avoids it --
 			/// p is not a flux function, so there is no product to pre-store.
 			///
-			/// CAVEAT FOR TABULATED PROFILES. A piecewise Hermite cubic is C^1 and
+			/// TABULATED PROFILES JUMP HERE. A piecewise Hermite cubic is C^1 and
 			/// no more, so its second derivative is piecewise linear and jumps at
-			/// every knot. That is a set of measure zero and does not move a
-			/// converged answer, but a Newton step taken exactly at a knot sees a
-			/// Jacobian that is one-sided. Nothing has measured what that costs.
+			/// every knot. F and its Jacobian read it as it is: the jump is in
+			/// dF/dpsi's own derivative, which the Newton's Jacobian is. What may
+			/// not read it is a term of the RESIDUAL that takes dF/dpsi as a
+			/// value -- a reaction-following tau's c -- since the residual then
+			/// jumps wherever a face point crosses a knot, and the discrete
+			/// problem has no root beside the jump: on MaNTA's GF1 mirror a
+			/// content knot held every Newton stage at 4.4e-6 of its first
+			/// residual. That term reads continuousCurvature() instead
+			/// (meq::ContinuousCurvature; MEASUREMENTS.md M-634).
 			virtual double doublePrime( double psi ) const = 0;
 
 			/**
@@ -190,6 +196,34 @@ namespace meq
 			 *         read, never differenced.
 			 */
 			virtual double thirdPrime( double psi ) const;
+
+			/**
+			 * A CONTINUOUS STAND-IN FOR doublePrime() AT psi, AND ITS EXACT
+			 * DERIVATIVE: what a source reads in place of the curvature, where
+			 * its dF/dpsi takes the curvature as a level, while a
+			 * meq::ContinuousCurvature is in scope -- a reaction-following
+			 * tau's c (GradShafranovSolver::setTauFollowsReaction()). Equal to
+			 * doublePrime() wherever that is continuous, and continuous where
+			 * it is not; @a slope is the exact psi-derivative of @a curvature,
+			 * so the tau it makes keeps an exact Jacobian.
+			 *
+			 * The default is doublePrime() and thirdPrime(): right for a
+			 * profile whose curvature is continuous -- a constant, an analytic
+			 * profile, meq::CardinalSplineProfile's C^2 spline. A profile whose
+			 * curvature jumps overrides it (meq::SplineProfile), and a wrapper
+			 * makes its own from what it wraps.
+			 */
+			virtual void continuousCurvature( double psi, double &curvature, double &slope ) const;
+
+			/**
+			 * continuousCurvature()'s weights in @a table's entries, as
+			 * curvatureWeights() is doublePrime()'s: each appended weight's
+			 * value + slope is @a scale d( continuousCurvature )/d( e ).
+			 * The default is curvatureWeights(), right where the default
+			 * continuousCurvature() is.
+			 */
+			virtual void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                         TableWeights &out ) const;
 
 			/**
 			 * THE PROFILE AS A LINEAR FUNCTION OF ONE TABLE'S ENTRIES, at psi:
@@ -278,6 +312,50 @@ namespace meq
 			Profile & operator=( Profile const & ) = default;
 			Profile & operator=( Profile && ) = default;
 	};
+
+	/**
+	 * WHILE ONE IS IN SCOPE ON A THREAD, A SOURCE READS EACH PROFILE'S
+	 * CURVATURE, WHERE ITS dF/dpsi TAKES IT AS A LEVEL, THROUGH
+	 * Profile::continuousCurvature() (curvatureLevel()). What a
+	 * reaction-following tau's c = ( 1/R ) dF/dpsi is read under, on every
+	 * path it is read on, and nothing else: F and its Jacobian read the
+	 * tables' own curvature. A source whose dF/dpsi reads its profiles
+	 * through their slopes alone -- meq::MHDSource, whose tables are p' and
+	 * g g' -- is unchanged by it; meq::RotatingSource's, which spends two
+	 * derivatives of its profiles, is continuous under it.
+	 *
+	 * THREAD-LOCAL, so each OpenMP thread of a face loop opens its own around
+	 * the reads it makes; scopes nest, and each restores the state it found.
+	 * Not copyable.
+	 */
+	class ContinuousCurvature
+	{
+		public:
+			ContinuousCurvature();
+			~ContinuousCurvature();
+			ContinuousCurvature( ContinuousCurvature const & ) = delete;
+			ContinuousCurvature & operator=( ContinuousCurvature const & ) = delete;
+
+			/// Whether one is in scope on this thread.
+			static bool inForce();
+
+		private:
+			bool previous;
+	};
+
+	/**
+	 * THE CURVATURE A SOURCE'S dF/dpsi READS OF @a profile AS A LEVEL, and that
+	 * level's psi-derivative: doublePrime() and thirdPrime(), or under a
+	 * meq::ContinuousCurvature continuousCurvature()'s pair. The derivative of
+	 * a SLOPE level is still doublePrime(), which a caller reads itself.
+	 */
+	void curvatureLevel( Profile const &profile, double psi, double &curvature, double &slope );
+	/// curvatureLevel()'s curvature alone.
+	double curvatureLevel( Profile const &profile, double psi );
+	/// curvatureLevel()'s weights in @a table: curvatureWeights(), or under a
+	/// meq::ContinuousCurvature continuousCurvatureWeights().
+	void curvatureLevelWeights( Profile const &profile, double psi, SplineProfile const &table, double scale,
+	                            TableWeights &out );
 
 	/**
 	 * A profile that does not depend on psi at all.
@@ -420,6 +498,10 @@ namespace meq
 			                   TableWeights &out ) const override;
 			void curvatureWeights( double psi, SplineProfile const &table, double scale,
 			                       TableWeights &out ) const override;
+			/// The profile underneath's, times the scale.
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
 			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The profile underneath, unscaled.
@@ -542,6 +624,31 @@ namespace meq
 			/// interval's four entries, or past an end the end knot's slope.
 			void curvatureWeights( double psi, SplineProfile const &table, double scale,
 			                       TableWeights &out ) const override;
+
+			/**
+			 * THE CONTINUOUS CURVATURE, THE PIECEWISE-LINEAR INTERPOLANT OF
+			 * EACH KNOT'S MEETING VALUE: the mean of its two intervals'
+			 * one-sided curvatures at an interior knot, and at an end knot the
+			 * end interval's own. Inside an interval the cubic's curvature is
+			 * linear too, so the two differ only by the half-jumps at the
+			 * interval's knots, carried linearly to zero across it: equal
+			 * wherever the cubic's curvature is continuous -- every interval
+			 * of a table sampled from one cubic -- and continuous at every
+			 * knot. The slope is its exact derivative, constant on each
+			 * interval. Local: an interval reads its own four entries and its
+			 * neighbours', eight in all.
+			 *
+			 * PAST AN END, where the profile is continued (the class's
+			 * taper), the end's value falls linearly to zero across the
+			 * continuation's width and is zero beyond it, where the profile is
+			 * flat: continuous, and nothing inside the table moves with the
+			 * continuation's choice of curvature.
+			 */
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			/// continuousCurvature()'s branches by entry, each meeting value
+			/// its intervals' end-curvature weights.
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
 			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// 2 knots().size(): a value and a slope per knot.
@@ -639,6 +746,11 @@ namespace meq
 			// maxBucketsPerInterval of the mean, and by the binary search on
 			// one more uneven than that (indexKnots()).
 			std::size_t findInterval( double psi ) const;
+
+			// The meeting value at knot @a knot (continuousCurvature()), and
+			// its weights by entry added into @a out at @a scale.
+			double meetingCurvature( std::size_t knot ) const;
+			void meetingCurvatureWeights( std::size_t knot, double scale, TableWeights &out ) const;
 
 			// The interval's cubic at psi, inside the table: value, slope
 			// and curvature as HermiteCubicSpline's three calls give them, to
@@ -741,6 +853,17 @@ namespace meq
 			/// past the right limit.
 			void curvatureWeights( double psi, SplineProfile const &table, double scale,
 			                       TableWeights &out ) const override;
+
+			/**
+			 * REFUSED: the only source that holds one, a q-driven gg', reads it
+			 * through its slope alone, so no dF/dpsi takes its curvature as a
+			 * level, and SplineProfile's continuation of it past the ends is
+			 * not this profile's.
+			 * @throws std::logic_error, both.
+			 */
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
 
 			/// An EndPieceSplineProfile, with this one's right limit.
 			std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const override;
@@ -1048,6 +1171,10 @@ namespace meq
 			/// The table's, times span^( k + 2 ).
 			void curvatureWeights( double psi, SplineProfile const &table, double scale,
 			                       TableWeights &out ) const override;
+			/// The table's, times span^( k + 2 ), its slope span^( k + 3 ).
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
 			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 		private:
@@ -1094,6 +1221,15 @@ namespace meq
 			/// slope's times inner''; refuses what tableWeights() refuses.
 			void curvatureWeights( double psi, SplineProfile const &table, double scale,
 			                       TableWeights &out ) const override;
+			/**
+			 * doublePrime()'s expression with each profile's curvature its
+			 * continuous one: C_outer( inner ) inner'^2 + outer'( inner ) C_inner,
+			 * and its exact derivative, in which inner'' and outer'' -- the
+			 * derivatives of the slopes -- are the profiles' own.
+			 */
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
 			/// outer's tables only; see tableWeights().
 			void tables( std::vector<SplineProfile const *> &out ) const override;
 

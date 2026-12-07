@@ -132,7 +132,9 @@ namespace meq
 			/**
 			 * l_k( Psi ), dl_k/dPsi and, with @a curvature, d2l_k/dPsi2 for
 			 * each entry k with a share at @a psiNormalised, the extension of
-			 * @a kind beyond the band, appended after clearing.
+			 * @a kind beyond the band, appended after clearing. The curvature
+			 * is the level a source's dF/dpsi reads: l_k's continuous one
+			 * under a meq::ContinuousCurvature (meq::curvatureLevelWeights()).
 			 */
 			void basisAt( double psiNormalised, BandEdgeKind kind, std::vector<std::size_t> &index,
 			              std::vector<double> &value, std::vector<double> &slope,

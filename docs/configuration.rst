@@ -383,9 +383,16 @@ are read at.
        :math:`\tau = \max(\tau_b, \theta\,c^+\,|K|/((k+1)|\partial K|))` at
        every face point, :math:`\tau_b` the stabilisation the keys above
        give, :math:`c` read at the iterate's own :math:`\psi`, so
-       :math:`\tau` follows the solve and Newton stays quadratic. Where the
-       reaction is weak :math:`\tau` is :math:`\tau_b` exactly. It changes
-       the discretisation where it binds, so the answer at a fixed mesh.
+       :math:`\tau` follows the solve and Newton stays quadratic. Where
+       :math:`\partial F/\partial\psi` reads a profile table's curvature
+       — a rotating source's, whose :math:`F` spends two derivatives of its
+       profiles — :math:`c` reads the curvature's continuous interpolant
+       through the table's knots, since a Hermite table's own curvature
+       jumps at every knot and :math:`\tau`, and the residual, would jump
+       with it as the iterate crossed one; :math:`F` and its Jacobian read
+       the table as it is. Where the reaction is weak :math:`\tau` is
+       :math:`\tau_b` exactly. It changes the discretisation where it binds,
+       so the answer at a fixed mesh.
        Beside ``CutRule = true``, the default beside a box support, each
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
