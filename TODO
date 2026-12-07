@@ -31,24 +31,42 @@ section, non-blocking in CI.
   WHAT IS ESTABLISHED. Each goes green when gmsh alone (libgmsh4.14,
   python3-gmsh, OCCT 7.9) is swapped to its baseline amd64 build after MEQ
   and MFEM are built, and stays red with each of libblas3/liblapack3,
-  SuiteSparse, python3-numpy and netcdf/hdf5 swapped instead (the temporary
-  diagnose job, runs 47769009191 and 47774008858). The image's packages are
-  the amd64v3 builds (x86-64-v3, FMA). All four solve on a mesh made at test
-  time by tools/mesh/halfdisc.py through gmsh. The trigger is the mesh, not
-  MEQ's build: the swap flips all four with MEQ and MFEM unchanged, and they
-  were red with MEQ's host C++ and CI's MFEM contracting to FMA and without.
-  WHAT IS OPEN:
-    * whether v3 gmsh's mesh differs from baseline gmsh's in node
-      coordinates only or in its elements: generate each mesh with both and
-      diff them (the diagnose job can upload the .msh files);
-    * then why each answer moves past its bound on that mesh. Nothing is
-      measured yet. A miss of 4.0e-05 against 2.0e-09 is four orders past
-      the bound, so it is unlikely to be coordinate rounding carried
-      through; a decision the test freezes landing the other side of its
-      threshold would fit, but has not been checked. A claim that holds on
-      one mesh and not on a near-identical one is either a precondition to
-      relax (CLAUDE.md, "Relax a precondition, never a tolerance") or a MEQ
-      defect, and finding out which is the work, test by test.
+  SuiteSparse, python3-numpy and netcdf/hdf5 swapped instead. All four solve
+  on a mesh tools/mesh/halfdisc.py makes at test time through gmsh, and the
+  image's amd64v3 gmsh makes a DIFFERENT MESH from the same arguments: the
+  boundary is the same, the interior is not. mirror-rotating's: 1278
+  elements and 678 nodes from baseline gmsh, 1276 and 677 from v3; all 76
+  boundary nodes and 504 interior ones agree to the bit, and 98 interior
+  nodes, all in the plasma region, move by up to 0.54 of the median edge; MirrorFamilyTangent's session mirror 1354 against
+  1352 elements, machine-f-diiid 5132 against 5144. Here, with the image's
+  v3 libgmsh and OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged,
+  MirrorFamilyTangent and InverseSolve go red with CI's digits (4.034e-05;
+  6.461e-06), and the fold case exits 0. So each is a claim that holds on
+  one mesh and not on another equally valid one; for three of them the
+  measurement says which precondition is mesh-specific:
+    * MirrorFamilyTangent: the failing kind is B_j at s = 0.5 -- central
+      difference 5.0e-10 at s and 1.2e-04 at 2s, Richardson 4.0e-05. B_j
+      kinks where its node crosses a face, and the case holds B_j at
+      s = 0.5 because no node crosses within |t| <= 2s = 1; on v3's mesh one
+      does, inside the 2s stencil and outside the s one. The bound is not
+      what moves: the step needs to be chosen clear of each entry's kinks
+      (the case already locates them), on any mesh.
+    * InverseSolve: examples/machine-f-diiid-inverse.toml's targets come from
+      a forward solve on baseline gmsh's mesh, 22 isoflux rows and the
+      X-point against 4 currents. Overdetermined, they are met to the Newton
+      tolerance only on that mesh; on another the best fit leaves a
+      discretisation-sized 6.5e-06 and the driver exits 4, correctly. The
+      targets need to come from the mesh the case runs on, or the mesh needs
+      to be the one they came from.
+    * PythonDriverParity: GF1's L1 k = 3 at tau0 = 3 reaches the spurious
+      branch (5 of 4760 elements past the fold, exit 2) on baseline gmsh's
+      fold.msh and converges in 7 steps with none past the fold (exit 0) on
+      v3's. The case needs an answer past the fold that does not depend on
+      which branch one mesh lands on.
+  WHAT IS OPEN: PythonProfiles is not reproduced here (no Python module in
+  the tree the reproduction used); its 1.33e-11 against 1e-11 of max |psi|
+  is unexplained. And the three fixes above, each a change to its test's
+  fixture or precondition, wait on a decision; no bound changes.
 
 ================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
