@@ -130,7 +130,8 @@ jobs:
   coverage:
     name: coverage (no MFEM)
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    # About 7 minutes at -Og (CMakeLists.txt, MEQ_ENABLE_COVERAGE).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
