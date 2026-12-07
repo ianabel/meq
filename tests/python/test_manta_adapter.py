@@ -733,6 +733,41 @@ def test_a_continuation_that_cannot_step_is_refused_by_name(coupled):
         adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContinuationMinimumStep": 0.0}}, faces())
 
 
+def test_a_refused_stage_is_never_retried_at_once():
+    """A refusal halves the stage just refused, not the step: after a stage
+    converges the step doubles to the whole way while less than that is left,
+    and halving the step alone would try the same target again. With every
+    stage to MaNTA's state itself refused, the stages run 1, 1/2, 1, 3/4, 1,
+    7/8, ... and stop at 1 - 2^-6, the stage to 1 never tried twice in a row.
+    No MEQ solve runs: the session is a stand-in that refuses lambda = 1 and
+    accepts every other, and the inputs are lambda itself."""
+    coupling = object.__new__(adapter.MirrorCoupling)
+    coupling.minimum_step = adapter.CONTINUATION_MINIMUM_STEP_DEFAULT
+    target = numpy.ones((4, 5))
+    states = {"Variable": target}
+    tried = []
+
+    class Stingy:
+        def snapshot(self):
+            return type("Held", (), {"longest_crawl": 0, "newton_iterations": 2})()
+
+        def resolve(self, species, angular_momentum, warm, stall_limit):
+            tried.append(float(species[0, 0]))
+            if tried[-1] == 1.0:
+                raise meq.SolveError("meq: resolve() did not converge (a stand-in refusing lambda = 1)")
+
+    coupling.session = Stingy()
+    coupling.opening_variables = lambda snapshot, points, states: numpy.zeros_like(target)
+    coupling.inputs = lambda moved, points, weights: (numpy.asarray(moved["Variable"]), None)
+    with pytest.raises(meq.SolveError, match=r"stopped at lambda = 0\.984375: the stage to lambda = 1\.0 refused"):
+        coupling.continue_to(states, numpy.zeros(4), numpy.zeros(4))
+    print(f"  the targets tried: {tried}")
+    repeated = [(i, a) for i, (a, b) in enumerate(zip(tried, tried[1:])) if a == b]
+    assert not repeated, f"a refused target was tried again at once: (stage, lambda) {repeated} of {tried}"
+    assert tried == [1.0] + [x for j in range(1, 7) for x in (1.0 - 2.0**-j, 1.0)]
+    assert [stage[0] for stage in coupling.stages] == tried
+
+
 def test_r_mid_is_the_midplane_node(coupled):
     """R_mid and dR_mid_dx are the s = 0 node's R_j and dR_j_dx, the band's
     map read at sigma_0, to the bit (MEASUREMENTS.md M-611); and in G' dp
