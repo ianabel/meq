@@ -216,6 +216,10 @@ def test_the_geometry_is_the_lines(coupled):
     content = answer.snapshot.content_lines
     assert numpy.array_equal(g[row["omega"]], content["omega"][index])
     assert numpy.array_equal(g[row["n_j_carbon_32"]], content["n_j"]["carbon"][index, 32])
+    # Route A's report of a density that changes sign beyond the band: the
+    # snapshot's, on the answer MaNTA holds.
+    print(f"  density sign changes at MaNTA's state: {answer.density_sign_changes}")
+    assert answer.density_sign_changes == answer.snapshot.density_sign_changes
     with pytest.raises(ValueError, match="not one of the session's lines"):
         answer.geometry([0.5 * (points[0] + points[1])])
 

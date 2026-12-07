@@ -370,6 +370,110 @@ BOOST_AUTO_TEST_CASE( theSignChecksSitAtTheirClosedFormThresholds )
 	BOOST_CHECK_NO_THROW( knee.extend( twoSided( -0.3, 300.0 ) ) );
 }
 
+/// signs() IS extend()'s check, reported: it says a density changes sign
+/// exactly where extend() refuses, at C^1 and C^2, and its minimum is the
+/// least of the polynomial and of the tabulated pieces the source reads --
+/// pinned against the C^1 closed form, f( t* ) at t* = p ( c1 - v )/
+/// ( ( p + 1 ) c1 ), c1 = w - p v, and against both sampled densely at C^2.
+BOOST_AUTO_TEST_CASE( theSignsAreExtendsCheckWithTheExactMinimum )
+{
+	double const alpha = 0.1;
+	auto twoSided = [ & ]( double value, double innerW )
+	{
+		meq::BandProfile b;
+		b.x = { alpha, 0.5, 1.0 - alpha };
+		b.value = { value, 2.0, value };
+		b.derivative = { innerW/alpha, 0.0, -innerW/alpha };
+		return b;
+	};
+	// The Hermite cubic through knots ( a, b ) at x.
+	auto hermiteAt = [ & ]( meq::BandProfile const &e, std::size_t a, double x )
+	{
+		double const h = e.x[ a + 1 ] - e.x[ a ], s = ( x - e.x[ a ] )/h, s2 = s*s, s3 = s2*s;
+		return e.value[ a ]*( 2.0*s3 - 3.0*s2 + 1.0 ) + e.derivative[ a ]*h*( s3 - 2.0*s2 + s )
+		       + e.value[ a + 1 ]*( -2.0*s3 + 3.0*s2 ) + e.derivative[ a + 1 ]*h*( s3 - s2 );
+	};
+	int const samples = 20000;
+	double const v = 0.3;
+	for ( int c : { 1, 2 } )
+		for ( int j : { 0, 1, 2, 3, 4 } )
+		{
+			meq::BandEdgeExtension const density( options( alpha, j, c ), meq::BandEdgeKind::Vanishing );
+			double const p = j + 1.0;
+			for ( double w : { -3.0*v, 0.5*v, ( p + 1.0 )*v*( 1.0 - 1.0e-3 ), ( p + 1.0 )*v*( 1.0 + 1.0e-3 ),
+			                   2.0*( p + 1.0 )*v, 6.0*( p + 1.0 )*v } )
+			{
+				meq::BandProfile const b = twoSided( v, w );
+				std::vector<meq::BandEdgeSign> const signs = density.signs( b );
+				BOOST_TEST_REQUIRE( signs.size() == 2u );
+				bool refused = false;
+				try
+				{
+					density.extend( b );
+				}
+				catch ( std::invalid_argument const & )
+				{
+					refused = true;
+				}
+				bool const any = signs[ 0 ].changesSign || signs[ 1 ].changesSign;
+				BOOST_TEST( any == refused, "C^" << c << ", j = " << j << ", w = " << w );
+				meq::BandProfile const e = density.apply( b );
+				for ( int side = 0; side < 2; ++side )
+				{
+					meq::BandEdgeSign const &s = signs[ static_cast<std::size_t>( side ) ];
+					BOOST_TEST( s.side == side );
+					BOOST_TEST( s.power == j + 1 );
+					BOOST_TEST( std::fabs( s.value - v ) <= 4.0*eps*v );
+					BOOST_TEST( std::fabs( s.slopeAcross - w ) <= 16.0*eps*( v + std::fabs( w ) ) );
+					// The polynomial and the tabulated pieces, sampled.
+					double const kappa = c == 2 ? edgeCurvature( b, side ) : 0.0;
+					double polynomial = 0.0;
+					for ( int i = 0; i <= samples; ++i )
+						polynomial = std::min( polynomial, closedForm( meq::BandEdgeKind::Vanishing, j, c,
+						                                               static_cast<double>( i )/samples, v, w,
+						                                               kappa ) );
+					std::size_t const extra = static_cast<std::size_t>( density.intervals() );
+					double tabulated = 0.0;
+					for ( std::size_t k = 0; k < extra; ++k )
+					{
+						std::size_t const a = side == 0 ? k : e.size() - 2 - k;
+						for ( int i = 0; i <= samples/static_cast<int>( extra ); ++i )
+							tabulated = std::min( tabulated, hermiteAt( e, a, e.x[ a ] + ( e.x[ a + 1 ] - e.x[ a ] )*i
+							                                                         /( samples/static_cast<double>( extra ) ) ) );
+					}
+					double const sampled = std::min( polynomial, tabulated );
+					double const scale = v + std::fabs( w ) + std::fabs( kappa );
+					BOOST_TEST( s.minimum <= sampled + 64.0*eps*scale,
+					            "an exact minimum is no higher than any sample: C^" << c << ", j = " << j << ", w = "
+					                << w << ": " << s.minimum << " against " << sampled );
+					BOOST_TEST( s.minimum >= sampled - 1.0e-8*scale,
+					            "and within the sampling's own error of the lowest: C^" << c << ", j = " << j
+					                << ", w = " << w << ": " << s.minimum << " against " << sampled );
+					if ( c == 1 )
+					{
+						// The C^1 threshold, w = ( p + 1 ) v, on either side of it.
+						if ( w <= ( p + 1.0 )*v*( 1.0 - 1.0e-3 ) )
+							BOOST_TEST( !s.changesSign, "j = " << j << ", w = " << w << ", side " << side );
+						else
+							BOOST_TEST( s.changesSign, "j = " << j << ", w = " << w << ", side " << side );
+						if ( w >= 2.0*( p + 1.0 )*v )
+							BOOST_TEST( s.minimum < -1.0e-6*v, "j = " << j << ", w = " << w );
+						// The C^1 closed form: the polynomial's own minimum.
+						double const c1 = w - p*v;
+						double const t = c1 != 0.0 ? p*( c1 - v )/( ( p + 1.0 )*c1 ) : -1.0;
+						double const exact = t > 0.0 && t < 1.0 ? std::min( 0.0, std::pow( t, p )*( v + c1*( t - 1.0 ) ) )
+						                                        : 0.0;
+						double const tolerance = meq::bandEdgeTolerance*( v + std::fabs( w ) );
+						BOOST_TEST( s.minimum <= exact + 64.0*eps*scale );
+						BOOST_TEST( s.minimum >= exact - tolerance,
+						            "C^1, j = " << j << ", w = " << w << ": " << s.minimum << " against the closed form "
+						                        << exact );
+					}
+				}
+			}
+		}
+}
+
 /// The band's ends are alpha and 1 - alpha to rounding, and no further; and
 /// the parameters' own refusals.
 BOOST_AUTO_TEST_CASE( theBandMustSpanAlphaToOneLessAlpha )

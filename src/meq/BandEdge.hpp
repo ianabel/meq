@@ -292,6 +292,36 @@ namespace meq
 	                                       std::vector<double> const &kappa, int smoothness, double knee,
 	                                       double tolerance = bandEdgeTolerance );
 
+	/**
+	 * THE SIGN OF ONE SIDE OF ONE COMPONENT'S EXTENSION, what extend() refuses
+	 * on, read without refusing (BandEdgeExtension::signs()). Route A reports
+	 * a density's (ContentSystem::densitySigns()), since its densities are
+	 * MEQ's own unknowns and a refusal would stop the solve.
+	 */
+	struct BandEdgeSign
+	{
+		/// 0 the inner side, beside psi_N = 0; 1 the outer, beside psi_N = 1.
+		int side = 0;
+		std::size_t component = 0;
+		/// The band edge's value v, its slope in psi_N, and w = D f', the
+		/// slope across the gap D from the label to the edge: in t.
+		double value = 0.0, slope = 0.0, slopeAcross = 0.0;
+		/// THE EXTENSION'S LOWEST VALUE between the label and the band edge,
+		/// in the profile's own sign (the highest, for a held profile below
+		/// zero): the least of every tabulated Hermite piece the source reads
+		/// (each piece's exact minimum, at an end or where its slope
+		/// vanishes) and, for a vanishing profile, of the polynomial
+		/// t^p g( u ) itself, exactly. Zero at most for a vanishing profile,
+		/// which is zero at its label.
+		double minimum = 0.0;
+		/// The vanishing power p, the edge order plus one; zero where held.
+		int power = 0;
+		/// Whether the extension changes sign: for a vanishing profile, a
+		/// tabulated piece or g( u ) on the gap below the round-off floor
+		/// -64 epsilon |v|; for a held one, a piece reaching zero.
+		bool changesSign = false;
+	};
+
 	class BandEdgeExtension
 	{
 		public:
@@ -340,6 +370,14 @@ namespace meq
 			 */
 			BandProfile extend( BandProfile const &band, bool signFree = false ) const;
 
+			/**
+			 * WHAT extend() CHECKS, REPORTED AND NOT REFUSED: each side's sign,
+			 * inner then outer, each component in order. Read on the knots
+			 * apply() makes, so it is the sign of the profile the source reads.
+			 * @throws std::invalid_argument as apply() does; never for a sign.
+			 */
+			std::vector<BandEdgeSign> signs( BandProfile const &band ) const;
+
 			/// The derivative of apply() at @a band in @a direction, on apply(
 			/// band )'s knots: apply( direction ) where the map is linear, and
 			/// the knee's exact Jacobian at @a band, its layout held, where it
@@ -372,6 +410,10 @@ namespace meq
 			/// is @a band itself for apply().
 			BandProfile map( BandProfile const &band, BandProfile const &direction, bool image,
 			                 std::size_t *innerCount = nullptr, std::size_t *outerCount = nullptr ) const;
+			/// signs() on @a extended, apply( @a band ), whose sides hold
+			/// @a counts knots off the band.
+			std::vector<BandEdgeSign> signsOf( BandProfile const &band, BandProfile const &extended,
+			                                   std::size_t const ( &counts )[ 2 ] ) const;
 
 			BandEdgeOptions given;
 			BandEdgeKind profileKind;

@@ -155,6 +155,53 @@ namespace
 		return low;
 	}
 
+	/**
+	 * A VANISHING EXTENSION'S POLYNOMIAL ON THE GAP, f = t^p g( u ), u = t - 1,
+	 * g = v + c1 u + c2 u^2: the least of g on u in [ -1, 0 ], whose sign is
+	 * f's on the open gap, and f's own least value on t in [ 0, 1 ], exactly --
+	 * at t = 0, where f = 0, at t = 1, where f = v, or where
+	 * f' = t^( p - 1 )( p g + t g' ) vanishes inside, a quadratic in u:
+	 * p g + ( u + 1 ) g' = ( p + 2 ) c2 u^2 + ( ( p + 1 ) c1 + 2 c2 ) u + p v + c1.
+	 */
+	struct PolynomialLow
+	{
+		double g = 0.0;
+		double f = 0.0;
+	};
+
+	PolynomialLow polynomialLow( double p, double v, double c1, double c2 )
+	{
+		PolynomialLow out;
+		out.g = std::min( v, v - c1 + c2 );
+		if ( c2 != 0.0 )
+		{
+			double const u = -c1/( 2.0*c2 );
+			if ( u > -1.0 && u < 0.0 )
+				out.g = std::min( out.g, v + c1*u + c2*u*u );
+		}
+		out.f = std::min( 0.0, v );
+		auto consider = [ & ]( double u )
+		{
+			if ( u > -1.0 && u < 0.0 )
+				out.f = std::min( out.f, std::pow( u + 1.0, p )*( v + c1*u + c2*u*u ) );
+		};
+		double const a = ( p + 2.0 )*c2, b = ( p + 1.0 )*c1 + 2.0*c2, c = p*v + c1;
+		if ( a == 0.0 )
+		{
+			if ( b != 0.0 )
+				consider( -c/b );
+			return out;
+		}
+		double const disc = b*b - 4.0*a*c;
+		if ( disc >= 0.0 )
+		{
+			double const root = std::sqrt( disc );
+			consider( ( -b - root )/( 2.0*a ) );
+			consider( ( -b + root )/( 2.0*a ) );
+		}
+		return out;
+	}
+
 	std::string number( double x )
 	{
 		char text[ 32 ];
@@ -702,49 +749,47 @@ namespace meq
 		return map( band, band, true );
 	}
 
-	BandProfile BandEdgeExtension::extend( BandProfile const &band, bool signFree ) const
+	std::vector<BandEdgeSign> BandEdgeExtension::signsOf( BandProfile const &band, BandProfile const &out,
+	                                                      std::size_t const ( &counts )[ 2 ] ) const
 	{
-		checkEnds( band, "meq::BandEdgeExtension::extend" );
-		std::size_t counts[ 2 ] = { 0, 0 };
-		BandProfile out = map( band, band, true, &counts[ 0 ], &counts[ 1 ] );
-		if ( signFree )
-			return out;
-
 		std::size_t const width = out.width;
 		std::size_t const last = out.size() - 1;
 		bool const vanishing = profileKind == BandEdgeKind::Vanishing;
+		std::vector<BandEdgeSign> signs;
+		signs.reserve( 2*width );
 		for ( int side = 0; side < 2; ++side )
 			for ( std::size_t c = 0; c < width; ++c )
 			{
 				std::size_t const extra = counts[ side ];
 				std::size_t const edgeRow = side == 0 ? extra : last - extra;
+				BandEdgeSign sign;
+				sign.side = side;
+				sign.component = c;
+				sign.power = power();
 				double const v = out.value[ edgeRow*width + c ];
-				double const s = out.derivative[ edgeRow*width + c ];
-				char const *where = side == 0 ? "inner" : "outer";
-				if ( vanishing ? v < 0.0 : !( v != 0.0 ) )
-					throw std::invalid_argument(
-						std::string( "meq::BandEdgeExtension: the " ) + where + " band edge's value of "
-						"component " + std::to_string( c ) + " is " + number( v )
-						+ ( vanishing ? ", and a density, or a vanishing temperature, is not negative"
-						              : ", and a temperature is not zero" ) );
+				sign.value = v;
+				sign.slope = out.derivative[ edgeRow*width + c ];
+				sign.slopeAcross = sign.slope*( out.x[ edgeRow ] - ( side == 0 ? 0.0 : 1.0 ) );
 
 				// Every interval from the label to the band edge, the one
 				// ending on the edge's own knot included, as the source reads
-				// them.
+				// them, in the profile's own sign.
+				double const signOfV = v >= 0.0 ? 1.0 : -1.0;
 				double low = std::numeric_limits<double>::infinity();
 				for ( std::size_t i = 0; i < extra; ++i )
 				{
 					std::size_t const a = side == 0 ? i : last - i - 1;
 					std::size_t const b = a + 1;
-					double const sign = v >= 0.0 ? 1.0 : -1.0;
-					low = std::min( low, hermiteMinimum( out.x[ a ], sign*out.value[ a*width + c ],
-					                                     sign*out.derivative[ a*width + c ], out.x[ b ],
-					                                     sign*out.value[ b*width + c ],
-					                                     sign*out.derivative[ b*width + c ] ) );
+					low = std::min( low, hermiteMinimum( out.x[ a ], signOfV*out.value[ a*width + c ],
+					                                     signOfV*out.derivative[ a*width + c ], out.x[ b ],
+					                                     signOfV*out.value[ b*width + c ],
+					                                     signOfV*out.derivative[ b*width + c ] ) );
 				}
+				double lowest = low;
 				// And the polynomial itself, which the first knot's cubic can
 				// hide in a sliver beside the label: a density's t^p g( u ),
-				// g( u ) = v + ( w - p v ) u + c2 u^2 on u in [ -1, 0 ].
+				// g( u ) = v + ( w - p v ) u + c2 u^2 on u in [ -1, 0 ]. g's
+				// least value decides the sign, f's own is the lowest density.
 				if ( vanishing )
 				{
 					double const p = given.edgeOrder + 1.0;
@@ -753,38 +798,66 @@ namespace meq
 					double const kappa = given.smoothness == 2 ? sd.curvature( band, c ) : 0.0;
 					double const c1 = slopeT - p*v;
 					double const c2 = given.smoothness == 2 ? 0.5*( kappa - p*( p - 1.0 )*v - 2.0*p*c1 ) : 0.0;
-					double g = std::min( v, v - c1 + c2 );
-					if ( c2 != 0.0 )
-					{
-						double const u = -c1/( 2.0*c2 );
-						if ( u > -1.0 && u < 0.0 )
-							g = std::min( g, v + c1*u + c2*u*u );
-					}
-					low = std::min( low, g );
+					PolynomialLow const polynomial = polynomialLow( p, v, c1, c2 );
+					low = std::min( low, polynomial.g );
+					lowest = std::min( lowest, polynomial.f );
 				}
 				// A density's zero at its label is reached by a cubic whose
 				// rounding may sit a few ulps of the edge value below it.
 				double const floor = -64.0*std::numeric_limits<double>::epsilon()*std::fabs( v );
-				if ( vanishing ? low < floor : !( low > 0.0 ) )
-				{
-					double const w = s*( out.x[ edgeRow ] - ( side == 0 ? 0.0 : 1.0 ) );
-					std::string const fix = vanishing
-						? "At C^1 a density extended at edge order j stays non-negative while that product is "
-						  "at most ( j + 2 ) times the value: raise BandEdgeOrder, or let the profile fall less "
-						  "steeply into the band edge"
-						: ( knee ? "The knee keeps its sign for any slope, so its tabulation has lost it: "
-						           "tighten [accuracy] BandEdgeTolerance, or leave [source] BandEdgeIntervals "
-						           "at 0 to derive the knots from the knee"
-						         : "The polynomial keeps its sign while that product is less than twice the "
-						           "value at C^1" );
-					throw std::invalid_argument(
-						std::string( "meq::BandEdgeExtension: the " ) + where + " extension of component "
-						+ std::to_string( c ) + ( vanishing ? " goes negative" : " changes sign" )
-						+ ", reaching " + number( v >= 0.0 ? low : -low ) + ", from the band edge's value "
-						+ number( v ) + " and slope " + number( s ) + " in psi_N, " + number( w )
-						+ " across the gap to the label. " + fix );
-				}
+				sign.changesSign = vanishing ? low < floor : !( low > 0.0 );
+				sign.minimum = vanishing ? lowest : signOfV*lowest;
+				signs.push_back( sign );
 			}
+		return signs;
+	}
+
+	std::vector<BandEdgeSign> BandEdgeExtension::signs( BandProfile const &band ) const
+	{
+		checkEnds( band, "meq::BandEdgeExtension::signs" );
+		std::size_t counts[ 2 ] = { 0, 0 };
+		BandProfile const out = map( band, band, true, &counts[ 0 ], &counts[ 1 ] );
+		return signsOf( band, out, counts );
+	}
+
+	BandProfile BandEdgeExtension::extend( BandProfile const &band, bool signFree ) const
+	{
+		checkEnds( band, "meq::BandEdgeExtension::extend" );
+		std::size_t counts[ 2 ] = { 0, 0 };
+		BandProfile out = map( band, band, true, &counts[ 0 ], &counts[ 1 ] );
+		if ( signFree )
+			return out;
+
+		bool const vanishing = profileKind == BandEdgeKind::Vanishing;
+		for ( BandEdgeSign const &sign : signsOf( band, out, counts ) )
+		{
+			double const v = sign.value;
+			char const *where = sign.side == 0 ? "inner" : "outer";
+			if ( vanishing ? v < 0.0 : !( v != 0.0 ) )
+				throw std::invalid_argument(
+					std::string( "meq::BandEdgeExtension: the " ) + where + " band edge's value of "
+					"component " + std::to_string( sign.component ) + " is " + number( v )
+					+ ( vanishing ? ", and a density, or a vanishing temperature, is not negative"
+					              : ", and a temperature is not zero" ) );
+			if ( sign.changesSign )
+			{
+				std::string const fix = vanishing
+					? "At C^1 a density extended at edge order j stays non-negative while that product is "
+					  "at most ( j + 2 ) times the value: raise BandEdgeOrder, or let the profile fall less "
+					  "steeply into the band edge"
+					: ( knee ? "The knee keeps its sign for any slope, so its tabulation has lost it: "
+					           "tighten [accuracy] BandEdgeTolerance, or leave [source] BandEdgeIntervals "
+					           "at 0 to derive the knots from the knee"
+					         : "The polynomial keeps its sign while that product is less than twice the "
+					           "value at C^1" );
+				throw std::invalid_argument(
+					std::string( "meq::BandEdgeExtension: the " ) + where + " extension of component "
+					+ std::to_string( sign.component ) + ( vanishing ? " goes negative" : " changes sign" )
+					+ ", reaching " + number( sign.minimum ) + ", from the band edge's value "
+					+ number( v ) + " and slope " + number( sign.slope ) + " in psi_N, "
+					+ number( sign.slopeAcross ) + " across the gap to the label. " + fix );
+			}
+		}
 		return out;
 	}
 

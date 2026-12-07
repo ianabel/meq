@@ -171,6 +171,15 @@ namespace meq
 			/// The band's knot intervals in Psi, ascending.
 			std::vector<std::pair<double, double>> bandIntervals() const;
 
+			/**
+			 * THE SIGN OF A DENSITY BEYOND THE BAND: Sum_k @a entries_k l_k
+			 * extended by the vanishing map, each side's lowest value and
+			 * whether it changes sign (BandEdgeExtension::signs(), inner then
+			 * outer), on the knots the source reads through profile().
+			 * @throws std::invalid_argument for a wrong count.
+			 */
+			std::vector<BandEdgeSign> densitySigns( std::vector<double> const &entries ) const;
+
 		private:
 			struct Extended
 			{
@@ -185,6 +194,8 @@ namespace meq
 			}
 			std::vector<double> knotsPsiN;
 			BandEdgeOptions edgeOptions;
+			/// The density's map, for densitySigns().
+			BandEdgeExtension densityExtension;
 			Extended vanishing, held;
 	};
 
@@ -280,6 +291,35 @@ namespace meq
 			/// The ions' N_s( Psi ) and omega( Psi ) from the unknowns.
 			std::shared_ptr<SplineProfile const> prefactor( std::size_t block, std::vector<double> const &unknowns ) const;
 			std::shared_ptr<SplineProfile const> rotation( std::vector<double> const &unknowns ) const;
+
+			/// One species' density beyond the band on one side: the
+			/// species' index in the source's order, and its sign.
+			struct DensitySign
+			{
+				std::size_t species = 0;
+				BandEdgeSign sign;
+			};
+
+			/**
+			 * EVERY SPECIES' MIDPLANE DENSITY BEYOND THE BAND at @a unknowns:
+			 * each ion's N_s and the electrons' N_e = -( 1/Z_e ) Sum_i Z_i N_i,
+			 * each extended to both labels by the vanishing map, which is
+			 * linear, so N_e's extension is the ions' combined. In the
+			 * species' order, inner then outer.
+			 *
+			 * ROUTE A REPORTS A SIGN CHANGE AND DOES NOT REFUSE IT (the user's
+			 * decision, 2026-12-06): the polynomial t^p( v + ( w - p v ) u )
+			 * goes negative for a steep edge, w > ( p + 1 ) v at C^1, and
+			 * these densities are the solve's own unknowns, so a refusal
+			 * would stop a solve that converged. n_s = N_s e^A_s, so N_s's
+			 * sign is the density's.
+			 *
+			 * Not threaded: two small polynomials a species, each a map of a
+			 * few dozen knots, microseconds in all, below an OpenMP region's
+			 * own cost, and read once a solve.
+			 * @throws std::invalid_argument for a wrong count.
+			 */
+			std::vector<DensitySign> densitySigns( std::vector<double> const &unknowns ) const;
 
 			/// The rows at @a moments (moments() long) and @a unknowns (size()).
 			struct Evaluation
