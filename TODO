@@ -210,6 +210,46 @@ name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
   cost). The adaptive rung stops in FieldTransfer (TODO on main).
 
 ================================================================================
+Single precision: three reds the merge gate carries with no entry of their own
+Raised 2026-12-06, the merge gate on main ab7bd32.
+================================================================================
+
+  AnisotropicConvergence, NEW in single on ab7bd32 and from 140f149 (M-623,
+  [discretisation] LabelReading = "post-processed"), which reached main
+  without a single gate: theLocatedAxisLabelReadFromPsiStarGivesPsiStarItsOrder
+  reads, at k = 1, h = 0.025, |psi_ax - 1| rising from 3.20e-5 to 6.91e-5
+  where it should fall. Green in double. Not yet looked at: whether the
+  post-processed reading's own order is lost in single or the test's ladder
+  reaches single's floor.
+
+  RotatingMirrorAnisotropicMidplane and RotatingMirrorDriver, red in single on
+  every gate since at least 2bec2dd, with no entry until now:
+  - anisotropic_midplane/theLabelColumnsUnderDeltaAreTheResidualsDerivative:
+    the source's share alone misses by 3.9e-2 to 4.7e-2 against a hundred
+    spreads of 6.7e-4 to 8.3e-4, so the check cannot see the flux law's label
+    terms; theFirstStepUnderDeltaContractsAsTheSquareOfTheDistance has fewer
+    than two constants (e_1 under single's floor).
+  - driver/theAnisotropicMirrorThroughTheDriverIsTheLibrarys: "Delta moved the
+    driver's psi_h by 0.0063 only: the anisotropy was not posed".
+
+================================================================================
+Route A: Newton goes linear or stalls where a density's extension changes sign
+Raised 2026-12-06, on feature/density-sign-report (51074f8, not yet merged).
+================================================================================
+
+  MEASURED, double, PythonSession's mirror warm from its gentle state, the
+  outer edge content's slope across the gap at r times its value: r = 2, 3
+  keep the sign and converge in 3 steps; r = 6, 12 change sign and converge
+  LINEARLY (order 1.000, contraction 0.065 and 0.11, 8 and 9 steps) at the
+  shape's full edge value, and STALL at 1/20 of it (7.9e-6 to 2.56e-9 in one
+  step, then rising to 2.98e-9 over 30 steps). RunSession's steep case: 11
+  linear steps at 0.12 in double; in single it stops after 2 steps, 2.4% from
+  double at the edge knot. A crawl is a defect (CLAUDE.md). Not yet done:
+  the Jacobian against a difference at a sign-changing state, and separating
+  the sign change from the slope's size, which rise together in the sweep.
+  The user has not yet started this; the report (51074f8) is what is built.
+
+================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
 Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
 ================================================================================
