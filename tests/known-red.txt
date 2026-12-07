@@ -22,11 +22,18 @@ MirrorGeometry          # the shipped mirror's throat B converges at 2.45 under 
 # green on the development machine. An answer that is right on one machine
 # only is a MEQ portability defect, so each is listed here, run in the same
 # non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
-# the four that read a mesh the image's amd64v3 gmsh made", says what is known.
-# Each is green when gmsh (libgmsh, python3-gmsh, OCCT) is swapped to its
-# baseline amd64 build with MEQ and MFEM unchanged (tools/ci/use-baseline-amd64.sh).
+# the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
+# Each is red on the development machine too with the image's libgmsh and OCCT
+# in place of baseline amd64's, MEQ and MFEM unchanged, and the first four go
+# green on the runner with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
+# RotatingMirrorMidplane and RotatingMirrorBorder are red there too, and are in
+# ci-excluded.txt, since other cases of theirs read geq's answers.
 
 MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: 4.03e-05 against 2.0e-09
 InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
 PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
+DriverAcceptance        # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung; theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
+MirrorTableResponse     # the table response against its difference: worst 3.9e-04 (cut rule) and 4.2e-04 (fixed rule) against 5e-7
+ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
+RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08

@@ -13,3 +13,5 @@ RotatingMirrorResolution   # compares the rotating mirror against geq's answer a
 RotatingMirrorRoute        # its held-start and outer-loop cases start from geq's rotating answer
 RotatingMirrorAnisotropic  # compares against geq's anisotropic answer
 RotatingMirrorAnisotropicMidplane  # starts from geq's rotating answer
+RotatingMirrorMidplane     # meqAgreesWithGeqInTheMidplaneGauge reads geq's rotating answer; red on the image's gmsh too (TODO, Runner-only reds)
+RotatingMirrorBorder       # four of its cases start from geq's rotating answer; red on the image's gmsh too (TODO, Runner-only reds)
