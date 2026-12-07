@@ -229,6 +229,45 @@ the user to choose.
   OrderLadder = false meanwhile.
 
 ================================================================================
+The reaction-following tau jumps at every profile knot: Newton floors on it
+Raised 2026-12-07, on MaNTA's GF1 tier-0 warm start (60b93b7); route open,
+the user to choose.
+================================================================================
+
+  MEASURED. tau = max( floor, theta size/( k + 1 ) c ) takes c = (1/R)
+  dF/dpsi (reactionAtCut()), and dF/dpsi reads the C^1 Hermite tables'
+  second derivatives, which jump at every knot, so tau and the residual
+  jump wherever a face point crosses a knot. On GF1 (OrderLadder = false)
+  a face point crossing the content knot psi_N = 0.0326 moves tau from 30
+  (the floor) to 416-452, and the miss along the Newton step is a constant
+  8.43e-6, half in element 2155 and half on the trace: every stage floors
+  at 4.4e-6 whatever its first residual. The field Jacobian agrees with a
+  difference to 1.5e-8; R5's fixed rule, the doubly cut element and the
+  density sign gate each leave the floor where it is. A fixed tau (Tau 3,
+  TauScaling "diffusion", TauFloorRadius 0.1) removes it: lambda 0 to 1 in
+  26 steps, refused by the fold check (1.22x at (0.0911, 0.1726)); Tau 5
+  passes it. How far a fixed tau's answer is from a resolved one is not
+  measured on this case (M-560: tau_0 = 3 lands 6.1e-4 off on GF1).
+  Profiles.hpp's caveat that the jump "does not move a converged answer"
+  and is unmeasured is stale: rewrite it with the fix.
+  OPEN. Which route: C^2 tables, or a continuous (smoothed) second
+  derivative, wherever c reads the profiles; an element-level or smoothed
+  c; c frozen for a solve (against warm-equals-cold); or a fixed tau where
+  following is not needed. The ladder above is the same class: a quantity
+  in the residual that is discontinuous in the state. MaNTA runs with
+  Tau 5 meanwhile.
+
+  FOUND ON THE WAY, defects with no design question:
+  - meq.manta's continue_to retries the same target after a refusal (a
+    success doubles step to 1 with 0.5 left, the refusal halves it to
+    exactly what is left): every failed stage to 1.0 runs twice. Fix:
+    step = min( step, 1.0 - reached )/2.
+  - localiseBorderStep samples the faces at 2k + 2 where the face
+    integrators use 2k, so it reports tau switches at the wrong points.
+  - longest_crawl stays 0 through a 15-step linear tail: the crawl
+    detector does not flag linear convergence.
+
+================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
 cut rule and the extraction are most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
@@ -328,10 +367,20 @@ Raised 2026-12-06, on feature/density-sign-report.
   shape's full edge value, and STALL at 1/20 of it (7.9e-6 to 2.56e-9 in one
   step, then rising to 2.98e-9 over 30 steps). RunSession's steep case: 11
   linear steps at 0.12 in double; in single it stops after 2 steps, 2.4% from
-  double at the edge knot. A crawl is a defect (CLAUDE.md). Not yet done:
-  the Jacobian against a difference at a sign-changing state, and separating
-  the sign change from the slope's size, which rise together in the sweep.
-  The user has not yet started this; the report (Snapshot.density_sign_changes) is what is built.
+  double at the edge knot. A crawl is a defect (CLAUDE.md).
+  THE MECHANISM, measured on GF1's warm start (runs/gf1-stall/, 2026-12-07):
+  ContentSource::read() returns where the extended density is not positive
+  (`if ( !( d > 0.0 ) ) return;`) after setting the moment and before its
+  derivatives, so the residual carries A there and the Jacobian has no
+  dA/domega, dA/dpsi or dA/dw. Only the content block disagrees with a
+  difference (|fd|/|used| about 1.25; omega through the moments 3.15e14
+  against 1.38e14). The inner edge reads w/v 27 to 42 against the limit of
+  5 (N_D down to -1.07e19), and Newton contracts at 0.23 to 0.25 per step,
+  15 to 26 steps. A diagnostic that takes the derivatives wherever d != 0
+  brings the content block to 1e-9 of |r0| and the stages to 4 to 6 steps,
+  but differentiating a negative density is not the fix: what a negative
+  extension should be is the open design. The user has not yet started
+  this; the report (Snapshot.density_sign_changes) is what is built.
 
 ================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
