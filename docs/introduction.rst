@@ -81,7 +81,7 @@ papers are not background: they *are* the method, and ``src/meq`` is an
 implementation of them.
 
 The finite element machinery is `MFEM <https://mfem.org>`_
-:cite:p:`Anderson2021`, and specifically its ``DarcyForm`` and the HDG
+:cite:p:`Anderson2021`, and specifically its ``MixedSystemForm`` and the HDG
 integrators that go with it. MEQ is an early user of that work, and it requires
 a development branch rather than a release; :ref:`install-mfem` says why.
 

@@ -150,7 +150,7 @@ namespace
 	/// the problem is genuinely LINEAR and both paths reach it -- but they
 	/// reach it through different objects. Handing a meq::Source takes the
 	/// non-linear path, where the default ordering is NPC and
-	/// reducedOperator() is a DarcyNPCOperator with no matrix to inspect;
+	/// reducedOperator() is a MixedSystemNPCOperator with no matrix to inspect;
 	/// handing an mfem::Coefficient takes the linear path, where it is a
 	/// SparseMatrix. The rate study wants the first, because that is what a
 	/// free-boundary solve will actually run; the conditioning study needs the
@@ -582,7 +582,7 @@ BOOST_AUTO_TEST_CASE( theTwoPathsAgreeOnTheVacuumField )
  * it to 1/h^2 unnoticed.
  *
  * MEASURED ON THE LINEAR PATH, because that is the one whose reduced operator is
- * a SparseMatrix -- under NonlinearOrdering::NPC it is a DarcyNPCOperator with
+ * a SparseMatrix -- under NonlinearOrdering::NPC it is a MixedSystemNPCOperator with
  * no entries to read. theTwoPathsAgreeOnTheVacuumField is what entitles this to
  * be read as a statement about the system the rates were measured on.
  */

@@ -1,5 +1,5 @@
 // setTauFollowsReaction()'s face stabilisation through upstream's device seam
-// (DarcyHybridization::NPCResidual() and NPCGradient() with a `tau` callable;
+// (MixedSystemHybridization::NPCResidual() and NPCGradient() with a `tau` callable;
 // meq::DeviceFaceTauInputs; DEVICE-PLAN.md section 8): the batched route
 // against the element loop, under an mfem::Device.
 //

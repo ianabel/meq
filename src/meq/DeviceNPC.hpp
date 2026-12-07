@@ -18,10 +18,10 @@
  * CALLABLE.
  *
  * **THIS IS THE CALL SITE UPSTREAM'S SEAM IS FOR, AND MEQ HAD TO HOLD IT.**
- * `DarcyHybridization::NPCResidual( b, x, x_tr, r, r_tr, f )` and
+ * `MixedSystemHybridization::NPCResidual( b, x, x_tr, r, r_tr, f )` and
  * `NPCGradient( x, x_tr, g )` take the caller's integrand and fall back to the
  * element loop when `CanBatchNonlinearResidual()` declines. MEQ's Newton holds
- * an `mfem::Operator &`, not a hybridization, and `mfem::DarcyNPCOperator` has
+ * an `mfem::Operator &`, not a hybridization, and `mfem::MixedSystemNPCOperator` has
  * no way to take an integrand -- so MEQ subclasses it and overrides the two
  * methods that would otherwise call the untemplated pair.
  *
@@ -31,7 +31,7 @@
  * those live in `NPCResidualStart()` and `NPCResidualFinish()`, INSIDE
  * `NPCResidual()`. What the operator restates is block splitting and two
  * synchronisation hops, about twenty lines, and the hops are the part to copy
- * exactly rather than to reason about -- `DarcyNPCOperator::Mult`'s own comment
+ * exactly rather than to reason about -- `MixedSystemNPCOperator::Mult`'s own comment
  * records that dropping the first turns M-79's symptom back on.
  *
  * WHAT THE INTEGRAND IS, AND IT IS ONE EXPRESSION RATHER THAN TWO BRANCHES.
@@ -113,7 +113,7 @@ namespace meq
 	 * which is the promise its EvaluatedByCaller() makes. Inactive unless the
 	 * solver has the stabilisation, its floor describes itself as an
 	 * mfem::HDGStabilizationRule, and upstream's seam takes the problem
-	 * (DarcyHybridization::CanBatchFaceStabilization()).
+	 * (MixedSystemHybridization::CanBatchFaceStabilization()).
 	 */
 	struct DeviceFaceTauInputs
 	{
@@ -126,7 +126,7 @@ namespace meq
 		double const *size = nullptr;
 		int sizeCount = 0;
 		/// psi_c at every seam point, `( pair, point )` at `pair*pointsPerPair
-		/// + point` (DarcyHybridization::FaceStabilizationPoints()'s
+		/// + point` (MixedSystemHybridization::FaceStabilizationPoints()'s
 		/// numbering); empty when no conductor field is split off.
 		double const *shift = nullptr;
 		int shiftCount = 0;
@@ -242,7 +242,7 @@ namespace meq
 	};
 
 	/**
-	 * An `mfem::DarcyNPCOperator` that routes through the caller-integrand
+	 * An `mfem::MixedSystemNPCOperator` that routes through the caller-integrand
 	 * seam, or **null** when this configuration cannot use it.
 	 *
 	 * @return null when no device is configured, when the POD cannot be built
@@ -259,8 +259,8 @@ namespace meq
 	 * and upstream's templated entry point then runs the element loop. So there
 	 * are two independent fallbacks and neither is a property of the build.
 	 */
-	std::unique_ptr<mfem::DarcyNPCOperator> makeDeviceNPCOperator(
-		mfem::DarcyHybridization &hybridization,
+	std::unique_ptr<mfem::MixedSystemNPCOperator> makeDeviceNPCOperator(
+		mfem::MixedSystemHybridization &hybridization,
 		mfem::Array<int> const &offsets,
 		mfem::BlockVector const &load,
 		DeviceIntegrandInputs const &inputs,

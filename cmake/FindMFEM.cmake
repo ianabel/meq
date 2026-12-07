@@ -167,7 +167,7 @@ endif()
 
 # MFEM_TPLFLAGS and MFEM_CPPFLAGS carry the third-party include directories --
 # on this machine, -I/usr/include/suitesparse, which is exactly what a program
-# using DarcyForm needs in order to see the UMFPACK headers MFEM's own headers
+# using MixedSystemForm needs in order to see the UMFPACK headers MFEM's own headers
 # include. Sort them into include dirs, defines and everything else.
 separate_arguments(_mfem_tpl_list UNIX_COMMAND "${_mfem_tplflags} ${_mfem_cppflags}")
 foreach(_flag IN LISTS _mfem_tpl_list)

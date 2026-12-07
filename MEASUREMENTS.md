@@ -241,7 +241,7 @@ is what says there is one common fault rather than three — and it says the fau
 is not cuDSS, since UMFPack and PARDISO are host solvers that never touch the
 device. At `OMP_NUM_THREADS=8` it does not merely mis-solve but aborts, from
 several threads at once, in `MemoryManager::CheckHostMemoryType_` reached
-through `Vector::AddElementVector` inside `DarcyHybridization::MultNL`'s own
+through `Vector::AddElementVector` inside `MixedSystemHybridization::MultNL`'s own
 OpenMP region: *"host pointer is not registered"*. `MFEM_USE_EXCEPTIONS` turns
 that into a throw, which cannot leave a parallel region, so it lands as
 `terminate called recursively`.
@@ -324,8 +324,8 @@ which is what distinguishes a fix from a coincidence:
 
 | # | site | whose | the fault it produces |
 |---|---|---|---|
-| 1 | `DarcyNPCOperator::Mult` | MFEM | `NewtonSolver::Mult`'s `R -= b`, iteration 0 |
-| 2 | `DarcyNPCSolver::Mult` | MFEM | `NewtonSolver::Mult`'s `add( x, -c_scale, c, x )` |
+| 1 | `MixedSystemNPCOperator::Mult` | MFEM | `NewtonSolver::Mult`'s `R -= b`, iteration 0 |
+| 2 | `MixedSystemNPCSolver::Mult` | MFEM | `NewtonSolver::Mult`'s `add( x, -c_scale, c, x )` |
 | 3 | `GradShafranovSolver::solve()` | **MEQ** | `GridFunction::operator=` |
 | 4 | `NpcThreadScaling`'s `copyOf()` | **MEQ** | a raw `g( i )` |
 
@@ -369,7 +369,7 @@ never faults. **The MFEM half is two hunks and four lines**, reported as
 base, so the base sync has to come **after** it and `SyncFromBlocks()` alone
 leaves the fault where it was.
 
-**`DarcyHybridization::ReducedGradient()` is reached 12 times in this run and
+**`MixedSystemHybridization::ReducedGradient()` is reached 12 times in this run and
 does not fault**, on a library predating upstream's own fix to it — so upstream's
 prediction that MEQ's `GradientMode::Assembled` plus a Dirichlet trace list
 would meet it is right about reachability and not borne out here.
@@ -1065,7 +1065,7 @@ a row of its own rather than dropping them silently.
 SOLVE LEG.** Every backsolve of a bordered Newton step is against one
 factorisation — the residual, `ψ_ax`'s column, `ψ_bnd`'s, the prescribed
 current's and the `N` exterior Gegenbauer columns — which is the case
-`mfem::DarcyNPCSolver::ArrayMult()` exists for and, by its own documentation,
+`mfem::MixedSystemNPCSolver::ArrayMult()` exists for and, by its own documentation,
 was built for at MEQ's request. On `examples/machine-f-diiid.toml`, `Modes = 10`
 at `k = 2` on 4848 elements, that is **14 columns against one Jacobian**.
 
@@ -1860,7 +1860,7 @@ the row it sits in, and that every factor was already assembled for XP-3's own
 rows. It is now written. `GradShafranovSolver::AxisRow::WithEnvelope` turns it
 on and `PositionDropped` is the default.
 
-**The sign trap is `DarcyForm`'s `-q` and it bites twice**, which is worth
+**The sign trap is `MixedSystemForm`'s `-q` and it bites twice**, which is worth
 setting out because a sign error here does not give a wrong answer — it costs
 convergence and nothing else. The unknown's flux block holds `-q`, so with
 `q_d = -sum_j u_(j,d) phi_j`:
@@ -2219,7 +2219,7 @@ Serial legs together are 61% of a threaded step.
 the TRACE solver, so it times the middle of
 `NPCReduce -> trace solve -> NPCRecover` and neither end; the two element loops
 landed in the remainder, which is why that remainder was **45% of a threaded
-step and named nothing**. Timing `DarcyNPCSolver::ArrayMult()` and subtracting
+step and named nothing**. Timing `MixedSystemNPCSolver::ArrayMult()` and subtracting
 the trace solve inside it leaves the traversal alone, and `other` falls from
 0.357 s to **0.097 s**. Same `psi_ax` to every digit, 3.759851e-01, constraint
 −6.466e-12: the change is a clock read.
@@ -2231,7 +2231,7 @@ BELIEVED.**
   no `-g`. Of the main thread's 4.71 s, `NPCRecover` is 0.63 s and `NPCReduce`
   0.59 s: **26% together, with every sample of both on the main thread.**
   Beside them, also entirely serial: the trace solve 0.57 s,
-  `DarcyForm::Reconstruct()` for `psi*` 0.60 s, assembly 0.30 s, the critical
+  `MixedSystemForm::Reconstruct()` for `psi*` 0.60 s, assembly 0.30 s, the critical
   point searches 0.22 s. **`Reconstruct()` is the second item and is the same
   shape** — `ReconstructTotalFlux()` and all three `ReconstructFluxAndPot()`
   overloads are plain element loops with no `pragma omp` in their bodies,
@@ -2248,7 +2248,7 @@ BELIEVED.**
 
 **THE MECHANISM IS A MEASUREMENT OF SOMEBODY ELSE'S THAT DOES NOT CARRY.**
 Neither routine has an `omp parallel` — single-vector or blocked — where every
-other element-local loop in `DarcyHybridization` does. That is deliberate, and
+other element-local loop in `MixedSystemHybridization` does. That is deliberate, and
 upstream's doxygen on `NPCGradient` says why: the two loops are *"under 6% of
 the step, flat in mesh size and order, and Amdahl caps any gain there"*, on the
 pedestal problem at four resolutions. **Those four cases are fixed boundary and
@@ -2402,9 +2402,9 @@ moved it FORWARD, which is the only thing separating a fix from a coincidence:
 
 | | where | what |
 |---|---|---|
-| 1 | `DarcyHybridization::EliminateVDofsInRHS`, `darcy_u = x.GetBlock(0)` | host memcpy out of an mprotected page |
+| 1 | `MixedSystemHybridization::EliminateVDofsInRHS`, `darcy_u = x.GetBlock(0)` | host memcpy out of an mprotected page |
 | 2 | `solveWithNormalisation()`, `essentialTrace[ i ]` | raw `Array<int>::operator[]` on device state |
-| 3 | `DarcyForm::ReconstructTotalFlux` in `postProcess()` | **MFEM's, still open**, and `debug`-only |
+| 3 | `MixedSystemForm::ReconstructTotalFlux` in `postProcess()` | **MFEM's, still open**, and `debug`-only |
 
 **Link 1 is the same gap M-79 records, running the other way.** `prepare()`
 seeds the iterate by writing THROUGH `potentialGf` and `traceGf`, which are
@@ -2705,7 +2705,7 @@ Three pairs per thread count, medians below, `machine-f-diiid.toml`,
 
 **TWO THINGS MOVED, NOT ONE.** The traversal is the headline; the other is
 `driver prepare`, 0.182 → 0.146 s with its `cores` going 1.01 → 1.30, which is
-upstream's threading of `DarcyForm`'s hybridized assembly loops arriving in MEQ.
+upstream's threading of `MixedSystemForm`'s hybridized assembly loops arriving in MEQ.
 It is small here and it is the reason MEQ has to make the thread-safety promise
 at all — those loops evaluate the **linear** domain integrators, so the promise
 is wider than the one MEQ asked for.
@@ -2737,7 +2737,7 @@ fourteen columns and upstream's fixture is not — and the *run* figure still
 lands where the arithmetic said, because the share was right even though the
 factor was not.
 
-**WHAT IS NOW THE LARGEST SERIAL ITEM.** `postProcess` — `DarcyForm::Reconstruct()`,
+**WHAT IS NOW THE LARGEST SERIAL ITEM.** `postProcess` — `MixedSystemForm::Reconstruct()`,
 four integrators re-assembled at the enriched order per element — is **0.620 s
 of a 3.302 s run, 18.8%, at 1.00 cores**, and it did not move. With the
 traversal threaded it is the biggest single-threaded thing left in a MEQ run
@@ -4587,7 +4587,7 @@ MEQ: wall 3.684 s = setup 0.030 + solve 2.915 + output 0.739
 ```
 
 — the 4.11 s above being that plus `meq-run`'s mesh check. **The output is
-20%**, and what dominates it is `DarcyForm::Reconstruct()`, MFEM's and the
+20%**, and what dominates it is `MixedSystemForm::Reconstruct()`, MFEM's and the
 largest single-threaded item in a MEQ run ([M-138](#m-138)). So the gap against
 NICE is not the output stage: it is the solve, and the solve is of a much larger
 discrete system.
@@ -5610,7 +5610,7 @@ KIND THAT DO NOT ANNOUNCE THEMSELVES.**
 its own round-off: **1232 of 25,616 nodes**, and the solve then converged to the
 wrong topology, caught only because `checkAxis()` refused the answer. **It is
 the same defect MEQ reported to upstream the same afternoon** —
-`MFEM_VERIFY( err < 1e-10 )` in `DarcyHybridization::TraceEmbedding()` — written
+`MFEM_VERIFY( err < 1e-10 )` in `MixedSystemHybridization::TraceEmbedding()` — written
 into MEQ's own new file hours later. Both tolerances now scale off
 `std::numeric_limits<real_t>::epsilon()`, and the double path keeps exactly
 MFEM's `1e-8` because 128 ε is 2.8e-14 there.
@@ -6070,7 +6070,7 @@ with `std::out_of_range: unordered_map::at` — which is the exact first fault l
 of the original unexplained `debug` log.
 
 **REPAIR 1, MEQ'S OWN LOOPS, AND IT MIRRORS MFEM'S.**
-`DarcyHybridization::ThreadHostLoops()` opens
+`MixedSystemHybridization::ThreadHostLoops()` opens
 `if ( Device::Allows( Backend::DEVICE_MASK ) ) { return false; }` — the library
 turns its host threading off under a Device deliberately. MEQ gates all of its
 own OpenMP through one macro in `src/meq/Threading.hpp`, whose condition was
@@ -6302,7 +6302,7 @@ a plain `int` taken before the upload.
 which is what `dense( i, j ) = cornerEntry( i, j ) - rowDot( i, columnZ( j ) )`
 needs. The columns arrive CONTIGUOUS and that is not an imposition on the
 caller: the bordered step already produces them as one batch through
-`DarcyNPCSolver::ArrayMult()`, which is what [M-98](#m-98)'s 1.34× is. One
+`MixedSystemNPCSolver::ArrayMult()`, which is what [M-98](#m-98)'s 1.34× is. One
 thread per `( row, column )` pair, the sum inside it sequential and ascending,
 so every entry is bit-identical to `CompressedRows::dot()` exactly as
 `dotAll()`'s are — asserted with `==`, and green on `debug` and on the card.
@@ -6677,7 +6677,7 @@ THAT DISTINGUISHES A FIX FROM A COINCIDENCE.**
    believing its host copy is current, so `NPCGradient()` reading the base
    computes `copy = !( flags & VALID_DEVICE )` and memcpys h2d out of the
    protected page. `xLoc.SyncFromBlocks()` at both sites.
-   **UPSTREAM'S `DarcyNPCOperator` HAS THE SAME SHAPE AND SYNCS ONLY THE
+   **UPSTREAM'S `MixedSystemNPCOperator` HAS THE SAME SHAPE AND SYNCS ONLY THE
    OUTPUT**: `bf27f5a928` — MEQ's own earlier report — added `SyncFromBlocks()`
    and `SyncAliasMemory()` to `Mult()`'s `yb` and left `x_loc` untouched in both
    `Mult()` and `GetGradient()`. Reported.
@@ -6685,7 +6685,7 @@ THAT DISTINGUISHES A FIX FROM A COINCIDENCE.**
    `RelWithDebInfo` BUILD.** Without debug info gdb collapsed the inlined
    template frames onto `GetGradient()` and attributed the call to
    `Vector::operator+=` off the nearest preceding symbol; with it the chain
-   resolves to `DarcyHybridization::NonlinearGradientBatched()` at
+   resolves to `MixedSystemHybridization::NonlinearGradientBatched()` at
    `darcyhybridization.hpp:2674`, which is the call to
    `NonlinearGradientFinish()`, whose entire body is that one `+=`.
    `Vector::operator+=` is device-aware, so it faults in
@@ -6864,15 +6864,15 @@ JACOBIAN and not a wrong residual, and `GetGradient()` is where the unsynced
 **WHAT IS PROVED AND WHAT IS INFERRED, KEPT APART.** Proved: with this session's
 round of fixes in, `machine-f-diiid` reads 7 / 3 / 2 where M-187 read 31 / 16 /
 4. Inferred: that the `xLoc` sync is what did it, and that `mhd-rectangle`'s
-alternation is the same defect in `mfem::DarcyNPCOperator`.
+alternation is the same defect in `mfem::MixedSystemNPCOperator`.
 
 > **THE INFERENCE IS WRONG AND UPSTREAM DISPROVED IT**. They
 > reproduced the step-count defect, **added this exact `x_loc` sync, and the
-> count did not move**. Nothing in `DarcyHybridization` reads `x_loc` as a
+> count did not move**. Nothing in `MixedSystemHybridization` reads `x_loc` as a
 > whole: `NPCResidual()` and both `NPCGradient()` overloads take
 > `x.GetBlock( 0 )` and `x.GetBlock( 1 )`, so a sync that carries the blocks UP
 > to the base is inert for every consumer — checkable by reading two functions,
-> and not checked here. The real defect is `DarcyNPCSolver`'s reused `b_tr`,
+> and not checked here. The real defect is `MixedSystemNPCSolver`'s reused `b_tr`,
 > written through an alias in `NPCReduce()`'s host route and never carried
 > back. **What cured `machine-f-diiid` in this session is therefore
 > unattributed**, since three raw host reads of MEQ's own were fixed in the
@@ -8175,7 +8175,7 @@ HOST THREADING UNDER A DEVICE, AND A THREAD COUNT SAYS SO.** The device output
 leg reads **0.902 and 0.966 s at `OMP_NUM_THREADS=8`** against 0.872–1.053 at
 1 — flat — while the host leg reads **0.886 and 0.894 at 1** against 0.366–0.508
 at 8. Thread-count independent under a device, thread-count dependent without
-one, which is `meq::hostLoopsAreSafe()` and `DarcyHybridization::ThreadHostLoops()`
+one, which is `meq::hostLoopsAreSafe()` and `MixedSystemHybridization::ThreadHostLoops()`
 doing exactly what they are for. That is DEVICE-PLAN.md §3.3's **item 7**,
 reading about **10% of the wall on this case** where the mem_manager sizing sized it
 at under 2% of a device run. *A transition cost is a property of which legs have
@@ -8236,7 +8236,7 @@ additionally moves the constraint's last digit, `-6.465e-12` against
 
 **AND `mhd-rectangle` IS REPAIRED.** 5 Newton steps under `--device debug`
 against 5 on the host, every printed line agreeing but the final residual at
-5.3e-19. [M-207](#m-207) left it red on `mfem::DarcyNPCOperator` carrying the
+5.3e-19. [M-207](#m-207) left it red on `mfem::MixedSystemNPCOperator` carrying the
 `xLoc` idiom unsynced. Upstream's `ce744b84de` closes it — and **the defect was
 `b_tr`, not the `x_loc` MEQ named**: the report was right about the symptom, the
 idiom and the file, and wrong about the member. *A reproduction is not a
@@ -8675,10 +8675,10 @@ of the nodes while the flags named the device's; whether the `.vtu` writer then
 read the un-bent copy was not checked.
 
 **WHAT IS LEFT ON THE BUS IS UPSTREAM'S, AND IT IS MOSTLY SCRATCH.** Of the
-543 MB host-to-device, about 470 MB is inside `DarcyNPCSolver::ArrayMult()`'s
+543 MB host-to-device, about 470 MB is inside `MixedSystemNPCSolver::ArrayMult()`'s
 batched traversal: its per-call `r_locs` and `dx_locs` are born on the host and
 uploaded by the gather and scatter kernels, and `LUSolve` uploads local blocks
-each call. Of the 101 MB back, about 70 MB is `DarcyHybridization`'s host legs
+each call. Of the 101 MB back, about 70 MB is `MixedSystemHybridization`'s host legs
 -- `NonlinearResidualFinish`, `SyncLocalBlocksToHost` under `ComputeH()` and
 `MultNL()`, `GetSubVector`, `NPCResidualFinish`. MEQ's own share is the phase-C
 partials and scalars (2 MB) and phase D's answer, which `downloadSolution()`
@@ -8852,7 +8852,7 @@ THREADING.**
   It spreads by about 15 per cent between arms doing identical work -- 28.3
   to 32.7 s on double `ff2` -- so read it as one leg and not six.
 * **`output` doubles under a device**, 12.8 s at 2.55 cores to 24.6 s at 1.00
-  on double `ff3`: [M-223](#m-223)'s `DarcyForm::Reconstruct()`, threaded on
+  on double `ff3`: [M-223](#m-223)'s `MixedSystemForm::Reconstruct()`, threaded on
   the host and serial under a Device.
 * **The post-solve axis check is M-235's axis leg one step later**: 0.35 s at
   6.71 cores on the host, 1.55 s at 1.00 under CUDA on double `ff3`, and
@@ -12559,7 +12559,7 @@ ARE THREE DEFECTS THAT WERE THERE BEFORE IT, EACH NAMED BELOW.**
 
 **What is carried.** The `.nc` gains `trace_coefficients`, so with the flux and
 potential coefficients it is `GradShafranovSolver::state()` exactly — the
-flux block is `DarcyForm`'s `-q`, and `flux()` is its `Neg()`, so the
+flux block is `MixedSystemForm`'s `-q`, and `flux()` is its `Neg()`, so the
 reassembly is bit for bit. On an exact restart — this run's mesh printing as
 the file's `mesh`, and the stored field the one this run solves for —
 `setInitialState()` takes it, with the exterior coefficients. And the border:
@@ -12814,14 +12814,14 @@ each three ways -- plain, `--profile` under `passive`, `--trace-solver-stats`.
 **UPSTREAM'S REDUCE AND RECOVER, TIMED APART ON TCV: REDUCE REACHES 4.6 TO
 4.8x AT EIGHT THREADS AND RECOVER 3.2 TO 3.5x, AS UPSTREAM MEASURED ON ITS
 OWN CASE, AND A FURTHER 32 ms A CALL THAT DOES NOT THREAD AT ALL SITS IN
-`DarcyNPCSolver::ArrayMult()` OUTSIDE BOTH. AND PARDISO'S REFINEMENT CAP AT
+`MixedSystemNPCSolver::ArrayMult()` OUTSIDE BOTH. AND PARDISO'S REFINEMENT CAP AT
 ZERO CUTS THE BACKSOLVE 4.0 TO 5.2x AND THE WALL 10 TO 18% ON ALL TEN
 DIRECTORIES, WITH THE SAME NEWTON PATH AND THE ANSWER MOVED BY 1e-14.** The
 measurements `../../mfem-hdg-dev`'s reply 2 asked for, on the ten directories
 of [M-300](#m-300).
 
 **Setup.** `0e7177a` plus the uncommitted tree that reads upstream's new
-counters: `--profile` prints `DarcyHybridization::GetNPCReduceTime()` and
+counters: `--profile` prints `MixedSystemHybridization::GetNPCReduceTime()` and
 `GetNPCRecoverTime()` under MEQ's own reduce+recover leg, the element colours,
 and PARDISO's `iparm[6]` and `iparm[13]` summed over every solve phase and
 factorisation; `--trace-refinement-cap N` sets `iparm[7]` through
@@ -13058,7 +13058,7 @@ LEG AT EIGHT THREADS IS 44% SHORTER. ON A REAL CARD THE VIEWS GIVE THE SAME
 ANSWER.** `../../mfem-hdg-dev`'s reply 3, measured.
 
 **Setup.** `meq-integration` at `f3f4fe1ea7`, which carries
-`DarcyNPCSolver::GetStagingTime()` and `ArrayMult()` building its local layout
+`MixedSystemNPCSolver::GetStagingTime()` and `ArrayMult()` building its local layout
 as views of the caller's columns instead of copies. Both installs rebuilt,
 MEQ rebuilt `--clean-first`, and the merged tree of [M-303](#m-303); MKL
 2026.2. `--profile` now prints the staging as a third part of the NPC leg.
@@ -14010,7 +14010,7 @@ into `darcyRhs.GetBlock( 0 )` from the device-resident columns.
 Neither expected obstacle exists on this route:
 * on NPC, `FormLinearSystem()`'s `ReduceRHS()` only copies the load, and
   `essentialFluxTdofs` is empty;
-* `mfem::DarcyNPCOperator` holds the load by reference and reads it through
+* `mfem::MixedSystemNPCOperator` holds the load by reference and reads it through
   those block views at every residual.
 
 The Differenced control keeps `reprepare()`.
@@ -14183,7 +14183,7 @@ configures one, so the `debug` arm is not registered.
 **In single, Picard->Newton under CUDA throws intermittently.**
 `MFEM_VERIFY( offset + bytes <= mem.bytes )`, "invalid alias", in
 `MemoryManager::InsertAlias()`, under `BlockVector::SetBlocks()`, in
-upstream's `DarcyNPCOperator::Mult()`, during the Newton stage after the
+upstream's `MixedSystemNPCOperator::Mult()`, during the Newton stage after the
 Picard stage. Measured on the case alone, ten runs per binary:
 
 | binary | throws |
@@ -14266,7 +14266,7 @@ backsolve, NPC traversal, constraint and border. Summed:
 
 | step | cuda, 1 core | cpu64 | cores on cpu64 |
 |---|---|---|---|
-| `postProcess`, `DarcyForm::Reconstruct()` | **14.43 s** | 0.91 s | 46.7 |
+| `postProcess`, `MixedSystemForm::Reconstruct()` | **14.43 s** | 0.91 s | 46.7 |
 | re-assembly, the first `prepare()` | 2.42 s | 1.61 s | 3.9 |
 | the post-solve axis checks | 1.55 s | 0.34 s | 46.6 |
 
@@ -14490,7 +14490,7 @@ on the host, by inclusive samples of 2640:
 * **`CuMemFree`, 481.** Of that, 298 is `GPUBlasBatchedLinAlg::LUSolve`'s
   per-call pointer arrays, and 63 is `ReconstructTotalFluxBatched`.
   Upstream's.
-* **`DarcyHybridization::EnsureElementQuadratureTables`, 155.** A host loop
+* **`MixedSystemHybridization::EnsureElementQuadratureTables`, 155.** A host loop
   of `EvalWeight` and `Transform` per element point, built once. Upstream's.
 * **The seed projection in `prepare()`, about 15.** MEQ's.
 
@@ -14653,7 +14653,7 @@ every arm prints M-319's `psi_ax` on every case.
 
 | step | M-319 cuda | now cuda | now cpu64 |
 |---|---|---|---|
-| `postProcess`, `DarcyForm::Reconstruct()` | 14.43 s | **0.29 s** | 0.86 s |
+| `postProcess`, `MixedSystemForm::Reconstruct()` | 14.43 s | **0.29 s** | 0.86 s |
 | re-assembly, the first `prepare()` | 2.42 s | **0.53 s** | 1.65 s |
 | the post-solve axis checks | 1.55 s | **0.02 s** | 0.33 s |
 
@@ -16537,7 +16537,7 @@ keeps.** `manta/session` after the merge of `f3d10b2`, double, PARDISO,
 **(a) What a `GradShafranovSolver` carries from one solve to the next** (read
 from the code; `setSource()` refuses once the forms are built). History-free,
 built once by `buildForms()` from the first `prepare()` and kept: the spaces,
-the `DarcyForm`, the potential-mass `NonlinearForm` and its `SourceIntegrator`
+the `MixedSystemForm`, the potential-mass `NonlinearForm` and its `SourceIntegrator`
 with its `ψ_c` cache, the hybridization and MFEM's state-independent caches
 in it, offsets, markers, the plasma adjacency, the exterior column cache, the
 axis device basis. Re-done by every `prepare()`: the solution and right-hand
@@ -18929,7 +18929,7 @@ on the host, the factors scattered back on the device) and on the host loop
 card: the recovery and the reconstruction come to the trace's own noise.**
 `local-refinement` off `b0870a1`, `ExtractionNoise` (built, not registered),
 single, MFEM `meq-integration` `56796771ac`
-(`DarcyHybridization::SetLocalRefinement()`), `OMP_NUM_THREADS=2
+(`MixedSystemHybridization::SetLocalRefinement()`), `OMP_NUM_THREADS=2
 MKL_NUM_THREADS=1`, on a machine at load 10 to 13 from other agents. The
 measure is M-371's: 21 states 1e-5 apart, each its own solve, σ the root mean
 square of the second differences over √6, of each field's largest value, root
@@ -18939,7 +18939,7 @@ routes (`LocalFactorMode::Serial`, PARDISO), the card is `MEQ_TEST_DEVICE=cuda`
 with the driver's device routes (`AssemblyMode`, `LocalFactorMode` and
 `TraceAssemblyMode` batched, cuDSS). Every case printed its routes: on the card
 `CanBatchLocalSolve()` and the batched reconstruction (`CanBatchReconstructTotalFlux()`
-and `DarcyForm::CanBatchReconstruction()`) read yes in every case, on and off,
+and `MixedSystemForm::CanBatchReconstruction()`) read yes in every case, on and off,
 so the card's numbers are the batched device routes' and not a fallback; on
 the host both read no.
 
@@ -19816,14 +19816,14 @@ card's.
 new stages `border.residualIn`, `border.residual`, `border.axisColumn`,
 `border.state`, `border.rhs` (single, `--device cuda`, PARDISO): the input to
 the very first residual is the same in every run and the residual
-(`DarcyNPCOperator::Mult`) is not -- a norm 3e-11 apart. Setting the three
+(`MixedSystemNPCOperator::Mult`) is not -- a norm 3e-11 apart. Setting the three
 batched keys serial one at a time: `AssemblyMode = "serial"` alone makes 3
 runs equal in every stage; `TraceAssemblyMode` or `LocalFactorMode` serial
 alone do not. All three serial: 292 stages equal in 3 runs, and 3 of 3
 converge in 5 iterations. On cuDSS with `AssemblyMode = "serial"` alone, 3
 runs give the same outer count, 5 iterations (6, 6 and 7 equilibria), their
 stages parting from the first cuDSS solve on, as in double (M-403). So the varying stage is MFEM's
-`DarcyHybridization::AssemblyMode::Batched`, whose interior-face `D`
+`MixedSystemHybridization::AssemblyMode::Batched`, whose interior-face `D`
 accumulation goes through `AtomicAdd` (MEQ's note at
 `defaultAssemblyMode()`), an order that changes run to run on the card. On
 the batched default, 1 run in 3 stalls (2 of 6 on cuDSS, 1 of 3 and 1 of 4 on
@@ -23332,7 +23332,7 @@ this commit; `aWarmAdaptiveCycleConvergesOnTheNewtonRung` is red on cycle 1's
 
 **What it points at**: the flux block's residual evaluated beyond `real_t`,
 inside the element-local recovery and its residual (MFEM's
-`DarcyHybridization`), on the host and the batched device routes: a
+`MixedSystemHybridization`), on the host and the batched device routes: a
 mixed-precision residual with refinement, not a spot fix (`TODO`, *Single
 precision at double's standard*).
 
@@ -23380,7 +23380,7 @@ pair `( hi, lo )`; or refine the whole state ( q, psi, psihat ) against a
 residual evaluated without round-off, so that `q_h` is an unknown held to its
 own ulps rather than a derivative of the trace's -- M-481 measures that a
 float state against an exact residual holds `psi_ax` within two ulps. Both
-reach MFEM's `DarcyHybridization` and its batched device routes.
+reach MFEM's `MixedSystemHybridization` and its batched device routes.
 
 ### M-480
 
@@ -23487,7 +23487,7 @@ evaluated without its round-off -- error-free products (TwoProduct by FMA)
 and compensated sums (Dot2) in the element-local residual, or the classic
 iterative refinement with an accurate residual -- would put a float state
 within its own ulps, whatever the conditioning. The element-local residual
-is MFEM's (`DarcyHybridization`, the NPC operator, host and batched).
+is MFEM's (`MixedSystemHybridization`, the NPC operator, host and batched).
 
 ### M-482
 
@@ -24262,7 +24262,7 @@ the following `τ`.
 **The local block's definiteness does not separate them either.** At each
 converged answer, every element past `c_K/λ_K` (the worst one where none
 is), the block the static condensation inverts, linearised at the answer
-with `ψ̂` held: DarcyForm's `[ Mu, −Bᵀ; −B, −Mp ]`, `Mu` the solver's flux
+with `ψ̂` held: MixedSystemForm's `[ Mu, −Bᵀ; −B, −Mp ]`, `Mu` the solver's flux
 mass (weight `R`), `B` the divergence, `Mp` the source integrator's own
 gradient plus the face `τ` mass. `Mu` is positive definite, so the block is
 singular exactly when `S = Mp + B Mu⁻¹ Bᵀ` is, and its inertia is `Mu`'s
@@ -26973,7 +26973,7 @@ inclusive share:
 | the cut rule's construction, `CutRule::build()`, rebuilt by every pass | 17.6% |
 | `L2_TriangleElement::CalcShape` | 19.3% |
 | `ElementTransformation::EvalWeight` | 13.5% |
-| MFEM's element gradient, `DarcyHybridization::ConstructGrad` (small DGEMMs) | 15.0% |
+| MFEM's element gradient, `MixedSystemHybridization::ConstructGrad` (small DGEMMs) | 15.0% |
 | MKL small LU solves, `LUFactors::Solve` | 11.5% |
 | `RotatingSource::evaluate()` (`sampleAt()` 8.9%) | 12.8% |
 | `SourceIntegrator::ruleMotion()` | 12.7% |
@@ -28869,7 +28869,7 @@ Nothing else ran on cpu 10 or 11 above 5 % in any snapshot.
 
 **WHAT THIS DOES NOT COVER:**
 - **The allocation left.** Most of it is MFEM's own: its HDG face
-  integrators, `DarcyHybridization`'s element loops and `GridFunction`
+  integrators, `MixedSystemHybridization`'s element loops and `GridFunction`
   evaluation in the axis search.
 - **Other meshes and sources.** Curved meshes are not measured. On them the
   rule differs per element, and the table holds each element's own. A cut
@@ -29043,8 +29043,8 @@ out, 4, 0, grid=65 )`, one thread, whole process:
 |---|---|---|
 | whole process | 29.94G | 25.21G |
 | `GradShafranovSolver::solveBody()` | 18.08G | 13.60G |
-| the residual, `DarcyHybridization::MultNL()` | 8.53G | 3.91G |
-| the gradient, `DarcyNPCOperator::GetGradient()` | 5.39G | 4.15G |
+| the residual, `MixedSystemHybridization::MultNL()` | 8.53G | 3.91G |
+| the gradient, `MixedSystemNPCOperator::GetGradient()` | 5.39G | 4.15G |
 | `AssembleHDGFaceVector()` | 4.57G | 0.95G |
 | `AssembleHDGFaceGrad()` | 3.21G | 1.97G |
 | `buildForms()`, which builds the table | 1.67G | 1.81G |
@@ -29503,3 +29503,94 @@ temperature edge on a mesh finer than GF1's coarsest. It does not cover the
 coupled loop's contraction with the knee in it, which is MaNTA's side to
 measure. The sweep is a single case; the warning ratio is GF1's, not a
 general law.
+
+### M-633
+
+**MFEM AT `meq-integration` `2d1226cfd2` THREADS `EnableHybridization()`'s
+CONSTRAINT BLOCK AND ITS `Init()` ON THE HOST, BUT ONLY UNDER A THREADED
+DEFAULT MODE. MEQ SET THAT DEFAULT FOR A BATCHED SOLVER ONLY, SO ON THE NEW
+INSTALL ALONE THE LEG STILL READ 1.00 CORE. WITH MEQ SETTING IT FOR A
+THREADED SOLVER TOO (`5152f88`) THE LEG IS 3.0 TIMES FASTER BY ITS MEDIAN
+AT OMP 8, AT 3.9 BUSY CORES (4.5 AT BEST), NOT NEAR EIGHT. THE SOLVED
+OUTPUT IS THE SAME BITS AT OMP 1, 2 AND 8, AND THE SAME BITS AS THE OLD
+INSTALL'S.**
+
+**The case.** This is M-617's `skew` k = 2 mirror (PlasmaSize 0.025, 10,638
+triangles):
+`runs/race-tiers/skew/runs/meq-0.025-0-2-tol5e-08-t4-time0/meq.toml`, with
+only `[output] Directory` changed, through `meq --mesh-ready --profile`. It
+runs on the host with no Device, `AssemblyMode` threaded (the default), and
+the reaction-following τ (`SetFaceConstraintMode( Live )`). Three binaries,
+all double:
+- **old**: `main` `ab7bd32` on `install-nocuda` at `14230f06bb`;
+- **new**: `d4477fb`, the `MixedSystem*` rename alone, on `2d1226cfd2`;
+- **fix**: `5152f88`, which adds the Threaded default around
+  `EnableHybridization()`, on `2d1226cfd2`.
+
+The new install's `libmfem.a` carries the two threaded regions upstream
+added (`ConstructC()`'s interior face loop, `6a6cdbe548`; `Init()`'s sizes,
+marks and zero-fills, `2d1226cfd2`). `nm` finds six `_omp_fn` symbols in
+`ConstructC` and `Init`; the old install has none.
+
+**The bits.** Each binary ran at OMP 1, 2 and 8 with MKL at 1 and PARDISO in
+its reproducible mode at N = 8 (`--trace-solver-reproducible 8`). Every
+numeric variable of the `.nc`, 50 of them including the `psi_coil` group,
+was compared byte for byte:
+- at OMP 1 and OMP 2 against OMP 8, for each of old, new and fix: no
+  differences;
+- old against new at OMP 8, and old against fix at OMP 8: no differences.
+
+So the threaded face loop leaves C the same bits on this case, as upstream
+designed it to.
+
+**The timing.** OMP = MKL = N, `OMP_WAIT_POLICY=passive`, pinned to CPUs 0,
+2, …, 14. Six takes each, old, new and fix interleaved, OMP 8 then OMP 1
+within a take. Each run started only once other work held fewer than 8 of
+the 16 hardware threads busy, sampled from `/proc/stat` over the 3 s before
+the run: 0.1 to 7.3 busy, load 4.1 to 14.1. Seconds, with busy cores in
+brackets:
+
+| leg, OMP 8 | old | new | fix |
+|---|---|---|---|
+| `EnableHybridization`, min | 0.058 (1.00) | 0.058 (1.00) | 0.018 (4.39) |
+| `EnableHybridization`, median | 0.072 (1.00) | 0.073 (1.00) | 0.025 (3.90) |
+| `EnableHybridization`, busy cores over six takes | 1.00 every take | 1.00 every take | 2.37 to 4.52 |
+| `of which makeSolver`, min | 0.268 | 0.262 | 0.220 |
+| `of which makeSolver`, median | 0.384 | 0.370 | 0.313 |
+
+| leg, OMP 1 | old | new | fix |
+|---|---|---|---|
+| `EnableHybridization`, min | 0.058 | 0.056 | 0.057 |
+| `EnableHybridization`, median | 0.066 | 0.059 | 0.060 |
+
+At OMP 8 the leg is 3.2× faster by its minimum and 2.9× by its median. At
+OMP 1 it is flat, so the OpenMP regions cost nothing measurable at one
+thread. The wall times (2.36 to 5.15 s at OMP 8) are set by the other load
+and do not separate the three.
+
+**Why the new install alone did not move the leg.** `ConstructC()` and
+`Init()` thread only when the hybridization's mode at `Init()` is Threaded
+or Batched, with no Device, a conforming mesh and exactly a
+`NormalTraceJumpIntegrator`. That mode is
+`MixedSystemHybridization::GetDefaultAssemblyMode()`, which is process-wide
+and Serial by default. `buildForms()` set it to Batched around the call for
+a batched solver and left it alone otherwise, so a threaded solver built C
+under Serial. The request's description ("set to MEQ's own mode for that one
+call") was true for Batched only. On a loaded machine (load about 10) the
+fix read 3.86 cores at OMP 8 and 1.77 at OMP 2, against 1.00 before.
+
+**Not near eight cores.** The leg's median is 0.025 s at 3.9 cores. Read
+by Amdahl's law, the minimum (0.018 s of 0.058 s at eight threads) leaves
+about 21% of the leg, some 0.012 s, behaving serially. Upstream's reply lists what it left
+serial: the face-to-dof table (about 2.7 ms on its probe), the offset prefix
+loops, the free-dof marker's prolongation, the shared and boundary faces,
+and the allocation. This measurement does not attribute the remainder; a
+profile of the call would. The leg is 0.6 to 1.0% of the run either way.
+
+**What this does not cover.** One case only: a host run on a conforming
+triangle mesh at k = 2. It does not cover a Batched solver, whose interior faces take
+`HDGNormalTraceJumpBatched()` wherever `CanBatchConstraintAssembly()` holds. It
+does not cover a nonconforming mesh, where the loop stays serial. It does
+not cover the single-precision CUDA install's host path: the bits and the
+leg were measured in double only. The bits are compared on the `.nc` and
+not on C itself, which MEQ cannot dump.

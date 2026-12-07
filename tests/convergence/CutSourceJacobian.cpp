@@ -363,7 +363,7 @@ namespace
 	 * R( psihat ) does, and its undamped local Newton two-cycles across a
 	 * classification switch (M-430), which is a property of that instrument
 	 * and not of the operator. So: GradShafranovSolver::evaluateResidual(),
-	 * mfem::DarcyNPCOperator's Mult on the whole state, differenced along d,
+	 * mfem::MixedSystemNPCOperator's Mult on the whole state, differenced along d,
 	 * and the Jacobian checked through its own factorisation:
 	 * solveTangent( FD ) is -J^{-1} FD, which is -d to the check's accuracy
 	 * when J is the derivative. Relative to |d|.

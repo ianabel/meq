@@ -124,7 +124,7 @@ namespace meq
 	 *
 	 * `state` is the bordered Newton's iterate, device-side: the flux block
 	 * first and the potential block at `potentialOffset`. **The flux is
-	 * NEGATED on read** -- `mfem::DarcyForm` holds `-q`, and
+	 * NEGATED on read** -- `mfem::MixedSystemForm` holds `-q`, and
 	 * `CriticalPoints.hpp` records that a finder handed the raw block puts
 	 * every Maximum where a Minimum is. Doing it in the kernel rather than
 	 * through a scratch grid function is the whole saving: the host copy that

@@ -86,7 +86,7 @@
  * polygon keeps Gamma_h == Gamma. R is bounded away from zero because the
  * operator and the source both carry a 1/R. The manufactured psi does not
  * vanish on that rectangle, so the Dirichlet data is non-homogeneous, which on
- * the non-linear path exercises a route through DarcyHybridization that had no
+ * the non-linear path exercises a route through MixedSystemHybridization that had no
  * MFEM regression covering it (see CLAUDE.md).
  *
  * WHAT GOES WRONG WHEN A CONVENTION IS WRONG, measured by introducing each
@@ -156,7 +156,7 @@ namespace
 	// Gamma_h == Gamma. R is bounded away from zero because the operator and the
 	// source both carry a 1/R. The manufactured psi does not vanish on that
 	// rectangle, so the Dirichlet data is non-homogeneous, which on the
-	// non-linear path exercises a route through DarcyHybridization that had no
+	// non-linear path exercises a route through MixedSystemHybridization that had no
 	// MFEM regression covering it (see CLAUDE.md).
 	double const minRadius = 0.6;
 	double const maxRadius = 1.4;
@@ -281,7 +281,7 @@ BOOST_AUTO_TEST_CASE( manufacturedDerivativeMatchesAFiniteDifference )
 /// non-linear solves and the essential trace condition as well as the source.
 ///
 /// The perturbation is zero on the essential trace dofs deliberately.
-/// DarcyHybridization carries the Dirichlet condition the way a NonlinearForm
+/// MixedSystemHybridization carries the Dirichlet condition the way a NonlinearForm
 /// does: the values ride in the iterate, the residual is masked to zero on
 /// those rows and the Jacobian is given a unit row. A difference quotient of a
 /// masked row is zero while the Jacobian row is the identity, so probing those
@@ -1039,7 +1039,7 @@ BOOST_AUTO_TEST_CASE( andersonAtDepthZeroIsPicardAtTheSameDamping )
  * PSI* THROUGH NEWTON. An MFEM defect used to make this impossible, and the
  * measurement is what says it does not any more.
  *
- * DarcyForm::ReconstructFluxAndPot() consulted only the LINEAR potential mass
+ * MixedSystemForm::ReconstructFluxAndPot() consulted only the LINEAR potential mass
  * form M_p. meq's Newton path puts the whole potential block on Mnl_p -- see
  * buildForms() -- so the local reconstruction problem got no potential mass and
  * no face constraint, was singular, and was factored and solved anyway.
@@ -1048,7 +1048,7 @@ BOOST_AUTO_TEST_CASE( andersonAtDepthZeroIsPicardAtTheSameDamping )
  * returned them WITHOUT A WORD, with psi_h agreeing to six figures either way.
  * postProcess() therefore threw rather than passing that on.
  *
- * The fix is on the branch meq builds from: darcyform.cpp now lifts the
+ * The fix is on the branch meq builds from: mixed_system_form.cpp now lifts the
  * non-linear potential integrators as a Jacobian frozen at the computed
  * potential, and verifies that the face constraint's gradient does not depend on
  * the trace -- which meq's constant tau satisfies.
@@ -1180,7 +1180,7 @@ BOOST_AUTO_TEST_CASE( thePostProcessedPotentialSurvivesNewton )
 			            "k = " << order << ", h = " << points[ i ].h
 			            << ": psi* converged at " << measured << " on the NEWTON "
 			            "path, wanting " << order + 2.0 - rateSlack
-			            << ". If this has gone, DarcyForm::Reconstruct() is back to "
+			            << ". If this has gone, MixedSystemForm::Reconstruct() is back to "
 			            "reading only the linear potential mass and postProcess() "
 			            "must refuse the non-linear path again" );
 		}
@@ -1210,7 +1210,7 @@ BOOST_AUTO_TEST_CASE( thePostProcessedPotentialSurvivesNewton )
  * version of this test asserted the corruption and passed, which is the wrong
  * polarity: it made "all tests pass" compatible with a broken psi*.
  *
- * WHAT IS BROKEN, in one condition. DarcyForm::ReconstructFluxAndPot() closes
+ * WHAT IS BROKEN, in one condition. MixedSystemForm::ReconstructFluxAndPot() closes
  * the local post-processing problem with a mean-value constraint -- the branch
  * commented "adjust the element average of potential" -- because that problem is
  * a pure NEUMANN problem, singular by construction, determined only up to a

@@ -993,7 +993,7 @@ namespace meq
 			fluxField.GetVectorValue( element, eip, value );
 
 			// C u = -grad_bar( psi ) = -R q, in MEQ's sign convention. NOT
-			// DarcyForm's: transferredDatum() hands mfem::PathLiftCoefficient the
+			// MixedSystemForm's: transferredDatum() hands mfem::PathLiftCoefficient the
 			// raw block because that class re-runs the integrator the assembly
 			// used, and CLAUDE.md records that feeding it flux() instead returns
 			// -psi rather than psi. Here the sign is written out, so the

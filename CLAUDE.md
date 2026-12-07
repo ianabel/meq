@@ -20,7 +20,7 @@ companion, **read when working on that subject and not before**:
 
 | | |
 |---|---|
-| **`CLAUDE_HDGGS.md`** | the equation, the discretisation and its sign conventions (`DarcyForm` holds `−q`; the papers' `τ` carries the wrong sign), post-processing, the NPC port, Newton and the bordered Newton, the linear solves and threading, `MKL_NUM_THREADS`, the solver's own traps, and **the fixture ladder and how to assert a rate** |
+| **`CLAUDE_HDGGS.md`** | the equation, the discretisation and its sign conventions (`MixedSystemForm` holds `−q`; the papers' `τ` carries the wrong sign), post-processing, the NPC port, Newton and the bordered Newton, the linear solves and threading, `MKL_NUM_THREADS`, the solver's own traps, and **the fixture ladder and how to assert a rate** |
 | **`CLAUDE_FB.md`** | free boundary — the stage table FB-A to FB-T and XP-0 to XP-4, what each found — the inverse solve, the conductors out of the mesh (CS-0 to CS-C), and the `freegs4e` benchmark |
 | **`CLAUDE_INVERSION.md`** | `ψ(R, z)` to `R(Ψ, l)` — critical points, the tracer, the averages, the disc basis, the `(Ψ, θ)` output, the `q(ψ)`-driven solve |
 | **`CLAUDE_FLOW.md`** | toroidal flow, FL-0 to FL-8 — RoPP (136), the species closure, and Maschke & Perrin |
@@ -62,7 +62,7 @@ stage row or anchor you need with `grep -n`, then read only those lines.
 Newton at `k+1` in both `ψ` and `q`, against an exact Solov'ev equilibrium on the
 linear path and HDG-GS-1's Example 5 on the non-linear one, with Newton
 quadratic; `SolovievConvergence` and `NewtonConvergence` are the acceptance.
-`src/meq/GradShafranov.{hpp,cpp}` is the solver — `DarcyForm` with
+`src/meq/GradShafranov.{hpp,cpp}` is the solver — `MixedSystemForm` with
 `EnableHybridization`, ordering `NonlinearOrdering::NPC`. **`ψ_ax` is an unknown
 of the non-linear system**: `setSource( NormalisedSource &, double )` closes it
 by a bordered Newton (`HighBetaConvergence`), and `meq::NormalisedMHDSource` is
@@ -167,8 +167,8 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 |---|---|---|
 | 0 | Git reconciliation, tag `v0-legacy` | **done** |
 | 1 | Tree, CMake, `Config` / `Profiles` / `Source` | **done** |
-| 2 | Linear `Δ*` on `DarcyForm`, fitted polygonal domain | **done** |
-| 3 | Local post-processing `ψ*_h` | **dropped as MEQ code** — `DarcyForm::Reconstruct()` supplies it, at `k+2` |
+| 2 | Linear `Δ*` on `MixedSystemForm`, fitted polygonal domain | **done** |
+| 3 | Local post-processing `ψ*_h` | **dropped as MEQ code** — `MixedSystemForm::Reconstruct()` supplies it, at `k+2` |
 | 4 | Newton on the semi-linear source | **done** |
 | 5 | Curved `Γ` by extension from subdomains | **done** |
 | 6 | Adaptivity: the residual estimator and mesh update | **done** |
@@ -594,7 +594,7 @@ The checklist; the measurement and the story of each is in the file named.
 * **`EnsureNodes()` makes an affine mesh look curved** to anything keying on
   `GetNodes() == nullptr`; ask the nodal degree instead.
 * **A nonlinear potential mass and a linear one do not mix**, loudly for face
-  integrators and silently for domain ones. `DarcyHybridization` freezes the
+  integrators and silently for domain ones. `MixedSystemHybridization` freezes the
   element-local initial guess at `FormLinearSystem()`. `Reconstruct()` is right
   where `∂F/∂ψ` vanishes only with `gf-hdg-dev`'s fix in the merge.
 

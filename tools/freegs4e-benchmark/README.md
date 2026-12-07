@@ -341,7 +341,7 @@ what a restart reads back — but `compare.py` reads the `.nc`, so every number 
 this page is `psi*`.
 
 **That is the right field to compare and it changes how the table reads.**
-`psi*` comes from `DarcyForm::Reconstruct()` and converges at **k+2**, not k+1,
+`psi*` comes from `MixedSystemForm::Reconstruct()` and converges at **k+2**, not k+1,
 so `k = 3` on 397 elements is delivering a degree-4 field converging at 5. It is
 also what a consumer of MEQ actually gets — the `.nc` is the interchange format
 — so comparing it is honest rather than flattering. But attributing the

@@ -3097,7 +3097,7 @@ int meq::Run::Impl::configure()
 	 * and on machine-f-diiid the SOLVE leg is at parity with the host-threaded
 	 * default -- 4.53 / 4.75 / 4.75 s against 4.46 / 4.85 / 4.94 over three
 	 * interleaved rounds on a quiet machine. The 1.07x to 1.13x that is left on
-	 * the WALL is entirely the OUTPUT stage: DarcyForm::Reconstruct() gives up
+	 * the WALL is entirely the OUTPUT stage: MixedSystemForm::Reconstruct() gives up
 	 * its host threading under a Device, and a thread count says so rather than
 	 * a guess -- the device output leg is flat in OMP_NUM_THREADS where the
 	 * host one falls by better than two. MEASUREMENTS.md M-223.
@@ -3108,7 +3108,7 @@ int meq::Run::Impl::configure()
 	 * and psi_ax moves in its sixth digit": real, reproducible, and NOT the
 	 * device, but two unsynced reads -- one in prepare()'s alias seeding and
 	 * one on GetEssentialTrueDofs() -- MEASUREMENTS.md M-130. mhd-rectangle
-	 * read 5 -> 9 for as long as mfem::DarcyNPCOperator carried an unsynced
+	 * read 5 -> 9 for as long as mfem::MixedSystemNPCOperator carried an unsynced
 	 * BlockVector block, and the member was `b_tr` rather than the `x_loc` this
 	 * project's own report named: right about the symptom, the idiom and the
 	 * file, and wrong about the member. *A reproduction is not a diagnosis.*
@@ -3252,7 +3252,7 @@ int meq::Run::Impl::configure()
 	/// is inside a solve().
 	checkSeconds = 0.0;
 	checkCpuSeconds = 0.0;
-	/// postProcess(), which is DarcyForm::Reconstruct() re-assembling four
+	/// postProcess(), which is MixedSystemForm::Reconstruct() re-assembling four
 	/// integrators at the enriched order per element. It is the price of
 	/// reporting psi* rather than psi_h, it is paid once, and it is in the
 	/// output phase rather than the solve.
@@ -4088,7 +4088,7 @@ int meq::Run::Impl::configure()
 	{
 		std::fprintf( stderr,
 			"MEQ: [solver] CompensatedResidual = true needs MFEM's\n"
-			"     DarcyHybridization::SetCompensatedResidual(), which this MFEM\n"
+			"     MixedSystemHybridization::SetCompensatedResidual(), which this MFEM\n"
 			"     does not have: it is requested upstream and has not landed.\n"
 			"     Take the key out, or build against an MFEM that has it.\n" );
 		return ConfigurationError;
@@ -4100,7 +4100,7 @@ int meq::Run::Impl::configure()
 	{
 		std::fprintf( stderr,
 			"MEQ: [solver] CompensatedAssembly = true needs MFEM's\n"
-			"     DarcyHybridization::SetCompensatedAssembly(), which this MFEM\n"
+			"     MixedSystemHybridization::SetCompensatedAssembly(), which this MFEM\n"
 			"     does not have. Take the key out, or build against an MFEM\n"
 			"     that has it.\n" );
 		return ConfigurationError;
@@ -4142,7 +4142,7 @@ int meq::Run::Impl::configure()
 	 * SetDeviceMemoryType() and the device arms of Read/Write/ReadWrite insert
 	 * into general/mem_manager.cpp's `maps->memories` and `maps->aliases` --
 	 * two bare std::unordered_maps with no mutex, no critical section and no
-	 * atomic anywhere in the file. DarcyForm's assembly element loops are
+	 * atomic anywhere in the file. MixedSystemForm's assembly element loops are
 	 * `#pragma omp parallel`, so with a Device configured those insertions come
 	 * from every thread at once and the container corrupts. WITHOUT a Device
 	 * those arms are never taken at all, which is why host threaded assembly
@@ -4161,7 +4161,7 @@ int meq::Run::Impl::configure()
 	 * has measured. Unset counts as unsafe: OpenMP then takes the core count.
 	 *
 	 * AND THE ABORT IT DESCRIBES IS A PROPERTY OF THE INSTALLED MFEM, NOT OF
-	 * MFEM. ../mfem/install predates DarcyHybridization::ThreadHostLoops(),
+	 * MFEM. ../mfem/install predates MixedSystemHybridization::ThreadHostLoops(),
 	 * which meq-integration carries and which DECLINES this combination with a
 	 * one-time warning and runs the loops serially. Once the install is
 	 * refreshed the crash stops and this refusal rests on MEQ's own rule
@@ -4455,7 +4455,7 @@ int meq::Run::Impl::setUp()
 	/// `carried`'s reason: setInitialGuess() BORROWS, so a guess declared inside
 	/// the loop would leave the solver holding a dangling pointer the moment the
 	/// loop returned. Nothing dereferences it afterwards today, which is exactly
-	/// how this tree's SubMesh parent and DarcyForm alias defects stayed latent
+	/// how this tree's SubMesh parent and MixedSystemForm alias defects stayed latent
 	/// for months.
 
 	/// The support's outer loop -- [solver] PlasmaSupportSweeps -- and what it
@@ -5089,7 +5089,7 @@ int meq::Run::Impl::setUp()
 	 * A FRESH SOLVER, FROM SCRATCH, AND BOTH CALLERS NEED IT TO BE.
 	 *
 	 * Every adaptive cycle solves on a different mesh, and GradShafranovSolver
-	 * builds its three spaces in its constructor -- DarcyForm's hybridization
+	 * builds its three spaces in its constructor -- MixedSystemForm's hybridization
 	 * takes what it finds when EnableHybridization() runs -- so a refined mesh
 	 * needs a new solver rather than an Update(). That is what CLAUDE.md records
 	 * the deleted Solution::Prolong() and Update() as having been for.
@@ -11014,7 +11014,7 @@ int meq::Run::Impl::write()
 		 * of the same state.
 		 *
 		 * AND THE HAZARD, WHICH IS NEW IN KIND RATHER THAN IN DEGREE. psi* comes
-		 * from MFEM's DarcyForm::Reconstruct(). The local problem is a pure
+		 * from MFEM's MixedSystemForm::Reconstruct(). The local problem is a pure
 		 * Neumann one and its mean-value constraint is what regularises it; that
 		 * regularisation was once SKIPPED wherever a non-linear potential
 		 * integrator was merely present, so on any element where dF/dpsi vanishes
@@ -12022,7 +12022,7 @@ int meq::Run::Impl::write()
 
 			// AND THE TRACE, psihat, so the file is the solver's WHOLE iterate:
 			// with the flux and potential above it is state() exactly, the
-			// flux block being -q (DarcyForm's sign; flux() is its Neg()). A
+			// flux block being -q (MixedSystemForm's sign; flux() is its Neg()). A
 			// restart on the same mesh then starts AT the answer rather than
 			// from psi_h with q re-derived and psihat projected.
 			mfem::GridFunction const &traceField = solver->trace();
@@ -12529,7 +12529,7 @@ int meq::Run::Impl::write()
 		leg( "output", runWall - setupSeconds - solveSeconds,
 		     runCpu - setupCpuSeconds - solveCpuSeconds, 1 );
 		// THE BIGGEST THING IN THE OUTPUT PHASE IS NOT GRID-SHAPED. postProcess()
-		// is DarcyForm::Reconstruct(), four integrators re-assembled at the
+		// is MixedSystemForm::Reconstruct(), four integrators re-assembled at the
 		// enriched order per element -- the price of reporting psi* rather than
 		// psi_h, and it does not move with the output grid.
 		leg( "  of which postProcess", postSeconds, postCpuSeconds, 1 );
@@ -12546,7 +12546,7 @@ int meq::Run::Impl::write()
 		leg( "trace backsolve", p.traceSolveSeconds, p.traceSolveCpuSeconds,
 		     p.traceSolveCalls );
 		// DISJOINT from the backsolve above, not a slice of it: the wall time
-		// of DarcyNPCSolver::ArrayMult() less the trace solve inside it, which
+		// of MixedSystemNPCSolver::ArrayMult() less the trace solve inside it, which
 		// is NPCReduce(), NPCRecover() and the staging around them. Zero off
 		// the bordered path, where nothing queues a column.
 		leg( "NPC reduce+recover", p.npcTraversalSeconds,

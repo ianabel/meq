@@ -355,7 +355,7 @@ namespace meq
 	}
 
 	/*
-	 * THE THREE OVERRIDES BELOW ARE MFEM's BODIES (fem/darcy/bilininteg_hdg.cpp
+	 * THE THREE OVERRIDES BELOW ARE MFEM's BODIES (fem/mixed_system/bilininteg_hdg.cpp
 	 * of the meq-integration MFEM MEQ links) WITH THE PER-POINT PRELUDE READ
 	 * FROM THE TABLE. With v == null the prelude reduces to un = 0, a = 0,
 	 * b = beta, and its products are the table's wq and face_w; the arithmetic

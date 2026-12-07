@@ -86,7 +86,7 @@ bytes. **Two things only the run can make**: an adaptive run's per-cycle
 series, whose meshes the `.nc` does not hold, and a split run's
 `_psi_total.gf`, which evaluates `ψ_c` on the mesh. **The `.nc` restart starts at the answer**:
 on the mesh it was solved on it takes the whole iterate `( q, psi, psihat )`
-— the flux block being `DarcyForm`'s `-q`, so the reassembly is bit for bit —
+— the flux block being `MixedSystemForm`'s `-q`, so the reassembly is bit for bit —
 and the border's unknowns as the run left them, `psi_bnd` among them on this
 route only (`theNetCDFRestartsAtTheAnswer`, `theRestartCarriesTheWholeState`,
 → **[M-298](MEASUREMENTS.md#m-298)**). **The profile scale goes to the SOLVER**
@@ -277,7 +277,7 @@ band `O(h)` wide that is inside the plasma and outside the mesh.
   **THE BIGGEST ITEM IN THAT PHASE IS NOT GRID-SHAPED AT ALL**, and anyone timing
   the output will meet it first: `postProcess()` is **0.141 s at 6.31 cores**
   → **[M-172](MEASUREMENTS.md#m-172)**, and it does not move with the grid
-  because it has nothing to do with it. It is `DarcyForm::Reconstruct()`
+  because it has nothing to do with it. It is `MixedSystemForm::Reconstruct()`
   re-assembling four integrators at the enriched order per element, which is the
   price of reporting `ψ*` rather than `ψ_h`.
 

@@ -573,7 +573,7 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		                + std::to_string( device.status )
 		                + " under --device debug and 0 on the host. CHECK "
 		                  "LocalFactorMode FIRST: a fault of exactly this shape "
-		                  "was DarcyHybridization::ReconstructTotalFlux() "
+		                  "was MixedSystemHybridization::ReconstructTotalFlux() "
 		                  "reading the element-local blocks on the host after "
 		                  "LocalFactorMode::Batched left them on the device, and "
 		                  "setting LocalFactorMode = \"serial\" in the file made "

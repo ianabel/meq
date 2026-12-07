@@ -158,7 +158,7 @@ namespace meq
 			 * @param columns `columnCount` vectors laid out CONTIGUOUSLY, column
 			 *        `c` at offset `c*length`. That is not an imposition on the
 			 *        caller: the bordered step already produces its columns as
-			 *        one batch through `DarcyNPCSolver::ArrayMult()` -- which is
+			 *        one batch through `MixedSystemNPCSolver::ArrayMult()` -- which is
 			 *        what M-98's 1.34× is -- so they arrive packed and a
 			 *        per-column `mfem::Vector` would be the copy, not this.
 			 * @param length the length of one column, which must be at least

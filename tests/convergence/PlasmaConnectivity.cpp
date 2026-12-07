@@ -116,7 +116,7 @@ namespace
 	 * runs every case. Set, it is how theBorderedNewtonHasNoShelfOnTheConfined-
 	 * Eigenproblem is run on the device integrand's batched route, where the
 	 * fold reaches the local block through
-	 * DarcyHybridization::AddNextGradientCorrection(). A function-local static,
+	 * MixedSystemHybridization::AddNextGradientCorrection(). A function-local static,
 	 * as in DeviceRowsTests.cpp, because a namespace-scope mfem::Device may be
 	 * constructed before MFEM's own singleton.
 	 */

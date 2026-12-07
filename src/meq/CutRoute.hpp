@@ -23,7 +23,7 @@
  * its integrand returns zero on the cut ones (cutFlags()). Those are
  * integrated here, on their own ragged rules, into one potential-row vector
  * and one potential block each, which upstream's additive element-local term
- * (DarcyHybridization::NPCResidual()/NPCGradient() with an element list) adds
+ * (MixedSystemHybridization::NPCResidual()/NPCGradient() with an element list) adds
  * before NonlinearResidualFinish() and before D is factored. A border's
  * column or row takes the same split: the plasma loops skip a cut element and
  * this adds its share.

@@ -8,7 +8,7 @@
  * leg share taken from a diverged solve is a share of the wrong thing.
  *
  * WHAT IT IS FOR. Upstream has two candidate pieces of work in
- * DarcyHybridization, about 4-5x apart in cost, and which one is worth building
+ * MixedSystemHybridization, about 4-5x apart in cost, and which one is worth building
  * turns on where a MEQ Newton step actually spends its time:
  *
  *   (a) cache the state-independent half of the local condensation -- A^-1 B^T,
@@ -29,8 +29,8 @@
  * GradShafranovSolver::StepProfile for where each timer sits and why. The
  * short form:
  *
- *   residual   DarcyNPCOperator::Mult
- *   gradient   DarcyNPCOperator::GetGradient -- "assemble and factor the
+ *   residual   MixedSystemNPCOperator::Mult
+ *   gradient   MixedSystemNPCOperator::GetGradient -- "assemble and factor the
  *              Jacobian at x" in MFEM's own words, so ComputeH() is IN HERE
  *   factor     the trace package's SetOperator: the numeric factorisation
  *   backsolve  the trace package's Mult
@@ -229,7 +229,7 @@ namespace
 		out.potentialDofsPerElement = solver.potentialSpace().GetFE( 0 )->GetDof();
 		out.traceDofsPerFace = solver.traceSpace().GetFaceElement( 0 )->GetDof();
 		// In two dimensions an element's faces are its edges, which is what
-		// DarcyHybridization's nf counts.
+		// MixedSystemHybridization's nf counts.
 		out.facesPerElement = mesh.GetElement( 0 )->GetNEdges();
 		out.traceDofs = solver.traceSpace().GetVSize();
 		out.essentialTraceDofs = solver.essentialTraceDofs().Size();
@@ -673,7 +673,7 @@ int main( int argc, char **argv )
 	             "    changes what the source integrator EVALUATES, and the source sits on\n"
 	             "    the non-linear form, so the next residual picks it up without\n"
 	             "    darcy->Assemble() being called again. Nothing in the loop calls\n"
-	             "    DarcyForm::Update() or Reset().\n" );
+	             "    MixedSystemForm::Update() or Reset().\n" );
 
 	if ( failures > 0 )
 		std::printf( "\n  *** %d case(s) did not converge; their legs are not reported.\n",

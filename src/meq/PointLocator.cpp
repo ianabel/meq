@@ -87,7 +87,7 @@ namespace meq
 		/// topology -- caught only because checkAxis() refused the answer.
 		///
 		/// It is the same defect as MFEM's own `MFEM_VERIFY( err < 1e-10 )` in
-		/// DarcyHybridization::TraceEmbedding(), which MEQ reported upstream
+		/// MixedSystemHybridization::TraceEmbedding(), which MEQ reported upstream
 		/// the same afternoon this was written. **A tolerance that does not
 		/// follow real_t is a tolerance that is wrong in one of the two
 		/// builds**, and which one is decided by a constant nobody re-reads.

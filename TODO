@@ -7,6 +7,33 @@ is known and the open questions are named.
 
 
 ================================================================================
+The MFEM refresh to meq-integration 2d1226cfd2: the installs swapped in
+Raised 2026-12-06, on mfem/mixedsystem-refresh (MEASUREMENTS.md M-633).
+================================================================================
+
+  WHAT IS BUILT. MEQ spells MFEM's HDG classes MixedSystem* and reads
+  fem/mixed_system/; it compiles in double and single with
+  -DMFEM_MIXED_SYSTEM_DARCY_COMPAT predefined, so it needs none of
+  darcy_compat.hpp's aliases. Both installs are built at 2d1226cfd2 into
+  ../mfem/install-nocuda-2d12 and install-single-2d12 (the old installs'
+  whole caches, so config.mk's options and MFEM_EXT_LIBS match token for
+  token), and both full suites on this branch read main's reds exactly:
+  double's messages to the digit, single's the same 26 tests, cases and
+  assertion counts, with the printed values of seven red cases moving in
+  their second to seventh digit; MirrorBoxCutRule's move as much between
+  three runs of one binary, the other two tests' were not re-drawn.
+
+  OPEN. The swap: the -2d12 prefixes become install-nocuda and
+  install-single (never installed over the old prefixes, which would keep
+  the 13 stale fem/darcy/ headers), every tree under ../builds rebuilt
+  --clean-first. The public snapshot, ianabel/mfem-meq-integration, is at
+  6f5317f94a: it has the rename, so MEQ builds from it, but not the
+  threaded EnableHybridization(); re-publishing at 2d1226cfd2 is the
+  publisher's step. Closes: both installs at 2d1226cfd2 under their usual
+  names, and CLAUDE_MFEM.md's install check reads current.
+
+
+================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
 design decision for the user. The temperatures' knee is built, and route A
@@ -688,7 +715,7 @@ coupled run is in double, and the build slots are two.
   band's flux nodes, F at its source nodes, the levels, and B at the read
   points). To the HDG state ( q, psi, psihat ) and the borders it needs the
   transposes of the point sampling, the continuous interpolant and
-  DarcyForm::Reconstruct() (the element-local post-processing), the last
+  MixedSystemForm::Reconstruct() (the element-local post-processing), the last
   not written. MaNTA's assembled default builds G' from applyResponse
   meanwhile, forward.
 
@@ -1807,7 +1834,7 @@ Raised 2026-11-09 (MEASUREMENTS.md M-402).
   rows the bordered current solve's own row and corner and
   assembleSourceDerivative(), their contractions meq::doubleDotKernel(),
   accumulated in double. What stays on the host, and why:
-  reconstructFields() is DarcyForm::Reconstruct(), upstream's and host-only
+  reconstructFields() is MixedSystemForm::Reconstruct(), upstream's and host-only
   (CLAUDE.md, the device path); the flux-surface tracer (out of this
   branch's scope), which is now most of the loop's time; the axis root's
   derivative, one point's 2 x 2; the retained linearisation's border rows
@@ -2364,7 +2391,7 @@ accuracy and not for patience.
 
   3. DONE UPSTREAM, AND IN THE LIBRARY MEQ LINKS.
      HDG-ELEMENT-LOCAL-PARALLELISM.md records every element-local loop in
-     DarcyHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
+     MixedSystemHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
      ComputeSolution, EliminateVDofsInRHS, EliminateTrueDofsInRHS, ReduceRHS,
      and the two MEQ asked for, NPCReduce and NPCRecover, at 4.35x on eight
      threads bit for bit. GetNPCTraversalTime is in the installed header, and
@@ -2384,7 +2411,7 @@ accuracy and not for patience.
 
      ELEMENT-LOCAL PARALLELISM, WHICH IS UPSTREAM'S.
      ../mfem-hdg-dev/doc/HDG-ELEMENT-LOCAL-PARALLELISM.md maps all twelve
-     sequential element loops in darcyhybridization.cpp, separates the two
+     sequential element loops in mixed_system_hybridization.cpp, separates the two
      hazards -- loop-hoisted scratch, which is easy, from write conflicts on
      trace dofs shared between adjacent elements, which is not -- and names two
      pieces MFEM already has: Mesh::GetElementColoring for a conflict-free
@@ -2439,7 +2466,7 @@ accuracy and not for patience.
   TWO ARGUMENTS THAT DECIDE THE REST, AND NEITHER HAS CHANGED.
 
   PARTIAL ASSEMBLY WANTS TENSOR-PRODUCT ELEMENTS AND MEQ USES TRIANGLES. There
-  are no AssemblePA or AddMultPA methods anywhere in fem/darcy/, so asking for
+  are no AssemblePA or AddMultPA methods anywhere in fem/mixed_system/, so asking for
   AssemblyLevel::PARTIAL gets an unimplemented path rather than a fast one, and
   writing those kernels is upstream work. But the performance case for PA is sum
   factorisation, which wants quads in 2D, and MEQ meshes are triangles
@@ -3703,10 +3730,15 @@ current stack of work is done (the user, 2026-12-02).
     multi-arc and doubly-cut scans (threaded), and the gauge's inverse maps,
     whose crossing tables are threaded (M-616).
   - makeSolver: 0.30 to 0.38 s at 3.1 to 4.3 cores on the k = 2 mirrors
-    (M-617). Its one leg on one core is MFEM's EnableHybridization() (0.07 s
-    at 1.00), requested of upstream
-    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md);
-    closes when it lands. Of MEQ's pieces the face cache, conductor cache and
+    (M-617). MFEM's EnableHybridization() threads its constraint block and
+    Init() from meq-integration 2d1226cfd2, under the solver's Threaded
+    default (M-633): 0.025 s at 3.9 cores by its median at OMP 8, against
+    0.072 s at 1.00, the same bits at OMP 1, 2 and 8. Not near eight: about
+    0.012 s of it still behaves serially (upstream's face-to-dof table,
+    offset prefix loops, free-dof prolongation, boundary faces,
+    allocation), unattributed until profiled; the request
+    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md)
+    stays open on that remainder. Of MEQ's pieces the face cache, conductor cache and
     cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
     outside buildForms() (the spaces, the set-up, the warm start's
     interpolation) is not yet split.

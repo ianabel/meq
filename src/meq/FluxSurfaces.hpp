@@ -346,7 +346,7 @@
  *
  * The corrector roots a scalar field and takes its direction from a flux, and
  * MEQ has two candidate pairs: psi_h with q_h, which converge at k+1, and
- * psi*_h with q*_h from DarcyForm::Reconstruct(), where psi* converges at k+2
+ * psi*_h with q*_h from MixedSystemForm::Reconstruct(), where psi* converges at k+2
  * and is what MEQ reports everywhere else. Three things were measured and all
  * three point the same way; tests/convergence/FluxSurfaceConvergence.cpp
  * carries the tables, and the numbers are not repeated here because a

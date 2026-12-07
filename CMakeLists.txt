@@ -1,7 +1,7 @@
 # meq -- the Maryland Equilibrium Solver.
 #
 # A hybridizable discontinuous Galerkin solver for the fixed-boundary
-# Grad-Shafranov equation, built on MFEM's DarcyForm.
+# Grad-Shafranov equation, built on MFEM's MixedSystemForm.
 #
 # This is the stage-2 build of the port onto MFEM 4.9.1. Stages 1 and 2 cover
 # configuration, profiles, the source term and the linear HDG Grad-Shafranov
@@ -303,14 +303,14 @@ set_target_properties(toml11::toml11 PROPERTIES
 # by hand, and a stale file left in the tree silently starts building again.
 #
 # src/meq/GradShafranov.cpp joined this list in stage 2, ported from
-# HDGBilinearForm to DarcyForm. src/meq/Estimator.{hpp,cpp} joined it in stage 6:
+# HDGBilinearForm to MixedSystemForm. src/meq/Estimator.{hpp,cpp} joined it in stage 6:
 # the residual estimator of refs/HDG-GradShafranov-Adaptive.pdf eq (20), rewritten
 # rather than ported. The old header called GridFunction::GetValueFacet, which was
 # a patch carried by the old MFEM branch and is not in 4.9.1, and it also used the
 # raw psi_h where the published estimator uses the post-processed psi*.
 #
 # src/meq/Solution.hpp is gone rather than ported: it wrapped hand-rolled block
-# offsets and a second set of finite element spaces around what DarcyForm now
+# offsets and a second set of finite element spaces around what MixedSystemForm now
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
 	src/meq/BandEdge.cpp
@@ -639,7 +639,16 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# MEANS THE SYMBOL IS IN THE INSTALL'S HEADER (CLAUDE.md), so it is read
 	# there and nowhere else: until it is, the key is refused at run time with
 	# that said. The request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md.
-	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/darcy/darcyhybridization.hpp")
+	# A header that is not there reads as three OFFs and a refused key, which
+	# looks like an MFEM without the feature rather than a probe at the wrong
+	# path, so its absence is said out loud.
+	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/mixed_system/mixed_system_hybridization.hpp")
+	if(NOT EXISTS "${_meq_darcy_hyb}")
+		message(WARNING "meq: ${_meq_darcy_hyb} is not there, so the three "
+			"compensated-arithmetic probes below read OFF without having read "
+			"anything. An MFEM from before the MixedSystem* rename keeps it "
+			"under fem/darcy/; MEQ needs the renamed one.")
+	endif()
 	set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL OFF)
 	if(EXISTS "${_meq_darcy_hyb}")
 		file(STRINGS "${_meq_darcy_hyb}" _meq_compensated REGEX "SetCompensatedResidual")

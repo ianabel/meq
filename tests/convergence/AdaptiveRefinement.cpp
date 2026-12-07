@@ -82,7 +82,7 @@
  * cannot see. meq::ResidualEstimator::setTransferredBoundary() leaves those faces
  * out, and eta and all five components then converge at k+1 on the extension
  * path too. The other worry, that psi* itself would be wrong there because
- * DarcyForm::Reconstruct() drops the boundary-face integrator carrying the datum,
+ * MixedSystemForm::Reconstruct() drops the boundary-face integrator carrying the datum,
  * turned out to be groundless: psi* still converges at k+2. Both were measured.
  *
  * MAXIMUM MARKING AT GAMMA = 0.3 IS UNIFORM REFINEMENT ON THIS PROBLEM, and that
@@ -352,7 +352,7 @@ namespace
 	/// One turn of solve -> estimate -> mark -> refine on the fitted mesh.
 	///
 	/// A fresh solver every cycle. GradShafranovSolver builds its three spaces in
-	/// its constructor and DarcyForm's hybridization takes what it finds when
+	/// its constructor and MixedSystemForm's hybridization takes what it finds when
 	/// EnableHybridization() runs, so a refined mesh needs a new solver rather
 	/// than an Update() -- which is what CLAUDE.md records the deleted
 	/// Solution::Prolong() and Update() as having been for. Nothing here needs the
