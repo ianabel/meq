@@ -37,13 +37,12 @@ section, non-blocking in CI.
   boundary is the same, the interior is not. mirror-rotating's: 1278
   elements and 678 nodes from baseline gmsh, 1276 and 677 from v3; all 76
   boundary nodes and 504 interior ones agree to the bit, and 98 interior
-  nodes, all in the plasma region, move by up to 0.54 of the median edge; MirrorFamilyTangent's session mirror 1354 against
-  1352 elements, machine-f-diiid 5132 against 5144. Here, with the image's
-  v3 libgmsh and OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged,
-  MirrorFamilyTangent and InverseSolve go red with CI's digits (4.034e-05;
-  6.461e-06), and the fold case exits 0. So each is a claim that holds on
-  one mesh and not on another equally valid one; for three of them the
-  measurement says which precondition is mesh-specific:
+  nodes, all in the plasma region, move by up to 0.54 of the median edge;
+  MirrorFamilyTangent's session mirror 1354 against 1352 elements,
+  machine-f-diiid 5132 against 5144. Here, with the image's v3 libgmsh and
+  OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged, all four go red with
+  CI's digits. So each is a claim that holds on one mesh and not on another
+  equally valid one:
     * MirrorFamilyTangent: the failing kind is B_j at s = 0.5 -- central
       difference 5.0e-10 at s and 1.2e-04 at 2s, Richardson 4.0e-05. B_j
       kinks where its node crosses a face, and the case holds B_j at
@@ -63,10 +62,14 @@ section, non-blocking in CI.
       fold.msh and converges in 7 steps with none past the fold (exit 0) on
       v3's. The case needs an answer past the fold that does not depend on
       which branch one mesh lands on.
-  WHAT IS OPEN: PythonProfiles is not reproduced here (no Python module in
-  the tree the reproduction used); its 1.33e-11 against 1e-11 of max |psi|
-  is unexplained. And the three fixes above, each a change to its test's
-  fixture or precondition, wait on a decision; no bound changes.
+    * PythonProfiles: the re-solve through the mirror's own crossing reads
+      9.9e-13 of max |psi| on baseline gmsh's mesh and 1.33e-11 on v3's
+      (CI's digits) against a bound of 1e-11: the gap moves 13x from one
+      mesh to the other, and the bound sits between the two, nearly five
+      decades below MEQ's 5e-7 accuracy target. What sets the gap on a
+      given mesh is not measured.
+  WHAT IS OPEN: the four fixes, each a change to its test's fixture,
+  precondition or bound, wait on a decision; no bound has changed.
 
 ================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
