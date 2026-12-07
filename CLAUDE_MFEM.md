@@ -20,13 +20,13 @@ double install. The options actually set, read out of each
 | `MFEM_USE_SUITESPARSE` | UMFPACK, the direct solver MEQ's own solver runs on. **`../../suitesparse/install`, not Debian's** — v7.12.2, the same version Debian ships, built against oneAPI MKL. Debian's carried a `NEEDED` on `libblas.so.3` -> `libmkl_rt.so`; see `CLAUDE_HDGGS.md`, *PARDISO and the MKL link line* |
 | `MFEM_USE_MKL_PARDISO` | `PardisoSolver`, oneAPI MKL 2026.1, **on the threaded `mkl_gnu_thread` layer**. Resolving it to Debian's `mkl_sequential` instead is a bigger deal than it sounds — see *Rebuilding MFEM* below |
 | `MFEM_USE_EXCEPTIONS` | `MFEM_ERROR_THROW` by default, which is what makes the driver's exit code 2 reachable |
-| `MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE` | **both, and both load bearing.** `DarcyHybridization::SetAssemblyMode( Threaded )` needs both and **aborts** rather than falling back without them. MEQ reaches it through `setAssemblyMode()` |
+| `MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE` | **both, and both load bearing.** `MixedSystemHybridization::SetAssemblyMode( Threaded )` needs both and **aborts** rather than falling back without them. MEQ reaches it through `setAssemblyMode()` |
 | `MFEM_USE_LAPACK`, `MFEM_USE_ZLIB`, `MFEM_USE_MEMALLOC` | and `MFEM_USE_DOUBLE` on `install-nocuda`, `MFEM_USE_SINGLE` on `install-single` |
 | `MFEM_USE_MPI = NO` | MEQ is serial throughout; `../../mfem-hdg-dev-par` exists for parallel work |
 | **`MFEM_USE_CUDA = YES`** on `install-single`, `CUDA_ARCH = sm_75` | CUDA 13.3. **`sm_75` because the card is compute capability 7.5**; MFEM's cache defaults to `sm_60`, which is wrong here and nothing warns you |
 | **`MFEM_USE_CUDSS = YES`** on `install-single` | cuDSS 0.8.0 from Debian (`/usr/include/cudss.h`), found with `-DCUDSS_DIR=/usr`. `mfem::CuDSSSolver` agrees with UMFPACK to 3.5e-14; its **timings on this machine are not reproducible**; under a Device it is the driver's default trace solver (`CLAUDE_DEVICE.md`). See `CLAUDE_HDGGS.md`, *Threading, measured* |
 | `RAJA`, `OCCA`, `CEED`, `SIMD`, `AMGX` all `NO` | |
-| **`CMAKE_POSITION_INDEPENDENT_CODE = ON`** | **Load bearing for the Python module**, and not in `config.mk`, so only the build's `CMakeCache.txt` shows it. `libmfem.a` is linked into `_meq`, a shared object, and the compiler's default `-fPIE` reaches libstdc++'s data PC-relatively, which a shared object cannot: the link fails with *relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object*. A refresh that reconfigures from scratch must pass it again. **And for the tests**: `meq_core_tests`, the shared library every test links, carries `libmfem.a` whole, and with it gslib's `../../mfem/gslib/build/lib/libgs.a`, which must then be position independent too (`make MPI=0 CFLAGS="-O2 -fPIC"`); against an archive that is not, configure names it and falls back to a copy of MFEM per test executable (`CLAUDE_TRAPS.md`, *Linking*). `meq_core`'s objects are position independent by `CMakeLists.txt` itself. **`install-single` is not built with it**, so `builds/single` is configured `-DMEQ_PYTHON=OFF` and its tests each carry MFEM: single precision is the solver's test, not the module's |
+| **`CMAKE_POSITION_INDEPENDENT_CODE = ON`** | **Load bearing for the Python module**, and not in `config.mk`, so only the build's `CMakeCache.txt` shows it. `libmfem.a` is linked into `_meq`, a shared object, and the compiler's default `-fPIE` reaches libstdc++'s data PC-relatively, which a shared object cannot: the link fails with *relocation R_X86_64_PC32 against symbol ... can not be used when making a shared object*. A refresh that reconfigures from scratch must pass it again. **And for the tests**: `meq_core_tests`, the shared library every test links, carries `libmfem.a` whole, and with it gslib's `../../mfem/gslib/build/lib/libgs.a`, which must then be position independent too (`make MPI=0 CFLAGS="-O2 -fPIC"`); against an archive that is not, configure names it and falls back to a copy of MFEM per test executable (`CLAUDE_TRAPS.md`, *Linking*). `meq_core`'s objects are position independent by `CMakeLists.txt` itself. Both installs are built with it, so both builds' tests share one `meq_core_tests`; `builds/single` is still configured `-DMEQ_PYTHON=OFF`: single precision is the solver's test, not the module's |
 
 **Turning CUDA on is not one flag, and most of what it takes is silent.**
 
@@ -69,7 +69,7 @@ while `general/backends.hpp` includes `<cuda_runtime.h>` unconditionally once
 `#include <mfem.hpp>` on a missing CUDA header — a confusing place to meet a
 build-configuration problem.
 
-**WHAT CUDA BUYS IS THREE THINGS AND `fem/darcy/`'s MISSING PARTIAL ASSEMBLY IS
+**WHAT CUDA BUYS IS THREE THINGS AND `fem/mixed_system/`'s MISSING PARTIAL ASSEMBLY IS
 NOT ONE OF THEM.** Partial assembly is still absent and still irrelevant — its
 economic case is sum factorisation and MEQ is triangles. What the flag enables
 is `BatchedLinAlg`'s `gpu_blas` backend and `CuDSSSolver`; **MFEM's batched
@@ -104,7 +104,7 @@ reason to be a separate install.
 
 **`../../mfem-hdg-dev` is the development tree and not what MEQ links.** A
 tree somebody is working in moves — switched to a branch without
-`fem/darcy/extension_hdg.{hpp,cpp}`, it fails MEQ's `naming` check on a tree MEQ
+`fem/mixed_system/extension_hdg.{hpp,cpp}`, it fails MEQ's `naming` check on a tree MEQ
 has not touched — and a library MEQ depends on must not move under it. Point `MFEM_DIR` at
 the dev tree deliberately when testing a fix; otherwise leave it alone.
 
@@ -125,9 +125,9 @@ missing from it:
 
 | branch | what MEQ needs from it | |
 |---|---|---|
-| `gf-hdg-subdomains-dev` | `fem/darcy/extension_hdg.*` — stage 5's curved `Γ`, and `TransferredDatumCoefficient`. **AND IT IS THE TARGET FOR ANYTHING MEQ SENDS BACK ABOUT THE EXTENSION MACHINERY**, free boundary's transmission quadrature included: it carries `TransferPath`, `ElementExtension`, `PathTraceCoefficient` and `ExtensionRegionQuadrature`, and carries **no NPC at all**, so a patch against it does not depend on the ordering | merge base |
+| `gf-hdg-subdomains-dev` | `fem/mixed_system/extension_hdg.*` — stage 5's curved `Γ`, and `TransferredDatumCoefficient`. **AND IT IS THE TARGET FOR ANYTHING MEQ SENDS BACK ABOUT THE EXTENSION MACHINERY**, free boundary's transmission quadrature included: it carries `TransferPath`, `ElementExtension`, `PathTraceCoefficient` and `ExtensionRegionQuadrature`, and carries **no NPC at all**, so a patch against it does not depend on the ordering | merge base |
 | `direct-solver-symbolic-reuse` | `UMFPackSolver` and `PardisoSolver` keeping their symbolic factorisation across Newton steps | merge 1 |
-| `gf-hdg-linearise-first` | **`DarcyNPCOperator` / `DarcyNPCSolver`** — the NPC method, MEQ's only ordering — plus `SetAssemblyMode`, `SetGradientMode`, `SetLocalFactorMode`; see `CLAUDE_HDGGS.md`, *The NPC port* | merge 2 |
+| `gf-hdg-linearise-first` | **`MixedSystemNPCOperator` / `MixedSystemNPCSolver`** — the NPC method, MEQ's only ordering — plus `SetAssemblyMode`, `SetGradientMode`, `SetLocalFactorMode`; see `CLAUDE_HDGGS.md`, *The NPC port* | merge 2 |
 | `gf-hdg-dev` | ***"The postprocessing closes on the element average, always"*** — the reconstruction fix, without which `ψ*` is a different function wherever `∂F/∂ψ` vanishes | **merge 3, again** |
 | **`pardiso-multi-rhs`** | **`PardisoSolver::ArrayMult`** — the multi-RHS trace solve. MEQ's bordered step depends on it for **1.34×**, → **[M-98](MEASUREMENTS.md#m-98)**, and **losing it does not break the build**: `Operator::ArrayMult`'s base loops `Mult()`, so a recipe that drops this branch compiles, answers identically and is silently slower | merge 4 |
 | **`pardiso-device-host-sync`** | ***"PardisoSolver: synchronise the vectors, not just the matrix"*** — the other half of M-79's device chain, on the default trace solver | merge 5 |
@@ -137,9 +137,9 @@ missing from it:
 | **`cmake-find-package-component-cache`** | the fix for a stale cached `SUNDIALS_LIBRARIES` keeping a new component such as `-lsundials_idas` off the link line — see the CUDA section's fourth bullet. Its absence is a link failure rather than a silent one | merge 10 |
 | **`cudss-solver-configuration`** | `CuDSSSolver`'s setters, including the one that refuses `CUDSS_MTYPE_SYMMETRIC` by name rather than returning an exactly zero solution every phase reports as success. MEQ does not call cuDSS from a config file and still wants this: `TraceSolverScaling` constructs one | merge 11 |
 | **`intrules-triangle-high-order`** | `c6693d5f09`, the simplex-rule ceiling. Triangle rules are tabulated to **order 25** and above that `GrundmannMollerSimplexRule()` returns partly NEGATIVE weights — correct in exact arithmetic, destructive in double, and returned with a one-time warning rather than refused. **MEQ is clear of it**: `SourceIntegrator::rule()` asks for `2k + OrderW + 4`, which is 12 at the suite's `k = 4`, and `PlasmaEdgeConvergence`'s triangle rules are `2k + 14` over `k <= 3`, so 20. `setSourceQuadratureOrder()`'s doxygen states the bound | merge 12 |
-| **`gf-interp-hdg-dev`** | **CCSZ INTERPOLATORY HDG** — `fem/darcy/reaction_hdg.{hpp,cpp}` with `HDGInterpolatoryReactionIntegrator`, `NodalReactionFunction` and a quadrature control, plus `HDGPostprocessBlocks` in `postprocess_hdg.*` and `DarcyHybridization::Bg_data`. **15,024 insertions across `fem/darcy/`**, verified in `libmfem.a` by `nm`. MEQ does not call any of it yet; `INTERPOLATORY-HDG-PLAN.md` is the plan | merge 8 |
+| **`gf-interp-hdg-dev`** | **CCSZ INTERPOLATORY HDG** — `fem/mixed_system/reaction_hdg.{hpp,cpp}` with `HDGInterpolatoryReactionIntegrator`, `NodalReactionFunction` and a quadrature control, plus `HDGPostprocessBlocks` in `postprocess_hdg.*` and `MixedSystemHybridization::Bg_data`. **15,024 insertions across `fem/mixed_system/`**, verified in `libmfem.a` by `nm`. MEQ does not call any of it yet; `INTERPOLATORY-HDG-PLAN.md` is the plan | merge 8 |
 | **`sundials-real-t`** | **`linalg/sundials.{hpp,cpp}` in `real_t` rather than `double`**, plus a `static_assert` that `real_t` and `sunrealtype` agree and a makefile that stops refusing SUNDIALS in a single-precision build. **MEQ needs it**: without it MFEM does not compile at all in the `MFEM_PRECISION = single` + `MFEM_USE_SUNDIALS` pairing, which is `install-single`, and KINSOL is what backs `AndersonPicard` and `PicardThenNewton`. It is a branch off `origin/master` rather than one of the HDG line, merged as `hdgdev/sundials-real-t` | merge 13 |
-| **`pardiso-refinement-control`** | `PardisoSolver::SetMaxRefinementSteps()`, `GetNumRefinementSteps()` and `GetNumPerturbedPivots()` — `iparm[7]` settable, `iparm[6]` and `iparm[13]` readable ([M-300](MEASUREMENTS.md#m-300)) — and `SetIparm()`, `GetIparm()` and `SetReproducible()` (`1cb3b613dc`, MKL's conditional numerical reproducibility, `iparm[33]`): `setTraceRefinementCap()`, `setTraceSolverReproducible()` and `StepProfile`'s PARDISO counts call them, so **its absence is a compile error**. The same merge carries `DarcyHybridization::GetNPCReduceTime()`, `GetNPCRecoverTime()` and `GetNumElementColours()`, on `gf-hdg-linearise-first` and `gf-interp-hdg-dev` | merge 14 |
+| **`pardiso-refinement-control`** | `PardisoSolver::SetMaxRefinementSteps()`, `GetNumRefinementSteps()` and `GetNumPerturbedPivots()` — `iparm[7]` settable, `iparm[6]` and `iparm[13]` readable ([M-300](MEASUREMENTS.md#m-300)) — and `SetIparm()`, `GetIparm()` and `SetReproducible()` (`1cb3b613dc`, MKL's conditional numerical reproducibility, `iparm[33]`): `setTraceRefinementCap()`, `setTraceSolverReproducible()` and `StepProfile`'s PARDISO counts call them, so **its absence is a compile error**. The same merge carries `MixedSystemHybridization::GetNPCReduceTime()`, `GetNPCRecoverTime()` and `GetNumElementColours()`, on `gf-hdg-linearise-first` and `gf-interp-hdg-dev` | merge 14 |
 | **`transformback-single-tolerance`** | `d10e8c48e7`: `TransformBack()`'s default `tol_0` is `1e-6` in single, the value `meq::inverseTransformTolerance()` passes at MEQ's own sites, so the default and MEQ's call are the same arithmetic (`CLAUDE_DEVICE.md`, *What is not a tolerance*). MEQ passes its own tolerance, so its absence moves nothing MEQ calls. Merged as `transformback-single-tolerance`, not `hdgdev/…`, so the `hdgdev/`-anchored half of the pattern below cannot see it | merge 15 |
 | **`densematrixsvd-ldvt`** | `cee6a378af`: `DenseMatrixSVD` with `jobvt = 'S'` hands LAPACK an `LDVT` equal to `Vt`'s height, rather than writing past its own buffer for a wide matrix. MEQ calls nothing from it, the inverse corner being Eigen's `JacobiSVD`. Merged under its local name, like merge 15 | merge 16 |
 | **`batched-linalg-persistent-pointers`** | **Off MFEM master**, as merges 9 and 15 are. Three changes to `linalg/batched/`: the GPU BLAS and MAGMA `AddMult` take a correct `lda` on a rectangular block under `Op::T` rather than `op(A)`'s shape; `NativeBatchedLinAlg::LUSolve` solves against `x`'s data rather than a `x.Write()` that, on a device, is whatever device memory held; and the GPU BLAS LU keeps its pointer and info arrays between calls. **MEQ reaches it under a Device**: the batched local factorisation is `BatchedLinAlg::LUFactor()` (`GradShafranov.hpp`, `Config.hpp`'s `LocalFactorisation`). Its absence compiles and runs. The listing below finds it; the loop cannot | merge 17 |
@@ -256,7 +256,7 @@ it. Widen the pattern or read the merge subjects unfiltered.
 in `../../mfem/mfem-src` and says nothing whatever about
 `../../mfem/install-nocuda` and `install-single`, which are what MEQ actually
 links: it reads *all contained* over an install
-that is hundreds of lines of `fem/darcy/` fixes behind the branch, and every
+that is hundreds of lines of `fem/mixed_system/` fixes behind the branch, and every
 measurement taken on that install is taken against the older library.
 
 **A REFRESH IS A CLEAN REBUILD OF BOTH TREES, AND THE REASON IS THE CLASS
@@ -269,23 +269,25 @@ absolute timing table wants re-taking afterwards —
 [M-138](MEASUREMENTS.md#m-138)'s budget is absolute; a ratio between two MEQ
 binaries on one library survives.
 
-**BOTH INSTALLS ARE CURRENT** at `meq-integration` `14230f06bb`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`):
+**BOTH INSTALLS ARE CURRENT** at `meq-integration` `2d1226cfd2`, `install-nocuda` built against SUNDIALS 7.9.0 (`../../sundials/install`) and `install-single` against SUNDIALS 7.8.0 (`../../sundials/cuda-single-install`), each configured from the previous install's whole cache so that `config.mk`'s options and `MFEM_EXT_LIBS` match it token for token. **MFEM's HDG classes are `MixedSystem*`**, under `fem/mixed_system/`: `MixedSystemForm`, `MixedSystemHybridization`, `MixedSystemNPCOperator`, `MixedSystemNPCSolver` and the rest. The installs at `2d1226cfd2` carry `fem/mixed_system/darcy_compat.hpp`, `Darcy*` aliases that `meq-integration` drops at `c5b6412d6a`; **MEQ needs none of them**: it compiles in both precisions with `-DMFEM_MIXED_SYSTEM_DARCY_COMPAT` predefined, the alias header's include guard, so that an old name is a compile error. MEQ's own names (`darcyFlux`, `darcyRhs`, `SolverDarcy*`) stay. In both installs' headers:
 `SimplexCutIntegrationRules`, `ReconstructElements()`,
 `BuildReconstructionOperator()`, `HDGFaceColours()`,
-`DarcyHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
+`MixedSystemHybridization::SetCompensatedResidual()`, `SetCompensatedAssembly()`,
 `CanCompensateAssembly()` and `CanCompensateElementLoop()`, and
-`DarcyForm::Reconstruct()`'s device flux-law overload,
-`DarcyForm::ReconstructTangent()` and `DarcyTangentDirection`, and
+`MixedSystemForm::Reconstruct()`'s device flux-law overload,
+`MixedSystemForm::ReconstructTangent()` and `MixedSystemTangentDirection`, and
 `NPCGradient()`'s overload taking `tau` and `dtau` with the per-element
 `tau` gradient, and `PardisoSolver::SetIparm()`, `GetIparm()` and
-`SetReproducible()`, in both installs' headers. **The containment loop reads
-six branches NOT CONTAINED at that commit** — `gf-hdg-subdomains-dev`,
-`direct-solver-symbolic-reuse`, `gf-hdg-linearise-first`, `gf-hdg-dev`,
-`gf-hdg-p-adaptivity` and `gf-interp-hdg-dev`, each 773 to 798 commits ahead
-with tips of 2026-12-01: upstream has moved them, so a re-creation is
-available. The install's `MFEM_GIT_STRING` names
-`heads/backup/before-mixedsystem-meq-integration`, a branch at the same commit that
-`git describe` prefers; the hash is the check.
+`SetReproducible()`. **The containment loop reads all twenty branches
+contained at that commit**, against the `hdgdev` refs as last fetched. The
+install's `MFEM_GIT_STRING` names `heads/meq-integration-0-g2d1226cfd2…`; a
+`backup/*` branch at the same commit can win `git describe` instead, so the
+hash is the check. **MEQ's configure reads three compensated-arithmetic
+probes out of `fem/mixed_system/mixed_system_hybridization.hpp`**
+(`SetCompensatedResidual`, `CanCompensateElementLoop`,
+`SetCompensatedAssembly`) and warns if that header is not there, since a
+missing header otherwise reads as three OFFs and refused keys; all three read
+ON against both installs.
 
 **THE INSTALL'S `MFEM_GIT_STRING` IS THE CONFIGURE'S, NOT THE BUILD'S.** MFEM's
 CMake runs `git describe` at configure time, so `cmake --build --clean-first`
@@ -308,7 +310,7 @@ beyond the branch table:
   MEQ takes by `SetDefaultAssemblyMode(Batched)` around
   `EnableHybridization()` because C is built inside it; the batched assembly's
   predicates answered once per mesh. MEQ asks `CanBatchConstraintAssembly()`,
-  `CanBatchReconstructTotalFlux()` and `DarcyForm::CanBatchReconstruction()`
+  `CanBatchReconstructTotalFlux()` and `MixedSystemForm::CanBatchReconstruction()`
   and prints the answers under `--profile`
   ([M-321](MEASUREMENTS.md#m-321)).
 * **Setup's threaded loops**: `MarkLevelSetSubdomain()` and `VertexConePath`
@@ -331,7 +333,7 @@ beyond the branch table:
   `HDGElementPointsAndWeights()` under `EnsureElementQuadratureTables()`, and
   the extension's bisection to round-off with `SetLevelSetGradient()`
   ([M-324](MEASUREMENTS.md#m-324)).
-* **`DarcyHybridization::AddNextGradientCorrection( int el, DenseMatrix const
+* **`MixedSystemHybridization::AddNextGradientCorrection( int el, DenseMatrix const
   &dD )`**, with `ClearNextGradientCorrections()` and
   `NumNextGradientCorrections()`: `dD` is added to element `el`'s
   potential-potential block after assembly and before the local factorisation,
@@ -341,8 +343,8 @@ beyond the branch table:
   fold (`GradShafranovSolver::setBorderFolding()`,
   [M-303](MEASUREMENTS.md#m-303)) is queued there, so it folds under a Device
   too; `PlasmaConnectivityFoldOn_debug` and `_cuda` are the ctests.
-* **`DarcyNPCSolver::ArrayMult()` stages through views of the caller's
-  columns**, about 7 ms a call, timed by `DarcyNPCSolver::GetStagingTime()`,
+* **`MixedSystemNPCSolver::ArrayMult()` stages through views of the caller's
+  columns**, about 7 ms a call, timed by `MixedSystemNPCSolver::GetStagingTime()`,
   which `--profile` prints beside the reduce and recover timers
   ([M-301](MEASUREMENTS.md#m-301), [M-304](MEASUREMENTS.md#m-304)). The two
   halves scale about alike, so if the leg matters, measure both before
@@ -395,8 +397,8 @@ the `meq::limiterPolygonMaximum()` precedent, M-165.
 
 ```sh
 for i in install-nocuda install-single; do
-  diff -q <( git -C ../../mfem/mfem-src show meq-integration:fem/darcy/darcyhybridization.hpp ) \
-       ../../mfem/$i/include/mfem/fem/darcy/darcyhybridization.hpp \
+  diff -q <( git -C ../../mfem/mfem-src show meq-integration:fem/mixed_system/mixed_system_hybridization.hpp ) \
+       ../../mfem/$i/include/mfem/fem/mixed_system/mixed_system_hybridization.hpp \
     && echo "$i is current"
 done
 ```
@@ -431,7 +433,7 @@ the branches, not a rule — read the conflict list each time:
 |---|---|
 | `doc/HDG-ROADMAP.md` | **Not a disjoint pair.** Four regions, two of them large *divergent rewrites of the same prose*, so keeping both sides duplicates whole sections and produces a worse file than either. Take `--ours`, the subdomains side: it is the merge base, it is the newer of the two, and each dev branch keeps its own copy of that roadmap anyway. MEQ neither builds nor reads it |
 | `miniapps/hdg/makefile` | a union: `extension` from one side, `navierstokes` from the other. Merge the `SEQ_MINIAPPS` and `PAR_MINIAPPS` lines into one, keep the `ifeq (MFEM_USE_SUNDIALS,NO)` filter, and keep both test targets |
-| `tests/unit/CMakeLists.txt` | a union of a sorted source list — `test_darcy_extension.cpp` from subdomains, `test_darcy_npc.cpp` from linearise-first. **`test_darcy_system.cpp` appears INSIDE one hunk and again in the common region below it**, so a mechanical keep-both duplicates it and CMake then compiles it twice. Take the union and assert no entry repeats |
+| `tests/unit/CMakeLists.txt` | a union of a sorted source list — `test_mixed_system_extension.cpp` from subdomains, `test_mixed_system_npc.cpp` from linearise-first. **`test_mixed_system_system.cpp` appears INSIDE one hunk and again in the common region below it**, so a mechanical keep-both duplicates it and CMake then compiles it twice. Take the union and assert no entry repeats |
 
 Only the makefile and the CMakeLists affect a build. **The `HDG-ROADMAP.md`
 marker count is not scriptable**; count them each time, for the `CHANGELOG`
@@ -501,9 +503,10 @@ Fetching from the dev tree is reading; everything else is not.
 | | |
 |---|---|
 | **A state-dependent HDG stabilization on the batched non-linear face routes** | **Built upstream, both installs carry it; MEQ takes the residual and gradient seam.** `ReactionFollowingStabilization` says `EvaluatedByCaller()`, and `meq::DeviceNPCOperator` hands `NPCResidual()`/`NPCGradient()` its `FaceTau` (DEVICE-PLAN.md §8, → **[M-540](MEASUREMENTS.md#m-540)**). The live face constraint keeps the fitted-boundary `HDGDiffusionIntegrator` on a form with no `M_p` (lf `f8bfef50cd`, in both installs: `RotatingMirror`'s following-`τ` merits read 3.42e-05, 4.75e-08, 1.98e-13). OPEN on MEQ's side: `NPCFaceStabilizationColumn()` for the border columns and `FreezeFaceStabilization()` for the reconstruction, so the driver still refuses `TauFollowsReaction` under a Device. Open upstream: with the face term live, `ComputeH()` downloads E, G and H **once per gradient**, so "no host downloads per Newton step" is not met |
-| **The reconstruction's tangent under a state-dependent stabilization** | **Built upstream at `964b9394c4`, both installs carry it; MEQ takes the per-element route.** `DarcyForm::ReconstructTangent()`: per direction `dut = T(τ₀)[δx] + T_τ[x₀] δτ`, `A(τ₀) δy = b − A_τ(δτ) y₀`, `y₀` each element's own local solution. Per-element, `δτ` is a host `HDGStabilization` per direction swapped into every `HDGDiffusionIntegrator` of the constraint (MEQ's `ReactionTangent`, reading the state and the direction itself); batched, `δτ = (∂s/∂u) δu + (∂s/∂û) δû + extra( pt, dir )` on the device from the seam's callable. `reconstructFields()` takes the per-element route (→ **[M-575](MEASUREMENTS.md#m-575)**); the batched one waits on DEVICE-PLAN.md §8. **Open upstream, deferred by the user:** the frozen flux law's tangent (the request's section 5), refused loudly, so MEQ refuses every flux-law anisotropy in `reconstructFields()` |
-| **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `DarcyForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `DarcyReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
+| **The reconstruction's tangent under a state-dependent stabilization** | **Built upstream at `964b9394c4`, both installs carry it; MEQ takes the per-element route.** `MixedSystemForm::ReconstructTangent()`: per direction `dut = T(τ₀)[δx] + T_τ[x₀] δτ`, `A(τ₀) δy = b − A_τ(δτ) y₀`, `y₀` each element's own local solution. Per-element, `δτ` is a host `HDGStabilization` per direction swapped into every `HDGDiffusionIntegrator` of the constraint (MEQ's `ReactionTangent`, reading the state and the direction itself); batched, `δτ = (∂s/∂u) δu + (∂s/∂û) δû + extra( pt, dir )` on the device from the seam's callable. `reconstructFields()` takes the per-element route (→ **[M-575](MEASUREMENTS.md#m-575)**); the batched one waits on DEVICE-PLAN.md §8. **Open upstream, deferred by the user:** the frozen flux law's tangent (the request's section 5), refused loudly, so MEQ refuses every flux-law anisotropy in `reconstructFields()` |
+| **The reconstruction on an element list, and as an element-local operator** | **Built upstream at `577555da02`, both installs carry it; OPEN on MEQ's side.** `MixedSystemForm::ReconstructElements()`, and `BuildReconstructionOperator()` giving `MixedSystemReconstructionOperator`: per element `( ψ*, q* ) = R_e x + c_e`, with device `Mult()` and `MultTranspose()`. `R_e` is the frozen-coefficient linearisation, exact where the flux law does not depend on the potential, and an element's reconstruction reads its neighbours. MEQ's use is the continuous axis's derivative, taken up in EDGE-NEWTON-PLAN.md CE-4 |
 | **The simplex cut rule and the caller's element-local term** | **Built upstream, both installs carry them; OPEN on MEQ's side.** `SimplexCutIntegrationRules` (branch `simplex-cut-rules`, merge 18) fails five of CE-0's cases in double and two in single — an island beside a cut lost, an arc of more than a semicircle over its chord accepted, no a-posteriori resolution check — so `meq::CutRule` stays; `SimplexCutRule` is the adoption gate (EDGE-NEWTON-PLAN.md §4.5, → **[M-427](MEASUREMENTS.md#m-427)**); the `NPCResidual()`/`NPCGradient()` overloads taking an element list with its rows and blocks (`71e8d9f0b5`) are CE-6's device route. The batched device form of the rule (the request's item 6) is not asked for yet |
+| **`EnableHybridization()` on the host, threaded** | **Built upstream at `2d1226cfd2` (`ConstructC()`'s interior face loop and `Init()`'s loops), both installs carry it; MEQ takes it under its Threaded default (→ **[M-633](MEASUREMENTS.md#m-633)**).** The same bits at every thread count. OPEN upstream: the leg reaches 3.9 cores by its median at OMP 8, not eight; about 0.012 s of it still behaves serially (the face-to-dof table, the offset prefix loops, the free-dof prolongation, the boundary faces, the allocation, by upstream's list; not yet profiled). The request is `../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md` |
 | **The condensation cache beside a live potential face constraint** | **Drafted and held in MEQ's tree, not sent: at 3–9 % of setup + solve it is not worth upstream's work. The user delivers it if `ComputeH`'s share grows**: `HDG-PARTIAL-CONDENSATION-CACHE-FROM-MEQ.md`. It asks for the cache's state-independent half (A⁻¹(∓Bᵀ), A⁻¹Cᵀ, and their products before E and G) to be kept while `c_nlfi_p` is set, with E and G applied every gradient. That is bit-identical by construction. Until it lands, every following-`τ` run prints `condensation cache NO` (→ **[M-631](MEASUREMENTS.md#m-631)**). The test of landed is a predicate in the installs that says which cache was taken |
 
 **THE BATCHED LOCAL RESIDUAL THAT TAKES A CALLER'S INTEGRAND IS BUILT ON BOTH
@@ -542,6 +545,19 @@ all twelve runs. **It is a 5% loss at one thread**, which a speedup table hides:
 `OMP = MKL = 1`, the OpenMP region and the colouring being paid for and
 unusable.
 
+**`EnableHybridization()` THREADS ON THE HOST ONLY UNDER A THREADED OR
+BATCHED *DEFAULT* MODE** → **[M-633](MEASUREMENTS.md#m-633)**. The constraint
+block C and `Init()`'s sizes, marks and zero-fills are built inside the call,
+before the object exists, under the process-wide
+`MixedSystemHybridization::GetDefaultAssemblyMode()`, which is Serial unless
+set. So `buildForms()` sets the default to the solver's own mode, Threaded or
+Batched, for that one call and puts the old one back. On the k = 2 skew
+mirror the leg reads 0.025 s at 3.9 cores by its median at OMP 8 against
+0.072 s at 1.00, flat at one thread, the `.nc` the same bits at OMP 1, 2 and
+8 and on either install. Not near eight: about 0.012 s still behaves
+serially, which the request leaves open upstream (`TODO`, *THREADING
+DEFECTS OWED*).
+
 **A SHARE IS A PROPERTY OF A PROBLEM, NOT OF A LOOP.** A bordered Newton applies
 `J⁻¹` to `N + 4` columns, so the traversal is `O( elements × columns )` where
 the integrator loops are `O( elements )`: two legs that are under 6% of a step
@@ -560,7 +576,7 @@ the sparsity item has anything to give.
 
 **THE BUDGET TO SIZE AGAINST** → **[M-138](MEASUREMENTS.md#m-138)**,
 **[M-172](MEASUREMENTS.md#m-172)**. About **59% of a MEQ run threads**, and
-`DarcyForm::Reconstruct()` is threaded upstream, worth `1.177×` on the whole
+`MixedSystemForm::Reconstruct()` is threaded upstream, worth `1.177×` on the whole
 run, so the largest single-threaded item MEQ pays for is `re-assembly` at about
 6%, which MEQ owns: the line search's right-hand side, linear in the exterior
 coefficients, which a trial forms in place (`CLAUDE_FB.md`, FB-5,
@@ -613,17 +629,17 @@ find install-{nocuda,single}/include -name '*.hpp' -exec touch {} +
 The finder reads `share/mfem/config.mk` from an install and `config/config.mk`
 from an in-source make build, so either layout works and neither needs a flag.
 
-`mfem/master` will not do. MEQ needs `DarcyForm` and the HDG integrators in
-`fem/darcy/`, and for stage 5 it needs the transfer-path machinery in
-`fem/darcy/extension_hdg.{hpp,cpp}` — which is an implementation of exactly the
+`mfem/master` will not do. MEQ needs `MixedSystemForm` and the HDG integrators in
+`fem/mixed_system/`, and for stage 5 it needs the transfer-path machinery in
+`fem/mixed_system/extension_hdg.{hpp,cpp}` — which is an implementation of exactly the
 curved-boundary technique the GS papers use.
 
-## The old HDG API, and how it maps onto `DarcyForm`
+## The old HDG API, and how it maps onto `MixedSystemForm`
 
 **The old MFEM's HDG API is gone, and that is why this is a port and not a
 recompile.** `HDGBilinearForm`, `HDGDomainIntegratorGS`, `HDGFaceIntegratorGS`,
 `AssembleSC` and `Reconstruct` have no counterparts; the replacement is
-`DarcyForm` with `EnableHybridization`. The mapping, term for term:
+`MixedSystemForm` with `EnableHybridization`. The mapping, term for term:
 
 | Weak term | Old | New |
 |---|---|---|
@@ -641,7 +657,7 @@ lines 445–469 build exactly the three spaces above.
 **A trap in that table, measured.** The `⟨ψ̂_h, v·n⟩` coupling does **not** come
 from `TransposeIntegrator(DGNormalTraceIntegrator)` added to `B` on interior and
 boundary faces, which is the natural reading. Under hybridization
-`DarcyForm::Assemble()` builds `B` through `ComputeElementMatrix()`, which sums
+`MixedSystemForm::Assemble()` builds `B` through `ComputeElementMatrix()`, which sums
 **domain integrators only**, so those face integrators are never assembled —
 changing the boundary one's coefficient from `−2` to `−0.7`, and deleting the
 interior one outright, does not move a single digit of the answer. The coupling
@@ -655,9 +671,9 @@ constraint at all — the error goes flat at 1.5e-1. So it is load-bearing for a
 reason unrelated to the integral it appears to compute, which is exactly the kind
 of thing to leave a note about.
 
-**And `DarcyForm::GetOffsets()` returns three entries, not four** — it never
+**And `MixedSystemForm::GetOffsets()` returns three entries, not four** — it never
 learns about the trace space. The miniapps get the 4-entry version from
-`DarcyOperator::ConstructOffsets()`, which is not in `libmfem.a`, so
+`MixedSystemOperator::ConstructOffsets()` (`miniapps/hdg/mixed_system_op.hpp`), which is not in `libmfem.a`, so
 `GradShafranovSolver` builds its own.
 
 ## `MFEM_ASSERT` and `NDEBUG`
@@ -755,9 +771,9 @@ coordinates, which read exactly zero on every Outside element
 (`PointLocatorTests`).
 
 **A `BlockVector` size mismatch that no MEQ build catches early.**
-`DarcyHybridization` expects a TWO-block vector (flux, potential), not three
+`MixedSystemHybridization` expects a TWO-block vector (flux, potential), not three
 with the trace: `GetOffsets()` stops at the potential. Pass views over
-`darcy->GetOffsets()`, as `DarcyOperator::ImplicitSolve` does. The linear path
+`darcy->GetOffsets()`, as the miniapps' `MixedSystemOperator::ImplicitSolve` does. The linear path
 reaches nothing that checks the block count — those checks are `MFEM_ASSERT`,
 dead in every MEQ build (*`MFEM_ASSERT` and `NDEBUG`*) — and the semi-linear
 path stops only because `ReduceRHS` does `darcy_rhs = b_t`, whose
@@ -772,7 +788,7 @@ with a linear constraint". With *domain* integrators it is silent —
 HDG stabilisation on `M_p` beside a nonlinear source aborts, which is the good
 case; the silent one is the reason `buildForms()` documents both.
 
-**`DarcyHybridization` freezes the element-local Newton's initial guess at
+**`MixedSystemHybridization` freezes the element-local Newton's initial guess at
 `FormLinearSystem()` time, and `ComputeSolution()` will not take another**, so
 seeding the vector you hand `RecoverFEMSolution()` is inert. On an ordinary
 Newton path that costs iterations; on anything that **differentiates the
@@ -780,7 +796,7 @@ residual by differencing it** it costs correctness — measured, it moves
 `max ψ_h` from 0.896 to 3.84 for a perturbation of 9e-6. `formSystem()` is the
 fix. Full account under `CLAUDE_HDGGS.md`, *The trap that cost the most*.
 
-**`DarcyForm::Reconstruct()` RETURNS A DIFFERENT FUNCTION WHERE `∂F/∂ψ` VANISHES
+**`MixedSystemForm::Reconstruct()` RETURNS A DIFFERENT FUNCTION WHERE `∂F/∂ψ` VANISHES
 UNLESS THE FIX IS IN.** It fails silently and per element, so a profile with a
 flat segment corrupts part of the domain and leaves the rest exact, and a
 whole-domain check misses it. Full account and the transferable lesson under
@@ -910,9 +926,9 @@ element centres. It caps sample-cloud sizes in any off-grid error measure.
 **MEQ is an early user of a thinly-tested MFEM combination.** Fixed-boundary
 Grad–Shafranov is a Dirichlet problem, so the trace carries an essential BC; and
 Newton makes it nonlinear. That pairing —
-`DarcyHybridization::SetEssentialBC` together with a nonlinear reduced operator —
+`MixedSystemHybridization::SetEssentialBC` together with a nonlinear reduced operator —
 depends on `EliminateTraceTrueDofsInRHS` handling the nonlinear case
-(`fem/darcy/darcyhybridization.cpp`, with the reasoning commented there); if it
+(`fem/mixed_system/mixed_system_hybridization.cpp`, with the reasoning commented there); if it
 returns early, the essential BC is silently ignored and the solver solves a
 different problem. `../../mfem-hdg-dev/CLAUDE.md` records that **no regression
 covers the combination**. A converged-but-wrong answer near the boundary is

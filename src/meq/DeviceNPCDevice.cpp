@@ -23,17 +23,17 @@ namespace meq
 	namespace
 	{
 
-		class DeviceNPCOperator : public mfem::DarcyNPCOperator
+		class DeviceNPCOperator : public mfem::MixedSystemNPCOperator
 		{
 			public:
-				DeviceNPCOperator( mfem::DarcyHybridization &hybridization,
+				DeviceNPCOperator( mfem::MixedSystemHybridization &hybridization,
 				                   mfem::Array<int> const &offsetsIn,
 				                   mfem::BlockVector const &loadIn,
 				                   DeviceIntegrandInputs const &inputs,
 				                   SourceView const &view,
 				                   SourceReal permeabilityIn,
 				                   DeviceConstants const &constantsIn )
-					: mfem::DarcyNPCOperator( hybridization, offsetsIn, loadIn ),
+					: mfem::MixedSystemNPCOperator( hybridization, offsetsIn, loadIn ),
 					  hyb( &hybridization ), load( &loadIn ), hooks( inputs.hooks ),
 					  source( inputs.source ), permeability( permeabilityIn ),
 					  faceTauIn( inputs.faceTau ),
@@ -344,7 +344,7 @@ namespace meq
 					 * `Update()`, so every residual evaluation downloaded five
 					 * blocks the kernels had just written: 147 copies and
 					 * 45 MB over `machine-f-diiid`, upstream's
-					 * `DarcyNPCSolver::ArrayMult()` shape in MEQ's own copy.
+					 * `MixedSystemNPCSolver::ArrayMult()` shape in MEQ's own copy.
 					 * `Write()` marks the device copy live without
 					 * moving anything, and a base that says device leaves the
 					 * blocks nothing to catch up to -- while a block written on
@@ -394,7 +394,7 @@ namespace meq
 					 * READS THE BASE.** `NPCResidual()` and both
 					 * `NPCGradient()` overloads take `x.GetBlock( 0 )` and
 					 * `x.GetBlock( 1 )` -- read out of
-					 * `fem/darcy/darcyhybridization.{hpp,cpp}` rather than
+					 * `fem/mixed_system/mixed_system_hybridization.{hpp,cpp}` rather than
 					 * assumed -- so a sync that carries the blocks UP to the
 					 * base is inert for every consumer. The version of this
 					 * comment that stood here said `NPCGradient()` reads the
@@ -404,7 +404,7 @@ namespace meq
 					 * cause, and upstream's to fix.
 					 *
 					 * **AND THE STEP-COUNT DEFECT THIS WAS CREDITED WITH
-					 * CURING IS `b_tr`.** `DarcyNPCSolver` reuses it across
+					 * CURING IS `b_tr`.** `MixedSystemNPCSolver` reuses it across
 					 * calls; `NPCReduce()`'s host route wrote it through an
 					 * alias and never carried that back, so from the second
 					 * Newton step on the reduced right-hand side was wrong.
@@ -528,7 +528,7 @@ namespace meq
 					yb.GetBlock( 2 ) = rTr;
 
 					/*
-					 * BOTH HOPS, COPIED FROM DarcyNPCOperator::Mult RATHER THAN
+					 * BOTH HOPS, COPIED FROM MixedSystemNPCOperator::Mult RATHER THAN
 					 * REASONED ABOUT. yb is an ALIAS of y and each block is an
 					 * alias of yb -- three Memory objects with three sets of
 					 * flags. Upstream's own comment records that without the
@@ -582,7 +582,7 @@ namespace meq
 					 * READS THE BASE.** `NPCResidual()` and both
 					 * `NPCGradient()` overloads take `x.GetBlock( 0 )` and
 					 * `x.GetBlock( 1 )` -- read out of
-					 * `fem/darcy/darcyhybridization.{hpp,cpp}` rather than
+					 * `fem/mixed_system/mixed_system_hybridization.{hpp,cpp}` rather than
 					 * assumed -- so a sync that carries the blocks UP to the
 					 * base is inert for every consumer. The version of this
 					 * comment that stood here said `NPCGradient()` reads the
@@ -592,7 +592,7 @@ namespace meq
 					 * cause, and upstream's to fix.
 					 *
 					 * **AND THE STEP-COUNT DEFECT THIS WAS CREDITED WITH
-					 * CURING IS `b_tr`.** `DarcyNPCSolver` reuses it across
+					 * CURING IS `b_tr`.** `MixedSystemNPCSolver` reuses it across
 					 * calls; `NPCReduce()`'s host route wrote it through an
 					 * alias and never carried that back, so from the second
 					 * Newton step on the reduced right-hand side was wrong.
@@ -632,7 +632,7 @@ namespace meq
 
 
 
-				mfem::DarcyHybridization *hyb;
+				mfem::MixedSystemHybridization *hyb;
 				mfem::BlockVector const *load;
 				/// The owner's per-evaluation answers, borrowed; may be null.
 				DeviceSourceHooks *hooks;
@@ -657,8 +657,8 @@ namespace meq
 
 	}
 
-	std::unique_ptr<mfem::DarcyNPCOperator> makeDeviceNPCOperator(
-		mfem::DarcyHybridization &hybridization,
+	std::unique_ptr<mfem::MixedSystemNPCOperator> makeDeviceNPCOperator(
+		mfem::MixedSystemHybridization &hybridization,
 		mfem::Array<int> const &offsets,
 		mfem::BlockVector const &load,
 		DeviceIntegrandInputs const &inputs,
@@ -691,8 +691,8 @@ namespace meq
 
 #else
 
-	std::unique_ptr<mfem::DarcyNPCOperator> makeDeviceNPCOperator(
-		mfem::DarcyHybridization &, mfem::Array<int> const &,
+	std::unique_ptr<mfem::MixedSystemNPCOperator> makeDeviceNPCOperator(
+		mfem::MixedSystemHybridization &, mfem::Array<int> const &,
 		mfem::BlockVector const &, DeviceIntegrandInputs const &,
 		DeviceConstants & )
 	{

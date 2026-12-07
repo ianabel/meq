@@ -10,7 +10,7 @@
 # made the assembly speedup unreadable. That rule is correct FOR SERIAL ASSEMBLY
 # and it is what the two axes mean there:
 #
-#   OMP_NUM_THREADS  drives DarcyHybridization's threaded element loops.
+#   OMP_NUM_THREADS  drives MixedSystemHybridization's threaded element loops.
 #   MKL_NUM_THREADS  drives UMFPACK's BLAS, PARDISO's internals, AND -- the
 #                    surprise -- the element-local dense factorisations.
 #

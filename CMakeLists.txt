@@ -1,7 +1,7 @@
 # meq -- the Maryland Equilibrium Solver.
 #
 # A hybridizable discontinuous Galerkin solver for the fixed-boundary
-# Grad-Shafranov equation, built on MFEM's DarcyForm.
+# Grad-Shafranov equation, built on MFEM's MixedSystemForm.
 #
 # This is the stage-2 build of the port onto MFEM 4.9.1. Stages 1 and 2 cover
 # configuration, profiles, the source term and the linear HDG Grad-Shafranov
@@ -319,14 +319,14 @@ set_target_properties(toml11::toml11 PROPERTIES
 # by hand, and a stale file left in the tree silently starts building again.
 #
 # src/meq/GradShafranov.cpp joined this list in stage 2, ported from
-# HDGBilinearForm to DarcyForm. src/meq/Estimator.{hpp,cpp} joined it in stage 6:
+# HDGBilinearForm to MixedSystemForm. src/meq/Estimator.{hpp,cpp} joined it in stage 6:
 # the residual estimator of refs/HDG-GradShafranov-Adaptive.pdf eq (20), rewritten
 # rather than ported. The old header called GridFunction::GetValueFacet, which was
 # a patch carried by the old MFEM branch and is not in 4.9.1, and it also used the
 # raw psi_h where the published estimator uses the post-processed psi*.
 #
 # src/meq/Solution.hpp is gone rather than ported: it wrapped hand-rolled block
-# offsets and a second set of finite element spaces around what DarcyForm now
+# offsets and a second set of finite element spaces around what MixedSystemForm now
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
 	src/meq/BandEdge.cpp
@@ -371,6 +371,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/Materials.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
+	src/meq/NewtonTail.cpp
 	src/meq/Output.cpp
 	src/meq/PlasmaComponent.cpp
 	src/meq/PointLocator.cpp
@@ -655,34 +656,18 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# MEANS THE SYMBOL IS IN THE INSTALL'S HEADER (CLAUDE.md), so it is read
 	# there and nowhere else: until it is, the key is refused at run time with
 	# that said. The request is ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md.
-	#
-	# THE HEADER MOVED IN UPSTREAM'S RENAME (Darcy* to MixedSystem*):
-	# fem/mixed_system/mixed_system_hybridization.hpp after it,
-	# fem/darcy/darcyhybridization.hpp before it. The new path is read first and
-	# the old one is the fallback, in both layouts FindMFEM accepts (an
-	# installed tree's include/mfem/, an in-source build's root), and the one
-	# read is printed: a probe that silently finds no file reads as "not
-	# landed", which is how all three went OFF against the renamed tree.
-	set(_meq_darcy_hyb "")
-	foreach(_meq_candidate
-			"${MFEM_INCLUDE_DIR}/mfem/fem/mixed_system/mixed_system_hybridization.hpp"
-			"${MFEM_INCLUDE_DIR}/fem/mixed_system/mixed_system_hybridization.hpp"
-			"${MFEM_INCLUDE_DIR}/mfem/fem/darcy/darcyhybridization.hpp"
-			"${MFEM_INCLUDE_DIR}/fem/darcy/darcyhybridization.hpp")
-		if(NOT _meq_darcy_hyb AND EXISTS "${_meq_candidate}")
-			set(_meq_darcy_hyb "${_meq_candidate}")
-		endif()
-	endforeach()
-	unset(_meq_candidate)
-	if(_meq_darcy_hyb)
-		message(STATUS "meq: MFEM's hybridization header, read for the compensated probes: ${_meq_darcy_hyb}")
-	else()
-		message(WARNING "meq: neither fem/mixed_system/mixed_system_hybridization.hpp nor "
-			"fem/darcy/darcyhybridization.hpp is under ${MFEM_INCLUDE_DIR}, so the "
-			"compensated-residual probes below read nothing and report OFF")
+	# A header that is not there reads as three OFFs and a refused key, which
+	# looks like an MFEM without the feature rather than a probe at the wrong
+	# path, so its absence is said out loud.
+	set(_meq_darcy_hyb "${MFEM_DIR}/include/mfem/fem/mixed_system/mixed_system_hybridization.hpp")
+	if(NOT EXISTS "${_meq_darcy_hyb}")
+		message(WARNING "meq: ${_meq_darcy_hyb} is not there, so the three "
+			"compensated-arithmetic probes below read OFF without having read "
+			"anything. An MFEM from before the MixedSystem* rename keeps it "
+			"under fem/darcy/; MEQ needs the renamed one.")
 	endif()
 	set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL OFF)
-	if(_meq_darcy_hyb)
+	if(EXISTS "${_meq_darcy_hyb}")
 		file(STRINGS "${_meq_darcy_hyb}" _meq_compensated REGEX "SetCompensatedResidual")
 		if(_meq_compensated)
 			set(MEQ_MFEM_HAS_COMPENSATED_RESIDUAL ON)
@@ -695,7 +680,7 @@ if(MEQ_CORE_SOURCES_PRESENT)
 	# (SetCompensatedAssembly(), [solver] CompensatedAssembly).
 	set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP OFF)
 	set(MEQ_MFEM_HAS_COMPENSATED_ASSEMBLY OFF)
-	if(_meq_darcy_hyb)
+	if(EXISTS "${_meq_darcy_hyb}")
 		file(STRINGS "${_meq_darcy_hyb}" _meq_loop REGEX "CanCompensateElementLoop")
 		if(_meq_loop)
 			set(MEQ_MFEM_HAS_COMPENSATED_ELEMENT_LOOP ON)

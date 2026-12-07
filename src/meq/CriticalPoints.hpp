@@ -171,7 +171,7 @@
  *
  * SIGN CONVENTIONS, BOTH OF WHICH BITE DIFFERENTLY.
  *
- * GradShafranovSolver::flux() is +q, the sign flip out of DarcyForm's own
+ * GradShafranovSolver::flux() is +q, the sign flip out of MixedSystemForm's own
  * convention having already been undone. Handing this class the raw flux block
  * instead, which holds -q, leaves every winding number unchanged -- in even
  * dimension index( -v ) = index( v ) -- and silently swaps every Maximum for a

@@ -217,7 +217,7 @@ namespace meq
 		mfem::real_t const *const q = fluxField->HostRead();
 		mfem::real_t const *const psi = potentialField->HostRead();
 		for ( int i = 0; i < nFlux; ++i )
-			to[ i ] = -q[ i ];                                // DarcyForm's -q
+			to[ i ] = -q[ i ];                                // MixedSystemForm's -q
 		std::copy( psi, psi + nPotential, to + nFlux );
 		std::copy( trace.begin(), trace.end(), to + nFlux + nPotential );
 	}

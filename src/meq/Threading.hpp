@@ -20,7 +20,7 @@
  * mfem::FiniteElement::CalcShape and its kind, and what puts the OpenMP lock
  * around mfem::IntegrationRules::Get's lazy generation. Without it an element
  * loop reading shape functions from several threads is a silent wrong answer
- * rather than a build failure. mfem::DarcyHybridization::SetAssemblyMode(
+ * rather than a build failure. mfem::MixedSystemHybridization::SetAssemblyMode(
  * Threaded ) refuses the same pair for the same reason, and
  * tests/unit/SolverContract.cpp guards on it.
  *
@@ -63,7 +63,7 @@
  * luck about how often the map is touched, not safety.
  *
  * **THIS IS MFEM'S OWN ANSWER FOR ITS OWN LOOPS, COPIED.**
- * `DarcyHybridization::ThreadHostLoops()` opens
+ * `MixedSystemHybridization::ThreadHostLoops()` opens
  * `if ( Device::Allows( Backend::DEVICE_MASK ) ) { return false; }` for exactly
  * this reason. The library turns its host threading off under a Device; MEQ's
  * loops are MEQ's to turn off, and nothing else would have.

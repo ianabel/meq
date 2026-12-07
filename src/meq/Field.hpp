@@ -40,13 +40,13 @@
  *
  * THE SIGNS ARE MEASURED, NOT ARGUED. The derivation above is a derivation, and
  * of this project's four convention questions three went against the
- * derivation -- the Solov'ev source sign, tau in eq (8e), and DarcyForm holding
+ * derivation -- the Solov'ev source sign, tau in eq (8e), and MixedSystemForm holding
  * -q. tests/convergence/FieldConvergence.cpp checks B against central
  * differences of an EXACT psi and against the fixture's analytic flux, because a
  * field pointing the wrong way is invisible to every convergence rate in the
  * suite.
  *
- * NOTE ON WHICH q. GradShafranovSolver::flux() has already undone DarcyForm's
+ * NOTE ON WHICH q. GradShafranovSolver::flux() has already undone MixedSystemForm's
  * sign convention -- the block vector holds -q, see the file comment there --
  * so the mapping above applies to flux() and NOT to the raw block. Getting that
  * wrong flips the field, which is exactly what the test exists to catch.
@@ -83,7 +83,7 @@ namespace meq
 			/// thread -- MFEM's own convention, and the same guard
 			/// meq::SourceIntegrator carries. A Coefficient is Eval()ed from
 			/// inside an integrator, so anything installed on
-			/// DarcyHybridization::MultNL()'s threaded element loop would share
+			/// MixedSystemHybridization::MultNL()'s threaded element loop would share
 			/// this vector across elements.
 			///
 			/// Nothing constructs this class today, which is why the defect was

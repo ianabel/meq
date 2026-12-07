@@ -98,6 +98,33 @@ section, non-blocking in CI.
   wait on a decision. No bound has changed.
 
 ================================================================================
+The MFEM refresh to meq-integration 2d1226cfd2: the installs swapped in
+Raised 2026-12-06, on mfem/mixedsystem-refresh (MEASUREMENTS.md M-633).
+================================================================================
+
+  WHAT IS BUILT. MEQ spells MFEM's HDG classes MixedSystem* and reads
+  fem/mixed_system/; it compiles in double and single with
+  -DMFEM_MIXED_SYSTEM_DARCY_COMPAT predefined, so it needs none of
+  darcy_compat.hpp's aliases. Both installs are built at 2d1226cfd2 into
+  ../mfem/install-nocuda-2d12 and install-single-2d12 (the old installs'
+  whole caches, so config.mk's options and MFEM_EXT_LIBS match token for
+  token), and both full suites on this branch read main's reds exactly:
+  double's messages to the digit, single's the same 26 tests, cases and
+  assertion counts, with the printed values of seven red cases moving in
+  their second to seventh digit; MirrorBoxCutRule's move as much between
+  three runs of one binary, the other two tests' were not re-drawn.
+
+  OPEN. The swap: the -2d12 prefixes become install-nocuda and
+  install-single (never installed over the old prefixes, which would keep
+  the 13 stale fem/darcy/ headers), every tree under ../builds rebuilt
+  --clean-first. The public snapshot, ianabel/mfem-meq-integration, is at
+  6f5317f94a: it has the rename, so MEQ builds from it, but not the
+  threaded EnableHybridization(); re-publishing at 2d1226cfd2 is the
+  publisher's step. Closes: both installs at 2d1226cfd2 under their usual
+  names, and CLAUDE_MFEM.md's install check reads current.
+
+
+================================================================================
 A density's band-edge extension keeps no sign, and route A's basis is linear
 Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
 design decision for the user. The temperatures' knee is built, and route A
@@ -293,6 +320,39 @@ the user to choose.
   OrderLadder = false meanwhile.
 
 ================================================================================
+The reaction-following tau jumps at every profile knot: Newton floors on it
+Raised 2026-12-07, on MaNTA's GF1 tier-0 warm start (60b93b7); route open,
+the user to choose.
+================================================================================
+
+  MEASURED. tau = max( floor, theta size/( k + 1 ) c ) takes c = (1/R)
+  dF/dpsi (reactionAtCut()), and dF/dpsi reads the C^1 Hermite tables'
+  second derivatives, which jump at every knot, so tau and the residual
+  jump wherever a face point crosses a knot. On GF1 (OrderLadder = false)
+  a face point crossing the content knot psi_N = 0.0326 moves tau from 30
+  (the floor) to 416-452, and the miss along the Newton step is a constant
+  8.43e-6, half in element 2155 and half on the trace: every stage floors
+  at 4.4e-6 whatever its first residual. The field Jacobian agrees with a
+  difference to 1.5e-8; R5's fixed rule, the doubly cut element and the
+  density sign gate each leave the floor where it is. A fixed tau (Tau 3,
+  TauScaling "diffusion", TauFloorRadius 0.1) removes it: lambda 0 to 1 in
+  26 steps, refused by the fold check (1.22x at (0.0911, 0.1726)); Tau 5
+  passes it. How far a fixed tau's answer is from a resolved one is not
+  measured on this case (M-560: tau_0 = 3 lands 6.1e-4 off on GF1).
+  Profiles.hpp's caveat that the jump "does not move a converged answer"
+  and is unmeasured is stale: rewrite it with the fix.
+  OPEN. Which route: C^2 tables, or a continuous (smoothed) second
+  derivative, wherever c reads the profiles; an element-level or smoothed
+  c; c frozen for a solve (against warm-equals-cold); or a fixed tau where
+  following is not needed. The ladder above is the same class: a quantity
+  in the residual that is discontinuous in the state. MaNTA runs with
+  Tau 5 meanwhile.
+  OPEN, the user to choose: whether meq.manta's continuation refuses a
+  stage whose solve ends in a linear tail (Snapshot.linear_tail,
+  GradShafranovSolver::linearTail(); 15 steps on GF1 at Tau 5), as it
+  refuses one that crawls. It is reported and warned, never refused.
+
+================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
 cut rule and the extraction are most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
@@ -358,7 +418,21 @@ name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
   cost). The adaptive rung stops in FieldTransfer (TODO on main).
 
 ================================================================================
-Single precision: three reds the merge gate carries with no entry of their own
+BorderDiagnostics' fixture: single's floor in psi_h is 1e-6, and a converged
+state takes 3 to 4 steps to re-solve
+Raised 2026-12-07, writing aWrongJacobianEndsInALinearTail (f4d7d85).
+================================================================================
+
+  MEASURED, not investigated. (1) In single, two solves of the exact
+  Jacobian run to the round-off floor from different starts land 1.11e-6
+  of |psi_h| apart, and the re-solve of an answer already at the floor
+  (r = 8.41e-8) ends higher (1.83e-7) after 3 steps, moving psi_h by
+  8.3e-7: above the 5e-7 final-accuracy target. (2) setInitialState from a
+  converged answer, the same residual, takes 4 steps in double and 3 in
+  single, where a restart should take none or one (M-484). A candidate,
+  unchecked: psi_ax's label restarts from setSource's guess rather than
+  from the state given.
+
 Raised 2026-12-06, the merge gate on main ab7bd32.
 ================================================================================
 
@@ -392,10 +466,20 @@ Raised 2026-12-06, on feature/density-sign-report.
   shape's full edge value, and STALL at 1/20 of it (7.9e-6 to 2.56e-9 in one
   step, then rising to 2.98e-9 over 30 steps). RunSession's steep case: 11
   linear steps at 0.12 in double; in single it stops after 2 steps, 2.4% from
-  double at the edge knot. A crawl is a defect (CLAUDE.md). Not yet done:
-  the Jacobian against a difference at a sign-changing state, and separating
-  the sign change from the slope's size, which rise together in the sweep.
-  The user has not yet started this; the report (Snapshot.density_sign_changes) is what is built.
+  double at the edge knot. A crawl is a defect (CLAUDE.md).
+  THE MECHANISM, measured on GF1's warm start (runs/gf1-stall/, 2026-12-07):
+  ContentSource::read() returns where the extended density is not positive
+  (`if ( !( d > 0.0 ) ) return;`) after setting the moment and before its
+  derivatives, so the residual carries A there and the Jacobian has no
+  dA/domega, dA/dpsi or dA/dw. Only the content block disagrees with a
+  difference (|fd|/|used| about 1.25; omega through the moments 3.15e14
+  against 1.38e14). The inner edge reads w/v 27 to 42 against the limit of
+  5 (N_D down to -1.07e19), and Newton contracts at 0.23 to 0.25 per step,
+  15 to 26 steps. A diagnostic that takes the derivatives wherever d != 0
+  brings the content block to 1e-9 of |r0| and the stages to 4 to 6 steps,
+  but differentiating a negative density is not the fix: what a negative
+  extension should be is the open design. The user has not yet started
+  this; the report (Snapshot.density_sign_changes) is what is built.
 
 ================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
@@ -779,7 +863,7 @@ coupled run is in double, and the build slots are two.
   band's flux nodes, F at its source nodes, the levels, and B at the read
   points). To the HDG state ( q, psi, psihat ) and the borders it needs the
   transposes of the point sampling, the continuous interpolant and
-  DarcyForm::Reconstruct() (the element-local post-processing), the last
+  MixedSystemForm::Reconstruct() (the element-local post-processing), the last
   not written. MaNTA's assembled default builds G' from applyResponse
   meanwhile, forward.
 
@@ -1898,7 +1982,7 @@ Raised 2026-11-09 (MEASUREMENTS.md M-402).
   rows the bordered current solve's own row and corner and
   assembleSourceDerivative(), their contractions meq::doubleDotKernel(),
   accumulated in double. What stays on the host, and why:
-  reconstructFields() is DarcyForm::Reconstruct(), upstream's and host-only
+  reconstructFields() is MixedSystemForm::Reconstruct(), upstream's and host-only
   (CLAUDE.md, the device path); the flux-surface tracer (out of this
   branch's scope), which is now most of the loop's time; the axis root's
   derivative, one point's 2 x 2; the retained linearisation's border rows
@@ -2455,7 +2539,7 @@ accuracy and not for patience.
 
   3. DONE UPSTREAM, AND IN THE LIBRARY MEQ LINKS.
      HDG-ELEMENT-LOCAL-PARALLELISM.md records every element-local loop in
-     DarcyHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
+     MixedSystemHybridization as threaded -- ComputeH, InvertA, InvertD, MultNL,
      ComputeSolution, EliminateVDofsInRHS, EliminateTrueDofsInRHS, ReduceRHS,
      and the two MEQ asked for, NPCReduce and NPCRecover, at 4.35x on eight
      threads bit for bit. GetNPCTraversalTime is in the installed header, and
@@ -2475,7 +2559,7 @@ accuracy and not for patience.
 
      ELEMENT-LOCAL PARALLELISM, WHICH IS UPSTREAM'S.
      ../mfem-hdg-dev/doc/HDG-ELEMENT-LOCAL-PARALLELISM.md maps all twelve
-     sequential element loops in darcyhybridization.cpp, separates the two
+     sequential element loops in mixed_system_hybridization.cpp, separates the two
      hazards -- loop-hoisted scratch, which is easy, from write conflicts on
      trace dofs shared between adjacent elements, which is not -- and names two
      pieces MFEM already has: Mesh::GetElementColoring for a conflict-free
@@ -2530,7 +2614,7 @@ accuracy and not for patience.
   TWO ARGUMENTS THAT DECIDE THE REST, AND NEITHER HAS CHANGED.
 
   PARTIAL ASSEMBLY WANTS TENSOR-PRODUCT ELEMENTS AND MEQ USES TRIANGLES. There
-  are no AssemblePA or AddMultPA methods anywhere in fem/darcy/, so asking for
+  are no AssemblePA or AddMultPA methods anywhere in fem/mixed_system/, so asking for
   AssemblyLevel::PARTIAL gets an unimplemented path rather than a fast one, and
   writing those kernels is upstream work. But the performance case for PA is sum
   factorisation, which wants quads in 2D, and MEQ meshes are triangles
@@ -3794,10 +3878,15 @@ current stack of work is done (the user, 2026-12-02).
     multi-arc and doubly-cut scans (threaded), and the gauge's inverse maps,
     whose crossing tables are threaded (M-616).
   - makeSolver: 0.30 to 0.38 s at 3.1 to 4.3 cores on the k = 2 mirrors
-    (M-617). Its one leg on one core is MFEM's EnableHybridization() (0.07 s
-    at 1.00), requested of upstream
-    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md);
-    closes when it lands. Of MEQ's pieces the face cache, conductor cache and
+    (M-617). MFEM's EnableHybridization() threads its constraint block and
+    Init() from meq-integration 2d1226cfd2, under the solver's Threaded
+    default (M-633): 0.025 s at 3.9 cores by its median at OMP 8, against
+    0.072 s at 1.00, the same bits at OMP 1, 2 and 8. Not near eight: about
+    0.012 s of it still behaves serially (upstream's face-to-dof table,
+    offset prefix loops, free-dof prolongation, boundary faces,
+    allocation), unattributed until profiled; the request
+    (../mfem-hdg-dev/doc/ENABLEHYBRIDIZATION-THREADING-REQUEST-FROM-MEQ.md)
+    stays open on that remainder. Of MEQ's pieces the face cache, conductor cache and
     cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
     outside buildForms() (the spaces, the set-up, the warm start's
     interpolation) is not yet split.

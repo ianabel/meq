@@ -427,7 +427,7 @@ namespace
 
 		// Deliberately after the two above, so that whatever postProcess() does
 		// to the solver cannot move a number this file already measured. That is
-		// not hypothetical: DarcyHybridization::ReconstructTotalFlux() used to
+		// not hypothetical: MixedSystemHybridization::ReconstructTotalFlux() used to
 		// corrupt the constraint blocks it walked, which showed up as a second
 		// reconstruction disagreeing with the first.
 		point.errorPsiStar = -1.0;

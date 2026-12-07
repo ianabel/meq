@@ -3502,7 +3502,7 @@ BOOST_AUTO_TEST_CASE( the_nonlinear_ordering_is_not_reachable_from_a_file )
  * THE THREE BATCHED AXES ARE THREE KEYS, AND THAT IS THE POINT OF THEM.
  *
  * `AssemblyMode`, `LocalFactorMode` and `TraceAssemblyMode` reach three
- * different mechanisms in `DarcyHybridization`, with three different
+ * different mechanisms in `MixedSystemHybridization`, with three different
  * preconditions, three different measured costs on a host, and -- for the trace
  * one -- different bit-exactness. One key covering all three would make a
  * regression unattributable, which is the same argument this schema makes for

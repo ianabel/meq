@@ -510,7 +510,7 @@ by a different sequence of roundings.
   `unique_ptr` rebuilt whole: re-adding a `VectorBoundaryFluxLFIntegrator` while
   destroying the `PathTraceCoefficient` the previous one referenced reads
   through a dangling pointer on the second `Assemble()`.
-* **`DarcyNPCOperator` caches what it finds in the hybridization**, so it is
+* **`MixedSystemNPCOperator` caches what it finds in the hybridization**, so it is
   rebuilt after every re-preparation; left stale, the process dies inside
   `solveWithNormalisation()` with no MEQ frame in the trace.
 * **THE DATUM IS A LOAD, AND A LOAD IS ASSEMBLED IN `prepare()`.** A Newton step
@@ -533,13 +533,13 @@ cold start. The Differenced control still re-assembles every trial
 (→ **[M-317](MEASUREMENTS.md#m-317)**). **Forming it in place needs neither a
 `prepare()` nor a new operator**: on NPC, `FormLinearSystem()`'s `ReduceRHS()`
 only copies the load into the hybridization and no flux tdof is essential, and
-`mfem::DarcyNPCOperator` holds the load by reference and reads it at every
+`mfem::MixedSystemNPCOperator` holds the load by reference and reads it at every
 residual, so updating the flux block of `darcyRhs` is what it sees. The
 exactness is of a trial against its step's base, not against the solve's first
 load.
 
 **THE `N + 2` ARE ONE CALL AND NOT `N + 2` CALLS.** They share a Jacobian by
-construction, which is exactly `mfem::DarcyNPCSolver::ArrayMult()`'s case: one
+construction, which is exactly `mfem::MixedSystemNPCSolver::ArrayMult()`'s case: one
 pass over the mesh in `NPCReduce()`, one blocked trace solve, one pass back in
 `NPCRecover()`. What is saved is the **traversal** — `GetElementFaces()`,
 `GetFaceElements()`, `GetCtFaceMatrix()`, `GetFaceVDofs()` and the gathers run
@@ -559,7 +559,7 @@ leg in it** → **[M-126](MEASUREMENTS.md#m-126)**. Upstream's threaded
 `NPCReduce()` and `NPCRecover()` are worth 2.61× on the leg and 1.25× on the
 whole run → **[M-135](MEASUREMENTS.md#m-135)**, and on TCV at eight threads
 reduce reaches **5.0×** and recover **4.6×**, with the staging around them in
-`DarcyNPCSolver::ArrayMult()` timed apart → **[M-304](MEASUREMENTS.md#m-304)**.
+`MixedSystemNPCSolver::ArrayMult()` timed apart → **[M-304](MEASUREMENTS.md#m-304)**.
 It has a `StepProfile` leg of its own. `CLAUDE_HDGGS.md`, *Threading,
 measured*. Assembling the load directly
 would remove it and would have to be checked against the differenced column
@@ -567,7 +567,7 @@ first, since `FormLinearSystem` transforms the right-hand side the residual is
 measured against.
 
 **THE ROW SIGN IS A TRAP.** `exteriorTransmissionRows()`
-is built to be contracted against `flux()`, which undoes `DarcyForm`'s `−q`;
+is built to be contracted against `flux()`, which undoes `MixedSystemForm`'s `−q`;
 the unknown carries the raw block. So contracting the row against the unknown
 directly is right and negating it again is not. The wrong sign does not
 diverge — it fails to converge, which is the same disguise as the stale load.
@@ -1271,7 +1271,7 @@ represents exactly — constants `(1,0)` and `(0,1)`, then the linear `(z,R)` �
 so the integral collapses to a quadrature of pure geometry and the check is
 against a closed form rather than a re-implementation. **7.8e-16 to 1.4e-13**
 over three modes. The constants pin the vdof ordering, the sign against
-`DarcyForm`'s `−q` and the measure; **the linear rung is the one that exercises
+`MixedSystemForm`'s `−q` and the measure; **the linear rung is the one that exercises
 the extension**, because a constant is what an element's polynomial gives at any
 point whether or not `TransformBack` found the right reference coordinates, so a
 clamped inverse map — the failure `ElementExtension` exists to prevent — is
@@ -1399,7 +1399,7 @@ open*).
 
 **Two traps, both recorded in `CLAUDE_HDGGS.md`.** The conditioning
 had to be measured on the **linear** path, because under NPC `reducedOperator()`
-is a `DarcyNPCOperator` with no entries — `theTwoPathsAgreeOnTheVacuumField`
+is a `MixedSystemNPCOperator` with no entries — `theTwoPathsAgreeOnTheVacuumField`
 pins the two paths at 1e-16 so the conditioning is a statement about the system
 the rates were measured on. And the affine-source check had to assert the
 **residual drop** rather than `newtonIterations() <= 1`, which fails at the
@@ -2499,8 +2499,8 @@ at the first iterate across both phases, so the printed history is one merit end
 to end.
 
 **A GLOBALISATION IS NEVER SWITCHED INSIDE `solveWithNormalisation()`.**
-`setGlobalisation()` resets `built`, and `buildForms()` replaces the `DarcyForm`
-outright — the form the live `mfem::DarcyNPCOperator`, the trace vectors and
+`setGlobalisation()` resets `built`, and `buildForms()` replaces the `MixedSystemForm`
+outright — the form the live `mfem::MixedSystemNPCOperator`, the trace vectors and
 the bound trace solver all refer to. On the unbordered path the switch falls
 between two `solve()` calls; inside the bordered loop it leaves every one of
 those dangling, and `reprepare()`'s comment records that a stale hybridization
@@ -2833,7 +2833,7 @@ differences on a uniform `(R,Z)` grid, Picard with adaptive blending, in Python.
 MEQ against closed forms, manufactured solutions or its own refinement, and all
 of those share MEQ's conventions. A convention misread the same way by the code
 and by the fixture checking it — the Solov'ev coefficients, `τ` in eq (8e),
-`DarcyForm`'s `−q` are this tree's examples — is a class of error a
+`MixedSystemForm`'s `−q` are this tree's examples — is a class of error a
 self-consistent tree cannot find at all.
 
 **Seven configurations, each seeded from its own reference**, over ~11,000 nodes per case, aspect ratios 1.4–3.4, elongations 1.3–2.1, one

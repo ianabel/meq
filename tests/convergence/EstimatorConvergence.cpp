@@ -783,7 +783,7 @@ BOOST_AUTO_TEST_CASE( theLiteralTraceTermIsItsOwnFloor )
 	}
 }
 
-/// The post-processing itself: DarcyForm::Reconstruct() gives psi* at k+2, so
+/// The post-processing itself: MixedSystemForm::Reconstruct() gives psi* at k+2, so
 /// nothing had to be written by hand for stage 6. Measured here rather than in
 /// SolovievConvergence.cpp because it is the estimator that needs it, and because
 /// a psi* that had quietly stopped superconverging would show up first as eta_2

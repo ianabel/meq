@@ -1689,7 +1689,7 @@ BOOST_AUTO_TEST_CASE( theFaceJumpIsTheDiscretisationAndConvergesAtItsOrder )
  *
  * The corrector roots a scalar field and takes its direction from the flux, and
  * meq has two candidate pairs: psi_h with q_h, which converge at k+1, and
- * psi*_h with q*_h from DarcyForm::Reconstruct(), where psi* converges at k+2
+ * psi*_h with q*_h from MixedSystemForm::Reconstruct(), where psi* converges at k+2
  * and is what meq reports everywhere else.
  *
  * The reason to expect psi* to win is that the local post-processing is built

@@ -218,6 +218,11 @@ namespace meq
 		/// among the solves that produced it: zero for a Newton that never
 		/// crawled (GradShafranovSolver::longestCrawl()).
 		int longestCrawl = 0;
+		/// The full Newton steps at the end of the solve that produced it
+		/// that converged no faster than linearly: zero for a quadratic tail
+		/// (GradShafranovSolver::linearTail(), meq::linearTail()). Reported,
+		/// never refused.
+		int linearTail = 0;
 
 		/// The flux-surface family at the run's [output] FluxSurfaceCount,
 		/// FluxAngleCount and cuts, which is where its geometry is read: null

@@ -206,7 +206,7 @@ namespace meq
 	 * psi~_h in H1 of degree k+1 from psi_h (L2 of degree k): vertex means of
 	 * psi_h, the P_(k-1) moments of psihat on the interior edges and of psi_h's
 	 * own trace on the boundary ones, psi_h's cell moments. q~_h in [H1]^2 of
-	 * degree k from q_h, which is MINUS the unknown's flux block (DarcyForm
+	 * degree k from q_h, which is MINUS the unknown's flux block (MixedSystemForm
 	 * holds -q): vertex means, the two sides' mean trace on the edges, cell
 	 * moments. The stages are ContinuousInterpolant's, with every input index
 	 * an index of the unknown ( flux | potential | trace ) and the flux's sign

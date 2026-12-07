@@ -500,14 +500,14 @@ are assembled by different code. §6.3.
 
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Methods that need Jᵀ*, verified
 against the installed header:
-`mfem::DarcyNPCOperator::Jacobian::Mult` **aborts** and there is no `Jᵀ`, so
+`mfem::MixedSystemNPCOperator::Jacobian::Mult` **aborts** and there is no `Jᵀ`, so
 CEDRES++'s full-space SQP — a KKT system containing `D_y Bᵀ(yⁱ)` explicitly — is
 **structurally unbuildable** on the NPC path.
 → **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Methods that need Jᵀ: merit-gradient Armijo, dogleg, trust region, JFNK, full-space SQP*
 
 **What IS available is exactly what the bordered elimination uses**: `J⁻¹`
 applied to a right-hand side and to each border column. That is `NPCReduce()`,
-the trace solve, and `NPCRecover()`, which `DarcyNPCSolver::ArrayMult` already
+the trace solve, and `NPCRecover()`, which `MixedSystemNPCSolver::ArrayMult` already
 blocks across several right-hand sides in one pass — worth **1.34×** at 14
 columns, → **[M-98](MEASUREMENTS.md#m-98)**.
 

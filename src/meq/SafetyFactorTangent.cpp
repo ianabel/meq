@@ -218,7 +218,7 @@ namespace meq
 	}
 
 	/*
-	 * THE TANGENT'S FIELDS. The state is ( q, psi, psihat ) in DarcyForm's
+	 * THE TANGENT'S FIELDS. The state is ( q, psi, psihat ) in MixedSystemForm's
 	 * sign, which holds -q: flux() is its negation, so the tangent's flux is
 	 * too. psi* and q* by reconstructFields(), the reconstruction's tangent,
 	 * which carries a following tau's derivative along the state and along

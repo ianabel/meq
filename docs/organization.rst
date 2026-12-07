@@ -153,7 +153,7 @@ mesh geometry, so everything that reads the solved geometry must run before it.
 Relationship to MFEM
 --------------------
 
-MEQ is a thin layer over ``DarcyForm`` with hybridization enabled. What MEQ
+MEQ is a thin layer over ``MixedSystemForm`` with hybridization enabled. What MEQ
 supplies on top:
 
 .. list-table::
@@ -186,7 +186,7 @@ supplies on top:
    **The old HDG interface in MFEM is gone**, which is why MEQ's relationship to
    it is a port rather than a recompile. The hand-written bilinear form, its
    domain and face integrators, and its explicit condense-and-reconstruct calls
-   have no counterparts; the replacement is ``DarcyForm`` with hybridization,
+   have no counterparts; the replacement is ``MixedSystemForm`` with hybridization,
    which owns the block structure and the spaces MEQ used to wrap itself.
 
 .. warning::

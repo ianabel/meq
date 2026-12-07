@@ -90,7 +90,7 @@
  *
  * ON THE EXTENSION PATH, CALL setTransferredBoundary(), AND PASS IT THE DATUM.
  * Four of the five terms are fine there -- psi* still converges at k+2 even
- * though DarcyForm::Reconstruct() drops the boundary-face integrator carrying
+ * though MixedSystemForm::Reconstruct() drops the boundary-face integrator carrying
  * the transferred datum, which was measured rather than assumed and came out
  * the opposite way round from the guess. eta_5 is not fine, for a different
  * reason: on Gamma_h psihat_h is pinned to zero and the condition actually
@@ -128,7 +128,7 @@
  *
  * AND IT WORKS THROUGH NEWTON. This paragraph used to say the opposite: that
  * GradShafranovSolver::postProcess() refuses the semi-linear path because
- * DarcyForm::Reconstruct() silently returns ~1e15 there, so the estimator was
+ * MixedSystemForm::Reconstruct() silently returns ~1e15 there, so the estimator was
  * available on the linear path only. Both halves stopped being true at stage 6.
  * MFEM fixed the reconstruction; the refusal was retired on a MEASUREMENT
  * rather than on a code read, since a silent 1e15 is exactly what reading the

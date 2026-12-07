@@ -20,7 +20,7 @@
  * does not make a reduction; the body does.*
  *
  * SO THIS IS ITEM 1's SHAPE ON MEQ'S OWN SIDE OF THE FENCE. Upstream owns the
- * batched local residual inside `DarcyHybridization`; this loop is MEQ's, over
+ * batched local residual inside `MixedSystemHybridization`; this loop is MEQ's, over
  * MEQ's own space, and needs nothing from them. What it needed was the POD --
  * meq::SourceView, and specifically meq::makePlasmaSourceView(), since
  * `scaledF()` is the plasma term alone and every production case is

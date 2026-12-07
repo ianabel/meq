@@ -560,7 +560,7 @@ post-processed pair is why the continuous one is built from it. The construction
 reader are in *The continuous pair*, below.
 
 MEQ has two solved candidate pairs: `ψ_h` with `q_h`, both `k+1`; and
-`ψ*` with `q*` from `DarcyForm::Reconstruct()`, where `ψ*` is `k+2`. Rooting
+`ψ*` with `q*` from `MixedSystemForm::Reconstruct()`, where `ψ*` is `k+2`. Rooting
 `ψ*` puts the traced curve `k+2` from the true one instead of `k+1` — measured
 **60×, 54× and 83×** closer at `k = 1, 2, 3` on the same mesh, at *fewer*
 corrector iterations per point.

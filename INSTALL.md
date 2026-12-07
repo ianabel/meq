@@ -55,21 +55,24 @@ about half of MEQ. See [Without MFEM](#without-mfem).
 
 ## Why a custom MFEM
 
-MEQ is built on `DarcyForm` and the HDG integrators under `fem/darcy/`, and on
-the curved-boundary machinery in `fem/darcy/extension_hdg.*`. **None of this is
+MEQ is built on `MixedSystemForm` and the HDG integrators under `fem/mixed_system/`, and on
+the curved-boundary machinery in `fem/mixed_system/extension_hdg.*`. **None of this is
 in a released MFEM, and `mfem/master` will not work** — the older
 `HDGBilinearForm` API that MEQ was originally written against has been removed,
-and its replacement is the branch work below.
+and its replacement is the branch work below. **MEQ uses those branches'
+`MixedSystem*` class names** (they were `Darcy*`, under `fem/darcy/`), so a
+snapshot from before that rename, one with no `fem/mixed_system/`, does not
+build MEQ; MEQ is built and tested against `meq-integration` `2d1226cfd2`.
 
-MEQ needs pieces from **seventeen** branches. The four below are the core;
-`CLAUDE_MFEM.md`'s branch table lists all seventeen, in merge order, with what
+MEQ needs pieces from **twenty** branches. The four below are the core;
+`CLAUDE_MFEM.md`'s branch table lists all twenty, in merge order, with what
 each contributes and what breaks without it:
 
 | branch | what MEQ needs from it |
 |---|---|
-| `gf-hdg-subdomains-dev` | `fem/darcy/extension_hdg.*` — the curved boundary by extension from polygonal subdomains, and `TransferredDatumCoefficient`. **The merge base.** |
+| `gf-hdg-subdomains-dev` | `fem/mixed_system/extension_hdg.*` — the curved boundary by extension from polygonal subdomains, and `TransferredDatumCoefficient`. **The merge base.** |
 | `direct-solver-symbolic-reuse` | `UMFPackSolver` and `PardisoSolver` keeping their symbolic factorisation across Newton steps |
-| `gf-hdg-linearise-first` | `DarcyNPCOperator` / `DarcyNPCSolver` — the NPC method, which is MEQ's default nonlinear ordering — plus `SetAssemblyMode`, `SetGradientMode`, `SetLocalFactorMode` |
+| `gf-hdg-linearise-first` | `MixedSystemNPCOperator` / `MixedSystemNPCSolver` — the NPC method, which is MEQ's default nonlinear ordering — plus `SetAssemblyMode`, `SetGradientMode`, `SetLocalFactorMode` |
 | `gf-hdg-dev` | The post-processing fix: *"the postprocessing closes on the element average, always"* |
 
 **That last one is not optional and is the easiest to lose**, because it is
@@ -106,8 +109,8 @@ Two checks from it are worth repeating here because they have both fired:
 
   ```sh
   # from source/
-  diff <( git -C ../../mfem/mfem-src show meq-integration:fem/darcy/darcyhybridization.hpp ) \
-       ../../mfem/install/include/mfem/fem/darcy/darcyhybridization.hpp \
+  diff <( git -C ../../mfem/mfem-src show meq-integration:fem/mixed_system/mixed_system_hybridization.hpp ) \
+       ../../mfem/install/include/mfem/fem/mixed_system/mixed_system_hybridization.hpp \
     && echo "install is current"
   ```
 

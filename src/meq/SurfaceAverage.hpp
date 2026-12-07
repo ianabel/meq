@@ -88,7 +88,7 @@
  * silently -- which is the stance FluxSurfaces.hpp takes for the same reason.
  *
  * AND THE AVERAGES ARE IMMUNE TO q's SIGN, WHERE THE TRACER IS NOT. Only | q |
- * enters, so handing this facility -q -- the raw DarcyForm block, which holds
+ * enters, so handing this facility -q -- the raw MixedSystemForm block, which holds
  * exactly that -- changes nothing at all. FluxSurfaces.hpp records that the same
  * substitution traces the same curve backwards. Neither is a defect; the point
  * is that a sign error which the tracer survives visibly is invisible here, so

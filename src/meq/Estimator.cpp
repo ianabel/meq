@@ -418,7 +418,7 @@ namespace meq
 			//
 			// This is the route the deleted GridFunction::GetValueFacet used to
 			// provide. It does not exist in MFEM 4.9.1, and the same pattern is
-			// what fem/darcy/estimators_hdg.cpp and darcyform.cpp's reconstruction
+			// what fem/mixed_system/estimators_hdg.cpp and mixed_system_form.cpp's reconstruction
 			// use to reach a trace value.
 			mfem::FiniteElement const *traceFe = traceFes.GetFaceElement( f );
 			int const traceDof = traceFe->GetDof();

@@ -166,7 +166,7 @@ has changed** — a new library, mesh or case can move a cost.
   moves TCV to another equilibrium.
 * **Auxiliary globally-coupled unknowns** — closed. The bordered elimination
   needs no condensation support; `NPCReduce()`/`NPCRecover()` are public and
-  `DarcyNPCSolver::ArrayMult` batches the columns.
+  `MixedSystemNPCSolver::ArrayMult` batches the columns.
 
 ## Free boundary: geometry, conductors, meshing and the benchmarks
 

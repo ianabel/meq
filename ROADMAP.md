@@ -134,7 +134,7 @@ name the capability. `CLAUDE_MFEM.md` has what is open upstream.
 
 **The one unbuilt upstream capability, auxiliary globally-coupled unknowns
 (`SetNumAuxiliaryUnknowns()`), is not worth asking for**:
-`DarcyNPCSolver::ArrayMult` applies `NPCReduce()` and `NPCRecover()` to several
+`MixedSystemNPCSolver::ArrayMult` applies `NPCReduce()` and `NPCRecover()` to several
 right-hand sides in one pass, and the bordered step queues every column and
 flushes once (→ **[M-98](MEASUREMENTS.md#m-98)**).
 

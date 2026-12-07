@@ -179,14 +179,14 @@ Two conventions settled by measurement rather than argument, both of which cost
 time if rediscovered. `tests/convergence/SolovievConvergence.cpp` records what
 every alternative produces.
 
-**`DarcyForm` holds `−q`, not `q`.** It is built for `u = −k ∇p`, the opposite
+**`MixedSystemForm` holds `−q`, not `q`.** It is built for `u = −k ∇p`, the opposite
 sign to `q = (1/R)∇̄ψ`, and the two integrators that make the hybridization
 consistent — `NormalTraceJumpIntegrator` and the trace rows of
 `HDGDiffusionIntegrator` — have that sign baked in and take no scaling argument,
 so there is no way to flip it in the assembly. `GradShafranovSolver::flux()`
 undoes it once, into a separate GridFunction; the block vector stays in
-`DarcyForm`'s convention, because a stage-4 Newton residual assembled by
-`DarcyForm` will expect it there. Do not change one without the other.
+`MixedSystemForm`'s convention, because a stage-4 Newton residual assembled by
+`MixedSystemForm` will expect it there. Do not change one without the other.
 
 The same convention makes the potential right-hand side `−(F/R, w)`: with the
 default `bsymmetrize = true` the second block row is assembled as
@@ -202,11 +202,11 @@ which prints `q̂·n := q·n + τ(ψ − ψ̂)`. With that paper's own `q = (1/R
 ```
 
 which is indefinite, and the local solves are not guaranteed invertible. The
-stable sign is `−τ`, which is exactly what assembling in `DarcyForm`'s convention
+stable sign is `−τ`, which is exactly what assembling in `MixedSystemForm`'s convention
 with a positive `τ` produces. This is a second sign slip in the same pair of
 papers as the Solov'ev source one above. It is a well-posedness argument, not an
 observed failure: **both** signs converge at `k+1` on this benchmark, with
-`τ > 0` in `DarcyForm`'s convention giving slightly the smaller error at `k = 1`.
+`τ > 0` in `MixedSystemForm`'s convention giving slightly the smaller error at `k = 1`.
 
 **`τ = 1`.** Both papers set it there and note that optimal order needs only
 `τ = O(1)`; another constant needs a measurement to justify it.
@@ -224,13 +224,13 @@ costs a full order in the flux: `q` converges at `k`, not `k+1`, while `ψ` stil
 converges at `k+1`, so **a study of `ψ` alone would have passed it**.
 
 The designed way out is the `HDGStabilization` hook in
-`fem/darcy/bilininteg_hdg.hpp`: subclass it, return the constant from `Eval()`,
+`fem/mixed_system/bilininteg_hdg.hpp`: subclass it, return the constant from `Eval()`,
 install it with `SetStabilization()`. `meq::ConstantStabilization` is that
 subclass. Read `StabValue()` there — with a hook installed it divides the
 quadrature weight out before calling and multiplies it back after, so returning
 a bare `τ` yields exactly `⟨τψ, w⟩`. The MFEM tree has no ready-made constant
 implementation; the only subclasses are the test fixtures in
-`tests/unit/fem/test_bilininteg_hdg.cpp` and `test_darcy_degenerate.cpp`, which
+`tests/unit/fem/test_bilininteg_hdg.cpp` and `test_mixed_system_degenerate.cpp`, which
 are the idiom to copy.
 
 **Keeping `IsConstant()` true also keeps MEQ out of an `EvalGrad` trap.** That
@@ -380,10 +380,10 @@ default is constant `τ = 1`**: its fixtures and bounds are measured there,
 and on a tokamak box `3/max(R, 0.1)` is constant `τ = 3`'s answer and cost
 (M-290).
 
-### Post-processing is back, from `DarcyForm::Reconstruct()`
+### Post-processing is back, from `MixedSystemForm::Reconstruct()`
 
 **Eq. (20)'s estimator uses `ψ*` in four of its five terms** (`η₁`, `η₂`, `η₄`,
-`η₅`), and **`DarcyForm::Reconstruct()` supplies it, measured at `k+2`**: rates
+`η₅`), and **`MixedSystemForm::Reconstruct()` supplies it, measured at `k+2`**: rates
 3.03, 4.03, 5.00 for `k = 1, 2, 3`, surviving the extension path and Newton,
 with no hand-written local solve. `thePostProcessedPotentialSurvivesNewton` is
 that measurement: MFEM lifts the non-linear potential integrators as a Jacobian
@@ -492,8 +492,8 @@ answer check.
 
 ## The NPC port, and its parity gap
 
-**MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::DarcyNPCOperator`
-with `mfem::DarcyNPCSolver`, Newton on the full `(q, ψ, ψ̂)` system with the
+**MEQ's only ordering is `NonlinearOrdering::NPC`** — `mfem::MixedSystemNPCOperator`
+with `mfem::MixedSystemNPCSolver`, Newton on the full `(q, ψ, ψ̂)` system with the
 Jacobian solved by hybridized elimination, Nguyen, Peraire & Cockburn eqs
 (14)–(18) (`GradShafranov.hpp`, *NPC is the only ordering*). The reference is
 `../../mfem-hdg-dev/doc/HDG-ORDERING-API.md`. MFEM has no
@@ -652,8 +652,8 @@ Measured over §4.2 at `k = 1, n = 32` and `n = 40`, `k = 2, n = 24`, `k = 3,
 n = 32`:
 
 **The wiring is ruled out, and sharply.** Under NPC `KIN_NONE` goes through the
-same `ShiftedResidual`, the same `DarcyNPCOperator` and the same
-`DarcyNPCSolver` and reproduces plain Newton's iteration count **exactly** — 9
+same `ShiftedResidual`, the same `MixedSystemNPCOperator` and the same
+`MixedSystemNPCSolver` and reproduces plain Newton's iteration count **exactly** — 9
 against 9, 8 against 8 — so the residual, the Jacobian and the sign convention
 are all correct and the fault is in the globalisation alone.
 `kinsolAgreesWithNewtonWhereBothConverge` picks the strategy that converges
@@ -750,7 +750,7 @@ even one linear in `ψ` that could have been folded into the bilinear form.
 
 Newton makes the opposite trade. It puts `∂F/∂ψ` into the operator — a mass term
 `−(∂F/∂ψ)/R` on the potential block, carried through hybridization by
-`DarcyForm::GetGradient`. So:
+`MixedSystemForm::GetGradient`. So:
 
 **Every `Source` must supply `dFdPsi`, and every `Profile` must supply `Prime`.**
 A profile that cannot differentiate itself cannot be used. This is why
@@ -783,7 +783,7 @@ CEDRES++ deliberately does not use it: *"there is no theoretical evidence that
 this formula holds also for plasma equilibria with boundaries that contain
 X-points. In particular the second term on the right-hand side seems to blow up
 if ψ reaches a critical point."* They differentiate the Galerkin form instead.
-MEQ gets this right for free, since `DarcyForm::GetGradient` differentiates the
+MEQ gets this right for free, since `MixedSystemForm::GetGradient` differentiates the
 assembled operator — but know that the shortcut fails exactly where the physics
 is interesting.
 
@@ -960,7 +960,7 @@ where `x*` lands on a node.
 **The border differentiates the discrete residual, never the continuous
 equation** — the principle CEDRES++ states for the local term. Under NPC, `ψ`
 being an unknown, neither half needs the sensitivity of the element-local
-eliminations, which `DarcyHybridization` does not expose; a differenced border,
+eliminations, which `MixedSystemHybridization` does not expose; a differenced border,
 where a control takes one, differences the assembled residual.
 
 **`ψ_ax` IS THE FLUX AT THE LOCATED MAGNETIC AXIS, AND THE NODAL MAXIMUM IS THE
@@ -1138,7 +1138,7 @@ at whatever normalisation is set and agree with each other however wrong it is.
 
 ### The trap that cost the most, and it is in MFEM's local solves
 
-**`DarcyHybridization` captures the element-local Newton's initial guess at
+**`MixedSystemHybridization` captures the element-local Newton's initial guess at
 `FormLinearSystem()` time and keeps it for the life of the reduced system.**
 `EliminateVDofsInRHS` copies the flux and potential blocks into `darcy_u` and
 `darcy_p`, and every local solve in every subsequent residual evaluation,
@@ -1328,6 +1328,19 @@ three are in the suite: the finite-difference check on the assembled Jacobian
 (4e-11 relative, at the `O(step²)` floor), the assertion on observed Newton
 order, and the McCarthy rung, whose affine source must finish in exactly one
 step.
+
+**A run sees it too: the bordered solve reports its LINEAR TAIL**
+(`GradShafranovSolver::linearTail()`, `meq::linearTail()`): the full Newton
+steps at its end whose observed order is at most 1.5 — `quadraticTail()`'s
+line — with the step that ends the solve and a round-off floor skipped. The
+driver warns on stderr where the tail took more steps than a quadratic one
+from its first step would, and writes `newton_linear_tail`; the Python
+snapshot carries `linear_tail`. A **crawl** is the other stall, a step the
+line search damps below 1/64 (`longestCrawl()`), and neither sees the other:
+GF1's first Solve at `Tau = 5` ends in fifteen whole steps at 0.21 a step
+with no crawl. Nothing refuses a solve on either; whether a linear tail
+should is the user's call. `BorderDiagnostics` holds a halved `∂F/∂ψ` to a
+linear tail and the exact Jacobian to none.
 
 ### Why MEQ's Newton struggles where other Newton solvers do not
 
@@ -1708,7 +1721,7 @@ elmat( dof*di + i, dof*dj + j ) += w * nor(di) * shape(i) * L(j, dj)
 of basis `j`, two unrelated vectors. Measured on `Γ_h` faces its relative
 asymmetry is exactly **1.0**, and it is **16.8× larger** than the `(R q, v)`
 domain term it sits beside, which is itself symmetric to the last bit
-(`max|A_ij − A_ji| = 0`). `DarcyForm::AssembleFluxMassBdrFaces()` deposits it
+(`max|A_ij − A_ji| = 0`). `MixedSystemForm::AssembleFluxMassBdrFaces()` deposits it
 straight into the hybridization's per-element flux block, so it reaches both the
 local factorisation and, through the Schur complement, the global trace matrix.
 
@@ -1774,7 +1787,7 @@ in-process sweep would measure the first setting five times.
 
 | | drives |
 |---|---|
-| `OMP_NUM_THREADS` | `DarcyHybridization`'s threaded element assembly, and PARDISO's own calls (`[solver] TraceSolverThreads`, default `"openmp"`, M-620) |
+| `OMP_NUM_THREADS` | `MixedSystemHybridization`'s threaded element assembly, and PARDISO's own calls (`[solver] TraceSolverThreads`, default `"openmp"`, M-620) |
 | `MKL_NUM_THREADS` | UMFPACK's BLAS, every other MKL call, PARDISO only under `TraceSolverThreads = 0`, **and MFEM's element-local dense LU** |
 
 That third entry is the surprise, and it is why the axes must be separated: swept
@@ -1803,7 +1816,7 @@ the element loops either side of the trace solve, which is how `J^-1` is
 applied. `J^-1` is applied to the field residual **and to every border column**
 — `psi_ax`, `psi_bnd`, the prescribed current, the X-point's two coordinates and
 the `N` exterior modes, all against the one factorisation — through
-`DarcyNPCSolver::ArrayMult()`. So the traversal is `O( elements x columns )`
+`MixedSystemNPCSolver::ArrayMult()`. So the traversal is `O( elements x columns )`
 where the integrator-bound loops are `O( elements )`, and its share grows with
 the border and again with every exterior mode: under 6% of a fixed-boundary,
 single-right-hand-side step, and on DIII-D at 10 modes, serial, **0.212 s at one
@@ -2292,7 +2305,7 @@ a `Coefficient` guess, which cannot be differentiated, leaves it at zero; see
 *The flux is seeded*.
 
 **A RESIDUAL EVALUATION MAY NOT SIT BETWEEN `NPCGradient()` AND THE SOLVES IT
-ENTITLES.** `NPCResidual()` is non-`const` on `DarcyHybridization` where
+ENTITLES.** `NPCResidual()` is non-`const` on `MixedSystemHybridization` where
 `NPCReduce()` and `NPCRecover()` are `const`, and under a moving support MEQ's
 own `fieldResidual()` calls `refreshPlasmaComponent()` as well — so neither the
 factored local blocks nor the *problem they were factored for* survive it by

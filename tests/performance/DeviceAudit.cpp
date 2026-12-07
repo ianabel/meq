@@ -12,7 +12,7 @@
  *   integrateOverDomain the delivered Phi_edge's quadrature
  *   delivered I_p       deliveredPlasmaCurrent()
  *   table reach         sourceTableReach()
- *   residual (host)     evaluateResidual(): a plain DarcyNPCOperator::Mult,
+ *   residual (host)     evaluateResidual(): a plain MixedSystemNPCOperator::Mult,
  *                       the operator linearise() and applyRetainedJacobian()
  *                       build
  *   addSourceColumns    one pass of the source loop

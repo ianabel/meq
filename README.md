@@ -113,10 +113,10 @@ reproduces gslib to every printed digit and, unlike it, builds beside
 own configuration and adapts.
 
 MEQ needs a specific MFEM: a **local merge of fourteen development branches**
-carrying `DarcyForm`, the HDG integrators under `fem/darcy/`, the
+carrying `MixedSystemForm`, the HDG integrators under `fem/mixed_system/`, the
 curved-boundary extension machinery, the NPC nonlinear ordering and the batched
 element and face kernels the device path runs on.
-`mfem/master` will not work: it does not carry `DarcyForm`'s HDG API.
+`mfem/master` will not work: it does not carry `MixedSystemForm`'s HDG API.
 
 **It is published** as [`ianabel/mfem-meq-integration`](https://github.com/ianabel/mfem-meq-integration) (branch `main`):
 the integration branch flattened to one commit, with `PROVENANCE.md` naming the

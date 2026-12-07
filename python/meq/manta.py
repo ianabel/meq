@@ -461,9 +461,10 @@ class MirrorCoupling:
         stage short of MaNTA's state is needed), warm from the last stage
         reached. The whole way is tried first; a stage the
         bordered Newton refuses, or would reach only by crawling (a step
-        damped below 1/64, Snapshot.longest_crawl), is halved and tried again
-        from the last stage reached, and the step doubles again after a stage
-        that converges cleanly. A stage takes no crawl, so its resolve gives
+        damped below 1/64, Snapshot.longest_crawl), is replaced by one half as
+        far from the last stage reached, so a refused target is never tried
+        twice in a row, and the step doubles again after a stage that
+        converges cleanly. A stage takes no crawl, so its resolve gives
         up at the first (Session.resolve's stall_limit) rather than crawling
         on to an answer it would be rejected for. Below ``ContinuationMinimumStep`` the solve
         is refused, naming where it stopped. The last stage is MaNTA's own
@@ -500,7 +501,9 @@ class MirrorCoupling:
                 step = min(2.0 * step, 1.0)
                 continue
             self.stages.append((to, why))
-            step /= 2.0
+            # Half the stage just refused, which is the step only while the
+            # step fits: after a doubling the stage to 1.0 is shorter than it.
+            step = min(step, 1.0 - reached) / 2.0
             if step < self.minimum_step:
                 raise SolveError(f"meq.manta: the first Solve's continuation from the session's opening state to "
                                  f"MaNTA's inputs stopped at lambda = {reached}: the stage to lambda = {to} {why}, and "

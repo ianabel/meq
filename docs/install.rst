@@ -76,9 +76,9 @@ actually uses and for what.
 MFEM, and why not ``master``
 ----------------------------
 
-MEQ is built on ``DarcyForm`` and the HDG integrators in MFEM's ``fem/darcy/``
+MEQ is built on ``MixedSystemForm`` and the HDG integrators in MFEM's ``fem/mixed_system/``
 directory, and for curved boundaries on the transfer-path machinery in
-``fem/darcy/extension_hdg.*``. Neither is in a released MFEM. The branch is
+``fem/mixed_system/extension_hdg.*``. Neither is in a released MFEM. The branch is
 where the HDG work for this family of solvers lives, and MEQ is an early user of
 it.
 

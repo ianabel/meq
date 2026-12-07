@@ -18,11 +18,11 @@ nodal `F` and `dF/dψ` values.
 
 **THE SINGLE BIGGEST FACT, AND IT CHANGES THE SHAPE OF THE WHOLE JOB: MFEM HAS
 ALREADY BUILT THIS, AND MEQ LINKS IT TODAY.**
-`fem/darcy/reaction_hdg.hpp` and `fem/darcy/postprocess_hdg.hpp` in
+`fem/mixed_system/reaction_hdg.hpp` and `fem/mixed_system/postprocess_hdg.hpp` in
 `../mfem/install/include/mfem/` carry `HDGPostprocessBlocks`,
 `NodalReactionFunction`, `HDGReactionIntegratorBase`,
 `HDGInterpolatoryReactionIntegrator` and `HDGQuadratureReactionIntegrator`, and
-`nm` finds every one of them defined in `libmfem.a`. `DarcyHybridization` carries
+`nm` finds every one of them defined in `libmfem.a`. `MixedSystemHybridization` carries
 `Bg_data`, the Jacobian's `(1,0)` block, written specifically for this method and
 named after it in its own doxygen. So this is **not** an MFEM feature request
 with an MEQ consumer attached; it is an MEQ wiring job against a built,
@@ -88,7 +88,7 @@ ranks `meq::SourceIntegrator` **first** and says it "is the only one on this
 list MEQ can write itself". A quadrature loop containing a virtual
 `meq::Source::f()` call per point has no kernel in it. `A9 F( γ )` and
 `A9 diag( F'( γ ) ) [ B11 B12 ]` are a batched GEMM and a pointwise map, and
-`DarcyHybridization::LocalFactorMode::Batched` already carries the `(1,0)` block
+`MixedSystemHybridization::LocalFactorMode::Batched` already carries the `(1,0)` block
 through the batched routes — upstream's
 *"The batched local routes carry the (1,0) gradient block"* is a test for
 exactly that. This argument is structural and is not decided by §0.1.
@@ -99,7 +99,7 @@ form — "the one structural decision in this file that is not obvious from the
 weak form". With the source on the **block** non-linear form instead, the HDG
 face stabilisation goes back on the **linear** `M_p`, which is precisely what
 MFEM's own end-to-end test does
-(`tests/unit/fem/test_darcy_reaction.cpp`, `RunAffine()`). That removes the
+(`tests/unit/fem/test_mixed_system_reaction.cpp`, `RunAffine()`). That removes the
 silent-drop hazard the comment warns about rather than documenting it better.
 
 ---
@@ -134,7 +134,7 @@ q − (1/R) ∇̄ψ = 0,      −∇̄·q = F( R, z, ψ ) / R,      ψ = 0 on Γ
 F := μ₀ R² dp/dψ + g dg/dψ
 ```
 
-`DarcyForm` holds **`−q`**, and the potential right-hand side is assembled as
+`MixedSystemForm` holds **`−q`**, and the potential right-hand side is assembled as
 `−( F/R, w )`. Both conventions are load bearing and both are settled in
 `CLAUDE_HDGGS.md`, *The assembled flux is −q*.
 
@@ -150,7 +150,7 @@ Built at `src/meq/GradShafranov.cpp:592-600`:
 
 **New**: `Z_h`, the enriched/postprocessing space,
 `L2_FECollection( k+1, 2, GaussLobatto )`, `vdim = 1`. MEQ does **not** own one
-today — `DarcyForm::Reconstruct()` builds its own internally on first use
+today — `MixedSystemForm::Reconstruct()` builds its own internally on first use
 ("the primary collections cloned at `k+1`", `GradShafranov.hpp:3165-3171`), and
 that one is private to it.
 
@@ -191,7 +191,7 @@ sees the potential only through its element average). Both are geometry and
 `iK` alone, so they are assembled once per mesh.
 
 **This is NOT what MEQ calls `ψ*` today.** `GradShafranovSolver::postProcess()`
-(`src/meq/GradShafranov.cpp:7632-7692`) uses `DarcyForm::Reconstruct()`, the
+(`src/meq/GradShafranov.cpp:7632-7692`) uses `MixedSystemForm::Reconstruct()`, the
 richer mixed reconstruction, which **lifts the non-linear potential integrators
 into its local problem and takes their gradient at the computed potential** — so
 its output is not a linear function of the unknowns, and feeding it back into
@@ -224,7 +224,7 @@ iterates.**
 **THE `(1,0)` BLOCK IS NEW TO MEQ AND IT IS THE STRUCTURAL CHANGE.** Today the
 source contributes a potential-row × potential-column mass term and nothing
 else. Under CCSZ the potential equation depends on the **flux**, because `u*` is
-reconstructed from it. `DarcyHybridization::Bg_data` exists for precisely this
+reconstructed from it. `MixedSystemHybridization::Bg_data` exists for precisely this
 and its doxygen names the method; `GetGradBMatrix( el, gradient, B )` is the one
 funnel that returns the Jacobian's `(1,0)` block when `Bg_data` is live and the
 linear divergence form otherwise.
@@ -443,7 +443,7 @@ already exists as an accessor and should read the same in both arms.
 ### 4.3 The flux mass stays factored once, and the promise is how
 
 `HDGReactionIntegratorBase::GetBlockRowMask()` returns `1 << 1` — the potential
-row alone. `DarcyHybridization::FluxMassIsPrefactored()` is true exactly when
+row alone. `MixedSystemHybridization::FluxMassIsPrefactored()` is true exactly when
 nothing makes the flux row non-linear, **and a block non-linear integrator whose
 mask promises the potential row alone is explicitly admitted**. So MEQ keeps the
 `LocalOpType::PotNL` regime, where the flux mass is factored once at
@@ -652,7 +652,7 @@ residual.
 ### 6.3 `postProcess()` changes without being edited, and that must be measured
 
 `GradShafranovSolver::postProcess()` (`:7632-7692`) calls
-`DarcyForm::Reconstruct()`. Today that lifts `Mnl_p`'s non-linear potential
+`MixedSystemForm::Reconstruct()`. Today that lifts `Mnl_p`'s non-linear potential
 integrators into its local problem and takes their gradient at the computed
 potential, which is why `thePostProcessedPotentialSurvivesNewton` reads
 3.05 / 4.05 / 5.03. Under the interpolatory branch **`Mnl_p` has no integrators
@@ -675,7 +675,7 @@ back on `M_p`.
 
 After the port MEQ holds:
 
-* `ψ*` from `DarcyForm::Reconstruct()` — reported in the output, used by
+* `ψ*` from `MixedSystemForm::Reconstruct()` — reported in the output, used by
   `meq::Estimator` in four of eq (20)'s five terms, and used by the adaptive
   loop;
 * `u*` from `HDGPostprocessBlocks` — internal to the source term, never
@@ -768,7 +768,7 @@ only**, which is a sensible place to stop anyway and is where §8's stages stop.
 
 **The placement is settled**: CCSZ-I's element-local algebra is upstream's —
 `HDGInterpolatoryReactionIntegrator`, `HDGPostprocessBlocks` and
-`DarcyHybridization::Bg_data`, the `(1,0)` gradient block and the exposed
+`MixedSystemHybridization::Bg_data`, the `(1,0)` gradient block and the exposed
 `B11`/`B12` — and the wiring is MEQ's. Two questions it leaves open:
 
 * **Which `ℓ` in paper I's Remark 2.2?** The postprocessing's multiplier may be
@@ -910,7 +910,7 @@ choices.
 
 **The frozen-guess trap does not apply on the NPC path, and MEQ's default is
 NPC.** `CLAUDE_HDGGS.md`, *The trap that cost the most*, is about
-`DarcyHybridization` capturing the element-local Newton's initial guess at
+`MixedSystemHybridization` capturing the element-local Newton's initial guess at
 `FormLinearSystem()` time; under NPC there is no element-local non-linear solve
 at all, which is what `GetNumLocalNLIterations() == 0` asserts. The whole
 `formSystem()`-per-accepted-step apparatus went away with the port to NPC and
@@ -925,10 +925,10 @@ interpolatory arm if it runs the condensation at all**, and `SolverContract`'s
 `theOrderingNeverIteratesInsideAnElement` is where that is checked.
 
 **AND THE GAP WORTH NAMING: UPSTREAM HAS NO NPC TEST FOR THE INTERPOLATORY
-TERM.** `tests/unit/fem/test_darcy_reaction.cpp` drives everything through
+TERM.** `tests/unit/fem/test_mixed_system_reaction.cpp` drives everything through
 `FormLinearSystem()` and a `NewtonSolver` on the reduced operator — the
-condensation. Reading the code, `DarcyNPCOperator::Mult` →
-`DarcyHybridization::NPCResidual` → `MultNL( MultNlMode::AtFields )` →
+condensation. Reading the code, `MixedSystemNPCOperator::Mult` →
+`MixedSystemHybridization::NPCResidual` → `MultNL( MultNlMode::AtFields )` →
 `LocalResidual` → `LocalNLOperator::AddMultBlock`, which begins
 `if (!dh.m_nlfi && !dh.c_nlfi) { return; }` and then runs the block integrator —
 so the path exists. **But "the path exists" is not "the path is tested", and
@@ -991,7 +991,7 @@ Three separate points.
 ## 11. The library half is a branch of the merge
 
 **`meq-integration` carries `gf-interp-hdg-dev`**, which holds
-`fem/darcy/reaction_hdg.*`, and `gf-hdg-p-adaptivity` beside it;
+`fem/mixed_system/reaction_hdg.*`, and `gf-hdg-p-adaptivity` beside it;
 `CLAUDE_MFEM.md`'s recipe and containment loop name both. A re-creation of
 `meq-integration` that drops `gf-interp-hdg-dev` deletes the entire library
 half of this port, and the symptom is a compile failure on a missing header

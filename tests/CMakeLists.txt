@@ -49,6 +49,7 @@ set(MEQ_UNIT_TESTS
 	InverseBandTests
 	InverseBandFamilyTests
 	MaterialsTests
+	NewtonTailTests
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests
@@ -305,6 +306,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# fire on this mesh at this thread count leaves a whole-solve pin looking
 	# perfect.
 	BorderAssembly
+	# What the bordered Newton reports of its own steps: the localisation's
+	# face points against the face integrators', and the linear tail of a
+	# wrong Jacobian that the crawl detector cannot see.
+	BorderDiagnostics
 	# [solver] UpDownSymmetry: the dof-for-dof projection onto fields even in z,
 	# which exists so a DOUBLE NULL need not be told which of its two saddles to
 	# follow. Two cases, and the second is the one MAST-U meets: the projection
@@ -477,7 +482,7 @@ endif()
 # THE BORDER FOLD ON THE DEVICE INTEGRAND'S BATCHED ROUTE: PlasmaConnectivity's
 # confined control again, under an mfem::Device that MEQ_TEST_DEVICE configures
 # before any case runs. The fold reaches the batched local block only through
-# DarcyHybridization::AddNextGradientCorrection(), so this is the case that
+# MixedSystemHybridization::AddNextGradientCorrection(), so this is the case that
 # shows it does; the case itself asserts that the device integrand was taken.
 # `debug` needs no GPU, and `cuda` is registered only where MFEM has it.
 if(TARGET PlasmaConnectivity)

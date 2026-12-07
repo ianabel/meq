@@ -36,13 +36,13 @@
  *   H3  the stored float data itself, so that even an exact solve of the
  *       stored float system is noisy.
  *
- * HOW THE LOCAL DATA IS REACHED. DarcyHybridization keeps A and the Schur
+ * HOW THE LOCAL DATA IS REACHED. MixedSystemHybridization keeps A and the Schur
  * complement FACTORED in place, B raw, and the face blocks C^T and E raw, all
- * protected or private, and MEQ keeps its DarcyForm private. They are read
+ * protected or private, and MEQ keeps its MixedSystemForm private. They are read
  * here through the explicit-instantiation access idiom (an explicit
  * instantiation is exempt from access checking), read only. The UNFACTORED A
  * and D are re-assembled with the very integrators the hybridization holds,
- * in the order DarcyForm::Assemble() adds them, and the study checks that
+ * in the order MixedSystemForm::Assemble() adds them, and the study checks that
  * factoring them as ComputeElementH() does reproduces the stored factors BIT
  * FOR BIT, and that MultInv() on the local right-hand side formed here
  * reproduces RecoverFEMSolution()'s fields bit for bit, before any number is
@@ -131,7 +131,7 @@ namespace recoveryaccess
 	}; \
 	template struct Rob<NAME, MEMBER>;
 
-	using Hyb = mfem::DarcyHybridization;
+	using Hyb = mfem::MixedSystemHybridization;
 	using Base = mfem::Hybridization;
 	MEQ_RECOVERY_ROB( AfData, mfem::Array<mfem::real_t> Base::*, &Base::Af_data )
 	MEQ_RECOVERY_ROB( AfIpiv, mfem::Array<int> Base::*, &Base::Af_ipiv )
@@ -156,14 +156,14 @@ namespace recoveryaccess
 	                                   mfem::Vector &, bool, mfem::Vector * ) const,
 	                  &Hyb::MultInv )
 
-	using Form = mfem::DarcyForm;
+	using Form = mfem::MixedSystemForm;
 	MEQ_RECOVERY_ROB( Reconstruction, std::unique_ptr<Form> Form::*, &Form::reconstruction )
 	MEQ_RECOVERY_ROB( FormMu, std::unique_ptr<mfem::BilinearForm> Form::*, &Form::M_u )
 	MEQ_RECOVERY_ROB( FormMp, std::unique_ptr<mfem::BilinearForm> Form::*, &Form::M_p )
 	MEQ_RECOVERY_ROB( FormB, std::unique_ptr<mfem::MixedBilinearForm> Form::*, &Form::B )
 
 	using Solver = meq::GradShafranovSolver;
-	MEQ_RECOVERY_ROB( SolverDarcy, std::unique_ptr<mfem::DarcyForm> Solver::*, &Solver::darcy )
+	MEQ_RECOVERY_ROB( SolverDarcy, std::unique_ptr<mfem::MixedSystemForm> Solver::*, &Solver::darcy )
 	MEQ_RECOVERY_ROB( SolverDarcyRhs, mfem::BlockVector Solver::*, &Solver::darcyRhs )
 	MEQ_RECOVERY_ROB( SolverDarcySolution, mfem::BlockVector Solver::*, &Solver::darcySolution )
 	MEQ_RECOVERY_ROB( SolverTraceX, mfem::Vector Solver::*, &Solver::traceX )
@@ -563,9 +563,9 @@ namespace
 	}
 
 	/// Re-assembles the unfactored D of every element as
-	/// DarcyForm::AssemblePotHDGFaces() adds it: interior faces in face order,
+	/// MixedSystemForm::AssemblePotHDGFaces() adds it: interior faces in face order,
 	/// then the boundary faces in boundary-element order.
-	std::vector<mfem::DenseMatrix> assemblePotentialBlocks( mfem::DarcyHybridization &hyb,
+	std::vector<mfem::DenseMatrix> assemblePotentialBlocks( mfem::MixedSystemHybridization &hyb,
 	                                                       mfem::FiniteElementSpace &fesP )
 	{
 		mfem::Mesh &mesh = *fesP.GetMesh();
@@ -650,7 +650,7 @@ namespace
 	}
 
 	// ------------------------------------------- Reconstruct()'s local problem
-	/// DarcyForm::ReconstructFluxAndPot()'s element problem, assembled as that
+	/// MixedSystemForm::ReconstructFluxAndPot()'s element problem, assembled as that
 	/// routine's per-element lambda assembles it on MEQ's linear path (no
 	/// lifted potential, no frozen flux law, a linear face constraint).
 	struct ReconstructionProblem
@@ -664,7 +664,7 @@ namespace
 	class Reconstructor
 	{
 		public:
-			Reconstructor( mfem::DarcyForm &darcy, mfem::DarcyHybridization &hyb, mfem::GridFunction const &totalFlux,
+			Reconstructor( mfem::MixedSystemForm &darcy, mfem::MixedSystemHybridization &hyb, mfem::GridFunction const &totalFlux,
 			               mfem::GridFunction const &enrichedTrace, mfem::BlockVector const &solution )
 				: rec( *( darcy.*get( recoveryaccess::Reconstruction{} ) ) ),
 				  hyb( hyb ),
@@ -841,8 +841,8 @@ namespace
 			}
 
 		private:
-			mfem::DarcyForm &rec;
-			mfem::DarcyHybridization &hyb;
+			mfem::MixedSystemForm &rec;
+			mfem::MixedSystemHybridization &hyb;
 			mfem::GridFunction const &ut;
 			mfem::FiniteElementSpace &fesTr;
 			mfem::FiniteElementSpace &fesPc;
@@ -869,11 +869,11 @@ namespace
 	State readState( meq::tests::crossing::Solved &solved, bool diagnostics, Frozen const *frozen )
 	{
 		auto &solver = const_cast<meq::GradShafranovSolver &>( solved.theSolver() );
-		mfem::DarcyForm &darcy = *( solver.*get( recoveryaccess::SolverDarcy{} ) );
+		mfem::MixedSystemForm &darcy = *( solver.*get( recoveryaccess::SolverDarcy{} ) );
 		mfem::BlockVector &rhs = solver.*get( recoveryaccess::SolverDarcyRhs{} );
 		mfem::BlockVector &solution = solver.*get( recoveryaccess::SolverDarcySolution{} );
 		mfem::Vector &lambda = solver.*get( recoveryaccess::SolverTraceX{} );
-		mfem::DarcyHybridization &hyb = *darcy.GetHybridization();
+		mfem::MixedSystemHybridization &hyb = *darcy.GetHybridization();
 
 		auto const &afData = hyb.*get( recoveryaccess::AfData{} );
 		auto const &afIpiv = hyb.*get( recoveryaccess::AfIpiv{} );
@@ -1663,7 +1663,7 @@ namespace
 		} );
 		auto &solver = const_cast<meq::GradShafranovSolver &>( solved.theSolver() );
 		meq::tests::recovery::reportRoutes( solver );
-		mfem::DarcyForm &darcy = *( solver.*get( recoveryaccess::SolverDarcy{} ) );
+		mfem::MixedSystemForm &darcy = *( solver.*get( recoveryaccess::SolverDarcy{} ) );
 		mfem::BlockVector &rhs = solver.*get( recoveryaccess::SolverDarcyRhs{} );
 		mfem::BlockVector &solution = solver.*get( recoveryaccess::SolverDarcySolution{} );
 		mfem::Vector &lambda = solver.*get( recoveryaccess::SolverTraceX{} );
