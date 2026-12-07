@@ -60,7 +60,8 @@ in a released MFEM, and `mfem/master` will not work** — the older
 and its replacement is the branch work below. **MEQ uses those branches'
 `MixedSystem*` class names** (they were `Darcy*`, under `fem/darcy/`), so a
 snapshot from before that rename, one with no `fem/mixed_system/`, does not
-build MEQ; MEQ is built and tested against `meq-integration` `2d1226cfd2`.
+build MEQ; MEQ is built and tested against the snapshot's current commit,
+`meq-integration` `c5b6412d6a`.
 
 MEQ needs pieces from **twenty** branches. The four below are the core;
 `CLAUDE_MFEM.md`'s branch table lists all twenty, in merge order, with what
