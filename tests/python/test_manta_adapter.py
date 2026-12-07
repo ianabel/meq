@@ -50,6 +50,53 @@ import pytest
 from harness import FIXTURES, REPRODUCIBLE, fresh, run_binary
 
 GF1 = FIXTURES / "mirror-three-species.toml"
+
+#: GF1's tables cut to psi_N in [EDGE_CUT, 1 - EDGE_CUT] and stretched back to
+#: the whole band, as tests/convergence/SessionCases.hpp's gf1EdgeCut. The band
+#: is the whole plasma and MaNTA hands over nonzero boundary values
+#: (MIRROR-BAND-PLAN.md MB-0); the shipped profiles fall to a millionth of
+#: their peak at the labels, where a state's Hermite moments on 16 cells are
+#: not positive, and MEQ refuses a content that is not.
+EDGE_CUT = 0.08
+
+
+def cut_table(source, target):
+    """A table in Psi on Psi in [EDGE_CUT, 1 - EDGE_CUT] of `source`, its own
+    cubic Hermite, stretched to [0, 1] on the file's own knot count."""
+    lines = [line for line in open(source) if line.strip()]
+    rows = numpy.array([[float(t) for t in line.split()[:3]] for line in lines if not line.startswith("#")])
+    width = 1.0 - 2.0 * EDGE_CUT
+    x = numpy.linspace(0.0, 1.0, len(rows))
+    psi = EDGE_CUT + width * x
+    i = numpy.clip(numpy.searchsorted(rows[:, 0], psi, side="right") - 1, 0, len(rows) - 2)
+    h = rows[i + 1, 0] - rows[i, 0]
+    t = (psi - rows[i, 0]) / h
+    value = ((2 * t**3 - 3 * t**2 + 1) * rows[i, 1] + h * (t**3 - 2 * t**2 + t) * rows[i, 2]
+             + (-2 * t**3 + 3 * t**2) * rows[i + 1, 1] + h * (t**3 - t**2) * rows[i + 1, 2])
+    slope = ((6 * t**2 - 6 * t) * rows[i, 1] + h * (3 * t**2 - 4 * t + 1) * rows[i, 2]
+             + (-6 * t**2 + 6 * t) * rows[i + 1, 1] + h * (3 * t**2 - 2 * t) * rows[i + 1, 2]) / h
+    with open(target, "w") as out:
+        out.writelines(line for line in lines if line.startswith("#"))
+        for a, b, c in zip(x, value, width * slope):
+            out.write(f"{a:.17e} {b:.17e} {c:.17e}\n")
+
+
+def whole_band_gf1():
+    """GF1 with its tables cut (EDGE_CUT), in a directory of its own: the
+    configuration's path. Its mesh is GF1's, which a run makes or copies into
+    its working directory."""
+    here = fresh("manta/inputs")
+    text = GF1.read_text()
+    for name in ("omega", "T-electron", "n-electron", "T-ion", "n-carbon"):
+        given = f"../../examples/mirror-three-species-{name}.dat"
+        assert given in text, given
+        cut_table(FIXTURES / given, here / f"cut-{name}.dat")
+        text = text.replace(given, f"cut-{name}.dat")
+    (here / GF1.name).write_text(text)
+    return here / GF1.name
+
+
+GF1_CUT = whole_band_gf1()
 TARGET = meq.DEFAULT_ACCURACY_TARGET
 EV = 1.602176634e-19
 CELLS = 16
@@ -60,7 +107,7 @@ NODES = 65
 #: served beside the faces and the basis nodes.
 TRANSPORT_DEGREE = 3
 
-CONFIG = {"Config": str(GF1), "Ions": ["deuterium", "carbon"], "Electron": "electron",
+CONFIG = {"Config": str(GF1_CUT), "Ions": ["deuterium", "carbon"], "Electron": "electron",
           "Charges": {"deuterium": 1.0, "carbon": 6.0},
           "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
           "MirrorNodeCount": NODES,
@@ -112,9 +159,9 @@ def nodes_and_weights():
 
 
 def file_temperature(name, psi_n):
-    """A file's temperature in J at psi_n, its own cubic Hermite in Psi."""
+    """A cut table's temperature in J at psi_n, its own cubic Hermite in Psi."""
     rows = numpy.array([[float(t) for t in line.split()[:3]]
-                        for line in open(FIXTURES.parent.parent / "examples" / name)
+                        for line in open(GF1_CUT.parent / name)
                         if line.strip() and not line.startswith("#")])
     psi = 1.0 - numpy.asarray(psi_n)
     i = numpy.clip(numpy.searchsorted(rows[:, 0], psi) - 1, 0, len(rows) - 2)
@@ -143,13 +190,14 @@ def coupled():
         coupling.open(points)
         table = coupling.session.snapshot()
         index = coupling.line_index(points)
-        scale = 1.0 - 2.0 * coupling.alpha
-        nd = scale * numpy.asarray(table.delivered_contents["deuterium"])[index]
-        nc = scale * numpy.asarray(table.delivered_contents["carbon"])[index]
-        momentum = scale * numpy.asarray(table.delivered_angular_momentum)[index]
+        # x is psi_n (the band is the whole plasma), so a content per unit x
+        # is the delivered content per unit psi_n.
+        nd = numpy.asarray(table.delivered_contents["deuterium"])[index]
+        nc = numpy.asarray(table.delivered_contents["carbon"])[index]
+        momentum = numpy.asarray(table.delivered_angular_momentum)[index]
         psi = coupling.psi_n(points)
-        ti = file_temperature("mirror-three-species-T-ion.dat", psi)
-        te = file_temperature("mirror-three-species-T-electron.dat", psi)
+        ti = file_temperature("cut-T-ion.dat", psi)
+        te = file_temperature("cut-T-electron.dat", psi)
         variables = numpy.column_stack([nd, nc, 1.5 * ti * (nd + nc), 1.5 * te * (nd + 6.0 * nc), momentum])
         # A source of geometry is never handed the scalars (MaNTA's
         # fix/scalars-with-geometry): an empty Scalars entry is read past.
@@ -173,8 +221,8 @@ def test_the_basis_is_meqs():
     entries = numpy.empty(2 * knots.size)
     entries[0::2], entries[1::2] = value, slope
     at = adapter.hermite_basis(knots, coupling.psi_n(points)) @ entries
-    mine = coupling.moments((1.0 - 2.0 * coupling.alpha) * at, points, weights)
-    theirs = meq.content_moments(meq.BandTable(list(knots), value, slope), coupling.alpha)
+    mine = coupling.moments(at, points, weights)
+    theirs = meq.content_moments(meq.BandTable(list(knots), value, slope))
     reference = numpy.empty_like(mine)
     reference[0::2], reference[1::2] = theirs.value, theirs.derivative
     miss = numpy.max(numpy.abs(mine - reference)) / numpy.max(numpy.abs(reference))
@@ -216,10 +264,6 @@ def test_the_geometry_is_the_lines(coupled):
     content = answer.snapshot.content_lines
     assert numpy.array_equal(g[row["omega"]], content["omega"][index])
     assert numpy.array_equal(g[row["n_j_carbon_32"]], content["n_j"]["carbon"][index, 32])
-    # Route A's report of a density that changes sign beyond the band: the
-    # snapshot's, on the answer MaNTA holds.
-    print(f"  density sign changes at MaNTA's state: {answer.density_sign_changes}")
-    assert answer.density_sign_changes == answer.snapshot.density_sign_changes
     with pytest.raises(ValueError, match="not one of the session's lines"):
         answer.geometry([0.5 * (points[0] + points[1])])
 
@@ -659,7 +703,7 @@ MANTA_GF1 = FIXTURES / "mirror-manta-gf1.toml"
 MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": "electron",
                    "Charges": {"deuterium": 1.0}, "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3,
                    "AngularMomentum": 1, "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
-                   "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65, "MirrorBandEdge": 0.08}
+                   "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
 
 
 def test_manta_s_first_gf1_solve_continues_from_the_tables():

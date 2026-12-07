@@ -93,10 +93,7 @@ namespace
 	/// change ten times the content at the band's edges.)
 	meq::BandProfile shapedContent( meq::BandProfile const &moments, double a, double b, double c )
 	{
-		meq::BandEdgeOptions edge;
-		edge.alpha = meq::mirrorBandEdgeDefault;
-		edge.edgeOrder = 2;
-		meq::ContentBasis const basis( moments.x, edge );
+		meq::ContentBasis const basis( moments.x );
 		return basis.momentsOf( shaped( basis.contentOf( moments ), a, b, c ) );
 	}
 
@@ -226,10 +223,10 @@ namespace
 
 	std::size_t const slotCount = 29;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
-	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s, double alpha )
+	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s )
 	{
 		std::vector<std::vector<double>> out( slotCount );
-		double const dPsiDx = ( 1.0 - 2.0*alpha )*( s.psiBoundary - s.psiInner );
+		double const dPsiDx = s.psiBoundary - s.psiInner;
 		for ( meq::MirrorFieldLine const &line : s.mirror->lines )
 		{
 			out[ 0 ].push_back( line.psi );
@@ -413,7 +410,6 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 	Inputs base;
 	std::unique_ptr<meq::Run> const run = baseSession( base );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const at = run->snapshot();
-	double const alpha = meq::mirrorBandEdgeDefault;
 	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
 
 	// What a direction may name.
@@ -451,7 +447,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		electrons.contents[ "electron" ] = base.content.at( "deuterium" );
 		BOOST_CHECK_THROW( run->applyResponse( { electrons } ), std::invalid_argument );
 		meq::Run::InputDirection off;
-		off.contents[ "deuterium" ] = mirrorBand( "species.electron.Density", 0.06, meq::mirrorBandEdgeDefault, 9 );
+		off.contents[ "deuterium" ] = mirrorBand( "species.electron.Density", 0.06, 9 );
 		meq::Run::InputDirection twoTemperatures;
 		twoTemperatures.bands[ "species.carbon.Temperature" ] = base.ionTemperature;
 		BOOST_CHECK_NO_THROW( run->applyResponse( { twoTemperatures } ) );
@@ -531,7 +527,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		}
 		return out;
 	};
-	std::vector<std::vector<double>> const servedBase = servedSlots( *at, alpha );
+	std::vector<std::vector<double>> const servedBase = servedSlots( *at );
 	for ( std::size_t d = 0; d < directions.size(); ++d )
 	{
 		std::vector<std::vector<double>> states;
@@ -543,7 +539,7 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 			                    directions[ d ].name << " at " << e );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const s = run->snapshot();
 			states.push_back( s->state );
-			served.push_back( servedSlots( *s, alpha ) );
+			served.push_back( servedSlots( *s ) );
 		}
 
 		// The state's response.

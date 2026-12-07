@@ -41,7 +41,6 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include "BandEdge.hpp"
 #include "Coils.hpp"
 #include "Config.hpp"
 #include "SourceFactory.hpp"
@@ -3012,11 +3011,11 @@ BOOST_AUTO_TEST_CASE( the_flux_surface_output_is_off_by_default_and_its_cut_is_v
 	         "output.FluxOuterCut" );
 }
 
-/// [output] MirrorLineCount, MirrorNodeCount, MirrorBandEdge and
-/// MirrorStatusTolerance: a mirror's open field lines (PYTHON-PLAN.md, PY-5).
-/// Their defaults derive (0), are MaNTA's band (0.08) or the user's delta
-/// (1e-3); each is validated whether or not the file is written, and each is
-/// refused off a box.
+/// [output] MirrorLineCount, MirrorNodeCount and MirrorStatusTolerance: a
+/// mirror's open field lines (PYTHON-PLAN.md, PY-5). Their defaults derive
+/// (0) or are the user's delta (1e-3); each is validated whether or not the
+/// file is written, and each is refused off a box. MirrorBandEdge is not a
+/// key: the band is the whole plasma (MIRROR-BAND-PLAN.md MB-0).
 BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 {
 	auto const refuses = []( std::string const & text, std::string const & key )
@@ -3028,7 +3027,6 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	Configuration const plain = parse( minimal() );
 	BOOST_TEST( plain.getOutput().mirrorLineCount == 0 );
 	BOOST_TEST( plain.getOutput().mirrorNodeCount == 0 );
-	BOOST_TEST( plain.getOutput().mirrorBandEdge == 0.08 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == 1.0e-3 );
 	BOOST_TEST( plain.getOutput().mirrorStatusTolerance == meq::mirrorStatusThresholdDefault );
 	BOOST_TEST( plain.getOutput().mirrorBandPsiNodes == 0 );
@@ -4896,7 +4894,7 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "FluxInnerCut", "\n[output]\nFluxInnerCut = 0.1\n", "output.FluxInnerCut" },
 		{ "FluxOuterCut", "\n[output]\nFluxOuterCut = 0.9\n", "output.FluxOuterCut" },
 		{ "the mirror's four", "\n[output]\nFluxSurfaces = true\nMirrorLineCount = 7\n"
-		  "MirrorNodeCount = 9\nMirrorBandEdge = 0.1\nMirrorStatusTolerance = 1.0e-4\n", "" },
+		  "MirrorNodeCount = 9\nMirrorStatusTolerance = 1.0e-4\n", "" },
 		{ "MirrorLineCount = 1", "\n[output]\nMirrorLineCount = 1\n", "output.MirrorLineCount" },
 		{ "MirrorNodeCount = -1", "\n[output]\nMirrorNodeCount = -1\n", "output.MirrorNodeCount" },
 		{ "MirrorNodeCount = 1", "\n[output]\nMirrorNodeCount = 1\n", "output.MirrorNodeCount" },
@@ -4912,8 +4910,8 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		  "output.MirrorBandMaxNodes" },
 		{ "MirrorBandMaxNodes below its start", "\n[output]\nMirrorBandStartNodes = 17\nMirrorBandMaxNodes = 9\n",
 		  "output.MirrorBandMaxNodes" },
-		{ "MirrorBandEdge = 0.5", "\n[output]\nMirrorBandEdge = 0.5\n", "output.MirrorBandEdge" },
-		{ "MirrorBandEdge = 0", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
+		{ "MirrorBandEdge = 0.08, retired", "\n[output]\nMirrorBandEdge = 0.08\n", "output.MirrorBandEdge" },
+		{ "MirrorBandEdge = 0, retired", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
 		  "output.MirrorStatusTolerance" },
 		{ "MirrorStatusTolerance = 1", "\n[output]\nMirrorStatusTolerance = 1.0\n",
@@ -4981,8 +4979,6 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		BOOST_TEST( a.target == meq::defaultAccuracyTarget );
 		BOOST_TEST( a.qSolve() == 1.0e-9 );
 		BOOST_TEST( a.tracer() == 1.0e-12 );
-		BOOST_TEST( a.bandEdge() == meq::bandEdgeTolerance );
-		BOOST_TEST( a.bandEdge() == 5.0e-7 );
 		BOOST_TEST( meq::surfaceFitTolerance( a.target ) == 1.0e-10 );
 		// The band's two are the band solver's to derive from the target,
 		// with its own round-off floor: zero here says no override.
@@ -4996,7 +4992,6 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		BOOST_TEST( a.target == 1.0e-4 );
 		BOOST_TEST( a.qSolve() == 2.0e-3*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
 		BOOST_TEST( a.tracer() == 2.0e-6*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
-		BOOST_TEST( a.bandEdge() == 1.0e-4 );
 		BOOST_TEST( meq::surfaceFitTolerance( a.target ) == 2.0e-4*1.0e-4, boost::test_tools::tolerance( 1.0e-12 ) );
 		// Integer-valued nodes are numbers.
 		BOOST_TEST( parse( minimal() + "\n[accuracy]\nQSolveTolerance = 1\n" ).getAccuracy().qSolve() == 1.0 );
@@ -5005,126 +5000,70 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 	// AN OVERRIDE WINS, whatever the target, and leaves the others on it.
 	{
 		meq::AccuracyConfig const a = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
-			"BandTailTolerance = 3.0e-9\nBandStepTolerance = 4.0e-10\nBandEdgeTolerance = 2.0e-8\n"
+			"BandTailTolerance = 3.0e-9\nBandStepTolerance = 4.0e-10\n"
 			"QSolveTolerance = 5.0e-12\nTracerTolerance = 6.0e-13\n" ).getAccuracy();
 		BOOST_TEST( a.bandTail() == 3.0e-9 );
 		BOOST_TEST( a.bandStep() == 4.0e-10 );
-		BOOST_TEST( a.bandEdge() == 2.0e-8 );
 		BOOST_TEST( a.qSolve() == 5.0e-12 );
 		BOOST_TEST( a.tracer() == 6.0e-13 );
 		meq::AccuracyConfig const one = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
 			"QSolveTolerance = 5.0e-12\n" ).getAccuracy();
 		BOOST_TEST( one.qSolve() == 5.0e-12 );
-		BOOST_TEST( one.bandEdge() == 1.0e-4 );
 	}
 
 	// REFUSED: a target outside ( 0, 1 ), an override that is not positive, an unknown key.
 	for ( char const * bad : { "0.0", "-1.0e-6", "1.0", "2.0" } )
 		refuses( minimal() + "\n[accuracy]\nTarget = " + bad + "\n", "accuracy.Target" );
-	for ( char const * key : { "BandTailTolerance", "BandStepTolerance", "BandEdgeTolerance",
-	                           "QSolveTolerance", "TracerTolerance" } )
+	for ( char const * key : { "BandTailTolerance", "BandStepTolerance", "QSolveTolerance", "TracerTolerance" } )
 	{
 		refuses( minimal() + "\n[accuracy]\n" + key + " = 0.0\n", std::string( "accuracy." ) + key );
 		refuses( minimal() + "\n[accuracy]\n" + key + " = -1.0e-9\n", std::string( "accuracy." ) + key );
 	}
 	refuses( minimal() + "\n[accuracy]\nTolerance = 1.0e-6\n", "accuracy.Tolerance" );
+	// The band-edge extension's tolerance is retired with the extension, at
+	// any value (MIRROR-BAND-PLAN.md MB-0).
+	refuses( minimal() + "\n[accuracy]\nBandEdgeTolerance = 5.0e-7\n", "accuracy.BandEdgeTolerance" );
 }
 
-/// `[source] BandEdge*`: A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md
-/// PY-6). Their defaults -- the edge order absent, for the run to derive as
-/// k; C^1; the interval count derived; the warning threshold absent -- each
-/// off its default, integer nodes read as numbers; and every refusal: beside
-/// anything but a box, an order below zero, a smoothness other than 1 or 2,
-/// a negative interval count, a threshold that is not positive, and the keys
-/// on the mhd source, which takes no tables.
-BOOST_AUTO_TEST_CASE( the_band_edge_keys_are_a_rotating_boxs )
+/// `[source] BandEdge*` ARE NOT KEYS (MIRROR-BAND-PLAN.md MB-0): a mirror's
+/// band is the whole plasma, so nothing is extended to the labels and each
+/// retired key is refused by name, on a box and off one, with the message
+/// that says why. MidplaneGaugeKnots, read beside them, is a box's: its
+/// default, a value, and its refusals.
+BOOST_AUTO_TEST_CASE( the_retired_band_edge_keys_are_refused_by_name )
 {
 	std::string const box = electrodeTable + limiterTable;
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
+	for ( char const * key : { "BandEdgeOrder = 2", "BandEdgeSmoothness = 1", "BandEdgeIntervals = 4",
+	                           "BandEdgeKnee = 0.5", "BandEdgeWarningRatio = 0.1", "BandEdgeIonTemperatureOrder = 2",
+	                           "BandEdgeElectronTemperatureOrder = 2", "BandEdgeOmegaOrder = 1" } )
 	{
-		meq::SourceConfig const d = parse( rotatingSource( boxScalars, box ) ).getSource();
-		BOOST_TEST( !d.bandEdgeOrder );
-		BOOST_TEST( d.bandEdgeSmoothness == 1 );
-		BOOST_TEST( d.bandEdgeIntervals == 0 );
-		BOOST_TEST( !d.bandEdgeKnee );
-		BOOST_TEST( !d.bandEdgeWarningRatio );
-		BOOST_TEST( d.midplaneGaugeKnots == 0 );
-		// The held profiles held, by default.
-		BOOST_TEST( !d.bandEdgeIonTemperatureOrder );
-		BOOST_TEST( !d.bandEdgeElectronTemperatureOrder );
-		BOOST_TEST( !d.bandEdgeOmegaOrder );
-	}
-	{
-		meq::SourceConfig const v = parse( rotatingSource( boxScalars
-			+ "BandEdgeIonTemperatureOrder = 2\nBandEdgeElectronTemperatureOrder = 3\nBandEdgeOmegaOrder = 1\n",
-			box ) ).getSource();
-		BOOST_TEST( v.bandEdgeIonTemperatureOrder.value_or( 0 ) == 2 );
-		BOOST_TEST( v.bandEdgeElectronTemperatureOrder.value_or( 0 ) == 3 );
-		BOOST_TEST( v.bandEdgeOmegaOrder.value_or( 0 ) == 1 );
-	}
-	BOOST_TEST( parse( rotatingSource( boxScalars + "MidplaneGaugeKnots = 40\n", box ) )
-	            .getSource().midplaneGaugeKnots == 40 );
-	{
-		meq::SourceConfig const c = parse( rotatingSource( boxScalars
-			+ "BandEdgeOrder = 0\nBandEdgeSmoothness = 2\nBandEdgeIntervals = 7\nBandEdgeWarningRatio = 1\n"
-			  "BandEdgeKnee = 0.3\n",
-			box ) ).getSource();
-		BOOST_TEST( c.bandEdgeKnee.value_or( 0.0 ) == 0.3 );
-		BOOST_TEST( c.bandEdgeOrder.value_or( -1 ) == 0 );
-		BOOST_TEST( c.bandEdgeSmoothness == 2 );
-		BOOST_TEST( c.bandEdgeIntervals == 7 );
-		BOOST_TEST( c.bandEdgeWarningRatio.value_or( 0.0 ) == 1.0 );
+		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
+		for ( std::string const &text : { rotatingSource( boxScalars + key + "\n", box ),
+		                                    rotatingSource( oneSided + key + "\n", "" ) } )
+		{
+			bool said = false;
+			try
+			{
+				parse( text );
+			}
+			catch ( ConfigError const & e )
+			{
+				said = e.getKey() == "source." + name
+				       && std::string( e.what() ).find( "the whole plasma" ) != std::string::npos;
+			}
+			BOOST_TEST( said, name << " is refused by name, saying why" );
+		}
 	}
 
-	struct Refusal
-	{
-		char const * what;
-		std::string text;
-		char const * key;
-	};
-	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
-	std::vector< Refusal > const refusals = {
-		{ "BandEdgeOrder without the box", rotatingSource( oneSided + "BandEdgeOrder = 2\n", "" ),
-		  "source.BandEdgeOrder" },
-		{ "BandEdgeSmoothness without the box", rotatingSource( oneSided + "BandEdgeSmoothness = 1\n", "" ),
-		  "source.BandEdgeSmoothness" },
-		{ "BandEdgeIntervals without the box", rotatingSource( oneSided + "BandEdgeIntervals = 4\n", "" ),
-		  "source.BandEdgeIntervals" },
-		{ "BandEdgeWarningRatio without the box", rotatingSource( oneSided + "BandEdgeWarningRatio = 0.1\n", "" ),
-		  "source.BandEdgeWarningRatio" },
-		{ "BandEdgeKnee without the box", rotatingSource( oneSided + "BandEdgeKnee = 0.5\n", "" ),
-		  "source.BandEdgeKnee" },
-		{ "BandEdgeKnee = 0", rotatingSource( boxScalars + "BandEdgeKnee = 0\n", box ), "source.BandEdgeKnee" },
-		{ "BandEdgeKnee = 1", rotatingSource( boxScalars + "BandEdgeKnee = 1\n", box ), "source.BandEdgeKnee" },
-		{ "BandEdgeKnee = nan", rotatingSource( boxScalars + "BandEdgeKnee = nan\n", box ), "source.BandEdgeKnee" },
-		{ "MidplaneGaugeKnots without the box", rotatingSource( oneSided + "MidplaneGaugeKnots = 16\n", "" ),
-		  "source.MidplaneGaugeKnots" },
-		{ "MidplaneGaugeKnots = 3", rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ),
-		  "source.MidplaneGaugeKnots" },
-		{ "BandEdgeOrder = -1", rotatingSource( boxScalars + "BandEdgeOrder = -1\n", box ), "source.BandEdgeOrder" },
-		{ "BandEdgeOmegaOrder without the box", rotatingSource( oneSided + "BandEdgeOmegaOrder = 1\n", "" ),
-		  "source.BandEdgeOmegaOrder" },
-		{ "BandEdgeIonTemperatureOrder = 0", rotatingSource( boxScalars + "BandEdgeIonTemperatureOrder = 0\n", box ),
-		  "source.BandEdgeIonTemperatureOrder" },
-		{ "BandEdgeElectronTemperatureOrder = -2",
-		  rotatingSource( boxScalars + "BandEdgeElectronTemperatureOrder = -2\n", box ),
-		  "source.BandEdgeElectronTemperatureOrder" },
-		{ "BandEdgeSmoothness = 0", rotatingSource( boxScalars + "BandEdgeSmoothness = 0\n", box ),
-		  "source.BandEdgeSmoothness" },
-		{ "BandEdgeSmoothness = 3", rotatingSource( boxScalars + "BandEdgeSmoothness = 3\n", box ),
-		  "source.BandEdgeSmoothness" },
-		{ "BandEdgeIntervals = -1", rotatingSource( boxScalars + "BandEdgeIntervals = -1\n", box ),
-		  "source.BandEdgeIntervals" },
-		{ "BandEdgeWarningRatio = 0", rotatingSource( boxScalars + "BandEdgeWarningRatio = 0\n", box ),
-		  "source.BandEdgeWarningRatio" },
-		{ "BandEdgeWarningRatio = inf", rotatingSource( boxScalars + "BandEdgeWarningRatio = inf\n", box ),
-		  "source.BandEdgeWarningRatio" } };
-	for ( Refusal const & r : refusals )
-	{
-		std::string const key = refusedKey( r.text );
-		BOOST_TEST( key == r.key, r.what << ": refused at '" << key << "' where the refusal belongs at '"
-		            << r.key << "'" << ( key.empty() ? " -- it PARSED" : "" ) );
-	}
-	// The mhd source takes no tables, so no band: each key is unknown there.
+	BOOST_TEST( parse( rotatingSource( boxScalars, box ) ).getSource().midplaneGaugeKnots == 0 );
+	BOOST_TEST( parse( rotatingSource( boxScalars + "MidplaneGaugeKnots = 40\n", box ) )
+	            .getSource().midplaneGaugeKnots == 40 );
+	BOOST_TEST( refusedKey( rotatingSource( oneSided + "MidplaneGaugeKnots = 16\n", "" ) )
+	            == "source.MidplaneGaugeKnots" );
+	BOOST_TEST( refusedKey( rotatingSource( boxScalars + "MidplaneGaugeKnots = 3\n", box ) )
+	            == "source.MidplaneGaugeKnots" );
+	// The mhd source takes no tables: each key is unknown there.
 	for ( NamedBuilder const & source : normalisedSources() )
 		if ( std::string( source.name ) != "rotating" )
 			BOOST_TEST( refusedKey( source.build( boxScalars + "BandEdgeOrder = 2\n", box ) ) == "source.BandEdgeOrder",

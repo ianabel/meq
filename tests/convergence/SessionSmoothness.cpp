@@ -510,13 +510,9 @@ namespace mirror_arm
 		results.clear();
 	}
 
-	/// The band edge both codes read (DM1): the fixture's [output]
-	/// MirrorBandEdge, its default.
-	double const mirrorAlpha = meq::mirrorBandEdgeDefault;
-
-	/// MaNTA's label points on its x in [ 0, 1 ], affine onto psi_n in
-	/// [ alpha, 1 - alpha ] as a front end computes it: four cells' faces and
-	/// two Gauss points in each.
+	/// MaNTA's label points on its x in [ 0, 1 ], which is psi_N: the band
+	/// is the whole plasma (MIRROR-BAND-PLAN.md MB-0). Four cells' faces and
+	/// two Gauss points in each, both labels among them.
 	std::vector<double> mirrorLabels()
 	{
 		std::vector<double> x;
@@ -528,17 +524,14 @@ namespace mirror_arm
 			x.push_back( 0.25*( cell + 0.5 + g ) );
 		}
 		x.push_back( 1.0 );
-		std::vector<double> out;
-		for ( double const v : x )
-			out.push_back( mirrorAlpha + ( 1.0 - 2.0*mirrorAlpha )*v );
-		return out;
+		return x;
 	}
 
 	/*
 	 * EVERY DM4 SLOT, per line at the session's labels: psi; V' = dV/dpsi;
 	 * R and B at the midplane, and dR/dx there (dR/dV at s = 0 times V' times
 	 * dpsi/dx); B and R at each throat; each half's L_par; B and R at every s
-	 * node. Beside them dpsi/dx = ( 1 - 2 alpha )( psi_bnd - psi_inner ), and
+	 * node. Beside them dpsi/dx = psi_bnd - psi_inner, and
 	 * the two labels, which are the solve's and not the extraction's: a
 	 * departure in them is the solve's, one in B_j alone is B's read off q_h.
 	 * Each named `<slot>@<line>` or `<slot>@<line>.<node>`.
@@ -548,7 +541,7 @@ namespace mirror_arm
 		Output out;
 		BOOST_TEST_REQUIRE( snapshot.mirror );
 		meq::MirrorGeometry const &family = *snapshot.mirror;
-		double const dPsiDx = ( 1.0 - 2.0*family.bandEdge )*( family.psiBoundary - family.psiInner );
+		double const dPsiDx = family.psiBoundary - family.psiInner;
 		auto add = [ & ]( std::string const &name, double value )
 		{
 			out.names.push_back( name );

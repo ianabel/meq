@@ -29,7 +29,7 @@
 #include <string>
 #include <vector>
 
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -162,18 +162,16 @@ namespace meq::test::session
 		return table;
 	}
 
-	/// The table for @a slot scaled by @a factor ON THE BAND [ alpha,
-	/// 1 - alpha ] alone, as MaNTA hands a profile over: its value and slope
-	/// in psi_n at @a knots equal steps, the ends on the band's exactly.
-	inline meq::BandProfile mirrorBand( std::string const &slot, double factor = 1.0,
-	                                    double alpha = meq::mirrorBandEdgeDefault, int knots = 129 )
+	/// The table for @a slot scaled by @a factor ON THE BAND, the whole
+	/// plasma psi_N in [ 0, 1 ], as MaNTA hands a profile over: its value and
+	/// slope in psi_n at @a knots equal steps, the ends 0 and 1 exactly.
+	inline meq::BandProfile mirrorBand( std::string const &slot, double factor = 1.0, int knots = 129 )
 	{
 		meq::SplineProfile const inPsi = meq::SplineProfile::fromFile( mirrorTableFile( slot ) );
 		meq::BandProfile band;
 		for ( int i = 0; i < knots; ++i )
 		{
-			double const x = i == knots - 1 ? 1.0 - alpha
-			                                : alpha + ( 1.0 - 2.0*alpha )*i/static_cast<double>( knots - 1 );
+			double const x = i == knots - 1 ? 1.0 : i/static_cast<double>( knots - 1 );
 			band.x.push_back( x );
 			band.value.push_back( factor*inPsi( 1.0 - x ) );
 			band.derivative.push_back( -factor*inPsi.prime( 1.0 - x ) );
@@ -193,22 +191,26 @@ namespace meq::test::session
 	 * content is MEQ's.
 	 *
 	 * @a outerEdgeRatio > 0 makes the content fall steeply into the outer
-	 * band edge: its last knot's value a twentieth of the shape's, and its
-	 * slope across the gap that many times the value, w = -alpha f' = ratio f
-	 * -- what a transport code's small edge ratio looks like, and what the
-	 * density's linear extension cannot follow with its sign at C^1 past
-	 * p + 1.
+	 * label: its last knot's value a twentieth of the shape's, and its slope
+	 * there that many times the value per knot spacing, -h f' = ratio f --
+	 * what a transport code's small, steep boundary value looks like. The
+	 * content stays positive on the whole band, which is the contract
+	 * (MIRROR-BAND-PLAN.md MB-0).
 	 */
 	inline meq::SessionInput routeAInput( double factor = 1.0, double momentumFactor = 1.0, int knots = 17,
-	                                      double alpha = meq::mirrorBandEdgeDefault, double outerEdgeRatio = 0.0 )
+	                                      double outerEdgeRatio = 0.0 )
 	{
-		meq::BandProfile content = mirrorBand( "species.electron.Density", 0.06*factor, alpha, knots );
+		meq::BandProfile content = mirrorBand( "species.electron.Density", 0.06*factor, knots );
 		if ( outerEdgeRatio > 0.0 )
 		{
+			std::size_t const last = content.size() - 1;
 			content.value.back() *= 0.05;
-			content.derivative.back() = -outerEdgeRatio*content.value.back()/alpha;
+			content.derivative.back() = -outerEdgeRatio*content.value.back()/( content.x[ last ] - content.x[ last - 1 ] );
+			meq::BandMinimum const low = meq::bandProfileMinimum( content );
+			BOOST_TEST_REQUIRE( low.value > 0.0, "the steep content reaches " << low.value << " at psi_N = "
+			                    << low.at << ": a test input must be positive on the band" );
 		}
-		meq::BandProfile const omega = mirrorBand( "Omega", 1.0, alpha, knots );
+		meq::BandProfile const omega = mirrorBand( "Omega", 1.0, knots );
 		double const deuteronMass = 3.3435837768e-27;
 		double const r2Inner = 0.1*0.1, r2Outer = 0.35*0.35;
 		meq::BandProfile momentum = content;
@@ -222,16 +224,13 @@ namespace meq::test::session
 			                               + omega.value[ i ]*content.derivative[ i ]*r2
 			                               + omega.value[ i ]*content.value[ i ]*( r2Outer - r2Inner ) );
 		}
-		meq::BandEdgeOptions edge;
-		edge.alpha = alpha;
-		edge.edgeOrder = 2;
-		meq::ContentBasis const basis( content.x, edge );
+		meq::ContentBasis const basis( content.x );
 		meq::SessionInput in;
 		meq::AnalyticMaxwellian deuterium;
 		deuterium.content = basis.momentsOf( content );
-		deuterium.temperature = mirrorBand( "species.deuterium.Temperature", 1.0, alpha, knots );
+		deuterium.temperature = mirrorBand( "species.deuterium.Temperature", 1.0, knots );
 		meq::AnalyticMaxwellian electron;
-		electron.temperature = mirrorBand( "species.electron.Temperature", 1.0, alpha, knots );
+		electron.temperature = mirrorBand( "species.electron.Temperature", 1.0, knots );
 		in.species[ "deuterium" ].maxwellians = { deuterium };
 		in.species[ "electron" ].maxwellians = { electron };
 		in.angularMomentum = basis.momentsOf( momentum );
@@ -299,6 +298,19 @@ namespace meq::test::session
 		return "session-gf1";
 	}
 
+	/**
+	 * GF1'S BOUNDARY VALUES. The shipped three-species profiles taper to
+	 * 1e-7 of their peak at the labels, which no knot spacing a session uses
+	 * represents positively: a content state on 17 knots dips below zero
+	 * between the last two (MIRROR-BAND-PLAN.md MB-0, where a density is never
+	 * negative or zero). A transport code hands over nonzero boundary values,
+	 * so the session's GF1 is the shipped profiles on psi_N in
+	 * [ gf1EdgeCut, 1 - gf1EdgeCut ] stretched to the whole band: the band
+	 * MaNTA's GF1 ran on before the band was the whole plasma, its densities
+	 * 4e-3 of their peak at the labels and rising, and F jumping there.
+	 */
+	inline constexpr double gf1EdgeCut = 0.08;
+
 	inline std::string gf1Text( int degree, bool temperaturesAsTables = true )
 	{
 		std::string text = meq::test::shippedConfig( "tests/data/mirror-three-species.toml" );
@@ -319,12 +331,12 @@ namespace meq::test::session
 		return text;
 	}
 
-	/// The band's knots, psi_N, @a count equal steps from alpha to 1 - alpha.
-	inline std::vector<double> bandKnots( int count, double alpha = meq::mirrorBandEdgeDefault )
+	/// The band's knots, psi_N, @a count equal steps from 0 to 1.
+	inline std::vector<double> bandKnots( int count )
 	{
 		std::vector<double> out;
 		for ( int i = 0; i < count; ++i )
-			out.push_back( i == count - 1 ? 1.0 - alpha : alpha + ( 1.0 - 2.0*alpha )*i/static_cast<double>( count - 1 ) );
+			out.push_back( i == count - 1 ? 1.0 : i/static_cast<double>( count - 1 ) );
 		return out;
 	}
 
@@ -354,12 +366,14 @@ namespace meq::test::session
 	inline meq::BandProfile fileBand( std::string const &relative, double scale, std::vector<double> const &x )
 	{
 		meq::SplineProfile const t = meq::SplineProfile::fromFile( meq::test::sourcePath( relative ) );
+		double const width = 1.0 - 2.0*gf1EdgeCut;
 		meq::BandProfile out;
 		out.x = x;
 		for ( double v : x )
 		{
-			out.value.push_back( scale*t( 1.0 - v ) );
-			out.derivative.push_back( -scale*t.prime( 1.0 - v ) );
+			double const psiN = gf1EdgeCut + width*v;
+			out.value.push_back( scale*t( 1.0 - psiN ) );
+			out.derivative.push_back( -scale*width*t.prime( 1.0 - psiN ) );
 		}
 		return out;
 	}
@@ -373,7 +387,7 @@ namespace meq::test::session
 	 * the table state's to the rows' Galerkin error.
 	 */
 	inline meq::SessionInput gf1RouteAInput( meq::EquilibriumSnapshot const &table, double factor = 1.0,
-	                                         double momentumFactor = 1.0, double alpha = meq::mirrorBandEdgeDefault )
+	                                         double momentumFactor = 1.0 )
 	{
 		meq::MirrorGeometry const &family = *table.mirror;
 		std::vector<double> x;
@@ -390,10 +404,7 @@ namespace meq::test::session
 			contentC.push_back( factor*table.deliveredContents.at( "carbon" )[ i ] );
 			momentum.push_back( momentumFactor*table.deliveredAngularMomentum[ i ] );
 		}
-		meq::BandEdgeOptions edge;
-		edge.alpha = alpha;
-		edge.edgeOrder = 2;
-		meq::ContentBasis const basis( x, edge );
+		meq::ContentBasis const basis( x );
 		double const eV = 1.602176634e-19;
 		meq::BandProfile const ti = fileBand( d + "mirror-three-species-T-ion.dat", eV, x );
 		meq::SessionInput in;
@@ -509,19 +520,27 @@ namespace meq::test::session
 		made = true;
 	}
 
-	/// A table file in Psi, times @a scale, as a table in psi_N.
+	/// A table file in Psi, times @a scale, as a table in psi_N on the whole
+	/// band: the file's psi_N in [ gf1EdgeCut, 1 - gf1EdgeCut ] stretched to
+	/// [ 0, 1 ], on the file's own knot count.
 	inline meq::ProfileTable fileTable( std::string const &relative, double scale )
 	{
-		std::vector<meq::Knot> const knots =
-			meq::SplineProfile::fromFile( meq::test::sourcePath( relative ) ).knots();
+		meq::SplineProfile const t = meq::SplineProfile::fromFile( meq::test::sourcePath( relative ) );
+		std::size_t const count = t.knots().size();
+		double const width = 1.0 - 2.0*gf1EdgeCut;
 		meq::ProfileTable table;
 		table.abscissa = meq::ProfileAbscissa::PsiN;
-		for ( auto knot = knots.rbegin(); knot != knots.rend(); ++knot )
-			table.knots.push_back( meq::Knot{ 1.0 - knot->psi, scale*knot->value, -scale*knot->derivative } );
+		for ( std::size_t i = 0; i < count; ++i )
+		{
+			double const x = i + 1 == count ? 1.0 : static_cast<double>( i )/static_cast<double>( count - 1 );
+			double const psiN = gf1EdgeCut + width*x;
+			table.knots.push_back( meq::Knot{ x, scale*t( 1.0 - psiN ), -scale*width*t.prime( 1.0 - psiN ) } );
+		}
 		return table;
 	}
 
-	/// GF1's temperatures in J, by slot.
+	/// GF1's profiles on the whole band, by slot, the temperatures in J: every
+	/// profile its configuration names, so that none is read from a file.
 	inline meq::ProfileTables gf1Tables()
 	{
 		double const eV = 1.602176634e-19;
@@ -529,6 +548,9 @@ namespace meq::test::session
 		out[ "species.electron.Temperature" ] = fileTable( "examples/mirror-three-species-T-electron.dat", eV );
 		out[ "species.deuterium.Temperature" ] = fileTable( "examples/mirror-three-species-T-ion.dat", eV );
 		out[ "species.carbon.Temperature" ] = fileTable( "examples/mirror-three-species-T-ion.dat", eV );
+		out[ "species.electron.Density" ] = fileTable( "examples/mirror-three-species-n-electron.dat", 1.0 );
+		out[ "species.carbon.Density" ] = fileTable( "examples/mirror-three-species-n-carbon.dat", 1.0 );
+		out[ "Omega" ] = fileTable( "examples/mirror-three-species-omega.dat", 1.0 );
 		return out;
 	}
 

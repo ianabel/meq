@@ -313,7 +313,7 @@ set_target_properties(toml11::toml11 PROPERTIES
 # offsets and a second set of finite element spaces around what MixedSystemForm now
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
-	src/meq/BandEdge.cpp
+	src/meq/BandTable.cpp
 	src/meq/BoundaryShape.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp

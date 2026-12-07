@@ -924,48 +924,8 @@ namespace meq
 		/// once real mirror runs exist.
 		std::optional< double > throatWarningRatio;
 
-		/**
-		 * A ROTATING BOX'S BAND-EDGE EXTENSION (PYTHON-PLAN.md PY-6, *The
-		 * edge*; meq::BandEdgeExtension), applied to the band tables a front
-		 * end hands in on psi_N in [ alpha, 1 - alpha ], alpha
-		 * `[output] MirrorBandEdge`, and the report every rotating box solve
-		 * makes of the edge ratios n_s( alpha )/n_s,peak and
-		 * F( alpha )/F_peak. Beside a rotating box only.
-		 *
-		 * `BandEdgeOrder` j >= 0, F ~ t^j at each label and each density
-		 * ~ t^( j + 1 ); absent derives it as the polynomial degree k, the
-		 * smallest that leaves the label at the design orders.
-		 * `BandEdgeSmoothness`, 1 or 2, the join's C^n at the band edge.
-		 * `BandEdgeIntervals` >= 1, the Hermite intervals on each side; 0
-		 * derives it (meq::bandEdgeIntervals(), and for a temperature's
-		 * knee meq::bandEdgeKneeKnots()). `BandEdgeKnee` in ( 0, 1 ), the
-		 * knee's bound c: a held temperature's extension stays within
-		 * ( 1 -/+ c ) of its band edge's value; absent is
-		 * meq::bandEdgeKneeDefault's. `BandEdgeWarningRatio` > 0, the edge
-		 * ratio above which the run warns; absent is
-		 * meq::bandEdgeWarningRatioDefault's.
-		 */
 		/// `[source.anisotropy]`; see AnisotropyConfig.
 		AnisotropyConfig anisotropy;
-
-		std::optional< int > bandEdgeOrder;
-		/**
-		 * THE HELD PROFILES' VANISHING ORDERS: `BandEdgeIonTemperatureOrder`
-		 * (every ion's temperature), `BandEdgeElectronTemperatureOrder` (the
-		 * negative species') and `BandEdgeOmegaOrder`, each q >= 1, the
-		 * profile ~ t^q at each label; absent holds it, the default
-		 * (meq::BandEdgeOptions::slotOrders). The Mach number goes as
-		 * t^( j_omega - j_T/2 ) at the labels, so a choice with
-		 * 2 j_omega < j_T makes it infinite there, which a plasma survives
-		 * only inside its midplane crossings (docs/rotation.rst).
-		 */
-		std::optional< int > bandEdgeIonTemperatureOrder;
-		std::optional< int > bandEdgeElectronTemperatureOrder;
-		std::optional< int > bandEdgeOmegaOrder;
-		int bandEdgeSmoothness = 1;
-		int bandEdgeIntervals = 0;
-		std::optional< double > bandEdgeKnee;
-		std::optional< double > bandEdgeWarningRatio;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
@@ -2127,7 +2087,6 @@ namespace meq
 	 *   BandTailTolerance   the band's counts ladder's tail stop (Target/100)
 	 *   BandStepTolerance   the band Newton's step stop (Target/1000, and no
 	 *                       lower than 64 eps)
-	 *   BandEdgeTolerance   the band-edge extension's interval count (Target)
 	 *   QSolveTolerance     the q-driven solve's removable residual (2e-3 Target)
 	 *   TracerTolerance     the flux-surface tracer's corrector (2e-6 Target)
 	 *
@@ -2140,7 +2099,6 @@ namespace meq
 		double target = defaultAccuracyTarget;
 		std::optional< double > bandTailTolerance;
 		std::optional< double > bandStepTolerance;
-		std::optional< double > bandEdgeTolerance;
 		std::optional< double > qSolveTolerance;
 		std::optional< double > tracerTolerance;
 
@@ -2149,7 +2107,6 @@ namespace meq
 		/// from its accuracyTarget, with its own round-off floor.
 		double bandTail() const { return bandTailTolerance.value_or( 0.0 ); }
 		double bandStep() const { return bandStepTolerance.value_or( 0.0 ); }
-		double bandEdge() const { return bandEdgeTolerance.value_or( bandEdgeToleranceFor( target ) ); }
 		double qSolve() const { return qSolveTolerance.value_or( meq::qSolveTolerance( target ) ); }
 		double tracer() const { return tracerTolerance.value_or( meq::tracerTolerance( target ) ); }
 	};
@@ -2267,11 +2224,9 @@ namespace meq
 		// MirrorLineCount: lines, evenly spaced in psi_N; 0, the default,
 		// derives it: the band's psi nodes. MirrorNodeCount: s nodes per
 		// line, odd, Chebyshev-Gauss-Lobatto on each half of s in [ -1, 1 ];
-		// 0 derives 2 M - 1, M the band's sigma nodes a half. MirrorBandEdge: alpha, the
-		// band psi_N in [ alpha, 1 - alpha ] MaNTA solves on, one value both
-		// codes read (PYTHON-PLAN.md, The edge): the lines span it, the edge
-		// ratios are read at its edges, and band tables run across it;
-		// meq::mirrorBandEdgeDefault says why its default is what it is. MirrorStatusTolerance: delta, in
+		// 0 derives 2 M - 1, M the band's sigma nodes a half. The lines span the
+		// band, which is the whole plasma, psi_N in [ 0, 1 ] (MIRROR-BAND-PLAN.md
+		// MB-0). MirrorStatusTolerance: delta, in
 		// [ 0, 1 ): a status bit is set where its ratio of field strengths is
 		// below 1 - delta, the resolution of B along each line a floor under it.
 		int mirrorLineCount = 0;
@@ -2288,7 +2243,6 @@ namespace meq
 		// band reaches round-off: raise it to go on.
 		int mirrorBandStartNodes = 0;
 		int mirrorBandMaxNodes = 0;
-		double mirrorBandEdge = mirrorBandEdgeDefault;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

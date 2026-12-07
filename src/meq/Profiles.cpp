@@ -1,6 +1,7 @@
 #include "Profiles.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <fstream>
 #include <istream>
@@ -1097,6 +1098,92 @@ namespace meq
 		return std::make_shared<EndPieceSplineProfile const>( knotsWithEntries( entries ), rightLimitValue );
 	}
 
+	namespace
+	{
+		std::atomic<std::size_t> bandOutsideReads{ 0 };
+		std::atomic<double> bandOutsideReach{ 0.0 };
+	}
+
+	BandSplineProfile::BandSplineProfile( std::vector<Knot> data )
+		: SplineProfile( std::move( data ) )
+	{
+	}
+
+	double BandSplineProfile::clamped( double psi ) const
+	{
+		std::vector<Knot> const &k = knots();
+		double const first = k.front().psi;
+		double const last = k.back().psi;
+		if ( psi >= first && psi <= last )
+			return psi;
+		double const reach = psi < first ? first - psi : psi - last;
+		bandOutsideReads.fetch_add( 1, std::memory_order_relaxed );
+		double seen = bandOutsideReach.load( std::memory_order_relaxed );
+		while ( reach > seen && !bandOutsideReach.compare_exchange_weak( seen, reach, std::memory_order_relaxed ) )
+		{
+		}
+		return psi < first ? first : last;
+	}
+
+	double BandSplineProfile::operator()( double psi ) const
+	{
+		return SplineProfile::operator()( clamped( psi ) );
+	}
+
+	double BandSplineProfile::prime( double psi ) const
+	{
+		return SplineProfile::prime( clamped( psi ) );
+	}
+
+	double BandSplineProfile::doublePrime( double psi ) const
+	{
+		return SplineProfile::doublePrime( clamped( psi ) );
+	}
+
+	double BandSplineProfile::thirdPrime( double psi ) const
+	{
+		return SplineProfile::thirdPrime( clamped( psi ) );
+	}
+
+	void BandSplineProfile::valueAndDerivatives( double psi, double &value, double &slope,
+	                                             double &curvature ) const
+	{
+		SplineProfile::valueAndDerivatives( clamped( psi ), value, slope, curvature );
+	}
+
+	void BandSplineProfile::tableWeights( double psi, SplineProfile const &table, double valueScale,
+	                                      double slopeScale, TableWeights &out ) const
+	{
+		SplineProfile::tableWeights( clamped( psi ), table, valueScale, slopeScale, out );
+	}
+
+	void BandSplineProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                          TableWeights &out ) const
+	{
+		SplineProfile::curvatureWeights( clamped( psi ), table, scale, out );
+	}
+
+	std::shared_ptr<SplineProfile const> BandSplineProfile::withEntries( std::vector<double> const &entries ) const
+	{
+		return std::make_shared<BandSplineProfile const>( knotsWithEntries( entries ) );
+	}
+
+	std::size_t BandSplineProfile::outsideReads()
+	{
+		return bandOutsideReads.load();
+	}
+
+	double BandSplineProfile::outsideReach()
+	{
+		return bandOutsideReach.load();
+	}
+
+	void BandSplineProfile::resetOutsideReads()
+	{
+		bandOutsideReads.store( 0 );
+		bandOutsideReach.store( 0.0 );
+	}
+
 	void SplineProfile::tableReach( double low, double high, TableReach &out ) const
 	{
 		double const first = knotData.front().psi;
@@ -1722,6 +1809,8 @@ namespace meq
 				inPsi.reserve( table.knots.size() );
 				for ( auto k = table.knots.rbegin(); k != table.knots.rend(); ++k )
 					inPsi.push_back( Knot{ 1.0 - k->psi, k->value, -k->derivative } );
+				if ( table.band )
+					return std::make_shared<BandSplineProfile const>( std::move( inPsi ) );
 				return std::make_shared<SplineProfile const>( std::move( inPsi ) );
 			}
 

@@ -7,68 +7,88 @@ is known and the open questions are named.
 
 
 ================================================================================
-A density's band-edge extension keeps no sign, and route A's basis is linear
-Raised 2026-12-06, on feature/band-edge-knee (MEASUREMENTS.md M-632); a
-design decision for the user. The temperatures' knee is built, and route A
-REPORTS a density's sign change (option C without a slope bound, the user's
-decision of 2026-12-06); the sign-keeping fix is still to be decided.
+A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
+Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
-  WHAT ROUTE A DOES NOW. After every solve phase of a content-driven
-  session, meq::Run reads each species' extended midplane density, the
-  electrons' included, on both sides (ContentSystem::densitySigns(), on
-  BandEdgeExtension::signs(), extend()'s own check without its refusal: the
-  exact minimum of each tabulated Hermite piece and of the polynomial, at
-  extend()'s round-off floor). A sign change is a warning on stderr and an
-  entry of EquilibriumSnapshot::densitySignChanges (Python:
-  Snapshot.density_sign_changes, meq.manta's Answer.density_sign_changes);
-  it is not refused, and no slope is bounded. Tested: ContentSourceTests'
-  aDensityExtensionThatChangesSignIsReportedNotRefused (the minimum against
-  the C^1 closed form), BandEdgeTests'
-  theSignsAreExtendsCheckWithTheExactMinimum, RunSession's
-  aContentDrivenSessionResolves and PythonSession (a steep outer edge
-  reported and solved, a gentle one not).
-  OPEN, MEASURED 2026-12-06, NO TEST RED FOR IT: A SIGN CHANGE COSTS THE
-  BORDERED NEWTON ITS ORDER. On PythonSession's mirror (17 knots, k = 2,
-  double), resolved warm from the gentle content state with the outer edge
-  knot's content steepened to w = r f: at a twentieth of the edge value,
-  r = 2 and 3 (the extension keeps its sign) solve in 3 steps, r = 6 and 12
-  (it does not) stall, 7.9e-6 to 2.56e-9 in one step and then rising to
-  2.98e-9 over 30; at the full edge value, r = 6 and 12 converge LINEARLY,
-  order 1.000 at a contraction of 0.065 and 0.11 a step, 8 and 9 steps.
-  RunSession's case (routeAInput()'s outerEdgeRatio = 12) converges linearly
-  in double, 11 steps at 0.12 a step, and in single stops after 2 steps at
-  4.5e-3 of its first residual, its edge N 2.4% from double's (8.96e15
-  against 9.18e15 m^-3). The sweep does not separate the sign change from
-  the slope's size, which rise together; the Jacobian is not yet read
-  against a difference at such a state.
+  WHAT IS ESTABLISHED. The band is the whole plasma, psi_N in [ 0, 1 ]
+  (MB-0), and the inverse band and the family the run serves now reach both
+  labels: every MB-1 run serves lines at psi_N = 0 and 1 (on the shipped
+  mirror with no status bit set; GF1's lines at psi_N >= 1/2 carry
+  MirrorMinimumOffMidplane with or without the jump, its own field), and
+  the label lines pass through the label points to the solve's error.
+  Two acceptances measured on the old band [ 0.08, 0.92 ] (or 0.05) are red
+  on the whole one, both on the shipped mirror (F continuous at its labels):
+    * MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours
+      (IE-1, M-580): at PlasmaSize 0.02, k = 2, 17 x 17 nodes, the nodes
+      lie 3.9e-7 m from psi~'s contours (bound 3e-7; 1.6e-7 on the old
+      band), and the psi ladder's 17 against 33 nodes reads 9.3e-7 m
+      against its 3e-7 floor (9, 13, 17: 3.1e-4, 9.5e-6, 9.3e-7 m);
+    * MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK: lines at
+      psi_N 0.05 to 0.95, B_throats converges at 2.45 under h at k = 2
+      against 2.7 (3 less the case's 0.3 of slack); every other column
+      holds (3.05 to 9.2).
+  WHAT IS OPEN: which of psi~'s error in the labels' cut elements and the
+  band's psi resolution at its ends sets these; MB-3a separates them (two
+  runs a rung) and fixes whichever it is. The bounds stay.
 
-  WHAT IS ESTABLISHED. A held temperature now extends by the knee,
-  v + c v tanh( P/( c v ) ), within ( 1 -/+ c ) v at any slope. A density's
-  extension is the polynomial v t^p( 1 + a u + b u^2 ): it goes
-  negative for a steep positive edge slope, w > ( p + 1 ) v, and bulges to
-  about |w|/e for a steep negative one. A sign-keeping shape such as
-  v t^p exp( a u + b u^2 ) blows up as e^|a| for a steep negative slope; the
-  bounded form v t^p exp( c_n tanh( ( a u + b u^2 )/c_n ) ) matches the
-  value, slope and curvature and keeps the sign.
-  WHY THE SIGN-KEEPING SHAPE IS NOT BUILT. Route A (MC-7) carries each density as Hermite
-  coefficients on face knots and extends them through ContentBasis's
-  precomputed linear columns (entryMap), read at GradShafranovContent's three
-  Jacobian sites, prefactor() and the response paths. A nonlinear shape
-  needs a state-dependent basis. Its derived layout is piecewise constant in
-  the data, so it would have to be frozen for a solve; otherwise its switches
-  step the residual. The exp form also needs v > 0 at every iterate, while
-  a = w/v - p diverges as v goes to 0. ContentBasis now refuses a bounded map
-  (logic_error) rather than tabulate one as linear.
-  THE OPTIONS, with their costs:
-    A. The bounded exp shape for tier 0's band tables only; route A stays
-       linear. Small, but one quantity then has two extensions.
-    B. A state-dependent ContentBasis in route A: the layout frozen per
-       solve, the columns re-derived at each Newton iterate, and a positivity
-       safeguard on v. Medium to large, about 1 to 2 days with its tests.
-    C. Route A keeps the polynomial, and a reported check on its sign: BUILT,
-       reporting only. It leaves the negative density in the answer.
-    D. Route A in log N. Large: every content moment and response changes.
+================================================================================
+Route A's contents on the label lines miss the content asked for
+Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
+================================================================================
+
+  WHAT IS ESTABLISHED. PythonSession's
+  test_a_content_session_returns_its_prefactors_and_delivered_contents
+  (the shipped mirror, midplane gauge, deuterium's content stated by its
+  moments, tests/data/mirror-rotating.toml at k = 2) is RED, and
+  asserts it last: on the label lines (psi_N = 0 and 1) the content the
+  state delivers misses the content asked for by 6.2e-2 and 1.36e-1, where
+  every line inside is within 4.9e-3. The gap does not move with the content
+  basis or the mesh:
+      knots 9, 17, 33, 65 (PlasmaSize 0.1):   inner 6.8e-2 6.2e-2 6.4e-2 6.4e-2,
+                                              outer 1.8e-1 1.4e-1 1.4e-1 1.4e-1;
+                                              inside 1.3e-2 4.9e-3 5.0e-3 5.0e-3
+      PlasmaSize 0.1, 0.05, 0.025 (17 knots): inner 6.2e-2 5.7e-2 5.6e-2,
+                                              outer 1.36e-1 1.32e-1 1.31e-1;
+                                              inside 4.9e-3 3.9e-3 3.9e-3
+  So it is not the rows' resolution, which falls with both. On the old band
+  [ 0.08, 0.92 ] the same assertion held at 5e-2 on every line. The shipped
+  density is flat at both labels (zero slope, 9.93e17 m^-3).
+  WHAT IS OPEN: where the label lines' delivered content and the moments'
+  volume integrals part. Not attributed; the candidates to measure are the
+  moments' points in the labels' cut elements against the line's own
+  content there, and the line's ends at the throat against the box's axial
+  bound. MaNTA reads these contents at its boundary faces.
+  REPRODUCER: the test itself; the knot count is picked()'s 17, the mesh
+  the fixture's PlasmaSize (made by meq-run --mesh-only).
+  BESIDE IT, A KNIFE EDGE ON THE SAME LINE: PythonResponse's
+  test_the_electron_temperature_against_the_resolves (GF1 cut, route A)
+  reads V' on the outer label's line against Richardson's extrapolation at
+  1.13e-6 of its scale in one take (ctest, OMP 4: red against the 5e-7
+  target) and 3.96e-7 in another (OMP 8: green); every other slot and line
+  holds with a margin. The test prints the line each slot misses most on.
+
+================================================================================
+MaNTA's first GF1 solve on the whole band
+Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
+================================================================================
+
+  WHAT IS ESTABLISHED. PythonMantaAdapter's
+  test_manta_s_first_gf1_solve_continues_from_the_tables is RED on the
+  whole band: meq.manta's continuation from the configuration's tables to
+  MaNTA's state (tests/data/manta-gf1-initial.dat) opens in 3 Newton
+  steps, reaches four stages in 9, 5, 5 and 5, up to lambda = 0.671875,
+  and every stage beyond it stops ("the bordered Newton has stopped moving")
+  down to ContinuationMinimumStep = 1/64. The state is MaNTA's on the old
+  band, x in [ 0, 1 ] meaning psi_N in [ 0.08, 0.92 ]; read on the whole
+  band, the same numbers are another state, with its boundary contents at
+  the labels.
+  WHAT IS OPEN: MaNTA's initial state on the whole band (MaNTA's
+  configuration change, MIRROR-BAND-PLAN.md, relayed), which replaces the
+  fixture; and, with or without it, whether the stall past lambda = 0.67 is
+  a fold of the family or a Newton that cannot reach a solution that exists
+  (a crawl is a defect: measure the stall's residual history and the
+  stage's Jacobian before calling it either).
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured
@@ -261,7 +281,7 @@ M-SESSION-10).
 GF1 in the fixed-radius gauge: Newton floors at 1e-6, set by R_ref; and the
 coupled runs' resolution ladder
 Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-11, not yet
-written; instruments in tests/convergence/BandEdgeSweep.cpp, disabled, run by
+written; instruments in tests/convergence/GF1Mirror.cpp, disabled, run by
 name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
 (DM3), so the fixed radius's floor is no longer on the coupling's path.
 ================================================================================
@@ -337,33 +357,6 @@ Raised 2026-12-06, the merge gate on main ab7bd32.
     driver's psi_h by 0.0063 only: the anisotropy was not posed".
 
 ================================================================================
-Route A: Newton goes linear or stalls where a density's extension changes sign
-Raised 2026-12-06, on feature/density-sign-report.
-================================================================================
-
-  MEASURED, double, PythonSession's mirror warm from its gentle state, the
-  outer edge content's slope across the gap at r times its value: r = 2, 3
-  keep the sign and converge in 3 steps; r = 6, 12 change sign and converge
-  LINEARLY (order 1.000, contraction 0.065 and 0.11, 8 and 9 steps) at the
-  shape's full edge value, and STALL at 1/20 of it (7.9e-6 to 2.56e-9 in one
-  step, then rising to 2.98e-9 over 30 steps). RunSession's steep case: 11
-  linear steps at 0.12 in double; in single it stops after 2 steps, 2.4% from
-  double at the edge knot. A crawl is a defect (CLAUDE.md).
-  THE MECHANISM, measured on GF1's warm start (runs/gf1-stall/, 2026-12-07):
-  ContentSource::read() returns where the extended density is not positive
-  (`if ( !( d > 0.0 ) ) return;`) after setting the moment and before its
-  derivatives, so the residual carries A there and the Jacobian has no
-  dA/domega, dA/dpsi or dA/dw. Only the content block disagrees with a
-  difference (|fd|/|used| about 1.25; omega through the moments 3.15e14
-  against 1.38e14). The inner edge reads w/v 27 to 42 against the limit of
-  5 (N_D down to -1.07e19), and Newton contracts at 0.23 to 0.25 per step,
-  15 to 26 steps. A diagnostic that takes the derivatives wherever d != 0
-  brings the content block to 1e-9 of |r0| and the stages to 4 to 6 steps,
-  but differentiating a negative density is not the fix: what a negative
-  extension should be is the open design. The user has not yet started
-  this; the report (Snapshot.density_sign_changes) is what is built.
-
-================================================================================
 Single precision: a mirror session's warm resolve is 6e-6 from the cold solve
 Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-6).
 ================================================================================
@@ -408,15 +401,15 @@ Raised 2026-11-30, on manta/route-a (MEASUREMENTS.md M-597).
   2026-11-25; route A is built and measured in double only). The library
   compiles in single. What route A owes there, with the same cases and the
   same bounds as double:
-  - ContentSourceTests (all seven cases): MFEM-free and in double, so they
+  - ContentSourceTests (every case): MFEM-free and in double, so they
     should read as double does;
-  - ContentDrivenMirror (all eight cases): the contents reproduced at
+  - ContentDrivenMirror (every case): the contents reproduced at
     defaultAccuracyTarget, quadratic by requireQuadratic(), which in single
     counts steps against the held solve's wherever the tail lands on the
     format's floor (M-587); the step's pieces against their ladders, whose
     spreads carry the residual's float noise over their steps; the
     linearised tangent;
-  - BandEdgeTests' aTemperatureOrOmegaVanishesAtItsOwnOrder;
+  - BandTableTests;
   - RunSession's content cases, ContentResponse and PythonResponse (G' dp
     against the differenced resolves at MEQ's 5e-7, and the module against
     the C++ call to the bit), and PythonSession's content case;
@@ -582,7 +575,7 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     functionals, psi_inner and psi_bnd at their points. Not built.
   - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
     unfixed; HELD by the user's status review). GF1, k = 3, midplane gauge,
-    12 lines at 33 nodes (manta/session's BandEdgeSweep ladder, the snapshot
+    12 lines at 33 nodes (GF1Mirror's resolution ladder, the snapshot
     timed apart from the solve, under concurrent load):
       mesh            elements   extraction   samples n per line   modes m
       PlasmaSize 0.1  1163       103 s        3.8k to 4.6k         128
@@ -1103,7 +1096,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     meq::test::session::deliveredOf(), recordGap(), judgeAgainstDouble()
     and accuracyTarget() in tests/convergence/SessionCases.hpp; the
     rectangle, the mirror's four variants, MC-3's content (RunSession) and
-    GF1 (BandEdgeSweep) judged against double; double's records in
+    GF1 (GF1Mirror) judged against double; double's records in
     tests/data/session/*.txt, written by the double build's own cases under
     MEQ_SESSION_WRITE_REFERENCE (tests/data/session/README);
     theRectanglesStateAgainstDouble, disabled, the state block by block
@@ -1115,7 +1108,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     - run RunSession's aChangedTableResolvesWarmToTheColdSolve,
       mirror/aChangedTableResolvesWarmToTheColdSolve and
       mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, and
-      BandEdgeSweep's gf1ResolvesWarmInTheMidplaneGauge, in both builds,
+      GF1Mirror's gf1ResolvesWarmInTheMidplaneGauge, in both builds,
       plain and under MEQ_SESSION_COMPENSATE; double must read its own
       round-off, single as measured or better;
     - recompile first: the instrument's final form and accuracyTarget()'s
@@ -1138,7 +1131,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     aWarmAdaptiveCycleConvergesOnTheNewtonRung crawls on (14 warm Newton
     steps against 9 cold) -- both red off too, by other failures. TO MERGE
     IT, in both builds: merge main (the accuracy target); run the whole
-    single suite with the default on (MirrorGeometry, BandEdgeSweep and
+    single suite with the default on (MirrorGeometry, GF1Mirror and
     CutRouteParity's device arms were not run on) and DriverAcceptance and
     the shipped examples through meq; time the solve phase at load under
     16; and reach the untested paths -- the dropped default where MFEM
@@ -1228,9 +1221,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   - GF1 IS ABOVE 5e-7 IN SINGLE (M-570), where M-482 has the shipped mirrors
     at it: at k = 2, PlasmaSize 0.1, three species at GF1's pressure,
     single's psi_inner is 6.5e-6 from double's, psi_bnd 3.7e-6, B_Z 1.05e-5
-    and the true-midplane carbon density 5.4e-5. BandEdgeSweep, which reads
-    the band's family, meets its bound in single at every alpha (carbon's
-    tube content moves 1.6e-7 at the smallest). Unmeasured: whether
+    and the true-midplane carbon density 5.4e-5. Unmeasured: whether
     CompensatedResidual moves the solve's own gap.
   - WHERE MEQ STILL PROMOTES TO DOUBLE, to replace with compensated real_t
     once the switch lands (a pure-single pathway): SourceIntegrator's F and
@@ -3263,16 +3254,18 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
     host element loop, and the columns' face loops are serial;
-  * TAU_K, PARKED ON feature/tau-k (2026-11-26, the user: it is not on the
-    coupled run's path -- with the band-edge extension's default j = k >= 2
-    c vanishes at the labels and the face-point law has no step there; tau_K
-    matters for k = 1, for j <= 1 edges and for profiles that do not vanish
-    at the edge). REVISIT ONLY ONCE THE SOURCES GIVE c's DERIVATIVES
-    DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the R and z slopes of
-    dF/dpsi from the source rather than differenced at each cut-rule point,
-    which is where the cut rule's border assembly spends its time; the exact
-    d2F/dpsi dp for the following tau's face term (manta/shape-derivative)
-    is the first piece of that. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where
+  * TAU_K, PARKED ON feature/tau-k (2026-11-26, the user: it matters for
+    k = 1, for j <= 1 edges and for profiles that do not vanish at the
+    edge). A mirror's band is now the whole plasma (MIRROR-BAND-PLAN.md
+    MB-0), so the coupled run's F jumps at the labels, j = 0, and c steps
+    there: MB-1 measured what that costs (the slots on the label lines
+    fall by 1.6 to 3.5 a halving of h whatever k, MIRROR-BAND-PLAN.md
+    MB-1), and MB-2 grades the mesh for it. REVISIT ONLY ONCE THE SOURCES
+    GIVE c's DERIVATIVES DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the
+    R and z slopes of dF/dpsi from the source rather than differenced at
+    each cut-rule point, which is where the cut rule's border assembly
+    spends its time; the exact d2F/dpsi dp for the following tau's face
+    term (manta/shape-derivative) is the first piece of that. AT j = 0 THE FOLLOWING TAU STEPS AT A LABEL (M-563): where
     c does not vanish there and the following branch holds, tau steps as a
     face point crosses it, so the residual steps in the state and the labels.
     DECIDED (the user, 2026-11-22): each element's tau reads

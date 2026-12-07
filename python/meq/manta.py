@@ -20,7 +20,8 @@ inputs (Pi, section 4.7):
   quasineutral content ``sum_i Z_i N_i``. A node where a content is not
   positive is refused, never clamped.
 
-``x = ( psi_n - alpha )/( 1 - 2 alpha )`` (DM1). The lines MEQ serves are at
+``x = psi_n`` (DM1): the band is the whole plasma, from the electrode's label,
+x = 0, to the limiter's, x = 1 (MIRROR-BAND-PLAN.md MB-0). The lines MEQ serves are at
 MaNTA's faces and its basis nodes, frozen for the session at the first solve,
 so the geometry is read at those points exactly; any other point is refused
 by name. MaNTA's output points (``[configuration] OutputPoints``, where its
@@ -28,12 +29,10 @@ NetCDF output and restart file read every slot) are frozen beside them for
 their values only: an output point that is no physics line has no response,
 and an ``applyResponse`` asked there is refused by name.
 
-Each density beyond the band is MEQ's own unknown N_s extended from the band
-edge to the label by the linear vanishing map, which goes negative for an edge
-falling steeply into the band, ``w > ( p + 1 ) v`` at C^1. A sign change is
-REPORTED, NOT REFUSED: MEQ warns on stderr, and ``Answer.density_sign_changes``
-(``Snapshot.density_sign_changes``) lists each species and side where it
-happens, empty where none does.
+Each density is MEQ's own unknown N_s on the band, read there and nowhere
+else; an iterate whose density is not positive somewhere on it is refused,
+never read. F, the densities and the pressure jump to zero at each label
+wherever MaNTA's boundary values are not zero.
 
 ``MirrorCoupling`` is the model without MaNTA: what a test drives directly.
 ``model( ... )`` wraps it in a ``manta.EquilibriumModel`` subclass, importing
@@ -48,9 +47,6 @@ import tomllib
 import numpy
 
 from ._meq import BandTable, Session, SolveError, Table, content_moments
-
-#: meq::mirrorBandEdgeDefault (src/meq/MirrorGeometry.hpp).
-BAND_EDGE_DEFAULT = 0.08
 
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
@@ -167,7 +163,7 @@ class MirrorCoupling:
     * ``Charges`` -- {ion: Z};
     * ``ContentScale``, ``EnergyScale`` (J), ``MomentumScale``: MaNTA's units
       into MEQ's SI, 1 by default;
-    * ``MirrorBandEdge`` (alpha, MEQ's default), ``PolynomialDegree`` (MEQ's,
+    * ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
@@ -207,8 +203,10 @@ class MirrorCoupling:
             self.meq_config = tomllib.load(f)
         self.base_dir = os.path.dirname(os.path.abspath(path))
         output = self.meq_config.setdefault("output", {})
-        self.alpha = float(get("MirrorBandEdge", output.get("MirrorBandEdge", BAND_EDGE_DEFAULT)))
-        output["MirrorBandEdge"] = self.alpha
+        if get("MirrorBandEdge", output.get("MirrorBandEdge")) is not None:
+            raise ValueError("meq.manta: MirrorBandEdge is not a key: the band is the whole plasma, x = psi_n "
+                             "from 0 at the electrode's label to 1 at the limiter's (MIRROR-BAND-PLAN.md MB-0). "
+                             "Delete it, and run MaNTA's grid across the whole band")
         nodes = get("MirrorNodeCount", output.get("MirrorNodeCount"))
         if nodes is None:
             raise ValueError("meq.manta: the nodes per line are fixed for the run, so MirrorNodeCount is stated, "
@@ -242,7 +240,7 @@ class MirrorCoupling:
         if abs(self.faces[0]) > 1e-12 or abs(self.faces[-1] - 1.0) > 1e-12:
             raise ValueError("meq.manta: the faces run from x = 0 to x = 1")
         self.knots = self.psi_n(self.faces)
-        self.knots[0], self.knots[-1] = self.alpha, 1.0 - self.alpha
+        self.knots[0], self.knots[-1] = 0.0, 1.0
         self.superconvergent = bool(superconvergent)
         self.stated_degree = transport_degree
         self.output_count = int(output_points)
@@ -256,8 +254,8 @@ class MirrorCoupling:
 
     # ---- the label ------------------------------------------------------
     def psi_n(self, x):
-        """DM1: psi_n = alpha + ( 1 - 2 alpha ) x."""
-        return self.alpha + (1.0 - 2.0 * self.alpha) * numpy.asarray(x, dtype=float)
+        """DM1: psi_n = x, the band being the whole plasma."""
+        return numpy.array(x, dtype=float)
 
     # ---- Pi: MaNTA's state to MEQ's inputs --------------------------------
     def moments(self, values, points, weights):
@@ -309,10 +307,10 @@ class MirrorCoupling:
         """The fallback: contents and L per unit x as BandTables of values
         and psi_n-slopes at the faces (MEQ's units), their moments by
         meq.content_moments; the temperatures as given."""
-        species = {name: {"maxwellians": [{"content": content_moments(contents[name], self.alpha),
+        species = {name: {"maxwellians": [{"content": content_moments(contents[name]),
                                            "temperature": ion_temperature}]} for name in self.ions}
         species[self.electron] = {"maxwellians": [{"temperature": electron_temperature}]}
-        return species, content_moments(momentum, self.alpha)
+        return species, content_moments(momentum)
 
     def direction(self, states, dp, points, weights):
         """Pi' dp: MaNTA's direction ``dp`` (a GlobalState shaped as
@@ -396,7 +394,6 @@ class MirrorCoupling:
         self.lines_x = lines
         self.output_x = self.output_points_for(lines)
         psi = self.psi_n(lines)
-        psi[0], psi[-1] = self.alpha, 1.0 - self.alpha
         # The temperatures MaNTA hands at each solve replace the file's
         # tables slot by slot, so the file's are handed over as tables in J
         # at the start, each TemperatureScale taken into its table: a scale
@@ -438,11 +435,10 @@ class MirrorCoupling:
         inputs() reads it back). MaNTA's other columns as ``states`` has
         them."""
         index = self.line_index(points)
-        scale = 1.0 - 2.0 * self.alpha
         delivered = snapshot.delivered_contents
         temperature = snapshot.delivered_temperatures
         out = numpy.array(states["Variable"], dtype=float)
-        contents = {name: scale * numpy.asarray(delivered[name])[index] for name in self.ions}
+        contents = {name: numpy.asarray(delivered[name])[index] for name in self.ions}
         for name in self.ions:
             out[:, self.columns[name]] = contents[name] / self.content_scale
         out[:, self.ion_energy] = 1.5 * sum(numpy.asarray(temperature[name])[index] * contents[name]
@@ -450,7 +446,7 @@ class MirrorCoupling:
         out[:, self.electron_energy] = (1.5 * numpy.asarray(temperature[self.electron])[index]
                                         * sum(self.charges[name] * contents[name] for name in self.ions)
                                         / self.energy_scale)
-        out[:, self.momentum] = scale * numpy.asarray(snapshot.delivered_angular_momentum)[index] / self.momentum_scale
+        out[:, self.momentum] = numpy.asarray(snapshot.delivered_angular_momentum)[index] / self.momentum_scale
         return out
 
     def continue_to(self, states, points, weights):
@@ -590,10 +586,6 @@ class Answer:
         self.momentum = momentum
         self.slots = coupling.table(_per_line(coupling, snapshot, snapshot.lines(), snapshot.content_lines))
         self.columns = self.slots
-        #: Route A's densities that go negative beyond the band at this
-        #: state (Snapshot.density_sign_changes): empty where none does. A
-        #: report, not a refusal: the solve stands, and MEQ warns on stderr.
-        self.density_sign_changes = snapshot.density_sign_changes
         if coupling.output_x.size:
             output = coupling.table(_per_line(coupling, snapshot, snapshot.lines(output=True),
                                               snapshot.output_content_lines))
@@ -608,7 +600,7 @@ class Answer:
 def _per_line(coupling, snapshot, lines, content):
     """The slots by name from the snapshot's lines and route A's outputs on
     them (Snapshot.lines() and its content lines)."""
-    dpsi_dx = (1.0 - 2.0 * coupling.alpha) * (snapshot.psi_boundary - snapshot.psi_inner)
+    dpsi_dx = snapshot.psi_boundary - snapshot.psi_inner
     return {"psi": lines["psi"], "dpsi_dx": numpy.full(lines["psi"].shape, dpsi_dx),
             "Vprime": lines["V_prime"], "R_mid": lines["R_mid"], "B_mid": lines["B_midplane"],
             "dR_mid_dx": lines["dR_mid_dpsi"] * dpsi_dx,

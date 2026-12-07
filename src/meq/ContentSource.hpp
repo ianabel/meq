@@ -50,10 +50,11 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "BandEdge.hpp"
+#include "BandTable.hpp"
 #include "Profiles.hpp"
 #include "RotatingSource.hpp"
 #include "Source.hpp"
@@ -95,21 +96,20 @@ namespace meq
 
 	/**
 	 * THE FACE-KNOT HERMITE BASIS (the user's Q2, 2026-11-29): one Hermite
-	 * cubic interval per MaNTA cell, the knots MaNTA's cell faces mapped to
-	 * psi_N = alpha + ( 1 - 2 alpha ) x, so the first knot is alpha and the
-	 * last 1 - alpha. Two functions a knot, in BandProfile's layout: entry 2i
-	 * the VALUE function of knot i (one there, zero at every other knot, zero
-	 * slope at every knot), entry 2i + 1 its SLOPE function (zero at every
-	 * knot, unit psi_N-slope at knot i and zero slope at the others).
+	 * cubic interval per MaNTA cell, the knots MaNTA's cell faces in psi_N,
+	 * which is MaNTA's x: the band is the whole plasma, so the first knot is
+	 * 0, the inner label, and the last 1, the outer (MIRROR-BAND-PLAN.md
+	 * MB-0). Two functions a knot, in BandProfile's layout: entry 2i the VALUE
+	 * function of knot i (one there, zero at every other knot, zero slope at
+	 * every knot), entry 2i + 1 its SLOPE function (zero at every knot, unit
+	 * psi_N-slope at knot i and zero slope at the others).
 	 *
 	 * WHAT MaNTA COMPUTES AGAINST: b_j = int l_j Ntilde dx over its domain,
 	 * x in [ 0, 1 ], for each of these l_j as functions of psi_N.
 	 *
-	 * BEYOND THE BAND each function is extended to the labels by MC-3's linear
-	 * map (BandEdgeExtension), of one of two kinds: Vanishing, a density's,
-	 * and Held, the rotation's -- held, or vanishing as t^q where [source]
-	 * BandEdgeOmegaOrder gives q (BandEdgeOptions::slotOrders). On the band
-	 * both kinds are the same function.
+	 * NOTHING LIES BEYOND THE BAND: a density, omega and every other profile
+	 * built on this basis is a meq::BandSplineProfile, read at the band's
+	 * edge for a point past it, and the source is zero outside the labels.
 	 * The solver reads everything in Psi = 1 - psi_N; basisAt() takes Psi
 	 * and gives Psi-derivatives.
 	 */
@@ -117,30 +117,34 @@ namespace meq
 	{
 		public:
 			/**
-			 * @param knots  psi_N, strictly increasing, from alpha to 1 - alpha
-			 *               (to bandEdgeAbscissaTolerance), at least two.
-			 * @throws std::invalid_argument as BandEdgeExtension and
-			 *         BandProfile::check() do.
+			 * @param knots  psi_N, strictly increasing, from 0 to 1 (to
+			 *               bandEdgeAbscissaTolerance, then set to them
+			 *               exactly), at least two.
+			 * @throws std::invalid_argument as BandProfile::check() does, or
+			 *         for ends away from 0 and 1.
 			 */
-			ContentBasis( std::vector<double> knots, BandEdgeOptions const &edge );
+			explicit ContentBasis( std::vector<double> knots );
 
 			/// 2 x the knots.
 			std::size_t size() const { return 2*knotsPsiN.size(); }
 			std::vector<double> const &knots() const { return knotsPsiN; }
-			BandEdgeOptions const &edge() const { return edgeOptions; }
 
 			/**
 			 * l_k( Psi ), dl_k/dPsi and, with @a curvature, d2l_k/dPsi2 for
-			 * each entry k with a share at @a psiNormalised, the extension of
-			 * @a kind beyond the band, appended after clearing.
+			 * each entry k with a share at @a psiNormalised, appended after
+			 * clearing; a point past the band reads its edge.
 			 */
-			void basisAt( double psiNormalised, BandEdgeKind kind, std::vector<std::size_t> &index,
+			void basisAt( double psiNormalised, std::vector<std::size_t> &index,
 			              std::vector<double> &value, std::vector<double> &slope,
 			              std::vector<double> *curvature = nullptr ) const;
 
-			/// Sum_k @a entries_k l_k, extended by @a kind: a SplineProfile in
-			/// Psi on [ 0, 1 ].
-			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries, BandEdgeKind kind ) const;
+			/// Sum_k @a entries_k l_k: a BandSplineProfile in Psi on [ 0, 1 ].
+			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries ) const;
+
+			/// The least value of Sum_k @a entries_k l_k on the band, exactly
+			/// (meq::bandProfileMinimum()), and where it is, in psi_N.
+			/// @throws std::invalid_argument for a wrong count.
+			BandMinimum minimum( std::vector<double> const &entries ) const;
 
 			/**
 			 * MOMENTS OF A PROFILE ON THE BAND, int_band l_j f dpsi_N for every
@@ -148,9 +152,8 @@ namespace meq
 			 * and psi_N-slopes at the basis's own knots, exact: what MaNTA
 			 * hands for a content f per unit psi_N, in BandProfile's layout
 			 * (value[ i ] against knot i's value function, derivative[ i ]
-			 * against its slope function). Per unit x the same moments, the
-			 * content per unit x being ( 1 - 2 alpha ) times the content per
-			 * unit psi_N and dx = dpsi_N/( 1 - 2 alpha ).
+			 * against its slope function). x is psi_N, so per unit x they
+			 * are the same moments.
 			 * @throws std::invalid_argument for a profile off the knots, or
 			 *         wider than one.
 			 */
@@ -171,32 +174,23 @@ namespace meq
 			/// The band's knot intervals in Psi, ascending.
 			std::vector<std::pair<double, double>> bandIntervals() const;
 
-			/**
-			 * THE SIGN OF A DENSITY BEYOND THE BAND: Sum_k @a entries_k l_k
-			 * extended by the vanishing map, each side's lowest value and
-			 * whether it changes sign (BandEdgeExtension::signs(), inner then
-			 * outer), on the knots the source reads through profile().
-			 * @throws std::invalid_argument for a wrong count.
-			 */
-			std::vector<BandEdgeSign> densitySigns( std::vector<double> const &entries ) const;
-
 		private:
-			struct Extended
-			{
-				std::vector<Knot> knots;
-				std::shared_ptr<SplineProfile const> shape;
-				/// Each profile entry as ( basis entry, coefficient ) terms.
-				std::vector<std::vector<std::pair<std::size_t, double>>> entryMap;
-			};
-			Extended const &extended( BandEdgeKind kind ) const
-			{
-				return kind == BandEdgeKind::Vanishing ? vanishing : held;
-			}
 			std::vector<double> knotsPsiN;
-			BandEdgeOptions edgeOptions;
-			/// The density's map, for densitySigns().
-			BandEdgeExtension densityExtension;
-			Extended vanishing, held;
+			/// The knots in Psi, reversed, and the shape their entries make.
+			std::vector<Knot> knotsInPsiValue;
+			std::shared_ptr<SplineProfile const> shapeValue;
+			/// Each Psi-knot entry as ( basis entry, coefficient ) terms.
+			std::vector<std::vector<std::pair<std::size_t, double>>> entryMap;
+	};
+
+	/// A content-driven Newton iterate whose density is not positive
+	/// somewhere on the band: refused, never read (MIRROR-BAND-PLAN.md MB-0).
+	/// A line search rejects such a trial as it does any step that leaves
+	/// the source's domain.
+	class NonPositiveDensityError : public std::invalid_argument
+	{
+		public:
+			using std::invalid_argument::invalid_argument;
 	};
 
 	/// One species of a content-driven source: the configuration's.
@@ -234,10 +228,9 @@ namespace meq
 	 *     ion s, row j:   int_band l_j N_s W_s dPsi - b_sj,
 	 *     omega, row j:   int_band l_j omega Sum_t m_t N_t V_t dPsi - bL_j,
 	 *
-	 * N_e = -( 1/Z_e ) Sum_i Z_i N_i. The rows are MaNTA's band [ alpha,
-	 * 1 - alpha ] exactly, so its moments are held exactly in the Galerkin
-	 * sense on its own domain; beyond the band N_s is its basis's vanishing
-	 * extension and omega its held one.
+	 * N_e = -( 1/Z_e ) Sum_i Z_i N_i. The rows are MaNTA's band, the whole
+	 * plasma, exactly, so its moments are held exactly in the Galerkin sense
+	 * on its own domain.
 	 */
 	class ContentSystem
 	{
@@ -292,34 +285,18 @@ namespace meq
 			std::shared_ptr<SplineProfile const> prefactor( std::size_t block, std::vector<double> const &unknowns ) const;
 			std::shared_ptr<SplineProfile const> rotation( std::vector<double> const &unknowns ) const;
 
-			/// One species' density beyond the band on one side: the
-			/// species' index in the source's order, and its sign.
-			struct DensitySign
-			{
-				std::size_t species = 0;
-				BandEdgeSign sign;
-			};
-
 			/**
-			 * EVERY SPECIES' MIDPLANE DENSITY BEYOND THE BAND at @a unknowns:
-			 * each ion's N_s and the electrons' N_e = -( 1/Z_e ) Sum_i Z_i N_i,
-			 * each extended to both labels by the vanishing map, which is
-			 * linear, so N_e's extension is the ions' combined. In the
-			 * species' order, inner then outer.
-			 *
-			 * ROUTE A REPORTS A SIGN CHANGE AND DOES NOT REFUSE IT (the user's
-			 * decision, 2026-12-06): the polynomial t^p( v + ( w - p v ) u )
-			 * goes negative for a steep edge, w > ( p + 1 ) v at C^1, and
-			 * these densities are the solve's own unknowns, so a refusal
-			 * would stop a solve that converged. n_s = N_s e^A_s, so N_s's
-			 * sign is the density's.
-			 *
-			 * Not threaded: two small polynomials a species, each a map of a
-			 * few dozen knots, microseconds in all, below an OpenMP region's
-			 * own cost, and read once a solve.
-			 * @throws std::invalid_argument for a wrong count.
+			 * EVERY DENSITY POSITIVE ON THE BAND at @a unknowns, or a
+			 * NonPositiveDensityError naming the ion (@a names by species
+			 * index, if given), the least value and where: each ion's N_s
+			 * exactly (ContentBasis::minimum()), and with them the
+			 * electrons' quasineutral N_e. Called before the unknowns are
+			 * installed, so a density that is not positive is never read.
+			 * Not threaded: a few dozen cubics, microseconds, below an
+			 * OpenMP region's own cost.
 			 */
-			std::vector<DensitySign> densitySigns( std::vector<double> const &unknowns ) const;
+			void requirePositiveDensities( std::vector<double> const &unknowns,
+			                               std::vector<std::string> const &names = {} ) const;
 
 			/// The rows at @a moments (moments() long) and @a unknowns (size()).
 			struct Evaluation

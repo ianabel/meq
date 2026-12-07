@@ -690,50 +690,6 @@ under a Solov'ev source is an unknown key, not an ignored one.
        one, and not derived: 0.1 is the user's chosen default, to be
        tightened once real mirror runs show what a throat carries. Set it to
        what your problem can bear.
-   * - ``BandEdgeOrder``
-     - :math:`k`
-     - A rotating box's only, at least 0. The edge order :math:`j` of the
-       band-edge extension (:ref:`configuration-band-edge`): :math:`F \sim
-       t^j` at each label and each density :math:`\sim t^{j+1}`. Absent, the
-       polynomial degree :math:`k`, the smallest order at which the labels
-       leave :math:`\psi_h`, :math:`q_h` and :math:`\psi^*` at their design
-       rates.
-   * - ``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``, ``BandEdgeOmegaOrder``
-     - held
-     - A rotating box's only, each at least 1 where given: every ion's
-       temperature, the electrons' (the negative species'), and
-       :math:`\omega` vanish at each label as :math:`t^q`. Absent, the
-       profile is held, the default. The Mach number then goes as
-       :math:`t^{\,j_\omega - j_T/2}` at the label, so all three limits are
-       reachable; :ref:`configuration-band-edge` says which survive.
-   * - ``BandEdgeSmoothness``
-     - 1
-     - A rotating box's only: 1 or 2, the extension's join with the band at
-       its edge, :math:`C^1` or :math:`C^2`. A table is a :math:`C^1` Hermite
-       cubic at every knot, so :math:`C^2` at the band edge alone buys
-       nothing; it is there to be measured against.
-   * - ``BandEdgeIntervals``
-     - 0
-     - A rotating box's only: the Hermite intervals each side of the band the
-       extension is tabulated on. ``0`` derives it: for a density or
-       :math:`\omega`, one where the extension is a cubic, otherwise the
-       fewest equal ones that hold it within the accuracy target
-       (:ref:`configuration-accuracy`, :math:`5 \times 10^{-7}` by default)
-       of the edge data, or within ``[accuracy] BandEdgeTolerance``; for a
-       temperature's knee, intervals halved until each holds the knee within
-       that tolerance of the edge value, so the knots follow the edge's
-       slope. Given, equal intervals, which may not resolve a steep knee.
-   * - ``BandEdgeKnee``
-     - 0.5
-     - A rotating box's only, in :math:`(0, 1)`: the bound :math:`c` of a
-       held temperature's extension, which stays within :math:`(1 \mp c)\,v`
-       of its band-edge value :math:`v` whatever the edge's slope
-       (:ref:`configuration-band-edge`). The default lets the extension halve
-       or half again the edge temperature at most, so the Boltzmann exponents
-       beyond the band at most double; a smaller :math:`c` holds the
-       temperature closer to its edge value, a larger one follows a gentle
-       edge's slope further. The default was measured against 0.25 and 0.75 on
-       GF1 (``MEASUREMENTS.md`` M-632); measure your own case's.
    * - ``MidplaneGaugeKnots``
      - ``0``
      - A rotating box's only: the knots of the midplane crossing
@@ -741,16 +697,6 @@ under a Solov'ev source is an unknown key, not an ignored one.
        midplane gauge. ``0`` is 32, the measured default; given, at least 4.
        More resolve the crossing's interpolant further and cost one more
        backsolve a step each.
-   * - ``BandEdgeWarningRatio``
-     - 8e-3
-     - A rotating box's only, positive. Every rotating box solve prints each
-       species' density and :math:`|F|/R` at the band edges
-       :math:`\psi_N = \alpha` and :math:`1 - \alpha` against their peaks,
-       and warns when any exceeds this. The default is where, on GF1, the
-       extension starts to move the key results by more than MEQ's default
-       accuracy target for a final quantity, 5e-7: it was measured at that
-       target and does not follow ``[accuracy] Target``. Measure your own
-       case's.
 
 .. note::
 
@@ -1060,97 +1006,42 @@ accepted under adaptivity and ``--device`` and are not yet measured there.
 
 .. _configuration-band-edge:
 
-A mirror's band and its extension to the labels
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A mirror's band: the whole plasma
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A transport code coupled to a box mirror solves on the band
-:math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the inner
-label, with :math:`\alpha` ``[output] MirrorBandEdge``, one value both codes
-read; the box needs its source on all of :math:`[0, 1]`. From Python a profile
-can come on the band alone, as a ``meq.BandTable`` in place of a ``meq.Table``
-(the ``meq`` module's own documentation), and the run **extends it to the labels**:
-the band's knots unchanged, and beyond each edge a function of the edge's
-value and slope (and at ``BandEdgeSmoothness = 2`` its curvature) that matches
-them at the edge.
+:math:`\psi_N \in [0, 1]`, **the whole plasma**: :math:`\psi_N = 0` at the
+inner label, the electrode's field line, and :math:`\psi_N = 1` at the outer,
+the limiter's. From Python a profile can come on the band as a
+``meq.BandTable`` in place of a ``meq.Table`` (the ``meq`` module's own
+documentation); its first knot is 0 and its last 1, and the run reads it as it
+is. Nothing is invented between a band edge and a label, because there is no
+gap.
 
-* **A density vanishes at each label** as :math:`t^{j+1}`, :math:`t` the
-  fraction of the way from the label to the band edge, so :math:`F` vanishes
-  as :math:`t^j`: :math:`j` is ``BandEdgeOrder``, by default the polynomial
-  degree. The extension is the polynomial
-  :math:`t^{j+1}\,(v + (w - (j+1)v)\,u)` at :math:`C^1`, :math:`u = t - 1`,
-  :math:`w` the edge slope across the gap, so it goes negative where the
-  density falls into the band edge more steeply than :math:`w > (j+2)\,v`. A
-  density **table** whose extension would go negative is refused, naming
-  what would fix it. In a **content-driven session** (route A, where MEQ
-  solves for each species' midplane density from its content) the densities
-  are the solve's own unknowns, so the same sign change is **reported, not
-  refused**: the solve stands, a warning on stderr names the species, the
-  side, the extension's lowest value, the band edge's value and slope and
-  :math:`w/v` against :math:`j + 2`, and from Python each
-  ``Snapshot.density_sign_changes`` lists them (the ``meq`` module's own
-  documentation), empty where every extension keeps its sign. Such a state
-  has been seen to cost the Newton its quadratic convergence, or to stall it,
-  so let such a density fall less steeply into the band edge, or raise
-  ``BandEdgeOrder``.
-* **A temperature and** :math:`\omega` **are held by default**: each reaches
-  its label with zero slope and does not vanish. :math:`\omega`'s is the
-  polynomial :math:`v + P(u)`, :math:`u = t - 1`, :math:`P = w(u + u^2/2)` at
-  :math:`C^1`, :math:`w` the edge slope across the gap; its sign is a
-  direction, so it may change sign. **A temperature's is the knee**,
-
-  .. math::
-
-     T = v + c\,v \tanh\bigl(P(u)/(c\,v)\bigr), \qquad c = \texttt{BandEdgeKnee},
-
-  which matches the same edge data and stays within :math:`(1 \mp c)\,v` for
-  **any** edge slope, of either sign and any size: a steep edge, such as a
-  transport code's cold-wall temperature, is physics and is not refused.
-  Where the slope is gentle, :math:`|w| \ll c|v|`, the knee is the polynomial
-  to a relative :math:`(w/2cv)^2/3` at the label; where it is steep it turns
-  within about :math:`c|v|/|w|` of the band edge and is flat beyond. Either
-  may vanish instead, as :math:`t^{j_T}` and :math:`t^{j_\omega}`, at its own
-  order (``BandEdgeIonTemperatureOrder``, ``BandEdgeElectronTemperatureOrder``,
-  ``BandEdgeOmegaOrder``), by the density's map at that power.
-* **The density's and** :math:`\omega` **'s maps are linear, the knee is
-  not.** ``meq.BandExtension`` is the map as an operator, with ``apply``,
-  ``derivative`` -- the map's exact linearisation at a band, the map itself
-  where it is linear -- and ``transpose``, its adjoint, for a coupling that
-  carries a linearisation through it. The knee's knots follow its band's edge
-  slope, so its tabulation is piecewise constant in the band: where a change
-  of the band moves the knots the extension steps by at most twice the
-  tolerance of the edge value, and the derivative is exact everywhere else.
-
-**Which vanishing orders survive.** Each species' Boltzmann exponent is
-:math:`A_s = (m_s \omega^2 (R^2 - R_0^2)/2 - Z_s e \phi)/T_s`, and it goes as
-:math:`\omega^2/T \sim t^{\,2 j_\omega - j_T}` towards a label, the Mach
-number as :math:`t^{\,j_\omega - j_T/2}`:
-
-* :math:`2 j_\omega \ge j_T` for every temperature: the Mach number stays
-  bounded (or vanishes), :math:`A_s` is bounded, and each density goes as
-  :math:`t^{\,j+1}` as it does with the profiles held. The potential stays
-  finite as the electrons' temperature goes to zero:
-  :math:`e\phi \approx T_e \ln( \sum_i Z_i n_i / n_e )`, the electrons'
-  :math:`e\phi/T_e` bounded with the ions' exponents.
-* :math:`2 j_\omega < j_T`: the Mach number is infinite at the label.
-  Inside a surface's midplane crossing, :math:`R < R_0`, every exponent goes to
-  :math:`-\infty` and each density vanishes faster than any power of
-  :math:`t`: finite and smooth. Outside it, :math:`R > R_0`, the centrifugal
-  energy is positive and no density order holds the Boltzmann factor: a point
-  whose exponent passes ``meq::maxBoltzmannExponent``, half the log of the
-  largest double, is refused by name rather than overflowing.
+* **A density or a temperature is positive everywhere on the band**, and a
+  band table whose Hermite cubic reaches zero anywhere on it, at a knot or
+  between two, is refused, naming the least value and where it is.
+  :math:`\omega`'s sign is a direction and is free. In a **content-driven
+  session** (route A, where MEQ solves for each species' midplane density
+  from its content) the densities are the solve's own unknowns, and a state
+  whose density reaches zero on the band is refused as a Newton trial, so the
+  line search shortens the step.
+* **F jumps at each label** wherever the transport code's boundary values are
+  not zero: inside the plasma F is the profiles', outside it is zero. The
+  exact cut rule (``[discretisation] CutRule``, a box's default) integrates
+  that jump, and Newton's Jacobian carries its edge terms. The jump costs the
+  discretisation order, :math:`\psi_h` converging at
+  :math:`\min(k + 1, 1.5)` rather than :math:`k + 1`; what that costs in
+  elements at a given accuracy is measured case by case, so measure your
+  own.
+* **The transport code's grid spans the band**, so its boundary values are
+  the plasma's values at the labels. They may be small, and they may not be
+  zero.
 
 A temperature at zero where a density is not has no Maxwellian, and the
-quasineutrality root refuses it by name; where every density vanishes with it,
-as at a label, the point carries no plasma and no potential is read.
-
-**The extension is an invention, kept controllable.** Every rotating box solve
-reports, at :math:`\psi_N = \alpha` and :math:`1 - \alpha` on the solved
-midplane, each species' density and :math:`|F|/R` against its own peak
-(``band edges`` on the console, ``band_edge_*`` in the ``.nc``), and warns
-above ``BandEdgeWarningRatio``. Small ratios are a requirement on the transport
-code's boundary conditions, not something MEQ can supply. How much the answer
-moves with :math:`\alpha` is a measured multiple of these ratios on GF1; measure
-your own case's before relying on an :math:`\alpha`.
+quasineutrality root refuses it by name; where every density of an ordinary
+table vanishes with it, the point carries no plasma and no potential is read.
+A band table cannot vanish on the band.
 
 .. _configuration-anisotropy:
 
@@ -2502,15 +2393,6 @@ limiter; ``examples/limited-tokamak.toml`` and
        65, four rungs. The cap is what stops the ladder before the band
        reaches round-off: raise it, and tighten ``[accuracy] Target``, to
        go on. The start is at least 3, the cap at least the start.
-   * - ``MirrorBandEdge``
-     - ``0.08``
-     - A box's only: :math:`\alpha`, strictly inside :math:`(0, 1/2)`, the
-       band :math:`\psi_N \in [\alpha, 1 - \alpha]` the transport code
-       solves on: the lines span it, its edges are where the edge ratios are
-       read, and band tables run from :math:`\alpha` to :math:`1 - \alpha`
-       (:ref:`configuration-band-edge`). :math:`\alpha` is the transport
-       code's, which passes it; the default is the value MaNTA's coupled GF1
-       case runs, so a run that names neither agrees with it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is
@@ -2707,11 +2589,6 @@ and the counts, is what the answer then is.
      - A box's band: the band Newton stops on a step at most this, relative
        to the extent. Derived, it is never below 64 epsilon of the working
        or the data's precision; given, it is used as it stands.
-   * - ``BandEdgeTolerance``
-     - ``Target``
-     - A rotating box's band-edge extension: how closely the tabulated
-       Hermite knots hold their polynomial, which fixes the derived interval
-       count (``BandEdgeIntervals = 0``).
    * - ``QSolveTolerance``
      - ``2e-3 Target``
      - The q-driven solve (``SafetyFactorFile``): the removable residual of
@@ -2731,10 +2608,9 @@ resolution keys (``PolynomialDegree``, the mesh sizes, ``Modes``, the cut
 rule's ``VolumeDegree``, the coils' ``QuadratureOrder``, ``ToroidalKnotCount``,
 ``MidplaneGaugeKnots``, ``MirrorBandStartNodes`` and ``MirrorBandMaxNodes``);
 round-off guards, which are multiples of the working precision's epsilon;
-and modelling thresholds such as ``BandEdgeWarningRatio`` and
+and modelling thresholds such as ``ThroatWarningRatio`` and
 ``MirrorStatusTolerance``. From Python, ``Equilibrium.from_dict`` takes
-``{"accuracy": {"Target": 1e-4}}`` like any other table, and
-``meq.BandExtension(..., tolerance=)`` takes the extension's own.
+``{"accuracy": {"Target": 1e-4}}`` like any other table.
 
 .. _configuration-q-driven:
 

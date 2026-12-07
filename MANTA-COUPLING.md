@@ -208,41 +208,31 @@ What MEQ needs with $f_s$:
 * **Which species are kinetic** and which stay Boltzmann.
 * **The accessible region's bound**: each surface's throat $B_\max$.
 
-### The mirror's domain: $[\alpha, 1 - \alpha]$
+### The mirror's domain: the whole plasma, $\psi_N \in [0, 1]$
 
-*MEQ's request, and the user's decisions of 2026-11-13 (the band) and
-2026-11-21 (what crosses it).*
+*MEQ's request, and the user's decisions of 2026-11-13 (the band),
+2026-11-21 (what crosses it) and 2026-12-07 (the band is the plasma;
+`MIRROR-BAND-PLAN.md`).*
 
-A mirror case in MaNTA solves on $\psi_N \in [\alpha, 1 - \alpha]$, $\psi_N$
-affine in MaNTA's label, with one $\alpha$ both codes read: MaNTA passes it as
-`[output] MirrorBandEdge`, default 0.08 (the value MaNTA's GF1 loop runs), and MEQ reports the $\alpha$
-it used (`band_edge`). Its boundary conditions are chosen so that
-$n_s(\alpha)/n_{s,\mathrm{peak}}$ and $F(\alpha)/F_\mathrm{peak}$ are small at
-both ends; MEQ reports both on every solve and warns above
-`[source] BandEdgeWarningRatio`. MEQ serves geometry and contents on
-$[\alpha, 1 - \alpha]$ only.
+A mirror case in MaNTA solves on $\psi_N \in [0, 1]$, the whole plasma:
+$\psi_N = 0$ at the electrode's label and 1 at the limiter's, MaNTA's label
+$x = \psi_N$. There is no extension: a profile MaNTA hands over is read as it
+is on the band, and nothing is invented between a band edge and a label.
+**A density or a temperature is never negative or zero on the band**; MEQ
+refuses a band table whose Hermite cubic reaches zero anywhere on it, and a
+content-driven state whose density does. MaNTA's boundary values are
+therefore the plasma's values at the labels: they may be small and may not be
+zero, and $F$, the densities and the pressure **jump at the labels**, $F = 0$
+outside. The exact cut rule integrates the jump, and MEQ grades its mesh
+toward the labels to recover what the jump costs in accuracy
+(`MIRROR-BAND-PLAN.md` MB-1, MB-2).
 
-**MEQ extends each quantity from the band's edges to the labels by one map**
-(`meq::BandEdgeExtension`, `meq.BandExtension`; `PYTHON-PLAN.md`, *The edge*):
-the identity on the band, and outside it a function of the edge's value and
-slope. Each density vanishes at its label as $t^{j+1}$, so $F$ does as $t^j$,
-$j$ by default MEQ's polynomial degree; each temperature and the rotation are
-held, flat at the label, the rotation by a polynomial in the edge data and a
-temperature by the knee, $v + c v \tanh(P/cv)$, which stays within
-$(1 \mp c) v$ for any edge slope (`[source] BandEdgeKnee`). The map acts per
-component of a per-surface block, so every quantity MaNTA hands over takes it
-unchanged: per species the parameter profiles of its analytic Maxwellians
-(density, temperature, rotation drift), the numerical part $f_s$, vanishing
-like the density it carries, and the potential $\phi(l)$ along each line,
-held. MEQ's source reads the Maxwellians' profiles today; $f_s$ and $\phi$
-have the map's slots and no source's yet.
-
-**The map's derivative is exact**: the density's and the rotation's maps are
-linear, and the knee's derivative and its transpose are its exact
-linearisation at the band in force (`BandExtension.derivative()`,
-`BandExtension.transpose()`), so the field model's derivative with respect to
-MaNTA's state is exact through it. The loose loop and the tight coupling use the
-same map: the loop hands over `meq.BandTable`s and MEQ extends them.
+Every quantity MaNTA hands over is a per-surface block on the band: per
+species the parameter profiles of its analytic Maxwellians (density,
+temperature, rotation drift) and the numerical part $f_s$. MEQ's source reads
+the Maxwellians' profiles today; $f_s$ has a slot and no source yet. MEQ
+serves geometry and contents on the whole band, the label lines included
+(`MIRROR-BAND-PLAN.md` MB-3).
 
 ---
 

@@ -353,6 +353,12 @@ namespace
  *   - the same bits from this state at every thread count (M-614).
  *
  * On the default sigma axis, two domains split at the midplane, from the rays.
+ *
+ * M-580 measured these on psi_N in [ 0.08, 0.92 ]. The band is now the whole
+ * plasma (MIRROR-BAND-PLAN.md MB-0), and from label to label the nodes read
+ * 3.9e-7 m from psi~'s contours and the psi ladder's 17 against 33 nodes
+ * 9.3e-7 m against its 3e-7 floor: RED until MB-3 serves the whole band at
+ * the solve's own error.
  */
 BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 {
@@ -374,7 +380,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 	double gap = 0.0;
 	for ( double g : b.normalGap )
 		gap = std::max( gap, std::abs( g ) );
-	BOOST_TEST( gap <= 3.0e-7 );
+	BOOST_TEST( gap <= 3.0e-7, "the band's nodes lie up to " << gap << " m from psi~'s contours: on the whole "
+	                            "plasma, label to label, the band is not yet within HDG's error of the solve "
+	                            "(MIRROR-BAND-PLAN.md MB-3)" );
 
 	// THE SAME BITS AT EVERY THREAD COUNT (MEASUREMENTS.md M-614): the
 	// band from this state at OpenMP 1, 2 and 8 threads, and with the LU's
@@ -427,7 +435,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 				BOOST_TEST( apart <= previous/10.0 );
 			previous = apart;
 		}
-		BOOST_TEST( previous <= floor );
+		BOOST_TEST( previous <= floor, "the band's finest rung is " << previous << " m from the reference "
+		                                "against a floor of " << floor << " m: on the whole plasma, label to "
+		                                "label, its expansion has not converged there (MIRROR-BAND-PLAN.md MB-3)" );
 	};
 	ladder( { { 33, 9 }, { 33, 13 }, { 33, 17 }, { 33, 25 } }, 1.0e-7 );
 	ladder( { { 9, 25 }, { 13, 25 }, { 17, 25 }, { 33, 25 } }, 3.0e-7 );
@@ -1243,8 +1253,8 @@ BOOST_AUTO_TEST_CASE( printBandProfile, *boost::unit_test::disabled() )
 	}
 }
 
-/// GF1's band at alpha = 102/1024, where BandEdgeSweep's control failed on
-/// its first rung from the rays: the start, and each rung's Newton.
+/// GF1's sub-band at alpha = 82/1024 to 123/1024, whose first rung from the
+/// rays fails at 102/1024: the start, and each rung's Newton.
 BOOST_AUTO_TEST_CASE( printGf1AtAlpha, *boost::unit_test::disabled() )
 {
 	auto run = solved( gf1 );

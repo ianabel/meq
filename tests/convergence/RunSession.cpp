@@ -466,11 +466,10 @@ namespace
 		return out;
 	}
 
-	/// A transport code's labels in psi_n: MaNTA's x in [ 0, 1 ], affine onto
-	/// [ alpha, 1 - alpha ] (DM1) as alpha + ( 1 - 2 alpha ) x, the band's ends
-	/// reached to bandEdgeAbscissaTolerance -- four cells' faces and two Gauss
-	/// points in each, both band ends among them.
-	std::vector<double> transportLabels( double alpha )
+	/// A transport code's labels in psi_n: MaNTA's x in [ 0, 1 ], the whole
+	/// plasma (MIRROR-BAND-PLAN.md MB-0) -- four cells' faces and two Gauss
+	/// points in each, both labels among them.
+	std::vector<double> transportLabels()
 	{
 		std::vector<double> x;
 		double const g = 0.5/std::sqrt( 3.0 );
@@ -481,10 +480,7 @@ namespace
 			x.push_back( 0.25*( cell + 0.5 + g ) );
 		}
 		x.push_back( 1.0 );
-		std::vector<double> out;
-		for ( double const v : x )
-			out.push_back( alpha + ( 1.0 - 2.0*alpha )*v );
-		return out;
+		return x;
 	}
 }
 
@@ -651,7 +647,7 @@ BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines )
 	using Clock = std::chrono::steady_clock;
 	int const takes = 3;
 	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
-	options.mirrorDecisions.lines = transportLabels( meq::mirrorBandEdgeDefault );
+	options.mirrorDecisions.lines = transportLabels();
 	auto run = solvedMirror( options );
 	run->snapshot();   // the first state decides, and is not timed
 	double seconds = 0.0;
@@ -692,11 +688,15 @@ BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried
 	BOOST_TEST( again->midplaneGaugeCrossings == held->midplaneGaugeCrossings );
 	BOOST_TEST( again->state == held->state );
 
-	// A run's decisions off its band, or off a box, are prepare()'s refusal.
-	meq::RunOptions off = mirrorOptions( mirrorText( 2, true ) );
-	off.mirrorDecisions.lines = { 0.01, 0.5 };
-	meq::Run offBand( off );
-	BOOST_TEST( offBand.prepare() == meq::ConfigurationError );
+	// A run's decisions off its band, the whole plasma [ 0, 1 ], or off a
+	// box, are prepare()'s refusal.
+	for ( std::vector<double> const &lines : { std::vector<double>{ -0.01, 0.5 }, std::vector<double>{ 0.5, 1.01 } } )
+	{
+		meq::RunOptions off = mirrorOptions( mirrorText( 2, true ) );
+		off.mirrorDecisions.lines = lines;
+		meq::Run offBand( off );
+		BOOST_TEST( offBand.prepare() == meq::ConfigurationError, "lines " << lines.front() << ", " << lines.back() );
+	}
 	meq::RunOptions tokamak;
 	tokamak.configPath = rotating;
 	tokamak.mirrorDecisions.lines = { 0.1, 0.5 };
@@ -705,10 +705,9 @@ BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried
 }
 
 /*
- * THE CONTENT CROSSES THE BAND BY THE RUN'S OWN MAP, AND WITH f_s = 0 IT IS
- * THE BAND TABLES ROUTE (DM3, MC-3's session half): MaNTA's profiles on
- * psi_N in [ alpha, 1 - alpha ] alone, extended by resolve() to the labels,
- * reach the same state as a fresh run handed the same band tables, to MEQ's
+ * THE CONTENT CROSSES THE BAND AS IT IS, AND WITH f_s = 0 IT IS THE BAND
+ * TABLES ROUTE (DM3, MC-3's session half): MaNTA's profiles on the whole
+ * plasma, psi_N in [ 0, 1 ], through resolve() reach the same state as a fresh run handed the same band tables, to MEQ's
  * 5e-7; each species one analytic Maxwellian -- density, temperature, the
  * rotation -- and an empty numerical part resolve to the same bits as the same
  * profiles handed in as band tables; what MEQ's source does not read yet is
@@ -739,7 +738,7 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
 	BOOST_TEST( gap < 5.0e-7, "a resolve's band tables reach a state " << gap << " of the state's max "
 		"from a cold run handed the same band tables" );
 	BOOST_TEST( tables->snapshot()->inputFingerprint == cold->snapshot()->inputFingerprint,
-		"the resolve's extended tables are not the cold run's" );
+		"the resolve's band tables are not the cold run's" );
 
 	// The same profiles as the content.
 	auto content = solvedMirror( reproducible( mirrorOptions( text ) ) );
@@ -818,10 +817,6 @@ namespace
 	std::printf( "\n  a content-driven session: the first resolve took %d Newton steps\n", first->newtonIterations );
 	BOOST_TEST( !first->contentUnknowns.empty() );
 	BOOST_TEST( first->contentLines.size() == first->mirror->lines.size() );
-	// A gentle edge: every density's extension beyond the band keeps its sign.
-	for ( auto const &change : first->densitySignChanges )
-		BOOST_ERROR( "species \"" << change.species << "\"'s density changes sign beyond the "
-		             << ( change.sign.side == 0 ? "inner" : "outer" ) << " band edge, reaching " << change.sign.minimum );
 
 	// Unchanged: no step, the same bits.
 	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved );
@@ -850,8 +845,7 @@ namespace
 	noMomentum.angularMomentum = {};
 	refused( noMomentum, "a content without the angular momentum" );
 	meq::SessionInput rotating = routeAInput( 1.0 );
-	rotating.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.0, meq::mirrorBandEdgeDefault,
-	                                                                           17 );
+	rotating.species[ "deuterium" ].maxwellians.front().rotation = mirrorBand( "Omega", 1.0, 17 );
 	refused( rotating, "a rotation beside a content" );
 	meq::SessionInput electrons = routeAInput( 1.0 );
 	electrons.species[ "electron" ].maxwellians.front().content =
@@ -859,35 +853,17 @@ namespace
 	refused( electrons, "a content of the electrons" );
 
 	/*
-	 * A CONTENT FALLING STEEPLY INTO THE OUTER BAND EDGE (routeAInput()'s
-	 * outerEdgeRatio): the densities' linear extension goes negative
-	 * beyond it, and route A REPORTS that and does not refuse it -- the
-	 * solve stands, and the snapshot names each species and side.
+	 * A CONTENT FALLING STEEPLY INTO THE OUTER LABEL (routeAInput()'s
+	 * outerEdgeRatio), positive on the whole band: it solves, and its
+	 * Newton is quadratic to the end, no linear tail
+	 * (MIRROR-BAND-PLAN.md MB-0; tests/convergence/ContentDrivenMirror.cpp
+	 * asserts the tail's order on both edges).
 	 */
 	if ( fixedTau )
 		return;
-	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17, meq::mirrorBandEdgeDefault, 12.0 ) ) == meq::Solved,
-	                    "a steep edge solves" );
+	BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17, 12.0 ) ) == meq::Solved, "a steep edge solves" );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const steep = run->snapshot();
-	std::printf( "  a steep outer edge: %d Newton steps, %zu sign changes reported\n", steep->newtonIterations,
-	             steep->densitySignChanges.size() );
-	bool deuteriumReported = false, electronsReported = false;
-	for ( auto const &change : steep->densitySignChanges )
-	{
-		meq::BandEdgeSign const &sign = change.sign;
-		std::printf( "    %s, %s side: minimum %.6e from the edge's %.6e, w/v = %.4g against p + 1 = %d\n",
-		             change.species.c_str(), sign.side == 0 ? "inner" : "outer", sign.minimum, sign.value,
-		             sign.slopeAcross/sign.value, sign.power + 1 );
-		BOOST_TEST( sign.side == 1, change.species );
-		BOOST_TEST( sign.changesSign );
-		BOOST_TEST( sign.minimum < 0.0 );
-		BOOST_TEST( sign.value > 0.0 );
-		BOOST_TEST( sign.slopeAcross > ( sign.power + 1.0 )*sign.value, change.species );
-		deuteriumReported = deuteriumReported || change.species == "deuterium";
-		electronsReported = electronsReported || change.species == "electron";
-	}
-	BOOST_TEST( deuteriumReported );
-	BOOST_TEST( electronsReported );
+	std::printf( "  a steep outer edge: %d Newton steps\n", steep->newtonIterations );
 	}
 }
 
@@ -924,7 +900,6 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
  */
 BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 {
-	double const alpha = meq::mirrorBandEdgeDefault;
 	// T_D as the session holds it: routeAInput()'s band, the Hermite cubic
 	// through its 17 knots' values and slopes, in psi_N.
 	meq::BandProfile const tBand = routeAInput( 1.0 ).species.at( "deuterium" ).maxwellians.front().temperature;
@@ -933,7 +908,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		tKnots.push_back( { tBand.x[ i ], tBand.value[ i ], tBand.derivative[ i ] } );
 	meq::SplineProfile const temperatureInPsiN( tKnots );
 	double const mass = 3.3435837768e-27;
-	meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06, alpha, 17 );
+	meq::BandProfile const content = mirrorBand( "species.electron.Density", 0.06, 17 );
 	std::vector<meq::Knot> contentKnots;
 	for ( std::size_t i = 0; i < content.size(); ++i )
 		contentKnots.push_back( { content.x[ i ], content.value[ i ], content.derivative[ i ] } );
@@ -945,7 +920,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		for ( double size : sizes )
 		{
 			meq::RunOptions options = mirrorOptionsAt( mirrorTextAt( k, true, size ), size );
-			options.mirrorDecisions.lines = transportLabels( alpha );
+			options.mirrorDecisions.lines = transportLabels();
 			auto run = solvedMirror( options );
 			BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0 ) ) == meq::Solved, "k = " << k << ", PlasmaSize "
 			                    << size );
@@ -1010,7 +985,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 {
 	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
-	std::vector<double> const labels = transportLabels( meq::mirrorBandEdgeDefault );
+	std::vector<double> const labels = transportLabels();
 	options.mirrorDecisions.lines = labels;
 	auto run = solvedMirror( options );
 

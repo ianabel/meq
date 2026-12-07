@@ -34,7 +34,7 @@ add_compile_definitions(
 # Each entry is the base name of a file in unit/, and by convention tests the
 # unit of the same name: ConfigTests.cpp tests src/meq/Config.cpp.
 set(MEQ_UNIT_TESTS
-	BandEdgeTests
+	BandTableTests
 	BoundaryShapeTests
 	CoilsTests
 	ConductorFieldTests
@@ -1106,29 +1106,28 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
-# PY-6: MEQ's band-edge extension on GF1 (tools/geq-benchmark/cases/gf1),
-# through meq::Run as the Python module runs it: a sweep of alpha against the
-# case's own tables on [ 0, 1 ], the key results moving by a measured
-# multiple of the edge ratios. Its own mesh, made by meq-run, so it is
-# compiled where the wrapper is built; python3 with gmsh at test time.
+# GF1Mirror: GF1 (tools/geq-benchmark/cases/gf1) through meq::Run, a
+# session's warm resolve in the midplane gauge, and instruments run by name.
+# Its own mesh, made by meq-run, so it is compiled where the wrapper is
+# built; python3 with gmsh at test time.
 if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
-		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/BandEdgeSweep.cpp")
-	add_executable(BandEdgeSweep "convergence/BandEdgeSweep.cpp")
-	target_include_directories(BandEdgeSweep PRIVATE
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/GF1Mirror.cpp")
+	add_executable(GF1Mirror "convergence/GF1Mirror.cpp")
+	target_include_directories(GF1Mirror PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}")
-	target_link_libraries(BandEdgeSweep PRIVATE
+	target_link_libraries(GF1Mirror PRIVATE
 		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
-	target_compile_definitions(BandEdgeSweep PRIVATE
+	target_compile_definitions(GF1Mirror PRIVATE
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
-	add_test(NAME BandEdgeSweep COMMAND BandEdgeSweep)
-	set_tests_properties(BandEdgeSweep PROPERTIES
+	add_test(NAME GF1Mirror COMMAND GF1Mirror)
+	set_tests_properties(GF1Mirror PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
 # MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
 # band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
-# on meq-run's meshes, as BandEdgeSweep makes GF1's.
+# on meq-run's meshes.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorInverseBand.cpp")
 	add_executable(MirrorInverseBand "convergence/MirrorInverseBand.cpp")
@@ -1398,8 +1397,8 @@ endif()
 
 # ---------------------------------------------------------------------------
 # PythonDriverParity, PythonProfiles, PythonResolve, PythonResults,
-# PythonBandEdge and PythonSession -- the Python module (PY-1 to PY-4, PY-6's
-# extension, and MC-4's session)
+# PythonBandTable and PythonSession -- the Python module (PY-1 to PY-4, PY-6's
+# band tables, and MC-4's session)
 # ---------------------------------------------------------------------------
 #
 # pytest under the interpreter the module was built for, with this build's
@@ -1421,15 +1420,15 @@ if(TARGET _meq)
 	add_test(NAME PythonResults
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_results.py")
-	# PythonBandEdge: a mirror's band tables and MEQ's extension (PY-6).
-	add_test(NAME PythonBandEdge
+	# PythonBandTable: a mirror's band tables on the whole plasma (PY-6, MB-0).
+	add_test(NAME PythonBandTable
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
-			"${CMAKE_SOURCE_DIR}/tests/python/test_band_edge.py")
+			"${CMAKE_SOURCE_DIR}/tests/python/test_band_table.py")
 	# PythonSession: meq.Session, one live run re-solved in memory (MC-4).
 	add_test(NAME PythonSession
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandEdge PythonSession PROPERTIES
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandTable PythonSession PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 	# PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
 	# content-driven session (MC-8, MEQ's half). Its registration case runs

@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/RotatingSource.hpp"
 #include "meq/Source.hpp"
 
@@ -739,8 +739,8 @@ BOOST_AUTO_TEST_CASE( dFdPsiAgreesWithACentralDifferenceForThreeSpecies )
 	}
 }
 
-/// EVERY DENSITY ZERO AT ONCE, as at a label where a profile set vanishes --
-/// the box's precondition, and meq::BandEdgeExtension's densities. Three
+/// EVERY DENSITY ZERO AT ONCE, as at a label where a user's profile set
+/// vanishes -- the box's precondition. Three
 /// species, the general closure, each density c_s psi^q g_s( psi ): at psi = 0
 /// (97) is 0 = 0, and the closure takes its limit, the root of the leading
 /// coefficients, up to their common sign. F and dF/dpsi there are finite and
@@ -2095,37 +2095,26 @@ BOOST_AUTO_TEST_CASE( theCrossingEntryPointsRefuseWhereTheyMeanNothing )
 	BOOST_TEST( !mhd.crossingDerivatives( 1.0, 0.0, 0.5, dFdW, dFdWPrime ) );
 }
 
-/// THE SAME ON THE TABLES THE BAND-EDGE EXTENSION WRITES, which the solve
-/// reads: three species' densities extended at the default j = 2 (each ~ t^3
-/// at its label), temperatures and omega held, as Hermite tables in psi_N.
-/// The first knot's cubic from the label's double zero has a curvature there
-/// of rounding's size and either sign, so the order is ambiguous to the
-/// closure; F, dF/dpsi, the label derivatives and the midplane columns at
-/// both labels, gated and inside the plasma, are finite, and on the label
-/// the plasma's F is zero.
-BOOST_AUTO_TEST_CASE( theExtendedTablesAreFiniteOnTheLabels )
+/// A MIRROR'S BAND TABLES, the whole plasma psi_N in [ 0, 1 ] (meq::
+/// bandTable(), MIRROR-BAND-PLAN.md MB-0): three species' bell-shaped
+/// densities and temperatures, positive at both labels, and omega, as
+/// Hermite tables in psi_N. F, dF/dpsi and the midplane columns at both
+/// labels and between are finite, F at a label is the plasma's (nonzero: F
+/// jumps there), and no band table is read off the band.
+BOOST_AUTO_TEST_CASE( theBandTablesAreReadOnTheBandAlone )
 {
-	auto band = [ & ]( std::function<double( double )> f, std::function<double( double )> df, double alpha )
+	auto table = [ & ]( std::string const &slot, std::function<double( double )> f,
+	                    std::function<double( double )> df )
 	{
 		meq::BandProfile b;
 		for ( int i = 0; i <= 64; ++i )
 		{
-			double const x = i == 64 ? 1.0 - alpha : alpha + ( 1.0 - 2.0*alpha )*i/64.0;
+			double const x = i/64.0;
 			b.x.push_back( x );
 			b.value.push_back( f( x ) );
 			b.derivative.push_back( df( x ) );
 		}
-		return b;
-	};
-	double const alpha = 0.08;
-	auto extended = [ & ]( std::string const &slot, std::function<double( double )> f,
-	                       std::function<double( double )> df )
-	{
-		meq::BandEdgeOptions o;
-		o.alpha = alpha;
-		o.edgeOrder = 2;
-		meq::BandEdgeExtension const e( o, meq::bandEdgeKindOfSlot( slot ) );
-		return meq::profileFromTable( e.table( band( f, df, alpha ), meq::bandEdgeSignFree( slot ) ) );
+		return meq::profileFromTable( meq::bandTable( b, slot ) );
 	};
 	// Bell shapes in psi_N, each species its own width.
 	auto bell = [ & ]( double peak, double width )
@@ -2136,21 +2125,22 @@ BOOST_AUTO_TEST_CASE( theExtendedTablesAreFiniteOnTheLabels )
 		                       { return -2.0*( x - 0.5 )/width*peak*std::exp( -( x - 0.5 )*( x - 0.5 )/width ); } ) );
 	};
 	auto nD = bell( 4.0e19, 0.08 ), nC = bell( 2.0e18, 0.06 ), tI = bell( 5.0*keV, 0.1 ), tE = bell( 3.0*keV, 0.12 );
+	meq::BandSplineProfile::resetOutsideReads();
 	std::vector<meq::Species> species( 3 );
 	species[ 0 ].mass = deuteronMass;
 	species[ 0 ].charge = 1.0;
-	species[ 0 ].temperature = extended( "species.D.Temperature", tI.first, tI.second );
-	species[ 0 ].density = extended( "species.D.Density", nD.first, nD.second );
+	species[ 0 ].temperature = table( "species.D.Temperature", tI.first, tI.second );
+	species[ 0 ].density = table( "species.D.Density", nD.first, nD.second );
 	species[ 1 ].mass = 6.0*deuteronMass;
 	species[ 1 ].charge = 6.0;
-	species[ 1 ].temperature = extended( "species.C.Temperature", tI.first, tI.second );
-	species[ 1 ].density = extended( "species.C.Density", nC.first, nC.second );
+	species[ 1 ].temperature = table( "species.C.Temperature", tI.first, tI.second );
+	species[ 1 ].density = table( "species.C.Density", nC.first, nC.second );
 	species[ 2 ].mass = electronMass;
 	species[ 2 ].charge = -1.0;
-	species[ 2 ].temperature = extended( "species.e.Temperature", tE.first, tE.second );
+	species[ 2 ].temperature = table( "species.e.Temperature", tE.first, tE.second );
 	species[ 2 ].density = meq::neutralisingDensity( species, 2 );
 	meq::RotatingSource const source = midplaneSource( species, 1.0, crossingProfile() );
-	for ( double psi : { 0.0, 1.0 } )
+	for ( double psi : { 0.0, 0.25, 0.5, 1.0 } )
 		for ( double radius : testRadii )
 		{
 			double dFdW = 0.0, dFdWPrime = 0.0;
@@ -2160,8 +2150,11 @@ BOOST_AUTO_TEST_CASE( theExtendedTablesAreFiniteOnTheLabels )
 			              && std::isfinite( dFdWPrime ) ),
 				"Psi = " << psi << ", R = " << radius << ": F " << f << ", dF/dpsi " << d << ", dF/dW " << dFdW
 				<< ", dF/dW' " << dFdWPrime );
-			BOOST_TEST( f == ( *ggPrimeProfile() )( psi ) );
+			BOOST_TEST( f != ( *ggPrimeProfile() )( psi ), "the plasma's F at Psi = " << psi );
 		}
+	BOOST_TEST( meq::BandSplineProfile::outsideReads() == 0u,
+	            meq::BandSplineProfile::outsideReads() << " reads off the band, reaching "
+	                << meq::BandSplineProfile::outsideReach() );
 }
 
 /// THE MIDPLANE GAUGE'S COLUMNS WHERE EVERY DENSITY VANISHES AT ONCE: dF/dW

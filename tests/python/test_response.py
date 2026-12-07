@@ -237,5 +237,7 @@ def test_the_electron_temperature_against_the_resolves(probed):
         # ContentResponse's round-off guard: a served slot's last bits over
         # the difference's step, where a slot barely moves (M-597).
         guard = 16.0 * numpy.finfo(float).eps * max(numpy.max(numpy.abs(served[k][name])) for k in range(4)) / eps
-        print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}, round-off guard {guard:.3e}")
+        worst = numpy.unravel_index(numpy.argmax(numpy.abs(richardson - exact[name])), numpy.shape(exact[name]))
+        where = "" if name == "labels" else f" on the line at psi_N {inputs['lines'][worst[0]]:.4g}"
+        print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}{where}, round-off guard {guard:.3e}")
         assert miss <= TARGET * scale + guard, name

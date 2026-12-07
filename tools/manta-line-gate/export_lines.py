@@ -103,10 +103,9 @@ def main():
         for sp in cfg["source"]["species"]:
             if sp["Charge"] < 0:
                 sp["Mass"] = 1.0e-60
-    alpha = cfg["output"].get("MirrorBandEdge", meq.MIRROR_BAND_EDGE_DEFAULT
-                              if hasattr(meq, "MIRROR_BAND_EDGE_DEFAULT") else 0.08)
-    knots = list(alpha + (1.0 - 2.0 * alpha) * numpy.arange(args.knots) / (args.knots - 1))
-    knots[-1] = 1.0 - alpha
+    # The band is the whole plasma, psi_N in [0, 1] (MIRROR-BAND-PLAN.md MB-0).
+    knots = list(numpy.arange(args.knots) / (args.knots - 1))
+    knots[-1] = 1.0
 
     # The mesh, made once by meq-run from the example as given.
     mesh = cfg["mesh"]["File"]
@@ -148,10 +147,10 @@ def main():
     for sp in species:
         v, d = table_band(os.path.join(examples, sp["TemperatureFile"]), scales[sp["Name"]], knots)
         temps[sp["Name"]] = meq.BandTable(knots, v, d)
-    given = {sp["Name"]: {"maxwellians": [{"content": meq.content_moments(band(content[sp["Name"]]), alpha),
+    given = {sp["Name"]: {"maxwellians": [{"content": meq.content_moments(band(content[sp["Name"]])),
                                            "temperature": temps[sp["Name"]]}]} for sp in ions}
     given[electron["Name"]] = {"maxwellians": [{"temperature": temps[electron["Name"]]}]}
-    session.resolve(species=given, angular_momentum=meq.content_moments(band(momentum), alpha))
+    session.resolve(species=given, angular_momentum=meq.content_moments(band(momentum)))
     s = session.snapshot()
     lines = s.lines()
     out = s.content_lines

@@ -254,9 +254,14 @@ crossing saves at most one step and costs more than it saves.
 exact cut rule, the Jacobian's edge term). Under the midplane gauge a ``Density``
 flat at a label still carries :math:`-m_s\omega^2 R_0 R_0'/T_s` in its
 :math:`\psi`-derivative at fixed :math:`R` wherever :math:`\omega` does not
-vanish there, so it is the densities themselves, or the rotation, that must
-fall away at the labels — or the tables must be transferred from a
-fixed-radius statement of the same plasma, as the test suite's mirror cases are.
+vanish there, so :math:`F` vanishes at a label only where the densities
+themselves, or the rotation, fall away there — or where the tables are
+transferred from a fixed-radius statement of the same plasma, as the test
+suite's mirror cases are. A transport code's band tables do neither: the band
+is the whole plasma, its boundary values are not zero
+(:ref:`configuration-band-edge`), and :math:`F` jumps at the labels. The exact
+cut rule integrates the jump; what it costs is accuracy at the labels on a
+uniform mesh, which a mesh finer there buys back.
 
 ``examples/mirror-three-species.toml`` is the worked example: electrons,
 deuterons and carbon at Mach 6 on the mirror of :ref:`rotation-mirror`, with

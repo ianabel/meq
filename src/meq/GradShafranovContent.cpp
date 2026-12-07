@@ -483,6 +483,13 @@ namespace meq
 	void GradShafranovSolver::installContentUnknowns( std::vector<double> const &unknowns )
 	{
 		ContentSystem const &system = *contentSystemValue;
+		// A DENSITY IS NEVER NEGATIVE: an iterate whose density is not
+		// positive somewhere on the band is refused before it is installed,
+		// so the source never reads it (MIRROR-BAND-PLAN.md MB-0).
+		std::vector<std::string> names;
+		for ( ContentSpecies const &species : contentSource()->species() )
+			names.push_back( species.name );
+		system.requirePositiveDensities( unknowns, names );
 		std::vector<std::shared_ptr<Profile const>> prefactors;
 		for ( std::size_t b = 0; b < system.ions().size(); ++b )
 			prefactors.push_back( system.prefactor( b, unknowns ) );
@@ -571,8 +578,10 @@ namespace meq
 		if ( contentSource() == nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::contentRows: no content system" );
 		std::vector<double> const saved = contentEntries;
-		contentEntries = unknowns;
+		// Installed first: unknowns whose density is not positive are refused
+		// there, and the held entries must not have moved when they are.
 		installContentUnknowns( unknowns );
+		contentEntries = unknowns;
 		std::vector<double> const moments = assembleContentMoments( state, false );
 		ContentSystem::Evaluation e;
 		contentSystemValue->evaluate( moments, unknowns, e, true );
@@ -690,11 +699,10 @@ namespace meq
 			content->unknownDerivatives( radius, z, psi, dN.data(), dOmega.data() );
 			thread_local std::vector<std::size_t> index;
 			thread_local std::vector<double> value, slope;
-			system.basis().basisAt( x, BandEdgeKind::Vanishing, index, value, slope );
+			system.basis().basisAt( x, index, value, slope );
 			for ( std::size_t b = 0; b < ions; ++b )
 				for ( std::size_t i = 0; i < index.size(); ++i )
 					g[ b*blockSize + index[ i ] ] = dN[ 2*b ]*value[ i ] + dN[ 2*b + 1 ]*slope[ i ];
-			system.basis().basisAt( x, BandEdgeKind::Held, index, value, slope );
 			for ( std::size_t i = 0; i < index.size(); ++i )
 				g[ omegaFirst + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*slope[ i ];
 			return true;
@@ -868,8 +876,8 @@ namespace meq
 			if ( !p.cut && !content->insidePlasma( p.radius, p.z, p.psi ) )
 				return;
 			thread_local std::vector<double> spline, value, slope;
-			thread_local std::vector<std::size_t> nIndex, wIndex;
-			thread_local std::vector<double> nValue, nSlope, wValue, wSlope;
+			thread_local std::vector<std::size_t> nIndex;
+			thread_local std::vector<double> nValue, nSlope;
 			spline.resize( knots );
 			value.resize( count );
 			slope.resize( count );
@@ -881,8 +889,7 @@ namespace meq
 				gaugeBasis->basis( x, spline.data(), nullptr, nullptr );
 			content->read( p.radius, x, reading );
 			system.momentWeightsAt( x, value.data(), slope.data() );
-			system.basis().basisAt( x, BandEdgeKind::Vanishing, nIndex, nValue, nSlope );
-			system.basis().basisAt( x, BandEdgeKind::Held, wIndex, wValue, wSlope );
+			system.basis().basisAt( x, nIndex, nValue, nSlope );
 			double const r2 = p.radius*p.radius;
 			for ( std::size_t t = 0; t < species; ++t )
 			{
@@ -907,8 +914,8 @@ namespace meq
 								du[ b*blockSize + nIndex[ j ] ] += dA*nValue[ j ];
 						}
 						double const dAw = wq*reading.dAdOmega[ t ];
-						for ( std::size_t j = 0; j < wIndex.size(); ++j )
-							du[ omegaFirst + wIndex[ j ] ] += dAw*wValue[ j ];
+						for ( std::size_t j = 0; j < nIndex.size(); ++j )
+							du[ omegaFirst + nIndex[ j ] ] += dAw*nValue[ j ];
 					}
 				}
 			}
@@ -1231,12 +1238,11 @@ namespace meq
 			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
 			thread_local std::vector<std::size_t> index;
 			thread_local std::vector<double> value, prime, curvature;
-			system->basis().basisAt( x, BandEdgeKind::Vanishing, index, value, prime, &curvature );
+			system->basis().basisAt( x, index, value, prime, &curvature );
 			for ( std::size_t b = 0; b < system->ions().size(); ++b )
 				for ( std::size_t i = 0; i < index.size(); ++i )
 					g[ offset[ b ] + index[ i ] ] = dN[ 3*b ]*value[ i ] + dN[ 3*b + 1 ]*prime[ i ]
 					                                + dN[ 3*b + 2 ]*curvature[ i ];
-			system->basis().basisAt( x, BandEdgeKind::Held, index, value, prime, &curvature );
 			std::size_t const w = offset[ system->omegaBlock() ];
 			for ( std::size_t i = 0; i < index.size(); ++i )
 				g[ w + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*prime[ i ] + dOmega[ 2 ]*curvature[ i ];

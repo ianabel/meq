@@ -462,8 +462,8 @@ namespace meq
 		void bandRange( InverseBandSolution const &band, double psiInner, double psiBoundary, double alpha,
 		                double &low, double &high )
 		{
-			if ( !( alpha > 0.0 && alpha < 0.5 ) )
-				throw std::invalid_argument( "meq::inverseBandFamily: the band edge alpha must lie in ( 0, 1/2 )" );
+			if ( !( alpha >= 0.0 && alpha < 0.5 ) )
+				throw std::invalid_argument( "meq::inverseBandFamily: the band edge alpha must lie in [ 0, 1/2 )" );
 			low = alpha;
 			high = 1.0 - alpha;
 			double const a = ( band.psiAxis.nodes.front() - psiInner )/( psiBoundary - psiInner );

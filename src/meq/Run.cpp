@@ -12,7 +12,7 @@
 #include "mfem.hpp"
 
 
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/BoundaryShape.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/Coils.hpp"
@@ -180,54 +180,28 @@ namespace
 	}
 
 	/**
-	 * THE BAND TABLES EXTENDED TO THE LABELS (PYTHON-PLAN.md PY-6, *The
-	 * edge*): each of @a bands by meq::BandEdgeExtension at alpha
-	 * `[output] MirrorBandEdge` and `[source]`'s BandEdge* keys, the edge
-	 * order derived as the polynomial degree, into @a tables, which the
-	 * source then reads like any other. A rotating box's only, since only a
-	 * box has two labels and only a rotating source takes tables; a slot in
-	 * both maps is refused rather than one of the two silently winning.
-	 * Returns the extension's options for the report, and in @a summary
-	 * each slot with its kind and the interval count in force.
+	 * THE BAND TABLES (PYTHON-PLAN.md PY-6; MIRROR-BAND-PLAN.md MB-0): each
+	 * of @a bands, on the whole plasma psi_N in [ 0, 1 ], into @a tables as
+	 * meq::bandTable() makes it -- read as it is, never beyond the band, a
+	 * density or a temperature refused where it is not positive. A rotating
+	 * box's only, since only a box has two labels and only a rotating source
+	 * takes tables; a slot in both maps is refused rather than one of the
+	 * two silently winning. In @a summary each slot with its knot count.
 	 *
-	 * @throws std::invalid_argument for any of those, or as the extension
-	 *         refuses a band, naming the slot.
+	 * @throws std::invalid_argument for any of those, naming the slot.
 	 */
-	meq::BandEdgeOptions extendBandTables( meq::Configuration const &config,
-	                                       meq::BandProfiles const &bands,
-	                                       meq::ProfileTables &tables, std::string &summary )
+	void bandTablesInto( meq::Configuration const &config, meq::BandProfiles const &bands,
+	                     meq::ProfileTables &tables, std::string &summary )
 	{
 		summary.clear();
-		meq::SourceConfig const &source = config.getSource();
-		meq::BandEdgeOptions options;
-		options.alpha = config.getOutput().mirrorBandEdge;
-		options.edgeOrder = source.bandEdgeOrder.value_or( config.getDiscretisation().polynomialDegree );
-		options.smoothness = source.bandEdgeSmoothness;
-		options.intervals = source.bandEdgeIntervals;
-		options.tolerance = config.getAccuracy().bandEdge();
-		options.knee = source.bandEdgeKnee.value_or( meq::bandEdgeKneeDefault );
-		// The held profiles' vanishing orders by slot, the electrons the
-		// negative species and every other an ion.
-		if ( source.type == meq::SourceType::Rotating )
-		{
-			for ( meq::SpeciesParameters const &species : source.getRotating().species )
-			{
-				std::optional<int> const &order = species.charge < 0.0 ? source.bandEdgeElectronTemperatureOrder
-				                                                       : source.bandEdgeIonTemperatureOrder;
-				if ( order )
-					options.slotOrders[ "species." + species.name + ".Temperature" ] = *order;
-			}
-			if ( source.bandEdgeOmegaOrder )
-				options.slotOrders[ "Omega" ] = *source.bandEdgeOmegaOrder;
-		}
 		if ( bands.empty() )
-			return options;
-
+			return;
+		meq::SourceConfig const &source = config.getSource();
 		if ( source.type != meq::SourceType::Rotating || !source.supportIsBox() )
 			throw std::invalid_argument(
-				"band tables -- profiles on psi_N in [ alpha, 1 - alpha ], extended by MEQ to the "
-				"labels -- are a rotating mirror's: they need [source] Type = \"rotating\" and "
-				"SupportShape = \"box\", whose two labels the extension reaches" );
+				"band tables -- profiles on the whole plasma, psi_N in [ 0, 1 ] from label to label -- are "
+				"a rotating mirror's: they need [source] Type = \"rotating\" and SupportShape = \"box\", "
+				"whose two labels the band spans" );
 		for ( auto const &entry : bands )
 		{
 			if ( tables.count( entry.first ) )
@@ -235,26 +209,18 @@ namespace
 				                             "band table: give one" );
 			try
 			{
-				meq::BandEdgeKind const kind = meq::bandEdgeKindOfSlot( entry.first, options );
-				if ( !meq::bandEdgeSlotIsRead( entry.first ) )
-					throw std::invalid_argument( "no source reads this slot yet: the band-edge map takes it "
-					                             "(meq::bandEdgeKindOfSlot()), and the rotating source reads "
-					                             "the Maxwellians' density, temperature and Omega" );
-				meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( options, entry.first );
-				tables[ entry.first ] = extension.table( entry.second, meq::bandEdgeSignFree( entry.first ) );
+				if ( !meq::bandSlotIsRead( entry.first ) )
+					throw std::invalid_argument( "no source reads this slot yet: the rotating source reads the "
+					                             "Maxwellians' density, temperature and Omega" );
+				tables[ entry.first ] = meq::bandTable( entry.second, entry.first );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
-				           + ( kind == meq::BandEdgeKind::Vanishing
-				               ? "vanishing as t^" + std::to_string( extension.power() )
-				               : std::string( extension.bounded() ? "held, the knee" : "held" ) ) + ", "
-				           + std::to_string( entry.second.size() ) + " knots, "
-				           + std::to_string( extension.intervals( entry.second ) ) + " intervals a side at most)";
+				           + std::to_string( entry.second.size() ) + " knots)";
 			}
 			catch ( std::invalid_argument const &error )
 			{
 				throw std::invalid_argument( "the band table for \"" + entry.first + "\": " + error.what() );
 			}
 		}
-		return options;
 	}
 
 	/// The configuration's half of inputFingerprint(): the precision and the
@@ -1171,15 +1137,13 @@ struct meq::Run::Impl
 	std::string const argument;
 	std::string const configText;
 	std::string const baseDirectory;
-	// options.profiles, and after configure() the band tables extended into
-	// it (extendBandTables()): what the source reads.
+	// options.profiles, and after configure() the band tables put into it
+	// (bandTablesInto()): what the source reads.
 	meq::ProfileTables profiles;
 	meq::BandProfiles const bandProfiles;
-	// The extension in force, and each band table's slot and kind, for the
-	// report and the .nc.
-	meq::BandEdgeOptions bandEdge;
+	// Each band table's slot and knot count, for the console and the .nc.
 	std::string bandSummary;
-	// The band tables the source's profiles were extended from: bandProfiles,
+	// The band tables the source's profiles were made from: bandProfiles,
 	// and after each resolve() the slots it handed over on the band.
 	meq::BandProfiles bandsInForce;
 	/// MC-7, route A: each ion's content moments by name and the angular
@@ -1204,37 +1168,6 @@ struct meq::Run::Impl
 
 	std::vector<meq::Knot> answerCrossing();
 
-	/**
-	 * THE BAND EDGES ON THE ANSWER (PYTHON-PLAN.md PY-6): each species'
-	 * density and |F|/R where the band's edge surfaces, psi_N = alpha and
-	 * 1 - alpha, cross z = 0, each against its own peak along the solved
-	 * midplane crossing over [ 0, 1 ]. The densities are the true-midplane
-	 * ones the .nc writes (meq::densityOnCurve()), whatever the gauge; |F|/R
-	 * is mu0 |j_phi|, as RotatingSource::labelCheck() reads it. Inner is
-	 * psi_N = alpha, beside the electrode's label.
-	 */
-	struct BandEdgeRatios
-	{
-		bool applies = false;
-		std::vector<std::string> species;
-		std::vector<std::array<double, 2>> density;
-		std::array<double, 2> source{};
-		double warningRatio = meq::bandEdgeWarningRatioDefault;
-		double largest = 0.0;
-	};
-	BandEdgeRatios bandEdgeRatios();
-	BandEdgeRatios bandEdgeReport;
-
-	/**
-	 * ROUTE A's DENSITIES THAT CHANGE SIGN BEYOND THE BAND, on the solved
-	 * unknowns (ContentSystem::densitySigns()): each species' midplane
-	 * density extended to its labels by the linear vanishing map, which
-	 * goes negative for a steep edge. Reported on stderr and in the
-	 * snapshot, NOT refused (the user's decision, 2026-12-06); empty off a
-	 * content-driven session.
-	 */
-	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySigns() const;
-	std::vector<meq::EquilibriumSnapshot::DensitySignChange> densitySignReport;
 	void ensurePostProcessed();
 
 	/*
@@ -1571,8 +1504,6 @@ namespace
 		decltype( Impl::axialCutoff ) axialCutoff{};
 		decltype( Impl::supportNodes ) supportNodes{};
 		decltype( Impl::exteriorSource ) exteriorSource{};
-		decltype( Impl::bandEdgeReport ) bandEdgeReport{};
-		decltype( Impl::densitySignReport ) densitySignReport;
 		decltype( Impl::elementRecord ) elementRecord;
 		decltype( Impl::materialTable ) materialTable{};
 		bool firstFreezeTaken = false;
@@ -1650,8 +1581,6 @@ namespace
 			swap( axialCutoff, impl.axialCutoff );
 			swap( supportNodes, impl.supportNodes );
 			swap( exteriorSource, impl.exteriorSource );
-			swap( bandEdgeReport, impl.bandEdgeReport );
-			swap( densitySignReport, impl.densitySignReport );
 			swap( elementRecord, impl.elementRecord );
 			swap( materialTable, impl.materialTable );
 			swap( firstFreezeTaken, impl.firstFreezeTaken );
@@ -1929,7 +1858,6 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 			( void )content;
 		}
 	}
-	out->densitySignChanges = densitySignReport;
 	out->newtonIterations = solver->newtonIterations();
 	out->longestCrawl = answerCrawl;
 	out->linearTail = answerLinearTail.steps;
@@ -1968,10 +1896,10 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
 	double const axis = rotating->normalisation(), boundary = rotating->boundaryNormalisation();
 	double const span = std::abs( axis - boundary );
-	double const alpha = config->getOutput().mirrorBandEdge;
-	// d/dx at fixed Psi's chain: Psi = 1 - psi_N, psi_N = alpha + ( 1 - 2 alpha ) x.
-	double const dPsiDx = -( 1.0 - 2.0*alpha );
-	double const dpsiDx = ( 1.0 - 2.0*alpha )*( boundary - axis );
+	// d/dx at fixed Psi's chain: Psi = 1 - psi_N, and MaNTA's x is psi_N,
+	// the band being the whole plasma.
+	double const dPsiDx = -1.0;
+	double const dpsiDx = boundary - axis;
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 	std::vector<meq::Species> const &speciesData = rotating->unnormalised().species();
 	std::size_t const species = speciesData.size();
@@ -2163,7 +2091,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			profiles.erase( entry.first );
 			bandsInForce[ entry.first ] = entry.second;
 		}
-		extendBandTables( *config, bandsInForce, profiles, bandSummary );
+		bandTablesInto( *config, bandsInForce, profiles, bandSummary );
 		/*
 		 * MC-7: THE CONTENTS AND phi IN FORCE. Whether a session is
 		 * content-driven is fixed for it (MANTA-EQUILIBRIUM-PLAN.md section
@@ -2525,62 +2453,6 @@ double meq::Run::Impl::deliveredToroidalFlux( meq::ToroidalFieldSpline const &fi
 	return meq::deliveredToroidalFlux( *solver, field, targetSign( *safetyFactorTarget ) );
 }
 
-meq::Run::Impl::BandEdgeRatios meq::Run::Impl::bandEdgeRatios()
-{
-	BandEdgeRatios out;
-	meq::NormalisedRotatingSource const *scaled = dynamic_cast<meq::NormalisedRotatingSource const *>(
-		plasmaSource ? plasmaSource.get() : source.get() );
-	if ( !scaled || !config->getSource().supportIsBox() )
-		return out;
-
-	// Psi = 1 - psi_N: the inner band edge, psi_N = alpha, is Psi = 1 - alpha.
-	double const alpha = config->getOutput().mirrorBandEdge;
-	std::vector<double> const at = { 1.0 - alpha, alpha };
-	auto const curve = std::make_shared<meq::SplineProfile const>( answerCrossing() );
-	meq::RotatingSource const &rotating = scaled->unnormalised();
-
-	out.applies = true;
-	out.warningRatio = config->getSource().bandEdgeWarningRatio.value_or( meq::bandEdgeWarningRatioDefault );
-	int const samples = 1024;
-	for ( std::size_t sp = 0; sp < rotating.species().size(); ++sp )
-	{
-		std::shared_ptr<meq::SplineProfile const> const density = meq::densityOnCurve( rotating, sp, *curve );
-		double peak = 0.0;
-		for ( int i = 0; i <= samples; ++i )
-			peak = std::max( peak, std::fabs( ( *density )( static_cast<double>( i )/samples ) ) );
-		std::array<double, 2> ratio{};
-		for ( int side = 0; side < 2; ++side )
-		{
-			double const value = std::fabs( ( *density )( at[ side ] ) );
-			peak = std::max( peak, value );
-			ratio[ side ] = value;
-		}
-		for ( double &r : ratio )
-			r = peak > 0.0 ? r/peak : 0.0;
-		out.species.push_back( config->getSource().getRotating().species[ sp ].name );
-		out.density.push_back( ratio );
-		out.largest = std::max( { out.largest, ratio[ 0 ], ratio[ 1 ] } );
-	}
-	meq::RotatingSource::CurveReading const f = rotating.sourceAlong( curve, at, samples );
-	for ( int side = 0; side < 2; ++side )
-		out.source[ side ] = f.peak > 0.0 ? f.values[ side ]/f.peak : 0.0;
-	out.largest = std::max( { out.largest, out.source[ 0 ], out.source[ 1 ] } );
-	return out;
-}
-
-std::vector<meq::EquilibriumSnapshot::DensitySignChange> meq::Run::Impl::densitySigns() const
-{
-	std::vector<meq::EquilibriumSnapshot::DensitySignChange> out;
-	if ( !contentSystem || !solver || solver->contentState().unknowns.size() != contentSystem->size() )
-		return out;
-	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
-	for ( meq::ContentSystem::DensitySign const &density :
-	      contentSystem->densitySigns( solver->contentState().unknowns ) )
-		if ( density.sign.changesSign )
-			out.push_back( { named[ density.species ].name, density.sign } );
-	return out;
-}
-
 std::vector<meq::Knot> meq::Run::Impl::answerCrossing()
 {
 	if ( !config->getSource().supportIsBox() )
@@ -2701,11 +2573,23 @@ meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &
 	meq::MirrorGeometry const &family = *impl->writtenMirror;
 	for ( double const value : labels )
 		if ( !family.covers( value, which ) )
-			throw std::domain_error(
-				"meq::Run::mirrorSurfacesAt(): " + label + " = " + std::to_string( value )
-				+ " is outside the family's lines, psi_n in [ " + std::to_string( family.bandEdge )
-				+ ", " + std::to_string( 1.0 - family.bandEdge )
-				+ " ]: refused, not extrapolated" );
+		{
+			// The ends in the label asked for: a label line's own R_midplane is
+			// its label point's only to the solve's error (MIRROR-BAND-PLAN.md
+			// MB-3), and psi_n 0 and 1 name the label lines exactly.
+			if ( family.lines.empty() )
+				throw std::domain_error( "meq::Run::mirrorSurfacesAt(): the family has no lines" );
+			char ends[ 96 ];
+			std::snprintf( ends, sizeof ends, "[ %.17g, %.17g ]",
+			               meq::MirrorGeometry::label( family.lines.front(), which ),
+			               meq::MirrorGeometry::label( family.lines.back(), which ) );
+			char asked[ 32 ];
+			std::snprintf( asked, sizeof asked, "%.17g", value );
+			throw std::domain_error( "meq::Run::mirrorSurfacesAt(): " + label + " = " + asked
+			                         + " is outside the family's lines, " + label + " in " + ends
+			                         + " from psi_n = 0 to 1: refused, not extrapolated. The label lines "
+			                           "themselves are psi_n = 0 and 1" );
+		}
 
 	// EACH LABEL'S OWN LINE, read off the band at its psi_N: no interpolation
 	// across the family's lines.
@@ -2917,7 +2801,7 @@ void meq::Run::Impl::buildSources()
 			                                                    rotating->unnormalised().closure() );
 			std::vector<double> const knots = contentsInForce.begin()->second.x;
 			auto system = std::make_shared<meq::ContentSystem>(
-				meq::ContentBasis( knots, bandEdge ), masses, charges,
+				meq::ContentBasis( knots ), masses, charges,
 				meq::contentMomentDegree( config->getDiscretisation().polynomialDegree ) );
 			auto momentsOf = []( meq::BandProfile const &b, std::string const &what )
 			{
@@ -3497,7 +3381,6 @@ int meq::Run::Impl::configure()
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
 		     || mirrorDecisions.bandSigmaDomains != 0 )
 		{
-			double const alpha = config->getOutput().mirrorBandEdge;
 			std::vector<double> const &lines = mirrorDecisions.lines;
 			char const *refusal = nullptr;
 			if ( !config->getSource().supportIsBox() )
@@ -3508,18 +3391,18 @@ int meq::Run::Impl::configure()
 			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
 				refusal = "the node count is odd and at least 3, or 0 to derive it";
 			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
-				if ( !( lines[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
-				        && lines[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
+				if ( !( lines[ i ] >= -meq::bandEdgeAbscissaTolerance
+				        && lines[ i ] <= 1.0 + meq::bandEdgeAbscissaTolerance )
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
-					refusal = "the lines' psi_n are strictly ascending in the band [ alpha, 1 - alpha ],\n"
-					          "     alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
+					refusal = "the lines' psi_n are strictly ascending in the band, the whole plasma\n"
+					          "     [ 0, 1 ], to bandEdgeAbscissaTolerance";
 			std::vector<double> const &values = mirrorDecisions.outputLines;
 			for ( std::size_t i = 0; refusal == nullptr && i < values.size(); ++i )
-				if ( !( values[ i ] >= alpha - meq::bandEdgeAbscissaTolerance
-				        && values[ i ] <= 1.0 - alpha + meq::bandEdgeAbscissaTolerance )
+				if ( !( values[ i ] >= -meq::bandEdgeAbscissaTolerance
+				        && values[ i ] <= 1.0 + meq::bandEdgeAbscissaTolerance )
 				     || ( i > 0 && !( values[ i ] > values[ i - 1 ] ) ) )
-					refusal = "the values-only lines' psi_n are strictly ascending in the band\n"
-					          "     [ alpha, 1 - alpha ], alpha [output] MirrorBandEdge, to bandEdgeAbscissaTolerance";
+					refusal = "the values-only lines' psi_n are strictly ascending in the band, the whole\n"
+					          "     plasma [ 0, 1 ], to bandEdgeAbscissaTolerance";
 			if ( refusal != nullptr )
 			{
 				std::fprintf( stderr, "MEQ: the mirror extraction's decisions handed in are refused: %s.\n",
@@ -3528,16 +3411,13 @@ int meq::Run::Impl::configure()
 			}
 		}
 
-		// THE BAND TABLES, EXTENDED TO THE LABELS before anything reads the
+		// THE BAND TABLES, on the whole plasma, before anything reads the
 		// profiles -- the fingerprint included, which then covers what the
 		// source reads.
-		bandEdge = extendBandTables( *config, bandProfiles, profiles, bandSummary );
+		bandTablesInto( *config, bandProfiles, profiles, bandSummary );
 		bandsInForce = bandProfiles;
 		if ( !bandProfiles.empty() )
-			std::printf( "     band tables extended from psi_N in [ %g, %g ] to the labels at edge order "
-			             "j = %d, C^%d: %s\n",
-			             bandEdge.alpha, 1.0 - bandEdge.alpha, bandEdge.edgeOrder, bandEdge.smoothness,
-			             bandSummary.c_str() );
+			std::printf( "     band tables on psi_N in [ 0, 1 ], label to label: %s\n", bandSummary.c_str() );
 
 		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
 		{
@@ -8913,83 +8793,6 @@ int meq::Run::Impl::solve()
 						exteriorSource.reach );
 				}
 			}
-			/*
-			 * THE BAND EDGES (PYTHON-PLAN.md PY-6): the extension from the band
-			 * to the labels is an invention, kept controllable by reporting
-			 * how much of the profile it carries, on every rotating box.
-			 * Small ratios are a requirement on the transport code's boundary
-			 * conditions, so above the threshold it is a warning, not a
-			 * refusal.
-			 */
-			if ( config->getSource().type == meq::SourceType::Rotating )
-			{
-				try
-				{
-					bandEdgeReport = bandEdgeRatios();
-				}
-				catch ( std::runtime_error const &folded )
-				{
-					bandEdgeReport = BandEdgeRatios();
-					std::fflush( stdout );
-					std::fprintf( stderr, "MEQ: warning: the solved midplane has no crossing table, so the "
-					              "band edges are not reported: %s\n", folded.what() );
-				}
-				if ( bandEdgeReport.applies )
-				{
-					double const alpha = config->getOutput().mirrorBandEdge;
-					std::printf( "     band edges psi_N = %g and %g, against each peak on the solved midplane:",
-					             alpha, 1.0 - alpha );
-					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
-						std::printf( " n_%s %.3e, %.3e;", bandEdgeReport.species[ sp ].c_str(),
-						             bandEdgeReport.density[ sp ][ 0 ], bandEdgeReport.density[ sp ][ 1 ] );
-					std::printf( " abs( F )/R %.3e, %.3e\n", bandEdgeReport.source[ 0 ],
-					             bandEdgeReport.source[ 1 ] );
-					if ( bandEdgeReport.largest > bandEdgeReport.warningRatio )
-					{
-						std::fflush( stdout );
-						std::fprintf( stderr,
-							"MEQ: warning: at the band edges psi_N = %g and %g the profiles stand at up to\n"
-							"     %.3e of their peaks, above BandEdgeWarningRatio %.3e: the extension\n"
-							"     from the band to the labels carries that much of the plasma, and it\n"
-							"     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further\n"
-							"     towards the band's edges, or move [output] MirrorBandEdge in.\n",
-							alpha, 1.0 - alpha, bandEdgeReport.largest, bandEdgeReport.warningRatio );
-					}
-				}
-			}
-			/*
-			 * ROUTE A's DENSITIES BEYOND THE BAND: each species' midplane
-			 * density extended by the linear vanishing map goes negative for a
-			 * steep edge, w > ( p + 1 ) v at C^1. The densities are this
-			 * solve's own unknowns, so a sign change is REPORTED, NOT REFUSED
-			 * (the user's decision, 2026-12-06; TODO, *A density's band-edge
-			 * extension keeps no sign*), here and in the snapshot.
-			 */
-			densitySignReport = densitySigns();
-			for ( meq::EquilibriumSnapshot::DensitySignChange const &change : densitySignReport )
-			{
-				meq::BandEdgeSign const &sign = change.sign;
-				double const alpha = config->getOutput().mirrorBandEdge;
-				char ratio[ 160 ];
-				if ( sign.value > 0.0 )
-					std::snprintf( ratio, sizeof ratio, "w/v = %.4g across the gap, against p + 1 = %d, the limit\n"
-					               "     at C^1 (p = %d, the edge order plus one)", sign.slopeAcross/sign.value,
-					               sign.power + 1, sign.power );
-				else
-					std::snprintf( ratio, sizeof ratio, "the edge's value is not positive, w = %.4g across the gap",
-					               sign.slopeAcross );
-				std::fflush( stdout );
-				std::fprintf( stderr,
-					"MEQ: warning: route A's midplane density of species \"%s\" goes NEGATIVE beyond the\n"
-					"     %s band edge psi_N = %g, reaching %.6e m^-3 between it and the label, from\n"
-					"     the edge's value %.6e m^-3 and slope %.6e per unit psi_N:\n"
-					"     %s.\n"
-					"     Reported, not refused: the answer stands with that density beyond the band.\n"
-					"     Let the content fall less steeply into the band edge, or raise [source]\n"
-					"     BandEdgeOrder.\n",
-					change.species.c_str(), sign.side == 0 ? "inner" : "outer", sign.side == 0 ? alpha : 1.0 - alpha,
-					sign.minimum, sign.value, sign.slope, ratio );
-			}
 			if ( supportNodes.inside == 0 )
 			{
 				std::fflush( stdout );
@@ -9604,8 +9407,8 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 }
 
 /*
- * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on psi_N in
- * [ alpha, 1 - alpha ], read off the band solved as a field-aligned inverse
+ * A BOX MIRROR'S _surfaces.nc, PY-5: its open field lines on the whole
+ * plasma, psi_N in [ 0, 1 ], read off the band solved as a field-aligned inverse
  * equilibrium (bandFamily(), INVERSE-EQUILIBRIUM-PLAN.md), from the solve's
  * two labels.
  */
@@ -10156,18 +9959,18 @@ meq::GradShafranovSolver::ContentDirection meq::Run::Impl::inputDirectionOf(
 		if ( !sameKnots( entry.second, held->second.x ) )
 			throw std::invalid_argument( "meq::Run::applyResponse(): the direction of \"" + entry.first
 			                             + "\" is not on its band table's knots, width one" );
-		// The map's derivative at the band in force, on its tables' knots:
-		// a temperature's knee is not linear in the band.
-		meq::BandEdgeExtension const extension = meq::bandEdgeExtensionOf( bandEdge, entry.first );
-		meq::BandProfile const extended = extension.derivative( held->second, entry.second );
+		// The band is the whole plasma, so a direction on the band table's
+		// knots is the table's own direction: no map lies between them.
+		meq::BandProfile const &moved = entry.second;
 		meq::ProfileTable table;
 		table.abscissa = meq::ProfileAbscissa::PsiN;
+		table.band = true;
 		std::vector<double> delta;
-		for ( std::size_t i = 0; i < extended.size(); ++i )
+		for ( std::size_t i = 0; i < moved.size(); ++i )
 		{
-			table.knots.push_back( meq::Knot{ extended.x[ i ], extended.value[ i ], extended.derivative[ i ] } );
-			delta.push_back( extended.value[ i ] );
-			delta.push_back( extended.derivative[ i ] );
+			table.knots.push_back( meq::Knot{ held->second.x[ i ], moved.value[ i ], moved.derivative[ i ] } );
+			delta.push_back( moved.value[ i ] );
+			delta.push_back( moved.derivative[ i ] );
 		}
 		add( entry.first, meq::tableEntryMap( table ).apply( delta ) );
 	}
@@ -10246,19 +10049,18 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	/*
 	 * E' OF EACH (MC-6): the band's data direction and q~'s, through the
 	 * family's tangent at its frozen decisions. dR_mid/dx = dR_mid/dpsi
-	 * dpsi/dx, dpsi/dx = ( 1 - 2 alpha )( psi_bnd - psi_inner ), x MaNTA's
-	 * label on [ alpha, 1 - alpha ] (DM1), so its direction carries the
-	 * labels' too.
+	 * dpsi/dx, dpsi/dx = psi_bnd - psi_inner, x MaNTA's label, which is
+	 * psi_N: the band is the whole plasma (DM1, MIRROR-BAND-PLAN.md MB-0),
+	 * so its direction carries the labels' too.
 	 */
 	meq::MirrorGeometry const family = m.bandMirror();
-	double const alpha = m.familyTangentBand->bandEdge;
-	double const dPsiDx = ( 1.0 - 2.0*alpha )*( solver.psiBoundary() - solver.psiAxis() );
+	double const dPsiDx = solver.psiBoundary() - solver.psiAxis();
 	/*
 	 * THE GAUGE'S CROSSING's DIRECTION, MaNTA's R_midplane's: R_0( Psi ) = sqrt( 2 W ),
 	 * W = Sum_k phi_k( Psi ) R_0k^2/2 (crossingThroughKnots()), moves with
 	 * the knots alone, dW = Sum_k R_0k phi_k dR_0k, so dR_0 = dW/R_0 and
 	 * d( R_0' ) = ( dW' - R_0' dR_0 )/R_0. A line's Psi = 1 - psi_N is fixed
-	 * at fixed x and dPsi/dx = -( 1 - 2 alpha ) is a constant, so the
+	 * at fixed x and dPsi/dx = -1 is a constant, so the
 	 * label adds nothing: d( dR_0/dx ) = d( R_0' ) dPsi/dx.
 	 */
 	std::vector<double> const &gaugeKnots = solver.midplaneGaugeCrossings();
@@ -10266,7 +10068,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		? nullptr : std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, gaugeKnots.size() );
 	std::shared_ptr<meq::Profile const> const gaugeCrossing = gaugeKnots.empty()
 		? nullptr : meq::crossingThroughKnots( gaugeSpline, gaugeKnots );
-	double const dLabelDx = -( 1.0 - 2.0*alpha );
+	double const dLabelDx = -1.0;
 	std::vector<Response> out;
 	for ( std::size_t d = 0; d < responses.size(); ++d )
 	{
@@ -10303,7 +10105,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 		one.gaugeCrossings = r.gaugeCrossings;
 		one.electronMoments = std::move( electronMoments );
 		one.state = r;
-		double const dDPsiDx = ( 1.0 - 2.0*alpha )*( r.psiBoundary - r.psiInner );
+		double const dDPsiDx = r.psiBoundary - r.psiInner;
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 		{
 			meq::BandLineSlots const &s = slots[ k ];
@@ -10377,8 +10179,8 @@ void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::Mi
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 	std::size_t const species = content.species().size(), electron = content.electron();
 	std::vector<std::size_t> const &ions = content.ions();
-	double const alpha = config->getOutput().mirrorBandEdge;
-	double const dPsiDx = -( 1.0 - 2.0*alpha );
+	// Psi = 1 - psi_N, and MaNTA's x is psi_N: the band is the whole plasma.
+	double const dPsiDx = -1.0;
 	double const x = 1.0 - line.normalisedFlux;
 
 	// Each species' dN( Psi ) at the line, the electrons' by quasineutrality.
@@ -10445,7 +10247,7 @@ void meq::Run::Impl::contentResponse( meq::ContentSource const &content, meq::Mi
 	 */
 	std::size_t const nodes = line.radius.size();
 	bool const across = !dRadiusX.empty();
-	double const dpsiDx = ( 1.0 - 2.0*alpha )*( solver->psiBoundary() - solver->psiAxis() );
+	double const dpsiDx = solver->psiBoundary() - solver->psiAxis();
 	out.phi.assign( nodes, 0.0 );
 	if ( across )
 		out.phiX.assign( nodes, 0.0 );
@@ -10579,8 +10381,8 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 		                          "band's inverse equation does not yet" );
 	if ( !normalised )
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
-	if ( !( alpha > 0.0 && alpha < 0.5 ) )
-		throw std::invalid_argument( "meq::Run: the band edge must lie in ( 0, 1/2 )" );
+	if ( !( alpha >= 0.0 && alpha < 0.5 ) )
+		throw std::invalid_argument( "meq::Run: the band edge must lie in [ 0, 1/2 )" );
 	meq::InverseBandProblem problem;
 	problem.psiInner = psiInner + alpha*( psiBoundary - psiInner );
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
@@ -10642,8 +10444,24 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 	                              : meq::polygonEnd( ends.upperRadius, ends.upperZ );
 	if ( rays.radiusHigh == 0.0 )
 	{
+		/*
+		 * THE OUTER LABEL'S LINE MUST LIE INSIDE THE BRACKET. The crossing
+		 * is the midplane gauge's reading of the answer, psi integrated from
+		 * q along z = 0, and the band's sides read the boundary flux, so the
+		 * two put the label's level a discretisation error apart: 2e-4 m on
+		 * the shipped mirror at PlasmaSize 0.1, k = 2 (MIRROR-BAND-PLAN.md
+		 * MB-3). A bracket ending on the crossing's last knot then misses the
+		 * line psi_N = 1 itself. The band's own width past it holds any
+		 * such gap; the first bracket from radiusLow is taken, so the room
+		 * beyond the label is never searched once the level is reached.
+		 */
+		double low = std::numeric_limits<double>::infinity();
 		for ( meq::Knot const &knot : answerCrossing() )
+		{
 			rays.radiusHigh = std::max( rays.radiusHigh, knot.value );
+			low = std::min( low, knot.value );
+		}
+		rays.radiusHigh += rays.radiusHigh - low;
 	}
 	if ( rays.radiusLow == 0.0 )
 		rays.radiusLow = 1.0e-3*rays.radiusHigh;
@@ -10655,7 +10473,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	meq::Run::InverseBandResult out;
 	out.psiInner = solver->psiAxis();
 	out.psiBoundary = solver->psiBoundary();
-	out.bandEdge = request.bandEdge > 0.0 ? request.bandEdge : config->getOutput().mirrorBandEdge;
+	out.bandEdge = request.bandEdge;
 	meq::BandWarmStartOptions rays = request.warmStart;
 	auto const setup = std::chrono::steady_clock::now();
 	double const setupCpu = cpuNow();
@@ -10980,7 +10798,7 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 
 	meq::MirrorGeometryOptions options;
 	options.axialEdge = source.axialEdge;
-	options.bandEdge = output.mirrorBandEdge;
+	options.bandEdge = 0.0;   // the whole plasma, label to label
 	options.midplaneLow = low;
 	options.midplaneHigh = high;
 	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
@@ -11394,9 +11212,9 @@ int meq::Run::Impl::write()
 								"MEQ: warning: on the solved midplane crossings F at the %s label "
 								"is %.3e of its peak, at R = %.4g m, above %.0e: a jump across the "
 								"label's contour holds psi_h to order 1.5, min( k + 1, j + 1.5 ) at "
-								"j = 0%s. Let the "
-								"densities or the rotation fall away at the labels to keep the "
-								"design order\n",
+								"j = 0%s. A mirror's band is the whole plasma and F may jump at "
+								"its labels: a mesh finer at the labels buys the accuracy back "
+								"(MIRROR-BAND-PLAN.md MB-1, MB-2)\n",
 								check.label == 1.0 ? "inner" : "outer", check.relative,
 								check.radius, meq::labelTolerance,
 								cut ? "" : ", and with [discretisation] CutRule = false the Newton "
@@ -11694,28 +11512,9 @@ int meq::Run::Impl::write()
 				writer.attribute( "axial_cutoff_relative", axialCutoff.relative );
 				writer.attribute( "axial_cutoff_samples", axialCutoff.cutoffSamples );
 			}
-			// THE BAND (PYTHON-PLAN.md PY-6): alpha, the extension that made
-			// any band tables whole, and the edge ratios on the answer.
-			if ( config->getSource().type == meq::SourceType::Rotating )
-			{
-				writer.attribute( "band_edge", config->getOutput().mirrorBandEdge );
-				writer.attribute( "band_edge_order", bandEdge.edgeOrder );
-				writer.attribute( "band_edge_smoothness", bandEdge.smoothness );
-				if ( !bandSummary.empty() )
-					writer.attribute( "band_tables", bandSummary );
-				if ( bandEdgeReport.applies )
-				{
-					for ( std::size_t sp = 0; sp < bandEdgeReport.species.size(); ++sp )
-					{
-						std::string const name = variableName( bandEdgeReport.species[ sp ] );
-						writer.attribute( "band_edge_density_ratio_inner_" + name, bandEdgeReport.density[ sp ][ 0 ] );
-						writer.attribute( "band_edge_density_ratio_outer_" + name, bandEdgeReport.density[ sp ][ 1 ] );
-					}
-					writer.attribute( "band_edge_source_ratio_inner", bandEdgeReport.source[ 0 ] );
-					writer.attribute( "band_edge_source_ratio_outer", bandEdgeReport.source[ 1 ] );
-					writer.attribute( "band_edge_warning_ratio", bandEdgeReport.warningRatio );
-				}
-			}
+			// THE BAND TABLES (PYTHON-PLAN.md PY-6), on the whole plasma.
+			if ( config->getSource().type == meq::SourceType::Rotating && !bandSummary.empty() )
+				writer.attribute( "band_tables", bandSummary );
 			// MR-0's: int |F|/R beyond Gamma and on D_h, in the same units, and
 			// the fraction outside -- the DtN is exact only where it is zero.
 			if ( exteriorSource.applies )
@@ -12389,9 +12188,11 @@ int meq::Run::Impl::write()
 					"MEQ: warning: no flux-surface file was written: %s\n"
 					"MEQ:   the equilibrium itself is unaffected and the other "
 					"outputs are complete.\n"
-					"MEQ:   Narrow [output] FluxInnerCut/FluxOuterCut (a mirror's "
-					"MirrorBandEdge), or look at the mesh where it gave out.\n",
-					error.what() );
+					"MEQ:   %s, or look at the mesh where it gave out.\n",
+					error.what(),
+					config->getSource().supportIsBox()
+						? "A box's lines run label to label, with no cut to narrow: refine the mesh at the labels"
+						: "Narrow [output] FluxInnerCut/FluxOuterCut" );
 			}
 		}
 

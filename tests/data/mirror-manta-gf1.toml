@@ -1,11 +1,14 @@
 # TEST FIXTURE: MaNTA's GF1 as mirror-physics' tools/gf1_meq.py writes it
 # (feat/meq-coupling 9ea85cb) -- examples/mirror-rotating.toml with its
 # electrode and limiter at the vacuum table's labels (R = 0.10 and 0.30 m at
-# psi_N = 0.08 and 0.92 in vacuum), the midplane gauge, MirrorBandEdge 0.08 and
-# 65 nodes a line -- at PlasmaSize 0.05 where MaNTA runs the example's 0.02,
-# its data paths relative to here. With manta-gf1-initial.dat, MaNTA's initial
-# GF1 state, it is the first Solve whose resolve from the tables crawls
-# (MEASUREMENTS.md M-604), and which meq.manta reaches by continuation.
+# psi_N = 0.08 and 0.92 in vacuum), the midplane gauge and 65 nodes a line --
+# at PlasmaSize 0.05 where MaNTA runs the example's 0.02, its data paths
+# relative to here; the band is the whole plasma (MIRROR-BAND-PLAN.md MB-0),
+# where MaNTA's run had MirrorBandEdge 0.08. With manta-gf1-initial.dat,
+# MaNTA's initial GF1 state (written on that band: TODO, *MaNTA's first GF1
+# solve on the whole band*), it is the first Solve whose resolve from the
+# tables crawls (MEASUREMENTS.md M-604), and which meq.manta reaches by
+# continuation.
 
 [mesh]
 File = "mirror-manta-gf1.msh"
@@ -93,7 +96,6 @@ FilamentsR = 1
 FilamentsZ = 10
 
 [output]
-MirrorBandEdge = 0.08
 MirrorNodeCount = 65
 Directory = "."
 Prefix = "mirror-manta-gf1"

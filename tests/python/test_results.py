@@ -328,7 +328,7 @@ def test_the_surfaces_at_labels_are_the_familys(where):
     assert numpy.all(volume < family["volume"]["values"][1:])
     assert eq.surfaces(numpy.array([[rho[2], rho[3]]]))["volume"].shape == (1, 2)
     with pytest.raises(meq.Error, match="outside the family's cut"):
-        eq.surfaces([0.5 * rho[0]])
+        eq.surfaces([rho[-1] + 0.5])
 
 
 # ---- a mirror's open field lines (PY-5) ------------------------------------------
@@ -348,16 +348,16 @@ def mirror_tables(**output):
 
 
 def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
-    """mirror-rotating with FluxSurfaces, alpha, the line and node counts and
-    the status threshold off their defaults: surfaces() before any write() is
+    """mirror-rotating with FluxSurfaces, the line and node counts and the
+    status threshold off their defaults: surfaces() before any write() is
     the _surfaces.nc write() then writes, its group 'mirror' included, to the
-    bit; the lines span [alpha, 1 - alpha] at the counts asked, s runs -1, 0, 1
+    bit; the lines span the whole plasma, psi_N in [0, 1] (MIRROR-BAND-PLAN.md
+    MB-0), at the counts asked, s runs -1, 0, 1
     at the throats and the midplane, and every line's bits are read at delta
     or above."""
     here = where("surfaces/mirror-file")
     with_mesh(mirror_mesh, here)
     eq = meq.Equilibrium.from_dict(mirror_tables(MirrorLineCount=7, MirrorNodeCount=9,
-                                                 MirrorBandEdge=0.1,
                                                  MirrorStatusTolerance=0.01),
                                    base_dir=str(FIXTURES), mesh_ready=True)
     eq.solve()
@@ -370,8 +370,8 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
     mirror = memory["groups"]["mirror"]
     assert mirror["dimensions"] == {"line": 7, "s": 9}
     psi_n = mirror["variables"]["psi_n"]["values"]
-    assert psi_n[0] == 0.1 and abs(psi_n[-1] - 0.9) < 1e-15
-    assert mirror["attributes"]["band_edge"] == 0.1
+    assert psi_n[0] == 0.0 and psi_n[-1] == 1.0
+    assert mirror["attributes"]["band_edge"] == 0.0
     assert mirror["attributes"]["status_threshold"] == 0.01
     assert numpy.all(mirror["variables"]["status_tolerance"]["values"] >= 0.01)
     s = mirror["variables"]["s"]["values"]
@@ -385,7 +385,7 @@ def test_a_mirrors_lines_in_memory_are_the_file(where, mirror_mesh):
 
 
 def test_the_mirror_defaults_are_derived(where, mirror_mesh):
-    """With no Mirror* key: alpha 0.08, a line at each of the band's psi
+    """With no Mirror* key: the whole plasma, a line at each of the band's psi
     nodes (its counts derived from its coefficient tails), the node count
     2 M - 1 for M the band's sigma nodes a half, and delta 1e-3."""
     here = where("surfaces/mirror-defaults")
@@ -394,7 +394,8 @@ def test_the_mirror_defaults_are_derived(where, mirror_mesh):
     eq.solve()
     mirror = eq.surfaces()["groups"]["mirror"]
     variables = mirror["variables"]
-    assert variables["psi_n"]["values"][0] == 0.08
+    assert variables["psi_n"]["values"][0] == 0.0
+    assert variables["psi_n"]["values"][-1] == 1.0
     assert mirror["attributes"]["geometry"] == "inverse band"
     assert mirror["dimensions"]["line"] == mirror["attributes"]["band_psi_nodes"]
     assert mirror["dimensions"]["s"] == 2 * mirror["attributes"]["band_sigma_nodes"] - 1
@@ -431,6 +432,6 @@ def test_a_mirrors_lines_at_labels_are_the_familys(where, mirror_mesh):
     assert numpy.all(volume < mirror["V"]["values"][1:])
     assert eq.surfaces(numpy.array([[rho[2], rho[3]]]))["R"].shape == (1, 2, len(mirror["s"]["values"]))
     with pytest.raises(meq.Error, match="refused"):
-        eq.surfaces([0.5 * rho[0]])
+        eq.surfaces([rho[-1] + 0.5])
     with pytest.raises(meq.Error, match="R_midplane"):
         eq.surfaces([0.5], label="rho")
