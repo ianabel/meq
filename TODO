@@ -14,7 +14,9 @@ section, non-blocking in CI.
 
   Red on every GitHub ubuntu-26.04 runner seen (AMD EPYC 7763, 9V74, 9V45;
   Intel Xeon 6973P-C, 6975P-C, Platinum 8573C), green here, on MFEM
-  mfem-meq-integration 5f9dcf36af (meq-integration 2d1226cfd2) on both:
+  mfem-meq-integration 5f9dcf36af (meq-integration 2d1226cfd2) on both, and
+  on the runner at 3baf38aa07 (c5b6412d6a) with main 15ae323 to the same
+  printed digits:
 
     * MirrorFamilyTangent, theFamilysTangentIsTheFrozenStatesCentralDifference:
       worst 4.03e-05 against 4 bandStepToleranceFor( bandAccuracyTarget )
@@ -3063,6 +3065,19 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      (CLAUDE_DECLINED.md, "Step controls for the unbordered Newton").  What is
      left is a continuation start, or a resolution precondition that refuses or
      warns on a mesh with several roots, not a step control.
+     ONE CASE STILL ASSERTS IT, BY THE DRAW: internalLayerSelfConverges at
+     k = 2 starts at h = 0.05 (n = 16, meshesFor()), where 4.5's ridge,
+     about 0.025 wide, is half a cell. Its first solve takes 49 Newton steps
+     at OMP 1, the same in each of three runs, to max psi 0.31514; at OMP 2
+     on the same binary, 33, 46, 48, 60 and 60 steps in successive runs,
+     max psi 0.35091 or 0.35210 where it converges and inf where it does not
+     (the 60-step cap, the case red), and 58 or 60 at OMP 4 and 8. Taking
+     EnableHybridization()'s Threaded default out changes none of that, so
+     the draw is the threaded route's run-to-run bits (PARDISO's, M-620,
+     not isolated). It went red so in CI's full tier (run 47827147754,
+     ci/full-build at main 15ae323) and green in the run before. Which cure
+     -- n = 24 or 32 for k >= 2 on 4.5, as k = 1 starts at 48, or one of the
+     two above -- is a decision; the case is in no list.
 
   3. WHAT THE ROUND-OFF STOP DOES NOT REACH (M-306).  The two Newton paths
      stop at the residual's round-off floor under the ten-eps gate; four
