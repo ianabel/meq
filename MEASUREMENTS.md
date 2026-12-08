@@ -29717,3 +29717,80 @@ A's moments*).
   rule (5e-6), not a closed form.
 - One fixture (the shipped mirror) and k = 2 for the gap, GF1 at k = 3 for
   the response; h only to 0.05.
+
+### M-636
+
+**MB-3a's SEPARATION: THE LABEL LINES' SLOW B ON GF1 WITH F JUMPING AT ITS
+LABELS IS THE SOLVED FIELD'S OWN, ψ_h's GRADIENT AT AND WITHIN A FEW mm OF
+THE LABELS, NOT THE BAND'S READING OF ITS ENDS. ψ ITSELF CONVERGES AT THE
+LABELS AS INSIDE; ITS GRADIENT, READ STRAIGHT FROM THE SOLVE, CONVERGES 1.4
+TO 3.2 TIMES PER HALVING THERE AT k = 3 AGAINST 7.6 TO 26 INSIDE, AND k = 4
+AT THE SAME h DOES NOT RECOVER IT. THE SERVED B TRACKS IT.**
+
+**The instrument** (`MIRROR-BAND-PLAN.md` MB-3a). MB-1's `gf1-jump` runs
+(`tools/mirror-band/mb1.py`, `runs/mirror-band/gf1-jump/`), each restarted
+from its own `run.nc` (`[initialguess]` gridfunction; one Newton step) and
+read on lines at ψ_N = 0, 0.005, 0.01, 0.02, 0.05, ¼, ½, ¾, 0.95, 0.98, 0.99,
+0.995 and 1 (ψ_N 0.01 is about 2.5 mm from a label at the midplane), 33
+nodes a line. Against the reference `k3-h0.00625`:
+- **field**: |B| from the solved flux itself (`Equilibrium.at()`, B = q_h
+  relabelled, no band and no ψ̃) at the REFERENCE's nodes, against the
+  reference's own there: the solve's field at fixed points, (i);
+- **total**: the family's B at its nodes against the reference family's at
+  its nodes: what the slots serve and MB-1 measured;
+- **ψ**: ψ_h at the reference's nodes, over the span.
+Each is the line's largest over its nodes, relative to that line's B scale
+(ψ to the span). The tool is a scratch script; the runs are MB-1's.
+
+**k = 3**, per halving of PlasmaSize (0.1 → 0.05 → 0.025 → 0.0125):
+
+| line | field | its rates | total | its rates | ψ | its rates |
+|---|---|---|---|---|---|---|
+| ψ_N = 0 | 1.3e-4 → 1.0e-5 | 1.4, 2.8, 3.2 | 6.5e-5 → 1.2e-5 | 0.9, 2.1, 2.7 | 6.6e-5 → 1.7e-7 | 14, 19, 1.4 |
+| ψ_N = 0.01 | 1.3e-4 → 3.7e-6 | 4.2, 1.9, 4.4 | 1.3e-4 → 2.3e-6 | 4.5, 2.9, 4.4 | 7.2e-5 → 1.7e-7 | 19, 14, 1.6 |
+| ψ_N = ¼ | 5.0e-4 → 1.6e-7 | 7.6, 26, 16 | 5.6e-4 → 1.9e-7 | 12, 27, 9.7 | 4.1e-4 → 6.5e-7 | 13, 23, 2.0 |
+| ψ_N = ½ | 3.1e-3 → 4.1e-7 | 37, 6.9, 30 | 1.8e-3 → 7.9e-7 | 51, 10, 4.4 | 1.3e-3 → 5.7e-7 | 30, 12, 6.8 |
+| ψ_N = 0.99 | 2.3e-3 → 2.4e-5 | 8.0, 5.4, 2.3 | 8.2e-4 → 1.3e-5 | 6.3, 2.5, 4.1 | 8.2e-4 → 7.2e-7 | 24, 9.9, 4.9 |
+| ψ_N = 1 | 3.5e-3 → 4.7e-5 | 19, 1.8, 2.2 | 6.7e-4 → 5.6e-5 | 4.4, 1.7, 1.6 | 9.6e-4 → 4.9e-7 | 25, 7.5, 10 |
+
+ψ's last rate inside and at the labels is the reference's floor (a few
+1e-7). `k4-h0.0125` against the same reference: field 5.4e-6 and 5.3e-5 at
+the labels (k = 3: 1.0e-5 and 4.7e-5), 1.8e-7 at ψ_N ¼ to ¾; total 7.8e-6
+and 3.0e-5. At k = 2 the field's rates at the labels from 0.05 are 2.2 and
+1.9 (inner), 1.2 and 1.9 (outer), where ψ_N 0.05 and ¼ read 4.6 to 14.
+
+So:
+- ψ at the labels converges as inside does: no label term in ψ itself.
+- B from the solve's own field, read with no band, converges slowly at the
+  label lines and at ψ_N 0.01 and 0.99, and the served B's error there is
+  of the field's size at every rung. (ii), the band's reading of its ends,
+  is not what sets it: it would leave the field converging.
+- That is what F's jump predicts: ψ is C¹ across a label and its second
+  derivatives jump, which a polynomial ψ_h in the label's cut elements
+  reads with an O(h) gradient error there, and no k recovers.
+
+**Cost** (served B, `total`; elements, the unit that does not move with the
+machine's load; MB-1's walls are listed in its `timing.json` and were taken
+under load):
+- 1e-3 on every line: k = 2 at PlasmaSize 0.05 (3295 elements, 6.0e-4) or
+  k = 3 at 0.05 (1.8e-4); k = 3 at 0.1 (1163 elements) holds the labels
+  (6.5e-5, 6.7e-4) but not ψ_N ½ (1.8e-3).
+- 1e-4 on every line: k = 3 at 0.025 (10638 elements): labels 3.3e-5 and
+  9.1e-5, inside 2.7e-5. The labels cost no more than the inside at this
+  target.
+- 5e-7: the inside reaches it at k = 3, 0.0125 (37756 elements); the labels
+  read 1.2e-5 and 5.6e-5 there, and at two to three a halving would need
+  six to eight more. Grading the mesh at the labels, or a label-fitted
+  mesh, is the user's decision (MB-3a's rule: report, do not grade).
+
+**What this does not cover.**
+- The reference's own error at the labels. It converges as slowly there,
+  so the last rung's label errors are partly the reference's: k = 3 and
+  k = 4 at 0.0125 both read about 5e-5 at ψ_N = 1 against it.
+- ψ̃: `field` reads q_h, the solve's flux, not ψ̃, which the band builds
+  from. That the served B tracks q_h's error says the band adds no larger
+  error of its own; ψ̃'s own error at the labels is not read separately.
+- dR/dV: not measured; B alone separates the two causes.
+- The shipped mirror (F continuous at its labels), and so IE-1 (M-580),
+  whose red is on that mirror: MB-1 found its ends converging with the
+  inside, and this separation is of GF1 with the jump.

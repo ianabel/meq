@@ -320,8 +320,11 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
   with the inside, no slower (MB-1's `control` and `gf1`, *ends* against
   *inside*); where it jumps, the ends' `B` and `dR/dV` converge more slowly
   than the inside (MB-1, *Does the jump decide it*): MB-2's to buy back.
-  Whether that is the solve's `ψ` near the label or the reading at the
-  ends is not separated.
+  It is the solve's own field (MB-3a, `MEASUREMENTS.md` M-636): `ψ_h` at
+  the labels converges as inside, its gradient read straight from the
+  solve converges 1.4 to 3.2 a halving at and within a few mm of the
+  labels at `k = 3`, `k = 4` does not recover it, and the served `B`
+  tracks it. Grading the mesh there is the user's decision.
 * **The band's own expansion converges more slowly once it reaches the
   labels.** `MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours`
   (IE-1's acceptance, M-580, measured on `[0.08, 0.92]`) is RED on the whole
@@ -357,7 +360,7 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
 
 | | what | acceptance |
 |---|---|---|
-| MB-3a | the band to the solve's error on the whole plasma: separate `ψ̃`'s error in the labels' cut elements from the band's `ψ` resolution at its ends, and fix whichever it is | IE-1's bounds (`MirrorInverseBand`, red now) on `[0, 1]`, unchanged |
+| MB-3a | the band to the solve's error on the whole plasma: separate `ψ̃`'s error in the labels' cut elements from the band's `ψ` resolution at its ends, and fix whichever it is. On GF1 with the jump it is the solve's field (M-636), reported for the user's grading decision; the shipped mirror's IE-1 red is not yet separated | IE-1's bounds (`MirrorInverseBand`, red now) on `[0, 1]`, unchanged |
 | MB-3b | the slots at the labels under `h` and `k`: `MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin extended to the label lines, on a jump case beside the shipped control | the label lines' `R`, `B`, `V′`, `L`, `dR/dV` within 5e-7 of the reference at the rung MB-1 names, in double and single; `R_mid` at both labels against the label points |
 | MB-3c | the vacuum tool's label lines | MaNTA's two changes above (MaNTA's tree); MEQ's: `eq.surfaces()` accepts an `R_midplane` or `V` within rounding of a label line as that line, or keeps refusing and says so (decided in MB-3) |
 | MB-3d | the internal `bandEdge` parameter of `MirrorGeometry`, `inverseBandFamily()` and `MirrorExtraction`, and the group attribute `band_edge` | removed; `MirrorInverseBand`'s sub-band cases (`gf1sBandSolvesWhereItsFirstRungCannot`, at 102/1024) re-posed on the whole band or deleted with the reason |

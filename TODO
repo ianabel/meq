@@ -121,9 +121,20 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
       psi_N 0.05 to 0.95, B_throats converges at 2.45 under h at k = 2
       against 2.7 (3 less the case's 0.3 of slack); every other column
       holds (3.05 to 9.2).
-  WHAT IS OPEN: which of psi~'s error in the labels' cut elements and the
-  band's psi resolution at its ends sets these; MB-3a separates them (two
-  runs a rung) and fixes whichever it is. The bounds stay.
+  MB-3a's SEPARATION, ON GF1 WITH F JUMPING AT ITS LABELS (MEASUREMENTS.md
+  M-636): the label lines' slow B is the solved field's own. psi_h at the
+  labels converges as inside (k = 3: 14 to 25 a halving); B read straight
+  from the solve (q_h, no band) converges 1.4 to 3.2 a halving at the label
+  lines and within 2.5 mm of them, against 7.6 to 26 at psi_N = 1/4, k = 4
+  at the same h does not recover it, and the served B's error is the
+  field's at every rung. The band's reading of its ends adds nothing larger.
+  At 1e-4 the labels cost no more than the inside (k = 3, PlasmaSize
+  0.025); at 5e-7 they are two orders off where the inside is met.
+  WHAT IS OPEN: whether to grade the mesh at the labels, or fit it to them
+  (the user's decision: F's jump puts an O(h) gradient error in the labels'
+  cut elements that no k removes); the shipped mirror's IE-1 and B_throats
+  reds above, where F is continuous at the labels and M-636 did not look.
+  The bounds stay.
 
 ================================================================================
 Route A's moments: the response at the inner label, and the rule's cost
