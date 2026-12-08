@@ -26,17 +26,21 @@ Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
       a point of Gamma outside the problem's domain.
   The path search's s tolerance is not involved: set to 2^-16 in double, or
   1e-6 in single, it moves nothing (M-640).
-  OPEN:
+  REQUESTED UPSTREAM (the user's choice):
+  ../mfem-hdg-dev/doc/VERTEX-CONE-CONTINUOUS-FROM-MEQ.md asks for a vertex
+  direction continuous in the geometry (a smooth distance-weighted mean
+  over the fan's hits, not the n_keep nearest) and a fan confined to the
+  domain's side of fitted boundary. Its acceptance: a one-ulp perturbation
+  of Gamma at a symmetric vertex moves the direction O(ulp), not O(1), and
+  no path end is outside the domain. MEQ ADOPTS IT ON LANDING, as one
+  change to every curved run's boundary data (Run.cpp's family and the
+  warm start's), re-measuring the curved suites. Landed means the new
+  symbol is in ../../mfem/install-nocuda/include and
+  ../../mfem/install-single/include, and nothing else.
+  OPEN until then:
     1. The direction is a discontinuous function of the geometry at every
-       near-symmetric vertex, so it can jump under a perturbation of one
-       ulp. Candidates: an even n_keep in MEQ (a symmetric pair is then kept
-       or dropped whole), or a weighting continuous in the hit distance,
-       requested upstream. Either changes every curved run's boundary data
-       at O(h^{k+1}), so it is a decision and not a patch.
-    2. An end vertex on the axis may take a path to R < 0. The fan should be
-       confined to the domain side of the fitted boundary it ends on; that is
-       upstream (the class knows nothing of the fitted boundary) or a
-       MEQ-side clamp.
+       near-symmetric vertex, so rounding decides it.
+    2. An end vertex on the axis may take a path to R < 0.
     3. Not measured: how far the tie moves a SOLVE. The solver's boundary
        transfer is the same family, so its datum moves with it; a curved
        run's answer in double against single at a symmetric vertex, and
