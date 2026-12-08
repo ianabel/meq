@@ -29845,3 +29845,204 @@ Single: the 49 tests that build there.
 - c's slope is still discontinuous at a knot. The residual is C⁰ there, not
   C¹, so Newton reads a kink: a one-sided Jacobian, as F's own has always
   had.
+
+### M-640
+
+**THE WARM START'S END-WEDGE RULE CARRIES AN EXACT FIELD TO ROUND-OFF AT
+EVERY POINT IT TAKES, AND ON A SMOOTH FIELD ITS ERROR IS 0.005 TO 0.27 OF
+THE PATHS' BAND ERROR AT THE SAME RUNG, WHICH FALLS AT k + 1 (2.77 TO 2.89 AT
+k = 2, 3.88 TO 4.39 AT k = 3). THE TRANSFER ON FOUR THREADS IS THE
+ONE-THREAD TRANSFER TO THE BIT. SINGLE PASSES THE SAME TEST UNDER THE SAME
+BOUNDS.**
+
+**The test.** `WarmStartConvergence`'s
+`theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis`. Gamma is a circle cut
+out of an n × 2n triangulated box, R ∈ [0, 1], z ∈ [−1, 1], by
+`meq::AdaptiveDomain`. The source is that domain; the target is the domain
+refined once over every element. The field is projected onto the source's
+L2 spaces: ψ at degree k, and q = ∇ψ/R as a vector at degree k. The paths are
+`mfem::VertexConePath` as the run builds them. The transfer is `FieldTransfer` with
+`setBandContinuation()`. Two geometries:
+- **half disc**: centre ( 0, 0 ), radius 0.83, meeting the axis at a right
+  angle, as the free-boundary mirror's geometry does;
+- **oblique**: centre ( −0.3, 0 ), radius 0.9, meeting the axis at an angle,
+  so the end paths lean into the domain and the wedge holds points at every
+  rung.
+
+The smooth field is ψ = R² e^R cos( w z ): w = 3 on n = 8, 16, 32 at k = 2,
+and w = 6 on n = 6, 12, 24 at k = 3. Each was chosen so that the coarsest
+rung is in the asymptotic range and the finest stays above single's floor
+(w = 5 at k = 2 reads 2.64 on its first pair, and w = 4 to 6 at k = 3 on
+n = 8 to 32 put the finest band error at 3e-7 to 1e-6). The exact fields are
+R²/2 − 1/10 at k = 2 and R² z/2 at k = 3, which the spaces hold.
+
+"Band" is the largest error at the target's nodes the source does not cover.
+"Wedge" is the largest error at the points the transfer took from an end
+(`FieldTransfer::endPoints()`), read at those points.
+
+**Double**, `fix/field-transfer-mirror` on `install-nocuda`:
+
+| | n | from an end | exact field, wedge | band | wedge | band rate |
+|---|---|---|---|---|---|---|
+| half disc, k = 2 | 8 / 16 / 32 | 0 / 0 / 2 | – / – / 1.8e-16 | 1.50e-3 / 1.76e-4 / 2.68e-5 | – / – / 1.01e-6 | |
+| oblique, k = 2 | 8 / 16 / 32 | 4 / 3 / 5 | 2.2e-16 / 1.7e-16 / 2.6e-16 | 7.09e-4 / 9.57e-5 / 1.40e-5 | 1.90e-4 / 1.03e-5 / 7.13e-7 | 2.89, 2.77 |
+| half disc, k = 3 | 6 / 12 / 24 | 0 / 0 / 0 | – | 3.02e-3 / 1.54e-4 / 6.56e-6 | – | |
+| oblique, k = 3 | 6 / 12 / 24 | 10 / 6 / 6 | 5.5e-18 / 2.2e-18 / 4.5e-19 | 1.07e-3 / 7.30e-5 / 3.48e-6 | 5.35e-5 / 3.37e-7 / 1.70e-8 | 3.88, 4.39 |
+
+The exact field's band error on the half disc is 1.4e-16 to 5.0e-16.
+
+**Single**, the same test on `install-single`:
+
+| | n | from an end | exact field, wedge | band | wedge | band rate |
+|---|---|---|---|---|---|---|
+| half disc, k = 2 | 8 / 16 / 32 | 0 / 0 / 0 | – | 1.50e-3 / 1.77e-4 / 2.77e-5 | – | |
+| oblique, k = 2 | 8 / 16 / 32 | 4 / 3 / 5 | 4.2e-8 / 5.3e-8 / 7.1e-8 | 7.09e-4 / 9.61e-5 / 1.42e-5 | 1.90e-4 / 1.03e-5 / 7.13e-7 | 2.88, 2.75 |
+| half disc, k = 3 | 6 / 12 / 24 | 0 / 0 / 0 | – | 4.73e-3 / 1.54e-4 / 6.34e-6 | – | |
+| oblique, k = 3 | 6 / 12 / 24 | 10 / 6 / 6 | 2.3e-9 / 1.0e-9 / 2.4e-10 | 1.07e-3 / 7.29e-5 / 3.66e-6 | 5.35e-5 / 3.37e-7 / 1.71e-8 | 3.88, 4.32 |
+
+The exact field's band error on the half disc is 8.2e-8 to 2.4e-7, under
+the test's 64ε.
+
+**What is asserted.** In both builds, at every rung:
+- the exact field is carried to 64ε: the band and the wedge on the half
+  disc, the wedge on the oblique circle;
+- on the half disc, the four-thread transfer is the one-thread transfer,
+  compared with `memcmp`;
+- the smooth field's wedge error is no larger than its band error;
+- on the oblique circle, at least one point is taken from an end.
+
+Each pair of the oblique band rates is asserted at k + 1 − 0.30, as for a
+pair on an unfitted mesh. The wedge's own rate is printed and not asserted:
+it holds 3 to 10 points whose places relative to the end vertex move with
+n, and one pair reads 0.67 at k = 2 with w = 4. It is bounded by the band at
+every rung instead.
+
+**Two differences between the builds: the paths themselves differ, by a tie
+in `mfem::VertexConePath`.** Each vertex's direction is the mean of the
+nearest `n_keep` = 3 of a 16-ray fan's hits on Gamma, as MEQ builds it
+(`Run.cpp`). The fan is symmetric about the mean normal and has no ray on
+it, so where Gamma_h is symmetric about that normal the hits come in pairs at
+equal distance. The third hit is then one of a pair, chosen by rounding, and
+the direction tilts about 6° to one side or the other. The rounding differs
+between the builds:
+- **Half disc, k = 3, n = 6.** At the vertex ( 0.5, −0.5 ), on the box's
+  diagonal, the path ends at ( 0.5960, −0.5777 ) in double and
+  ( 0.5777, −0.5960 ) in single: the mirror image. Both faces' path
+  families move with it. The node ( 0.5749, −0.5791 ) is on face 3's path
+  in double (error 2.6e-4) and on face 5's in single (5.6e-3), so the band
+  error is 3.02e-3 in double and 4.73e-3 in single. At n = 12 and 24 the
+  builds agree to 3%.
+- **Half disc, k = 2, n = 32.** At the lower pole's end vertex
+  ( 0, −0.8125 ), the path ends at R = +1.85e-3 in double, leaning into the
+  domain at 6.05° from the axis, so there is a wedge, and two points fall in
+  it. In single it ends at R = −1.85e-3, across the axis, so the wedge is
+  outside the domain and takes none.
+
+**The path search's tolerance on s is not the cause.** With s and the
+locator's inside tolerance both set to 2^-16 in double, or both set to 1e-6
+in single, either alone or together, the k = 3, n = 6 band errors are
+unchanged to every printed digit (3.019e-3 and 4.731e-3). Since the solver's
+own boundary transfer is the same `VertexConePath`, its boundary data move
+with the tie too. That has not been measured on a solve (`TODO`, *A
+`VertexConePath` direction is decided by a tie*).
+
+**The mutations**, each rebuilt and run in double, then reverted:
+
+| mutation | caught by |
+|---|---|
+| no end rule (a wedge's point refused, as on `main`) | the half disc at k = 2, n = 32 throws on the node ( 0.000986, −0.826153 ), on no path and in no wedge |
+| the end rule without its lift (ψ_h at the end vertex alone) | the exact field's wedge, off by 1.6e-6 to 2.3e-5 at k = 2 and 8.6e-6 to 3.9e-4 at k = 3, every rung of the oblique case; the half disc's exact field at k = 2, n = 32; and the wedge above the band at k = 3, n = 24 (5.1e-6 against 3.7e-6) |
+
+**What this does not cover.** These are fields projected onto the source,
+not a solved ψ_h and q_h. Only circles at two angles to the axis are
+tested. The device route is not run: under a Device the loops thread or not
+as `meq::setupLoopMayThread()` says, and they run on the host either way.
+
+### M-641
+
+**THE ADAPTIVE GF1 MIRROR RUNS SIX CYCLES AT k = 2 AND k = 3 THROUGH THE
+WARM START'S END-WEDGE RULE. AT k = 3 THREE OF ITS FIVE HAND-OFFS EACH TAKE
+ONE POINT FROM AN END OF Gamma_h; AT k = 2 NONE DOES. THE RESIDUAL ESTIMATOR
+REFINES THE BAND'S INTERIOR AND NOT THE LABEL LINES: AFTER FIVE CYCLES THE
+MEDIAN ELEMENT ON psi_N = 0 IS STILL 100 mm, ON psi_N = 1 83 TO 91 mm,
+AGAINST 27 TO 50 mm INSIDE THE BAND.**
+
+**The case.** This is the reproducer of the defect the end-wedge rule
+fixes: `tools/geq-benchmark/cases/gf1/meq.toml` with `PolynomialDegree` 2 or
+3, `Tau` and `TauScaling` removed (the host's reaction-following τ), and
+`[adaptivity] Enabled = true`, `MaxIterations = 6`, `Strategy = "doerfler"`,
+`Theta = 0.6`, `TargetError = 1.0e-9`. It runs through `meq-run` on the
+case's own mesh: `mirror-gf1.msh`, PlasmaSize 0.1, 1163 elements with the
+filaments out. The binary is `fix/field-transfer-mirror`'s, in double.
+
+Each row is the last cycle of a separate run with `MaxIterations` = cycle
++ 1, so the wall time is the whole run to that cycle. The machine's load was
+12 to 14 throughout, so the times are a cost estimate and not a
+measurement. Without the rule (`main` at `7c11dac`), k = 3 exits 1 on the
+first hand-off, at the node ( 0.001071, 2.833959 ). k = 2 completes on
+`main` with the same η, elements and Newton counts as here, since none of
+its hand-offs reaches the wedge.
+
+The errors are against a uniform k = 3 run at PlasmaSize 0.0125 (37,756
+elements). They are relative to that run's `ψ_bnd − ψ_inner`:
+- **ψ** is the largest difference on the `.nc` grid (151 × 321 over
+  R ∈ [0, 0.6], z ∈ [−1.6, 1.6]), at nodes inside and not extrapolated in
+  both runs;
+- **ψ_inner** and **ψ_bnd** are the two labels' differences.
+
+The reference is not exact. Against the uniform k = 3 run at PlasmaSize
+0.025 (10,638 elements) it differs by 1.67e-5 in ψ, 1.47e-8 in ψ_inner and
+2.42e-5 in ψ_bnd. So differences below about 2e-5 in ψ and ψ_bnd are not
+resolved.
+
+The element sizes are diameters, over the elements each label line crosses
+within |z| ≤ 1.5, and the median over the elements wholly between the two
+lines. The count of elements is in brackets.
+
+**k = 2**
+
+| cycle | elements | η | Newton | from an end | ψ | ψ_inner | ψ_bnd | h on ψ_N = 0, median/min | h on ψ_N = 1, median/min | h inside, median | wall to here |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1163 | 3.87e-2 | 7 | – | 6.04e-3 | 1.56e-4 | 2.74e-3 | 100/94 mm (65) | 103/91 mm (72) | 101 mm (62) | 7.3 s |
+| 1 | 1262 | 1.36e-2 | 5 | 0 | 1.27e-3 | 3.54e-5 | 3.01e-5 | 100/94 mm (65) | 102/54 mm (73) | 101 mm (69) | 15.6 s |
+| 2 | 1372 | 7.06e-3 | 4 | 0 | 6.05e-4 | 9.41e-5 | 3.50e-4 | 100/94 mm (68) | 101/39 mm (80) | 92 mm (107) | 15.4 s |
+| 3 | 1520 | 3.44e-3 | 4 | 0 | 3.77e-4 | 5.89e-5 | 1.38e-4 | 100/94 mm (68) | 100/27 mm (85) | 54 mm (144) | 26.0 s |
+| 4 | 1865 | 1.76e-3 | 3 | 0 | 1.16e-4 | 1.02e-5 | 1.25e-4 | 100/49 mm (74) | 96/23 mm (102) | 50 mm (227) | 40.0 s |
+| 5 | 2383 | 8.66e-4 | 3 | 0 | 1.26e-4 | 1.28e-5 | 1.50e-4 | 100/49 mm (82) | 83/23 mm (107) | 27 mm (435) | 64.6 s |
+
+**k = 3**
+
+| cycle | elements | η | Newton | from an end | ψ | ψ_inner | ψ_bnd | h on ψ_N = 0, median/min | h on ψ_N = 1, median/min | h inside, median | wall to here |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1163 | 2.29e-2 | 7 | – | 2.24e-3 | 1.47e-4 | 2.46e-3 | 100/94 mm (65) | 103/91 mm (71) | 101 mm (61) | 18.8 s |
+| 1 | 1207 | 7.05e-3 | 4 | 1 | 8.13e-4 | 5.84e-5 | 1.82e-4 | 100/94 mm (65) | 102/54 mm (74) | 101 mm (69) | 22.5 s |
+| 2 | 1294 | 3.03e-3 | 4 | 1 | 2.61e-4 | 5.12e-5 | 2.29e-5 | 100/94 mm (65) | 101/39 mm (78) | 100 mm (77) | 33.4 s |
+| 3 | 1432 | 1.62e-3 | 3 | 0 | 1.51e-4 | 5.70e-5 | 6.70e-5 | 100/94 mm (68) | 100/39 mm (84) | 82 mm (121) | 34.2 s |
+| 4 | 1680 | 8.11e-4 | 3 | 0 | 5.12e-5 | 5.38e-5 | 2.58e-6 | 100/94 mm (68) | 100/27 mm (91) | 53 mm (160) | 51.6 s |
+| 5 | 2038 | 4.27e-4 | 3 | 1 | 3.05e-5 | 4.56e-6 | 1.98e-5 | 100/50 mm (70) | 91/23 mm (103) | 50 mm (238) | 72.6 s |
+
+"From an end" counts the hand-off into the cycle: the points the warm start
+continued from an end of the previous Gamma_h, out of 176 to 1136 continued
+into the band. Every node of every hand-off was covered (0 fell outside).
+
+**What it shows.**
+- The hand-off defined everywhere costs nothing visible. The Newton counts
+  after a hand-off are 3 to 5, against 7 cold. At k = 2, where the rule never
+  fires, the run is the same as `main`'s.
+- η halves each cycle. ψ falls 48-fold at k = 2 and 73-fold at k = 3 over
+  the five cycles, not monotonically (k = 2, cycles 4 to 5).
+- The labels do not follow η. At k = 3, ψ_inner stays at 5e-5 to 6e-5 from
+  cycle 1 to cycle 4 while η falls 9-fold. At k = 2, ψ_bnd rises 12-fold from
+  cycle 1 to cycle 2 while η halves.
+- The estimator refines inside the band. Its median there falls from 100 mm
+  to 27 mm (k = 2) and 50 mm (k = 3). On ψ_N = 0 the median stays at 100 mm
+  and only the smallest element falls, to 49 mm. On ψ_N = 1 the median falls
+  to 83 mm (k = 2) and 91 mm (k = 3), and the smallest to 23 mm.
+
+**What this does not cover.** One configuration at PlasmaSize 0.1, with
+filaments out, in double. The errors below 2e-5 (k = 3, cycles 4 and 5) are
+under the reference's own uncertainty. The hand-off's own error is not
+measured here. Without an exact field it is not separable from the solve,
+and `theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis` measures it
+(M-640). The estimator is unchanged; this measures where it refines, not
+why.

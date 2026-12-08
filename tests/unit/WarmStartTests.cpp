@@ -411,7 +411,7 @@ namespace
 		meq::FieldTransfer transfer( source );
 		mfem::VertexConePath path( source, gammaH, phi, search, 16, 3, 32, 1e-13, 100, false, false );
 		path.SetLevelSetGradient( gradPhi );
-		transfer.setBandContinuation( &flux, &path, gammaH );
+		transfer.setBandContinuation( &flux, &path, gammaH, phi );
 		BOOST_TEST_REQUIRE( transfer.transfer( psi, zero, carried ) == 0 );
 		if ( ratios )
 			*ratios = transfer.bandRatios();

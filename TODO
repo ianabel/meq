@@ -7,6 +7,46 @@ is known and the open questions are named.
 
 
 ================================================================================
+A VertexConePath direction is decided by a tie
+Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
+================================================================================
+
+  mfem::VertexConePath, as MEQ builds it (Run.cpp: 16 rays, n_keep = 3),
+  takes each vertex of Gamma_h along the mean of the 3 nearest of a 16-ray
+  fan's hits on Gamma. The fan is symmetric about the mean normal with no ray
+  on it, so where Gamma_h is symmetric about that normal the hits come in
+  equal pairs, the third is one of a pair chosen by rounding, and the
+  direction tilts about 6 degrees one way or the other. Double and single
+  choose differently (M-640):
+    * half disc, n = 6: the vertex ( 0.5, -0.5 ) goes to ( 0.5960, -0.5777 )
+      in double and its mirror image in single. Both faces' families move,
+      and the warm start's band error at k = 3 is 3.02e-3 against 4.73e-3;
+    * half disc, n = 32: the pole's end vertex ( 0, -0.8125 ) goes to
+      R = +1.85e-3 in double and R = -1.85e-3 in single -- ACROSS THE AXIS, to
+      a point of Gamma outside the problem's domain.
+  The path search's s tolerance is not involved: set to 2^-16 in double, or
+  1e-6 in single, it moves nothing (M-640).
+  REQUESTED UPSTREAM (the user's choice):
+  ../mfem-hdg-dev/doc/VERTEX-CONE-CONTINUOUS-FROM-MEQ.md asks for a vertex
+  direction continuous in the geometry (a smooth distance-weighted mean
+  over the fan's hits, not the n_keep nearest) and a fan confined to the
+  domain's side of fitted boundary. Its acceptance: a one-ulp perturbation
+  of Gamma at a symmetric vertex moves the direction O(ulp), not O(1), and
+  no path end is outside the domain. MEQ ADOPTS IT ON LANDING, as one
+  change to every curved run's boundary data (Run.cpp's family and the
+  warm start's), re-measuring the curved suites. Landed means the new
+  symbol is in ../../mfem/install-nocuda/include and
+  ../../mfem/install-single/include, and nothing else.
+  OPEN until then:
+    1. The direction is a discontinuous function of the geometry at every
+       near-symmetric vertex, so rounding decides it.
+    2. An end vertex on the axis may take a path to R < 0.
+    3. Not measured: how far the tie moves a SOLVE. The solver's boundary
+       transfer is the same family, so its datum moves with it; a curved
+       run's answer in double against single at a symmetric vertex, and
+       under a perturbation of the level set by one ulp, would say.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.
@@ -698,7 +738,11 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
     the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
     5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
-    M-498). The candidate fix
+    M-498). On GF1 (PlasmaSize 0.1, k = 2 and 3, six cycles) the estimator
+    refines the band's interior (median element 100 mm to 27-50 mm) and not
+    the label lines (median 100 mm on psi_N = 0, 83-91 mm on psi_N = 1), and
+    psi_inner sits at 5e-5 to 6e-5 of the width for four k = 3 cycles while
+    eta falls 9-fold (M-641). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
   - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
@@ -733,21 +777,6 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     3. m bounded: the ladder stopped at a derived tolerance (the trace's own
        accuracy, or a fraction of the 5e-7 target scaled by the line), with
        2 making the extraction linear in the mesh.
-  - ADAPTIVE GF1 STOPS IN THE WARM TRANSFER (found 2026-11-22, unfixed).
-    REPRODUCER: tools/geq-benchmark/cases/gf1/meq.toml with PolynomialDegree
-    = 3, TauScaling and Tau removed (the host's following tau), and
-    [adaptivity] Enabled = true, MaxIterations = 6, Strategy = "doerfler",
-    Theta = 0.6, TargetError = 1.0e-9; meq-run, the case's own mesh
-    (mirror-gf1.msh, PlasmaSize 0.1, 1163 elements with the filaments out).
-    Cycle 0 solves; the hand-off to cycle 1 (1207 elements) stops with exit 1:
-      meq::FieldTransfer: the node ( 0.001071, 2.833959 ) of the refined mesh
-      is on no transfer path of the previous one, so it is not between the
-      previous Gamma_h and Gamma ... a DEFECT upstream of the warm start
-    Reproduced on install/double (acafa04) and on manta/session. The node is
-    at R = 0.001, z = 2.83, beyond the box's end (|z| <= 1.5, the ends fitted
-    to the field: 290 of 1163 elements beyond them, 318 of 1207 after). Not
-    attributed: whether the refined node is off the previous mesh's own
-    boundary near the axis, or the band paths miss it.
   - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
     NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
     in one element (n = 16, element 423), an arc with both ends on one edge
