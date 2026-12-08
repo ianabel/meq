@@ -29593,3 +29593,127 @@ Single: the 49 tests that build there.
 - c's slope is still discontinuous at a knot. The residual is C⁰ there, not
   C¹, so Newton reads a kink: a one-sided Jacobian, as F's own has always
   had.
+
+### M-635
+
+**ROUTE A's CONTENTS ON THE LABEL LINES: THE GAP WAS THE FIT OF W, A
+q-WEIGHTED LEGENDRE POLYNOMIAL WHOSE ENDS q LEAVES FREE. FIT IN THE
+FACE-KNOT HERMITE SPACE AND READ ON A RULE CUT ALONG THE FIT'S KNOTS, THE
+SHIPPED MIRROR'S LABEL LINES MISS THE CONTENT ASKED FOR BY 1.4e-3 AND
+8.2e-4 (WERE 6.2e-2 AND 1.36e-1), THE INSIDE BY 1.5e-3 (WAS 4.9e-3); THE
+LABELS' GAP FALLS WITH THE KNOTS AND THE INSIDE'S WITH h.**
+
+**The case.** PythonSession's
+`test_a_content_session_returns_its_prefactors_and_delivered_contents`:
+the shipped mirror (`tests/data/mirror-rotating.toml`, k = 2, PlasmaSize
+0.1, midplane gauge), deuterium's content stated by its moments on 17 face
+knots, lines at psi_N = 0, 1/8, ..., 1. The gap is each line's delivered
+content over the content asked for (the table's own Hermite interpolant),
+less one; "inside" is the largest over the seven inner lines.
+
+**The cause.** ContentSystem fit W_t( Psi ), the shell's Boltzmann weight,
+from the volume moments int q P_m e^A dV, q = Psi^2 ( 1 - Psi )^2, P_m the
+Legendre polynomials to degree p = 4k: a least-squares fit weighted by q,
+which vanishes to second order at both labels and so constrains the fit's
+ends least. The solve's own W -- each line's delivered content over its
+N( Psi ), 33 Chebyshev lines -- fit the same way:
+
+| p | fit/W - 1 at psi_N = 0 | at 1 | inside, largest |
+|---|---|---|---|
+| 8 (k = 2's) | -5.4e-2 | 1.5e-1 | 1.4e-1 |
+| 12 | 2.1e-2 | -4.5e-2 | 3.7e-2 |
+| 16 | 1.5e-2 | 1.4e-2 | 1.1e-2 |
+| 24 | -1.7e-2 | -1.4e-2 | 1.0e-2 |
+| 32 | -3.2e-2 | 4.6e-3 | 1.1e-2 |
+
+At p = 8 the fit's ends miss W by the label lines' gap; no degree takes
+it under 1e-2, W having C^1 kinks at the tables' knots that a global
+polynomial does not follow. Neither the content's knots (9 to 65) nor the
+mesh (PlasmaSize 0.1 to 0.025) moved the gap, since neither moves the fit.
+
+**The fit.** W_t and V_t are fit in the face-knot basis's own space, the
+Hermite cubics on the band's knots, each interval split into
+`contentFitRefinementDefault` = 1 parts (a parameter), with the same q
+weight. ContentSourceTests' `theFitConvergesAsTheKnotsRefine`, N = 1 and
+omega = 0, the rows' relative miss:
+- a W in the fit's space: 3.6e-12 (refinement 1), 1.4e-11 (2);
+- a smooth W, 4, 8, 16, 32 intervals: ends 1.25e-4, 1.47e-5, 1.20e-6,
+  8.25e-8 (orders 3.09, 3.62, 3.86), inside 5.4e-7 to 3.1e-10;
+- a W with kinks at the knots: ends 8.6e-4, 5.5e-5, 1.1e-6, 7.7e-8;
+- refinement 2 at 8 intervals: ends 6.0e-7 against 1.47e-5 (smooth),
+  5.6e-7 against 5.5e-5 (kinked).
+
+**The moments' rule.** A Hermite piece is C^1 at its knots, so a Gauss
+rule laid across a knot reads the second derivative's jump to the cube of
+the part's width: read whole on the element's rule, the shipped mirror's
+moments miss by 1e-2. `GradShafranovSolver::momentPoints()` splits each
+element until every part's Psi range holds at most one knot, and reads a
+part with one on meq::CutRule's inside and outside rules on that knot's
+level set (the chord interface, refined by the cut rule's own guards).
+q f_m and its derivative vanish at both labels, so the moments need no
+cut rule at the plasma edge and no rule motion. The rules tried, on this
+case (each a Python resolve's wall, OMP 8 under load; points per moment
+evaluation):
+
+| rule | points | resolve | inner | outer | inside |
+|---|---|---|---|---|---|
+| composite, parts to 2 intervals across a knot | 3.8e5 | 15 s | 2.6e-2 | -5.3e-4 | 1.4e-3 |
+| composite, to 1 interval | 1.3e6 | 48 s | -6.8e-4 | -7.7e-4 | 1.5e-3 |
+| composite, to 1/4 interval | 8.4e6 | 219 s | -1.44e-3 | -8.1e-4 | 1.45e-3 |
+| **cut leaves (the shipped rule)** | **1.7e6** | **36 s** | **-1.448e-3** | **-8.17e-4** | **1.454e-3** |
+| strips by the corners' linear interpolant, edges to 1/16 interval | 5.9e5 | 19 s | -6.3e-4 | 6.06e-3 | 1.44e-3 |
+| the same, to 1/64 | 1.4e6 | 41 s | -1.49e-3 | -2.4e-4 | 1.46e-3 |
+| the same, to 1/256 | 3.5e6 | 92 s | -1.450e-3 | -8.00e-4 | 1.454e-3 |
+
+The label lines are the sensitive ones: their contents are the fit's end
+values, read through q ~ Psi^2, so a knot misplaced costs them far more
+than the lines inside, which every rule but the coarsest composite holds
+to 2e-5. The cut leaves meet the finest composite rule to 5e-6 on a fifth
+of its points; the strips need edges at 1/256 of an interval and twice
+the cut leaves' points to do as well (`CLAUDE_DECLINED.md`).
+
+**Against the knots and h**, the cut leaves:
+
+| knots, PlasmaSize | inner | outer | inside | points | resolve |
+|---|---|---|---|---|---|
+| 9, 0.1 | 1.81e-2 | -1.51e-3 | 1.13e-3 | 4.5e5 | 10 s |
+| 17, 0.1 | -1.45e-3 | -8.17e-4 | 1.45e-3 | 1.7e6 | 36 s |
+| 33, 0.1 | -1.75e-4 | -2.91e-4 | 1.35e-3 | 6.8e6 | 191 s |
+| 17, 0.05 | 1.32e-3 | -3.95e-4 | 2.12e-4 | 1.7e6 | 38 s |
+
+The inner label falls 12 and 8 times a doubling of the knots, the outer 1.8
+and 2.8 times; the inside does not move with the knots and falls 7 times
+with h. So the content asked for is met as both refine, at the labels as
+inside. Before the fix: inner 6.2e-2, outer 1.36e-1, inside 4.9e-3.
+
+**THE RESPONSE IS NOT YET THE DIFFERENCES' AT THE INNER LABEL.** The rows'
+Jacobian reads each moment's integrand at the rule's points, held; the
+chord misplaces each knot's level set by a sagitta d, and the integrand's
+state-derivative is only C^0 at a knot, so the Jacobian misses the
+moments' own derivative by order d^2 where the value misses by d^3, and
+the inner label's line reads it through q ~ Psi^2. PythonResponse's case
+(GF1, k = 3, its probe and session; omega on the lines, G' dT_e against
+Richardson at eps = 8e-3, of omega's scale; one process, OMP 8):
+
+| the knots' cut leaves | points | four resolves | omega, psi_N = 0 | next line | inside, largest | V', largest |
+|---|---|---|---|---|---|---|
+| chord (m = 1, R5 off: the shipped rule) | 3.1e6 | 218 s | 3.06e-6 | 1.6e-7 | 5.2e-8 | 7.0e-8 |
+| m = 2, R5 at 1e-4 | 1.2e7 | 637 s | 6.2e-8 | 3.8e-9 | 1.2e-9 | 1.1e-7 |
+| m = 3, R5 at 1e-6 | 2.7e7 | 1492 s | 3.1e-8 | 1.6e-9 | 9.1e-10 | 4.6e-8 |
+
+So a curved interface closes the inner label's response to the target, at
+four to seven times the chord's points. ContentResponse reads the same
+defect at its first entry (omega 3.6 and n-hat 3.2 of their bounds, and
+the x-derivatives beside them). Neither cost is settled (`TODO`, *Route
+A's moments*).
+
+**What this does not cover.**
+- The cut leaves' cost grows as the knots' count squared (points 4.5e5,
+  1.7e6, 6.8e6 at 9, 17, 33 knots on one mesh): a part is split until it
+  holds one knot, over the whole plasma. At MaNTA's 17 faces it is 36 s a
+  resolve on this coarse mesh; PythonMantaAdapter's GF1 at k = 3 ran past
+  5400 s where main's takes 2235 s.
+- The rule's own error at the labels is read against the finest composite
+  rule (5e-6), not a closed form.
+- One fixture (the shipped mirror) and k = 2 for the gap, GF1 at k = 3 for
+  the response; h only to 0.05.

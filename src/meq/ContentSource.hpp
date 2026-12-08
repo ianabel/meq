@@ -65,24 +65,27 @@ namespace meq
 	/// in J for phi in V. Exact since the 2019 SI redefinition.
 	inline constexpr double elementaryCharge = 1.602176634e-19;
 
-	/// The degree of the Legendre weights the plasma's volume is read through
-	/// (ContentSystem) at polynomial degree @a k: 4 k. Measured against each
-	/// line's own quadrature on the session's mirror: each line's delivered
-	/// content against the content asked for, k = 3 no worse than k = 2
-	/// (RunSession's theDeliveredContentsConvergeToTheContentsAskedFor, M-597).
-	inline constexpr int contentMomentDegree( int k )
-	{
-		return 4*k;
-	}
-	inline constexpr int contentMomentDegreeDefault = contentMomentDegree( 2 );
+	/**
+	 * THE FIT'S SPACE (ContentSystem): W_t and V_t are fit in the face-knot
+	 * basis's own space, the Hermite cubics on the band's knots with each knot
+	 * interval split into this many equal parts, so the fit refines with the
+	 * knots, and a W whose second derivative jumps at a knot -- a table's, or
+	 * omega's -- is a W the space resolves. A parameter, tested off its
+	 * default (ContentSourceTests' theFitConvergesAsTheKnotsRefine).
+	 */
+	inline constexpr int contentFitRefinementDefault = 1;
+	/// The fit's piece degree in Psi: the Hermite cubic's.
+	inline constexpr int contentFitDegree = 3;
 
 	/**
-	 * THE MOMENTS' OWN RULE ORDER on an element of degree @a k for Legendre
-	 * weights of degree @a p: q P_m( 2 Psi - 1 ) is a polynomial of degree
-	 * p + 4 in Psi, and Psi_h one of degree k in the element's reference
-	 * coordinates, so the weight is of degree ( p + 4 ) k there, and the
-	 * volume element's R one more; e^A, smooth and not a polynomial, is read
-	 * at that order too.
+	 * THE MOMENTS' OWN RULE ORDER on a triangle where Psi_h is of degree
+	 * @a k, for weights whose pieces are of degree @a p in Psi before q's
+	 * four: q f_m is a polynomial of degree p + 4 in Psi on each piece, and
+	 * Psi_h one of degree k in the reference coordinates, so the weight is
+	 * of degree ( p + 4 ) k there, and the volume element's R one more; e^A,
+	 * smooth and not a polynomial, is read at that order too. The rule reads
+	 * one piece at a time: GradShafranovSolver::momentPoints() cuts the
+	 * element along the knots.
 	 *
 	 * CAPPED AT contentMomentRuleCap, MFEM's last tabulated triangle rule:
 	 * above it MFEM falls back to Grundmann-Moller, whose negative weights
@@ -215,17 +218,23 @@ namespace meq
 	 * species' order skipping the electrons, each the basis's size(), then
 	 * omega's: (ions + 1) x size() in all, and the rows the same.
 	 *
-	 * THE VOLUME IS READ THROUGH SMOOTH WEIGHTS ONLY (section 8.5.3). Per
-	 * species t, electrons included, the plasma gives two sets of moments,
+	 * THE VOLUME IS READ THROUGH WEIGHTS THAT VANISH AT THE LABELS (section
+	 * 8.5.3). Per species t, electrons included, the plasma gives two sets of
+	 * moments,
 	 *
-	 *     mu_tm = int q P_m e^{A_t} dV,   nu_tm = int q P_m e^{A_t} R^2 dV,
+	 *     mu_tm = int q f_m e^{A_t} dV,   nu_tm = int q f_m e^{A_t} R^2 dV,
 	 *
-	 * q = Psi^2 ( 1 - Psi )^2, P_m Legendre's in 2 Psi - 1, m <= the degree,
-	 * dV = 2 pi R dR dz: set 2t is mu_t and set 2t + 1 nu_t, each
-	 * momentCount() long. W_t = Sum_n c_n P_n with Q c = mu_t (Q_mn =
-	 * int q P_m P_n dPsi) is the shell's weight, W_t dPsi = int_shell e^{A_t}
-	 * dV, a q-weighted least-squares fit, and V_t likewise from nu_t. Then,
-	 * by Gauss on each of the band's knot intervals, exactly for those fits,
+	 * q = Psi^2 ( 1 - Psi )^2, f_m the FIT'S BASIS: the face-knot Hermite
+	 * cubics on the band's knots, each interval split into the refinement's
+	 * equal parts (contentFitRefinementDefault), so q f_m is C^1 in Psi and
+	 * vanishes to second order at both labels. dV = 2 pi R dR dz: set 2t is
+	 * mu_t and set 2t + 1 nu_t, each momentCount() long. W_t = Sum_n c_n f_n
+	 * with Q c = mu_t (Q_mn = int q f_m f_n dPsi) is the shell's weight,
+	 * W_t dPsi = int_shell e^{A_t} dV, a q-weighted least-squares fit in a
+	 * space that refines with the knots, and V_t likewise from nu_t. The
+	 * fit's error at a label is the local one, the knots' power, and not a
+	 * global polynomial's, whose end values q leaves unconstrained (MEASUREMENTS.md
+	 * M-635). Then, by Gauss on each of the fit's intervals, exactly for those fits,
 	 *
 	 *     ion s, row j:   int_band l_j N_s W_s dPsi - b_sj,
 	 *     omega, row j:   int_band l_j omega Sum_t m_t N_t V_t dPsi - bL_j,
@@ -240,14 +249,17 @@ namespace meq
 			/**
 			 * @param masses, charges  every species, in the source's order;
 			 *                exactly one charge negative, the electrons.
-			 * @param momentDegree  the Legendre weights' degree p.
+			 * @param fitRefinement  the fit's parts per knot interval, at least 1.
 			 * @throws std::invalid_argument for a count mismatch, no ion, not
-			 *         exactly one negative charge, or a negative degree.
+			 *         exactly one negative charge, or a refinement below one.
 			 */
 			ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
-			               int momentDegree = contentMomentDegreeDefault );
+			               int fitRefinement = contentFitRefinementDefault );
 
 			ContentBasis const &basis() const { return basisValue; }
+			/// The fit's basis: the band's knots, each interval split into
+			/// the refinement's parts.
+			ContentBasis const &fitBasis() const { return fitBasisValue; }
 			std::size_t speciesCount() const { return massValues.size(); }
 			std::size_t electron() const { return electronIndex; }
 			/// The ions' species indices, in order: unknown block b is ions()[ b ].
@@ -258,14 +270,14 @@ namespace meq
 			std::size_t size() const { return blocks()*blockSize(); }
 			std::size_t omegaBlock() const { return ionIndices.size(); }
 
-			/// The Legendre weights' count, the degree plus one, and the sets:
-			/// two a species.
-			std::size_t momentCount() const { return static_cast<std::size_t>( degree + 1 ); }
+			/// The weights' count, the fit basis's size, and the sets: two a
+			/// species.
+			std::size_t momentCount() const { return fitBasisValue.size(); }
 			std::size_t momentSets() const { return 2*speciesCount(); }
 			std::size_t moments() const { return momentSets()*momentCount(); }
 
-			/// q P_m and its Psi-derivative at @a psiNormalised, m = 0 .. the
-			/// degree, into the two arrays of momentCount().
+			/// q f_m and its Psi-derivative at @a psiNormalised, every m, into
+			/// the two arrays of momentCount(): at most four are not zero.
 			void momentWeightsAt( double psiNormalised, double *value, double *slope ) const;
 
 			/**
@@ -327,10 +339,10 @@ namespace meq
 			std::vector<double> massValues, chargeValues;
 			std::size_t electronIndex = 0;
 			std::vector<std::size_t> ionIndices;
-			int degree = 0;
+			ContentBasis fitBasisValue;
 			std::vector<double> rhs;
 			/// The band's 1-D rule: each point's Psi, weight, basis entries and
-			/// values, and a_m = Sum_n ( Q^-1 )_nm P_n there.
+			/// values, and a_m = Sum_n ( Q^-1 )_nm f_n there.
 			struct BandPoint
 			{
 				double psi = 0.0, weight = 0.0;

@@ -883,7 +883,8 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
  * EACH LINE'S DELIVERED CONTENT, AND ROUTE A's OUTPUTS ON THE LINES
  * (MANTA-EQUILIBRIUM-PLAN.md sections 8.5.3, 8.5.8 and 8.5.9). The rows hold
  * each ion's content in the Galerkin sense on the band, through W( Psi )'s
- * Legendre moments of degree p = 4k on their own rule; each line's own
+ * fit in the face-knot Hermite space (ContentSystem, MEASUREMENTS.md M-635),
+ * read on a rule that resolves the fit's knots; each line's own
  * content, 2 pi |span| times the integral of n_s dl/B along it, differs from
  * the content asked for by the projection's and the fit's error. The
  * snapshot returns it (deliveredContents) and route A's outputs
@@ -978,7 +979,8 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 	{
 		double const two = gap[ std::make_pair( 2, size ) ], three = gap[ std::make_pair( 3, size ) ];
 		BOOST_TEST( three <= two, "PlasmaSize " << size << ": k = 3's gap " << three << " is above k = 2's "
-			<< two << "; the moments' own rule (contentMomentRuleOrder()) is what keeps it below" );
+			<< two << "; the moments' own rule (contentMomentRuleOrder() on the parts momentPoints() splits) is "
+			"what keeps it below" );
 	}
 }
 

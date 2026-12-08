@@ -324,6 +324,12 @@ has changed** — a new library, mesh or case can move a cost.
   and the border columns omit it and Newton is not quadratic. MFEM would have
   to carry a per-element rank-one derivative. `TauFollowsReaction` samples `c`
   at each face point instead.
+* **Route A's moments on strips cut by the linear interpolant of each
+  part's corners** — declined. The label lines' contents are the fit's end
+  values, read through `q ~ Ψ²`, so a strip's misplaced knot costs them
+  far more than the lines inside: on the shipped mirror at 17 knots the
+  strips meet the cut leaves' label lines to 1e-5 only with every edge
+  placed to 1/256 of an interval, on twice the cut leaves' points (M-635).
 
 ## Interpolatory HDG
 

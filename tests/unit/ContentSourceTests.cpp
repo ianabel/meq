@@ -255,7 +255,7 @@ BOOST_AUTO_TEST_CASE( aNonPositiveDensityIsRefusedByName )
 	for ( int i = 0; i <= 7; ++i )
 		knots.push_back( i/7.0 );
 	meq::ContentSystem const system( meq::ContentBasis( knots ), { electronMass, deuteronMass, carbonMass },
-	                                 { -1.0, 1.0, 6.0 }, 6 );
+	                                 { -1.0, 1.0, 6.0 }, 2 );
 	std::size_t const k = system.blockSize();
 	std::vector<std::string> const names{ "electron", "deuterium", "carbon" };
 	// Entries: value then psi_N-slope a knot; a bump, positive throughout.
@@ -319,6 +319,79 @@ BOOST_AUTO_TEST_CASE( aNonPositiveDensityIsRefusedByName )
 	BOOST_TEST( lowest <= exact + 1.0e-6*v );
 }
 
+namespace
+{
+	/// int_0^1 f dPsi on 512 panels of 10-point Gauss: far below any fit here.
+	double fine( std::function<double( double )> const &f )
+	{
+		static std::array<double, 10> const x{ -0.973906528517171720078, -0.865063366688984510732,
+		                                       -0.679409568299024406234, -0.433395394129247190799,
+		                                       -0.148874338981631210885, 0.148874338981631210885,
+		                                       0.433395394129247190799, 0.679409568299024406234,
+		                                       0.865063366688984510732, 0.973906528517171720078 };
+		static std::array<double, 10> const w{ 0.066671344308688137594, 0.149451349150580593146,
+		                                       0.219086362515982043996, 0.269266719309996355091,
+		                                       0.295524224714752870174, 0.295524224714752870174,
+		                                       0.269266719309996355091, 0.219086362515982043996,
+		                                       0.149451349150580593146, 0.066671344308688137594 };
+		int const panels = 512;
+		double sum = 0.0;
+		for ( int p = 0; p < panels; ++p )
+		{
+			double const a = double( p )/panels, h = 0.5/panels;
+			for ( std::size_t g = 0; g < x.size(); ++g )
+				sum += h*w[ g ]*f( a + h*( 1.0 + x[ g ] ) );
+		}
+		return sum;
+	}
+
+	/// Each ion row's relative miss of int l_j W dPsi, by basis entry, at
+	/// N = 1, omega = 0, every species' moments W's.
+	std::vector<double> fitRowMisses( std::size_t intervals, int refinement,
+	                                  std::function<double( double )> const &weight )
+	{
+		std::vector<double> knots;
+		for ( std::size_t i = 0; i <= intervals; ++i )
+			knots.push_back( double( i )/double( intervals ) );
+		meq::ContentSystem const system( meq::ContentBasis( knots ), { electronMass, deuteronMass }, { -1.0, 1.0 },
+		                                 refinement );
+		std::size_t const count = system.momentCount(), k = system.blockSize();
+		std::vector<double> moments( system.moments(), 0.0 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			double const mu = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*weight( psi );
+			} );
+			for ( std::size_t set = 0; set < system.momentSets(); ++set )
+				moments[ set*count + m ] = mu;
+		}
+		std::vector<double> unknowns( system.size(), 0.0 );
+		for ( std::size_t i = 0; i < knots.size(); ++i )
+			unknowns[ 2*i ] = 1.0;   // the ion's N = 1, slope 0; omega 0
+		meq::ContentSystem::Evaluation e;
+		system.evaluate( moments, unknowns, e, false );
+		std::vector<double> miss( k );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			double const exact = fine( [ & ]( double psi )
+			{
+				std::vector<std::size_t> index;
+				std::vector<double> value, slope;
+				system.basis().basisAt( psi, index, value, slope );
+				for ( std::size_t a = 0; a < index.size(); ++a )
+					if ( index[ a ] == j )
+						return value[ a ]*weight( psi );
+				return 0.0;
+			} );
+			miss[ j ] = std::abs( e.residual[ j ] - exact )/std::abs( exact );
+		}
+		return miss;
+	}
+}
+
 /*
  * THE ROWS' ALGEBRA: d( rows )/du and d( rows )/d( moments ) against the rows
  * differenced, and the total content -- the value functions sum to one on the
@@ -330,15 +403,26 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 	for ( int i = 0; i <= 7; ++i )
 		knots.push_back( i/7.0 );
 	meq::ContentSystem system( meq::ContentBasis( knots ), { electronMass, deuteronMass, carbonMass },
-	                           { -1.0, 1.0, 6.0 }, 6 );
+	                           { -1.0, 1.0, 6.0 }, 2 );
 	BOOST_TEST( system.electron() == 0u );
 	BOOST_TEST( system.ions().size() == 2u );
 	std::size_t const k = system.size(), mm = system.moments();
 	std::vector<double> u( k ), moments( mm );
 	for ( std::size_t i = 0; i < k; ++i )
 		u[ i ] = 1.0 + 0.3*std::sin( 1.7*double( i ) );
-	for ( std::size_t i = 0; i < mm; ++i )
-		moments[ i ] = 0.2 + 0.1*std::cos( 0.9*double( i ) );
+	// The moments of a smooth positive weight, another a set: what a plasma's
+	// shells give. Moments drawn at random would state a W that swings by
+	// orders of magnitude between the fit's functions, whose rows then
+	// cancel from terms far larger than themselves.
+	std::size_t const count = system.momentCount();
+	for ( std::size_t set = 0; set < system.momentSets(); ++set )
+		for ( std::size_t m = 0; m < count; ++m )
+			moments[ set*count + m ] = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*( 0.2 + 0.1*std::cos( 0.9*double( set ) + 2.0*psi ) );
+			} );
 	// The moments of a positive content, 1 + psi_N with slope 1.
 	meq::BandProfile content;
 	content.x = knots;
@@ -360,8 +444,15 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 	std::vector<double> du( k ), dm( mm );
 	for ( std::size_t i = 0; i < k; ++i )
 		du[ i ] = std::cos( 0.7*double( i ) );
-	for ( std::size_t i = 0; i < mm; ++i )
-		dm[ i ] = std::sin( 1.3*double( i ) );
+	// A direction of the moments a plasma's change gives, smooth as they are.
+	for ( std::size_t set = 0; set < system.momentSets(); ++set )
+		for ( std::size_t m = 0; m < count; ++m )
+			dm[ set*count + m ] = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*std::sin( 1.3*double( set ) + 3.0*psi );
+			} );
 	for ( std::size_t row = 0; row < k; ++row )
 	{
 		double exactU = 0.0, exactM = 0.0;
@@ -414,6 +505,106 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 			system.evaluate( v, u, o, false );
 			return o.electronMoments[ row ];
 		}, 1.0, "d( electron moments )/d( moments )" );
+	}
+}
+
+/*
+ * THE FIT OF W, AT THE LABELS AS INSIDE (MEASUREMENTS.md M-635). The rows read the
+ * shell's weight W( Psi ) through its moments int q f_m W dPsi, q vanishing
+ * at both labels, and integrate each basis function against the fit. Here
+ * W is given in closed form -- smooth and non-polynomial, and a variant whose
+ * second derivative jumps at every knot as a table's does -- its moments are
+ * computed by a composite rule far finer than the fit, N = 1, and each ion
+ * row, int l_j W_fit dPsi, is read against int l_j W dPsi:
+ *
+ *  - a W in the fit's own space comes back to round-off, at the default
+ *    refinement and off it;
+ *  - otherwise every row's error falls as the knots double, at the
+ *    Hermite cubic's order, the END rows' -- the value functions of the
+ *    knots on the labels -- with the inside's;
+ *  - and the refinement off its default reads the same W closer.
+ */
+BOOST_AUTO_TEST_CASE( theFitConvergesAsTheKnotsRefine )
+{
+	// A W in the fit's space at refinement 1 and 2: the Hermite cubic
+	// through a smooth function's values and slopes at eight intervals.
+	std::vector<double> const hermiteKnots{ 0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0 };
+	auto const smooth = []( double psi ) { return 0.3 + 0.25*std::cos( 3.0*psi ) + 0.1*std::exp( 2.0*psi ); };
+	auto const smoothSlope = []( double psi ) { return -0.75*std::sin( 3.0*psi ) + 0.2*std::exp( 2.0*psi ); };
+	auto const hermite = [ & ]( double psi )
+	{
+		std::size_t i = std::min<std::size_t>( static_cast<std::size_t>( psi*8.0 ), 7 );
+		double const a = hermiteKnots[ i ], b = hermiteKnots[ i + 1 ], h = b - a, t = ( psi - a )/h;
+		return ( 2*t*t*t - 3*t*t + 1 )*smooth( a ) + ( t*t*t - 2*t*t + t )*h*smoothSlope( a )
+		       + ( -2*t*t*t + 3*t*t )*smooth( b ) + ( t*t*t - t*t )*h*smoothSlope( b );
+	};
+	for ( int refinement : { 1, 2 } )
+	{
+		std::vector<double> const miss = fitRowMisses( 8, refinement, hermite );
+		double const worst = *std::max_element( miss.begin(), miss.end() );
+		std::printf( "  a W in the fit's space, refinement %d: worst row %.3e\n", refinement, worst );
+		// Reproduced to the fit's rounding: Q^-1's entries at the labels
+		// are large where q is small, and the rows sum them against moments
+		// of the opposite sign (3.6e-12 and 1.4e-11 here), so the bound is
+		// two decades under the first rung below and far above round-off.
+		BOOST_TEST( worst <= 1.0e-9, "refinement " << refinement << ": a W in the fit's space is not "
+		            "reproduced: " << worst );
+	}
+
+	// Smooth, and with its second derivative jumping at every knot of 16, as
+	// W's does where a table's or omega's does: the smooth one plus the
+	// Hermite cubic through cos( 9 Psi )'s values and slopes on sixteen
+	// intervals, C^1 at its knots.
+	auto const kinked = [ & ]( double psi )
+	{
+		std::size_t const i = std::min<std::size_t>( static_cast<std::size_t>( psi*16.0 ), 15 );
+		double const a = double( i )/16.0, b = double( i + 1 )/16.0, h = b - a, t = ( psi - a )/h;
+		auto const f = []( double x ) { return std::cos( 9.0*x ); };
+		auto const df = []( double x ) { return -9.0*std::sin( 9.0*x ); };
+		double const piece = ( 2*t*t*t - 3*t*t + 1 )*f( a ) + ( t*t*t - 2*t*t + t )*h*df( a )
+		                     + ( -2*t*t*t + 3*t*t )*f( b ) + ( t*t*t - t*t )*h*df( b );
+		return smooth( psi ) + 0.05*piece;
+	};
+	for ( auto const &[ name, weight ] : { std::pair<char const *, std::function<double( double )>>{ "smooth", smooth },
+	                                       std::pair<char const *, std::function<double( double )>>{ "kinked", kinked } } )
+	{
+		std::vector<std::size_t> const counts{ 4, 8, 16, 32 };
+		std::vector<double> ends, inside;
+		for ( std::size_t n : counts )
+		{
+			std::vector<double> const miss = fitRowMisses( n, 1, weight );
+			// Entries 0 and 2n: the value functions of the knots on the labels.
+			double const end = std::max( miss[ 0 ], miss[ 2*n ] );
+			double in = 0.0;
+			for ( std::size_t i = 1; i < n; ++i )
+				in = std::max( in, miss[ 2*i ] );
+			ends.push_back( end );
+			inside.push_back( in );
+			std::printf( "  %s W, %2zu intervals: the end rows %.3e, inside %.3e\n", name, n, end, in );
+		}
+		for ( std::size_t r = 1; r < counts.size(); ++r )
+		{
+			double const endOrder = std::log2( ends[ r - 1 ]/ends[ r ] );
+			double const insideOrder = std::log2( inside[ r - 1 ]/inside[ r ] );
+			std::printf( "  %s W, %zu -> %zu: order %.2f at the ends, %.2f inside\n", name, counts[ r - 1 ],
+			             counts[ r ], endOrder, insideOrder );
+		}
+		// The ends at the Hermite cubic's order, as the inside: q makes the
+		// fit's value at a label an extrapolation from its interval, which
+		// costs the end rows a constant factor over the inside's (some 250
+		// here) and not their order. Read where every kink is a knot.
+		double const endOrder = std::log2( ends[ ends.size() - 2 ]/ends.back() );
+		double const insideOrder = std::log2( inside[ inside.size() - 2 ]/inside.back() );
+		BOOST_TEST( endOrder >= 3.5, name << " W: the end rows converge at " << endOrder
+		            << " as the knots double, below the Hermite cubic's 4" );
+		BOOST_TEST( insideOrder >= 3.5, name << " W: the inside rows converge at " << insideOrder
+		            << " as the knots double, below the Hermite cubic's 4" );
+		// Off the default: the same knots, the fit refined, closer.
+		std::vector<double> const refined = fitRowMisses( 8, 2, weight );
+		double const refinedEnd = std::max( refined[ 0 ], refined[ 16 ] );
+		std::printf( "  %s W, 8 intervals, refinement 2: the end rows %.3e against %.3e\n", name, refinedEnd,
+		             ends[ 1 ] );
+		BOOST_TEST( refinedEnd < ends[ 1 ], name << " W: refinement 2 does not read the ends closer" );
 	}
 }
 

@@ -2801,8 +2801,7 @@ void meq::Run::Impl::buildSources()
 			                                                    rotating->unnormalised().closure() );
 			std::vector<double> const knots = contentsInForce.begin()->second.x;
 			auto system = std::make_shared<meq::ContentSystem>(
-				meq::ContentBasis( knots ), masses, charges,
-				meq::contentMomentDegree( config->getDiscretisation().polynomialDegree ) );
+				meq::ContentBasis( knots ), masses, charges );
 			auto momentsOf = []( meq::BandProfile const &b, std::string const &what )
 			{
 				b.check( "meq::Run: a content's moments" );
@@ -12414,9 +12413,8 @@ int meq::Run::Impl::write()
 			meq::GradShafranovSolver::ContentState const &c = solver->contentState();
 			std::printf( "MEQ: the content rows, the last solve: %d steps prepared in %.2f s\n", c.stepsPrepared,
 			             c.stepSeconds );
-			char const *const parts[] = { "  columns C", "  their face terms", "  moments' rows, cut rule",
-			                              "  moments' rows, fixed rule", "  moments' point sums",
-			                              "  cut rule's motion", "  rows and their LU" };
+			char const *const parts[] = { "  columns C", "  their face terms", "  moments' rows",
+			                              "  moments' point sums", "  rows and their LU" };
 			for ( std::size_t i = 0; i < c.stepPartSeconds.size(); ++i )
 				leg( parts[ i ], c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ], c.stepsPrepared );
 			leg( "content refresh", c.refreshSeconds, c.refreshCpuSeconds, c.refreshes );

@@ -331,17 +331,16 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     assert out["phi_j"].shape == lines["B"].shape
     assert numpy.all(out["omega"] > 0.0)
     asked = hermite(content, labels)
-    inside = (labels > 0.0) & (labels < 1.0)
-    at_labels = {}
     for name in delivered:
         assert delivered[name].shape == labels.shape
         assert numpy.all(numpy.isfinite(delivered[name]))
-        # The Galerkin rows' gap from each line's own content on this mesh (M-597).
+        # The Galerkin rows' gap from each line's own content on this mesh,
+        # the label lines' included (M-597, M-635).
         gap = numpy.abs(delivered[name] / asked - 1.0)
         print(f"  {name}: delivered against asked, by line: {numpy.array2string(gap, precision=2)}"
               f" at psi_N {numpy.array2string(labels, precision=3)}")
-        assert numpy.max(gap[inside]) < 5.0e-2
-        at_labels[name] = gap[~inside]
+        assert numpy.max(gap) < 5.0e-2, (
+            f"{name}'s content delivered misses the content asked for by {gap} at psi_N {labels}")
     neutral = numpy.max(numpy.abs(delivered["electron"] / delivered["deuterium"] - 1.0))
     assert neutral < 1.0e-13, neutral
     # A content falling steeply into the outer label, -h f' = 12 f there,
@@ -355,11 +354,3 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep)
     s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum))
     print(f"  a steep outer edge: {s.snapshot().newton_iterations} Newton steps")
-    # RED (TODO, *Route A's contents on the label lines*): on the label lines
-    # the delivered content misses the content asked for by 6% at psi_N = 0
-    # and 14% at 1, the same from 9 knots to 65 and from PlasmaSize 0.1 to
-    # 0.025, where inside it is 4e-3. Asserted last, so that the rest runs.
-    for name, gap in at_labels.items():
-        assert numpy.max(gap) < 5.0e-2, (
-            f"{name}'s content delivered on the label lines misses the content asked for by {gap}: "
-            "route A's contents at the labels (TODO, MIRROR-BAND-PLAN.md MB-0)")

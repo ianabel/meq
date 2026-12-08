@@ -93,7 +93,7 @@ namespace meq
 					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
 						best = i;
 				if ( a[ best*n + k ] == 0.0 )
-					throw std::runtime_error( "meq::ContentSystem: the Legendre weights' Gram matrix is singular" );
+					throw std::runtime_error( "meq::ContentSystem: the band's mass matrix is singular" );
 				if ( best != k )
 				{
 					for ( std::size_t j = 0; j < n; ++j )
@@ -113,6 +113,44 @@ namespace meq
 				for ( std::size_t j = i + 1; j < n; ++j )
 					b[ i ] -= a[ i*n + j ]*b[ j ];
 				b[ i ] /= a[ i*n + i ];
+			}
+		}
+
+		/// Q X = B for @a columns' n columns, row-major n x n, in place, by
+		/// Gauss-Jordan with partial pivoting: for Q^-1 once.
+		void denseSolveColumns( std::vector<double> a, std::size_t n, std::vector<double> &columns )
+		{
+			for ( std::size_t k = 0; k < n; ++k )
+			{
+				std::size_t best = k;
+				for ( std::size_t i = k + 1; i < n; ++i )
+					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
+						best = i;
+				if ( a[ best*n + k ] == 0.0 )
+					throw std::runtime_error( "meq::ContentSystem: the fit's Gram matrix is singular" );
+				if ( best != k )
+					for ( std::size_t j = 0; j < n; ++j )
+					{
+						std::swap( a[ k*n + j ], a[ best*n + j ] );
+						std::swap( columns[ k*n + j ], columns[ best*n + j ] );
+					}
+				double const pivot = a[ k*n + k ];
+				for ( std::size_t j = 0; j < n; ++j )
+				{
+					a[ k*n + j ] /= pivot;
+					columns[ k*n + j ] /= pivot;
+				}
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					double const f = a[ i*n + k ];
+					if ( i == k || f == 0.0 )
+						continue;
+					for ( std::size_t j = 0; j < n; ++j )
+					{
+						a[ i*n + j ] -= f*a[ k*n + j ];
+						columns[ i*n + j ] -= f*columns[ k*n + j ];
+					}
+				}
 			}
 		}
 
@@ -341,13 +379,37 @@ namespace meq
 	// ContentSystem
 	// ------------------------------------------------------------------
 
-	ContentSystem::ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
-	                              int momentDegree )
-		: basisValue( std::move( basis ) ), massValues( std::move( masses ) ), chargeValues( std::move( charges ) ),
-		  degree( momentDegree )
+	namespace
 	{
-		if ( momentDegree < 0 )
-			throw std::invalid_argument( "meq::ContentSystem: the Legendre weights' degree is at least 0" );
+		/// The band's knots with each interval split into @a parts equal parts.
+		std::vector<double> refinedKnots( std::vector<double> const &knots, int parts )
+		{
+			if ( parts < 1 )
+				throw std::invalid_argument( "meq::ContentSystem: the fit's refinement is one part a knot interval "
+				                             "or more, and is " + std::to_string( parts ) );
+			std::vector<double> out{ knots.front() };
+			for ( std::size_t i = 0; i + 1 < knots.size(); ++i )
+			{
+				for ( int p = 1; p < parts; ++p )
+					out.push_back( knots[ i ] + ( knots[ i + 1 ] - knots[ i ] )*double( p )/double( parts ) );
+				out.push_back( knots[ i + 1 ] );
+			}
+			return out;
+		}
+
+		/// q = Psi^2 ( 1 - Psi )^2 and its Psi-derivative.
+		void labelWeight( double x, double &q, double &dq )
+		{
+			q = x*x*( 1.0 - x )*( 1.0 - x );
+			dq = 2.0*x*( 1.0 - x )*( 1.0 - 2.0*x );
+		}
+	}
+
+	ContentSystem::ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
+	                              int fitRefinement )
+		: basisValue( std::move( basis ) ), massValues( std::move( masses ) ), chargeValues( std::move( charges ) ),
+		  fitBasisValue( refinedKnots( basisValue.knots(), fitRefinement ) )
+	{
 		if ( massValues.size() != chargeValues.size() || massValues.size() < 2 || massValues.size() > maxSpecies )
 			throw std::invalid_argument( "meq::ContentSystem: one mass and one charge a species, two to "
 			                             "meq::maxSpecies of them" );
@@ -357,41 +419,43 @@ namespace meq
 				ionIndices.push_back( s );
 		rhs.assign( size(), 0.0 );
 
-		// Q_mn = int_0^1 q P_m P_n dPsi in 64 parts, and Q^-1 by columns.
+		// Q_mn = int_0^1 q f_m f_n dPsi, of degree 10 on each of the fit's
+		// intervals: ten Gauss points are exact. Banded, and inverted once
+		// by Gauss-Jordan (a few hundred functions at most).
 		std::size_t const count = momentCount();
-		std::vector<double> p( count ), dp( count );
 		std::vector<double> q( count*count, 0.0 );
-		int const parts = 64;
-		for ( int part = 0; part < parts; ++part )
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		std::vector<std::pair<double, double>> const intervals = fitBasisValue.bandIntervals();
+		for ( auto const &interval : intervals )
 		{
-			double const from = double( part )/parts, to = double( part + 1 )/parts;
-			double const half = 0.5*( to - from );
+			double const half = 0.5*( interval.second - interval.first );
+			double const middle = 0.5*( interval.second + interval.first );
 			for ( std::size_t g = 0; g < fineNodes.size(); ++g )
 			{
-				double const x = 0.5*( from + to ) + half*fineNodes[ g ];
-				double const weight = half*fineWeights[ g ]*x*x*( 1.0 - x )*( 1.0 - x );
-				legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
-				for ( std::size_t m = 0; m < count; ++m )
-					for ( std::size_t n = 0; n < count; ++n )
-						q[ m*count + n ] += weight*p[ m ]*p[ n ];
+				double const x = middle + half*fineNodes[ g ];
+				double weight, unused;
+				labelWeight( x, weight, unused );
+				weight *= half*fineWeights[ g ];
+				fitBasisValue.basisAt( x, index, value, slope );
+				for ( std::size_t a = 0; a < index.size(); ++a )
+					for ( std::size_t b = 0; b < index.size(); ++b )
+						q[ index[ a ]*count + index[ b ] ] += weight*value[ a ]*value[ b ];
 			}
 		}
-		std::vector<double> qInverse( count*count, 0.0 );   // ( Q^-1 )_nm at n*count + m
+		std::vector<double> qInverse( count*count, 0.0 );   // ( Q^-1 )_nm at n*count + m, Q symmetric
 		for ( std::size_t m = 0; m < count; ++m )
-		{
-			std::vector<double> column( count, 0.0 );
-			column[ m ] = 1.0;
-			denseSolve( q, count, column );
-			for ( std::size_t n = 0; n < count; ++n )
-				qInverse[ n*count + m ] = column[ n ];
-		}
+			qInverse[ m*count + m ] = 1.0;
+		denseSolveColumns( std::move( q ), count, qInverse );
 
-		// THE BAND'S RULE: l_j omega N_t P_n is of degree 9 + p on each knot
-		// interval, so ( 10 + p )/2 + 1 Gauss points are exact for it.
+		// THE BAND'S RULE, on each of the fit's intervals, which nest in the
+		// basis's: l_j omega N_t f_n is of degree 12 there, so seven Gauss
+		// points are exact for it.
 		std::vector<double> nodes, weights;
-		gaussLegendre( ( 10 + degree )/2 + 1, nodes, weights );
-		std::vector<double> slope, unused;
-		for ( auto const &interval : basisValue.bandIntervals() )
+		gaussLegendre( ( 9 + contentFitDegree )/2 + 1, nodes, weights );
+		std::vector<std::size_t> fitIndex;
+		std::vector<double> fitValue;
+		for ( auto const &interval : intervals )
 		{
 			double const half = 0.5*( interval.second - interval.first );
 			double const middle = 0.5*( interval.second + interval.first );
@@ -401,11 +465,11 @@ namespace meq
 				point.psi = middle + half*nodes[ g ];
 				point.weight = half*weights[ g ];
 				basisValue.basisAt( point.psi, point.index, point.value, slope );
-				legendre( 2.0*point.psi - 1.0, degree, p.data(), dp.data() );
+				fitBasisValue.basisAt( point.psi, fitIndex, fitValue, slope );
 				point.fit.assign( count, 0.0 );
-				for ( std::size_t m = 0; m < count; ++m )
-					for ( std::size_t n = 0; n < count; ++n )
-						point.fit[ m ] += qInverse[ n*count + m ]*p[ n ];
+				for ( std::size_t a = 0; a < fitIndex.size(); ++a )
+					for ( std::size_t m = 0; m < count; ++m )
+						point.fit[ m ] += qInverse[ fitIndex[ a ]*count + m ]*fitValue[ a ];
 				points.push_back( std::move( point ) );
 			}
 		}
@@ -413,16 +477,18 @@ namespace meq
 
 	void ContentSystem::momentWeightsAt( double psiNormalised, double *value, double *slope ) const
 	{
-		double const x = psiNormalised;
-		double const q = x*x*( 1.0 - x )*( 1.0 - x );
-		double const dq = 2.0*x*( 1.0 - x )*( 1.0 - 2.0*x );
+		double q, dq;
+		labelWeight( psiNormalised, q, dq );
 		std::size_t const count = momentCount();
-		std::vector<double> p( count ), dp( count );
-		legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
-		for ( std::size_t m = 0; m < count; ++m )
+		std::fill( value, value + count, 0.0 );
+		std::fill( slope, slope + count, 0.0 );
+		thread_local std::vector<std::size_t> index;
+		thread_local std::vector<double> f, df;
+		fitBasisValue.basisAt( psiNormalised, index, f, df );
+		for ( std::size_t a = 0; a < index.size(); ++a )
 		{
-			value[ m ] = q*p[ m ];
-			slope[ m ] = dq*p[ m ] + q*2.0*dp[ m ];
+			value[ index[ a ] ] = q*f[ a ];
+			slope[ index[ a ] ] = dq*f[ a ] + q*df[ a ];
 		}
 	}
 

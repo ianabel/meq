@@ -126,62 +126,57 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   runs a rung) and fixes whichever it is. The bounds stay.
 
 ================================================================================
-Route A's contents on the label lines miss the content asked for
+Route A's moments: the response at the inner label, and the rule's cost
 Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
-  WHAT IS ESTABLISHED. PythonSession's
-  test_a_content_session_returns_its_prefactors_and_delivered_contents
-  (the shipped mirror, midplane gauge, deuterium's content stated by its
-  moments, tests/data/mirror-rotating.toml at k = 2) is RED, and
-  asserts it last: on the label lines (psi_N = 0 and 1) the content the
-  state delivers misses the content asked for by 6.2e-2 and 1.36e-1, where
-  every line inside is within 4.9e-3. The gap does not move with the content
-  basis or the mesh:
-      knots 9, 17, 33, 65 (PlasmaSize 0.1):   inner 6.8e-2 6.2e-2 6.4e-2 6.4e-2,
-                                              outer 1.8e-1 1.4e-1 1.4e-1 1.4e-1;
-                                              inside 1.3e-2 4.9e-3 5.0e-3 5.0e-3
-      PlasmaSize 0.1, 0.05, 0.025 (17 knots): inner 6.2e-2 5.7e-2 5.6e-2,
-                                              outer 1.36e-1 1.32e-1 1.31e-1;
-                                              inside 4.9e-3 3.9e-3 3.9e-3
-  So it is not the rows' resolution, which falls with both. On the old band
-  [ 0.08, 0.92 ] the same assertion held at 5e-2 on every line. The shipped
-  density is flat at both labels (zero slope, 9.93e17 m^-3).
-  WHAT IS OPEN: where the label lines' delivered content and the moments'
-  volume integrals part. Not attributed; the candidates to measure are the
-  moments' points in the labels' cut elements against the line's own
-  content there, and the line's ends at the throat against the box's axial
-  bound. MaNTA reads these contents at its boundary faces.
-  REPRODUCER: the test itself; the knot count is picked()'s 17, the mesh
-  the fixture's PlasmaSize (made by meq-run --mesh-only).
-  BESIDE IT, A KNIFE EDGE ON THE SAME LINE: PythonResponse's
-  test_the_electron_temperature_against_the_resolves (GF1 cut, route A)
-  reads V' on the outer label's line against Richardson's extrapolation at
-  1.13e-6 of its scale in one take (ctest, OMP 4: red against the 5e-7
-  target) and 3.96e-7 in another (OMP 8: green); every other slot and line
-  holds with a margin. The test prints the line each slot misses most on.
+  WHAT IS ESTABLISHED. W_t and V_t are fit in the face-knot Hermite space
+  and the moments read on cut leaves (GradShafranovSolver::momentPoints(),
+  MEASUREMENTS.md M-635): each element split until a part holds one knot
+  of the fit, that part on meq::CutRule's rules on the knot's level set,
+  the interface a chord. PythonSession's content case meets the content
+  asked for on every line (labels 1.4e-3 and 8.2e-4 at 17 knots, falling
+  with the knots; inside 1.5e-3, falling with h).
+  TWO REDS FOLLOW FROM THE CHORD AND THE LEAVES, both double:
+    * ContentResponse/theResponseIsTheResolvesDifferenced and
+      PythonResponse/test_the_electron_temperature_against_the_resolves:
+      omega and n-hat at the inner label line miss the resolves'
+      differences by 3 to 6 times the target (omega 3.06e-6 of its scale
+      in PythonResponse), their x-derivatives by up to 82 times the noise
+      bound. The rows' Jacobian reads the integrand at the rule's points
+      held, and the integrand's state-derivative is C^0 at a knot, so a
+      chord's sagitta costs it d^2 where the value costs d^3; the inner
+      label's line reads it through q ~ Psi^2. A curved interface closes
+      it: m = 2 with R5 at 1e-4 gives 6.2e-8, m = 3 at 1e-6 3.1e-8, at 4
+      and 9 times the chord's points (M-635).
+    * PythonMantaAdapter runs past 5400 s (main: 2235 s): GF1 at k = 3,
+      every moment evaluation on 3.1e6 points. The cut leaves fill the
+      plasma at the knots' spacing: 4.5e5, 1.7e6 and 6.8e6 points at 9, 17
+      and 33 knots on the shipped mirror at PlasmaSize 0.1.
+  WHAT IS OPEN: a rule whose derivative is the moments' own at the target
+  and whose cost grows with the knots' level lines, not the area between
+  them; or the chord's motion carried in the rows' Jacobian, from CutRule's
+  own motion records as the source's cut rule carries its own. The user's
+  decision which. Strips cut by the corners' linear interpolant are
+  declined (CLAUDE_DECLINED.md). Judge at MaNTA's 17 faces and at 33.
 
 ================================================================================
 MaNTA's first GF1 solve on the whole band
 Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
-  WHAT IS ESTABLISHED. PythonMantaAdapter's
-  test_manta_s_first_gf1_solve_continues_from_the_tables is RED on the
-  whole band: meq.manta's continuation from the configuration's tables to
-  MaNTA's state (tests/data/manta-gf1-initial.dat) opens in 3 Newton
-  steps, reaches four stages in 9, 5, 5 and 5, up to lambda = 0.671875,
-  and every stage beyond it stops ("the bordered Newton has stopped moving")
-  down to ContinuationMinimumStep = 1/64. The state is MaNTA's on the old
-  band, x in [ 0, 1 ] meaning psi_N in [ 0.08, 0.92 ]; read on the whole
-  band, the same numbers are another state, with its boundary contents at
-  the labels.
+  WHAT IS ESTABLISHED. meq.manta's continuation from the configuration's
+  tables to MaNTA's state (tests/data/manta-gf1-initial.dat) reaches
+  lambda = 1 with the Hermite fit (M-635): the whole way refused at a
+  crawl, the half way refused, then 1/4, 3/4 and 1 in 9, 6 and 5 Newton
+  steps. The fit's ends were what stalled every stage past lambda =
+  0.671875; it was not a fold. The fixture is MaNTA's state on the old
+  band, x in [ 0, 1 ] meaning psi_N in [ 0.08, 0.92 ], read on the whole
+  band as another state.
   WHAT IS OPEN: MaNTA's initial state on the whole band (MaNTA's
   configuration change, MIRROR-BAND-PLAN.md, relayed), which replaces the
-  fixture; and, with or without it, whether the stall past lambda = 0.67 is
-  a fold of the family or a Newton that cannot reach a solution that exists
-  (a crawl is a defect: measure the stall's residual history and the
-  stage's Jacobian before calling it either).
+  fixture; and the test's cost (*Route A's moments*, above), which holds
+  PythonMantaAdapter past its time.
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured

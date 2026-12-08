@@ -1260,13 +1260,20 @@ reaches both labels, and `n̂_s` is positive on all of it, a Newton trial
 whose density reaches zero there refused as a step
 (`ContentSystem::requirePositiveDensities()`, §8.5.10).
 
-**The volume is read through smooth weights only**, as before: per species,
-the Legendre moments `μ_tm = ∫ q P_m e^{A_t} dV` and `ν_tm = ∫ q P_m e^{A_t}
-R² dV`, `q = Ψ²( 1 − Ψ )²`, on their own rule (`contentMomentRuleOrder()`),
-fit `W_t` and `V_t` by `q`-weighted least squares; the 1-D integrals over the
-band are then exact by Gauss on each knot interval (`meq::ContentSystem`).
+**The volume is read through weights that vanish at the labels**: per
+species, the moments `μ_tm = ∫ q f_m e^{A_t} dV` and `ν_tm = ∫ q f_m e^{A_t}
+R² dV`, `q = Ψ²( 1 − Ψ )²`, `f_m` the face-knot Hermite basis on the band's
+knots with each interval split into `contentFitRefinementDefault` parts (a
+parameter, 1 by default), on their own rule (`contentMomentRuleOrder()`),
+fit `W_t` and `V_t` by `q`-weighted least squares in that space; the 1-D
+integrals over the band are then exact by Gauss on each of the fit's
+intervals (`meq::ContentSystem`). **The fit refines with the knots**, so a
+content asked for is met as they refine, at the labels as inside: `W` is a
+piecewise-smooth function of `Ψ`, its second derivative jumping wherever a
+table's or `ω`'s does, at the knots, and `q` leaves a global polynomial's end
+values unconstrained (→ **[M-635](MEASUREMENTS.md#m-635)**).
 `e^{A_t}` reads the unknowns through `φ`, so **the rows are nonlinear in the
-unknowns**, and `p = 4k`, `contentMomentDegree()`, is a parameter.
+unknowns**.
 
 #### 8.5.4 The one Newton: the unknowns in the border
 

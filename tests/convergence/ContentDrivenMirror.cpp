@@ -97,8 +97,7 @@ namespace
 			masses.push_back( s.mass );
 			charges.push_back( s.charge );
 		}
-		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots() ), masses, charges,
-		                                             meq::contentMomentDegree( order ) );
+		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots() ), masses, charges );
 	}
 
 	/// A following tau's margin that binds in this plasma: its face term's
