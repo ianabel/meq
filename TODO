@@ -7,6 +7,42 @@ is known and the open questions are named.
 
 
 ================================================================================
+A VertexConePath direction is decided by a tie
+Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
+================================================================================
+
+  mfem::VertexConePath, as MEQ builds it (Run.cpp: 16 rays, n_keep = 3),
+  takes each vertex of Gamma_h along the mean of the 3 nearest of a 16-ray
+  fan's hits on Gamma. The fan is symmetric about the mean normal with no ray
+  on it, so where Gamma_h is symmetric about that normal the hits come in
+  equal pairs, the third is one of a pair chosen by rounding, and the
+  direction tilts about 6 degrees one way or the other. Double and single
+  choose differently (M-640):
+    * half disc, n = 6: the vertex ( 0.5, -0.5 ) goes to ( 0.5960, -0.5777 )
+      in double and its mirror image in single. Both faces' families move,
+      and the warm start's band error at k = 3 is 3.02e-3 against 4.73e-3;
+    * half disc, n = 32: the pole's end vertex ( 0, -0.8125 ) goes to
+      R = +1.85e-3 in double and R = -1.85e-3 in single -- ACROSS THE AXIS, to
+      a point of Gamma outside the problem's domain.
+  The path search's s tolerance is not involved: set to 2^-16 in double, or
+  1e-6 in single, it moves nothing (M-640).
+  OPEN:
+    1. The direction is a discontinuous function of the geometry at every
+       near-symmetric vertex, so it can jump under a perturbation of one
+       ulp. Candidates: an even n_keep in MEQ (a symmetric pair is then kept
+       or dropped whole), or a weighting continuous in the hit distance,
+       requested upstream. Either changes every curved run's boundary data
+       at O(h^{k+1}), so it is a decision and not a patch.
+    2. An end vertex on the axis may take a path to R < 0. The fan should be
+       confined to the domain side of the fitted boundary it ends on; that is
+       upstream (the class knows nothing of the fitted boundary) or a
+       MEQ-side clamp.
+    3. Not measured: how far the tie moves a SOLVE. The solver's boundary
+       transfer is the same family, so its datum moves with it; a curved
+       run's answer in double against single at a symmetric vertex, and
+       under a perturbation of the level set by one ulp, would say.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.

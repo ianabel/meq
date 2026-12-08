@@ -29861,17 +29861,34 @@ it holds 3 to 10 points whose places relative to the end vertex move with
 n, and one pair reads 0.67 at k = 2 with w = 4. It is bounded by the band at
 every rung instead.
 
-**Two differences between the builds, not attributed.**
-- On the half disc at k = 2, n = 32, double takes two points from an end
-  and single takes none. Both builds continue every point, and none is
-  refused. At a right angle the wedge is a sliver beside the end path, where
-  the two rules agree.
-- On the half disc at k = 3, n = 6, the band error is 4.73e-3 in single and
-  3.02e-3 in double, far above rounding. At n = 12 and 24 the two builds
-  agree to 3%. No point was traced to its path in either build. The
-  path search's tolerance on s is 2^-16 in single and 1e-8 in double
-  (`locatorInsideTolerance()`), which could move a point near two faces'
-  path families from one to the other. That is a hypothesis.
+**Two differences between the builds: the paths themselves differ, by a tie
+in `mfem::VertexConePath`.** Each vertex's direction is the mean of the
+nearest `n_keep` = 3 of a 16-ray fan's hits on Gamma, as MEQ builds it
+(`Run.cpp`). The fan is symmetric about the mean normal and has no ray on
+it, so where Gamma_h is symmetric about that normal the hits come in pairs at
+equal distance. The third hit is then one of a pair, chosen by rounding, and
+the direction tilts about 6° to one side or the other. The rounding differs
+between the builds:
+- **Half disc, k = 3, n = 6.** At the vertex ( 0.5, −0.5 ), on the box's
+  diagonal, the path ends at ( 0.5960, −0.5777 ) in double and
+  ( 0.5777, −0.5960 ) in single: the mirror image. Both faces' path
+  families move with it. The node ( 0.5749, −0.5791 ) is on face 3's path
+  in double (error 2.6e-4) and on face 5's in single (5.6e-3), so the band
+  error is 3.02e-3 in double and 4.73e-3 in single. At n = 12 and 24 the
+  builds agree to 3%.
+- **Half disc, k = 2, n = 32.** At the lower pole's end vertex
+  ( 0, −0.8125 ), the path ends at R = +1.85e-3 in double, leaning into the
+  domain at 6.05° from the axis, so there is a wedge, and two points fall in
+  it. In single it ends at R = −1.85e-3, across the axis, so the wedge is
+  outside the domain and takes none.
+
+**The path search's tolerance on s is not the cause.** With s and the
+locator's inside tolerance both set to 2^-16 in double, or both set to 1e-6
+in single, either alone or together, the k = 3, n = 6 band errors are
+unchanged to every printed digit (3.019e-3 and 4.731e-3). Since the solver's
+own boundary transfer is the same `VertexConePath`, its boundary data move
+with the tie too. That has not been measured on a solve (`TODO`, *A
+`VertexConePath` direction is decided by a tie*).
 
 **The mutations**, each rebuilt and run in double, then reverted:
 

@@ -994,10 +994,10 @@ namespace
 //
 // On the half disc of the mirror's geometry: no point is refused, an exact
 // field is carried to round-off, and the transfer on four threads is the
-// one-thread transfer to the bit. At a right angle the wedge is a sliver, and
-// whether a point falls in it or on the end path within the path search's
-// tolerance is a matter of rounding (the two rules agree on the end path), so
-// the half disc does not require one. A circle meeting the axis obliquely
+// one-thread transfer to the bit. At a right angle the end path leans about
+// 6 degrees into the domain or across the axis, whichever way a tie among the
+// fan's nearest hits falls in this precision (M-640), so the half disc does
+// not require a point in a wedge. A circle meeting the axis obliquely
 // does: its end paths lean into the domain and the wedge holds a few points at
 // every rung. There an exact field is carried to round-off at the wedge's
 // points, the band's error falls at the order of the spaces, k + 1, and the

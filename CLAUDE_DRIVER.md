@@ -666,9 +666,11 @@ start in two places:
   along the extension's own transfer. **Where `Γ_h` ends on fitted boundary —
   a free-boundary half disc's axis, at both poles — the paths do not tile the
   band**: the end vertex's path comes from a fan about its one face's normal
-  and leaves the axis about 6° off it, so a wedge between that path and the
-  axis is swept by none, and a refined `Γ_h` has points there (one at
-  `(0.0011, 2.834)` on the adaptive GF1 mirror's first hand-off). Such a point
+  and leaves the axis about 6° off it — into the domain or across the axis,
+  as a tie among the fan's nearest hits falls (→ **[M-640](MEASUREMENTS.md#m-640)**) —
+  so where it leans in, a wedge between that path and the axis is swept by
+  none, and a refined `Γ_h` has points there (one at `(0.0011, 2.834)` on the
+  adaptive GF1 mirror's first hand-off). Such a point
   takes the end vertex's continuation along the straight ray to it, the path
   rule with its foot held at the face's end, and converges at `k+1` with the
   band (`theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis`,
