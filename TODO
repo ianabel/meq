@@ -148,7 +148,7 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   the interface a chord. PythonSession's content case meets the content
   asked for on every line (labels 1.4e-3 and 8.2e-4 at 17 knots, falling
   with the knots; inside 1.5e-3, falling with h).
-  TWO REDS FOLLOW FROM THE CHORD AND THE LEAVES, both double:
+  THREE REDS FOLLOW FROM THE CHORD, all double:
     * ContentResponse/theResponseIsTheResolvesDifferenced and
       PythonResponse/test_the_electron_temperature_against_the_resolves:
       omega and n-hat at the inner label line miss the resolves'
@@ -160,10 +160,13 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
       label's line reads it through q ~ Psi^2. A curved interface closes
       it: m = 2 with R5 at 1e-4 gives 6.2e-8, m = 3 at 1e-6 3.1e-8, at 4
       and 9 times the chord's points (M-635).
-    * PythonMantaAdapter runs past 5400 s (main: 2235 s): GF1 at k = 3,
-      every moment evaluation on 3.1e6 points. The cut leaves fill the
-      plasma at the knots' spacing: 4.5e5, 1.7e6 and 6.8e6 points at 9, 17
-      and 33 knots on the shipped mirror at PlasmaSize 0.1.
+    * PythonMantaAdapter/test_the_response_is_the_solves_differenced, the
+      same defect through MaNTA's adapter (domega/dx 4.7e-6 of its scale
+      against a bound of 9.4e-7, dn-hat/dx 3.5e-6, dB_j/dx 6.1e-7 against
+      5.1e-7). The suite takes 4637 s at OMP 8 where main's takes 2235 s at
+      OMP 4: GF1 at k = 3, every moment evaluation on 3.1e6 points. The cut
+      leaves fill the plasma at the knots' spacing: 4.5e5, 1.7e6 and 6.8e6
+      points at 9, 17 and 33 knots on the shipped mirror at PlasmaSize 0.1.
   WHAT IS OPEN: a rule whose derivative is the moments' own at the target
   and whose cost grows with the knots' level lines, not the area between
   them; or the chord's motion carried in the rows' Jacobian, from CutRule's
@@ -186,8 +189,8 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   band as another state.
   WHAT IS OPEN: MaNTA's initial state on the whole band (MaNTA's
   configuration change, MIRROR-BAND-PLAN.md, relayed), which replaces the
-  fixture; and the test's cost (*Route A's moments*, above), which holds
-  PythonMantaAdapter past its time.
+  fixture. test_manta_s_first_gf1_solve_continues_from_the_tables passes;
+  the suite's response case is red (*Route A's moments*, above).
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured

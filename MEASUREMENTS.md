@@ -29704,15 +29704,16 @@ Richardson at eps = 8e-3, of omega's scale; one process, OMP 8):
 So a curved interface closes the inner label's response to the target, at
 four to seven times the chord's points. ContentResponse reads the same
 defect at its first entry (omega 3.6 and n-hat 3.2 of their bounds, and
-the x-derivatives beside them). Neither cost is settled (`TODO`, *Route
+the x-derivatives beside them), and PythonMantaAdapter's response case
+(domega/dx 4.7e-6 of its scale against 9.4e-7). Neither cost is settled (`TODO`, *Route
 A's moments*).
 
 **What this does not cover.**
 - The cut leaves' cost grows as the knots' count squared (points 4.5e5,
   1.7e6, 6.8e6 at 9, 17, 33 knots on one mesh): a part is split until it
   holds one knot, over the whole plasma. At MaNTA's 17 faces it is 36 s a
-  resolve on this coarse mesh; PythonMantaAdapter's GF1 at k = 3 ran past
-  5400 s where main's takes 2235 s.
+  resolve on this coarse mesh; PythonMantaAdapter (GF1 at k = 3) takes
+  4637 s at OMP 8 where main's takes 2235 s at OMP 4, each under load.
 - The rule's own error at the labels is read against the finest composite
   rule (5e-6), not a closed form.
 - One fixture (the shipped mirror) and k = 2 for the gap, GF1 at k = 3 for
