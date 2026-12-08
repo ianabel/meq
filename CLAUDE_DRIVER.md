@@ -663,12 +663,22 @@ start in two places:
   (`FieldTransfer::setBandContinuation()`): `ψ_h` at the old `Γ_h` point whose
   `VertexConePath` passes through it, plus the line integral of `q_h` along
   that path, so `ψ_h` is read only on its cell and `q_h` is extrapolated only
-  along the extension's own transfer. The run prints `δ/h`; a node on no path
-  between the old `Γ_h` and `Γ` is a defect upstream and throws. The locator's
+  along the extension's own transfer. **Where `Γ_h` ends on fitted boundary —
+  a free-boundary half disc's axis, at both poles — the paths do not tile the
+  band**: the end vertex's path comes from a fan about its one face's normal
+  and leaves the axis about 6° off it, so a wedge between that path and the
+  axis is swept by none, and a refined `Γ_h` has points there (one at
+  `(0.0011, 2.834)` on the adaptive GF1 mirror's first hand-off). Such a point
+  takes the end vertex's continuation along the straight ray to it, the path
+  rule with its foot held at the face's end, and converges at `k+1` with the
+  band (`theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis`,
+  → **[M-640](MEASUREMENTS.md#m-640)**). The run prints `δ/h` and how many
+  points took an end; a point on no path and in no end's wedge inside `Γ` is
+  a defect upstream and throws. The locator's
   snap is for round-off only; the Dirichlet datum is the fallback for a
   stored guess on another mesh (→ **[M-562](MEASUREMENTS.md#m-562)**). The
-  continuation is a host loop under a Device, the warm start's exception
-  (`CLAUDE.md`, *Status*). The border's scalars come with it:
+  continuation threads like the rest of the warm start, and under a Device
+  where `meq::setupLoopMayThread()` allows (`CLAUDE.md`, *Status*). The border's scalars come with it:
   `psi_ax`, the X-point, the free currents and the I_p profile scale, each
   through a seed `makeSolver()` reads; `psi_bnd` starts afresh.
 

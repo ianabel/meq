@@ -4,6 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
 #include <vector>
 
 #ifdef _OPENMP
@@ -14,7 +17,9 @@
 
 #include "RoundOffFloor.hpp"
 
+#include "meq/Estimator.hpp"
 #include "meq/GradShafranov.hpp"
+#include "meq/PointLocator.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/Source.hpp"
 #include "meq/WarmStart.hpp"
@@ -800,4 +805,288 @@ BOOST_AUTO_TEST_CASE( carryingTheAnswerAcrossCyclesCutsTheWork )
 	            "the warm run converged to L2 " << warm.error
 	            << " where the cold one reached " << cold.error
 	            << " -- a warm start must change the work and not the answer" );
+}
+
+namespace
+{
+	/// psi and q = ( 1/R ) grad_bar psi, the pair the warm start's band
+	/// continuation integrates.
+	struct BandField
+	{
+		std::function<double( double, double )> psi;
+		std::function<void( double, double, double &, double & )> q;
+	};
+
+	/// The hand-off's errors, split as bandErrors() splits them at the
+	/// target's nodes, and at the points continued from an end of Gamma_h.
+	struct AxisBand
+	{
+		double band = 0.0;
+		double inside = 0.0;
+		double wedge = 0.0;
+		int bandNodes = 0;
+		int continuedPoints = 0;
+		int fromEnds = 0;
+		double largestRatio = 0.0;
+		std::vector<mfem::real_t> carried;
+	};
+
+	/*
+	 * Gamma A CIRCLE MEETING THE AXIS, as a free-boundary mirror meshes it:
+	 * the circle of @a radius about ( @a centre, 0 ), cut out of an n x 2n
+	 * triangulation of [ 0, 1 ] x [ -1, 1 ] whose R = 0 side is the AXIS --
+	 * fitted boundary that Gamma_h meets at both ends. The source is the first
+	 * computational mesh, the target the one after refining every element,
+	 * and the paths are built on the source as the driver builds them
+	 * (Run.cpp), threaded on the level set's reentrancy.
+	 */
+	AxisBand axisBand( BandField const &field, int order, int n, double centre, double radius, int threads )
+	{
+		mfem::Mesh background = mfem::Mesh::MakeCartesian2D( n, 2*n, mfem::Element::TRIANGLE, false, 1.0, 2.0 );
+		for ( int v = 0; v < background.GetNV(); ++v )
+			background.GetVertex( v )[ 1 ] -= 1.0;
+		mfem::PositionFunction const phi = [ = ]( mfem::Vector const &x )
+		{ return std::hypot( x( 0 ) - centre, x( 1 ) ) - radius; };
+		mfem::VectorPositionFunction const gradPhi = [ = ]( mfem::Vector const &x, mfem::Vector &g )
+		{
+			double const d = std::hypot( x( 0 ) - centre, x( 1 ) );
+			g( 0 ) = ( x( 0 ) - centre )/d;
+			g( 1 ) = x( 1 )/d;
+		};
+		meq::AdaptiveDomain domain( background, phi );
+		mfem::Mesh source( domain.computational() );
+		int const gammaH = domain.gammaHAttribute();
+		double const search = 6.0*domain.largestElement();
+		mfem::Array<int> every( domain.computational().GetNE() );
+		for ( int e = 0; e < every.Size(); ++e )
+			every[ e ] = e;
+		domain.refine( every );
+		mfem::Mesh &target = domain.computational();
+
+		mfem::L2_FECollection collection( order, 2 );
+		mfem::FiniteElementSpace psiSpace( &source, &collection );
+		mfem::FiniteElementSpace fluxSpace( &source, &collection, 2 );
+		mfem::GridFunction psi( &psiSpace ), flux( &fluxSpace );
+		mfem::FunctionCoefficient psiCoefficient( [ & ]( mfem::Vector const &x )
+		                                          { return field.psi( x( 0 ), x( 1 ) ); } );
+		mfem::VectorFunctionCoefficient fluxCoefficient( 2, [ & ]( mfem::Vector const &x, mfem::Vector &out )
+		{
+			double qr = 0.0, qz = 0.0;
+			field.q( x( 0 ), x( 1 ), qr, qz );
+			out( 0 ) = qr;
+			out( 1 ) = qz;
+		} );
+		psi.ProjectCoefficient( psiCoefficient );
+		flux.ProjectCoefficient( fluxCoefficient );
+
+		mfem::FiniteElementSpace targetSpace( &target, &collection );
+		mfem::GridFunction carried( &targetSpace );
+		mfem::ConstantCoefficient zero( 0.0 );
+
+		meq::FieldTransfer transfer( source );
+		mfem::VertexConePath path( source, gammaH, phi, search, 16, 3, 32, 1e-13, 100, false, true );
+		path.SetLevelSetGradient( gradPhi );
+		transfer.setBandContinuation( &flux, &path, gammaH, phi );
+#ifdef _OPENMP
+		int const before = omp_get_max_threads();
+		omp_set_num_threads( threads );
+#else
+		static_cast<void>( threads );
+#endif
+		int const missed = transfer.transfer( psi, zero, carried );
+#ifdef _OPENMP
+		omp_set_num_threads( before );
+#endif
+		BOOST_TEST_REQUIRE( missed == 0 );
+
+		AxisBand out;
+		out.fromEnds = transfer.endContinued();
+		out.continuedPoints = static_cast<int>( transfer.bandRatios().size() );
+		for ( double r : transfer.bandRatios() )
+			out.largestRatio = std::max( out.largestRatio, r );
+		carried.HostRead();
+
+		// At the points continued from an end: the transfer's points are the
+		// target's elements in order, each its rule of order 2p + 2.
+		{
+			std::vector<int> const &ends = transfer.endPoints();
+			std::size_t next = 0;
+			int first = 0;
+			for ( int e = 0; e < target.GetNE() && next < ends.size(); ++e )
+			{
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
+					targetSpace.GetFE( e )->GetGeomType(), 2*targetSpace.GetFE( e )->GetOrder() + 2 );
+				mfem::IsoparametricTransformation tr;
+				target.GetElementTransformation( e, &tr );
+				while ( next < ends.size() && ends[ next ] < first + ir.GetNPoints() )
+				{
+					mfem::IntegrationPoint const &ip = ir.IntPoint( ends[ next ] - first );
+					mfem::Vector x( 2 );
+					tr.Transform( ip, x );
+					out.wedge = std::max( out.wedge, std::abs( carried.GetValue( e, ip ) - field.psi( x( 0 ), x( 1 ) ) ) );
+					++next;
+				}
+				first += ir.GetNPoints();
+			}
+			BOOST_TEST_REQUIRE( next == ends.size() );
+		}
+
+		// The target's nodes, and which of them the source covers, by the
+		// source's own locator.
+		std::vector<int> dofs;
+		std::vector<double> rs, zs;
+		for ( int e = 0; e < target.GetNE(); ++e )
+		{
+			mfem::FiniteElement const &el = *targetSpace.GetFE( e );
+			mfem::IsoparametricTransformation tr;
+			target.GetElementTransformation( e, &tr );
+			mfem::Array<int> elementDofs;
+			targetSpace.GetElementDofs( e, elementDofs );
+			for ( int j = 0; j < el.GetDof(); ++j )
+			{
+				mfem::Vector x( 2 );
+				tr.Transform( el.GetNodes().IntPoint( j ), x );
+				dofs.push_back( elementDofs[ j ] );
+				rs.push_back( x( 0 ) );
+				zs.push_back( x( 1 ) );
+			}
+		}
+		int const count = static_cast<int>( dofs.size() );
+		mfem::Vector positions( 2*count );
+		for ( int i = 0; i < count; ++i )
+		{
+			positions( i ) = rs[ static_cast<std::size_t>( i ) ];
+			positions( count + i ) = zs[ static_cast<std::size_t>( i ) ];
+		}
+		meq::PointLocator covered( source );
+		covered.locate( positions );
+		for ( int i = 0; i < count; ++i )
+		{
+			std::size_t const at = static_cast<std::size_t>( i );
+			bool const band = covered.codes()[ i ] != 0u;
+			double const error = std::abs( carried( dofs[ at ] ) - field.psi( rs[ at ], zs[ at ] ) );
+			( band ? out.band : out.inside ) = std::max( band ? out.band : out.inside, error );
+			out.bandNodes += band ? 1 : 0;
+		}
+		mfem::real_t const *const data = carried.HostRead();
+		out.carried.assign( data, data + carried.Size() );
+		return out;
+	}
+
+	/// An axis field the space of degree @a order holds, with its flux:
+	/// psi = R^2/2 - 1/10 at 2, R^2 z/2 from 3.
+	BandField exactAxisField( int order )
+	{
+		if ( order < 3 )
+			return { []( double r, double ) { return 0.5*r*r - 0.1; },
+			         []( double, double, double &qr, double &qz ) { qr = 1.0; qz = 0.0; } };
+		return { []( double r, double z ) { return 0.5*r*r*z; },
+		         []( double r, double z, double &qr, double &qz ) { qr = z; qz = 0.5*r; } };
+	}
+}
+
+// THE BAND WHERE Gamma_h MEETS THE AXIS. On a half disc, Gamma_h ends on the
+// fitted R = 0 side at both poles, and the path at each end comes from a fan
+// about that one face's normal, so it leaves the axis at an angle. A refined
+// Gamma_h has points between that path and the axis which no path reaches, and
+// the adaptive GF1 mirror's hand-off stopped on one. Each takes the
+// continuation from the end vertex along the straight ray to it.
+//
+// On the half disc of the mirror's geometry: no point is refused, an exact
+// field is carried to round-off, and the transfer on four threads is the
+// one-thread transfer to the bit. At a right angle the wedge is a sliver, and
+// whether a point falls in it or on the end path within the path search's
+// tolerance is a matter of rounding (the two rules agree on the end path), so
+// the half disc does not require one. A circle meeting the axis obliquely
+// does: its end paths lean into the domain and the wedge holds a few points at
+// every rung. There an exact field is carried to round-off at the wedge's
+// points, the band's error falls at the order of the spaces, k + 1, and the
+// wedge's error is no larger than the band's at every rung.
+BOOST_AUTO_TEST_CASE( theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis )
+{
+	double const roundOff = 64.0*std::numeric_limits<mfem::real_t>::epsilon();
+	int const threads = 4;
+
+	for ( int order : { 2, 3 } )
+	{
+		// psi = R^2 exp( R ) cos( w z ): even in R as an axis field is to
+		// leading order, with every degree present; q = grad psi/R. Its
+		// wavenumber and the ladder are chosen per degree so that the
+		// coarsest rung is in the asymptotic range and the finest stays well
+		// above single precision's floor of about 5e-7: at k = 2, w = 3 on
+		// n = 8, 16, 32 (finest band error 1.4e-5); at k = 3, w = 6 on
+		// n = 6, 12, 24 (3.5e-6).
+		double const w = order < 3 ? 3.0 : 6.0;
+		std::vector<int> const sizes = order < 3 ? std::vector<int>{ 8, 16, 32 } : std::vector<int>{ 6, 12, 24 };
+		BandField const smooth{
+			[ w ]( double r, double z ) { return r*r*std::exp( r )*std::cos( w*z ); },
+			[ w ]( double r, double z, double &qr, double &qz )
+			{
+				qr = ( 2.0 + r )*std::exp( r )*std::cos( w*z );
+				qz = -w*r*std::exp( r )*std::sin( w*z );
+			} };
+		BandField const exact = exactAxisField( order );
+
+		// The half disc: Gamma meets the axis at a right angle.
+		for ( int n : sizes )
+		{
+			AxisBand const e = axisBand( exact, order, n, 0.0, 0.83, 1 );
+			AxisBand const f = axisBand( smooth, order, n, 0.0, 0.83, 1 );
+			AxisBand const g = axisBand( smooth, order, n, 0.0, 0.83, threads );
+			std::printf( "  HALF DISC, k = %d, n = %2d: %4d band nodes, %4d points continued, %d from an end; "
+			             "exact field band %.2e, wedge %.2e; smooth field band %.3e, wedge %.3e\n",
+			             order, n, f.bandNodes, f.continuedPoints, f.fromEnds, e.band, e.wedge, f.band, f.wedge );
+			BOOST_TEST( e.band <= roundOff, "k = " << order << ", n = " << n
+			            << ": the band continuation of an exact field is off by " << e.band );
+			BOOST_TEST( e.wedge <= roundOff, "k = " << order << ", n = " << n
+			            << ": an end's continuation of an exact field is off by " << e.wedge );
+			BOOST_TEST( e.inside <= roundOff, "k = " << order << ", n = " << n << ": inside " << e.inside );
+			BOOST_TEST_REQUIRE( f.carried.size() == g.carried.size() );
+			BOOST_TEST( std::memcmp( f.carried.data(), g.carried.data(),
+			                         sizeof( mfem::real_t )*f.carried.size() ) == 0,
+			            "k = " << order << ", n = " << n << ": the transfer on " << threads
+			            << " threads is not the one-thread transfer" );
+			BOOST_TEST( f.wedge <= f.band, "k = " << order << ", n = " << n << ": an end's continuation, "
+			            << f.wedge << ", is worse than the paths' band, " << f.band );
+		}
+
+		// Gamma meeting the axis obliquely: the circle of radius 0.9 about
+		// ( -0.3, 0 ).
+		std::vector<double> band, wedge;
+		for ( int n : sizes )
+		{
+			AxisBand const e = axisBand( exact, order, n, -0.3, 0.9, 1 );
+			AxisBand const f = axisBand( smooth, order, n, -0.3, 0.9, threads );
+			std::printf( "  OBLIQUE,   k = %d, n = %2d: %4d band nodes, %4d points continued, %3d from an end, "
+			             "delta/h largest %.3g; exact field wedge %.2e; smooth field band %.3e, wedge %.3e, "
+			             "inside %.3e\n", order, n, f.bandNodes, f.continuedPoints, f.fromEnds, f.largestRatio,
+			             e.wedge, f.band, f.wedge, f.inside );
+			BOOST_TEST( e.wedge <= roundOff, "k = " << order << ", n = " << n
+			            << ": an end's continuation of an exact field is off by " << e.wedge );
+			BOOST_TEST_REQUIRE( f.fromEnds > 0, "k = " << order << ", n = " << n
+			                    << ": no point of the oblique case took an end" );
+			band.push_back( f.band );
+			wedge.push_back( f.wedge );
+		}
+		// A RATE, NOT A TOLERANCE. Each pair of the band at 0.30 of k + 1,
+		// as ExtensionConvergence allows a pair on an unfitted mesh (which
+		// elements form D_h is not a smooth function of h). The wedge holds a
+		// handful of points whose places relative to the end vertex move with
+		// n, so its own error is not monotone in n (one pair reads 0.67 at
+		// k = 2 with w = 4). It is asserted no larger than the band's at every
+		// rung, which bounds it by the band's k + 1; its rate is printed.
+		double const expected = order + 1.0;
+		for ( std::size_t i = 1; i < sizes.size(); ++i )
+		{
+			double const bandRate = std::log2( band[ i - 1 ]/band[ i ] );
+			double const wedgeRate = std::log2( wedge[ i - 1 ]/wedge[ i ] );
+			std::printf( "  OBLIQUE,   k = %d, n = %d -> %d: band rate %.2f, wedge rate %.2f\n",
+			             order, sizes[ i - 1 ], sizes[ i ], bandRate, wedgeRate );
+			BOOST_TEST( bandRate >= expected - 0.30, "k = " << order << ", n = " << sizes[ i - 1 ] << " -> "
+			            << sizes[ i ] << ": the band converges at " << bandRate << ", not k + 1 = " << expected );
+		}
+		for ( std::size_t i = 0; i < sizes.size(); ++i )
+			BOOST_TEST( wedge[ i ] <= band[ i ], "k = " << order << ", n = " << sizes[ i ]
+			            << ": an end's continuation, " << wedge[ i ] << ", is worse than the paths' band, " << band[ i ] );
+	}
 }

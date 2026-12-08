@@ -659,7 +659,11 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
     the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
     5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
-    M-498). The candidate fix
+    M-498). On GF1 (PlasmaSize 0.1, k = 2 and 3, six cycles) the estimator
+    refines the band's interior (median element 100 mm to 27-50 mm) and not
+    the label lines (median 100 mm on psi_N = 0, 83-91 mm on psi_N = 1), and
+    psi_inner sits at 5e-5 to 6e-5 of the width for four k = 3 cycles while
+    eta falls 9-fold (M-641). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
   - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
@@ -694,21 +698,6 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     3. m bounded: the ladder stopped at a derived tolerance (the trace's own
        accuracy, or a fraction of the 5e-7 target scaled by the line), with
        2 making the extraction linear in the mesh.
-  - ADAPTIVE GF1 STOPS IN THE WARM TRANSFER (found 2026-11-22, unfixed).
-    REPRODUCER: tools/geq-benchmark/cases/gf1/meq.toml with PolynomialDegree
-    = 3, TauScaling and Tau removed (the host's following tau), and
-    [adaptivity] Enabled = true, MaxIterations = 6, Strategy = "doerfler",
-    Theta = 0.6, TargetError = 1.0e-9; meq-run, the case's own mesh
-    (mirror-gf1.msh, PlasmaSize 0.1, 1163 elements with the filaments out).
-    Cycle 0 solves; the hand-off to cycle 1 (1207 elements) stops with exit 1:
-      meq::FieldTransfer: the node ( 0.001071, 2.833959 ) of the refined mesh
-      is on no transfer path of the previous one, so it is not between the
-      previous Gamma_h and Gamma ... a DEFECT upstream of the warm start
-    Reproduced on install/double (acafa04) and on manta/session. The node is
-    at R = 0.001, z = 2.83, beyond the box's end (|z| <= 1.5, the ends fitted
-    to the field: 290 of 1163 elements beyond them, 318 of 1207 after). Not
-    attributed: whether the refined node is off the previous mesh's own
-    boundary near the axis, or the band paths miss it.
   - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
     NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
     in one element (n = 16, element 423), an arc with both ends on one edge

@@ -5644,7 +5644,8 @@ int meq::Run::Impl::setUp()
 					*previousMesh, previousGammaH, levelSet.value,
 					previousSearchLength, 16, 3, 32, 1e-13, 100, false, true );
 				previousPath->SetLevelSetGradient( levelSet.gradient );
-				transfer.setBandContinuation( previousFlux.get(), previousPath.get(), previousGammaH );
+				transfer.setBandContinuation( previousFlux.get(), previousPath.get(), previousGammaH,
+				                              levelSet.value );
 			}
 			int const missed = transfer.transfer( *previousPotential, zero, *carried );
 			fresh->setInitialGuess( *carried );
@@ -5657,8 +5658,10 @@ int meq::Run::Impl::setUp()
 			{
 				std::sort( ratios.begin(), ratios.end() );
 				std::printf( "     %zu in the band its Gamma_h left to Gamma, continued with its "
-				             "flux: delta/h median %.3g, largest %.3g\n",
-				             ratios.size(), ratios[ ratios.size()/2 ], ratios.back() );
+				             "flux: delta/h median %.3g, largest %.3g; %d of them from an end of "
+				             "Gamma_h on fitted boundary\n",
+				             ratios.size(), ratios[ ratios.size()/2 ], ratios.back(),
+				             transfer.endContinued() );
 			}
 		}
 		else if ( config->getInitialGuess().type == meq::InitialGuessType::Ramp

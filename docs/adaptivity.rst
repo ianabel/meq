@@ -273,10 +273,17 @@ Warm starting between cycles
 ----------------------------
 
 Each cycle after the first begins from the previous cycle's converged answer,
-interpolated onto the refined mesh by :cpp:class:`meq::FieldTransfer`, with the
-Dirichlet datum as the fallback at nodes the coarse mesh does not cover. On the
-curved path there really are such nodes, since :math:`\Omega_h` grows as it
-refines.
+interpolated onto the refined mesh by :cpp:class:`meq::FieldTransfer`. On the
+curved path :math:`\Omega_h` grows as it refines, so the refined mesh has points
+the coarse one does not cover, all of them between the coarse
+:math:`\Gamma_h` and :math:`\Gamma`. Each takes the boundary extension's own
+continuation: :math:`\psi_h` at the foot of the transfer path through it, plus
+the line integral of the flux along that path. Where :math:`\Gamma_h` ends on
+fitted boundary — the axis of a free-boundary half disc — the end vertex's path
+leaves the boundary at an angle, and a point in the wedge between the two is
+continued from the end vertex along the straight ray to it. Both converge at the
+order of the spaces. A point on no path and in no such wedge is an error, since
+it cannot lie between the two boundaries.
 
 For a source whose :math:`\partial F/\partial\psi` vanishes this changes
 nothing — Newton takes one step from anywhere — so the shipped adaptive example
