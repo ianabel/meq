@@ -123,8 +123,8 @@
  * Solov'ev source that has no non-linearity whatever: the self-convergence rate
  * is 2.00 in psi at k = 1 and then FLAT at 2.86 and 2.96, with the flux flat at
  * about 2.2. That is the ceiling every study in this file is working under. It
- * explains why sections 4.3 and 4.5 fall short of k+1 at k >= 2 and it is why
- * the floors asserted below are set from measurement rather than from k+1.
+ * explains why section 4.3 falls short of k+1 at k >= 2 and it is why the
+ * floors asserted below are set from measurement rather than from k+1.
  *
  * The exact-solution studies do not have the problem, because there the datum IS
  * the trace of a smooth solution -- SolovievGeometryConvergence.cpp gets 4.000
@@ -978,46 +978,46 @@ namespace
 		return { coarsest, 2*coarsest, 4*coarsest };
 	}
 
-	/// WHERE EACH SEQUENCE HAS TO START, measured rather than chosen. Newton
-	/// simply does not converge on meshes coarser than these, and the coarsest
-	/// usable mesh depends on the degree as well as on the source:
+	/// WHERE EACH SEQUENCE HAS TO START, measured rather than chosen, per study
+	/// and per degree: the coarsest mesh at k = 1 and the coarsest above it are
+	/// both the caller's. Newton counts from a cold start, under
+	/// NonlinearOrdering::NPC:
 	///
 	///                        k = 1              k = 2, 3
 	///   4.2 pedestal         h = 0.05 fails     h = 0.1 converges but is
-	///                        h = 0.0333: 23 it  pre-asymptotic
+	///                        h = 0.0333: 26 it  pre-asymptotic
 	///                        h = 0.025:   9 it  h = 0.05 onwards: 7-12 it
 	///   4.3 barrier          h = 0.05 fails     h = 0.05 onwards: 8 it
 	///                        h = 0.0333 fails
 	///                        h = 0.025:   8 it
-	///   4.5 internal layer   h = 0.05    fails  h = 0.05 onwards: 12-51 it
-	///                        h = 0.0333  fails
-	///                        h = 0.025   fails
-	///                        h = 0.0167: 12 it
+	///   4.5 internal layer   h = 0.05    fails  h = 0.05: k = 2 crawls, 33 to
+	///                        h = 0.0333  fails    60 it by the threaded draw
+	///                        h = 0.025   fails  h = 0.025 onwards: 10-15 it,
+	///                        h = 0.0167: 12 it    but k = 3 wanders at n = 40
+	///                                             and 64 (16 and 19 it)
 	///
-	/// RE-MEASURED 2026-08-31 UNDER NonlinearOrdering::NPC, and the section 4.5
-	/// k = 1 row MOVED: it used to read "h = 0.0333: 26 it" and "h = 0.025: 11
-	/// it", both measured under the ordering MFEM has since deleted. Under NPC
-	/// neither converges, and the sequence starts at h = 0.0167 instead -- for
-	/// which there is also a discretisation reason, recorded on
-	/// internalLayerSelfConverges. The 4.2 and 4.3 rows reproduce to within a
-	/// few iterations (4.2 at h = 0.0333 reads 26 against the 23 below).
+	/// CONVERGING IS NOT ENOUGH: 4.2's k = 1 sequence starts at h = 0.025 and not
+	/// at h = 0.0333, where Newton converges but the mesh has two discrete roots
+	/// 3e-02 apart in max norm. An ulp in R decides between them in single, and
+	/// the first self-difference reads 7.9e-03 or 3.7e-03 -- a k = 1 rate of 3.1
+	/// or 2.0 on the same code. Double crawls there, 36 iterations. M-322.
 	///
-	/// AND CONVERGING IS NOT ENOUGH: 4.2's k = 1 sequence starts at h = 0.025
-	/// and not at h = 0.0333, where Newton converges but the mesh has two
-	/// discrete roots 3e-02 apart in max norm. An ulp in R decided between them
-	/// in single, and the first self-difference read 7.9e-03 or 3.7e-03 -- a
-	/// k = 1 rate of 3.1 or 2.0 on the same code. Double crawls there, 36
-	/// iterations. M-322.
+	/// 4.5 STARTS AT h = 0.025 ABOVE k = 1 FOR THE SAME REASON, on its own
+	/// ladders (internalLayerMeshes()). Its ridge is about 0.025 wide in space,
+	/// half a cell at h = 0.05, where the k = 2 solve crawls for 33 to 60 Newton
+	/// steps by the threaded route's run-to-run bits (PARDISO's, M-620) and
+	/// reaches roots 6e-02 apart in max norm at different thread counts. On its
+	/// ladders every mesh reaches one root at every thread count, with the same
+	/// Newton count in every double run.
 	///
-	/// THE POINT WORTH KEEPING: a "coarsest usable mesh" is a property of the
-	/// SOLVER as much as of the benchmark, and this table was calibrated against
-	/// a solver that no longer exists. Re-measure it rather than trusting it
-	/// after any change to the ordering or the globalisation.
+	/// A "coarsest usable mesh" is a property of the SOLVER as much as of the
+	/// benchmark: re-measure this table after any change to the ordering or the
+	/// globalisation.
 	///
-	/// k = 2 and 3 could all start at h = 0.1 and converge, but the first
-	/// self-difference is then pre-asymptotic: on the pedestal it measures 2.32
-	/// at k = 2 and 3.28 at k = 3 against design orders of 3 and 4. Starting at
-	/// h = 0.05 measures the order rather than the approach to it.
+	/// k = 2 and 3 on 4.2 and 4.3 could start at h = 0.1 and converge, but the
+	/// first self-difference is then pre-asymptotic: on the pedestal it measures
+	/// 2.32 at k = 2 and 3.28 at k = 3 against design orders of 3 and 4. Starting
+	/// at h = 0.05 measures the order rather than the approach to it.
 	std::vector<int> meshesFor( int order, int coarsestAtOrderOne )
 	{
 		return order == 1 ? dyadicFrom( coarsestAtOrderOne ) : dyadicFrom( 16 );
@@ -1049,17 +1049,17 @@ namespace
 	/// report a failure that is not one. Every count is in the tables.
 	int const newtonCap = 60;
 
-	/// Run one source over its three levels at one degree, print the table and
-	/// the residual history, and assert.
+	/// Run one source over its levels, @a meshes cells a side, at one degree,
+	/// print the table and the residual history, and assert. The levels need
+	/// not be dyadic: each rate is taken over the ratio of the two h it spans.
 	template<typename Source, typename BoundaryFunction>
 	void study( Source const &source, char const *label, int order,
-	            int coarsestAtOrderOne, BoundaryFunction datum,
+	            std::vector<int> const &meshes, BoundaryFunction datum,
 	            double psiFloor, double fluxFloor )
 	{
 		std::vector<SelfMeasurement> const points = meq::tests::checkSelfOrderAgainst(
-			source, label, order, cloud(), datum, standardBox(),
-			meshesFor( order, coarsestAtOrderOne ), psiFloor, fluxFloor,
-			newtonCap );
+			source, label, order, cloud(), datum, standardBox(), meshes, psiFloor,
+			fluxFloor, newtonCap );
 
 		meq::tests::printNewtonHistory( label, order, points.back().h,
 		                                points.back().residuals );
@@ -1177,7 +1177,7 @@ BOOST_AUTO_TEST_CASE( pedestalSelfConverges )
 	double const fluxFloor[] = { 0.0, 2.20, 2.90, 4.20 };
 	for ( int order = 1; order <= 3; ++order )
 		study( meq::analytic::PressurePedestal::pedestal(),
-		       "4.2 pressure pedestal", order, 32, pedestalDatum,
+		       "4.2 pressure pedestal", order, meshesFor( order, 32 ), pedestalDatum,
 		       psiFloor[ order ], fluxFloor[ order ] );
 }
 
@@ -1219,7 +1219,8 @@ BOOST_AUTO_TEST_CASE( transportBarrierSelfConverges )
 	double const fluxFloor[] = { 0.0, 2.00, 2.55, 3.45 };
 	for ( int order = 1; order <= 3; ++order )
 		study( meq::analytic::TransportBarrier::barrier(), "4.3 transport barrier",
-		       order, 32, barrierDatum, psiFloor[ order ], fluxFloor[ order ] );
+		       order, meshesFor( order, 32 ), barrierDatum, psiFloor[ order ],
+		       fluxFloor[ order ] );
 }
 
 /*
@@ -1228,22 +1229,34 @@ BOOST_AUTO_TEST_CASE( transportBarrierSelfConverges )
  * -------------------------------------------------------------------------
  */
 
-/// THE FLOORS HERE ARE NOT k+1, AND FOR TWO REASONS THAT COMPOUND.
+/// MEASURED on { 48, 96, 192 } at k = 1, { 32, 64, 128 } at k = 2 and
+/// { 32, 48, 72 } at k = 3, in double: psi 2.160, 2.944, 3.916 and q 2.184,
+/// 3.156, 4.317 -- design order at every degree, with the same Newton counts
+/// and the same roots, to 1e-15 in psi, at OMP 1, 2, 4 and 8. Each floor below
+/// sits 0.15 to 0.20 under a design-order reading on a resolved ladder. Single
+/// reads the same to three digits at k = 1 and 2, and psi 3.917 at k = 3; its
+/// k = 3 q reads 4.10 to 4.13, short of double's by single's q_h floor (TODO,
+/// "Left open by the single-precision round", item 7).
 ///
-/// MEASURED: psi 2.160, 2.603, 3.206 and q 2.184, 3.374, 3.538 at k = 1, 2, 3.
+/// k = 3 STOPS AT n = 72 because single's q_h floor grows with 1/h: at
+/// n = 128 its solve stops on its round-off floor and its last q difference
+/// is the floor's, rate 2.6 to 3.0. The levels need not be dyadic, and the
+/// ones between are chosen where the cold Newton does not wander: n = 40 and
+/// 64 do, at k = 3 (TODO, item 6).
 ///
-/// THE k = 1 SEQUENCE STARTS AT 48, NOT AT 24, AND THAT IS A DISCRETISATION
-/// DECISION RATHER THAN A CONCESSION TO THE SOLVER -- though it is both.
+/// BOTH SEQUENCES START WHERE THE RIDGE IS RESOLVED, AND THAT IS A
+/// DISCRETISATION DECISION RATHER THAN A CONCESSION TO THE SOLVER -- though it
+/// is both.
 ///
-/// The ridge is about 0.025 wide in space (see below). h = 0.8/n, so the old
-/// coarsest mesh, n = 24, had h = 0.0333: THE FEATURE WAS THINNER THAN A CELL,
-/// and its self-difference was measuring the approach to the asymptotic regime
-/// rather than the rate. That is the same objection meshesFor() already records
-/// against starting k = 2 and 3 coarser than 16, and the numbers agree --
-/// { 24, 48, 96 } measured psi at 1.786 against a design order of 2, while
-/// { 48, 96, 192 } measures 2.160 in psi and 2.184 in q. Both now sit at design
-/// order in psi and at the corner cap in q, which is what this study should be
-/// reporting.
+/// The ridge is about 0.025 wide in space (see below), and h = 0.8/n. At
+/// k = 1, n = 24 has h = 0.0333: THE FEATURE IS THINNER THAN A CELL, and the
+/// self-difference measures the approach to the asymptotic regime rather than
+/// the rate -- { 24, 48, 96 } measures psi at 1.786 against a design order of
+/// 2. At k = 2 and 3, n = 16 has h = 0.05, the ridge half a cell: the k = 2
+/// solve there crawls, 33 to 60 Newton steps by the threaded route's bits, to
+/// roots 6e-02 apart in max norm, and { 16, 32, 64 } reads psi 2.57 to 2.64
+/// and q 3.38 to 3.42 at k = 2 by the draw, and psi 3.21 and q 3.54 at k = 3
+/// -- short of design order where the ladders below reach it.
 ///
 /// It also happens to be where NonlinearOrdering::NPC's basin begins, and that
 /// is measured rather than inferred. Plain undamped Newton under NPC, cold
@@ -1281,38 +1294,46 @@ BOOST_AUTO_TEST_CASE( transportBarrierSelfConverges )
 /// 102 of 1152 elements and still fails, because the datum is only a proxy for
 /// where the ridge actually sits.
 ///
-/// COST: this sequence solves n = 192 at k = 1, 221,952 trace dofs, about 60 s.
-/// The three k = 1 solves are about 80 s against the old sequence's 24 s.
+/// COST: the case takes about 32 s at OMP_NUM_THREADS = 4 against about 26 s
+/// on { 16, 32, 64 } above k = 1, which crawls or stops at its cap; k = 2's
+/// n = 128 solve, 148,224 trace dofs, is most of the difference.
 ///
-/// The first reason is the domain, and it is the same one the transport barrier
-/// runs into: on this rectangle with a datum that is not the trace of a smooth
-/// solution, the corners cap the self-convergence rate at about 3 in psi and 2.2
-/// in q however smooth the source is. See
-/// aCornerSingularSolutionCapsTheRateOnThisRectangle below, which measures that
-/// on a Solov'ev source with no non-linearity at all.
-///
-/// The second is specific to eq (27) and is what the section is about. It adds a
-/// ridge along R + psi = 1 of width sigma_2 = 0.0274 in that argument;
-/// |grad( R + psi )| is about 1.1 over this box -- the R contributes 1 on its own
-/// -- so the ridge is about 0.025 wide IN SPACE, and the finest mesh here has
-/// h = 0.0125: two cells across it. This is precisely the case
+/// THE RIDGE is what eq (27) adds and what the section is about: it runs along
+/// R + psi = 1 with width sigma_2 = 0.0274 in that argument; |grad( R + psi )|
+/// is about 1.1 over this box -- the R contributes 1 on its own -- so it is
+/// about 0.025 wide IN SPACE, and the coarsest mesh of each sequence has about
+/// one cell across it. This is precisely the case
 /// refs/HDG-GradShafranov-Adaptive.pdf poses to demonstrate ADAPTIVE refinement
 /// -- "it represents a good benchmarking problem to test for the detection of
 /// internal layers" -- and it solves it with six levels of adaptive refinement
-/// down to h_min = 2.14e-2. Reaching the asymptotic regime on a uniform mesh
-/// would need h of about 0.003, which is 32768 elements a level and about 95 s
-/// for a single k = 3 solve.
+/// down to h_min = 2.14e-2.
 ///
-/// The floors below sit 0.15 under each measured value. The honest statement is
-/// that the differences are falling, monotonically and faster than second order
-/// -- not that they are falling at k+1.
+/// The floors below sit 0.15 to 0.20 under each value measured in double.
+namespace
+{
+	/// The internal layer's levels at each degree; the reasons are above and in
+	/// meshesFor()'s table.
+	std::vector<int> internalLayerMeshes( int order )
+	{
+		switch ( order )
+		{
+		case 1:
+			return { 48, 96, 192 };
+		case 2:
+			return { 32, 64, 128 };
+		default:
+			return { 32, 48, 72 };
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE( internalLayerSelfConverges )
 {
-	double const psiFloor[] = { 0.0, 2.00, 2.45, 3.05 };
-	double const fluxFloor[] = { 0.0, 2.03, 3.20, 3.35 };
+	double const psiFloor[] = { 0.0, 2.00, 2.75, 3.75 };
+	double const fluxFloor[] = { 0.0, 2.03, 3.00, 4.15 };
 	for ( int order = 1; order <= 3; ++order )
 		study( meq::analytic::InternalLayer::internalLayer(),
-		       "4.5 internal layer", order, 48, pedestalDatum,
+		       "4.5 internal layer", order, internalLayerMeshes( order ), pedestalDatum,
 		       psiFloor[ order ], fluxFloor[ order ] );
 }
 
@@ -1322,8 +1343,9 @@ BOOST_AUTO_TEST_CASE( internalLayerSelfConverges )
  * -------------------------------------------------------------------------
  */
 
-/// A CONTROL for the two studies above, and the reason their shortfall at k >= 2
-/// can be attributed to the DOMAIN rather than to the source or the solver.
+/// A CONTROL for the transport barrier above, and the reason its shortfall at
+/// k >= 2 can be attributed to the DOMAIN rather than to the source or the
+/// solver.
 ///
 /// It runs the same self-convergence machinery on a Solov'ev source, which is
 /// CONSTANT in psi -- the easiest source in the tree, one Newton step, no
@@ -1332,8 +1354,8 @@ BOOST_AUTO_TEST_CASE( internalLayerSelfConverges )
 /// trace of anything smooth, and the four right-angled corners of the rectangle
 /// carry R^2 log R terms, which put it in H^(3-epsilon) and no better.
 ///
-/// If this control caps out near 3 as well, then the shortfalls above are the
-/// corners and not the sources.
+/// If this control caps out near 3 as well, then the barrier's shortfall is the
+/// corners and not the source.
 BOOST_AUTO_TEST_CASE( aCornerSingularSolutionCapsTheRateOnThisRectangle )
 {
 	meq::analytic::SolovievEquilibrium const eq
@@ -1353,8 +1375,8 @@ BOOST_AUTO_TEST_CASE( aCornerSingularSolutionCapsTheRateOnThisRectangle )
 	// gradient in H^(2-epsilon), and no polynomial degree recovers what the
 	// geometry has taken away.
 	//
-	// Two consequences. The shortfalls in sections 4.3 and 4.5 above are the
-	// corners, not the sources. And a self-convergence study on a rectangle with
+	// Two consequences. The shortfall in section 4.3 above is the corners, not
+	// the source. And a self-convergence study on a rectangle with
 	// homogeneous or otherwise incompatible data cannot demonstrate k+1 for
 	// k >= 2, which is worth knowing before designing another one.
 	double const psiFloor[] = { 0.0, 1.85, 2.70, 2.80 };

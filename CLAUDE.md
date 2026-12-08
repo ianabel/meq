@@ -358,7 +358,9 @@ residual's evaluation round-off through `J⁻¹` at the largest step the cut
 rule allows (→ **[M-481](MEASUREMENTS.md#m-481)**, **[M-548](MEASUREMENTS.md#m-548)**,
 **[M-563](MEASUREMENTS.md#m-563)**), and its
 throat ratio reads `q_h`'s float floor (→ **[M-479](MEASUREMENTS.md#m-479)**;
-`TODO`). **A Newton tail that lands on single's floor cannot show its
+`TODO`); so does `PedestalConvergence`'s `internalLayerSelfConverges` at
+`k = 3`, its `q` rate 4.10 to 4.13 against 4.15 (`TODO`, the
+single-precision round, item 7). **A Newton tail that lands on single's floor cannot show its
 order**: the round-off stop sits at four ulps' worth of residual, about
 0.04 `eps` of the first, one step under the 10 `eps` gate, and an exact
 Jacobian and one ten per cent wrong both cross that in one step (the
