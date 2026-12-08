@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 /*
  * Fries & Omerovic's construction on one reference triangle. CutRule.hpp says
@@ -345,6 +346,15 @@ namespace meq
 		return std::pow( cutReferenceTolerance, static_cast< double >( interfaceOrder )/referenceOrder );
 	}
 
+	int cutCappedBound( int requested, int maximumDepth )
+	{
+		if ( requested < 0 )
+			throw std::invalid_argument( "meq::cutCappedBound: R3's bound on capped children must not be negative" );
+		if ( requested > 0 )
+			return requested;
+		return 36*std::max( 1, maximumDepth );
+	}
+
 	template< typename Real >
 	CutRuleOptions< Real > CutRuleOptions< Real >::defaults()
 	{
@@ -383,6 +393,7 @@ namespace meq
 			throw std::invalid_argument( "meq::CutRule: the Gauss count must be at least 1" );
 		if ( settings.maximumDepth < 0 )
 			throw std::invalid_argument( "meq::CutRule: the depth cap must not be negative" );
+		settings.maximumCapped = cutCappedBound( settings.maximumCapped, settings.maximumDepth );
 
 		// The Bernstein Vandermonde on the lattice, inverted in double by
 		// Gauss-Jordan with partial pivoting.
@@ -1351,8 +1362,17 @@ namespace meq
 
 			if ( child.depth >= settings.maximumDepth )
 			{
-				// R3: the mean's sign, and the child counts as cut.
-				++counts.capped;
+				// R3: the mean's sign, and the child counts as cut -- at a
+				// point. Past the bound the cap is following a curve.
+				if ( ++counts.capped > settings.maximumCapped )
+					throw CutRuleRefusal(
+						"meq::CutRule: R3 stopped more than " + std::to_string( settings.maximumCapped )
+						+ " children at the depth cap " + std::to_string( settings.maximumDepth )
+						+ ": the level set touches zero along a curve (a double root: psi_h - psi_b one-signed with "
+						"a ridge at zero along an arc), which the refinement would follow with 2^depth children and "
+						"which has no zero set to integrate to. A label tangent to psi_h along a curve has no cut "
+						"rule; the iterate that put it there is a start or a step to change (CutRuleOptions::"
+						"maximumCapped)" );
 				anyCut = true;
 				if ( out )
 					uncutLeaf( child, sum > Real( 0 ), *out );

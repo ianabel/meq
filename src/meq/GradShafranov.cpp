@@ -1231,6 +1231,7 @@ namespace
 				options.interfaceOrder = from.interfaceOrder;
 				options.gaussPoints = from.gaussPoints;
 				options.maximumDepth = from.maximumDepth;
+				options.maximumCapped = from.maximumCapped;
 				options.vertexSnap = static_cast< double >( from.vertexSnap );
 				options.chordFloor = static_cast< double >( from.chordFloor );
 				options.interfaceTolerance = static_cast< double >( from.interfaceTolerance );
@@ -1434,13 +1435,29 @@ namespace
 		return std::vector< double >( begin, end );
 	}
 
+	namespace
+	{
+		/// meq::CutRule's R3 refusal, naming the element it was refused on.
+		[[noreturn]] void refusedOnElement( CutRuleRefusal const &refusal, int element )
+		{
+			throw CutRuleRefusal( std::string( refusal.what() ) + "; on element " + std::to_string( element ) );
+		}
+	}
+
 	CutClass SourceIntegrator::cutElement( mfem::FiniteElement const &el,
 	                                       mfem::Vector const &elfun,
 	                                       CutQuadrature< mfem::real_t > &rule, int element, bool motion ) const
 	{
-		// Without the motion every consumer takes the transport form.
-		return certify( el, elfun, &rule, element, nullptr,
-		                motion && ( cutEdge == nullptr || cutEdge->ownDerivative ) );
+		try
+		{
+			// Without the motion every consumer takes the transport form.
+			return certify( el, elfun, &rule, element, nullptr,
+			                motion && ( cutEdge == nullptr || cutEdge->ownDerivative ) );
+		}
+		catch ( CutRuleRefusal const &refusal )
+		{
+			refusedOnElement( refusal, element );
+		}
 	}
 
 	CutClass SourceIntegrator::classifyElement( mfem::FiniteElement const &el,
@@ -1450,7 +1467,14 @@ namespace
 			*doublyCut = false;
 		if ( !cutRuleApplies() )
 			return CutClass::Inside;
-		return certify( el, elfun, nullptr, element, doublyCut );
+		try
+		{
+			return certify( el, elfun, nullptr, element, doublyCut );
+		}
+		catch ( CutRuleRefusal const &refusal )
+		{
+			refusedOnElement( refusal, element );
+		}
 	}
 
 	int SourceIntegrator::labelCrossings( mfem::FiniteElement const &el, mfem::Vector const &elfun,

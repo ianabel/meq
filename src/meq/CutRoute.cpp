@@ -134,6 +134,7 @@ namespace meq
 			options.interfaceOrder = from.interfaceOrder;
 			options.gaussPoints = from.gaussPoints;
 			options.maximumDepth = from.maximumDepth;
+			options.maximumCapped = from.maximumCapped;
 			options.vertexSnap = static_cast< double >( from.vertexSnap );
 			options.chordFloor = static_cast< double >( from.chordFloor );
 			options.interfaceTolerance = static_cast< double >( from.interfaceTolerance );

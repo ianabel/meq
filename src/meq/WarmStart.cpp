@@ -210,6 +210,7 @@ namespace meq
 		}
 
 		ratios.clear();
+		ends.clear();
 		continued.clear();
 		locator.locate( positions );
 
@@ -382,20 +383,33 @@ namespace meq
 	}
 
 	void FieldTransfer::setBandContinuation( mfem::GridFunction const *flux, mfem::TransferPath const *path,
-	                                         int gammaH )
+	                                         int gammaH, mfem::PositionFunction levelSet )
 	{
 		if ( flux != nullptr && path == nullptr )
 			throw std::invalid_argument( "meq::FieldTransfer::setBandContinuation: the band needs the transfer path" );
+		if ( flux != nullptr && !levelSet )
+			throw std::invalid_argument( "meq::FieldTransfer::setBandContinuation: the band needs the level set its paths were built on" );
 		if ( flux != nullptr && flux->FESpace()->GetMesh() != &sourceMesh )
 			throw std::invalid_argument( "meq::FieldTransfer::setBandContinuation: the flux must live on the source mesh" );
 		bandFlux = flux;
 		bandPath = path;
 		bandGammaH = gammaH;
+		bandLevelSet = std::move( levelSet );
 	}
 
 	std::vector<double> const &FieldTransfer::bandRatios() const
 	{
 		return ratios;
+	}
+
+	int FieldTransfer::endContinued() const
+	{
+		return static_cast<int>( ends.size() );
+	}
+
+	std::vector<int> const &FieldTransfer::endPoints() const
+	{
+		return ends;
 	}
 
 	namespace
@@ -406,171 +420,393 @@ namespace meq
 			int boundaryElement;
 			double rLow, rHigh, zLow, zHigh;
 		};
+
+		/// A boundary element's two vertices, and whether it is on Gamma_h.
+		struct BoundaryEdge
+		{
+			int first, second;
+			bool gammaH;
+		};
+
+		/*
+		 * AN END OF Gamma_h: a vertex of Gamma_h on one face of it only, where
+		 * Gamma_h meets the fitted boundary. Its path leaves at `path`; the
+		 * fitted boundary carries on beyond it along `fitted`; the wedge
+		 * between the two is swept by no path, and a node there continues from
+		 * the vertex along the straight ray to it.
+		 */
+		struct BandEnd
+		{
+			int boundaryElement;
+			double xi;
+			double vertex[ 2 ];
+			double path[ 2 ];
+			double fitted[ 2 ];
+		};
+
+		/// The cross product of two plane vectors.
+		double cross( double const a[ 2 ], double const b[ 2 ] )
+		{
+			return a[ 0 ]*b[ 1 ] - a[ 1 ]*b[ 0 ];
+		}
+
+		/// Whether @a d lies strictly inside the wedge from @a from to @a to,
+		/// whose opening is under pi.
+		bool insideWedge( double const from[ 2 ], double const to[ 2 ], double const d[ 2 ] )
+		{
+			double const opening = cross( from, to );
+			if ( opening == 0.0 )
+				return false;
+			return cross( from, d )*opening > 0.0 && cross( d, to )*opening > 0.0;
+		}
 	}
 
+	/*
+	 * THREADED, ONE POINT AT A TIME, AND THE BITS DO NOT DEPEND ON THE THREAD
+	 * COUNT. Three loops: over the source's boundary elements (the faces of
+	 * Gamma_h and the boxes their paths sweep, and every boundary element's
+	 * vertices, for the ends), over the ends (two on a half disc, serial), and
+	 * over the target's points. Each writes only its own index of an array
+	 * sized before it; the transformations, the cell's extension and the
+	 * line rule's evaluations are per thread or per point; the ratios are
+	 * compacted in point order afterwards; and a failure is reported for the
+	 * LOWEST point that fails, whichever thread met it first. The rules the
+	 * line integral takes are fetched before any thread exists, since
+	 * mfem::IntRules.Get() may build one. Under a Device the loops thread
+	 * only where meq::setupLoopMayThread() says they cannot reach MFEM's
+	 * memory manager: the source, its flux and its mesh's nodes are read
+	 * through accessors here.
+	 */
 	void FieldTransfer::continueIntoBand( mfem::GridFunction const &source, mfem::Vector const &positions,
 	                                      mfem::Vector &values )
 	{
 		continued.assign( static_cast<std::size_t>( points ), 0 );
+		ratios.clear();
+		ends.clear();
 		mfem::Array<unsigned int> const &code = locator.codes();
 		countedHostRead( code, __LINE__ );
 		mfem::real_t *const value = values.HostReadWrite();
 		mfem::real_t const *const at = positions.HostRead();
 
-		mfem::FaceElementTransformations faceTr;
-		mfem::IsoparametricTransformation elem1, elem2;
+		mfem::GridFunction const *sourceNodes = sourceMesh.GetNodes();
+		bool const hostThreads = meq::setupLoopMayThread(
+			{ source.GetData(), bandFlux->GetData(),
+			  sourceNodes != nullptr ? sourceNodes->GetData() : nullptr } );
+		static_cast<void>( hostThreads );
 
-		// x( xi ) on the face and a( xi ), its path's end on Gamma.
-		auto pathAt = [ & ]( int boundaryElement, double xi, mfem::Vector &x, mfem::Vector &a ) -> bool
+		/// Per-thread scratch for x( xi ) on a face and a( xi ), its path's end
+		/// on Gamma.
+		struct FaceScratch
 		{
-			sourceMesh.GetBdrFaceTransformations( boundaryElement, faceTr, elem1, elem2 );
-			if ( faceTr.GetGeometryType() == mfem::Geometry::INVALID )
+			mfem::FaceElementTransformations faceTr;
+			mfem::IsoparametricTransformation elem1, elem2;
+		};
+		auto pathAt = [ this ]( FaceScratch &scratch, int boundaryElement, double xi,
+		                        mfem::Vector &x, mfem::Vector &a ) -> bool
+		{
+			sourceMesh.GetBdrFaceTransformations( boundaryElement, scratch.faceTr, scratch.elem1, scratch.elem2 );
+			if ( scratch.faceTr.GetGeometryType() == mfem::Geometry::INVALID )
 				return false;
 			mfem::IntegrationPoint ip;
 			ip.Set1w( xi, 1.0 );
-			faceTr.SetAllIntPoints( &ip );
-			faceTr.Transform( ip, x );
-			bandPath->Endpoint( faceTr, ip, a );
+			scratch.faceTr.SetAllIntPoints( &ip );
+			scratch.faceTr.Transform( ip, x );
+			bandPath->Endpoint( scratch.faceTr, ip, a );
 			return true;
 		};
 
-		// The faces of Gamma_h, each with the box its paths sweep: the face
-		// and its endpoints sampled, padded by a tenth for the curve between.
-		std::vector<BandFace> faces;
+		// Every boundary element's vertices, and for each face of Gamma_h the
+		// box its paths sweep: the face and its endpoints sampled, padded by a
+		// tenth for the curve between.
+		int const boundaryElements = sourceMesh.GetNBE();
+		std::vector<BoundaryEdge> edges( static_cast<std::size_t>( boundaryElements ) );
+		std::vector<BandFace> boxes( static_cast<std::size_t>( boundaryElements ) );
+		std::vector<char> boxed( static_cast<std::size_t>( boundaryElements ), 0 );
 		int const samples = 8;
-		for ( int be = 0; be < sourceMesh.GetNBE(); ++be )
+		MEQ_OMP( parallel if ( hostThreads ) )
 		{
-			if ( sourceMesh.GetBdrAttribute( be ) != bandGammaH )
-				continue;
-			BandFace face{ be, std::numeric_limits<double>::max(), -std::numeric_limits<double>::max(),
-			               std::numeric_limits<double>::max(), -std::numeric_limits<double>::max() };
+			FaceScratch scratch;
+			mfem::Array<int> vertices;
 			mfem::Vector x( 2 ), a( 2 );
-			for ( int k = 0; k <= samples; ++k )
+			MEQ_OMP( for schedule( static ) )
+			for ( int be = 0; be < boundaryElements; ++be )
 			{
-				if ( !pathAt( be, double( k )/samples, x, a ) )
-					break;
-				for ( mfem::Vector const *v : { &x, &a } )
+				std::size_t const slot = static_cast<std::size_t>( be );
+				sourceMesh.GetBdrElementVertices( be, vertices );
+				bool const onGammaH = sourceMesh.GetBdrAttribute( be ) == bandGammaH;
+				edges[ slot ] = { vertices[ 0 ], vertices[ vertices.Size() - 1 ], onGammaH };
+				if ( !onGammaH )
+					continue;
+				BandFace face{ be, std::numeric_limits<double>::max(), -std::numeric_limits<double>::max(),
+				               std::numeric_limits<double>::max(), -std::numeric_limits<double>::max() };
+				bool valid = true;
+				for ( int k = 0; k <= samples && valid; ++k )
 				{
-					face.rLow = std::min( face.rLow, double( ( *v )( 0 ) ) );
-					face.rHigh = std::max( face.rHigh, double( ( *v )( 0 ) ) );
-					face.zLow = std::min( face.zLow, double( ( *v )( 1 ) ) );
-					face.zHigh = std::max( face.zHigh, double( ( *v )( 1 ) ) );
+					valid = pathAt( scratch, be, double( k )/samples, x, a );
+					if ( !valid )
+						break;
+					for ( mfem::Vector const *v : { &x, &a } )
+					{
+						face.rLow = std::min( face.rLow, double( ( *v )( 0 ) ) );
+						face.rHigh = std::max( face.rHigh, double( ( *v )( 0 ) ) );
+						face.zLow = std::min( face.zLow, double( ( *v )( 1 ) ) );
+						face.zHigh = std::max( face.zHigh, double( ( *v )( 1 ) ) );
+					}
 				}
+				if ( face.rLow > face.rHigh )
+					continue;
+				double const pad = 0.1*std::max( face.rHigh - face.rLow, face.zHigh - face.zLow );
+				face.rLow -= pad;
+				face.rHigh += pad;
+				face.zLow -= pad;
+				face.zHigh += pad;
+				boxes[ slot ] = face;
+				boxed[ slot ] = 1;
 			}
-			double const pad = 0.1*std::max( face.rHigh - face.rLow, face.zHigh - face.zLow );
-			face.rLow -= pad;
-			face.rHigh += pad;
-			face.zLow -= pad;
-			face.zHigh += pad;
-			faces.push_back( face );
 		}
+		std::vector<BandFace> faces;
+		for ( int be = 0; be < boundaryElements; ++be )
+			if ( boxed[ static_cast<std::size_t>( be ) ] != 0 )
+				faces.push_back( boxes[ static_cast<std::size_t>( be ) ] );
+
+		/*
+		 * THE ENDS OF Gamma_h. A vertex on one face of Gamma_h only is where
+		 * Gamma_h meets fitted boundary; the fitted face there names the
+		 * boundary's direction, and its continuation beyond the vertex --
+		 * outwards, away from that face's other vertex -- is the wedge's far
+		 * side. A vertex of Gamma_h with no fitted face beside it has no wedge,
+		 * and a node near it that no path reaches still throws.
+		 */
+		std::vector<BandEnd> endList;
+		{
+			std::vector<int> incidence;
+			for ( BoundaryEdge const &edge : edges )
+				if ( edge.gammaH )
+				{
+					incidence.push_back( edge.first );
+					incidence.push_back( edge.second );
+				}
+			std::sort( incidence.begin(), incidence.end() );
+			FaceScratch scratch;
+			mfem::Vector x( 2 ), a( 2 );
+			for ( std::size_t i = 0; i < incidence.size(); )
+			{
+				std::size_t j = i;
+				while ( j < incidence.size() && incidence[ j ] == incidence[ i ] )
+					++j;
+				int const vertex = incidence[ i ];
+				bool const single = j - i == 1;
+				i = j;
+				if ( !single )
+					continue;
+				int gammaFace = -1, fittedFace = -1;
+				for ( int be = 0; be < boundaryElements; ++be )
+				{
+					BoundaryEdge const &edge = edges[ static_cast<std::size_t>( be ) ];
+					if ( edge.first != vertex && edge.second != vertex )
+						continue;
+					( edge.gammaH ? gammaFace : fittedFace ) = be;
+				}
+				if ( gammaFace < 0 || fittedFace < 0 )
+					continue;
+				mfem::real_t const *const v = sourceMesh.GetVertex( vertex );
+				BandEnd end{};
+				end.boundaryElement = gammaFace;
+				end.vertex[ 0 ] = v[ 0 ];
+				end.vertex[ 1 ] = v[ 1 ];
+				// Which end of the face's reference coordinate the vertex is.
+				double nearest = std::numeric_limits<double>::max();
+				for ( double xi : { 0.0, 1.0 } )
+				{
+					if ( !pathAt( scratch, gammaFace, xi, x, a ) )
+						continue;
+					double const miss = std::hypot( double( x( 0 ) ) - v[ 0 ], double( x( 1 ) ) - v[ 1 ] );
+					if ( miss < nearest )
+					{
+						nearest = miss;
+						end.xi = xi;
+						double const dr = a( 0 ) - x( 0 ), dz = a( 1 ) - x( 1 );
+						double const length = std::hypot( dr, dz );
+						end.path[ 0 ] = length > 0.0 ? dr/length : 0.0;
+						end.path[ 1 ] = length > 0.0 ? dz/length : 0.0;
+					}
+				}
+				BoundaryEdge const &fitted = edges[ static_cast<std::size_t>( fittedFace ) ];
+				mfem::real_t const *const w = sourceMesh.GetVertex( fitted.first == vertex ? fitted.second : fitted.first );
+				double const fr = v[ 0 ] - w[ 0 ], fz = v[ 1 ] - w[ 1 ];
+				double const fittedLength = std::hypot( fr, fz );
+				if ( fittedLength <= 0.0 || ( end.path[ 0 ] == 0.0 && end.path[ 1 ] == 0.0 ) )
+					continue;
+				end.fitted[ 0 ] = fr/fittedLength;
+				end.fitted[ 1 ] = fz/fittedLength;
+				endList.push_back( end );
+			}
+		}
+
+		// The line rules, built before any thread can ask for one.
+		int const maxFluxOrder = bandFlux->FESpace()->GetMaxElementOrder();
+		std::vector<mfem::IntegrationRule const *> lineRules( static_cast<std::size_t>( maxFluxOrder + 1 ) );
+		for ( int o = 0; o <= maxFluxOrder; ++o )
+			lineRules[ static_cast<std::size_t>( o ) ] = &mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*o + 2 );
 
 		double const tolerance = static_cast<double>( locatorInsideTolerance() );
-		for ( int p = 0; p < points; ++p )
-		{
-			if ( code[ p ] == 0u )
-				continue;
-			mfem::Vector here( 2 );
-			here( 0 ) = at[ p ];
-			here( 1 ) = at[ points + p ];
+		// Per point: delta/h where continued, and whether from an end.
+		std::vector<double> ratioAt( static_cast<std::size_t>( points ), -1.0 );
+		std::vector<char> fromEnd( static_cast<std::size_t>( points ), 0 );
+		int failedPoint = std::numeric_limits<int>::max();
+		std::string failure;
 
-			// THE PATH THROUGH p: xi with p on the line x( xi ) -> a( xi ),
-			// where the cross product changes sign, then the fraction s of the
-			// way along it; p is on the path when 0 <= s <= 1.
-			int found = -1;
-			double foundXi = 0.0;
-			mfem::Vector x( 2 ), a( 2 );
-			auto side = [ & ]( int be, double xi, double &s ) -> double
+		MEQ_OMP( parallel if ( hostThreads ) )
+		{
+			FaceScratch scratch;
+			mfem::Vector x( 2 ), a( 2 ), here( 2 );
+			mfem::IsoparametricTransformation cellTr;
+			MEQ_OMP( for schedule( dynamic, 16 ) )
+			for ( int p = 0; p < points; ++p )
 			{
-				pathAt( be, xi, x, a );
-				double const dr = a( 0 ) - x( 0 ), dz = a( 1 ) - x( 1 );
-				double const pr = here( 0 ) - x( 0 ), pz = here( 1 ) - x( 1 );
-				double const length2 = dr*dr + dz*dz;
-				s = length2 > 0.0 ? ( pr*dr + pz*dz )/length2 : -1.0;
-				return dr*pz - dz*pr;
-			};
-			for ( BandFace const &face : faces )
-			{
-				if ( here( 0 ) < face.rLow || here( 0 ) > face.rHigh
-				     || here( 1 ) < face.zLow || here( 1 ) > face.zHigh )
+				if ( code[ p ] == 0u )
 					continue;
-				double s = 0.0;
-				double lowXi = 0.0, lowSide = side( face.boundaryElement, 0.0, s );
-				for ( int k = 1; k <= samples && found < 0; ++k )
+				here( 0 ) = at[ p ];
+				here( 1 ) = at[ points + p ];
+
+				// THE PATH THROUGH p: xi with p on the line x( xi ) -> a( xi ),
+				// where the cross product changes sign, then the fraction s of
+				// the way along it; p is on the path when 0 <= s <= 1.
+				int found = -1;
+				double foundXi = 0.0;
+				auto side = [ & ]( int be, double xi, double &s ) -> double
 				{
-					double const highXi = double( k )/samples;
-					double const highSide = side( face.boundaryElement, highXi, s );
-					if ( ( lowSide <= 0.0 && highSide >= 0.0 ) || ( lowSide >= 0.0 && highSide <= 0.0 ) )
+					pathAt( scratch, be, xi, x, a );
+					double const dr = a( 0 ) - x( 0 ), dz = a( 1 ) - x( 1 );
+					double const pr = here( 0 ) - x( 0 ), pz = here( 1 ) - x( 1 );
+					double const length2 = dr*dr + dz*dz;
+					s = length2 > 0.0 ? ( pr*dr + pz*dz )/length2 : -1.0;
+					return dr*pz - dz*pr;
+				};
+				for ( BandFace const &face : faces )
+				{
+					if ( here( 0 ) < face.rLow || here( 0 ) > face.rHigh
+					     || here( 1 ) < face.zLow || here( 1 ) > face.zHigh )
+						continue;
+					double s = 0.0;
+					double lowXi = 0.0, lowSide = side( face.boundaryElement, 0.0, s );
+					for ( int k = 1; k <= samples && found < 0; ++k )
 					{
-						double lo = lowXi, hi = highXi, flo = lowSide;
-						for ( int it = 0; it < 80 && hi - lo > 1.0e-15; ++it )
+						double const highXi = double( k )/samples;
+						double const highSide = side( face.boundaryElement, highXi, s );
+						if ( ( lowSide <= 0.0 && highSide >= 0.0 ) || ( lowSide >= 0.0 && highSide <= 0.0 ) )
 						{
-							double const mid = 0.5*( lo + hi );
-							double const fmid = side( face.boundaryElement, mid, s );
-							if ( ( flo <= 0.0 && fmid <= 0.0 ) || ( flo >= 0.0 && fmid >= 0.0 ) )
+							double lo = lowXi, hi = highXi, flo = lowSide;
+							for ( int it = 0; it < 80 && hi - lo > 1.0e-15; ++it )
 							{
-								lo = mid;
-								flo = fmid;
+								double const mid = 0.5*( lo + hi );
+								double const fmid = side( face.boundaryElement, mid, s );
+								if ( ( flo <= 0.0 && fmid <= 0.0 ) || ( flo >= 0.0 && fmid >= 0.0 ) )
+								{
+									lo = mid;
+									flo = fmid;
+								}
+								else
+									hi = mid;
 							}
-							else
-								hi = mid;
+							double const xi = 0.5*( lo + hi );
+							side( face.boundaryElement, xi, s );
+							if ( s >= -tolerance && s <= 1.0 + tolerance )
+							{
+								found = face.boundaryElement;
+								foundXi = xi;
+							}
 						}
-						double const xi = 0.5*( lo + hi );
-						side( face.boundaryElement, xi, s );
-						if ( s >= -tolerance && s <= 1.0 + tolerance )
+						lowXi = highXi;
+						lowSide = highSide;
+					}
+					if ( found >= 0 )
+						break;
+				}
+
+				// NO PATH: an end's wedge, inside Gamma. The foot is the end
+				// vertex itself, and the segment runs straight from it to p.
+				bool const onPath = found >= 0;
+				if ( !onPath && bandLevelSet( here ) <= 0.0 )
+					for ( BandEnd const &end : endList )
+					{
+						double const d[ 2 ] = { here( 0 ) - end.vertex[ 0 ], here( 1 ) - end.vertex[ 1 ] };
+						if ( insideWedge( end.path, end.fitted, d ) )
 						{
-							found = face.boundaryElement;
-							foundXi = xi;
+							found = end.boundaryElement;
+							foundXi = end.xi;
+							break;
 						}
 					}
-					lowXi = highXi;
-					lowSide = highSide;
-				}
-				if ( found >= 0 )
-					break;
-			}
-			if ( found < 0 )
-				throw std::runtime_error(
-					"meq::FieldTransfer: the node ( " + std::to_string( here( 0 ) ) + ", "
-					+ std::to_string( here( 1 ) ) + " ) of the refined mesh is on no transfer path "
-					"of the previous one, so it is not between the previous Gamma_h and Gamma. "
-					"Every node the previous mesh does not cover must be: this is a DEFECT "
-					"upstream of the warm start (a node beyond Gamma, or a mesh the previous "
-					"one does not belong to)" );
-
-			// x on the face, and its cell: psi_h there, and the path's lift.
-			pathAt( found, foundXi, x, a );
-			int const cell = faceTr.Elem1No;
-			mfem::IntegrationPoint const footIp = faceTr.GetElement1IntPoint();
-			mfem::IsoparametricTransformation cellTr;
-			sourceMesh.GetElementTransformation( cell, &cellTr );
-			mfem::ElementExtension extender;
-			extender.SetElement( cellTr );
-			int const order = 2*bandFlux->FESpace()->GetOrder( cell ) + 2;
-			mfem::IntegrationRule const &line = mfem::IntRules.Get( mfem::Geometry::SEGMENT, order );
-			bool reached = true;
-			auto flux = [ & ]( mfem::Vector const &y, mfem::Vector &out )
-			{
-				mfem::IntegrationPoint eip;
-				if ( !extender.TransformBack( y, eip ) )
+				if ( found < 0 )
 				{
-					reached = false;
-					out = 0.0;
-					return;
+					MEQ_OMP( critical( meqFieldTransferBand ) )
+					if ( p < failedPoint )
+					{
+						failedPoint = p;
+						failure = "meq::FieldTransfer: the node ( " + std::to_string( here( 0 ) ) + ", "
+							+ std::to_string( here( 1 ) ) + " ) of the refined mesh is on no transfer path "
+							"of the previous one and in no wedge at an end of its Gamma_h, inside Gamma, so "
+							"it is not between the previous Gamma_h and Gamma. Every node the previous mesh "
+							"does not cover must be: this is a DEFECT upstream of the warm start (a node "
+							"beyond Gamma, or a mesh the previous one does not belong to)";
+					}
+					continue;
 				}
-				bandFlux->GetVectorValue( cell, eip, out );
-				out *= -y( 0 );
-			};
-			double const lift = mfem::PathIntegral( flux, here, x, line );
-			if ( !reached || !std::isfinite( lift ) )
-				throw std::runtime_error( "meq::FieldTransfer: the flux could not be continued from cell "
-				                          + std::to_string( cell ) + " to the node ( " + std::to_string( here( 0 ) )
-				                          + ", " + std::to_string( here( 1 ) ) + " )" );
-			value[ p ] = static_cast<mfem::real_t>( source.GetValue( cell, footIp ) + lift );
-			continued[ static_cast<std::size_t>( p ) ] = 1;
-			double const dr = here( 0 ) - x( 0 ), dz = here( 1 ) - x( 1 );
-			ratios.push_back( std::sqrt( dr*dr + dz*dz )/elementDiameter( sourceMesh, cell ) );
+
+				// x on the face, and its cell: psi_h there, and the segment's lift.
+				pathAt( scratch, found, foundXi, x, a );
+				int const cell = scratch.faceTr.Elem1No;
+				mfem::IntegrationPoint const footIp = scratch.faceTr.GetElement1IntPoint();
+				sourceMesh.GetElementTransformation( cell, &cellTr );
+				mfem::ElementExtension extender;
+				extender.SetElement( cellTr );
+				mfem::IntegrationRule const &line
+					= *lineRules[ static_cast<std::size_t>( bandFlux->FESpace()->GetOrder( cell ) ) ];
+				bool reached = true;
+				auto flux = [ & ]( mfem::Vector const &y, mfem::Vector &out )
+				{
+					mfem::IntegrationPoint eip;
+					if ( !extender.TransformBack( y, eip ) )
+					{
+						reached = false;
+						out = 0.0;
+						return;
+					}
+					bandFlux->GetVectorValue( cell, eip, out );
+					out *= -y( 0 );
+				};
+				double const lift = mfem::PathIntegral( flux, here, x, line );
+				if ( !reached || !std::isfinite( lift ) )
+				{
+					MEQ_OMP( critical( meqFieldTransferBand ) )
+					if ( p < failedPoint )
+					{
+						failedPoint = p;
+						failure = "meq::FieldTransfer: the flux could not be continued from cell "
+							+ std::to_string( cell ) + " to the node ( " + std::to_string( here( 0 ) )
+							+ ", " + std::to_string( here( 1 ) ) + " )";
+					}
+					continue;
+				}
+				value[ p ] = static_cast<mfem::real_t>( source.GetValue( cell, footIp ) + lift );
+				continued[ static_cast<std::size_t>( p ) ] = 1;
+				fromEnd[ static_cast<std::size_t>( p ) ] = onPath ? 0 : 1;
+				double const dr = here( 0 ) - x( 0 ), dz = here( 1 ) - x( 1 );
+				ratioAt[ static_cast<std::size_t>( p ) ]
+					= std::sqrt( dr*dr + dz*dz )/elementDiameter( sourceMesh, cell );
+			}
 		}
+		if ( failedPoint != std::numeric_limits<int>::max() )
+			throw std::runtime_error( failure );
+
+		for ( int p = 0; p < points; ++p )
+			if ( continued[ static_cast<std::size_t>( p ) ] != 0 )
+			{
+				ratios.push_back( ratioAt[ static_cast<std::size_t>( p ) ] );
+				if ( fromEnd[ static_cast<std::size_t>( p ) ] != 0 )
+					ends.push_back( p );
+			}
 	}
 
 	int FieldTransfer::missed() const

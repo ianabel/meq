@@ -7,6 +7,46 @@ is known and the open questions are named.
 
 
 ================================================================================
+A VertexConePath direction is decided by a tie
+Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
+================================================================================
+
+  mfem::VertexConePath, as MEQ builds it (Run.cpp: 16 rays, n_keep = 3),
+  takes each vertex of Gamma_h along the mean of the 3 nearest of a 16-ray
+  fan's hits on Gamma. The fan is symmetric about the mean normal with no ray
+  on it, so where Gamma_h is symmetric about that normal the hits come in
+  equal pairs, the third is one of a pair chosen by rounding, and the
+  direction tilts about 6 degrees one way or the other. Double and single
+  choose differently (M-640):
+    * half disc, n = 6: the vertex ( 0.5, -0.5 ) goes to ( 0.5960, -0.5777 )
+      in double and its mirror image in single. Both faces' families move,
+      and the warm start's band error at k = 3 is 3.02e-3 against 4.73e-3;
+    * half disc, n = 32: the pole's end vertex ( 0, -0.8125 ) goes to
+      R = +1.85e-3 in double and R = -1.85e-3 in single -- ACROSS THE AXIS, to
+      a point of Gamma outside the problem's domain.
+  The path search's s tolerance is not involved: set to 2^-16 in double, or
+  1e-6 in single, it moves nothing (M-640).
+  REQUESTED UPSTREAM (the user's choice):
+  ../mfem-hdg-dev/doc/VERTEX-CONE-CONTINUOUS-FROM-MEQ.md asks for a vertex
+  direction continuous in the geometry (a smooth distance-weighted mean
+  over the fan's hits, not the n_keep nearest) and a fan confined to the
+  domain's side of fitted boundary. Its acceptance: a one-ulp perturbation
+  of Gamma at a symmetric vertex moves the direction O(ulp), not O(1), and
+  no path end is outside the domain. MEQ ADOPTS IT ON LANDING, as one
+  change to every curved run's boundary data (Run.cpp's family and the
+  warm start's), re-measuring the curved suites. Landed means the new
+  symbol is in ../../mfem/install-nocuda/include and
+  ../../mfem/install-single/include, and nothing else.
+  OPEN until then:
+    1. The direction is a discontinuous function of the geometry at every
+       near-symmetric vertex, so rounding decides it.
+    2. An end vertex on the axis may take a path to R < 0.
+    3. Not measured: how far the tie moves a SOLVE. The solver's boundary
+       transfer is the same family, so its datum moves with it; a curved
+       run's answer in double against single at a symmetric vertex, and
+       under a perturbation of the level set by one ulp, would say.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.
@@ -334,6 +374,45 @@ choose.
   Whether the continuation refuses it too is the user's call.
 
 ================================================================================
+The following tau does not see the cut rule's edge term: an n = 8 cut-rule
+continuation stalls on one element
+Raised 2026-12-07, on ContinuousReaction's fixture at n = 8 (MEASUREMENTS.md
+M-634, "A coarser cut-rule fixture").
+================================================================================
+
+  WHAT IS MEASURED. The fixture is ContinuousReaction's confined rotating
+  box at n = 8, k = 2, with the following tau at theta = 10, and the cut
+  rule continued from the fixed rule's answer.
+  - The field residual falls 4.85e-3, 1.29e-4, 8.9e-5. The line search then
+    damps to 4.9e-4, and the solve stops at the 40-step cap at 6.4e-5.
+  - At the stall the Newton step is |dx| = 0.36 for |r| = 6.4e-5.
+  - The residual along the step is smooth (a^2 times 0.024 to 0.10), and the
+    applied J matches central differences to 6e-11.
+  - 1/sigma_min is 9.4e4 after 8 steps and 8.5e3 at the stall. It is 52 on
+    the fixed rule's n = 8 answer and 177 on the converged n = 16 cut
+    answer.
+  - Its mode is 99.8% on one cut element, element 14 at (1.333, -0.5), at
+    every iterate.
+  - There the cut rule's M_p has two negative eigenvalues (least -0.23), and
+    its reaction on the constant mode is -89.9, against the fixed rule's
+    -3.4.
+  - With the edge term's weight 0 at the same state, element 14's M_p is
+    positive (least 1.6e-2, reaction -5.9), and 1/sigma_min is 52.
+  - The following tau is on its floor at all nine of element 14's face
+    points (c <= 12.8 there), and c_K/lambda_K <= 0.22 over the mesh.
+  - With the tau reading the tables' own curvature (M-634's M1), the same
+    continuation converges in 15 steps.
+  READING. The cut rule's edge term J^Gamma, a reaction concentrated on the
+  label, makes element 14's local operator indefinite. The face tau does not
+  hold it, since setTauFollowsReaction() follows the pointwise
+  c = (1/R) dF/dpsi, and elementFold() reads only c's volume peak.
+  OPEN, A DESIGN DECISION. Whether the following tau, and the fold
+  criterion, should read the edge term's share on a cut element (its
+  surface integral of [F]/|grad psi| over the element's mass), and with
+  what derivative. Until then a cut-rule solve can stall on a fold that
+  elementFold() does not report.
+
+================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
 cut rule and the extraction are most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
@@ -649,7 +728,11 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
     the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
     5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
-    M-498). The candidate fix
+    M-498). On GF1 (PlasmaSize 0.1, k = 2 and 3, six cycles) the estimator
+    refines the band's interior (median element 100 mm to 27-50 mm) and not
+    the label lines (median 100 mm on psi_N = 0, 83-91 mm on psi_N = 1), and
+    psi_inner sits at 5e-5 to 6e-5 of the width for four k = 3 cycles while
+    eta falls 9-fold (M-641). The candidate fix
     is a goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
   - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
@@ -684,21 +767,6 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     3. m bounded: the ladder stopped at a derived tolerance (the trace's own
        accuracy, or a fraction of the 5e-7 target scaled by the line), with
        2 making the extraction linear in the mesh.
-  - ADAPTIVE GF1 STOPS IN THE WARM TRANSFER (found 2026-11-22, unfixed).
-    REPRODUCER: tools/geq-benchmark/cases/gf1/meq.toml with PolynomialDegree
-    = 3, TauScaling and Tau removed (the host's following tau), and
-    [adaptivity] Enabled = true, MaxIterations = 6, Strategy = "doerfler",
-    Theta = 0.6, TargetError = 1.0e-9; meq-run, the case's own mesh
-    (mirror-gf1.msh, PlasmaSize 0.1, 1163 elements with the filaments out).
-    Cycle 0 solves; the hand-off to cycle 1 (1207 elements) stops with exit 1:
-      meq::FieldTransfer: the node ( 0.001071, 2.833959 ) of the refined mesh
-      is on no transfer path of the previous one, so it is not between the
-      previous Gamma_h and Gamma ... a DEFECT upstream of the warm start
-    Reproduced on install/double (acafa04) and on manta/session. The node is
-    at R = 0.001, z = 2.83, beyond the box's end (|z| <= 1.5, the ends fitted
-    to the field: 290 of 1163 elements beyond them, 318 of 1207 after). Not
-    attributed: whether the refined node is off the previous mesh's own
-    boundary near the axis, or the band paths miss it.
   - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
     NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
     in one element (n = 16, element 423), an arc with both ends on one edge
@@ -3015,19 +3083,6 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      (CLAUDE_DECLINED.md, "Step controls for the unbordered Newton").  What is
      left is a continuation start, or a resolution precondition that refuses or
      warns on a mesh with several roots, not a step control.
-     ONE CASE STILL ASSERTS IT, BY THE DRAW: internalLayerSelfConverges at
-     k = 2 starts at h = 0.05 (n = 16, meshesFor()), where 4.5's ridge,
-     about 0.025 wide, is half a cell. Its first solve takes 49 Newton steps
-     at OMP 1, the same in each of three runs, to max psi 0.31514; at OMP 2
-     on the same binary, 33, 46, 48, 60 and 60 steps in successive runs,
-     max psi 0.35091 or 0.35210 where it converges and inf where it does not
-     (the 60-step cap, the case red), and 58 or 60 at OMP 4 and 8. Taking
-     EnableHybridization()'s Threaded default out changes none of that, so
-     the draw is the threaded route's run-to-run bits (PARDISO's, M-620,
-     not isolated). It went red so in CI's full tier (run 47827147754,
-     ci/full-build at main 15ae323) and green in the run before. Which cure
-     -- n = 24 or 32 for k >= 2 on 4.5, as k = 1 starts at 48, or one of the
-     two above -- is a decision; the case is in no list.
 
   3. WHAT THE ROUND-OFF STOP DOES NOT REACH (M-306).  The two Newton paths
      stop at the residual's round-off floor under the ten-eps gate; four
@@ -3085,6 +3140,42 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      did not settle and whose plasma sits in the conductors should exit 0.
      DriverAcceptance's theRetryRungClosesAStalledFirstAttempt is red on it
      in single.
+
+  6. THE INTERNAL LAYER'S k = 3 COLD SOLVE WANDERS ON SOME MESHES.  On
+     PedestalConvergence's section 4.5 (pedestalDatum, cap 60) the k = 3
+     solve from the cold start takes 19 Newton steps at n = 64 in every
+     double run (OMP 1 to 8), the residual climbing back from 1.5e-2 to
+     1.3e-1 over four steps before it converges quadratically:
+       4.77e-2 1.32 1.82e-1 1.06e-1 5.35e-2 3.72e-2 1.51e-2 7.40e-2
+       9.80e-2 1.30e-1 9.69e-2 3.72e-2 1.90e-2 8.36e-3 2.28e-3 3.78e-4
+       1.08e-5 2.87e-8 7.89e-14 1.84e-16
+     In single it takes 14 to 33 steps by the draw; one 14-step history
+     follows double's to step 6 and then jumps to 1.46:
+       4.77e-2 1.32 1.82e-1 1.07e-1 5.40e-2 4.07e-2 1.66e-2 1.46
+       1.11e-1 3.77e-2 8.16e-3 1.23e-2 3.98e-4 1.02e-6 9.64e-8
+     n = 40 does the same (16 steps in double, the residual 0.19, 0.29,
+     0.26, 0.21 at steps 4 to 7; single jumps to 1.39 at step 7), and
+     n = 128 more mildly (14 steps). n = 32, 48, 50 and 72 do not: after the
+     first steps the residual falls monotonically, 11 to 13 steps. The
+     self-convergence study now avoids the wandering meshes; the crawl is
+     still there wherever they are posed. Not yet looked at: whether the
+     wander is a step the line search should have cut, and why the mesh
+     decides it.
+
+  7. SINGLE'S q AT k = 3 ON SECTION 4.5 SITS NEAR ITS FLOOR FROM n = 48.  The
+     sampled q_h of a single solve differs from double's by 6.9e-6 in L2 at
+     n = 32, 9.8e-6 at 48, 1.2e-5 at 64, 1.3e-5 at 72 and 2.6e-5 at 128,
+     growing with 1/h as M-479's q_h floor does (not isolated as that floor).
+     At n = 128 the solve also stops on its round-off floor, at 3e-6 to
+     1.4e-5 of its first residual, and its roots differ from run to run by
+     up to 2.9e-5 in psi and 2.5e-4 in q pointwise. So a k = 3 q self-
+     difference reads the floor: on { 32, 64, 128 } single's last D2(q) is
+     3.6e-5 to 4.8e-5 against double's 1.53e-5, the rate 2.59 to 2.99
+     against 4.23; on { 32, 48, 72 } 5.4e-5 against 5.0e-5, the rate 4.10
+     to 4.13 against 4.32. psi is unaffected (3.917 against 3.916).
+     PedestalConvergence's internalLayerSelfConverges asserts it: its k = 3
+     q rate in single, 4.10 to 4.13 against the floor of 4.15 set under
+     double's 4.32, is the failing test; the floor is the same in both builds.
 
 
 ================================================================================

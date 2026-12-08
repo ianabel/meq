@@ -114,24 +114,57 @@ namespace meq
 			 * (C u = -R q). So the warm start's value at p is the boundary
 			 * extension evaluated there.
 			 *
-			 * A NODE ON NO PATH IS A DEFECT: it is not between the previous
-			 * Gamma_h and Gamma, so something upstream is wrong. It throws
-			 * std::runtime_error naming the node.
+			 * WHERE Gamma_h ENDS ON FITTED BOUNDARY THE PATHS DO NOT REACH IT.
+			 * The paths tile the band between two faces of Gamma_h because the
+			 * faces share their vertex's path. A vertex of Gamma_h on ONE face of
+			 * it -- where Gamma_h meets the box's own boundary, the axis R = 0 of
+			 * a half disc -- has its path chosen by a fan about that face's
+			 * normal alone, so it leaves the fitted boundary at an angle, and the
+			 * wedge between that path and the fitted boundary's continuation
+			 * beyond the vertex is swept by no path. A refined Gamma_h moves into
+			 * it, so its points are legitimate. Such a point p takes the END
+			 * VERTEX's continuation, along the straight ray from the vertex x0:
 			 *
-			 * @param flux   q_h on the source mesh, MEQ's sign
-			 *               (GradShafranovSolver::flux()). Borrowed; null turns
-			 *               the continuation off, and uncovered nodes take the
-			 *               snap or the fallback as before.
-			 * @param path   the transfer path family, built on the source mesh
-			 *               as the run built its own. Borrowed.
-			 * @param gammaH the boundary attribute of Gamma_h on the source mesh.
+			 *     psi( p ) = psi_h( x0 ) + int_x0^p grad_bar psi . dl,
+			 *
+			 * on the end face's cell. That is the path rule with its foot held at
+			 * the end of the face -- on the end path itself the two coincide --
+			 * so its error is the band's: psi_h's at a point of its cell, plus
+			 * delta times the cell's flux polynomial extrapolated over delta, with
+			 * delta = | p - x0 | no longer than the band is wide there.
+			 *
+			 * A POINT ON NO PATH AND IN NO END'S WEDGE INSIDE Gamma IS A DEFECT: it
+			 * is not between the previous Gamma_h and Gamma, so something upstream
+			 * is wrong. It throws std::runtime_error naming the node.
+			 *
+			 * @param flux     q_h on the source mesh, MEQ's sign
+			 *                 (GradShafranovSolver::flux()). Borrowed; null turns
+			 *                 the continuation off, and uncovered nodes take the
+			 *                 snap or the fallback as before.
+			 * @param path     the transfer path family, built on the source mesh
+			 *                 as the run built its own. Borrowed.
+			 * @param gammaH   the boundary attribute of Gamma_h on the source mesh.
+			 * @param levelSet the level set @a path was built on, negative inside
+			 *                 Omega: what says an end's wedge stops at Gamma.
+			 *                 Called from several threads at once, so it must be
+			 *                 reentrant, as the run's is (meq::LevelSet).
 			 */
 			void setBandContinuation( mfem::GridFunction const *flux, mfem::TransferPath const *path,
-			                          int gammaH );
+			                          int gammaH, mfem::PositionFunction levelSet );
 
 			/// Nodes the last transfer() continued into the band, and the
-			/// segment length of each over its cell's size, delta/h.
+			/// segment length of each over its cell's size, delta/h, in the
+			/// order of the target's points.
 			std::vector<double> const &bandRatios() const;
+
+			/// How many of bandRatios()'s points the last transfer() continued
+			/// from an end of Gamma_h, in a wedge no path sweeps.
+			int endContinued() const;
+
+			/// Which: their indices among the last transfer()'s points, which
+			/// are the target's elements in order, each element's points those
+			/// of the rule of order 2p + 2 at its degree p.
+			std::vector<int> const &endPoints() const;
 
 			/// Nodes outside the source mesh on the last transfer().
 			int missed() const;
@@ -161,14 +194,17 @@ namespace meq
 			int points;
 			double worstDist;
 			/// setBandContinuation()'s path search and line integral, on every
-			/// point not inside a cell; throws for a point on no path.
+			/// point not inside a cell; throws for a point on no path and in no
+			/// end's wedge.
 			void continueIntoBand( mfem::GridFunction const &source, mfem::Vector const &positions,
 			                       mfem::Vector &values );
 
 			mfem::GridFunction const *bandFlux = nullptr;
 			mfem::TransferPath const *bandPath = nullptr;
 			int bandGammaH = 0;
+			mfem::PositionFunction bandLevelSet;
 			std::vector<double> ratios;
+			std::vector<int> ends;
 			/// Per point of the last transfer(): continued into the band.
 			std::vector<char> continued;
 	};

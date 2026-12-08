@@ -1570,10 +1570,15 @@ solver per solve and so do not care, but **do not assume a
 because §4.5's ridge is **about 0.025 wide in space** and `n = 24` gives
 `h = 0.0333` — a feature thinner than a cell, where a self-difference measures
 the approach to the asymptotic regime and not the rate, the same objection the
-fixture ladder makes against starting `k = 2, 3` coarser than 16. Design order
-for `k = 1` is 2 and the corner control caps `q` at about 2.2, so the sequence
-sits at design order in `ψ` and at the cap in `q`. Plain NPC converges at all
-three points, 12/13/12.
+fixture ladder makes against starting `k = 2, 3` coarser than 16. Plain NPC
+converges at all three points, 12/13/12, at design order. **At `k = 2` it
+runs on `{ 32, 64, 128 }` and at `k = 3` on `{ 32, 48, 72 }`**: at `n = 16`
+the ridge is half a cell, and the `k = 2` solve there crawls for 33 to 60
+Newton steps by PARDISO's threaded bits (M-620) to roots `6e-2` apart; on
+these ladders every mesh reaches one root at every thread count, at design
+order in double. `k = 3` stops at 72 because single's `q_h` floor grows with
+`1/h` and owns the last difference at 128, and skips `n = 40` and 64, where
+its cold Newton wanders (`TODO`, the single-precision round, items 6 and 7).
 
 **The coarser points fail in two distinct characters.** At `n = 24` Newton
 wanders. At `n = 32` it does not diverge: the residual descends 7.99e-02 →

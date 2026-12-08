@@ -525,7 +525,8 @@ optional, and an absent one is derived as its row says.
      - How many times an element whose cut the construction cannot take — an
        edge cut twice, a closed curve inside, a tangency — is subdivided, not
        negative. The default is the depth at which a child is 16 machine
-       epsilons of the element.
+       epsilons of the element. A level set that touches zero along a curve
+       is refused once more than 36 times this many children reach the depth.
    * - ``InterfaceTolerance``
      - :math:`\mathrm{Target}/(20\sqrt{2})`, at least
        :math:`\max(10^{-12}, 64\epsilon)`
