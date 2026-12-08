@@ -211,7 +211,12 @@ def test_the_electron_temperature_against_the_resolves(probed):
     direction = inputs["directions"][2]
     d = direction["electron_temperature"]
     exact = session.apply_response(direction)
-    eps = 2.0e-3
+    # The step sits above the slots' round-off floor: the outer label line's
+    # V' moves 25 times less than the slot's scale, and its resolved value
+    # carries ~1e-14 of itself in round-off (it changes with the thread
+    # count), which at 2e-3 the difference turns into 6e-7 of the scale;
+    # Richardson's truncation is still far below the target at 8e-3 (M-637).
+    eps = 8.0e-3
     t = inputs["temperature"]["electron"]
     served = []
     for e in (2.0 * eps, -2.0 * eps, eps, -eps):

@@ -29794,3 +29794,57 @@ under load):
 - The shipped mirror (F continuous at its labels), and so IE-1 (M-580),
   whose red is on that mirror: MB-1 found its ends converging with the
   inside, and this separation is of GF1 with the jump.
+
+### M-637
+
+**PythonResponse's G' dT_e AGAINST ITS RESOLVES: THE OUTER LABEL LINE'S V'
+MISS AT A STEP OF 2e-3 IS ROUND-OFF OVER THE STEP, NOT THE LABEL'S READING.
+V' THERE IS A SMOOTH FUNCTION OF THE STEP TO 2.6e-14 OF ITSELF, AND MOVES 25
+TIMES LESS THAN THE SLOT'S SCALE; AT 8e-3 THE MISS IS 1.6e-8 OF THE SCALE.**
+
+The case: `tests/python/test_response.py`'s
+`test_the_electron_temperature_against_the_resolves` (GF1 on the cut rule,
+route A, k = 3), its probe and session, one process
+(`MKL_CBWR=COMPATIBLE`, OMP 8), V' on the outer label line (psi_N = 1) read
+at T_e + e dT_e for e = 0, +-1, 2, 4, 8, 16 e-3, each a converged warm
+resolve (2 Newton steps, the last residual 1.5e-16).
+
+**V'( e ) is smooth.** A quadratic fit in e through the eleven values leaves
+residuals of at most 2.6e-14 of V' (10.0776), 1e-14 typical; a straight line
+leaves 6.7e-12, the curvature. The fit's slope, 7.392e-6, is the line's
+derivative; the slot's scale (its largest over the lines) is 1.88e-4.
+
+**The miss against the step**, the outer line, relative to the scale:
+
+| eps | Richardson | central( eps ) | central( 2 eps ) |
+|---|---|---|---|
+| 1e-3 | 6.10e-7 | 3.28e-7 | -5.17e-7 |
+| 2e-3 (the test's, twice: the same bits) | -6.45e-7 | -5.17e-7 | -1.32e-7 |
+| 4e-3 | -1.74e-7 | -1.32e-7 | -7.1e-9 |
+| 8e-3 | -1.56e-8 | -7.1e-9 | 1.86e-8 |
+
+Neither truncation (it grows with eps, as eps^2 central and eps^4
+Richardson) nor a one-sided reading of the label (a smooth function of e,
+so truncation again) falls as the miss does from 2e-3 to 8e-3. A residual
+of 1e-14 of V' over eps, about 1.5e-10 absolute at 2e-3 through
+Richardson's weights, is 8e-7 of the slot's 1.88e-4 scale: the miss. The
+bits are the same within one process and move with the thread count
+(1.13e-6 in one ctest take at OMP 4, 3.96e-7 in one at OMP 8), as
+threaded PARDISO's do;
+the test's guard counts 16 ulps of the served slot, and V' on this line
+carries about 50 to 150, read through the band map.
+
+So the step moves to 8e-3, where the outer line's round-off is under 7e-8
+of the scale and central( 16e-3 )'s truncation, 1.9e-8, says Richardson's
+at 8e-3 is negligible.
+
+**After**, the test at eps = 8e-3 (with M-635's rule), of each slot's
+scale: R_mid 3.2e-8, B_mid 9.6e-8, V' 7.0e-8, R_j 3.0e-8, Z_j 3.1e-7,
+B_j 9.8e-8, the labels 9.3e-8; L_lower and L_upper 9.9e-7 and 1.1e-6 of
+scales of 2.9e-7, inside the round-off guard; omega 3.1e-6 at psi_N = 0,
+M-635's open response, which holds the test red.
+
+**What this does not cover.** Only V' was swept in eps; the other slots'
+misses are the test's own printout at 8e-3. Not separated: how much of the
+1e-14 is the trace solve's round-off and how much the band map's solve on
+it.
