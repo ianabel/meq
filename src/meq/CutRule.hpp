@@ -1,6 +1,7 @@
 #ifndef MEQ_CUTRULE_HPP
 #define MEQ_CUTRULE_HPP
 
+#include <stdexcept>
 #include <vector>
 
 /*
@@ -76,7 +77,17 @@
  *   * R3. Refinement stops at `maximumDepth`, and a child there is classified
  *     by the sign of its mean (the sum of its coefficients): what is mislaid
  *     is inside a child of area 4^-depth of the element's, which the
- *     default puts at 16 epsilon -- depth 24 in double, 9 in single.
+ *     default puts at 16 epsilon -- depth 24 in double, 9 in single That
+ *     is a cap for a tangency at a POINT, which the refinement follows with
+ *     a few children a level. A level set that touches zero along a CURVE
+ *     -- a double root, -( x - a )^2, psi_h - psi_b one-signed with a ridge
+ *     at zero along an arc -- is one-signed in no child along it and has no
+ *     crossing to construct, so the refinement would follow the whole curve
+ *     to the cap: twice the children every level, 2^depth in all, which at
+ *     depth 24 is more memory than a machine has. There is no zero set
+ *     there to integrate to, and build() and classify() refuse it by name
+ *     (meq::CutRuleRefusal) once more than `maximumCapped` children have
+ *     reached the cap.
  *   * R4. A tiny piece is integrated, never dropped.
  *   * R5. After construction, |phi|/|grad phi| at the surface rule's points
  *     must be below `interfaceTolerance` (in the element's reference length),
@@ -207,6 +218,10 @@ namespace meq
 		int interfaceOrder = 6;   ///< m, the interface and sub-element order
 		int gaussPoints = 8;      ///< p, Gauss points per direction
 		int maximumDepth = 24;    ///< R3; defaults() scales it with epsilon
+		/// R3's refusal: the most children the cap may stop before the level
+		/// set is refused as touching zero along a curve. 0 derives it at
+		/// construction, cutCappedBound() of maximumDepth.
+		int maximumCapped = 0;
 		Real vertexSnap = 0;      ///< R1, relative to the coefficient scale
 		Real chordFloor = 0;      ///< R1, in reference length
 		Real interfaceTolerance = 0; ///< R5, in reference length; infinite disables it
@@ -216,6 +231,28 @@ namespace meq
 		/// chordFloor sqrt( eps )/100 (1.5e-10), interfaceTolerance
 		/// max( 1e-12, 64 eps ).
 		static CutRuleOptions defaults();
+	};
+
+	/**
+	 * R3'S REFUSAL BOUND, derived where @a requested is 0: twice the leaves a
+	 * tangency at a point costs, about eighteen a level (cutDevicePointBound(),
+	 * EDGE-NEWTON-PLAN.md section 4.3), so 36 d for the depth cap d. A point's
+	 * capped children do not grow with d -- at most 14 in one build() over
+	 * CutRuleTests and CutRouteTests, at most 1 over CutSourceJacobian,
+	 * CutBorderJacobian, LimiterCurve, CutRuleMultiArc and MirrorBoxCutRule
+	 * -- and a curve's double every level, about 1.2 2^d: 300 at d = 8, 4900
+	 * at d = 12, so about 600 at single's d = 9 against its bound of 324.
+	 * @throws std::invalid_argument for a negative @a requested.
+	 */
+	int cutCappedBound( int requested, int maximumDepth );
+
+	/// What build() and classify() throw for a level set the refinement would
+	/// follow along a curve to the depth cap (R3). What it says names R3, the
+	/// children capped and the bound.
+	class CutRuleRefusal : public std::runtime_error
+	{
+		public:
+			using std::runtime_error::runtime_error;
 	};
 
 	/**

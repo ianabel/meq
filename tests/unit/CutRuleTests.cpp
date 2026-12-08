@@ -15,7 +15,8 @@
 //   * THE GEOMETRY ON EACH CONFIGURATION, against the exact disc-triangle
 //     intersection: area and arc length.
 //   * THE CERTIFICATE never calls a closed curve uncut, at any radius.
-//   * THE DEPTH CAP stops a tangency, at a cost that grows with the cap only.
+//   * THE DEPTH CAP stops a tangency, at a cost that grows with the cap only,
+//     and refuses a tangency along a curve, which it would follow at 2^depth.
 //   * A DISC ON A MESH converging at the interface element's order with R5
 //     off, and at the floor at the shipped m with it on.
 //   * THE SLIDE: a disc slid through vertex and tangency events at 2^n
@@ -1099,6 +1100,72 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapStopsATangencyAtACostLinearInTheCap, R
 	double const perLevelLow = ( leaves[ 1 ] - leaves[ 0 ] )/third;
 	double const perLevelHigh = ( leaves[ 2 ] - leaves[ 1 ] )/third;
 	BOOST_TEST( perLevelHigh <= 1.5*perLevelLow + 1.0 );
+}
+
+/// A TANGENCY ALONG A CURVE IS REFUSED, NOT FOLLOWED (R3, CutRule.hpp): a
+/// level set that touches zero along an arc -- a double root -- is one-signed
+/// in no child along it and has no crossing to construct, so the cap would
+/// stop about 1.2 2^depth children, 2e7 at double's depth 24: tens of GB of
+/// points, which is where the old ContinuousReaction fixture's 8 GB went.
+/// build() and classify() refuse it by name (meq::CutRuleRefusal), a straight
+/// double root at degree 2 and a circle's at degree 4. The point tangency the
+/// cap is for is not refused, and the bound is read: one below that
+/// tangency's own capped count refuses it too, its own count does not.
+BOOST_AUTO_TEST_CASE_TEMPLATE( theDepthCapRefusesATangencyAlongACurve, Real, Scalars )
+{
+	struct Ridge
+	{
+		int degree;
+		char const *name;
+		std::function< double( double, double ) > f;
+	};
+	std::vector< Ridge > const ridges{
+		{ 2, "-( x - 0.4 )^2", []( double x, double ) { return -( x - 0.4 )*( x - 0.4 ); } },
+		{ 4, "-( |x - c|^2 - 0.3^2 )^2",
+		  []( double x, double y )
+		  {
+			  double const t = ( x - 0.1 )*( x - 0.1 ) + ( y - 0.1 )*( y - 0.1 ) - 0.09;
+			  return -t*t;
+		  } } };
+	for ( Ridge const &ridge : ridges )
+	{
+		CutRule< Real > const rule( ridge.degree );
+		BOOST_TEST( rule.options().maximumCapped == meq::cutCappedBound( 0, rule.options().maximumDepth ) );
+		std::vector< Real > const c = coefficientsOf< Real >( rule, ridge.f );
+		std::string message;
+		try
+		{
+			CutQuadrature< Real > q;
+			rule.build( c.data(), q );
+		}
+		catch ( meq::CutRuleRefusal const &refusal )
+		{
+			message = refusal.what();
+		}
+		BOOST_TEST( message.find( "R3" ) != std::string::npos, ridge.name << ": build() did not refuse the ridge "
+		            "by name: '" << message << "'" );
+		BOOST_CHECK_THROW( rule.classify( c.data() ), meq::CutRuleRefusal );
+	}
+
+	// The point tangency, and the bound read off its default.
+	Disc const tangent{ 0.5, 0.3125, 0.3125 };
+	CutRule< Real > const shipped( 2 );
+	std::vector< Real > const c = coefficientsOf< Real >( shipped, levelSetOf( tangent ) );
+	CutQuadrature< Real > q;
+	BOOST_CHECK_NO_THROW( shipped.build( c.data(), q ) );
+	int const capped = q.counts.capped;
+	BOOST_TEST_REQUIRE( capped > 0, "the tangency did not reach the cap" );
+	std::printf( "  the point tangency caps %d children against the bound %d\n", capped,
+	             shipped.options().maximumCapped );
+	CutRuleOptions< Real > options = CutRuleOptions< Real >::defaults();
+	options.maximumCapped = capped;
+	CutQuadrature< Real > atBound;
+	BOOST_CHECK_NO_THROW( CutRule< Real >( 2, options ).build( c.data(), atBound ) );
+	options.maximumCapped = capped - 1;
+	CutQuadrature< Real > belowBound;
+	BOOST_CHECK_THROW( CutRule< Real >( 2, options ).build( c.data(), belowBound ), meq::CutRuleRefusal );
+	options.maximumCapped = -1;
+	BOOST_CHECK_THROW( CutRule< Real >( 2, options ), std::invalid_argument );
 }
 
 /// THE BOUNDARY CROSSINGS ARE COUNTED EXACTLY, from the Bernstein form

@@ -4896,9 +4896,10 @@ namespace meq
 			 * the conductor flux's interpolant (EDGE-NEWTON-PLAN.md section
 			 * 1.2, SourceIntegrator::buildConductorInterpolant()). Refused
 			 * at the next assembly for a source that does not admit it
-			 * (NormalisedSource::admitsCutEdge()), a box support, XP-3's
-			 * X-point border (the X-point element's split), or
-			 * setTauFollowsReaction(). Beside a normalisation border the
+			 * (NormalisedSource::admitsCutEdge()), a box whose |z| ends
+			 * straddle an element, and setTauFollowsReaction() beside XP-3's
+			 * X-point border (the X-point element's split) or under a
+			 * Device. Beside a normalisation border the
 			 * borders' columns and rows carry their edge parts (CE-3).
 			 *
 			 * @throws std::logic_error under a Device;
