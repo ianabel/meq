@@ -30046,3 +30046,100 @@ measured here. Without an exact field it is not separable from the solve,
 and `theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis` measures it
 (M-640). The estimator is unchanged; this measures where it refines, not
 why.
+
+### M-643
+
+**MB-1's GF1 RUNS WITH F JUMPING AT ITS LABELS (`gf1-jump`), READ SLOT BY
+SLOT. THE TWO "COSTS OF 1e-4" READ THE SAME RUNS AGAINST THE SAME
+REFERENCE. THEY DIFFER IN THE SCALE B'S ERROR IS DIVIDED BY, AND IN WHETHER
+dR/dV IS COUNTED. M-636's "1e-4 ON EVERY LINE AT 10,638 ELEMENTS, k = 3"
+DIVIDES THE NODAL B ERROR BY THE LINE'S LARGEST B. THAT IS THE THROAT FIELD,
+3.3 TO 6.0 TIMES THE MIDPLANE FIELD WHERE THE ERROR PEAKS. DIVIDED BY ITS
+OWN B, THE LABEL LINES READ 2.0e-4 AND 3.0e-4 THERE, AND dR/dV READS 1.9e-4
+AND 2.5e-4. NO UNIFORM RUN UP TO 37,756 ELEMENTS REACHES 1e-4 IN EVERY
+SERVED SLOT. 1e-3 IN EVERY SLOT COSTS 3,295 ELEMENTS UNIFORM AT k = 3, OR
+2,027 ADAPTIVE AT k = 2.**
+
+**The runs.** MB-1's `runs/mirror-band/gf1-jump/` (`tools/mirror-band/mb1.py`
+on `feature/mirror-band-whole-plasma`). The case is GF1 with its tables cut
+to `ψ_N ∈ [0.08, 0.92]` and stretched to `[0, 1]`. The profiles are
+`DensityFile` and `TemperatureFile` tables, with no route A content, so
+M-635's fix to the content fit does not touch them. Five lines at
+`ψ_N` = 0, ¼, ½, ¾, 1, each with 33 nodes. The adaptive runs use the
+driver's loop as shipped: Dörfler with θ 0.5, the residual estimator,
+starting at PlasmaSize 0.1. A tag's `adaptN` is a run with
+`MaxIterations = N`. The runs were made at OMP 8 under load, so the times
+are listed and do not rank anything. "band s" is the run's output leg,
+almost all of which is the band family.
+
+**The reading.** It is a scratch script over the runs' `run.nc` and
+`run_surfaces.nc`, with no solve. The reference is `k3-h0.00625`, the same
+as for MB-1 and M-636. A scalar slot's error is relative to its own value.
+A profile's error (B, dR/dV) is the line's largest over its nodes, divided
+by the line's largest value. This is MB-1's metric. "inside" is the largest
+over `ψ_N` ¼, ½ and ¾. "every other slot" is the largest of `R_mid`, R,
+`R_max`, `R_min`, `V′`, `L` and both throats' B, over all five lines.
+
+| run | elements | trace dofs | Newton | solve s | band s | B, ψ_N 0 / 1 | B_mid, 0 / 1 | dR/dV, 0 / 1 | inside: B, B_mid, dR/dV | every other slot |
+|---|---|---|---|---|---|---|---|---|---|---|
+| k2-h0.1 | 1163 | 5343 | 7 | 1.6 | 1.2 | 4.1e-4 / 2.7e-3 | 2.7e-4 / 7.6e-3 | 1.2e-3 / 7.9e-3 | 5.2e-3, 1.6e-2, 1.4e-2 | 1.7e-3 |
+| k2-h0.05 | 3295 | 14988 | 7 | 10.6 | 16.9 | 9.4e-5 / 2.0e-4 | 5.5e-4 / 2.8e-4 | 5.3e-4 / 5.6e-4 | 6.0e-4, 2.0e-3, 1.5e-3 | 2.0e-4 |
+| k2-h0.025 | 10638 | 48132 | 7 | 5.8 | 4.3 | 4.5e-5 / 1.2e-4 | 1.3e-4 / 3.5e-4 | 2.9e-4 / 3.1e-4 | 4.2e-5, 8.9e-5, 2.9e-4 | 2.2e-5 |
+| k2-h0.0125 | 37756 | 170352 | 7 | 423.4 | 399.1 | 1.7e-5 / 5.7e-5 | 9.3e-5 / 1.0e-4 | 1.0e-4 / 1.6e-4 | 9.1e-6, 2.3e-5, 2.4e-5 | 4.7e-6 |
+| k2-h0.1-adapt2 | 1258 | 5790 | 4 | 7.7 | 1.0 | 2.5e-4 / 5.8e-4 | 7.6e-4 / 7.0e-4 | 1.4e-3 / 2.2e-3 | 3.9e-3, 3.7e-3, 1.1e-2 | 1.3e-3 |
+| k2-h0.1-adapt4 | 1452 | 6690 | 3 | 5.8 | 3.5 | 4.4e-4 / 1.5e-4 | 2.4e-4 / 2.3e-5 | 1.8e-3 / 4.8e-4 | 3.1e-4, 5.1e-4, 1.1e-3 | 8.5e-4 |
+| k2-h0.1-adapt6 | 2027 | 9351 | 3 | 8.2 | 18.8 | 1.1e-4 / 1.3e-4 | 1.9e-4 / 3.5e-4 | 8.0e-4 / 4.0e-4 | 1.3e-4, 4.0e-4, 3.5e-4 | 2.0e-4 |
+| k2-h0.1-adapt8 | 3152 | 14532 | 3 | 19.1 | 16.6 | 6.2e-5 / 7.1e-5 | 3.5e-4 / 1.6e-4 | 3.6e-4 / 2.0e-4 | 9.9e-5, 3.2e-4, 2.5e-4 | 4.1e-5 |
+| k3-h0.1 | 1163 | 7124 | 7 | 3.1 | 23.2 | 6.5e-5 / 6.7e-4 | 1.4e-4 / 2.2e-3 | 6.2e-4 / 1.7e-3 | 2.3e-3, 7.5e-3, 7.1e-3 | 6.2e-4 |
+| k3-h0.05 | 3295 | 19984 | 7 | 4.3 | 119.5 | 7.0e-5 / 1.5e-4 | 4.2e-4 / 2.1e-4 | 4.3e-4 / 4.6e-4 | 1.8e-4, 5.7e-4, 4.3e-4 | 3.1e-5 |
+| k3-h0.025 | 10638 | 64176 | 7 | 11.1 | 127.8 | 3.3e-5 / 9.1e-5 | 8.4e-5 / 2.6e-4 | 1.9e-4 / 2.5e-4 | 6.2e-6, 5.0e-6, 1.5e-5 | 9.4e-6 |
+| k3-h0.0125 | 37756 | 227136 | 7 | 71.9 | 175.2 | 1.2e-5 / 5.6e-5 | 7.3e-5 / 5.1e-5 | 6.6e-5 / 1.5e-4 | 7.9e-7, 2.6e-6, 3.8e-6 | 6.9e-6 |
+| k4-h0.0125 | 37756 | 283920 | 7 | 64.1 | 146.3 | 7.8e-6 / 3.0e-5 | 4.6e-5 / 1.9e-5 | 5.0e-5 / 8.2e-5 | 6.9e-7, 3.0e-6, 3.0e-6 | 5.5e-6 |
+
+`k3-h0.0125` against `k4-h0.0125` uses no reference. It reads B 4.4e-6 /
+2.6e-5, `B_mid` 2.6e-5 / 3.2e-5 and dR/dV 1.6e-5 / 7.1e-5 on the label
+lines, and 2.2e-6 or less inside.
+
+**The scale.** On the reference, the line's largest B is 6.0, 6.6, 4.3, 3.3
+and 3.3 times `B_midplane`, at `ψ_N` 0, ¼, ½, ¾ and 1. On every label line
+the worst node is beside the midplane: node 15 of 0 to 32, where B is
+0.17 to 0.30 of the line's largest. Here is the nodal B error under the two
+scales, line's largest / the node's own B, on `ψ_N` 0, ¼, ½, ¾, 1:
+
+| run | divided by the line's largest B | divided by the node's own B |
+|---|---|---|
+| k2-h0.1-adapt6 | 1.1e-4 5.4e-5 3.5e-5 1.3e-4 1.3e-4 | 6.7e-4 3.5e-4 1.5e-4 4.3e-4 4.4e-4 |
+| k2-h0.1-adapt8 | 6.2e-5 4.1e-5 3.4e-5 9.9e-5 7.1e-5 | 3.7e-4 2.7e-4 1.5e-4 3.2e-4 2.4e-4 |
+| k3-h0.05 | 7.0e-5 4.8e-5 3.6e-5 1.8e-4 1.5e-4 | 4.2e-4 3.1e-4 1.5e-4 5.7e-4 5.2e-4 |
+| k3-h0.025 | 3.3e-5 1.8e-6 3.5e-6 6.2e-6 9.1e-5 | 2.0e-4 1.2e-5 1.5e-5 2.2e-5 3.0e-4 |
+| k3-h0.0125 | 1.2e-5 1.8e-7 7.9e-7 4.6e-7 5.6e-5 | 7.3e-5 1.1e-6 3.4e-6 1.6e-6 1.9e-4 |
+| k4-h0.0125 | 7.8e-6 1.8e-7 6.9e-7 2.5e-7 3.0e-5 | 4.6e-5 5.5e-7 3.0e-6 8.2e-7 1.0e-4 |
+
+The first column is M-636's "total" on these five lines, and its 3.3e-5 and
+9.1e-5 at `k3-h0.025` are M-636's. So:
+- **Neither the case, nor M-635's content fix, nor the reference separates
+  the two readings.** Both read `gf1-jump`'s table-driven runs against
+  `k3-h0.00625`. They differ in the B scale, and in that MB-1 counts
+  `B_midplane` and dR/dV, which M-636 does not.
+- **1e-4 in every served slot.** No uniform rung reaches it by 37,756
+  elements at `k` = 2 or 3. Three slots fail: dR/dV on the outer label line
+  (1.5e-4 at `k = 3`), `B_mid` (1.0e-4 at `k = 2`), and pointwise B there
+  (1.9e-4 at `k = 3`). These last readings sit at the level where `k = 3`
+  and `k = 4` differ (7.1e-5 in dR/dV), so the uniform reference does not
+  resolve them.
+- **1e-3 in every slot**: `k3-h0.05` (3,295 elements, 19,984 trace dofs;
+  the largest is 5.7e-4) and `k2-h0.1-adapt6` (2,027 elements, 9,351
+  trace dofs; the largest is 8.0e-4, dR/dV on the inner label line).
+  `k2-h0.05` does not reach it (`B_mid` 2.0e-3 inside).
+- **The adaptive runs do not drive the label lines.** From 2,027 to 3,152
+  elements, dR/dV on `ψ_N = 0` falls from 8.0e-4 to 3.6e-4 and `B_mid`
+  there rises from 1.9e-4 to 3.5e-4. Over the same cycles η falls from
+  1.70e-3 to 6.29e-4 (the run's cycle table).
+
+**What this does not cover.** These are existing runs, with no new solve.
+There is one fixture, and its labels carry F's jump. The reference's own
+error at the label lines is about 5e-5 (MB-1, M-636), so readings below
+about 1e-4 there are bounds and not measurements. The times were taken
+under load. No `k = 3` adaptive run of `gf1-jump` is here: all three stop
+in the warm transfer on the binary they ran, which predates the end-wedge
+rule (930224a, M-640).
