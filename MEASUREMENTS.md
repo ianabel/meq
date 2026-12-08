@@ -29705,10 +29705,66 @@ the 40-step cap. At that state:
   h = 1e-6, and to 1.4e-7 to 2.2e-7 at h = 1e-5 and 1e-4: a kink within
   1e-5 of the state.
 
-That reads as a near-singular Jacobian, not a discontinuity. With M1 the
-same n = 8 continuation converges in 15 steps. Cold from the bump, the cut
-rule at n = 8 converges in 11 steps to another root (ψ_ax 0.0097). At
-n = 16 cold it stops on 36 elements cut into more than one arc.
+The Jacobian is near-singular, and on one element. 1/σ_min, by 60 steps
+of inverse iteration on the held factorisation (the bordered matrix's
+least eigenvalue, linearisedInverseNorm()):
+
+| state | 1/σ_min | the mode's largest element share |
+|---|---|---|
+| the fixed rule's n = 8 answer, its own J | 52 | — |
+| the same state, the cut rule's J | 77 | 0.997, element 14 |
+| the cut continuation after 1, 2, 3, 5 steps | 247, 142, 149, 203 | 0.998, element 14 |
+| after 8, 12, 40 steps (the stall) | 9.4e4, 4.7e3, 8.5e3 | 0.998, element 14 |
+| the converged n = 16 cut answer | 177 (fixed rule's 171) | 0.012: a global mode |
+
+Element 14 is a cut element in the box's bottom-right cell, its centroid
+(1.333, −0.5), with 4 of its 9 face points admitted. Its local block
+(elementLocalSpectra()) has these values:
+- on the fixed rule at the fixed answer: M_p least 1.8e-2 with none
+  negative, S least 2.8e-2, reaction on the constant −3.4;
+- on the cut rule at the stall: M_p has two negative eigenvalues (least
+  −0.23), S least 2.3e-3, reaction on the constant −89.9. Elements 13, 31
+  and 47 have one negative eigenvalue each.
+
+At the same stalled state with the edge term's weight 0
+(setCutPlasmaEdge( true, 0 )), element 14's M_p least is 1.6e-2 with none
+negative, S least 2.8e-2, reaction on the constant −5.9, and 1/σ_min is 52.
+
+The following τ is on its floor at all nine of element 14's face points,
+at the stall and at the fixed answer: c is at most 12.8 there. The fold
+criterion c_K/λ_K is at most 0.22 over the mesh. |grad ψ| on the label in
+element 14 is 0.53, so the label is not near a critical point.
+
+So the cut rule's edge term J^Γ outweighs the face τ on element 14. The
+following τ reads only the pointwise c = (1/R) dF/dψ, and the fold
+criterion reads only c's volume peak. Neither sees the edge term (TODO,
+"The following tau does not see the cut rule's edge term").
+
+With M1 the same n = 8 continuation converges in 15 steps, to ψ_ax
+0.1395985 against the stall's 0.1395963. Cold from the bump, the cut rule
+at n = 8 converges in 11 steps to another root (ψ_ax 0.0097). At n = 16
+cold it stops on 36 elements cut into more than one arc.
+
+**The 8 GB, closed.** The fixture's first form had a wall at ψ = 0 = ψ_bnd
+and a start of 0.1 t, zero off the bump. At ce239a0 its cold cut-rule
+solve threw std::bad_alloc on its first residual, with 4.8 GB resident.
+The allocation was in CutRule::run(), whose R3 leaves (uncutLeaf()) followed
+the level set to the depth cap along a curve: on that element's
+coefficients the old build capped 40, 154, 610 and 2434 children at depths
+6, 8, 10 and 12, against 2 on main.
+
+Main's tables, built in long double (eaa42b3), take that element at a
+point, and main does not reproduce the bad_alloc. A level set that touches
+zero along a curve still did: −(x − 0.4)², at degree 2, capped 307 children
+at depth 8 and 4915 at depth 12, then threw bad_alloc at depth 16 under a
+6 GB limit.
+
+R3 now refuses past 36 d capped children (cutCappedBound(),
+meq::CutRuleRefusal, CutRuleTests'
+theDepthCapRefusesATangencyAlongACurve). A point tangency caps 6 children
+in double and 2 in single. One build() capped at most 14 over CutRuleTests
+and CutRouteTests, and at most 1 over CutSourceJacobian,
+CutBorderJacobian, LimiterCurve, CutRuleMultiArc and MirrorBoxCutRule.
 
 **GF1, MaNTA's tier-0 mirror.** The captures in `runs/gf1-stall/` were
 replayed through `tools/replay.py` on this branch's module. Each ran under

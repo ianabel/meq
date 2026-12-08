@@ -317,6 +317,45 @@ choose.
   Whether the continuation refuses it too is the user's call.
 
 ================================================================================
+The following tau does not see the cut rule's edge term: an n = 8 cut-rule
+continuation stalls on one element
+Raised 2026-12-07, on ContinuousReaction's fixture at n = 8 (MEASUREMENTS.md
+M-634, "A coarser cut-rule fixture").
+================================================================================
+
+  WHAT IS MEASURED. The fixture is ContinuousReaction's confined rotating
+  box at n = 8, k = 2, with the following tau at theta = 10, and the cut
+  rule continued from the fixed rule's answer.
+  - The field residual falls 4.85e-3, 1.29e-4, 8.9e-5. The line search then
+    damps to 4.9e-4, and the solve stops at the 40-step cap at 6.4e-5.
+  - At the stall the Newton step is |dx| = 0.36 for |r| = 6.4e-5.
+  - The residual along the step is smooth (a^2 times 0.024 to 0.10), and the
+    applied J matches central differences to 6e-11.
+  - 1/sigma_min is 9.4e4 after 8 steps and 8.5e3 at the stall. It is 52 on
+    the fixed rule's n = 8 answer and 177 on the converged n = 16 cut
+    answer.
+  - Its mode is 99.8% on one cut element, element 14 at (1.333, -0.5), at
+    every iterate.
+  - There the cut rule's M_p has two negative eigenvalues (least -0.23), and
+    its reaction on the constant mode is -89.9, against the fixed rule's
+    -3.4.
+  - With the edge term's weight 0 at the same state, element 14's M_p is
+    positive (least 1.6e-2, reaction -5.9), and 1/sigma_min is 52.
+  - The following tau is on its floor at all nine of element 14's face
+    points (c <= 12.8 there), and c_K/lambda_K <= 0.22 over the mesh.
+  - With the tau reading the tables' own curvature (M-634's M1), the same
+    continuation converges in 15 steps.
+  READING. The cut rule's edge term J^Gamma, a reaction concentrated on the
+  label, makes element 14's local operator indefinite. The face tau does not
+  hold it, since setTauFollowsReaction() follows the pointwise
+  c = (1/R) dF/dpsi, and elementFold() reads only c's volume peak.
+  OPEN, A DESIGN DECISION. Whether the following tau, and the fold
+  criterion, should read the edge term's share on a cut element (its
+  surface integral of [F]/|grad psi| over the element's mass), and with
+  what derivative. Until then a cut-rule solve can stall on a fold that
+  elementFold() does not report.
+
+================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
 cut rule and the extraction are most of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
