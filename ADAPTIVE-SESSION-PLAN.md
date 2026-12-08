@@ -1,9 +1,10 @@
 # ADAPTIVE-SESSION-PLAN.md: MEQ adapts its mesh inside a MaNTA session
 
-**Status: planned, not started; for the user's review before anything is
-built.** The user chose this direction on 2026-12-07. It uses an adaptive
-pathway, not an a priori grading, to buy back a mirror's accuracy at its
-label lines. A free-boundary solve moves those lines away from the
+**Status: planned, not started.** The user chose this direction on
+2026-12-07 and decided its mesh policy and safe points (§2.1), its metric
+(§1) and its restarts (§2.4); two questions stay open (§8). It uses an
+adaptive pathway, not an a priori grading, to buy back a mirror's accuracy
+at its label lines. A free-boundary solve moves those lines away from the
 vacuum's as `β` changes (MIRROR-BAND-PLAN.md MB-2), so a grading fixed
 before the session cannot follow them. Fitting the mesh to the lines
 (r-adaptivity) is not chosen. Tokamaks are out of scope.
@@ -67,10 +68,10 @@ error is measured with MB-1's metric (M-643):
 - a profile (`R_j`, `B_j`, `dR/dV`) as the line's largest error over its
   nodes, relative to the line's largest value.
 
-`B_mid` therefore carries the pointwise error beside the midplane, which the
-`B_j` profile's scale divides by the mirror ratio. Whether `B_j` should be
-held pointwise, node by node against its own value, is the user's question
-(§8, Q2). It is 3.3 to 6.0 times stricter at the midplane (M-643).
+**B is judged per served slot, as in MB-1** (the user's decision): each
+quantity relative to its own value, and `B_mid` carries the midplane error,
+which the `B_j` profile's scale divides by the mirror ratio (3.3 to 6.0,
+M-643).
 
 `[adaptivity] TargetError`, absolute in η's own norm, stays the driver's key
 when it is given. With `[accuracy] Target` and no `TargetError`, the loop
@@ -82,8 +83,9 @@ stops on §3's served-slot estimate in `Target`'s units (AS-2). That makes
 ### 2.1 When MEQ adapts
 
 MEQ adapts only when MaNTA asks, at a **safe point**: a state MaNTA has
-accepted, where no G evaluated before the call is still in use. MaNTA's own
-control points are the safe points:
+accepted, where no G evaluated before the call is still in use. The safe
+points are these four (the user's decision), and **never IDA's internal
+steps**:
 
 | where | MaNTA's code | what it already does there |
 |---|---|---|
@@ -106,20 +108,18 @@ The gap between `Target` and `ρ Target` is the hysteresis. It keeps a state
 that drifts slowly from re-adapting at every safe point, and keeps two
 meshes from alternating.
 
-**The mesh policy: rebuild from the opening mesh** (§8, Q1). Each adapt
-runs the adaptive loop from the session's opening mesh, warm from the
-current answer, to `ρ Target`. Three things recommend it:
-- The mesh is then a function of the accepted state alone, so a reused
+**The mesh policy: rebuild from the opening mesh** (the user's decision).
+Each adapt runs the adaptive loop from the session's opening mesh, warm
+from the current answer, to `ρ Target`. So:
+- The mesh is a function of the accepted state alone, so a reused
   session repeats a fresh one, adapts included.
 - Refinement a label line leaves behind as it moves does not accumulate.
 - No derefinement is needed. MEQ refines conforming triangles by bisection
   (`GeneralRefinement` with MFEM's default for simplices), which MFEM
   cannot derefine.
 
-The alternative is to refine the current mesh further at each adapt. That
-is cheaper per adapt, grows without bound, and makes the mesh depend on the
-path the state took. AS-2 measures the rebuild's cycle count, and AS-2's
-one-shot marking (§3.3) is what keeps that count small.
+AS-2 measures the rebuild's cycle count, and its one-shot marking (§3.3) is
+what keeps that count small.
 
 ### 2.2 What a remesh hands MaNTA
 
@@ -157,6 +157,8 @@ its session pinged.
    solve, start the next stage from `Y`.
 3. **Record each adapt** (time, generation, `E` before and after) in its
    output, so a run's slices say which mesh served them.
+4. **Have the model write MEQ's `.nc` beside each restart file it writes,
+   and hand its path back on a restart** (§2.4).
 
 **MaNTA must not:**
 - call `Adapt` from a residual, a Jacobian build, `IDACalcIC` or KINSOL;
@@ -169,11 +171,12 @@ its session pinged.
 
 `resetForRun()` returns the session to its opening mesh, so a reused solver
 repeats a fresh run to the bit, adapts included, under
-`TraceSolverReproducible`. Whether a MaNTA restart must resume on the exact
-adapted mesh is §8, Q4. One option is MEQ's `.nc` written beside MaNTA's
-restart file: the `.nc` carries mesh and fields, and its restart already
-takes the embedded mesh. The other is to re-adapt at the restart's first
-safe point, whose answer then differs by up to `Target`.
+`TraceSolverReproducible`. **A MaNTA restart resumes on exactly the adapted
+mesh** (the user's decision): MEQ's `.nc` is saved beside MaNTA's restart
+file, carrying the mesh, its generation and every coefficient, and the
+session reopens from it under MEQ's exact-restart contract: on the mesh it
+was solved on the restart takes the whole iterate (M-298), and at a
+matching fingerprint it is exact and takes no Newton step (M-484).
 
 ## 3. An estimator that sees the label lines
 
@@ -195,6 +198,13 @@ slots' own units, kept beside η and not added into it.
 | L1 | **F's jump across the cut**: `e_K = h_K |[F/R]|_K / |q|_ℓ` on each element a label cuts, `ℓ` the label line | the leading term of `q_h`'s error in a cut element where ψ is `C¹` (M-636's mechanism) | both sides of F are already evaluated on the cut rule's interface points; it is zero where F is continuous, so `gf1` and `control` mark nothing extra; it generalises to a label where only the `j`-th derivative jumps, as `h_K^{j+1} |[∂ⁿʲ F/R]|`, with the `j` the run already reports | an a priori form: its constant is measured, not derived |
 | L2 | **the edge term's share**: η₁ restricted to the cut elements, `h_K ‖F/R + div q_h‖_K`, divided by `|q|_ℓ |K|^{1/2}` | the residual of the step in F that `q_h`'s polynomial divergence cannot follow | a posteriori; it is η₁'s own integrand, read on the cut rule | it reads the jump's L2 size, not `q_h`'s pointwise error; one more constant |
 | L3 | **the served-slot recovery**: at each served node, `|q_h − ∇ψ*/R| / |q|_ℓ` | `q_h` against the `k + 2` reconstruction at exactly the points MaNTA reads | in the slots' own units, inside the band as well as at the labels: a candidate for `E` everywhere | at a label both fields carry the `O( h )` defect, so it may underestimate there |
+
+Once `fix/tau-edge-term` lands, `τ` on a cut element reads an element-level
+reaction `c_K` (the cut rule's integral of `c` over the plasma part plus the
+edge share `E_K`, under a `C¹` smooth max, M-642); L1 and L2 read F, not
+`c`, so neither takes `c_K` itself, but both read the same per-element cut
+rule pass (its plasma part, its edge and its interface points), which AS-1
+shares with `τ` rather than repeats.
 
 **The composition.**
 - **Marking.** The marked set is Dörfler on η, as the loop ships, together
@@ -355,7 +365,6 @@ covers the key's refusals and its derivation.
 
 **Acceptance:** §4's last row measured: elements, trace dofs, wall time and
 cycles for the rebuild, one-shot and Dörfler, against M-643's uniform rows.
-That is the evidence for §8's Q1.
 
 ### AS-3: `Run::adapt()` in the session
 
@@ -392,9 +401,11 @@ returns the first answer; `reset()` restoring the opening mesh.
 **Filed:** §2.3's requests, in `~/projects/manta`, with its session pinged.
 
 **Tests (red before):** in `PythonMantaAdapter`, a driven sequence (solve,
-adapt, solve, then a response on the pre-adapt answer, refused), and a
-second run after `reset()` repeating the first, adapts included, to the bit
-under `TraceSolverReproducible`.
+adapt, solve, then a response on the pre-adapt answer, refused); a second
+run after `reset()` repeating the first, adapts included, to the bit under
+`TraceSolverReproducible`; and a restart from the `.nc` written beside a
+restart file after an adapt, which reopens on the adapted mesh and resolves
+at the file's inputs in no Newton step (M-484).
 
 **Acceptance, coupled** (once MaNTA's half lands). A GF1 transient at
 `Target` 1e-4, adapting at output times:
@@ -472,25 +483,15 @@ throws. AS-3 asserts that 0 points fall outside.
 
 ## 8. Open questions for the user
 
-- **Q1. Rebuild from the opening mesh, or refine the current one?**
-  Rebuilding makes the mesh a function of the state and needs no
-  derefinement. Refining the current mesh is cheaper per adapt but carries
-  history and grows. Recommended: rebuild, if AS-2 shows the one-shot
-  rebuild costs no more than a few warm solves.
-- **Q2. `B_j` against the line's largest B, or pointwise?** §1 takes MB-1's
-  metric, and `B_mid` carries the midplane. Pointwise is 3.3 to 6.0 times
-  stricter there (M-643), and it changes §4's element counts.
-- **Q3. Safe points.** Recommended: output times and the ends of
-  continuation stages. Adapting at IDA's internal accepted steps would need
-  `IDA_ONE_STEP` and a reinitialisation at every adapt.
-- **Q4. Restarts.** Must a MaNTA restart resume on the exact adapted mesh,
-  using MEQ's `.nc` beside its restart file? Or may it re-adapt at its first
-  safe point, within `Target`?
+Both stand as the plan's recommendations until the user decides them.
+
 - **Q5. At 1e-3,** the shipped estimator already meets every slot (M-643),
-  and so does uniform `k = 3`. Should a session at 1e-3 run with the label
-  term on anyway? It marks nothing where it is not needed.
-- **Q6. The fallback.** If AS-1's candidates fail, is the dual-weighted
-  residual for the label slots the route?
+  and so does uniform `k = 3`. Recommended: a session at 1e-3 runs with the
+  label term on anyway, since it marks nothing where it is not needed.
+  **Open.**
+- **Q6. The fallback.** Recommended: if AS-1's candidates fail, the
+  dual-weighted residual for the label slots (§3.2) is the route, re-planned
+  with the user. **Open.**
 
 ## 9. What each stage changes
 
