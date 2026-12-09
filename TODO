@@ -19,8 +19,13 @@ Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
   THE BASIS (requested of MaNTA:
   ~/projects/manta/MANTA-CONTENT-BASIS-DEGREE-REQUEST-FROM-MEQ.md):
   degree p = max( 3, k ). Today's knot functions, plus p - 3 bubbles per cell,
-  t^2 ( 1 - t )^2 P_j^(4,4)( 2t - 1 ). At p = 3 it is today's basis. The
-  temperatures move into the same space.
+  t^2 ( 1 - t )^2 P_j^(4,4)( 2t - 1 ) in the standard Jacobi normalisation
+  (P_j(1) = C( j + 4, j )), the banded mass solve diagonally scaled. At p = 3
+  it is today's basis. The temperatures move into the same space. CONFIRMED
+  by MaNTA (~/projects/manta/MANTA-CONTENT-BASIS-DEGREE-REPLY-TO-MEQ.md):
+  nothing new is needed from MaNTA, because meq.manta forms the moments from
+  Solve's nodal states and sets p from transport_degree(). The p = 3 test
+  compares against exact moments.
   The condition: evaluation and its derivative are local, O(p) on one cell,
   with no cost per cell count beyond locating the cell.
   MEQ'S WORK:
@@ -35,7 +40,8 @@ Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
       profile;
     * the degree-p rows meet the contents asked for, as RunSession's content
       cases do today.
-  Waits for MaNTA's confirmation of the basis.
+  Comes after fix/manta-exact-moments, which makes the adapter's moments
+  exact.
 
 ================================================================================
 A VertexConePath direction is decided by a tie
