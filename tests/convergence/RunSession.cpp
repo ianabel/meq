@@ -369,11 +369,13 @@ BOOST_AUTO_TEST_CASE( whatASessionCannotRestartOnIsRefused )
 	BOOST_TEST( one->snapshot() == held );
 	BOOST_TEST( one->resolve( {} ) == meq::Solved );
 
-	// [adaptivity] rebuilds the mesh a session would restart on.
+	// [adaptivity] is not refused: a resolve solves on the mesh the run
+	// holds and never remeshes (Run::adapt() does, the mirror suite's).
 	auto adaptive = solved( meq::test::sourcePath( "examples/miller-adaptive.toml" ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const adapted = adaptive->snapshot();
-	BOOST_TEST( adaptive->resolve( {} ) == meq::ConfigurationError );
-	BOOST_TEST( adaptive->snapshot() == adapted );
+	BOOST_TEST_REQUIRE( adaptive->resolve( {} ) == meq::Solved );
+	BOOST_TEST( adaptive->snapshot()->mesh == adapted->mesh, "a resolve remeshed" );
+	BOOST_TEST( adaptive->snapshot()->state.size() == adapted->state.size() );
 	BOOST_TEST( adaptive->writeRestart( stem( "adaptive" ) ) == meq::Solved );
 }
 
@@ -1476,6 +1478,293 @@ BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit )
 	// The next resolve's sequence is one no state has had.
 	BOOST_TEST_REQUIRE( run->resolve( other, answer ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->sequence > elsewhere->sequence );
+}
+
+// ===========================================================================
+// THE SESSION ADAPTS ITS MESH: AS-3's plumbing (ADAPTIVE-SESSION-PLAN.md
+// section 2). The mirror at k = 2 on the cut rule, adaptive; E and the
+// target are eta and [adaptivity] TargetError until AS-1 and AS-2 land.
+// ===========================================================================
+
+namespace
+{
+	/// The loop's target, between eta on the mesh the first solve refines
+	/// once and eta on the opening mesh, so that the first solve stops on its
+	/// second cycle; and the electron density's factor that takes eta on that
+	/// mesh back above it. probeTheAdaptiveMirrorsEstimates measures both:
+	/// eta 3.72e-3, 1.84e-3, 1.01e-3 over three cycles, and 3.64e-3 on the
+	/// once-refined mesh at twice the density, eta growing about in
+	/// proportion with it.
+	double const adaptTarget = 2.5e-3;
+	double const strongerFactor = 2.0;
+
+	std::string adaptiveMirrorText( double target, int cycles )
+	{
+		char block[ 192 ];
+		std::snprintf( block, sizeof block,
+		               "\n[adaptivity]\nEnabled = true\nMaxIterations = %d\nStrategy = \"doerfler\"\n"
+		               "Theta = 0.6\nTargetError = %.6e\n", cycles, target );
+		return mirrorText( 2, true ) + block;
+	}
+
+	std::unique_ptr<meq::Run> adaptiveMirror( double target = adaptTarget, int cycles = 4 )
+	{
+		return solvedMirror( reproducible( mirrorOptions( adaptiveMirrorText( target, cycles ) ) ) );
+	}
+
+	meq::ProfileTables stronger()
+	{
+		return { { "species.electron.Density", mirrorTable( "species.electron.Density", strongerFactor ) } };
+	}
+
+	using Outcome = meq::Run::AdaptReport::Outcome;
+}
+
+/*
+ * THE PROBE BEHIND adaptTarget AND strongerFactor: eta on the opening mesh
+ * and after each refinement, and eta on the once-refined mesh after a
+ * resolve at each factor. Printed; run by name.
+ */
+BOOST_AUTO_TEST_CASE( probeTheAdaptiveMirrorsEstimates, *boost::unit_test::disabled() )
+{
+	for ( int cycles = 1; cycles <= 3; ++cycles )
+	{
+		auto run = adaptiveMirror( 1.0e-14, cycles );
+		meq::Run::AdaptReport const report = run->adapt();
+		std::printf( "\n  %d cycle%s: eta %.4e on %d elements\n", cycles, cycles == 1 ? "" : "s",
+		             report.estimateBefore, report.elementsBefore );
+	}
+	for ( double factor : { 1.0, 1.5, 2.0, 4.0, 8.0 } )
+	{
+		auto run = adaptiveMirror( 1.0e-14, 2 );
+		BOOST_TEST_REQUIRE( run->resolve( { { "species.electron.Density",
+		                                      mirrorTable( "species.electron.Density", factor ) } } ) == meq::Solved );
+		meq::Run::AdaptReport const report = run->adapt();
+		std::printf( "  density x %.2g on the once-refined mesh: eta %.4e, %d Newton steps\n", factor,
+		             report.estimateBefore, run->snapshot()->newtonIterations );
+	}
+}
+
+/*
+ * A RESOLVE NEVER REMESHES, under [adaptivity] too: it solves once, on the
+ * mesh the run holds, in the generation it holds.
+ */
+BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesOnTheMeshItHolds )
+{
+	auto run = adaptiveMirror();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	BOOST_TEST_REQUIRE( first->mesh != nullptr, "a snapshot carries its generation's mesh" );
+	BOOST_TEST( first->generation == 0u );
+	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const after = run->snapshot();
+	BOOST_TEST( after->generation == 0u );
+	BOOST_TEST( after->mesh == first->mesh, "a resolve changed the mesh" );
+	BOOST_TEST( after->state.size() == first->state.size() );
+	BOOST_TEST( run->generation() == 0u );
+}
+
+/*
+ * AT OR BELOW THE TARGET AN ADAPT CHANGES NOTHING: no solve, the same
+ * generation, the same snapshot, every byte of the dataset.
+ */
+BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing )
+{
+	auto run = adaptiveMirror();
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapt-below-before" ) ) == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const written = run->dataset();
+
+	meq::Run::AdaptReport const report = run->adapt();
+	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Unchanged ), "eta " << report.estimateBefore
+	                    << " against " << report.target << ": " << report.reason );
+	BOOST_TEST( report.estimateBefore <= adaptTarget );
+	BOOST_TEST( report.cycles == 0 );
+	BOOST_TEST( report.generation == 0u );
+	BOOST_TEST( run->generation() == 0u );
+	BOOST_TEST( run->snapshot() == before, "an unchanged adapt replaced the snapshot" );
+	BOOST_TEST( run->dataset() == written, "an unchanged adapt replaced dataset()" );
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapt-below-after" ) ) == meq::Solved );
+	requireSameDataset( *written, *run->dataset() );
+}
+
+/*
+ * ABOVE IT, THE NEXT GENERATION AT THE SAME INPUTS: the loop from the
+ * opening mesh to the target, its answer the same inputs' (the fingerprint
+ * the held state's), so a resolve of unchanged tables takes no Newton step;
+ * and a snapshot of the older generation is refused by name, by resolve()
+ * and by a hold, with the run untouched.
+ */
+BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs )
+{
+	auto run = adaptiveMirror();
+	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+
+	meq::Run::AdaptReport const report = run->adapt();
+	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Adapted ), "eta " << report.estimateBefore
+	                    << " against " << report.target << ": " << report.reason );
+	std::printf( "\n  an adapt: eta %.4e -> %.4e against %.4e, %d -> %d elements in %d cycles\n",
+	             report.estimateBefore, report.estimateAfter, report.target, report.elementsBefore,
+	             report.elementsAfter, report.cycles );
+	BOOST_TEST( report.estimateBefore > adaptTarget );
+	BOOST_TEST( report.estimateAfter <= adaptTarget );
+	BOOST_TEST( report.generation == 1u );
+	BOOST_TEST( run->generation() == 1u );
+
+	std::shared_ptr<meq::EquilibriumSnapshot const> const adapted = run->snapshot();
+	BOOST_TEST( adapted->generation == 1u );
+	BOOST_TEST( adapted->sequence > before->sequence );
+	BOOST_TEST_REQUIRE( ( adapted->mesh && before->mesh ) );
+	BOOST_TEST( *adapted->mesh != *before->mesh, "the adapt kept the mesh" );
+	BOOST_TEST( adapted->inputFingerprint == before->inputFingerprint, "the adapt changed the inputs" );
+
+	// The same inputs within the generation: no Newton step.
+	BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( run->snapshot()->mesh == adapted->mesh );
+
+	// The older generation's snapshot, by name, the run untouched.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = run->snapshot();
+	try
+	{
+		run->resolve( {}, before );
+		BOOST_ERROR( "a resolve warm from the older generation's snapshot was taken" );
+	}
+	catch ( std::invalid_argument const &error )
+	{
+		BOOST_TEST( std::string( error.what() ).find( "generation" ) != std::string::npos, error.what() );
+	}
+	meq::SessionInput hold;
+	hold.profiles = stronger();
+	hold.hold = true;
+	BOOST_CHECK_THROW( run->resolve( hold, before ), std::invalid_argument );
+	BOOST_TEST( run->snapshot() == held, "a refused snapshot moved the run" );
+}
+
+/*
+ * A FAILED ADAPT LEAVES THE SESSION AS IT WAS: a target the loop cannot reach
+ * in its cycles, so the adapt runs them all and is undone -- the mesh, the
+ * generation, the snapshot and every byte of dataset() -- and the session
+ * resolves after it.
+ */
+BOOST_AUTO_TEST_CASE( aFailedAdaptLeavesTheSessionAsItWas )
+{
+	auto run = adaptiveMirror( 1.0e-14, 2 );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapt-failed-before" ) ) == meq::Solved );
+	std::shared_ptr<meq::Dataset const> const written = run->dataset();
+
+	meq::Run::AdaptReport const report = run->adapt();
+	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Failed ), "the adapt did not fail: " << report.reason );
+	BOOST_TEST( !report.reason.empty() );
+	BOOST_TEST( report.generation == 0u );
+	BOOST_TEST( run->generation() == 0u );
+	BOOST_TEST( run->snapshot() == before, "a failed adapt replaced the snapshot" );
+	BOOST_TEST( run->dataset() == written, "a failed adapt replaced dataset()" );
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapt-failed-after" ) ) == meq::Solved );
+	requireSameDataset( *written, *run->dataset() );
+
+	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
+	BOOST_TEST( run->snapshot()->mesh == before->mesh );
+}
+
+/*
+ * THE LINES A TRANSPORT CODE READS KEEP THEIR MEANING ACROSS GENERATIONS: the
+ * same decisions, the same psi_N and node counts, and each line's values
+ * those of the same inputs on another mesh.
+ */
+BOOST_AUTO_TEST_CASE( theServedLinesKeepTheirMeaning )
+{
+	auto run = adaptiveMirror();
+	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	BOOST_TEST_REQUIRE( ( run->adapt().outcome == Outcome::Adapted ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const after = run->snapshot();
+	BOOST_TEST_REQUIRE( ( before->mirror && after->mirror ) );
+	BOOST_TEST( after->mirrorDecisions.lines == before->mirrorDecisions.lines );
+	BOOST_TEST( after->mirrorDecisions.nodes == before->mirrorDecisions.nodes );
+	BOOST_TEST( after->mirrorDecisions.bandPsiNodes == before->mirrorDecisions.bandPsiNodes );
+	BOOST_TEST( after->mirrorDecisions.bandSigmaNodes == before->mirrorDecisions.bandSigmaNodes );
+	BOOST_TEST( after->mirrorDecisions.bandSigmaDomains == before->mirrorDecisions.bandSigmaDomains );
+	BOOST_TEST_REQUIRE( after->mirror->lines.size() == before->mirror->lines.size() );
+	std::vector<std::vector<double>> const a = columnsOf( *after->mirror );
+	std::vector<std::vector<double>> const b = columnsOf( *before->mirror );
+	BOOST_TEST_REQUIRE( a.size() == b.size() );
+	for ( std::size_t c = 0; c < a.size(); ++c )
+		BOOST_TEST( a[ c ].size() == b[ c ].size(), "column " << c << " changed its length" );
+	double gap = 0.0;
+	for ( std::size_t k = 0; k < after->mirror->lines.size(); ++k )
+	{
+		meq::MirrorFieldLine const &x = after->mirror->lines[ k ];
+		meq::MirrorFieldLine const &y = before->mirror->lines[ k ];
+		BOOST_TEST( x.normalisedFlux == y.normalisedFlux );
+		gap = std::max( gap, std::abs( x.rMidplane - y.rMidplane )/std::abs( y.rMidplane ) );
+	}
+	std::printf( "\n  R_mid across the adapt, largest relative move over the lines: %.3e\n", gap );
+	BOOST_TEST( gap < 1.0e-3, "the lines moved by " << gap << " at the same inputs" );
+}
+
+/*
+ * THE ADAPTED MESH IS A FUNCTION OF THE STATE ALONE (section 2.1), under
+ * PARDISO's reproducible mode: one session at the stronger density, and
+ * another that went there, on, and was held back at the same state to the
+ * bit, adapt to the same mesh, the same answer.
+ */
+BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone )
+{
+	auto direct = adaptiveMirror();
+	BOOST_TEST_REQUIRE( direct->resolve( stronger() ) == meq::Solved );
+
+	auto wandered = adaptiveMirror();
+	BOOST_TEST_REQUIRE( wandered->resolve( stronger() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = wandered->snapshot();
+	BOOST_TEST_REQUIRE( wandered->resolve( changed() ) == meq::Solved );
+	// Held at the inputs it answers: Omega back too.
+	meq::SessionInput hold;
+	hold.profiles = stronger();
+	hold.profiles[ "Omega" ] = mirrorTable( "Omega" );
+	hold.hold = true;
+	BOOST_TEST_REQUIRE( wandered->resolve( hold, there ) == meq::Solved );
+	BOOST_TEST_REQUIRE( sameBits( direct->snapshot()->state, wandered->snapshot()->state ),
+	                    "the two sessions' states differ before the adapt" );
+
+	BOOST_TEST_REQUIRE( ( direct->adapt().outcome == Outcome::Adapted ) );
+	BOOST_TEST_REQUIRE( ( wandered->adapt().outcome == Outcome::Adapted ) );
+	BOOST_TEST( *direct->snapshot()->mesh == *wandered->snapshot()->mesh, "the two adapted to different meshes" );
+	BOOST_TEST( sameBits( direct->snapshot()->state, wandered->snapshot()->state ) );
+}
+
+/*
+ * WHAT CANNOT ADAPT IS REFUSED BY NAME, the run untouched: a configuration
+ * with no [adaptivity], and an adaptive run on the fitted path, which
+ * refines its mesh in place and holds no opening mesh.
+ */
+BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
+{
+	auto fixed = solvedMirror( mirrorOptions( mirrorText( 2, true ) ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const held = fixed->snapshot();
+	meq::Run::AdaptReport const report = fixed->adapt();
+	BOOST_TEST( ( report.outcome == Outcome::Refused ) );
+	BOOST_TEST( report.reason.find( "[adaptivity]" ) != std::string::npos, report.reason );
+	BOOST_TEST( fixed->snapshot() == held );
+
+	std::string text = meq::test::shippedConfig( "examples/rotating-normalised.toml" );
+	text += "\n[adaptivity]\nEnabled = true\nMaxIterations = 2\nTargetError = 1.0e-14\n";
+	meq::RunOptions options;
+	options.configPath = rotating;
+	options.configText = text;
+	options.version = "RunSession";
+	auto fitted = std::make_unique<meq::Run>( options );
+	BOOST_TEST_REQUIRE( fitted->prepare() == meq::Solved );
+	BOOST_TEST_REQUIRE( fitted->solve() == meq::Solved );
+	meq::Run::AdaptReport const onFitted = fitted->adapt();
+	BOOST_TEST( ( onFitted.outcome == Outcome::Refused ) );
+	BOOST_TEST( onFitted.reason.find( "fitted path" ) != std::string::npos, onFitted.reason );
+
+	auto unsolved = std::make_unique<meq::Run>( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ) ) );
+	BOOST_TEST_REQUIRE( unsolved->prepare() == meq::Solved );
+	BOOST_CHECK_THROW( unsolved->adapt(), std::logic_error );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

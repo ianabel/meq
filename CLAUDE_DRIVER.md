@@ -138,9 +138,32 @@ file byte for byte as it was — a member added to `Impl` that `solve()`
 assigns belongs in `SolvedState`, or that test is what fails. **The
 snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
 answers takes no step and any other takes its first (M-480's rule, as the
-`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`.nc` restart reads it). Refused with the run untouched: an
 `R_midplane` table (a crossing held for one solve and iterated across
 solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A resolve never remeshes**: under `[adaptivity]` it solves once on the mesh
+the run holds (`Impl::remesh` false, no estimate). **`Run::adapt()` moves the
+mesh** (`meq.Session.adapt()`, `ADAPTIVE-SESSION-PLAN.md` §2, AS-3): η of the
+held state (`estimateState()`, the loop's own estimate) against `TargetError`;
+at or below it, *unchanged* — no solve, every bit as it was; above it, the loop
+runs again **from the opening mesh**, an `AdaptiveDomain` cut again from the
+background the curved path never refines, its first cycle warm from the held
+answer as any later cycle is from the one before (`keepPreviousAnswer()`,
+`Impl::adaptWarm`), at the same inputs. The answer is the next **mesh
+generation**: the snapshot carries `generation` and the generation's mesh as
+MFEM's text, shared by its snapshots, and `resolve()` and a hold refuse a
+snapshot of another generation by name, so within a generation the input
+fingerprint decides as before and across one nothing is warm-started on the
+wrong numbering. **An adapt is resolve()'s transaction with the mesh taken
+aside too** — `HeldMesh` (the domain, its paths and `Γ_h` marker, `solveMesh`,
+the `previous*` warm start, the generation), declared before `SolvedState` so it
+outlives the solver built on it — and an adapt whose solve fails, or whose η
+does not reach the target within `MaxIterations`, is undone byte for byte
+(*failed*, with its reason). A successful one drops the spare solver, the old
+mesh's. Refused by name: no `[adaptivity]`, the fitted path (it refines its
+mesh in place and holds no opening mesh), and whatever `resolve()` refuses.
+`RunSession`'s mirror suite and `PythonSession` are the tests.
 
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read

@@ -1068,8 +1068,12 @@ struct meq::Run::Impl
 	/// gauge's knots.
 	void deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const;
 	void seedFromSession( meq::GradShafranovSolver &solverIn );
+	/// A resolve, and with @a adapting an adapt: the same transaction with
+	/// the mesh generation swapped too, the loop run from the opening mesh
+	/// warm from the held answer, and the spare solver dropped.
 	int resolve( meq::SessionInput const &input,
-	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm );
+	             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
+	             bool adapting = false );
 	/*
 	 * BESIDE A BOX, THE MIRROR EXTRACTION'S DECISIONS, FROZEN FOR THE RUN
 	 * (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): RunOptions'
@@ -1089,6 +1093,47 @@ struct meq::Run::Impl
 	std::uint64_t issuedSequence = 0;
 	/// What Run::snapshot() returns, until the next successful resolve.
 	std::shared_ptr<meq::EquilibriumSnapshot const> currentSnapshot;
+	/*
+	 * THE MESH GENERATION (Run::adapt(), ADAPTIVE-SESSION-PLAN.md section
+	 * 2.2): zero for the first solve's mesh, one more for each adapt that
+	 * changed it, and that generation's mesh as MFEM's text, written once
+	 * and shared by its snapshots. Both are swapped with the mesh by an
+	 * adapt's transaction (HeldMesh).
+	 */
+	std::uint64_t generation = 0;
+	mutable std::shared_ptr<std::string const> generationMesh;
+	/// Whether the solve phase may refine: the run's own solve and an
+	/// adapt's, never a resolve's (section 2.1: resolve() never remeshes).
+	bool remesh = true;
+	/// An adapt's solve: its first cycle is warm from the previous* answer,
+	/// the held state on the old mesh, transferred to the opening mesh, as a
+	/// later cycle of the loop is from the cycle before.
+	bool adaptWarm = false;
+	/// Why the last adapt failed, for its report.
+	std::string adaptFailure;
+	/// eta on a solved state as a cycle of the loop reads it: the residual
+	/// estimator on psi*, with the transferred datum on Gamma_h and the
+	/// exterior coupling where the run has them; the elements' local errors,
+	/// and the transmission term's own, the boundary marking's.
+	struct StateEstimate
+	{
+		double eta = -1.0;
+		mfem::Vector local;
+		mfem::Vector boundary;
+	};
+	StateEstimate estimateState( meq::GradShafranovSolver &solved );
+	/// Copy @a solved's answer out onto its own mesh, the next cycle's warm
+	/// start (previousMesh and the rest), with its transfer path's search
+	/// length and Gamma_h's attribute on the curved path.
+	void keepPreviousAnswer( meq::GradShafranovSolver const &solved, mfem::Mesh const &mesh,
+	                         bool withFlux, double searchLength, int gammaH );
+	/// The opening mesh's D_h on the curved adaptive path: an
+	/// AdaptiveDomain cut from the unrefined background, as setUp() builds it.
+	std::unique_ptr<meq::AdaptiveDomain> openingDomain() const;
+	/// Why this run cannot adapt, as a message, or empty.
+	std::string adaptRefusal() const;
+	/// Run::adapt()'s body, past its refusals.
+	meq::Run::AdaptReport adaptSession();
 	/// While a resolve solves: the state its first solver starts at, psi_h
 	/// of it for setInitialGuess() (which borrows), and the solver whose
 	/// psi_c cache the new one adopts.
@@ -1608,6 +1653,65 @@ namespace
 				swap( clocks[ i ], *live[ i ] );
 		}
 	};
+
+	/*
+	 * THE MESH A SOLVE PHASE RUNS ON, AND WHAT IS BUILT ON IT, HELD ASIDE
+	 * WHILE AN ADAPT SOLVES (Run::adapt()) -- and put back if it fails, which
+	 * with SolvedState is the adapt's transaction. A resolve never takes it:
+	 * it solves on the mesh the run holds. The curved adaptive path's only,
+	 * where the mesh is the AdaptiveDomain's and the background is never
+	 * refined, so the opening mesh is always there to rebuild from.
+	 *
+	 * DECLARED BEFORE SolvedState IN A TRANSACTION, so that it is destroyed
+	 * after it: the solver SolvedState holds is built on this mesh.
+	 */
+	template < typename Impl >
+	struct HeldMesh
+	{
+		decltype( Impl::domain ) domain;
+		decltype( Impl::path ) path;
+		mfem::Array<int> const *gammaHMarker = nullptr;
+		int widened = 0;
+		double pathSearchLength = 0.0;
+		mfem::Mesh *solveMesh = nullptr;
+		decltype( Impl::previousMesh ) previousMesh;
+		decltype( Impl::previousCollection ) previousCollection;
+		decltype( Impl::previousSpace ) previousSpace;
+		decltype( Impl::previousPotential ) previousPotential;
+		decltype( Impl::previousFluxCollection ) previousFluxCollection;
+		decltype( Impl::previousFluxSpace ) previousFluxSpace;
+		decltype( Impl::previousFlux ) previousFlux;
+		double previousSearchLength = 0.0;
+		int previousGammaH = 0;
+		decltype( Impl::previousPath ) previousPath;
+		std::uint64_t generation = 0;
+		std::shared_ptr<std::string const> generationMesh;
+
+		void swapWith( Impl &impl )
+		{
+			using std::swap;
+			// The previous* family in dependency order is irrelevant to a
+			// swap, which moves no object.
+			swap( domain, impl.domain );
+			swap( path, impl.path );
+			swap( gammaHMarker, impl.gammaHMarker );
+			swap( widened, impl.widened );
+			swap( pathSearchLength, impl.pathSearchLength );
+			swap( solveMesh, impl.solveMesh );
+			swap( previousMesh, impl.previousMesh );
+			swap( previousCollection, impl.previousCollection );
+			swap( previousSpace, impl.previousSpace );
+			swap( previousPotential, impl.previousPotential );
+			swap( previousFluxCollection, impl.previousFluxCollection );
+			swap( previousFluxSpace, impl.previousFluxSpace );
+			swap( previousFlux, impl.previousFlux );
+			swap( previousSearchLength, impl.previousSearchLength );
+			swap( previousGammaH, impl.previousGammaH );
+			swap( previousPath, impl.previousPath );
+			swap( generation, impl.generation );
+			swap( generationMesh, impl.generationMesh );
+		}
+	};
 }
 
 meq::Run::Run( RunOptions const &options )
@@ -1744,9 +1848,6 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 
 std::string meq::Run::Impl::sessionRefusal( meq::SessionInput const &incoming ) const
 {
-	if ( adapt.enabled )
-		return "[adaptivity] rebuilds the mesh every cycle, so there is no mesh\n"
-		       "     a re-solve could restart its state on";
 	/*
 	 * AN R_midplane TABLE, BY NAME: it is mapped into Psi through a crossing
 	 * held for one solve, the last answer's, and a front end iterates that map
@@ -1786,6 +1887,10 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	auto out = std::make_shared<meq::EquilibriumSnapshot>();
 	out->session = sessionId;
 	out->sequence = sequence;
+	out->generation = generation;
+	if ( !generationMesh )
+		generationMesh = std::make_shared<std::string const>( meq::meshText( *solveMesh ) );
+	out->mesh = generationMesh;
 	out->profiles = profiles;
 	out->inputFingerprint = inputDigest;
 	mfem::Vector const &state = solver->state();
@@ -2032,8 +2137,71 @@ void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot )
 		along( snapshot.outputMirror->lines, snapshot.outputGaugeCrossing, snapshot.outputGaugeCrossingPrime );
 }
 
+std::unique_ptr<meq::AdaptiveDomain> meq::Run::Impl::openingDomain() const
+{
+	return std::make_unique<meq::AdaptiveDomain>( background, levelSet.value, 1, true );
+}
+
+std::string meq::Run::Impl::adaptRefusal() const
+{
+	if ( !adapt.enabled )
+		return "the configuration has no [adaptivity]: its mesh is the one it was\n"
+		       "     given, and adapt() has no loop to run";
+	// THE FITTED PATH REFINES ITS MESH IN PLACE, so the opening mesh an adapt
+	// rebuilds from (section 2.1) is not held.
+	if ( !domain )
+		return "an adaptive run on the fitted path refines its mesh in place and\n"
+		       "     holds no opening mesh to rebuild from; adapt() runs on the curved\n"
+		       "     path, [boundary.shape] or [boundary.exterior]";
+	return sessionRefusal( meq::SessionInput{} );
+}
+
+/*
+ * RUN::ADAPT() (ADAPTIVE-SESSION-PLAN.md section 2): eta of the held state
+ * against the target first, and the loop from the opening mesh only above
+ * it, through resolve()'s transaction with the mesh taken aside too.
+ */
+meq::Run::AdaptReport meq::Run::Impl::adaptSession()
+{
+	meq::Run::AdaptReport report;
+	report.target = adapt.targetError;
+	report.generation = generation;
+	report.elementsBefore = solveMesh->GetNE();
+	report.elementsAfter = report.elementsBefore;
+	report.estimateBefore = estimateState( *solver ).eta;
+	report.estimateAfter = report.estimateBefore;
+	if ( report.estimateBefore <= adapt.targetError )
+	{
+		report.outcome = meq::Run::AdaptReport::Outcome::Unchanged;
+		return report;
+	}
+	adaptFailure.clear();
+	int const code = runPhase( [ this ]() { return resolve( meq::SessionInput{}, nullptr, true ); } );
+	if ( code != meq::Solved )
+	{
+		report.outcome = meq::Run::AdaptReport::Outcome::Failed;
+		report.reason = adaptFailure.empty() ? "exit code " + std::to_string( code ) : adaptFailure;
+		std::fprintf( stderr, "MEQ: the adapt failed: %s.\n"
+		                      "     The session is as it was, on mesh generation %llu.\n",
+		              report.reason.c_str(), static_cast<unsigned long long>( generation ) );
+		return report;
+	}
+	report.outcome = meq::Run::AdaptReport::Outcome::Adapted;
+	report.generation = generation;
+	report.cycles = static_cast<int>( history.size() );
+	report.elementsAfter = solveMesh->GetNE();
+	report.estimateAfter = history.back().eta;
+	std::printf( "MEQ: adapted to mesh generation %llu: eta %.4e -> %.4e against TargetError = %.4e, "
+	             "%d -> %d elements in %d cycles from the opening mesh\n",
+	             static_cast<unsigned long long>( generation ), report.estimateBefore,
+	             report.estimateAfter, report.target, report.elementsBefore, report.elementsAfter,
+	             report.cycles );
+	return report;
+}
+
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
-                             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm )
+                             std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
+                             bool adapting )
 {
 	// THE STATE TO START FROM, captured before anything is taken aside: the
 	// caller's snapshot, or the one this run holds.
@@ -2042,13 +2210,23 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 
 	// THE TRANSACTION. Everything a solve phase writes goes aside, and comes
 	// back unless the solve below succeeds -- however it ends, RunExit
-	// included.
+	// included. An adapt takes the mesh aside too (HeldMesh), declared first
+	// so that it outlives the solver SolvedState holds, which is built on it.
 	struct Transaction
 	{
 		Impl &impl;
+		bool const adapting;
+		HeldMesh<Impl> mesh;
 		SolvedState<Impl> saved;
 		bool committed = false;
-		explicit Transaction( Impl &in ) : impl( in ) { saved.swapWith( impl ); }
+		Transaction( Impl &in, bool adaptingIn ) : impl( in ), adapting( adaptingIn )
+		{
+			saved.swapWith( impl );
+			if ( adapting )
+				mesh.swapWith( impl );
+			impl.remesh = adapting;
+			impl.adaptWarm = adapting;
+		}
 		~Transaction()
 		{
 			impl.sessionWarm.reset();
@@ -2056,10 +2234,16 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			impl.sessionStallLimit = 0;
 			impl.sessionHold = false;
 			impl.cacheDonor = nullptr;
+			impl.remesh = true;
+			impl.adaptWarm = false;
 			if ( !committed )
+			{
 				saved.swapWith( impl );
+				if ( adapting )
+					mesh.swapWith( impl );
+			}
 		}
-	} transaction( *this );
+	} transaction( *this, adapting );
 	sequence = transaction.saved.sequence;
 	// The phase clocks start now: a resolve has no setup, and the solve phase's
 	// wall is read against `started`.
@@ -2140,6 +2324,30 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	// its file and an adaptive cycle from the last.
 	if ( normalised && !config->getSource().supportIsBox() )
 		psiAxisGuess = start->psiAxis;
+	/*
+	 * AN ADAPT'S SOLVE IS THE LOOP RUN AGAIN FROM THE OPENING MESH, ITS FIRST
+	 * CYCLE WARM FROM THE HELD ANSWER as any later cycle is from the one
+	 * before (ADAPTIVE-SESSION-PLAN.md section 2.1): that answer copied out
+	 * onto its own mesh, and the opening mesh's D_h cut again from the
+	 * background, which the curved path never refines. A box's labels are
+	 * read off the transferred state, as on any later cycle.
+	 */
+	if ( adapting )
+	{
+		keepPreviousAnswer( *transaction.saved.solver, *transaction.mesh.solveMesh, true,
+		                    transaction.mesh.pathSearchLength, transaction.mesh.domain->gammaHAttribute() );
+		try
+		{
+			domain = openingDomain();
+		}
+		catch ( std::exception const &error )
+		{
+			adaptFailure = std::string( "the opening mesh could not be cut again: " ) + error.what();
+			return SolveFailed;
+		}
+		generation = transaction.mesh.generation + 1;
+		generationMesh.reset();
+	}
 	if ( start->xPointLocated )
 	{
 		xPointSeedR = start->xPointR;
@@ -2176,8 +2384,10 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		return ConfigurationError;
 	}
 	sessionHold = input.hold;
-	cacheDonor = transaction.saved.solver.get();
-	if ( solverReusable() )
+	// psi_c and the spare are the held mesh's: an adapt's solver takes
+	// neither.
+	cacheDonor = adapting ? nullptr : transaction.saved.solver.get();
+	if ( !adapting && solverReusable() )
 		reusable = std::move( spareSolver );
 	int const code = solve();
 	if ( code != nextPhase )
@@ -2186,7 +2396,22 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		// the attempt never reached stays the spare.
 		if ( reusable )
 			spareSolver = std::move( reusable );
+		if ( adapting )
+			adaptFailure = "its solve failed (exit code " + std::to_string( code ) + ")";
 		return code;
+	}
+	/*
+	 * AN ADAPT THAT DOES NOT REACH THE TARGET IS A FAILED ONE, undone with
+	 * the rest: the loop ran out of cycles, or marked nothing, above it.
+	 */
+	if ( adapting && ( history.empty() || !( history.back().eta >= 0.0 )
+	                   || history.back().eta > adapt.targetError ) )
+	{
+		char line[ 160 ];
+		std::snprintf( line, sizeof line, "eta = %.4e after %zu cycles, above TargetError = %.4e",
+		               history.empty() ? -1.0 : history.back().eta, history.size(), adapt.targetError );
+		adaptFailure = line;
+		return SolveFailed;
 	}
 
 	// THE BAND IS A FUNCTION OF THE STATE AND THE DECISIONS: a resolve that
@@ -2194,7 +2419,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	// psi_inner, psi_boundary, gauge crossings and exterior -- keeps the band
 	// it had, and so serves the same open field lines to the bit. Any other
 	// resolve starts without one.
-	if ( transaction.saved.solvedBand && transaction.saved.solver
+	if ( !adapting && transaction.saved.solvedBand && transaction.saved.solver
 	     && solver->newtonIterations() == 0 && transaction.saved.inputDigest == inputDigest )
 	{
 		meq::GradShafranovSolver const &before = *transaction.saved.solver;
@@ -2211,11 +2436,20 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	}
 
 	// The state this resolve replaced: its solver is the next spare, with the
-	// sources it points at.
-	spareSolver = std::move( transaction.saved.solver );
-	spareSources = SpareSources{ transaction.saved.source, transaction.saved.normalised,
-	                             transaction.saved.plasmaSource,
-	                             transaction.saved.toroidalDriven };
+	// sources it points at. An adapt's is the old mesh's, and goes with it,
+	// and so does any spare.
+	if ( adapting )
+	{
+		spareSolver.reset();
+		spareSources = SpareSources{};
+	}
+	else
+	{
+		spareSolver = std::move( transaction.saved.solver );
+		spareSources = SpareSources{ transaction.saved.source, transaction.saved.normalised,
+		                             transaction.saved.plasmaSource,
+		                             transaction.saved.toroidalDriven };
+	}
 	reusable.reset();
 	/*
 	 * A HOLD IS ITS SNAPSHOT: the state, the labels and the gauge's knots
@@ -2369,6 +2603,11 @@ int meq::Run::resolve( SessionInput const &given,
 	if ( warm && warm->session != impl->sessionId )
 		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is another run's; "
 		                             "its state is numbered by that run's mesh" );
+	if ( warm && warm->generation != impl->generation )
+		throw std::invalid_argument( "meq::Run::resolve(): that snapshot is of mesh generation "
+		                             + std::to_string( warm->generation ) + " and this run holds generation "
+		                             + std::to_string( impl->generation ) + " (adapt()): its state is "
+		                             "numbered by the older mesh" );
 	std::string contentRefusal;
 	SessionInput const input = bandContent( given, contentRefusal );
 	if ( !contentRefusal.empty() )
@@ -2388,6 +2627,33 @@ int meq::Run::resolve( SessionInput const &given,
 	if ( code == Solved )
 		stage = Stage::Solved;
 	return code;
+}
+
+meq::Run::AdaptReport meq::Run::adapt()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::adapt(): there is no solved state to adapt from; "
+		                        "prepare() and solve() first" );
+	std::string const refusal = impl->adaptRefusal();
+	if ( !refusal.empty() )
+	{
+		std::fprintf( stderr, "MEQ: this run cannot adapt in a session: %s.\n"
+		                      "     Its solved state is unchanged.\n", refusal.c_str() );
+		AdaptReport report;
+		report.outcome = AdaptReport::Outcome::Refused;
+		report.reason = refusal;
+		report.generation = impl->generation;
+		return report;
+	}
+	AdaptReport const report = impl->adaptSession();
+	if ( report.outcome == AdaptReport::Outcome::Adapted )
+		stage = Stage::Solved;
+	return report;
+}
+
+std::uint64_t meq::Run::generation() const
+{
+	return impl->generation;
 }
 
 meq::FluxFamilyOptions meq::Run::Impl::outputFamilyOptions() const
@@ -5801,6 +6067,173 @@ int meq::Run::Impl::setUp()
 	return nextPhase;
 }
 
+
+/*
+ * ETA ON A SOLVED STATE, AS A CYCLE OF THE ADAPTIVE LOOP READS IT, and as an
+ * adapt reads the state a session holds before deciding whether to move the
+ * mesh (Run::adapt()): one function, so the two cannot read different
+ * estimates of one state.
+ */
+meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovSolver &solved )
+{
+	solved.postProcess();
+	meq::ResidualEstimator estimator( solved, *source );
+
+	/*
+	 * ON THE EXTENSION PATH eta_5 HAS TO LEAVE Gamma_h OUT, AND THE DRIVER
+	 * SAYS SO RATHER THAN LEAVING THE USER TO FIND OUT.
+	 *
+	 * On such a face psihat_h is not the condition that was imposed: phi_h
+	 * is, and the trace dofs there are pinned to zero because nothing
+	 * references them. So eta_5 compares the potential against zero and the
+	 * difference is O( dist( Gamma_h, Gamma ) ) = O( h ), not O( h^(k+2) ).
+	 * Unmitigated that gives eta = 4.09e-1 where eta_1 = 2.12e-3, converging at
+	 * about 0.5 -- the loop would run, produce plausible pictures and refine
+	 * the WRONG ELEMENTS, which is the quietest possible way for this to fail.
+	 *
+	 * THAT WAS AN OMISSION AND IT IS NOW A REPAIR, so the paragraph above is
+	 * history rather than current behaviour. eta_5 is rebuilt on the datum
+	 * actually imposed -- GradShafranovSolver::transferredDatum(), which is
+	 * mfem::TransferredDatumCoefficient -- so those faces are IN, compared
+	 * against phi_h instead of against a zero standing in for it. Measured on
+	 * the extension benchmark at k = 2, eta_5 drops from 4.07e-1 to 9.6e-5 on
+	 * the coarsest mesh and converges at 2.78 rather than 0.40, and eta keeps
+	 * its rate. theTransferredDatumRestoresEtaFive has the table.
+	 *
+	 * IT IS REBUILT EVERY CYCLE ON PURPOSE. The datum is a lifting of the
+	 * SOLVED FLUX along the transfer paths, so it goes stale the moment the
+	 * solver is solved again -- and in this loop it is, on a new mesh with a
+	 * new path family. Hoisting it out of the loop would compare psi* against
+	 * the previous cycle's boundary condition, which is exactly the class of
+	 * quiet error this whole block is about.
+	 */
+	std::unique_ptr<mfem::Coefficient> datum;
+	if ( gammaHMarker )
+	{
+		/*
+		 * THE DATUM ON THE TRUE GAMMA, AND ON THE COUPLED PATH IT IS NOT
+		 * ZERO. transferredDatum()'s default `g` is the zero function, which
+		 * is right for every fixed-boundary case in this tree -- Gamma
+		 * carries psi = 0 there -- and WRONG the moment [boundary.exterior]
+		 * is present, where Gamma carries the Gegenbauer trace
+		 * `sum a_n C_n` that setExteriorDatum() deposits as a load.
+		 *
+		 * LEFT AT ZERO, eta_5 COMPARES psi* AGAINST A CONDITION NOBODY
+		 * IMPOSED, and the term does not merely become inaccurate -- it
+		 * DIVERGES. eta_5^2 carries an h_e^-1 weight, so an O(1) per-face
+		 * mismatch contributes one copy of its square per face and eta_5
+		 * grows as sqrt( faces ): measured under near-uniform refinement,
+		 * 2.864e-01, 4.262e-01, 6.151e-01, 8.787e-01 over 71, 142, 282, 570
+		 * faces, a ratio settling on 1.429 against sqrt( 2 ) = 1.414. Passing
+		 * the datum takes eta_5 from 2.864e-01 to 1.554e-04 -- a factor of
+		 * 1844 -- and eta from RISING ( 3.100e-01 -> 5.519e-01 ) to falling
+		 * ( 1.186e-01 -> 7.530e-02 ) over the same three cycles.
+		 *
+		 * AND IT WAS CORRUPTING THE MARKING, NOT ONLY THE NUMBER. The loop
+		 * spent its budget crowding Gamma_h against an indicator measuring
+		 * nothing: 33 and 68 elements marked against 13 and 29 once repaired.
+		 * That is the "refines the wrong elements" failure Estimator.hpp
+		 * warns about, in production.
+		 *
+		 * Rebuilt every cycle for the reason above: `a` moves with the
+		 * Newton, so a hoisted lambda would carry the previous cycle's trace.
+		 *
+		 * AND UNDER [conductors] THE DATUM IS THE REMAINDER'S, `sum a_n C_n
+		 * - psi_c`, BECAUSE THAT IS WHAT THE LOAD CARRIES. The modal sum is
+		 * the PHYSICAL flux on Gamma, and prepare() transfers it less psi_c
+		 * since the solved field is psi_p (CS-3's Dirichlet half). Left
+		 * physical, eta_5 compares psi*_p against a trace the solve never
+		 * imposed, off by psi_c on Gamma, and it is the divergence above
+		 * again: on examples/mirror-rotating.toml with three adaptive
+		 * cycles, eta_5 read 2.68, 3.58, 4.49 against eta_1's 1.48e-02, so
+		 * eta ROSE, the marking chased eta_5's faces, and eta_1 to eta_4
+		 * did not move in the fifth digit. Shifted, eta_5 is 2.0e-05.
+		 * RotatingMirrorAdaptive is the regression, MEASUREMENTS.md
+		 * M-279. conductorPsi() is EXACTLY ZERO without a split, so every
+		 * other run builds the datum it always built.
+		 */
+		if ( exterior )
+		{
+			meq::ExteriorDtN const *dtn = exterior.get();
+			std::vector<double> const *a = &solved.exteriorCoefficients();
+			meq::GradShafranovSolver const *state = &solved;
+			datum = solved.transferredDatum(
+				[ dtn, a, state ]( mfem::Vector const &x )
+			{
+				double total = 0.0;
+				for ( std::size_t m = 0; m < a->size(); ++m )
+					total += ( *a )[ m ]*dtn->basis(
+						meq::ExteriorDtN::firstMode() + static_cast<int>( m ),
+						x( 0 ), x( 1 ) );
+				return total - state->conductorPsi( x( 0 ), x( 1 ) );
+			} );
+		}
+		else
+		{
+			datum = solved.transferredDatum();
+		}
+		estimator.setTransferredBoundary( *gammaHMarker, datum.get() );
+	}
+	if ( exterior )
+		estimator.setExteriorCoupling( exterior.get() );
+
+	StateEstimate out;
+	out.local = estimator.GetLocalErrors();
+	out.eta = estimator.GetTotalError();
+	if ( exterior )
+	{
+		out.boundary = estimator.localSquares( meq::ResidualEstimator::Term::Transmission );
+		for ( int e = 0; e < out.boundary.Size(); ++e )
+			out.boundary( e ) = std::sqrt( out.boundary( e ) );
+	}
+	return out;
+}
+
+
+/*
+ * A SOLVED ANSWER COPIED OUT ONTO ITS OWN MESH, the warm start of the next
+ * solve on another mesh: the adaptive loop's next cycle, and an adapt's
+ * first cycle on the opening mesh (Run::adapt()). A deep copy, since the
+ * mesh it was solved on may be refined in place or released.
+ *
+ * Reset in dependency order. previousSpace holds raw pointers to the mesh
+ * and the collection, so replacing either first would leave it pointing at
+ * freed memory even though nothing reads it in between.
+ */
+void meq::Run::Impl::keepPreviousAnswer( meq::GradShafranovSolver const &solved, mfem::Mesh const &mesh,
+                                         bool withFlux, double searchLength, int gammaH )
+{
+	previousPath.reset();
+	previousFlux.reset();
+	previousFluxSpace.reset();
+	previousPotential.reset();
+	previousSpace.reset();
+	previousMesh.reset();
+	previousCollection.reset( mfem::FiniteElementCollection::New(
+		solved.potential().FESpace()->FEColl()->Name() ) );
+	previousMesh = std::make_unique<mfem::Mesh>( mesh );
+	previousSpace = std::make_unique<mfem::FiniteElementSpace>(
+		previousMesh.get(), previousCollection.get() );
+	previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
+	*previousPotential = solved.potential();
+	// q_h too, on the curved path, where the refined mesh has nodes in the
+	// band this one leaves to Gamma: the warm start continues psi across
+	// it with the flux, as the extension carries the datum.
+	if ( withFlux )
+	{
+		mfem::GridFunction const &flux = solved.flux();
+		previousFluxCollection.reset( mfem::FiniteElementCollection::New(
+			flux.FESpace()->FEColl()->Name() ) );
+		previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
+			previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
+			flux.FESpace()->GetOrdering() );
+		previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
+		*previousFlux = flux;
+		previousSearchLength = searchLength;
+		previousGammaH = gammaH;
+	}
+}
+
 int meq::Run::Impl::solve()
 {
 	// ---- solve, and refine if that is what was asked for ----------------
@@ -5818,7 +6251,10 @@ int meq::Run::Impl::solve()
 	// estimator never saw. The field is the better one either way, and a series
 	// whose last frame disagreed with the answer for no stated reason would be
 	// a small trap of its own.
-	if ( adapt.enabled && wantVtk )
+	//
+	// THE RUN'S OWN LOOP'S, the first solve's: a resolve solves once and an
+	// adapt's cycles are a session's, whose frames the run does not keep.
+	if ( adapt.enabled && wantVtk && remesh && !adaptWarm )
 		series = std::make_unique<meq::VtuSeries>(
 			config->getOutput().directory + "/" + config->getOutput().prefix,
 			config->getDiscretisation().polynomialDegree + 1 );
@@ -5908,8 +6344,11 @@ int meq::Run::Impl::solve()
 	for ( int cycle = 0; cycle < maxCycles; ++cycle )
 	{
 		// The curved adaptive path rebuilds D_h's dependants every cycle. The
-		// other two set these once, in the setup block above.
-		if ( domain )
+		// other two set these once, in the setup block above. A RESOLVE KEEPS
+		// THE PATHS IT FOUND: its mesh is the one they were built on, and the
+		// held solver and the spare are built on them, so a rebuild would
+		// leave both pointing at freed paths.
+		if ( domain && ( remesh || !path ) )
 		{
 			solveMesh = &domain->computational();
 			// TWELVE times the LARGEST element, not the mesh parameter. On a
@@ -5959,7 +6398,7 @@ int meq::Run::Impl::solve()
 			// Built here rather than inside the retry so that a configuration
 			// which cannot produce a solver at all stays exit 1. That has nothing
 			// to do with whether Newton converges.
-			solver = makeSolver( *solveMesh, cycle == 0 );
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 		}
 		catch ( std::exception const &error )
 		{
@@ -6586,7 +7025,7 @@ int meq::Run::Impl::solve()
 		{
 			bool const confinedSource = config->getSource().confinesToPlasma();
 
-			picardHome = makeSolver( *solveMesh, cycle == 0, false );
+			picardHome = makeSolver( *solveMesh, cycle == 0 && !adaptWarm, false );
 			picardHome->prepare();
 			picardState =
 				std::make_unique<mfem::GridFunction>( picardHome->potential() );
@@ -6643,7 +7082,7 @@ int meq::Run::Impl::solve()
 				if ( confinedSource )
 					normalised->freezePlasmaEdge( axis, boundary );
 
-				auto step = makeSolver( *solveMesh, cycle == 0, false );
+				auto step = makeSolver( *solveMesh, cycle == 0 && !adaptWarm, false );
 				// THE GLOBALISATION IS LEGAL HERE AND NOWHERE ELSE IN THIS RUN.
 				// solve() refuses anything but None once psi_ax is an unknown;
 				// with the normalisation frozen there is no such unknown, so
@@ -6813,7 +7252,7 @@ int meq::Run::Impl::solve()
 		 */
 		auto runRetryRung = [ & ]()
 		{
-			solver = makeSolver( *solveMesh, cycle == 0 );
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 			solver->setGlobalisation(
 				meq::GradShafranovSolver::Globalisation::BorderedPicardThenNewton );
 			// The last rung: nothing stands behind it, so a crawl runs on.
@@ -7030,7 +7469,7 @@ int meq::Run::Impl::solve()
 			if ( picardSweeps > 0 && normalised )
 			{
 				runPicardPrestage();
-				solver = makeSolver( *solveMesh, cycle == 0 );
+				solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 				if ( picardState )
 					solver->setInitialGuess( *picardState );
 			}
@@ -7249,7 +7688,7 @@ int meq::Run::Impl::solve()
 				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
 				char const *const what = doubly ? "are cut by both of the box's labels"
 				                                : "are cut by one label into more than one arc";
-				if ( adapt.enabled && refusedCutRounds < refusedCutRoundLimit )
+				if ( adapt.enabled && remesh && refusedCutRounds < refusedCutRoundLimit )
 				{
 					++refusedCutRounds;
 					mfem::Array<int> named;
@@ -7287,7 +7726,10 @@ int meq::Run::Impl::solve()
 					"     %s\n"
 					"     %s\n",
 					refused->elements().size(), what, named.c_str(), firstAttempt.what(),
-					adapt.enabled
+					!remesh
+						? "A resolve solves on the mesh the session holds: adapt() refines\n"
+						  "     the mesh, at a safe point."
+					: adapt.enabled
 						? ( doubly ? "They were refined as deep as the cut rule refines, and two labels\n"
 						             "     still meet in them."
 						           : "They were refined as deep as the cut rule refines, and one label\n"
@@ -7374,7 +7816,7 @@ int meq::Run::Impl::solve()
 
 			try
 			{
-				solver = makeSolver( *solveMesh, cycle == 0 );
+				solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
 				solver->setGlobalisation(
 					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
 				solver->solve();
@@ -7420,7 +7862,8 @@ int meq::Run::Impl::solve()
 		Cycle record{ solveMesh->GetNE(), solver->numTraceDofs(), 0, widened,
 		              -1.0, solver->newtonIterations(), globalised, rung };
 
-		if ( !adapt.enabled )
+		// A RESOLVE NEVER REMESHES: it solves once on the mesh the run holds.
+		if ( !adapt.enabled || !remesh )
 		{
 			history.push_back( record );
 			break;
@@ -7449,109 +7892,9 @@ int meq::Run::Impl::solve()
 		 * thePostProcessedPotentialIsCorrectWhereTheJacobianVanishes is what says
 		 * so, and it is what would say if it came back.
 		 */
-		solver->postProcess();
-		meq::ResidualEstimator estimator( *solver, *source );
-
-		/*
-		 * ON THE EXTENSION PATH eta_5 HAS TO LEAVE Gamma_h OUT, AND THE DRIVER
-		 * SAYS SO RATHER THAN LEAVING THE USER TO FIND OUT.
-		 *
-		 * On such a face psihat_h is not the condition that was imposed: phi_h
-		 * is, and the trace dofs there are pinned to zero because nothing
-		 * references them. So eta_5 compares the potential against zero and the
-		 * difference is O( dist( Gamma_h, Gamma ) ) = O( h ), not O( h^(k+2) ).
-		 * Unmitigated that gives eta = 4.09e-1 where eta_1 = 2.12e-3, converging at
-		 * about 0.5 -- the loop would run, produce plausible pictures and refine
-		 * the WRONG ELEMENTS, which is the quietest possible way for this to fail.
-		 *
-		 * THAT WAS AN OMISSION AND IT IS NOW A REPAIR, so the paragraph above is
-		 * history rather than current behaviour. eta_5 is rebuilt on the datum
-		 * actually imposed -- GradShafranovSolver::transferredDatum(), which is
-		 * mfem::TransferredDatumCoefficient -- so those faces are IN, compared
-		 * against phi_h instead of against a zero standing in for it. Measured on
-		 * the extension benchmark at k = 2, eta_5 drops from 4.07e-1 to 9.6e-5 on
-		 * the coarsest mesh and converges at 2.78 rather than 0.40, and eta keeps
-		 * its rate. theTransferredDatumRestoresEtaFive has the table.
-		 *
-		 * IT IS REBUILT EVERY CYCLE ON PURPOSE. The datum is a lifting of the
-		 * SOLVED FLUX along the transfer paths, so it goes stale the moment the
-		 * solver is solved again -- and in this loop it is, on a new mesh with a
-		 * new path family. Hoisting it out of the loop would compare psi* against
-		 * the previous cycle's boundary condition, which is exactly the class of
-		 * quiet error this whole block is about.
-		 */
-		std::unique_ptr<mfem::Coefficient> datum;
-		if ( gammaHMarker )
-		{
-			/*
-			 * THE DATUM ON THE TRUE GAMMA, AND ON THE COUPLED PATH IT IS NOT
-			 * ZERO. transferredDatum()'s default `g` is the zero function, which
-			 * is right for every fixed-boundary case in this tree -- Gamma
-			 * carries psi = 0 there -- and WRONG the moment [boundary.exterior]
-			 * is present, where Gamma carries the Gegenbauer trace
-			 * `sum a_n C_n` that setExteriorDatum() deposits as a load.
-			 *
-			 * LEFT AT ZERO, eta_5 COMPARES psi* AGAINST A CONDITION NOBODY
-			 * IMPOSED, and the term does not merely become inaccurate -- it
-			 * DIVERGES. eta_5^2 carries an h_e^-1 weight, so an O(1) per-face
-			 * mismatch contributes one copy of its square per face and eta_5
-			 * grows as sqrt( faces ): measured under near-uniform refinement,
-			 * 2.864e-01, 4.262e-01, 6.151e-01, 8.787e-01 over 71, 142, 282, 570
-			 * faces, a ratio settling on 1.429 against sqrt( 2 ) = 1.414. Passing
-			 * the datum takes eta_5 from 2.864e-01 to 1.554e-04 -- a factor of
-			 * 1844 -- and eta from RISING ( 3.100e-01 -> 5.519e-01 ) to falling
-			 * ( 1.186e-01 -> 7.530e-02 ) over the same three cycles.
-			 *
-			 * AND IT WAS CORRUPTING THE MARKING, NOT ONLY THE NUMBER. The loop
-			 * spent its budget crowding Gamma_h against an indicator measuring
-			 * nothing: 33 and 68 elements marked against 13 and 29 once repaired.
-			 * That is the "refines the wrong elements" failure Estimator.hpp
-			 * warns about, in production.
-			 *
-			 * Rebuilt every cycle for the reason above: `a` moves with the
-			 * Newton, so a hoisted lambda would carry the previous cycle's trace.
-			 *
-			 * AND UNDER [conductors] THE DATUM IS THE REMAINDER'S, `sum a_n C_n
-			 * - psi_c`, BECAUSE THAT IS WHAT THE LOAD CARRIES. The modal sum is
-			 * the PHYSICAL flux on Gamma, and prepare() transfers it less psi_c
-			 * since the solved field is psi_p (CS-3's Dirichlet half). Left
-			 * physical, eta_5 compares psi*_p against a trace the solve never
-			 * imposed, off by psi_c on Gamma, and it is the divergence above
-			 * again: on examples/mirror-rotating.toml with three adaptive
-			 * cycles, eta_5 read 2.68, 3.58, 4.49 against eta_1's 1.48e-02, so
-			 * eta ROSE, the marking chased eta_5's faces, and eta_1 to eta_4
-			 * did not move in the fifth digit. Shifted, eta_5 is 2.0e-05.
-			 * RotatingMirrorAdaptive is the regression, MEASUREMENTS.md
-			 * M-279. conductorPsi() is EXACTLY ZERO without a split, so every
-			 * other run builds the datum it always built.
-			 */
-			if ( exterior )
-			{
-				meq::ExteriorDtN const *dtn = exterior.get();
-				std::vector<double> const *a = &solver->exteriorCoefficients();
-				meq::GradShafranovSolver const *solved = solver.get();
-				datum = solver->transferredDatum(
-					[ dtn, a, solved ]( mfem::Vector const &x )
-				{
-					double total = 0.0;
-					for ( std::size_t m = 0; m < a->size(); ++m )
-						total += ( *a )[ m ]*dtn->basis(
-							meq::ExteriorDtN::firstMode() + static_cast<int>( m ),
-							x( 0 ), x( 1 ) );
-					return total - solved->conductorPsi( x( 0 ), x( 1 ) );
-				} );
-			}
-			else
-			{
-				datum = solver->transferredDatum();
-			}
-			estimator.setTransferredBoundary( *gammaHMarker, datum.get() );
-		}
-		if ( exterior )
-			estimator.setExteriorCoupling( exterior.get() );
-
-		mfem::Vector const &local = estimator.GetLocalErrors();
-		record.eta = estimator.GetTotalError();
+		StateEstimate const estimate = estimateState( *solver );
+		mfem::Vector const &local = estimate.local;
+		record.eta = estimate.eta;
 
 		mfem::Array<int> marked;
 		bool const lastCycle = cycle + 1 == maxCycles;
@@ -7589,10 +7932,7 @@ int meq::Run::Impl::solve()
 			 */
 			if ( exterior )
 			{
-				mfem::Vector boundary( estimator.localSquares(
-					meq::ResidualEstimator::Term::Transmission ) );
-				for ( int e = 0; e < boundary.Size(); ++e )
-					boundary( e ) = std::sqrt( boundary( e ) );
+				mfem::Vector const &boundary = estimate.boundary;
 
 				mfem::Array<int> boundaryMarked;
 				markElements( adapt.strategy, adapt.theta, boundary, boundaryMarked );
@@ -7630,7 +7970,7 @@ int meq::Run::Impl::solve()
 		// (ER-2). The table needs only the geometry
 		// here -- the frame carries rows, not currents -- so the file's
 		// currents stand in for the solved ones the `.nc` gets.
-		if ( series )
+		if ( series && !adaptWarm )
 		{
 			mfem::GridFunction cycleField( solver->flux().FESpace() );
 			meq::poloidalField( solver->flux(), cycleField );
@@ -7673,40 +8013,9 @@ int meq::Run::Impl::solve()
 		 * IN PLACE, so the coarse mesh ceases to exist a few lines below and a
 		 * borrowed pointer would dangle rather than merely go stale -- hence a
 		 * deep copy of the mesh and not a reference to it.
-		 *
-		 * Reset in dependency order. previousSpace holds raw pointers to the mesh
-		 * and the collection, so replacing either first would leave it pointing
-		 * at freed memory even though nothing reads it in between.
 		 */
-		previousPath.reset();
-		previousFlux.reset();
-		previousFluxSpace.reset();
-		previousPotential.reset();
-		previousSpace.reset();
-		previousMesh.reset();
-		previousCollection.reset( mfem::FiniteElementCollection::New(
-			solver->potential().FESpace()->FEColl()->Name() ) );
-		previousMesh = std::make_unique<mfem::Mesh>( *solveMesh );
-		previousSpace = std::make_unique<mfem::FiniteElementSpace>(
-			previousMesh.get(), previousCollection.get() );
-		previousPotential = std::make_unique<mfem::GridFunction>( previousSpace.get() );
-		*previousPotential = solver->potential();
-		// q_h too, on the curved path, where the refined mesh has nodes in the
-		// band this one leaves to Gamma: the warm start continues psi across
-		// it with the flux, as the extension carries the datum.
-		if ( domain )
-		{
-			mfem::GridFunction const &flux = solver->flux();
-			previousFluxCollection.reset( mfem::FiniteElementCollection::New(
-				flux.FESpace()->FEColl()->Name() ) );
-			previousFluxSpace = std::make_unique<mfem::FiniteElementSpace>(
-				previousMesh.get(), previousFluxCollection.get(), flux.FESpace()->GetVDim(),
-				flux.FESpace()->GetOrdering() );
-			previousFlux = std::make_unique<mfem::GridFunction>( previousFluxSpace.get() );
-			*previousFlux = flux;
-			previousSearchLength = pathSearchLength;
-			previousGammaH = domain->gammaHAttribute();
-		}
+		keepPreviousAnswer( *solver, *solveMesh, domain != nullptr, pathSearchLength,
+		                    domain ? domain->gammaHAttribute() : 0 );
 
 		// EVERYTHING BUILT ON THIS MESH DIES FIRST. See the declarations above.
 		solver.reset();

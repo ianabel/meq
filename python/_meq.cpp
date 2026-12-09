@@ -542,6 +542,22 @@ namespace
 				run->releaseSpareSolver();
 			}
 
+			/// Run::adapt(), a refusal as meq.ConfigError: a failed adapt is
+			/// not raised, since the session continues on the mesh it held.
+			meq::Run::AdaptReport adapt()
+			{
+				flushPython();
+				meq::Run::AdaptReport const report = run->adapt();
+				if ( report.outcome == meq::Run::AdaptReport::Outcome::Refused )
+					throw ConfigFailure( "meq: this session cannot adapt: " + report.reason );
+				return report;
+			}
+
+			std::uint64_t generation() const
+			{
+				return run->generation();
+			}
+
 			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
 			{
 				try
@@ -1181,6 +1197,9 @@ class Lines(dict):
 		"Equilibrium holds. No later resolve() changes it." )
 		.def_property_readonly( "sequence", []( Snapshot const &s ) { return s.held->sequence; },
 		      "Which of its session's solves it is, from one." )
+		.def_property_readonly( "generation", []( Snapshot const &s ) { return s.held->generation; },
+		      "The mesh generation it was solved on (Session.adapt()): its state is "
+		      "numbered by that mesh, so a session of a later generation refuses it." )
 		.def_property_readonly( "newton_iterations", []( Snapshot const &s ) { return s.held->newtonIterations; } )
 		.def_property_readonly( "psi_inner", []( Snapshot const &s ) -> py::object
 		      {
@@ -1515,6 +1534,39 @@ class Lines(dict):
 		      "snapshot() that very Snapshot. The inputs are the ones it was solved at, "
 		      "as resolve() takes them; others are refused (meq.ConfigError). What "
 		      "apply_response() linearises at, after a resolve elsewhere." )
+		.def( "adapt", []( Session &self )
+		      {
+		          meq::Run::AdaptReport const report = self.adapt();
+		          char const *outcome = "unchanged";
+		          if ( report.outcome == meq::Run::AdaptReport::Outcome::Adapted )
+		              outcome = "adapted";
+		          else if ( report.outcome == meq::Run::AdaptReport::Outcome::Failed )
+		              outcome = "failed";
+		          py::dict out;
+		          out[ "outcome" ] = outcome;
+		          out[ "reason" ] = report.reason;
+		          out[ "estimate_before" ] = report.estimateBefore;
+		          out[ "estimate_after" ] = report.estimateAfter;
+		          out[ "target" ] = report.target;
+		          out[ "cycles" ] = report.cycles;
+		          out[ "elements_before" ] = report.elementsBefore;
+		          out[ "elements_after" ] = report.elementsAfter;
+		          out[ "generation" ] = report.generation;
+		          return out;
+		      },
+		      "Adapt the mesh at a safe point (ADAPTIVE-SESSION-PLAN.md section 2): "
+		      "the held state's estimate against the target first, and at or below it "
+		      "nothing moves ('unchanged'); above it the [adaptivity] loop runs again "
+		      "from the opening mesh, warm from the held answer, to the target, at the "
+		      "same inputs ('adapted', the next mesh generation). An adapt that fails "
+		      "leaves the session as it was ('failed', with its reason). A dict: "
+		      "outcome, reason, estimate_before, estimate_after, target, cycles, "
+		      "elements_before, elements_after, generation. Raises meq.ConfigError "
+		      "where the session cannot adapt (no [adaptivity], the fitted path). "
+		      "A Snapshot of an older generation is refused by resolve() and hold()." )
+		.def_property_readonly( "generation", &Session::generation,
+		      "The mesh generation the session holds: 0 for its first mesh, one more "
+		      "for each adapt that changed it." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "
 		      "fresh one; the answer is the same either way." )

@@ -291,3 +291,33 @@ cannot demonstrate it. For a genuinely nonlinear source it cuts the total Newton
 work substantially while leaving the answer unmoved, and the test suite asserts
 both halves of that. See :ref:`running-warm-start` for the trap that comes with
 it.
+
+Adapting inside a session
+-------------------------
+
+A session (``meq.Session`` in Python, ``meq::Run::resolve()`` in C++) solves
+again in memory as a transport code changes its tables. **A resolve never
+remeshes**: with ``[adaptivity]`` it solves once, on the mesh the session
+holds. The mesh moves only when the caller asks, at a point where no answer
+computed before the call is still in use — ``meq.Session.adapt()``
+(``meq::Run::adapt()``):
+
+* it estimates :math:`\eta` on the state the session holds, and at or below
+  ``TargetError`` returns ``"unchanged"``: nothing is solved and nothing moves;
+* above it, the adaptive loop runs again **from the opening mesh**, its first
+  cycle warm from the held answer, at the same tables, and returns
+  ``"adapted"``: the same equilibrium on a new mesh, in the next **mesh
+  generation**. Rebuilding from the opening mesh makes the mesh a function of
+  the state alone, and refinement left behind by a moving feature does not
+  accumulate;
+* an adapt that fails — a solve that does not converge, or a loop that does
+  not reach ``TargetError`` within ``MaxIterations`` — leaves the session
+  exactly as it was and returns ``"failed"`` with its reason.
+
+A snapshot belongs to one generation: its state is numbered by that mesh, so
+``resolve(warm=...)`` and ``hold()`` refuse a snapshot of an older one. The
+open field lines a mirror session serves keep their meaning across
+generations, being at the session's frozen decisions. ``adapt()`` needs
+``[adaptivity]`` and the curved path (``[boundary.shape]`` or
+``[boundary.exterior]``), whose background mesh is never refined; on the
+fitted path it is refused.
