@@ -74,6 +74,26 @@ so it is aligned to: the box is fragmented in, its pieces keep the vacuum
 attribute, and uniform refinement keeps its edges on element faces.
 
 
+`--label-lines` GRADES TOWARD A MIRROR'S LABEL LINES, AND MESHES NOTHING TO THEM
+-------------------------------------------------------------------------------
+
+A mirror's F jumps across its two label lines, psi_N = 0 and 1, wherever the
+profiles do not vanish there, so psi is C1 across them and its second
+derivatives jump: q_h in an element a label cuts carries an O( h_K ) error
+that no k removes (MEASUREMENTS.md M-636).  The lines are SOLVED, not
+prescribed -- they move with beta -- so unlike the coils, the limiter and the
+box's ends they are graded toward and never fragmented in.  `--label-lines`
+names a file of polylines, `R z` a row and a blank line between lines (a run's
+`_surfaces.nc`, `psi_n` 0 and 1, is what tools/adaptive-session/reference.py
+writes there); the polylines are sampled at a quarter of the smaller of
+`--label-size` and `--label-width` into gmsh points carrying no physical group,
+so they are neither meshed into the surfaces nor written, and a `Distance`
+field over them feeds a `Threshold`: `--label-size` within `--label-width` of a
+line, growing by `--label-growth` per metre beyond it to the size the box
+fields give, and joined to them by their `Min`.  It is MIRROR-BAND-PLAN.md
+MB-2's option A, the instrument ADAPTIVE-SESSION-PLAN.md AS-0 builds its
+reference on.
+
 THE BOUNDARY GROUPS ARE THE OUTER BOUNDARY AND NOTHING ELSE, AND THE FIRST
 VERSION OF THIS FILE GOT THAT WRONG IN A WAY NOTHING WOULD HAVE REPORTED
 -------------------------------------------------------------------------
@@ -588,7 +608,8 @@ def _reflect_msh(path, attributes, tolerance):
 def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
           coil_size=None, transition=None, limiter=None, vessel=None,
           symmetric=False, partner=None, align_plasma=False,
-          align_coils=None, throat_polygons=None):
+          align_coils=None, throat_polygons=None, label_lines=None,
+          label_size=None, label_width=None, label_growth=None):
     """A half-disc of radius `rho` about the origin, R >= 0, with `coils` a list
     of (Rmin, zmin, width, height) rectangles fragmented into it.
 
@@ -657,6 +678,11 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     vacuum field through the throat, so the field crosses the ends as nearly
     normally as straight faces allow.  The ends are interior edges: no 1-D
     group, for the module docstring's reason.
+
+    `label_lines` is a list of polylines, each a list of (R, z), graded
+    toward to `label_size` within `label_width`, the size then growing by
+    `label_growth` per unit distance: the module docstring's `--label-lines`.
+    They are size-field input only and add nothing to the written mesh.
 
     Returns a dict of counts, which `main` prints and `--check` re-derives from
     the written file rather than trusting.
@@ -898,7 +924,8 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
 
         # ---- the size field ----
         _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
-                            transition)
+                            transition, label_lines, label_size, label_width,
+                            label_growth)
 
         gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
         gmsh.model.mesh.generate(2)
@@ -945,8 +972,22 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
         gmsh.finalize()
 
 
+def _label_points(lines, spacing):
+    """Every polyline in `lines` sampled at no more than `spacing` along it,
+    its own vertices included: the Distance field's points."""
+    points = []
+    for line in lines:
+        for (R0, z0), (R1, z1) in zip(line, line[1:]):
+            n = max(1, int(math.ceil(math.hypot(R1 - R0, z1 - z0) / spacing)))
+            points.extend((R0 + (R1 - R0) * i / n, z0 + (z1 - z0) * i / n)
+                          for i in range(n))
+        points.append(line[-1])
+    return points
+
+
 def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
-                        transition):
+                        transition, label_lines=None, label_size=None,
+                        label_width=None, label_growth=None):
     """A background size, refined inside the plasma box and inside the coils.
 
     THIS IS THE COARSE-DISC-AND-REFINED-PLASMA SHAPE, and it is what makes the
@@ -978,6 +1019,31 @@ def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
     if coil_size is not None:
         for (R, z, w, h) in coils:
             box_field(R, z, w, h, inside=coil_size)
+
+    if label_lines:
+        # The points carry no physical group, so neither they nor their mesh
+        # nodes are written: the file is the mesh of the surfaces alone.
+        spacing = 0.25 * min(label_size, label_width)
+        tags = [gmsh.model.occ.addPoint(R, z, 0.0)
+                for (R, z) in _label_points(label_lines, spacing)]
+        gmsh.model.occ.synchronize()
+        distance = gmsh.model.mesh.field.add("Distance")
+        gmsh.model.mesh.field.setNumbers(distance, "PointsList", tags)
+        # The size the label strip grades out to: the plasma box's where there
+        # is one, since the lines lie inside it, and the background's else.
+        outer = plasma_size if plasma_size is not None else size
+        threshold = gmsh.model.mesh.field.add("Threshold")
+        gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
+        gmsh.model.mesh.field.setNumber(threshold, "SizeMin", label_size)
+        gmsh.model.mesh.field.setNumber(threshold, "SizeMax", outer)
+        gmsh.model.mesh.field.setNumber(threshold, "DistMin", label_width)
+        gmsh.model.mesh.field.setNumber(
+            threshold, "DistMax",
+            label_width + max(outer - label_size, 0.0) / label_growth)
+        # Beyond DistMax the threshold imposes nothing, so the disc outside
+        # the plasma box keeps the background size.
+        gmsh.model.mesh.field.setNumber(threshold, "StopAtDistMax", 1)
+        fields.append(threshold)
 
     if not fields:
         # No refinement asked for: a plain uniform mesh, and the field machinery
@@ -1333,6 +1399,22 @@ def main():
                         "it is the same argument as aligning to a conductor -- "
                         "and it is what lets the contact be FOUND on the curve "
                         "rather than prescribed as a point")
+    p.add_argument("--label-lines", metavar="FILE", default=None,
+                   help="polylines to grade toward, `R z` a row and a blank "
+                        "line between lines: a mirror's label lines, across "
+                        "which F jumps. Size-field input only; nothing is "
+                        "meshed to them (the module docstring)")
+    p.add_argument("--label-size", type=float, default=None,
+                   help="element size within --label-width of a label line; "
+                        "required with --label-lines")
+    p.add_argument("--label-width", type=float, default=None,
+                   help="distance from a label line within which elements "
+                        "take --label-size; defaults to --label-size, the "
+                        "elements a line cuts and their neighbours")
+    p.add_argument("--label-growth", type=float, default=0.3,
+                   help="the size's growth per unit distance beyond "
+                        "--label-width, up to the --plasma-size or --size "
+                        "around it: the mesher's grading rate")
     p.add_argument("--transition", type=float, default=None,
                    help="width of the graded transition out of a refined "
                         "region, metres; defaults to four background sizes")
@@ -1591,10 +1673,43 @@ def main():
                   % (len(coils), sum(1 for i, j in enumerate(partner)
                                      if i == j), worst))
 
+    label_lines = None
+    if a.label_lines is not None:
+        if a.label_size is None or a.label_size <= 0.0:
+            p.error("--label-lines needs a positive --label-size")
+        if a.label_width is None:
+            a.label_width = a.label_size
+        if a.label_width <= 0.0 or a.label_growth <= 0.0:
+            p.error("--label-width and --label-growth must be positive; got "
+                    "%g and %g" % (a.label_width, a.label_growth))
+        if a.symmetric:
+            p.error("--label-lines beside --symmetric is not built: the lines "
+                    "are solved, and nothing makes them their own reflection")
+        label_lines, line = [], []
+        for row in open(a.label_lines):
+            words = row.split()
+            if row.lstrip().startswith("#"):
+                continue
+            if not words:
+                if line:
+                    label_lines.append(line)
+                line = []
+                continue
+            line.append((float(words[0]), float(words[1])))
+        if line:
+            label_lines.append(line)
+        if not label_lines or any(len(one) < 2 for one in label_lines):
+            p.error("--label-lines %s holds no polyline of two or more points"
+                    % a.label_lines)
+    elif a.label_size is not None or a.label_width is not None:
+        p.error("--label-size and --label-width grade toward --label-lines, "
+                "and none were given")
+
     transition = a.transition if a.transition is not None else 4.0 * a.size
     rep = build(a.rho, coils, a.size, a.out, a.order, a.plasma, a.plasma_size,
                 a.coil_size, transition, a.limiter, vessel, a.symmetric,
-                partner, a.align_plasma, align_coils, throat_polygons)
+                partner, a.align_plasma, align_coils, throat_polygons,
+                label_lines, a.label_size, a.label_width, a.label_growth)
     print("  %s: %d elements, %d nodes, %d surfaces (%d coil, %d limiter, "
           "%d outside the vessel), %d arc curves, %d axis curves"
           % (a.out, rep["elements"], rep["nodes"], rep["surfaces"],
