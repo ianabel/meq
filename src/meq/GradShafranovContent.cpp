@@ -13,6 +13,7 @@
  */
 
 #include "GradShafranov.hpp"
+#include "Accuracy.hpp"
 #include "ConductorField.hpp"
 
 #include "PointLocator.hpp"
@@ -377,6 +378,141 @@ namespace meq
 		}
 	}
 
+	namespace
+	{
+		/// The highest degree psi_c's interpolant for the moments climbs to.
+		constexpr int momentConductorDegreeCap = 12;
+	}
+
+	mfem::FiniteElement const &GradShafranovSolver::momentConductorElement( int degree,
+	                                                                        mfem::Geometry::Type geometry ) const
+	{
+		std::size_t const at = static_cast<std::size_t>( degree );
+		if ( at >= momentConductor.collections.size() || !momentConductor.collections[ at ] )
+			throw std::logic_error( "meq::GradShafranovSolver: the moments' conductor interpolant of degree "
+			                        + std::to_string( degree ) + " was not made" );
+		return *momentConductor.collections[ at ]->FiniteElementForGeometry( geometry );
+	}
+
+	/*
+	 * psi_c's INTERPOLANT FOR THE MOMENTS (MomentConductorCache). Each plasma
+	 * element takes the nodal interpolant of psi_c of the lowest degree d
+	 * from k up whose largest error, read at the reference element's lattice
+	 * of degree d + 3 against the filaments' own psi_c, is at most @a
+	 * tolerance; past momentConductorDegreeCap the element is read exactly.
+	 * The conductor currents do not move within a forward solve (the
+	 * source's own cache rests on the same, SourceIntegrator::
+	 * buildConductorCache()), so it is made once a mesh and conductor field,
+	 * and an element is redone only when a call asks less error than it
+	 * holds. Threaded over elements, each writing its own slot.
+	 */
+	void GradShafranovSolver::refreshMomentConductor( double tolerance ) const
+	{
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const elements = mesh.GetNE();
+		MomentConductorCache &cache = momentConductor;
+		if ( cache.sequence != mesh.GetSequence() || cache.elements != elements || cache.field != conductorFieldSet )
+		{
+			cache.sequence = mesh.GetSequence();
+			cache.elements = elements;
+			cache.field = conductorFieldSet;
+			cache.degree.assign( static_cast<std::size_t>( elements ), -1 );
+			cache.error.assign( static_cast<std::size_t>( elements ), std::numeric_limits<double>::infinity() );
+			cache.coefficients.assign( static_cast<std::size_t>( elements ), {} );
+		}
+		if ( cache.collections.size() <= static_cast<std::size_t>( momentConductorDegreeCap ) )
+		{
+			cache.collections.resize( static_cast<std::size_t>( momentConductorDegreeCap ) + 1 );
+			for ( int d = 1; d <= momentConductorDegreeCap; ++d )
+				cache.collections[ static_cast<std::size_t>( d ) ] = std::make_unique<mfem::L2_FECollection>( d, 2 );
+		}
+		int const lowest = std::max( 1, potentialFes->GetMaxElementOrder() );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elements; ++e )
+		{
+			try
+			{
+				std::size_t const at = static_cast<std::size_t>( e );
+				if ( !elementInPlasma( e ) || cache.error[ at ] <= tolerance )
+					continue;
+				thread_local mfem::IsoparametricTransformation scratch;
+				mesh.GetElementTransformation( e, &scratch );
+				mfem::Geometry::Type const geometry = mesh.GetElementGeometry( e );
+				bool const triangle = geometry == mfem::Geometry::TRIANGLE;
+				mfem::Vector point, shape;
+				auto exactAt = [ & ]( mfem::IntegrationPoint const &ip )
+				{
+					scratch.SetIntPoint( &ip );
+					scratch.Transform( ip, point );
+					return conductorFieldSet->psi( point( 0 ), point( 1 ) );
+				};
+				int chosen = -1;
+				double reached = std::numeric_limits<double>::infinity();
+				std::vector<double> coefficients;
+				for ( int d = std::max( lowest, cache.degree[ at ] + 1 ); d <= momentConductorDegreeCap; ++d )
+				{
+					mfem::FiniteElement const &fe = momentConductorElement( d, geometry );
+					mfem::IntegrationRule const &nodes = fe.GetNodes();
+					coefficients.resize( static_cast<std::size_t>( nodes.GetNPoints() ) );
+					for ( int i = 0; i < nodes.GetNPoints(); ++i )
+						coefficients[ static_cast<std::size_t>( i ) ] = exactAt( nodes.IntPoint( i ) );
+					shape.SetSize( fe.GetDof() );
+					int const n = d + 3;
+					double worst = 0.0;
+					for ( int i = 0; i <= n; ++i )
+						for ( int j = 0; j <= n; ++j )
+						{
+							if ( triangle && i + j > n )
+								continue;
+							mfem::IntegrationPoint ip;
+							ip.Set2( double( i )/n, double( j )/n );
+							fe.CalcShape( ip, shape );
+							double value = 0.0;
+							for ( int k = 0; k < fe.GetDof(); ++k )
+								value += shape( k )*coefficients[ static_cast<std::size_t>( k ) ];
+							worst = std::max( worst, std::abs( value - exactAt( ip ) ) );
+						}
+					chosen = d;
+					reached = worst;
+					if ( worst <= tolerance )
+						break;
+				}
+				if ( reached > tolerance )
+				{
+					// No degree up to the cap meets it: read exactly.
+					cache.degree[ at ] = momentConductorDegreeCap;
+					cache.error[ at ] = 0.0;
+					cache.coefficients[ at ].clear();
+					continue;
+				}
+				cache.degree[ at ] = chosen;
+				cache.error[ at ] = reached;
+				cache.coefficients[ at ] = std::move( coefficients );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqMomentConductor ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+	}
+
+	GradShafranovSolver::MomentRule GradShafranovSolver::derivedMomentRule( double target )
+	{
+		MomentRule rule;
+		rule.order = contentMomentOrderFor( target );
+		rule.interfaceOrder = contentMomentInterfaceOrderFor( target );
+		rule.bisect = true;
+		rule.strips = 1;
+		return rule;
+	}
+
 	/*
 	 * THE MOMENTS' POINTS: every plasma element, the labels' cut elements
 	 * included, each point gated by the support as the fixed rule gates.
@@ -391,23 +527,29 @@ namespace meq
 	 * coarse elements, read whole, miss the moments by 1e-2. And the label
 	 * lines' contents are the fit's end values, read through q ~ Psi^2, so
 	 * a misplaced knot costs them far more than the lines inside. So each
-	 * element (a quadrilateral as its two triangles) is split four ways, and
-	 * again, until each part's Psi range -- read on the part's lattice of
-	 * one degree above Psi_h's, its corners among it -- holds at most one
-	 * knot of the fit (the labels among them):
-	 *   - a part with none takes the moments' base rule
-	 *     (contentMomentRuleOrder()) whole;
+	 * element (a quadrilateral as its two triangles) is cut until each part's
+	 * Psi range -- read on the part's lattice of one degree above Psi_h's,
+	 * its corners among it -- holds at most one knot of the fit (the labels
+	 * among them). By default (derivedMomentRule(), MEASUREMENTS.md M-664)
+	 * it is cut in STRIPS, by lines of its corners' linear interpolant of
+	 * Psi placed midway between consecutive knots, so that the parts follow
+	 * the level lines across the element, about one an ( element, knot ),
+	 * and a strip still holding two is halved through the midpoint of its
+	 * edge with the greatest change in Psi; a given MomentRule may instead
+	 * split four ways (the quadtree) or bisect alone. Then:
+	 *   - a part with no knot takes the moments' base rule whole, of order
+	 *     contentMomentOrderFor( [accuracy] Target );
 	 *   - a part with one takes meq::CutRule's inside and outside rules on
 	 *     Psi_h's polynomial less that knot, which tile the part and read
 	 *     each side's smooth piece at the base rule's order. The interface
-	 *     element is the chord through the level set's own crossings, which
-	 *     the cut rule refines by its own guards: a chord off the level set
-	 *     by d costs the jump times d^3 along it.
+	 *     element is of order contentMomentInterfaceOrderFor( Target ), 2 at
+	 *     least: the chord, m = 1, misses by 1.6e-5 at any base order, which
+	 *     is what the strips of CLAUDE_DECLINED.md's entry failed on.
 	 * A part wholly outside the band is dropped. On a mesh fine against the
-	 * knots no element is split. The splitting stops by itself where the
-	 * knots part, and is bounded at the depth that halves the band's width
-	 * to the fit's narrowest interval, plus two; a part there with two knots
-	 * takes the base rule.
+	 * knots no element is cut. The cutting stops by itself where the knots
+	 * part, and is bounded at the depth that halves the band's width to the
+	 * fit's narrowest interval, plus two (twice that when bisecting); a part
+	 * there with two knots takes the base rule.
 	 *
 	 * THE CUT PARTS MOVE WITH THE STATE. A cut part's chord, and so its
 	 * points and weights, follow Psi_h's polynomial on the part and the
@@ -430,16 +572,21 @@ namespace meq
 	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 	                                        MomentMotion *motion, MomentRule const *rule ) const
 	{
-		MomentRule choice = rule ? *rule : MomentRule{};
+		// The rule [accuracy] Target asks (contentMomentOrderFor(),
+		// contentMomentInterfaceOrderFor()): strips between the knots, each
+		// knot on a curved interface, unless one is given.
+		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
+		MomentRule choice = rule ? *rule : derivedMomentRule( target );
 		// PROBE: MEQ_PROBE_DEFAULT_RULE, the probe's syntax, replaces the
 		// shipped rule where none is given.
 		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given && !rule ) // PROBE
 		{
-			int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0;
-			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf:%d:%d", &choice.order, &choice.knotsPerPart, &cutFlag,
+			int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0, exactFlag = 0;
+			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d", &choice.order, &choice.knotsPerPart, &cutFlag,
 			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance, &bisectFlag,
-			             &stripFlag );
+			             &stripFlag, &exactFlag );
 			choice.strips = stripFlag;
+			choice.exactConductor = exactFlag != 0;
 			choice.cut = cutFlag != 0;
 			choice.jumps = jumpFlag != 0;
 			choice.bisect = bisectFlag != 0;
@@ -460,24 +607,21 @@ namespace meq
 		int const potentialStart = blockOffsets[ 1 ];
 		int const elementTotal = mesh.GetNE();
 		int const degree = potentialFes->GetMaxElementOrder();
-		// Psi_h's degree on a triangle of the element: k, or 2k on a
-		// quadrilateral's half. The base rule integrates q f_m, of degree
-		// contentFitDegree + 4 in Psi, on such a triangle.
-		auto baseOrder = [ & ]( int levelDegree )
-		{
-			return choice.order > 0 ? choice.order : contentMomentRuleOrder( levelDegree, contentFitDegree );
-		};
-		// The cut parts' rule on a level set of that degree: the chord
-		// interface (m = 1, R5 off), its straight pieces at the base rule's
-		// order, meq::cutGaussPoints( order, 1 ) a direction; the guards'
+		// The base rule's order on a part, the rule's or the target's.
+		int const baseOrder = choice.order > 0 ? choice.order : contentMomentOrderFor( target );
+		// The cut parts' rule on a level set of Psi_h's degree on a triangle
+		// of the element (k, or 2k on a quadrilateral's half): an order-m
+		// interface (zero in a given rule: the chord), R5 off unless a
+		// tolerance is given, its pieces at the base rule's order,
+		// meq::cutGaussPoints( order, m ) a direction; the guards' other
 		// tolerances and the depth are CutRuleOptions::defaults()'.
 		auto cutRuleFor = [ & ]( int levelDegree )
 		{
 			CutRuleOptions<double> options = CutRuleOptions<double>::defaults();
-			int const m = choice.jumps && choice.interfaceOrder > 0 ? choice.interfaceOrder : 1;
+			int const m = choice.interfaceOrder > 0 ? std::max( 1, std::min( choice.interfaceOrder, 16 ) ) : 1;
 			options.interfaceOrder = m;
-			options.gaussPoints = cutGaussPoints( baseOrder( levelDegree ), m );
-			options.interfaceTolerance = choice.jumps && choice.interfaceTolerance > 0.0
+			options.gaussPoints = cutGaussPoints( baseOrder, m );
+			options.interfaceTolerance = choice.interfaceTolerance > 0.0
 			                             ? choice.interfaceTolerance : std::numeric_limits<double>::infinity();
 			return CutRule<double>( levelDegree, options );
 		};
@@ -517,6 +661,12 @@ namespace meq
 		// their points, and its deepest part (MEQ_PROBE_PARTS).
 		bool const probeParts = std::getenv( "MEQ_PROBE_PARTS" ) != nullptr; // PROBE
 		std::vector<std::array<long, 6>> partStats( probeParts ? static_cast<std::size_t>( elementTotal ) : 0 ); // PROBE
+		// psi_c by its interpolant (MomentConductorCache), held to a
+		// hundredth of the target in psi_N: one of the moments' errors beside
+		// the rule's own share.
+		bool const interpolateConductor = conductorFieldSet != nullptr && !choice.exactConductor;
+		if ( interpolateConductor )
+			refreshMomentConductor( contentConductorShare*target*std::abs( labels.span() ) );
 
 		MEQ_OMP_ELEMENT_LOOP
 		for ( int e = 0; e < elementTotal; ++e )
@@ -550,7 +700,41 @@ namespace meq
 				int const levelDegree = triangle ? degree : 2*degree;
 				int const sampleDegree = levelDegree + 1;
 				mfem::IntegrationRule const &base = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
-					std::min( contentMomentRuleCap, baseOrder( levelDegree ) + tr.OrderW() ) );
+					std::min( contentMomentRuleCap, baseOrder + tr.OrderW() ) );
+				// psi_c here: the element's interpolant, its value and
+				// reference gradient, or the filaments' own.
+				std::size_t const slot = static_cast<std::size_t>( e );
+				bool const interpolated = interpolateConductor && !momentConductor.coefficients[ slot ].empty();
+				mfem::FiniteElement const *conductorFe = interpolated
+					? &momentConductorElement( momentConductor.degree[ slot ], el.GetGeomType() ) : nullptr;
+				std::vector<double> const *conductorCoefficients = interpolated ? &momentConductor.coefficients[ slot ]
+				                                                                : nullptr;
+				mfem::Vector conductorShape( conductorFe ? conductorFe->GetDof() : 0 );
+				mfem::DenseMatrix conductorDShape( conductorFe ? conductorFe->GetDof() : 0, 2 );
+				auto conductorAt = [ & ]( mfem::IntegrationPoint const &ip, double radius, double z, double *gradient )
+				{
+					if ( !conductorFe )
+					{
+						if ( gradient )
+							gradient[ 0 ] = gradient[ 1 ] = std::numeric_limits<double>::quiet_NaN();
+						return conductorPsi( radius, z );
+					}
+					conductorFe->CalcShape( ip, conductorShape );
+					double value = 0.0;
+					for ( int k = 0; k < conductorShape.Size(); ++k )
+						value += conductorShape( k )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
+					if ( gradient )
+					{
+						conductorFe->CalcDShape( ip, conductorDShape );
+						gradient[ 0 ] = gradient[ 1 ] = 0.0;
+						for ( int k = 0; k < conductorShape.Size(); ++k )
+						{
+							gradient[ 0 ] += conductorDShape( k, 0 )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
+							gradient[ 1 ] += conductorDShape( k, 1 )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
+						}
+					}
+					return value;
+				};
 				auto psiAt = [ & ]( double x, double y )
 				{
 					mfem::IntegrationPoint ip;
@@ -558,7 +742,7 @@ namespace meq
 					el.CalcShape( ip, shape );
 					tr.SetIntPoint( &ip );
 					tr.Transform( ip, point );
-					return shape*elfun + conductorPsi( point( 0 ), point( 1 ) );
+					return shape*elfun + conductorAt( ip, point( 0 ), point( 1 ), nullptr );
 				};
 				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
@@ -616,7 +800,8 @@ namespace meq
 							double const radius = point( 0 ), z = point( 1 );
 							el.CalcShape( ip, shape );
 							el.CalcDShape( ip, dshape );
-							double psi = conductorPsi( radius, z ), psiX = 0.0, psiY = 0.0;
+							double conductorGradient[ 2 ];
+							double psi = conductorAt( ip, radius, z, conductorGradient ), psiX = 0.0, psiY = 0.0;
 							for ( int j = 0; j < dof; ++j )
 							{
 								psi += shape( j )*elfun( j );
@@ -627,7 +812,12 @@ namespace meq
 							if ( terms.empty() )
 								continue;
 							mfem::DenseMatrix const &jacobian = tr.Jacobian();
-							if ( conductorFieldSet )
+							if ( conductorFe )
+							{
+								psiX += conductorGradient[ 0 ];
+								psiY += conductorGradient[ 1 ];
+							}
+							else if ( conductorFieldSet )
 							{
 								double gR = 0.0, gZ = 0.0;
 								conductorFieldSet->gradPsi( radius, z, gR, gZ );
@@ -729,9 +919,15 @@ namespace meq
 						ip.Set2( part.a[ 0 ] + x*ux + y*vx, part.a[ 1 ] + x*uy + y*vy );
 						el.CalcShape( ip, shape );
 						double value = 0.0;
+						// The level set: Psi_h with psi_c's interpolant at the
+						// lattice point where it is cached, the source's
+						// level-set field otherwise.
+						mfem::Vector const &levelField = conductorFe ? elfun : field;
 						for ( std::size_t j = 0; j < dofCount; ++j )
 							value += static_cast<double>( shape( static_cast<int>( j ) ) )
-							         *static_cast<double>( field( static_cast<int>( j ) ) );
+							         *static_cast<double>( levelField( static_cast<int>( j ) ) );
+						if ( conductorFe )
+							value += conductorAt( ip, 0.0, 0.0, nullptr );
 						values[ q ] = value - psiKnot;
 						if ( motion )
 							for ( std::size_t j = 0; j < dofCount; ++j )
@@ -1586,11 +1782,12 @@ namespace meq
 			while ( std::getline( list, item, ',' ) )
 			{
 				MomentRule rule;
-				int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0;
-				std::sscanf( item.c_str(), "%d:%d:%d:%d:%d:%d:%lf:%d:%d", &rule.order, &rule.knotsPerPart, &cutFlag,
+				int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0, exactFlag = 0;
+				std::sscanf( item.c_str(), "%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d", &rule.order, &rule.knotsPerPart, &cutFlag,
 				             &rule.cutDepth, &jumpFlag, &rule.interfaceOrder, &rule.interfaceTolerance, &bisectFlag,
-				             &stripFlag );
+				             &stripFlag, &exactFlag );
 				rule.strips = stripFlag;
+				rule.exactConductor = exactFlag != 0;
 				rule.cut = cutFlag != 0;
 				rule.jumps = jumpFlag != 0;
 				rule.bisect = bisectFlag != 0;
@@ -1607,6 +1804,50 @@ namespace meq
 				readings.push_back( { item, variantPoints.size(), seconds, ev.residual, dotsAlong( rows ),
 				                      labelRows( variantPoints, variantMotion ),
 				                      contentMomentsOn( variantPoints, true ) } ); // PROBE: e^A = 1
+				// PROBE: the legs of one variant's cost, MEQ_PROBE_COST: the
+				// points alone (a refresh's), the points with their motion, the
+				// moments' sums on them (a refresh's other half), and the rows
+				// with the motion (assembleRows(), above, less the points).
+				if ( std::getenv( "MEQ_PROBE_COST" ) && !( std::getenv( "MEQ_PROBE_FD_SKIP_FIRST" ) && readings.size() == 1 ) )
+				{
+					auto clock = [ & ]( auto &&f )
+					{
+						auto const t0 = std::chrono::steady_clock::now();
+						f();
+						return std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+					};
+					std::vector<PlasmaPoint> bare;
+					double const tPoints = clock( [ & ] { momentPoints( state, bare, nullptr, &rule ); } );
+					std::vector<double> sink;
+					double const tSums = clock( [ & ] { sink = contentMomentsOn( bare, false ); } );
+					double const tUnit = clock( [ & ] { sink = contentMomentsOn( bare, true ); } );
+					std::vector<mfem::Vector> rowsAgain;
+					fill( rowsAgain, moments );
+					std::vector<PlasmaPoint> movingPoints;
+					MomentMotion movingMotion;
+					movingMotion.integrand = integrand;
+					std::vector<mfem::real_t *> rowData;
+					for ( mfem::Vector &row : rowsAgain )
+						rowData.push_back( row.GetData() );
+					movingMotion.rows = rowData;
+					movingMotion.potentialStart = potentialStart;
+					double const tMotion = clock( [ & ] { momentPoints( state, movingPoints, &movingMotion, &rule ); } );
+					std::vector<mfem::Vector> rowsThird;
+					fill( rowsThird, moments );
+					std::vector<PlasmaPoint> thirdPoints;
+					MomentMotion thirdMotion;
+					double const tRows = clock( [ & ] { assembleRows( &rule, rowsThird, thirdPoints, thirdMotion ); } );
+					std::size_t inside = 0;
+					for ( PlasmaPoint const &pt : bare )
+						inside += content->insidePlasma( pt.radius, pt.z, pt.psi ) ? 1 : 0;
+					std::printf( "PROBE cost rule %s: %zu points (%zu inside), threads %d: points %.3f s, points+motion %.3f s, "
+					             "rows (points+motion+scatter) %.3f s, sums %.3f s, sums at e^A = 1 %.3f s; "
+					             "per point (wall us): points %.3f motion %.3f scatter %.3f sums %.3f e^A %.3f\n",
+					             item.c_str(), bare.size(), inside, omp_get_max_threads(), tPoints, tMotion, tRows, tSums, tUnit,
+					             1e6*tPoints/double( bare.size() ), 1e6*( tMotion - tPoints )/double( bare.size() ),
+					             1e6*( tRows - tMotion )/double( bare.size() ), 1e6*tSums/double( bare.size() ),
+					             1e6*( tSums - tUnit )/double( bare.size() ) );
+				}
 				// PROBE: the same variant at MEQ_PROBE_THREADS' counts, at this
 				// state, its bits hashed as the line below hashes them.
 				if ( char const *counts = std::getenv( "MEQ_PROBE_THREADS" ); counts && readings.size() > 1 )
@@ -1651,16 +1892,35 @@ namespace meq
 				// PROBE: the Jacobian's exactness, MEQ_PROBE_FD = eps: the
 				// moments at the state scaled by 1 +- eps, the labels held,
 				// against the rows along the state (motion included).
-				if ( char const *fd = std::getenv( "MEQ_PROBE_FD" ) )
+				// MEQ_PROBE_FD_RANDOM: along the state with each entry's sign
+				// drawn (a fixed hash of its index) instead, so that the
+				// direction is not the state's own. MEQ_PROBE_FD_SKIP_FIRST:
+				// not the reference variant.
+				if ( char const *fd = std::getenv( "MEQ_PROBE_FD" );
+				     fd && !( std::getenv( "MEQ_PROBE_FD_SKIP_FIRST" ) && readings.size() == 1 ) )
 				{
+					for ( int pass = 0; pass < ( std::getenv( "MEQ_PROBE_FD_RANDOM" ) ? 2 : 1 ); ++pass )
+					{
+					bool const randomSigns = pass == 1;
+					mfem::Vector direction( state );
+					if ( randomSigns )
+						for ( int i = 0; i < direction.Size(); ++i )
+						{
+							std::uint64_t h = static_cast<std::uint64_t>( i )*0x9e3779b97f4a7c15ull;
+							h ^= h >> 31;
+							h *= 0xbf58476d1ce4e5b9ull;
+							h ^= h >> 29;
+							if ( h & 1u )
+								direction( i ) = -direction( i );
+						}
 					std::stringstream fdList( fd );
 					std::string epsText;
 					while ( std::getline( fdList, epsText, ';' ) )
 					{
 						double const eps = std::atof( epsText.c_str() );
 						mfem::Vector plus( state ), minus( state );
-						plus *= 1.0 + eps;
-						minus *= 1.0 - eps;
+						plus.Add( eps, direction );
+						minus.Add( -eps, direction );
 						std::vector<PlasmaPoint> plusPoints, minusPoints;
 						momentPoints( plus, plusPoints, nullptr, &rule );
 						momentPoints( minus, minusPoints, nullptr, &rule );
@@ -1670,7 +1930,7 @@ namespace meq
 						std::size_t at = 0;
 						for ( std::size_t mm = 0; mm < moments; ++mm )
 						{
-							double const exact = dot( rows[ mm ], state );
+							double const exact = dot( rows[ mm ], direction );
 							double const diff = std::abs( ( up[ mm ] - down[ mm ] )/( 2.0*eps ) - exact );
 							scale = std::max( scale, std::abs( exact ) );
 							valueScale = std::max( valueScale, std::abs( values[ mm ] ) );
@@ -1680,10 +1940,11 @@ namespace meq
 								at = mm;
 							}
 						}
-						std::printf( "PROBE fd rule %s eps %.1e: |fd - rows.x| %.3e of max|rows.x| (%.3e of max|mu|), "
+						std::printf( "PROBE %s rule %s eps %.1e: |fd - rows.x| %.3e of max|rows.x| (%.3e of max|mu|), "
 						             "worst at moment %zu (set %zu, knot dof %zu); points %zu / %zu\n",
-						             item.c_str(), eps, worst/scale, worst/valueScale, at, at/count, at % count,
+						             randomSigns ? "fd-random" : "fd", item.c_str(), eps, worst/scale, worst/valueScale, at, at/count, at % count,
 						             plusPoints.size(), minusPoints.size() );
+					}
 					}
 				}
 				// The first variant's moments, and q f_m at MEQ_PROBE_X's points,

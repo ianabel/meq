@@ -30328,8 +30328,9 @@ One warm Solve's legs (warm 1, 3 Newton steps, wall s):
 So at 1e-4 the HDG legs take 0.63 of their time at 5e-7 and the output
 an eighth, while route A's legs (rows, point sums, refresh) take 1.00 to
 1.04 of theirs: a warm step costs 0.94 of its time at 5e-7. The moments'
-rule order is contentMomentRuleOrder(), ( p + 4 ) k + 1 capped at 25, a
-function of the degrees with no input from the target.
+rule in these runs is the quadtree at order ( p + 4 ) k + 1 capped at 25,
+a function of the degrees with no input from the target; M-664 is the
+rule derived from it.
 
 What the 1e-4 run delivers against the 5e-7 run's, each Solve, relative
 to the largest of its kind (`tools/manta-proxy/compare.py`):
@@ -30410,3 +30411,43 @@ runs at its factorisation's count.
 requires is read from the cross above, not from MKL's documentation; a
 count that changes between a factorisation and its back-solves is not
 exercised.
+
+### M-663
+
+**AT [accuracy] Target 1e-4 (AND 1e-5) THE PROXY's DELIVERED CONTENTS
+SIT 2.7e-3 FROM THE 5e-7 RUN's, AND THE WHOLE GAP IS THE INVERSE BAND's
+STOPPING TEST: WITH THE BAND's TAIL TOLERANCE AT 5e-7's IT FALLS TO
+2.3e-8. THE TAIL CRITERION UNDER-READS THE DELIVERED ERROR BY FOUR TO
+FIVE ORDERS; HOLDING σ AT 33 NODES TAKES THE GAP TO 5.6e-4, THE REST
+BEING ψ's COUNT.**
+
+M-661's proxy (GF1, 24 cells, MEQ k = 3), its first Solve only, each run
+against the default-target run's deliveries (`compare.py`, each kind's
+largest difference over its largest value). Band rungs from the
+`MEQ_PROBE_BAND` print (ψ nodes, σ nodes: ψ tail, σ tail):
+
+| run | [accuracy] / [output] | band's last rung | contents | angular momentum | median slot family |
+|---|---|---|---|---|---|
+| 1e-4 | Target 1e-4 | 33, 17: 6.5e-8, 2.4e-8 | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-5 | Target 1e-5 | not printed | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-4, step | BandStepTolerance 5e-10 | not printed | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-4, tail | BandTailTolerance 5e-9 | not printed | 2.3e-8 | 9.0e-9 | 1.1e-8 |
+| 1e-4, tail and step | both | not printed | 2.3e-8 | 9.0e-9 | 1.1e-8 |
+| 1e-4, σ held | MirrorBandSigmaNodes 33 | 33, 33: 6.5e-8, 3.1e-10 | 5.6e-4 | 6.0e-4 | 6.8e-6 |
+| 5e-7, σ held | MirrorBandSigmaNodes 65 | 65, 65: 5.8e-9, 2.6e-10 | 1.05e-5 | 1.07e-5 | 1.2e-7 |
+| 5e-8 | Target 5e-8 | not printed | 2.5e-8 | 1.1e-8 | 1.2e-8 |
+
+So at 1e-4 everything but the band delivers within 2.3e-8 of the 5e-7
+run, and the band's own stop decides the contents. Its tails at the
+stopping rung read 6.5e-8 (ψ) and 2.4e-8 (σ) where σ's 17 against 33
+moves the contents 2.1e-3 and ψ's 33 against the default run's count
+5.6e-4. σ from 33 to 65 moves them 1.05e-5, about 200 times less than
+17 to 33. dV'/dx at the first line differs by 0.25 in the 1e-4 rows, σ
+held or not, and by 7.2e-7 with the tail at 5e-9: it follows ψ's count,
+not σ's.
+
+**What this does not cover.** One Solve, one state, one mesh; the
+default run's own rung is not printed, so "ψ's count" is read from the σ
+rows by difference and not from a run that holds ψ. Which tail criterion
+reads the delivered error is not measured; the band's code is unchanged
+(the user decides whether its fix goes in, `TODO`, MB-3a).

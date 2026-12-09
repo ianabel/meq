@@ -16,7 +16,9 @@ The sequence:
 ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration (and
 ACCURACY_EXTRA, "Key = value;...", further [accuracy] keys beside it;
 OUTPUT_EXTRA the same for [output]);
-PROXY_CELLS MaNTA's cells (24 by default, 25 faces); PROXY_WARM how many
+PROXY_CELLS MaNTA's cells (24 by default, 25 faces); PROXY_MEQ_K MEQ's degree
+(the adapter's 3 by default); PROXY_SCAN_THREADS "1,2,4,8" one warm Solve at
+each OpenMP count in place of the warm sequence; PROXY_WARM how many
 warm Solves (10 by default; fewer drops the cold-path step).
 Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
 it delivers (delivered.npz: the slots and the delivered contents, angular
@@ -81,6 +83,9 @@ table = {"Config": str(config), "Ions": ["deuterium"], "Electron": "electron", "
          "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 1,
          "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
          "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
+if os.environ.get("PROXY_MEQ_K"):
+    # PROXY_MEQ_K: MEQ's own degree (the adapter's PolynomialDegree), 3 by default.
+    table["PolynomialDegree"] = int(os.environ["PROXY_MEQ_K"])
 mesh = work / "mesh"
 mesh.mkdir(exist_ok=True)
 if not any(p.suffix == ".msh" for p in mesh.iterdir()):
@@ -179,6 +184,21 @@ answer = solve("first", 0.0, None)
 # warm one's below, the cold-path step's at the end.
 print("PROXY profile after the first Solve", flush=True)
 coupling.session.write()
+scan = [int(t) for t in os.environ.get("PROXY_SCAN_THREADS", "").split(",") if t.strip()]
+if scan:
+    # PROXY_SCAN_THREADS = "1,2,4,8": after the first Solve (at the process's
+    # OpenMP count), one warm Solve at each count, each warm from the last and
+    # 1 % further, each followed by its legs (Session.write()): the warm
+    # step's thread scaling. No other warm Solve and no cold-path step.
+    import ctypes
+    gomp = ctypes.CDLL("libgomp.so.1")
+    for j, threads in enumerate(scan, start=1):
+        gomp.omp_set_num_threads(threads)
+        answer = solve(f"warm {j} at {threads} threads", 0.01 * j, answer)
+        print(f"PROXY profile at {threads} threads", flush=True)
+        coupling.session.write()
+    (work / "proxy.json").write_text(json.dumps(record, indent=1))
+    sys.exit(0)
 for j in range(1, WARM + 1):
     answer = solve(f"warm {j}", 0.01 * j, answer)
     if j == 1:
@@ -193,4 +213,7 @@ if not warm:
 print(f"PROXY warm: {sum(r['wall'] for r in warm):.1f} s over {len(warm)} Solves, "
       f"{sum(r['newton'] for r in warm)} Newton steps, "
       f"{sum(r['wall'] for r in warm) / max(1, sum(r['newton'] for r in warm)):.2f} s a step", flush=True)
-coupling.session.write()
+# A resolve's legs are written once (Run::write() refuses a second): warm 1's
+# already were when it is the last.
+if len(record) > 2:
+    coupling.session.write()

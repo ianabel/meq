@@ -1267,7 +1267,9 @@ whose density reaches zero there refused as a step
 species, the moments `μ_tm = ∫ q f_m e^{A_t} dV` and `ν_tm = ∫ q f_m e^{A_t}
 R² dV`, `q = Ψ²( 1 − Ψ )²`, `f_m` the face-knot Hermite basis on the band's
 knots with each interval split into `contentFitRefinementDefault` parts (a
-parameter, 1 by default), on their own rule (`contentMomentRuleOrder()`),
+parameter, 1 by default), on their own rule (strips between the knots,
+`contentMomentOrderFor()` and `contentMomentInterfaceOrderFor()` of
+`[accuracy] Target`, → **[M-664](MEASUREMENTS.md#m-664)**),
 fit `W_t` and `V_t` by `q`-weighted least squares in that space; the 1-D
 integrals over the band are then exact by Gauss on each of the fit's
 intervals (`meq::ContentSystem`). **The fit refines with the knots**, so a

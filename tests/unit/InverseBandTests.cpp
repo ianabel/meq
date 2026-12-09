@@ -23,11 +23,13 @@
 #define BOOST_TEST_MODULE InverseBandTests
 #include <boost/test/included/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "meq/InverseBand.hpp"
@@ -806,6 +808,79 @@ BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 	                       {
 		                       return std::string( e.what() ).find( "does not reach its level" ) != std::string::npos;
 	                       } );
+}
+
+/*
+ * THE LADDER STOPS ON WHAT IT DELIVERS (InverseBandOptions::delivered,
+ * MEASUREMENTS.md M-663): handed the answer at fixed ( psi, sigma ) points
+ * as its delivered quantities, the counts' ladder ends where those points
+ * meet the closed form to the target asked, at two targets off the default
+ * (1e-4 and 1e-9), the tighter on at least as many nodes; each rung past the
+ * first records its change. The tails' stop at 1e-9 is printed beside it.
+ */
+BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	std::vector<std::pair<double, double>> samples;
+	for ( double t : { 0.0, 0.13, 0.5, 0.87, 1.0 } )
+		for ( double sigma : { -1.0, -0.4, 0.3, 1.0 } )
+			samples.push_back( { problem.psiInner + t*( problem.psiOuter - problem.psiInner ), sigma } );
+	auto delivered = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::vector<std::vector<double>> groups( 2 );
+		for ( auto const &[ psi, sigma ] : samples )
+		{
+			double r = 0.0, z = 0.0;
+			solution.at( psi, sigma, r, z );
+			groups[ 0 ].push_back( r );
+			groups[ 1 ].push_back( z );
+		}
+		return groups;
+	};
+	// The worst sample's distance from the closed form, relative to the
+	// largest |R| among them (what the delivered change is relative to).
+	auto missOf = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::vector<std::vector<double>> const got = delivered( solution );
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < samples.size(); ++i )
+		{
+			double r = 0.0, z = 0.0;
+			band.exact( samples[ i ].first, samples[ i ].second, r, z );
+			worst = std::max( { worst, std::abs( got[ 0 ][ i ] - r ), std::abs( got[ 1 ][ i ] - z ) } );
+			scale = std::max( scale, std::abs( r ) );
+		}
+		return worst/scale;
+	};
+	std::size_t looseNodes = 0;
+	for ( double target : { 1.0e-4, 1.0e-9 } )
+	{
+		meq::InverseBandOptions options;
+		options.sigmaDomains = 1;
+		options.accuracyTarget = target;
+		options.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
+		double const miss = missOf( solution );
+		std::size_t const nodes = solution.psiAxis.size()*solution.sigmaAxis.size();
+		BOOST_TEST_MESSAGE( "target " << target << ": " << solution.rungs.back().psiNodes << " x "
+		                    << solution.rungs.back().sigmaNodes << ", miss " << miss );
+		BOOST_TEST( miss <= target );
+		BOOST_TEST_REQUIRE( solution.rungs.size() >= 2u );
+		BOOST_TEST( std::isnan( solution.rungs.front().deliveredChange ) );
+		for ( std::size_t i = 1; i < solution.rungs.size(); ++i )
+			BOOST_TEST( std::isfinite( solution.rungs[ i ].deliveredChange ) );
+		if ( looseNodes > 0 )
+			BOOST_TEST( nodes >= looseNodes );
+		looseNodes = nodes;
+	}
+	// The tails' stop at the same tight target, for the record.
+	meq::InverseBandOptions tails;
+	tails.sigmaDomains = 1;
+	tails.accuracyTarget = 1.0e-9;
+	meq::InverseBandSolution const byTails = meq::solveInverseBand( problem, tails, rays() );
+	BOOST_TEST_MESSAGE( "tails at 1e-9: " << byTails.rungs.back().psiNodes << " x " << byTails.rungs.back().sigmaNodes
+	                    << ", miss " << missOf( byTails ) );
 }
 
 BOOST_AUTO_TEST_CASE( printConvergence, *boost::unit_test::disabled() )

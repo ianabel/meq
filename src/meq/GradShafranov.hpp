@@ -9433,6 +9433,32 @@ namespace meq
 			/// state-dependent tau is recomputed at every call.
 			mutable std::vector<double> foldLambda;
 			mutable long foldLambdaSequence = -1;
+			/**
+			 * psi_c ON EACH PLASMA ELEMENT FOR THE MOMENTS' POINTS
+			 * (momentPoints()): its nodal interpolant of the lowest degree
+			 * from k up whose largest error on a finer lattice meets the
+			 * moments' share of the target in psi, the degree, the error
+			 * measured and the coefficients per element; degree -1 where no
+			 * degree up to the cap meets it, read exactly there. Keyed on the
+			 * mesh's sequence and element count and the conductor field;
+			 * an element whose error misses a later call's tolerance (the
+			 * labels' span moved) is rebuilt.
+			 */
+			struct MomentConductorCache
+			{
+				long sequence = -1;
+				int elements = -1;
+				ConductorField const *field = nullptr;
+				std::vector<int> degree;
+				std::vector<double> error;
+				std::vector<std::vector<double>> coefficients;
+				std::vector<std::unique_ptr<mfem::L2_FECollection>> collections;
+			};
+			mutable MomentConductorCache momentConductor;
+			/// Its interpolant's FiniteElement of @a degree for @a geometry.
+			mfem::FiniteElement const &momentConductorElement( int degree, mfem::Geometry::Type geometry ) const;
+			/// Make every plasma element's interpolant meet @a tolerance.
+			void refreshMomentConductor( double tolerance ) const;
 			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
 			mutable long faceTauShiftSequence = -1;
@@ -10443,12 +10469,11 @@ namespace meq
 			};
 
 			/// The content moments' points at @a state, in element order:
-			/// every plasma element, the labels' cut elements included, split
+			/// every plasma element, the labels' cut elements included, cut
 			/// until each part holds at most one of the fit's knots, a part
-			/// with none on the moments' rule (contentMomentRuleOrder()) and a
-			/// part with one on meq::CutRule's on that knot's level set; with
-			/// @a motion, the cut parts' motion too. Host only, threaded over
-			/// elements.
+			/// with none on the moments' base rule and a part with one on
+			/// meq::CutRule's on that knot's level set; with @a motion, the
+			/// cut parts' motion too. Host only, threaded over elements.
 			/// The moments' rule's two choices: the base rule's order on a
 			/// part (zero takes the derived one) and how many of the fit's
 			/// knots a part may hold before it is split.
@@ -10468,8 +10493,8 @@ namespace meq
 				 * and one cut side a crossing.
 				 */
 				bool jumps = false;
-				/// The jumps' cut rule's interface order (0: the chord) and
-				/// R5 tolerance (0: none).
+				/// The cut parts' interface order (0: the chord) and R5
+				/// tolerance (0: none), in every form.
 				int interfaceOrder = 0;
 				double interfaceTolerance = 0.0;
 				/**
@@ -10494,7 +10519,18 @@ namespace meq
 				 * Zero: no strips; 1: the element alone.
 				 */
 				int strips = 0;
+				/**
+				 * psi_c AT EACH POINT EXACTLY (the filaments' elliptic
+				 * integrals), not by its cached interpolant on the element
+				 * (momentConductor): the probe's comparison.
+				 */
+				bool exactConductor = false;
 			};
+
+			/// The rule [accuracy] Target @a target asks: strips between the
+			/// knots (bisect, strips 1), contentMomentOrderFor() and
+			/// contentMomentInterfaceOrderFor() (MEASUREMENTS.md M-664).
+			static MomentRule derivedMomentRule( double target );
 
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr ) const;

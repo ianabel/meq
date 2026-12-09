@@ -1012,7 +1012,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		double const coarse = gap[ std::make_pair( k, 0.1 ) ].inside, fine = gap[ std::make_pair( k, 0.05 ) ].inside;
 		BOOST_TEST( fine < coarse, "k = " << k << ": the lines inside the band miss their contents by " << fine
 			<< " at PlasmaSize 0.05 and " << coarse << " at 0.1; the projection's error falls with h, and the "
-			"moments' own rule (contentMomentRuleOrder() on the parts momentPoints() splits) is what lets it" );
+			"moments' own rule (contentMomentOrderFor() on the parts momentPoints() cuts) is what lets it" );
 	}
 	for ( double size : sizes )
 	{
@@ -1045,6 +1045,63 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		BOOST_TEST( fine < coarse, "k = " << k << ": the outer label misses its content by " << fine
 			<< " at PlasmaSize 0.05 and " << coarse << " at 0.1; it is to fall with h (TODO, \"Route A's outer "
 			"label at k = 3\")" );
+	}
+}
+
+/*
+ * THE MOMENTS' RULE FOLLOWS [accuracy] Target (MEASUREMENTS.md M-664): at
+ * two targets off the default, 1e-3 and 1e-5, the solved content session's
+ * moments on the derived rule (strips between the knots,
+ * contentMomentOrderFor() and contentMomentInterfaceOrderFor()) are within
+ * contentMomentShare of the target of the same moments on a reference
+ * rule, strips at order 16 with a cubic interface, itself within a hundredth
+ * of that of order 14's; and the looser target reads fewer points. The
+ * chord at the derived order is printed beside them, the error the
+ * interface order's floor of 2 is for.
+ */
+BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
+{
+	std::size_t loosePoints = 0;
+	for ( double target : { 1.0e-3, 1.0e-5 } )
+	{
+		char accuracy[ 64 ];
+		std::snprintf( accuracy, sizeof accuracy, "\n[accuracy]\nTarget = %.17g\n", target );
+		meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) + accuracy );
+		options.mirrorDecisions.lines = transportLabels();
+		auto run = solvedMirror( options );
+		BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17 ) ) == meq::Solved, "target " << target );
+		auto apart = []( std::vector<double> const &a, std::vector<double> const &b )
+		{
+			BOOST_TEST_REQUIRE( a.size() == b.size() );
+			double worst = 0.0, scale = 0.0;
+			for ( std::size_t i = 0; i < a.size(); ++i )
+			{
+				worst = std::max( worst, std::abs( a[ i ] - b[ i ] ) );
+				scale = std::max( scale, std::abs( b[ i ] ) );
+			}
+			return worst/scale;
+		};
+		meq::Run::ContentMomentReading const derived = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const reference = run->contentMomentsOn( meq::Run::ContentMomentRule{ 16, 3 } );
+		meq::Run::ContentMomentReading const check = run->contentMomentsOn( meq::Run::ContentMomentRule{ 14, 3 } );
+		int const order = meq::contentMomentOrderFor( target );
+		meq::Run::ContentMomentReading const chord = run->contentMomentsOn( meq::Run::ContentMomentRule{ order, 1 } );
+		double const miss = apart( derived.moments, reference.moments ),
+		             resolved = apart( check.moments, reference.moments ),
+		             chordMiss = apart( chord.moments, reference.moments );
+		std::printf( "  target %.0e: the derived rule (order %d, interface %d) %zu points, %.3e from the reference "
+		             "(%zu points, %.3e from order 14's); the chord at order %d %.3e\n", target, order,
+		             meq::contentMomentInterfaceOrderFor( target ), derived.points, miss, reference.points, resolved,
+		             order, chordMiss );
+		BOOST_TEST( resolved <= 0.01*meq::contentMomentShare*target, "the reference rule is not resolved at "
+		            << target << ": order 14's moments are " << resolved << " from order 16's" );
+		BOOST_TEST( miss <= meq::contentMomentShare*target, "at [accuracy] Target " << target << " the moments' "
+		            "derived rule misses by " << miss << ", above the share " << meq::contentMomentShare*target
+		            << ": contentMomentOrderFor() or contentMomentInterfaceOrderFor() is too low for this target" );
+		if ( loosePoints > 0 )
+			BOOST_TEST( loosePoints < derived.points, "the looser target reads " << loosePoints << " points, the "
+			            "tighter " << derived.points );
+		loosePoints = derived.points;
 	}
 }
 

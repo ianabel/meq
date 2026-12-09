@@ -55,6 +55,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -284,6 +285,15 @@ namespace meq
 		BandEnd upperEnd;
 	};
 
+	struct InverseBandSolution;
+
+	/**
+	 * WHAT THE LINES DELIVER, read off one rung's answer: groups of
+	 * quantities, each group one kind (every line's R_mid, every line's V',
+	 * every node's B, ...), the same layout on every rung.
+	 */
+	using BandDelivered = std::function<std::vector<std::vector<double>>( InverseBandSolution const & )>;
+
 	/// What to solve with. A zero is DERIVED, as each says.
 	struct InverseBandOptions
 	{
@@ -371,6 +381,27 @@ namespace meq
 		/// is the same bits whatever it says (meq::lapackDenseSolver(),
 		/// M-614). Eigen's LU is serial whatever it says.
 		std::size_t threads = 0;
+
+		/**
+		 * THE LADDER'S STOP ON WHAT THE LINES DELIVER (MEASUREMENTS.md
+		 * M-663: the coefficient tails under-read the delivered contents'
+		 * error by four to five orders). With delivered set, the counts'
+		 * ladder reads it on every rung and stops on it, not on the tails
+		 * or the gap: a direction's change is the largest, over the groups,
+		 * of a group's largest difference from the last rung over its
+		 * largest value on this one, charged to the direction (or both)
+		 * that rung refined; the coarser rung's error, and so a bound on
+		 * the finer's where the counts converge. A direction is resolved
+		 * once its change is at most deliveredShare of accuracyTarget, and
+		 * each rung refines the unresolved direction with the larger change
+		 * (unmeasured counts as infinite), up to maxNodes. The answer kept
+		 * is the last rung's. Empty: the tails' stop above.
+		 */
+		BandDelivered delivered;
+		/// The share of accuracyTarget the delivered change may take.
+		/// Derived: a tenth, the cut rule's quadrature share
+		/// (meq::cutQuadratureShare).
+		double deliveredShare = 0.0;
 	};
 
 	/// The accuracy MEQ asks of a final quantity by default, in both builds:
@@ -404,6 +435,9 @@ namespace meq
 		/// The worst node's distance from the boundary flux's contour of its
 		/// level, over the extent.
 		double gap = 0.0;
+		/// With InverseBandOptions::delivered: the delivered quantities'
+		/// change from the last rung (NaN on the first, and without it).
+		double deliveredChange = std::numeric_limits<double>::quiet_NaN();
 		std::size_t newtonSteps = 0;
 	};
 

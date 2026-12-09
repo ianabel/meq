@@ -77,25 +77,54 @@ namespace meq
 	/// The fit's piece degree in Psi: the Hermite cubic's.
 	inline constexpr int contentFitDegree = 3;
 
+	/// The share of the accuracy target, in psi_N, psi_c's interpolant on
+	/// the moments' elements may miss by (GradShafranovSolver::
+	/// refreshMomentConductor()): a hundredth, one of the moments' errors
+	/// beside the rule's.
+	inline constexpr double contentConductorShare = 1.0e-2;
+
 	/**
-	 * THE MOMENTS' OWN RULE ORDER on a triangle where Psi_h is of degree
-	 * @a k, for weights whose pieces are of degree @a p in Psi before q's
-	 * four: q f_m is a polynomial of degree p + 4 in Psi on each piece, and
-	 * Psi_h one of degree k in the reference coordinates, so the weight is
-	 * of degree ( p + 4 ) k there, and the volume element's R one more; e^A,
-	 * smooth and not a polynomial, is read at that order too. The rule reads
-	 * one piece at a time: GradShafranovSolver::momentPoints() cuts the
-	 * element along the knots.
+	 * THE MOMENTS' RULE AT A TARGET (GradShafranovSolver::momentPoints(),
+	 * MEASUREMENTS.md M-664). The moments are read on strips between the
+	 * fit's knots, each knot placed by meq::CutRule with a curved interface,
+	 * and their error is held to contentMomentShare of [accuracy] Target,
+	 * relative to the largest moment, as the cut rule's quadrature is
+	 * (cutQuadratureShare). Two parameters follow the target:
 	 *
-	 * CAPPED AT contentMomentRuleCap, MFEM's last tabulated triangle rule:
-	 * above it MFEM falls back to Grundmann-Moller, whose negative weights
-	 * lose accuracy (MFEM's own warning: 2.7e-5 at order 64).
+	 * THE BASE ORDER q, of the whole parts' rule and of the cut parts'
+	 * pieces. On the proxy (GF1, 25 knots, k = 3) the rows' error falls 1.5
+	 * decades for each two orders, 2.7e-5 at q = 4 to 2.8e-8 at q = 8, so
+	 * q = 8 at meq::defaultAccuracyTarget, where it meets the share with a
+	 * margin of 1.8, and one order more or less for each 0.75 decade below
+	 * or above it, not below contentMomentOrderFloor nor above
+	 * contentMomentRuleCap (MFEM's last tabulated triangle rule: above it
+	 * MFEM falls back to Grundmann-Moller, whose negative weights lose
+	 * accuracy).
+	 *
+	 * THE INTERFACE ORDER m. The chord (m = 1) misses by 1.6e-5 at any base
+	 * order, which is M-635's failure on the label lines (CLAUDE_DECLINED.md,
+	 * the strips cut by the linear interpolant), so m is 2 at least; m = 2
+	 * takes it below 2.8e-8, a factor of 1.8e-3 or less, and m is one more
+	 * for each such factor the share asks below the chord's error.
 	 */
+	inline constexpr double contentMomentShare = 0.1;
+	/// The base order at meq::defaultAccuracyTarget, and its floor.
+	inline constexpr int contentMomentOrderAtDefault = 8;
+	inline constexpr int contentMomentOrderFloor = 3;
+	/// Decades of the rows' error each base order buys (M-664).
+	inline constexpr double contentMomentDecadesPerOrder = 0.75;
+	/// The chord's error, and what each interface order more multiplies it by (M-664).
+	inline constexpr double contentChordError = 1.6e-5;
+	inline constexpr double contentInterfaceFactor = 1.8e-3;
+	/// MFEM's last tabulated triangle rule.
 	inline constexpr int contentMomentRuleCap = 25;
-	inline constexpr int contentMomentRuleOrder( int k, int p )
-	{
-		return ( p + 4 )*k + 1 < contentMomentRuleCap ? ( p + 4 )*k + 1 : contentMomentRuleCap;
-	}
+
+	/// The moments' base order at @a target. @throws std::invalid_argument
+	/// unless target is in ( 0, 1 ).
+	int contentMomentOrderFor( double target );
+	/// The moments' interface order at @a target: 2 at least.
+	/// @throws std::invalid_argument unless target is in ( 0, 1 ).
+	int contentMomentInterfaceOrderFor( double target );
 
 	/**
 	 * THE FACE-KNOT HERMITE BASIS (the user's Q2, 2026-11-29): one Hermite

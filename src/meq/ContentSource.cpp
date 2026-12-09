@@ -1,5 +1,7 @@
 #include "ContentSource.hpp"
 
+#include "Accuracy.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +12,36 @@
 
 namespace meq
 {
+	namespace
+	{
+		void requireTarget( double target, char const *who )
+		{
+			if ( !( target > 0.0 && target < 1.0 ) )
+				throw std::invalid_argument( std::string( who ) + ": the accuracy target " + std::to_string( target )
+				                             + " is not in ( 0, 1 )" );
+		}
+	}
+
+	int contentMomentOrderFor( double target )
+	{
+		requireTarget( target, "meq::contentMomentOrderFor()" );
+		// Decades below the default: positive asks more orders, negative
+		// fewer; rounded up either way, towards the more accurate rule.
+		double const decades = std::log10( defaultAccuracyTarget/target );
+		int const shift = static_cast<int>( std::ceil( decades/contentMomentDecadesPerOrder - 1e-9 ) );
+		return std::clamp( contentMomentOrderAtDefault + shift, contentMomentOrderFloor, contentMomentRuleCap );
+	}
+
+	int contentMomentInterfaceOrderFor( double target )
+	{
+		requireTarget( target, "meq::contentMomentInterfaceOrderFor()" );
+		double const asked = contentMomentShare*target;
+		if ( asked >= contentChordError*contentInterfaceFactor )
+			return 2;
+		double const factors = std::log10( asked/contentChordError )/std::log10( contentInterfaceFactor );
+		return 1 + static_cast<int>( std::ceil( factors - 1e-9 ) );
+	}
+
 	namespace
 	{
 		/// Legendre's P_m( y ) and P_m'( y ), m = 0 .. degree.

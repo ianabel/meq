@@ -10500,6 +10500,57 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		if ( requested.maxNodes == 0 )
 			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
 	}
+	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 ) && request.startRadius.empty() )
+	{
+		/*
+		 * WHAT THE LINES DELIVER, ON EVERY RUNG: the family at the lines asked
+		 * for, read off the rung's answer as bandFamily() reads it off the
+		 * last, V measured from zero (an offset common to every line, which a
+		 * difference does not see). Each slot a group across the lines, each
+		 * node array a group across the lines' nodes.
+		 */
+		ensurePostProcessed();
+		meq::BandFamilyOptions const family = familyOptions( request.deliveredLabels, request.deliveredNodes,
+		                                                     continuousPoloidal( solver->continuousFlux() ) );
+		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
+		double const axialEdge = config->getSource().axialEdge;
+		meq::BandEnds const ends = out.ends;
+		requested.delivered = [ family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
+			meq::InverseBandSolution const &solution )
+		{
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, psiInner, psiBoundary, bandEdge,
+			                                                          axialEdge, 0.0, ends, family );
+			std::vector<std::vector<double>> groups;
+			auto scalar = [ & ]( double meq::MirrorFieldLine::*member )
+			{
+				std::vector<double> group;
+				for ( meq::MirrorFieldLine const &line : lines.lines )
+					group.push_back( line.*member );
+				groups.push_back( std::move( group ) );
+			};
+			auto nodes = [ & ]( std::vector<double> meq::MirrorFieldLine::*member )
+			{
+				std::vector<double> group;
+				for ( meq::MirrorFieldLine const &line : lines.lines )
+					group.insert( group.end(), ( line.*member ).begin(), ( line.*member ).end() );
+				groups.push_back( std::move( group ) );
+			};
+			for ( double meq::MirrorFieldLine::*member :
+			      { &meq::MirrorFieldLine::rMidplane, &meq::MirrorFieldLine::rMidplanePrime,
+			        &meq::MirrorFieldLine::vPrime, &meq::MirrorFieldLine::vPrimePrime, &meq::MirrorFieldLine::length,
+			        &meq::MirrorFieldLine::lengthLower, &meq::MirrorFieldLine::lengthUpper,
+			        &meq::MirrorFieldLine::lengthLowerPrime, &meq::MirrorFieldLine::lengthUpperPrime,
+			        &meq::MirrorFieldLine::bMidplane, &meq::MirrorFieldLine::bThroatLower,
+			        &meq::MirrorFieldLine::bThroatUpper } )
+				scalar( member );
+			for ( std::vector<double> meq::MirrorFieldLine::*member :
+			      { &meq::MirrorFieldLine::radius, &meq::MirrorFieldLine::z, &meq::MirrorFieldLine::field,
+			        &meq::MirrorFieldLine::dRdV, &meq::MirrorFieldLine::radiusPrime, &meq::MirrorFieldLine::zPrime,
+			        &meq::MirrorFieldLine::fieldPrime } )
+				nodes( member );
+			return groups;
+		};
+	}
 	meq::InverseBandOptions const options = meq::fieldBandOptions( requested );
 
 	auto const start = std::chrono::steady_clock::now();
@@ -10573,6 +10624,9 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		request.options.psiNodes = psiNodes;
 		request.options.sigmaNodes = sigmaNodes;
 		request.options.sigmaDomains = sigmaDomains;
+		request.deliver = true;
+		request.deliveredLabels = labels;
+		request.deliveredNodes = lineNodes;
 		solvedBand = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
 	}
 	meq::Run::InverseBandResult const &band = *solvedBand;
@@ -10835,6 +10889,30 @@ meq::MirrorGeometry meq::Run::extractedMirrorGeometry()
 	if ( !impl->config->getSource().supportIsBox() )
 		throw std::logic_error( "meq::Run::extractedMirrorGeometry(): the open field lines are a box mirror's" );
 	return impl->extractedMirror();
+}
+
+meq::Run::ContentMomentReading meq::Run::contentMomentsOn( std::optional<ContentMomentRule> const &rule )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::contentMomentsOn(): there is no solved state" );
+	meq::GradShafranovSolver const &solver = *impl->solver;
+	if ( solver.contentSource() == nullptr )
+		throw std::logic_error( "meq::Run::contentMomentsOn(): the run has no content source" );
+	std::optional<meq::GradShafranovSolver::MomentRule> given;
+	if ( rule )
+	{
+		given.emplace();
+		given->order = rule->order;
+		given->interfaceOrder = rule->interfaceOrder;
+		given->bisect = !rule->quadtree;
+		given->strips = rule->quadtree ? 0 : 1;
+	}
+	std::vector<meq::GradShafranovSolver::PlasmaPoint> points;
+	solver.momentPoints( solver.state(), points, nullptr, given ? &*given : nullptr );
+	ContentMomentReading out;
+	out.points = points.size();
+	out.moments = solver.contentMomentsOn( points, false );
+	return out;
 }
 
 int meq::Run::Impl::write()

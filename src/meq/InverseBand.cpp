@@ -1665,6 +1665,32 @@ namespace meq
 			}
 		}
 		bool stalledPsi = !freePsi, stalledSigma = !freeSigma;
+		// THE DELIVERED STOP (InverseBandOptions::delivered): each direction's
+		// last change, infinite until a rung that refined it is read.
+		bool const delivering = static_cast<bool>( options.delivered );
+		double const deliveredTolerance = ( options.deliveredShare > 0.0 ? options.deliveredShare : 0.1 )
+		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
+		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange;
+		std::vector<std::vector<double>> lastDelivered;
+		auto changeOf = [ & ]( std::vector<std::vector<double>> const &now )
+		{
+			if ( now.size() != lastDelivered.size() )
+				throw std::logic_error( "meq::solveInverseBand: the delivered quantities' groups changed between rungs" );
+			double worst = 0.0;
+			for ( std::size_t g = 0; g < now.size(); ++g )
+			{
+				if ( now[ g ].size() != lastDelivered[ g ].size() )
+					throw std::logic_error( "meq::solveInverseBand: a delivered group changed its size between rungs" );
+				double big = 0.0, moved = 0.0;
+				for ( std::size_t i = 0; i < now[ g ].size(); ++i )
+				{
+					big = std::max( big, std::abs( now[ g ][ i ] ) );
+					moved = std::max( moved, std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] ) );
+				}
+				worst = std::max( worst, big > 0.0 ? moved/big : moved );
+			}
+			return worst;
+		};
 		while ( true )
 		{
 			InverseBandRung here;
@@ -1672,6 +1698,20 @@ namespace meq
 			here.sigmaNodes = rung.sigmaNodes;
 			here.newtonSteps = solution.steps.size();
 			bandTails( solution, here.psiTail, here.sigmaTail );
+			if ( delivering )
+			{
+				std::vector<std::vector<double>> now = options.delivered( solution );
+				if ( !lastDelivered.empty() )
+				{
+					InverseBandRung const &last = ladder.back();
+					here.deliveredChange = changeOf( now );
+					if ( here.psiNodes != last.psiNodes )
+						psiChange = here.deliveredChange;
+					if ( here.sigmaNodes != last.sigmaNodes )
+						sigmaChange = here.deliveredChange;
+				}
+				lastDelivered = std::move( now );
+			}
 			Clock::time_point const gapStart = Clock::now();
 			double const gapCpu = cpuNow();
 			here.gap = gapOf( solution );
@@ -1703,19 +1743,33 @@ namespace meq
 			std::size_t const second = std::min( 2*start - 1, cap );
 			bool refinePsi = freePsi && rung.psiNodes < second;
 			bool refineSigma = freeSigma && rung.sigmaNodes < second;
-			refinePsi = refinePsi
-			            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
-			refineSigma = refineSigma
-			              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
-			                   && 2*rung.sigmaNodes - 1 <= cap );
+			if ( delivering )
+			{
+				// Every free direction reaches its second rung, as above; then
+				// a direction refines while its delivered change is above the
+				// target's share, and the cap allows it.
+				refinePsi = refinePsi || ( freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 <= cap );
+				refineSigma = refineSigma
+				              || ( freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 <= cap );
+			}
+			else
+			{
+				refinePsi = refinePsi
+				            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
+				refineSigma = refineSigma
+				              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
+				                   && 2*rung.sigmaNodes - 1 <= cap );
+			}
 			// ONE DIRECTION A RUNG, THE FARTHER: doubling both multiplies the
-			// LU by 64, and the other's tail is read again on the next rung.
+			// LU by 64, and the other's tail (or delivered change) is read
+			// again on the next rung.
 			if ( refinePsi && refineSigma && rung.psiNodes >= second && rung.sigmaNodes >= second )
 			{
-				if ( here.psiTail < here.sigmaTail )
-					refinePsi = false;
-				else
+				bool const psiFarther = delivering ? psiChange >= sigmaChange : here.psiTail >= here.sigmaTail;
+				if ( psiFarther )
 					refineSigma = false;
+				else
+					refinePsi = false;
 			}
 			if ( !refinePsi && !refineSigma )
 				break;
@@ -1756,8 +1810,10 @@ namespace meq
 		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the ladder's rungs
 		{
 			for ( InverseBandRung const &r : ladder )
-				std::printf( "PROBE band rung psi %zu sigma %zu: psiTail %.3e sigmaTail %.3e gap %.3e (tolerance %.3e)\n",
-				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, tolerance );
+				std::printf( "PROBE band rung psi %zu sigma %zu: psiTail %.3e sigmaTail %.3e gap %.3e delivered %.3e "
+				             "(tolerance %.3e, delivered %.3e)\n",
+				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, r.deliveredChange, tolerance,
+				             delivering ? deliveredTolerance : 0.0 );
 			std::fflush( stdout );
 		}
 		solution.rungs = std::move( ladder );
