@@ -4026,15 +4026,14 @@ namespace meq
 				int correctedSteps = 0;
 				/// prepareContentStep()'s calls and their seconds, and the
 				/// seconds of its parts: the columns C, their face terms
-				/// under a following tau, the moments' rows on the cut and
-				/// on the fixed rule, the moments' point sums, the cut
-				/// rule's motion, and the rows through the moments.
+				/// under a following tau, the moments' rows, the moments'
+				/// point sums, and the rows through the moments.
 				int stepsPrepared = 0;
 				double stepSeconds = 0.0;
-				std::array<double, 7> stepPartSeconds{};
+				std::array<double, 5> stepPartSeconds{};
 				/// The same parts' process CPU seconds: CPU over wall is the
 				/// part's busy cores.
-				std::array<double, 7> stepPartCpuSeconds{};
+				std::array<double, 5> stepPartCpuSeconds{};
 				/// refreshContent()'s seconds, wall and CPU: the moments at
 				/// every residual.
 				double refreshSeconds = 0.0;
@@ -10397,9 +10396,9 @@ namespace meq
 
 			// ---- MC-7's content rows, route A (GradShafranovContent.cpp) ----
 
-			/// One point of the plasma's source rule: its area element's
-			/// weight, and whether it is a cut element's inside point (already
-			/// inside the support) or the fixed rule's (to be gated).
+			/// One point of the content moments' rule: its element, place,
+			/// flux, area element's weight ( w |J| ) and reference
+			/// coordinates, gated by the support where it is read.
 			struct PlasmaPoint
 			{
 				int element = -1;
@@ -10407,22 +10406,49 @@ namespace meq
 				double z = 0.0;
 				double psi = 0.0;
 				double weight = 0.0;
-				bool cut = false;
+				double xi = 0.0;
+				double eta = 0.0;
 			};
 
-			/// Every point of the plasma's source rule at @a state, in
-			/// element order: the fixed rule on the elements the fill reached,
-			/// a cut element's inside points on the cut rule. Host only.
-			void plasmaPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
-			/// plasmaPoints() with the fixed rule's elements read on the
-			/// content moments' own rule (contentMomentRuleOrder()), the cut
-			/// elements on the cut rule as the residual reads them.
-			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
-			/// The moments' rule order: the Legendre degree's.
-			int contentMomentOrder() const;
-			/// The two, on the residual's fixed rule ( @a order < 0 ) or on
-			/// a rule of @a order.
-			void plasmaPointsAt( mfem::Vector const &state, std::vector<PlasmaPoint> &out, int order ) const;
+			/// One moment's integrand at a point, per unit of the point's
+			/// weight, and its partials at fixed psi and at fixed R.
+			struct MomentTerm
+			{
+				std::size_t moment = 0;
+				double value = 0.0;
+				double dRadius = 0.0;
+				double dPsi = 0.0;
+			};
+
+			/**
+			 * THE CUT PARTS' MOTION, momentPoints()' optional output: a cut
+			 * part's points and weights move with Psi_h's polynomial on the
+			 * part and with the knot's flux, and the moments' exact Jacobian
+			 * carries that motion (meq::CutQuadrature's motion records).
+			 * @a integrand appends, after clearing, the moments with a share at
+			 * ( R, z, psi ), gated; their derivatives in the state are added
+			 * into @a rows (one a moment, the state's size) at potentialStart +
+			 * the element's dofs, and in the labels into @a axis and
+			 * @a boundary (moments long, summed in element order).
+			 */
+			struct MomentMotion
+			{
+				std::function<void( double, double, double, std::vector<MomentTerm> & )> integrand;
+				std::vector<mfem::real_t *> rows;
+				int potentialStart = 0;
+				std::vector<double> axis;
+				std::vector<double> boundary;
+			};
+
+			/// The content moments' points at @a state, in element order:
+			/// every plasma element, the labels' cut elements included, split
+			/// until each part holds at most one of the fit's knots, a part
+			/// with none on the moments' rule (contentMomentRuleOrder()) and a
+			/// part with one on meq::CutRule's on that knot's level set; with
+			/// @a motion, the cut parts' motion too. Host only, threaded over
+			/// elements.
+			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
+			                   MomentMotion *motion = nullptr ) const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.
@@ -10489,11 +10515,6 @@ namespace meq
 			};
 			void prepareContentStep( mfem::Vector const &state, CardinalSpline const *gaugeBasis,
 			                         std::vector<double> const &gaugeR, ContentStep &step );
-			/// The cut rule's own motion in the moments' rows and the labels'
-			/// columns: on each cut element, the rule's points and weights
-			/// moving with the level set (SourceIntegrator::ruleMotion()).
-			void addContentRuleMotion( mfem::Vector const &state, std::vector<mfem::Vector> &momentRows,
-			                           std::vector<double> &axis, std::vector<double> &boundary ) const;
 			std::vector<double> contentVt( ContentStep const &step, mfem::Vector const &z ) const;
 			/// The content step at @a state, the rows refreshed there: the held
 			/// linearisation's where it is at @a state, else assembled.

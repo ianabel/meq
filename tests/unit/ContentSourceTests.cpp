@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
@@ -162,65 +162,62 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheBandAndExtendsByItsKind )
+BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheWholeBand )
 {
-	meq::BandEdgeOptions edge;
-	edge.alpha = 0.08;
-	edge.edgeOrder = 2;
-	std::vector<double> const knots{ 0.08, 0.2, 0.37, 0.55, 0.71, 0.92 };
-	meq::ContentBasis const basis( knots, edge );
+	std::vector<double> const knots{ 0.0, 0.2, 0.37, 0.55, 0.71, 1.0 };
+	meq::ContentBasis const basis( knots );
 	BOOST_TEST( basis.size() == 2*knots.size() );
 	std::vector<std::size_t> index;
 	std::vector<double> value, slope;
 	// At each knot (Psi = 1 - psi_N): the value function one and slope zero,
 	// the slope function zero and its psi_N-slope one, so its Psi-slope -1.
 	for ( std::size_t i = 0; i < knots.size(); ++i )
-		for ( meq::BandEdgeKind kind : { meq::BandEdgeKind::Vanishing, meq::BandEdgeKind::Held } )
+	{
+		basis.basisAt( 1.0 - knots[ i ], index, value, slope );
+		for ( std::size_t j = 0; j < index.size(); ++j )
 		{
-			basis.basisAt( 1.0 - knots[ i ], kind, index, value, slope );
-			for ( std::size_t j = 0; j < index.size(); ++j )
-			{
-				double const v = index[ j ] == 2*i ? 1.0 : 0.0;
-				double const s = index[ j ] == 2*i + 1 ? -1.0 : 0.0;
-				BOOST_TEST( std::abs( value[ j ] - v ) <= 1.0e-14 );
-				BOOST_TEST( std::abs( slope[ j ] - s ) <= 1.0e-14 );
-			}
+			double const v = index[ j ] == 2*i ? 1.0 : 0.0;
+			double const s = index[ j ] == 2*i + 1 ? -1.0 : 0.0;
+			BOOST_TEST( std::abs( value[ j ] - v ) <= 1.0e-14 );
+			BOOST_TEST( std::abs( slope[ j ] - s ) <= 1.0e-14 );
 		}
-	// A profile from entries equals the basis summed with them, and beyond the
-	// band the vanishing kind goes to zero at both labels, the held kind not.
+	}
+	// A profile from entries equals the basis summed with them, at the labels
+	// too, and is a band table's: read on the band alone.
 	std::vector<double> entries;
 	for ( std::size_t i = 0; i < knots.size(); ++i )
 	{
 		entries.push_back( 1.0 + knots[ i ] );
 		entries.push_back( 0.5 );
 	}
-	for ( meq::BandEdgeKind kind : { meq::BandEdgeKind::Vanishing, meq::BandEdgeKind::Held } )
+	auto const p = basis.profile( entries );
+	BOOST_TEST( dynamic_cast<meq::BandSplineProfile const *>( p.get() ) != nullptr );
+	meq::BandSplineProfile::resetOutsideReads();
+	for ( double x : { 0.0, 0.01, 0.05, 0.3, 0.66, 0.95, 0.99, 1.0 } )
 	{
-		auto const p = basis.profile( entries, kind );
-		for ( double x : { 0.01, 0.05, 0.3, 0.66, 0.95, 0.99 } )
+		basis.basisAt( x, index, value, slope );
+		double v = 0.0, s = 0.0;
+		for ( std::size_t j = 0; j < index.size(); ++j )
 		{
-			basis.basisAt( x, kind, index, value, slope );
-			double v = 0.0, s = 0.0;
-			for ( std::size_t j = 0; j < index.size(); ++j )
-			{
-				v += entries[ index[ j ] ]*value[ j ];
-				s += entries[ index[ j ] ]*slope[ j ];
-			}
-			BOOST_TEST( std::abs( v - ( *p )( x ) ) <= 1.0e-13 );
-			BOOST_TEST( std::abs( s - p->prime( x ) ) <= 1.0e-12 );
+			v += entries[ index[ j ] ]*value[ j ];
+			s += entries[ index[ j ] ]*slope[ j ];
 		}
-		if ( kind == meq::BandEdgeKind::Vanishing )
-		{
-			BOOST_TEST( std::abs( ( *p )( 0.0 ) ) <= 1.0e-14 );
-			BOOST_TEST( std::abs( ( *p )( 1.0 ) ) <= 1.0e-14 );
-		}
-		else
-			BOOST_TEST( std::abs( ( *p )( 1.0 ) - ( 1.0 + knots.front() ) ) > 1.0e-3 );
+		BOOST_TEST( std::abs( v - ( *p )( x ) ) <= 1.0e-13 );
+		BOOST_TEST( std::abs( s - p->prime( x ) ) <= 1.0e-12 );
 	}
+	BOOST_TEST( meq::BandSplineProfile::outsideReads() == 0u );
+	// The labels' values are the end knots' entries, exactly: nothing between
+	// a band edge and a label, since there is no gap.
+	BOOST_TEST( ( *p )( 1.0 ) == entries[ 0 ] );
+	BOOST_TEST( ( *p )( 0.0 ) == entries[ 2*( knots.size() - 1 ) ] );
+	// Knots that do not span the whole plasma are refused.
+	BOOST_CHECK_THROW( meq::ContentBasis( { 0.08, 0.5, 0.92 } ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::ContentBasis( { 0.0, 0.5, 0.92 } ), std::invalid_argument );
+	BOOST_CHECK_THROW( meq::ContentBasis( { 0.08, 0.5, 1.0 } ), std::invalid_argument );
 	// contentOf() inverts momentsOf(): a content in the basis's space back as
 	// itself, to the mass matrix's conditioning times round-off -- its
-	// infinity-norm condition number on these knots is 9.4e4 (measured by
-	// building it from meq.content_moments), and |f| reaches 3.
+	// infinity-norm condition number on these knots is below 9.4e4, and |f|
+	// reaches 3.
 	meq::BandProfile content;
 	content.x = knots;
 	for ( double x : knots )
@@ -241,30 +238,27 @@ BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheBandAndExtendsByItsKind )
 }
 
 /*
- * ROUTE A REPORTS, AND DOES NOT REFUSE, A DENSITY WHOSE EXTENSION CHANGES SIGN
- * (ContentSystem::densitySigns()). Two ions and the electrons on eight knots,
- * p = 3 at C^1, so the extension keeps its sign while w <= 4 v. A gentle state
- * reports none; one whose deuterons fall into the outer band edge at w = 8 v,
- * and rise into the inner one at the same ratio, reports both sides, the
- * electrons' outer side with them -- carbon is a trace, so N_e follows N_D
- * there -- and no other. Each reported minimum is pinned to the C^1 closed
- * form, t* = p ( c1 - v )/( ( p + 1 ) c1 ) = 0.6 and f( t* ) = -0.216 v at
- * c1 = 5 v, within the extension's tabulation tolerance, and is no higher
- * than the density the source reads (prefactor()), sampled.
+ * A DENSITY IS NEVER NEGATIVE OR ZERO ON THE BAND (MIRROR-BAND-PLAN.md MB-0):
+ * ContentSystem::requirePositiveDensities() refuses a state whose ion
+ * density's Hermite cubic reaches zero anywhere on [ 0, 1 ], naming the
+ * species and where, and passes one that stays positive. Two ions and the
+ * electrons on eight knots: a gentle bump passes; the deuterons positive at
+ * every knot but steep enough at the inner label to dip below zero between
+ * the first two knots are refused, the minimum hermiteMinimum()'s closed form
+ * on that piece and no higher than the density the source reads
+ * (prefactor()), sampled. The electrons, N_e = N_D + 6 N_C, are positive
+ * wherever every ion is, so no electron check is needed.
  */
-BOOST_AUTO_TEST_CASE( aDensityExtensionThatChangesSignIsReportedNotRefused )
+BOOST_AUTO_TEST_CASE( aNonPositiveDensityIsRefusedByName )
 {
-	meq::BandEdgeOptions edge;
-	edge.alpha = 0.08;
-	edge.edgeOrder = 2;
 	std::vector<double> knots;
 	for ( int i = 0; i <= 7; ++i )
-		knots.push_back( 0.08 + 0.84*i/7.0 );
-	meq::ContentSystem const system( meq::ContentBasis( knots, edge ), { electronMass, deuteronMass, carbonMass },
-	                                 { -1.0, 1.0, 6.0 }, 6 );
-	std::size_t const k = system.blockSize(), last = knots.size() - 1;
-	// Entries: value then psi_N-slope a knot; a bump, gentle at both edges
-	// (w/v = 0.08 x 0.84/0.8236 = 0.082 on each side).
+		knots.push_back( i/7.0 );
+	meq::ContentSystem const system( meq::ContentBasis( knots ), { electronMass, deuteronMass, carbonMass },
+	                                 { -1.0, 1.0, 6.0 }, 2 );
+	std::size_t const k = system.blockSize();
+	std::vector<std::string> const names{ "electron", "deuterium", "carbon" };
+	// Entries: value then psi_N-slope a knot; a bump, positive throughout.
 	auto gentle = [ & ]( double scale )
 	{
 		std::vector<double> e( k );
@@ -286,61 +280,116 @@ BOOST_AUTO_TEST_CASE( aDensityExtensionThatChangesSignIsReportedNotRefused )
 		unknowns.insert( unknowns.end(), omega.begin(), omega.end() );
 	};
 	build( gentle( 1.0e19 ) );
-	std::vector<meq::ContentSystem::DensitySign> const calm = system.densitySigns( unknowns );
-	BOOST_TEST( calm.size() == 6u );
-	for ( auto const &d : calm )
-	{
-		BOOST_TEST( !d.sign.changesSign, "species " << d.species << ", side " << d.sign.side );
-		BOOST_TEST( d.sign.minimum <= 0.0 );
-		BOOST_TEST( d.sign.minimum >= -64.0*std::numeric_limits<double>::epsilon()*d.sign.value );
-	}
+	BOOST_CHECK_NO_THROW( system.requirePositiveDensities( unknowns, names ) );
 
-	// Steep: the deuterons' edges at v = 1e18 with w = 8 v on both sides,
-	// w = D f', D = -0.08 at the outer edge and 0.08 at the inner.
+	// Steep: the deuterons at the inner label v = 1e18, falling at 200 v per
+	// psi_N into the first piece, positive at every knot.
 	double const v = 1.0e18;
 	std::vector<double> steep = gentle( 1.0e19 );
-	steep[ 2*last ] = v;
-	steep[ 2*last + 1 ] = -8.0*v/0.08;
 	steep[ 0 ] = v;
-	steep[ 1 ] = 8.0*v/0.08;
+	steep[ 1 ] = -200.0*v;
+	for ( std::size_t i = 0; i < knots.size(); ++i )
+		BOOST_TEST_REQUIRE( steep[ 2*i ] > 0.0 );
+	double const exact = meq::hermiteMinimum( knots[ 0 ], steep[ 0 ], steep[ 1 ], knots[ 1 ], steep[ 2 ], steep[ 3 ] );
+	BOOST_TEST_REQUIRE( exact < 0.0 );
 	build( steep );
-	BOOST_REQUIRE_NO_THROW( system.densitySigns( unknowns ) );
-	std::vector<meq::ContentSystem::DensitySign> const signs = system.densitySigns( unknowns );
-	BOOST_TEST_REQUIRE( signs.size() == 6u );
-	double const exact = std::pow( 0.6, 3.0 )*( v + 5.0*v*( 0.6 - 1.0 ) );
-	BOOST_TEST( std::abs( exact + 0.216*v ) <= 1.0e-12*v );
-	for ( auto const &d : signs )
+	meq::BandMinimum const low = system.basis().minimum( steep );
+	BOOST_TEST( low.value == exact );
+	BOOST_TEST( low.at > knots[ 0 ] );
+	BOOST_TEST( low.at < knots[ 1 ] );
+	bool named = false;
+	try
 	{
-		// The deuterons on both sides, and the electrons with them, N_e =
-		// N_D + 6 N_C following N_D where carbon is a trace; carbon not.
-		bool const deuterium = d.species == 1;
-		BOOST_TEST( d.sign.changesSign == ( d.species != 2 ), "species " << d.species << ", side " << d.sign.side );
-		BOOST_TEST( d.sign.power == 3 );
-		if ( !deuterium )
-			continue;
-		BOOST_TEST( std::abs( d.sign.value - v ) <= 1.0e-14*v );
-		BOOST_TEST( std::abs( d.sign.slopeAcross - 8.0*v ) <= 1.0e-13*v );
-		double const tolerance = meq::bandEdgeTolerance*( v + 8.0*v );
-		BOOST_TEST( d.sign.minimum <= exact + 1.0e-12*v );
-		BOOST_TEST( d.sign.minimum >= exact - tolerance, d.sign.minimum << " against the closed form " << exact );
-		// The density the source reads, in Psi = 1 - psi_N, sampled across
-		// the gap: never below the reported minimum.
-		auto const read = system.prefactor( 0, unknowns );
-		double lowest = 0.0;
-		for ( int i = 0; i <= 4000; ++i )
-		{
-			double const psiN = d.sign.side == 0 ? 0.08*i/4000.0 : 1.0 - 0.08*i/4000.0;
-			lowest = std::min( lowest, ( *read )( 1.0 - psiN ) );
-		}
-		std::printf( "  deuterium, %s side: minimum %.6e, closed form %.6e, the source's sampled %.6e\n",
-		             d.sign.side == 0 ? "inner" : "outer", d.sign.minimum, exact, lowest );
-		BOOST_TEST( d.sign.minimum <= lowest + 1.0e-12*v );
-		BOOST_TEST( lowest <= exact + tolerance );
+		system.requirePositiveDensities( unknowns, names );
 	}
-	// The electrons' edge value is N_D + 6 N_C there, quasineutrality's.
-	for ( auto const &d : signs )
-		if ( d.species == 0 )
-			BOOST_TEST( std::abs( d.sign.value - ( v + 6.0*1.0e14*( 1.0 - 0.42*0.42 ) ) ) <= 1.0e-14*v );
+	catch ( meq::NonPositiveDensityError const &e )
+	{
+		named = std::string( e.what() ).find( "deuterium" ) != std::string::npos;
+		std::printf( "  refused: %s\n", e.what() );
+	}
+	BOOST_TEST( named, "a deuterium density reaching " << exact << " is refused, by name" );
+	// The density the source reads (Psi = 1 - psi_N), sampled across the
+	// first piece: never below the exact minimum, and reaching it.
+	auto const read = system.prefactor( 0, unknowns );
+	double lowest = v;
+	for ( int i = 0; i <= 4000; ++i )
+		lowest = std::min( lowest, ( *read )( 1.0 - knots[ 1 ]*i/4000.0 ) );
+	std::printf( "  deuterium: exact minimum %.6e, the source's sampled %.6e\n", exact, lowest );
+	BOOST_TEST( lowest >= exact - 1.0e-12*v );
+	BOOST_TEST( lowest <= exact + 1.0e-6*v );
+}
+
+namespace
+{
+	/// int_0^1 f dPsi on 512 panels of 10-point Gauss: far below any fit here.
+	double fine( std::function<double( double )> const &f )
+	{
+		static std::array<double, 10> const x{ -0.973906528517171720078, -0.865063366688984510732,
+		                                       -0.679409568299024406234, -0.433395394129247190799,
+		                                       -0.148874338981631210885, 0.148874338981631210885,
+		                                       0.433395394129247190799, 0.679409568299024406234,
+		                                       0.865063366688984510732, 0.973906528517171720078 };
+		static std::array<double, 10> const w{ 0.066671344308688137594, 0.149451349150580593146,
+		                                       0.219086362515982043996, 0.269266719309996355091,
+		                                       0.295524224714752870174, 0.295524224714752870174,
+		                                       0.269266719309996355091, 0.219086362515982043996,
+		                                       0.149451349150580593146, 0.066671344308688137594 };
+		int const panels = 512;
+		double sum = 0.0;
+		for ( int p = 0; p < panels; ++p )
+		{
+			double const a = double( p )/panels, h = 0.5/panels;
+			for ( std::size_t g = 0; g < x.size(); ++g )
+				sum += h*w[ g ]*f( a + h*( 1.0 + x[ g ] ) );
+		}
+		return sum;
+	}
+
+	/// Each ion row's relative miss of int l_j W dPsi, by basis entry, at
+	/// N = 1, omega = 0, every species' moments W's.
+	std::vector<double> fitRowMisses( std::size_t intervals, int refinement,
+	                                  std::function<double( double )> const &weight )
+	{
+		std::vector<double> knots;
+		for ( std::size_t i = 0; i <= intervals; ++i )
+			knots.push_back( double( i )/double( intervals ) );
+		meq::ContentSystem const system( meq::ContentBasis( knots ), { electronMass, deuteronMass }, { -1.0, 1.0 },
+		                                 refinement );
+		std::size_t const count = system.momentCount(), k = system.blockSize();
+		std::vector<double> moments( system.moments(), 0.0 );
+		for ( std::size_t m = 0; m < count; ++m )
+		{
+			double const mu = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*weight( psi );
+			} );
+			for ( std::size_t set = 0; set < system.momentSets(); ++set )
+				moments[ set*count + m ] = mu;
+		}
+		std::vector<double> unknowns( system.size(), 0.0 );
+		for ( std::size_t i = 0; i < knots.size(); ++i )
+			unknowns[ 2*i ] = 1.0;   // the ion's N = 1, slope 0; omega 0
+		meq::ContentSystem::Evaluation e;
+		system.evaluate( moments, unknowns, e, false );
+		std::vector<double> miss( k );
+		for ( std::size_t j = 0; j < k; ++j )
+		{
+			double const exact = fine( [ & ]( double psi )
+			{
+				std::vector<std::size_t> index;
+				std::vector<double> value, slope;
+				system.basis().basisAt( psi, index, value, slope );
+				for ( std::size_t a = 0; a < index.size(); ++a )
+					if ( index[ a ] == j )
+						return value[ a ]*weight( psi );
+				return 0.0;
+			} );
+			miss[ j ] = std::abs( e.residual[ j ] - exact )/std::abs( exact );
+		}
+		return miss;
+	}
 }
 
 /*
@@ -350,22 +399,30 @@ BOOST_AUTO_TEST_CASE( aDensityExtensionThatChangesSignIsReportedNotRefused )
  */
 BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 {
-	meq::BandEdgeOptions edge;
-	edge.alpha = 0.08;
-	edge.edgeOrder = 2;
 	std::vector<double> knots;
 	for ( int i = 0; i <= 7; ++i )
-		knots.push_back( 0.08 + 0.84*i/7.0 );
-	meq::ContentSystem system( meq::ContentBasis( knots, edge ), { electronMass, deuteronMass, carbonMass },
-	                           { -1.0, 1.0, 6.0 }, 6 );
+		knots.push_back( i/7.0 );
+	meq::ContentSystem system( meq::ContentBasis( knots ), { electronMass, deuteronMass, carbonMass },
+	                           { -1.0, 1.0, 6.0 }, 2 );
 	BOOST_TEST( system.electron() == 0u );
 	BOOST_TEST( system.ions().size() == 2u );
 	std::size_t const k = system.size(), mm = system.moments();
 	std::vector<double> u( k ), moments( mm );
 	for ( std::size_t i = 0; i < k; ++i )
 		u[ i ] = 1.0 + 0.3*std::sin( 1.7*double( i ) );
-	for ( std::size_t i = 0; i < mm; ++i )
-		moments[ i ] = 0.2 + 0.1*std::cos( 0.9*double( i ) );
+	// The moments of a smooth positive weight, another a set: what a plasma's
+	// shells give. Moments drawn at random would state a W that swings by
+	// orders of magnitude between the fit's functions, whose rows then
+	// cancel from terms far larger than themselves.
+	std::size_t const count = system.momentCount();
+	for ( std::size_t set = 0; set < system.momentSets(); ++set )
+		for ( std::size_t m = 0; m < count; ++m )
+			moments[ set*count + m ] = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*( 0.2 + 0.1*std::cos( 0.9*double( set ) + 2.0*psi ) );
+			} );
 	// The moments of a positive content, 1 + psi_N with slope 1.
 	meq::BandProfile content;
 	content.x = knots;
@@ -387,8 +444,15 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 	std::vector<double> du( k ), dm( mm );
 	for ( std::size_t i = 0; i < k; ++i )
 		du[ i ] = std::cos( 0.7*double( i ) );
-	for ( std::size_t i = 0; i < mm; ++i )
-		dm[ i ] = std::sin( 1.3*double( i ) );
+	// A direction of the moments a plasma's change gives, smooth as they are.
+	for ( std::size_t set = 0; set < system.momentSets(); ++set )
+		for ( std::size_t m = 0; m < count; ++m )
+			dm[ set*count + m ] = fine( [ & ]( double psi )
+			{
+				std::vector<double> value( count ), slope( count );
+				system.momentWeightsAt( psi, value.data(), slope.data() );
+				return value[ m ]*std::sin( 1.3*double( set ) + 3.0*psi );
+			} );
 	for ( std::size_t row = 0; row < k; ++row )
 	{
 		double exactU = 0.0, exactM = 0.0;
@@ -441,6 +505,106 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 			system.evaluate( v, u, o, false );
 			return o.electronMoments[ row ];
 		}, 1.0, "d( electron moments )/d( moments )" );
+	}
+}
+
+/*
+ * THE FIT OF W, AT THE LABELS AS INSIDE (MEASUREMENTS.md M-635). The rows read the
+ * shell's weight W( Psi ) through its moments int q f_m W dPsi, q vanishing
+ * at both labels, and integrate each basis function against the fit. Here
+ * W is given in closed form -- smooth and non-polynomial, and a variant whose
+ * second derivative jumps at every knot as a table's does -- its moments are
+ * computed by a composite rule far finer than the fit, N = 1, and each ion
+ * row, int l_j W_fit dPsi, is read against int l_j W dPsi:
+ *
+ *  - a W in the fit's own space comes back to round-off, at the default
+ *    refinement and off it;
+ *  - otherwise every row's error falls as the knots double, at the
+ *    Hermite cubic's order, the END rows' -- the value functions of the
+ *    knots on the labels -- with the inside's;
+ *  - and the refinement off its default reads the same W closer.
+ */
+BOOST_AUTO_TEST_CASE( theFitConvergesAsTheKnotsRefine )
+{
+	// A W in the fit's space at refinement 1 and 2: the Hermite cubic
+	// through a smooth function's values and slopes at eight intervals.
+	std::vector<double> const hermiteKnots{ 0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0 };
+	auto const smooth = []( double psi ) { return 0.3 + 0.25*std::cos( 3.0*psi ) + 0.1*std::exp( 2.0*psi ); };
+	auto const smoothSlope = []( double psi ) { return -0.75*std::sin( 3.0*psi ) + 0.2*std::exp( 2.0*psi ); };
+	auto const hermite = [ & ]( double psi )
+	{
+		std::size_t i = std::min<std::size_t>( static_cast<std::size_t>( psi*8.0 ), 7 );
+		double const a = hermiteKnots[ i ], b = hermiteKnots[ i + 1 ], h = b - a, t = ( psi - a )/h;
+		return ( 2*t*t*t - 3*t*t + 1 )*smooth( a ) + ( t*t*t - 2*t*t + t )*h*smoothSlope( a )
+		       + ( -2*t*t*t + 3*t*t )*smooth( b ) + ( t*t*t - t*t )*h*smoothSlope( b );
+	};
+	for ( int refinement : { 1, 2 } )
+	{
+		std::vector<double> const miss = fitRowMisses( 8, refinement, hermite );
+		double const worst = *std::max_element( miss.begin(), miss.end() );
+		std::printf( "  a W in the fit's space, refinement %d: worst row %.3e\n", refinement, worst );
+		// Reproduced to the fit's rounding: Q^-1's entries at the labels
+		// are large where q is small, and the rows sum them against moments
+		// of the opposite sign (3.6e-12 and 1.4e-11 here), so the bound is
+		// two decades under the first rung below and far above round-off.
+		BOOST_TEST( worst <= 1.0e-9, "refinement " << refinement << ": a W in the fit's space is not "
+		            "reproduced: " << worst );
+	}
+
+	// Smooth, and with its second derivative jumping at every knot of 16, as
+	// W's does where a table's or omega's does: the smooth one plus the
+	// Hermite cubic through cos( 9 Psi )'s values and slopes on sixteen
+	// intervals, C^1 at its knots.
+	auto const kinked = [ & ]( double psi )
+	{
+		std::size_t const i = std::min<std::size_t>( static_cast<std::size_t>( psi*16.0 ), 15 );
+		double const a = double( i )/16.0, b = double( i + 1 )/16.0, h = b - a, t = ( psi - a )/h;
+		auto const f = []( double x ) { return std::cos( 9.0*x ); };
+		auto const df = []( double x ) { return -9.0*std::sin( 9.0*x ); };
+		double const piece = ( 2*t*t*t - 3*t*t + 1 )*f( a ) + ( t*t*t - 2*t*t + t )*h*df( a )
+		                     + ( -2*t*t*t + 3*t*t )*f( b ) + ( t*t*t - t*t )*h*df( b );
+		return smooth( psi ) + 0.05*piece;
+	};
+	for ( auto const &[ name, weight ] : { std::pair<char const *, std::function<double( double )>>{ "smooth", smooth },
+	                                       std::pair<char const *, std::function<double( double )>>{ "kinked", kinked } } )
+	{
+		std::vector<std::size_t> const counts{ 4, 8, 16, 32 };
+		std::vector<double> ends, inside;
+		for ( std::size_t n : counts )
+		{
+			std::vector<double> const miss = fitRowMisses( n, 1, weight );
+			// Entries 0 and 2n: the value functions of the knots on the labels.
+			double const end = std::max( miss[ 0 ], miss[ 2*n ] );
+			double in = 0.0;
+			for ( std::size_t i = 1; i < n; ++i )
+				in = std::max( in, miss[ 2*i ] );
+			ends.push_back( end );
+			inside.push_back( in );
+			std::printf( "  %s W, %2zu intervals: the end rows %.3e, inside %.3e\n", name, n, end, in );
+		}
+		for ( std::size_t r = 1; r < counts.size(); ++r )
+		{
+			double const endOrder = std::log2( ends[ r - 1 ]/ends[ r ] );
+			double const insideOrder = std::log2( inside[ r - 1 ]/inside[ r ] );
+			std::printf( "  %s W, %zu -> %zu: order %.2f at the ends, %.2f inside\n", name, counts[ r - 1 ],
+			             counts[ r ], endOrder, insideOrder );
+		}
+		// The ends at the Hermite cubic's order, as the inside: q makes the
+		// fit's value at a label an extrapolation from its interval, which
+		// costs the end rows a constant factor over the inside's (some 250
+		// here) and not their order. Read where every kink is a knot.
+		double const endOrder = std::log2( ends[ ends.size() - 2 ]/ends.back() );
+		double const insideOrder = std::log2( inside[ inside.size() - 2 ]/inside.back() );
+		BOOST_TEST( endOrder >= 3.5, name << " W: the end rows converge at " << endOrder
+		            << " as the knots double, below the Hermite cubic's 4" );
+		BOOST_TEST( insideOrder >= 3.5, name << " W: the inside rows converge at " << insideOrder
+		            << " as the knots double, below the Hermite cubic's 4" );
+		// Off the default: the same knots, the fit refined, closer.
+		std::vector<double> const refined = fitRowMisses( 8, 2, weight );
+		double const refinedEnd = std::max( refined[ 0 ], refined[ 16 ] );
+		std::printf( "  %s W, 8 intervals, refinement 2: the end rows %.3e against %.3e\n", name, refinedEnd,
+		             ends[ 1 ] );
+		BOOST_TEST( refinedEnd < ends[ 1 ], name << " W: refinement 2 does not read the ends closer" );
 	}
 }
 
@@ -607,15 +771,12 @@ BOOST_AUTO_TEST_CASE( theSourceRefusesWhatRouteADoesNotPose )
 	BOOST_CHECK_THROW( meq::ContentSource( twoNegative, f.psiAxis ), std::invalid_argument );
 	auto const source = f.source();
 	BOOST_CHECK_THROW( source->setUnknowns( { f.prefactors[ 0 ] }, f.omega ), std::invalid_argument );
-	meq::BandEdgeOptions edge;
-	edge.alpha = 0.08;
-	edge.edgeOrder = 2;
-	meq::ContentSystem system( meq::ContentBasis( { 0.08, 0.5, 0.92 }, edge ), { electronMass, deuteronMass },
+	meq::ContentSystem system( meq::ContentBasis( { 0.0, 0.5, 1.0 } ), { electronMass, deuteronMass },
 	                           { -1.0, 1.0 } );
 	BOOST_CHECK_THROW( system.setMoments( { { 1.0, 2.0 } }, { 1.0 } ), std::invalid_argument );
 	// Moments stating a content negative at a knot are refused, the ion named.
 	meq::BandProfile content;
-	content.x = { 0.08, 0.5, 0.92 };
+	content.x = { 0.0, 0.5, 1.0 };
 	content.value = { 1.0, -0.1, 1.0 };
 	content.derivative = { 0.0, 0.0, 0.0 };
 	meq::BandProfile const moments = system.basis().momentsOf( content );
@@ -647,9 +808,10 @@ BOOST_AUTO_TEST_CASE( theSourceRefusesWhatRouteADoesNotPose )
 }
 
 /*
- * THE BAND EDGE'S VANISHING TEMPERATURES AND ROTATION: where every density
- * and a temperature vanish together, as at a label, the point carries no
- * plasma, phi is not read and F is finite; a temperature at zero where a density is not is
+ * VANISHING TEMPERATURES AND ROTATION, as a user's table may give them:
+ * where every density and a temperature vanish together, the point carries no
+ * plasma, phi is not read and F is finite, and read() refuses it as a state no
+ * band installs; a temperature at zero where a density is not is
  * refused by name; and an infinite Mach number -- omega^2/T growing without
  * bound -- is refused by name at a point outside its midplane crossing,
  * where the Boltzmann factor would overflow, and read inside it, where the
@@ -675,9 +837,11 @@ BOOST_AUTO_TEST_CASE( aVanishingTemperatureAndAnInfiniteMachNumberAreReadOrRefus
 	cold.setUnknowns( { vanishing( f.prefactors[ 0 ] ) }, f.omega );
 	double const r0 = ( *f.crossing )( 0.0 );
 	BOOST_TEST( std::isfinite( cold.fInsidePlasma( 0.9*r0, 0.0, f.psiOf( 0.0 ) ) ) );
+	// read(), route A's Jacobian reading, has no early return: on a band
+	// every density and temperature is positive (MIRROR-BAND-PLAN.md MB-0),
+	// so a vanishing one there was installed unchecked, a logic error.
 	meq::ContentSource::PointReading r;
-	cold.read( 0.9*r0, 0.0, r );
-	BOOST_TEST( r.y == 0.0 );
+	BOOST_CHECK_THROW( cold.read( 0.9*r0, 0.0, r ), std::logic_error );
 	// T_e at zero where the density is not.
 	meq::ContentSource refused( species, f.psiAxis );
 	refused.setNormalisation( f.psiAxis, f.psiBoundary );

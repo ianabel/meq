@@ -365,22 +365,10 @@ A magnetic mirror's run (``[source] SupportShape = "box"``) also carries:
        exterior coupling is exact only where the fraction is zero, and the run
        warns above :math:`10^{-4}`. The cure is a ``[boundary.exterior]
        Radius`` beyond the plasma
-   * - ``band_edge``, ``band_edge_order``, ``band_edge_smoothness``,
-       ``band_tables``
-     - a rotating box only: :math:`\alpha` (``[output] MirrorBandEdge``), the
-       band-edge extension's edge order :math:`j` and its join's smoothness,
-       and, where profiles came as band tables, each slot with its kind, its
-       knots and the extension's intervals a side
-       (:ref:`configuration-band-edge`)
-   * - ``band_edge_density_ratio_inner_<species>``,
-       ``band_edge_density_ratio_outer_<species>``,
-       ``band_edge_source_ratio_inner``, ``band_edge_source_ratio_outer``,
-       ``band_edge_warning_ratio``
-     - a rotating box only: at the band's edges on the solved midplane,
-       :math:`\psi_N = \alpha` (inner) and :math:`1 - \alpha` (outer), each
-       species' true-midplane density and :math:`|F|/R` (:math:`\mu_0
-       j_\phi`) against their peaks over :math:`[0, 1]`, and the threshold the
-       run warned above
+   * - ``band_tables``
+     - a rotating box only, where profiles came as band tables: each slot
+       with its knot count. A band table spans the whole plasma,
+       :math:`\psi_N \in [0, 1]` (:ref:`configuration-band-edge`)
 
 .. _output-midplane:
 
@@ -998,14 +986,13 @@ magnetic axis: every level of :math:`\psi` between the inner label and
 the other: the plane :math:`z = \mp\text{AxialEdge}`, or, with ``[mesh.generate]
 AlignPlasma``, the polygon each end is fitted to the field as, the boundary the
 mesh and the solve have. There ``FluxSurfaces`` writes those
-lines, on :math:`\psi_N \in [\alpha, 1 - \alpha]`, :math:`\psi_N = 0` at the
-inner label, into the group ``mirror`` of ``<stem>_surfaces.nc``; the root group
-carries the run's provenance. ``MirrorLineCount``, ``MirrorNodeCount``,
-``MirrorBandEdge`` (:math:`\alpha`) and ``MirrorStatusTolerance`` size it (see
-:doc:`configuration`).
+lines on the whole plasma, :math:`\psi_N \in [0, 1]`, :math:`\psi_N = 0` at the
+inner label and 1 at the outer, into the group ``mirror`` of
+``<stem>_surfaces.nc``; the root group carries the run's provenance.
+``MirrorLineCount``, ``MirrorNodeCount`` and ``MirrorStatusTolerance`` size it
+(see :doc:`configuration`).
 
-**The lines are not traced.** The band :math:`\psi_N \in [\alpha, 1 -
-\alpha]` is solved again as an equilibrium in field-aligned coordinates: the
+**The lines are not traced.** The band :math:`\psi_N \in [0, 1]` is solved again as an equilibrium in field-aligned coordinates: the
 position :math:`(R, Z)` of every point is an unknown, a function of :math:`\psi`
 and of each line's arc length, expanded in Chebyshev polynomials in both and
 solved by Newton on the inverse Grad–Shafranov equation, the run's own source
@@ -1100,8 +1087,8 @@ field only at :math:`g = 0`: a box run with a toroidal field
 is refused. From Python, ``eq.surfaces()`` is the file in memory, its group
 included, and ``eq.surfaces(x, label=...)`` the lines at labels of the
 caller's in any of the six, each read off the band at its own label — a family
-line's label gives that line to the bit; a label outside :math:`[\alpha, 1 -
-\alpha]` is refused, not extrapolated.
+line's label gives that line to the bit; a label outside :math:`[0, 1]` is
+refused, not extrapolated.
 
 Looking at one
 ~~~~~~~~~~~~~~

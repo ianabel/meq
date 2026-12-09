@@ -434,8 +434,8 @@ exists, so a run that cannot be honoured costs milliseconds.
 and refused wherever an output or a route reads `q` as `∇̄ψ/R`.** Under it
 `q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` divide `1 − Δ` out
 (`sampleAnswer()`, `GradShafranovSolver::anisotropyDelta()`), and so does
-the answer's midplane field (`midplaneField()`), which the band-edge report
-and the `.nc`'s midplane densities read; the vacuum's zero remainder is read
+the answer's midplane field (`midplaneField()`), which the `.nc`'s midplane
+densities read; the vacuum's zero remainder is read
 undivided. The VTK's `B` and `FluxSurfaces` are refused at parse, `--vtk`
 and any `--device` at configuration, `meq-convert` makes no VTK of a `.nc`
 carrying `anisotropy`. The bordered midplane gauge takes it, its rows

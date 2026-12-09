@@ -16735,7 +16735,7 @@ tables meet the contract. **Single** passes its own contract on `q̃`: noise
 ### M-SESSION-9
 
 **B on GF1's lines and midplane against refinement: what M-570's 1e-3 between
-two families is.** `BandEdgeSweep`'s instruments, run by name, GF1
+two families is.** `GF1Mirror`'s instruments, run by name, GF1
 (`tools/geq-benchmark/cases/gf1`, k as given, its mesh uniformly refined),
 double, `manta/session` at `711f9a1`. **Two families of 65 lines** over
 `[ 0.05, 0.95 ]` and `[ 0.120, 0.880 ]` on one state, read at 12 Gauss labels
@@ -16776,9 +16776,10 @@ final quantities is several refinements away; the shipped mirror reaches it at
 `PlasmaSize` 0.02 (M-494, M-498). D9's continuous `B` would remove the jumps
 from the lines' reading, not the error they measure.
 
-**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./BandEdgeSweep
---run_test=theFamiliesDisagreeByTheFieldsFaceJumps` (8.8 h at load ~15) and
-`--run_test=theMidplaneFieldAgainstRefinement` (about 1 h).
+**Reproduce.** `cd builds/<tree>/tests && MKL_NUM_THREADS=1 ./GF1Mirror
+--run_test=theMidplaneFieldAgainstRefinement` (about 1 h). The two families
+over different bands cannot be posed on the whole-plasma band
+(`MIRROR-BAND-PLAN.md` MB-0), and their instrument is not kept.
 
 ### M-SESSION-10
 
@@ -16815,13 +16816,6 @@ rises from 2.73 to 3.63, and every other `k = 2` rate stays above 3.1. The
 status codes are clear at every level on either field. Single's driver suite
 is green on `q̃`.
 
-**The band sweep** (`BandEdgeSweep`, M-570's case): every row within its
-bound; the largest multiple of the edge ratio is 4.1e-3 (contents), 3.7e-3
-(profiles), 3.2e-3 (field) and 2.9e-3 (geometry), against M-570's 8.2e-3 on
-`q_h`. `B( ψ, s )` at `α = 123/1024` moves 1.45e-4 where M-570 read 1.35e-3
-in double and 1.4e-4 in single: the two builds' disagreement there was `q_h`'s
-face jumps, and `q̃` removes it.
-
 **The cost** (`RunSession`'s `theCostOfAnExtraction`): `k = 3`, cut rule,
 thirteen lines, an unchanged resolve then `snapshot()`, mean of three: 12.8 s
 on `q̃`, 12.6 s on `q_h`. The continuous flux adds 1.6%; the extraction, with
@@ -16831,7 +16825,7 @@ its post-processing, is the larger part of a resolve on this case.
 
 **GF1 IN THE FIXED-RADIUS GAUGE: NEWTON DEGRADES WITH THE SPREAD THE GAUGE
 PUTS IN THE CARBON TABLE, AND THE MIDPLANE GAUGE SOLVES; THE COUPLED RUNS'
-LADDER, UNIFORM RUNGS.** `BandEdgeSweep`'s instruments, disabled and run by
+LADDER, UNIFORM RUNGS.** `GF1Mirror`'s instruments, disabled and run by
 name; GF1 (`tools/geq-benchmark/cases/gf1`), double, `manta/session` at
 `0e8bb22`. The fixed radius poses the same plasma: GF1 solved as it ships
 (midplane gauge, `k = 3`, level 1, `Tau = 30`), its electron and carbon
@@ -16922,7 +16916,7 @@ the bound of part 1 is loose by that factor; not attributed.
 26277 unknowns, three takes): `linearise()` 0.65 to 0.71 s with 34 borders in
 the fixed radius, 1.05 to 1.09 s with 66 in the midplane gauge.
 
-**GF1 through a session** (`BandEdgeSweep`'s
+**GF1 through a session** (`GF1Mirror`'s
 `gf1ResolvesWarmInTheMidplaneGauge`; `k = 2`, the case's mesh, the cut rule,
 the host's following `τ`; `NewtonAbsoluteTolerance` 1e-12, since at the
 case's 1e-14 an unchanged restart starts at its converged 2.3e-13 and takes a
@@ -25080,96 +25074,19 @@ a target `q` refuses the key. `DeviceParity` passes, every arm under
 mutated away (`followingTheta()` returning 0 for an absent key) it fails
 four of its assertions.
 
-## MEQ's band-edge extension (PY-6)
-
-`meq::BandEdgeExtension` and its acceptance (`PYTHON-PLAN.md`, PY-6, *The
-edge*). Branch `py6-band-edge`.
+## GF1 in single precision
 
 ### M-570
 
-**ON GF1 THE KEY RESULTS MOVE WITH alpha BY AT MOST 9.5e-3 TIMES THE EDGE
-RATIO, AND BY MEQ's 5e-7 ACCURACY TARGET AT AN EDGE RATIO OF ABOUT 8e-3.**
-`BandEdgeSweep`: GF1 (`tools/geq-benchmark/cases/gf1`; rotating source,
-midplane gauge, three species, the box on the exact cut rule, `k = 2`,
-`PlasmaSize` 0.1). Each `alpha = m/1024` hands the case's tables over on
-`[ alpha, 1 - alpha ]` at their own knots as `meq::RunOptions::bandProfiles`
-(edge order `j = k = 2`, C^1), against its **control**, the case's own
-tables on `[ 0, 1 ]` at the same `MirrorBandEdge`, so that the extension is
-the only difference. Each column is the largest change over its group on the
-interior band `psi_N in [ 0.15, 0.85 ]`, relative to the control's largest
-value: **profiles** each species' true-midplane density at 41 fixed radii,
-**geometry** PY-5's `V'`, `L_par`, `B` at the midplane and throats, `R_max`
-and `R`, `B` at 33 nodes on lines at 12 Gauss labels, read off the band at
-counts held across the sweep (`MirrorBandPsiNodes = 33`,
-`MirrorBandSigmaNodes = 33`), **field** `B_Z` on `z = 0` at the same radii,
-**contents** each species' tube content `int dpsi 2 pi int n dl/B` and the
-angular momentum. `r` is the run's own largest edge ratio (`band_edge_*`).
+**GF1 IN SINGLE SITS 6.5e-6 FROM DOUBLE IN `psi_inner` AND 5.4e-5 IN THE
+TRUE-MIDPLANE CARBON DENSITY.** GF1 (`tools/geq-benchmark/cases/gf1`;
+rotating source, midplane gauge, three species, the box on the exact cut
+rule, `k = 2`, `PlasmaSize` 0.1), its own tables, solved in each build. A
+single run repeats to the digit (M-426), so the gap is the format's, not a
+draw. Measured once, on the case's coarsest mesh; not a rate, and not
+re-measured since.
 
-| `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
-|---|---|---|---|---|---|---|
-| 20/1024 | 3.04e-03 | 7.2e-08 | 7.3e-09 | 5.4e-09 | 8.1e-08 | 2.7e-05 |
-| 41/1024 | 2.26e-02 | 2.9e-06 | 4.1e-07 | 2.0e-07 | 2.3e-06 | 1.3e-04 |
-| 61/1024 | 5.97e-02 | 1.6e-05 | 2.8e-06 | 1.5e-06 | 1.0e-05 | 2.7e-04 |
-| 82/1024 | 1.04e-01 | 1.4e-05 | 8.9e-06 | 2.8e-06 | 1.0e-05 | 1.4e-04 |
-| 102/1024 | 1.35e-01 | 4.1e-05 | 1.0e-04 | 1.1e-04 | 9.7e-05 | 8.2e-04 |
-| 123/1024 | 1.65e-01 | 6.1e-04 | 5.7e-04 | 5.3e-04 | 1.6e-03 | 9.5e-03 |
-| 82/1024, `j = 3` | 1.04e-01 | 2.4e-04 | 6.5e-05 | 6.5e-05 | 1.3e-04 | 2.3e-03 |
-| 82/1024, C^2 | 1.04e-01 | 4.8e-05 | 1.1e-05 | 9.0e-06 | 1.6e-05 | 4.6e-04 |
-
-The movement is superlinear in `r` and steepens once the band edge passes the
-case's own taper at `psi_N = 0.1`, where the extension replaces profile that
-was not small. Off their defaults, `j = 3` moves the answer 17 times as far as
-`j = 2` and the C^2 join 3.4 times as far as C^1, at the same `alpha`.
-`BandEdgeSweep` asserts every row at `C r + 1e-6`, `C = 1e-2`, the same in
-both builds; the largest, carbon's tube content at `alpha = 123/1024`, reads
-9.5e-3. The warning default `meq::bandEdgeWarningRatioDefault`, 8e-3, is the
-edge ratio at which the largest change reaches 5e-7, interpolated in `log r`
-between the two smallest rows, rounded down.
-
-**The band's counts are held across the sweep** because derived counts can
-differ between neighbouring states: left derived, `alpha = 123/1024` settles
-at 17 x 2 x 17 in both runs, and carbon's content moves 3.2e-3, 1.97e-2 `r`.
-At 33 x 2 x 65 every row is the 33 x 2 x 33 row to its third figure (carbon's
-content at `alpha = 123/1024` 1.555e-3, 9.4e-3 `r`): the band is converged in
-its counts there, and its contents' movement is the equilibria's as the band
-reads them, at GF1's coarsest mesh, where HDG's own error is 1.2e-3 m (M-581).
-
-**In single** every row is within the bound, to its noise of double's beyond
-`alpha = 41/1024`: at `alpha = 20/1024` carbon's tube content moves 1.6e-07,
-its density at fixed radii 4.1e-06, against `1e-2 r + 1e-6 = 3.1e-05`. A
-single run repeats to the digit (M-426), and single's GF1 itself sits
-6.5e-06 from double's in `psi_inner` and 5.4e-05 in the true-midplane carbon
-density: the band's contents read those solves' field, not their noise.
-
-### M-571
-
-**THE TABULATED EXTENSION AND ITS DERIVED INTERVAL COUNTS.** Each side's
-extension is tabulated as Hermite knots at equal steps in `t`; where it is a
-cubic or less one interval is exact, and otherwise the count is the fewest
-whose cubics hold each shape function within 5e-7 of the edge datum it
-multiplies, measured on 64 points an interval (`meq::bandEdgeIntervals()`).
-`BandEdgeTests`' `theTabulatedExtensionHoldsThePolynomial` reads the
-`SplineProfile` the source reads against the closed form on 2001 points a
-side, a Gaussian band at `alpha = 0.06`; `theDerivedIntervalCounts` prints the
-counts. Double.
-
-| a density, edge order `j` | intervals at C^1 | worst / ( `|v| + |w|` ) | intervals at C^2 | worst / ( `|v| + |w| + |kappa|` ) |
-|---|---|---|---|---|
-| 0 | 1 | 6.3e-16 | 1 | 1.0e-15 |
-| 1 | 1 | 7.0e-16 | 25 | 1.5e-7 |
-| 2 | 34 | 1.8e-7 | 50 | 1.7e-7 |
-| 3 | 37 | 2.2e-7 | 49 | 1.8e-7 |
-| 4 | 49 | 2.0e-7 | 60 | 1.8e-7 |
-
-Omega's held polynomial is a quadratic at C^1 and a cubic at C^2: one
-interval, 3.9e-16 and 1.1e-15. A temperature's is the knee, whose layout is
-derived from its edge data (M-632). From `j = 2` the first knot off the
-label carries the slope `3 f/( t D )`, which keeps the cubic from the label's
-double zero non-negative where `t^p`'s own Hermite cubic,
-`h^p tau^2 ( ( 3 - p ) + ( p - 2 ) tau )`, is not; at `j = 1`, C^2 (`p = 2`,
-degree 4) the plain cubic is non-negative and the slope is the polynomial's,
-which is why that row needs 25 intervals and not the 1334 the substituted
-slope's `O( h^2 )` error would.
+## The transport form's label columns on the cut rule
 
 ### M-572
 
@@ -25990,7 +25907,7 @@ goes to 9e-10 and its two answers agree, so it is a fixed difference between
 the builds' loads beside `Γ_h`, not located. `ψ_h` is the remainder
 `ψ − ψ_c`, small beside `ψ_c`: the labels, total flux, meet double's to 5e-9.
 
-**The session's cases in single, after** (`RunSession`, `BandEdgeSweep`; before
+**The session's cases in single, after** (`RunSession`, `GF1Mirror`; before
 as M-SESSION-12 and M-SESSION-6 have them):
 
 | case | warm against cold |
@@ -28529,7 +28446,7 @@ The cases converted:
 | `DriverAcceptance` | `theDriverAddsTheCoilsToF`, and the printed-digit comparisons of `theProfileScaleCrossesEachAdaptiveCycle`, `theProfileScaleCrossesThePicardPreStage`, `theHostsDefaultTauFollowsTheReaction` | flag |
 | `OutputConversion` | `theNetCDFRestartsAtTheAnswer`, `theRestartCarriesTheWholeState` | flag |
 | `PythonDriverParity` | the four file cases, the dict, the anisotropic mirror's dict, numpy after meq | flag, kwarg |
-| `PythonSession`, `PythonResolve`, `PythonProfiles`, `PythonBandEdge` | the cases comparing two solves' `.nc` or state | kwarg |
+| `PythonSession`, `PythonResolve`, `PythonProfiles`, `PythonBandTable` | the cases comparing two solves' `.nc` or state | kwarg |
 | `PythonMantaAdapter` | every session (the fresh session, the reset run, the output points swapped, MaNTA's model) | `[MEQEquilibrium]` |
 | `PythonResponse` | through `theProbeForPython`'s file | the file |
 
@@ -29390,120 +29307,6 @@ element: nq·np + nq·nt + 2·np·nt + nt² doubles, which is 1.0, 3.0, 6.6 and
 - **Setup + solve only.** `postProcess()` is outside the timing, and the
   cache does not reach it.
 
-### M-632
-
-**THE KNEE FOR A HELD TEMPERATURE. THE TEMPERATURE STAYS WITHIN
-( 1 ∓ c ) v FOR ANY EDGE SLOPE. ITS DERIVATIVE IS EXACT TO ROUND-OFF. ITS
-LAYOUT HOLDS 5e-7 OF |v| IN AT MOST 49 INTERVALS A SIDE UP TO w/v = 1e3. ON
-GF1 IT MOVES THE KEY RESULTS WITHIN M-570's BOUND, AND THE WARNING RATIO
-STAYS AT 8e-3. GF1 WITH MaNTA's STEEP DEUTERIUM EDGES, WHICH THE POLYNOMIAL
-REFUSED, NOW SOLVES.** This is `feature/band-edge-knee` on `main` `8ae0bad`.
-
-**The shape.** A held temperature extends as
-`T = v + c v tanh( P/( c v ) )`, where `P` is the held polynomial
-`w( u + u²/2 )` (C^1) or `w( u − u³/3 ) + κ( u²/2 + u³/3 )` (C^2). `tanh`
-is odd, so the knee matches the band edge's value, slope and curvature, and
-it is flat at the label. `c = [source] BandEdgeKnee`, by default 1/2. Omega
-keeps the polynomial: its sign is a direction, its edge value may be zero,
-and route A's basis needs it linear. A density keeps its polynomial too
-(`TODO`, *A density's band-edge extension keeps no sign*).
-
-**The layout and the derivative** (`BandEdgeTests`, double; single passes
-the same cases). Each side is bisected in `t` until every interval's Hermite
-cubic holds the knee within `tol |v|` on 65 samples. The table below gives
-each side's count at the default `tol` = 5e-7, and the central difference
-of `apply()` against `derivative()`. The difference is taken at `h`, then at
-`h/10`, where `h` is shrunk until the layout holds across the step:
-
-| `w/v` | intervals C^1 | intervals C^2 | `h` | miss at `h` | miss at `h/10` | scale |
-|---|---|---|---|---|---|---|
-| ±1e3 | 49 | 49 | 5.0e-7 | 3e-23 to 5e-23 | 3e-22 to 4e-22 | 8.0e-14 |
-| ±66 | 42 | 42 | 7.5e-6 | 2e-25 to 4e-24 | 1e-24 to 2e-24 | 5.3e-15 |
-| ±2.05 | 32 | 33 to 34 | 2.0e-4 | 1e-24 to 5e-22 | 1e-26 to 5e-24 | 1.8e-16 to 3.4e-16 |
-| ±1 | 20 | 22 | 3.3e-4 | 8e-24 to 1e-20 | 8e-26 to 1e-22 | 1.9e-16 to 2.9e-16 |
-| 0, ±1e-3 | 1 | 5 | 2.5e-4 to 1e-3 | 1e-25 to 3e-21 | 1e-27 to 3e-23 | 2.4e-16 |
-
-The miss falls as `h²` where the difference's truncation leads. At
-`w/v = ±1e3` and ±66 it reaches the round-off of the scale.
-`transpose()` passes the dot-product test against `derivative()`. Over
-`w/v` from −1e3 to 1e3, the most intervals a side are:
-
-* 41 (`c` = 0.2), 49 (0.5) and 49 (0.9) at `tol` = 5e-7;
-* 72, 88 and 92 to 97 at `tol/16`.
-
-**GF1 with MaNTA's steep edges.** The deuterium temperature's edge at
-`α = 0.08` is set to `v` = 8.02e-17 J, with slopes 2.05e-15 and 6.6e-14 per
-`ψ_N` (`w/v` = 2.04 and 65.8). The polynomial refuses both. At `w/v` = 2.04
-it would reach `v( 1 − w/( 2v ) )` = −0.02 `v` at the label. The knee
-tabulates 32 and 42 intervals a side, and reads 0.5165 `v` and 0.5 `v` at
-the label: the closed form `1 − c tanh( w/( 2 c v ) )` is 0.51647 and
-0.50000. `BandEdgeSweep`'s `theGF1EdgeThePolynomialRefusedExtendsAndSolves`
-solves both through `meq::Run`, each in 7 Newton steps (GF1's own count),
-and writes them.
-
-**The sweep, one change.** This is M-570's case and columns, re-run on
-`8ae0bad` with the polynomial (`main`) and on the branch with the knee, in
-the same session and with the same build settings. Double. The only
-difference is a temperature's extension. Each cell is the group's largest
-change against its control, relative to the control's largest value:
-
-| `alpha` | `r` | profiles | geometry | field | contents | largest / `r` |
-|---|---|---|---|---|---|---|
-| 20/1024 | 3.04e-03 | 8.0e-8 → 8.2e-8 | 2.5e-8 → 2.5e-8 | 2.2e-8 → 2.2e-8 | 6.5e-8 → 6.8e-8 | 2.6e-5 → 2.7e-5 |
-| 41/1024 | 2.26e-02 | 2.9e-6 → 3.1e-6 | 2.6e-7 → 2.6e-7 | 1.7e-7 → 1.9e-7 | 3.0e-6 → 3.2e-6 | 1.3e-4 → 1.4e-4 |
-| 61/1024 | 5.97e-02 | 1.6e-5 → 1.7e-5 | 1.8e-6 → 2.1e-6 | 1.4e-6 → 1.7e-6 | 5.6e-6 → 5.8e-6 | 2.6e-4 → 2.8e-4 |
-| 82/1024 | 1.04e-01 | 1.4e-5 → 1.4e-5 | 3.6e-6 → 5.6e-6 | 2.3e-6 → 4.0e-6 | 9.5e-6 → 1.8e-5 | 1.4e-4 → 1.7e-4 |
-| 102/1024 | 1.35e-01 | 3.9e-5 → 5.9e-5 | 1.2e-4 → 1.1e-4 | 1.1e-4 → 9.9e-5 | 1.4e-4 → 7.9e-5 | 1.1e-3 → 8.3e-4 |
-| 123/1024 | 1.65e-01 | 6.0e-4 → 4.7e-4 | 5.4e-4 → 5.2e-4 | 5.2e-4 → 4.9e-4 | 1.6e-3 → 1.2e-3 | 9.6e-3 → 7.4e-3 |
-| 82/1024, `j = 3` | 1.04e-01 | 2.4e-4 → 2.5e-4 | 7.3e-5 → 7.1e-5 | 6.3e-5 → 6.1e-5 | 1.4e-4 → 1.5e-4 | 2.4e-3 → 2.4e-3 |
-| 82/1024, C^2 | 1.04e-01 | 4.8e-5 → 4.6e-5 | 1.1e-5 → 1.4e-5 | 9.1e-6 → 1.2e-5 | 1.8e-5 → 1.8e-5 | 4.6e-4 → 4.4e-4 |
-| 82/1024, `c` = 0.25 | 1.04e-01 | 1.2e-5 | 1.1e-5 | 9.6e-6 | 4.8e-5 | 4.6e-4 |
-| 82/1024, `c` = 0.75 | 1.04e-01 | 1.4e-5 | 4.5e-6 | 2.7e-6 | 1.1e-5 | 1.3e-4 |
-
-The knee moves the rows by a few percent at `r` ≤ 0.06. At 82/1024 it
-roughly doubles the geometry, field and content changes: carbon's content
-moves 1.8e-5 instead of 9.5e-6. It lowers the two largest rows. `main`
-re-run differs from M-570's own figures in places, for example geometry
-3.6e-6 at 82/1024 against M-570's 8.9e-6. Those differences come from the
-solver's changes since M-570, not from the extension, which is why this
-comparison is drawn against `main` re-run.
-
-At 82/1024, the polynomial is the knee's limit as `c` grows. Against it,
-the largest change goes from 1.4e-5 (`c` = 0.75) to 1.8e-5 (`c` = 1/2) to
-4.8e-5 (`c` = 1/4). The whole spread is 4.6e-4 `r` or less, inside the
-sweep's bound.
-
-The bound `1e-2 r + 1e-6` holds at every row. The largest multiple, 7.4e-3,
-is carbon's content at 123/1024 (M-570 read 9.5e-3; `main` re-run reads
-9.6e-3). The largest change reaches 5e-7 at `r` = 8.1e-3, interpolated in
-`log r` between the two smallest rows as in M-570 (`main` re-run: 8.4e-3).
-So `meq::bandEdgeWarningRatioDefault` stays at 8e-3.
-
-**In single** every row is within the bound. At 20/1024 carbon's density
-at fixed radii moves 6.6e-6 against `1e-2 r + 1e-6` = 3.1e-5. Its content
-moves 1.6e-6. The largest multiple is 7.4e-3, at 123/1024, which is
-double's to two figures. `gf1ResolvesWarmInTheMidplaneGauge` is red in single, 2.78e-6
-warm against cold. `main` at `8ae0bad` reads the same 2.7776e-6, so it is
-not the knee (`TODO`, the session's single precision).
-
-**Why c = 1/2.** The bound is physical rather than a fit. At `c` = 1/2 an
-extension can at most halve the edge temperature or raise it by half. The
-Boltzmann exponents `m ω² R²/( 2T )` beyond the band can therefore at most
-double, and the Mach number grow by `√2`. A temperature handed over at a
-cold wall cannot be driven towards zero at the label. A gentle edge reads
-the polynomial to a relative `( w/( 2 c v ) )²/3` at the label, which is 1%
-at `w/v` = 0.17. The sweep above prices the choice on GF1 between `c` = 1/4
-and 3/4.
-
-**What this does not cover.** It does not cover the knee in route A
-(MC-7): ContentBasis refuses a bounded map, and route A takes no
-temperature through it. It does not cover a steep edge on the other
-species, or on several species at once. It does not cover a steep
-temperature edge on a mesh finer than GF1's coarsest. It does not cover the
-coupled loop's contraction with the knee in it, which is MaNTA's side to
-measure. The sweep is a single case; the warning ratio is GF1's, not a
-general law.
-
 ### M-633
 
 **MFEM AT `meq-integration` `2d1226cfd2` THREADS `EnableHybridization()`'s
@@ -29795,8 +29598,9 @@ densities are negative at the inner band edge (`density_sign_changes`).
   d = Σ Z²n/T ≤ 0. Changed to return only at d = 0, and nothing else
   changed, the replay goes from λ 0 to 1 in one stage of 13 steps,
   quadratic: 5.1e-6, 4.6e-10, 4.8e-16.
-- That early return is unchanged on this branch (`TODO`, *A density's
-  band-edge extension keeps no sign*).
+- On the whole band no non-positive density is installed, and that early
+  return throws (`MIRROR-BAND-PLAN.md`, MB-0); the capture is a state of the
+  retired band-edge extension.
 
 **The targeted suites against `main`.**
 
@@ -29845,6 +29649,255 @@ Single: the 49 tests that build there.
 - c's slope is still discontinuous at a knot. The residual is C⁰ there, not
   C¹, so Newton reads a kink: a one-sided Jacobian, as F's own has always
   had.
+
+### M-635
+
+**ROUTE A's CONTENTS ON THE LABEL LINES: THE GAP WAS THE FIT OF W, A
+q-WEIGHTED LEGENDRE POLYNOMIAL WHOSE ENDS q LEAVES FREE. FIT IN THE
+FACE-KNOT HERMITE SPACE AND READ ON A RULE CUT ALONG THE FIT'S KNOTS, THE
+SHIPPED MIRROR'S LABEL LINES MISS THE CONTENT ASKED FOR BY 1.4e-3 AND
+8.2e-4 (WERE 6.2e-2 AND 1.36e-1), THE INSIDE BY 1.5e-3 (WAS 4.9e-3); THE
+LABELS' GAP FALLS WITH THE KNOTS AND THE INSIDE'S WITH h.**
+
+**The case.** PythonSession's
+`test_a_content_session_returns_its_prefactors_and_delivered_contents`:
+the shipped mirror (`tests/data/mirror-rotating.toml`, k = 2, PlasmaSize
+0.1, midplane gauge), deuterium's content stated by its moments on 17 face
+knots, lines at psi_N = 0, 1/8, ..., 1. The gap is each line's delivered
+content over the content asked for (the table's own Hermite interpolant),
+less one; "inside" is the largest over the seven inner lines.
+
+**The cause.** ContentSystem fit W_t( Psi ), the shell's Boltzmann weight,
+from the volume moments int q P_m e^A dV, q = Psi^2 ( 1 - Psi )^2, P_m the
+Legendre polynomials to degree p = 4k: a least-squares fit weighted by q,
+which vanishes to second order at both labels and so constrains the fit's
+ends least. The solve's own W -- each line's delivered content over its
+N( Psi ), 33 Chebyshev lines -- fit the same way:
+
+| p | fit/W - 1 at psi_N = 0 | at 1 | inside, largest |
+|---|---|---|---|
+| 8 (k = 2's) | -5.4e-2 | 1.5e-1 | 1.4e-1 |
+| 12 | 2.1e-2 | -4.5e-2 | 3.7e-2 |
+| 16 | 1.5e-2 | 1.4e-2 | 1.1e-2 |
+| 24 | -1.7e-2 | -1.4e-2 | 1.0e-2 |
+| 32 | -3.2e-2 | 4.6e-3 | 1.1e-2 |
+
+At p = 8 the fit's ends miss W by the label lines' gap; no degree takes
+it under 1e-2, W having C^1 kinks at the tables' knots that a global
+polynomial does not follow. Neither the content's knots (9 to 65) nor the
+mesh (PlasmaSize 0.1 to 0.025) moved the gap, since neither moves the fit.
+
+**The fit.** W_t and V_t are fit in the face-knot basis's own space, the
+Hermite cubics on the band's knots, each interval split into
+`contentFitRefinementDefault` = 1 parts (a parameter), with the same q
+weight. ContentSourceTests' `theFitConvergesAsTheKnotsRefine`, N = 1 and
+omega = 0, the rows' relative miss:
+- a W in the fit's space: 3.6e-12 (refinement 1), 1.4e-11 (2);
+- a smooth W, 4, 8, 16, 32 intervals: ends 1.25e-4, 1.47e-5, 1.20e-6,
+  8.25e-8 (orders 3.09, 3.62, 3.86), inside 5.4e-7 to 3.1e-10;
+- a W with kinks at the knots: ends 8.6e-4, 5.5e-5, 1.1e-6, 7.7e-8;
+- refinement 2 at 8 intervals: ends 6.0e-7 against 1.47e-5 (smooth),
+  5.6e-7 against 5.5e-5 (kinked).
+
+**The moments' rule.** A Hermite piece is C^1 at its knots, so a Gauss
+rule laid across a knot reads the second derivative's jump to the cube of
+the part's width: read whole on the element's rule, the shipped mirror's
+moments miss by 1e-2. `GradShafranovSolver::momentPoints()` splits each
+element until every part's Psi range holds at most one knot, and reads a
+part with one on meq::CutRule's inside and outside rules on that knot's
+level set (the chord interface, refined by the cut rule's own guards).
+q f_m and its derivative vanish at both labels, so the moments need no
+cut rule at the plasma edge; the knots' cut parts move with the state,
+and the rows carry that motion (M-643). The rules tried, on this
+case (each a Python resolve's wall, OMP 8 under load; points per moment
+evaluation):
+
+| rule | points | resolve | inner | outer | inside |
+|---|---|---|---|---|---|
+| composite, parts to 2 intervals across a knot | 3.8e5 | 15 s | 2.6e-2 | -5.3e-4 | 1.4e-3 |
+| composite, to 1 interval | 1.3e6 | 48 s | -6.8e-4 | -7.7e-4 | 1.5e-3 |
+| composite, to 1/4 interval | 8.4e6 | 219 s | -1.44e-3 | -8.1e-4 | 1.45e-3 |
+| **cut leaves (the shipped rule)** | **1.7e6** | **36 s** | **-1.448e-3** | **-8.17e-4** | **1.454e-3** |
+| strips by the corners' linear interpolant, edges to 1/16 interval | 5.9e5 | 19 s | -6.3e-4 | 6.06e-3 | 1.44e-3 |
+| the same, to 1/64 | 1.4e6 | 41 s | -1.49e-3 | -2.4e-4 | 1.46e-3 |
+| the same, to 1/256 | 3.5e6 | 92 s | -1.450e-3 | -8.00e-4 | 1.454e-3 |
+
+The label lines are the sensitive ones: their contents are the fit's end
+values, read through q ~ Psi^2, so a knot misplaced costs them far more
+than the lines inside, which every rule but the coarsest composite holds
+to 2e-5. The cut leaves meet the finest composite rule to 5e-6 on a fifth
+of its points; the strips need edges at 1/256 of an interval and twice
+the cut leaves' points to do as well (`CLAUDE_DECLINED.md`).
+
+**Against the knots and h**, the cut leaves:
+
+| knots, PlasmaSize | inner | outer | inside | points |
+|---|---|---|---|---|
+| 9, 0.1 | 1.81e-2 | -1.51e-3 | 1.13e-3 | 4.5e5 |
+| 17, 0.1 | -1.45e-3 | -8.17e-4 | 1.45e-3 | 1.7e6 |
+| 33, 0.1 | -1.75e-4 | -2.91e-4 | 1.35e-3 | 6.8e6 |
+| 17, 0.05 | 1.32e-3 | -3.95e-4 | 2.12e-4 | 1.7e6 |
+
+The inner label falls 12 and 8 times a doubling of the knots, the outer 1.8
+and 2.8 times; the inside does not move with the knots and falls 7 times
+with h. So the content asked for is met as both refine, at the labels as
+inside. Before the fix: inner 6.2e-2, outer 1.36e-1, inside 4.9e-3.
+
+**THE ROWS' JACOBIAN CARRIES THE CHORD'S MOTION** (→ **[M-643](#m-643)**).
+Read with each moment's integrand at the rule's points held, it missed the
+moments' own derivative at the inner label: the chord misplaces each
+knot's level set by a sagitta d, the integrand's state-derivative is only
+C^0 at a knot, and the inner label's line reads that through q ~ Psi^2.
+A curved interface reaches the target too, at several times the chord's
+points. PythonResponse's case (GF1, k = 3, its probe and session; omega
+on the lines, G' dT_e against Richardson at eps = 8e-3, of omega's scale;
+one process, OMP 8), each rule's rows read with its points held:
+
+| the knots' cut leaves | points | four resolves | omega, psi_N = 0 | next line | inside, largest | V', largest |
+|---|---|---|---|---|---|---|
+| chord (m = 1, R5 off: the shipped rule) | 3.1e6 | 218 s | 3.06e-6 | 1.6e-7 | 5.2e-8 | 7.0e-8 |
+| m = 2, R5 at 1e-4 | 1.2e7 | 637 s | 6.2e-8 | 3.8e-9 | 1.2e-9 | 1.1e-7 |
+| m = 3, R5 at 1e-6 | 2.7e7 | 1492 s | 3.1e-8 | 1.6e-9 | 9.1e-10 | 4.6e-8 |
+
+**What this does not cover.**
+- The cut leaves' points grow as the knots' count squared (4.5e5, 1.7e6,
+  6.8e6 at 9, 17, 33 knots on one mesh): a part is split until it holds
+  one knot, over the whole plasma. M-643 has the cost.
+- The rule's own error at the labels is read against the finest composite
+  rule (5e-6), not a closed form.
+- One fixture (the shipped mirror) and k = 2 for the gap, GF1 at k = 3 for
+  the response; h only to 0.05.
+
+### M-636
+
+**MB-3a's SEPARATION: THE LABEL LINES' SLOW B ON GF1 WITH F JUMPING AT ITS
+LABELS IS THE SOLVED FIELD'S OWN, ψ_h's GRADIENT AT AND WITHIN A FEW mm OF
+THE LABELS, NOT THE BAND'S READING OF ITS ENDS. ψ ITSELF CONVERGES AT THE
+LABELS AS INSIDE; ITS GRADIENT, READ STRAIGHT FROM THE SOLVE, CONVERGES 1.4
+TO 3.2 TIMES PER HALVING THERE AT k = 3 AGAINST 7.6 TO 26 INSIDE, AND k = 4
+AT THE SAME h DOES NOT RECOVER IT. THE SERVED B TRACKS IT.**
+
+**The instrument** (`MIRROR-BAND-PLAN.md` MB-3a). MB-1's `gf1-jump` runs
+(`tools/mirror-band/mb1.py`, `runs/mirror-band/gf1-jump/`), each restarted
+from its own `run.nc` (`[initialguess]` gridfunction; one Newton step) and
+read on lines at ψ_N = 0, 0.005, 0.01, 0.02, 0.05, ¼, ½, ¾, 0.95, 0.98, 0.99,
+0.995 and 1 (ψ_N 0.01 is about 2.5 mm from a label at the midplane), 33
+nodes a line. Against the reference `k3-h0.00625`:
+- **field**: |B| from the solved flux itself (`Equilibrium.at()`, B = q_h
+  relabelled, no band and no ψ̃) at the REFERENCE's nodes, against the
+  reference's own there: the solve's field at fixed points, (i);
+- **total**: the family's B at its nodes against the reference family's at
+  its nodes: what the slots serve and MB-1 measured;
+- **ψ**: ψ_h at the reference's nodes, over the span.
+Each is the line's largest over its nodes, relative to that line's B scale
+(ψ to the span). The tool is a scratch script; the runs are MB-1's.
+
+**k = 3**, per halving of PlasmaSize (0.1 → 0.05 → 0.025 → 0.0125):
+
+| line | field | its rates | total | its rates | ψ | its rates |
+|---|---|---|---|---|---|---|
+| ψ_N = 0 | 1.3e-4 → 1.0e-5 | 1.4, 2.8, 3.2 | 6.5e-5 → 1.2e-5 | 0.9, 2.1, 2.7 | 6.6e-5 → 1.7e-7 | 14, 19, 1.4 |
+| ψ_N = 0.01 | 1.3e-4 → 3.7e-6 | 4.2, 1.9, 4.4 | 1.3e-4 → 2.3e-6 | 4.5, 2.9, 4.4 | 7.2e-5 → 1.7e-7 | 19, 14, 1.6 |
+| ψ_N = ¼ | 5.0e-4 → 1.6e-7 | 7.6, 26, 16 | 5.6e-4 → 1.9e-7 | 12, 27, 9.7 | 4.1e-4 → 6.5e-7 | 13, 23, 2.0 |
+| ψ_N = ½ | 3.1e-3 → 4.1e-7 | 37, 6.9, 30 | 1.8e-3 → 7.9e-7 | 51, 10, 4.4 | 1.3e-3 → 5.7e-7 | 30, 12, 6.8 |
+| ψ_N = 0.99 | 2.3e-3 → 2.4e-5 | 8.0, 5.4, 2.3 | 8.2e-4 → 1.3e-5 | 6.3, 2.5, 4.1 | 8.2e-4 → 7.2e-7 | 24, 9.9, 4.9 |
+| ψ_N = 1 | 3.5e-3 → 4.7e-5 | 19, 1.8, 2.2 | 6.7e-4 → 5.6e-5 | 4.4, 1.7, 1.6 | 9.6e-4 → 4.9e-7 | 25, 7.5, 10 |
+
+ψ's last rate inside and at the labels is the reference's floor (a few
+1e-7). `k4-h0.0125` against the same reference: field 5.4e-6 and 5.3e-5 at
+the labels (k = 3: 1.0e-5 and 4.7e-5), 1.8e-7 at ψ_N ¼ to ¾; total 7.8e-6
+and 3.0e-5. At k = 2 the field's rates at the labels from 0.05 are 2.2 and
+1.9 (inner), 1.2 and 1.9 (outer), where ψ_N 0.05 and ¼ read 4.6 to 14.
+
+So:
+- ψ at the labels converges as inside does: no label term in ψ itself.
+- B from the solve's own field, read with no band, converges slowly at the
+  label lines and at ψ_N 0.01 and 0.99, and the served B's error there is
+  of the field's size at every rung. (ii), the band's reading of its ends,
+  is not what sets it: it would leave the field converging.
+- That is what F's jump predicts: ψ is C¹ across a label and its second
+  derivatives jump, which a polynomial ψ_h in the label's cut elements
+  reads with an O(h) gradient error there, and no k recovers.
+
+**Cost** (served B, `total`; elements, the unit that does not move with the
+machine's load; MB-1's walls are listed in its `timing.json` and were taken
+under load):
+- 1e-3 on every line: k = 2 at PlasmaSize 0.05 (3295 elements, 6.0e-4) or
+  k = 3 at 0.05 (1.8e-4); k = 3 at 0.1 (1163 elements) holds the labels
+  (6.5e-5, 6.7e-4) but not ψ_N ½ (1.8e-3).
+- 1e-4 on every line: k = 3 at 0.025 (10638 elements): labels 3.3e-5 and
+  9.1e-5, inside 2.7e-5. The labels cost no more than the inside at this
+  target.
+- 5e-7: the inside reaches it at k = 3, 0.0125 (37756 elements); the labels
+  read 1.2e-5 and 5.6e-5 there, and at two to three a halving would need
+  six to eight more. Grading the mesh at the labels, or a label-fitted
+  mesh, is the user's decision (MB-3a's rule: report, do not grade).
+
+**What this does not cover.**
+- The reference's own error at the labels. It converges as slowly there,
+  so the last rung's label errors are partly the reference's: k = 3 and
+  k = 4 at 0.0125 both read about 5e-5 at ψ_N = 1 against it.
+- ψ̃: `field` reads q_h, the solve's flux, not ψ̃, which the band builds
+  from. That the served B tracks q_h's error says the band adds no larger
+  error of its own; ψ̃'s own error at the labels is not read separately.
+- dR/dV: not measured; B alone separates the two causes.
+- The shipped mirror (F continuous at its labels), and so IE-1 (M-580),
+  whose red is on that mirror: MB-1 found its ends converging with the
+  inside, and this separation is of GF1 with the jump.
+
+### M-637
+
+**PythonResponse's G' dT_e AGAINST ITS RESOLVES: THE OUTER LABEL LINE'S V'
+MISS AT A STEP OF 2e-3 IS ROUND-OFF OVER THE STEP, NOT THE LABEL'S READING.
+V' THERE IS A SMOOTH FUNCTION OF THE STEP TO 2.6e-14 OF ITSELF, AND MOVES 25
+TIMES LESS THAN THE SLOT'S SCALE; AT 8e-3 THE MISS IS 1.6e-8 OF THE SCALE.**
+
+The case: `tests/python/test_response.py`'s
+`test_the_electron_temperature_against_the_resolves` (GF1 on the cut rule,
+route A, k = 3), its probe and session, one process
+(`MKL_CBWR=COMPATIBLE`, OMP 8), V' on the outer label line (psi_N = 1) read
+at T_e + e dT_e for e = 0, +-1, 2, 4, 8, 16 e-3, each a converged warm
+resolve (2 Newton steps, the last residual 1.5e-16).
+
+**V'( e ) is smooth.** A quadratic fit in e through the eleven values leaves
+residuals of at most 2.6e-14 of V' (10.0776), 1e-14 typical; a straight line
+leaves 6.7e-12, the curvature. The fit's slope, 7.392e-6, is the line's
+derivative; the slot's scale (its largest over the lines) is 1.88e-4.
+
+**The miss against the step**, the outer line, relative to the scale:
+
+| eps | Richardson | central( eps ) | central( 2 eps ) |
+|---|---|---|---|
+| 1e-3 | 6.10e-7 | 3.28e-7 | -5.17e-7 |
+| 2e-3 (the test's, twice: the same bits) | -6.45e-7 | -5.17e-7 | -1.32e-7 |
+| 4e-3 | -1.74e-7 | -1.32e-7 | -7.1e-9 |
+| 8e-3 | -1.56e-8 | -7.1e-9 | 1.86e-8 |
+
+Neither truncation (it grows with eps, as eps^2 central and eps^4
+Richardson) nor a one-sided reading of the label (a smooth function of e,
+so truncation again) falls as the miss does from 2e-3 to 8e-3. A residual
+of 1e-14 of V' over eps, about 1.5e-10 absolute at 2e-3 through
+Richardson's weights, is 8e-7 of the slot's 1.88e-4 scale: the miss. The
+bits are the same within one process and move with the thread count
+(1.13e-6 in one ctest take at OMP 4, 3.96e-7 in one at OMP 8), as
+threaded PARDISO's do;
+the test's guard counts 16 ulps of the served slot, and V' on this line
+carries about 50 to 150, read through the band map.
+
+So the step moves to 8e-3, where the outer line's round-off is under 7e-8
+of the scale and central( 16e-3 )'s truncation, 1.9e-8, says Richardson's
+at 8e-3 is negligible.
+
+**After**, the test at eps = 8e-3 (with M-635's rule), of each slot's
+scale: R_mid 3.2e-8, B_mid 9.6e-8, V' 7.0e-8, R_j 3.0e-8, Z_j 3.1e-7,
+B_j 9.8e-8, the labels 9.3e-8; L_lower and L_upper 9.9e-7 and 1.1e-6 of
+scales of 2.9e-7, inside the round-off guard. omega at psi_N = 0 meets its
+bound with the rows' motion (M-643), and the test passes.
+
+**What this does not cover.** Only V' was swept in eps; the other slots'
+misses are the test's own printout at 8e-3. Not separated: how much of the
+1e-14 is the trace solve's round-off and how much the band map's solve on
+it.
 
 ### M-640
 
@@ -30046,3 +30099,78 @@ measured here. Without an exact field it is not separable from the solve,
 and `theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis` measures it
 (M-640). The estimator is unchanged; this measures where it refines, not
 why.
+
+### M-643
+
+**ROUTE A's ROWS CARRY THE KNOTS' CUT PARTS' MOTION, AND THE MOMENTS' COST
+IS LINEAR IN THEIR POINTS: ContentResponse's OMEGA AT THE INNER LABEL MEETS
+THE RESOLVES' DIFFERENCES AT 0.00 OF ITS BOUND (3.60 WITH THE MOTION
+DROPPED), AND A RESOLVE AT 33 KNOTS TAKES 156 s, EVERY LEG 3.7 TO 3.9 TIMES
+ITS 17 KNOTS' AS THE POINTS ARE.**
+
+**The motion.** A cut part (M-635) is built with meq::CutQuadrature's
+motion records, and each point's share of each moment, d( w I )/dc_k =
+dw/dc_k I + w grad I . dX/dc_k, is carried to the state through the
+part's Bernstein coefficients c = B^-1 ( S psi_h - psi_knot ) and to the
+labels through psi_knot = psi_bnd + knot ( psi_ax - psi_bnd )
+(`GradShafranovSolver::momentPoints()`, the source's
+`SourceIntegrator::ruleMotionTotals()` for one part). The rule is built in
+double.
+
+**ContentResponse** (`theResponseIsTheResolvesDifferenced`, GF1 k = 3,
+eps = 5e-4), the worst entry's miss of each slot's scale and the fraction
+of its bound, the contents' direction and the angular momentum's:
+
+| slot | with the motion | dropped (mutation) |
+|---|---|---|
+| omega, contents | 1.4e-9, 0.00 | 1.9e-6, 3.60 |
+| d omega/dx, contents | 2.9e-8, 0.03 | 4.7e-5, 43.7 |
+| n-hat, contents | 1.9e-9, 0.00 | 1.7e-6, 3.24 |
+| d n-hat/dx, contents | 4.8e-8, 0.04 | 9.8e-5, 80.6 |
+| omega, angular momentum | 3.3e-9, 0.01 | 2.7e-6, 5.09 |
+| d omega/dx, angular momentum | 3.8e-8, 0.05 | 4.0e-5, 40.8 |
+
+Every slot of every direction passes with the motion, the largest 0.99 of
+its bound (dV'/dx along the angular momentum, a slot the differences
+cannot resolve at this step). PythonResponse passes, its four cases in
+824 s at OMP 8. ContentDrivenMirror's `theStepsPiecesMeetTheirLadders`
+passes with the motion dropped as with it: its rows' ladders along the
+state's own direction have a spread of 1.3e9 against a slope of 4.9e16
+and do not see the term.
+
+**The cost.** The moments' point sums looped every moment at every point,
+the fit's count, though at most four basis functions meet a point: points
+times knots. They loop the four now, and the moments' rows, their point
+sums and the moments themselves read only the moments a point meets.
+gap.py's resolve (the shipped mirror, k = 2, PlasmaSize 0.1, 5 Newton
+steps, 18 refreshes; OMP 8, wall seconds, cores busy 7.2 to 7.9):
+
+| knots | points | resolve | moments' rows (with the motion) | point sums | refresh | rows and LU |
+|---|---|---|---|---|---|---|
+| 9 | 4.5e5 | 14.5 | 3.9 | 0.92 | 5.8 | 0.40 |
+| 17 | 1.7e6 | 44.2 | 14.6 | 2.75 | 21.1 | 1.55 |
+| 33 | 6.8e6 | 155.8 | 57.3 | 10.2 | 79.0 | 5.26 |
+
+Each leg grows 3.7 to 3.9 times a doubling of the knots, as the points
+do (3.8, 4.0). Before, at 17 knots, the point sums took 10.0 s, and at
+33 their CPU time was 6.3 times 17's against 3.6 to 3.8 for the other
+legs (that run's wall clock is not quoted: the machine's load was 44).
+The motion costs the moments' rows 7.6 s more over 5 steps at 17 knots.
+So what remains square in the knots is the points themselves: a part is
+split until it holds one knot, so the leaves fill the plasma at the
+knots' spacing.
+
+**Parallel width.** momentPoints() and the moments' rows: an element,
+about 210 of them on this mesh (76 plasma, 135 on its boundary), at
+6.8e6/210 = 3.2e4 points each at 33 knots, about 0.15 CPU s each per
+refresh; the points held at 56 bytes each, 380 MB at 33 knots, twice
+that while they are laid out. The point sums: 64 fixed chunks of the
+points, each a partial of 2 m + q m + m K doubles (m moments, q gauge
+knots, K unknowns), about 0.4 MB.
+
+**What this does not cover.** The motion is checked through the
+response's differences, not against a difference of the moments alone.
+PythonMantaAdapter's case and wall time: below. The points' count, the
+square, is not reduced here: a base rule whose order on a small part
+follows the accuracy target would be one lever, a leaf shaped along the
+level lines the other (strips are declined, CLAUDE_DECLINED.md).

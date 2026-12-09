@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-#include "BandEdge.hpp"
+#include "BandTable.hpp"
 #include "Dataset.hpp"
 #include "EquilibriumSnapshot.hpp"
 #include "InverseBand.hpp"
@@ -77,13 +77,12 @@ namespace meq
 		/// `profile_tables`.
 		ProfileTables profiles;
 
-		/// Profiles on the band psi_N in [ alpha, 1 - alpha ] alone, by slot,
-		/// as a mirror's transport code hands them over (PYTHON-PLAN.md PY-6,
-		/// *The edge*): the run extends each to [ 0, 1 ] by
-		/// meq::BandEdgeExtension, alpha `[output] MirrorBandEdge` and the
-		/// rest `[source]`'s BandEdge* keys, and the source reads the result
-		/// as it reads `profiles`. A rotating box's only; a slot in both maps
-		/// is refused.
+		/// Profiles on the band, by slot, as a mirror's transport code hands
+		/// them over (PYTHON-PLAN.md PY-6): the band is the whole plasma,
+		/// psi_N in [ 0, 1 ], so each is read as it is (meq::bandTable(),
+		/// MIRROR-BAND-PLAN.md MB-0), a density or a temperature refused
+		/// where it is not positive, and never read beyond the band. A
+		/// rotating box's only; a slot in both maps is refused.
 		BandProfiles bandProfiles;
 
 		/// A .nc a previous run of this configuration wrote, to start from in
@@ -107,10 +106,8 @@ namespace meq
 		/// snapshot's `mirrorDecisions`). What is left empty is derived by
 		/// the first state and frozen for the run -- every later state, a
 		/// resolve's included, takes the same lines, nodes and counts. The
-		/// lines must lie in [ alpha, 1 - alpha ], alpha [output]
-		/// MirrorBandEdge, exactly: a transport code's x in [ 0, 1 ] maps
-		/// there as ( 1 - x ) alpha + x ( 1 - alpha ), whose ends are the
-		/// band's to the bit. Refused off a box.
+		/// lines must lie in the band, psi_N in [ 0, 1 ], the whole plasma:
+		/// a transport code's x is psi_N. Refused off a box.
 		MirrorDecisions mirrorDecisions;
 
 		/// MEQ_VERSION of the front end's build, which the files written carry.
@@ -376,7 +373,8 @@ namespace meq
 			 */
 			struct InverseBandRequest
 			{
-				/// alpha. Zero takes [output] MirrorBandEdge.
+				/// alpha, in [ 0, 1/2 ): the band psi_N in [ alpha, 1 - alpha ].
+				/// Zero, the default, is the whole plasma, the run's band.
 				double bandEdge = 0.0;
 				/// Counts left zero are derived from the coefficient tails
 				/// (meq::solveInverseBand()'s ladder); denseSolver, if empty, is
@@ -567,14 +565,14 @@ namespace meq
 			};
 
 			/// One line's slots, DM4's: psi and dpsi/dx, the midplane crossing's R and B, dR_mid/dx
-			/// (dR_mid/dpsi times dpsi/dx, x MaNTA's label, affine in psi_N
-			/// on [ alpha, 1 - alpha ]), V' = dV/dpsi, each half's length, each
+			/// (dR_mid/dpsi times dpsi/dx, x MaNTA's label, psi_N on the whole
+			/// plasma), V' = dV/dpsi, each half's length, each
 			/// throat's R and B, and R, Z, B at the line's s nodes.
 			struct ResponseLine
 			{
 				/// The line's level at its fixed psi_N, ( 1 - psi_N ) psi_inner
-				/// + psi_N psi_bnd, and dpsi/dx = ( 1 - 2 alpha )( psi_bnd -
-				/// psi_inner): the labels' motion, for MaNTA's psi and dpsi_dx.
+				/// + psi_N psi_bnd, and dpsi/dx = psi_bnd - psi_inner: the
+				/// labels' motion, for MaNTA's psi and dpsi_dx.
 				double psi = 0.0;
 				double psiX = 0.0;
 				double rMidplane = 0.0;

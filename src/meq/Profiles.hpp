@@ -882,6 +882,58 @@ namespace meq
 	 */
 	void endPieceCurvature( Knot const &a, Knot const &b, bool atRight, double &second, double &third );
 
+	/**
+	 * A MIRROR'S BAND TABLE, READ ON ITS BAND AND NOWHERE ELSE
+	 * (MIRROR-BAND-PLAN.md MB-0; meq::bandTable()).
+	 *
+	 * A band table spans the whole plasma, so a read past an end is a reader
+	 * that skipped the support's gate, or a point the cut rule classifies
+	 * inside whose flux sits past a label by round-off. Neither may read an
+	 * invented continuation: EVERY READ IS TAKEN AT THE ARGUMENT CLAMPED TO
+	 * THE KNOTS, value and derivatives alike, so the profile is the end
+	 * knot's one-sided reading there, and a read past an end is COUNTED,
+	 * process-wide, with the largest distance it went (outsideReads(),
+	 * outsideReach()). A test resets the count, runs a solve, and asserts how
+	 * far any read went; production pays one comparison a read.
+	 *
+	 * Thread-safe: the count and the reach are atomics, touched only by a
+	 * read outside, and neither feeds back into a value.
+	 */
+	class BandSplineProfile : public SplineProfile
+	{
+		public:
+			/// As SplineProfile's: at least two knots, strictly increasing.
+			explicit BandSplineProfile( std::vector<Knot> data );
+
+			double operator()( double psi ) const override;
+			double prime( double psi ) const override;
+			double doublePrime( double psi ) const override;
+			double thirdPrime( double psi ) const override;
+			void valueAndDerivatives( double psi, double &value, double &slope,
+			                          double &curvature ) const override;
+			void tableWeights( double psi, SplineProfile const &table,
+			                   double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void continuousCurvature( double psi, double &curvature, double &slope ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
+			/// A BandSplineProfile.
+			std::shared_ptr<SplineProfile const> withEntries( std::vector<double> const &entries ) const override;
+
+			/// Reads past an end, every band table in the process, since the
+			/// last resetOutsideReads().
+			static std::size_t outsideReads();
+			/// The largest distance past an end any of them went.
+			static double outsideReach();
+			static void resetOutsideReads();
+
+		private:
+			/// @a psi clamped to the knots, counting a read outside.
+			double clamped( double psi ) const;
+	};
+
 	/// Write a profile in the format SplineProfile::fromStream() reads.
 	std::ostream & operator<<( std::ostream & os, SplineProfile const & profile );
 
@@ -1024,6 +1076,10 @@ namespace meq
 	{
 		ProfileAbscissa abscissa = ProfileAbscissa::Psi;
 		std::vector<Knot> knots;
+		/// A mirror's band table (meq::bandTable()), on psi_N in [ 0, 1 ]:
+		/// profileFromTable() makes a meq::BandSplineProfile, read on the
+		/// band and nowhere else.
+		bool band = false;
 	};
 
 	/// Tables by the slot they replace, named by the key that names the file

@@ -422,9 +422,9 @@ has the acceptances.
 
 1. **PY-6, MEQ and MaNTA in one process: met** against MaNTA's
    `build/mkl-cuda` (one SUNDIALS, one MKL, checked at import). The first outer
-   loop runs from MaNTA's side, `mirror-physics/tools/gf1_meq_loop.py`, with an
-   edge extension of its own, which MEQ's band-edge extension and its report
-   replace (`PYTHON-PLAN.md`, *The edge*): the loop hands over `meq.BandTable`s.
+   loop runs from MaNTA's side, `mirror-physics/tools/gf1_meq_loop.py`, and
+   hands over `meq.BandTable`s on the whole plasma, `ψ_N ∈ [0, 1]`
+   (`MIRROR-BAND-PLAN.md`).
    Open on MEQ's side: the configure-time library check.
 
 ## Deliberately not yet

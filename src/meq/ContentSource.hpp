@@ -50,10 +50,11 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "BandEdge.hpp"
+#include "BandTable.hpp"
 #include "Profiles.hpp"
 #include "RotatingSource.hpp"
 #include "Source.hpp"
@@ -64,24 +65,27 @@ namespace meq
 	/// in J for phi in V. Exact since the 2019 SI redefinition.
 	inline constexpr double elementaryCharge = 1.602176634e-19;
 
-	/// The degree of the Legendre weights the plasma's volume is read through
-	/// (ContentSystem) at polynomial degree @a k: 4 k. Measured against each
-	/// line's own quadrature on the session's mirror: each line's delivered
-	/// content against the content asked for, k = 3 no worse than k = 2
-	/// (RunSession's theDeliveredContentsConvergeToTheContentsAskedFor, M-597).
-	inline constexpr int contentMomentDegree( int k )
-	{
-		return 4*k;
-	}
-	inline constexpr int contentMomentDegreeDefault = contentMomentDegree( 2 );
+	/**
+	 * THE FIT'S SPACE (ContentSystem): W_t and V_t are fit in the face-knot
+	 * basis's own space, the Hermite cubics on the band's knots with each knot
+	 * interval split into this many equal parts, so the fit refines with the
+	 * knots, and a W whose second derivative jumps at a knot -- a table's, or
+	 * omega's -- is a W the space resolves. A parameter, tested off its
+	 * default (ContentSourceTests' theFitConvergesAsTheKnotsRefine).
+	 */
+	inline constexpr int contentFitRefinementDefault = 1;
+	/// The fit's piece degree in Psi: the Hermite cubic's.
+	inline constexpr int contentFitDegree = 3;
 
 	/**
-	 * THE MOMENTS' OWN RULE ORDER on an element of degree @a k for Legendre
-	 * weights of degree @a p: q P_m( 2 Psi - 1 ) is a polynomial of degree
-	 * p + 4 in Psi, and Psi_h one of degree k in the element's reference
-	 * coordinates, so the weight is of degree ( p + 4 ) k there, and the
-	 * volume element's R one more; e^A, smooth and not a polynomial, is read
-	 * at that order too.
+	 * THE MOMENTS' OWN RULE ORDER on a triangle where Psi_h is of degree
+	 * @a k, for weights whose pieces are of degree @a p in Psi before q's
+	 * four: q f_m is a polynomial of degree p + 4 in Psi on each piece, and
+	 * Psi_h one of degree k in the reference coordinates, so the weight is
+	 * of degree ( p + 4 ) k there, and the volume element's R one more; e^A,
+	 * smooth and not a polynomial, is read at that order too. The rule reads
+	 * one piece at a time: GradShafranovSolver::momentPoints() cuts the
+	 * element along the knots.
 	 *
 	 * CAPPED AT contentMomentRuleCap, MFEM's last tabulated triangle rule:
 	 * above it MFEM falls back to Grundmann-Moller, whose negative weights
@@ -95,21 +99,20 @@ namespace meq
 
 	/**
 	 * THE FACE-KNOT HERMITE BASIS (the user's Q2, 2026-11-29): one Hermite
-	 * cubic interval per MaNTA cell, the knots MaNTA's cell faces mapped to
-	 * psi_N = alpha + ( 1 - 2 alpha ) x, so the first knot is alpha and the
-	 * last 1 - alpha. Two functions a knot, in BandProfile's layout: entry 2i
-	 * the VALUE function of knot i (one there, zero at every other knot, zero
-	 * slope at every knot), entry 2i + 1 its SLOPE function (zero at every
-	 * knot, unit psi_N-slope at knot i and zero slope at the others).
+	 * cubic interval per MaNTA cell, the knots MaNTA's cell faces in psi_N,
+	 * which is MaNTA's x: the band is the whole plasma, so the first knot is
+	 * 0, the inner label, and the last 1, the outer (MIRROR-BAND-PLAN.md
+	 * MB-0). Two functions a knot, in BandProfile's layout: entry 2i the VALUE
+	 * function of knot i (one there, zero at every other knot, zero slope at
+	 * every knot), entry 2i + 1 its SLOPE function (zero at every knot, unit
+	 * psi_N-slope at knot i and zero slope at the others).
 	 *
 	 * WHAT MaNTA COMPUTES AGAINST: b_j = int l_j Ntilde dx over its domain,
 	 * x in [ 0, 1 ], for each of these l_j as functions of psi_N.
 	 *
-	 * BEYOND THE BAND each function is extended to the labels by MC-3's linear
-	 * map (BandEdgeExtension), of one of two kinds: Vanishing, a density's,
-	 * and Held, the rotation's -- held, or vanishing as t^q where [source]
-	 * BandEdgeOmegaOrder gives q (BandEdgeOptions::slotOrders). On the band
-	 * both kinds are the same function.
+	 * NOTHING LIES BEYOND THE BAND: a density, omega and every other profile
+	 * built on this basis is a meq::BandSplineProfile, read at the band's
+	 * edge for a point past it, and the source is zero outside the labels.
 	 * The solver reads everything in Psi = 1 - psi_N; basisAt() takes Psi
 	 * and gives Psi-derivatives.
 	 */
@@ -117,32 +120,36 @@ namespace meq
 	{
 		public:
 			/**
-			 * @param knots  psi_N, strictly increasing, from alpha to 1 - alpha
-			 *               (to bandEdgeAbscissaTolerance), at least two.
-			 * @throws std::invalid_argument as BandEdgeExtension and
-			 *         BandProfile::check() do.
+			 * @param knots  psi_N, strictly increasing, from 0 to 1 (to
+			 *               bandEdgeAbscissaTolerance, then set to them
+			 *               exactly), at least two.
+			 * @throws std::invalid_argument as BandProfile::check() does, or
+			 *         for ends away from 0 and 1.
 			 */
-			ContentBasis( std::vector<double> knots, BandEdgeOptions const &edge );
+			explicit ContentBasis( std::vector<double> knots );
 
 			/// 2 x the knots.
 			std::size_t size() const { return 2*knotsPsiN.size(); }
 			std::vector<double> const &knots() const { return knotsPsiN; }
-			BandEdgeOptions const &edge() const { return edgeOptions; }
 
 			/**
 			 * l_k( Psi ), dl_k/dPsi and, with @a curvature, d2l_k/dPsi2 for
-			 * each entry k with a share at @a psiNormalised, the extension of
-			 * @a kind beyond the band, appended after clearing. The curvature
+			 * each entry k with a share at @a psiNormalised, appended after
+			 * clearing; a point past the band reads its edge. The curvature
 			 * is the level a source's dF/dpsi reads: l_k's continuous one
 			 * under a meq::ContinuousCurvature (meq::curvatureLevelWeights()).
 			 */
-			void basisAt( double psiNormalised, BandEdgeKind kind, std::vector<std::size_t> &index,
+			void basisAt( double psiNormalised, std::vector<std::size_t> &index,
 			              std::vector<double> &value, std::vector<double> &slope,
 			              std::vector<double> *curvature = nullptr ) const;
 
-			/// Sum_k @a entries_k l_k, extended by @a kind: a SplineProfile in
-			/// Psi on [ 0, 1 ].
-			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries, BandEdgeKind kind ) const;
+			/// Sum_k @a entries_k l_k: a BandSplineProfile in Psi on [ 0, 1 ].
+			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries ) const;
+
+			/// The least value of Sum_k @a entries_k l_k on the band, exactly
+			/// (meq::bandProfileMinimum()), and where it is, in psi_N.
+			/// @throws std::invalid_argument for a wrong count.
+			BandMinimum minimum( std::vector<double> const &entries ) const;
 
 			/**
 			 * MOMENTS OF A PROFILE ON THE BAND, int_band l_j f dpsi_N for every
@@ -150,9 +157,8 @@ namespace meq
 			 * and psi_N-slopes at the basis's own knots, exact: what MaNTA
 			 * hands for a content f per unit psi_N, in BandProfile's layout
 			 * (value[ i ] against knot i's value function, derivative[ i ]
-			 * against its slope function). Per unit x the same moments, the
-			 * content per unit x being ( 1 - 2 alpha ) times the content per
-			 * unit psi_N and dx = dpsi_N/( 1 - 2 alpha ).
+			 * against its slope function). x is psi_N, so per unit x they
+			 * are the same moments.
 			 * @throws std::invalid_argument for a profile off the knots, or
 			 *         wider than one.
 			 */
@@ -173,32 +179,23 @@ namespace meq
 			/// The band's knot intervals in Psi, ascending.
 			std::vector<std::pair<double, double>> bandIntervals() const;
 
-			/**
-			 * THE SIGN OF A DENSITY BEYOND THE BAND: Sum_k @a entries_k l_k
-			 * extended by the vanishing map, each side's lowest value and
-			 * whether it changes sign (BandEdgeExtension::signs(), inner then
-			 * outer), on the knots the source reads through profile().
-			 * @throws std::invalid_argument for a wrong count.
-			 */
-			std::vector<BandEdgeSign> densitySigns( std::vector<double> const &entries ) const;
-
 		private:
-			struct Extended
-			{
-				std::vector<Knot> knots;
-				std::shared_ptr<SplineProfile const> shape;
-				/// Each profile entry as ( basis entry, coefficient ) terms.
-				std::vector<std::vector<std::pair<std::size_t, double>>> entryMap;
-			};
-			Extended const &extended( BandEdgeKind kind ) const
-			{
-				return kind == BandEdgeKind::Vanishing ? vanishing : held;
-			}
 			std::vector<double> knotsPsiN;
-			BandEdgeOptions edgeOptions;
-			/// The density's map, for densitySigns().
-			BandEdgeExtension densityExtension;
-			Extended vanishing, held;
+			/// The knots in Psi, reversed, and the shape their entries make.
+			std::vector<Knot> knotsInPsiValue;
+			std::shared_ptr<SplineProfile const> shapeValue;
+			/// Each Psi-knot entry as ( basis entry, coefficient ) terms.
+			std::vector<std::vector<std::pair<std::size_t, double>>> entryMap;
+	};
+
+	/// A content-driven Newton iterate whose density is not positive
+	/// somewhere on the band: refused, never read (MIRROR-BAND-PLAN.md MB-0).
+	/// A line search rejects such a trial as it does any step that leaves
+	/// the source's domain.
+	class NonPositiveDensityError : public std::invalid_argument
+	{
+		public:
+			using std::invalid_argument::invalid_argument;
 	};
 
 	/// One species of a content-driven source: the configuration's.
@@ -221,25 +218,30 @@ namespace meq
 	 * species' order skipping the electrons, each the basis's size(), then
 	 * omega's: (ions + 1) x size() in all, and the rows the same.
 	 *
-	 * THE VOLUME IS READ THROUGH SMOOTH WEIGHTS ONLY (section 8.5.3). Per
-	 * species t, electrons included, the plasma gives two sets of moments,
+	 * THE VOLUME IS READ THROUGH WEIGHTS THAT VANISH AT THE LABELS (section
+	 * 8.5.3). Per species t, electrons included, the plasma gives two sets of
+	 * moments,
 	 *
-	 *     mu_tm = int q P_m e^{A_t} dV,   nu_tm = int q P_m e^{A_t} R^2 dV,
+	 *     mu_tm = int q f_m e^{A_t} dV,   nu_tm = int q f_m e^{A_t} R^2 dV,
 	 *
-	 * q = Psi^2 ( 1 - Psi )^2, P_m Legendre's in 2 Psi - 1, m <= the degree,
-	 * dV = 2 pi R dR dz: set 2t is mu_t and set 2t + 1 nu_t, each
-	 * momentCount() long. W_t = Sum_n c_n P_n with Q c = mu_t (Q_mn =
-	 * int q P_m P_n dPsi) is the shell's weight, W_t dPsi = int_shell e^{A_t}
-	 * dV, a q-weighted least-squares fit, and V_t likewise from nu_t. Then,
-	 * by Gauss on each of the band's knot intervals, exactly for those fits,
+	 * q = Psi^2 ( 1 - Psi )^2, f_m the FIT'S BASIS: the face-knot Hermite
+	 * cubics on the band's knots, each interval split into the refinement's
+	 * equal parts (contentFitRefinementDefault), so q f_m is C^1 in Psi and
+	 * vanishes to second order at both labels. dV = 2 pi R dR dz: set 2t is
+	 * mu_t and set 2t + 1 nu_t, each momentCount() long. W_t = Sum_n c_n f_n
+	 * with Q c = mu_t (Q_mn = int q f_m f_n dPsi) is the shell's weight,
+	 * W_t dPsi = int_shell e^{A_t} dV, a q-weighted least-squares fit in a
+	 * space that refines with the knots, and V_t likewise from nu_t. The
+	 * fit's error at a label is the local one, the knots' power, and not a
+	 * global polynomial's, whose end values q leaves unconstrained (MEASUREMENTS.md
+	 * M-635). Then, by Gauss on each of the fit's intervals, exactly for those fits,
 	 *
 	 *     ion s, row j:   int_band l_j N_s W_s dPsi - b_sj,
 	 *     omega, row j:   int_band l_j omega Sum_t m_t N_t V_t dPsi - bL_j,
 	 *
-	 * N_e = -( 1/Z_e ) Sum_i Z_i N_i. The rows are MaNTA's band [ alpha,
-	 * 1 - alpha ] exactly, so its moments are held exactly in the Galerkin
-	 * sense on its own domain; beyond the band N_s is its basis's vanishing
-	 * extension and omega its held one.
+	 * N_e = -( 1/Z_e ) Sum_i Z_i N_i. The rows are MaNTA's band, the whole
+	 * plasma, exactly, so its moments are held exactly in the Galerkin sense
+	 * on its own domain.
 	 */
 	class ContentSystem
 	{
@@ -247,14 +249,17 @@ namespace meq
 			/**
 			 * @param masses, charges  every species, in the source's order;
 			 *                exactly one charge negative, the electrons.
-			 * @param momentDegree  the Legendre weights' degree p.
+			 * @param fitRefinement  the fit's parts per knot interval, at least 1.
 			 * @throws std::invalid_argument for a count mismatch, no ion, not
-			 *         exactly one negative charge, or a negative degree.
+			 *         exactly one negative charge, or a refinement below one.
 			 */
 			ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
-			               int momentDegree = contentMomentDegreeDefault );
+			               int fitRefinement = contentFitRefinementDefault );
 
 			ContentBasis const &basis() const { return basisValue; }
+			/// The fit's basis: the band's knots, each interval split into
+			/// the refinement's parts.
+			ContentBasis const &fitBasis() const { return fitBasisValue; }
 			std::size_t speciesCount() const { return massValues.size(); }
 			std::size_t electron() const { return electronIndex; }
 			/// The ions' species indices, in order: unknown block b is ions()[ b ].
@@ -265,15 +270,21 @@ namespace meq
 			std::size_t size() const { return blocks()*blockSize(); }
 			std::size_t omegaBlock() const { return ionIndices.size(); }
 
-			/// The Legendre weights' count, the degree plus one, and the sets:
-			/// two a species.
-			std::size_t momentCount() const { return static_cast<std::size_t>( degree + 1 ); }
+			/// The weights' count, the fit basis's size, and the sets: two a
+			/// species.
+			std::size_t momentCount() const { return fitBasisValue.size(); }
 			std::size_t momentSets() const { return 2*speciesCount(); }
 			std::size_t moments() const { return momentSets()*momentCount(); }
 
-			/// q P_m and its Psi-derivative at @a psiNormalised, m = 0 .. the
-			/// degree, into the two arrays of momentCount().
+			/// q f_m and its Psi-derivative at @a psiNormalised, every m, into
+			/// the two arrays of momentCount(): at most four are not zero.
 			void momentWeightsAt( double psiNormalised, double *value, double *slope ) const;
+			/// The same, only the m with a share at @a psiNormalised (at most
+			/// four, the fit's basisAt()'s), their indices in @a index: a
+			/// point's moment loops run over these, so a moment costs a point
+			/// only where the point meets its support.
+			void momentWeightsAt( double psiNormalised, std::vector<std::size_t> &index, std::vector<double> &value,
+			                      std::vector<double> &slope ) const;
 
 			/**
 			 * MaNTA's MOMENTS: @a contents, one an ion in ions()' order, and the
@@ -294,34 +305,18 @@ namespace meq
 			std::shared_ptr<SplineProfile const> prefactor( std::size_t block, std::vector<double> const &unknowns ) const;
 			std::shared_ptr<SplineProfile const> rotation( std::vector<double> const &unknowns ) const;
 
-			/// One species' density beyond the band on one side: the
-			/// species' index in the source's order, and its sign.
-			struct DensitySign
-			{
-				std::size_t species = 0;
-				BandEdgeSign sign;
-			};
-
 			/**
-			 * EVERY SPECIES' MIDPLANE DENSITY BEYOND THE BAND at @a unknowns:
-			 * each ion's N_s and the electrons' N_e = -( 1/Z_e ) Sum_i Z_i N_i,
-			 * each extended to both labels by the vanishing map, which is
-			 * linear, so N_e's extension is the ions' combined. In the
-			 * species' order, inner then outer.
-			 *
-			 * ROUTE A REPORTS A SIGN CHANGE AND DOES NOT REFUSE IT (the user's
-			 * decision, 2026-12-06): the polynomial t^p( v + ( w - p v ) u )
-			 * goes negative for a steep edge, w > ( p + 1 ) v at C^1, and
-			 * these densities are the solve's own unknowns, so a refusal
-			 * would stop a solve that converged. n_s = N_s e^A_s, so N_s's
-			 * sign is the density's.
-			 *
-			 * Not threaded: two small polynomials a species, each a map of a
-			 * few dozen knots, microseconds in all, below an OpenMP region's
-			 * own cost, and read once a solve.
-			 * @throws std::invalid_argument for a wrong count.
+			 * EVERY DENSITY POSITIVE ON THE BAND at @a unknowns, or a
+			 * NonPositiveDensityError naming the ion (@a names by species
+			 * index, if given), the least value and where: each ion's N_s
+			 * exactly (ContentBasis::minimum()), and with them the
+			 * electrons' quasineutral N_e. Called before the unknowns are
+			 * installed, so a density that is not positive is never read.
+			 * Not threaded: a few dozen cubics, microseconds, below an
+			 * OpenMP region's own cost.
 			 */
-			std::vector<DensitySign> densitySigns( std::vector<double> const &unknowns ) const;
+			void requirePositiveDensities( std::vector<double> const &unknowns,
+			                               std::vector<std::string> const &names = {} ) const;
 
 			/// The rows at @a moments (moments() long) and @a unknowns (size()).
 			struct Evaluation
@@ -350,10 +345,10 @@ namespace meq
 			std::vector<double> massValues, chargeValues;
 			std::size_t electronIndex = 0;
 			std::vector<std::size_t> ionIndices;
-			int degree = 0;
+			ContentBasis fitBasisValue;
 			std::vector<double> rhs;
 			/// The band's 1-D rule: each point's Psi, weight, basis entries and
-			/// values, and a_m = Sum_n ( Q^-1 )_nm P_n there.
+			/// values, and a_m = Sum_n ( Q^-1 )_nm f_n there.
 			struct BandPoint
 			{
 				double psi = 0.0, weight = 0.0;

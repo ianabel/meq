@@ -28,10 +28,8 @@ MIRROR = FIXTURES / "mirror-rotating.toml"
 # The attributes that say how a run solved, not what it solved to.
 HOW = {"final_residual", "newton_iterations", "warm_start"}
 
-# The band the loop hands its profiles over on: a knot of the fixture's
-# tables, uniform in Psi at 1/2048, so the band is the file's own knots.
-STEP = 2048
-ALPHA = 164 / STEP
+# The band the loop hands its profiles over on is the whole plasma, psi_N
+# in [0, 1] (MIRROR-BAND-PLAN.md MB-0): the fixture's own knots.
 
 
 def omega(value):
@@ -68,19 +66,28 @@ def read_table(path):
 
 
 def band_from_file(path, factor=1.0):
-    """The file's knots on psi_N in [ALPHA, 1 - ALPHA], psi_N = 1 - Psi."""
-    k = read_table(path)
-    m = round(ALPHA * STEP)
-    rows = k[m:STEP - m + 1][::-1]
+    """The file's knots on psi_N in [0, 1], psi_N = 1 - Psi."""
+    rows = read_table(path)[::-1]
     x = 1.0 - rows[:, 0]
-    x[0], x[-1] = ALPHA, 1.0 - ALPHA
+    x[0], x[-1] = 0.0, 1.0
     return meq.BandTable(list(x), factor * rows[:, 1], -factor * rows[:, 2])
 
 
+def hermite(table, at):
+    """A BandTable's own cubic Hermite interpolant at `at`: the content the
+    rows are asked for, between knots as at them."""
+    x = numpy.asarray(table.x)
+    f, d = numpy.asarray(table.value), numpy.asarray(table.derivative)
+    i = numpy.clip(numpy.searchsorted(x, at, side="right") - 1, 0, len(x) - 2)
+    h = x[i + 1] - x[i]
+    s = (numpy.asarray(at) - x[i]) / h
+    return ((2 * s**3 - 3 * s**2 + 1) * f[i] + (s**3 - 2 * s**2 + s) * h * d[i]
+            + (-2 * s**3 + 3 * s**2) * f[i + 1] + (s**3 - s**2) * h * d[i + 1])
+
+
 def mirror_config():
-    """The fixture at this band edge, and its slots' band tables."""
+    """The fixture, and its slots' band tables."""
     cfg = tomllib.loads(MIRROR.read_text())
-    cfg["output"]["MirrorBandEdge"] = ALPHA
     src = cfg["source"]
     files = {"Omega": FIXTURES / src["OmegaFile"]}
     for sp in src["species"]:
@@ -163,8 +170,8 @@ def test_a_snapshot_is_a_value_at_the_sessions_labels(where, mirror_mesh):
     cfg, files = mirror_config()
     here = where("snapshot")
     with_mesh(mirror_mesh, here)
-    labels = list(numpy.linspace(ALPHA, 1.0 - ALPHA, 9))
-    labels[-1] = 1.0 - ALPHA
+    labels = list(numpy.linspace(0.0, 1.0, 9))
+    labels[-1] = 1.0
     # Two resolves compared to the bit below: PARDISO's reproducible mode.
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=labels,
                               trace_solver_reproducible=REPRODUCIBLE)
@@ -263,7 +270,7 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
                                                       "degree": 0, "basis": "legendre",
                                                       "geometry": density, "values": density}}})
     with pytest.raises(meq.ConfigError):
-        s.resolve(angular_momentum=meq.content_moments(density, ALPHA))
+        s.resolve(angular_momentum=meq.content_moments(density))
     with pytest.raises(meq.ConfigError):
         s.resolve(profiles={"species.electron.Density": density},
                   species={"electron": {"maxwellians": [{"density": density}]}})
@@ -302,12 +309,12 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     w, wp = numpy.asarray(omega.value), numpy.asarray(omega.derivative)
     momentum = meq.BandTable(list(x), mass * w * c * r2,
                              mass * (wp * c * r2 + w * cp * r2 + w * c * (0.35 ** 2 - 0.1 ** 2)))
-    species = {"deuterium": {"maxwellians": [{"content": meq.content_moments(content, ALPHA),
+    species = {"deuterium": {"maxwellians": [{"content": meq.content_moments(content),
                                               "temperature": picked(band_from_file(
                                                   files["species.deuterium.Temperature"]))}]},
                "electron": {"maxwellians": [{"temperature": picked(band_from_file(
                    files["species.electron.Temperature"]))}]}}
-    s.resolve(species=species, angular_momentum=meq.content_moments(momentum, ALPHA))
+    s.resolve(species=species, angular_momentum=meq.content_moments(momentum))
     snap = s.snapshot()
     lines = snap.lines()
     prefactors = snap.content_prefactors
@@ -323,36 +330,27 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     assert out["omega"].shape == labels.shape
     assert out["phi_j"].shape == lines["B"].shape
     assert numpy.all(out["omega"] > 0.0)
-    asked = numpy.interp(labels, content.x, content.value)
+    asked = hermite(content, labels)
     for name in delivered:
         assert delivered[name].shape == labels.shape
         assert numpy.all(numpy.isfinite(delivered[name]))
-        # The Galerkin rows' gap from each line's own content on this mesh (M-597).
-        assert numpy.max(numpy.abs(delivered[name] / asked - 1.0)) < 5.0e-2
+        # The Galerkin rows' gap from each line's own content on this mesh,
+        # the label lines' included (M-597, M-635).
+        gap = numpy.abs(delivered[name] / asked - 1.0)
+        print(f"  {name}: delivered against asked, by line: {numpy.array2string(gap, precision=2)}"
+              f" at psi_N {numpy.array2string(labels, precision=3)}")
+        assert numpy.max(gap) < 5.0e-2, (
+            f"{name}'s content delivered misses the content asked for by {gap} at psi_N {labels}")
     neutral = numpy.max(numpy.abs(delivered["electron"] / delivered["deuterium"] - 1.0))
     assert neutral < 1.0e-13, neutral
-    # A gentle edge: every density's extension beyond the band keeps its sign.
-    assert snap.density_sign_changes == []
-
-    # A content falling steeply into the outer band edge, w = 12 f there: the
-    # densities' linear extension goes negative beyond it, and route A reports
-    # that and does not refuse it -- the resolve stands, the snapshot names
-    # each species and side. At the shape's own edge value: at a twentieth of
-    # it this fixture's bordered Newton stalls (TODO, *A density's band-edge
-    # extension keeps no sign*).
+    # A content falling steeply into the outer label, -h f' = 12 f there,
+    # positive on the whole band (MIRROR-BAND-PLAN.md MB-0): it resolves.
     steep_value, steep_slope = c.copy(), cp.copy()
-    steep_slope[-1] = -12.0 * steep_value[-1] / ALPHA
+    steep_slope[-1] = -12.0 * steep_value[-1] / (x[-1] - x[-2])
     steep = meq.BandTable(list(x), steep_value, steep_slope)
     steep_momentum = meq.BandTable(list(x), mass * w * steep_value * r2,
                                    mass * (wp * steep_value * r2 + w * steep_slope * r2
                                            + w * steep_value * (0.35 ** 2 - 0.1 ** 2)))
-    species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep, ALPHA)
-    s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum, ALPHA))
-    changes = s.snapshot().density_sign_changes
-    print(f"  a steep outer edge: {changes}")
-    assert {change["species"] for change in changes} == {"deuterium", "electron"}
-    for change in changes:
-        assert set(change) == {"species", "side", "minimum", "value", "slope", "slope_across", "power"}
-        assert change["side"] == "outer"
-        assert change["minimum"] < 0.0 < change["value"]
-        assert change["slope_across"] > (change["power"] + 1) * change["value"]
+    species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep)
+    s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum))
+    print(f"  a steep outer edge: {s.snapshot().newton_iterations} Newton steps")

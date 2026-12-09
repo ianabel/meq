@@ -509,10 +509,9 @@ namespace
 		std::printf( "   status mismatches\n" );
 	}
 
-	/// THE BAND M-444 TO M-447 WERE MEASURED ON, alpha = 0.05, given rather
-	/// than taken from meq::mirrorBandEdgeDefault, so that the measurements
-	/// stand whatever the coupling's default; theDefaultsAreDerived reads the
-	/// default itself.
+	/// THE SUB-BAND M-444 TO M-447 WERE MEASURED ON, alpha = 0.05, given
+	/// rather than taken from the default (the whole plasma), so that the
+	/// measurements stand; theDefaultsAreDerived reads the default itself.
 	double const measuredBandEdge = 0.05;
 
 	meq::MirrorGeometryOptions measuredOptions()
@@ -1376,7 +1375,8 @@ BOOST_AUTO_TEST_SUITE_END()
 BOOST_AUTO_TEST_SUITE( options )
 
 /*
- * THE DEFAULTS ARE DERIVED AS THEY SAY. alpha is MaNTA's (meq::mirrorBandEdgeDefault); the nodes are
+ * THE DEFAULTS ARE DERIVED AS THEY SAY. The band is the whole plasma, alpha = 0
+ * (MIRROR-BAND-PLAN.md MB-0), its first and last lines the labels'; the nodes are
  * 2 M - 1, M the largest mode count of any line's fit, at Chebyshev-Gauss-
  * Lobatto points on each half of [ -1, 1 ]; delta is the user's 1e-3, and each
  * line's threshold delta or its B fit's worst residual relative to B at the
@@ -1395,9 +1395,9 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 	std::printf( "\n  PY-5: derived line counts %zu at k = 2 and %zu at k = 4, %zu and %zu nodes\n",
 	             two.size(), four.size(), two.s.size(), four.s.size() );
 
-	BOOST_TEST( two.bandEdge == meq::mirrorBandEdgeDefault );
-	BOOST_TEST( two.lines.front().normalisedFlux == meq::mirrorBandEdgeDefault );
-	BOOST_TEST( std::abs( two.lines.back().normalisedFlux - ( 1.0 - meq::mirrorBandEdgeDefault ) ) < 1.0e-15 );
+	BOOST_TEST( two.bandEdge == 0.0 );
+	BOOST_TEST( two.lines.front().normalisedFlux == 0.0 );
+	BOOST_TEST( two.lines.back().normalisedFlux == 1.0 );
 	BOOST_TEST_REQUIRE( two.size() > 2 );
 	BOOST_TEST( ( two.size() - 1 )*5 == ( four.size() - 1 )*3,
 		"the line counts less one, " << two.size() - 1 << " and " << four.size() - 1
@@ -1627,8 +1627,7 @@ namespace
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( order ) + "\n" );
 		replace( "\n[mesh]\n", "\n[mesh]\nRefinementLevels = " + std::to_string( levels ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
-		replace( "\nPrefix = \"mirror-rotating\"\n", "\nPrefix = \"" + prefix + "\"\n" + output
-		         + "MirrorBandEdge = 0.05\n" );
+		replace( "\nPrefix = \"mirror-rotating\"\n", "\nPrefix = \"" + prefix + "\"\n" + output );
 		return text;
 	}
 
@@ -1674,7 +1673,9 @@ namespace
  * lines, where q_h converges at 1.3 to 2.7 against 3.5 to 4.8 on the
  * support's side, and the rate fell to 2.4 (MEASUREMENTS.md M-589). The
  * field a micron either side of the first rung's throat nodes is printed,
- * line by line, with its jump across the end.
+ * line by line, with its jump across the end. With the band the whole
+ * plasma (MIRROR-BAND-PLAN.md MB-0) B_throats reads 2.45 at k = 2: RED until
+ * MB-3a (TODO, *A mirror's band from label to label*).
  *
  * THROUGH THE SNAPSHOT (MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-1): each
  * run is handed the five labels as a session's decided lines, the family is

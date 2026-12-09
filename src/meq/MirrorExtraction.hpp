@@ -96,8 +96,10 @@ namespace meq
 		std::optional<MirrorEnd> lowerEnd;
 		std::optional<MirrorEnd> upperEnd;
 
-		/// alpha: the lines span psi_N in [ alpha, 1 - alpha ]. In ( 0, 1/2 ).
-		double bandEdge = mirrorBandEdgeDefault;
+		/// alpha: the lines span psi_N in [ alpha, 1 - alpha ], in [ 0, 1/2 ).
+		/// Zero, the run's, is the whole plasma, label to label
+		/// (MIRROR-BAND-PLAN.md MB-0).
+		double bandEdge = 0.0;
 
 		/// The R bracket on z = 0 holding every line's crossing, the inner
 		/// label's included. Required, low < high.

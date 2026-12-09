@@ -15,7 +15,7 @@
 #include "mfem.hpp"
 
 #include "meq/Accuracy.hpp"
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/ContentSource.hpp"
 #include "meq/ExteriorDtN.hpp"
 #include "meq/GradShafranov.hpp"
@@ -64,23 +64,15 @@ namespace
 		return p;
 	}
 
-	meq::BandEdgeOptions edge()
-	{
-		meq::BandEdgeOptions o;
-		o.alpha = meq::mirrorBandEdgeDefault;
-		o.edgeOrder = order;
-		o.smoothness = 1;
-		return o;
-	}
-
 	std::size_t const bandKnots = 13;
 
+	/// The face knots on the band, which is the whole plasma, psi_N in
+	/// [ 0, 1 ] (MIRROR-BAND-PLAN.md MB-0).
 	std::vector<double> knots()
 	{
 		std::vector<double> out;
-		double const alpha = edge().alpha;
 		for ( std::size_t i = 0; i < bandKnots; ++i )
-			out.push_back( alpha + ( 1.0 - 2.0*alpha )*double( i )/double( bandKnots - 1 ) );
+			out.push_back( double( i )/double( bandKnots - 1 ) );
 		return out;
 	}
 
@@ -105,8 +97,7 @@ namespace
 			masses.push_back( s.mass );
 			charges.push_back( s.charge );
 		}
-		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots(), edge() ), masses, charges,
-		                                             meq::contentMomentDegree( order ) );
+		return std::make_shared<meq::ContentSystem>( meq::ContentBasis( knots() ), masses, charges );
 	}
 
 	/// A following tau's margin that binds in this plasma: its face term's
@@ -351,6 +342,7 @@ namespace
 		}
 		if ( setup.solveContent )
 			solver.setContentSystem( setup.system );
+		meq::BandSplineProfile::resetOutsideReads();
 		try
 		{
 			solver.solve();
@@ -373,15 +365,28 @@ namespace
 		std::vector<double> angularMomentum;
 	};
 
+	/// @a steepOuterEdge: each ion's density falls into the outer label to a
+	/// twentieth of its value there, its slope at the label twelve times that
+	/// per knot spacing -- a transport code's small, steep boundary value,
+	/// positive on the whole band.
 	Construction construct( bool cutRule = false, double followingTau = 0.0,
-	                        meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic )
+	                        meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic,
+	                        bool steepOuterEdge = false )
 	{
 		Construction c;
 		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
 		std::shared_ptr<meq::ContentSystem> const zero = systemFor();
 		for ( std::size_t ion : zero->ions() )
 		{
-			std::vector<double> const e = entriesOf( *species[ ion ].density );
+			std::vector<double> e = entriesOf( *species[ ion ].density );
+			if ( steepOuterEdge )
+			{
+				std::size_t const last = bandKnots - 1;
+				e[ 2*last ] *= 0.05;
+				e[ 2*last + 1 ] = -12.0*e[ 2*last ]*double( bandKnots - 1 );
+				meq::BandMinimum const low = zero->basis().minimum( e );
+				BOOST_TEST_REQUIRE( low.value > 0.0, "the steep edge reaches " << low.value << " at psi_N = " << low.at );
+			}
 			c.heldUnknowns.insert( c.heldUnknowns.end(), e.begin(), e.end() );
 		}
 		std::vector<double> const w = entriesOf( *meqtest::geq::omegaFrom( problem() ) );
@@ -415,6 +420,52 @@ namespace
 
 namespace
 {
+	/*
+	 * NOTHING IS READ OR SOURCED OFF THE BAND (MIRROR-BAND-PLAN.md MB-0). The
+	 * band is the whole plasma, so off it -- beyond either label, or past the
+	 * throats -- F and dF/dpsi are zero exactly, read through the source the
+	 * solve used at its labels; and the solve itself read no band profile
+	 * beyond an end (meq::BandSplineProfile counts every such read, reset
+	 * before the solve by run()).
+	 */
+	void requireTheBandAlone( ContentRun const &answer, char const *what )
+	{
+		std::printf( "  band profiles read off the band during the solve: %zu, reaching %.3e\n",
+		             meq::BandSplineProfile::outsideReads(), meq::BandSplineProfile::outsideReach() );
+		BOOST_TEST( meq::BandSplineProfile::outsideReads() == 0u,
+		            what << ": " << meq::BandSplineProfile::outsideReads() << " reads of a band profile off the "
+		                 "band, reaching " << meq::BandSplineProfile::outsideReach() << " in Psi" );
+		double const inner = answer.solver->psiAxis(), outer = answer.solver->psiBoundary();
+		double const edge = problem().axialEdge;
+		std::size_t offBand = 0;
+		for ( double psiN : { -0.5, -1.0e-3, -1.0e-9, 1.0 + 1.0e-9, 1.0 + 1.0e-3, 1.5 } )
+			for ( double radius : { 0.05, 0.15, 0.25, 0.4 } )
+				for ( double z : { 0.0, 0.5*edge, 0.99*edge } )
+				{
+					double const psi = inner + psiN*( outer - inner );
+					double const f = answer.source->f( radius, z, psi ), d = answer.source->dFdPsi( radius, z, psi );
+					BOOST_TEST( ( f == 0.0 && d == 0.0 ), what << ": psi_N = " << psiN << ", R = " << radius
+					                                         << ", z = " << z << ": F " << f << ", dF/dpsi " << d );
+					++offBand;
+				}
+		// Past the throats by z where the box's ends are the plane; where they
+		// are the mesh's (setAxialBoundByElement()), the solver keeps the
+		// source off those elements by element, and no point test applies.
+		std::vector<double> const beyond = answer.source->axialBoundByElement() ? std::vector<double>{}
+		                                                                        : std::vector<double>{ 1.01*edge, 1.5*edge };
+		for ( double psiN : { 0.25, 0.5, 0.75 } )
+			for ( double z : beyond )
+			{
+				double const psi = inner + psiN*( outer - inner );
+				double const f = answer.source->f( 0.2, z, psi ), d = answer.source->dFdPsi( 0.2, z, psi );
+				BOOST_TEST( ( f == 0.0 && d == 0.0 ), what << ": beyond the throat, psi_N = " << psiN << ", z = " << z
+				                                         << ": F " << f << ", dF/dpsi " << d );
+				++offBand;
+			}
+		std::printf( "  F and dF/dpsi at %zu points off the band: zero\n", offBand );
+		BOOST_TEST( meq::BandSplineProfile::outsideReads() == 0u, what << ": reading F off the band read a profile there" );
+	}
+
 	/// The content-driven solve against the held one: the state, the labels,
 	/// the unknowns and the rows, each to the accuracy target, and Newton
 	/// quadratic.
@@ -449,6 +500,7 @@ namespace
 		BOOST_TEST( std::abs( answer.solver->psiAxis() - c.held->solver->psiAxis() )
 		            <= target*std::abs( c.held->solver->psiAxis() ) );
 		requireQuadratic( *answer.solver, *c.held->solver, what );
+		requireTheBandAlone( answer, what );
 	}
 }
 
@@ -495,6 +547,25 @@ BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
 	driven.followingTau = 10.0;
 	std::unique_ptr<ContentRun> const answer = run( driven );
 	requireReproduced( c, *answer, "content-driven, the cut rule, following tau" );
+}
+
+/*
+ * A STEEP OUTER EDGE STAYS QUADRATIC (MIRROR-BAND-PLAN.md MB-0): each ion's
+ * density falling steeply into the limiter's label, as a transport code's
+ * small boundary value does, positive on the whole band. With no extension
+ * beyond the band nothing there can change sign, no reading stops half way,
+ * and the Jacobian keeps every term: the content-driven Newton reproduces the
+ * held solve and is quadratic to the end, as the driver runs a box.
+ */
+BOOST_AUTO_TEST_CASE( aSteepOuterEdgeIsReproducedQuadratically )
+{
+	Construction const c = construct( true, 10.0, meq::RotatingSource::Closure::Automatic, true );
+	Setup driven;
+	driven.system = c.system;
+	driven.cutRule = true;
+	driven.followingTau = 10.0;
+	std::unique_ptr<ContentRun> const answer = run( driven );
+	requireReproduced( c, *answer, "content-driven, a steep outer edge" );
 }
 
 /*

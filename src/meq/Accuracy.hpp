@@ -70,13 +70,6 @@ namespace meq
 		return atTarget( surfaceFitToleranceAtDefault, target );
 	}
 
-	/// How closely the band-edge extension's tabulated Hermite knots reproduce
-	/// its polynomial, against |v| + |w|: the target itself.
-	inline constexpr double bandEdgeToleranceFor( double target )
-	{
-		return target;
-	}
-
 }
 
 #endif

@@ -734,9 +734,8 @@ namespace meq
 	{
 		/*
 		 * EVERY DENSITY ZERO AT ONCE: a plasma edge where the profiles vanish
-		 * together -- the box's precondition at its labels, and what
-		 * meq::BandEdgeExtension's densities do there, which the cut rule reads
-		 * exactly on the label. (97) is then 0 = 0 and the root find 0/0. Its
+		 * together -- a box's tables that vanish at its labels, which the cut
+		 * rule reads exactly on the label. (97) is then 0 = 0 and the root find 0/0. Its
 		 * limit is the root for the LEADING TAYLOR COEFFICIENTS: with n_s0 ~
 		 * c_s t^q, (97) divided by t^q is Sum_s Z_s ( n_s0/t^q ) e^A_s = 0, so
 		 * the closure runs on n_s0/t^q, whose value and slope are n^( q )/q!
@@ -829,9 +828,10 @@ namespace meq
 				allZero = allZero && valueOf( x.n[ s ] ) == 0.0;
 			for ( std::size_t s = 0; s < n; ++s )
 				cold = cold || !( valueOf( x.t[ s ] ) > 0.0 );
-			// A TEMPERATURE THAT VANISHES AT A LABEL (meq::BandEdgeOptions::
-			// slotOrders) reaches zero where every density does: the point
-			// carries no plasma, and no potential is read.
+			// A TEMPERATURE THAT VANISHES AT A LABEL, in a table that
+			// vanishes there with every density, reaches zero where every
+			// density does: the point carries no plasma, and no potential is
+			// read.
 			if ( cold && allZero )
 				return false;
 			for ( std::size_t s = 0; s < n; ++s )
@@ -1425,11 +1425,10 @@ namespace meq
 					"meq::RotatingSource: species " + std::to_string( s ) + "'s Boltzmann exponent is "
 					+ std::to_string( state.exponent[ s ] ) + " at R = " + std::to_string( radius ) + ", psi = "
 					+ std::to_string( psi ) + ", beyond meq::maxBoltzmannExponent: the Mach number m omega^2 R^2/2T "
-					"grows without bound where omega^2/T does, at a label where 2 j_omega < j_T "
-					"(BandEdgeOmegaOrder against the temperature orders), and a point outside its surface's "
-					"midplane crossing, R > R_0, is pushed out by it, so no density holds it. Hold omega or let it "
-					"vanish at least half as fast as T (2 j_omega >= j_T), or keep the plasma inside its midplane "
-					"crossings near the labels" );
+					"grows without bound where omega^2/T does, at a label where a table's T vanishes faster "
+					"than omega^2, and a point outside its surface's midplane crossing, R > R_0, is pushed out by "
+					"it, so no density holds it. Let omega vanish at least half as fast as T, or keep the plasma "
+					"inside its midplane crossings near the labels" );
 	}
 
 	void RotatingSource::pressureFrom( State const & state, double psi,

@@ -211,7 +211,12 @@ def test_the_electron_temperature_against_the_resolves(probed):
     direction = inputs["directions"][2]
     d = direction["electron_temperature"]
     exact = session.apply_response(direction)
-    eps = 2.0e-3
+    # The step sits above the slots' round-off floor: the outer label line's
+    # V' moves 25 times less than the slot's scale, and its resolved value
+    # carries ~1e-14 of itself in round-off (it changes with the thread
+    # count), which at 2e-3 the difference turns into 6e-7 of the scale;
+    # Richardson's truncation is still far below the target at 8e-3 (M-637).
+    eps = 8.0e-3
     t = inputs["temperature"]["electron"]
     served = []
     for e in (2.0 * eps, -2.0 * eps, eps, -eps):
@@ -237,5 +242,7 @@ def test_the_electron_temperature_against_the_resolves(probed):
         # ContentResponse's round-off guard: a served slot's last bits over
         # the difference's step, where a slot barely moves (M-597).
         guard = 16.0 * numpy.finfo(float).eps * max(numpy.max(numpy.abs(served[k][name])) for k in range(4)) / eps
-        print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}, round-off guard {guard:.3e}")
+        worst = numpy.unravel_index(numpy.argmax(numpy.abs(richardson - exact[name])), numpy.shape(exact[name]))
+        where = "" if name == "labels" else f" on the line at psi_N {inputs['lines'][worst[0]]:.4g}"
+        print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}{where}, round-off guard {guard:.3e}")
         assert miss <= TARGET * scale + guard, name

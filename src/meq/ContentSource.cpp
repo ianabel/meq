@@ -93,7 +93,7 @@ namespace meq
 					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
 						best = i;
 				if ( a[ best*n + k ] == 0.0 )
-					throw std::runtime_error( "meq::ContentSystem: the Legendre weights' Gram matrix is singular" );
+					throw std::runtime_error( "meq::ContentSystem: the band's mass matrix is singular" );
 				if ( best != k )
 				{
 					for ( std::size_t j = 0; j < n; ++j )
@@ -113,6 +113,44 @@ namespace meq
 				for ( std::size_t j = i + 1; j < n; ++j )
 					b[ i ] -= a[ i*n + j ]*b[ j ];
 				b[ i ] /= a[ i*n + i ];
+			}
+		}
+
+		/// Q X = B for @a columns' n columns, row-major n x n, in place, by
+		/// Gauss-Jordan with partial pivoting: for Q^-1 once.
+		void denseSolveColumns( std::vector<double> a, std::size_t n, std::vector<double> &columns )
+		{
+			for ( std::size_t k = 0; k < n; ++k )
+			{
+				std::size_t best = k;
+				for ( std::size_t i = k + 1; i < n; ++i )
+					if ( std::abs( a[ i*n + k ] ) > std::abs( a[ best*n + k ] ) )
+						best = i;
+				if ( a[ best*n + k ] == 0.0 )
+					throw std::runtime_error( "meq::ContentSystem: the fit's Gram matrix is singular" );
+				if ( best != k )
+					for ( std::size_t j = 0; j < n; ++j )
+					{
+						std::swap( a[ k*n + j ], a[ best*n + j ] );
+						std::swap( columns[ k*n + j ], columns[ best*n + j ] );
+					}
+				double const pivot = a[ k*n + k ];
+				for ( std::size_t j = 0; j < n; ++j )
+				{
+					a[ k*n + j ] /= pivot;
+					columns[ k*n + j ] /= pivot;
+				}
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					double const f = a[ i*n + k ];
+					if ( i == k || f == 0.0 )
+						continue;
+					for ( std::size_t j = 0; j < n; ++j )
+					{
+						a[ i*n + j ] -= f*a[ k*n + j ];
+						columns[ i*n + j ] -= f*columns[ k*n + j ];
+					}
+				}
 			}
 		}
 
@@ -138,8 +176,8 @@ namespace meq
 	// ContentBasis
 	// ------------------------------------------------------------------
 
-	ContentBasis::ContentBasis( std::vector<double> knots, BandEdgeOptions const &edge )
-		: knotsPsiN( std::move( knots ) ), edgeOptions( edge ), densityExtension( edge, BandEdgeKind::Vanishing )
+	ContentBasis::ContentBasis( std::vector<double> knots )
+		: knotsPsiN( std::move( knots ) )
 	{
 		BandProfile unit;
 		unit.x = knotsPsiN;
@@ -148,57 +186,37 @@ namespace meq
 		unit.value.assign( n, 1.0 );
 		unit.derivative.assign( n, 0.0 );
 		unit.check( "meq::ContentBasis" );
-		for ( BandEdgeKind kind : { BandEdgeKind::Vanishing, BandEdgeKind::Held } )
+		if ( !( std::abs( knotsPsiN.front() ) <= bandEdgeAbscissaTolerance
+		        && std::abs( knotsPsiN.back() - 1.0 ) <= bandEdgeAbscissaTolerance ) )
+			throw std::invalid_argument( "meq::ContentBasis: the knots span the whole plasma, psi_N from 0 at the "
+			                             "inner label to 1 at the outer, and these run from "
+			                             + std::to_string( knotsPsiN.front() ) + " to "
+			                             + std::to_string( knotsPsiN.back() ) );
+		knotsPsiN.front() = 0.0;
+		knotsPsiN.back() = 1.0;
+		unit.x = knotsPsiN;
+		// In Psi = 1 - psi_N the knots reverse and each slope changes sign,
+		// so entry 2i ( 2i + 1 ) of knot i in psi_N is the value (slope)
+		// entry of knot n - 1 - i in Psi, the slope's with its sign changed.
+		knotsInPsiValue = knotsInPsi( unit );
+		shapeValue = std::make_shared<BandSplineProfile const>( knotsInPsiValue );
+		entryMap.assign( 2*n, {} );
+		for ( std::size_t i = 0; i < n; ++i )
 		{
-			// The density's extension, and omega's: held, or vanishing at the
-			// order [source] BandEdgeOmegaOrder gives it.
-			BandEdgeExtension const extension = kind == BandEdgeKind::Vanishing
-				? densityExtension : bandEdgeExtensionOf( edge, "Omega" );
-			Extended &out = kind == BandEdgeKind::Vanishing ? vanishing : held;
-			// The columns below are the map's own only where it is linear:
-			// the density's and omega's polynomials, and not a temperature's
-			// knee, which never enters this basis.
-			if ( extension.bounded() )
-				throw std::logic_error( "meq::ContentBasis: the basis needs a linear band-edge map, and this "
-				                        "one is the knee" );
-			out.knots = knotsInPsi( extension.apply( unit ) );
-			out.shape = std::make_shared<SplineProfile const>( out.knots );
-			out.entryMap.assign( 2*out.knots.size(), {} );
-			// Each basis entry's image: the map is linear, so a unit vector's
-			// extension is its column.
-			BandProfile e = unit;
-			for ( std::size_t k = 0; k < size(); ++k )
-			{
-				std::fill( e.value.begin(), e.value.end(), 0.0 );
-				std::fill( e.derivative.begin(), e.derivative.end(), 0.0 );
-				if ( k % 2 == 0 )
-					e.value[ k/2 ] = 1.0;
-				else
-					e.derivative[ k/2 ] = 1.0;
-				std::vector<Knot> const image = knotsInPsi( extension.apply( e ) );
-				if ( image.size() != out.knots.size() )
-					throw std::logic_error( "meq::ContentBasis: the extension's knots moved with the data" );
-				for ( std::size_t i = 0; i < image.size(); ++i )
-				{
-					if ( image[ i ].value != 0.0 )
-						out.entryMap[ 2*i ].emplace_back( k, image[ i ].value );
-					if ( image[ i ].derivative != 0.0 )
-						out.entryMap[ 2*i + 1 ].emplace_back( k, image[ i ].derivative );
-				}
-			}
+			std::size_t const from = n - 1 - i;
+			entryMap[ 2*i ].emplace_back( 2*from, 1.0 );
+			entryMap[ 2*i + 1 ].emplace_back( 2*from + 1, -1.0 );
 		}
 	}
 
-	void ContentBasis::basisAt( double psiNormalised, BandEdgeKind kind, std::vector<std::size_t> &index,
-	                            std::vector<double> &value, std::vector<double> &slope,
-	                            std::vector<double> *curvature ) const
+	void ContentBasis::basisAt( double psiNormalised, std::vector<std::size_t> &index, std::vector<double> &value,
+	                            std::vector<double> &slope, std::vector<double> *curvature ) const
 	{
 		index.clear();
 		value.clear();
 		slope.clear();
 		if ( curvature != nullptr )
 			curvature->clear();
-		Extended const &ext = extended( kind );
 		auto positionOf = [ & ]( std::size_t entry )
 		{
 			auto const at = std::find( index.begin(), index.end(), entry );
@@ -214,9 +232,9 @@ namespace meq
 			return position;
 		};
 		TableWeights weights;
-		ext.shape->tableWeights( psiNormalised, *ext.shape, 1.0, 1.0, weights );
+		shapeValue->tableWeights( psiNormalised, *shapeValue, 1.0, 1.0, weights );
 		for ( std::size_t w = 0; w < weights.size(); ++w )
-			for ( auto const &term : ext.entryMap[ weights[ w ].entry ] )
+			for ( auto const &term : entryMap[ weights[ w ].entry ] )
 			{
 				std::size_t const position = positionOf( term.first );
 				value[ position ] += weights[ w ].value*term.second;
@@ -228,39 +246,37 @@ namespace meq
 		// l'' the curvature dF/dpsi reads as a level -- the continuous one
 		// under a meq::ContinuousCurvature (curvatureLevelWeights()).
 		weights.clear();
-		curvatureLevelWeights( *ext.shape, psiNormalised, *ext.shape, 1.0, weights );
+		curvatureLevelWeights( *shapeValue, psiNormalised, *shapeValue, 1.0, weights );
 		for ( std::size_t w = 0; w < weights.size(); ++w )
-			for ( auto const &term : ext.entryMap[ weights[ w ].entry ] )
+			for ( auto const &term : entryMap[ weights[ w ].entry ] )
 			{
 				std::size_t const position = positionOf( term.first );
 				( *curvature )[ position ] += ( weights[ w ].value + weights[ w ].slope )*term.second;
 			}
 	}
 
-	std::shared_ptr<SplineProfile const> ContentBasis::profile( std::vector<double> const &entries,
-	                                                            BandEdgeKind kind ) const
+	std::shared_ptr<SplineProfile const> ContentBasis::profile( std::vector<double> const &entries ) const
 	{
 		if ( entries.size() != size() )
 			throw std::invalid_argument( "meq::ContentBasis::profile: one entry is needed per basis function" );
-		Extended const &ext = extended( kind );
-		std::vector<Knot> knots = ext.knots;
+		std::vector<Knot> knots = knotsInPsiValue;
 		for ( std::size_t i = 0; i < knots.size(); ++i )
 		{
 			double v = 0.0, d = 0.0;
-			for ( auto const &term : ext.entryMap[ 2*i ] )
+			for ( auto const &term : entryMap[ 2*i ] )
 				v += term.second*entries[ term.first ];
-			for ( auto const &term : ext.entryMap[ 2*i + 1 ] )
+			for ( auto const &term : entryMap[ 2*i + 1 ] )
 				d += term.second*entries[ term.first ];
 			knots[ i ].value = v;
 			knots[ i ].derivative = d;
 		}
-		return std::make_shared<SplineProfile const>( std::move( knots ) );
+		return std::make_shared<BandSplineProfile const>( std::move( knots ) );
 	}
 
-	std::vector<BandEdgeSign> ContentBasis::densitySigns( std::vector<double> const &entries ) const
+	BandMinimum ContentBasis::minimum( std::vector<double> const &entries ) const
 	{
 		if ( entries.size() != size() )
-			throw std::invalid_argument( "meq::ContentBasis::densitySigns: one entry is needed per basis function" );
+			throw std::invalid_argument( "meq::ContentBasis::minimum: one entry is needed per basis function" );
 		BandProfile band;
 		band.x = knotsPsiN;
 		band.width = 1;
@@ -269,7 +285,7 @@ namespace meq
 			band.value.push_back( entries[ 2*i ] );
 			band.derivative.push_back( entries[ 2*i + 1 ] );
 		}
-		return densityExtension.signs( band );
+		return bandProfileMinimum( band );
 	}
 
 	BandProfile ContentBasis::momentsOf( BandProfile const &profile ) const
@@ -293,7 +309,7 @@ namespace meq
 			{
 				double const at = middle + half*nodes[ g ];
 				double const w = half*weights[ g ]*f( at );
-				basisAt( at, BandEdgeKind::Vanishing, index, value, slope );
+				basisAt( at, index, value, slope );
 				for ( std::size_t j = 0; j < index.size(); ++j )
 					out[ index[ j ] ] += w*value[ j ];
 			}
@@ -328,7 +344,7 @@ namespace meq
 			for ( std::size_t g = 0; g < nodes.size(); ++g )
 			{
 				double const at = middle + half*nodes[ g ];
-				basisAt( at, BandEdgeKind::Vanishing, index, value, slope );
+				basisAt( at, index, value, slope );
 				for ( std::size_t a = 0; a < index.size(); ++a )
 					for ( std::size_t b = 0; b < index.size(); ++b )
 						mass[ index[ a ]*n + index[ b ] ] += half*weights[ g ]*value[ a ]*value[ b ];
@@ -363,13 +379,37 @@ namespace meq
 	// ContentSystem
 	// ------------------------------------------------------------------
 
-	ContentSystem::ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
-	                              int momentDegree )
-		: basisValue( std::move( basis ) ), massValues( std::move( masses ) ), chargeValues( std::move( charges ) ),
-		  degree( momentDegree )
+	namespace
 	{
-		if ( momentDegree < 0 )
-			throw std::invalid_argument( "meq::ContentSystem: the Legendre weights' degree is at least 0" );
+		/// The band's knots with each interval split into @a parts equal parts.
+		std::vector<double> refinedKnots( std::vector<double> const &knots, int parts )
+		{
+			if ( parts < 1 )
+				throw std::invalid_argument( "meq::ContentSystem: the fit's refinement is one part a knot interval "
+				                             "or more, and is " + std::to_string( parts ) );
+			std::vector<double> out{ knots.front() };
+			for ( std::size_t i = 0; i + 1 < knots.size(); ++i )
+			{
+				for ( int p = 1; p < parts; ++p )
+					out.push_back( knots[ i ] + ( knots[ i + 1 ] - knots[ i ] )*double( p )/double( parts ) );
+				out.push_back( knots[ i + 1 ] );
+			}
+			return out;
+		}
+
+		/// q = Psi^2 ( 1 - Psi )^2 and its Psi-derivative.
+		void labelWeight( double x, double &q, double &dq )
+		{
+			q = x*x*( 1.0 - x )*( 1.0 - x );
+			dq = 2.0*x*( 1.0 - x )*( 1.0 - 2.0*x );
+		}
+	}
+
+	ContentSystem::ContentSystem( ContentBasis basis, std::vector<double> masses, std::vector<double> charges,
+	                              int fitRefinement )
+		: basisValue( std::move( basis ) ), massValues( std::move( masses ) ), chargeValues( std::move( charges ) ),
+		  fitBasisValue( refinedKnots( basisValue.knots(), fitRefinement ) )
+	{
 		if ( massValues.size() != chargeValues.size() || massValues.size() < 2 || massValues.size() > maxSpecies )
 			throw std::invalid_argument( "meq::ContentSystem: one mass and one charge a species, two to "
 			                             "meq::maxSpecies of them" );
@@ -379,41 +419,43 @@ namespace meq
 				ionIndices.push_back( s );
 		rhs.assign( size(), 0.0 );
 
-		// Q_mn = int_0^1 q P_m P_n dPsi in 64 parts, and Q^-1 by columns.
+		// Q_mn = int_0^1 q f_m f_n dPsi, of degree 10 on each of the fit's
+		// intervals: ten Gauss points are exact. Banded, and inverted once
+		// by Gauss-Jordan (a few hundred functions at most).
 		std::size_t const count = momentCount();
-		std::vector<double> p( count ), dp( count );
 		std::vector<double> q( count*count, 0.0 );
-		int const parts = 64;
-		for ( int part = 0; part < parts; ++part )
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		std::vector<std::pair<double, double>> const intervals = fitBasisValue.bandIntervals();
+		for ( auto const &interval : intervals )
 		{
-			double const from = double( part )/parts, to = double( part + 1 )/parts;
-			double const half = 0.5*( to - from );
+			double const half = 0.5*( interval.second - interval.first );
+			double const middle = 0.5*( interval.second + interval.first );
 			for ( std::size_t g = 0; g < fineNodes.size(); ++g )
 			{
-				double const x = 0.5*( from + to ) + half*fineNodes[ g ];
-				double const weight = half*fineWeights[ g ]*x*x*( 1.0 - x )*( 1.0 - x );
-				legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
-				for ( std::size_t m = 0; m < count; ++m )
-					for ( std::size_t n = 0; n < count; ++n )
-						q[ m*count + n ] += weight*p[ m ]*p[ n ];
+				double const x = middle + half*fineNodes[ g ];
+				double weight, unused;
+				labelWeight( x, weight, unused );
+				weight *= half*fineWeights[ g ];
+				fitBasisValue.basisAt( x, index, value, slope );
+				for ( std::size_t a = 0; a < index.size(); ++a )
+					for ( std::size_t b = 0; b < index.size(); ++b )
+						q[ index[ a ]*count + index[ b ] ] += weight*value[ a ]*value[ b ];
 			}
 		}
-		std::vector<double> qInverse( count*count, 0.0 );   // ( Q^-1 )_nm at n*count + m
+		std::vector<double> qInverse( count*count, 0.0 );   // ( Q^-1 )_nm at n*count + m, Q symmetric
 		for ( std::size_t m = 0; m < count; ++m )
-		{
-			std::vector<double> column( count, 0.0 );
-			column[ m ] = 1.0;
-			denseSolve( q, count, column );
-			for ( std::size_t n = 0; n < count; ++n )
-				qInverse[ n*count + m ] = column[ n ];
-		}
+			qInverse[ m*count + m ] = 1.0;
+		denseSolveColumns( std::move( q ), count, qInverse );
 
-		// THE BAND'S RULE: l_j omega N_t P_n is of degree 9 + p on each knot
-		// interval, so ( 10 + p )/2 + 1 Gauss points are exact for it.
+		// THE BAND'S RULE, on each of the fit's intervals, which nest in the
+		// basis's: l_j omega N_t f_n is of degree 12 there, so seven Gauss
+		// points are exact for it.
 		std::vector<double> nodes, weights;
-		gaussLegendre( ( 10 + degree )/2 + 1, nodes, weights );
-		std::vector<double> slope, unused;
-		for ( auto const &interval : basisValue.bandIntervals() )
+		gaussLegendre( ( 9 + contentFitDegree )/2 + 1, nodes, weights );
+		std::vector<std::size_t> fitIndex;
+		std::vector<double> fitValue;
+		for ( auto const &interval : intervals )
 		{
 			double const half = 0.5*( interval.second - interval.first );
 			double const middle = 0.5*( interval.second + interval.first );
@@ -422,12 +464,12 @@ namespace meq
 				BandPoint point;
 				point.psi = middle + half*nodes[ g ];
 				point.weight = half*weights[ g ];
-				basisValue.basisAt( point.psi, BandEdgeKind::Vanishing, point.index, point.value, slope );
-				legendre( 2.0*point.psi - 1.0, degree, p.data(), dp.data() );
+				basisValue.basisAt( point.psi, point.index, point.value, slope );
+				fitBasisValue.basisAt( point.psi, fitIndex, fitValue, slope );
 				point.fit.assign( count, 0.0 );
-				for ( std::size_t m = 0; m < count; ++m )
-					for ( std::size_t n = 0; n < count; ++n )
-						point.fit[ m ] += qInverse[ n*count + m ]*p[ n ];
+				for ( std::size_t a = 0; a < fitIndex.size(); ++a )
+					for ( std::size_t m = 0; m < count; ++m )
+						point.fit[ m ] += qInverse[ fitIndex[ a ]*count + m ]*fitValue[ a ];
 				points.push_back( std::move( point ) );
 			}
 		}
@@ -435,16 +477,30 @@ namespace meq
 
 	void ContentSystem::momentWeightsAt( double psiNormalised, double *value, double *slope ) const
 	{
-		double const x = psiNormalised;
-		double const q = x*x*( 1.0 - x )*( 1.0 - x );
-		double const dq = 2.0*x*( 1.0 - x )*( 1.0 - 2.0*x );
 		std::size_t const count = momentCount();
-		std::vector<double> p( count ), dp( count );
-		legendre( 2.0*x - 1.0, degree, p.data(), dp.data() );
-		for ( std::size_t m = 0; m < count; ++m )
+		std::fill( value, value + count, 0.0 );
+		std::fill( slope, slope + count, 0.0 );
+		thread_local std::vector<std::size_t> index;
+		thread_local std::vector<double> f, df;
+		momentWeightsAt( psiNormalised, index, f, df );
+		for ( std::size_t a = 0; a < index.size(); ++a )
 		{
-			value[ m ] = q*p[ m ];
-			slope[ m ] = dq*p[ m ] + q*2.0*dp[ m ];
+			value[ index[ a ] ] = f[ a ];
+			slope[ index[ a ] ] = df[ a ];
+		}
+	}
+
+	void ContentSystem::momentWeightsAt( double psiNormalised, std::vector<std::size_t> &index,
+	                                     std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		double q, dq;
+		labelWeight( psiNormalised, q, dq );
+		fitBasisValue.basisAt( psiNormalised, index, value, slope );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			double const f = value[ a ], df = slope[ a ];
+			value[ a ] = q*f;
+			slope[ a ] = dq*f + q*df;
 		}
 	}
 
@@ -509,8 +565,7 @@ namespace meq
 		if ( block >= ionIndices.size() || unknowns.size() != size() )
 			throw std::invalid_argument( "meq::ContentSystem::prefactor: no such ion, or not size() unknowns" );
 		return basisValue.profile( std::vector<double>( unknowns.begin() + static_cast<long>( block*k ),
-		                                                unknowns.begin() + static_cast<long>( ( block + 1 )*k ) ),
-		                           BandEdgeKind::Vanishing );
+		                                                unknowns.begin() + static_cast<long>( ( block + 1 )*k ) ) );
 	}
 
 	std::shared_ptr<SplineProfile const> ContentSystem::rotation( std::vector<double> const &unknowns ) const
@@ -519,34 +574,32 @@ namespace meq
 		if ( unknowns.size() != size() )
 			throw std::invalid_argument( "meq::ContentSystem::rotation: not size() unknowns" );
 		return basisValue.profile( std::vector<double>( unknowns.begin() + static_cast<long>( omegaBlock()*k ),
-		                                                unknowns.end() ),
-		                           BandEdgeKind::Held );
+		                                                unknowns.end() ) );
 	}
 
-	std::vector<ContentSystem::DensitySign> ContentSystem::densitySigns( std::vector<double> const &unknowns ) const
+	void ContentSystem::requirePositiveDensities( std::vector<double> const &unknowns,
+	                                              std::vector<std::string> const &names ) const
 	{
 		std::size_t const k = blockSize();
 		if ( unknowns.size() != size() )
-			throw std::invalid_argument( "meq::ContentSystem::densitySigns: not size() unknowns" );
-		double const ze = chargeValues[ electronIndex ];
-		std::vector<DensitySign> out;
-		for ( std::size_t s = 0; s < speciesCount(); ++s )
+			throw std::invalid_argument( "meq::ContentSystem::requirePositiveDensities: not size() unknowns" );
+		// Every ion's; the electrons' N_e = -( 1/Z_e ) Sum_i Z_i N_i is then
+		// positive too, every ion's charge being positive and theirs negative.
+		for ( std::size_t b = 0; b < ionIndices.size(); ++b )
 		{
-			// The species' entries: an ion's block, or the electrons'
-			// quasineutral combination of every ion's, as evaluate() forms it.
-			std::vector<double> entries( k, 0.0 );
-			for ( std::size_t b = 0; b < ionIndices.size(); ++b )
+			BandMinimum const low = basisValue.minimum(
+				std::vector<double>( unknowns.begin() + static_cast<long>( b*k ),
+				                     unknowns.begin() + static_cast<long>( ( b + 1 )*k ) ) );
+			if ( !( low.value > 0.0 ) )
 			{
-				double const share = s == electronIndex ? -chargeValues[ ionIndices[ b ] ]/ze
-				                                        : ( ionIndices[ b ] == s ? 1.0 : 0.0 );
-				if ( share != 0.0 )
-					for ( std::size_t i = 0; i < k; ++i )
-						entries[ i ] += share*unknowns[ b*k + i ];
+				std::size_t const s = ionIndices[ b ];
+				std::string const who = s < names.size() ? names[ s ] : "species " + std::to_string( s );
+				throw NonPositiveDensityError( "meq::ContentSystem: " + who + "'s midplane density N reaches "
+				                               + std::to_string( low.value ) + " m^-3 at psi_N = "
+				                               + std::to_string( low.at ) + " on the band: a density is never "
+				                               "negative or zero there (MIRROR-BAND-PLAN.md MB-0)" );
 			}
-			for ( BandEdgeSign const &sign : basisValue.densitySigns( entries ) )
-				out.push_back( { s, sign } );
 		}
-		return out;
 	}
 
 	void ContentSystem::evaluate( std::vector<double> const &momentValues, std::vector<double> const &unknowns,
@@ -738,18 +791,23 @@ namespace meq
 		double const omega = ( *omegaProfile )( x );
 		double const omegaPrime = omegaProfile->prime( x );
 		std::array<double, maxSpecies> t{}, tPrime{}, nRef{}, nPrime{}, z{}, m{};
-		bool cold = false, empty = true;
 		for ( std::size_t s = 0; s < n; ++s )
 		{
 			t[ s ] = ( *speciesData[ s ].temperature )( x );
 			nRef[ s ] = ( *prefactors[ s ] )( x );
-			cold = cold || !( t[ s ] > 0.0 );
-			empty = empty && nRef[ s ] == 0.0;
+			// EVERY DENSITY AND TEMPERATURE IS POSITIVE ON THE BAND, which is
+			// the whole plasma (MIRROR-BAND-PLAN.md MB-0): the ions' N_s by
+			// ContentSystem::requirePositiveDensities() before they are
+			// installed, the electrons' by quasineutrality, the tables by
+			// meq::bandTable(), and a band profile is read nowhere else
+			// (meq::BandSplineProfile). So D > 0 below, and nothing here
+			// stops half way through a reading.
+			if ( !( t[ s ] > 0.0 ) || !( nRef[ s ] > 0.0 ) )
+				throw std::logic_error( "meq::ContentSource::read: species " + std::to_string( s ) + " reads N = "
+				                        + std::to_string( nRef[ s ] ) + " and T = " + std::to_string( t[ s ] )
+				                        + " at Psi = " + std::to_string( x ) + ": a density and a temperature "
+				                        "are positive everywhere on the band, and this one was installed unchecked" );
 		}
-		// A temperature vanishing at a label (BandEdgeOptions::slotOrders)
-		// reaches zero only where every density does: no plasma, nothing read.
-		if ( cold && empty )
-			return;
 		double const y = inner.potential( radius, x );
 		out.y = y;
 
@@ -764,8 +822,6 @@ namespace meq
 			out.n[ s ] = nRef[ s ]*std::exp( out.a[ s ] );
 			d += z[ s ]*z[ s ]*out.n[ s ]/t[ s ];
 		}
-		if ( !( d > 0.0 ) )
-			return;   // every density zero: no potential is read, and none moves
 
 		// dy by the implicit step through (97), per input at fixed ( R, Psi ).
 		std::array<double, maxSpecies> dYdNSpecies{};
@@ -837,7 +893,6 @@ namespace meq
 		double const x = psiNormalised;
 		Profile const &crossing = *unnormalised().midplaneCrossing();
 		double const r0 = crossing( x );
-		bool empty = true;
 		std::array<double, maxSpecies> dN = direction.dN, dNPrime = direction.dNPrime;
 		double const ze = speciesData[ electronIndex ].charge;
 		dN[ electronIndex ] = 0.0;
@@ -847,11 +902,6 @@ namespace meq
 			dN[ electronIndex ] -= speciesData[ i ].charge*direction.dN[ i ]/ze;
 			dNPrime[ electronIndex ] -= speciesData[ i ].charge*direction.dNPrime[ i ]/ze;
 		}
-		for ( std::size_t s = 0; s < n; ++s )
-			empty = empty && first.n[ s ] == 0.0;
-		if ( empty )
-			return;   // nothing read: no potential, and none moves
-
 		// dy, the first derivative at the root (read()'s implicit step).
 		double dy = first.dYdOmega*direction.dOmega + first.dYdR*direction.dR + first.dYdW*direction.dW;
 		for ( std::size_t i : ionIndices )

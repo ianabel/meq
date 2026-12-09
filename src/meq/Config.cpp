@@ -995,69 +995,35 @@ namespace meq
 		}
 
 		/*
-		 * A ROTATING BOX'S BAND-EDGE KEYS (SourceConfig::bandEdgeOrder). Read
-		 * after readSupportShape(): each one beside anything but a box would
-		 * be accepted and read by nothing.
+		 * THE BAND-EDGE EXTENSION'S KEYS ARE REFUSED BY NAME, on every rotating
+		 * source: a mirror's band is the whole plasma, psi_N in [ 0, 1 ] from
+		 * the electrode's label to the limiter's, so a band table reaches the
+		 * labels itself and nothing is extended to them (MIRROR-BAND-PLAN.md
+		 * MB-0). Then MidplaneGaugeKnots, a box's only, read after
+		 * readSupportShape(): beside anything but a box it would be accepted
+		 * and read by nothing.
 		 */
-		void readBandEdge( Table const & source, SourceConfig & options )
+		void readBandKeys( Table const & source, SourceConfig & options )
 		{
-			char const * const keys[] = { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
-			                              "BandEdgeKnee", "BandEdgeWarningRatio", "MidplaneGaugeKnots",
-			                              "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
-			                              "BandEdgeOmegaOrder" };
+			for ( char const * key : { "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals", "BandEdgeKnee",
+			                           "BandEdgeWarningRatio", "BandEdgeIonTemperatureOrder",
+			                           "BandEdgeElectronTemperatureOrder", "BandEdgeOmegaOrder" } )
+				if ( source.has( key ) )
+					source.fail( key, "is not a key: a mirror's band is the whole plasma, psi_N in [ 0, 1 ] from "
+					             "the electrode's label to the limiter's, so a band table reaches the labels and "
+					             "nothing is extended to them. Delete the key" );
 			if ( !options.supportIsBox() )
 			{
-				for ( char const * key : keys )
-					if ( source.has( key ) )
-						source.fail( key, "sets a mirror's band-edge extension, from psi_N in [ alpha, 1 - alpha ] "
-						             "to the two labels, and only a SupportShape = \"box\" plasma has two labels" );
+				if ( source.has( "MidplaneGaugeKnots" ) )
+					source.fail( "MidplaneGaugeKnots", "sets a mirror's midplane gauge, and only a "
+					             "SupportShape = \"box\" plasma has one" );
 				return;
-			}
-			if ( source.has( "BandEdgeOrder" ) )
-			{
-				options.bandEdgeOrder = source.getInteger( "BandEdgeOrder" );
-				if ( *options.bandEdgeOrder < 0 )
-					source.fail( "BandEdgeOrder", "must be at least 0: it is j, F ~ t^j at each label and each "
-					             "density ~ t^( j + 1 ); leave it out for the polynomial degree k" );
-			}
-			auto vanishingOrder = [ & ]( char const *key, std::optional< int > &to )
-			{
-				if ( !source.has( key ) )
-					return;
-				to = source.getInteger( key );
-				if ( *to < 1 )
-					source.fail( key, "must be at least 1: the profile goes as t^q at each label; leave it out to "
-					             "hold the profile there, the default" );
-			};
-			vanishingOrder( "BandEdgeIonTemperatureOrder", options.bandEdgeIonTemperatureOrder );
-			vanishingOrder( "BandEdgeElectronTemperatureOrder", options.bandEdgeElectronTemperatureOrder );
-			vanishingOrder( "BandEdgeOmegaOrder", options.bandEdgeOmegaOrder );
-			options.bandEdgeSmoothness = source.getIntegerOr( "BandEdgeSmoothness", options.bandEdgeSmoothness );
-			if ( options.bandEdgeSmoothness != 1 && options.bandEdgeSmoothness != 2 )
-				source.fail( "BandEdgeSmoothness", "must be 1 or 2: the join at the band edge is C^1 or C^2, and "
-				             "every table is a C^1 Hermite cubic, so C^0 could not be what the source reads" );
-			options.bandEdgeIntervals = source.getIntegerOr( "BandEdgeIntervals", options.bandEdgeIntervals );
-			if ( options.bandEdgeIntervals < 0 )
-				source.fail( "BandEdgeIntervals", "must be at least 1, or 0 to derive it" );
-			if ( source.has( "BandEdgeKnee" ) )
-			{
-				options.bandEdgeKnee = source.getFloat( "BandEdgeKnee" );
-				if ( !( *options.bandEdgeKnee > 0.0 && *options.bandEdgeKnee < 1.0 ) )
-					source.fail( "BandEdgeKnee", "must be in ( 0, 1 ): a held temperature's extension stays within "
-					             "( 1 -/+ BandEdgeKnee ) of its band edge's value, so 1 or more could take it to zero" );
 			}
 			options.midplaneGaugeKnots = source.getIntegerOr( "MidplaneGaugeKnots", options.midplaneGaugeKnots );
 			if ( options.midplaneGaugeKnots != 0 && options.midplaneGaugeKnots < 4 )
 				source.fail( "MidplaneGaugeKnots", "must be 0, which takes the default of 32, or at least 4: "
 				             "the knots of the midplane crossing the Newton carries as unknowns, which the "
 				             "not-a-knot interpolant needs four of" );
-			if ( source.has( "BandEdgeWarningRatio" ) )
-			{
-				options.bandEdgeWarningRatio = source.getFloat( "BandEdgeWarningRatio" );
-				if ( !( *options.bandEdgeWarningRatio > 0.0 ) || !std::isfinite( *options.bandEdgeWarningRatio ) )
-					source.fail( "BandEdgeWarningRatio", "must be finite and positive: it is the edge ratio, "
-					             "n_s( alpha )/n_s,peak or F( alpha )/F_peak, above which the run warns" );
-			}
 		}
 
 		/*
@@ -2179,7 +2145,7 @@ namespace meq
 					readAxisPoint( source, sourceName, parameters.normalised, sourceOptions.axisPoint );
 					readSupportShape( source, parameters.normalised, parameters.confineToPlasma,
 					                  false, parameters.plasmaCurrent, sourceOptions );
-					readBandEdge( source, sourceOptions );
+					readBandKeys( source, sourceOptions );
 
 					// THE MIDPLANE GAUGE IS A MIRROR'S, and both refusals say why.
 					// Its crossings are re-tabulated once per Newton iteration of
@@ -3241,8 +3207,10 @@ namespace meq
 					output.fail( key, "must be 0, which derives it from the band's coefficient tails, or "
 					             "at least 3: the band's Chebyshev nodes in that direction" );
 			}
-			outputOptions.mirrorBandEdge =
-				output.getFloatOr( "MirrorBandEdge", outputOptions.mirrorBandEdge );
+			if ( output.has( "MirrorBandEdge" ) )
+				output.fail( "MirrorBandEdge", "is not a key: a mirror's band is the whole plasma, psi_N in "
+				             "[ 0, 1 ] from the electrode's label to the limiter's, so there is no edge to set "
+				             "(MIRROR-BAND-PLAN.md MB-0). Delete the key" );
 			outputOptions.mirrorStatusTolerance =
 				output.getFloatOr( "MirrorStatusTolerance", outputOptions.mirrorStatusTolerance );
 			if ( outputOptions.mirrorLineCount < 0 || outputOptions.mirrorLineCount == 1 )
@@ -3253,9 +3221,6 @@ namespace meq
 				output.fail( "MirrorNodeCount", "must be 0, which derives it, or odd and at least "
 				             "3: the nodes are Chebyshev-Gauss-Lobatto points on each half of the "
 				             "line, s in [ -1, 0 ] and [ 0, 1 ], sharing the midplane s = 0" );
-			if ( !( outputOptions.mirrorBandEdge > 0.0 && outputOptions.mirrorBandEdge < 0.5 ) )
-				output.fail( "MirrorBandEdge", "must be in ( 0, 1/2 ): the lines span psi_N in "
-				             "[ MirrorBandEdge, 1 - MirrorBandEdge ]" );
 			if ( !( outputOptions.mirrorStatusTolerance >= 0.0
 			        && outputOptions.mirrorStatusTolerance < 1.0 ) )
 				output.fail( "MirrorStatusTolerance", "must be in [ 0, 1 ): it is delta, and a status "
@@ -3270,12 +3235,11 @@ namespace meq
 						output.fail( key, "sizes the closed flux surfaces about a magnetic axis, and "
 						             "a [source] SupportShape = \"box\" plasma -- a mirror -- has "
 						             "neither: its FluxSurfaces are open field lines, sized by "
-						             "MirrorLineCount, MirrorNodeCount, MirrorBandEdge and "
-						             "MirrorStatusTolerance" );
+						             "MirrorLineCount, MirrorNodeCount and MirrorStatusTolerance" );
 			}
 			else
 			{
-				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount", "MirrorBandEdge",
+				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount",
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
 				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
 				                          "MirrorBandMaxNodes" } )
@@ -3505,6 +3469,9 @@ namespace meq
 			accuracy.rejectUnknownKeys( { "Target", "BandTailTolerance", "BandStepTolerance",
 			                              "BandEdgeTolerance", "QSolveTolerance", "TracerTolerance" } );
 
+			if ( accuracy.has( "BandEdgeTolerance" ) )
+				accuracy.fail( "BandEdgeTolerance", "is not a key: a mirror's band is the whole plasma, so nothing "
+				               "is tabulated beyond it to a tolerance (MIRROR-BAND-PLAN.md MB-0). Delete the key" );
 			accuracyOptions.target = accuracy.getFloatOr( "Target", accuracyOptions.target );
 			if ( !( accuracyOptions.target > 0.0 && accuracyOptions.target < 1.0 ) )
 				accuracy.fail( "Target", "must be in ( 0, 1 ): it is the relative accuracy asked of a "
@@ -3517,7 +3484,6 @@ namespace meq
 			};
 			for ( Override const &entry : { Override{ "BandTailTolerance", &AccuracyConfig::bandTailTolerance },
 			                                Override{ "BandStepTolerance", &AccuracyConfig::bandStepTolerance },
-			                                Override{ "BandEdgeTolerance", &AccuracyConfig::bandEdgeTolerance },
 			                                Override{ "QSolveTolerance", &AccuracyConfig::qSolveTolerance },
 			                                Override{ "TracerTolerance", &AccuracyConfig::tracerTolerance } } )
 			{

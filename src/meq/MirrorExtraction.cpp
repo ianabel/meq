@@ -624,8 +624,8 @@ namespace meq
 		if ( !( options.axialEdge > 0.0 ) || !std::isfinite( options.axialEdge ) )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: the throat |z| = axialEdge "
 			                             "must be finite and positive" );
-		if ( !( options.bandEdge > 0.0 && options.bandEdge < 0.5 ) )
-			throw std::invalid_argument( "meq::extractMirrorGeometry: alpha must be in ( 0, 1/2 ): "
+		if ( !( options.bandEdge >= 0.0 && options.bandEdge < 0.5 ) )
+			throw std::invalid_argument( "meq::extractMirrorGeometry: alpha must be in [ 0, 1/2 ): "
 			                             "the lines span psi_N in [ alpha, 1 - alpha ]" );
 		if ( !( options.midplaneHigh > options.midplaneLow ) || options.midplaneLow < 0.0 )
 			throw std::invalid_argument( "meq::extractMirrorGeometry: the midplane bracket must be "

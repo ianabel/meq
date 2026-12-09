@@ -142,9 +142,8 @@ namespace meq
 	 * log of the largest double, so e^{A_s} times a density, a temperature and
 	 * mu0 R^2 stays finite. Beyond it the source refuses the point by name
 	 * rather than overflow. A_s is bounded wherever the Mach number is, so
-	 * only an infinite Mach number at a label reaches it -- 2 j_omega < j_T
-	 * in the band edge's vanishing orders (meq::BandEdgeOptions::slotOrders)
-	 * -- and only at a point outside its surface's midplane crossing, where
+	 * only an infinite Mach number at a label reaches it -- a table whose T
+	 * vanishes there faster than omega^2 -- and only at a point outside its surface's midplane crossing, where
 	 * the centrifugal energy is positive; inside, A_s goes to minus infinity
 	 * and n_s e^{A_s} vanishes faster than any power of the distance to the
 	 * label (docs/rotation.rst, *Vanishing temperatures and rotation*).

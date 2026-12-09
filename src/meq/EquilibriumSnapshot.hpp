@@ -31,7 +31,6 @@
 #include <string>
 #include <vector>
 
-#include "BandEdge.hpp"
 #include "FluxFamily.hpp"
 #include "MirrorGeometry.hpp"
 #include "Profiles.hpp"
@@ -150,28 +149,12 @@ namespace meq
 		std::vector<double> contentElectronMoments;
 
 		/**
-		 * ROUTE A's DENSITIES THAT CHANGE SIGN BEYOND THE BAND, at this
-		 * state: each species' midplane density N_s (the electrons'
-		 * included) extended from the band edge to its label by the
-		 * vanishing map, where it goes negative (ContentSystem::
-		 * densitySigns()). REPORTED, NOT REFUSED, and warned on stderr at
-		 * the solve; empty where every extension keeps its sign, and off a
-		 * content-driven session.
-		 */
-		struct DensitySignChange
-		{
-			std::string species;
-			BandEdgeSign sign;
-		};
-		std::vector<DensitySignChange> densitySignChanges;
-
-		/**
 		 * ROUTE A's OUTPUTS ON EACH OF mirror's LINES, at MaNTA's labels
 		 * (section 8.5.9): omega; phi at the s nodes, V, phi = 0 where the
 		 * gauge's crossing is and phi at s = -1, 1 the throats'; each
 		 * species' n-hat_s, the electrons' included, and its density at
-		 * the s nodes; each with its x-derivative, x = ( psi_N - alpha )/
-		 * ( 1 - 2 alpha ), at fixed s: through Psi at fixed R and through
+		 * the s nodes; each with its x-derivative, x = psi_N on the whole
+		 * plasma, at fixed s: through Psi at fixed R and through
 		 * the node's R( x ) at fixed s, dR/dV V' dpsi/dx.
 		 */
 		struct ContentLine

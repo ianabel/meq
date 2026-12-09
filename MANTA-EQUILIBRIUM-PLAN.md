@@ -1003,8 +1003,9 @@ D1's `ψ_ax` hold, D3's `q` rows and the `I` knots have no counterpart. The
 geometry is per open line between the throats, per-node arrays included
 (PY-5), not closed-surface averages. **A box runs the exact cut rule by
 default** (CE-8, → **[M-491](MEASUREMENTS.md#m-491)**), so every derivative
-reads cut elements. MaNTA solves on `ψ_N ∈ [α, 1 − α]` and MEQ extends each
-profile to the labels (`PYTHON-PLAN.md`, *The edge*).
+reads cut elements. MaNTA solves on the whole plasma, `ψ_N ∈ [0, 1]`, and
+MEQ reads its profiles as they are, `F` jumping at the labels
+(`MIRROR-BAND-PLAN.md`).
 
 ### 8.2 Inventory
 
@@ -1015,7 +1016,7 @@ profile to the labels (`PYTHON-PLAN.md`, *The edge*).
 | PY-0 to PY-5 | done; PY-5 is the mirror's field-line geometry (M-444 to M-447) | both | — |
 | PY-6, one process | met | both | — |
 | PY-6, the loop | met, run from MaNTA's side | M | it extends the profiles on MaNTA's side |
-| PY-6, MEQ's band-edge extension | **on `main`** (`meq::BandEdgeExtension`, `RunOptions::bandProfiles`, `meq.BandExtension`; → **[M-570](MEASUREMENTS.md#m-570)**, **[M-571](MEASUREMENTS.md#m-571)**, **[M-632](MEASUREMENTS.md#m-632)**) | M | applied by `resolve()`, MC-3's session half |
+| PY-6, a mirror's band tables | **built** (`meq::bandTable()`, `RunOptions::bandProfiles`, `meq.BandTable`; the band the whole plasma, `MIRROR-BAND-PLAN.md` MB-0) | M | applied by `resolve()`, MC-3's session half |
 | PY-6, the configure-time library check | partly: `manta/plugin-abi` reads `manta.pc`; the SUNDIALS and MKL identity check is not built (the import check is) | both | off the Python route's path |
 | CE-0, CE-1 | done | both | — |
 | CE-2 to CE-5, CE-7 | CE-2, CE-3 measured, with reds in `PlasmaEdgeConvergence` and `CutBorderJacobian`; CE-4, CE-5, CE-7 open | T | nothing: a box has no sweeps, X-point or limiter contact, and CE-8 took of CE-5 only the driver beside a box |
@@ -1037,17 +1038,16 @@ DM1, DM2, DM3, DM5 and DM6 are the user's, decided 2026-11-21, DM3 with the
 refinements below. DM4 was not put to the user; it is the default the stages
 build on until the user says otherwise.
 
-**DM1. The label and its band — decided 2026-11-21: MaNTA's `x` affine in
-`ψ_N` on `[α, 1 − α]`, one `α` both codes read.** `ψ_N` is linear in `ψ`,
+**DM1. The label and its band — decided 2026-11-21, the band made the whole
+plasma 2026-12-07: MaNTA's `x` is `ψ_N` on `[0, 1]`.** `ψ_N` is linear in `ψ`,
 `ψ_inner` and `ψ_bnd`, so a slot at fixed `x` moves only through
 `δc = (1 − ψ_N) δψ_inner + ψ_N δψ_bnd`, two border unknowns `J` already has
-(§3). MaNTA's normalised volume would put `V( α )`, `V( 1 − α )` and `V( ψ )` —
+(§3). MaNTA's normalised volume would put `V( 0 )`, `V( 1 )` and `V( ψ )` —
 a cut volume integral each — under every slot; `R_midplane` is a map MEQ holds
 for a solve and iterates across solves (PY-2b), which a session refuses. The
 band's ends sit at fixed `ψ_N`, not at fixed midplane radii, which are moving
-`ψ_N`. `α` is `[output] MirrorBandEdge`, default 0.08, the value MaNTA's GF1
-loop runs (`MANTA-COUPLING.md` §3), and a front end's `α + ( 1 − 2α ) x`
-reaches the band's ends to `bandEdgeAbscissaTolerance`.
+`ψ_N`. The band's ends are the labels, so a front end's `x` reaches them to
+`bandEdgeAbscissaTolerance` (`MANTA-COUPLING.md` §3).
 
 **DM2. What is held — decided 2026-11-21: the coil currents only; steady state
 first.** `ψ_inner` at the electrode's point (the limiting electrode) and
@@ -1142,8 +1142,8 @@ to MC-4; MaNTA's run as a function of its state needs MC-7.
 | **MC-0** | **A session on a box** (`manta/session`): `sessionRefusal()` refuses only `R_midplane` tables beside a box; the snapshot keeps `ψ_inner` with its point; `seedFromSession()` starts it by `setAxisFluxInitial()`; the midplane gauge, DM3's, carried by the session and `linearise()` as the knots' border | §4.1's four on `examples/mirror-rotating.toml` at `k = 2, 3`, on the cut rule and off it: a resolve of unchanged tables in zero Newton steps and the same bits; a resolve against a fresh run at MEQ's 5e-7; a failed resolve leaving `dataset()` byte-identical; a warm small-change resolve's cost against `set_profile` and `solve()`, printed. A mirror case in `SessionCases.hpp`, under `RunSession` |
 | **MC-1** | **The mirror family in the snapshot**, extracted at a label set fixed for the session (MaNTA's nodes and faces, both band ends), `MirrorNodeCount` fixed, each line's mode count kept while the fit's ladder still holds; geometry served from a snapshot; `I` the identity | At the family's labels the snapshot's quantities are the live run's `mirrorSurfacesAt()` to the bit; an older snapshot's geometry unchanged by newer resolves; PY-5's rates re-asserted through the snapshot in `MirrorGeometry` (M-444 to M-447). **Met** in both builds (→ **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**) |
 | **MC-2** | **Smoothness on the mirror** (§4.6): `SessionSmoothness`'s mirror arm | Each table kind (`n_e`, `T_e`, `T_D`, `Ω`) perturbed at relative steps `1e-4 … 1e-10`, every DM4 slot differenced, the V under the per-format contract (§1). Every plateau attributed to a decision — a node crossing an element face (`B` from `q_h`), a mode-count change, a cut element's class — and frozen or made continuous before MC-6. **Measured** (→ **[M-SESSION-8](MEASUREMENTS.md#m-session-8)**): the trace's step positions were the fitted line's departure, and each line's samples are frozen per session; `V′` read `q_h`'s face jumps, and **the lines read `B` from `q̃` (the user's D9, 2026-11-22; → **[M-SESSION-10](MEASUREMENTS.md#m-session-10)**)**. Three of the four tables meet the contract; **the `Ω` scan is red by 11×** on the continuous reconstruction's kinks — a sample whose root crosses an element face meets `ψ̃`'s and `q̃`'s gradient jump — which bound a straddling MaNTA column's error at 5e-7 to 5e-5 of its derivative |
-| **MC-3** | **MEQ's band-edge extension** (`PYTHON-PLAN.md`, *The edge*), applied by `resolve()` | `PYTHON-PLAN.md`'s: the map's derivative against a central difference to round-off and its transpose by the dot-product test; `j` and the band-edge smoothness off their defaults; the edge ratios reported and the warning tested off its threshold; on an `α` sweep the profiles, PY-5's geometry on a fixed interior band, the midplane field and the delivered contents moving by a measured multiple of the edge ratios |
-| **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, the extension | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it. **Met** (`PythonSession`, `manta/session`): a resolve writes the `.nc` `set_profile()` and `solve()` write, to the bit, on `rotating-normalised`; on the mirror the loop's iterate, every profile a band table, reaches the same state through either, `ψ_inner`, `ψ_bnd` and `B_Z` on the grid 0 apart, at a cost ratio of 1.45. The loop runs the midplane gauge, which a session refuses (DM3): on the session it runs the fixed radius |
+| **MC-3** | **A mirror's band tables** (`PYTHON-PLAN.md`, *The band*), applied by `resolve()` | `PYTHON-PLAN.md`'s: a band table and the table of the same knots solve to the same state; a band that does not span `[0, 1]`, or a density or temperature reaching zero on it, refused (`MIRROR-BAND-PLAN.md` MB-0) |
+| **MC-4** | **`meq.Session`**: `resolve`, `snapshot`, geometry on a snapshot, band tables | The module against `meq::Run` to the bit (`PythonDriverParity`'s pattern); one loose-loop iterate replayed through `resolve` equal to `set_profile` and `solve()` at a printed cost ratio. **Tier 0 on the mirror**: MaNTA's loop can move onto it. **Met** (`PythonSession`, `manta/session`): a resolve writes the `.nc` `set_profile()` and `solve()` write, to the bit, on `rotating-normalised`; on the mirror the loop's iterate, every profile a band table, reaches the same state through either, `ψ_inner`, `ψ_bnd` and `B_Z` on the grid 0 apart, at a cost ratio of 1.45. The loop runs the midplane gauge, which a session refuses (DM3): on the session it runs the fixed radius |
 | **MC-5** | **`∂R/∂T` and `J^{-1}` on the box**: `requireTableDerivative()` reads cut elements through a `CutReading` with no edge term; §4.3's session half | `TableDerivative`'s differenced columns on the mirror box at `j = 0` and `j ≥ 1` on the cut rule, the transpose to round-off; a `LinearisedSolve` box case, the retained tangent with both label rows against two converged session solves at `ψ`'s rates (M-373, M-375's pattern); `linearisedInverseNorm()` along GF1's density ramp (DM5) |
 | **MC-6** | **`E'` on the open lines** (`manta/shape-derivative`): the derivative of `extractMirrorGeometry()` with MC-1's decisions frozen — the samples' roots along their frozen normals, each node's position and `B_j` through `δψ̃`, `δq̃`, the halves' lengths, `V′`, and each end's clip along its fitted polygon | `E'` against a central difference of a frozen extraction to its truncation; `E'^T` by the dot-product test; frozen equal to free where no decision changes; `G′ dp` composed with MC-5 against MC-2's differenced `G`. `ψ̃` and `q̃` are linear in `( ψ*, q*, ψ̂ )`, and `ψ*`, `q*` in the state only at fixed `τ`: under the following `τ` the reconstruction's `dτ/dψ` is owed first |
 | **MC-7** | **The content-driven solve on the mirror, route A** (`manta/route-a`, §8.5): MEQ runs the line solve inside its one Newton — each ion's `n̂_s` and `ω` on MaNTA's face-knot basis as border unknowns, `φ` the quasineutrality root at every point, `n̂_e` quasineutrality's — from MaNTA's content and angular-momentum moments and `T_e`, `T_i`; the rows Galerkin on MaNTA's band | the contents reproduced from the vacuum, Newton quadratic, on both rules and under the following `τ`; quasineutrality at every point to round-off and `φ = 0` on the gauge's crossing; the step's pieces and the point reading against their ladders; `linearise()` against differenced solves; through a session; the gate against mirror-physics' `solve_line` to round-off (§8.5.8). **Met**, the gate's numbers in §8.5.8 (→ **[M-597](MEASUREMENTS.md#m-597)**) |
@@ -1235,37 +1235,45 @@ retired, and with it the temporary exception to one Newton it needed.**
 
 **The basis is MaNTA's (Q2):** the face-knot Hermite basis,
 `meq::ContentBasis` — one Hermite interval per MaNTA cell, the knots its
-faces mapped to `ψ_N = α + ( 1 − 2α ) x`, two functions a knot in
+faces at `ψ_N = x`, two functions a knot in
 `BandProfile`'s layout: the value function of knot `i` (one there, zero at the
 others, zero slope at all) and its slope function (zero at every knot, unit
 `ψ_N`-slope at knot `i`). **MaNTA computes its moments against exactly these**:
 
-    b_j = ∫_0^1 l_j Ñ dx = ∫_α^{1−α} l_j Ñ dψ_N,
+    b_j = ∫_0^1 l_j Ñ dx = ∫_0^1 l_j Ñ dψ_N,
 
-per unit `x` or per unit `ψ_N` the same number, handed in the same layout
+handed in the same layout
 (`value[ i ]` against knot `i`'s value function, `derivative[ i ]` against its
 slope function). `meq.content_moments()` computes them for a profile, which
 MEQ's tests and MaNTA's checks use.
 
 The unknowns are each ion's `n̂_s` and `ω` on the same basis. **The rows hold
-MaNTA's moments exactly on its own domain `[ α, 1 − α ]`** (the user's reading
-of 2026-11-29):
+MaNTA's moments exactly on its own domain, the whole plasma** (the user's
+readings of 2026-11-29 and 2026-12-07):
 
     ion s, row j:   ∫_band l_j n̂_s W_s dΨ − b_sj = 0,
     ω, row j:       ∫_band l_j ω Σ_t m_t n̂_t V_t dΨ − bL_j = 0,
 
 `W_t dΨ = ∫_shell e^{A_t} dV` and `V_t dΨ = ∫_shell e^{A_t} R² dV` for every
-species `t`, electrons included. **Beyond the band** `n̂_s` is its basis's
-vanishing extension and `ω` its held one (or vanishing, §8.5.10); the strip
-between a label and the band edge holds what those give.
+species `t`, electrons included. **There is nothing beyond the band**: it
+reaches both labels, and `n̂_s` is positive on all of it, a Newton trial
+whose density reaches zero there refused as a step
+(`ContentSystem::requirePositiveDensities()`, §8.5.10).
 
-**The volume is read through smooth weights only**, as before: per species,
-the Legendre moments `μ_tm = ∫ q P_m e^{A_t} dV` and `ν_tm = ∫ q P_m e^{A_t}
-R² dV`, `q = Ψ²( 1 − Ψ )²`, on their own rule (`contentMomentRuleOrder()`),
-fit `W_t` and `V_t` by `q`-weighted least squares; the 1-D integrals over the
-band are then exact by Gauss on each knot interval (`meq::ContentSystem`).
+**The volume is read through weights that vanish at the labels**: per
+species, the moments `μ_tm = ∫ q f_m e^{A_t} dV` and `ν_tm = ∫ q f_m e^{A_t}
+R² dV`, `q = Ψ²( 1 − Ψ )²`, `f_m` the face-knot Hermite basis on the band's
+knots with each interval split into `contentFitRefinementDefault` parts (a
+parameter, 1 by default), on their own rule (`contentMomentRuleOrder()`),
+fit `W_t` and `V_t` by `q`-weighted least squares in that space; the 1-D
+integrals over the band are then exact by Gauss on each of the fit's
+intervals (`meq::ContentSystem`). **The fit refines with the knots**, so a
+content asked for is met as they refine, at the labels as inside: `W` is a
+piecewise-smooth function of `Ψ`, its second derivative jumping wherever a
+table's or `ω`'s does, at the knots, and `q` leaves a global polynomial's end
+values unconstrained (→ **[M-635](MEASUREMENTS.md#m-635)**).
 `e^{A_t}` reads the unknowns through `φ`, so **the rows are nonlinear in the
-unknowns**, and `p = 4k`, `contentMomentDegree()`, is a parameter.
+unknowns**.
 
 #### 8.5.4 The one Newton: the unknowns in the border
 
@@ -1412,8 +1420,7 @@ decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
 - **No electron content and no `φ` block.** The electrons' tabulated `δf_e` is
   handed later and carries no density; the tail's charge enters through its
   tabulated components.
-- **`x = ( ψ_N − α )/( 1 − 2α )`** on `[ α, 1 − α ]` (Q4, DM1), one `α` both
-  codes read, and MaNTA's density variable is `V′⟨n_s⟩`, `V′ = dV/dx`, `⟨·⟩`
+- **`x = ψ_N`** on `[ 0, 1 ]` (Q4, DM1), and MaNTA's density variable is `V′⟨n_s⟩`, `V′ = dV/dx`, `⟨·⟩`
   the `dl/B` average between the throats (mirror-physics' `line_w`).
   mirror-physics' `x` is its normalised volume today; the change lands there
   before the coupled runs, and mirror-physics states the unit factor.
@@ -1505,7 +1512,7 @@ components on different meshes stay separate. gffp's mesh and basis (Q5)
 are gffp's to answer (gffp `notes/manta-coupling.md` §10).
 
 **Fixed for the session**, refused by name if they change: the species, with
-their masses and charges; each species' component structure; `α` and
+their masses and charges; each species' component structure;
 MaNTA's labels and knots; the `s` nodes; each mesh's cell count,
 connectivity and degree. **Per call:** every moment, value and slope, and
 each mesh's geometry and coefficients.
@@ -1514,35 +1521,18 @@ each mesh's geometry and coefficients.
 high-fidelity runs (gffp "may" set it); every line ending at the throat
 (the user's, with MEQ).
 
-#### 8.5.10 The band edge's vanishing orders
+#### 8.5.10 Positive on the band, a jump at the labels
 
-Beyond the band each quantity is MC-3's map of its edge data
-(`meq::BandEdgeExtension`): a density vanishing as `t^( j_n + 1 )`, `j_n` the
-edge order (`[source] BandEdgeOrder`, derived as `k`); **a temperature and
-`ω` held by default** -- a temperature by the knee, within `( 1 ∓ c )` of its
-edge value for any slope, `ω` by its linear polynomial -- **or vanishing as
-`t^( j_T )` and `t^( j_ω )` at their own orders** (the user, 2026-11-30: `[source] BandEdgeIonTemperatureOrder`,
-`BandEdgeElectronTemperatureOrder`, `BandEdgeOmegaOrder`;
-`BandEdgeOptions::slotOrders`), by the density's map at that power, exact
-and linear, its derivative the map applied and its transpose exact
-(`BandEdgeTests`' `aTemperatureOrOmegaVanishesAtItsOwnOrder`). Which should
-vanish faster is the user's to say; held stays the default until then.
-
-**The finiteness condition.** Each exponent goes as `ω²/T ~ t^( 2 j_ω − j_T )`
-at a label, the Mach number as `t^( j_ω − j_T/2 )`, so all three limits are
-reachable:
-- **`2 j_ω ≥ j_T` for every temperature**: the Mach number bounded or zero,
-  every `A_s` bounded, each density `~ t^( j_n + 1 )` as with held profiles,
-  `F ~ t^( j_n + min( j_T, 2 j_ω ) )` at worst `t^( j_n )`. The quasineutrality
-  root stays finite as `T_e → 0`: `y ≈ T_e ln( Σ_i Z_i n_i/n_e )`, the
-  electrons' `y/T_e` bounded with the ions' exponents.
-- **`2 j_ω < j_T`: the Mach number infinite at the label.** Inside a
-  surface's midplane crossing, `R < R_0`, every exponent goes to `−∞` and
-  `n_s e^{A_s}` vanishes faster than any power of `t`: finite and smooth.
-  Outside it, `R > R_0`, no `j_n` holds the Boltzmann factor: **refused by
-  name** at an exponent past `meq::maxBoltzmannExponent`, half the log of the
-  largest double, rather than overflowing (`RotatingSource::stateAt()`).
-- **A temperature at zero where a density is not** has no Maxwellian, and the
-  root refuses it by name; where every density vanishes with it, as at a
-  label, the point carries no plasma and no `φ` is read
-  (`ContentSourceTests`' `aVanishingTemperatureAndAnInfiniteMachNumberAreReadOrRefusedByName`).
+The band is the whole plasma (`MIRROR-BAND-PLAN.md`), so no quantity is
+extended and none vanishes by construction at a label. **Every density and
+temperature is positive on the band**: a band table whose Hermite cubic
+reaches zero is refused (`meq::bandTable()`), and a route-A iterate whose
+`n̂_s` does is refused as a Newton trial
+(`ContentSystem::requirePositiveDensities()`, the exact minimum of each
+Hermite piece), so `ContentSource::read()` never meets a non-positive density
+and keeps every term of the Jacobian. `F` therefore jumps at each label
+where MaNTA's boundary values are not zero, and the exact cut rule
+integrates the jump. A temperature at zero where a density is not, in an
+ordinary table, has no Maxwellian, and the root refuses it by name; an
+infinite Mach number is refused by name at an exponent past
+`meq::maxBoltzmannExponent` (`RotatingSource::stateAt()`).

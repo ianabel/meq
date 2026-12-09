@@ -21,15 +21,14 @@
  * omega, each ion's midplane density and the electrons' are MEQ's unknowns,
  * and the electrons' content is an output.
  *
- * EVERY PART OF IT IS ON THE BAND psi_N in [ alpha, 1 - alpha ], as MaNTA
- * solves, and crosses to the labels by MC-3's one linear map, per component of
- * a per-surface block (meq::BandEdgeExtension; MANTA-COUPLING.md section 3): a
- * Maxwellian's density vanishing, its temperature and rotation held, f_s
- * vanishing with the density it carries ("species.<Name>.Distribution"). So
- * each part is a meq::BandProfile, and the temperatures become band tables by
- * the slots of meq::bandEdgeKindOfSlot(). A content's moments cross no map:
- * the rows hold them on the band, and beyond it each unknown is its basis's
- * extension.
+ * EVERY PART OF IT IS ON THE BAND, the whole plasma, psi_N in [ 0, 1 ] from
+ * the electrode's label to the limiter's, as MaNTA solves (MIRROR-BAND-PLAN.md
+ * MB-0): nothing crosses a gap to the labels, because there is none. So each
+ * part is a meq::BandProfile, per component of a per-surface block
+ * (MANTA-COUPLING.md section 3), and the temperatures become band tables by
+ * the slots of meq::bandSlotIsPositive(), a density or a temperature refused
+ * where it is not positive. A content's moments are held by the rows on the
+ * band, and each unknown is read on it and nowhere else.
  *
  * `profiles` and `bandProfiles` are the routes every front end already has --
  * tables by the slot they replace, on [ 0, 1 ] and on the band -- and a
@@ -38,7 +37,7 @@
  * ONE AGGREGATE, SO THAT WHAT IT CARRIES CAN GROW AND NO SIGNATURE CHANGES:
  * f( P_phi, E, mu ), AN-7's second step, joins as a member the same way.
  *
- * MFEM-FREE, as Profiles.hpp and BandEdge.hpp are.
+ * MFEM-FREE, as Profiles.hpp and BandTable.hpp are.
  */
 
 #include <cstddef>
@@ -48,7 +47,7 @@
 #include <utility>
 #include <vector>
 
-#include "BandEdge.hpp"
+#include "BandTable.hpp"
 #include "Profiles.hpp"
 
 namespace meq
@@ -67,7 +66,7 @@ namespace meq
 		/// THE CONTENT'S MOMENTS, b_j = int l_j Ntilde dx over MaNTA's x in
 		/// [ 0, 1 ], Ntilde = V' < n_s > particles per unit x, against MEQ's
 		/// face-knot Hermite basis (meq::ContentBasis) in BandProfile's
-		/// layout: x the knots in psi_N (MaNTA's faces, alpha to 1 - alpha),
+		/// layout: x the knots in psi_N (MaNTA's faces, 0 to 1, the whole plasma),
 		/// value[ i ] the moment against knot i's value function and
 		/// derivative[ i ] against its slope function (unit psi_N-slope at
 		/// the knot). An ion's only: the electrons' content is MEQ's output.

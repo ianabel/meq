@@ -31,7 +31,7 @@
 #include "meq_version.hpp"
 
 #include "meq/Accuracy.hpp"
-#include "meq/BandEdge.hpp"
+#include "meq/BandTable.hpp"
 #include "meq/BuildInfo.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/ContentSource.hpp"
@@ -883,21 +883,18 @@ class Lines(dict):
 	// [accuracy] Target's default, MEQ's accuracy (src/meq/Accuracy.hpp): what
 	// a front end's own checks are bounded by.
 	m.attr( "DEFAULT_ACCURACY_TARGET" ) = meq::defaultAccuracyTarget;
-	m.def( "content_moments", []( meq::BandProfile const &profile, double alpha )
+	m.def( "content_moments", []( meq::BandProfile const &profile )
 	      {
-	          meq::BandEdgeOptions edge;
-	          edge.alpha = alpha;
-	          edge.edgeOrder = 0;
-	          return meq::ContentBasis( profile.x, edge ).momentsOf( profile );
+	          return meq::ContentBasis( profile.x ).momentsOf( profile );
 	      },
-	      py::arg( "profile" ), py::arg( "alpha" ),
+	      py::arg( "profile" ),
 	      "The moments of a content per unit psi_n against MEQ's face-knot basis "
 	      "(route A, MANTA-EQUILIBRIUM-PLAN.md section 8.5.9): int_band l_j f dpsi_n "
 	      "for every basis function, f the Hermite cubic through `profile`'s values "
-	      "and psi_n-slopes, its knots MaNTA's faces from alpha to 1 - alpha, exact; "
-	      "a meq.BandTable in the same layout, value[ i ] against knot i's value "
-	      "function and derivative[ i ] against its slope function. What resolve() "
-	      "takes as a content and as the angular momentum." );
+	      "and psi_n-slopes, its knots MaNTA's faces from 0 to 1, the band being the "
+	      "whole plasma, exact; a meq.BandTable in the same layout, value[ i ] against "
+	      "knot i's value function and derivative[ i ] against its slope function. "
+	      "What resolve() takes as a content and as the angular momentum." );
 	m.def( "build_info", []()
 	{
 		py::dict info;
@@ -979,20 +976,18 @@ class Lines(dict):
 		      } );
 
 	/*
-	 * A PROFILE ON THE BAND psi_N IN [ alpha, 1 - alpha ] ALONE, as MaNTA
-	 * hands one over (PYTHON-PLAN.md PY-6, *The edge*), which MEQ extends to
-	 * the labels: in place of a meq.Table in `profiles` or set_profile(), the
-	 * run extends it with alpha [output] MirrorBandEdge and [source]'s
-	 * BandEdge* keys. Always in psi_N, the abscissa DM1 makes MaNTA's affine
-	 * one.
+	 * A PROFILE ON THE BAND, the whole plasma psi_N in [ 0, 1 ], as MaNTA
+	 * hands one over (PYTHON-PLAN.md PY-6; MIRROR-BAND-PLAN.md MB-0): in place
+	 * of a meq.Table in `profiles` or set_profile(), read as it is
+	 * (meq::bandTable()), a density or a temperature refused where it is not
+	 * positive. Always in psi_N, MaNTA's own x.
 	 */
 	py::class_<meq::BandProfile>( m, "BandTable",
-		"A profile on the band psi_N in [alpha, 1 - alpha] alone: knots psi_n, "
-		"and the value and its derivative in psi_n there, each shaped (n,) or, "
-		"a block of m components a knot (a distribution on a fixed grid), "
-		"(n, m). Given as a profile, MEQ extends it to the labels "
-		"(meq.BandExtension), alpha being [output] MirrorBandEdge; its first "
-		"knot must be alpha and its last 1 - alpha." )
+		"A profile on the band, the whole plasma psi_N in [0, 1] from the inner "
+		"label to the outer: knots psi_n, and the value and its derivative in "
+		"psi_n there, each shaped (n,) or, a block of m components a knot (a "
+		"distribution on a fixed grid), (n, m). Its first knot must be 0 and its "
+		"last 1; a density or a temperature must be positive on all of it." )
 		.def( py::init( []( std::vector<double> const &x, py::handle value, py::handle derivative )
 		      {
 		          meq::BandProfile band;
@@ -1023,123 +1018,6 @@ class Lines(dict):
 		                 + std::to_string( b.x.back() ) + ")";
 		      } );
 
-	/*
-	 * THE EXTENSION AS AN OPERATOR, for a coupling that carries a
-	 * linearisation through it: apply() is the map, derivative() its
-	 * linearisation at a band in a direction, transpose() that
-	 * linearisation's adjoint. The run applies the same map to a BandTable
-	 * given as a profile.
-	 */
-	py::class_<meq::BandEdgeExtension>( m, "BandExtension",
-		"MEQ's extension of a profile from the band psi_N in [alpha, 1 - alpha] "
-		"to the labels 0 and 1 (PYTHON-PLAN.md PY-6). kind is 'vanishing' (a "
-		"density: zero at each label as t^(order + 1)) or 'held' (flat at each "
-		"label): a temperature's held map is the knee, within (1 -/+ knee) of "
-		"its band edge's value for any edge slope and not linear in the band, "
-		"and omega's, sign_free, the linear polynomial. order is j, the "
-		"source's edge order (F ~ t^j); smoothness 1 or 2 is the join's C^n at "
-		"the band edge; intervals 0 derives the Hermite intervals a side, to "
-		"tolerance against |v| + |w| for a polynomial and |v| for the knee, "
-		"whose knots follow its band (0, the default, is the accuracy "
-		"target's default, 5e-7; a run's is [accuracy] Target). The "
-		"run's own is the one [source]'s BandEdge* keys and the degree make." )
-		.def( py::init( []( double alpha, std::string const &kind, int order, int smoothness, int intervals,
-		                    double tolerance, double knee, bool signFree )
-		      {
-		          meq::BandEdgeOptions options;
-		          options.alpha = alpha;
-		          options.edgeOrder = order;
-		          options.smoothness = smoothness;
-		          options.intervals = intervals;
-		          options.tolerance = tolerance;
-		          options.knee = knee;
-		          if ( kind != "vanishing" && kind != "held" )
-		              throw py::value_error( "meq.BandExtension: kind is 'vanishing' or 'held', not '" + kind + "'" );
-		          try
-		          {
-		              return meq::BandEdgeExtension( options, kind == "vanishing" ? meq::BandEdgeKind::Vanishing
-		                                                                          : meq::BandEdgeKind::Held,
-		                                             signFree );
-		          }
-		          catch ( std::invalid_argument const &error )
-		          {
-		              throw py::value_error( error.what() );
-		          }
-		      } ),
-		      py::arg( "alpha" ), py::arg( "kind" ), py::kw_only(), py::arg( "order" ),
-		      py::arg( "smoothness" ) = 1, py::arg( "intervals" ) = 0,
-		      py::arg( "tolerance" ) = 0.0, py::arg( "knee" ) = meq::bandEdgeKneeDefault,
-		      py::arg( "sign_free" ) = false )
-		.def_static( "kind_of_slot", []( std::string const &slot )
-		      {
-		          return meq::bandEdgeKindOfSlot( slot ) == meq::BandEdgeKind::Vanishing ? "vanishing" : "held";
-		      },
-		      py::arg( "slot" ), "The kind a slot takes: a Density or a Distribution vanishes; a "
-		      "Temperature or Omega is held." )
-		.def_static( "for_slot", []( std::string const &slot, double alpha, int order,
-		                             std::map<std::string, int> const &slotOrders, int smoothness, int intervals,
-		                             double tolerance, double knee )
-		      {
-		          meq::BandEdgeOptions options;
-		          options.alpha = alpha;
-		          options.edgeOrder = order;
-		          options.smoothness = smoothness;
-		          options.intervals = intervals;
-		          options.tolerance = tolerance;
-		          options.knee = knee;
-		          options.slotOrders = slotOrders;
-		          try
-		          {
-		              return meq::bandEdgeExtensionOf( options, slot );
-		          }
-		          catch ( std::invalid_argument const &error )
-		          {
-		              throw py::value_error( error.what() );
-		          }
-		      },
-		      py::arg( "slot" ), py::arg( "alpha" ), py::kw_only(), py::arg( "order" ),
-		      py::arg( "slot_orders" ) = std::map<std::string, int>{}, py::arg( "smoothness" ) = 1,
-		      py::arg( "intervals" ) = 0, py::arg( "tolerance" ) = 0.0,
-		      py::arg( "knee" ) = meq::bandEdgeKneeDefault,
-		      "The extension a slot takes, as the run makes it: a Density or a Distribution "
-		      "vanishing as t^( order + 1 ); a Temperature held by the knee and Omega by the "
-		      "polynomial, or either vanishing as t^q where `slot_orders` maps it to q >= 1 "
-		      "([source] BandEdgeIonTemperatureOrder, BandEdgeElectronTemperatureOrder, "
-		      "BandEdgeOmegaOrder); knee is [source] BandEdgeKnee." )
-		.def_property_readonly( "power", &meq::BandEdgeExtension::power,
-		      "The vanishing power, order + 1, or 0 for a held profile." )
-		.def_static( "sign_free", &meq::bandEdgeSignFree, py::arg( "slot" ),
-		      "Whether the slot's extension may change sign: Omega." )
-		.def_property_readonly( "alpha", []( meq::BandEdgeExtension const &e ) { return e.options().alpha; } )
-		.def_property_readonly( "order", []( meq::BandEdgeExtension const &e ) { return e.options().edgeOrder; } )
-		.def_property_readonly( "smoothness",
-		      []( meq::BandEdgeExtension const &e ) { return e.options().smoothness; } )
-		.def_property_readonly( "intervals", []( meq::BandEdgeExtension const &e ) { return e.intervals(); },
-		      "The Hermite intervals a side where they do not depend on the band; 0 for the "
-		      "knee's derived knots, which intervals_at(band) counts." )
-		.def( "intervals_at", []( meq::BandEdgeExtension const &e, meq::BandProfile const &band )
-		      { return e.intervals( band ); },
-		      py::arg( "band" ), "The larger side's interval count at band." )
-		.def_property_readonly( "bounded", &meq::BandEdgeExtension::bounded,
-		      "Whether this is the knee, the one map not linear in the band." )
-		.def_property_readonly( "knee", []( meq::BandEdgeExtension const &e ) { return e.options().knee; } )
-		.def_property_readonly( "kind", []( meq::BandEdgeExtension const &e )
-		      { return e.kind() == meq::BandEdgeKind::Vanishing ? "vanishing" : "held"; } )
-		.def( "apply", &meq::BandEdgeExtension::apply, py::arg( "band" ),
-		      "The map: the band as knots on [0, 1], the band's own unchanged. Unchecked; linear "
-		      "but for the knee." )
-		.def( "extend", &meq::BandEdgeExtension::extend, py::arg( "band" ), py::arg( "sign_free" ) = false,
-		      "apply() with the sign checked as the source will read it: a vanishing profile stays "
-		      "non-negative, a held one keeps its edge's sign unless sign_free (omega)." )
-		.def( "derivative", &meq::BandEdgeExtension::derivative, py::arg( "band" ), py::arg( "direction" ),
-		      "The derivative at band in direction, on apply(band)'s knots: apply(direction) where "
-		      "the map is linear, the knee's exact Jacobian at band where it is not." )
-		.def( "transpose", &meq::BandEdgeExtension::transpose, py::arg( "band" ), py::arg( "cotangent" ),
-		      "The derivative's adjoint at band: a cotangent on apply(band)'s knots, carried to "
-		      "band's." )
-		.def( "table", &meq::BandEdgeExtension::table, py::arg( "band" ), py::arg( "sign_free" ) = false,
-		      "extend() as a meq.Table in psi_n, for a band of width 1." );
-
 	py::class_<Equilibrium>( m, "Equilibrium" )
 		.def( py::init( []( std::string const &path, bool meshReady,
 		                    bool gridFunctions, bool vtk, bool profile,
@@ -1161,9 +1039,8 @@ class Lines(dict):
 		      "\"GGPrime\", \"species.<Name>.Density\" or "
 		      "\"species.<Name>.Temperature\", a rotating source's -- to a "
 		      "meq.Table that replaces the profile the configuration gives it, or "
-		      "to a meq.BandTable on psi_N in [alpha, 1 - alpha], which the run "
-		      "extends to the labels first. Raises meq.ConfigError where meq "
-		      "exits 1." )
+		      "to a meq.BandTable on the whole plasma, psi_N in [0, 1]. Raises "
+		      "meq.ConfigError where meq exits 1." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir,
 		          std::string const &name, bool meshReady, bool gridFunctions,
@@ -1352,7 +1229,7 @@ class Lines(dict):
 		                  values.insert( values.end(), ( line.*column.member ).begin(), ( line.*column.member ).end() );
 		              out[ py::str( column.name ) ] = numbers( values, { count, nodes } );
 		          }
-		          // dR_mid/dpsi, which DM4's dR_mid/dx is ( 1 - 2 alpha ) span times.
+		          // dR_mid/dpsi, which DM4's dR_mid/dx is span times, x being psi_N.
 		          std::vector<double> slope;
 		          for ( meq::MirrorFieldLine const &line : family.lines )
 		              slope.push_back( line.rMidplanePrime );
@@ -1518,33 +1395,6 @@ class Lines(dict):
 		      "The electrons' content found, as its moments against the face-knot "
 		      "basis, in the contents' layout: an output, MaNTA's check against "
 		      "Sum_s Z_s of the ions'." )
-		.def_property_readonly( "density_sign_changes", []( Snapshot const &s )
-		      {
-		          py::list out;
-		          for ( meq::EquilibriumSnapshot::DensitySignChange const &change : s.held->densitySignChanges )
-		          {
-		              meq::BandEdgeSign const &sign = change.sign;
-		              py::dict d;
-		              d[ "species" ] = change.species;
-		              d[ "side" ] = sign.side == 0 ? "inner" : "outer";
-		              d[ "minimum" ] = sign.minimum;
-		              d[ "value" ] = sign.value;
-		              d[ "slope" ] = sign.slope;
-		              d[ "slope_across" ] = sign.slopeAcross;
-		              d[ "power" ] = sign.power;
-		              out.append( d );
-		          }
-		          return out;
-		      },
-		      "Route A's densities that go negative beyond the band, at this state: one "
-		      "dict a species and side, 'species', 'side' ('inner', beside psi_n = 0, or "
-		      "'outer'), 'minimum' (the extension's lowest midplane density, m^-3), "
-		      "'value' and 'slope' (the band edge's N_s and dN_s/dpsi_n), 'slope_across' "
-		      "(w, the slope across the gap to the label) and 'power' (p, the edge "
-		      "order plus one; the extension keeps its sign at C^1 while w <= ( p + 1 ) "
-		      "value). The electrons' included. Reported, not refused: the solve "
-		      "stands, and warns on stderr. Empty where every extension keeps its "
-		      "sign, and off a content-driven session." )
 		.def_property_readonly( "content_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return contentLinesOf( s.held->contentLines );
@@ -1590,7 +1440,7 @@ class Lines(dict):
 		      "Equilibrium's: `profile` prints the bordered Newton's step table "
 		      "after each solve and resolve, a failed one's included. "
 		      "`mirror_lines`, beside a box: the psi_n of the lines a transport "
-		      "code reads, in [alpha, 1 - alpha], frozen for the session with the "
+		      "code reads, in the band [0, 1], the whole plasma, frozen for the session with the "
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
 		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
 		      "band the lines are read off, 0 deriving each; `output_lines`, the psi_n "
