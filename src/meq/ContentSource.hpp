@@ -279,6 +279,12 @@ namespace meq
 			/// q f_m and its Psi-derivative at @a psiNormalised, every m, into
 			/// the two arrays of momentCount(): at most four are not zero.
 			void momentWeightsAt( double psiNormalised, double *value, double *slope ) const;
+			/// The same, only the m with a share at @a psiNormalised (at most
+			/// four, the fit's basisAt()'s), their indices in @a index: a
+			/// point's moment loops run over these, so a moment costs a point
+			/// only where the point meets its support.
+			void momentWeightsAt( double psiNormalised, std::vector<std::size_t> &index, std::vector<double> &value,
+			                      std::vector<double> &slope ) const;
 
 			/**
 			 * MaNTA's MOMENTS: @a contents, one an ion in ions()' order, and the

@@ -477,18 +477,30 @@ namespace meq
 
 	void ContentSystem::momentWeightsAt( double psiNormalised, double *value, double *slope ) const
 	{
-		double q, dq;
-		labelWeight( psiNormalised, q, dq );
 		std::size_t const count = momentCount();
 		std::fill( value, value + count, 0.0 );
 		std::fill( slope, slope + count, 0.0 );
 		thread_local std::vector<std::size_t> index;
 		thread_local std::vector<double> f, df;
-		fitBasisValue.basisAt( psiNormalised, index, f, df );
+		momentWeightsAt( psiNormalised, index, f, df );
 		for ( std::size_t a = 0; a < index.size(); ++a )
 		{
-			value[ index[ a ] ] = q*f[ a ];
-			slope[ index[ a ] ] = dq*f[ a ] + q*df[ a ];
+			value[ index[ a ] ] = f[ a ];
+			slope[ index[ a ] ] = df[ a ];
+		}
+	}
+
+	void ContentSystem::momentWeightsAt( double psiNormalised, std::vector<std::size_t> &index,
+	                                     std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		double q, dq;
+		labelWeight( psiNormalised, q, dq );
+		fitBasisValue.basisAt( psiNormalised, index, value, slope );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			double const f = value[ a ], df = slope[ a ];
+			value[ a ] = q*f;
+			slope[ a ] = dq*f + q*df;
 		}
 	}
 

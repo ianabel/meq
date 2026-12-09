@@ -29707,7 +29707,8 @@ element until every part's Psi range holds at most one knot, and reads a
 part with one on meq::CutRule's inside and outside rules on that knot's
 level set (the chord interface, refined by the cut rule's own guards).
 q f_m and its derivative vanish at both labels, so the moments need no
-cut rule at the plasma edge and no rule motion. The rules tried, on this
+cut rule at the plasma edge; the knots' cut parts move with the state,
+and the rows carry that motion (M-643). The rules tried, on this
 case (each a Python resolve's wall, OMP 8 under load; points per moment
 evaluation):
 
@@ -29730,26 +29731,27 @@ the cut leaves' points to do as well (`CLAUDE_DECLINED.md`).
 
 **Against the knots and h**, the cut leaves:
 
-| knots, PlasmaSize | inner | outer | inside | points | resolve |
-|---|---|---|---|---|---|
-| 9, 0.1 | 1.81e-2 | -1.51e-3 | 1.13e-3 | 4.5e5 | 10 s |
-| 17, 0.1 | -1.45e-3 | -8.17e-4 | 1.45e-3 | 1.7e6 | 36 s |
-| 33, 0.1 | -1.75e-4 | -2.91e-4 | 1.35e-3 | 6.8e6 | 191 s |
-| 17, 0.05 | 1.32e-3 | -3.95e-4 | 2.12e-4 | 1.7e6 | 38 s |
+| knots, PlasmaSize | inner | outer | inside | points |
+|---|---|---|---|---|
+| 9, 0.1 | 1.81e-2 | -1.51e-3 | 1.13e-3 | 4.5e5 |
+| 17, 0.1 | -1.45e-3 | -8.17e-4 | 1.45e-3 | 1.7e6 |
+| 33, 0.1 | -1.75e-4 | -2.91e-4 | 1.35e-3 | 6.8e6 |
+| 17, 0.05 | 1.32e-3 | -3.95e-4 | 2.12e-4 | 1.7e6 |
 
 The inner label falls 12 and 8 times a doubling of the knots, the outer 1.8
 and 2.8 times; the inside does not move with the knots and falls 7 times
 with h. So the content asked for is met as both refine, at the labels as
 inside. Before the fix: inner 6.2e-2, outer 1.36e-1, inside 4.9e-3.
 
-**THE RESPONSE IS NOT YET THE DIFFERENCES' AT THE INNER LABEL.** The rows'
-Jacobian reads each moment's integrand at the rule's points, held; the
-chord misplaces each knot's level set by a sagitta d, and the integrand's
-state-derivative is only C^0 at a knot, so the Jacobian misses the
-moments' own derivative by order d^2 where the value misses by d^3, and
-the inner label's line reads it through q ~ Psi^2. PythonResponse's case
-(GF1, k = 3, its probe and session; omega on the lines, G' dT_e against
-Richardson at eps = 8e-3, of omega's scale; one process, OMP 8):
+**THE ROWS' JACOBIAN CARRIES THE CHORD'S MOTION** (→ **[M-643](#m-643)**).
+Read with each moment's integrand at the rule's points held, it missed the
+moments' own derivative at the inner label: the chord misplaces each
+knot's level set by a sagitta d, the integrand's state-derivative is only
+C^0 at a knot, and the inner label's line reads that through q ~ Psi^2.
+A curved interface reaches the target too, at several times the chord's
+points. PythonResponse's case (GF1, k = 3, its probe and session; omega
+on the lines, G' dT_e against Richardson at eps = 8e-3, of omega's scale;
+one process, OMP 8), each rule's rows read with its points held:
 
 | the knots' cut leaves | points | four resolves | omega, psi_N = 0 | next line | inside, largest | V', largest |
 |---|---|---|---|---|---|---|
@@ -29757,19 +29759,10 @@ Richardson at eps = 8e-3, of omega's scale; one process, OMP 8):
 | m = 2, R5 at 1e-4 | 1.2e7 | 637 s | 6.2e-8 | 3.8e-9 | 1.2e-9 | 1.1e-7 |
 | m = 3, R5 at 1e-6 | 2.7e7 | 1492 s | 3.1e-8 | 1.6e-9 | 9.1e-10 | 4.6e-8 |
 
-So a curved interface closes the inner label's response to the target, at
-four to seven times the chord's points. ContentResponse reads the same
-defect at its first entry (omega 3.6 and n-hat 3.2 of their bounds, and
-the x-derivatives beside them), and PythonMantaAdapter's response case
-(domega/dx 4.7e-6 of its scale against 9.4e-7). Neither cost is settled (`TODO`, *Route
-A's moments*).
-
 **What this does not cover.**
-- The cut leaves' cost grows as the knots' count squared (points 4.5e5,
-  1.7e6, 6.8e6 at 9, 17, 33 knots on one mesh): a part is split until it
-  holds one knot, over the whole plasma. At MaNTA's 17 faces it is 36 s a
-  resolve on this coarse mesh; PythonMantaAdapter (GF1 at k = 3) takes
-  4637 s at OMP 8 where main's takes 2235 s at OMP 4, each under load.
+- The cut leaves' points grow as the knots' count squared (4.5e5, 1.7e6,
+  6.8e6 at 9, 17, 33 knots on one mesh): a part is split until it holds
+  one knot, over the whole plasma. M-643 has the cost.
 - The rule's own error at the labels is read against the finest composite
   rule (5e-6), not a closed form.
 - One fixture (the shipped mirror) and k = 2 for the gap, GF1 at k = 3 for
@@ -29898,8 +29891,8 @@ at 8e-3 is negligible.
 **After**, the test at eps = 8e-3 (with M-635's rule), of each slot's
 scale: R_mid 3.2e-8, B_mid 9.6e-8, V' 7.0e-8, R_j 3.0e-8, Z_j 3.1e-7,
 B_j 9.8e-8, the labels 9.3e-8; L_lower and L_upper 9.9e-7 and 1.1e-6 of
-scales of 2.9e-7, inside the round-off guard; omega 3.1e-6 at psi_N = 0,
-M-635's open response, which holds the test red.
+scales of 2.9e-7, inside the round-off guard. omega at psi_N = 0 meets its
+bound with the rows' motion (M-643), and the test passes.
 
 **What this does not cover.** Only V' was swept in eps; the other slots'
 misses are the test's own printout at 8e-3. Not separated: how much of the
@@ -30106,3 +30099,78 @@ measured here. Without an exact field it is not separable from the solve,
 and `theWarmStartContinuesTheBandWhereGammaHMeetsTheAxis` measures it
 (M-640). The estimator is unchanged; this measures where it refines, not
 why.
+
+### M-643
+
+**ROUTE A's ROWS CARRY THE KNOTS' CUT PARTS' MOTION, AND THE MOMENTS' COST
+IS LINEAR IN THEIR POINTS: ContentResponse's OMEGA AT THE INNER LABEL MEETS
+THE RESOLVES' DIFFERENCES AT 0.00 OF ITS BOUND (3.60 WITH THE MOTION
+DROPPED), AND A RESOLVE AT 33 KNOTS TAKES 156 s, EVERY LEG 3.7 TO 3.9 TIMES
+ITS 17 KNOTS' AS THE POINTS ARE.**
+
+**The motion.** A cut part (M-635) is built with meq::CutQuadrature's
+motion records, and each point's share of each moment, d( w I )/dc_k =
+dw/dc_k I + w grad I . dX/dc_k, is carried to the state through the
+part's Bernstein coefficients c = B^-1 ( S psi_h - psi_knot ) and to the
+labels through psi_knot = psi_bnd + knot ( psi_ax - psi_bnd )
+(`GradShafranovSolver::momentPoints()`, the source's
+`SourceIntegrator::ruleMotionTotals()` for one part). The rule is built in
+double.
+
+**ContentResponse** (`theResponseIsTheResolvesDifferenced`, GF1 k = 3,
+eps = 5e-4), the worst entry's miss of each slot's scale and the fraction
+of its bound, the contents' direction and the angular momentum's:
+
+| slot | with the motion | dropped (mutation) |
+|---|---|---|
+| omega, contents | 1.4e-9, 0.00 | 1.9e-6, 3.60 |
+| d omega/dx, contents | 2.9e-8, 0.03 | 4.7e-5, 43.7 |
+| n-hat, contents | 1.9e-9, 0.00 | 1.7e-6, 3.24 |
+| d n-hat/dx, contents | 4.8e-8, 0.04 | 9.8e-5, 80.6 |
+| omega, angular momentum | 3.3e-9, 0.01 | 2.7e-6, 5.09 |
+| d omega/dx, angular momentum | 3.8e-8, 0.05 | 4.0e-5, 40.8 |
+
+Every slot of every direction passes with the motion, the largest 0.99 of
+its bound (dV'/dx along the angular momentum, a slot the differences
+cannot resolve at this step). PythonResponse passes, its four cases in
+824 s at OMP 8. ContentDrivenMirror's `theStepsPiecesMeetTheirLadders`
+passes with the motion dropped as with it: its rows' ladders along the
+state's own direction have a spread of 1.3e9 against a slope of 4.9e16
+and do not see the term.
+
+**The cost.** The moments' point sums looped every moment at every point,
+the fit's count, though at most four basis functions meet a point: points
+times knots. They loop the four now, and the moments' rows, their point
+sums and the moments themselves read only the moments a point meets.
+gap.py's resolve (the shipped mirror, k = 2, PlasmaSize 0.1, 5 Newton
+steps, 18 refreshes; OMP 8, wall seconds, cores busy 7.2 to 7.9):
+
+| knots | points | resolve | moments' rows (with the motion) | point sums | refresh | rows and LU |
+|---|---|---|---|---|---|---|
+| 9 | 4.5e5 | 14.5 | 3.9 | 0.92 | 5.8 | 0.40 |
+| 17 | 1.7e6 | 44.2 | 14.6 | 2.75 | 21.1 | 1.55 |
+| 33 | 6.8e6 | 155.8 | 57.3 | 10.2 | 79.0 | 5.26 |
+
+Each leg grows 3.7 to 3.9 times a doubling of the knots, as the points
+do (3.8, 4.0). Before, at 17 knots, the point sums took 10.0 s, and at
+33 their CPU time was 6.3 times 17's against 3.6 to 3.8 for the other
+legs (that run's wall clock is not quoted: the machine's load was 44).
+The motion costs the moments' rows 7.6 s more over 5 steps at 17 knots.
+So what remains square in the knots is the points themselves: a part is
+split until it holds one knot, so the leaves fill the plasma at the
+knots' spacing.
+
+**Parallel width.** momentPoints() and the moments' rows: an element,
+about 210 of them on this mesh (76 plasma, 135 on its boundary), at
+6.8e6/210 = 3.2e4 points each at 33 knots, about 0.15 CPU s each per
+refresh; the points held at 56 bytes each, 380 MB at 33 knots, twice
+that while they are laid out. The point sums: 64 fixed chunks of the
+points, each a partial of 2 m + q m + m K doubles (m moments, q gauge
+knots, K unknowns), about 0.4 MB.
+
+**What this does not cover.** The motion is checked through the
+response's differences, not against a difference of the moments alone.
+PythonMantaAdapter's case and wall time: below. The points' count, the
+square, is not reduced here: a base rule whose order on a small part
+follows the accuracy target would be one lever, a leaf shaped along the
+level lines the other (strips are declined, CLAUDE_DECLINED.md).

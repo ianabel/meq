@@ -177,7 +177,7 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   The bounds stay.
 
 ================================================================================
-Route A's moments: the response at the inner label, and the rule's cost
+Route A's moments: the cut leaves' points grow as the knots squared
 Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
@@ -185,34 +185,34 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   and the moments read on cut leaves (GradShafranovSolver::momentPoints(),
   MEASUREMENTS.md M-635): each element split until a part holds one knot
   of the fit, that part on meq::CutRule's rules on the knot's level set,
-  the interface a chord. PythonSession's content case meets the content
-  asked for on every line (labels 1.4e-3 and 8.2e-4 at 17 knots, falling
-  with the knots; inside 1.5e-3, falling with h).
-  THREE REDS FOLLOW FROM THE CHORD, all double:
-    * ContentResponse/theResponseIsTheResolvesDifferenced and
-      PythonResponse/test_the_electron_temperature_against_the_resolves:
-      omega and n-hat at the inner label line miss the resolves'
-      differences by 3 to 6 times the target (omega 3.06e-6 of its scale
-      in PythonResponse), their x-derivatives by up to 82 times the noise
-      bound. The rows' Jacobian reads the integrand at the rule's points
-      held, and the integrand's state-derivative is C^0 at a knot, so a
-      chord's sagitta costs it d^2 where the value costs d^3; the inner
-      label's line reads it through q ~ Psi^2. A curved interface closes
-      it: m = 2 with R5 at 1e-4 gives 6.2e-8, m = 3 at 1e-6 3.1e-8, at 4
-      and 9 times the chord's points (M-635).
-    * PythonMantaAdapter/test_the_response_is_the_solves_differenced, the
-      same defect through MaNTA's adapter (domega/dx 4.7e-6 of its scale
-      against a bound of 9.4e-7, dn-hat/dx 3.5e-6, dB_j/dx 6.1e-7 against
-      5.1e-7). The suite takes 4637 s at OMP 8 where main's takes 2235 s at
-      OMP 4: GF1 at k = 3, every moment evaluation on 3.1e6 points. The cut
-      leaves fill the plasma at the knots' spacing: 4.5e5, 1.7e6 and 6.8e6
-      points at 9, 17 and 33 knots on the shipped mirror at PlasmaSize 0.1.
-  WHAT IS OPEN: a rule whose derivative is the moments' own at the target
-  and whose cost grows with the knots' level lines, not the area between
-  them; or the chord's motion carried in the rows' Jacobian, from CutRule's
-  own motion records as the source's cut rule carries its own. The user's
-  decision which. Strips cut by the corners' linear interpolant are
-  declined (CLAUDE_DECLINED.md). Judge at MaNTA's 17 faces and at 33.
+  the interface a chord, whose motion the rows' Jacobian carries (M-643).
+  Every point's loops run over the at most four moments it meets, so each
+  leg of a resolve is linear in the points (M-643: 14.5, 44.2 and 155.8 s
+  a resolve at 9, 17 and 33 knots on the shipped mirror at PlasmaSize
+  0.1).
+  WHAT IS OPEN: the points, 4.5e5, 1.7e6 and 6.8e6 at 9, 17 and 33 knots:
+  the leaves fill the plasma at the knots' spacing. The levers: the base
+  rule's order on a small part following the accuracy target, not
+  exactness, or a part shaped along the level lines (strips cut by the
+  corners' linear interpolant are declined, CLAUDE_DECLINED.md). Judge at
+  MaNTA's 17 faces and at 33, at production's 1e-4 to 1e-3.
+
+================================================================================
+Route A's outer label at k = 3
+Raised 2026-12-08, on feature/mirror-band-whole-plasma (MB-0); open.
+================================================================================
+
+  RunSession's theDeliveredContentsConvergeToTheContentsAskedFor is red on
+  it. The shipped mirror's outer label line misses the content asked for
+  by 1.28e-4 at k = 3, PlasmaSize 0.1, and by 3.20e-4 at 0.05: it grows as
+  h halves, where at k = 2 it falls, 8.17e-4 to 3.95e-4. Its fit error is
+  below that already at 9 knots (1.16e-4, 1.28e-4 and 1.33e-4 at 9, 17
+  and 33 knots, k = 3, PlasmaSize 0.1), while the inner label falls with
+  the knots (1.26e-2, 1.26e-3, 3.2e-5) and the lines inside with h and k
+  (k = 3: 6.8e-4 to 8.4e-5). The cause is not measured. F jumps at the
+  outer label (1.06e-3 of its peak), which holds psi_h there to order 1.5
+  (MIRROR-BAND-PLAN.md MB-1, MB-2); whether that is it is the first thing
+  to separate.
 
 ================================================================================
 MaNTA's first GF1 solve on the whole band
@@ -229,8 +229,7 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   band as another state.
   WHAT IS OPEN: MaNTA's initial state on the whole band (MaNTA's
   configuration change, MIRROR-BAND-PLAN.md, relayed), which replaces the
-  fixture. test_manta_s_first_gf1_solve_continues_from_the_tables passes;
-  the suite's response case is red (*Route A's moments*, above).
+  fixture. test_manta_s_first_gf1_solve_continues_from_the_tables passes.
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured

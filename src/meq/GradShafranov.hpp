@@ -10410,13 +10410,45 @@ namespace meq
 				double eta = 0.0;
 			};
 
+			/// One moment's integrand at a point, per unit of the point's
+			/// weight, and its partials at fixed psi and at fixed R.
+			struct MomentTerm
+			{
+				std::size_t moment = 0;
+				double value = 0.0;
+				double dRadius = 0.0;
+				double dPsi = 0.0;
+			};
+
+			/**
+			 * THE CUT PARTS' MOTION, momentPoints()' optional output: a cut
+			 * part's points and weights move with Psi_h's polynomial on the
+			 * part and with the knot's flux, and the moments' exact Jacobian
+			 * carries that motion (meq::CutQuadrature's motion records).
+			 * @a integrand appends, after clearing, the moments with a share at
+			 * ( R, z, psi ), gated; their derivatives in the state are added
+			 * into @a rows (one a moment, the state's size) at potentialStart +
+			 * the element's dofs, and in the labels into @a axis and
+			 * @a boundary (moments long, summed in element order).
+			 */
+			struct MomentMotion
+			{
+				std::function<void( double, double, double, std::vector<MomentTerm> & )> integrand;
+				std::vector<mfem::real_t *> rows;
+				int potentialStart = 0;
+				std::vector<double> axis;
+				std::vector<double> boundary;
+			};
+
 			/// The content moments' points at @a state, in element order:
 			/// every plasma element, the labels' cut elements included, split
 			/// until each part holds at most one of the fit's knots, a part
 			/// with none on the moments' rule (contentMomentRuleOrder()) and a
-			/// part with one on meq::CutRule's on that knot's level set. Host
-			/// only, threaded over elements.
-			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out ) const;
+			/// part with one on meq::CutRule's on that knot's level set; with
+			/// @a motion, the cut parts' motion too. Host only, threaded over
+			/// elements.
+			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
+			                   MomentMotion *motion = nullptr ) const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.

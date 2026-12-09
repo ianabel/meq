@@ -363,6 +363,11 @@ def test_numpy_after_meq_changes_nothing(name):
     process; this is the claim beside a second MKL and a second OpenMP."""
     if not (mapped("libmkl") or mapped("libomp") or mapped("libiomp5")):
         pytest.skip("nothing here brought a second MKL or OpenMP to prove against")
+    from meq._libraries import LINKED
+    shared = sorted(n for n in LINKED if n.startswith(("libmkl", "libumfpack", "libklu", "libcholmod")))
+    assert not shared, (f"the module links {shared} shared, so it shares them with numpy's: configure said "
+                        "which static archives it missed (python/CMakeLists.txt, "
+                        "MEQ_PYTHON_SUITESPARSE_STATIC_DIR and MEQ_PYTHON_MKL_STATIC_DIR)")
     toml = EXAMPLES / f"{name}.toml"
     binary_dir = fresh(f"beside-numpy/{name}/meq")
     module_dir = fresh(f"beside-numpy/{name}/module")
