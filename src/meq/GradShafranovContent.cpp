@@ -19,6 +19,7 @@
 #include "Threading.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio> // PROBE
@@ -36,6 +37,7 @@
 #include <vector>
 
 #include <time.h>
+#include <omp.h> // PROBE
 
 namespace meq
 {
@@ -433,11 +435,14 @@ namespace meq
 		// shipped rule where none is given.
 		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given && !rule ) // PROBE
 		{
-			int cutFlag = 1, jumpFlag = 0;
-			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf", &choice.order, &choice.knotsPerPart, &cutFlag,
-			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance );
+			int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0;
+			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf:%d:%d", &choice.order, &choice.knotsPerPart, &cutFlag,
+			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance, &bisectFlag,
+			             &stripFlag );
+			choice.strips = stripFlag;
 			choice.cut = cutFlag != 0;
 			choice.jumps = jumpFlag != 0;
+			choice.bisect = bisectFlag != 0;
 		}
 		countedHostRead( state, __LINE__ );
 		ContentSource *const content = contentSource();
@@ -450,7 +455,7 @@ namespace meq
 		double narrowest = 1.0;
 		for ( std::size_t i = 1; i < knots.size(); ++i )
 			narrowest = std::min( narrowest, knots[ i ] - knots[ i - 1 ] );
-		int const deepest = static_cast<int>( std::ceil( std::log2( 1.0/narrowest ) ) ) + 2;
+		int const deepest = ( choice.bisect ? 2 : 1 )*( static_cast<int>( std::ceil( std::log2( 1.0/narrowest ) ) ) + 2 );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
 		int const elementTotal = mesh.GetNE();
@@ -508,6 +513,10 @@ namespace meq
 		std::vector<std::vector<LabelPart>> labelParts( motion ? static_cast<std::size_t>( elementTotal ) : 0 );
 		std::vector<std::vector<PlasmaPoint>> perElement( static_cast<std::size_t>( elementTotal ) );
 		std::exception_ptr failure;
+		// PROBE: each element's crossings at depth 0, its whole and cut parts,
+		// their points, and its deepest part (MEQ_PROBE_PARTS).
+		bool const probeParts = std::getenv( "MEQ_PROBE_PARTS" ) != nullptr; // PROBE
+		std::vector<std::array<long, 6>> partStats( probeParts ? static_cast<std::size_t>( elementTotal ) : 0 ); // PROBE
 
 		MEQ_OMP_ELEMENT_LOOP
 		for ( int e = 0; e < elementTotal; ++e )
@@ -749,10 +758,14 @@ namespace meq
 					pending.push_back( { { 0.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 1.0 }, 0 } );
 					pending.push_back( { { 0.0, 0.0 }, { 1.0, 1.0 }, { 0.0, 1.0 }, 0 } );
 				}
+				std::array<long, 6> *const stat = probeParts ? &partStats[ static_cast<std::size_t>( e ) ] : nullptr; // PROBE
+				if ( stat ) // PROBE
+					stat->fill( 0 );
 				while ( !pending.empty() )
 				{
 					RulePart const part = pending.back();
 					pending.pop_back();
+					std::size_t const before = points.size(); // PROBE
 					// The part's Psi range on its lattice.
 					double low = std::numeric_limits<double>::infinity(), high = -low;
 					for ( int i = 0; i <= sampleDegree; ++i )
@@ -770,6 +783,10 @@ namespace meq
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
+					if ( stat && part.depth == 0 ) // PROBE
+						( *stat )[ 0 ] += crossing;
+					if ( stat ) // PROBE
+						( *stat )[ 5 ] = std::max<long>( ( *stat )[ 5 ], part.depth );
 					long const firstKnot = static_cast<long>( first - knots.begin() );
 					long const lastKnot = static_cast<long>( knots.size() ) - 1;
 					// A part across both labels has no zero piece to start from.
@@ -805,7 +822,109 @@ namespace meq
 						}
 						continue;
 					}
-					if ( crossing > choice.knotsPerPart && part.depth < deepest )
+					if ( crossing > choice.knotsPerPart && part.depth < choice.strips && part.depth < deepest )
+					{
+						/*
+						 * STRIPS (MomentRule::strips): L, the corners' linear
+						 * interpolant of Psi (normalised), cut at the midpoints
+						 * between the knots the part holds, each strip the part
+						 * clipped to a < L < b, fanned into triangles one depth
+						 * down, which go on as any part does.
+						 */
+						double const *corner[ 3 ] = { part.a, part.b, part.c };
+						double value[ 3 ];
+						for ( int i = 0; i < 3; ++i )
+							value[ i ] = labels.normalised( psiAt( corner[ i ][ 0 ], corner[ i ][ 1 ] ) );
+						std::vector<double> cuts;
+						for ( long i = firstKnot; i + 1 < firstKnot + crossing; ++i )
+							cuts.push_back( 0.5*( knots[ static_cast<std::size_t>( i ) ] + knots[ static_cast<std::size_t>( i ) + 1 ] ) );
+						// The triangle clipped to lo < L < hi, as a polygon.
+						auto clip = [ & ]( double lo, double hi, std::vector<std::array<double, 3>> &poly )
+						{
+							poly.clear();
+							for ( int i = 0; i < 3; ++i )
+								poly.push_back( { corner[ i ][ 0 ], corner[ i ][ 1 ], value[ i ] } );
+							auto cutBy = [ & ]( double level, bool keepAbove )
+							{
+								std::vector<std::array<double, 3>> out;
+								for ( std::size_t i = 0; i < poly.size(); ++i )
+								{
+									std::array<double, 3> const &p = poly[ i ], &q = poly[ ( i + 1 ) % poly.size() ];
+									bool const pin = keepAbove ? p[ 2 ] >= level : p[ 2 ] <= level;
+									bool const qin = keepAbove ? q[ 2 ] >= level : q[ 2 ] <= level;
+									if ( pin )
+										out.push_back( p );
+									if ( pin != qin )
+									{
+										double const t = ( level - p[ 2 ] )/( q[ 2 ] - p[ 2 ] );
+										out.push_back( { p[ 0 ] + t*( q[ 0 ] - p[ 0 ] ), p[ 1 ] + t*( q[ 1 ] - p[ 1 ] ), level } );
+									}
+								}
+								poly = out;
+							};
+							if ( std::isfinite( lo ) )
+								cutBy( lo, true );
+							if ( std::isfinite( hi ) && poly.size() >= 3 )
+								cutBy( hi, false );
+						};
+						double const infinity = std::numeric_limits<double>::infinity();
+						std::vector<std::array<double, 3>> poly;
+						for ( std::size_t strip = 0; strip <= cuts.size(); ++strip )
+						{
+							clip( strip == 0 ? -infinity : cuts[ strip - 1 ], strip == cuts.size() ? infinity : cuts[ strip ],
+							      poly );
+							for ( std::size_t i = 1; i + 1 < poly.size(); ++i )
+							{
+								RulePart child{};
+								child.a[ 0 ] = poly[ 0 ][ 0 ]; child.a[ 1 ] = poly[ 0 ][ 1 ];
+								child.b[ 0 ] = poly[ i ][ 0 ]; child.b[ 1 ] = poly[ i ][ 1 ];
+								child.c[ 0 ] = poly[ i + 1 ][ 0 ]; child.c[ 1 ] = poly[ i + 1 ][ 1 ];
+								double const area = ( child.b[ 0 ] - child.a[ 0 ] )*( child.c[ 1 ] - child.a[ 1 ] )
+								                    - ( child.b[ 1 ] - child.a[ 1 ] )*( child.c[ 0 ] - child.a[ 0 ] );
+								if ( area == 0.0 )
+									continue;
+								child.depth = part.depth + 1;
+								child.extra = part.extra;
+								pending.push_back( child );
+							}
+						}
+					}
+					else if ( crossing > choice.knotsPerPart && part.depth < deepest && choice.bisect )
+					{
+						// Halved through the midpoint of the edge Psi changes
+						// most along, read at its ends and midpoint.
+						double const *corner[ 3 ] = { part.a, part.b, part.c };
+						int edge = 0;
+						double most = -1.0;
+						for ( int i = 0; i < 3; ++i )
+						{
+							double const *p = corner[ i ], *q = corner[ ( i + 1 ) % 3 ];
+							double const pp = psiAt( p[ 0 ], p[ 1 ] ), qq = psiAt( q[ 0 ], q[ 1 ] );
+							double const mm = psiAt( 0.5*( p[ 0 ] + q[ 0 ] ), 0.5*( p[ 1 ] + q[ 1 ] ) );
+							double const change = std::max( { pp, qq, mm } ) - std::min( { pp, qq, mm } );
+							if ( change > most )
+							{
+								most = change;
+								edge = i;
+							}
+						}
+						double const *p = corner[ edge ], *q = corner[ ( edge + 1 ) % 3 ], *o = corner[ ( edge + 2 ) % 3 ];
+						RulePart first{}, second{};
+						double const mid[ 2 ] = { 0.5*( p[ 0 ] + q[ 0 ] ), 0.5*( p[ 1 ] + q[ 1 ] ) };
+						auto set = [ & ]( RulePart &r, double const *x, double const *y, double const *z )
+						{
+							r.a[ 0 ] = x[ 0 ]; r.a[ 1 ] = x[ 1 ];
+							r.b[ 0 ] = y[ 0 ]; r.b[ 1 ] = y[ 1 ];
+							r.c[ 0 ] = z[ 0 ]; r.c[ 1 ] = z[ 1 ];
+							r.depth = part.depth + 1;
+							r.extra = part.extra;
+						};
+						set( first, p, mid, o );
+						set( second, mid, q, o );
+						pending.push_back( first );
+						pending.push_back( second );
+					}
+					else if ( crossing > choice.knotsPerPart && part.depth < deepest )
 					{
 						children.clear();
 						split( part, children );
@@ -820,9 +939,23 @@ namespace meq
 						pending.insert( pending.end(), children.begin(), children.end() );
 					}
 					else if ( crossing == 1 && choice.cut )
+					{
 						addCut( part, *first );
+						if ( stat ) // PROBE
+						{
+							++( *stat )[ 2 ];
+							( *stat )[ 4 ] += static_cast<long>( points.size() - before );
+						}
+					}
 					else
+					{
 						addWhole( part, {} );
+						if ( stat ) // PROBE
+						{
+							++( *stat )[ 1 ];
+							( *stat )[ 3 ] += static_cast<long>( points.size() - before );
+						}
+					}
 				}
 			}
 			catch ( ... )
@@ -836,6 +969,36 @@ namespace meq
 		}
 		if ( failure )
 			std::rethrow_exception( failure );
+		if ( probeParts ) // PROBE: units, by the crossings an element holds
+		{
+			long elements = 0, crossed = 0, crossings = 0, whole = 0, cut = 0, wholePoints = 0, cutPoints = 0, deepest = 0;
+			std::array<long, 7> byC{}, partsByC{}, depthByC{};
+			for ( std::array<long, 6> const &st : partStats )
+			{
+				if ( st[ 1 ] + st[ 2 ] == 0 )
+					continue;
+				++elements;
+				crossed += st[ 0 ] > 0;
+				crossings += st[ 0 ];
+				whole += st[ 1 ];
+				cut += st[ 2 ];
+				wholePoints += st[ 3 ];
+				cutPoints += st[ 4 ];
+				deepest = std::max( deepest, st[ 5 ] );
+				std::size_t const c = static_cast<std::size_t>( std::min<long>( st[ 0 ], 6 ) );
+				++byC[ c ];
+				partsByC[ c ] += st[ 1 ] + st[ 2 ];
+				depthByC[ c ] += st[ 5 ];
+			}
+			std::printf( "PROBE parts: %ld elements (%ld crossed), %ld crossings; %ld whole parts (%ld points), %ld cut "
+			             "(%ld points), deepest %ld; by crossings c = 0..6+: elements/parts/mean depth",
+			             elements, crossed, crossings, whole, wholePoints, cut, cutPoints, deepest );
+			for ( std::size_t c = 0; c < 7; ++c )
+				std::printf( " c%zu %ld/%ld/%.1f", c, byC[ c ], partsByC[ c ],
+				             byC[ c ] ? double( depthByC[ c ] )/double( byC[ c ] ) : 0.0 );
+			std::printf( "\n" );
+			std::fflush( stdout );
+		}
 		if ( motion )
 		{
 			motion->axis.assign( moments, 0.0 );
@@ -1416,18 +1579,21 @@ namespace meq
 				return out;
 			};
 			// Each variant's rows, d/dx and label rows; the first is the reference.
-			struct Reading { std::string name; std::size_t points; double seconds; std::vector<double> residual, along, labels; };
+			struct Reading { std::string name; std::size_t points; double seconds; std::vector<double> residual, along, labels, unit; };
 			std::vector<Reading> readings;
 			std::stringstream list( variants );
 			std::string item;
 			while ( std::getline( list, item, ',' ) )
 			{
 				MomentRule rule;
-				int cutFlag = 1, jumpFlag = 0;
-				std::sscanf( item.c_str(), "%d:%d:%d:%d:%d:%d:%lf", &rule.order, &rule.knotsPerPart, &cutFlag,
-				             &rule.cutDepth, &jumpFlag, &rule.interfaceOrder, &rule.interfaceTolerance );
+				int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0;
+				std::sscanf( item.c_str(), "%d:%d:%d:%d:%d:%d:%lf:%d:%d", &rule.order, &rule.knotsPerPart, &cutFlag,
+				             &rule.cutDepth, &jumpFlag, &rule.interfaceOrder, &rule.interfaceTolerance, &bisectFlag,
+				             &stripFlag );
+				rule.strips = stripFlag;
 				rule.cut = cutFlag != 0;
 				rule.jumps = jumpFlag != 0;
+				rule.bisect = bisectFlag != 0;
 				std::vector<mfem::Vector> rows;
 				fill( rows, moments );
 				std::vector<PlasmaPoint> variantPoints;
@@ -1439,7 +1605,87 @@ namespace meq
 				ContentSystem::Evaluation ev;
 				system.evaluate( values, contentEntries, ev, false );
 				readings.push_back( { item, variantPoints.size(), seconds, ev.residual, dotsAlong( rows ),
-				                      labelRows( variantPoints, variantMotion ) } );
+				                      labelRows( variantPoints, variantMotion ),
+				                      contentMomentsOn( variantPoints, true ) } ); // PROBE: e^A = 1
+				// PROBE: the same variant at MEQ_PROBE_THREADS' counts, at this
+				// state, its bits hashed as the line below hashes them.
+				if ( char const *counts = std::getenv( "MEQ_PROBE_THREADS" ); counts && readings.size() > 1 )
+				{
+					int const was = omp_get_max_threads();
+					std::stringstream list( counts );
+					std::string one;
+					while ( std::getline( list, one, ',' ) )
+					{
+						omp_set_num_threads( std::atoi( one.c_str() ) );
+						std::vector<mfem::Vector> again;
+						fill( again, moments );
+						std::vector<PlasmaPoint> againPoints;
+						MomentMotion againMotion;
+						auto const t0 = std::chrono::steady_clock::now();
+						assembleRows( &rule, again, againPoints, againMotion );
+						std::vector<double> const againValues = contentMomentsOn( againPoints, false );
+						double const took = std::chrono::duration<double>( std::chrono::steady_clock::now() - t0 ).count();
+						ContentSystem::Evaluation ea;
+						system.evaluate( againValues, contentEntries, ea, false );
+						std::uint64_t hash = 1469598103934665603ull;
+						for ( std::vector<double> const *v : { &ea.residual } )
+							for ( double x : *v )
+							{
+								std::uint64_t bits;
+								std::memcpy( &bits, &x, sizeof bits );
+								hash = ( hash ^ bits )*1099511628211ull;
+							}
+						std::uint64_t first = 1469598103934665603ull;
+						for ( double x : readings.back().residual )
+						{
+							std::uint64_t bits;
+							std::memcpy( &bits, &x, sizeof bits );
+							first = ( first ^ bits )*1099511628211ull;
+						}
+						std::printf( "PROBE threads %s rule %s: %.2f s, rows' bits %016llx against %016llx: %s\n",
+						             one.c_str(), item.c_str(), took, static_cast<unsigned long long>( hash ),
+						             static_cast<unsigned long long>( first ), hash == first ? "same" : "DIFFER" );
+					}
+					omp_set_num_threads( was );
+				}
+				// PROBE: the Jacobian's exactness, MEQ_PROBE_FD = eps: the
+				// moments at the state scaled by 1 +- eps, the labels held,
+				// against the rows along the state (motion included).
+				if ( char const *fd = std::getenv( "MEQ_PROBE_FD" ) )
+				{
+					std::stringstream fdList( fd );
+					std::string epsText;
+					while ( std::getline( fdList, epsText, ';' ) )
+					{
+						double const eps = std::atof( epsText.c_str() );
+						mfem::Vector plus( state ), minus( state );
+						plus *= 1.0 + eps;
+						minus *= 1.0 - eps;
+						std::vector<PlasmaPoint> plusPoints, minusPoints;
+						momentPoints( plus, plusPoints, nullptr, &rule );
+						momentPoints( minus, minusPoints, nullptr, &rule );
+						std::vector<double> const up = contentMomentsOn( plusPoints, false );
+						std::vector<double> const down = contentMomentsOn( minusPoints, false );
+						double worst = 0.0, scale = 0.0, valueScale = 0.0;
+						std::size_t at = 0;
+						for ( std::size_t mm = 0; mm < moments; ++mm )
+						{
+							double const exact = dot( rows[ mm ], state );
+							double const diff = std::abs( ( up[ mm ] - down[ mm ] )/( 2.0*eps ) - exact );
+							scale = std::max( scale, std::abs( exact ) );
+							valueScale = std::max( valueScale, std::abs( values[ mm ] ) );
+							if ( diff > worst )
+							{
+								worst = diff;
+								at = mm;
+							}
+						}
+						std::printf( "PROBE fd rule %s eps %.1e: |fd - rows.x| %.3e of max|rows.x| (%.3e of max|mu|), "
+						             "worst at moment %zu (set %zu, knot dof %zu); points %zu / %zu\n",
+						             item.c_str(), eps, worst/scale, worst/valueScale, at, at/count, at % count,
+						             plusPoints.size(), minusPoints.size() );
+					}
+				}
 				// The first variant's moments, and q f_m at MEQ_PROBE_X's points,
 				// to MEQ_PROBE_DUMP: the line form's comparison.
 				char const *dumpPath = std::getenv( "MEQ_PROBE_DUMP" );
@@ -1509,11 +1755,30 @@ namespace meq
 					             std::abs( r.residual[ inner ] - ref.residual[ inner ] )/big[ 0 ],
 					             std::abs( r.residual[ outer ] - ref.residual[ outer ] )/big[ 0 ] );
 				}
+				// The moments at e^A = 1 against the reference's: the rule on a
+				// polynomial in Psi alone, the worst moment and its fit knot. // PROBE
+				{
+					double big = 0.0, worst = 0.0;
+					std::size_t at = 0;
+					for ( std::size_t mm = 0; mm < moments; ++mm )
+						big = std::max( big, std::abs( ref.unit[ mm ] ) );
+					for ( std::size_t mm = 0; mm < moments; ++mm )
+						if ( std::abs( r.unit[ mm ] - ref.unit[ mm ] ) > worst )
+						{
+							worst = std::abs( r.unit[ mm ] - ref.unit[ mm ] );
+							at = mm;
+						}
+					std::printf( " unit %.2e at moment %zu (set %zu, entry %zu of %zu)", worst/big, at, at/count,
+					             at % count, count );
+				}
 				std::printf( "\n" );
 			}
 			std::fflush( stdout );
 			if ( std::getenv( "MEQ_PROBE_ONCE" ) ) // PROBE
+			{
 				unsetenv( "MEQ_PROBE_MOMENT_RULES" );
+				unsetenv( "MEQ_PROBE_PARTS" );
+			}
 		}
 		step.rowsOfMoments = e.dMoments;
 		step.fullMatrix = e.dUnknowns;

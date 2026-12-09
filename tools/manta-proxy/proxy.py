@@ -13,7 +13,9 @@ The sequence:
      tenth-amplitude sine or cosine), as the warm coupled path moves;
   3. COLD-PATH STEP: one Solve warm from the last at 0.1 % further, a
      pseudo-transient step at MaNTA's dt cap.
-ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration;
+ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration (and
+ACCURACY_EXTRA, "Key = value;...", further [accuracy] keys beside it;
+OUTPUT_EXTRA the same for [output]);
 PROXY_CELLS MaNTA's cells (24 by default, 25 faces); PROXY_WARM how many
 warm Solves (10 by default; fewer drops the cold-path step).
 Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
@@ -55,7 +57,8 @@ WARM = int(os.environ.get("PROXY_WARM", "10"))
 size = os.environ.get("PLASMA_SIZE")
 target = os.environ.get("ACCURACY_TARGET")
 config = FIXTURES / "mirror-manta-gf1.toml"
-if size or target:
+output_extra = os.environ.get("OUTPUT_EXTRA")
+if size or target or output_extra:
     text = config.read_text()
     if size:
         assert text.count("PlasmaSize = 0.05") == 1
@@ -63,6 +66,14 @@ if size or target:
     if target:
         assert "[accuracy]" not in text
         text += f"\n[accuracy]\nTarget = {float(target)}\n"
+        # ACCURACY_EXTRA: further [accuracy] keys, ";"-separated, beside it.
+        for key in filter(None, os.environ.get("ACCURACY_EXTRA", "").split(";")):
+            text += key.strip() + "\n"
+    if output_extra:
+        # OUTPUT_EXTRA: "Key = value;...", keys added at the top of [output].
+        assert text.count("\n[output]\n") == 1
+        text = text.replace("\n[output]\n", "\n[output]\n" + "".join(k.strip() + "\n" for k in output_extra.split(";")
+                                                                  if k.strip()))
     text = text.replace('"../../tools/', f'"{FIXTURES}/../../tools/')
     config = work / "gf1.toml"
     config.write_text(text)
@@ -146,7 +157,18 @@ def solve(label, s, warm):
     for name in coupling.ions:
         delivered[f"{label}/asked/{name}"] = coupling.moments(contents[name], points, weights)
     numpy.savez(work / "delivered.npz", **delivered)
+    # The first Solve's continuation counts every stage it converged
+    # (continue_to()'s stages); the snapshot's count is the last stage's
+    # alone. A refused stage's steps are not reported, and not counted.
+    if label == "first":
+        n = sum(steps for _, steps in coupling.stages if isinstance(steps, int))
+        # The band's counts the session froze at its first state.
+        decided = snap.decisions()
+        print(f"PROXY band nodes: {decided['band_psi_nodes']} in psi, {decided['band_sigma_nodes']} in sigma, "
+              f"{decided['band_sigma_domains']} sigma domains; {decided['nodes']} nodes a line", flush=True)
+    record[-1]["newton"] = n
     print(f"PROXY {label} s = {s:.4f}: {wall:.1f} s, {n} Newton steps"
+          + (" in the stages that converged" if label == "first" else "")
           + (f", {wall / n:.2f} s a step" if n else "") + (f"; stages {coupling.stages}" if label == "first" else ""),
           flush=True)
     return answer
@@ -166,6 +188,8 @@ if WARM >= 10:
     answer = solve("cold-path step", 0.101, answer)
 (work / "proxy.json").write_text(json.dumps(record, indent=1))
 warm = [r for r in record if r["label"].startswith("warm")]
+if not warm:
+    sys.exit(0)
 print(f"PROXY warm: {sum(r['wall'] for r in warm):.1f} s over {len(warm)} Solves, "
       f"{sum(r['newton'] for r in warm)} Newton steps, "
       f"{sum(r['wall'] for r in warm) / max(1, sum(r['newton'] for r in warm)):.2f} s a step", flush=True)

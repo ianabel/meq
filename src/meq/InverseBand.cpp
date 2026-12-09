@@ -1,6 +1,8 @@
 #include "InverseBand.hpp"
 
 #include <algorithm>
+#include <cstdlib> // PROBE
+#include <cstdio> // PROBE
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -1750,6 +1752,13 @@ namespace meq
 				break;
 			}
 			rung = next;
+		}
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the ladder's rungs
+		{
+			for ( InverseBandRung const &r : ladder )
+				std::printf( "PROBE band rung psi %zu sigma %zu: psiTail %.3e sigmaTail %.3e gap %.3e (tolerance %.3e)\n",
+				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, tolerance );
+			std::fflush( stdout );
 		}
 		solution.rungs = std::move( ladder );
 		solution.timings = spent;

@@ -10472,6 +10472,28 @@ namespace meq
 				/// R5 tolerance (0: none).
 				int interfaceOrder = 0;
 				double interfaceTolerance = 0.0;
+				/**
+				 * BISECTION ACROSS THE LEVEL LINES: a part holding more knots
+				 * than knotsPerPart is halved through the midpoint of its edge
+				 * with the greatest change in Psi, not split four ways, so
+				 * that the parts follow the knots across the element and not
+				 * along it: about one part a knot, not the knots squared.
+				 */
+				bool bisect = false;
+				/**
+				 * STRIPS BETWEEN THE KNOTS: a part holding more knots than
+				 * knotsPerPart is cut, by lines of its corners' linear
+				 * interpolant of Psi placed midway between consecutive knots,
+				 * into strips that each hold one knot where Psi is nearly
+				 * linear on it: one unit an ( element, knot ). The strips'
+				 * edges lie between the knots, where the integrand is smooth,
+				 * and each strip's knot is placed by the cut rule, as a cut
+				 * leaf's is; a strip still holding two goes on as the rule
+				 * says (bisect or split), or is cut in strips again, by its
+				 * own corners' interpolant, while its depth is below strips.
+				 * Zero: no strips; 1: the element alone.
+				 */
+				int strips = 0;
 			};
 
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
