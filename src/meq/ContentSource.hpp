@@ -143,6 +143,31 @@ namespace meq
 			              std::vector<double> &value, std::vector<double> &slope,
 			              std::vector<double> *curvature = nullptr ) const;
 
+			/**
+			 * ONE PIECE EXTENDED: the Hermite cubic every l_k is on the knot
+			 * interval @a piece in Psi (0 the interval from Psi = 0, the outer
+			 * label, up; bandIntervals()' order), read at @a psiNormalised
+			 * wherever that lies, value and Psi-slope appended after clearing
+			 * for each k with a share on that piece. A piece below 0 or past
+			 * the last interval is zero: nothing lies beyond the band. On its
+			 * own interval it is basisAt()'s value and slope.
+			 */
+			void pieceAt( double psiNormalised, int piece, std::vector<std::size_t> &index,
+			              std::vector<double> &value, std::vector<double> &slope ) const;
+
+			/**
+			 * THE JUMP AT A KNOT: the piece above Psi-knot @a knot less the
+			 * piece below it, both extended (pieceAt()), at @a psiNormalised.
+			 * Every l_k is C^1, so at an inner knot the jump and its slope
+			 * vanish; at an end knot it is the edge piece itself, the band's
+			 * edge, which the moments' q ~ Psi^2 ( 1 - Psi )^2 carries.
+			 */
+			void jumpAt( double psiNormalised, int knot, std::vector<std::size_t> &index,
+			             std::vector<double> &value, std::vector<double> &slope ) const;
+
+			/// The knots in Psi, ascending: knot j is psi_N's knot n - 1 - j.
+			std::vector<double> knotsPsi() const;
+
 			/// Sum_k @a entries_k l_k: a BandSplineProfile in Psi on [ 0, 1 ].
 			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries ) const;
 
@@ -285,6 +310,26 @@ namespace meq
 			/// only where the point meets its support.
 			void momentWeightsAt( double psiNormalised, std::vector<std::size_t> &index, std::vector<double> &value,
 			                      std::vector<double> &slope ) const;
+
+			/**
+			 * WHICH POLYNOMIAL A MOMENT POINT READS (GradShafranovSolver::
+			 * momentPoints()' element-and-crossing form): q f_m itself (both
+			 * -1), q times the fit's piece @a extended read past its interval
+			 * (ContentBasis::pieceAt()), or q times the jump at the fit's
+			 * Psi-knot @a jump (ContentBasis::jumpAt()), negated with
+			 * @a negate.
+			 */
+			struct Piece
+			{
+				int extended = -1;
+				int jump = -1;
+				bool negate = false;
+			};
+			/// momentWeightsAt() on @a piece's polynomial.
+			void momentWeightsAt( double psiNormalised, Piece piece, std::vector<std::size_t> &index,
+			                      std::vector<double> &value, std::vector<double> &slope ) const;
+			/// The same into the two arrays of momentCount().
+			void momentWeightsAt( double psiNormalised, Piece piece, double *value, double *slope ) const;
 
 			/**
 			 * MaNTA's MOMENTS: @a contents, one an ion in ions()' order, and the

@@ -22,6 +22,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio> // PROBE
+#include <cstring> // PROBE
+#include <cstdint> // PROBE
 #include <cstdlib> // PROBE
 #include <sstream> // PROBE
 #include <exception>
@@ -426,7 +428,17 @@ namespace meq
 	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 	                                        MomentMotion *motion, MomentRule const *rule ) const
 	{
-		MomentRule const choice = rule ? *rule : MomentRule{};
+		MomentRule choice = rule ? *rule : MomentRule{};
+		// PROBE: MEQ_PROBE_DEFAULT_RULE, the probe's syntax, replaces the
+		// shipped rule where none is given.
+		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given && !rule ) // PROBE
+		{
+			int cutFlag = 1, jumpFlag = 0;
+			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf", &choice.order, &choice.knotsPerPart, &cutFlag,
+			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance );
+			choice.cut = cutFlag != 0;
+			choice.jumps = jumpFlag != 0;
+		}
 		countedHostRead( state, __LINE__ );
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
@@ -457,9 +469,11 @@ namespace meq
 		auto cutRuleFor = [ & ]( int levelDegree )
 		{
 			CutRuleOptions<double> options = CutRuleOptions<double>::defaults();
-			options.interfaceOrder = 1;
-			options.gaussPoints = cutGaussPoints( baseOrder( levelDegree ), 1 );
-			options.interfaceTolerance = std::numeric_limits<double>::infinity();
+			int const m = choice.jumps && choice.interfaceOrder > 0 ? choice.interfaceOrder : 1;
+			options.interfaceOrder = m;
+			options.gaussPoints = cutGaussPoints( baseOrder( levelDegree ), m );
+			options.interfaceTolerance = choice.jumps && choice.interfaceTolerance > 0.0
+			                             ? choice.interfaceTolerance : std::numeric_limits<double>::infinity();
 			return CutRule<double>( levelDegree, options );
 		};
 		CutRule<double> const triangleCut = cutRuleFor( degree );
@@ -537,25 +551,28 @@ namespace meq
 					tr.Transform( ip, point );
 					return shape*elfun + conductorPsi( point( 0 ), point( 1 ) );
 				};
-				auto add = [ & ]( double x, double y, double weight )
+				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
 					double const psi = psiAt( x, y );
-					points.push_back( { e, point( 0 ), point( 1 ), psi, weight*tr.Weight(), x, y } );
+					points.push_back( { e, point( 0 ), point( 1 ), psi, weight*tr.Weight(), x, y, piece } );
 				};
 				thread_local std::vector<mfem::IntegrationPoint> rule;
-				auto addWhole = [ & ]( RulePart const &part )
+				auto addWhole = [ & ]( RulePart const &part, ContentSystem::Piece piece )
 				{
 					rule.clear();
 					mappedRule( base, part.a, part.b, part.c, rule );
 					for ( mfem::IntegrationPoint const &ip : rule )
-						add( ip.x, ip.y, ip.weight );
+						add( ip.x, ip.y, ip.weight, piece );
 				};
 				// THE CUT PART'S MOTION (above): each moment's share of the
 				// part's points, sum_q d( w I )/dc_k, then through B^-1 and the
 				// lattice's shape values to the element's dofs, and through
 				// dc_k/d psi_knot = -1 to the labels.
+				// Both sides on f itself, or with @a only one side on @a piece.
+				enum class Sides { both, inside, outside };
 				auto addMotion = [ & ]( RulePart const &part, double knot, CutQuadrature<double> const &cutPoints,
-				                        std::vector<double> const &lattice, std::vector<double> const &inverse )
+				                        std::vector<double> const &lattice, std::vector<double> const &inverse,
+				                        Sides only, ContentSystem::Piece piece )
 				{
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
 					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
@@ -597,7 +614,7 @@ namespace meq
 								psiX += dshape( j, 0 )*elfun( j );
 								psiY += dshape( j, 1 )*elfun( j );
 							}
-							motion->integrand( radius, z, psi, terms );
+							motion->integrand( radius, z, psi, piece, terms );
 							if ( terms.empty() )
 								continue;
 							mfem::DenseMatrix const &jacobian = tr.Jacobian();
@@ -648,8 +665,10 @@ namespace meq
 							}
 						}
 					};
-					side( cutPoints.inside, cutPoints.insideMotion );
-					side( cutPoints.outside, cutPoints.outsideMotion );
+					if ( only != Sides::outside )
+						side( cutPoints.inside, cutPoints.insideMotion );
+					if ( only != Sides::inside )
+						side( cutPoints.outside, cutPoints.outsideMotion );
 					thread_local std::vector<double> perValue;
 					perValue.resize( count );
 					std::vector<LabelPart> &labelsHere = labelParts[ static_cast<std::size_t>( e ) ];
@@ -678,8 +697,10 @@ namespace meq
 						labelsHere.push_back( { touched[ s ], -sum*knot, -sum*( 1.0 - knot ) } );
 					}
 				};
-				// The cut rule's on the level set Psi_h - knot, mapped.
-				auto addCut = [ & ]( RulePart const &part, double knot )
+				// The cut rule's on the level set Psi_h - knot, mapped: both
+				// sides on f, or one side on @a piece.
+				auto addCut = [ & ]( RulePart const &part, double knot, Sides only = Sides::both,
+				                     ContentSystem::Piece piece = {} )
 				{
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
 					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
@@ -710,11 +731,14 @@ namespace meq
 					cut.bernsteinFromLattice( values.data(), coefficients.data() );
 					thread_local CutQuadrature<double> cutPoints;
 					cut.build( coefficients.data(), cutPoints, motion != nullptr );
-					for ( auto const *side : { &cutPoints.inside, &cutPoints.outside } )
-						for ( auto const &p : *side )
-							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area );
+					if ( only != Sides::outside )
+						for ( auto const &p : cutPoints.inside )
+							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
+					if ( only != Sides::inside )
+						for ( auto const &p : cutPoints.outside )
+							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
 					if ( motion && cutPoints.motionCount > 0 )
-						addMotion( part, knot, cutPoints, lattice, inverse );
+						addMotion( part, knot, cutPoints, lattice, inverse, only, piece );
 				};
 				thread_local std::vector<RulePart> pending, children;
 				pending.clear();
@@ -746,6 +770,41 @@ namespace meq
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
+					long const firstKnot = static_cast<long>( first - knots.begin() );
+					long const lastKnot = static_cast<long>( knots.size() ) - 1;
+					// A part across both labels has no zero piece to start from.
+					bool const bothLabels = crossing > 0 && firstKnot == 0 && firstKnot + crossing - 1 == lastKnot;
+					if ( choice.jumps && ( crossing <= choice.knotsPerPart || part.depth >= deepest ) && !bothLabels )
+					{
+						/*
+						 * THE ELEMENT-AND-CROSSING FORM (MomentRule::jumps):
+						 * f = P_s + sum over the knots i the part holds of
+						 * H( Psi - y_i ) D_i above s, or H( y_i - Psi ) ( -D_i )
+						 * at and below it, D_i = P_i - P_i-1 the jump at knot i
+						 * (ContentBasis::jumpAt()). s is the piece the part's
+						 * least Psi lies in, or, where the part holds a label,
+						 * the zero piece past it, so that every term's support
+						 * lies inside the band. The cut rule's inside is where
+						 * psi_h - psi_knot > 0, Psi > y_i where the span is
+						 * positive.
+						 */
+						long reference = firstKnot - 1;
+						if ( crossing > 0 && firstKnot == 0 )
+							reference = -1;
+						else if ( crossing > 0 && firstKnot + crossing - 1 == lastKnot )
+							reference = lastKnot;
+						if ( reference >= 0 && reference < lastKnot )
+							addWhole( part, { static_cast<int>( reference ), -1, false } );
+						bool const insideIsAbove = labels.span() > 0.0;
+						for ( long i = firstKnot; i < firstKnot + crossing; ++i )
+						{
+							bool const above = i > reference;
+							Sides const sides = above == insideIsAbove ? Sides::inside : Sides::outside;
+							addCut( part, knots[ static_cast<std::size_t>( i ) ], sides,
+							        { -1, static_cast<int>( i ), !above } );
+						}
+						continue;
+					}
 					if ( crossing > choice.knotsPerPart && part.depth < deepest )
 					{
 						children.clear();
@@ -763,7 +822,7 @@ namespace meq
 					else if ( crossing == 1 && choice.cut )
 						addCut( part, *first );
 					else
-						addWhole( part );
+						addWhole( part, {} );
 				}
 			}
 			catch ( ... )
@@ -835,7 +894,7 @@ namespace meq
 			double const x = labels.normalised( p.psi );
 			if ( !unit )
 				content->read( p.radius, x, reading );
-			system.momentWeightsAt( x, index, value, slope );
+			system.momentWeightsAt( x, p.piece, index, value, slope );
 			double const r2 = p.radius*p.radius;
 			for ( std::size_t t = 0; t < species; ++t )
 			{
@@ -1082,6 +1141,7 @@ namespace meq
 		// share there: I = 2 pi R e^A q f_m, R^2 more for nu, per unit of the
 		// point's weight, and its partials at fixed psi and at fixed R.
 		auto integrand = [ content, labels, &system, count, species ]( double radius, double z, double psi,
+		                                                              ContentSystem::Piece piece,
 		                                                              std::vector<MomentTerm> &terms )
 		{
 			terms.clear();
@@ -1092,7 +1152,7 @@ namespace meq
 			thread_local std::vector<double> value, slope;
 			ContentSource::PointReading reading;
 			content->read( radius, x, reading );
-			system.momentWeightsAt( x, index, value, slope );
+			system.momentWeightsAt( x, piece, index, value, slope );
 			double const r2 = radius*radius;
 			for ( std::size_t t = 0; t < species; ++t )
 			{
@@ -1183,7 +1243,7 @@ namespace meq
 					for ( std::size_t i = run.first; i < run.second; ++i )
 					{
 						PlasmaPoint const &pt = points[ i ];
-						integrand( pt.radius, pt.z, pt.psi, terms );
+						integrand( pt.radius, pt.z, pt.psi, pt.piece, terms );
 						if ( terms.empty() )
 							continue;
 						mfem::IntegrationPoint ip;
@@ -1241,7 +1301,7 @@ namespace meq
 			if ( knots > 0 )
 				gaugeBasis->basis( x, spline.data(), nullptr, nullptr );
 			content->read( p.radius, x, reading );
-			system.momentWeightsAt( x, index, value, slope );
+			system.momentWeightsAt( x, p.piece, index, value, slope );
 			system.basis().basisAt( x, nIndex, nValue, nSlope );
 			double const r2 = p.radius*p.radius;
 			for ( std::size_t t = 0; t < species; ++t )
@@ -1330,7 +1390,7 @@ namespace meq
 					ContentSource::PointReading reading;
 					double const x = labels.normalised( pt.psi );
 					content->read( pt.radius, x, reading );
-					system.momentWeightsAt( x, index, value, slope );
+					system.momentWeightsAt( x, pt.piece, index, value, slope );
 					for ( std::size_t t = 0; t < species; ++t )
 					{
 						double const w = pt.weight*twoPi*pt.radius*std::exp( reading.a[ t ] );
@@ -1363,9 +1423,11 @@ namespace meq
 			while ( std::getline( list, item, ',' ) )
 			{
 				MomentRule rule;
-				int cutFlag = 1;
-				std::sscanf( item.c_str(), "%d:%d:%d:%d", &rule.order, &rule.knotsPerPart, &cutFlag, &rule.cutDepth );
+				int cutFlag = 1, jumpFlag = 0;
+				std::sscanf( item.c_str(), "%d:%d:%d:%d:%d:%d:%lf", &rule.order, &rule.knotsPerPart, &cutFlag,
+				             &rule.cutDepth, &jumpFlag, &rule.interfaceOrder, &rule.interfaceTolerance );
 				rule.cut = cutFlag != 0;
+				rule.jumps = jumpFlag != 0;
 				std::vector<mfem::Vector> rows;
 				fill( rows, moments );
 				std::vector<PlasmaPoint> variantPoints;
@@ -1412,7 +1474,18 @@ namespace meq
 			Reading const &ref = readings.front();
 			for ( Reading const &r : readings )
 			{
-				std::printf( "PROBE rule %s: %zu points, %.2f s;", r.name.c_str(), r.points, r.seconds );
+				// The rows' and d/dx's bits, hashed: the same at every thread
+				// count. // PROBE
+				std::uint64_t hash = 1469598103934665603ull;
+				for ( std::vector<double> const *v : { &r.residual, &r.along, &r.labels } )
+					for ( double x : *v )
+					{
+						std::uint64_t bits;
+						std::memcpy( &bits, &x, sizeof bits );
+						hash = ( hash ^ bits )*1099511628211ull;
+					}
+				std::printf( "PROBE rule %s: %zu points, %.2f s, bits %016llx;", r.name.c_str(), r.points, r.seconds,
+				             static_cast<unsigned long long>( hash ) );
 				for ( std::size_t b = 0; b < system.blocks(); ++b )
 				{
 					double big[ 4 ] = {}, moved[ 4 ] = {};
@@ -1428,12 +1501,19 @@ namespace meq
 						big[ 3 ] = std::max( big[ 3 ], std::abs( ref.labels[ k + at ] ) );
 						moved[ 3 ] = std::max( moved[ 3 ], std::abs( r.labels[ k + at ] - ref.labels[ k + at ] ) );
 					}
-					std::printf( " b%zu %.2e %.2e %.2e %.2e;", b, moved[ 0 ]/big[ 0 ], moved[ 1 ]/big[ 1 ],
-					             moved[ 2 ]/big[ 2 ], moved[ 3 ]/big[ 3 ] );
+					// The label rows: the value functions of psi_N's first and
+					// last knots. // PROBE
+					std::size_t const inner = b*blockSize, outer = b*blockSize + blockSize - 2;
+					std::printf( " b%zu %.2e %.2e %.2e %.2e [in %.2e out %.2e];", b, moved[ 0 ]/big[ 0 ],
+					             moved[ 1 ]/big[ 1 ], moved[ 2 ]/big[ 2 ], moved[ 3 ]/big[ 3 ],
+					             std::abs( r.residual[ inner ] - ref.residual[ inner ] )/big[ 0 ],
+					             std::abs( r.residual[ outer ] - ref.residual[ outer ] )/big[ 0 ] );
 				}
 				std::printf( "\n" );
 			}
 			std::fflush( stdout );
+			if ( std::getenv( "MEQ_PROBE_ONCE" ) ) // PROBE
+				unsetenv( "MEQ_PROBE_MOMENT_RULES" );
 		}
 		step.rowsOfMoments = e.dMoments;
 		step.fullMatrix = e.dUnknowns;
@@ -1719,7 +1799,7 @@ namespace meq
 					for ( std::size_t w = 0; w < weights.size(); ++w )
 						dT[ r ] += weights[ w ].value*direction.tableDirection[ offsets[ tb ] + weights[ w ].entry ];
 				}
-			system.momentWeightsAt( x, value.data(), slope.data() );
+			system.momentWeightsAt( x, p.piece, value.data(), slope.data() );
 			double const r2 = p.radius*p.radius;
 			for ( std::size_t t = 0; t < system.speciesCount(); ++t )
 			{

@@ -238,6 +238,119 @@ BOOST_AUTO_TEST_CASE( theBasisIsHermiteOnTheWholeBand )
 }
 
 /*
+ * ONE PIECE EXTENDED, AND THE JUMP AT A KNOT (the moments' element-and-
+ * crossing form, GradShafranovSolver::momentPoints()). On its own interval a
+ * piece is basisAt() itself, value and Psi-slope; read past it, it is the
+ * same cubic, so four of its values at Chebyshev points inside the interval
+ * extrapolate to it; the jump at an inner knot is the piece above less the
+ * piece below, and with its slope vanishes at the knot (the basis is C^1),
+ * and the jump at either end is the one piece there, the band's edge, with
+ * nothing past it; a piece off the band reads nothing. Uneven knots, so a wrong width or a reversed knot
+ * shows.
+ */
+BOOST_AUTO_TEST_CASE( aPieceReadPastItsIntervalIsItsCubic )
+{
+	std::vector<double> const knots{ 0.0, 0.2, 0.37, 0.55, 0.71, 1.0 };
+	meq::ContentBasis const basis( knots );
+	std::vector<double> const y = basis.knotsPsi();
+	BOOST_TEST( y.size() == knots.size() );
+	for ( std::size_t j = 0; j < y.size(); ++j )
+		BOOST_TEST( std::abs( y[ j ] - ( 1.0 - knots[ knots.size() - 1 - j ] ) ) <= 1.0e-15 );
+	std::size_t const size = basis.size();
+	std::vector<std::size_t> index;
+	std::vector<double> value, slope;
+	auto dense = [ & ]( auto const &read, double x, std::vector<double> &v, std::vector<double> &d )
+	{
+		read( x, index, value, slope );
+		v.assign( size, 0.0 );
+		d.assign( size, 0.0 );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			v[ index[ a ] ] += value[ a ];
+			d[ index[ a ] ] += slope[ a ];
+		}
+	};
+	std::vector<double> v, d, w, e;
+	auto const shipped = [ & ]( double x, auto &i, auto &a, auto &b ) { basis.basisAt( x, i, a, b ); };
+	for ( int piece = 0; piece + 1 < static_cast<int>( y.size() ); ++piece )
+	{
+		auto const extended = [ & ]( double x, auto &i, auto &a, auto &b ) { basis.pieceAt( x, piece, i, a, b ); };
+		double const low = y[ static_cast<std::size_t>( piece ) ], high = y[ static_cast<std::size_t>( piece ) + 1 ];
+		// On the interval, basisAt()'s.
+		for ( double t : { 0.0, 0.13, 0.5, 0.91, 1.0 } )
+		{
+			double const x = low + t*( high - low );
+			dense( shipped, x, v, d );
+			dense( extended, x, w, e );
+			for ( std::size_t k = 0; k < size; ++k )
+			{
+				BOOST_TEST( std::abs( w[ k ] - v[ k ] ) <= 1.0e-13 );
+				BOOST_TEST( std::abs( e[ k ] - d[ k ] )*( high - low ) <= 1.0e-12 );
+			}
+		}
+		// Past it, the Lagrange cubic through four of its own values.
+		double nodes[ 4 ];
+		std::vector<double> at[ 4 ];
+		for ( int c = 0; c < 4; ++c )
+		{
+			nodes[ c ] = 0.5*( low + high ) + 0.5*( high - low )*std::cos( ( 2*c + 1 )*M_PI/8.0 );
+			std::vector<double> unused;
+			dense( shipped, nodes[ c ], at[ c ], unused );
+		}
+		for ( double x : { -0.3, 0.05, 0.6, 1.4 } )
+		{
+			dense( extended, x, w, e );
+			for ( std::size_t k = 0; k < size; ++k )
+			{
+				double lagrange = 0.0;
+				for ( int c = 0; c < 4; ++c )
+				{
+					double l = 1.0;
+					for ( int o = 0; o < 4; ++o )
+						if ( o != c )
+							l *= ( x - nodes[ o ] )/( nodes[ c ] - nodes[ o ] );
+					lagrange += l*at[ c ][ k ];
+				}
+				BOOST_TEST( std::abs( w[ k ] - lagrange ) <= 1.0e-9*( 1.0 + std::abs( lagrange ) ) );
+			}
+		}
+	}
+	// Off the band, nothing.
+	basis.pieceAt( 0.3, -1, index, value, slope );
+	BOOST_TEST( index.empty() );
+	basis.pieceAt( 0.3, static_cast<int>( y.size() ) - 1, index, value, slope );
+	BOOST_TEST( index.empty() );
+	// The jumps: zero with their slopes at the knot; past it on either side,
+	// the piece above less the piece below.
+	for ( int knot = 0; knot < static_cast<int>( y.size() ); ++knot )
+	{
+		auto const jump = [ & ]( double x, auto &i, auto &a, auto &b ) { basis.jumpAt( x, knot, i, a, b ); };
+		auto const above = [ & ]( double x, auto &i, auto &a, auto &b ) { basis.pieceAt( x, knot, i, a, b ); };
+		auto const below = [ & ]( double x, auto &i, auto &a, auto &b ) { basis.pieceAt( x, knot - 1, i, a, b ); };
+		// At an inner knot; at an end the band's edge, which q's double
+		// zero carries in the moments.
+		if ( knot > 0 && knot + 1 < static_cast<int>( y.size() ) )
+		{
+			dense( jump, y[ static_cast<std::size_t>( knot ) ], w, e );
+			for ( std::size_t k = 0; k < size; ++k )
+			{
+				BOOST_TEST( std::abs( w[ k ] ) <= 1.0e-13 );
+				BOOST_TEST( std::abs( e[ k ] ) <= 1.0e-11 );
+			}
+		}
+		for ( double x : { 0.1, 0.45, 0.8 } )
+		{
+			std::vector<double> va, da, vb, db;
+			dense( jump, x, w, e );
+			dense( above, x, va, da );
+			dense( below, x, vb, db );
+			for ( std::size_t k = 0; k < size; ++k )
+				BOOST_TEST( std::abs( w[ k ] - ( va[ k ] - vb[ k ] ) ) <= 1.0e-13 );
+		}
+	}
+}
+
+/*
  * A DENSITY IS NEVER NEGATIVE OR ZERO ON THE BAND (MIRROR-BAND-PLAN.md MB-0):
  * ContentSystem::requirePositiveDensities() refuses a state whose ion
  * density's Hermite cubic reaches zero anywhere on [ 0, 1 ], naming the

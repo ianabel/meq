@@ -13,10 +13,13 @@ The sequence:
      tenth-amplitude sine or cosine), as the warm coupled path moves;
   3. COLD-PATH STEP: one Solve warm from the last at 0.1 % further, a
      pseudo-transient step at MaNTA's dt cap.
-ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration.
+ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration;
+PROXY_CELLS MaNTA's cells (24 by default, 25 faces); PROXY_WARM how many
+warm Solves (10 by default; fewer drops the cold-path step).
 Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
 it delivers (delivered.npz: the slots and the delivered contents, angular
-momentum and temperatures, by Solve; compare.py differences two runs), and
+momentum and temperatures, by Solve, the lines' x and the content moments
+asked for; compare.py differences two runs), and
 the session's profile (Session.write(), the last resolve's legs) after the
 first Solve, after the first warm one and at the end.
 
@@ -47,7 +50,8 @@ import meqpaths  # noqa: E402
 
 work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else meqpaths.runs("manta-proxy")).resolve()
 work.mkdir(parents=True, exist_ok=True)
-CELLS, K = 24, 3
+CELLS, K = int(os.environ.get("PROXY_CELLS", "24")), 3
+WARM = int(os.environ.get("PROXY_WARM", "10"))
 size = os.environ.get("PLASMA_SIZE")
 target = os.environ.get("ACCURACY_TARGET")
 config = FIXTURES / "mirror-manta-gf1.toml"
@@ -134,6 +138,13 @@ def solve(label, s, warm):
     for name, values in snap.delivered_temperatures.items():
         delivered[f"{label}/temperature/{name}"] = numpy.asarray(values)
     delivered[f"{label}/angular_momentum"] = numpy.asarray(snap.delivered_angular_momentum)
+    # The lines' x and the moments asked for, so that the delivered contents
+    # can be read as rows (MaNTA's int l_j N dx) beside them.
+    delivered["lines_x"] = numpy.asarray(coupling.lines_x)
+    delivered["knots"] = numpy.asarray(coupling.knots)
+    contents = coupling.contents_at(numpy.asarray(at(s)["Variable"], dtype=float))
+    for name in coupling.ions:
+        delivered[f"{label}/asked/{name}"] = coupling.moments(contents[name], points, weights)
     numpy.savez(work / "delivered.npz", **delivered)
     print(f"PROXY {label} s = {s:.4f}: {wall:.1f} s, {n} Newton steps"
           + (f", {wall / n:.2f} s a step" if n else "") + (f"; stages {coupling.stages}" if label == "first" else ""),
@@ -146,12 +157,13 @@ answer = solve("first", 0.0, None)
 # warm one's below, the cold-path step's at the end.
 print("PROXY profile after the first Solve", flush=True)
 coupling.session.write()
-for j in range(1, 11):
+for j in range(1, WARM + 1):
     answer = solve(f"warm {j}", 0.01 * j, answer)
     if j == 1:
         print("PROXY profile after warm 1", flush=True)
         coupling.session.write()
-answer = solve("cold-path step", 0.101, answer)
+if WARM >= 10:
+    answer = solve("cold-path step", 0.101, answer)
 (work / "proxy.json").write_text(json.dumps(record, indent=1))
 warm = [r for r in record if r["label"].startswith("warm")]
 print(f"PROXY warm: {sum(r['wall'] for r in warm):.1f} s over {len(warm)} Solves, "

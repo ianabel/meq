@@ -10408,6 +10408,8 @@ namespace meq
 				double weight = 0.0;
 				double xi = 0.0;
 				double eta = 0.0;
+				/// The polynomial in Psi it reads (ContentSystem::Piece).
+				ContentSystem::Piece piece;
 			};
 
 			/// One moment's integrand at a point, per unit of the point's
@@ -10426,14 +10428,14 @@ namespace meq
 			 * part and with the knot's flux, and the moments' exact Jacobian
 			 * carries that motion (meq::CutQuadrature's motion records).
 			 * @a integrand appends, after clearing, the moments with a share at
-			 * ( R, z, psi ), gated; their derivatives in the state are added
+			 * ( R, z, psi ) on the point's piece (PlasmaPoint::piece), gated; their derivatives in the state are added
 			 * into @a rows (one a moment, the state's size) at potentialStart +
 			 * the element's dofs, and in the labels into @a axis and
 			 * @a boundary (moments long, summed in element order).
 			 */
 			struct MomentMotion
 			{
-				std::function<void( double, double, double, std::vector<MomentTerm> & )> integrand;
+				std::function<void( double, double, double, ContentSystem::Piece, std::vector<MomentTerm> & )> integrand;
 				std::vector<mfem::real_t *> rows;
 				int potentialStart = 0;
 				std::vector<double> axis;
@@ -10456,6 +10458,20 @@ namespace meq
 				int knotsPerPart = 1;
 				bool cut = true;
 				int cutDepth = 0;
+				/**
+				 * THE ELEMENT-AND-CROSSING FORM: a part holding up to
+				 * knotsPerPart knots is read as one piece of the fit,
+				 * extended over the whole part on the base rule, plus, for
+				 * each knot it holds, the jump there, extended, on the cut
+				 * rule's one side of that knot's level set: f = P_s + sum_i
+				 * H( +-( Psi - y_i ) ) ( +-D_i ). Work is one base rule a part
+				 * and one cut side a crossing.
+				 */
+				bool jumps = false;
+				/// The jumps' cut rule's interface order (0: the chord) and
+				/// R5 tolerance (0: none).
+				int interfaceOrder = 0;
+				double interfaceTolerance = 0.0;
 			};
 
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,

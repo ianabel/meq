@@ -209,6 +209,73 @@ namespace meq
 		}
 	}
 
+	std::vector<double> ContentBasis::knotsPsi() const
+	{
+		std::vector<double> out( knotsPsiN.rbegin(), knotsPsiN.rend() );
+		for ( double &knot : out )
+			knot = 1.0 - knot;
+		// The ends exactly: knotsPsiN's are 0 and 1.
+		out.front() = 0.0;
+		out.back() = 1.0;
+		return out;
+	}
+
+	/*
+	 * THE HERMITE CUBIC ON ONE INTERVAL, in Psi: on [ y_s, y_s+1 ], width d,
+	 * t = ( Psi - y_s )/d, Psi-knot j's value function is h00 ( h01 at the
+	 * right end) and its Psi-slope function d h10 ( d h11 ), the standard
+	 * cubic Hermite functions, read at any t. Psi-knot j is psi_N's knot
+	 * n - 1 - j: its value function is basis entry 2( n - 1 - j ), and its
+	 * psi_N-slope function, basis entry 2( n - 1 - j ) + 1, is minus its
+	 * Psi-slope function (the constructor's entry map). ContentSourceTests
+	 * holds this to basisAt() on every interval.
+	 */
+	void ContentBasis::pieceAt( double psiNormalised, int piece, std::vector<std::size_t> &index,
+	                            std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		index.clear();
+		value.clear();
+		slope.clear();
+		std::size_t const n = knotsPsiN.size();
+		if ( piece < 0 || static_cast<std::size_t>( piece ) + 1 >= n )
+			return;
+		std::size_t const j = static_cast<std::size_t>( piece );
+		// Psi-knot j is psi_N-knot n - 1 - j.
+		double const low = 1.0 - knotsPsiN[ n - 1 - j ], high = 1.0 - knotsPsiN[ n - 2 - j ];
+		double const d = high - low;
+		double const t = ( psiNormalised - low )/d;
+		double const t2 = t*t, t3 = t2*t;
+		std::size_t const left = 2*( n - 1 - j ), right = 2*( n - 2 - j );
+		index.assign( { left, left + 1, right, right + 1 } );
+		value.assign( { 2.0*t3 - 3.0*t2 + 1.0, -d*( t3 - 2.0*t2 + t ), -2.0*t3 + 3.0*t2, -d*( t3 - t2 ) } );
+		slope.assign( { ( 6.0*t2 - 6.0*t )/d, -( 3.0*t2 - 4.0*t + 1.0 ), ( -6.0*t2 + 6.0*t )/d, -( 3.0*t2 - 2.0*t ) } );
+	}
+
+	void ContentBasis::jumpAt( double psiNormalised, int knot, std::vector<std::size_t> &index,
+	                           std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		pieceAt( psiNormalised, knot, index, value, slope );
+		thread_local std::vector<std::size_t> belowIndex;
+		thread_local std::vector<double> belowValue, belowSlope;
+		pieceAt( psiNormalised, knot - 1, belowIndex, belowValue, belowSlope );
+		for ( std::size_t b = 0; b < belowIndex.size(); ++b )
+		{
+			auto const at = std::find( index.begin(), index.end(), belowIndex[ b ] );
+			if ( at == index.end() )
+			{
+				index.push_back( belowIndex[ b ] );
+				value.push_back( -belowValue[ b ] );
+				slope.push_back( -belowSlope[ b ] );
+			}
+			else
+			{
+				std::size_t const a = static_cast<std::size_t>( at - index.begin() );
+				value[ a ] -= belowValue[ b ];
+				slope[ a ] -= belowSlope[ b ];
+			}
+		}
+	}
+
 	void ContentBasis::basisAt( double psiNormalised, std::vector<std::size_t> &index, std::vector<double> &value,
 	                            std::vector<double> &slope, std::vector<double> *curvature ) const
 	{
@@ -501,6 +568,44 @@ namespace meq
 			double const f = value[ a ], df = slope[ a ];
 			value[ a ] = q*f;
 			slope[ a ] = dq*f + q*df;
+		}
+	}
+
+	void ContentSystem::momentWeightsAt( double psiNormalised, Piece piece, std::vector<std::size_t> &index,
+	                                     std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		if ( piece.jump < 0 && piece.extended < 0 )
+		{
+			momentWeightsAt( psiNormalised, index, value, slope );
+			return;
+		}
+		double q, dq;
+		labelWeight( psiNormalised, q, dq );
+		if ( piece.jump >= 0 )
+			fitBasisValue.jumpAt( psiNormalised, piece.jump, index, value, slope );
+		else
+			fitBasisValue.pieceAt( psiNormalised, piece.extended, index, value, slope );
+		double const sign = piece.negate ? -1.0 : 1.0;
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			double const f = value[ a ], df = slope[ a ];
+			value[ a ] = sign*q*f;
+			slope[ a ] = sign*( dq*f + q*df );
+		}
+	}
+
+	void ContentSystem::momentWeightsAt( double psiNormalised, Piece piece, double *value, double *slope ) const
+	{
+		std::size_t const count = momentCount();
+		std::fill( value, value + count, 0.0 );
+		std::fill( slope, slope + count, 0.0 );
+		thread_local std::vector<std::size_t> index;
+		thread_local std::vector<double> f, df;
+		momentWeightsAt( psiNormalised, piece, index, f, df );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			value[ index[ a ] ] += f[ a ];
+			slope[ index[ a ] ] += df[ a ];
 		}
 	}
 
