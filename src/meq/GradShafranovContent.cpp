@@ -21,6 +21,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio> // PROBE
+#include <cstdlib> // PROBE
+#include <sstream> // PROBE
 #include <exception>
 #include <functional>
 #include <limits>
@@ -335,6 +338,7 @@ namespace meq
 		{
 			double a[ 2 ], b[ 2 ], c[ 2 ];
 			int depth;
+			int extra = 0; // PROBE
 		};
 
 		/// The reference triangle's @a base mapped onto the triangle @a a,
@@ -362,10 +366,10 @@ namespace meq
 			double const ab[ 2 ] = { 0.5*( part.a[ 0 ] + part.b[ 0 ] ), 0.5*( part.a[ 1 ] + part.b[ 1 ] ) };
 			double const bc[ 2 ] = { 0.5*( part.b[ 0 ] + part.c[ 0 ] ), 0.5*( part.b[ 1 ] + part.c[ 1 ] ) };
 			double const ca[ 2 ] = { 0.5*( part.c[ 0 ] + part.a[ 0 ] ), 0.5*( part.c[ 1 ] + part.a[ 1 ] ) };
-			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, d } );
-			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, d } );
-			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, d } );
-			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, d } );
+			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, dd, part.extra } );
+			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, dd, part.extra } );
+			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, dd, part.extra } );
+			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, dd, part.extra } );
 		}
 	}
 
@@ -420,8 +424,9 @@ namespace meq
 	 * in element order.
 	 */
 	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
-	                                        MomentMotion *motion ) const
+	                                        MomentMotion *motion, MomentRule const *rule ) const
 	{
+		MomentRule const choice = rule ? *rule : MomentRule{};
 		countedHostRead( state, __LINE__ );
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
@@ -443,7 +448,7 @@ namespace meq
 		// contentFitDegree + 4 in Psi, on such a triangle.
 		auto baseOrder = [ & ]( int levelDegree )
 		{
-			return contentMomentRuleOrder( levelDegree, contentFitDegree );
+			return choice.order > 0 ? choice.order : contentMomentRuleOrder( levelDegree, contentFitDegree );
 		};
 		// The cut parts' rule on a level set of that degree: the chord
 		// interface (m = 1, R5 off), its straight pieces at the base rule's
@@ -741,13 +746,21 @@ namespace meq
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
-					if ( crossing >= 2 && part.depth < deepest )
+					if ( crossing > choice.knotsPerPart && part.depth < deepest )
 					{
 						children.clear();
 						split( part, children );
 						pending.insert( pending.end(), children.begin(), children.end() );
 					}
-					else if ( crossing == 1 )
+					else if ( crossing >= 1 && part.extra < choice.cutDepth ) // PROBE
+					{
+						children.clear();
+						split( part, children );
+						for ( RulePart &child : children )
+							child.extra = part.extra + 1;
+						pending.insert( pending.end(), children.begin(), children.end() );
+					}
+					else if ( crossing == 1 && choice.cut )
 						addCut( part, *first );
 					else
 						addWhole( part );
@@ -1135,18 +1148,20 @@ namespace meq
 		// plasma element's: the cut parts' motion, then each point's
 		// w dI/dpsi on each shape at its reference coordinates.
 		int const potentialStart = blockOffsets[ 1 ];
-		for ( mfem::Vector &row : momentRows )
-			countedHostReadWrite( row, __LINE__ );
-		std::vector<mfem::real_t *> rowData;
-		for ( mfem::Vector &row : momentRows )
-			rowData.push_back( row.GetData() );
-		MomentMotion motion;
-		motion.integrand = integrand;
-		motion.rows = rowData;
-		motion.potentialStart = potentialStart;
-		std::vector<PlasmaPoint> points;
-		momentPoints( state, points, &motion );
+		// The rows on @a rule's points, into @a rows (zeroed, the state's
+		// size each), the points and the motion's label parts out.
+		auto assembleRows = [ & ]( MomentRule const *rule, std::vector<mfem::Vector> &rows,
+		                           std::vector<PlasmaPoint> &points, MomentMotion &motion )
 		{
+			for ( mfem::Vector &row : rows )
+				countedHostReadWrite( row, __LINE__ );
+			std::vector<mfem::real_t *> rowData;
+			for ( mfem::Vector &row : rows )
+				rowData.push_back( row.GetData() );
+			motion.integrand = integrand;
+			motion.rows = rowData;
+			motion.potentialStart = potentialStart;
+			momentPoints( state, points, &motion, rule );
 			// Threaded over the elements: each writes its own
 			// dofs of the discontinuous potential space, so no two write one
 			// entry, and each entry's sum runs in its element's point order.
@@ -1194,7 +1209,10 @@ namespace meq
 			}
 			if ( failure )
 				std::rethrow_exception( failure );
-		}
+		};
+		MomentMotion motion;
+		std::vector<PlasmaPoint> points;
+		assembleRows( nullptr, momentRows, points, motion );
 
 		lap( 2 );
 		// The moments' derivatives in the unknowns, the labels and the
@@ -1275,6 +1293,148 @@ namespace meq
 		ContentSystem::Evaluation e;
 		std::vector<double> const momentValues = contentMomentsOn( points, false );
 		system.evaluate( momentValues, contentEntries, e, true );
+		// PROBE: the moments' rule's variants against the shipped rule at this
+		// state, MEQ_PROBE_MOMENT_RULES = "order:knots,...": each block's rows
+		// moved, of its largest |b|, and the rows' state-derivative along the
+		// state moved, of its largest.
+		static int probeCalls = 0; // PROBE
+		int const probeCall = probeCalls++; // PROBE
+		char const *probeAt = std::getenv( "MEQ_PROBE_CALL" ); // PROBE
+		if ( std::getenv( "MEQ_PROBE_MOMENT_RULES" ) ) // PROBE
+			std::printf( "PROBE call %d\n", probeCall );
+		if ( char const *variants = std::getenv( "MEQ_PROBE_MOMENT_RULES" );
+		     variants && ( !probeAt || std::atoi( probeAt ) == probeCall ) ) // PROBE
+		{
+			auto dotsAlong = [ & ]( std::vector<mfem::Vector> const &rows )
+			{
+				std::vector<double> along( moments, 0.0 );
+				for ( std::size_t mm = 0; mm < moments; ++mm )
+					along[ mm ] = dot( rows[ mm ], state );
+				std::vector<double> out( k, 0.0 );
+				for ( std::size_t j = 0; j < k; ++j )
+					for ( std::size_t mm = 0; mm < moments; ++mm )
+						out[ j ] += e.dMoments[ j*moments + mm ]*along[ mm ];
+				return out;
+			};
+			// d row/d axis and d row/d boundary: the points' sums and the motion.
+			auto labelRows = [ & ]( std::vector<PlasmaPoint> const &pts, MomentMotion const &mo )
+			{
+				std::vector<double> ax( mo.axis.empty() ? std::vector<double>( moments, 0.0 ) : mo.axis );
+				std::vector<double> bd( mo.boundary.empty() ? std::vector<double>( moments, 0.0 ) : mo.boundary );
+				std::vector<double> value, slope;
+				std::vector<std::size_t> index;
+				for ( PlasmaPoint const &pt : pts )
+				{
+					if ( !content->insidePlasma( pt.radius, pt.z, pt.psi ) )
+						continue;
+					ContentSource::PointReading reading;
+					double const x = labels.normalised( pt.psi );
+					content->read( pt.radius, x, reading );
+					system.momentWeightsAt( x, index, value, slope );
+					for ( std::size_t t = 0; t < species; ++t )
+					{
+						double const w = pt.weight*twoPi*pt.radius*std::exp( reading.a[ t ] );
+						for ( std::size_t set = 2*t; set < 2*t + 2; ++set )
+						{
+							double const ws = set % 2 == 0 ? w : w*pt.radius*pt.radius;
+							for ( std::size_t i = 0; i < index.size(); ++i )
+							{
+								double const dX = ws*( slope[ i ] + value[ i ]*reading.dAdPsi[ t ] );
+								ax[ set*count + index[ i ] ] += dX*( -x/labels.span() );
+								bd[ set*count + index[ i ] ] += dX*( x - 1.0 )/labels.span();
+							}
+						}
+					}
+				}
+				std::vector<double> out( 2*k, 0.0 );
+				for ( std::size_t j = 0; j < k; ++j )
+					for ( std::size_t mm = 0; mm < moments; ++mm )
+					{
+						out[ j ] += e.dMoments[ j*moments + mm ]*ax[ mm ];
+						out[ k + j ] += e.dMoments[ j*moments + mm ]*bd[ mm ];
+					}
+				return out;
+			};
+			// Each variant's rows, d/dx and label rows; the first is the reference.
+			struct Reading { std::string name; std::size_t points; double seconds; std::vector<double> residual, along, labels; };
+			std::vector<Reading> readings;
+			std::stringstream list( variants );
+			std::string item;
+			while ( std::getline( list, item, ',' ) )
+			{
+				MomentRule rule;
+				int cutFlag = 1;
+				std::sscanf( item.c_str(), "%d:%d:%d:%d", &rule.order, &rule.knotsPerPart, &cutFlag, &rule.cutDepth );
+				rule.cut = cutFlag != 0;
+				std::vector<mfem::Vector> rows;
+				fill( rows, moments );
+				std::vector<PlasmaPoint> variantPoints;
+				MomentMotion variantMotion;
+				auto const started = std::chrono::steady_clock::now();
+				assembleRows( &rule, rows, variantPoints, variantMotion );
+				std::vector<double> const values = contentMomentsOn( variantPoints, false );
+				double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+				ContentSystem::Evaluation ev;
+				system.evaluate( values, contentEntries, ev, false );
+				readings.push_back( { item, variantPoints.size(), seconds, ev.residual, dotsAlong( rows ),
+				                      labelRows( variantPoints, variantMotion ) } );
+				// The first variant's moments, and q f_m at MEQ_PROBE_X's points,
+				// to MEQ_PROBE_DUMP: the line form's comparison.
+				char const *dumpPath = std::getenv( "MEQ_PROBE_DUMP" );
+				if ( dumpPath && readings.size() == 1 )
+				{
+					std::FILE *dump = std::fopen( dumpPath, "w" );
+					for ( std::size_t t = 0; t < species; ++t )
+						std::fprintf( dump, "SPECIES %zu %s\n", t, content->species()[ t ].name.c_str() );
+					std::fprintf( dump, "SPAN %.17e\n", labels.span() );
+					for ( std::size_t mm = 0; mm < moments; ++mm )
+						std::fprintf( dump, "MU %zu %zu %.17e\n", mm/count, mm % count, values[ mm ] );
+					if ( char const *xs = std::getenv( "MEQ_PROBE_X" ) )
+					{
+						std::stringstream xl( xs );
+						std::string one;
+						std::vector<std::size_t> index;
+						std::vector<double> value, slope;
+						while ( std::getline( xl, one, ',' ) )
+						{
+							double const x = std::atof( one.c_str() );
+							system.momentWeightsAt( x, index, value, slope );
+							std::fprintf( dump, "QF %.17e", x );
+							for ( std::size_t i = 0; i < index.size(); ++i )
+								std::fprintf( dump, " %zu %.17e", index[ i ], value[ i ] );
+							std::fprintf( dump, "\n" );
+						}
+					}
+					std::fclose( dump );
+				}
+			}
+			std::printf( "PROBE shipped %zu points\n", points.size() );
+			Reading const &ref = readings.front();
+			for ( Reading const &r : readings )
+			{
+				std::printf( "PROBE rule %s: %zu points, %.2f s;", r.name.c_str(), r.points, r.seconds );
+				for ( std::size_t b = 0; b < system.blocks(); ++b )
+				{
+					double big[ 4 ] = {}, moved[ 4 ] = {};
+					for ( std::size_t i = 0; i < blockSize; ++i )
+					{
+						std::size_t const at = b*blockSize + i;
+						big[ 0 ] = std::max( big[ 0 ], std::abs( system.rightHandSide()[ at ] ) );
+						moved[ 0 ] = std::max( moved[ 0 ], std::abs( r.residual[ at ] - ref.residual[ at ] ) );
+						big[ 1 ] = std::max( big[ 1 ], std::abs( ref.along[ at ] ) );
+						moved[ 1 ] = std::max( moved[ 1 ], std::abs( r.along[ at ] - ref.along[ at ] ) );
+						big[ 2 ] = std::max( big[ 2 ], std::abs( ref.labels[ at ] ) );
+						moved[ 2 ] = std::max( moved[ 2 ], std::abs( r.labels[ at ] - ref.labels[ at ] ) );
+						big[ 3 ] = std::max( big[ 3 ], std::abs( ref.labels[ k + at ] ) );
+						moved[ 3 ] = std::max( moved[ 3 ], std::abs( r.labels[ k + at ] - ref.labels[ k + at ] ) );
+					}
+					std::printf( " b%zu %.2e %.2e %.2e %.2e;", b, moved[ 0 ]/big[ 0 ], moved[ 1 ]/big[ 1 ],
+					             moved[ 2 ]/big[ 2 ], moved[ 3 ]/big[ 3 ] );
+				}
+				std::printf( "\n" );
+			}
+			std::fflush( stdout );
+		}
 		step.rowsOfMoments = e.dMoments;
 		step.fullMatrix = e.dUnknowns;
 		step.rows.resize( k );

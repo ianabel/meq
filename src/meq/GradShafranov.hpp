@@ -10447,8 +10447,19 @@ namespace meq
 			/// part with one on meq::CutRule's on that knot's level set; with
 			/// @a motion, the cut parts' motion too. Host only, threaded over
 			/// elements.
+			/// The moments' rule's two choices: the base rule's order on a
+			/// part (zero takes the derived one) and how many of the fit's
+			/// knots a part may hold before it is split.
+			struct MomentRule
+			{
+				int order = 0;
+				int knotsPerPart = 1;
+				bool cut = true;
+				int cutDepth = 0;
+			};
+
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
-			                   MomentMotion *motion = nullptr ) const;
+			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr ) const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.
