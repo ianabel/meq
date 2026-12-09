@@ -125,17 +125,21 @@ what keeps that count small.
 
 `Run::adapt()` (`meq.Session.adapt()`) returns either *unchanged*, or a new
 answer at **the same inputs** on the new mesh, in generation `g + 1`:
-the snapshot carries its mesh (as the `.nc` does) and its generation, and
-the fingerprint covers the generation, so a resolve at the same inputs
-within a generation still takes no Newton step. The lines, the nodes and
+the snapshot carries its mesh (as the `.nc` does) and its generation.
+**`resolve()` and a hold refuse a snapshot of another generation by name**,
+so nothing is warm-started on another mesh's numbering, and **the input
+fingerprint does not cover the generation**: within a generation a resolve
+at the same inputs takes no Newton step, and a restart from an adapted
+`.nc`, a fresh run's generation 0, matches its file's fingerprint and
+resolves exactly (AS-4). The lines, the nodes and
 the content basis are unchanged, as `MirrorDecisions` and the face knots
 say. The band is re-read on the new `ψ_h` (its cache keys on the state);
 the spare solver is dropped; `ψ_c` at the new points and route A's moment
 points (`momentPoints()`) are rebuilt. **A failed adapt** (a solve that
 does not converge, or an `E` that does not reach `ρ Target` within
 `MaxIterations`) leaves the session byte for byte as it was (`SolvedState`
-extended to the mesh) and returns *unchanged* with its reason, so MaNTA
-continues on the old mesh.
+and `HeldMesh`) and returns *failed* with its reason, so MaNTA continues on
+the old mesh.
 
 ### 2.3 What MaNTA must and must not do
 
@@ -294,7 +298,7 @@ host-only by that refusal. The driver's legs are listed in the last column.
 | L1, the jump indicator | an element a label cuts | `≈ 2L/h_L`: 10² to 10⁴ | F on both sides at the cut rule's interface points, already built: `O( k + 2 )` points | one double per element | mhd box: ported in AS-5; rotating: refused by name (that source has no device form) |
 | L2, η₁ on the cut elements | as L1 | as L1 | the cut rule's inside and outside rules on that element | one double | as L1 |
 | L3, the served-slot recovery | a served node | lines × nodes: 5 to 120 × 33, so 165 to 3,960 | one `PointLocator` lookup, plus `q_h` and `∇ψ*` at degree `k + 2` | one double per node | through `PointLocatorDevice` (a route exists), or refused |
-| η (existing) | an element | 10³ to 10⁵ | unchanged | unchanged | unchanged |
+| η (existing, threaded in AS-1) | an element | 10³ to 10⁵ | unchanged | per-thread scratch | unchanged |
 | one-shot marking | an element | 10³ to 10⁵ | a log of a ratio | one int per element | host, `O( N )` |
 | Dörfler's sort | the whole mesh | one global sort of `N ≤ 10⁵` doubles | milliseconds | `N` doubles | host; ties broken by element index, so the marked set is deterministic; a parallel sort if `--profile` shows it |
 | `GeneralRefinement`, `AdaptiveDomain` | the mesh | one pass | MFEM's, serial inside MFEM; `MarkLevelSetSubdomain` threads already (M-321) | one mesh | host; an MFEM request if its leg exceeds an assembly leg |
@@ -328,9 +332,11 @@ relative. No ctest: it is an instrument.
 
 ### AS-1: the label indicator, in the driver
 
-**Build:** L1, L2 and L3 in `meq::ResidualEstimator`, terms reported apart
-from η; §3.2's composite marking; each term in the driver's cycle table and
-VTK cell data.
+**Build:** first, η's element loop threaded (per-thread scratch,
+reductions in fixed chunks summed in order), since `adapt()` evaluates it at
+every safe point; then L1, L2 and L3 in `meq::ResidualEstimator`, terms
+reported apart from η; §3.2's composite marking; each term in the driver's
+cycle table and VTK cell data.
 
 **Tests (red before):**
 - `EstimatorTests/theLabelJumpIndicatorReadsAClosedForm`. A manufactured ψ
@@ -386,8 +392,7 @@ and `PythonSession`, on `jump` (the shipped mirror with a jump) and
 - `aFailedAdaptLeavesTheSessionAsItWas`: `dataset()` byte for byte;
 - `aPreAdaptSnapshotIsRefusedByName`: `hold()` and `apply_response()`;
 - `theServedLinesKeepTheirMeaning`: `ψ_N`, node counts and face knots are
-  unchanged;
-- `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh`: to the bit.
+  unchanged.
 
 **Acceptance:** those tests, and `--profile`'s busy cores for every leg of
 an adapt at OMP 8, with no leg serial unless §5 names it.
@@ -405,7 +410,9 @@ adapt, solve, then a response on the pre-adapt answer, refused); a second
 run after `reset()` repeating the first, adapts included, to the bit under
 `TraceSolverReproducible`; and a restart from the `.nc` written beside a
 restart file after an adapt, which reopens on the adapted mesh and resolves
-at the file's inputs in no Newton step (M-484).
+at the file's inputs in no Newton step (M-484); and, in `RunSession`,
+`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh`, to the bit: a session
+reopened on the adapted mesh, which the restart is the route to.
 
 **Acceptance, coupled** (once MaNTA's half lands). A GF1 transient at
 `Target` 1e-4, adapting at output times:
