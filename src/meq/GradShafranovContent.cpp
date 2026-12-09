@@ -368,10 +368,10 @@ namespace meq
 			double const ab[ 2 ] = { 0.5*( part.a[ 0 ] + part.b[ 0 ] ), 0.5*( part.a[ 1 ] + part.b[ 1 ] ) };
 			double const bc[ 2 ] = { 0.5*( part.b[ 0 ] + part.c[ 0 ] ), 0.5*( part.b[ 1 ] + part.c[ 1 ] ) };
 			double const ca[ 2 ] = { 0.5*( part.c[ 0 ] + part.a[ 0 ] ), 0.5*( part.c[ 1 ] + part.a[ 1 ] ) };
-			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, dd, part.extra } );
-			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, dd, part.extra } );
-			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, dd, part.extra } );
-			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, dd, part.extra } );
+			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, d, part.extra } );
+			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, d, part.extra } );
+			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, d, part.extra } );
+			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, d, part.extra } );
 		}
 	}
 
