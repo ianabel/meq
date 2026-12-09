@@ -1367,6 +1367,11 @@ struct meq::Run::Impl
 	double checkCpuSeconds = 0.0;
 	double postSeconds = 0.0;
 	double postCpuSeconds = 0.0;
+	/// ResidualEstimator's estimates, the adaptive loop's and an adapt's
+	/// (estimateState()), less the postProcess() each opens with.
+	double estimateSeconds = 0.0;
+	double estimateCpuSeconds = 0.0;
+	double estimateCalls = 0.0;
 	double driverPrepareSeconds = 0.0;
 	double driverPrepareCpuSeconds = 0.0;
 	double sweepOverheadSeconds = 0.0;
@@ -1579,7 +1584,8 @@ namespace
 			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.supportSeconds,
 			         &impl.supportCpuSeconds, &impl.buildSeconds, &impl.buildCpuSeconds,
 			         &impl.checkSeconds, &impl.checkCpuSeconds, &impl.postSeconds,
-			         &impl.postCpuSeconds, &impl.driverPrepareSeconds,
+			         &impl.postCpuSeconds, &impl.estimateSeconds, &impl.estimateCpuSeconds,
+			         &impl.estimateCalls, &impl.driverPrepareSeconds,
 			         &impl.driverPrepareCpuSeconds, &impl.sweepOverheadSeconds,
 			         &impl.sweepOverheadCpuSeconds };
 		}
@@ -3412,6 +3418,9 @@ int meq::Run::Impl::configure()
 	/// output phase rather than the solve.
 	postSeconds = 0.0;
 	postCpuSeconds = 0.0;
+	estimateSeconds = 0.0;
+	estimateCpuSeconds = 0.0;
+	estimateCalls = 0.0;
 	/*
 	 * THE TWO THAT NAME `outside solve()`'s UNNAMED REMAINDER.
 	 *
@@ -6077,6 +6086,8 @@ int meq::Run::Impl::setUp()
 meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovSolver &solved )
 {
 	solved.postProcess();
+	double const estimateStart = elapsedSince( started );
+	double const estimateStartCpu = cpuNow();
 	meq::ResidualEstimator estimator( solved, *source );
 
 	/*
@@ -6186,6 +6197,9 @@ meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovS
 		for ( int e = 0; e < out.boundary.Size(); ++e )
 			out.boundary( e ) = std::sqrt( out.boundary( e ) );
 	}
+	estimateSeconds += elapsedSince( started ) - estimateStart;
+	estimateCpuSeconds += cpuNow() - estimateStartCpu;
+	estimateCalls += 1.0;
 	return out;
 }
 
@@ -12671,6 +12685,11 @@ int meq::Run::Impl::write()
 		             "", "wall s", "share", "cores", "calls" );
 		leg( "setup", setupSeconds, setupCpuSeconds, 1 );
 		leg( "solve", solveSeconds, solveCpuSeconds, p.solves );
+		// The residual estimator: each adaptive cycle's, in the solve phase,
+		// and an adapt's opening one. Its busy cores are the check that its
+		// loops thread.
+		leg( "  of which estimate", estimateSeconds, estimateCpuSeconds,
+		     static_cast<long>( estimateCalls ) );
 		leg( "output", runWall - setupSeconds - solveSeconds,
 		     runCpu - setupCpuSeconds - solveCpuSeconds, 1 );
 		// THE BIGGEST THING IN THE OUTPUT PHASE IS NOT GRID-SHAPED. postProcess()
