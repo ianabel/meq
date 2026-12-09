@@ -30296,10 +30296,72 @@ postProcess.
 9 to 14. At one Newton step a cold Solve and three a warm one, that is
 about 186 steps, and 900 s allows 4.8 s a step (600 s: 3.2 s).
 
+**With exact moments (M-660), and at Target 1e-4.** The same proxy on
+this branch's build, at the default target (5e-7) and with `[accuracy]
+Target = 1e-4` in a copy of the configuration (ACCURACY_TARGET). The two
+ran side by side at OMP 8 each, on 16 cores, at load 9 to 14:
+
+| run | first Solve | warm 1 to 10 | cold-path step | peak RSS |
+|---|---|---|---|---|
+| 5e-7 | 749.7 s | 1301.9 s, 3 steps each, 43.4 s a step | 71.2 s, 2 steps | 3.19 GB |
+| 1e-4 | 702.2 s | 1217.6 s, 3 steps each, 40.6 s a step | 87.0 s, 2 steps | 2.39 GB |
+
+Both first Solves take three stages: the full step (lambda = 1) is
+refused or stops at a crawl, then lambda = 0.5 takes 11 steps and
+lambda = 1 takes 6. On main it was one stage of 18 steps. This branch
+differs from main in the moments and in the PARDISO fix (M-662), and
+which of them changes the cold path is not measured. Both paths crawl
+(`TODO`).
+
+One warm Solve's legs (warm 1, 3 Newton steps, wall s):
+
+| leg | 5e-7 | 1e-4 |
+|---|---|---|
+| moments' rows | 40.36 | 40.55 |
+| moments' point sums | 7.31 | 7.61 |
+| content refresh, 12 calls | 57.94 | 60.27 |
+| rows and their LU, columns C, face terms, elimination | 7.83 | 7.10 |
+| HDG: residual, gradient, trace factorisation and backsolve, NPC, border assembly, re-assembly | 6.07 | 3.83 |
+| solve phase | 120.49 | 120.23 |
+| output | 9.84 | 1.24 |
+
+So at 1e-4 the HDG legs take 0.63 of their time at 5e-7 and the output
+an eighth, while route A's legs (rows, point sums, refresh) take 1.00 to
+1.04 of theirs: a warm step costs 0.94 of its time at 5e-7. The moments'
+rule order is contentMomentRuleOrder(), ( p + 4 ) k + 1 capped at 25, a
+function of the degrees with no input from the target.
+
+What the 1e-4 run delivers against the 5e-7 run's, each Solve, relative
+to the largest of its kind (`tools/manta-proxy/compare.py`):
+
+| delivered | warm 1 | where |
+|---|---|---|
+| contents (deuterium, electrons) | 2.73e-3 | lines 32 to 37 of 121, 3.0e-3 of the local value |
+| angular momentum | 2.85e-3 | lines 37 to 42 |
+| temperatures | 0 | |
+| V' | 1.86e-4 worst, 6.6e-5 median | line 0 |
+| dV'/dx | 2.49e-1 worst, 6.6e-3 median | line 0 |
+| n_j | 5.28e-3 worst, 6.0e-8 median | node 32, line 33 |
+| dn_j/dx | 4.21e-2 worst | line 0 |
+| R_mid | 2.06e-4 worst, 1.1e-4 median | |
+| R_j, phi_j | 2.06e-4, 8.52e-4 worst | node 32 |
+| B_j, omega, psi | 3.6e-5, 1.2e-7, 1.7e-9 worst | |
+
+Along the sequence the contents' difference grows from 2.68e-3 (the
+first Solve) to 3.32e-3 (the cold-path step), the angular momentum's from
+2.79e-3 to 3.57e-3, and the median slot family's from 3.5e-5 to 4.8e-5.
+The delivered contents and angular momentum move 27 to 36 times the 1e-4
+target, peaked at lines 32 to 42 of 121 and not at the ends of the range,
+and dV'/dx by a quarter at the first line.
+
 **What this does not cover.** The cold path's Solves at one step each
 are an assumption; the proxy's one cold-path step took two. The step
 counts come from one direction and one step size. Load drift moves
-the seconds a step by up to 1.6 times between neighbouring Solves.
+the seconds a step by up to 1.6 times between neighbouring Solves; the
+side-by-side runs are compared with each other, not with main's single
+run. The 5e-7 run is taken as the reference without a third target, so
+how much of each difference is the 1e-4 run's own error is not measured,
+nor where the delivered contents' 2.7e-3 comes from.
 
 ### M-662
 

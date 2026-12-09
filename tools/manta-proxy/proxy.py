@@ -13,7 +13,10 @@ The sequence:
      tenth-amplitude sine or cosine), as the warm coupled path moves;
   3. COLD-PATH STEP: one Solve warm from the last at 0.1 % further, a
      pseudo-transient step at MaNTA's dt cap.
-Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), and
+ACCURACY_TARGET sets [accuracy] Target in a copy of the configuration.
+Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
+it delivers (delivered.npz: the slots and the delivered contents, angular
+momentum and temperatures, by Solve; compare.py differences two runs), and
 the session's profile (Session.write(), the last resolve's legs) after the
 first Solve, after the first warm one and at the end.
 
@@ -46,11 +49,16 @@ work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else meqpaths.runs("manta-p
 work.mkdir(parents=True, exist_ok=True)
 CELLS, K = 24, 3
 size = os.environ.get("PLASMA_SIZE")
+target = os.environ.get("ACCURACY_TARGET")
 config = FIXTURES / "mirror-manta-gf1.toml"
-if size:
+if size or target:
     text = config.read_text()
-    assert text.count("PlasmaSize = 0.05") == 1
-    text = text.replace("PlasmaSize = 0.05", f"PlasmaSize = {float(size)}")
+    if size:
+        assert text.count("PlasmaSize = 0.05") == 1
+        text = text.replace("PlasmaSize = 0.05", f"PlasmaSize = {float(size)}")
+    if target:
+        assert "[accuracy]" not in text
+        text += f"\n[accuracy]\nTarget = {float(target)}\n"
     text = text.replace('"../../tools/', f'"{FIXTURES}/../../tools/')
     config = work / "gf1.toml"
     config.write_text(text)
@@ -106,6 +114,7 @@ meq.Session.from_dict = lambda *a, **k: _from_dict(*a, **{**k, "profile": True})
 coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": K}, "MEQEquilibrium": table}, faces,
                                  mesh_ready=True)
 record = []
+delivered = {"slot_names": numpy.array(coupling.slot_names())}
 
 
 def solve(label, s, warm):
@@ -115,6 +124,17 @@ def solve(label, s, warm):
     n = answer.snapshot.newton_iterations
     record.append({"label": label, "s": s, "wall": wall, "newton": n, "stages": list(map(str, coupling.stages))
                    if label == "first" else None})
+    # What MEQ hands back, kept for a comparison between runs (compare.py):
+    # the slots on the physics lines, and the delivered contents, angular
+    # momentum and temperatures.
+    snap = answer.snapshot
+    delivered[f"{label}/slots"] = numpy.asarray(answer.slots)
+    for name, values in snap.delivered_contents.items():
+        delivered[f"{label}/content/{name}"] = numpy.asarray(values)
+    for name, values in snap.delivered_temperatures.items():
+        delivered[f"{label}/temperature/{name}"] = numpy.asarray(values)
+    delivered[f"{label}/angular_momentum"] = numpy.asarray(snap.delivered_angular_momentum)
+    numpy.savez(work / "delivered.npz", **delivered)
     print(f"PROXY {label} s = {s:.4f}: {wall:.1f} s, {n} Newton steps"
           + (f", {wall / n:.2f} s a step" if n else "") + (f"; stages {coupling.stages}" if label == "first" else ""),
           flush=True)
