@@ -164,7 +164,7 @@ namespace
 	{
 		std::string out;
 		auto const &history = solver.newtonResiduals();
-		for ( std::size_t i = history.size() > 8 ? history.size() - 8 : 0; i < history.size(); ++i )
+		for ( std::size_t i = history.size() > 8 && !std::getenv( "MEQ_CUT_PARITY_HISTORY" ) ? history.size() - 8 : 0; i < history.size(); ++i )
 		{
 			char one[ 32 ];
 			std::snprintf( one, sizeof one, " %.2e", history[ i ] );
@@ -264,7 +264,7 @@ namespace
 			meqtest::Machine m = meqtest::buildMachine( 0 );
 			meqtest::completeMachine( m, 0.0 );
 			deviceDefaults( *m.solver );
-			m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+			m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05 + ( std::getenv( "MEQ_CUT_PARITY_XSHIFT" ) ? std::atof( std::getenv( "MEQ_CUT_PARITY_XSHIFT" ) ) : 0.0 ), meqtest::referenceXPointZ + 0.05 );
 			m.solver->setXPointRelocationCap( 0.1 );
 			m.solver->setCutPlasmaEdge( asBuilt );
 			std::string const failure = solveOf( *m.solver );

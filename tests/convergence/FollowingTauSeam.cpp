@@ -100,12 +100,23 @@ namespace
 			mesh.GetVertex( v )[ 1 ] -= 0.8;
 		}
 
+		/*
+		 * THE BUMP, CARRIED BELOW ZERO OUTSIDE ITS CIRCLE AND NOT CLAMPED TO
+		 * IT: psi_b is 0, where dF/dpsi jumps (p'( Psi ) has slope 0.6 at the
+		 * edge), and a guess that is exactly 0 outside the circle puts every
+		 * interpolation node there at psi_h = 0 to round-off. Each route then
+		 * gives those points the side its own summation's sign gives them, so
+		 * the first Jacobian takes the inside dF/dpsi at a point on one route
+		 * and zero on the other, and every later step differs by it
+		 * (MEASUREMENTS.md M-645). Floored at -0.05 start, no point starts on
+		 * the edge.
+		 */
 		mfem::FunctionCoefficient guess( [ start ]( mfem::Vector const &x )
 		{
 			double const dr = x( 0 ) - 1.0;
 			double const dz = x( 1 );
 			double const t = 1.0 - ( dr*dr + dz*dz )/( 0.40*0.40 );
-			return t > 0.0 ? start*t : 0.0;
+			return start*std::max( t, -0.05 );
 		} );
 		mfem::ConstantCoefficient zero( 0.0 );
 		meq::NormalisedMHDSource source( pPrime, ggPrime, start, 1.0 );
@@ -165,7 +176,7 @@ BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
 
 BOOST_AUTO_TEST_CASE( theBatchedSeamReproducesTheElementLoop )
 {
-	double const theta = 50.0;
+	double const theta = std::getenv( "MEQ_SEAM_THETA" ) ? std::atof( std::getenv( "MEQ_SEAM_THETA" ) ) : 50.0;
 	// THE ELEMENT LOOP UNDER A DEVICE IS ITSELF ASSERTED: it is the fallback
 	// meq::DeviceNPCOperator documents for any call the batched route
 	// declines, so a loop that does not converge is a defect of its own, named

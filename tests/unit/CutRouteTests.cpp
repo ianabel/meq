@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <string>
@@ -492,6 +493,81 @@ namespace
 			return elfun;
 		}
 	};
+
+	/**
+	 * THE TRANSPORT FORM'S EDGE PART, AS THE ROUND-OFF OF ITS |grad psi_h|
+	 * AMPLIFIES IT: sum over the element's surface points of |a| kappa phi,
+	 * where a = w [F] |det J| w_q/( R |grad_xi psi_h| ) is the point's edge
+	 * coefficient (SourceIntegrator::integrateCutBorder()), kappa =
+	 * |( sum_i |d phi_i/d xi psi_i| )|/|grad_xi psi_h| the condition of the
+	 * gradient's sum, and phi the largest shape there (squared on the block).
+	 * K4 forms |grad psi_h| from meq::DeviceTriangleBasis' monomials and the
+	 * host from CalcDShape(), so the two edge parts differ by about eps times
+	 * this; zero where the quantity carries no edge part at the label that
+	 * cuts the element (MEASUREMENTS.md M-644).
+	 */
+	double transportEdgeAmplification( meq::SourceIntegrator const &integrator,
+	                                   meq::NormalisedMHDSource const &source, meq::CutPlasmaEdge const &settings,
+	                                   meq::CutQuantity quantity, mfem::FiniteElement const &fe,
+	                                   mfem::ElementTransformation &tr, mfem::Vector const &elfun, int element,
+	                                   bool block )
+	{
+		CutQuadrature< mfem::real_t > rule;
+		integrator.cutElement( fe, elfun, rule, element, true );
+		bool const inner = rule.levelSet == 1;
+		bool edge = false;
+		switch ( quantity )
+		{
+			case meq::CutQuantity::Jacobian:
+			case meq::CutQuantity::CurrentRow:
+				edge = true;
+				break;
+			case meq::CutQuantity::AxisColumn:
+			case meq::CutQuantity::CornerAxis:
+				edge = inner;
+				break;
+			case meq::CutQuantity::BoundaryColumn:
+			case meq::CutQuantity::CornerBoundary:
+				edge = !inner;
+				break;
+			default:
+				break;
+		}
+		if ( !edge )
+			return 0.0;
+		double const weight = ( inner ? settings.innerLabelEdgeWeight : settings.outerLabelEdgeWeight )
+		                      *settings.edgeWeight*settings.borderEdgeWeight;
+		int const dof = fe.GetDof();
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::Vector point;
+		double sum = 0.0;
+		for ( auto const &p : rule.surface )
+		{
+			mfem::IntegrationPoint ip;
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			fe.CalcShape( ip, shape );
+			fe.CalcDShape( ip, dshape );
+			double gx = 0.0, gy = 0.0, ax = 0.0, ay = 0.0, phi = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				gx += dshape( i, 0 )*elfun( i );
+				gy += dshape( i, 1 )*elfun( i );
+				ax += std::abs( dshape( i, 0 )*elfun( i ) );
+				ay += std::abs( dshape( i, 1 )*elfun( i ) );
+				phi = std::max( phi, std::abs( shape( i ) ) );
+			}
+			double const gradient = std::sqrt( gx*gx + gy*gy );
+			double const jump = inner ? source.innerEdgeJump( point( 0 ), point( 1 ) )
+			                          : source.edgeJump( point( 0 ), point( 1 ) );
+			double const a = weight*std::abs( jump*tr.Weight() )*p.weight/( point( 0 )*gradient );
+			double const kappa = std::sqrt( ax*ax + ay*ay )/gradient;
+			sum += a*kappa*( block ? phi*phi : phi );
+		}
+		return sum;
+	}
 }
 
 BOOST_TEST_GLOBAL_FIXTURE( DeviceFromEnvironment );
@@ -939,6 +1015,10 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 			mfem::real_t const *const outHost = out.HostRead();
 			mfem::real_t const *const totalHost = block ? nullptr : totals.HostRead();
 			double worst = 0.0;
+			// The worst element's difference over its allowance, and its
+			// amplification.
+			double worstShare = 0.0;
+			double worstAmplification = 0.0;
 			std::vector< int > const &hosts = route.hostElements();
 			for ( int i = 0; i < listed.Size(); ++i )
 			{
@@ -988,16 +1068,34 @@ BOOST_AUTO_TEST_CASE( theCutSourceIsTheIntegratorsOnEveryCutElement, *meq::tests
 				if ( !block && q.quantity != meq::CutQuantity::Residual )
 					difference = std::max( difference, std::abs( reference.back()
 					                                             - static_cast< double >( totalHost[ i ] ) ) );
+				// The transport form's edge part reads |grad psi_h|, which K4
+				// forms from DeviceTriangleBasis' monomials and the host from
+				// CalcDShape(): its round-off, amplified by the gradient's
+				// cancellation, is the element's allowance beyond 64 eps.
+				double const amplification = !own && scale > 0.0
+					? transportEdgeAmplification( integrator, source, settings, q.quantity, fe, tr, elfun, e, block )/scale
+					: 0.0;
+				double const allowed = ( 64.0 + 4.0*amplification )*eps;
 				if ( scale > 0.0 )
+				{
 					worst = std::max( worst, difference/scale );
+					if ( difference/scale > worstShare*allowed )
+					{
+						worstShare = difference/scale/allowed;
+						worstAmplification = amplification;
+					}
+				}
 			}
 			std::printf( "  %s, %s, k = %d, %-16s on %d cut elements (%d the host's in double's construction, %d "
-			             "climbing the order ladder): worst %.2f eps of the element's largest entry\n",
+			             "climbing the order ladder): worst %.2f eps of the element's largest entry, %.2f of its "
+			             "allowance (edge amplification %.1f)\n",
 			             own ? "own derivative" : "transport form", box ? "box" : "one-sided", k, q.name,
-			             listed.Size(), route.motionDifferCount(), route.climbCount(), worst/eps );
-			BOOST_TEST( worst <= 64.0*eps, ( own ? "own derivative, " : "transport form, " )
+			             listed.Size(), route.motionDifferCount(), route.climbCount(), worst/eps, worstShare,
+			             worstAmplification );
+			BOOST_TEST( worstShare <= 1.0, ( own ? "own derivative, " : "transport form, " )
 			            << ( box ? "box" : "one-sided" ) << ", k = " << k << ", " << q.name << ": " << worst/eps
-			            << " eps" );
+			            << " eps, " << worstShare << " of the element's allowance ( 64 + 4 x "
+			            << worstAmplification << " ) eps" );
 		}
 		if ( box )
 		{
