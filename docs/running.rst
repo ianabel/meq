@@ -337,6 +337,8 @@ a source that does not vanish on the symmetry axis
 
 an answer with an element past the fold criterion
    Where an element's reaction :math:`c = (1/R)\,\partial F/\partial\psi`
+   -- on an element the cut rule cuts, its peak plus the edge term's share
+   :math:`E_K` (``[discretisation] Tau``) --
    reaches :math:`(k+1)\int_{\partial K}\tau\,ds/|K|`, the element's local
    problem is singular, and the equilibrium Newton converged to may be a
    spurious one: a resolved answer exists only on a finer mesh or a larger

@@ -29694,8 +29694,10 @@ thread.
 | M3: the curvature level's slope seeds the slope's tangent too | RotatingSourceTests' slope ladder (misses 2e-4 to 1.3 against spreads of 1e-11 to 4e-7). Not ContinuousReaction: at a knot the two one-sided errors are equal and opposite, and the test reads their mean |
 | M4: the table columns read the table's own curvature weights | RotatingSourceTests' columns (misses 0.33 to 29.6 against spreads of about 1e-13) |
 
-**A coarser cut-rule fixture, open.** At n = 8 the same continuation
-does not converge. The field residual falls from 4.85e-3 to 8.9e-5 in two
+**A coarser cut-rule fixture, with τ reading c alone.** At n = 8 the same
+continuation does not converge while the following τ and the fold
+criterion read c alone; reading the edge term's share too, it converges in
+6 steps (M-642). The field residual falls from 4.85e-3 to 8.9e-5 in two
 steps. It then reaches 6.4e-5, and the line search damps to 4.9e-4 until
 the 40-step cap. At that state:
 - the Newton step is |dx| = 0.36 for a residual of 6.4e-5;
@@ -29735,10 +29737,10 @@ at the stall and at the fixed answer: c is at most 12.8 there. The fold
 criterion c_K/λ_K is at most 0.22 over the mesh. |grad ψ| on the label in
 element 14 is 0.53, so the label is not near a critical point.
 
-So the cut rule's edge term J^Γ outweighs the face τ on element 14. The
-following τ reads only the pointwise c = (1/R) dF/dψ, and the fold
-criterion reads only c's volume peak. Neither sees the edge term (TODO,
-"The following tau does not see the cut rule's edge term").
+So the cut rule's edge term J^Γ outweighs the face τ on element 14, where
+the following τ reads only the pointwise c = (1/R) dF/dψ and the fold
+criterion only c's volume peak. M-642 has both read the edge term's share
+E_K too.
 
 With M1 the same n = 8 continuation converges in 15 steps, to ψ_ax
 0.1395985 against the stall's 0.1395963. Cold from the bump, the cut rule

@@ -19,6 +19,10 @@
 //     element loop at the same perturbed state; and the solve -- whose steps
 //     factor D with the hook's blocks in it -- from the host's terms and from
 //     K4's, on the batched route and on the element loop.
+//   * theElementFoldReadsTheEdgeShareAsOnTheHost: elementFold()'s E_K on the
+//     j = 0 case's answer, by the route's CutQuantity::EdgeShare, against the
+//     host's edgeShares() at the same state on every element, within 64
+//     epsilon.
 //
 // The cpu arm is the reference and asserts nothing of its own.
 
@@ -435,5 +439,81 @@ BOOST_AUTO_TEST_CASE( theHookReproducesTheElementLoop )
 	}
 	BOOST_TEST( lines[ 0 ] == lines[ 1 ], "K4's blocks and the host's give different solves" );
 	BOOST_TEST( lines[ 0 ] == lines[ 2 ], "the batched route and the element loop give different solves" );
+	std::fflush( stdout );
+}
+
+/// elementFold() UNDER A DEVICE READS E_K AS THE HOST DOES: on the j = 0
+/// box's answer, solved once under the Device, the E_K elementFold() reads
+/// through meq::DeviceCutRoute's CutQuantity::EdgeShare against the host's
+/// own GradShafranovSolver::edgeShares() at the same state, on every element,
+/// within 64 epsilon of the host's, relative, as the hook's residual above.
+/// Not in printed digits: the two sum the surface rule in different orders,
+/// some 20 epsilon apart in single, and a %.4e print turns that into a
+/// different last digit wherever a value sits on a rounding boundary.
+/// One state for both: a host child would solve its own
+/// answer, and in single the two solves stop a Newton step apart
+/// (theCutRuleSolvesAsOnTheHost), which moves a cut element's E_K by more
+/// than the route does. c_K and lambda_K are host loops on both routes, so
+/// E_K is the ratio's only route-dependent input.
+BOOST_AUTO_TEST_CASE( theElementFoldReadsTheEdgeShareAsOnTheHost )
+{
+	if ( !onDevice() )
+	{
+		std::printf( "\n  theElementFoldReadsTheEdgeShareAsOnTheHost: SKIPPED -- no Device; MEQ_TEST_DEVICE runs it\n" );
+		return;
+	}
+	if ( !meq::deviceKernelsBuilt() )
+	{
+		std::printf( "\n  theElementFoldReadsTheEdgeShareAsOnTheHost: SKIPPED -- this build has no device "
+		             "kernels\n" );
+		return;
+	}
+	JumpCase c;
+	std::string const failure = solveOf( *c.solver );
+	BOOST_TEST_REQUIRE( failure.empty(), "the j = 0 case: " << failure );
+	mfem::Vector state( c.solver->state() );
+	state.HostRead();
+	int const ne = c.mesh.GetNE();
+	long const before = c.solver->cutDeviceEvaluations();
+	meq::GradShafranovSolver::ElementFold const fold = c.solver->elementFold( ne );
+	long const taken = c.solver->cutDeviceEvaluations() - before;
+	std::vector< meq::SourceIntegrator::EdgeShare > const host = c.solver->edgeShares( state, false );
+	BOOST_TEST_REQUIRE( host.size() == static_cast< std::size_t >( ne ) );
+	BOOST_TEST_REQUIRE( fold.worstElements.size() == static_cast< std::size_t >( ne ) );
+
+	double const eps = static_cast< double >( std::numeric_limits< mfem::real_t >::epsilon() );
+	int read = 0, differ = 0, hostUnread = 0;
+	double largest = 0.0;
+	std::printf( "\n  elementFold()'s E_K under %s against the host's edgeShares() at the same state\n",
+	             std::getenv( "MEQ_TEST_DEVICE" ) );
+	for ( auto const &w : fold.worstElements )
+	{
+		meq::SourceIntegrator::EdgeShare const &h = host[ static_cast< std::size_t >( w.element ) ];
+		hostUnread += h.patch ? 1 : 0;
+		read += w.edgeShare != 0.0 ? 1 : 0;
+		double const apart = std::abs( w.edgeShare - h.value );
+		double const relative = h.value != 0.0 ? apart/std::abs( h.value ) : apart;
+		largest = std::max( largest, relative );
+		if ( relative > 64.0*eps )
+		{
+			++differ;
+			std::printf( "    element %d at ( %.4f, %.4f ): device %.8e, host %.8e, %.1f eps apart\n", w.element,
+			             w.radius, w.z, w.edgeShare, double( h.value ), relative/eps );
+		}
+	}
+	std::printf( "    %d of %d elements read an E_K, %d more than 64 eps from the host's; the largest relative "
+	             "difference %.2e, %.1f eps; route evaluations %ld; unread (the patch) %d on the device, %d on the "
+	             "host\n", read, ne, differ, largest, largest/eps, taken, fold.unreadShares, hostUnread );
+	for ( std::size_t k = 0; k < fold.worstElements.size() && k < 4; ++k )
+	{
+		auto const &w = fold.worstElements[ k ];
+		std::printf( "    element %d at ( %.4f, %.4f ): c_K/lambda_K %.4e, E_K %.4e (host %.4e)\n", w.element,
+		             w.radius, w.z, w.ratio, w.edgeShare, host[ static_cast< std::size_t >( w.element ) ].value );
+	}
+	BOOST_TEST( differ == 0, "elementFold()'s E_K under the Device is more than 64 eps from the host's on "
+	            << differ << " elements" );
+	BOOST_TEST( fold.unreadShares == hostUnread );
+	BOOST_TEST( taken > 0, "elementFold() did not take the cut rule's device route" );
+	BOOST_TEST( read > 0, "no element's E_K is read, so the check cannot see the edge share" );
 	std::fflush( stdout );
 }

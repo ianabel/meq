@@ -380,10 +380,13 @@ are read at.
      - A margin :math:`\theta > 0` that raises :math:`\tau` where the
        source's reaction :math:`c = (1/R)\,\partial F/\partial\psi` would
        otherwise make one element's local problem singular:
-       :math:`\tau = \max(\tau_b, \theta\,c^+\,|K|/((k+1)|\partial K|))` at
-       every face point, :math:`\tau_b` the stabilisation the keys above
-       give, :math:`c` read at the iterate's own :math:`\psi`, so
-       :math:`\tau` follows the solve and Newton stays quadratic. Where
+       :math:`\tau = \max(\tau_b, \theta\,c\,|K|/((k+1)|\partial K|))` at
+       every face point, joined smoothly over a band of half-width
+       :math:`\tau_b/2` about the crossing, :math:`\tau_b` the
+       stabilisation the keys above give, :math:`c` read at the iterate's
+       own :math:`\psi`, so :math:`\tau` follows the solve, its derivative
+       has no jump where the reaction crosses the floor, and Newton stays
+       quadratic. Where
        :math:`\partial F/\partial\psi` reads a profile table's curvature
        — a rotating source's, whose :math:`F` spends two derivatives of its
        profiles — :math:`c` reads the curvature's continuous interpolant
@@ -393,10 +396,19 @@ are read at.
        the table as it is. Where the reaction is weak :math:`\tau` is
        :math:`\tau_b` exactly. It changes the discretisation where it binds,
        so the answer at a fixed mesh.
-       Beside ``CutRule = true``, the default beside a box support, each
-       face point reads :math:`c` as the cut rule classifies that point, so
-       :math:`c` is zero on the part of a cut element outside the plasma, at
-       both of a box's labels and at its throat. A :math:`q`-driven run
+       Beside ``CutRule = true``, the default beside a box support,
+       :math:`\tau` on each face of an element :math:`K` follows the
+       element's own reaction :math:`\bar c_K + E_K` in place of the pointwise
+       :math:`c`: :math:`\bar c_K` is :math:`c` integrated over the part of
+       :math:`K` inside the plasma, on the cut rule's own points, over
+       :math:`|K|` — zero outside the plasma, at both of a box's labels and
+       beyond its throat — and :math:`E_K` is the edge term's share of the
+       reaction on an element the rule cuts, the line integral of
+       :math:`s[F]/(R|\nabla\psi|)` along the label in :math:`K` over
+       :math:`|K|`. Both are integrals over a domain that moves smoothly
+       with the labels, so :math:`\tau` has no jump where a label crosses a
+       face point. On the X-point's patch and on a box's element cut by both
+       labels :math:`c` is still read pointwise. A :math:`q`-driven run
        (``SafetyFactorFile``) takes it too: the loop differentiates :math:`q`
        along its tangents' :math:`\psi^*` and :math:`q^*`, which carry
        :math:`\tau`'s own derivative. Refused if not positive, beside a
@@ -1424,6 +1436,10 @@ since that is an ellipse.
        kernels sum in an order that can move the last bit against the host
        loops; a run that has to match another to the bit names ``"serial"``,
        and ``"threaded"`` is refused under ``--device`` above one thread.
+       ``"batched"`` is refused on the host beside ``CutRule = true`` and a
+       following :math:`\tau` (``Tau``, the host's default): MFEM's face
+       kernels read :math:`\tau` point by point, and that :math:`\tau` reads
+       a share of its whole element.
    * - ``CompensatedResidual``
      - ``false``; ``true`` for the :math:`q`-driven solve in single precision
      - Evaluate MFEM's residual, and the element-local recovery it rests on,

@@ -32,6 +32,7 @@
 #include "RotatingSource.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <numbers>
 #include <array>
@@ -1638,7 +1639,7 @@ namespace
 	CutClass SourceIntegrator::certify( mfem::FiniteElement const &el,
 	                                    mfem::Vector const &elfun,
 	                                    CutQuadrature< mfem::real_t > *rule, int element, bool *doublyCut,
-	                                    bool motion ) const
+	                                    bool motion, bool share ) const
 	{
 		/*
 		 * THE LEVEL SET IS THE ELEMENT'S OWN psi_h, s( psi_h|_K - psi_b ), in
@@ -1664,7 +1665,7 @@ namespace
 		if ( rule )
 			rule->interfaceOrder = 0;
 		if ( boxSupport() )
-			return certifyBox( el, field, *table, rule, element, doublyCut, motion );
+			return certifyBox( el, field, *table, rule, element, doublyCut, motion, share );
 		double const boundary = normalised->supportBoundary();
 		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
 		if ( XPointSplit::PatchElement const *const entry = patchEntry( element ) )
@@ -1722,16 +1723,17 @@ namespace
 			rule->classification = certified;
 			return certified;
 		}
-		return builtRule( *table, coefficients.data(), element, *rule, motion );
+		return builtRule( *table, coefficients.data(), element, *rule, motion, share );
 	}
 
 	CutClass SourceIntegrator::builtRule( CutTable const &table, mfem::real_t const *coefficients,
-	                                      int element, CutQuadrature< mfem::real_t > &out, bool motion ) const
+	                                      int element, CutQuadrature< mfem::real_t > &out, bool motion,
+	                                      bool share ) const
 	{
 		CutRule< mfem::real_t > const &construction = *table.rule;
 		int const count = construction.coefficientCount();
 		SharedRule *slot = nullptr;
-		if ( sharingMotion && element >= 0 && element < static_cast< int >( sharedRules.size() ) )
+		if ( share && sharingMotion && element >= 0 && element < static_cast< int >( sharedRules.size() ) )
 		{
 			slot = &sharedRules[ static_cast< std::size_t >( element ) ];
 			bool same = slot->valid && ( slot->motion || !motion )
@@ -1755,6 +1757,7 @@ namespace
 					out.motionCount = 0;
 					out.insideMotion.clear();
 					out.outsideMotion.clear();
+					out.surfaceMotion.clear();
 				}
 				out.levelSet = levelSet;
 				return out.classification;
@@ -1794,7 +1797,7 @@ namespace
 
 	CutClass SourceIntegrator::certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
 	                                       CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
-	                                       bool *doublyCut, bool motion ) const
+	                                       bool *doublyCut, bool motion, bool share ) const
 	{
 		/*
 		 * THE BOX'S PLASMA LIES BETWEEN TWO LABELS AND INSIDE THE THROAT
@@ -1868,7 +1871,7 @@ namespace
 			return CutClass::Cut;
 		bool const innerCut = innerClass == CutClass::Cut;
 		CutClass const built = builtRule( table, innerCut ? innerCoefficients.data() : outerCoefficients.data(),
-		                                  element, *rule, motion );
+		                                  element, *rule, motion, share );
 		rule->levelSet = innerCut ? 1 : 0;
 		return built;
 	}
@@ -3522,6 +3525,371 @@ namespace
 				alongDofs( k, j ) = sign*static_cast< double >( coefficients[ static_cast< std::size_t >( k ) ] );
 		}
 		alongLabel = -sign;
+	}
+
+	namespace
+	{
+		/// The H1 triangle of degree @a order, one per thread and degree: the
+		/// same polynomial space as an L2 triangle's, so a field carried to
+		/// its nodes is the same polynomial, and it has the Hessian the L2
+		/// element does not implement.
+		mfem::H1_TriangleElement const &hessianElementOf( int order )
+		{
+			thread_local std::map< int, std::unique_ptr< mfem::H1_TriangleElement > > elements;
+			std::unique_ptr< mfem::H1_TriangleElement > &slot = elements[ order ];
+			if ( !slot )
+				slot = std::make_unique< mfem::H1_TriangleElement >( order );
+			return *slot;
+		}
+	}
+
+	bool SourceIntegrator::edgeShare( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                  mfem::Vector const &elfun, EdgeShare &out, bool derivatives ) const
+	{
+		out.cut = false;
+		out.patch = false;
+		out.levelSet = 0;
+		out.value = 0.0;
+		out.alongDofs.clear();
+		out.alongCutLabel = 0.0;
+		out.samples.clear();
+		out.elementReaction = false;
+		out.reaction = 0.0;
+		out.reactionAlongDofs.clear();
+		out.reactionAlongCutLabel = 0.0;
+		out.reactionSamples.clear();
+		if ( !cutRuleApplies() )
+			return false;
+		int const element = tr.ElementNo;
+		// The X-point's patch: its edge term reads the dividing line on the
+		// split and anchored rules, which this does not. Named, E_K 0 and c
+		// read pointwise there (TODO, "The X-point's patch's edge share").
+		if ( patchEntry( element ) != nullptr )
+		{
+			out.patch = true;
+			return false;
+		}
+		if ( el.GetGeomType() != mfem::Geometry::TRIANGLE )
+			throw std::logic_error( "meq::SourceIntegrator::edgeShare: the cut rule is a triangle's" );
+		int const dof = el.GetDof();
+
+		// |K| on a rule exact for the map's weight.
+		double area = 0.0;
+		{
+			mfem::IntegrationRule const &areaRule
+				= mfem::IntRules.Get( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() );
+			for ( int q = 0; q < areaRule.GetNPoints(); ++q )
+			{
+				tr.SetIntPoint( &areaRule.IntPoint( q ) );
+				area += areaRule.IntPoint( q ).weight*std::abs( tr.Weight() );
+			}
+		}
+
+		// TEMPORARY DIAGNOSTIC (stall study): REMOVE BEFORE COMMIT.
+		static bool const diagPointwise = std::getenv( "MEQ_DIAG_POINTWISE" ) != nullptr;
+		// cbar_K: zero off the plasma's component, as the gate is there.
+		if ( !elementCarriesPlasma( element ) )
+		{
+			if ( diagPointwise )
+				return false;
+			out.elementReaction = true;
+			if ( derivatives )
+				out.reactionAlongDofs.assign( static_cast< std::size_t >( dof ), 0.0 );
+			return false;
+		}
+		thread_local CutQuadrature< mfem::real_t > rule;
+		bool doublyCut = false;
+		CutClass const certified = certify( el, elfun, &rule, element, &doublyCut, derivatives, false );
+		// A box's doubly cut element, which the rule does not integrate:
+		// the pointwise gate's c, as the residual's fixed rule reads F.
+		if ( doublyCut )
+			return false;
+		out.elementReaction = !diagPointwise;
+		if ( certified == CutClass::Cut )
+			out.levelSet = rule.levelSet;
+		if ( diagPointwise )
+			;
+		else if ( certified != CutClass::Outside )
+			elementReaction( el, tr, elfun, certified == CutClass::Cut ? &rule : nullptr, area, derivatives, out );
+		else if ( derivatives )
+			out.reactionAlongDofs.assign( static_cast< std::size_t >( dof ), 0.0 );
+		if ( certified != CutClass::Cut || rule.surface.empty() )
+			return false;
+		out.cut = true;
+		out.levelSet = rule.levelSet;
+
+		mfem::Vector shifted;
+		mfem::Vector const &field = levelSetField( element, elfun, shifted );
+		double const sign = edgeSignOf( rule );
+		double const label = rule.levelSet == 1 ? normalised->supportAxis() : normalised->supportBoundary();
+
+		// The field at the H1 nodes, for its Hessian (hessianElementOf()).
+		mfem::H1_TriangleElement const *hessianElement = nullptr;
+		mfem::Vector nodal;
+		if ( derivatives )
+		{
+			hessianElement = &hessianElementOf( el.GetOrder() );
+			mfem::IntegrationRule const &nodes = hessianElement->GetNodes();
+			nodal.SetSize( nodes.GetNPoints() );
+			mfem::Vector shape( dof );
+			for ( int i = 0; i < nodes.GetNPoints(); ++i )
+			{
+				el.CalcShape( nodes.IntPoint( i ), shape );
+				nodal( i ) = shape*field;
+			}
+		}
+
+		bool const curved = tr.OrderW() > 0;
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::DenseMatrix hessian;
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		double value = 0.0;
+		double labelDirect = 0.0;
+		std::vector< double > direct( static_cast< std::size_t >( dof ), 0.0 );
+		std::vector< double > perCoefficient;
+		auto sum = [ & ]( auto const &q )
+		{
+			int const count = derivatives ? q.motionCount : 0;
+			if ( derivatives && ( count <= 0 || q.surfaceMotion.size()
+			                                    != 3*static_cast< std::size_t >( count )*q.surface.size() ) )
+				throw std::logic_error( "meq::SourceIntegrator::edgeShare: the cut rule carries no surface motion "
+				                        "on element " + std::to_string( element ) );
+			perCoefficient.assign( static_cast< std::size_t >( count ), 0.0 );
+			for ( std::size_t p = 0; p < q.surface.size(); ++p )
+			{
+				auto const &s = q.surface[ p ];
+				ip.Set2( static_cast< double >( s.x ), static_cast< double >( s.y ) );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				double const radius = point( 0 );
+				double const z = point( 1 );
+				el.CalcDShape( ip, dshape );
+				double gx = 0.0, gy = 0.0;
+				for ( int i = 0; i < dof; ++i )
+				{
+					gx += dshape( i, 0 )*field( i );
+					gy += dshape( i, 1 )*field( i );
+				}
+				double const gradient = std::sqrt( gx*gx + gy*gy );
+				double const jump = rule.levelSet == 1 ? normalised->innerEdgeJump( radius, z )
+				                                       : normalised->edgeJump( radius, z );
+				double const signedDeterminant = tr.Weight();
+				double const determinant = std::abs( signedDeterminant );
+				double const base = sign*determinant/( radius*gradient );
+				double const weight = static_cast< double >( s.weight );
+				double const g = base*jump;
+				value += weight*g;
+				if ( !derivatives )
+					continue;
+				out.samples.push_back( { radius, z, label, weight*base/area } );
+				// Through |grad psi_h| at the point: d G/d u_j = -G ( g . grad phi_j )/|g|^2.
+				for ( int j = 0; j < dof; ++j )
+					direct[ static_cast< std::size_t >( j ) ]
+						-= weight*g*( gx*dshape( j, 0 ) + gy*dshape( j, 1 ) )/( gradient*gradient );
+				// Through [F]'s reading at the label's flux.
+				labelDirect += weight*base*normalised->dFdPsiInsidePlasma( radius, z, label );
+				// G's reference gradient at a fixed field, for the point's motion.
+				hessianElement->CalcHessian( ip, hessian );
+				double hxx = 0.0, hxy = 0.0, hyy = 0.0;
+				for ( int i = 0; i < nodal.Size(); ++i )
+				{
+					hxx += hessian( i, 0 )*nodal( i );
+					hxy += hessian( i, 1 )*nodal( i );
+					hyy += hessian( i, 2 )*nodal( i );
+				}
+				double const gradientSlope[ 2 ] = { ( gx*hxx + gy*hxy )/gradient, ( gx*hxy + gy*hyy )/gradient };
+				double insideR = 0.0, insideZ = 0.0, outsideR = 0.0, outsideZ = 0.0;
+				normalised->fInsidePlasmaSlopes( radius, z, label, insideR, insideZ );
+				normalised->fOutsidePlasmaSlopes( radius, z, outsideR, outsideZ );
+				double const jumpR = insideR - outsideR;
+				double const jumpZ = insideZ - outsideZ;
+				mfem::DenseMatrix const &jacobian = tr.Jacobian();
+				double determinantSlope[ 2 ] = { 0.0, 0.0 };
+				if ( curved )
+				{
+					// d J( r, b )/d xi_a = H( r, ab ), as ruleMotion() reads it.
+					mfem::DenseMatrix const &map = tr.Hessian();
+					for ( int axis = 0; axis < 2; ++axis )
+					{
+						auto d = [ & ]( int r, int b ) { return map( r, axis + b ); };
+						double const slope = d( 0, 0 )*jacobian( 1, 1 ) + jacobian( 0, 0 )*d( 1, 1 )
+						                     - d( 0, 1 )*jacobian( 1, 0 ) - jacobian( 0, 1 )*d( 1, 0 );
+						determinantSlope[ axis ] = signedDeterminant < 0.0 ? -slope : slope;
+					}
+				}
+				double slope[ 2 ];
+				for ( int axis = 0; axis < 2; ++axis )
+				{
+					double const radiusSlope = jacobian( 0, axis );
+					double const zSlope = jacobian( 1, axis );
+					slope[ axis ] = sign*( ( jumpR*radiusSlope + jumpZ*zSlope )*determinant
+					                       + jump*determinantSlope[ axis ]
+					                       - jump*determinant*radiusSlope/radius
+					                       - jump*determinant*gradientSlope[ axis ]/gradient )/( radius*gradient );
+				}
+				auto const *const m = q.surfaceMotion.data() + 3*static_cast< std::size_t >( count )*p;
+				for ( int k = 0; k < count; ++k )
+					perCoefficient[ static_cast< std::size_t >( k ) ]
+						+= static_cast< double >( m[ 2*count + k ] )*g
+						   + weight*( slope[ 0 ]*static_cast< double >( m[ k ] )
+						              + slope[ 1 ]*static_cast< double >( m[ count + k ] ) );
+			}
+		};
+		/*
+		 * BELOW DOUBLE, ON THE CONSTRUCTION IN DOUBLE wherever it places the
+		 * same points (ruleInDouble()), as ruleMotion() takes it.
+		 */
+		bool exactTaken = false;
+		if constexpr ( !std::is_same_v< mfem::real_t, double > )
+		{
+			std::vector< double > values( static_cast< std::size_t >( dof ) );
+			for ( int i = 0; i < dof; ++i )
+				values[ static_cast< std::size_t >( i ) ] = static_cast< double >( field( i ) );
+			thread_local CutQuadrature< double > exact;
+			if ( ruleInDouble( el, values.data(), rule, exact ) && exact.surface.size() == rule.surface.size() )
+			{
+				sum( exact );
+				exactTaken = true;
+			}
+		}
+		if ( !exactTaken )
+			sum( rule );
+
+		out.value = value/area;
+		if ( !derivatives )
+			return true;
+		mfem::DenseMatrix alongDofs;
+		double alongLabel = 0.0;
+		levelSetJacobian( el, rule, alongDofs, alongLabel );
+		out.alongDofs.assign( static_cast< std::size_t >( dof ), 0.0 );
+		double labelMotion = 0.0;
+		for ( std::size_t k = 0; k < perCoefficient.size(); ++k )
+		{
+			labelMotion += perCoefficient[ k ]*alongLabel;
+			for ( int j = 0; j < dof; ++j )
+				out.alongDofs[ static_cast< std::size_t >( j ) ]
+					+= perCoefficient[ k ]*alongDofs( static_cast< int >( k ), j );
+		}
+		for ( int j = 0; j < dof; ++j )
+			out.alongDofs[ static_cast< std::size_t >( j ) ]
+				= ( out.alongDofs[ static_cast< std::size_t >( j ) ] + direct[ static_cast< std::size_t >( j ) ] )/area;
+		out.alongCutLabel = ( labelMotion + labelDirect )/area;
+		return true;
+	}
+
+	void SourceIntegrator::elementReaction( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                        mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const *rule,
+	                                        double area, bool derivatives, EdgeShare &out ) const
+	{
+		/*
+		 * cbar_K = ( 1/|K| ) sum_q w_q det J_q ( dF/dpsi )_in/R_q on @a rule's
+		 * inside points, or on rule() where the element is certified
+		 * inside, at the level set's total -- the points and the field
+		 * ruleMotionTotals() reads -- under a meq::ContinuousCurvature, as
+		 * the pointwise c is read. With @a derivatives: along u_j, the
+		 * integrand's own d2F/dpsi2 phi_j at fixed points, plus on a cut
+		 * element the points' motion (ruleMotionTotals() on the reaction's
+		 * slopes, dFdPsiInsidePlasmaSlopes()) chained by levelSetJacobian();
+		 * along the cutting label that motion alone; and the samples.
+		 */
+		ContinuousCurvature const continuous;
+		int const element = tr.ElementNo;
+		int const dof = el.GetDof();
+		mfem::Vector shifted;
+		mfem::Vector const &field = levelSetField( element, elfun, shifted );
+		std::vector< double > direct( derivatives ? static_cast< std::size_t >( dof ) : 0u, 0.0 );
+		mfem::Vector shape( dof );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		double sum = 0.0;
+		auto add = [ & ]( double x, double y, double referenceWeight )
+		{
+			ip.Set2( x, y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			double const radius = point( 0 );
+			double const z = point( 1 );
+			el.CalcShape( ip, shape );
+			double const psi = shape*field;
+			double const weight = referenceWeight*tr.Weight();
+			sum += weight*normalised->dFdPsiInsidePlasma( radius, z, psi )/radius;
+			if ( !derivatives )
+				return;
+			double slope = 0.0;
+			if ( !normalised->d2FdPsi2InsidePlasma( radius, z, psi, slope ) )
+				throw std::logic_error( "meq::SourceIntegrator::elementReaction: a reaction-following tau's "
+				                        "element reaction moves with ( 1/R ) d2F/dpsi2 from inside, and this "
+				                        "source gives no NormalisedSource::d2FdPsi2InsidePlasma()" );
+			for ( int j = 0; j < dof; ++j )
+				direct[ static_cast< std::size_t >( j ) ] += weight*slope*shape( j )/radius;
+			out.reactionSamples.push_back( { radius, z, psi, weight/( radius*area ) } );
+		};
+		/*
+		 * BELOW DOUBLE, ON THE CONSTRUCTION IN DOUBLE wherever it places the
+		 * same points (ruleInDouble()), as ruleMotionTotals() differentiates
+		 * it.
+		 */
+		bool taken = false;
+		if ( rule != nullptr )
+		{
+			if constexpr ( !std::is_same_v< mfem::real_t, double > )
+			{
+				std::vector< double > values( static_cast< std::size_t >( dof ) );
+				for ( int i = 0; i < dof; ++i )
+					values[ static_cast< std::size_t >( i ) ] = static_cast< double >( field( i ) );
+				CutQuadrature< double > exact;
+				if ( ruleInDouble( el, values.data(), *rule, exact ) )
+				{
+					for ( auto const &p : exact.inside )
+						add( p.x, p.y, p.weight );
+					taken = true;
+				}
+			}
+			if ( !taken )
+				for ( auto const &p : rule->inside )
+					add( static_cast< double >( p.x ), static_cast< double >( p.y ), static_cast< double >( p.weight ) );
+		}
+		else
+		{
+			mfem::IntegrationRule const &ir = this->rule( el, tr );
+			for ( int q = 0; q < ir.GetNPoints(); ++q )
+				add( ir.IntPoint( q ).x, ir.IntPoint( q ).y, ir.IntPoint( q ).weight );
+		}
+		out.reaction = sum/area;
+		if ( !derivatives )
+			return;
+		out.reactionAlongDofs.assign( static_cast< std::size_t >( dof ), 0.0 );
+		double labelMotion = 0.0;
+		if ( rule != nullptr && reactionMotion && rule->motionCount > 0 )
+		{
+			mfem::DenseMatrix totals;
+			ruleMotionTotals( el, tr, elfun, *rule, 1,
+				[ this ]( double radius, double z, double psi, double *a, double *gradient )
+				{
+					a[ 0 ] = normalised->dFdPsiInsidePlasma( radius, z, psi );
+					if ( !normalised->dFdPsiInsidePlasmaSlopes( radius, z, psi, gradient[ 0 ], gradient[ 1 ] )
+					     || !normalised->d2FdPsi2InsidePlasma( radius, z, psi, gradient[ 2 ] ) )
+						throw std::logic_error( "meq::SourceIntegrator::elementReaction: a reaction-following "
+						                        "tau's element reaction moves with the cut rule's inside "
+						                        "points, and this source gives no NormalisedSource::"
+						                        "dFdPsiInsidePlasmaSlopes() or d2FdPsi2InsidePlasma()" );
+				}, totals );
+			mfem::DenseMatrix alongDofs;
+			double alongLabel = 0.0;
+			levelSetJacobian( el, *rule, alongDofs, alongLabel );
+			for ( int k = 0; k < totals.Width(); ++k )
+			{
+				labelMotion += totals( 0, k )*alongLabel;
+				for ( int j = 0; j < dof; ++j )
+					out.reactionAlongDofs[ static_cast< std::size_t >( j ) ] += totals( 0, k )*alongDofs( k, j );
+			}
+		}
+		for ( int j = 0; j < dof; ++j )
+			out.reactionAlongDofs[ static_cast< std::size_t >( j ) ]
+				= ( out.reactionAlongDofs[ static_cast< std::size_t >( j ) ] + direct[ static_cast< std::size_t >( j ) ] )
+				  /area;
+		out.reactionAlongCutLabel = labelMotion/area;
 	}
 
 	double SourceIntegrator::edgeWeight() const
@@ -5447,15 +5815,41 @@ namespace
 				meq::Anisotropy const &delta;
 		};
 
-		/// max( tau_b( x ), theta ( |K|/|dK| )/( k + 1 ) c+( x, psi ) ):
-		/// setTauFollowsReaction(). STATE DEPENDENT through c, so MFEM's
-		/// nonlinear face routes carry it with EvalGrad's d tau/d psi.
-		class ReactionFollowingStabilization : public mfem::HDGStabilization
+		/// tau_b( x ) joined to theta ( |K|/|dK| )/( k + 1 ) times the reaction,
+		/// max() of the two outside a band of half-width join times tau_b about
+		/// their crossing and C^1 across it (followingTauJoin()):
+		/// setTauFollowsReaction(). The reaction is c( x, psi ), STATE
+		/// DEPENDENT, so MFEM's nonlinear face routes carry it with EvalGrad's
+		/// d tau/d psi; beside the cut rule it is the side element's own,
+		/// cbar_K + E_K -- the mean of c over its plasma part and the edge
+		/// term's share (SourceIntegrator::edgeShare()) -- which it reads
+		/// whole: an ElementReadingStabilization, the element opened around
+		/// every call that reads it, d tau/d u its elementGradient(). cbar_K has
+		/// no gate, so tau is continuous as a label crosses a face point. No
+		/// device route reads cbar_K: the cut reading is not EvaluatedByCaller(),
+		/// and the following tau is refused under a Device.
+		// TEMPORARY DIAGNOSTIC (table hits): REMOVE BEFORE COMMIT.
+		inline void diagTableCount( bool hit )
+		{
+			static std::atomic<long> hits{ 0 }, misses{ 0 };
+			static struct Report
+			{
+				~Report()
+				{
+					if ( std::getenv( "MEQ_DIAG_TABLE" ) )
+						std::fprintf( stderr, "DIAG table hits %ld misses %ld\n", hits.load(), misses.load() );
+				}
+			} report;
+			( hit ? hits : misses ).fetch_add( 1, std::memory_order_relaxed );
+		}
+
+		class ReactionFollowingStabilization : public ElementReadingStabilization
 		{
 			public:
 				ReactionFollowingStabilization( mfem::HDGStabilization const &baseIn, double thetaIn,
-				                                int degreeIn, std::vector<double> sizeIn )
-					: base( baseIn ), theta( thetaIn ), degree( degreeIn ), size( std::move( sizeIn ) )
+				                                double joinIn, int degreeIn, std::vector<double> sizeIn )
+					: base( baseIn ), theta( thetaIn ), join( joinIn ), degree( degreeIn ),
+					  size( std::move( sizeIn ) )
 				{
 					floorDescribed = base.GetRule( floorRule );
 				}
@@ -5483,6 +5877,7 @@ namespace
 						return false;
 					out.floor = floorRule;
 					out.theta = theta;
+					out.join = join;
 					out.degree = degree;
 					out.size = size.data();
 					out.sizeCount = static_cast<int>( size.size() );
@@ -5605,19 +6000,20 @@ namespace
 				}
 
 				/*
-				 * WHERE THE CUT RULE APPLIES, c IS READ AS THE CUT RULE
-				 * CLASSIFIES THE POINT (EDGE-NEWTON-PLAN.md section 1.2 and
-				 * 1.9): at the level set's own total psi_p,h + I_r psi_c, by
-				 * the side's element at the face point, and gated by
+				 * WHERE THE CUT RULE APPLIES, tau READS THE SIDE ELEMENT'S
+				 * REACTION cbar_K + E_K (SourceIntegrator::edgeShare()), the
+				 * mean of c over the element's plasma part on the cut rule's
+				 * own inside points and the edge term's share: a function of
+				 * the element's coefficients and the labels with no gate, so
+				 * continuous as a label crosses a face point or an element's
+				 * class changes. On the X-point's patch and a box's doubly
+				 * cut element, which edgeShare() does not read, c is still
+				 * read pointwise as the cut rule classifies the point
+				 * (EDGE-NEWTON-PLAN.md section 1.2 and 1.9): at the level
+				 * set's own total psi_p,h + I_r psi_c, and gated by
 				 * SourceIntegrator::cutAdmits() -- the certificate's tests,
 				 * the throat by membership -- with the ungated inside value
-				 * where it admits. So a face point reads c at all exactly
-				 * where the cut rule integrates the plasma on that side, each side
-				 * of a face by its own element, and the face term's
-				 * dependence on psi and on the labels is the smooth part of
-				 * one function; the classification's own derivative is a
-				 * delta on the edge, which no face point of a quadrature set
-				 * meets but on a set of states of measure zero.
+				 * where it admits.
 				 */
 				bool cutReading() const
 				{
@@ -5655,7 +6051,237 @@ namespace
 				void freeze( mfem::GridFunction const *psi )
 				{
 					frozen = psi;
+					frozenShare.clear();
+					frozenReads.clear();
+					if ( psi == nullptr || !cutReading() )
+						return;
+					// cbar_K + E_K of every element at the frozen psi_h, once:
+					// per element, each its own slot.
+					mfem::Mesh &mesh = *potentialSpace->GetMesh();
+					int const ne = mesh.GetNE();
+					frozenShare.assign( static_cast< std::size_t >( ne ), 0.0 );
+					frozenReads.assign( static_cast< std::size_t >( ne ), 0 );
+					std::exception_ptr failure;
+					MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( int e = 0; e < ne; ++e )
+					{
+						try
+						{
+							thread_local mfem::IsoparametricTransformation tr;
+							thread_local SourceIntegrator::EdgeShare share;
+							mfem::Array<int> dofs;
+							mfem::Vector elfun;
+							potentialSpace->GetElementDofs( e, dofs );
+							psi->GetSubVector( dofs, elfun );
+							mesh.GetElementTransformation( e, &tr );
+							source->edgeShare( *potentialSpace->GetFE( e ), tr, elfun, share, false );
+							frozenShare[ static_cast< std::size_t >( e ) ] = share.follow();
+							frozenReads[ static_cast< std::size_t >( e ) ] = share.elementReaction ? 1 : 0;
+						}
+						catch ( ... )
+						{
+							MEQ_OMP( critical( meqFrozenShare ) )
+							{
+								if ( !failure )
+									failure = std::current_exception();
+							}
+						}
+					}
+					if ( failure )
+						std::rethrow_exception( failure );
 				}
+
+				/*
+				 * THE ELEMENT A FACE POINT'S E_K IS READ ON, opened per thread
+				 * around every call that reads tau live: by the face
+				 * integrators (meq::ElementReading), from the coefficients
+				 * they are handed, and by the solver's own face loops
+				 * (ShareScope), from a share they computed. A live read of
+				 * tau beside the cut rule with no element open is refused:
+				 * the point alone cannot say what E_K is.
+				 */
+				void openElement( int element, mfem::Vector const &elfun, bool derivative ) const override
+				{
+					Scope &scope = pushScope();
+					scope.owner = this;
+					scope.element = element;
+					scope.borrowed = nullptr;
+					scope.derivative = derivative;
+					scope.owned.cut = false;
+					scope.owned.value = 0.0;
+					scope.owned.alongDofs.clear();
+					scope.owned.samples.clear();
+					if ( !cutReading() || floorOnly || frozen != nullptr )
+						return;
+					// The evaluation's table, where it holds this element at
+					// these values: one element pass per evaluation rather
+					// than one per face side (holdTable()).
+					if ( table != nullptr && ( !derivative || table->derivatives ) )
+					{
+						std::size_t const at = static_cast< std::size_t >( element );
+						if ( at + 1 < table->offsets.size() )
+						{
+							std::size_t const begin = table->offsets[ at ];
+							std::size_t const count = table->offsets[ at + 1 ] - begin;
+							if ( count == static_cast< std::size_t >( elfun.Size() )
+							     && std::memcmp( table->values.data() + begin, elfun.GetData(),
+							                     count*sizeof( mfem::real_t ) ) == 0 )
+							{
+								scope.borrowed = &table->shares[ at ];
+								diagTableCount( true );
+								return;
+							}
+						}
+					}
+					diagTableCount( false );
+					thread_local mfem::IsoparametricTransformation tr;
+					potentialSpace->GetMesh()->GetElementTransformation( element, &tr );
+					try
+					{
+						source->edgeShare( *potentialSpace->GetFE( element ), tr, elfun, scope.owned, derivative );
+					}
+					catch ( ... )
+					{
+						// Not opened, so nothing will close it.
+						--scopeDepth();
+						throw;
+					}
+				}
+
+				/// openElement() on @a share, computed by the caller for
+				/// @a element at the state its loop reads.
+				void openShare( int element, SourceIntegrator::EdgeShare const *share ) const
+				{
+					Scope &scope = pushScope();
+					scope.owner = this;
+					scope.element = element;
+					scope.borrowed = share;
+					scope.derivative = share != nullptr && !share->alongDofs.empty();
+					scope.owned.cut = false;
+					scope.owned.value = 0.0;
+					scope.owned.alongDofs.clear();
+					scope.owned.samples.clear();
+				}
+
+				void closeElement() const override
+				{
+					if ( scopeDepth() == 0 )
+						throw std::logic_error( "meq::ReactionFollowingStabilization: an element closed that "
+						                        "was not opened" );
+					--scopeDepth();
+				}
+
+				/// The mutation instrument's switch
+				/// (GradShafranovSolver::setTauEdgeShareDerivative()).
+				void setShareDerivative( bool on )
+				{
+					shareDerivative = on;
+				}
+
+				/// d( cbar_K + E_K )/d u over the open element's dofs, d E_K
+				/// dropped by the mutation switch (setShareDerivative()).
+				std::vector< double > const *elementGradient() const override
+				{
+					Scope const *scope = openScope( -1 );
+					if ( scope == nullptr || !scope->derivative )
+						return nullptr;
+					SourceIntegrator::EdgeShare const &share = scope->share();
+					bool const edge = shareDerivative && share.cut && !share.alongDofs.empty();
+					bool const reaction = share.elementReaction && !share.reactionAlongDofs.empty();
+					if ( !reaction )
+						return edge ? &share.alongDofs : nullptr;
+					if ( !edge )
+						return &share.reactionAlongDofs;
+					thread_local std::vector< double > combined;
+					combined = share.reactionAlongDofs;
+					for ( std::size_t j = 0; j < combined.size() && j < share.alongDofs.size(); ++j )
+						combined[ j ] += share.alongDofs[ j ];
+					return &combined;
+				}
+
+				double elementSlope( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, mfem::real_t uhat, // NOLINT(readability-identifier-naming)
+				                     mfem::ElementTransformation &tr ) const override
+				{
+					double dShare = 0.0;
+					value( sDiff, un, u, uhat, tr, nullptr, &dShare );
+					return dShare;
+				}
+
+				/// What tau reads of @a tr's element (EdgeShare::follow()):
+				/// cbar_K + E_K where it reads the element reaction, else E_K --
+				/// the frozen one, or the open element's; zero away from the
+				/// cut rule.
+				double shareAt( mfem::ElementTransformation &tr ) const
+				{
+					if ( !cutReading() )
+						return 0.0;
+					if ( frozen != nullptr )
+						return frozenShare.empty() ? 0.0 : frozenShare[ static_cast< std::size_t >( tr.ElementNo ) ];
+					return liveShare( tr.ElementNo ).follow();
+				}
+
+				/// Whether tau reads @a tr's element's reaction cbar_K in place
+				/// of the pointwise c (EdgeShare::elementReaction): beside
+				/// the cut rule, on every element but the X-point's patch and
+				/// a box's doubly cut one.
+				bool readsElement( mfem::ElementTransformation &tr ) const
+				{
+					if ( !cutReading() )
+						return false;
+					if ( frozen != nullptr )
+						return !frozenReads.empty() && frozenReads[ static_cast< std::size_t >( tr.ElementNo ) ] != 0;
+					return liveShare( tr.ElementNo ).elementReaction;
+				}
+
+				/// The pointwise c at @a tr's point, total @a total: zero
+				/// where tau reads the element's reaction instead
+				/// (readsElement()), reactionAt() elsewhere.
+				double pointReaction( mfem::ElementTransformation &tr, double radius, double z, double total,
+				                      double *dReaction ) const
+				{
+					if ( readsElement( tr ) )
+					{
+						if ( dReaction )
+							*dReaction = 0.0;
+						return 0.0;
+					}
+					return reactionAt( tr.ElementNo, radius, z, total, dReaction );
+				}
+
+				/// The open element's share, which a live read beside the cut
+				/// rule needs.
+				SourceIntegrator::EdgeShare const &liveShare( int element ) const
+				{
+					Scope const *scope = openScope( element );
+					if ( scope == nullptr )
+						throw std::logic_error( "meq::ReactionFollowingStabilization: tau read live on element "
+						                        + std::to_string( element ) + " beside the cut rule with "
+						                        "no element open, so cbar_K + E_K, the element's reaction, "
+						                        "cannot be read (meq::ElementReading). A face route that reads "
+						                        "tau pointwise -- MFEM's batched non-linear face kernels -- does "
+						                        "not carry it" );
+					return scope->share();
+				}
+
+				/// One element's E_K and its gradient, for a scope.
+				class ShareScope
+				{
+					public:
+						ShareScope( ReactionFollowingStabilization const &followingIn, int element,
+						            SourceIntegrator::EdgeShare const *share )
+							: following( followingIn )
+						{
+							following.openShare( element, share );
+						}
+						~ShareScope()
+						{
+							following.closeElement();
+						}
+						ShareScope( ShareScope const & ) = delete;
+						ShareScope &operator=( ShareScope const & ) = delete;
+					private:
+						ReactionFollowingStabilization const &following;
+				};
 
 				bool IsConstant() const override // NOLINT(readability-identifier-naming)
 				{
@@ -5692,11 +6318,15 @@ namespace
 					d2s = 0.0;
 				}
 
-				/// theta |K|/( ( k + 1 )|dK| ) where the following branch is in
-				/// force at @a tr's point with potential @a u, and 0 where the
-				/// floor is: d tau/d p = followScale() dc/dp for any parameter p
-				/// of the source. The gauge columns' face term.
-				double followScale( mfem::ElementTransformation &tr, double u, double uhat ) const
+				double const *frozenShares() const
+				{
+					return frozenShare.empty() ? nullptr : frozenShare.data();
+				}
+
+				/// d tau/d follow at @a tr's point with potential @a u: 1 on the
+				/// following branch, 0 on the floor, between across the join
+				/// (followingTauJoin()).
+				double followWeight( mfem::ElementTransformation &tr, double u, double uhat ) const
 				{
 					if ( !source )
 						return 0.0;
@@ -5704,9 +6334,31 @@ namespace
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
 					tr.Transform( tr.GetIntPoint(), x );
-					double const c = reactionAt( tr.ElementNo, x( 0 ), x( 1 ), u + shiftAt( tr ), nullptr );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					return scale*c > floor ? scale : 0.0;
+					double const c = pointReaction( tr, x( 0 ), x( 1 ), u + shiftAt( tr ), nullptr ) + shareAt( tr );
+					double weight = 0.0;
+					followingTauJoin( floor, scaleAt( tr )*c, join, &weight );
+					return weight;
+				}
+
+				/// tau_b at @a tr's point.
+				double floorAt( mfem::ElementTransformation &tr, double u, double uhat ) const
+				{
+					return base.Eval( 0.0, 0.0, u, uhat, tr );
+				}
+
+				/// followWeight() times theta |K|/( ( k + 1 )|dK| ): d tau/d p
+				/// = followScale() dc/dp for any parameter p of the source, 0
+				/// where the floor holds. The gauge columns' face term.
+				double followScale( mfem::ElementTransformation &tr, double u, double uhat ) const
+				{
+					return followWeight( tr, u, uhat )*scaleAt( tr );
+				}
+
+				/// theta |K|/( ( k + 1 )|dK| ) on @a tr's element: the
+				/// following branch's scale.
+				double scaleAt( mfem::ElementTransformation &tr ) const
+				{
+					return theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
 				}
 
 				/// tau less its floor at @a tr's point -- zero exactly where
@@ -5714,11 +6366,12 @@ namespace
 				/// the face term's part that is not affine in the state
 				/// (GradShafranovSolver::addReactionFaceExcess()). Eval()'s
 				/// own value, so the two cancel to the rounding of the sum.
-				double excess( double u, double uhat, mfem::ElementTransformation &tr, double *dTau ) const
+				double excess( double u, double uhat, mfem::ElementTransformation &tr, double *dTau,
+				               double *dTauDShare = nullptr ) const
 				{
 					double const floor = base.Eval( 0.0, 0.0, u, uhat, tr );
 					double slope = 0.0;
-					double const tau = value( 0.0, 0.0, u, uhat, tr, dTau ? &slope : nullptr );
+					double const tau = value( 0.0, 0.0, u, uhat, tr, dTau ? &slope : nullptr, dTauDShare );
 					if ( dTau )
 						*dTau = slope;
 					return tau - floor;
@@ -5736,7 +6389,8 @@ namespace
 				 * the reconstruction's tangent reads (ReactionTangent).
 				 */
 				double tangentAt( mfem::ElementTransformation &tr, double u, double du,
-				                  std::function<double( double, double, double )> const *motion ) const
+				                  std::function<double( double, double, double )> const *motion,
+				                  double share = 0.0, double dShare = 0.0 ) const
 				{
 					if ( !source )
 						return 0.0;
@@ -5749,12 +6403,20 @@ namespace
 					double const radius = x( 0 ), z = x( 1 );
 					double const total = u + shiftAt( tr );
 					double dc = 0.0;
-					double const c = reactionAt( tr.ElementNo, radius, z, total, &dc );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					if ( !( scale*c > floor ) )
+					bool const element = readsElement( tr );
+					double const c = pointReaction( tr, radius, z, total, &dc ) + share;
+					double weight = 0.0;
+					followingTauJoin( floor, scaleAt( tr )*c, join, &weight );
+					if ( !( weight > 0.0 ) )
 						return 0.0;
-					double out = scale*dc*du;
-					if ( motion != nullptr && *motion )
+					double const scale = weight*scaleAt( tr );
+					double out = scale*dc*du + scale*dShare;
+					// The motion moves the pointwise c only where it is read:
+					// not where tau reads the element's reaction, whose motion
+					// is @a dShare's, nor at a point the cut rule's gate does
+					// not admit.
+					if ( motion != nullptr && *motion && !element
+					     && ( !cutReading() || source->cutAdmits( tr.ElementNo, total ) ) )
 						out += scale*( *motion )( radius, z, total )/radius;
 					return out;
 				}
@@ -5790,12 +6452,67 @@ namespace
 				}
 
 			private:
+				/// One open element: its share, owned (openElement()) or
+				/// borrowed (openShare()).
+				struct Scope
+				{
+					ReactionFollowingStabilization const *owner = nullptr;
+					int element = -1;
+					bool derivative = false;
+					SourceIntegrator::EdgeShare const *borrowed = nullptr;
+					SourceIntegrator::EdgeShare owned;
+					SourceIntegrator::EdgeShare const &share() const
+					{
+						if ( borrowed )
+							return *borrowed;
+						return owned;
+					}
+				};
+
+				/// The thread's open elements, innermost last; the slots kept
+				/// for their storage.
+				static std::vector< Scope > &scopes()
+				{
+					thread_local std::vector< Scope > stack;
+					return stack;
+				}
+
+				static std::size_t &scopeDepth()
+				{
+					thread_local std::size_t depth = 0;
+					return depth;
+				}
+
+				Scope &pushScope() const
+				{
+					std::vector< Scope > &stack = scopes();
+					std::size_t &depth = scopeDepth();
+					if ( stack.size() <= depth )
+						stack.resize( depth + 1 );
+					return stack[ depth++ ];
+				}
+
+				/// The innermost open element if it is this one's and is
+				/// @a element (any element for -1), else null.
+				Scope const *openScope( int element ) const
+				{
+					std::size_t const depth = scopeDepth();
+					if ( depth == 0 )
+						return nullptr;
+					Scope const &scope = scopes()[ depth - 1 ];
+					if ( scope.owner != this || ( element >= 0 && scope.element != element ) )
+						return nullptr;
+					return &scope;
+				}
+
 				double value( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, mfem::real_t uhat,
-				              mfem::ElementTransformation &tr, double *dTau ) const
+				              mfem::ElementTransformation &tr, double *dTau, double *dTauDShare = nullptr ) const
 				{
 					double const floor = base.Eval( sDiff, un, u, uhat, tr );
 					if ( dTau )
 						*dTau = 0.0;
+					if ( dTauDShare )
+						*dTauDShare = 0.0;
 					if ( !source || floorOnly )
 						return floor;
 					mfem::real_t coordinates[ 3 ];
@@ -5805,19 +6522,57 @@ namespace
 					double const psi = frozen ? frozen->GetValue( tr, tr.GetIntPoint() ) : u;
 					// The derivative costs two more dF/dpsi calls: only for EvalGrad().
 					bool const wantSlope = dTau && !frozen;
-					double const c = reactionAt( tr.ElementNo, x( 0 ), x( 1 ), psi + shiftAt( tr ),
-					                             wantSlope ? &dc : nullptr );
-					double const scale = theta*size[ static_cast<std::size_t>( tr.ElementNo ) ]/( degree + 1 );
-					double const follow = scale*c;
-					if ( !( follow > floor ) )
+					double const c = pointReaction( tr, x( 0 ), x( 1 ), psi + shiftAt( tr ), wantSlope ? &dc : nullptr );
+					double const scale = scaleAt( tr );
+					double weight = 0.0;
+					double const tau = followingTauJoin( floor, scale*( c + shareAt( tr ) ), join, &weight );
+					if ( !( weight > 0.0 ) )
 						return floor;
 					if ( wantSlope )
-						*dTau = scale*dc;
-					return follow;
+						*dTau = weight*scale*dc;
+					if ( dTauDShare )
+						*dTauDShare = weight*scale;
+					return tau;
 				}
 
+			public:
+				/**
+				 * ONE EVALUATION'S cbar_K + E_K, ELEMENT BY ELEMENT: what
+				 * openElement() reads in place of computing the share on each
+				 * face side. Each element's share at the values it was filled
+				 * from, which openElement() matches bit for bit before it
+				 * borrows the entry: a side handed other values computes its
+				 * own, as without a table. Filled by
+				 * fillShareTable(), one element a unit.
+				 */
+				struct ShareTable
+				{
+					std::vector< SourceIntegrator::EdgeShare > shares;
+					/// Each element's potential values, at offsets[ e ] to
+					/// offsets[ e + 1 ].
+					std::vector< mfem::real_t > values;
+					std::vector< std::size_t > offsets;
+					bool derivatives = false;
+				};
+
+				/// Read @a tableIn while it is held; null releases it. Set
+				/// outside any element loop, as it is read inside them.
+				void holdTable( ShareTable const *tableIn ) const
+				{
+					table = tableIn;
+				}
+
+				/// The table held now, for a scope to put back.
+				ShareTable const *heldTable() const
+				{
+					return table;
+				}
+
+			private:
+				mutable ShareTable const *table = nullptr;
 				mfem::HDGStabilization const &base;
 				double theta;
+				double join;
 				int degree;
 				std::vector<double> size;
 				mfem::HDGStabilizationRule floorRule{};
@@ -5832,6 +6587,11 @@ namespace
 				};
 				std::vector<std::vector<FacePoint>> faceShift;
 				ConductorField const *shiftField = nullptr;
+				/// cbar_K + E_K of every element at the frozen psi_h (freeze()),
+				/// and whether tau reads cbar_K there.
+				std::vector<double> frozenShare;
+				std::vector<char> frozenReads;
+				bool shareDerivative = true;
 		};
 
 		/*
@@ -5846,11 +6606,13 @@ namespace
 		class ReactionTangent : public mfem::HDGStabilization
 		{
 			public:
+				/// @a shareMotionIn: per element, d E_K along the tangent --
+				/// empty away from the cut rule.
 				ReactionTangent( ReactionFollowingStabilization const &followingIn, mfem::GridFunction const &stateIn,
 				                 mfem::GridFunction const &directionIn,
-				                 std::function<double( double, double, double )> motionIn )
+				                 GradShafranovSolver::SourceMotion motionIn, std::vector<double> shareMotionIn )
 					: following( followingIn ), state( stateIn ), direction( directionIn ),
-					  motion( std::move( motionIn ) )
+					  motion( std::move( motionIn ) ), shareMotion( std::move( shareMotionIn ) )
 				{
 				}
 
@@ -5863,16 +6625,216 @@ namespace
 				                   mfem::ElementTransformation &tr ) const override
 				{
 					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
+					double const dShare = shareMotion.empty()
+						? 0.0 : shareMotion[ static_cast<std::size_t>( tr.ElementNo ) ];
 					return following.tangentAt( tr, state.GetValue( tr, ip ), direction.GetValue( tr, ip ),
-					                            &motion );
+					                            &motion.reaction, following.shareAt( tr ), dShare );
 				}
 
 			private:
 				ReactionFollowingStabilization const &following;
 				mfem::GridFunction const &state;
 				mfem::GridFunction const &direction;
-				std::function<double( double, double, double )> motion;
+				GradShafranovSolver::SourceMotion motion;
+				std::vector<double> shareMotion;
 		};
+	}
+
+	namespace
+	{
+		/// SourceIntegrator::edgeShare() of mesh element @a element at
+		/// @a state, whose potential block starts at @a offset: one
+		/// element's, for a diagnostic that reads one.
+		SourceIntegrator::EdgeShare elementEdgeShare( SourceIntegrator const *source, mfem::FiniteElementSpace const &space,
+		                                         mfem::Vector const &state, int offset, int element,
+		                                         bool derivatives )
+		{
+			SourceIntegrator::EdgeShare out;
+			if ( source == nullptr || !source->cutRuleApplies() )
+				return out;
+			mfem::Array<int> dofs;
+			space.GetElementDofs( element, dofs );
+			mfem::real_t const *const data = state.HostRead();
+			mfem::Vector elfun( dofs.Size() );
+			for ( int j = 0; j < dofs.Size(); ++j )
+				elfun( j ) = data[ offset + dofs[ j ] ];
+			mfem::IsoparametricTransformation tr;
+			space.GetMesh()->GetElementTransformation( element, &tr );
+			source->edgeShare( *space.GetFE( element ), tr, elfun, out, derivatives );
+			return out;
+		}
+
+		/// ReactionFollowingStabilization::ShareScope where @a stabilization
+		/// is the following tau, and nothing for a fixed one.
+		class ElementShareScope
+		{
+			public:
+				ElementShareScope( mfem::HDGStabilization const *stabilization, int element,
+				                   SourceIntegrator::EdgeShare const *share )
+					: following( dynamic_cast<ReactionFollowingStabilization const *>( stabilization ) )
+				{
+					if ( following )
+						following->openShare( element, share );
+				}
+				~ElementShareScope()
+				{
+					if ( following )
+						following->closeElement();
+				}
+				ElementShareScope( ElementShareScope const & ) = delete;
+				ElementShareScope &operator=( ElementShareScope const & ) = delete;
+			private:
+				ReactionFollowingStabilization const *following;
+		};
+
+		/*
+		 * MFEM'S NPC OPERATOR WITH THE FOLLOWING tau'S SHARE TABLE HELD OVER
+		 * EACH RESIDUAL AND EACH GRADIENT.
+		 *
+		 * Beside the cut rule tau reads cbar_K + E_K of the side's element
+		 * (SourceIntegrator::edgeShare()), a volume rule's pass over the
+		 * element. Each face side opening its element computed it again,
+		 * three times an element an evaluation, with the derivatives on a
+		 * gradient. Here one threaded pass over the elements fills the table
+		 * before MFEM's face loops run, at the state the evaluation is
+		 * handed and the source as its caller has set it, and the face sides
+		 * read it (ReactionFollowingStabilization::openElement()).
+		 *
+		 * SCOPED TO THE ONE CALL, AND KEYED BY NOTHING ELSE: each Mult() and
+		 * each GetGradient() fills its own table from the x it is handed and
+		 * the source, labels, tables and classification as they stand, and
+		 * releases it on return. Nothing changes the source inside MFEM's
+		 * call, and no table outlives it, so none is read at another state,
+		 * labels or tables. A gradient's table carries the derivative data in
+		 * the same pass. Border columns (GradShafranovSolver::edgeShares())
+		 * take their own pass. Host only: cbar_K has no device route.
+		 */
+		/// @a table at @a x: one element a unit, each its own slot, so the
+		/// table is the same at any thread count.
+		void fillShareTable( SourceIntegrator const &source, mfem::FiniteElementSpace const &space,
+		                     mfem::Vector const &x, int potentialStart, bool derivatives,
+		                     ReactionFollowingStabilization::ShareTable &table )
+		{
+			mfem::Mesh &mesh = *space.GetMesh();
+			int const ne = mesh.GetNE();
+			mfem::real_t const *const data = x.HostRead();
+			table.derivatives = derivatives;
+			table.shares.resize( static_cast<std::size_t>( ne ) );
+			table.offsets.resize( static_cast<std::size_t>( ne ) + 1 );
+			table.offsets[ 0 ] = 0;
+			for ( int e = 0; e < ne; ++e )
+				table.offsets[ static_cast<std::size_t>( e ) + 1 ]
+					= table.offsets[ static_cast<std::size_t>( e ) ]
+					  + static_cast<std::size_t>( space.GetFE( e )->GetDof() );
+			table.values.resize( table.offsets.back() );
+			std::exception_ptr failure;
+			MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( int e = 0; e < ne; ++e )
+			{
+				try
+				{
+					thread_local mfem::IsoparametricTransformation tr;
+					thread_local mfem::Array<int> dofs;
+					thread_local mfem::Vector elfun;
+					space.GetElementDofs( e, dofs );
+					elfun.SetSize( dofs.Size() );
+					mfem::real_t *const values = table.values.data() + table.offsets[ static_cast<std::size_t>( e ) ];
+					for ( int j = 0; j < dofs.Size(); ++j )
+					{
+						elfun( j ) = data[ potentialStart + dofs[ j ] ];
+						values[ j ] = elfun( j );
+					}
+					mesh.GetElementTransformation( e, &tr );
+					source.edgeShare( *space.GetFE( e ), tr, elfun, table.shares[ static_cast<std::size_t>( e ) ],
+					                  derivatives );
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqShareTable ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+		}
+
+		class ShareTableNPCOperator : public mfem::MixedSystemNPCOperator
+		{
+			public:
+				ShareTableNPCOperator( mfem::MixedSystemHybridization &hybridization, mfem::Array<int> const &offsets,
+				                       mfem::BlockVector const &load, ReactionFollowingStabilization const &followingIn,
+				                       SourceIntegrator const &sourceIn, mfem::FiniteElementSpace const &spaceIn,
+				                       int potentialStartIn )
+					: mfem::MixedSystemNPCOperator( hybridization, offsets, load ), following( followingIn ),
+					  source( sourceIn ), space( spaceIn ), potentialStart( potentialStartIn )
+				{
+				}
+
+				/// MFEM's spelling, from mfem::Operator.
+				void Mult( mfem::Vector const &x, mfem::Vector &y ) const override // NOLINT(readability-identifier-naming)
+				{
+					Held const held( *this, x, false );
+					mfem::MixedSystemNPCOperator::Mult( x, y );
+				}
+
+				/// MFEM's spelling, from mfem::Operator.
+				mfem::Operator &GetGradient( mfem::Vector const &x ) const override // NOLINT(readability-identifier-naming)
+				{
+					Held const held( *this, x, true );
+					return mfem::MixedSystemNPCOperator::GetGradient( x );
+				}
+
+			private:
+				/// The table filled at @a x and held for a scope.
+				class Held
+				{
+					public:
+						Held( ShareTableNPCOperator const &op, mfem::Vector const &x, bool derivatives )
+							: following( op.following ), previous( op.following.heldTable() )
+						{
+							if ( !following.cutReading() )
+								return;
+							fillShareTable( op.source, op.space, x, op.potentialStart, derivatives, op.table );
+							following.holdTable( &op.table );
+							holding = true;
+						}
+						~Held()
+						{
+							if ( holding )
+								following.holdTable( previous );
+						}
+						Held( Held const & ) = delete;
+						Held &operator=( Held const & ) = delete;
+					private:
+						ReactionFollowingStabilization const &following;
+						ReactionFollowingStabilization::ShareTable const *previous;
+						bool holding = false;
+				};
+
+				ReactionFollowingStabilization const &following;
+				SourceIntegrator const &source;
+				mfem::FiniteElementSpace const &space;
+				int potentialStart;
+				mutable ReactionFollowingStabilization::ShareTable table;
+		};
+
+		/// The NPC operator for a solver whose tau is @a stabilization:
+		/// ShareTableNPCOperator under a reaction-following one, MFEM's own
+		/// otherwise.
+		std::unique_ptr<mfem::MixedSystemNPCOperator> npcOperatorFor(
+			mfem::MixedSystemHybridization &hybridization, mfem::Array<int> const &offsets,
+			mfem::BlockVector const &load, mfem::HDGStabilization const *stabilization,
+			SourceIntegrator const *source, mfem::FiniteElementSpace const &space, int potentialStart )
+		{
+			auto const *following = dynamic_cast<ReactionFollowingStabilization const *>( stabilization );
+			if ( following != nullptr && source != nullptr )
+				return std::make_unique<ShareTableNPCOperator>( hybridization, offsets, load, *following, *source, space,
+				                                                potentialStart );
+			return std::make_unique<mfem::MixedSystemNPCOperator>( hybridization, offsets, load );
+		}
 	}
 
 	namespace
@@ -6048,6 +7010,14 @@ namespace
 		mesh.GetElementEdges( element, faces, orientation );
 		mfem::FiniteElement const &el = *potentialFes->GetFE( element );
 		double boundaryIntegral = 0.0;
+		// E_K at the state and at the start, which tau reads beside c
+		// (SourceIntegrator::edgeShare()), and which c_K gains.
+		SourceIntegrator::EdgeShare const share
+			= elementEdgeShare( sourceIntegrator, *potentialFes, state, blockOffsets[ 1 ], element, false );
+		SourceIntegrator::EdgeShare const shareAtStart
+			= branches ? elementEdgeShare( sourceIntegrator, *potentialFes, *start, blockOffsets[ 1 ], element, false )
+			           : SourceIntegrator::EdgeShare{};
+		out.reaction += share.value;
 		for ( int f : faces )
 		{
 			mfem::FaceElementTransformations faceTr;
@@ -6065,6 +7035,7 @@ namespace
 				                                           : faceTr.GetElement1IntPoint();
 				side.SetIntPoint( &eip );
 				double const u = psi.GetValue( side, eip );
+				ElementShareScope const opened( stab, element, &share );
 				double const tau = stab->Eval( 0.0, 0.0, u, u, side );
 				++out.facePoints;
 				if ( branches )
@@ -6072,8 +7043,14 @@ namespace
 					auto const &following =
 						static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
 					double const u0 = psi0.GetValue( side, eip );
-					if ( ( following.followScale( side, u, u ) > 0.0 )
-					     != ( following.followScale( side, u0, u0 ) > 0.0 ) )
+					bool const now = following.followScale( side, u, u ) > 0.0;
+					bool before = false;
+					{
+						ReactionFollowingStabilization::ShareScope const startOpened( following, element,
+						                                                               &shareAtStart );
+						before = following.followScale( side, u0, u0 ) > 0.0;
+					}
+					if ( now != before )
 						++out.switched;
 				}
 				boundaryIntegral += fir.IntPoint( q ).weight*faceTr.Weight()*tau;
@@ -6089,18 +7066,32 @@ namespace
 			static_cast<ReactionFollowingStabilization &>( *reactionStabilization ).freeze( psi );
 	}
 
-	void GradShafranovSolver::setTauFollowsReaction( double theta )
+	void GradShafranovSolver::setTauFollowsReaction( double theta, double join )
 	{
 		if ( built )
 			throw std::logic_error( "meq::GradShafranovSolver::setTauFollowsReaction: the forms are already built" );
 		if ( !( theta >= 0.0 ) || !std::isfinite( theta ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setTauFollowsReaction: theta must be finite and >= 0" );
+		if ( !( join >= 0.0 ) || !std::isfinite( join ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setTauFollowsReaction: the join must be finite and "
+			                             ">= 0" );
 		reactionTheta = theta;
+		reactionJoin = join;
+		// TEMPORARY DIAGNOSTIC (stall study): REMOVE BEFORE COMMIT.
+		if ( std::getenv( "MEQ_DIAG_JOIN" ) )
+			reactionJoin = std::atof( std::getenv( "MEQ_DIAG_JOIN" ) );
+		if ( std::getenv( "MEQ_DIAG_NOMOTION" ) )
+			tauReactionMotion = false;
 	}
 
 	double GradShafranovSolver::tauFollowsReaction() const
 	{
 		return reactionTheta;
+	}
+
+	double GradShafranovSolver::tauFollowsReactionJoin() const
+	{
+		return reactionJoin;
 	}
 
 	void GradShafranovSolver::setCutPlasmaEdge( bool enabled, double edgeWeight )
@@ -6696,6 +7687,25 @@ namespace
 		return cutRoute;
 	}
 
+	void GradShafranovSolver::setTauEdgeShareDerivative( bool on )
+	{
+		tauShareDerivative = on;
+		if ( reactionStabilization )
+			static_cast<ReactionFollowingStabilization &>( *reactionStabilization ).setShareDerivative( on );
+	}
+
+	bool GradShafranovSolver::tauEdgeShareDerivative() const
+	{
+		return tauShareDerivative;
+	}
+
+	void GradShafranovSolver::setTauReactionMotion( bool on )
+	{
+		tauReactionMotion = on;
+		if ( sourceIntegrator != nullptr )
+			sourceIntegrator->setReactionMotion( on );
+	}
+
 	void GradShafranovSolver::setCutHostTerms( bool all )
 	{
 		cutRoute.setHostTerms( all );
@@ -6923,8 +7933,38 @@ namespace
 		return changed;
 	}
 
+	void GradShafranovSolver::refuseBatchedEdgeShare() const
+	{
+		/*
+		 * THE EDGE SHARE ON UPSTREAM'S BATCHED NON-LINEAR FACE KERNELS
+		 * (HDGNLFaceResidualBatched(), HDGNLFaceGradScatterBatched()): they
+		 * read tau pointwise and never call the face integrator's overrides,
+		 * so E_K -- an element's, not a point's -- has no element open there
+		 * and its rank-one Jacobian part has nowhere to go. Refused by name
+		 * until upstream carries an element-level share
+		 * (../mfem-hdg-dev/doc/HDG-ELEMENT-SHARE-STABILIZATION-FROM-MEQ.md).
+		 */
+		if ( assemblyModeChoice == AssemblyMode::Batched && reactionStabilization
+		     && cutPlasmaEdgeChoice.enabled )
+			throw std::logic_error( "meq::GradShafranovSolver: AssemblyMode::Batched is refused beside the cut rule "
+			                        "and a reaction-following tau. Upstream's batched non-linear face kernels read "
+			                        "tau pointwise, and the following tau reads E_K, the cut rule's edge share of "
+			                        "an element's reaction, with a rank-one Jacobian part they have no hook for "
+			                        "(../mfem-hdg-dev/doc/HDG-ELEMENT-SHARE-STABILIZATION-FROM-MEQ.md). Use "
+			                        "AssemblyMode::Threaded or Serial" );
+	}
+
 	void GradShafranovSolver::checkCutPlasmaEdge() const
 	{
+		if ( built )
+		{
+			// What buildForms() refuses, for a rule switched on after it.
+			if ( assemblyModeChoice == AssemblyMode::Batched && reactionStabilization )
+				throw std::logic_error( "meq::GradShafranovSolver::setCutPlasmaEdge: refused under "
+				                        "AssemblyMode::Batched beside a reaction-following tau, which would read "
+				                        "the cut rule's edge share where upstream's batched face kernels cannot "
+				                        "(../mfem-hdg-dev/doc/HDG-ELEMENT-SHARE-STABILIZATION-FROM-MEQ.md)" );
+		}
 		/*
 		 * UNDER A DEVICE THE CUT ELEMENTS ARE meq::DeviceCutRoute's
 		 * (EDGE-NEWTON-PLAN.md section 5.3): K1 to K4 in the Newton operator
@@ -12418,7 +13458,8 @@ namespace
 				size[ static_cast<std::size_t>( e ) ] = 0.5*std::abs( area )/perimeter;
 			}
 			auto made = std::make_unique<ReactionFollowingStabilization>(
-				*chosen, reactionTheta, potentialFes->GetMaxElementOrder(), std::move( size ) );
+				*chosen, reactionTheta, reactionJoin, potentialFes->GetMaxElementOrder(), std::move( size ) );
+			made->setShareDerivative( tauShareDerivative );
 			following = made.get();
 			reactionStabilization = std::move( made );
 			chosen = following;
@@ -12454,6 +13495,7 @@ namespace
 			mfem::NonlinearForm *potentialMass = darcy->GetPotentialMassNonlinearForm();
 			auto *sourceTerm =
 				new SourceIntegrator( *nonlinearSource, sourceQuadratureExtra );
+			sourceTerm->setReactionMotion( tauReactionMotion );
 
 			// XP-1's element-level plasma test. The mask is a member of this
 			// solver and the integrator borrows it, so a refresh inside the
@@ -12644,6 +13686,7 @@ namespace
 		 * mode for this one call and puts the old one back: it is
 		 * process-wide, and the next solver in the process may differ.
 		 */
+		refuseBatchedEdgeShare();
 		{
 			using HybridMode = mfem::MixedSystemHybridization::AssemblyMode;
 			HybridMode const previous = mfem::MixedSystemHybridization::GetDefaultAssemblyMode();
@@ -15838,6 +16881,32 @@ namespace
 		}
 
 		/**
+		 * psi_h AT @a ip OF @a tr's ELEMENT, READ ON THE HOST from
+		 * @a potential, the potential block of a state whose host copy is
+		 * current (countedHostRead()). A GridFunction over the state's raw
+		 * pointer is not this: under a Device, GetValue()'s GetSubVector()
+		 * takes the device path when the element's dof array is device
+		 * memory, and reads that host pointer as device memory there --
+		 * `--device debug` faults on it.
+		 */
+		double hostValueAt( mfem::FiniteElementSpace const &space, mfem::real_t const *potential,
+		                    mfem::ElementTransformation &tr, mfem::IntegrationPoint const &ip,
+		                    mfem::Array<int> &dofs, mfem::Vector &shape )
+		{
+			mfem::FiniteElement const &fe = *space.GetFE( tr.ElementNo );
+			space.GetElementDofs( tr.ElementNo, dofs );
+			shape.SetSize( fe.GetDof() );
+			fe.CalcShape( ip, shape );
+			double u = 0.0;
+			for ( int j = 0; j < dofs.Size(); ++j )
+			{
+				int const d = dofs[ j ];
+				u += shape( j )*( d >= 0 ? potential[ d ] : -potential[ -1 - d ] );
+			}
+			return u;
+		}
+
+		/**
 		 * Zero @a v ON THE HOST, whatever its UseDevice() says.
 		 *
 		 * The three scatters below write their output raw from an element
@@ -16157,6 +17226,69 @@ namespace
 				}
 			}
 
+		/*
+		 * E_K, THE EDGE TERM'S SHARE OF THE REACTION on an element the cut
+		 * rule cuts (SourceIntegrator::edgeShare()): under a Device the cut
+		 * route's CutQuantity::EdgeShare, |K| E_K per listed element, its
+		 * host elements' from the host's own edgeShare(); on the host, per
+		 * element. The following tau reads it in lambda_K below too.
+		 */
+		bool const cutReading = sourceIntegrator->cutRuleApplies();
+		bool const onDevice = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+		std::vector<SourceIntegrator::EdgeShare> shares;
+		std::vector<double> share( static_cast<std::size_t>( ne ), 0.0 );
+		if ( cutReading && !onDevice )
+		{
+			shares = edgeShares( solution, false );
+			for ( int e = 0; e < ne; ++e )
+			{
+				share[ static_cast<std::size_t>( e ) ] = shares[ static_cast<std::size_t>( e ) ].value;
+				out.unreadShares += shares[ static_cast<std::size_t>( e ) ].patch ? 1 : 0;
+			}
+		}
+		bool shareTotals = false;
+		if ( cutReading && onDevice )
+		{
+			// In force and not available is an error, as SolverSourceHooks'.
+			if ( !cutRouteReady() || !locateCut( solution, blockOffsets[ 1 ] ) )
+				throw std::logic_error( "meq::GradShafranovSolver::elementFold: the cut rule is in force under a "
+				                        "Device and its device route cannot take this space or source" );
+			mfem::FiniteElementSpace const &space = *potentialFes;
+			int &unread = out.unreadShares;
+			CutHostTerm const host = [ this, &space, &unread ]( int element, mfem::Vector const &elfun,
+			                                                     mfem::Vector &out )
+			{
+				out = 0.0;
+				mfem::IsoparametricTransformation transformation;
+				space.GetMesh()->GetElementTransformation( element, &transformation );
+				mfem::FiniteElement const &fe = *space.GetFE( element );
+				SourceIntegrator::EdgeShare one;
+				sourceIntegrator->edgeShare( fe, transformation, elfun, one, false );
+				unread += one.patch ? 1 : 0;
+				double area = 0.0;
+				mfem::IntegrationRule const &ir = mfem::IntRules.Get( transformation.GetGeometryType(),
+				                                                      2*fe.GetOrder() + transformation.OrderW() );
+				for ( int q = 0; q < ir.GetNPoints(); ++q )
+				{
+					transformation.SetIntPoint( &ir.IntPoint( q ) );
+					area += ir.IntPoint( q ).weight*transformation.Weight();
+				}
+				out( fe.GetDof() ) = one.value*area;
+			};
+			CutSourcePhysics physics = cutPhysics( false, 1.0 );
+			physics.ownDerivative = 0;
+			foldShares.SetSize( ne );
+			foldShares.UseDevice( true );
+			foldShares = 0.0;
+			if ( !cutRoute.integrate( CutQuantity::EdgeShare, physics, solution, blockOffsets[ 1 ], cutRows,
+			                          &cutTotals, host )
+			     || !cutRoute.scatterTotals( cutTotals, foldShares ) )
+				throw std::logic_error( "meq::GradShafranovSolver::elementFold: K4 refused the edge share on a route "
+				                        "that located its cut elements" );
+			++cutRouteEvaluations;
+			shareTotals = true;
+		}
+
 		// lambda_K = ( k + 1 ) int_dK tau ds/|K|, the tau the face integrators
 		// hold: per mesh where it reads no state, as the geometry is.
 		mfem::HDGStabilization const *stab = reactionStabilization
@@ -16169,7 +17301,10 @@ namespace
 		if ( fresh )
 		{
 			foldLambda.assign( static_cast<std::size_t>( ne ), 0.0 );
-			mfem::GridFunction psi( potentialFes.get(), solution.GetData() + potentialStart );
+			foldArea.assign( static_cast<std::size_t>( ne ), 0.0 );
+			mfem::real_t const *const potential = solution.HostRead() + potentialStart;
+			mfem::Array<int> sideDofs;
+			mfem::Vector sideShape;
 			int const order = 2*potentialFes->GetMaxElementOrder() + 2;
 			for ( int e = 0; e < ne; ++e )
 			{
@@ -16184,6 +17319,9 @@ namespace
 				mfem::Array<int> faces, orientation;
 				mesh.GetElementEdges( e, faces, orientation );
 				double boundaryIntegral = 0.0;
+				// The following tau reads E_K beside c on this element.
+				ElementShareScope const opened( stab, e, shares.empty() ? nullptr
+				                                                        : &shares[ static_cast<std::size_t>( e ) ] );
 				for ( int f : faces )
 				{
 					mfem::FaceElementTransformations faceTr;
@@ -16198,23 +17336,33 @@ namespace
 						mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
 						                                           : faceTr.GetElement1IntPoint();
 						side.SetIntPoint( &eip );
-						double const u = psi.GetValue( side, eip );
+						double const u = hostValueAt( *potentialFes, potential, side, eip, sideDofs, sideShape );
 						boundaryIntegral += fir.IntPoint( q ).weight*faceTr.Weight()
 						                    *stab->Eval( 0.0, 0.0, u, u, side );
 					}
 				}
 				foldLambda[ static_cast<std::size_t>( e ) ] =
 					( potentialFes->GetMaxElementOrder() + 1 )*boundaryIntegral/area;
+				foldArea[ static_cast<std::size_t>( e ) ] = area;
 			}
 			foldLambdaSequence = mesh.GetSequence();
 			foldLambdaElements = ne;
+		}
+		if ( shareTotals )
+		{
+			mfem::real_t const *const totals = foldShares.HostRead();
+			for ( int e = 0; e < ne; ++e )
+				share[ static_cast<std::size_t>( e ) ] =
+					static_cast<double>( totals[ e ] )/foldArea[ static_cast<std::size_t>( e ) ];
 		}
 
 		std::vector<std::pair<double, int>> ratios;
 		for ( int e = 0; e < ne; ++e )
 		{
 			double const lambda = foldLambda[ static_cast<std::size_t>( e ) ];
-			double const ratio = lambda > 0.0 ? peak[ static_cast<std::size_t>( e ) ]/lambda : 0.0;
+			double const ratio = lambda > 0.0
+				? ( peak[ static_cast<std::size_t>( e ) ] + share[ static_cast<std::size_t>( e ) ] )/lambda
+				: 0.0;
 			if ( ratio >= 1.0 )
 				++out.past;
 			out.worst = std::max( out.worst, ratio );
@@ -16234,7 +17382,8 @@ namespace
 			if ( tr.GetGeometryType() == mfem::Geometry::SQUARE )
 				centroid.Set2( 0.5, 0.5 );
 			tr.Transform( centroid, centre );
-			out.worstElements.push_back( { e, centre( 0 ), centre( 1 ), ratios[ static_cast<std::size_t>( k ) ].first } );
+			out.worstElements.push_back( { e, centre( 0 ), centre( 1 ), ratios[ static_cast<std::size_t>( k ) ].first,
+			                               share[ static_cast<std::size_t>( e ) ] } );
 		}
 		return out;
 	}
@@ -16254,12 +17403,16 @@ namespace
 		mfem::IsoparametricTransformation elem1, elem2;
 		mfem::Array<int> elementDofs, traceDofs;
 		mfem::Vector elementShape, traceShape, point;
+		std::vector<SourceIntegrator::EdgeShare> const shares = edgeShares( state, false );
 		// addReactionFaceColumns()'s loop and rule, which are the face
 		// integrators'.
 		auto side = [ & ]( int face, bool second )
 		{
 			mfem::ElementTransformation &tr = second ? *faceTr.Elem2 : *faceTr.Elem1;
 			int const element = second ? faceTr.Elem2No : faceTr.Elem1No;
+			SourceIntegrator::EdgeShare const *share
+				= shares.empty() ? nullptr : &shares[ static_cast<std::size_t>( element ) ];
+			ReactionFollowingStabilization::ShareScope const opened( following, element, share );
 			mfem::FiniteElement const &el = *potentialFes->GetFE( element );
 			mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( face );
 			potentialFes->GetElementDofs( element, elementDofs );
@@ -16293,7 +17446,14 @@ namespace
 				reading.reaction = following.reactionAt( element, reading.radius, reading.z, reading.total,
 				                                         &reading.reactionSlope );
 				reading.admitted = following.admits( element, reading.radius, reading.z, reading.total );
-				reading.following = following.followScale( tr, u, uhat ) > 0.0;
+				reading.elementReaction = share != nullptr && share->elementReaction;
+				reading.elementValue = reading.elementReaction ? share->reaction : 0.0;
+				reading.weight = following.followWeight( tr, u, uhat );
+				reading.following = reading.weight > 0.0;
+				reading.edgeShare = share != nullptr ? share->value : 0.0;
+				reading.tau = following.Eval( 0.0, 0.0, u, uhat, tr );
+				reading.floor = following.floorAt( tr, u, uhat );
+				reading.scale = following.scaleAt( tr );
 				out.push_back( reading );
 			}
 		};
@@ -16329,7 +17489,9 @@ namespace
 			: ( tauScalingChoice == TauScaling::Diffusion
 			    ? static_cast<mfem::HDGStabilization const *>( &scaledStabilization )
 			    : static_cast<mfem::HDGStabilization const *>( &stabilization ) );
-		mfem::GridFunction psi( potentialFes.get(), solution.GetData() + potentialStart );
+		mfem::real_t const *const potential = solution.HostRead() + potentialStart;
+		mfem::Array<int> sideDofs;
+		mfem::Vector sideShape;
 		auto *fluxMass = const_cast<mfem::BilinearFormIntegrator *>( fluxMassIntegrator );
 		mfem::VectorDivergenceIntegrator divergence;
 
@@ -16385,12 +17547,16 @@ namespace
 			sourceIntegrator->AssembleElementGrad( pfe, tr, elfun, mp );
 			mfem::DenseMatrix reaction( mp );
 
-			// The face tau mass on the element's own side.
+			// The face tau mass on the element's own side, a following tau
+			// reading E_K beside c there.
 			int const nd = pfe.GetDof();
 			mfem::Vector shape( nd );
 			int const order = 2*pfe.GetOrder() + 2;
 			mfem::Array<int> faces, orientation;
 			mesh.GetElementEdges( e, faces, orientation );
+			SourceIntegrator::EdgeShare const share
+				= elementEdgeShare( sourceIntegrator, *potentialFes, solution, potentialStart, e, false );
+			ElementShareScope const opened( stab, e, &share );
 			for ( int f : faces )
 			{
 				mfem::FaceElementTransformations faceTr;
@@ -16405,7 +17571,7 @@ namespace
 					mfem::IntegrationPoint const &eip = second ? faceTr.GetElement2IntPoint()
 					                                           : faceTr.GetElement1IntPoint();
 					side.SetIntPoint( &eip );
-					double const u = psi.GetValue( side, eip );
+					double const u = hostValueAt( *potentialFes, potential, side, eip, sideDofs, sideShape );
 					double const w = fir.IntPoint( q ).weight*faceTr.Weight()
 					                 *stab->Eval( 0.0, 0.0, u, u, side );
 					pfe.CalcShape( eip, shape );
@@ -17288,6 +18454,13 @@ namespace
 		// scale, the inside value where the face term reads the cut rule, its
 		// gate already applied (addReactionFaceColumns()).
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		// And E_K's [F], whose plasma term the scale carries as F's.
+		std::function<bool( double, double, double, double * )> const edge
+			= [ & ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = normalisedSource->scaledFInsidePlasma( radius, z, psi )/scale;
+				return true;
+			};
 		if ( reactionStabilization
 		     && !addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
@@ -17295,7 +18468,7 @@ namespace
 					g[ 0 ] = ( faceCut ? normalisedSource->scaledDFdPsiInsidePlasma( radius, z, psi )
 					                   : normalisedSource->scaledDFdPsi( radius, z, psi ) )/scale;
 					return true;
-				}, { &out } ) )
+				}, { &out }, &edge ) )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleCurrentColumn: the face term refused" );
 	}
 
@@ -18628,6 +19801,22 @@ namespace
 		std::vector<mfem::Vector *> columns;
 		for ( mfem::Vector &column : out )
 			columns.push_back( &column );
+		// E_K's [F] along the knots, assembleGaugeColumns()'s inside
+		// integrand, dF/dR_0k = ( dF/dW phi_k + dF/dW' phi_k' ) R_0k.
+		std::function<bool( double, double, double, double * )> const edge
+			= [ & ]( double radius, double z, double psi, double *g )
+			{
+				double dFdW = 0.0, dFdWPrime = 0.0;
+				if ( !normalisedSource->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime ) )
+					return false;
+				thread_local std::vector<double> phiAt, phiPrimeAt;
+				phiAt.resize( knots );
+				phiPrimeAt.resize( knots );
+				basis.basis( ( psi - boundary )/span, phiAt.data(), phiPrimeAt.data(), nullptr );
+				for ( std::size_t k = 0; k < knots; ++k )
+					g[ k ] = ( dFdW*phiAt[ k ] + dFdWPrime*phiPrimeAt[ k ] )*crossings[ k ];
+				return true;
+			};
 		// The inside value where the face term reads the cut rule, its gate
 		// already applied (addReactionFaceColumns()).
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
@@ -18654,13 +19843,61 @@ namespace
 					g[ k ] = ( dW*phiAt[ k ] + dWPrime*phiPrimeAt[ k ] + dWDoublePrime*phiCurvatureAt[ k ] )
 					         *crossings[ k ];
 				return true;
-			}, columns );
+			}, columns, &edge );
+	}
+
+	std::vector<SourceIntegrator::EdgeShare> GradShafranovSolver::edgeShares( mfem::Vector const &state,
+	                                                                          bool derivatives ) const
+	{
+		std::vector<SourceIntegrator::EdgeShare> out;
+		if ( sourceIntegrator == nullptr || !sourceIntegrator->cutRuleApplies() )
+			return out;
+		countedHostRead( state, __LINE__ );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const ne = mesh.GetNE();
+		int const potentialStart = blockOffsets[ 1 ];
+		out.resize( static_cast<std::size_t>( ne ) );
+		/*
+		 * ONE ELEMENT A UNIT, EACH ITS OWN SLOT: the certificate on every
+		 * element, a few hundred flops, and the cut rule with its motion on
+		 * the cut ones, which are O( n ) of O( n^2 ). Nothing shared is
+		 * written, so the answer is the same at any thread count.
+		 */
+		std::exception_ptr failure;
+		MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int e = 0; e < ne; ++e )
+		{
+			try
+			{
+				thread_local mfem::IsoparametricTransformation tr;
+				mfem::Array<int> dofs;
+				potentialFes->GetElementDofs( e, dofs );
+				mfem::Vector elfun( dofs.Size() );
+				for ( int j = 0; j < dofs.Size(); ++j )
+					elfun( j ) = state( potentialStart + dofs[ j ] );
+				mesh.GetElementTransformation( e, &tr );
+				sourceIntegrator->edgeShare( *potentialFes->GetFE( e ), tr, elfun,
+				                             out[ static_cast<std::size_t>( e ) ], derivatives );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqEdgeShares ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		return out;
 	}
 
 	bool GradShafranovSolver::addReactionFaceColumns(
 		mfem::Vector const &state, std::size_t count,
 		std::function<bool( double, double, double, double * )> const &derivative,
-		std::vector<mfem::Vector *> const &out ) const
+		std::vector<mfem::Vector *> const &out,
+		std::function<bool( double, double, double, double * )> const *edge, int labelColumn ) const
 	{
 		BorderLegTimer const timer( profile );
 		auto const &following = static_cast<ReactionFollowingStabilization const &>( *reactionStabilization );
@@ -18669,6 +19906,90 @@ namespace
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const potentialStart = blockOffsets[ 1 ];
 		int const traceStart = blockOffsets[ 2 ];
+
+		/*
+		 * BESIDE THE CUT RULE tau READS THE ELEMENT'S REACTION, cbar_K + E_K
+		 * (SourceIntegrator::edgeShare()), in place of the pointwise c. E_K
+		 * moves with p_j through [F] at fixed labels -- sum over its samples
+		 * of factor dF_in/dp_j at the label's flux, @a edge's -- and cbar_K
+		 * through dF/dpsi -- sum over its volume samples of factor
+		 * d( dF/dpsi )/dp_j, @a derivative's -- and both with the label that
+		 * cuts the element, where the column is that label's
+		 * (alongCutLabel, reactionAlongCutLabel). Per element, once,
+		 * threaded; each face point of a side where tau is above its floor
+		 * then adds |J_f| w followScale() ( u - uhat ) d( cbar_K + E_K )/d p_j.
+		 */
+		std::vector<SourceIntegrator::EdgeShare> const shares = edgeShares( state, true );
+		std::vector<std::vector<double>> shareColumns( shares.size() );
+		{
+			std::exception_ptr failure;
+			int refusedEdge = 0;
+			MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long e = 0; e < static_cast<long>( shares.size() ); ++e )
+			{
+				try
+				{
+					SourceIntegrator::EdgeShare const &share = shares[ static_cast<std::size_t>( e ) ];
+					bool const edgeRead = tauShareDerivative && share.cut;
+					if ( !edgeRead && !share.elementReaction )
+						continue;
+					std::vector<double> &column = shareColumns[ static_cast<std::size_t>( e ) ];
+					column.assign( count, 0.0 );
+					thread_local std::vector<double> at;
+					at.resize( count );
+					if ( share.elementReaction )
+					{
+						if ( labelColumn >= 0 && labelColumn == share.levelSet && count > 0 )
+							column[ 0 ] += share.reactionAlongCutLabel;
+						ContinuousCurvature const continuous;
+						for ( SourceIntegrator::EdgeShare::Sample const &sample : share.reactionSamples )
+						{
+							if ( !derivative( sample.radius, sample.z, sample.psi, at.data() ) )
+							{
+								MEQ_OMP( atomic write )
+								refusedEdge = 1;
+								break;
+							}
+							for ( std::size_t k = 0; k < count; ++k )
+								column[ k ] += sample.factor*at[ k ];
+						}
+					}
+					if ( !edgeRead )
+						continue;
+					if ( labelColumn >= 0 && labelColumn == share.levelSet && count > 0 )
+						column[ 0 ] += share.alongCutLabel;
+					if ( share.samples.empty() )
+						continue;
+					if ( edge == nullptr || !*edge )
+						throw std::logic_error( "meq::GradShafranovSolver::addReactionFaceColumns: element "
+						                        + std::to_string( e ) + " is cut, and the column gives no dF/dp "
+						                        "from inside for the edge term's share of its reaction" );
+					for ( SourceIntegrator::EdgeShare::Sample const &sample : share.samples )
+					{
+						if ( !( *edge )( sample.radius, sample.z, sample.psi, at.data() ) )
+						{
+							MEQ_OMP( atomic write )
+							refusedEdge = 1;
+							break;
+						}
+						for ( std::size_t k = 0; k < count; ++k )
+							column[ k ] += sample.factor*at[ k ];
+					}
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqReactionFaces ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+			if ( refusedEdge )
+				return false;
+		}
 
 		/*
 		 * THE FACE TERM OF dR/dp_j, HDGDiffusionIntegrator::
@@ -18786,6 +20107,14 @@ namespace
 				std::vector<double> slope( count );
 				int const rowsHere = elementDofs.Size() + traceDofs.Size();
 				Piece &piece = pieces[ static_cast< std::size_t >( t ) ];
+				// The side's cbar_K + E_K, for followScale(), and its column.
+				SourceIntegrator::EdgeShare const *share
+					= shares.empty() ? nullptr : &shares[ static_cast<std::size_t>( element ) ];
+				bool const elementRead = share != nullptr && share->elementReaction;
+				std::vector<double> const *shareColumn
+					= share != nullptr && ( elementRead || ( tauShareDerivative && share->cut ) )
+					? &shareColumns[ static_cast<std::size_t>( element ) ] : nullptr;
+				ReactionFollowingStabilization::ShareScope const opened( following, element, share );
 				for ( int p = 0; p < ir.GetNPoints(); ++p )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( p );
@@ -18818,12 +20147,20 @@ namespace
 					tr.Transform( eip, point );
 					double const radius = point( 0 ), z = point( 1 );
 					double const total = u + following.shiftAt( tr );
-					// d c/d p_j, as c is read (ReactionFollowingStabilization::reactionAt()).
-					bool answered = false;
+					// d c/d p_j, as the pointwise c is read
+					// (ReactionFollowingStabilization::pointReaction()): none
+					// where tau reads the element's reaction, whose column is
+					// shareColumn's, nor where the cut rule's gate does not
+					// admit the point, whose c is 0.
+					bool answered = true;
+					if ( !elementRead
+					     && ( !following.cutReading() || following.admits( element, radius, z, total ) ) )
 					{
 						ContinuousCurvature const continuous;
 						answered = derivative( radius, z, total, slope.data() );
 					}
+					else
+						std::fill( slope.begin(), slope.end(), 0.0 );
 					if ( !answered )
 					{
 						MEQ_OMP( atomic write )
@@ -18851,7 +20188,8 @@ namespace
 					}
 					for ( std::size_t k = 0; k < count; ++k )
 					{
-						double const factor = weight*slope[ k ];
+						double const factor = weight*slope[ k ]
+						                      + ( shareColumn ? faceWeight*scale*( u - uhat )*( *shareColumn )[ k ] : 0.0 );
 						if ( factor == 0.0 )
 							continue;
 						double *values = piece.values.data() + k*static_cast< std::size_t >( rowsHere );
@@ -18926,6 +20264,14 @@ namespace
 		mfem::IsoparametricTransformation elem1, elem2;
 		mfem::Array<int> elementDofs, traceDofs;
 		mfem::Vector elementShape, traceShape, normal( mesh.SpaceDimension() );
+		/*
+		 * Beside the cut rule tau reads the element's reaction cbar_K + E_K
+		 * (SourceIntegrator::edgeShare()), and along t it moves by
+		 * d( cbar_K + E_K ) . t_K, t_K the direction's coefficients on the
+		 * side's element: N'( x ) t gains
+		 * w ( d tau/d( cbar_K + E_K ) )( d( cbar_K + E_K ) . t_K )( u - uhat ).
+		 */
+		std::vector<SourceIntegrator::EdgeShare> const shares = edgeShares( state, along != nullptr );
 
 		auto side = [ & ]( int face, bool second )
 		{
@@ -18937,6 +20283,18 @@ namespace
 			traceFes->GetFaceDofs( face, traceDofs );
 			elementShape.SetSize( el.GetDof() );
 			traceShape.SetSize( traceEl.GetDof() );
+			SourceIntegrator::EdgeShare const *share
+				= shares.empty() ? nullptr : &shares[ static_cast<std::size_t>( element ) ];
+			ReactionFollowingStabilization::ShareScope const opened( following, element, share );
+			double shareAlong = 0.0;
+			if ( along && tauShareDerivative && share != nullptr && share->cut )
+				for ( int j = 0; j < elementDofs.Size(); ++j )
+					shareAlong += share->alongDofs[ static_cast<std::size_t>( j ) ]
+					              *( *along )( potentialStart + elementDofs[ j ] );
+			if ( along && share != nullptr && share->elementReaction )
+				for ( int j = 0; j < elementDofs.Size(); ++j )
+					shareAlong += share->reactionAlongDofs[ static_cast<std::size_t>( j ) ]
+					              *( *along )( potentialStart + elementDofs[ j ] );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get(
 				faceTr.GetGeometryType(), 2*std::max( el.GetOrder(), traceEl.GetOrder() ) );
 			for ( int p = 0; p < ir.GetNPoints(); ++p )
@@ -18961,12 +20319,15 @@ namespace
 						tuhat += traceShape( j )*( *along )( traceStart + traceDofs[ j ] );
 				}
 				double dTau = 0.0;
-				double const excess = following.excess( u, uhat, tr, along ? &dTau : nullptr );
-				if ( excess == 0.0 && dTau == 0.0 )
+				double dTauDShare = 0.0;
+				double const excess = following.excess( u, uhat, tr, along ? &dTau : nullptr,
+				                                        along ? &dTauDShare : nullptr );
+				if ( excess == 0.0 && dTau == 0.0 && dTauDShare == 0.0 )
 					continue;
 				mfem::CalcOrtho( faceTr.Jacobian(), normal );
 				double const weight = ip.weight*normal.Norml2();
-				double const factor = along ? weight*( excess*( tu - tuhat ) + dTau*tu*( u - uhat ) )
+				double const factor = along ? weight*( excess*( tu - tuhat ) + ( dTau*tu + dTauDShare*shareAlong )
+				                                                               *( u - uhat ) )
 				                            : weight*excess*( u - uhat );
 				if ( factor == 0.0 )
 					continue;
@@ -19522,6 +20883,8 @@ namespace
 		};
 		if ( !addSourceColumns( state, count, gated, columns, nullptr, faceCut ? &reading : nullptr ) )
 			return false;
+		// E_K's [F] along the tables, the cut elements' inside integrand.
+		std::function<bool( double, double, double, double * )> const edge = inside;
 		if ( reactionStabilization )
 			return addReactionFaceColumns( state, count,
 				[ & ]( double radius, double z, double psi, double *g )
@@ -19537,7 +20900,7 @@ namespace
 						                        "this source gives no Source::tableDerivativesOfDFdPsi()" );
 					contract( local, g );
 					return true;
-				}, columns );
+				}, columns, &edge );
 		return true;
 	}
 
@@ -19772,7 +21135,8 @@ namespace
 				"residual, which this source takes only through MEQ's device integrand (a CUDA "
 				"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 				"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-		return std::make_unique<mfem::MixedSystemNPCOperator>( hyb, blockOffsets, darcyRhs );
+		return npcOperatorFor( hyb, blockOffsets, darcyRhs, reactionStabilization.get(), sourceIntegrator,
+		                       *potentialFes, blockOffsets[ 1 ] );
 	}
 
 	void GradShafranovSolver::sourceTerm( PlasmaQuantity quantity, mfem::Vector const &state,
@@ -19948,13 +21312,21 @@ namespace
 		// A REACTION-FOLLOWING tau reads dF/dpsi, which moves with p: its face
 		// term's share, d( dF/dpsi )/dp, the inside value where the face term
 		// reads the cut rule (addReactionFaceColumns()).
+		// And E_K's [F], through @a inside where the cut rule cuts an
+		// element (addReactionFaceColumns() refuses without it).
+		std::function<bool( double, double, double, double * )> const edge
+			= [ &inside ]( double radius, double z, double psi, double *g )
+			{
+				g[ 0 ] = inside( radius, z, psi );
+				return true;
+			};
 		if ( reactionStabilization
 		     && !addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
 				{
 					g[ 0 ] = faceCut ? insideSlope( radius, z, psi ) : slope( radius, z, psi );
 					return true;
-				}, columns ) )
+				}, columns, inside ? &edge : nullptr ) )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: the face term refused" );
 	}
 
@@ -20055,8 +21427,70 @@ namespace
 			FrozenTau( FrozenTau const & ) = delete;
 			FrozenTau &operator=( FrozenTau const & ) = delete;
 		} const frozenTau( *this, psi );
+		/*
+		 * d( cbar_K + E_K ) ALONG THE TANGENT, per element (SourceIntegrator::
+		 * edgeShare()): through the element's dofs, through F's own motion
+		 * at the label's flux on the surface points and dF/dpsi's at the
+		 * volume points, and through the cutting label's motion -- what the
+		 * parameter columns' face term reads (addReactionFaceColumns()). d E_K
+		 * dropped by the mutation switch (setTauEdgeShareDerivative()). One
+		 * element a unit, each its own slot.
+		 */
+		std::vector<double> shareMotion;
+		if ( sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies() )
+		{
+			std::vector<SourceIntegrator::EdgeShare> const shares = edgeShares( base, true );
+			int const ne = potentialFes->GetNE();
+			shareMotion.assign( static_cast<std::size_t>( ne ), 0.0 );
+			std::exception_ptr failure;
+			MEQ_OMP( parallel for schedule( dynamic, 16 ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( int e = 0; e < ne; ++e )
+			{
+				try
+				{
+					SourceIntegrator::EdgeShare const &share = shares[ static_cast<std::size_t>( e ) ];
+					bool const edgeRead = tauShareDerivative && share.cut;
+					if ( !edgeRead && !share.elementReaction )
+						continue;
+					mfem::Array<int> dofs;
+					potentialFes->GetElementDofs( e, dofs );
+					double const labelMotion = share.levelSet == 1 ? motion.axis : motion.boundary;
+					double d = 0.0;
+					if ( edgeRead )
+					{
+						for ( int j = 0; j < dofs.Size(); ++j )
+							d += share.alongDofs[ static_cast<std::size_t>( j ) ]*dpsi( dofs[ j ] );
+						for ( SourceIntegrator::EdgeShare::Sample const &sample : share.samples )
+							d += sample.factor*motion.insideAt( sample.radius, sample.z, sample.psi );
+						d += share.alongCutLabel*labelMotion;
+					}
+					if ( share.elementReaction )
+					{
+						for ( int j = 0; j < dofs.Size(); ++j )
+							d += share.reactionAlongDofs[ static_cast<std::size_t>( j ) ]*dpsi( dofs[ j ] );
+						// d( dF/dpsi )/dp read as the pointwise c reads it.
+						ContinuousCurvature const continuous;
+						if ( motion.reaction )
+							for ( SourceIntegrator::EdgeShare::Sample const &sample : share.reactionSamples )
+								d += sample.factor*motion.reaction( sample.radius, sample.z, sample.psi );
+						d += share.reactionAlongCutLabel*labelMotion;
+					}
+					shareMotion[ static_cast<std::size_t>( e ) ] = d;
+				}
+				catch ( ... )
+				{
+					MEQ_OMP( critical( meqShareMotion ) )
+					{
+						if ( !failure )
+							failure = std::current_exception();
+					}
+				}
+			}
+			if ( failure )
+				std::rethrow_exception( failure );
+		}
 		ReactionTangent const dtau( static_cast<ReactionFollowingStabilization const &>( *reactionStabilization ),
-		                            psi, dpsi, motion );
+		                            psi, dpsi, motion, std::move( shareMotion ) );
 		mfem::GridFunction stateTotalFlux( totalFluxGf ), stateFlux( enrichedFluxGf ),
 			statePotential( postProcessedGf ), stateTrace( enrichedTraceGf );
 		std::vector<mfem::MixedSystemTangentDirection> directions( 1 );
@@ -20085,7 +21519,28 @@ namespace
 			                        "NormalisedMHDSource's, and this solver's source is not one" );
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		NormalisedSource const *source = normalisedSource;
-		return [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
+		SourceMotion out;
+		/*
+		 * E_K's READING (SourceIntegrator::edgeShare()): F's own derivatives
+		 * from inside at the label's flux, as the border columns' face term
+		 * reads them, and the labels' motion, which moves the cut itself.
+		 */
+		if ( faceCut )
+		{
+			out.inside = [ source, mhd, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z, double psi )
+			{
+				double dFdAxis = 0.0, dFdBoundary = 0.0;
+				source->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+				double moved = dFdAxis*dAxis + dFdBoundary*dBoundary;
+				if ( ggPrimeDirection )
+					moved += mhd->ggPrimeDerivativeInsidePlasma( radius, z, psi, *ggPrimeDirection );
+				return moved;
+			};
+			out.axis = dAxis;
+			out.boundary = dBoundary;
+		}
+		out.reaction = [ source, mhd, faceCut, dAxis, dBoundary, ggPrimeDirection ]( double radius, double z,
+		                                                                           double psi )
 		{
 			double slopeAxis = 0.0, slopeBoundary = 0.0;
 			bool const answered = faceCut
@@ -20094,12 +21549,13 @@ namespace
 			if ( !answered )
 				throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source supplies "
 				                        "no normalisationDerivativesOfDFdPsi(), which the label columns read too" );
-			double out = slopeAxis*dAxis + slopeBoundary*dBoundary;
+			double moved = slopeAxis*dAxis + slopeBoundary*dBoundary;
 			if ( ggPrimeDirection )
-				out += faceCut ? mhd->ggPrimeDerivativeOfDFdPsiInsidePlasma( radius, z, psi, *ggPrimeDirection )
-				               : mhd->ggPrimeDerivativeOfDFdPsi( radius, z, psi, *ggPrimeDirection );
-			return out;
+				moved += faceCut ? mhd->ggPrimeDerivativeOfDFdPsiInsidePlasma( radius, z, psi, *ggPrimeDirection )
+				                 : mhd->ggPrimeDerivativeOfDFdPsi( radius, z, psi, *ggPrimeDirection );
+			return moved;
 		};
+		return out;
 	}
 
 	GradShafranovSolver::SourceMotion GradShafranovSolver::tangentSourceMotion(
@@ -20121,7 +21577,28 @@ namespace
 		std::vector<double> weights( gaugeDirection.size() );
 		for ( std::size_t k = 0; k < weights.size(); ++k )
 			weights[ k ] = midplaneGaugeCrossingValues[ k ]*gaugeDirection[ k ];
-		return [ labels, source, faceCut, basis, weights ]( double radius, double z, double psi )
+		SourceMotion out = labels;
+		// E_K's reading of the knots: dF_in/dR_0k = ( dF/dW phi_k + dF/dW' phi_k' ) R_0k.
+		if ( faceCut )
+			out.inside = [ labels, source, basis, weights ]( double radius, double z, double psi )
+			{
+				double moved = labels.insideAt( radius, z, psi );
+				double dFdW = 0.0, dFdWPrime = 0.0;
+				if ( !source->crossingDerivativesInsidePlasma( radius, z, psi, dFdW, dFdWPrime ) )
+					throw std::logic_error( "meq::GradShafranovSolver::tangentSourceMotion: the source gives no "
+					                        "crossingDerivativesInsidePlasma(), which the gauge's columns read too" );
+				if ( dFdW == 0.0 && dFdWPrime == 0.0 )
+					return moved;
+				double const axis = source->normalisation(), boundary = source->boundaryNormalisation();
+				thread_local std::vector<double> phi, phiPrime;
+				phi.resize( weights.size() );
+				phiPrime.resize( weights.size() );
+				basis->basis( ( psi - boundary )/( axis - boundary ), phi.data(), phiPrime.data(), nullptr );
+				for ( std::size_t k = 0; k < weights.size(); ++k )
+					moved += ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*weights[ k ];
+				return moved;
+			};
+		out.reaction = [ labels, source, faceCut, basis, weights ]( double radius, double z, double psi )
 		{
 			double out = labels( radius, z, psi );
 			double dW = 0.0, dWPrime = 0.0, dWDoublePrime = 0.0;
@@ -20143,6 +21620,7 @@ namespace
 				out += ( dW*phi[ k ] + dWPrime*phiPrime[ k ] + dWDoublePrime*phiCurvature[ k ] )*weights[ k ];
 			return out;
 		};
+		return out;
 	}
 
 	void GradShafranovSolver::reconstructState( mfem::Vector const &state, mfem::GridFunction &psiStar,
@@ -21543,6 +23021,17 @@ namespace
 		// face point through F alone, the classification's own derivative
 		// being a delta on the edge that no face point meets.
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
+		// And E_K: [F]'s reading at fixed position, the inside integrand's
+		// label derivative, and the cutting label's own motion
+		// (SourceIntegrator::EdgeShare::alongCutLabel).
+		std::function<bool( double, double, double, double * )> const edge
+			= [ & ]( double radius, double z, double psi, double *g )
+			{
+				double dFdAxis = 0.0, dFdBoundary = 0.0;
+				normalisedSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis, dFdBoundary );
+				g[ 0 ] = axis ? dFdAxis : dFdBoundary;
+				return true;
+			};
 		if ( reactionStabilization )
 			return addReactionFaceColumns( state, 1,
 				[ & ]( double radius, double z, double psi, double *g )
@@ -21559,7 +23048,7 @@ namespace
 						                        "NormalisedSource::normalisationDerivativesOfDFdPsi()" );
 					g[ 0 ] = axis ? dAxis : dBoundary;
 					return true;
-				}, { &out } );
+				}, { &out }, &edge, axis ? 1 : 0 );
 		return true;
 	}
 
@@ -21826,8 +23315,8 @@ namespace
 					"residual, which this source takes only through MEQ's device integrand (a CUDA "
 					"Device and a POD source) or MFEM's compensated element loop, and MFEM's "
 					"CanCompensateElementLoop() declines this problem (MEASUREMENTS.md M-545, M-552)" );
-			return std::make_unique<mfem::MixedSystemNPCOperator>(
-				hyb, blockOffsets, darcyRhs );
+			return npcOperatorFor( hyb, blockOffsets, darcyRhs, reactionStabilization.get(), sourceIntegrator,
+			                       *potentialFes, blockOffsets[ 1 ] );
 		};
 
 		std::unique_ptr<mfem::MixedSystemNPCOperator> npc = buildNpc();
@@ -26262,6 +27751,302 @@ namespace
 			fieldHistory.push_back( fieldReference );
 			newtonIterationCount = iteration;
 
+			// TEMPORARY DIAGNOSTIC (stall study): REMOVE BEFORE COMMIT.
+			{
+				static int const diagStep = std::getenv( "MEQ_DIAG_STEP" ) ? std::atoi( std::getenv( "MEQ_DIAG_STEP" ) ) : -1;
+				if ( iteration == diagStep )
+				{
+					std::printf( "DIAG step %d merit %.6e\n", iteration, norm );
+					psiAxisValue = s;
+					psiBoundaryValue = sB;
+					if ( gaugeBordered )
+						midplaneGaugeCrossingValues = gaugeR;
+					linearise( unknown );
+					int const ps = blockOffsets[ 1 ], pn = blockOffsets[ 2 ] - blockOffsets[ 1 ];
+					mfem::Vector v( unknown.Size() ), dx;
+					std::vector<double> g( static_cast<std::size_t>( retained->borders ), 0.0 ), ds;
+					v = 0.0;
+					for ( int i = 0; i < pn; ++i )
+						v( ps + i ) = std::sin( 0.37*i + 0.1 );
+					if ( !g.empty() )
+						g[ 0 ] = 0.5;
+					double est = 0.0;
+					for ( int st = 0; st < 60; ++st )
+					{
+						double before = 0.0, after = 0.0;
+						for ( int i = 0; i < pn; ++i )
+							before += v( ps + i )*v( ps + i );
+						for ( double x : g )
+							before += x*x;
+						solveLinearised( v, g, dx, ds );
+						dx.HostRead();
+						v = 0.0;
+						for ( int i = 0; i < pn; ++i )
+						{
+							v( ps + i ) = dx( ps + i );
+							after += dx( ps + i )*dx( ps + i );
+						}
+						for ( std::size_t i = 0; i < ds.size(); ++i )
+						{
+							g[ i ] = ds[ i ];
+							after += ds[ i ]*ds[ i ];
+						}
+						est = std::sqrt( after/before );
+						v *= 1.0/std::sqrt( after );
+						for ( double &x : g )
+							x /= std::sqrt( after );
+					}
+					mfem::Mesh &mesh = *potentialFes->GetMesh();
+					int const ne = mesh.GetNE();
+					std::vector<double> share( static_cast<std::size_t>( ne ), 0.0 );
+					mfem::Array<int> dofs;
+					double total = 0.0;
+					for ( int e = 0; e < ne; ++e )
+					{
+						potentialFes->GetElementVDofs( e, dofs );
+						for ( int d : dofs )
+						{
+							double const x = v( ps + ( d >= 0 ? d : -1 - d ) );
+							share[ static_cast<std::size_t>( e ) ] += x*x;
+						}
+						total += share[ static_cast<std::size_t>( e ) ];
+					}
+					double borderSq = 0.0;
+					for ( double x : g )
+						borderSq += x*x;
+					std::vector<int> order( static_cast<std::size_t>( ne ) );
+					for ( int e = 0; e < ne; ++e )
+						order[ static_cast<std::size_t>( e ) ] = e;
+					int const top = std::min( 6, ne );
+					std::partial_sort( order.begin(), order.begin() + top, order.end(), [ & ]( int a, int b )
+						{ return share[ static_cast<std::size_t>( a ) ] > share[ static_cast<std::size_t>( b ) ]; } );
+					std::printf( "DIAG 1/sigma_min %.4e border share %.3e\n", est, borderSq );
+					std::vector<SourceIntegrator::EdgeShare> const shares = edgeShares( unknown, false );
+					std::vector<FaceReading> const reading = followingTauReading( unknown );
+					std::vector<int> picked( order.begin(), order.begin() + top );
+					std::vector<LocalSpectrum> const spectra = elementLocalSpectra( picked );
+					std::printf( "DIAG  elem  share      R        z       peak_c     mean_c(pt) cbar_K       E_K     lambda_K  "
+					             "(peak+E)/l (cbar+E)/l fl/bd/fo tau_min tau_max  S_least  S_neg  read\n" );
+					for ( int k = 0; k < top; ++k )
+					{
+						int const e = picked[ static_cast<std::size_t>( k ) ];
+						LocalisedElement const at = localisedElement( e, unknown, nullptr );
+						SourceIntegrator::EdgeShare const &sh = shares.empty() ? SourceIntegrator::EdgeShare{}
+							: shares[ static_cast<std::size_t>( e ) ];
+						double const peak = at.reaction - sh.value;
+						double meanC = 0.0;
+						{
+							mfem::IsoparametricTransformation tr;
+							mesh.GetElementTransformation( e, &tr );
+							mfem::IntegrationRule const &ir = mfem::IntRules.Get( tr.GetGeometryType(),
+								2*potentialFes->GetMaxElementOrder() + 2 );
+							mfem::GridFunction psiG( potentialFes.get(), unknown.GetData() + blockOffsets[ 1 ] );
+							mfem::Vector x( 2 );
+							double area = 0.0;
+							for ( int q = 0; q < ir.GetNPoints(); ++q )
+							{
+								tr.SetIntPoint( &ir.IntPoint( q ) );
+								tr.Transform( ir.IntPoint( q ), x );
+								double const w = ir.IntPoint( q ).weight*tr.Weight();
+								double const shift = conductorFieldSet ? conductorFieldSet->psi( x( 0 ), x( 1 ) ) : 0.0;
+								area += w;
+								meanC += w*sourceIntegrator->reactionAtTotal( e, x( 0 ), x( 1 ),
+									psiG.GetValue( tr, ir.IntPoint( q ) ) + shift, nullptr );
+							}
+							meanC /= area;
+						}
+						int fl = 0, bd = 0, fo = 0;
+						double tmin = 1e300, tmax = 0.0;
+						for ( FaceReading const &r : reading )
+							if ( r.element == e )
+							{
+								( !( r.weight > 0.0 ) ? fl : r.weight < 1.0 ? bd : fo ) += 1;
+								tmin = std::min( tmin, r.tau );
+								tmax = std::max( tmax, r.tau );
+							}
+						LocalSpectrum const &sp = spectra[ static_cast<std::size_t>( k ) ];
+						std::printf( "DIAG %5d %7.4f %8.4f %8.4f %11.4e %11.4e %11.4e %11.4e %11.4e %9.4f %9.4f %2d/%2d/%2d "
+						             "%9.3e %9.3e %10.3e %3d %s\n",
+						             e, total > 0.0 ? share[ static_cast<std::size_t>( e ) ]/total : 0.0, at.r, at.z,
+						             peak, meanC, sh.reaction, sh.value, at.lambda,
+						             at.lambda > 0.0 ? at.reaction/at.lambda : 0.0,
+						             at.lambda > 0.0 ? ( sh.reaction + sh.value )/at.lambda : 0.0,
+						             fl, bd, fo, tmin, tmax, sp.schurLeast/sp.schurLargest, sp.schurNegative,
+						             sh.elementReaction ? "cbar" : "pointwise" );
+					}
+					// TEMPORARY DIAGNOSTIC (Jacobian check): REMOVE BEFORE COMMIT.
+					if ( std::getenv( "MEQ_DIAG_JAC" ) )
+					{
+						int const n = unknown.Size();
+						mfem::Vector const x0( unknown );
+						x0.HostRead();
+						std::vector<char> ess( static_cast<std::size_t>( n ), 0 );
+						{
+							mfem::Array<int> const &e = essentialTraceDofs();
+							for ( int i = 0; i < e.Size(); ++i )
+								ess[ static_cast<std::size_t>( blockOffsets[ 2 ] + e[ i ] ) ] = 1;
+						}
+						mfem::Vector d( n );
+						{
+							unsigned long seed = 12345;
+							auto next = [ &seed ]()
+							{
+								seed = seed*6364136223846793005ul + 1442695040888963407ul;
+								return static_cast<double>( seed >> 11 )/static_cast<double>( 1ul << 53 )*2.0 - 1.0;
+							};
+							for ( int b = 0; b < 3; ++b )
+							{
+								double scale = 0.0;
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									scale = std::max( scale, std::abs( static_cast<double>( x0( i ) ) ) );
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									d( i ) = ess[ static_cast<std::size_t>( i ) ] ? 0.0 : next()*scale;
+							}
+						}
+						std::shared_ptr<CardinalSpline const> const basis = gaugeBordered
+							? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+							: nullptr;
+						auto setLabels = [ & ]( double a, double b, std::vector<double> const *knots )
+						{
+							normalisedSource->setNormalisation( a, b );
+							if ( gaugeBordered )
+								normalisedSource->setMidplaneCrossing( crossingThroughKnots( basis, knots ? *knots : gaugeR ) );
+						};
+						auto R = [ & ]( mfem::Vector const &x, mfem::Vector &r )
+						{
+							evaluateResidual( x, r );
+							r.HostRead();
+						};
+						char const *names[ 3 ] = { "flux", "potential", "trace" };
+						auto blockNorm = [ & ]( mfem::Vector const &v, int b )
+						{
+							double out = 0.0;
+							for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+								if ( !ess[ static_cast<std::size_t>( i ) ] )
+									out = std::max( out, std::abs( static_cast<double>( v( i ) ) ) );
+							return out;
+						};
+						auto report = [ & ]( char const *what, double h, mfem::Vector const &D, mfem::Vector const &J )
+						{
+							mfem::Vector diff( D );
+							diff -= J;
+							std::printf( "DIAGJ %-22s h %.1e", what, h );
+							double whole = 0.0, wholeMiss = 0.0;
+							for ( int b = 0; b < 3; ++b )
+							{
+								double const m = blockNorm( diff, b ), nn = blockNorm( J, b );
+								whole = std::max( whole, nn );
+								wholeMiss = std::max( wholeMiss, m );
+								std::printf( " | %s %.3e of %.3e", names[ b ], nn > 0.0 ? m/nn : 0.0, nn );
+							}
+							std::printf( " | all %.3e\n", whole > 0.0 ? wholeMiss/whole : 0.0 );
+						};
+						std::vector<double> const hs = { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 };
+						auto along = [ & ]( std::vector<mfem::Vector> &out )
+						{
+							out.clear();
+							for ( double h : hs )
+							{
+								mfem::Vector xp( x0 ), xm( x0 ), rp, rm;
+								xp.Add( h, d );
+								xm.Add( -h, d );
+								setLabels( s, sB, nullptr );
+								R( xp, rp );
+								R( xm, rm );
+								rp -= rm;
+								rp *= 1.0/( 2.0*h );
+								out.push_back( rp );
+							}
+						};
+						setLabels( s, sB, nullptr );
+						linearise( x0 );
+						LinearisedBorders const layout = linearisedLayout();
+						std::vector<double> none( static_cast<std::size_t>( layout.count ), 0.0 ), bordersOut;
+						mfem::Vector Jd;
+						applyLinearised( d, none, Jd, bordersOut );
+						Jd.HostRead();
+						std::vector<mfem::Vector> D;
+						along( D );
+						for ( std::size_t k = 0; k < hs.size(); ++k )
+							report( "random direction", hs[ k ], D[ k ], Jd );
+						// The face part, N'( x0 ) d (addReactionFaceExcess()), against
+						// live less frozen residuals; the volume part, J d less it,
+						// against the residual with tau frozen at x0.
+						if ( reactionStabilization )
+						{
+							mfem::Vector Jface( n );
+							Jface = 0.0;
+							addReactionFaceExcess( x0, &d, Jface );
+							zeroEssentialRows( Jface );
+							Jface.HostRead();
+							mfem::Vector Jvol( Jd );
+							Jvol -= Jface;
+							mfem::Vector psiOwned( x0.GetData() + blockOffsets[ 1 ], blockOffsets[ 2 ] - blockOffsets[ 1 ] );
+							mfem::Vector psiCopy( psiOwned );
+							mfem::GridFunction psi0( potentialFes.get(), psiCopy.GetData() );
+							freezeReactionStabilisation( &psi0 );
+							std::vector<mfem::Vector> DF;
+							along( DF );
+							freezeReactionStabilisation( nullptr );
+							for ( std::size_t k = 0; k < hs.size(); ++k )
+							{
+								report( "volume (tau frozen)", hs[ k ], DF[ k ], Jvol );
+								mfem::Vector Dface( D[ k ] );
+								Dface -= DF[ k ];
+								report( "face part", hs[ k ], Dface, Jface );
+							}
+						}
+						// The border columns.
+						mfem::Vector zero( n );
+						zero = 0.0;
+						double const span = std::abs( sB - s );
+						auto column = [ & ]( char const *what, int index, int kind, int knot )
+						{
+							if ( index < 0 )
+								return;
+							std::vector<double> unit( none );
+							unit[ static_cast<std::size_t>( index ) ] = 1.0;
+							mfem::Vector Jc;
+							setLabels( s, sB, nullptr );
+							linearise( x0 );
+							applyLinearised( zero, unit, Jc, bordersOut );
+							Jc.HostRead();
+							for ( double h0 : { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6 } )
+							{
+								double const h = h0*( kind == 2 ? 1.0 : span );
+								mfem::Vector rp, rm;
+								for ( int sign : { 1, -1 } )
+								{
+									double a = s, b = sB;
+									std::vector<double> knots( gaugeR.begin(), gaugeR.end() );
+									if ( kind == 0 )
+										a += sign*h;
+									else if ( kind == 1 )
+										b += sign*h;
+									else
+										knots[ static_cast<std::size_t>( knot ) ] += sign*h;
+									setLabels( a, b, &knots );
+									R( x0, sign > 0 ? rp : rm );
+								}
+								setLabels( s, sB, nullptr );
+								rp -= rm;
+								rp *= 1.0/( 2.0*h );
+								report( what, h0, rp, Jc );
+							}
+						};
+						column( "psi_inner column", layout.axis, 0, 0 );
+						column( "psi_bnd column", layout.boundary, 1, 0 );
+						for ( int k = 0; k < layout.gaugeKnots; k += std::max( 1, layout.gaugeKnots/4 ) )
+						{
+							char name[ 32 ];
+							std::snprintf( name, sizeof name, "gauge knot %d", k );
+							column( name, layout.firstGauge + k, 2, k );
+						}
+					}
+					std::fflush( stdout );
+				}
+			}
+
 			/*
 			 * THE SAME NUMBER, DECOMPOSED. `norm` above is the whole merit and
 			 * says nothing about which constraint carries it; these are the
@@ -28691,6 +30476,235 @@ namespace
 				}
 			}
 
+			// TEMPORARY DIAGNOSTIC (Newton step against the linearisation): REMOVE BEFORE COMMIT.
+			if ( std::getenv( "MEQ_DIAG_JAC" ) && std::getenv( "MEQ_DIAG_STEP" )
+			     && iteration == std::atoi( std::getenv( "MEQ_DIAG_STEP" ) ) )
+			{
+				psiAxisValue = s;
+				psiBoundaryValue = sB;
+				if ( gaugeBordered )
+					midplaneGaugeCrossingValues = gaugeR;
+				if ( normalisedSource )
+					normalisedSource->setNormalisation( s, sB );
+				linearise( unknown );
+				LinearisedBorders const layout = linearisedLayout();
+				int const n = unknown.Size();
+				mfem::Vector dx( n );
+				dx = 0.0;
+				dx.Add( -1.0, y );
+				dx.Add( -deltaS, z );
+				std::vector<double> db( static_cast<std::size_t>( layout.count ), 0.0 );
+				if ( layout.axis >= 0 )
+					db[ static_cast<std::size_t>( layout.axis ) ] = deltaS;
+				if ( boundaryFluxIsUnknown )
+				{
+					dx.Add( -deltaB, zB );
+					if ( layout.boundary >= 0 )
+						db[ static_cast<std::size_t>( layout.boundary ) ] = deltaB;
+				}
+				for ( int mode = 0; mode < nModes; ++mode )
+				{
+					double const delta = step[ static_cast<std::size_t>( nBorders + mode ) ];
+					dx.Add( -delta, exteriorZ[ static_cast<std::size_t>( mode ) ] );
+					if ( layout.firstMode >= 0 )
+						db[ static_cast<std::size_t>( layout.firstMode + mode ) ] = delta;
+				}
+				for ( int k = 0; k < nGauge; ++k )
+				{
+					double const delta = step[ static_cast<std::size_t>( gaugeBase + k ) ];
+					dx.Add( -delta, gaugeZ[ static_cast<std::size_t>( k ) ] );
+					if ( layout.firstGauge >= 0 )
+						db[ static_cast<std::size_t>( layout.firstGauge + k ) ] = delta;
+				}
+				mfem::Vector predicted;
+				std::vector<double> rows;
+				applyLinearised( dx, db, predicted, rows );
+				predicted.HostRead();
+				mfem::Vector r( residual );
+				r.HostRead();
+				std::vector<char> ess( static_cast<std::size_t>( n ), 0 );
+				{
+					mfem::Array<int> const &e = essentialTraceDofs();
+					for ( int i = 0; i < e.Size(); ++i )
+						ess[ static_cast<std::size_t>( blockOffsets[ 2 ] + e[ i ] ) ] = 1;
+				}
+				std::printf( "DIAGN step %d: J dx + C ds against -R; nModes %d nGauge %d fold %d content %d "
+				             "deltaS %.3e deltaB %.3e |y| %.3e\n", iteration, nModes, nGauge, foldActive ? 1 : 0,
+				             contentSource() != nullptr ? 1 : 0, deltaS, deltaB, y.Norml2() );
+				char const *names[ 3 ] = { "flux", "potential", "trace" };
+				for ( int b = 0; b < 3; ++b )
+				{
+					double miss = 0.0, size = 0.0, missL2 = 0.0, sizeL2 = 0.0;
+					for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+						if ( !ess[ static_cast<std::size_t>( i ) ] )
+						{
+							double const m = predicted( i ) + r( i );
+							miss = std::max( miss, std::abs( m ) );
+							size = std::max( size, std::abs( static_cast<double>( r( i ) ) ) );
+							missL2 += m*m;
+							sizeL2 += r( i )*r( i );
+						}
+					std::printf( "DIAGN %-9s |R| max %.3e l2 %.3e | miss max %.3e l2 %.3e | relative max %.3e l2 %.3e\n",
+					             names[ b ], size, std::sqrt( sizeL2 ), miss, std::sqrt( missL2 ),
+					             size > 0.0 ? miss/size : 0.0, sizeL2 > 0.0 ? std::sqrt( missL2/sizeL2 ) : 0.0 );
+				}
+				std::printf( "DIAGN border rows B dx + D ds:" );
+				for ( double v : rows )
+					std::printf( " %.3e", v );
+				std::printf( "\nDIAGN loop's border residual: axis %.3e boundary %.3e exterior %.3e\n",
+				             borderStepHistory.back().axis, borderStepHistory.back().boundary,
+				             borderStepHistory.back().exterior );
+				if ( std::getenv( "MEQ_DIAG_SCAN" ) )
+				// TEMPORARY DIAGNOSTIC (merit along the step): REMOVE BEFORE COMMIT.
+				{
+					std::printf( "DIAGN previous dampings:" );
+					for ( auto const &h : borderStepHistory )
+						std::printf( " %.4g", h.damping );
+					std::printf( "\n" );
+					std::vector<double> alphas;
+					for ( int i = 0; i <= 100; ++i )
+						alphas.push_back( std::pow( 10.0, -4.0 + 4.0*i/100.0 ) );
+					for ( int k = 0; k <= 12; ++k )
+						for ( int j = -10; j <= 10; ++j )
+							alphas.push_back( std::ldexp( 1.0, -k )*( 1.0 + j/20.0 ) );
+					alphas.push_back( 0.0 );
+					std::sort( alphas.begin(), alphas.end() );
+					alphas.erase( std::unique( alphas.begin(), alphas.end() ), alphas.end() );
+					while ( !alphas.empty() && alphas.back() > 1.0 )
+						alphas.pop_back();
+					std::vector<int> lastRegion, lastCut, lastLevel, lastSamples, lastSupport;
+					std::vector<double> lastReaction;
+					for ( double const a : alphas )
+					{
+						for ( int mode = 0; mode < nModes; ++mode )
+							exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
+								savedCoefficients[ static_cast<std::size_t>( mode ) ]
+								+ a*step[ static_cast<std::size_t>( nBorders + mode ) ];
+						if ( nModes > 0 )
+							moveExteriorLoad();
+						unknown = savedState;
+						unknown.Add( -a, y );
+						unknown.Add( -a*deltaS, z );
+						s = savedS + a*deltaS;
+						if ( boundaryFluxIsUnknown )
+						{
+							unknown.Add( -a*deltaB, zB );
+							sB = savedB + a*deltaB;
+						}
+						for ( int mode = 0; mode < nModes; ++mode )
+							unknown.Add( -a*step[ static_cast<std::size_t>( nBorders + mode ) ],
+							             exteriorZ[ static_cast<std::size_t>( mode ) ] );
+						applyGauge( a );
+						double merit = std::numeric_limits<double>::infinity(), field = merit;
+						double blocks[ 3 ] = { 0.0, 0.0, 0.0 };
+						std::string what;
+						try
+						{
+							peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+							constraint = hasNormalisation ? s - peak : 0.0;
+							refreshLimiterContact( unknown );
+							refreshXPoint( unknown );
+							refreshXPointSplit();
+							constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+							fieldResidual( unknown, s, residual );
+							transmissionAll( unknown, transmission );
+							targetsAll( unknown, targetValues );
+							if ( gaugeBordered )
+								gaugeAll( unknown, gaugeConstraint );
+							field = residual.Norml2();
+							merit = augmentedNorm( field, constraint, constraintB, 0.0, transmission, 0.0, 0.0 );
+							residual.HostRead();
+							for ( int b = 0; b < 3; ++b )
+							{
+								double sum = 0.0;
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									sum += residual( i )*residual( i );
+								blocks[ b ] = std::sqrt( sum );
+							}
+						}
+						catch ( std::exception const &e )
+						{
+							what = e.what();
+						}
+						double gaugeNorm = 0.0, transNorm = 0.0;
+						for ( double v : gaugeConstraint )
+							gaugeNorm += v*v;
+						for ( double v : transmission )
+							transNorm += v*v;
+						// What switches: each face point's region of the join, each
+						// element's class, cutting label, rule size and support.
+						std::vector<int> region, cut, level, samples, support;
+						std::vector<double> reaction;
+						int counts[ 3 ] = { 0, 0, 0 };
+						if ( what.empty() )
+						{
+							for ( FaceReading const &r : followingTauReading( unknown ) )
+							{
+								int const g = !( r.weight > 0.0 ) ? 0 : r.weight < 1.0 ? 1 : 2;
+								region.push_back( g );
+								++counts[ g ];
+							}
+							for ( SourceIntegrator::EdgeShare const &sh : edgeShares( unknown, false ) )
+							{
+								cut.push_back( sh.cut ? 1 : 0 );
+								level.push_back( sh.levelSet );
+								samples.push_back( static_cast<int>( sh.samples.size() ) );
+								support.push_back( sh.reaction != 0.0 ? 1 : 0 );
+								reaction.push_back( sh.reaction );
+							}
+						}
+						std::printf( "DIAGS %.6e merit %.10e field %.10e flux %.4e pot %.10e trace %.10e cAx %.4e cBnd %.4e "
+						             "gauge %.4e modes %.4e faces %d/%d/%d %s\n",
+						             a, merit, field, blocks[ 0 ], blocks[ 1 ], blocks[ 2 ], constraint, constraintB,
+						             std::sqrt( gaugeNorm ), std::sqrt( transNorm ), counts[ 0 ], counts[ 1 ], counts[ 2 ],
+						             what.empty() ? "" : what.substr( 0, 120 ).c_str() );
+						if ( !lastRegion.empty() && region.size() == lastRegion.size() && cut.size() == lastCut.size() )
+						{
+							std::string sw;
+							char buf[ 160 ];
+							int shown = 0;
+							for ( std::size_t i = 0; i < region.size(); ++i )
+								if ( region[ i ] != lastRegion[ i ] && shown < 12 )
+								{
+									std::snprintf( buf, sizeof buf, " face[%zu]%d->%d", i, lastRegion[ i ], region[ i ] );
+									sw += buf;
+									++shown;
+								}
+							int faceSwitches = 0;
+							for ( std::size_t i = 0; i < region.size(); ++i )
+								faceSwitches += region[ i ] != lastRegion[ i ] ? 1 : 0;
+							int elementSwitches = 0;
+							for ( std::size_t e = 0; e < cut.size(); ++e )
+								if ( cut[ e ] != lastCut[ e ] || level[ e ] != lastLevel[ e ] || samples[ e ] != lastSamples[ e ]
+								     || support[ e ] != lastSupport[ e ] )
+								{
+									++elementSwitches;
+									if ( elementSwitches <= 12 )
+									{
+										std::snprintf( buf, sizeof buf, " el%zu[cut %d->%d lvl %d->%d n %d->%d sup %d->%d cbar %.3e->%.3e]",
+										               e, lastCut[ e ], cut[ e ], lastLevel[ e ], level[ e ], lastSamples[ e ],
+										               samples[ e ], lastSupport[ e ], support[ e ], lastReaction[ e ], reaction[ e ] );
+										sw += buf;
+									}
+								}
+							if ( faceSwitches + elementSwitches > 0 )
+								std::printf( "DIAGSW %.6e faces %d elements %d:%s\n", a, faceSwitches, elementSwitches, sw.c_str() );
+						}
+						if ( !region.empty() )
+						{
+							lastRegion = region;
+							lastCut = cut;
+							lastLevel = level;
+							lastSamples = samples;
+							lastSupport = support;
+							lastReaction = reaction;
+						}
+					}
+				}
+				std::fflush( stdout );
+				std::_Exit( 0 );
+			}
+
 			int gentleUsed = 0;
 			int const trialBudget = 12 + topologyRetryValue;
 			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )
@@ -29875,8 +31889,8 @@ namespace
 			 * formSystem() has already pointed it at rhs's first two blocks.
 			 */
 			std::unique_ptr<mfem::MixedSystemNPCOperator> npc =
-				std::make_unique<mfem::MixedSystemNPCOperator>(
-					*darcy->GetHybridization(), blockOffsets, darcyRhs );
+				npcOperatorFor( *darcy->GetHybridization(), blockOffsets, darcyRhs, reactionStabilization.get(),
+				                sourceIntegrator, *potentialFes, blockOffsets[ 1 ] );
 			std::unique_ptr<mfem::MixedSystemNPCSolver> npcLinear =
 				std::make_unique<mfem::MixedSystemNPCSolver>( timedLinear );
 

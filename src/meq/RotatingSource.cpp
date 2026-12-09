@@ -1834,6 +1834,36 @@ namespace meq
 		return true;
 	}
 
+	double RotatingSource::dFdPsiRadialSlope( double radius, double psi ) const
+	{
+		/*
+		 * ONE TANGENT, R's: the profiles' samples held, h seeded with
+		 * dh/dR = R and h', h'' with none, in every gauge. dFdPsiDual()
+		 * returns mu0 R^2 p'' with R^2 held, so its tangent is mu0 R^2
+		 * dp''/dR, and mu0 R^2 itself adds 2 mu0 R p''; g g' reads no R.
+		 */
+		using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 1, 1>>;
+		Samples<double> const base = sampleAt( psi );
+		Samples<D> x;
+		for ( std::size_t s = 0; s < maxSpecies; ++s )
+		{
+			x.t[ s ] = D( base.t[ s ] );
+			x.tPrime[ s ] = D( base.tPrime[ s ] );
+			x.tDoublePrime[ s ] = D( base.tDoublePrime[ s ] );
+			x.n[ s ] = D( base.n[ s ] );
+			x.nPrime[ s ] = D( base.nPrime[ s ] );
+			x.nDoublePrime[ s ] = D( base.nDoublePrime[ s ] );
+		}
+		x.w0 = D( base.w0 );
+		x.wPrime0 = D( base.wPrime0 );
+		x.wDoublePrime0 = D( base.wDoublePrime0 );
+		double h = 0.0, hPrime = 0.0, hDoublePrime = 0.0;
+		halfDelta( radius, psi, h, hPrime, hDoublePrime );
+		D const reaction = dFdPsiDual( radius, psi, x, base, D( h, Eigen::Matrix<double, 1, 1>( radius ) ),
+		                               D( hPrime ), D( hDoublePrime ), h );
+		return 2.0*reaction.value()/radius + reaction.derivatives()( 0 );
+	}
+
 	std::array<double, RotatingSource::sensitivityOfDFdPsiWidth> RotatingSource::profileDerivativesOfDFdPsi(
 		double radius, double psi ) const
 	{
@@ -2367,6 +2397,15 @@ namespace meq
 		double inner2 = 0.0;
 		inner.d2FdPsi2( radius, z, ( psi - psiBoundaryValue )/span, inner2 );
 		out = currentScale()*inner2/( span*span*span );
+		return true;
+	}
+
+	bool NormalisedRotatingSource::dFdPsiInsidePlasmaSlopes( double radius, double, double psi, double &dR,
+	                                                         double &dZ ) const
+	{
+		double const span = psiAxisValue - psiBoundaryValue;
+		dR = currentScale()*inner.dFdPsiRadialSlope( radius, ( psi - psiBoundaryValue )/span )/( span*span );
+		dZ = 0.0;
 		return true;
 	}
 

@@ -105,8 +105,44 @@ namespace meq
 	};
 
 	/**
+	 * THE FOLLOWING tau's C^1 JOIN OF ITS FLOOR AND ITS FOLLOWING BRANCH
+	 * (GradShafranovSolver::setTauFollowsReaction()): with d = @a follow -
+	 * @a floor and delta = @a join times @a floor,
+	 *
+	 *     tau = floor                          for d <= -delta,
+	 *           floor + ( d + delta )^2/( 4 delta )   for |d| < delta,
+	 *           follow                         for d >= delta,
+	 *
+	 * max( floor, follow ) outside the band and continuous in value and
+	 * slope across it, so the residual and its Jacobian have no kink where
+	 * a face point's reaction crosses the floor. @a weight is d tau/d
+	 * follow, 0 to 1. One function on the host and the device, so the
+	 * device seam's FaceTau returns the host's value exactly. A @a join of
+	 * 0 is max() itself.
+	 */
+	template< typename Real >
+	MFEM_HOST_DEVICE inline Real followingTauJoin( Real floor, Real follow, Real join, Real *weight )
+	{
+		Real const delta = join*floor;
+		Real const d = follow - floor;
+		if ( !( d > -delta ) )
+		{
+			*weight = Real( 0 );
+			return floor;
+		}
+		if ( !( d < delta ) )
+		{
+			*weight = Real( 1 );
+			return follow;
+		}
+		Real const t = d + delta;
+		*weight = t/( Real( 2 )*delta );
+		return floor + t*t/( Real( 4 )*delta );
+	}
+
+	/**
 	 * setTauFollowsReaction()'s stabilisation as the device seam takes it:
-	 * `tau = max( floor( x ), theta |K|/|dK|/( k + 1 ) c+ )` at each face
+	 * `tau = followingTauJoin( floor( x ), theta |K|/|dK|/( k + 1 ) c )` at each face
 	 * point, `c = (1/R) dF/dpsi` at the point's own `u + psi_c`, with
 	 * `d tau/d u` the central difference of `dF/dpsi` the host's EvalGrad()
 	 * takes -- exactly what the stabilisation's Eval() and EvalGrad() return,
@@ -121,6 +157,8 @@ namespace meq
 		/// The floor, tau_b: the stabilisation the following one is raised from.
 		mfem::HDGStabilizationRule floor{};
 		double theta = 0.0;
+		/// The join's width over the floor (followingTauJoin()).
+		double join = 0.0;
 		int degree = 0;
 		/// |K|/|dK| per element.
 		double const *size = nullptr;

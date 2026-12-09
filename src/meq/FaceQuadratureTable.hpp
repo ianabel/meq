@@ -165,6 +165,56 @@ namespace meq
 	};
 
 	/**
+	 * A STATE-DEPENDENT STABILISATION WHOSE VALUE AT A FACE POINT READS ITS
+	 * SIDE'S WHOLE ELEMENT, not the point's potential alone: the
+	 * reaction-following tau beside the cut rule, whose c gains the edge
+	 * term's share of the element (meq::SourceIntegrator::edgeShare()).
+	 * MFEM's hook sees a point, so the element is opened around the calls:
+	 * meq::TabulatedHDGDiffusionIntegrator opens the side's element at its
+	 * coefficients before its face residual and face gradient read the hook,
+	 * and closes it after, per thread (ElementReading). The gradient's part
+	 * through the element's reading is rank one, d tau/d( reading ) at each
+	 * point times the reading's gradient in the element's coefficients,
+	 * which the face gradient adds (elementSlope(), elementGradient()).
+	 */
+	class ElementReadingStabilization : public mfem::HDGStabilization
+	{
+		public:
+			/// Opens the calling thread's reading of mesh element @a element
+			/// at its potential coefficients @a elfun, with the reading's
+			/// gradient in them where @a derivative; closeElement() closes
+			/// it, the one opened before it then open again.
+			virtual void openElement( int element, mfem::Vector const &elfun, bool derivative ) const = 0;
+			virtual void closeElement() const = 0;
+			/// The open reading's gradient in the element's coefficients, or
+			/// null where it has none (opened without, or nothing read).
+			virtual std::vector< double > const *elementGradient() const = 0;
+			/// d tau/d( the reading ) at @a tr's point of the open element,
+			/// with Eval()'s arguments.
+			virtual double elementSlope( mfem::real_t sDiff, mfem::real_t un, mfem::real_t u, // NOLINT(readability-identifier-naming)
+			                             mfem::real_t uhat, mfem::ElementTransformation &tr ) const = 0;
+	};
+
+	/// ElementReadingStabilization::openElement() for a scope; nothing for
+	/// any other stabilisation.
+	class ElementReading
+	{
+		public:
+			ElementReading( mfem::HDGStabilization const *stabilization, int element, mfem::Vector const &elfun,
+			                bool derivative );
+			~ElementReading();
+			ElementReading( ElementReading const & ) = delete;
+			ElementReading &operator=( ElementReading const & ) = delete;
+			/// The reading, or null for a stabilisation that reads no element.
+			ElementReadingStabilization const *reading() const
+			{
+				return opened;
+			}
+		private:
+			ElementReadingStabilization const *opened = nullptr;
+	};
+
+	/**
 	 * mfem::HDGDiffusionIntegrator READING meq::FaceQuadratureTable: the
 	 * one-sided face matrix, the face residual and the face gradient --
 	 * AssembleHDGFaceMatrix( side, ... ), AssembleHDGFaceVector() and
@@ -225,6 +275,14 @@ namespace meq
 		private:
 			bool view( int side, mfem::FiniteElement const &traceEl, mfem::FiniteElement const &el,
 			           mfem::FaceElementTransformations const &trans, FaceQuadratureTable::View &out ) const;
+
+			/// The face gradient's part through the side element's reading
+			/// (ElementReadingStabilization), added to @a grad in its
+			/// extracted layout for @a type.
+			void addElementReading( int type, mfem::FiniteElement const &traceEl, mfem::FiniteElement const &el,
+			                        mfem::FaceElementTransformations &trans, mfem::Vector const &trfun,
+			                        mfem::Vector const &elfun, ElementReadingStabilization const &reading,
+			                        mfem::DenseMatrix &grad );
 
 			std::shared_ptr< FaceQuadratureTable const > table;
 	};

@@ -569,6 +569,16 @@ namespace meq
 			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 
 			/**
+			 * d( dF/dpsi )/dR AT FIXED psi, EXACTLY: dFdPsi()'s closure in a
+			 * forward-mode dual whose one tangent is R's, which enters only
+			 * through mu0 R^2 and the gauge's h = ( R^2 - R_ref^2 )/2 (dh/dR
+			 * = R, h' and h'' none) -- the root find's potential by its
+			 * implicit step (dFdPsiDual()). F reads no z. Read under the
+			 * caller's meq::ContinuousCurvature, as dFdPsi() is.
+			 */
+			double dFdPsiRadialSlope( double radius, double psi ) const;
+
+			/**
 			 * dF/d( VALUE ) AND dF/d( SLOPE ) OF EVERY PROFILE AT ( R, psi ),
 			 * the others held: what F's dependence on its tables is made of
 			 * (MANTA-EQUILIBRIUM-PLAN.md section 4.2). F reads each profile
@@ -1006,6 +1016,9 @@ namespace meq
 			/// S inner.d2FdPsi2( Psi )/span^3; zero outside the plasma.
 			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+			/// S inner.dFdPsiRadialSlope( Psi )/span^2, and no z.
+			bool dFdPsiInsidePlasmaSlopes( double radius, double z, double psi, double &dR,
+			                               double &dZ ) const override;
 
 			/// normalisationDerivatives()' algebra one level up, with H' and
 			/// H'' inner.dFdPsi() and inner.d2FdPsi2(): -S ( H'' Psi + 2 H' )/span^3

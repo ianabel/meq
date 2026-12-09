@@ -179,6 +179,7 @@ namespace meq
 					mfem::real_t const *shift;
 					mfem::HDGStabilizationRule floor;
 					SourceReal theta;
+					SourceReal join;
 					int degree;
 					int pointsPerPair;
 					bool hasShift;
@@ -209,14 +210,16 @@ namespace meq
 						SourceReal const c = sourceDFdPsi( view, knots, radius, pt.x[ 1 ], total )/r;
 						SourceReal const scale = theta*SourceReal( size[ pt.element ] )/( degree + 1 );
 						SourceReal const follow = scale*c;
-						if ( !( follow > SourceReal( tauFloor ) ) )
+						SourceReal weight = SourceReal( 0 );
+						SourceReal const tau = followingTauJoin( SourceReal( tauFloor ), follow, join, &weight );
+						if ( !( weight > SourceReal( 0 ) ) )
 							return tauFloor;
 						if ( d1s != nullptr )
 						{
 							SourceReal const dc = sourceD2FdPsi2( view, knots, radius, pt.x[ 1 ], total )/r;
-							*d1s = static_cast<mfem::real_t>( scale*dc );
+							*d1s = static_cast<mfem::real_t>( weight*scale*dc );
 						}
-						return static_cast<mfem::real_t>( follow );
+						return static_cast<mfem::real_t>( tau );
 					}
 				};
 
@@ -231,6 +234,7 @@ namespace meq
 						countedDeviceRead( constants->faceShift, __LINE__ ),
 						faceTauIn.floor,
 						static_cast<SourceReal>( faceTauIn.theta ),
+						static_cast<SourceReal>( faceTauIn.join ),
 						faceTauIn.degree,
 						faceTauIn.pointsPerPair,
 						constants->faceShiftCount > 0 };

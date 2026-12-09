@@ -197,11 +197,16 @@ namespace meq
 		 * Where R1 snapped a corner of a cut child (a corner within 45 eps of
 		 * the level set) the construction reads the snapped value and the
 		 * derivative is the unsnapped polynomial's. Empty, and motionCount
-		 * zero, where it was not asked for. The surface rule carries none.
+		 * zero, where it was not asked for. The surface points carry theirs
+		 * in surfaceMotion, in the same layout -- d x, d y and d weight
+		 * against each c_k, the weight's through the interface element's
+		 * speed -- which is what differentiates a sum over the edge itself
+		 * (SourceIntegrator::edgeShare()).
 		 */
 		int motionCount = 0;
 		std::vector< Real > insideMotion;
 		std::vector< Real > outsideMotion;
+		std::vector< Real > surfaceMotion;
 	};
 
 	/**

@@ -90,7 +90,14 @@ namespace meq
 		/// ... and w dF/dpsi_bnd/R with the edge's -[F] part.
 		CornerBoundary = 7,
 		/// The delivered current: w F_p/R; no edge.
-		Current = 8
+		Current = 8,
+		/// THE EDGE TERM'S SHARE OF THE REACTION, |K| E_K, in the total only:
+		/// s [F] |det J| w/( R |grad psi_h| ) on the surface rule, the
+		/// cutting label's jump, no control weight and no theta_Gamma
+		/// (SourceIntegrator::edgeShare()'s value times |K|). Nothing inside
+		/// or outside, and never the rule's own derivative: a value, not a
+		/// Jacobian part.
+		EdgeShare = 9
 	};
 
 	/// Whether @a quantity is a block (nd x nd per element) rather than a
@@ -407,13 +414,18 @@ namespace meq
 		 * psi_ax slot -- a box's psi_inner -- the inner one, the residual's
 		 * Jacobian and the current's row both; each label's control weight.
 		 */
-		// On the rule's own derivative the edge parts are cutMotionKernel()'s.
-		if ( f.ownDerivative != 0 )
+		bool const share = quantity == static_cast< int >( CutQuantity::EdgeShare );
+		// On the rule's own derivative the edge parts are cutMotionKernel()'s;
+		// the share is a value, not a derivative, and is always here.
+		if ( f.ownDerivative != 0 && !share )
 			return 0;
 		bool const inner = in.labelKinds[ element ] == 1;
 		SourceReal direction = 0;
 		switch ( quantity )
 		{
+			case static_cast< int >( CutQuantity::EdgeShare ):
+				direction = 1;
+				break;
 			case static_cast< int >( CutQuantity::Jacobian ):
 				direction = -1;
 				break;
@@ -437,8 +449,10 @@ namespace meq
 		}
 		if ( direction == SourceReal( 0 ) )
 			return 0;
-		direction *= SourceReal( inner ? f.innerWeight : f.outerWeight );
-		if ( f.edge == mfem::real_t( 0 ) )
+		SourceReal const edge = share ? SourceReal( 1 ) : SourceReal( f.edge );
+		if ( !share )
+			direction *= SourceReal( inner ? f.innerWeight : f.outerWeight );
+		if ( edge == SourceReal( 0 ) )
 			return 0;
 		SourceReal const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ element ] );
 		if ( jump == SourceReal( 0 ) )
@@ -447,7 +461,7 @@ namespace meq
 		evaluateTriangleBasis( in.basis.degree, coefficients, xi, eta, value, &gx, &gy );
 		SourceReal const gradient = std::sqrt( SourceReal( gx )*SourceReal( gx ) + SourceReal( gy )*SourceReal( gy ) );
 		SourceReal const determinant = map.determinant < mfem::real_t( 0 ) ? -map.determinant : map.determinant;
-		return static_cast< mfem::real_t >( direction*SourceReal( in.signs[ element ] )*SourceReal( f.edge )*jump
+		return static_cast< mfem::real_t >( direction*SourceReal( in.signs[ element ] )*edge*jump
 		                                    *determinant*SourceReal( weight )/( r*gradient ) );
 	}
 

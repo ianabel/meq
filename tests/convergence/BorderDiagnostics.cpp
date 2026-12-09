@@ -258,7 +258,7 @@ BOOST_AUTO_TEST_CASE( theLocalisationReadsTauWhereTheFaceIntegratorsDo )
 		}
 		if ( at.lambda > 0.0 )
 			++withLambda;
-		// One state against itself switches no branch.
+		// One state against itself switches no admission.
 		BOOST_TEST( at.switched == 0 );
 	}
 	std::printf( "\n  THE LOCALISATION'S FACE POINTS on %d elements at k = %d: %d differ from the "

@@ -865,6 +865,23 @@ namespace meq
 			}
 
 			/**
+			 * dFdPsiInsidePlasma()'s DERIVATIVES IN R AND IN z AT FIXED psi,
+			 * exactly: what the element reaction a following tau reads beside
+			 * the cut rule moves with at the cut rule's moving inside points
+			 * (meq::SourceIntegrator::edgeShare()), as fInsidePlasmaSlopes() is
+			 * what the residual's moves with. Read under the caller's
+			 * meq::ContinuousCurvature, as the reaction is. False by default.
+			 */
+			virtual bool dFdPsiInsidePlasmaSlopes( double radius, double z, double psi, double &dR,
+			                                       double &dZ ) const
+			{
+				(void)radius; (void)z; (void)psi;
+				dR = 0.0;
+				dZ = 0.0;
+				return false;
+			}
+
+			/**
 			 * `[F]`, THE JUMP ACROSS THE PLASMA EDGE: `F` from inside at the
 			 * edge's own flux, less fOutsidePlasma(). EDGE-NEWTON-PLAN.md
 			 * section 1.4's edge term is this, over `|grad psi|`, on the
@@ -1359,6 +1376,8 @@ namespace meq
 			/// doublePrime(); zero outside the plasma.
 			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+			bool dFdPsiInsidePlasmaSlopes( double radius, double z, double psi, double &dR,
+			                               double &dZ ) const override;
 			/// 2 lambda mu0 R dp/dPsi/span in R, and nothing in z.
 			void fInsidePlasmaSlopes( double radius, double z, double psi, double &dFdR,
 			                          double &dFdZ ) const override;

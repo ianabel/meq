@@ -1787,6 +1787,126 @@ namespace meq
 			                       mfem::DenseMatrix &alongDofs, double &alongLabel ) const;
 
 			/**
+			 * THE EDGE TERM'S SHARE OF THE REACTION ON ONE CUT ELEMENT, as a
+			 * reaction-following tau and GradShafranovSolver::elementFold()
+			 * read it. The cut rule's edge term J^Gamma integrates
+			 * s [F]/( R |grad psi_h| ) phi_i phi_j over the edge, where the
+			 * volume reaction integrates ( 1/R ) dF/dpsi phi_i phi_j over the
+			 * plasma; the share is the edge density's mean over K,
+			 *
+			 *     E_K = ( 1/|K| ) sum_q w_q s [F]_q |det J_q|/( R_q |grad_xi psi_h|_q ),
+			 *
+			 * on the cut rule's own surface rule, [F] the jump of the label
+			 * that cuts the element (edgeJumpOf()) and s its sign
+			 * (edgeSignOf()), with none of the Jacobian's controls
+			 * (theta_Gamma, the linearisation's edge weight, the per-label
+			 * weights) applied, since the residual reads it. Zero, and false,
+			 * on an element the rule does not cut, and on a box's doubly cut
+			 * element, which the rule does not integrate.
+			 *
+			 * With @a derivatives, its exact derivatives: along the element's
+			 * dofs, and along the label that cuts it, each through the
+			 * surface points' own motion (CutQuadrature::surfaceMotion,
+			 * chained by levelSetJacobian()) and through |grad psi_h|; the
+			 * label's also through [F]'s reading at the label's flux. What
+			 * else [F] moves with is the samples': for a parameter p of the
+			 * source, d E_K/dp = sum factor dF_in/dp( R, z, psi ) over them, at
+			 * fixed labels: fOutsidePlasma() reads no source parameter.
+			 *
+			 * Reentrant, and it never reads or writes the rules shared at an
+			 * iterate (shareResidualMotion()), so a face loop may call it
+			 * from any thread. Below double, on the construction in double
+			 * wherever it places the same points (ruleInDouble()), as
+			 * ruleMotion() is. The X-point's patch, whose edge term reads the
+			 * dividing line, is not read: zero, false, and EdgeShare::patch
+			 * set (TODO, "The X-point's patch's edge share").
+			 *
+			 * AND THE ELEMENT'S OWN REACTION, which a following tau reads in
+			 * place of the pointwise c beside the cut rule:
+			 *
+			 *     cbar_K = ( 1/|K| ) int_{K cap plasma} ( 1/R ) dF/dpsi,
+			 *
+			 * dFdPsiInsidePlasma() on the cut rule's inside rule where the
+			 * element is cut, on rule() where it is certified inside, and zero
+			 * where it is outside or carries no plasma -- under a
+			 * meq::ContinuousCurvature, as the pointwise c reads it. An
+			 * integral over the plasma part, so cbar_K is continuous as a label
+			 * crosses a face point or an element's class changes, where the
+			 * pointwise c jumps with the cut rule's gate (cutAdmits()). With
+			 * @a derivatives, its exact derivatives: along the element's dofs
+			 * through the integrand (d2FdPsi2InsidePlasma()) and, on a cut
+			 * element, through the inside rule's own motion (ruleMotionTotals(),
+			 * dFdPsiInsidePlasmaSlopes()), chained by levelSetJacobian(); along
+			 * the cutting label through the same motion; and for a parameter p
+			 * of the source, sum factor d( dF/dpsi )/dp over its volume samples
+			 * at fixed labels. Read on every element but the X-point's patch
+			 * and a box's doubly cut element, where the pointwise gated c is
+			 * still read (EdgeShare::elementReaction false; TODO, "The
+			 * X-point's patch's edge share").
+			 */
+			struct EdgeShare
+			{
+				bool cut = false;
+				/// On the X-point's patch, whose edge share is not read: value 0
+				/// (TODO, "The X-point's patch's edge share").
+				bool patch = false;
+				/// The label that cuts the element: 0 psi_bnd, 1 a box's psi_inner.
+				int levelSet = 0;
+				double value = 0.0;
+				/// d E_K/d u_j over the element's potential dofs.
+				std::vector< double > alongDofs;
+				/// d E_K/d( the cutting label ), at every other source parameter fixed.
+				double alongCutLabel = 0.0;
+				/// One surface point's [F] reading: R, z, the label's flux, and
+				/// w s |det J|/( R |grad psi_h| |K| ).
+				struct Sample
+				{
+					double radius = 0.0;
+					double z = 0.0;
+					double psi = 0.0;
+					double factor = 0.0;
+				};
+				std::vector< Sample > samples;
+				/// Whether a following tau reads cbar_K here in place of the
+				/// pointwise c (above).
+				bool elementReaction = false;
+				/// cbar_K.
+				double reaction = 0.0;
+				/// d cbar_K/d u_j over the element's potential dofs.
+				std::vector< double > reactionAlongDofs;
+				/// d cbar_K/d( the cutting label ) through the inside rule's motion
+				/// alone, at every source parameter fixed; zero on an uncut element.
+				double reactionAlongCutLabel = 0.0;
+				/// One volume point: R, z, the level set's total, and
+				/// w |det J|/( R |K| ), so that d cbar_K/dp = sum factor
+				/// d( dF/dpsi )/dp at fixed labels.
+				std::vector< Sample > reactionSamples;
+				/// What a following tau reads: cbar_K + E_K where elementReaction,
+				/// E_K (zero) elsewhere.
+				double follow() const
+				{
+					return elementReaction ? value + reaction : value;
+				}
+			};
+			bool edgeShare( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                mfem::Vector const &elfun, EdgeShare &out, bool derivatives ) const;
+
+			/// edgeShare()'s cbar_K into @a out on an element certified cut
+			/// (@a rule, cutElement()'s, built with its motion where
+			/// @a derivatives) or inside (null: rule()), @a area |K|.
+			void elementReaction( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                      mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const *rule,
+			                      double area, bool derivatives, EdgeShare &out ) const;
+
+			/// The mutation instrument for cbar_K: false drops the inside rule's
+			/// motion from its derivatives (GradShafranovSolver::
+			/// setTauReactionMotion()).
+			void setReactionMotion( bool on )
+			{
+				reactionMotion = on;
+			}
+
+			/**
 			 * ONE CUT ELEMENT'S SHARE OF A BORDER COLUMN OR ROW
 			 * (EDGE-NEWTON-PLAN.md section 1.5): into @a local (the element's
 			 * dofs, added to) and @a total (added to),
@@ -2079,6 +2199,8 @@ namespace meq
 				long reuses = 0;
 			};
 			mutable std::vector< SharedMotion > sharedMotion;
+			/// setReactionMotion()'s switch.
+			bool reactionMotion = true;
 			bool sharingMotion = false;
 
 			/// The last rule each element built while sharing, and the
@@ -2108,7 +2230,7 @@ namespace meq
 			 * with its motion answers a call without, its motion dropped.
 			 */
 			CutClass builtRule( CutTable const &table, mfem::real_t const *coefficients, int element,
-			                    CutQuadrature< mfem::real_t > &out, bool motion ) const;
+			                    CutQuadrature< mfem::real_t > &out, bool motion, bool share = true ) const;
 
 			/// cutElement() and classifyElement(): the certificate, and the
 			/// rule when @a rule is not null.
@@ -2119,11 +2241,13 @@ namespace meq
 			/// the throat, the rule built on the one label that cuts it.
 			CutClass certifyBox( mfem::FiniteElement const &el, mfem::Vector const &field,
 			                     CutTable const &table, CutQuadrature< mfem::real_t > *rule, int element,
-			                     bool *doublyCut, bool motion ) const;
+			                     bool *doublyCut, bool motion, bool share = true ) const;
 
+			/// @a share false neither reads nor writes the rules shared at
+			/// an iterate (builtRule()), whose slots an element loop owns.
 			CutClass certify( mfem::FiniteElement const &el, mfem::Vector const &elfun,
 			                  CutQuadrature< mfem::real_t > *rule, int element = -1,
-			                  bool *doublyCut = nullptr, bool motion = false ) const;
+			                  bool *doublyCut = nullptr, bool motion = false, bool share = true ) const;
 
 			/// The table buildCutTables() built for @a el, or one built into
 			/// @a local: correct, and slow.
@@ -2300,6 +2424,47 @@ namespace meq
 	                                                   mfem::ElementTransformation &tr, int extra );
 
 	class GradShafranovSolver;
+
+	/**
+	 * WHAT A TANGENT MOVES IN THE SOURCE BESIDE THE STATE -- its
+	 * labels, its profiles' parameters -- as a following tau's face
+	 * term reads it, exact from the source. GradShafranovSolver::tangentSourceMotion()
+	 * and inputSourceMotion() make one; empty is none, and + adds two.
+	 *
+	 *   * reaction: d( dF/dpsi )/dp at fixed psi at ( R, z, psi ), the
+	 *     inside value where the cut rule applies -- what c reads;
+	 *   * inside, axis, boundary: what the cut rule's edge share E_K
+	 *     reads (SourceIntegrator::edgeShare()): dF_in/dp at fixed psi
+	 *     at ( R, z, psi ), read at the cutting label's flux, and the
+	 *     motion of psi_ax's slot (a box's psi_inner) and of psi_bnd,
+	 *     which move the label itself. Null and zero without the cut
+	 *     rule.
+	 */
+	struct TangentSourceMotion
+	{
+		std::function<double( double, double, double )> reaction;
+		std::function<double( double, double, double )> inside;
+		double axis = 0.0;
+		double boundary = 0.0;
+
+		explicit operator bool() const
+		{
+			return static_cast<bool>( reaction ) || static_cast<bool>( inside ) || axis != 0.0
+			       || boundary != 0.0;
+		}
+
+		/// reaction() at ( R, z, psi ), zero where there is none.
+		double operator()( double radius, double z, double psi ) const
+		{
+			return reaction ? reaction( radius, z, psi ) : 0.0;
+		}
+
+		/// inside() at ( R, z, psi ), zero where there is none.
+		double insideAt( double radius, double z, double psi ) const
+		{
+			return inside ? inside( radius, z, psi ) : 0.0;
+		}
+	};
 
 	/**
 	 * THE SOLVER'S ANSWERS TO ITS DEVICE OPERATOR at each evaluation
@@ -4173,15 +4338,9 @@ namespace meq
 			                   mfem::Coefficient *boundaryDerivative, mfem::Vector &out,
 			                   int passes = linearisedRefinementPasses );
 
-			/**
-			 * d( dF/dpsi )/dp AT FIXED psi ALONG WHAT A TANGENT MOVES IN THE
-			 * SOURCE BESIDE THE STATE -- its labels, its profile's parameters
-			 * -- at ( R, z, psi ): the inside value where the cut rule
-			 * applies. What a following tau's face term reads of the motion,
-			 * exact from the source. tangentSourceMotion() makes one; empty is
-			 * none.
-			 */
-			using SourceMotion = std::function<double( double, double, double )>;
+			/// What a tangent moves in the source beside the state:
+			/// meq::TangentSourceMotion.
+			using SourceMotion = TangentSourceMotion;
 
 			/**
 			 * psi* OF @a state -- reconstructFields()'s potential alone, into
@@ -4451,10 +4610,16 @@ namespace meq
 				int elements = 0;
 				int past = 0;
 				double worst = 0.0;
+				/// Cut elements on the X-point's patch, whose E_K is not read
+				/// (SourceIntegrator::edgeShare()) and counts 0 in the ratio.
+				int unreadShares = 0;
 				struct Element
 				{
 					int element;
 					double radius, z, ratio;
+					/// E_K, the edge term's share in the ratio; zero on an
+					/// element the cut rule does not cut.
+					double edgeShare;
 				};
 				std::vector<Element> worstElements;
 			};
@@ -4462,9 +4627,12 @@ namespace meq
 			/**
 			 * THE ELEMENT FOLD CRITERION ON THE STATE (MEASUREMENTS.md M-347,
 			 * M-560): per element, c_K/lambda_K, with c_K the largest reaction
-			 * ( 1/R ) dF/dpsi over the element's source points and lambda_K =
-			 * ( k + 1 ) int_dK tau ds/|K| with the tau the face integrators
-			 * hold. An element whose reaction reaches lambda_K has folded:
+			 * ( 1/R ) dF/dpsi over the element's source points -- plus, on an
+			 * element the cut rule cuts, E_K, the edge term's share of the
+			 * reaction (SourceIntegrator::edgeShare()), which the following
+			 * tau reads beside c, so that the ratio means the same with and
+			 * without a jump -- and lambda_K = ( k + 1 ) int_dK tau ds/|K|
+			 * with the tau the face integrators hold. An element whose reaction reaches lambda_K has folded:
 			 * its local problem is singular there, and an answer with such an
 			 * element may be a spurious equilibrium (M-560's GF1 L1 k = 3).
 			 * setTauFollowsReaction() is the stabilisation that keeps every
@@ -4472,8 +4640,12 @@ namespace meq
 			 *
 			 * c_K by the plasma loops' kernel under a Device (PlasmaQuantity::
 			 * ReactionPeak), the point route for a source with no POD form, and
-			 * the host loop otherwise; lambda_K per mesh on the host where tau
-			 * is state independent, as the mesh's geometry is. After a solve.
+			 * the host loop otherwise; E_K by meq::DeviceCutRoute's
+			 * CutQuantity::EdgeShare under a Device, which the cut rule there
+			 * requires, and per element on the host otherwise; lambda_K per
+			 * mesh on the host where tau is state independent, as the mesh's
+			 * geometry is (a device route for it is a TODO entry). After a
+			 * solve.
 			 *
 			 * @param keep how many of the worst elements to name.
 			 */
@@ -4494,12 +4666,33 @@ namespace meq
 				/// derivative in the total, d tau/d psi's over the following
 				/// branch's scale as EvalGrad() reads it.
 				double reaction = 0.0, reactionSlope = 0.0;
-				/// Whether c is read at the point at all: the cut rule's
-				/// classification where it applies
-				/// (SourceIntegrator::cutAdmits()), c != 0 otherwise.
+				/// The pointwise gate: the cut rule's classification where it
+				/// applies (SourceIntegrator::cutAdmits()), c != 0 otherwise.
+				/// tau reads it only where it does not read the element's
+				/// reaction (elementReaction).
 				bool admitted = false;
-				/// Whether tau is on its following branch there, not the floor.
+				/// Whether tau reads the side element's reaction cbar_K
+				/// (SourceIntegrator::EdgeShare::elementReaction) in place of
+				/// c, which has no gate: beside the cut rule, on every element
+				/// but the X-point's patch and a box's doubly cut one.
+				bool elementReaction = false;
+				/// cbar_K there, zero where it is not read.
+				double elementValue = 0.0;
+				/// tau there as the face term reads it (Eval()), its floor
+				/// tau_b, and the following branch's scale theta |K|/( ( k +
+				/// 1 )|dK| ).
+				double tau = 0.0, floor = 0.0, scale = 0.0;
+				/// d tau/d follow there: 0 on the floor, 1 on the following
+				/// branch, between across the join (followingTauJoin()).
+				double weight = 0.0;
+				/// Whether tau reads the reaction there: above its floor,
+				/// weight > 0.
 				bool following = false;
+				/// E_K, the edge term's share of the reaction on the side's
+				/// element (SourceIntegrator::edgeShare()), which tau reads
+				/// beside cbar_K: zero off the cut rule and on an element it
+				/// does not cut.
+				double edgeShare = 0.0;
 			};
 
 			/**
@@ -4849,10 +5042,16 @@ namespace meq
 			/**
 			 * A STABILISATION THAT FOLLOWS THE REACTION (MEASUREMENTS.md M-348,
 			 * M-349; TODO, "A stabilisation that follows the reaction"):
-			 * tau( x, psi ) = max( tau_b( x ), theta |K|/( ( k + 1 )|dK| ) c+ )
-			 * at every face point, with tau_b whatever setTauScaling() chose,
+			 * tau( x, psi ) = max( tau_b( x ), theta |K|/( ( k + 1 )|dK| ) c )
+			 * at every face point, joined C^1 over a band of half-width @a join
+			 * tau_b about the crossing (meq::followingTauJoin(), MEASUREMENTS.md
+			 * M-642), with tau_b whatever setTauScaling() chose,
 			 * c = (1/R) dF/dpsi at the iterate's own psi there, and |K|/|dK|
-			 * the side's element. The element criterion c < ( k + 1 ) tau
+			 * the side's element. Beside the exact cut rule c is the side
+			 * element's reaction cbar_K + E_K, its mean of c over its plasma
+			 * part and the edge term's share (SourceIntegrator::EdgeShare),
+			 * but on the X-point's patch and a box's doubly cut element. The
+			 * element criterion c < ( k + 1 ) tau
 			 * |dK|/|K| (CLAUDE_HDGGS.md, M-287, M-347) then holds with margin
 			 * theta wherever the reaction would otherwise fold an element, and
 			 * tau is tau_b exactly where it would not. theta is set by the
@@ -4869,12 +5068,27 @@ namespace meq
 			 * beside setStabilisationFollowsAnisotropy().
 			 *
 			 * @param theta > 0, or 0 for off.
+			 * @param join the join's half-width over tau_b, >= 0; 0 is max()
+			 *        itself, whose kink costs a difference its order and
+			 *        Newton its Jacobian at a crossing.
 			 * @throws std::logic_error after the forms are built.
 			 */
-			void setTauFollowsReaction( double theta );
+			void setTauFollowsReaction( double theta, double join = followingJoinDefault );
+
+			/**
+			 * THE JOIN'S DEFAULT HALF-WIDTH, 1/2 of tau_b. The switch has one
+			 * scale, tau_b, and the join takes its curvature from it:
+			 * d^2 tau/d follow^2 = 1/( 2 join tau_b ) = 1/tau_b across the
+			 * band. tau then exceeds max( tau_b, follow ) by at most join/4 =
+			 * 1/8 of tau_b, at the crossing.
+			 */
+			static constexpr double followingJoinDefault = 0.5;
 
 			/// setTauFollowsReaction()'s theta, 0 when off.
 			double tauFollowsReaction() const;
+
+			/// setTauFollowsReaction()'s join.
+			double tauFollowsReactionJoin() const;
 
 			/**
 			 * THE EXACT CUT RULE AT THE PLASMA EDGE (meq::CutPlasmaEdge,
@@ -5020,6 +5234,26 @@ namespace meq
 			/// through the same hook (DeviceCutRoute::setHostTerms()): the
 			/// instrument that separates upstream's hook from K3 and K4.
 			void setCutHostTerms( bool all );
+
+			/**
+			 * THE MUTATION INSTRUMENT OF THE FOLLOWING tau's EDGE SHARE: off,
+			 * tau's Jacobian, its parameter columns and the reconstruction's
+			 * tangent drop d E_K (SourceIntegrator::edgeShare()) while tau
+			 * still reads E_K -- a Jacobian of something else, which
+			 * EdgeShareTau's check must catch. On by default; not for
+			 * production.
+			 */
+			void setTauEdgeShareDerivative( bool on );
+			bool tauEdgeShareDerivative() const;
+
+			/**
+			 * THE MUTATION INSTRUMENT OF THE ELEMENT REACTION cbar_K: off, its
+			 * derivatives drop the cut rule's inside points' motion
+			 * (SourceIntegrator::setReactionMotion()) while tau still reads
+			 * cbar_K -- a Jacobian of something else, which EdgeShareTau's check
+			 * must catch. On by default; not for production.
+			 */
+			void setTauReactionMotion( bool on );
 
 			/// The field a cut element's points read: @a elfun, the element's
 			/// potential, plus the conductor flux's interpolant I_r psi_c there
@@ -9425,6 +9659,7 @@ namespace meq
 
 			/// setTauFollowsReaction(): theta, and the wrapper it installs.
 			double reactionTheta = 0.0;
+			double reactionJoin = followingJoinDefault;
 			std::unique_ptr<mfem::HDGStabilization> reactionStabilization;
 
 			/// psi_c at the device seam's face points, in its ( pair, point )
@@ -9432,7 +9667,15 @@ namespace meq
 			/// fills it once per mesh. Empty without a conductor split.
 			/// elementFold()'s lambda_K, for the mesh the two keys name; a
 			/// state-dependent tau is recomputed at every call.
+			/// setTauEdgeShareDerivative()'s.
+			bool tauShareDerivative = true;
+			/// setTauReactionMotion()'s.
+			bool tauReactionMotion = true;
 			mutable std::vector<double> foldLambda;
+			/// |K| per element, with foldLambda: what E_K's device total is
+			/// divided by.
+			mutable std::vector<double> foldArea;
+			mutable mfem::Vector foldShares;
 			mutable long foldLambdaSequence = -1;
 			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
@@ -10054,6 +10297,10 @@ namespace meq
 			/// The source integrator's refusals of the cut rule, at assembly:
 			/// what setCutPlasmaEdge() could not know when it was called.
 			void checkCutPlasmaEdge() const;
+			/// AssemblyMode::Batched beside the cut rule and a following
+			/// tau, refused by name: upstream's batched face kernels cannot
+			/// read the edge share.
+			void refuseBatchedEdgeShare() const;
 
 			/**
 			 * THE CUT RULE'S CERTIFICATE OF EVERY ELEMENT AT @a state, into
@@ -10617,11 +10864,35 @@ namespace meq
 			 *                    the source (Source::tableDerivativesOfDFdPsi()
 			 *                    and its kin). False refuses.
 			 *
-			 * @return false if @a derivative refused.
+			 * @param edge        beside the cut rule, dF/dp_j at fixed
+			 *                    ( R, z, psi ) from inside the plasma, the
+			 *                    integrand the domain column reads on a cut
+			 *                    element's inside points: what moves the
+			 *                    edge term's share E_K of the reaction tau
+			 *                    reads there (SourceIntegrator::edgeShare()),
+			 *                    read at the cutting label's flux. Null
+			 *                    refuses wherever an element is cut.
+			 * @param labelColumn the label the column moves, 0 psi_bnd and 1
+			 *                    the axis slot (a box's psi_inner), whose
+			 *                    motion moves the edge of an element that
+			 *                    label cuts; -1 for none.
+			 *
+			 * @return false if @a derivative or @a edge refused.
 			 */
 			bool addReactionFaceColumns( mfem::Vector const &state, std::size_t count,
 			                             std::function<bool( double, double, double, double * )> const &derivative,
-			                             std::vector<mfem::Vector *> const &out ) const;
+			                             std::vector<mfem::Vector *> const &out,
+			                             std::function<bool( double, double, double, double * )> const *edge = nullptr,
+			                             int labelColumn = -1 ) const;
+
+			/**
+			 * THE EDGE TERM'S SHARE OF THE REACTION ON EVERY ELEMENT AT
+			 * @a state (SourceIntegrator::edgeShare()), with its derivatives
+			 * where @a derivatives: what a reaction-following tau reads beside
+			 * the cut rule, one per mesh element, uncut elements' empty.
+			 * Empty away from the cut rule. Threaded by element.
+			 */
+			std::vector<SourceIntegrator::EdgeShare> edgeShares( mfem::Vector const &state, bool derivatives ) const;
 
 			/**
 			 * UNDER setTauFollowsReaction(), THE FACE TERM LESS ITS FLOOR,
@@ -11029,6 +11300,29 @@ namespace meq
 			bool prepared;
 			bool postProcessed;
 	};
+
+	/// Two motions of the source at once: each reading the sum of the two's.
+	inline TangentSourceMotion operator+( TangentSourceMotion const &a, TangentSourceMotion const &b )
+	{
+		if ( !a )
+			return b;
+		if ( !b )
+			return a;
+		TangentSourceMotion out;
+		if ( a.reaction || b.reaction )
+			out.reaction = [ a, b ]( double radius, double z, double psi )
+			{
+				return a( radius, z, psi ) + b( radius, z, psi );
+			};
+		if ( a.inside || b.inside )
+			out.inside = [ a, b ]( double radius, double z, double psi )
+			{
+				return a.insideAt( radius, z, psi ) + b.insideAt( radius, z, psi );
+			};
+		out.axis = a.axis + b.axis;
+		out.boundary = a.boundary + b.boundary;
+		return out;
+	}
 
 }
 

@@ -317,43 +317,93 @@ choose.
   Whether the continuation refuses it too is the user's call.
 
 ================================================================================
-The following tau does not see the cut rule's edge term: an n = 8 cut-rule
-continuation stalls on one element
-Raised 2026-12-07, on ContinuousReaction's fixture at n = 8 (MEASUREMENTS.md
-M-634, "A coarser cut-rule fixture").
+elementFold()'s lambda_K is a host loop under a Device
+Raised 2026-12-07, on fix/tau-edge-term (MEASUREMENTS.md M-642).
 ================================================================================
 
-  WHAT IS MEASURED. The fixture is ContinuousReaction's confined rotating
-  box at n = 8, k = 2, with the following tau at theta = 10, and the cut
-  rule continued from the fixed rule's answer.
-  - The field residual falls 4.85e-3, 1.29e-4, 8.9e-5. The line search then
-    damps to 4.9e-4, and the solve stops at the 40-step cap at 6.4e-5.
-  - At the stall the Newton step is |dx| = 0.36 for |r| = 6.4e-5.
-  - The residual along the step is smooth (a^2 times 0.024 to 0.10), and the
-    applied J matches central differences to 6e-11.
-  - 1/sigma_min is 9.4e4 after 8 steps and 8.5e3 at the stall. It is 52 on
-    the fixed rule's n = 8 answer and 177 on the converged n = 16 cut
-    answer.
-  - Its mode is 99.8% on one cut element, element 14 at (1.333, -0.5), at
-    every iterate.
-  - There the cut rule's M_p has two negative eigenvalues (least -0.23), and
-    its reaction on the constant mode is -89.9, against the fixed rule's
-    -3.4.
-  - With the edge term's weight 0 at the same state, element 14's M_p is
-    positive (least 1.6e-2, reaction -5.9), and 1/sigma_min is 52.
-  - The following tau is on its floor at all nine of element 14's face
-    points (c <= 12.8 there), and c_K/lambda_K <= 0.22 over the mesh.
-  - With the tau reading the tables' own curvature (M-634's M1), the same
-    continuation converges in 15 steps.
-  READING. The cut rule's edge term J^Gamma, a reaction concentrated on the
-  label, makes element 14's local operator indefinite. The face tau does not
-  hold it, since setTauFollowsReaction() follows the pointwise
-  c = (1/R) dF/dpsi, and elementFold() reads only c's volume peak.
-  OPEN, A DESIGN DECISION. Whether the following tau, and the fold
-  criterion, should read the edge term's share on a cut element (its
-  surface integral of [F]/|grad psi| over the element's mass), and with
-  what derivative. Until then a cut-rule solve can stall on a fold that
-  elementFold() does not report.
+  OPEN. elementFold() reads c's volume peak and E_K on the device under a
+  Device (DeviceCutRoute, CutQuantity::EdgeShare), but lambda_K, each
+  element's least stabilization eigenvalue, is still a host loop there: it
+  needs the face geometric factors and an Eval of the fixed tau's
+  HDGStabilizationRule per face point, which no device route carries yet.
+  One element a unit, ~(k+1) face points by 3 faces per element, no
+  reduction across elements; it parallelises as the host loop does. Port it
+  with a device face-point table, or give the fixed tau's rule a device
+  Eval.
+
+================================================================================
+The batched face kernels cannot carry cbar_K + E_K: the following tau beside the
+cut rule is refused under AssemblyMode::Batched and under a Device
+Raised 2026-12-07, on fix/tau-edge-term (MEASUREMENTS.md M-642).
+================================================================================
+
+  OPEN, UPSTREAM. Beside the cut rule the following tau reads cbar_K + E_K,
+  one number per element, and its Jacobian adds their rank-one derivative
+  over the element's dofs.
+  HDGNLFaceResidualBatched() and HDGNLFaceGradScatterBatched() read tau
+  pointwise and bypass MEQ's per-pair overrides, so no element is open
+  there. GradShafranovSolver::refuseBatchedEdgeShare() (and
+  checkCutPlasmaEdge()) refuses Batched beside the cut rule and the
+  following tau; the following tau is refused under a Device as before. No
+  test or shipped example runs either. The request is
+  ../mfem-hdg-dev/doc/HDG-ELEMENT-SHARE-STABILIZATION-FROM-MEQ.md: a
+  per-element share table in the face kernels, its gradient as data, the
+  frozen form for Reconstruct(), and a per-element column for the borders.
+  Lift both refusals when it lands, against MEQ's host route on
+  EdgeShareTau's n = 8 continuation.
+
+================================================================================
+The residual is kinked wherever a quadrature point crosses a table knot
+Raised 2026-12-07, on fix/tau-edge-term (MEASUREMENTS.md M-642); the user to
+choose.
+================================================================================
+
+  WHAT IS MEASURED. EdgeShareTau's fixture (ContinuousReaction's rotating
+  box at n = 8, k = 2, C^1 SplineProfile tables with 5 intervals), the
+  bordered Jacobian's psi_ax column against central differences of R with
+  the source's psi_ax moved by h times the span:
+  - after 2 steps: 5.18e-2 at h = 1e-4, 5.7e-6, 3.6e-6, 8.3e-8, 6.1e-8 at
+    6.25e-6; after 5 steps: 5.25e-2, 1.18e-4, 3.6e-7, 1.5e-7, 1.4e-10.
+    The worst rows are an uncut element's (58).
+  - 93ab6f8, before E_K, after 2 steps: 4.87e-2, 1.0e-5, 1.35e-6, 6.0e-10,
+    1.6e-10.
+  - The same functions without knots (an analytic Profile in place of each
+    table; each arm solves to its own state): 2.93e-8, 7.3e-9, 1.8e-9,
+    4.6e-10, 1.2e-10 after 2 and after 5 steps -- h^2.
+  - Not the following tau's max: every face point's branch and admission
+    are the same at +-1e-4 the span as at the state.
+  READING. F reads each table's slope, which a C^1 cubic has continuous but
+  kinked at every knot, so R has a kink wherever a quadrature point's Psi
+  crosses one, and a label moves every point's Psi at once. M-634 made c
+  continuous and left F's own Jacobian one-sided at a knot. Newton
+  converges quadratically on this fixture; a crossing within a step reads
+  a one-sided Jacobian. EdgeShareTau runs its derivative checks on
+  knot-free tables for this reason.
+  OPEN, A DESIGN DECISION. Whether F should be C^1 in psi across a knot (C^2
+  tables, or a smoothing of F's slope, either of which changes F and every
+  answer with it -- M-634 declined C^2 tables for that), or the kink is
+  accepted as the tables' and documented.
+
+================================================================================
+The X-point's patch's edge share
+Raised 2026-12-07, on fix/tau-edge-term (MEASUREMENTS.md M-642).
+================================================================================
+
+  OPEN. SourceIntegrator::edgeShare() does not read the X-point's patch:
+  its edge term reads the dividing line on the split and anchored rules,
+  which edgeShare()'s single-label surface rule does not. There E_K is 0,
+  the share is marked (EdgeShare::patch), and elementFold() counts it in
+  unreadShares. A diverted cut-rule solve's patch elements are therefore
+  held by c alone, as before M-642. Reading it means summing the patch's
+  own surface rules with their motion, as the patch's J^Gamma does.
+  The same elements keep the pointwise c: following tau reads the element
+  reaction cbar_K + E_K on every element of a cut-rule run but the patch's and
+  a box's element that both labels cut (which the cut rule refuses to
+  integrate), where tau reads c at each face point, switched off by the
+  cut rule's gate -- so tau jumps there where a label crosses a face point,
+  as everywhere it did before M-642. Reading cbar_K there needs the patch's
+  rules, as E_K does, and for a doubly cut element a rule for the band
+  between two labels.
 
 ================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the

@@ -920,6 +920,7 @@ namespace meq
 		std::size_t const surfaceBefore = out.surface.size();
 		std::size_t const insideMotionBefore = out.insideMotion.size();
 		std::size_t const outsideMotionBefore = out.outsideMotion.size();
+		std::size_t const surfaceMotionBefore = out.surfaceMotion.size();
 		auto undo = [ & ]()
 		{
 			out.inside.resize( insideBefore );
@@ -927,6 +928,7 @@ namespace meq
 			out.surface.resize( surfaceBefore );
 			out.insideMotion.resize( insideMotionBefore );
 			out.outsideMotion.resize( outsideMotionBefore );
+			out.surfaceMotion.resize( surfaceMotionBefore );
 			++out.counts.interfaceRefinements;
 			return false;
 		};
@@ -1098,6 +1100,33 @@ namespace meq
 				ny = -ny;
 			}
 			out.surface.push_back( { x, y, curveWeight[ static_cast< std::size_t >( g ) ]*speed, nx, ny } );
+			// The point moves with the curve's nodes, and its weight with the
+			// curve's speed there: d w = w_g ( t . d t )/|t|.
+			if ( motionCount > 0 )
+			{
+				std::size_t const base = out.surfaceMotion.size();
+				out.surfaceMotion.resize( base + static_cast< std::size_t >( 3*motionCount ), Real( 0 ) );
+				Real *const dx = out.surfaceMotion.data() + base;
+				Real *const dy = dx + motionCount;
+				Real *const dw = dy + motionCount;
+				for ( int k = 0; k < motionCount; ++k )
+				{
+					Real px = 0, py = 0, ptx = 0, pty = 0;
+					for ( int i = 0; i <= m; ++i )
+					{
+						std::size_t const at = static_cast< std::size_t >( i*motionCount + k );
+						Real const value = curveValue[ static_cast< std::size_t >( g*( m + 1 ) + i ) ];
+						Real const derivative = curveDerivative[ static_cast< std::size_t >( g*( m + 1 ) + i ) ];
+						px += value*curveMotionX[ at ];
+						py += value*curveMotionY[ at ];
+						ptx += derivative*curveMotionX[ at ];
+						pty += derivative*curveMotionY[ at ];
+					}
+					dx[ k ] = px;
+					dy[ k ] = py;
+					dw[ k ] = curveWeight[ static_cast< std::size_t >( g ) ]*( tx*ptx + ty*pty )/speed;
+				}
+			}
 		}
 
 		// The sub-triangle L, A, B: control [ L, X_0 .. X_m ].
@@ -1519,6 +1548,7 @@ namespace meq
 		out.surface.clear();
 		out.insideMotion.clear();
 		out.outsideMotion.clear();
+		out.surfaceMotion.clear();
 		out.motionCount = motion ? count : 0;
 		out.counts = CutRuleCounts();
 		return run( coefficients, &out );
@@ -1532,6 +1562,7 @@ namespace meq
 		out.surface.clear();
 		out.insideMotion.clear();
 		out.outsideMotion.clear();
+		out.surfaceMotion.clear();
 		out.motionCount = motion ? count : 0;
 		out.counts = CutRuleCounts();
 		run( coefficients, &out, true );

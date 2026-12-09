@@ -2150,6 +2150,13 @@ namespace meq
 		return plasmaSource->d2FdPsi2InsidePlasma( radius, z, psi, out );
 	}
 
+	bool CoilAugmentedNormalisedSource::dFdPsiInsidePlasmaSlopes( double radius, double z, double psi,
+	                                                              double &dR, double &dZ ) const
+	{
+		// The coil term reads no psi, so the reaction is the plasma's.
+		return plasmaSource->dFdPsiInsidePlasmaSlopes( radius, z, psi, dR, dZ );
+	}
+
 	bool CoilAugmentedNormalisedSource::normalisationDerivativesOfDFdPsi( double radius, double z, double psi,
 	                                                                      double &dAxis, double &dBoundary ) const
 	{

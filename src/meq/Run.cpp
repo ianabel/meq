@@ -7923,8 +7923,14 @@ int meq::Run::Impl::solve()
 			             config->getDiscretisation().tau,
 			             config->getDiscretisation().tauFloorRadius );
 		if ( followingTheta() > 0.0 )
-			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi )%s\n",
+			std::printf( "MEQ: tau follows the reaction, max( tau_b, %g |K|/( ( k + 1 )|dK| ) ( %s ) ), "
+			             "joined C^1 over %g tau_b either side%s\n",
 			             followingTheta(),
+			             config->getDiscretisation().cutRule
+			                 ? "cbar_K + E_K, the element's mean of (1/R) dF/dpsi over its plasma and the cut rule's "
+			                   "edge share"
+			                 : "(1/R) dF/dpsi",
+			             meq::GradShafranovSolver::followingJoinDefault,
 			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
 		if ( config->getSource().supportIsBox() )
@@ -9784,13 +9790,7 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 	meq::GradShafranovSolver::SourceMotion const labelMotion =
 		solver.tangentSourceMotion( direction.psiInner, direction.psiBoundary, nullptr, direction.gaugeCrossings );
 	meq::GradShafranovSolver::SourceMotion const inputMotion = solver.inputSourceMotion( inputs, contentEntries );
-	meq::GradShafranovSolver::SourceMotion motion;
-	if ( labelMotion || inputMotion )
-		motion = [ labelMotion, inputMotion ]( double radius, double z, double psi )
-		{
-			return ( labelMotion ? labelMotion( radius, z, psi ) : 0.0 )
-			       + ( inputMotion ? inputMotion( radius, z, psi ) : 0.0 );
-		};
+	meq::GradShafranovSolver::SourceMotion const motion = labelMotion + inputMotion;
 
 	// psi* and q* of the direction, the reconstruction's tangent; psi~ by
 	// the interpolant, with the direction's trace.

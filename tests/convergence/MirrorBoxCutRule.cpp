@@ -196,6 +196,14 @@ namespace
 				out = 0.0;
 				return !insidePlasma( radius, z, psi ) || d2FdPsi2InsidePlasma( radius, z, psi, out );
 			}
+			bool dFdPsiInsidePlasmaSlopes( double radius, double, double psi, double &dR,
+			                               double &dZ ) const override
+			{
+				dR = currentScale()*sigma*eq.insideSlopeRadialSlope( radius, tilde( psi ) )*eq.innerLabel()
+				     /( axis - boundary );
+				dZ = 0.0;
+				return true;
+			}
 			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double, double psi, double &dAxis,
 			                                                   double &dBoundary ) const override
 			{
@@ -348,9 +356,11 @@ namespace
 	}
 
 	/// How many face points change their following tau's reading between
-	/// @a centre and @a other: [ 0 ] admitted or not -- a step of c, the
-	/// classification's own derivative -- and [ 1 ] on the following branch
-	/// or the floor, a kink of max( tau_b, follow ).
+	/// @a centre and @a other: [ 0 ] admitted or not where tau reads the
+	/// pointwise c -- a step of c, the classification's own derivative; none
+	/// where it reads the element's reaction cbar_K, which has no gate -- and
+	/// [ 1 ] into or out of the
+	/// following tau's join to its floor (followingTauJoin()), C^1.
 	std::array< int, 2 > readingChanges( std::vector< meq::GradShafranovSolver::FaceReading > const &centre,
 	                                     std::vector< meq::GradShafranovSolver::FaceReading > const &other )
 	{
@@ -358,7 +368,9 @@ namespace
 		std::array< int, 2 > changes{ 0, 0 };
 		for ( std::size_t i = 0; i < centre.size(); ++i )
 		{
-			changes[ 0 ] += centre[ i ].admitted != other[ i ].admitted ? 1 : 0;
+			changes[ 0 ] += centre[ i ].elementReaction != other[ i ].elementReaction
+			                || ( !centre[ i ].elementReaction && centre[ i ].admitted != other[ i ].admitted )
+			                ? 1 : 0;
 			changes[ 1 ] += centre[ i ].following != other[ i ].following ? 1 : 0;
 		}
 		return changes;
@@ -371,14 +383,14 @@ namespace
 
 	/*
 	 * THE FOLLOWING TAU'S DERIVATIVE CHECKS ARE AT j = 2, where c vanishes at
-	 * both labels, so tau is continuous as a face point crosses one. At
-	 * j <= 1 c is not zero at a label, and where the following branch holds
-	 * there tau steps between the following value and the floor as a face
-	 * point crosses it: the residual itself steps, and a central difference
+	 * both labels. A pointwise c at j <= 1 is not zero at a label, and tau
+	 * read on it steps as a face point crosses one: a central difference
 	 * straddling it reads the step, 0.57 of the direction at j = 0, k = 1
 	 * with six face points crossing in the step, against 9.2e-6 where none
-	 * does (MEASUREMENTS.md M-563). The state's perturbation is the original
-	 * checks', and the phases are tried in turn for the precondition.
+	 * does (MEASUREMENTS.md M-563). tau reads each element's reaction
+	 * cbar_K + E_K beside the cut rule, which does not step (EdgeShareTau's
+	 * continuity case). The state's perturbation is the original checks',
+	 * and the phases are tried in turn for the precondition.
 	 */
 	int const followingOrder = 2;
 	double const followingAmplitude = 1.0e-3;
@@ -2188,12 +2200,12 @@ BOOST_AUTO_TEST_CASE( theFollowingTauReadsEachFacePointAsTheCutRuleClassifiesIt 
 /// holds; solveTangent() takes it with no refinement pass.
 ///
 /// THE PRECONDITION, ASSERTED: no element changes its class, and no face
-/// point its branch, within the step: the kink of max( tau_b, follow ), which
-/// no derivative carries. A face point changing its admission changes tau
-/// only if it follows on one side, and c is zero outside, so it changes its
-/// branch too; one that stays on the floor does not move tau, and is printed
-/// only. Relaxed by the perturbation's phase, the first of followingPhases
-/// that meets it, never by the step or the bound.
+/// point where tau reads the pointwise c its admission, within the step: a
+/// jump of c, which no derivative carries. tau reads each element's
+/// reaction cbar_K + E_K elsewhere, which has no gate, and its join to its
+/// floor is C^1, so a face point changing its branch is printed only.
+/// Relaxed by the perturbation's phase, the first of followingPhases that
+/// meets it, never by the step or the bound.
 /// WHAT IT DOES NOT COVER: it cannot isolate dtau/dpsi from the rest of J;
 /// MEASUREMENTS.md M-563 records the mutation that does.
 BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRule )
@@ -2215,7 +2227,7 @@ BOOST_AUTO_TEST_CASE( theFollowingTausAssembledJacobianIsTheDerivativeOnTheCutRu
 					check = checkAssembled( followingOrder, k, 16, sigma, step, candidate, followingTheta, split,
 					                        followingAmplitude );
 					phase = candidate;
-					met = check.classChanges == 0 && check.readingChanges[ 1 ] == 0;
+					met = check.classChanges == 0 && check.readingChanges[ 0 ] == 0;
 					if ( met )
 						break;
 				}
@@ -2257,8 +2269,9 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 	double const bound = 1.0e-3;
 	/*
 	 * THE SCALE'S STEP IS 3e-3, NOT 1e-2: c is linear in the scale, so a step
-	 * moves every face point's c by its own fraction and switches the branch of
-	 * those within it of the floor. Single's rounding over the step, 7.9e-5 to
+	 * moves every face point's c by its own fraction and takes those near
+	 * the floor across the join's edges, where tau is C^1 and a central
+	 * difference first order. Single's rounding over the step, 7.9e-5 to
 	 * 1.0e-4 at 1e-2, falls as the step: 3.3e-4 at most here.
 	 */
 	double const currentScaleStep = 3.0e-3;
@@ -2278,12 +2291,12 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 					break;
 				BorderCheck const c = checkBorders( k, 16, sigma, followingTheta, split, followingOrder,
 				                                    followingAmplitude, candidate, currentScaleStep );
-				if ( !labelled && c.classChanges == 0 && c.readingChanges[ 1 ] == 0 )
+				if ( !labelled && c.classChanges == 0 && c.readingChanges[ 0 ] == 0 )
 				{
 					labelled = c;
 					labelPhase = candidate;
 				}
-				if ( !scaled && c.classChanges == 0 && c.scaleBranchChanges == 0 )
+				if ( !scaled && c.classChanges == 0 )
 				{
 					scaled = c;
 					scalePhase = candidate;
@@ -2296,10 +2309,10 @@ BOOST_AUTO_TEST_CASE( theFollowingTausBorderColumnsAreTheBorderedResidualsDeriva
 			labelsMet += labelled ? 1 : 0;
 			scaleMet += scaled ? 1 : 0;
 			if ( !labelled )
-				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the labels' steps\n",
-				             where.c_str() );
+				std::printf( "    *** SKIPPED: %severy phase moves an element's class or a pointwise face point's "
+				             "admission within the labels' steps\n", where.c_str() );
 			if ( !scaled )
-				std::printf( "    *** SKIPPED: %severy phase moves a face point's branch within the scale's step\n",
+				std::printf( "    *** SKIPPED: %severy phase moves an element's class within the scale's step\n",
 				             where.c_str() );
 			auto holds = [ & ]( char const *piece, double miss, double facePart )
 			{

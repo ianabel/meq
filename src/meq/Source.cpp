@@ -319,6 +319,17 @@ namespace meq
 		return NormalisedMHDSource::d2FdPsi2InsidePlasma( radius, z, psi, out );
 	}
 
+	bool NormalisedMHDSource::dFdPsiInsidePlasmaSlopes( double radius, double, double psi, double &dR,
+	                                                    double &dZ ) const
+	{
+		// dFdPsiInsidePlasma()'s expression in R: only mu0 R^2 p' reads it.
+		double const span = psiAxisValue - psiBoundaryValue;
+		double const psiN = ( psi - psiBoundaryValue )/span;
+		dR = currentScale()*2.0*permeability*radius*pPrimeProfile->prime( psiN )/( span*span );
+		dZ = 0.0;
+		return true;
+	}
+
 	bool NormalisedMHDSource::d2FdPsi2InsidePlasma( double radius, double, double psi, double &out ) const
 	{
 		// dFdPsiInsidePlasma()'s expression once more in psi: a third factor

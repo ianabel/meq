@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <stdexcept>
 
 namespace meq
 {
@@ -329,6 +330,22 @@ namespace meq
 		return table.get();
 	}
 
+	ElementReading::ElementReading( mfem::HDGStabilization const *stabilization, int element,
+	                                mfem::Vector const &elfun, bool derivative )
+	{
+		auto const *reading = dynamic_cast< ElementReadingStabilization const * >( stabilization );
+		if ( reading == nullptr )
+			return;
+		reading->openElement( element, elfun, derivative );
+		opened = reading;
+	}
+
+	ElementReading::~ElementReading()
+	{
+		if ( opened )
+			opened->closeElement();
+	}
+
 	bool TabulatedHDGDiffusionIntegrator::view( int side, mfem::FiniteElement const &traceEl,
 	                                            mfem::FiniteElement const &el,
 	                                            mfem::FaceElementTransformations const &trans,
@@ -440,6 +457,8 @@ namespace meq
 	                                                             mfem::Vector &elvec )
 	{
 		int const side = ( trans.Elem2No < 0 ) ? 0 : ( type & 1 );
+		// The side element opened for a hook that reads it whole, on either route.
+		ElementReading const reading( stab, side ? trans.Elem2No : trans.Elem1No, elfun, false );
 		FaceQuadratureTable::View at;
 		if ( !view( side, traceEl, el, trans, at ) )
 		{
@@ -535,12 +554,18 @@ namespace meq
 		int const trNdof = traceEl.GetDof();
 		int const elNdof = el.GetDof();
 		int const side = ( trans.Elem2No < 0 ) ? 0 : ( type & 1 );
+		// The side element opened for a hook that reads it whole, with the
+		// reading's gradient, on either route; its rank-one part added last.
+		ElementReading const reading( stab, side ? trans.Elem2No : trans.Elem1No, elfun, true );
 		FaceQuadratureTable::View at;
 		if ( elfun.Size() != elNdof || trfun.Size() != trNdof || !view( side, traceEl, el, trans, at ) )
 		{
 			mfem::HDGDiffusionIntegrator::AssembleHDGFaceGrad( type, traceEl, el, trans, trfun, elfun, grad );
+			if ( reading.reading() )
+				addElementReading( type, traceEl, el, trans, trfun, elfun, *reading.reading(), grad );
 			return;
 		}
+		int const typeIn = type;
 		if ( trans.Elem2No < 0 )
 			type &= ~1;
 
@@ -623,5 +648,92 @@ namespace meq
 			joff += elNdof;
 		if ( type & FaceType::FACE )
 			grad.CopyMN( full, trNdof, trNdof, elNdof, elNdof, ioff, joff );
+		if ( reading.reading() )
+			addElementReading( typeIn, traceEl, el, trans, trfun, elfun, *reading.reading(), grad );
+	}
+
+	void TabulatedHDGDiffusionIntegrator::addElementReading( int type, mfem::FiniteElement const &traceEl,
+	                                                         mfem::FiniteElement const &el,
+	                                                         mfem::FaceElementTransformations &trans,
+	                                                         mfem::Vector const &trfun, mfem::Vector const &elfun,
+	                                                         ElementReadingStabilization const &reading,
+	                                                         mfem::DenseMatrix &grad )
+	{
+		/*
+		 * THE PART THROUGH THE ELEMENT'S READING E: the residual's face term
+		 * is face_w tau( u, uhat, E )( u - uhat ) against phi_i on the element
+		 * rows and mu_i on the trace rows, and E reads the side element's
+		 * coefficients, so its gradient gains
+		 *
+		 *     sum_p face_w ( d tau/d E )( u - uhat ) [ phi_i; mu_i ] x d E/d u_j
+		 *
+		 * in the element's columns: rank one per side. On MFEM's rule and with
+		 * its prelude (v and MQ absent, which the table route requires too),
+		 * whichever route built the rest.
+		 */
+		std::vector< double > const *gradient = reading.elementGradient();
+		if ( gradient == nullptr )
+			return;
+		if ( v != nullptr || MQ != nullptr )
+			throw std::logic_error( "meq::TabulatedHDGDiffusionIntegrator: a stabilisation that reads the side's "
+			                        "element is built without a velocity or a matrix coefficient" );
+		if ( trans.Elem2No < 0 )
+			type &= ~1;
+		int const trNdof = traceEl.GetDof();
+		int const elNdof = el.GetDof();
+		if ( static_cast< int >( gradient->size() ) != elNdof )
+			throw std::logic_error( "meq::TabulatedHDGDiffusionIntegrator: the element reading's gradient is not "
+			                        "the element's size" );
+		int const dim = el.GetDim();
+		mfem::IntegrationRule const &ir = IntRule ? *IntRule : GetHDGFaceIntRule( traceEl, el, trans );
+		mfem::ElementTransformation *elTr = ( type & 1 ) ? trans.Elem2 : trans.Elem1;
+		mfem::Vector elShape( elNdof ), trShape( trNdof ), nor( dim );
+		std::vector< double > elementRow( static_cast< std::size_t >( elNdof ), 0.0 );
+		std::vector< double > traceRow( static_cast< std::size_t >( trNdof ), 0.0 );
+		bool any = false;
+		for ( int p = 0; p < ir.GetNPoints(); p++ )
+		{
+			mfem::IntegrationPoint const &ip = ir.IntPoint( p );
+			trans.SetAllIntPoints( &ip );
+			mfem::IntegrationPoint const &eip = ( type & 1 ) ? trans.GetElement2IntPoint()
+			                                                 : trans.GetElement1IntPoint();
+			mfem::CalcOrtho( trans.Jacobian(), nor );
+			traceEl.CalcShape( ip, trShape );
+			el.CalcPhysShape( *elTr, elShape );
+			mfem::real_t wn = ip.weight/elTr->Weight();
+			if ( Q )
+				wn *= Q->Eval( *elTr, eip );
+			mfem::real_t const wq = wn*( nor*nor );
+			mfem::real_t const faceW = ip.weight*nor.Norml2();
+			if ( faceW == 0. )
+				continue;
+			mfem::real_t const sDiff = wq*beta/faceW;
+			mfem::real_t const uQ = elShape*elfun;
+			mfem::real_t const tQ = trShape*trfun;
+			double const slope = reading.elementSlope( sDiff, 0.0, uQ, tQ, *elTr );
+			if ( slope == 0.0 || uQ == tQ )
+				continue;
+			double const factor = static_cast< double >( faceW )*slope*static_cast< double >( uQ - tQ );
+			for ( int i = 0; i < elNdof; i++ )
+				elementRow[ static_cast< std::size_t >( i ) ] += factor*elShape( i );
+			for ( int i = 0; i < trNdof; i++ )
+				traceRow[ static_cast< std::size_t >( i ) ] += factor*trShape( i );
+			any = true;
+		}
+		if ( !any )
+			return;
+		if ( type & FaceType::ELEM )
+			for ( int i = 0; i < elNdof; i++ )
+				for ( int j = 0; j < elNdof; j++ )
+					grad( i, j ) += static_cast< mfem::real_t >( elementRow[ static_cast< std::size_t >( i ) ]
+					                                             *( *gradient )[ static_cast< std::size_t >( j ) ] );
+		if ( type & FaceType::CONSTR )
+		{
+			int const rowOffset = ( type & ( FaceType::ELEM | FaceType::TRACE ) ) ? elNdof : 0;
+			for ( int i = 0; i < trNdof; i++ )
+				for ( int j = 0; j < elNdof; j++ )
+					grad( rowOffset + i, j ) += static_cast< mfem::real_t >( traceRow[ static_cast< std::size_t >( i ) ]
+					                                                         *( *gradient )[ static_cast< std::size_t >( j ) ] );
+		}
 	}
 }

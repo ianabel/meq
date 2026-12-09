@@ -1454,6 +1454,8 @@ namespace meq
 			/// face term's share of the labels', gauge's and tables' columns.
 			bool d2FdPsi2( double radius, double z, double psi, double &out ) const override;
 			bool d2FdPsi2InsidePlasma( double radius, double z, double psi, double &out ) const override;
+			bool dFdPsiInsidePlasmaSlopes( double radius, double z, double psi, double &dR,
+			                               double &dZ ) const override;
 			bool normalisationDerivativesOfDFdPsi( double radius, double z, double psi, double &dAxis,
 			                                       double &dBoundary ) const override;
 			bool normalisationDerivativesOfDFdPsiInsidePlasma( double radius, double z, double psi, double &dAxis,

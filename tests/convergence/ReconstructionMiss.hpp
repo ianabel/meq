@@ -137,9 +137,9 @@ namespace meq::tests
 		double miss[ 4 ] = {}, control[ 4 ] = {}, size[ 4 ] = {};
 		/// | D_h - D_{previous rung} |, zero on the first rung.
 		double spread[ 4 ] = {};
-		/// The face points (followingTauReading(), at both rules) whose branch
-		/// or whose admission differs at x0 + h dx or x0 - h dx from x0's: a
-		/// kink of tau inside the step, which costs the difference its order.
+		/// The face points (followingTauReading(), at both rules) that
+		/// switchedPoints() counts between x0 and x0 + h dx or x0 - h dx: a
+		/// jump of c, or of tau's second derivative, inside the step.
 		int switched = 0;
 	};
 
@@ -156,14 +156,29 @@ namespace meq::tests
 		bool resolved = false;
 	};
 
-	/// How many of @a at's points are on another branch, or admitted
-	/// otherwise, than @a base's.
+	/// A face point's place against tau's join to its floor
+	/// (followingTauJoin()): 0 on the floor, 2 on the following branch, 1
+	/// inside the join, whose edges are tau's second derivative's jumps.
+	inline int joinRegion( meq::GradShafranovSolver::FaceReading const &r )
+	{
+		return !( r.weight > 0.0 ) ? 0 : r.weight < 1.0 ? 1 : 2;
+	}
+
+	/// How many of @a at's points differ from @a base's in what costs a
+	/// difference its order: the admission, where tau reads the pointwise c
+	/// (or whether it reads cbar_K), whose gate jumps; or the place against
+	/// tau's join (joinRegion()), whose edges jump in tau's second
+	/// derivative, so that a step across one keeps O( h ) per point there
+	/// and not the difference's O( h^2 ). Not an admission where tau
+	/// reads the element's reaction cbar_K, which has no gate.
 	inline int switchedPoints( std::vector<meq::GradShafranovSolver::FaceReading> const &base,
 	                           std::vector<meq::GradShafranovSolver::FaceReading> const &at )
 	{
 		int out = 0;
 		for ( std::size_t i = 0; i < std::min( base.size(), at.size() ); ++i )
-			out += ( base[ i ].following != at[ i ].following || base[ i ].admitted != at[ i ].admitted ) ? 1 : 0;
+			out += base[ i ].elementReaction != at[ i ].elementReaction
+			       || ( !base[ i ].elementReaction && base[ i ].admitted != at[ i ].admitted )
+			       || joinRegion( base[ i ] ) != joinRegion( at[ i ] ) ? 1 : 0;
 		return out;
 	}
 
@@ -179,9 +194,13 @@ namespace meq::tests
 	 * the reconstruction's total derivative, and the control, whose tau still
 	 * reads the moved source, is not one.
 	 *
-	 * KINKS. tau is max( tau_b, follow ), and on the cut rule gated, so a step
-	 * that takes a face point across a branch or the gate differences across a
-	 * kink, first order in the step, and no tangent meets it. The settled rung
+	 * THE GATE AND THE JOIN. Where tau reads the pointwise c on the cut rule,
+	 * c is gated (cutAdmits()), so a step that takes a face point across the
+	 * gate differences across a jump of c, and no tangent meets it. tau's
+	 * join to its floor is C^1 (followingTauJoin()): crossing one of its
+	 * edges costs a face point's difference h times the jump of its second
+	 * derivative, a first-order error the difference's own order does not
+	 * cancel (switchedPoints()). The settled rung
 	 * is read off the rungs that, with the rung before, switch no face point.
 	 * The switches are read at both rules the reconstruction reads tau at
 	 * (followingTauReading()): the face integrators', which the total flux

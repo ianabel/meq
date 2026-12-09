@@ -253,6 +253,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# residual continuous as a face point crosses a knot, and c's central
 	# difference across one tending to EvalGrad()'s one-sided slopes (M-634).
 	ContinuousReaction
+	# The following tau reads the cut rule's edge share E_K: the n = 8
+	# continuation quadratic, 1/sigma_min bounded on the path, the Jacobian
+	# against central differences with d E_K, and the mutation that drops it
+	# caught (M-642).
+	EdgeShareTau
 	# MR-1, the solver's half of a mirror's support: XP-1's fill
 	# is OFF under PlasmaSupportShape::Box, asserted against a one-sided control
 	# on the same field, and checkAxialCutoff() reads the current the prescribed

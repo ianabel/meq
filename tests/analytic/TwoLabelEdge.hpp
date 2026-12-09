@@ -177,6 +177,13 @@ class TwoLabelEdge
 			double const t = supportVariable( psiValue );
 			return outsideSlope( radius )*( 1.0 + amplitude*dG( t, 1 ) );
 		}
+		/// d( insideSlope() )/dR at fixed psi: dF/dt reads R only through
+		/// outside()'s factor of c G''.
+		double insideSlopeRadialSlope( double radius, double psiValue ) const
+		{
+			double const t = supportVariable( psiValue );
+			return outsideSlope( radius )*amplitude*dG( t, 2 )/( 1.0 + amplitude*dG( t, 1 ) );
+		}
 
 		/// [F] at psi_bnd and at psi_inner.
 		double outerJump( double radius ) const { return inside( radius, 0.0 ) - outside( radius ); }

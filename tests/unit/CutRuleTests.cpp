@@ -646,8 +646,8 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theTwoSidesTileTheTriangleOnEveryConfiguration, R
 /*
  * THE RULE'S OWN DERIVATIVE IS THE DERIVATIVE OF ITS POINTS AND WEIGHTS
  * (CutQuadrature::motionCount, EDGE-NEWTON-PLAN.md section 1.4): along a
- * direction in the coefficients, every inside and outside point's x, y and
- * weight against a ladder of central differences of the rule itself, on each
+ * direction in the coefficients, every inside, outside and surface point's
+ * x, y and weight against a ladder of central differences of the rule itself, on each
  * configuration whose construction keeps its points through the ladder's
  * widest step. The bound is the ladder's own spread about the middle step h,
  * |D( h ) - D( 4h )| + |D( h ) - D( h/4 )| -- truncation and rounding --
@@ -697,6 +697,12 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theRulesMotionIsTheDerivativeOfItsPointsAndWeight
 				v.push_back( static_cast< double >( p.y ) );
 				v.push_back( static_cast< double >( p.weight ) );
 			}
+		for ( auto const &p : q.surface )
+		{
+			v.push_back( static_cast< double >( p.x ) );
+			v.push_back( static_cast< double >( p.y ) );
+			v.push_back( static_cast< double >( p.weight ) );
+		}
 		return v;
 	};
 	auto norm = []( std::vector< double > const &a, std::vector< double > const *b = nullptr )
@@ -721,10 +727,12 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theRulesMotionIsTheDerivativeOfItsPointsAndWeight
 		BOOST_TEST( q.motionCount == n );
 		BOOST_TEST( q.insideMotion.size() == 3*static_cast< std::size_t >( n )*q.inside.size() );
 		BOOST_TEST( q.outsideMotion.size() == 3*static_cast< std::size_t >( n )*q.outside.size() );
+		BOOST_TEST( q.surfaceMotion.size() == 3*static_cast< std::size_t >( n )*q.surface.size() );
 		{
 			CutQuadrature< Real > plain;
 			c.rule->build( at.data(), plain );
-			BOOST_TEST( ( plain.motionCount == 0 && plain.insideMotion.empty() && plain.outsideMotion.empty() ) );
+			BOOST_TEST( ( plain.motionCount == 0 && plain.insideMotion.empty() && plain.outsideMotion.empty()
+			              && plain.surfaceMotion.empty() ) );
 			BOOST_TEST( ( flatten( plain ) == flatten( q ) ), c.name << ": asking for the motion moved the rule" );
 		}
 		if ( classification != CutClass::Cut )
@@ -777,7 +785,7 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theRulesMotionIsTheDerivativeOfItsPointsAndWeight
 			size = std::max( size, std::abs( static_cast< double >( at[ static_cast< std::size_t >( k ) ] ) ) );
 		}
 		std::vector< double > analytic;
-		for ( auto const *pair : { &q.insideMotion, &q.outsideMotion } )
+		for ( auto const *pair : { &q.insideMotion, &q.outsideMotion, &q.surfaceMotion } )
 			for ( std::size_t p = 0; p < pair->size()/( 3*static_cast< std::size_t >( n ) ); ++p )
 				for ( int which = 0; which < 3; ++which )
 				{
@@ -803,7 +811,8 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theRulesMotionIsTheDerivativeOfItsPointsAndWeight
 			c.rule->build( up.data(), a );
 			c.rule->build( down.data(), b );
 			if ( a.inside.size() != q.inside.size() || b.inside.size() != q.inside.size()
-			     || a.outside.size() != q.outside.size() || b.outside.size() != q.outside.size() )
+			     || a.outside.size() != q.outside.size() || b.outside.size() != q.outside.size()
+			     || a.surface.size() != q.surface.size() || b.surface.size() != q.surface.size() )
 			{
 				kept = false;
 				break;

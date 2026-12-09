@@ -773,7 +773,11 @@ namespace meq
 		// Under a following tau, the face term's share: tau reads dF/dpsi, so
 		// the column reads d( dF/dpsi )/du_k, exact from the source; the
 		// inside value where the face term reads the cut rule, which gates it.
-		if ( reactionStabilization && !addReactionFaceColumns( state, k, contentFaceColumns( step.offset ), columns ) )
+		// And E_K's [F] along the unknowns, the cut elements' inside
+		// integrand.
+		std::function<bool( double, double, double, double * )> const edgeColumn = columnAt;
+		if ( reactionStabilization
+		     && !addReactionFaceColumns( state, k, contentFaceColumns( step.offset ), columns, &edgeColumn ) )
 			throw std::logic_error( "meq::GradShafranovSolver: the content source refused dF/du on a face" );
 		lap( 1 );
 		// The moments' rows on their own rule (contentMomentRuleOrder()): the
@@ -1505,7 +1509,40 @@ namespace meq
 		ContentProfiles const du = unknownsMove ? contentUnknownProfiles( unknownsDirection ) : ContentProfiles{};
 		std::vector<SplineProfile const *> const tables = direction.tables;
 		std::vector<double> const tableDirection = direction.tableDirection;
-		return [ source, content, faceCut, offsets, tables, tableDirection, du ]( double radius, double z, double psi )
+		SourceMotion motion;
+		/*
+		 * E_K's READING (SourceIntegrator::edgeShare()): F's own derivatives
+		 * from inside, as the tables' and the unknowns' columns read them on
+		 * the edge; the labels do not move here.
+		 */
+		if ( faceCut )
+			motion.inside = [ source, content, offsets, tables, tableDirection, du ]( double radius, double z,
+			                                                                         double psi )
+			{
+				double out = 0.0;
+				if ( !tables.empty() )
+				{
+					thread_local std::vector<TableDerivative> local;
+					if ( !source->tableDerivativesInsidePlasma( radius, z, psi, tables, local ) )
+						throw std::logic_error( "meq::GradShafranovSolver::inputSourceMotion: the source gives no "
+						                        "Source::tableDerivativesInsidePlasma()" );
+					for ( TableDerivative const &one : local )
+						out += one.value*tableDirection[ offsets[ one.table ] + one.entry ];
+				}
+				if ( !du.rotation )
+					return out;
+				double const span = content->normalisation() - content->boundaryNormalisation();
+				double const x = ( psi - content->boundaryNormalisation() )/span;
+				std::array<double, 2*maxSpecies> dN{};
+				std::array<double, 2> dOmega{};
+				content->unknownDerivatives( radius, z, psi, dN.data(), dOmega.data() );
+				for ( std::size_t b = 0; b < du.prefactors.size(); ++b )
+					out += dN[ 2*b ]*( *du.prefactors[ b ] )( x ) + dN[ 2*b + 1 ]*du.prefactors[ b ]->prime( x );
+				out += dOmega[ 0 ]*( *du.rotation )( x ) + dOmega[ 1 ]*du.rotation->prime( x );
+				return out;
+			};
+		motion.reaction = [ source, content, faceCut, offsets, tables, tableDirection, du ]( double radius, double z,
+		                                                                                     double psi )
 		{
 			double out = 0.0;
 			if ( !tables.empty() )
@@ -1538,6 +1575,7 @@ namespace meq
 			       + dOmega[ 2 ]*curvatureLevel( *du.rotation, x );
 			return out;
 		};
+		return motion;
 	}
 
 	void GradShafranovSolver::factorBorderedStep( ContentStep &step )
