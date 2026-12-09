@@ -1,5 +1,6 @@
 #include "Estimator.hpp"
 #include "Sampler.hpp"
+#include "Threading.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -250,16 +251,32 @@ namespace meq
 		int const psiOrder = psiGf.FESpace()->GetMaxElementOrder();
 		int const quadratureOrder = 2*psiOrder + extraQuadratureOrder;
 
-		mfem::Vector point;
-		mfem::Vector fluxValue;
-		mfem::Vector gradient;
+		/*
+		 * THREADED, AND THE SAME BITS AT EVERY THREAD COUNT. Each element's
+		 * terms are its own sums, written to its own entry; each face's are
+		 * computed into its own record and scattered onto its two elements
+		 * afterwards, in face order, as the serial loop added them. So nothing
+		 * is reduced across threads. Every thread takes its own element and
+		 * face transformations (the mesh's are shared scratch), its own dof
+		 * transformation, and its own scratch, declared in the loop bodies.
+		 * Serial where the loops cannot thread: under a Device
+		 * (meq::hostLoopsAreSafe()), and on the constructor's mfem::Coefficient
+		 * route, whose Eval() nothing here can know to be reentrant.
+		 */
+		bool const threaded = hostLoopsAreSafe() && source != nullptr;
 
 		// ---------------------------------------------------------------------
 		// The element terms, eta_1 and eta_2.
 		// ---------------------------------------------------------------------
+		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) )
 		for ( int e = 0; e < numElements; ++e )
 		{
-			mfem::ElementTransformation *tr = mesh.GetElementTransformation( e );
+			mfem::Vector point;
+			mfem::Vector fluxValue;
+			mfem::Vector gradient;
+			mfem::IsoparametricTransformation elementTransformation;
+			mesh.GetElementTransformation( e, &elementTransformation );
+			mfem::ElementTransformation *tr = &elementTransformation;
 			double const hK = elementDiameter( mesh, e );
 			mfem::IntegrationRule const &ir =
 				mfem::IntRules.Get( mesh.GetElementGeometry( e ), quadratureOrder );
@@ -281,7 +298,8 @@ namespace meq
 			{
 				auto const *confined = dynamic_cast< NormalisedSource const * >( source );
 				mfem::Array< int > dofs;
-				solver->potentialSpace().GetElementVDofs( e, dofs );
+				mfem::DofTransformation dofTransformation;
+				solver->potentialSpace().GetElementVDofs( e, dofs, dofTransformation );
 				mfem::Vector elfun( dofs.Size() );
 				mfem::GridFunction const &solved = solver->potential();
 				for ( int j = 0; j < dofs.Size(); ++j )
@@ -365,26 +383,60 @@ namespace meq
 		// interior edge: psi* has a different trace from each side, and it is
 		// exactly that difference from psihat_h that the term measures.
 		// ---------------------------------------------------------------------
-		mfem::Array<int> traceVdofs;
-		mfem::Vector traceLocal;
-		mfem::Vector traceShape;
-		mfem::Vector normal( dim );
-		mfem::Vector fluxOne;
-		mfem::Vector fluxTwo;
-		mfem::DenseMatrix faceMass;
-		mfem::Vector faceLoad;
-		mfem::Vector datumLoad;
-		mfem::Vector datumCoefficients;
-		mfem::Array<int> const faceToBdr = mesh.GetFaceToBdrElMap();
-		mfem::Vector projected;
-		mfem::Vector residualCoefficients;
-		mfem::Vector massTimesResidual;
-
-		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+		/// One face's terms, before they are scattered onto its elements.
+		struct FaceTerms
 		{
-			mfem::FaceElementTransformations *ftr = mesh.GetFaceElementTransformations( f );
-			if ( !ftr )
-				continue;
+			int elements[ 2 ] = { -1, -1 };
+			bool interior = false;
+			bool counted = false;
+			double he = 0.0;
+			double fluxJump = 0.0;
+			double potentialJump = 0.0;
+			double trace[ 2 ] = { 0.0, 0.0 };
+		};
+		int const numFaces = mesh.GetNumFaces();
+		std::vector<FaceTerms> faces( static_cast<std::size_t>( numFaces ) );
+		mfem::Array<int> const faceToBdr = mesh.GetFaceToBdrElMap();
+
+		/*
+		 * A FACE ON THE TRANSFERRED BOUNDARY WITH A DATUM READS phi_h THROUGH
+		 * mfem::PathLiftCoefficient, whose Eval() keeps mutable scratch and is
+		 * not reentrant: those faces, Gamma_h's alone, O( 1/h ) of O( 1/h^2 ),
+		 * are computed after the threaded pass, on one thread, in face order.
+		 */
+		auto readsDatum = [ & ]( int f )
+		{
+			if ( !transferredDatumCoefficient || transferredBoundary.Size() == 0 )
+				return false;
+			int const bdrElement = faceToBdr[ f ];
+			if ( bdrElement < 0 )
+				return false;
+			int const attribute = mesh.GetBdrAttribute( bdrElement );
+			return attribute >= 1 && attribute <= transferredBoundary.Size()
+			       && transferredBoundary[ attribute - 1 ];
+		};
+
+		auto faceTerms = [ & ]( int f )
+		{
+			mfem::Array<int> traceVdofs;
+			mfem::Vector traceLocal;
+			mfem::Vector traceShape;
+			mfem::Vector normal( dim );
+			mfem::Vector fluxOne;
+			mfem::Vector fluxTwo;
+			mfem::DenseMatrix faceMass;
+			mfem::Vector faceLoad;
+			mfem::Vector datumLoad;
+			mfem::Vector datumCoefficients;
+			mfem::Vector projected;
+			mfem::Vector residualCoefficients;
+			mfem::Vector massTimesResidual;
+
+			mfem::FaceElementTransformations faceTransformation;
+			mfem::IsoparametricTransformation elementOneTransformation, elementTwoTransformation;
+			mesh.GetFaceElementTransformations( f, faceTransformation, elementOneTransformation,
+			                                    elementTwoTransformation );
+			mfem::FaceElementTransformations *ftr = &faceTransformation;
 
 			int const elementOne = ftr->Elem1No;
 			int const elementTwo = ftr->Elem2No;
@@ -560,27 +612,50 @@ namespace meq
 				projectedMismatch[ side ] = residualCoefficients*massTimesResidual;
 			}
 
-			if ( !transferred || useDatum )
-			{
-				for ( int side = 0; side < sides; ++side )
-				{
-					double const chosen = ( comparisonChoice == TraceComparison::Projected )
-						? projectedMismatch[ side ] : mismatch[ side ];
-					squares[ static_cast<int>( Term::TraceMismatch ) ]( element[ side ] )
-						+= chosen/he;
-				}
-			}
 
-			if ( interior )
+			FaceTerms &out = faces[ static_cast<std::size_t>( f ) ];
+			out.elements[ 0 ] = elementOne;
+			out.elements[ 1 ] = elementTwo;
+			out.interior = interior;
+			out.counted = !transferred || useDatum;
+			out.he = he;
+			out.fluxJump = fluxJump;
+			out.potentialJump = potentialJump;
+			for ( int side = 0; side < sides; ++side )
+				out.trace[ side ] = ( comparisonChoice == TraceComparison::Projected )
+					? projectedMismatch[ side ] : mismatch[ side ];
+		};
+
+		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) )
+		for ( int f = 0; f < numFaces; ++f )
+			if ( !readsDatum( f ) )
+				faceTerms( f );
+		for ( int f = 0; f < numFaces; ++f )
+			if ( readsDatum( f ) )
+				faceTerms( f );
+
+		// The scatter, in face order: the serial loop's additions, in its order.
+		for ( int f = 0; f < numFaces; ++f )
+		{
+			FaceTerms const &face = faces[ static_cast<std::size_t>( f ) ];
+			int const elementOne = face.elements[ 0 ];
+			int const elementTwo = face.elements[ 1 ];
+			if ( face.counted )
+			{
+				for ( int side = 0; side < ( face.interior ? 2 : 1 ); ++side )
+					squares[ static_cast<int>( Term::TraceMismatch ) ]( face.elements[ side ] )
+						+= face.trace[ side ]/face.he;
+			}
+			if ( face.interior )
 			{
 				squares[ static_cast<int>( Term::FluxJump ) ]( elementOne )
-					+= 0.5*he*fluxJump;
+					+= 0.5*face.he*face.fluxJump;
 				squares[ static_cast<int>( Term::FluxJump ) ]( elementTwo )
-					+= 0.5*he*fluxJump;
+					+= 0.5*face.he*face.fluxJump;
 				squares[ static_cast<int>( Term::PotentialJump ) ]( elementOne )
-					+= 0.5*potentialJump/he;
+					+= 0.5*face.potentialJump/face.he;
 				squares[ static_cast<int>( Term::PotentialJump ) ]( elementTwo )
-					+= 0.5*potentialJump/he;
+					+= 0.5*face.potentialJump/face.he;
 			}
 		}
 

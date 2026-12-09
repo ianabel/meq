@@ -1767,6 +1767,41 @@ BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
 	BOOST_CHECK_THROW( unsolved->adapt(), std::logic_error );
 }
 
+/*
+ * ETA IS THE SAME BITS AT EVERY THREAD COUNT (ADAPTIVE-SESSION-PLAN.md
+ * section 5): the estimate an adapt reads, on the cut rule with the exterior
+ * coupling and the transferred datum, at one thread and at four, on one held
+ * state; and the mesh an adapt marks from it, from two sessions at the same
+ * state, one adapting at each count.
+ */
+BOOST_AUTO_TEST_CASE( theEstimateIsTheSameBitsAtEveryThreadCount )
+{
+	int const threads = omp_get_max_threads();
+	auto run = adaptiveMirror();
+	omp_set_num_threads( 1 );
+	meq::Run::AdaptReport const one = run->adapt();
+	omp_set_num_threads( 4 );
+	meq::Run::AdaptReport const four = run->adapt();
+	BOOST_TEST_REQUIRE( ( one.outcome == Outcome::Unchanged && four.outcome == Outcome::Unchanged ) );
+	BOOST_TEST( std::memcmp( &one.estimateBefore, &four.estimateBefore, sizeof( double ) ) == 0,
+	            "eta " << one.estimateBefore << " at one thread, " << four.estimateBefore << " at four" );
+
+	auto serial = adaptiveMirror();
+	auto parallel = adaptiveMirror();
+	BOOST_TEST_REQUIRE( serial->resolve( stronger() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( parallel->resolve( stronger() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( sameBits( serial->snapshot()->state, parallel->snapshot()->state ) );
+	omp_set_num_threads( 1 );
+	meq::Run::AdaptReport const bySerial = serial->adapt();
+	omp_set_num_threads( 4 );
+	meq::Run::AdaptReport const byParallel = parallel->adapt();
+	omp_set_num_threads( threads );
+	BOOST_TEST_REQUIRE( ( bySerial.outcome == Outcome::Adapted && byParallel.outcome == Outcome::Adapted ) );
+	BOOST_TEST( std::memcmp( &bySerial.estimateAfter, &byParallel.estimateAfter, sizeof( double ) ) == 0 );
+	BOOST_TEST( *serial->snapshot()->mesh == *parallel->snapshot()->mesh,
+	            "one thread and four adapted to different meshes" );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 #endif
