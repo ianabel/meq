@@ -34,8 +34,12 @@ phi( 0 ) = 1, phi'( 0 ) = 0 and phi C2 to zero at t = 1, and the same at the
 outer label.  Each species' n T and its slope at a label scale by LAMBDA^2.
 
 Every run writes under runs/adaptive-session/<case>/<tag>/: run.toml, the mesh
-(mesh.log), the solve (solve.log) and timing.json.  The solve is
-`meq --mesh-ready`, at OMP_NUM_THREADS (default 8) and MKL_NUM_THREADS=1.
+(mesh.log), the solve (solve.log), timing.json and memory.log.  The solve is
+`meq --mesh-ready`, at OMP_NUM_THREADS (default 8) and MKL_NUM_THREADS=1, its
+stdout line-buffered so that memory.log -- the solve's resident set every
+half second, beside the line of solve.log then last written -- says which
+phase holds the memory.  A solve whose resident set passes --memory-cap
+(GB, default 8) is stopped, and timing.json says so.
 """
 
 import argparse
@@ -225,14 +229,62 @@ def run(args):
         subprocess.run(generate, cwd=here, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     meshed = time.perf_counter() - start
     start = time.perf_counter()
-    with open(os.path.join(here, "solve.log"), "w") as log:
-        code = subprocess.run([meq, "--mesh-ready", config], cwd=here, env=env, stdout=log,
-                              stderr=subprocess.STDOUT).returncode
+    peak, capped = 0.0, False
+    solve_log = os.path.join(here, "solve.log")
+    with open(solve_log, "w") as log, open(os.path.join(here, "memory.log"), "w") as memory:
+        child = subprocess.Popen(["stdbuf", "-oL", meq, "--mesh-ready", config], cwd=here, env=env,
+                                 stdout=log, stderr=subprocess.STDOUT)
+        while child.poll() is None:
+            rss = resident_gb(child.pid)
+            peak = max(peak, rss)
+            memory.write(f"{time.perf_counter() - start:9.1f} s {rss:7.3f} GB  {last_line(solve_log)}\n")
+            memory.flush()
+            if rss > args.memory_cap:
+                capped = True
+                child.kill()
+                break
+            time.sleep(0.5)
+        code = child.wait()
     wall = time.perf_counter() - start
     with open(os.path.join(here, "timing.json"), "w") as f:
-        json.dump({"mesh": meshed, "wall": wall, "exit": code, "threads": env["OMP_NUM_THREADS"]}, f)
-    print(f"{args.case} {tag}: exit {code}, mesh {meshed:.1f} s, solve {wall:.1f} s")
+        json.dump({"mesh": meshed, "wall": wall, "exit": code, "threads": env["OMP_NUM_THREADS"],
+                   "peak_gb": peak, "capped": capped, "memory_cap_gb": args.memory_cap}, f)
+    print(f"{args.case} {tag}: exit {code}, mesh {meshed:.1f} s, solve {wall:.1f} s, peak {peak:.2f} GB"
+          + (f", STOPPED above {args.memory_cap} GB" if capped else ""))
     return code
+
+
+def resident_gb(pid):
+    """The resident set of `pid` and its children (stdbuf execs meq), GB."""
+    total = 0
+    for p in [pid] + children(pid):
+        try:
+            with open(f"/proc/{p}/status") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        total += int(line.split()[1])
+        except OSError:
+            pass
+    return total / 1048576.0
+
+
+def children(pid):
+    try:
+        with open(f"/proc/{pid}/task/{pid}/children") as f:
+            return [int(c) for c in f.read().split()]
+    except OSError:
+        return []
+
+
+def last_line(path):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 400))
+            lines = [x for x in f.read().decode(errors="replace").splitlines() if x.strip()]
+            return lines[-1][:120] if lines else ""
+    except OSError:
+        return ""
 
 
 def main():
@@ -254,6 +306,8 @@ def main():
     one.add_argument("--label-width", type=float, default=None)
     one.add_argument("--label-growth", type=float, default=0.3)
     one.add_argument("--suffix", default="")
+    one.add_argument("--memory-cap", type=float, default=8.0,
+                     help="stop the solve above this resident set, GB (default 8)")
     one.add_argument("--meq", default=meqpaths.meq())
     args = parser.parse_args()
     if args.command == "run" and args.label_lines and args.label_size is None:
