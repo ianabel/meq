@@ -7,6 +7,37 @@ is known and the open questions are named.
 
 
 ================================================================================
+Route A's content basis at MaNTA's order
+Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
+================================================================================
+
+  DECIDED (the user, 2026-12-08). Contents stay Galerkin moments against a C1
+  spline on MaNTA's cell faces: MaNTA's DG state jumps at its faces, so it
+  has to reconstruct a continuous field anyway, and MEQ's line solve needs a
+  C1 input. The space's degree must follow MaNTA's order. At k >= 3 the
+  face-knot cubic Hermite (meq::ContentBasis) loses information.
+  THE BASIS (requested of MaNTA:
+  ~/projects/manta/MANTA-CONTENT-BASIS-DEGREE-REQUEST-FROM-MEQ.md):
+  degree p = max( 3, k ). Today's knot functions, plus p - 3 bubbles per cell,
+  t^2 ( 1 - t )^2 P_j^(4,4)( 2t - 1 ). At p = 3 it is today's basis. The
+  temperatures move into the same space.
+  The condition: evaluation and its derivative are local, O(p) on one cell,
+  with no cost per cell count beyond locating the cell.
+  MEQ'S WORK:
+    * ContentBasis, meq.content_moments(), the content rows and meq.manta
+      generalised to degree p, with a bubble layout and a refusal of a
+      degree mismatch;
+    * moments to coefficients by the band's block-banded mass matrix;
+    * a device route, or a refusal by name.
+  ACCEPTANCE:
+    * at p = 3, bit for bit today's moments;
+    * moments and recovered content converge at order p + 1 for a smooth
+      profile;
+    * the degree-p rows meet the contents asked for, as RunSession's content
+      cases do today.
+  Waits for MaNTA's confirmation of the basis.
+
+================================================================================
 A VertexConePath direction is decided by a tie
 Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
 ================================================================================
