@@ -9,16 +9,21 @@ that state. The model owns the maps between MaNTA's variables and MEQ's
 inputs (Pi, section 4.7):
 
 * each ion's content ``N_s`` and the angular momentum ``L`` (per unit x) pass
-  through as their moments against MEQ's face-knot basis, computed with
-  MaNTA's own quadrature, ``b_j = sum_q w_q l_j( x_q ) N( x_q )`` -- MaNTA's
-  answers' decision (section 8.5.9); or, as a fallback, from values and
-  slopes at the faces, by ``meq.content_moments``;
+  through as their moments against MEQ's face-knot basis, ``b_j = int l_j N
+  dx``, the Galerkin moments of MaNTA's state: in every cell the degree-k
+  polynomial its k + 1 basis nodes' values fix (MaNTA's state is that
+  polynomial), integrated exactly by Gauss-Legendre at enough points for
+  degree p + k (cell_quadrature()); or, as a fallback, from values and
+  slopes at the faces, by ``meq.content_moments``. MaNTA's weights, its
+  interpolatory rule on its nodes, are exact only to degree k, and are not
+  used;
 * the temperatures ``T_s = ( 2/3 ) W_s/N_s`` at the nodes, ``W_s`` the energy
-  content, projected onto the same face-knot Hermite space in MaNTA's L2
-  inner product: values and psi_n-slopes at the faces, one ``T_i`` shared by
-  every ion (Q6) and ``T_e`` from the electrons' energy over their
-  quasineutral content ``sum_i Z_i N_i``. A node where a content is not
-  positive is refused, never clamped.
+  content: the L2 projection onto the same face-knot Hermite space, with
+  the exact mass matrix, of the cellwise degree-k interpolant of the nodal
+  T_s -- values and psi_n-slopes at the faces, one ``T_i`` shared by every
+  ion (Q6) and ``T_e`` from the electrons' energy over their quasineutral
+  content ``sum_i Z_i N_i``. A node where a content is not positive is
+  refused, never clamped.
 
 ``x = psi_n`` (DM1): the band is the whole plasma, from the electrode's label,
 x = 0, to the limiter's, x = 1 (MIRROR-BAND-PLAN.md MB-0). The lines MEQ serves are at
@@ -103,6 +108,31 @@ def hermite_basis(knots, psi):
         out[q, 2 * i + 2] = -2 * t**3 + 3 * t**2
         out[q, 2 * i + 3] = h * (t**3 - t**2)
     return out
+
+
+#: The face-knot basis's degree, p: the cubic Hermite functions
+#: (meq::ContentBasis).
+BASIS_DEGREE = 3
+
+
+def cell_rule(degree, nodes):
+    """The Gauss-Legendre rule cell_quadrature() integrates a cell on when
+    the state is of degree ``degree`` (k) and the basis of BASIS_DEGREE (p),
+    and ``nodes`` (k + 1) are where the state is given: ceil( ( p + k + 1 )/2 )
+    points, exact for the moments' degree p + k, and at least p + 1, exact for
+    the mass matrix's 2p. Returns the points and weights on [ 0, 1 ] and
+    the Lagrange matrix from the nodes' values (scaled to [ 0, 1 ]) to the
+    points'."""
+    count = max(math.ceil((BASIS_DEGREE + degree + 1) / 2), BASIS_DEGREE + 1)
+    g, w = numpy.polynomial.legendre.leggauss(count)
+    g, w = 0.5 * (g + 1.0), 0.5 * w
+    nodes = numpy.asarray(nodes, dtype=float)
+    lagrange = numpy.ones((count, nodes.size))
+    for i in range(nodes.size):
+        for j in range(nodes.size):
+            if i != j:
+                lagrange[:, i] *= (g - nodes[j]) / (nodes[i] - nodes[j])
+    return g, w, lagrange
 
 
 def star_points(faces, degree):
@@ -258,20 +288,50 @@ class MirrorCoupling:
         return numpy.array(x, dtype=float)
 
     # ---- Pi: MaNTA's state to MEQ's inputs --------------------------------
+    def cell_quadrature(self, values, points):
+        """MaNTA's state f, given at ``points`` (its k + 1 basis nodes in
+        every cell, cell-major), as the polynomial of degree k they fix in
+        each cell, at each cell's Gauss-Legendre points (cell_rule()):
+        the points, their weights in x and f there. Exact, for the state is
+        that polynomial. ``points`` off their cell are refused by name."""
+        points = numpy.asarray(points, dtype=float)
+        degree = self.transport_degree(points)
+        cells = self.faces.size - 1
+        nodes = points.reshape(cells, degree + 1)
+        f = numpy.asarray(values, dtype=float).reshape(cells, degree + 1)
+        x, w, at = [], [], []
+        for c in range(cells):
+            lower, upper = self.faces[c], self.faces[c + 1]
+            h = upper - lower
+            t = (nodes[c] - lower) / h
+            if numpy.any(t < 0.0) or numpy.any(t > 1.0) or numpy.any(numpy.diff(t) <= 0.0):
+                raise ValueError(f"meq.manta: the points handed in cell {c}, x in [{lower}, {upper}], are "
+                                 f"{list(nodes[c])}: not {degree + 1} increasing basis nodes inside it")
+            g, gw, lagrange = cell_rule(degree, t)
+            x.append(lower + h * g)
+            w.append(h * gw)
+            at.append(lagrange @ f[c])
+        return numpy.concatenate(x), numpy.concatenate(w), numpy.concatenate(at)
+
     def moments(self, values, points, weights):
-        """b_j = sum_q w_q l_j( x_q ) f( x_q ), MaNTA's own quadrature: the
-        moments of f per unit x against the face-knot basis, which are its
-        moments per unit psi_n (section 8.5.9)."""
-        basis = hermite_basis(self.knots, self.psi_n(points))
-        return basis.T @ (numpy.asarray(weights, dtype=float) * numpy.asarray(values, dtype=float))
+        """b_j = int l_j f dx: the Galerkin moments of MaNTA's state f per
+        unit x, given at its basis nodes ``points``, against the face-knot
+        basis, which are its moments per unit psi_n (section 8.5.9); exact,
+        on the cells' polynomials (cell_quadrature()). MaNTA's ``weights``
+        are not used: its rule on its nodes is exact only to degree k, and
+        l_j f is of degree p + k."""
+        x, w, f = self.cell_quadrature(values, points)
+        return hermite_basis(self.knots, self.psi_n(x)).T @ (w * f)
 
     def projection(self, values, points, weights):
-        """The L2 projection of f onto the face-knot Hermite space in MaNTA's
-        quadrature: values and psi_n-slopes at the faces."""
-        basis = hermite_basis(self.knots, self.psi_n(points))
-        w = numpy.asarray(weights, dtype=float)
+        """The L2 projection onto the face-knot Hermite space of f's cellwise
+        degree-k interpolant at its basis nodes ``points``, with the exact
+        mass matrix: values and psi_n-slopes at the faces. Well posed at
+        every k, k = 1 included. ``weights`` are not used (moments())."""
+        x, w, f = self.cell_quadrature(values, points)
+        basis = hermite_basis(self.knots, self.psi_n(x))
         mass = basis.T @ (w[:, None] * basis)
-        return numpy.linalg.solve(mass, basis.T @ (w * numpy.asarray(values, dtype=float)))
+        return numpy.linalg.solve(mass, basis.T @ (w * f))
 
     def contents_at(self, variables):
         """Each ion's content at the nodes, MEQ's units; refused where not

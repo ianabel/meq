@@ -711,9 +711,12 @@ against the first `Solve`'s points, which fix `k`; `[MEQEquilibrium]` repeats
 neither. Its slots are DM4's and route A's outputs by name, the node
 slots one a node (`R_j_<i>`, `B_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
 each ion's content and `L` per unit `x` to their moments against MEQ's
-face-knot basis with MaNTA's own quadrature (the face values through
-`meq.content_moments` the fallback), and `T_s = (2/3) W_s/Ñ_s` at the nodes to
-its L2 projection on the same space, one `T_i` (Q6); a content that is not
+face-knot basis, exactly: in every cell the degree-`k` polynomial its basis
+nodes fix, integrated by Gauss–Legendre at enough points for degree `p + k`
+(MaNTA's own weights, exact only to degree `k`, are not used; the face values
+through `meq.content_moments` the fallback), and `T_s = (2/3) W_s/Ñ_s` at the
+nodes to the L2 projection on the same space, with the exact mass matrix, of
+its cellwise degree-`k` interpolant, one `T_i` (Q6); a content that is not
 positive is refused. `Π′` is the same maps linearised, and where the session
 has solved elsewhere since (an output-time `Solve`, MaNTA's PR #105),
 `applyResponse` holds the equilibrium asked about again before reading its
@@ -1407,7 +1410,10 @@ decisions of 2026-11-29: Q1, Q2, Q4 and Mode B's.
 **What MaNTA hands MEQ.**
 - **Each ion's content `Ñ_s = V′⟨n_s⟩`** and **the angular momentum `L̃`**,
   per unit `x`, as their moments against MEQ's face-knot basis (§8.5.3),
-  computed with MaNTA's own quadrature. MEQ solves the rows on its geometry.
+  the Galerkin moments of MaNTA's state: its degree-`k` polynomial in each
+  cell, integrated exactly by Gauss–Legendre (MaNTA's own weights are exact
+  only to degree `k`, and `l_j Ñ` is of degree `p + k`). MEQ solves the rows
+  on its geometry.
   Exact per cell is not on offer from a C¹ space; the Galerkin form keeps the
   total exact and each cell's content to `O( h^(k+1) )`, the transport
   discretisation's own order. **The knots are MaNTA's faces, one Hermite

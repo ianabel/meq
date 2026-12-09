@@ -30170,7 +30170,181 @@ knots, K unknowns), about 0.4 MB.
 
 **What this does not cover.** The motion is checked through the
 response's differences, not against a difference of the moments alone.
-PythonMantaAdapter's case and wall time: below. The points' count, the
-square, is not reduced here: a base rule whose order on a small part
-follows the accuracy target would be one lever, a leaf shaped along the
-level lines the other (strips are declined, CLAUDE_DECLINED.md).
+The points' count, the square, is not reduced here: a base rule whose
+order on a small part follows the accuracy target would be one lever, a
+leaf shaped along the level lines the other (strips are declined,
+CLAUDE_DECLINED.md).
+
+**The adapter's suite on GF1.** PythonMantaAdapter on GF1 (e, D, C⁶⁺,
+MEQ k = 3, 16 cells of MaNTA's at k = 3, 161 lines of 65 nodes), its
+response case included, passes with the motion, as one ctest at OMP 8:
+7216 s, against 1553 s for the suite before the whole-plasma band (ba05e99,
+the same machine that evening). By case (another take, 8059 s in all,
+`--durations`): the output-time Solve's case 6825 s -- six runs of four
+Solves each at OpenMP 1, 2 and 8, so its serial run carries route A's
+legs on one core -- the response against the solves 297 s, MaNTA's first
+GF1 solve 284 s, the output points 155 s, every other case under 90 s.
+So the time is route A's per-step cost times the Solves the suite makes,
+most of it on one thread; M-660 moves the suite to a small fixture.
+
+### M-660
+
+**meq.manta's MOMENTS ARE THE GALERKIN MOMENTS OF MaNTA's CELLWISE
+STATE, AND ITS TEMPERATURES THE EXACT L2 PROJECTION: THE RECOVERED
+CONTENT CONVERGES AT p + 1 = 4 AT k = 3 AND 4, WITHIN 1 % OF THE BEST
+APPROXIMATION, WHERE MaNTA's OWN WEIGHTS GAVE FIRST ORDER AT k = 3; AND THE
+ADAPTER'S SUITE RUNS ON THE SHIPPED MIRROR, ITS GF1 CASE APART.**
+
+**The moments.** MaNTA hands its state at its basis nodes (Chebyshev
+first kind, k + 1 a cell) with its Solve weights (Fejer's first rule,
+exact to degree k), and a moment l_j N is of degree p + k, p = 3 the
+face-knot basis's. `MirrorCoupling.cell_quadrature()` integrates the
+state's cellwise Lagrange interpolant by Gauss at max( ceil( ( p + k + 1
+)/2 ), p + 1 ) points a cell, so moments() is exact on it and
+projection() is the exact mass matrix's solve; MaNTA's weights are not
+read. `test_the_moments_are_galerkin_at_manta_s_nodes` and
+`test_a_first_order_state_s_temperatures_are_projected`, a smooth
+profile (a Gaussian on a floor), the L2 error of the content recovered
+by the exact mass matrix, N cells:
+
+| | N = 12 | 24 | 48 | 96 | last rate |
+|---|---|---|---|---|---|
+| k = 3, MaNTA's weights | 2.91e-3 | 1.69e-3 | 8.91e-4 | 4.52e-4 | 0.98 |
+| k = 3, exact | 2.28e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| k = 4, MaNTA's weights | 2.30e-4 | 2.10e-5 | 1.72e-6 | 1.55e-7 | 3.47 |
+| k = 4, exact | 2.27e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| either k, the best approximation | 2.27e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| k = 1 temperatures, MaNTA's weights | 1.36e-2 | 2.68e-1 | 1.76 | 5.57e-1 | 1.66 |
+| k = 1 temperatures, exact | 6.67e-3 | 1.43e-3 | 3.20e-4 | 7.67e-5 | 2.06 |
+
+The exact rows meet the best approximation in the space to 1 % at every
+N (k = 3, 4); MaNTA's weights miss it by 67 % at k = 4, N = 96, and fall
+to first order at k = 3. At k = 1 MaNTA hands 2N values for 2N + 2 entries, and a
+projection in its own quadrature is singular: it returned the row above
+rather than refusing. On MaNTA's GF1 initial state (16 cells, k = 3)
+MaNTA's weights move the moments 3.4e-4 of the largest (the content)
+and 4.5e-4 (L) from the exact ones: at the production targets, 1e-4 to
+1e-3. The basis case still reads the moments of a Hermite content as
+meq.content_moments' to 3.0e-16.
+
+**The fixture.** Every case but MaNTA's first GF1 solve runs on
+examples' rotating mirror (`mirror-rotating.toml`, its ReferenceRadius
+swapped for the midplane gauge a content-driven session needs), MEQ k =
+2, 8 cells of MaNTA's at k = 2; the GF1 continuation is the file's
+`long` case, PythonMantaAdapterGF1. The lines differenced read MEQ at k
+= 3: at k = 2, node 11's B_j kink (M-593) at x = 0.77 lies inside the
+ladder's finest step, and dB_j_dx_11 misses the central differences by
+3.35e-3, 3.91e-3, 7.68e-2 and 1.38e-1 of its scale down the ladder.
+The output-time case solves one session's second step once and, at
+OpenMP 1, 2 and 8, its next step with and without an output-time Solve
+between, 11 Solves in all; it crosses thread counts in one session
+(M-662). The file but its `long` case (OMP 8, load 8 to 10): 24 passed
+and the MaNTA-import case skipped, 643 s, peak RSS 1.0 GB; the
+output-time case 390 s, the response against the solves 59 s, the
+lines' x-derivatives 42, 33 and 24 s, the output points 38 s, every
+other case under 20 s. PythonResponse on the same build: 4 passed, 649
+s.
+
+### M-661
+
+**A COUPLED GF1 RUN'S TIMING PROXY: A WARM SOLVE TAKES 3 NEWTON STEPS,
+QUADRATIC, AT 44 s A STEP, AND ROUTE A's MOMENTS ARE 94 % OF THE SOLVE
+PHASE. THE 900 s RUN ALLOWS ABOUT 4.8 s A STEP, AND A STEP TAKES 9 TIMES
+THAT (14 TIMES THE 600 s RUN'S 3.2 s).**
+
+`tools/manta-proxy/proxy.py`: MaNTA's GF1
+(`tests/data/mirror-manta-gf1.toml`, PlasmaSize 0.05, 3295 elements, MEQ
+k = 3) through meq.manta at a GF1 run's shape: 24 cells at
+transport k = 3 (25 faces, 121 lines of 65 nodes), MaNTA's initial
+state's cellwise cubic on them. The first Solve is the continuation;
+then 10 Solves, each warm from the last, 1 % apart along a smooth
+direction; then a cold-path step 0.1 % further. main at fe9ba7c (MB-0),
+OMP 8, load 14 to 16, peak RSS 3.2 GB:
+
+| Solve | wall s | Newton steps | s a step |
+|---|---|---|---|
+| first (cold, from the tables) | 810.5 | 18 | 45.0 |
+| warm 1 to 10 | 103.9 to 164.5, 1317.0 in all | 3 each | 34.6 to 54.8, 43.9 overall |
+| cold-path step | 114.0 | 2 | 57.0 |
+
+Every warm tail is quadratic (warm 1: 9.0e-4, 1.6e-6, 4.4e-11, 1.3e-15).
+The first Solve damps its steps 1 to 12 (step lengths 1/64 to 1/2, the
+trial steps rejected on a negative deuterium density and a Boltzmann
+exponent of 423) before converging quadratically: a crawl (`TODO`).
+
+**Where a step goes** (the cold-path step's Solve, 2 Newton steps, the
+session's profile; wall s, cores busy 7.1 to 7.3):
+
+| leg | s | of the solve phase |
+|---|---|---|
+| route A: moments' rows (with the motion) | 32.61 | 32 % |
+| route A: moments' point sums | 5.68 | 6 % |
+| route A: content refresh, 9 calls | 50.90 | 50 % |
+| route A: rows and their LU, columns C, face terms | 5.21 | 5 % |
+| route A: content elimination | 0.95 | 1 % |
+| HDG: residual, gradient, trace factorisation and backsolve, NPC, border assembly, re-assembly | 5.03 | 5 % |
+| solve phase | 101.34 | |
+| output | 12.84 | |
+
+The moment points and their motion (the rows, the point sums, the
+refresh) are 89.2 s of the 101.3 s. Route A's legs are inside "other
+(remainder)", 95.96 s. The line solve is inside the content rows'
+evaluation and is not timed apart, nor is output's 12.5 s beside
+postProcess.
+
+**The budget.** MaNTA's cold path is about 150 Solves and its warm path
+9 to 14. At one Newton step a cold Solve and three a warm one, that is
+about 186 steps, and 900 s allows 4.8 s a step (600 s: 3.2 s).
+
+**What this does not cover.** The cold path's Solves at one step each
+are an assumption; the proxy's one cold-path step took two. The step
+counts come from one direction and one step size. Load drift moves
+the seconds a step by up to 1.6 times between neighbouring Solves.
+
+### M-662
+
+**A PARDISO HANDLE FACTORISED AT A COUNT OF THREADS OTHER THAN ITS
+ANALYSIS's TAKES A NaN FIRST ITERATE AND CORRUPTS THE HEAP: A SESSION
+ANALYSED AT OpenMP 8 AND RESOLVED AT 1 ON A REUSED SOLVER FAILS, WITH
+THE REPRODUCIBLE MODE OR WITHOUT IT, AND CONVERGES WITH PARDISO's COUNT
+HELD AT 8 OR UNDER UMFPACK.**
+
+The output-time case (M-660's fixture) carries one session across
+`omp_set_num_threads()`. A resolve's first solver is the spare
+(`Run.cpp`, the spare solver), which retains its trace analysis across
+solves (`setTraceAnalysisRetained()`), and `BudgetedPardiso` runs each
+PARDISO call at the caller's OpenMP count (M-620). The sequences, on
+the small fixture (MEQ k = 2), each Solve warm from the last unless
+named; the process starts at the count in the first column:
+
+| start | sequence | trace solver | outcome |
+|---|---|---|---|
+| 1 | first, second, third, extra warm second | PARDISO, reproducible 8 | converges; third again warm second equals third to the bit |
+| 1 | the same with both responses | PARDISO, reproducible 8 | converges |
+| 8 | first, second, then 1 thread: third, extra warm second | PARDISO, reproducible 8 | extra: NaN first iterate, then SIGABRT |
+| 8 | the same with both responses | PARDISO, reproducible 8 | extra: NaN first iterate, then SIGSEGV |
+| 8 | first, second, then 1 thread: third, fourth | PARDISO, reproducible 8 | fourth: SIGSEGV |
+| 8 | first, second, then 1 thread: third, extra warm second | PARDISO, not reproducible | SIGSEGV |
+| 8 | the same | UMFPACK | converges |
+| 8 | first, second, third, extra warm second, no switch | PARDISO, reproducible 8 | converges |
+| 8 | first, second, then 1 thread: third, extra warm second, with and without both responses | PARDISO, reproducible 8, TraceSolverThreads = 8 | converges |
+
+The failing Solve is the first on the solver whose retained analysis
+was made at 8 threads (the solver that solved second; third's, made
+fresh, is analysed at 1). Its first iterate's bordered corner has every
+row zero and every right-hand side NaN. Under glibc's malloc check
+(MALLOC_CHECK_ = 3) destroying that attempt's solver segfaults in
+PARDISO's release (`mfem::PardisoSolver::ReleaseFactorization()`), or
+frees an invalid pointer in the retained linearisation's disposal; without
+it, glibc reports a corrupted list at the next free. Main's adapter and
+the exact moments fail alike. MFEM's PardisoSolver does not check
+PARDISO's error after a phase in a release build (`MFEM_ASSERT`).
+
+`BudgetedPardiso` now keeps one count to a handle: a factorisation at a
+count other than its analysis's analyses afresh, and every back-solve
+runs at its factorisation's count.
+
+**What this does not cover.** That the analysis's count is what MKL
+requires is read from the cross above, not from MKL's documentation; a
+count that changes between a factorisation and its back-solves is not
+exercised.

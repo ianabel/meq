@@ -444,6 +444,16 @@ namespace
 	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) PARDISO's
 	 * own N stands: its sums are the same at any count of threads. A build
 	 * whose MKL layer is sequential (no MEQ_MKL_THREADED) has nothing to set.
+	 *
+	 * ONE HANDLE, ONE COUNT (MEASUREMENTS.md M-662). A PARDISO handle must not
+	 * be factorised at a count of threads other than its analysis's. A
+	 * session analysed at OpenMP 8 and resolved at 1 on its retained analysis
+	 * (setTraceAnalysisRetained()) took a first iterate of NaN, and
+	 * destroying that solver corrupted the heap inside PARDISO's release,
+	 * with the reproducible mode or without it. Held at one count
+	 * (TraceSolverThreads = 8) the same sequence converges. So a factorisation
+	 * at a count other than its analysis's analyses afresh, and every back-solve
+	 * runs at its factorisation's count.
 	 */
 	[[maybe_unused]] int traceThreadCount( int setting )
 	{
@@ -464,14 +474,23 @@ namespace
 			void SetOperator( // NOLINT(readability-identifier-naming)
 				mfem::Operator const &op ) override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, 0 );
+				// An analysis at another count is not this factorisation's: its
+				// pattern dropped, so the call below releases it and analyses
+				// afresh. Without reuse every call analyses already.
+				if ( factoredAt != 0 && lastThreads != factoredAt && GetReuseSymbolic() )
+				{
+					SetReuseSymbolic( false );
+					SetReuseSymbolic( true );
+				}
 				mfem::PardisoSolver::SetOperator( op );
+				factoredAt = lastThreads;
 			}
 
 			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
 			           mfem::Vector &x ) const override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, factoredAt );
 				mfem::PardisoSolver::Mult( b, x );
 			}
 
@@ -479,7 +498,7 @@ namespace
 				mfem::Array<mfem::Vector const *> const &b,
 				mfem::Array<mfem::Vector *> &x ) const override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, factoredAt );
 				mfem::PardisoSolver::ArrayMult( b, x );
 			}
 
@@ -491,13 +510,15 @@ namespace
 			}
 
 		private:
-			/// MKL's threads for this thread's calls, for one call.
+			/// MKL's threads for this thread's calls, for one call: @a pinned
+			/// where it is positive and no parallel region is active (a
+			/// back-solve's, its factorisation's count), else the setting's.
 			struct Scope
 			{
-				explicit Scope( BudgetedPardiso const &owner )
+				Scope( BudgetedPardiso const &owner, int pinned )
 				{
 #ifdef MEQ_MKL_THREADED
-					int const count = traceThreadCount( owner.setting );
+					int const count = pinned > 0 && !inParallel() ? pinned : traceThreadCount( owner.setting );
 					if ( count > 0 )
 					{
 						previous = MKL_Set_Num_Threads_Local( count );
@@ -505,7 +526,16 @@ namespace
 					}
 					owner.lastThreads = MKL_Get_Max_Threads();
 #else
+					(void)pinned;
 					owner.lastThreads = 1;
+#endif
+				}
+				static bool inParallel()
+				{
+#ifdef _OPENMP
+					return omp_in_parallel() != 0;
+#else
+					return false;
 #endif
 				}
 				~Scope()
@@ -523,6 +553,9 @@ namespace
 
 			int const setting;
 			mutable int lastThreads = 0;
+			/// The count the factorisation in hand, and its analysis, ran at;
+			/// 0 before the first.
+			int factoredAt = 0;
 	};
 
 	/*

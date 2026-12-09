@@ -1,0 +1,140 @@
+"""A COUPLED MaNTA RUN'S TIMING PROXY (MEASUREMENTS.md M-661): MaNTA's GF1
+(tests/data/mirror-manta-gf1.toml, PlasmaSize from PLASMA_SIZE or the
+fixture's 0.05, MEQ at the adapter's k = 3) through meq.manta at MaNTA's
+shape of a GF1 run -- 24 cells, transport k = 3 (25 faces + 96 nodes = 121
+lines), 65 nodes a line -- with MaNTA's initial state
+(manta-gf1-initial.dat, 8 cells at k = 3) read on the 24 cells' nodes
+through its cellwise cubic.
+
+The sequence:
+  1. the first Solve: the continuation from the configuration's tables;
+  2. WARM: 10 Solves, each warm from the last, between states 1 % apart
+     along a smooth direction (contents, energies and L each shaped by a
+     tenth-amplitude sine or cosine), as the warm coupled path moves;
+  3. COLD-PATH STEP: one Solve warm from the last at 0.1 % further, a
+     pseudo-transient step at MaNTA's dt cap.
+Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), and
+the session's profile (Session.write(), the last resolve's legs) after the
+first Solve, after the first warm one and at the end.
+
+Run with the module and the driver of one build, as the Python suites are:
+
+    PYTHONPATH=<build>/python:source/tests/python MEQ_SOURCE_DIR=source \
+    MEQ_DRIVER_PATH=<build>/meq MEQ_RUN_PATH=<build>/meq-run \
+    MKL_NUM_THREADS=1 OMP_NUM_THREADS=8 python3 source/tools/manta-proxy/proxy.py [WORKDIR]
+
+WORKDIR defaults to runs/manta-proxy (tools/meqpaths.py). About 40 minutes
+at OMP 8 on main at fe9ba7c."""
+import meq
+import json
+import os
+import pathlib
+import shutil
+import sys
+import time
+
+import numpy
+from meq import manta as adapter
+
+sys.path.insert(0, os.environ["MEQ_SOURCE_DIR"] + "/tests/python")
+from harness import FIXTURES, run_binary  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.environ["MEQ_SOURCE_DIR"], "tools"))
+import meqpaths  # noqa: E402
+
+work = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else meqpaths.runs("manta-proxy")).resolve()
+work.mkdir(parents=True, exist_ok=True)
+CELLS, K = 24, 3
+size = os.environ.get("PLASMA_SIZE")
+config = FIXTURES / "mirror-manta-gf1.toml"
+if size:
+    text = config.read_text()
+    assert text.count("PlasmaSize = 0.05") == 1
+    text = text.replace("PlasmaSize = 0.05", f"PlasmaSize = {float(size)}")
+    text = text.replace('"../../tools/', f'"{FIXTURES}/../../tools/')
+    config = work / "gf1.toml"
+    config.write_text(text)
+table = {"Config": str(config), "Ions": ["deuterium"], "Electron": "electron", "Charges": {"deuterium": 1.0},
+         "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 1,
+         "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
+         "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
+mesh = work / "mesh"
+mesh.mkdir(exist_ok=True)
+if not any(p.suffix == ".msh" for p in mesh.iterdir()):
+    assert run_binary(config, mesh, wrapper=True) == 0
+here = work / "run"
+here.mkdir(exist_ok=True)
+for one in mesh.iterdir():
+    if one.suffix in (".msh", ".meq-mesh"):
+        shutil.copy(one, here / one.name)
+os.chdir(here)
+
+# MaNTA's state on 24 cells: the 8-cell initial state's cellwise cubic at
+# the 24 cells' Chebyshev nodes; the weights MaNTA's interpolatory rule.
+rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
+coarse = numpy.linspace(0.0, 1.0, 9)
+x8, v8 = rows[:, 0].reshape(8, K + 1), rows[:, 2:].reshape(8, K + 1, -1)
+faces = numpy.linspace(0.0, 1.0, CELLS + 1)
+points = adapter.star_points(faces, K - 1)
+
+
+def lagrange(nodes, t):
+    out = numpy.ones((t.size, nodes.size))
+    for i in range(nodes.size):
+        for j in range(nodes.size):
+            if i != j:
+                out[:, i] *= (t - nodes[j]) / (nodes[i] - nodes[j])
+    return out
+
+
+cell = numpy.clip(numpy.searchsorted(coarse, points, side="right") - 1, 0, 7)
+variables = numpy.zeros((points.size, v8.shape[2]))
+for c in range(8):
+    on = cell == c
+    variables[on] = lagrange(x8[c], points[on]) @ v8[c]
+g, gw = numpy.polynomial.legendre.leggauss(K + 2)
+g, gw = 0.5 * (g + 1.0), 0.5 * gw
+t = (points[:K + 1] - faces[0]) / (faces[1] - faces[0])
+weights = numpy.tile((faces[1] - faces[0]) * (gw @ lagrange(t, g)), CELLS)
+
+shape = numpy.column_stack([0.1 * numpy.sin(3.0 * points), 0.1 * numpy.sin(2.0 * points),
+                            0.1 * numpy.cos(2.5 * points), 0.1 * numpy.cos(3.5 * points)])
+at = lambda s: {"Variable": variables * (1.0 + s * shape * 10.0), "Scalars": numpy.zeros(0)}  # noqa: E731
+
+_from_dict = meq.Session.from_dict
+meq.Session.from_dict = lambda *a, **k: _from_dict(*a, **{**k, "profile": True})
+coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": K}, "MEQEquilibrium": table}, faces,
+                                 mesh_ready=True)
+record = []
+
+
+def solve(label, s, warm):
+    t0 = time.perf_counter()
+    answer = coupling.solve(at(s), points, weights, warm)
+    wall = time.perf_counter() - t0
+    n = answer.snapshot.newton_iterations
+    record.append({"label": label, "s": s, "wall": wall, "newton": n, "stages": list(map(str, coupling.stages))
+                   if label == "first" else None})
+    print(f"PROXY {label} s = {s:.4f}: {wall:.1f} s, {n} Newton steps"
+          + (f", {wall / n:.2f} s a step" if n else "") + (f"; stages {coupling.stages}" if label == "first" else ""),
+          flush=True)
+    return answer
+
+
+answer = solve("first", 0.0, None)
+# write() reports the last resolve's legs: the first Solve's here, the first
+# warm one's below, the cold-path step's at the end.
+print("PROXY profile after the first Solve", flush=True)
+coupling.session.write()
+for j in range(1, 11):
+    answer = solve(f"warm {j}", 0.01 * j, answer)
+    if j == 1:
+        print("PROXY profile after warm 1", flush=True)
+        coupling.session.write()
+answer = solve("cold-path step", 0.101, answer)
+(work / "proxy.json").write_text(json.dumps(record, indent=1))
+warm = [r for r in record if r["label"].startswith("warm")]
+print(f"PROXY warm: {sum(r['wall'] for r in warm):.1f} s over {len(warm)} Solves, "
+      f"{sum(r['newton'] for r in warm)} Newton steps, "
+      f"{sum(r['wall'] for r in warm) / max(1, sum(r['newton'] for r in warm)):.2f} s a step", flush=True)
+coupling.session.write()

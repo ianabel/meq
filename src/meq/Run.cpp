@@ -12407,10 +12407,11 @@ int meq::Run::Impl::write()
 		     p.currentCalls );
 		leg( "border assembly", p.borderAssemblySeconds,
 		     p.borderAssemblyCpuSeconds, p.borderAssemblyCalls );
-		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation
-		// and its elimination beside the legs above, in no leg of them and
-		// so inside "other (remainder)", and the moments each residual
-		// refreshes, inside "residual".
+		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation,
+		// the content refreshes (the moments at each iterate) and the
+		// elimination, beside the legs above and in no leg of them, so all
+		// three inside "other (remainder)" (M-660: 95.96 s of remainder
+		// against 43.73 + 50.90 + 0.95 s).
 		if ( solver->contentSource() != nullptr )
 		{
 			meq::GradShafranovSolver::ContentState const &c = solver->contentState();

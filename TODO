@@ -35,13 +35,14 @@ Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
     * moments to coefficients by the band's block-banded mass matrix;
     * a device route, or a refusal by name.
   ACCEPTANCE:
-    * at p = 3, bit for bit today's moments;
+    * at p = 3, bit for bit the exact moments meq.manta forms today;
     * moments and recovered content converge at order p + 1 for a smooth
       profile;
     * the degree-p rows meet the contents asked for, as RunSession's content
       cases do today.
-  Comes after fix/manta-exact-moments, which makes the adapter's moments
-  exact.
+  meq.manta forms the moments exactly on Solve's cell polynomials
+  (MirrorCoupling.cell_quadrature(), M-660); the degree-p basis reads them
+  on the same rule, its Gauss count following p.
 
 ================================================================================
 A VertexConePath direction is decided by a tie
@@ -4029,8 +4030,19 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   Newton loop with no crawl, and the content-driven GF1 cases' steps and
   rates unchanged.
 
+  ON MaNTA's SHAPE OF A GF1 RUN (M-661: 24 cells at transport k = 3, the
+  initial state's cubic on them) the continuation takes one stage, and that
+  stage crawls. Steps 1 to 12 are damped to 1/64, 1/8, 1/4, 1/32, 1/2, 1,
+  1/2 and 1/4 four times. The trial steps are rejected on deuterium's density
+  at -2.4e18 m^-3 at psi_N 0.057 and on a Boltzmann exponent of 423 at
+  R = 0.088. Quadratic convergence follows from step 13, 18 steps and 810 s
+  in all. continue_to() refuses a stage only on a step damped below 1/64,
+  so it does not see this crawl. The log is runs/manta-proxy/main.txt
+  (2026-12-08).
+
   Closes: that resolve converges with no crawl in its step table, and the
-  adapter's continuation takes one stage on it.
+  adapter's continuation takes one stage on it. The same holds for M-661's
+  first Solve.
 
 
 ================================================================================
