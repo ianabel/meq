@@ -353,3 +353,85 @@ BOOST_AUTO_TEST_CASE( pastAnInactiveLabelTheTableIsReadAsItStands )
 	BOOST_TEST( lower( -0.1 ) == 7.0 );
 	BOOST_TEST( lower( 1.1 ) == ( *t )( 1.1 ) );
 }
+
+/*
+ * THE TABLE WEIGHTS PAST A LABEL ARE THE EXTENSION'S DERIVATIVES IN THE
+ * TABLE: for every kind, at LabelOrder 1 and 2, at points inside the
+ * extension at both labels, the value-and-slope weights, the curvature's and
+ * the continuous curvature's, each summed along a direction in the table's
+ * entries, against central differences of the profile rebuilt on the moved
+ * table. LabelOrder 3 is refused for a table it reads.
+ */
+BOOST_AUTO_TEST_CASE( pastALabelTheTableWeightsAreTheExtensionsDerivatives )
+{
+	auto const base = std::dynamic_pointer_cast<meq::SplineProfile const>( table( peaked, peakedPrime ) );
+	BOOST_TEST_REQUIRE( base != nullptr );
+	std::vector<double> const entries = base->entries();
+	std::vector<double> direction( entries.size() );
+	for ( std::size_t i = 0; i < direction.size(); ++i )
+		direction[ i ] = std::cos( 0.7*static_cast<double>( i ) + 0.3 );
+	// Near a zero E'' is steep in the data: the difference's own error at a
+	// step of 1e-6 is 3e-5 there, and falls as the step squared (1e-5 gives
+	// 100 times it); 1e-7 holds every point well inside the tolerance.
+	double const eps = 1.0e-7;
+	auto moved = [ & ]( double sign )
+	{
+		std::vector<double> e = entries;
+		for ( std::size_t i = 0; i < e.size(); ++i )
+			e[ i ] += sign*eps*direction[ i ];
+		return base->withEntries( e );
+	};
+	std::shared_ptr<meq::Profile const> const plus = moved( 1.0 ), minus = moved( -1.0 );
+	for ( meq::LabelExtensionKind kind : { meq::LabelExtensionKind::Density, meq::LabelExtensionKind::Temperature,
+	                                       meq::LabelExtensionKind::Free } )
+		for ( int order : { 1, 2 } )
+		{
+			meq::LabelExtensionOptions options;
+			options.labelOrder = order;
+			meq::LabelExtensionProfile const at( base, kind, options );
+			meq::LabelExtensionProfile const up( plus, kind, options );
+			meq::LabelExtensionProfile const down( minus, kind, options );
+			for ( bool upper : { false, true } )
+			{
+				double const reach = std::isfinite( at.reach( upper ) ) ? at.reach( upper ) : 0.05;
+				for ( double fraction : { 0.2, 0.6, 0.95, 1.3 } )
+				{
+					double const s = fraction*reach;
+					double const psi = upper ? 1.0 + s : -s;
+					auto along = [ & ]( meq::TableWeights const &w, bool sum )
+					{
+						double total = 0.0;
+						for ( std::size_t i = 0; i < w.size(); ++i )
+							total += ( sum ? w[ i ].value + w[ i ].slope : w[ i ].value )*direction[ w[ i ].entry ];
+						return total;
+					};
+					meq::TableWeights value, slope, curvature, continuous;
+					at.tableWeights( psi, *base, 1.0, 0.0, value );
+					at.tableWeights( psi, *base, 0.0, 1.0, slope );
+					at.curvatureWeights( psi, *base, 1.0, curvature );
+					at.continuousCurvatureWeights( psi, *base, 1.0, continuous );
+					double c0 = 0.0, s0 = 0.0, c1 = 0.0, s1 = 0.0;
+					up.continuousCurvature( psi, c0, s0 );
+					down.continuousCurvature( psi, c1, s1 );
+					std::array<double, 4> const differenced = {
+						( up( psi ) - down( psi ) )/( 2.0*eps ), ( up.prime( psi ) - down.prime( psi ) )/( 2.0*eps ),
+						( up.doublePrime( psi ) - down.doublePrime( psi ) )/( 2.0*eps ), ( c0 - c1 )/( 2.0*eps ) };
+					std::array<double, 4> const weighed = {
+						along( value, true ), along( slope, true ), along( curvature, true ),
+						along( continuous, true ) };
+					for ( std::size_t l = 0; l < 4; ++l )
+						BOOST_TEST_CONTEXT( "kind " << static_cast<int>( kind ) << ", LabelOrder " << order
+						                    << ", psi " << psi << ", level " << l )
+							BOOST_TEST( weighed[ l ] == differenced[ l ], boost::test_tools::tolerance( 1.0e-6 ) );
+				}
+			}
+		}
+	meq::LabelExtensionOptions third;
+	third.labelOrder = 3;
+	meq::LabelExtensionProfile const at( base, meq::LabelExtensionKind::Density, third );
+	meq::TableWeights w;
+	BOOST_CHECK_THROW( at.tableWeights( -0.5*at.reach( false ), *base, 1.0, 0.0, w ), std::logic_error );
+	std::vector<meq::SplineProfile const *> held;
+	at.tables( held );
+	BOOST_TEST( ( held.size() == 1u && held.front() == base.get() ) );
+}

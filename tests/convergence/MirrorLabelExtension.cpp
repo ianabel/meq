@@ -8,7 +8,8 @@
 // jumps there. Without the extension B converges in the elements a label cuts
 // at O(h) whatever the degree (M-636). With [source.extension] Type =
 // "smooth" at LabelOrder = 1 the profiles continue past the labels to zero,
-// F is C^1 across them, and the field at the inner label converges at the
+// C^1 across them, so F, which carries their slopes, no longer jumps there
+// (it is C^0), and the field at the inner label converges at the
 // design min( k + 1, l + 1 ) = 2 once h is under half the extension's width
 // there (55 mm at the midplane; MEASUREMENTS.md M-SL-0, M-SL-1).
 //
@@ -122,6 +123,7 @@ namespace
 	enum class Arm
 	{
 		Extended,
+		ExtendedThird,
 		FixedRule,
 		CutRule
 	};
@@ -152,8 +154,9 @@ namespace
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree ) + "\nCutRule = "
 		                                         + ( arm == Arm::CutRule ? "true" : "false" ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
-		if ( arm == Arm::Extended )
-			text += "\n[source.extension]\nType = \"smooth\"\nLabelOrder = 1\n";
+		if ( arm == Arm::Extended || arm == Arm::ExtendedThird )
+			text += std::string( "\n[source.extension]\nType = \"smooth\"\nLabelOrder = " )
+			        + ( arm == Arm::Extended ? "1" : "3" ) + "\n";
 		return text;
 	}
 
@@ -178,7 +181,8 @@ namespace
 
 	char const *armName( Arm arm )
 	{
-		return arm == Arm::Extended ? "extended" : arm == Arm::FixedRule ? "fixed" : "cut";
+		return arm == Arm::Extended ? "extended" : arm == Arm::ExtendedThird ? "extended3"
+		       : arm == Arm::FixedRule ? "fixed" : "cut";
 	}
 
 	Rung solveRung( double plasmaSize, Arm arm, std::optional<int> extraOrder = std::nullopt )
@@ -303,7 +307,7 @@ BOOST_AUTO_TEST_CASE( theInnerLabelConvergesAtTheExtensionsRate )
 	for ( double r : ratio )
 		BOOST_TEST( r >= 3.0, "B at gf1-jump's inner label converges by " << ratio[ 0 ] << ", then " << ratio[ 1 ]
 		                      << " a halving with the extension; each should be at least 3 (design 4, rate 2): the "
-		                         "extension does not make F C^1 across the label, or h is not yet under half its "
+		                         "extension does not make F continuous across the label, or h is not yet under half its "
 		                         "width there" );
 }
 
@@ -336,38 +340,61 @@ BOOST_AUTO_TEST_CASE( theInnerLabelWithoutTheExtensionOnTheCutRule, *boost::unit
 
 /*
  * AN INSTRUMENT, RUN BY NAME: IS THE FIXED RULE WHAT LIMITS THE EXTENSION?
- * With the extension F is C^1 at the labels and C^3 at the zeros, and the
+ * With the extension the profiles are C^l at the labels and C^3 at the zeros,
+ * so F, which carries their slopes, C^{l-1} and C^2, and the
  * fixed rule integrates both kinks inside whatever element they cross. Its
  * order raised from 2k + 4 to 2k + 16 (the triangles' positive rules end at
  * 25) cannot change the continuous problem, so B's change with it, against
  * B's change with h, says how much of the discretisation's error at each
  * strip is the rule's: SL-2's exact rule buys at most that.
  */
-BOOST_AUTO_TEST_CASE( theFixedRulesShareOfTheExtensionsError, *boost::unit_test::disabled() )
+namespace
 {
+	void ruleShare( Arm arm, std::vector<double> const &sizes )
+	{
 	std::filesystem::create_directories( scratch );
-	std::array<double, 3> const sizes = { 0.05, 0.025, 0.0125 };
 	std::array<double, 7> const centres = { -0.05, 0.0, 0.01, 0.5, 0.99, 1.0, 1.05 };
 	std::vector<Rung> low, high;
 	for ( double size : sizes )
 	{
-		low.push_back( solveRung( size, Arm::Extended, 4 ) );
-		high.push_back( solveRung( size, Arm::Extended, 16 ) );
+		low.push_back( solveRung( size, arm, 4 ) );
+		high.push_back( solveRung( size, arm, 16 ) );
 	}
-	std::printf( "\n  gf1-jump, the extension at LabelOrder 1 on the fixed rule, k = %d: B's change from the rule "
+	std::printf( "\n  gf1-jump, the extension at LabelOrder %d on the fixed rule, k = %d: B's change from the rule "
 	             "at 2k + 4 to 2k + 16, and from h to h/2 (at 2k + 4), against the strip's |B|\n"
-	             "  %-7s", degree, "Psi" );
+	             "  %-7s", arm == Arm::Extended ? 1 : 3, degree, "Psi" );
 	for ( double size : sizes )
 		std::printf( "   rule, h %-7g", size );
-	std::printf( "   h %g to %g   h %g to %g   (Newton at 2k + 16: %d, %d, %d)\n", sizes[ 0 ], sizes[ 1 ], sizes[ 1 ],
-	             sizes[ 2 ], high[ 0 ].newton, high[ 1 ].newton, high[ 2 ].newton );
+	for ( std::size_t r = 0; r + 1 < sizes.size(); ++r )
+		std::printf( "   h %g to %g", sizes[ r ], sizes[ r + 1 ] );
+	std::printf( "   (Newton at 2k + 4, 2k + 16:" );
+	for ( std::size_t r = 0; r < sizes.size(); ++r )
+		std::printf( " %d, %d;", low[ r ].newton, high[ r ].newton );
+	std::printf( ")\n" );
 	for ( double centre : centres )
 	{
 		std::printf( "  %-7g", centre );
 		for ( std::size_t r = 0; r < sizes.size(); ++r )
 			std::printf( "   %15.2e", difference( high[ r ], low[ r ], centre ) );
-		std::printf( "   %15.2e   %15.2e\n", difference( low[ 0 ], low[ 1 ], centre ),
-		             difference( low[ 1 ], low[ 2 ], centre ) );
+		for ( std::size_t r = 0; r + 1 < sizes.size(); ++r )
+			std::printf( "   %15.2e", difference( low[ r ], low[ r + 1 ], centre ) );
+		std::printf( "\n" );
 	}
 	std::fflush( stdout );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theFixedRulesShareOfTheExtensionsError, *boost::unit_test::disabled() )
+{
+	ruleShare( Arm::Extended, { 0.05, 0.025, 0.0125 } );
+}
+
+/*
+ * THE SAME AT LabelOrder 3, F C^2 at the label rather than C^0 (F carries the
+ * profiles' slopes): whether a smoother label shrinks the rule's share. Two
+ * rungs.
+ */
+BOOST_AUTO_TEST_CASE( theFixedRulesShareAtLabelOrderThree, *boost::unit_test::disabled() )
+{
+	ruleShare( Arm::ExtendedThird, { 0.05, 0.025 } );
 }

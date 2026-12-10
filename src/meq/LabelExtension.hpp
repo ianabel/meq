@@ -74,8 +74,13 @@ namespace meq
 	 * s the outward distance, up to A's first root s0 and f beyond it. Free
 	 * is A's Taylor part alone. E >= f for every input.
 	 *
-	 * Reads no table beyond [ 0, 1 ] and reports none to tableWeights(): a
-	 * prototype for file-driven runs, refused under a session (SL-3).
+	 * Reads no table beyond [ 0, 1 ] but at its ends. Its table weights
+	 * past a label are E's derivatives in the label's data, chained through
+	 * the wrapped profile's own weights at the label: exact derivatives at
+	 * the table it was built from, not a linear map (E is not linear in the
+	 * data). The zero moves with the data and adds nothing there, E being
+	 * f to all orders past it. LabelOrder 3 reads the label's third
+	 * derivative, which no profile gives weights for, and is refused there.
 	 */
 	class LabelExtensionProfile : public Profile
 	{
@@ -100,6 +105,13 @@ namespace meq
 			void valueAndDerivatives( double psi, double &value, double &slope,
 			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
+			void tableWeights( double psi, SplineProfile const &table, double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
+			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 			/// The outward distance to the zero (to the floor, for a
 			/// Temperature) past @a upper's label: 1 for x = 1, 0 for x = 0.
@@ -128,6 +140,18 @@ namespace meq
 
 			/// A( s ) - f and its three s-derivatives.
 			void argument( Side const &side, double s, std::array<double, 4> &out ) const;
+			/// The partials of A - f and its first two s-derivatives in the
+			/// label's data ( v and its outward derivatives to the third ) at
+			/// @a s.
+			void argumentPartials( double s, std::array<std::array<double, 4>, 3> &out ) const;
+			/// The partials of E, E' and E'' in psi at @a psi past an active
+			/// label in that label's data.
+			void extensionPartials( double psi, std::array<std::array<double, 4>, 3> &out ) const;
+			/// sum_p @a weights[ p ] d( data_p )/d( e ) for the label nearer
+			/// @a psi, appended to @a out through the wrapped profile's
+			/// weights at that label.
+			void chain( double psi, std::array<double, 4> const &weights, SplineProfile const &table,
+			            TableWeights &out ) const;
 
 			std::shared_ptr<Profile const> innerProfile;
 			LabelExtensionKind kindValue;
@@ -161,6 +185,13 @@ namespace meq
 			void valueAndDerivatives( double psi, double &value, double &slope,
 			                          double &curvature ) const override;
 			void tableReach( double low, double high, TableReach &out ) const override;
+			void tableWeights( double psi, SplineProfile const &table, double valueScale, double slopeScale,
+			                   TableWeights &out ) const override;
+			void curvatureWeights( double psi, SplineProfile const &table, double scale,
+			                       TableWeights &out ) const override;
+			void continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+			                                 TableWeights &out ) const override;
+			void tables( std::vector<SplineProfile const *> &out ) const override;
 
 		private:
 			Profile const &at( double psi ) const;

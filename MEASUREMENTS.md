@@ -30333,6 +30333,24 @@ strip's `|B|`, beside the `2k + 4` arm's successive differences. Newton 7 at
 | `Ψ = 1` | 3.2e-5 | 5.4e-6 | 1.2e-6 | 4.1e-5 | 4.4e-6 |
 | `Ψ = 1.05` (inner ramp) | 2.8e-5 | 4.8e-6 | 1.1e-6 | 4.3e-5 | 5.0e-6 |
 
+At `LabelOrder = 3` (`theFixedRulesShareAtLabelOrderThree`, two rungs;
+F `C²` at the labels rather than `C⁰`; Newton 7; wall 10:50, RSS 3.6 GB):
+
+| strip | rule, h 0.05 | rule, h 0.025 | h 0.05 → 0.025 |
+|---|---|---|---|
+| `Ψ = −0.05` | 2.3e-4 | 9.2e-5 | 3.0e-4 |
+| `Ψ = 0` | 2.4e-4 | 7.9e-5 | 3.2e-4 |
+| `Ψ = 0.01` | 2.5e-4 | 6.8e-5 | 5.8e-4 |
+| `Ψ = ½` | 3.2e-4 | 1.3e-5 | 1.8e-4 |
+| `Ψ = 0.99` | 6.4e-5 | 2.9e-6 | 6.4e-5 |
+| `Ψ = 1` | 6.2e-5 | 2.8e-6 | 6.4e-5 |
+| `Ψ = 1.05` | 5.7e-5 | 2.5e-6 | 7.2e-5 |
+
+At the inner label the smoother label's rule share is twice `ℓ = 1`'s at
+`h = 0.05` and half of it at 0.025, falling 22 a halving against 5.9; at the
+outer label, unresolved on both rungs, it is larger on both (2.4e-4 and
+7.9e-5 against 1.6e-4 and 5.5e-5).
+
 The rule's change at a rung is of the size of the discretisation's
 successive difference from that rung down: at the inner label 5.4e-6 at
 `h = 0.025` against 4.4e-6 from 0.025 to 0.0125, and inside (`Ψ = ½`) the

@@ -313,6 +313,172 @@ namespace meq
 			innerProfile->tableReach( a, b, out );
 	}
 
+	void LabelExtensionProfile::argumentPartials( double s, std::array<std::array<double, 4>, 3> &out ) const
+	{
+		for ( auto &level : out )
+			level = { 0.0, 0.0, 0.0, 0.0 };
+		int const order = optionsValue.labelOrder;
+		for ( int i = 0; i <= order; ++i )
+			for ( int d = 0; d <= std::min( i, 2 ); ++d )
+				out[ static_cast<std::size_t>( d ) ][ static_cast<std::size_t>( i ) ]
+					+= power( s, i - d )/factorial( i - d );
+		if ( kindValue == LabelExtensionKind::Free )
+			return;
+		// f = phi v and the backstop's height ( 1 - phi ) v.
+		double const phi = kindValue == LabelExtensionKind::Temperature ? optionsValue.temperatureFloor : 0.0;
+		double const w4 = power( optionsValue.width, 4 );
+		out[ 0 ][ 0 ] -= phi + ( 1.0 - phi )*power( s, 4 )/w4;
+		out[ 1 ][ 0 ] -= ( 1.0 - phi )*4.0*power( s, 3 )/w4;
+		out[ 2 ][ 0 ] -= ( 1.0 - phi )*12.0*s*s/w4;
+	}
+
+	void LabelExtensionProfile::extensionPartials( double psi, std::array<std::array<double, 4>, 3> &out ) const
+	{
+		bool const upper = psi > 0.5;
+		Side const &side = sides[ upper ? 1 : 0 ];
+		double const sense = upper ? 1.0 : -1.0;
+		double const s = upper ? psi - 1.0 : -psi;
+		std::array<std::array<double, 4>, 3> dg{};
+		argumentPartials( s, dg );
+		if ( kindValue == LabelExtensionKind::Free )
+			out = dg;
+		else if ( s >= side.zero )
+		{
+			for ( auto &level : out )
+				level = { 0.0, 0.0, 0.0, 0.0 };
+			out[ 0 ][ 0 ] = kindValue == LabelExtensionKind::Temperature ? optionsValue.temperatureFloor : 0.0;
+		}
+		else
+		{
+			/*
+			 * E = f + delta C( y ), y = g/delta, g = A - f: so
+			 *   dE    = df + d delta ( C - y C' ) + C' dg,
+			 *   dE_s  = C'' dy g_s + C' dg_s,
+			 *   dE_ss = C''' dy g_s^2/delta + C'' ( 2 g_s dg_s/delta - g_s^2 d delta/delta^2 )
+			 *           + C'' dy g_ss + C' dg_ss,
+			 * dy = ( dg - y d delta )/delta, each d in one datum.
+			 */
+			double const phi = kindValue == LabelExtensionKind::Temperature ? optionsValue.temperatureFloor : 0.0;
+			std::array<double, 4> a{}, c{};
+			argument( side, s, a );
+			double const delta = side.delta;
+			double const y = a[ 0 ]/delta;
+			labelBlend( optionsValue.zeroOrder, y, c );
+			for ( std::size_t p = 0; p < 4; ++p )
+			{
+				double const dDelta = p == 0 ? optionsValue.blend*( 1.0 - phi ) : 0.0;
+				double const df = p == 0 ? phi : 0.0;
+				double const dy = ( dg[ 0 ][ p ] - y*dDelta )/delta;
+				out[ 0 ][ p ] = df + dDelta*( c[ 0 ] - y*c[ 1 ] ) + c[ 1 ]*dg[ 0 ][ p ];
+				out[ 1 ][ p ] = c[ 2 ]*dy*a[ 1 ] + c[ 1 ]*dg[ 1 ][ p ];
+				out[ 2 ][ p ] = c[ 3 ]*dy*a[ 1 ]*a[ 1 ]/delta
+				                + c[ 2 ]*( 2.0*a[ 1 ]*dg[ 1 ][ p ]/delta - a[ 1 ]*a[ 1 ]*dDelta/( delta*delta ) )
+				                + c[ 2 ]*dy*a[ 2 ] + c[ 1 ]*dg[ 2 ][ p ];
+			}
+		}
+		for ( double &d : out[ 1 ] )
+			d *= sense;
+	}
+
+	void LabelExtensionProfile::chain( double psi, std::array<double, 4> const &weights, SplineProfile const &table,
+	                                   TableWeights &out ) const
+	{
+		bool const upper = psi > 0.5;
+		double const x = upper ? 1.0 : 0.0;
+		double const sense = upper ? 1.0 : -1.0;
+		// The data are v, sense v', v'' and sense v''' of the wrapped profile.
+		innerProfile->tableWeights( x, table, weights[ 0 ], sense*weights[ 1 ], out );
+		if ( optionsValue.labelOrder >= 2 && weights[ 2 ] != 0.0 )
+			innerProfile->curvatureWeights( x, table, weights[ 2 ], out );
+		if ( optionsValue.labelOrder >= 3 && weights[ 3 ] != 0.0 )
+		{
+			std::vector<SplineProfile const *> held;
+			innerProfile->tables( held );
+			for ( SplineProfile const *one : held )
+				if ( one == &table )
+					throw std::logic_error( "meq::LabelExtensionProfile: at LabelOrder 3 the extension reads the "
+					                        "table's third derivative at the label, which no profile gives "
+					                        "weights for; a derivative in the table needs LabelOrder 1 or 2" );
+		}
+	}
+
+	void LabelExtensionProfile::tableWeights( double psi, SplineProfile const &table, double valueScale,
+	                                          double slopeScale, TableWeights &out ) const
+	{
+		if ( wrapped( psi ) )
+		{
+			innerProfile->tableWeights( psi, table, valueScale, slopeScale, out );
+			return;
+		}
+		std::array<std::array<double, 4>, 3> d{};
+		extensionPartials( psi, d );
+		std::array<double, 4> weights{};
+		for ( std::size_t p = 0; p < 4; ++p )
+			weights[ p ] = valueScale*d[ 0 ][ p ] + slopeScale*d[ 1 ][ p ];
+		chain( psi, weights, table, out );
+	}
+
+	void LabelExtensionProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                              TableWeights &out ) const
+	{
+		if ( wrapped( psi ) )
+		{
+			innerProfile->curvatureWeights( psi, table, scale, out );
+			return;
+		}
+		std::array<std::array<double, 4>, 3> d{};
+		extensionPartials( psi, d );
+		std::array<double, 4> weights{};
+		for ( std::size_t p = 0; p < 4; ++p )
+			weights[ p ] = scale*d[ 2 ][ p ];
+		chain( psi, weights, table, out );
+	}
+
+	void LabelExtensionProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                        TableWeights &out ) const
+	{
+		if ( wrapped( psi ) )
+		{
+			innerProfile->continuousCurvatureWeights( psi, table, scale, out );
+			return;
+		}
+		curvatureWeights( psi, table, scale, out );
+		bool const upper = psi > 0.5;
+		Side const &side = sides[ upper ? 1 : 0 ];
+		double const s = upper ? psi - 1.0 : -psi;
+		bool const hasZero = std::isfinite( side.zero );
+		double const span = hasZero ? side.zero : optionsValue.width;
+		if ( !( s < span ) )
+			return;
+		/*
+		 * continuousCurvature()'s ramp, gap ( 1 - s/span ): the gap's own
+		 * weights -- the continuous curvature at the label, less v'' where the
+		 * extension matches it -- and the span's, the zero moving with the
+		 * data, d s0 = -dg( s0 )/g_s( s0 ).
+		 */
+		double const x = upper ? 1.0 : 0.0;
+		double const k = scale*( 1.0 - s/span );
+		innerProfile->continuousCurvatureWeights( x, table, k, out );
+		if ( optionsValue.labelOrder >= 2 )
+			innerProfile->curvatureWeights( x, table, -k, out );
+		if ( hasZero && side.curvatureGap != 0.0 )
+		{
+			std::array<std::array<double, 4>, 3> dg{};
+			argumentPartials( span, dg );
+			std::array<double, 4> a{};
+			argument( side, span, a );
+			std::array<double, 4> weights{};
+			for ( std::size_t p = 0; p < 4; ++p )
+				weights[ p ] = scale*side.curvatureGap*s/( span*span )*( -dg[ 0 ][ p ]/a[ 1 ] );
+			chain( psi, weights, table, out );
+		}
+	}
+
+	void LabelExtensionProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		innerProfile->tables( out );
+	}
+
 	LabelPiecewiseProfile::LabelPiecewiseProfile( std::shared_ptr<Profile const> inside,
 	                                              std::shared_ptr<Profile const> outside,
 	                                              std::array<bool, 2> outsideAt )
@@ -367,5 +533,30 @@ namespace meq
 			insideProfile->tableReach( a, b, out );
 		if ( ( low < 0.0 && outsideSides[ 0 ] ) || ( high > 1.0 && outsideSides[ 1 ] ) )
 			outsideProfile->tableReach( low, high, out );
+	}
+
+	void LabelPiecewiseProfile::tableWeights( double psi, SplineProfile const &table, double valueScale,
+	                                          double slopeScale, TableWeights &out ) const
+	{
+		at( psi ).tableWeights( psi, table, valueScale, slopeScale, out );
+	}
+
+	void LabelPiecewiseProfile::curvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                              TableWeights &out ) const
+	{
+		at( psi ).curvatureWeights( psi, table, scale, out );
+	}
+
+	void LabelPiecewiseProfile::continuousCurvatureWeights( double psi, SplineProfile const &table, double scale,
+	                                                        TableWeights &out ) const
+	{
+		at( psi ).continuousCurvatureWeights( psi, table, scale, out );
+	}
+
+	void LabelPiecewiseProfile::tables( std::vector<SplineProfile const *> &out ) const
+	{
+		insideProfile->tables( out );
+		if ( outsideSides[ 0 ] || outsideSides[ 1 ] )
+			outsideProfile->tables( out );
 	}
 }
