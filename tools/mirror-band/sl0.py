@@ -152,12 +152,15 @@ def field_error(run, ref, mask):
 
 
 def particles(run):
-    """Each species' fraction of its particles (sum n R over the grid inside
-    the box's axial bound) beyond the labels, by this run's own Psi."""
+    """Each species' fraction of its particles (sum n R over the grid nodes
+    the run's support admits: lower < Psi <= upper and inside the axial
+    bound) beyond the labels, by this run's own Psi, and its least density
+    there. The .nc writes the tables' clamped values beyond the support too,
+    and they are not the solve's plasma."""
     import numpy
     Z = run["Z"][:, None]*numpy.ones_like(run["R"])[None, :]
     R = numpy.ones_like(run["Z"])[:, None]*run["R"][None, :]
-    box = numpy.abs(Z) <= run["axial"]
+    box = (numpy.abs(Z) <= run["axial"]) & (run["Psi"] > run["lower"]) & (run["Psi"] <= run["upper"])
     outside = box & ((run["Psi"] < 0.0) | (run["Psi"] > 1.0))
     out = {}
     for name, n in run["n"].items():
@@ -175,15 +178,16 @@ def table(args):
         print(f"\n## {case}")
         runs = {}
         for arm in ARMS:
-            for name, k, h in RUNGS:
+            for name, k, h in RUNGS + (("ref", args.reference_degree, 0.025),):
                 r = read_run(meqpaths.runs("smooth-label", case, arm, f"k{k}-h{h:g}", create=False))
                 if r is not None:
                     runs[(arm, k, h)] = r
         for arm in ARMS:
-            ref = runs.get((arm, 4, 0.025))
+            ref = runs.get((arm, args.reference_degree, 0.025))
             ladder = [runs.get((arm, 3, h)) for h in (0.1, 0.05, 0.025)]
             if ref is None or any(r is None for r in ladder):
-                missing = [f"k{k}-h{h:g}" for _, k, h in RUNGS if (arm, k, h) not in runs]
+                missing = [f"k{k}-h{h:g}" for _, k, h in RUNGS + (("ref", args.reference_degree, 0.025),)
+                           if (arm, k, h) not in runs]
                 print(f"\n### {arm}: incomplete, missing {missing}")
                 continue
             print(f"\n### {arm} (Newton {[r['newton'] for r in ladder]} + ref {ref['newton']}; "
@@ -209,7 +213,7 @@ def table(args):
             print(f"least density on the ladder: {mins}")
         # The extension's change to the answer, at the reference rung.
         for a, b in (("fixed", "off"), ("on1", "fixed"), ("on3", "on1")):
-            ra, rb = runs.get((a, 4, 0.025)), runs.get((b, 4, 0.025))
+            ra, rb = runs.get((a, args.reference_degree, 0.025)), runs.get((b, args.reference_degree, 0.025))
             if ra is None or rb is None:
                 continue
             Z = ra["Z"][:, None]*numpy.ones_like(ra["R"])[None, :]
@@ -217,7 +221,7 @@ def table(args):
             dB = numpy.nanmax(numpy.hypot(ra["BR"] - rb["BR"], ra["BZ"] - rb["BZ"])[inside]) \
                 / numpy.nanmax(numpy.hypot(rb["BR"], rb["BZ"])[inside])
             dpsi = numpy.nanmax(numpy.abs(ra["psi"] - rb["psi"])[inside])/abs(rb["span"])
-            print(f"{a} against {b} at k4-h0.025, Psi in [0.05, 0.95]: B {dB:.2e}, psi {dpsi:.2e} of the span")
+            print(f"{a} against {b} at k{args.reference_degree}-h0.025, Psi in [0.05, 0.95]: B {dB:.2e}, psi {dpsi:.2e} of the span")
 
 
 def main():
@@ -233,6 +237,8 @@ def main():
     one.add_argument("--meq", default=os.path.join(meqpaths.install(), "bin", "meq"))
     tab = sub.add_parser("table")
     tab.add_argument("--cases", nargs="+", default=["gf1-jump", "control"])
+    tab.add_argument("--reference-degree", type=int, default=4,
+                     help="the reference's k at PlasmaSize 0.025 (a k = 5 one is run by hand: run --degree 5)")
     args = parser.parse_args()
     if args.command == "run":
         sys.exit(run_one(args))

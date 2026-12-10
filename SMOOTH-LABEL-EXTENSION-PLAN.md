@@ -226,7 +226,7 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
 
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
-| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; the fixed rule only; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]`; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral. **The measurement** (below) | **built**, branch `feature/smooth-label-extension` |
+| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; the fixed rule only; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]`; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral. **The measurement** (below) | **built and measured** (M-660), branch `feature/smooth-label-extension` |
 | SL-1 | the rate at the labels as a test | a convergence case on `gf1-jump` whose `q_h` at the label lines converges at `min(k+1, ℓ+1)` once `h < s₀/2`, against M-636's `O(h)` with the extension off (red on `main`) | planned, on SL-0's evidence |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros | `ψ_h` at `min(k+1, ℓ+1.5, m+0.5)` in `L²` on the cut rule; the fixed and cut rules within the discretisation error of each other | planned |
 | SL-3 | route A: the extension's columns in the content rows; the session; `linearise()` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | planned; needs the user's go-ahead on the coupling |
@@ -236,10 +236,32 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
 
 `tools/mirror-band/sl0.py` (one thing changed per comparison) runs
 `gf1-jump` and the shipped mirror (`control`) at `k = 3`, PlasmaSize 0.1,
-0.05 and 0.025, each against a `k = 4`, PlasmaSize 0.025 reference of the
-same problem, and reads `B` on a fine `(R, Z)` grid in strips of the
-reference's `ψ_N` at the labels, at 0.01 and 0.99, inside, and at the
-zeros. → **[M-660](MEASUREMENTS.md#m-660)**.
+0.05 and 0.025, each against a `k = 5` (or `k = 4`, `table
+--reference-degree 4`), PlasmaSize 0.025 reference of the same problem,
+and reads `B` on a fine `(R, Z)` grid in strips of the reference's `Ψ` at
+the labels, at 0.01 and 0.99, inside, and at the zeros, with the particle
+fraction beyond the labels and the least density.
+→ **[M-660](MEASUREMENTS.md#m-660)**.
+
+What it shows, and what it leaves open for the user's decision:
+
+* **The extension's width is set by the profile, not by the mesh.** On
+  `gf1-jump` the outer extension is 6.5 mm at the midplane and an element
+  of the coarse rungs 25 to 100 mm, so the outer label is pre-asymptotic on
+  every rung and reads as the cut rule does; the inner one (55 mm) reads 2
+  to 6 times below it. SL-1's rate needs `h < s₀/2` there, about 3 mm at
+  the outer label: the grading the extension was meant to avoid, or
+  label-line accuracy from MEQ adapting inside a MaNTA session
+  (`MIRROR-BAND-PLAN.md`, the item after MB-0).
+* **Beside profiles already flat at the labels it is a regression**: the
+  shipped mirror's labels lose a factor 46 to 150 (§5's steepness risk,
+  measured). A key that is on for a jumping profile only is one answer;
+  `Width` scaled to the mesh is another.
+* **Where the inner zero lies past the axis's `Ψ`**, the extended density
+  reaches `R = 0` non-zero (the shipped mirror): the electrode's shadow
+  fills with plasma.
+* **The added plasma moves the answer** by 1.4e-3 of the span inside on
+  `gf1-jump`: a change of the model the user chooses, not an error.
 
 ## How this differs from what came before
 

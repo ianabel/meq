@@ -30174,3 +30174,105 @@ PythonMantaAdapter's case and wall time: below. The points' count, the
 square, is not reduced here: a base rule whose order on a small part
 follows the accuracy target would be one lever, a leaf shaped along the
 level lines the other (strips are declined, CLAUDE_DECLINED.md).
+
+### M-660
+
+**SL-0: THE SMOOTH EXTENSION PAST A MIRROR'S LABELS, ON GF1 WITH F JUMPING
+AT ITS LABELS AND ON THE SHIPPED MIRROR, k = 3 AT PlasmaSize 0.1, 0.05,
+0.025. ON GF1 IT TAKES THE FIXED RULE'S STALL OUT OF THE INSIDE AND LOWERS
+THE INNER LABEL'S B ERROR 2 TO 6 TIMES BELOW THE CUT RULE'S, BUT THE OUTER
+LABEL'S EXTENSION IS NARROWER THAN AN ELEMENT ON EVERY RUNG AND READS NO
+BETTER THAN THE CUT RULE; NO RUNG SHOWS THE DESIGN RATE. ON THE SHIPPED
+MIRROR, WHOSE PROFILES ARE FLAT AT THE LABELS, IT COSTS THE LABELS 46 TO
+150 TIMES. IT MOVES THE INSIDE'S ψ BY 1.4e-3 (GF1) AND 1.4e-4 (SHIPPED)
+OF THE SPAN: THE 2% OF THE PARTICLES IT PUTS BEYOND THE LABELS.**
+
+**The instrument** (`SMOOTH-LABEL-EXTENSION-PLAN.md`, *SL-0's
+measurement*; `tools/mirror-band/sl0.py`, `runs/smooth-label/`). Four arms
+of one problem, each differing from the next in one thing: `off`, the exact
+cut rule (the default); `fixed`, `CutRule = false`; `on1`, the extension
+at `LabelOrder = 1` on the fixed rule; `on3`, `LabelOrder = 3`. All at
+`ZeroOrder = 4`, `Blend = 0.5`, `Width = 0.1`, `TemperatureFloor = 0.5`.
+`|B|` on a 997 × 61 `(R, Z)` grid, `|z| ≤ 1`, in strips
+`|Ψ_ref − c| < 0.002` of the reference's own `Ψ` (`Ψ = 0` the limiter's
+outer label, `Ψ = 1` the electrode's inner one; 0.01 is about 2.5 mm at
+the midplane), each strip's largest error over its nodes relative to its
+largest `|B|`. Reference: the same arm at `k = 5`, PlasmaSize 0.025.
+"successive" is the reference-free ratio of the two successive differences.
+Built at 4874038, `build-ext-double`, OMP 8.
+
+Where the extension lies at the midplane (`on1`, reference):
+
+| case | outer: label → zero | inner: label → zero |
+|---|---|---|
+| `gf1-jump` | R 0.350 → 0.3565 (6.5 mm), `Ψ₀ = −0.057` | R 0.100 → 0.045, `Ψ₀ = 1.057` |
+| `control` | R 0.350 → 0.3665 (16.5 mm), `Ψ₀ = −0.100` | R 0.100 → the axis: the box's largest `Ψ` is 1.093 < `Ψ₀ = 1.100`, so the extended density reaches `R = 0` non-zero |
+
+An element is 100, 50, 25 mm on the three rungs.
+
+**`gf1-jump`**, `B` error at PlasmaSize 0.025, and its rates per halving
+(against the reference 0.1→0.05, 0.05→0.025; successive):
+
+| strip | `off` | `fixed` | `on1` | `on3` |
+|---|---|---|---|---|
+| `Ψ = 0` (outer label) | 5.9e-5; 15, 1.7; 17 | 1.1e-4; 10, 1.4; 10 | 7.2e-5; 5.9, 4.5; 6.3 | 8.0e-5; 5.5, 4.2; 6.0 |
+| `Ψ = 0.01` | 4.9e-5; 4.6, 7.9; 6.4 | 9.5e-5; 5.2, 3.6; 8.6 | 6.4e-5; 4.7, 6.9; 5.3 | 7.0e-5; 3.9, 7.5; 4.4 |
+| `Ψ = ½` | 8.5e-6; 79, 13; 79 | 9.4e-5; 91, 1.0; 83 | 1.9e-5; 72, 6.6; 75 | 1.4e-5; 52, 12; 50 |
+| `Ψ = 0.99` | 8.5e-6; 4.8, 4.7; 4.6 | 3.8e-5; 3.6, 1.3; 2.5 | 5.5e-6; 5.1, 7.9; 6.3 | 2.1e-6; 3.1, 31; 3.5 |
+| `Ψ = 1` (inner label) | 1.2e-5; 1.8, 9.7; 2.0 | 4.4e-5; 1.3, 3.5; 1.3 | 5.6e-6; 5.4, 8.2; 6.4 | 2.1e-6; 3.4, 31; 3.9 |
+| outer zero | — | — | 6.6e-5; 3.4, 3.8; 4.6 | 1.1e-4; 4.2, 2.0; 3.1 |
+| inner zero | — | — | 5.1e-6; 7.8, 7.2; 8.7 | 2.4e-5; 5.0, 2.9; 4.5 |
+
+**`control`** (`examples/mirror-rotating.toml`; `off` and `fixed` agree
+to 2e-10 of the span inside at `k = 4`, so `fixed` stands for both):
+
+| strip | `fixed` | `on1` | `on3` |
+|---|---|---|---|
+| `Ψ = 0` | 5.7e-8; 32, 49; 32 | 8.5e-6; 3.4, 2.9; 3.2 | 8.4e-6; 3.4, 2.9; 3.2 |
+| `Ψ = 0.01` | 2.1e-7; 14, 29; 14 | 6.5e-6; 4.7, 2.7; 3.8 | 6.4e-6; 4.7, 2.7; 3.8 |
+| `Ψ = ½` | 3.3e-6; 16, 15; 17 | 3.6e-6; 16, 14; 17 | 3.6e-6; 16, 14; 17 |
+| `Ψ = 0.99` | 1.5e-8; 140, 36; 140 | 7.7e-7; 24, 3.9; 21 | 7.6e-7; 23, 4.0; 21 |
+| `Ψ = 1` | 1.6e-8; 200, 30; 200 | 7.5e-7; 31, 4.2; 30 | 7.4e-7; 31, 4.3; 30 |
+| outer zero | — | 1.5e-5; 2.0, 2.5; 2.9 | 1.5e-5; 2.0, 2.5; 2.9 |
+
+**The answer's change inside** (`Ψ` in [0.05, 0.95], at the `k = 5`
+reference, relative to the span and the strip's `|B|`):
+
+| | `gf1-jump` ψ, B | `control` ψ, B |
+|---|---|---|
+| `fixed` against `off` | 3.1e-5, 5.4e-5 | 2.0e-10, 5.1e-10 (k = 4) |
+| `on1` against `fixed` | 1.4e-3, 5.6e-4 | 1.4e-4, 4.8e-5 |
+| `on3` against `on1` | 6.0e-5, 5.1e-5 | 4.2e-7, 9.9e-8 |
+
+**Particles beyond the labels** (each species' `Σ n R` over the grid nodes
+the support admits): `gf1-jump` `on1` 2.0% (e, D), 1.9% (C⁶⁺), `on3` 1.8%,
+1.7%; `control` `on1` 2.2%, `on3` 2.1%. **No density is negative** on any
+rung of any arm: the least on the grid is 0 to 1e-13 m⁻³ at the zeros
+(`gf1-jump`), 1e3 to 4e9 m⁻³ (`control`, whose inner zero lies past the
+axis).
+
+**Newton** takes 7 steps on `gf1-jump` and 3 on `control` in every arm and
+rung, the extension included. **Wall** at PlasmaSize 0.025: `off` 25 s,
+`fixed`, `on1`, `on3` 7 to 9 s on `gf1-jump` (the cut rule's cost, not the
+extension's). **RSS**: every `k = 3` and `k = 4` run under 3.8 GB, every
+extension reference 2.2 GB; `gf1-jump` `off` at `k = 5` 8.7 GB, over the
+8 GB budget, so `control`'s `off` reference was not run.
+
+So:
+- On `gf1-jump` the extension replaces the fixed rule's `O(1)`-rate stall
+  inside (`Ψ = ½`: 9.4e-5 with rate 1.0) by convergence (1.4e-5 to 1.9e-5),
+  and at the inner label, whose extension spans 55 mm, reads 2 to 6 times
+  below the cut rule. At the outer label, whose extension is 6.5 mm against
+  a 25 mm element, it reads no better than the cut rule (7.2e-5 and 8.0e-5
+  against 5.9e-5) at rates 4.2 to 6.3: these rungs do not resolve the
+  extension, so the asymptotic rate (`min(k+1, ℓ+1)` in the gradient) is
+  not measured here, and `on3`'s 31 at the inner label is one ratio.
+- On `control` the profiles are flat at both labels and the solve already
+  converges at 30 to 200 per halving there; the extension adds a 16.5 mm
+  fall to zero past the outer label, under one element, and an inner one
+  that reaches the axis, and the labels' errors rise to 7.5e-7 and 8.5e-6
+  at rates 3 to 4.
+- The change to the answer is not the discretisation's: it is the plasma
+  the extension adds, 2% of the particles, which moves ψ inside by 1.4e-3
+  and 1.4e-4 of the span, above the 1e-4 production target on `gf1-jump`
+  and at it on `control`. `LabelOrder` moves it by 6e-5 and 4e-7.
