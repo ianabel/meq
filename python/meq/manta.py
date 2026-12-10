@@ -51,7 +51,7 @@ import tomllib
 
 import numpy
 
-from ._meq import BandTable, Session, SolveError, Table, content_moments
+from ._meq import DEFAULT_ACCURACY_TARGET, BandTable, Session, SolveError, Table, content_moments
 
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
@@ -68,6 +68,15 @@ CONTINUATION_MINIMUM_STEP_DEFAULT = 2.0**-6
 #: lowest whose rows' Jacobian is exact; [MEQEquilibrium] ContentMomentOrder,
 #: or MEQ's [discretisation] ContentMomentOrder, replaces it.
 CONTENT_MOMENT_ORDER_DEFAULT = 6
+#: The band's counts a MaNTA session runs at, at a target of
+#: BAND_NODES_LOOSE_TARGET or looser (the user's, 2026-12-09, MEASUREMENTS.md
+#: M-666): 25 in psi and 25 in sigma a half, where 25 x 25 delivers the
+#: contents within 6.9e-4 and L within 7.5e-4 of 65 x 65 in a third of the
+#: warm Solve's time. At a tighter target the band's counts stay derived (the
+#: delivered stop). [MEQEquilibrium] MirrorBandPsiNodes / MirrorBandSigmaNodes,
+#: or MEQ's [output] keys of those names, replace it.
+BAND_NODES_LOOSE = 25
+BAND_NODES_LOOSE_TARGET = 1e-3
 
 #: How near a point is to a line to be read there: MaNTA's points and the
 #: lines frozen from them are the same doubles up to their own arithmetic.
@@ -206,6 +215,10 @@ class MirrorCoupling:
     * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
       the session, the content moments' base rule order: MEQ's TOML's, else
       6 (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target;
+    * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
+      keys of those names for the session, the band's counts: MEQ's TOML's,
+      else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
+      or looser, else derived by the band's delivered stop;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
       every thread count and from run to run, its backsolve on one core;
@@ -258,6 +271,16 @@ class MirrorCoupling:
         # (MEASUREMENTS.md M-664).
         discretisation["ContentMomentOrder"] = int(get("ContentMomentOrder", discretisation.get(
             "ContentMomentOrder", CONTENT_MOMENT_ORDER_DEFAULT)))
+        # The band's counts: 25 x 25 at a target of 1e-3 or looser, derived
+        # at a tighter one, unless [MEQEquilibrium] or MEQ's TOML says
+        # otherwise (MEASUREMENTS.md M-666).
+        target = float(self.meq_config.get("accuracy", {}).get("Target", DEFAULT_ACCURACY_TARGET))
+        for key in ("MirrorBandPsiNodes", "MirrorBandSigmaNodes"):
+            count = get(key, output.get(key))
+            if count is None and target >= BAND_NODES_LOOSE_TARGET:
+                count = BAND_NODES_LOOSE
+            if count is not None:
+                output[key] = int(count)
         reproducible = get("TraceSolverReproducible")
         if reproducible is not None:
             self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)

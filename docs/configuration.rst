@@ -470,8 +470,9 @@ are read at.
      - The order :math:`m` of the curved element on which a cut part places
        its knot's level set, 1 to 16: 2 at the default target and any
        looser one, more below. ``1`` is the chord through the level set's
-       crossings, which misses the moments by about 1.6e-5 at any rule
-       order and the label lines' contents by more.
+       crossings, which misses the moments by about 1.6e-5 at rule order
+       8, and 2.4e-6 still at 12 and 16, and the label lines' contents by
+       more.
    * - ``ContentMomentOrder``
      - from ``[accuracy] Target``
      - The order of the triangle rule that reads a content-driven run's
@@ -2428,7 +2429,10 @@ limiter; ``examples/limited-tokamak.toml`` and
        (``[accuracy] BandDeliveredShare``). Given, any count of at least 3,
        on the ladder's rungs or between them, is used as it stands; and they
        hold across runs a comparison of neighbouring states would otherwise
-       see change, as a derived count can between two of them.
+       see change, as a derived count can between two of them. A MaNTA
+       coupling (``meq.manta``) sets 25 each where ``[accuracy] Target`` is
+       1e-3 or looser, unless its ``[MEQEquilibrium]`` table or these keys
+       say otherwise; at a tighter target it leaves them derived.
    * - ``MirrorBandStartNodes``, ``MirrorBandMaxNodes``
      - ``0``
      - A box's only: the counts ladder's first count and its cap, for each

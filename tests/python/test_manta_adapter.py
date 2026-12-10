@@ -1032,6 +1032,40 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
         gomp.omp_set_num_threads(ambient)
 
 
+def test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured(tmp_path):
+    """A MaNTA session's band counts (the user's, 2026-12-09, MEASUREMENTS.md
+    M-666): MEQ's [output] MirrorBandPsiNodes = MirrorBandSigmaNodes = 25
+    where MEQ's [accuracy] Target is 1e-3 or looser, and left derived (absent)
+    at a tighter target, the default 5e-7 and 1e-4 included; [MEQEquilibrium]
+    MirrorBandPsiNodes / MirrorBandSigmaNodes, then MEQ's TOML, replace it, the
+    table winning. At construction (no solve), on both sides of 1e-3 and off
+    the default."""
+    text = pathlib.Path(CONFIG["Config"]).read_text()
+    assert "\n[accuracy]" not in text and "MirrorBandPsiNodes" not in text and "\n[output]\n" in text
+
+    def at(target, output_lines="", **table):
+        own = tmp_path / f"own-{target}-{len(output_lines)}.toml"
+        body = text.replace("\n[output]\n", "\n[output]\n" + output_lines)
+        own.write_text(body + ("" if target is None else f"\n[accuracy]\nTarget = {target}\n"))
+        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), **table}},
+                                         faces())
+        output = coupling.meq_config["output"]
+        return output.get("MirrorBandPsiNodes"), output.get("MirrorBandSigmaNodes")
+
+    assert adapter.BAND_NODES_LOOSE == 25 and adapter.BAND_NODES_LOOSE_TARGET == 1e-3
+    assert at(None) == (None, None)            # the default target, 5e-7: derived
+    assert at(1e-4) == (None, None)
+    assert at(9.9e-4) == (None, None)
+    assert at(1e-3) == (25, 25)
+    assert at(1e-2) == (25, 25)
+    assert at(1e-3, MirrorBandPsiNodes=33) == (33, 25)
+    assert at(1e-4, MirrorBandSigmaNodes=17) == (None, 17)
+    filed = "MirrorBandPsiNodes = 17\nMirrorBandSigmaNodes = 33\n"
+    assert at(1e-3, filed) == (17, 33)
+    assert at(1e-4, filed) == (17, 33)
+    assert at(1e-3, filed, MirrorBandPsiNodes=65) == (65, 33)
+
+
 def test_the_content_moment_order_is_six_unless_configured(tmp_path):
     """A MaNTA session reads its content moments at order 6 whatever the
     target (MEASUREMENTS.md M-664): the coupling gives MEQ's [discretisation]
