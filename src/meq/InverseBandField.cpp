@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstddef>
 #include <limits>
 #include <map>
@@ -162,6 +163,8 @@ namespace
 			/// A^T x = b in place: U^T y = b forward, L^T w = y backward, x = P w.
 			void solveTransposedFactors( double *x ) const
 			{
+				// PROBE: MEQ_PROBE_SWEEP_SERIAL, the sweeps on one thread.
+				int const team = std::getenv( "MEQ_PROBE_SWEEP_SERIAL" ) ? 1 : threads;
 				int const size = n;
 				double const *const a = stored.data();
 				auto col = [ a, size ]( int i ) { return a + static_cast<std::ptrdiff_t>( i )*size; };
@@ -169,7 +172,7 @@ namespace
 				{
 					int const i1 = std::min( size, i0 + sweepWidth );
 #ifdef _OPENMP
-					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					#pragma omp parallel for schedule( static ) num_threads( team ) \
 					        if ( std::ptrdiff_t( i1 - i0 )*i0 >= sweepGrain )
 #endif
 					for ( int i = i0; i < i1; ++i )
@@ -181,7 +184,7 @@ namespace
 				{
 					int const i0 = std::max( 0, i1 - sweepWidth );
 #ifdef _OPENMP
-					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					#pragma omp parallel for schedule( static ) num_threads( team ) \
 					        if ( std::ptrdiff_t( i1 - i0 )*( size - i1 ) >= sweepGrain )
 #endif
 					for ( int i = i0; i < i1; ++i )
@@ -202,6 +205,8 @@ namespace
 			/// in axpy form, the rest of the vector in fixed row chunks.
 			void solvePlain( double *x ) const
 			{
+				// PROBE: MEQ_PROBE_SWEEP_SERIAL, the sweeps on one thread.
+				int const team = std::getenv( "MEQ_PROBE_SWEEP_SERIAL" ) ? 1 : threads;
 				int const size = n;
 				double const *const a = stored.data();
 				auto col = [ a, size ]( int i ) { return a + static_cast<std::ptrdiff_t>( i )*size; };
@@ -220,7 +225,7 @@ namespace
 							x[ j ] -= col( i )[ j ]*x[ i ];
 					int const chunks = ( size - i1 + chunk - 1 )/chunk;
 #ifdef _OPENMP
-					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					#pragma omp parallel for schedule( static ) num_threads( team ) \
 					        if ( chunks > 1 && std::ptrdiff_t( i1 - i0 )*( size - i1 ) >= sweepGrain )
 #endif
 					for ( int c = 0; c < chunks; ++c )
@@ -246,7 +251,7 @@ namespace
 					}
 					int const chunks = ( i0 + chunk - 1 )/chunk;
 #ifdef _OPENMP
-					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					#pragma omp parallel for schedule( static ) num_threads( team ) \
 					        if ( chunks > 1 && std::ptrdiff_t( i1 - i0 )*i0 >= sweepGrain )
 #endif
 					for ( int c = 0; c < chunks; ++c )

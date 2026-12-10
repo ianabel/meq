@@ -281,10 +281,10 @@ has changed** — a new library, mesh or case can move a cost.
 * **Refusing a `.gf` warm start under a subtracting model** — declined: the
   run warns that the file is read as `psi_p`.
 * **`psi_c` by a cached per-element interpolant at route A's moment
-  points** — declined. It held the target (a hundredth of it in `psi_N`),
-  but saved under 2% of a Newton step on the proxy, and nothing at the
-  shipped order 6 (rows 1.44 s exact against 1.59 s interpolated, M-664):
-  the moments read the filaments' own `psi_c` at every point.
+  points** — declined. It is an approximation the target must budget,
+  where the filaments' own `psi_c`, held at the points for the session
+  while the conductors' digest holds (`conductorPointCacheStats()`,
+  M-668), is exact and costs nothing at a point that has not moved.
 
 ## Solution inversion
 

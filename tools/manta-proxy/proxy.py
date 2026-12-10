@@ -19,7 +19,10 @@ OUTPUT_EXTRA the same for [output]);
 PROXY_CELLS MaNTA's cells (24 by default, 25 faces); PROXY_MEQ_K MEQ's degree
 (the adapter's 3 by default); PROXY_SCAN_THREADS "1,2,4,8" one warm Solve at
 each OpenMP count in place of the warm sequence; PROXY_WARM how many
-warm Solves (10 by default; fewer drops the cold-path step).
+warm Solves (10 by default; fewer drops the cold-path step); PROXY_BARRIER a
+path prefix that PROXY_BARRIER_PARTIES proxies (2 by default) share, each
+waiting at it for the others before every warm Solve, so that two arms of a
+timing comparison run their warm Solves at the same load.
 Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
 it delivers (delivered.npz: the slots and the delivered contents, angular
 momentum and temperatures, by Solve, the lines' x and the content moments
@@ -205,7 +208,26 @@ if scan:
         coupling.session.write()
     (work / "proxy.json").write_text(json.dumps(record, indent=1))
     sys.exit(0)
+BARRIER = os.environ.get("PROXY_BARRIER", "")
+PARTIES = int(os.environ.get("PROXY_BARRIER_PARTIES", "2"))
+
+
+def barrier(tag):
+    # Each party leaves a file <prefix>.<tag>.<pid> and waits, bounded at an
+    # hour, until PARTIES of them are there.
+    if not BARRIER:
+        return
+    import glob, time
+    pathlib.Path(f"{BARRIER}.{tag}.{os.getpid()}").touch()
+    for _ in range(36000):
+        if len(glob.glob(f"{BARRIER}.{tag}.*")) >= PARTIES:
+            return
+        time.sleep(0.1)
+    print(f"PROXY barrier {tag}: the other parties never came", flush=True)
+
+
 for j in range(1, WARM + 1):
+    barrier(f"warm{j}")
     answer = solve(f"warm {j}", 0.01 * j, answer)
     if j == 1:
         print("PROXY profile after warm 1", flush=True)

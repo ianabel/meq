@@ -537,11 +537,17 @@ namespace meq
 	/**
 	 * GMRES'S CAP A NEWTON STEP, DERIVED (InverseBandOptions::
 	 * krylovMaxIterations): the iterations whose cost matches one
-	 * refactorisation at @a unknowns, so a stale preconditioner costs a step
-	 * at most twice the dense one before it is replaced. An iteration is a
-	 * residual and a pair of triangular sweeps, O( n^2 ) reads; a
-	 * factorisation is the Jacobian and its LU, O( n^3 ) flops at BLAS-3
-	 * speed. MEASUREMENTS.md M-668 measures the ratio.
+	 * refactorisation, so that a step whose GMRES misses costs at most
+	 * twice what the better of the two would have (the rent-or-buy
+	 * bound). An iteration is a residual and a pair of triangular sweeps,
+	 * 8 N^2 bytes read at the memory's bandwidth B; a refactorisation is
+	 * (2/3) N^3 flops at the LU's rate R, so the ratio is N B/( 12 R ),
+	 * linear in the @a unknowns N. Its constant is measured: ceil( N/170 ),
+	 * 199 at 65 x 65 (33,800 unknowns), where an LU took 28 s and an
+	 * iteration 0.14 s on eight threads; at 25 x 25 the measured ratio is
+	 * 10 against the cap's 29, where the excess is 0.2 s at most
+	 * (MEASUREMENTS.md M-668). A machine of another balance B/R sets
+	 * [output] MirrorBandKrylovIterations.
 	 */
 	std::size_t inverseBandKrylovCap( std::size_t unknowns );
 

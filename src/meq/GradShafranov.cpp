@@ -28741,6 +28741,16 @@ namespace
 						std::printf( " [values %.3e to %.3e, |dN/N| %.3e at knot %zu, rows' miss %.3e]", vmin, vmax, rel,
 						             relAt,
 						             b < contentStateValue.relativeMiss.size() ? contentStateValue.relativeMiss[ b ] : -1.0 );
+						// PROBE: MEQ_PROBE_STEP=2, every knot's value and slope
+						// with the full step's change of each.
+						if ( std::atoi( std::getenv( "MEQ_PROBE_STEP" ) ) >= 2 )
+						{
+							std::printf( "\nPROBE step knots block %zu:", b );
+							for ( std::size_t i = 0; i + 1 < k; i += 2 )
+								std::printf( " [%zu] %.3e %+.2e, %.3e %+.2e", i/2, contentEntries[ b*k + i ],
+								             -total[ b*k + i ], contentEntries[ b*k + i + 1 ], -total[ b*k + i + 1 ] );
+							std::printf( "\n" );
+						}
 					}
 				}
 				std::printf( "\n" );

@@ -30502,8 +30502,11 @@ unaided (1.3e-7 and 7.9e-8).
 to a hundredth of the target (probe7-c24, the rows with their motion and
 scatter, OMP 8): order 6, 1.44 s exact and 1.59 s interpolated; order 8,
 2.34 s and 1.59 s, each rule's error against the reference the same to
-two digits. The interpolant is
-declined (`CLAUDE_DECLINED.md`).
+two digits. Those timings count the interpolant's build inside every
+call, so they do not measure what holding `ψ_c` saves: the filaments'
+Green functions are 32% of a warm Solve's solve phase (M-665). `ψ_c` is
+held exactly at the points instead, for the session (M-668), and the
+interpolant is declined (`CLAUDE_DECLINED.md`).
 
 In the proxy, warm Solve 1 at Target 5e-7 (3 Newton steps each, the two
 runs side by side at OMP 8, load 14 to 20), the strips at order 6 against
@@ -30731,16 +30734,125 @@ iterations (2.1e-3, 2.6e-6, 2.3e-11) to 1e-14 of the dense answer. A
 start from ψ_h with an approximate Jacobian changes the iteration and
 not the answer.
 
-Newton-Krylov's band solve runs on 1.7 busy cores of 8 at 65 × 65: its
-GMRES applies the LU by a serial triangular solve. Its answer keeps the
-preconditioner's factors, another state's, so the band's tangent
-(`solveJacobian()`) is refused on it; the proxy calls none.
+Newton-Krylov's GMRES applies the kept LU by MEQ's own triangular
+sweeps (M-668). Its answer keeps the preconditioner's factors, another
+state's, so a tangent asked of it refactorises at the answer first
+(`refactorInverseBand()`); the proxy asks none.
 
 **What this does not cover.** The session's first band is dense in every
 mode (there is no last LU); a forward-operator preconditioner, the HDG
 trace solve standing in for the collocation Jacobian, would remove it and
 is estimated, not built: a trace back-solve, about 0.3 s, a GMRES
 iteration, with the arc-length and edge rows outside the forward operator.
-A refactorisation policy (when GMRES's count grows) is not measured: no
-served solve here needed one. Timings move up to twofold with the load,
+The refactorisation policy is M-668's. Timings move up to twofold with the load,
 and the dense and Newton-Krylov columns at 65 ran at different loads.
+
+### M-668
+
+**A WARM SOLVE ON ROUTE A'S PROXY AT FIXED BAND COUNTS, BEFORE AND AFTER
+THREE CHANGES — NEWTON-KRYLOV ON THE KEPT LU BY DEFAULT, THE MOMENT POINTS
+BUILT ONCE A STATE, AND ψ_c HELD AT THE POINTS FOR THE SESSION: 6.47 TO
+4.96 s A NEWTON STEP AT 25 × 25, AND 126 TO 43 s FOR WARM SOLVE 1 AT 65 ×
+65. THE SERVED LINES ARE THE SAME BITS WITH AND WITHOUT THE TWO CACHES.**
+
+M-666's proxy (`tools/manta-proxy/proxy.py`), `ACCURACY_TARGET = 1e-4`,
+OMP 8, `PROXY_WARM = 3`. Each comparison is two runs started together
+under one gate, each waiting for the other before every warm Solve
+(`PROXY_BARRIER`), so both run their warm Solves at the same load. Before:
+`MirrorBandNewtonKrylov = false`, `MEQ_PROBE_NO_REUSE`,
+`MEQ_PROBE_NO_PSIC_CACHE` (the moments rebuilt at every call and ψ_c
+evaluated at every point, as before the caches). After: the defaults.
+
+| warm Solve | 25 × 25 before | 25 × 25 after | 65 × 65 before | 65 × 65 after |
+|---|---|---|---|---|
+| 1 | 20.1 s | 15.3 s | 125.8 s | 43.1 s |
+| 2 | 19.1 s | 14.6 s | 92.3 s | 44.0 s |
+| 3 | 19.1 s | 14.7 s | 70.4 s | 22.0 s |
+| a Newton step | 6.47 s | 4.96 s | 32.1 s | 12.1 s |
+
+Warm Solve 1's legs (wall, busy cores of 8; nested legs indented):
+
+| leg | 25 before | 25 after | 65 before | 65 after |
+|---|---|---|---|---|
+| solve | 19.13 (7.5) | 14.37 (7.5) | 37.38 (5.0) | 26.46 (5.1) |
+| content refresh | 6.74 | 2.37 | 11.17 | 4.43 |
+| moments' rows | 3.70 | 3.33 | 7.06 | 5.67 |
+| rows and their LU | 1.10 | 0.78 | 2.73 | 1.60 |
+| border assembly | 1.33 | 1.40 | 2.34 | 2.36 |
+| residual + gradient | 1.30 | 1.40 | 2.77 | 2.99 |
+| trace factorisation + backsolve | 0.40 | 0.37 | 1.10 | 0.89 |
+| NPC reduce+recover | 0.83 | 0.84 | 1.98 | 1.62 |
+| content elimination | 1.15 | 1.28 | 2.65 | 2.06 |
+| output | 1.06 | 1.06 | 88.52 | 17.02 |
+|   band solve | 0.32 | 0.16 | 86.06 (7.7) | 13.10 (5.8) |
+|   band read | 0.45 | 0.56 | 1.35 | 3.05 |
+
+At 65 the two arms' loads are not the same within a Solve: the before
+arm's dense LU (three a band, 28 s each on 7.5 cores) ran beside the after
+arm's whole warm Solve, and its own Solve ran on, alone, while the after
+arm waited at the barrier. The after column at 65 is the slower side of
+that; the same build, the same counts, beside a Newton-Krylov arm instead
+(the sweep pair below) took 22.8, 22.3 and 20.4 s, 7.3 s a step.
+
+**The two caches change no bit.** Dense band, PARDISO's reproducible mode
+at N = 8, caches off against on, the same build, at 25 × 25: all 31
+arrays of `delivered.npz` (the first Solve's continuation and three warm
+Solves: slots, contents, angular momentum, the moments) identical, and the
+caches save 4.2 s a warm Solve (28.9, 37.9, 37.9 s against 24.7, 33.7,
+34.1 s; reproducible mode's back-solve is serial, M-612). Newton-Krylov
+against the dense band, served lines over their largest: 3.1e-12 to
+6.2e-12 in the contents and 4.6e-10 in dV′/dx at 25; 8.2e-11 to 3.9e-10
+and 1.8e-8 at 65 (M-667's 4.4e-10 and 2.7e-8). Each cache alone, in a
+second pair under one barrier (reproducible mode, dense band): the same 31
+arrays, bit for bit; warm Solves 21.5, 20.0, 19.9 s with ψ_c evaluated at
+every point and the moments reused, against 22.4, 21.1, 20.9 s with ψ_c
+held and the moments rebuilt at every call. Reuse takes warm Solve 1's
+content refresh from 4.90 to 2.28 s; holding ψ_c takes its moments' rows
+from 4.59 to 3.76 s. In `ContentDrivenMirror`'s
+`theMomentPointsAreBuiltOnceAStateAndPsiCIsHeld`, a second build of an
+unmoved state's points reads ψ_c at 351,667 points with no miss; after the
+coil currents change, the cache is cleared once and the points, which move
+with the total flux, all miss (351,743).
+
+**The triangular sweeps.** `meq::lapackDenseSolver()` applies its LU by
+MEQ's own blocked sweeps (`InverseBandField.cpp`), threaded over each 512
+-row block's off-diagonal part where that part holds 2^19 multiply-adds,
+each entry's sum in one order, so the answer is the same bits at 1, 2, 4
+and 8 threads (`InverseBandFieldTests`). The disabled case
+`theSweepsScaleWithTheThreads` times them against LAPACK's serial
+`dgetrs` (best of 5, loaded machine; `MEQ_SWEEP_SIZE` sets N):
+
+| N | dgetrs | 1 thread | 2 | 4 | 8 |
+|---|---|---|---|---|---|
+| 2450 (25 × 25), Jx = b | 0.0075 s | 0.0102 | 0.0069 | 0.0086 | 0.0053 |
+| 16,900 (65 × 65), Jx = b | 0.109 to 0.116 s | 0.151 to 0.205 | 0.137 | 0.129 | 0.104 to 0.106 |
+| 16,900, Jᵀx = b | | | | | 0.122 to 0.124 |
+
+A sweep reads the 2.3 GB of factors once, about 21 GB/s here on one core
+already, so eight threads buy 1.4 to 1.9 times; a node with more memory
+channels per core buys more. In the proxy at 65 × 65, the same build with
+the sweeps on one thread (`MEQ_PROBE_SWEEP_SERIAL`) beside the threaded
+default under one barrier: a warm band's triangular leg 2.9 to 3.4 s on
+7.9 busy cores against 6.5 to 7.8 s on 1.3, and the warm Solves 22.8,
+22.3, 20.4 s against 27.2, 26.3, 24.4 s. Shared at every block, without
+the 2^19 grain, the sweeps took 1.7 s over a 25 × 25 band's 34 GMRES
+iterations on a loaded machine against 0.1 s on one thread: a parallel
+region per block costs a scheduler's quantum whenever one of its threads
+is descheduled.
+
+**GMRES's cap and the refactorisation.** A refactorisation at 65 × 65 took
+27.9 s (84 s for three, 7.5 busy cores) and a GMRES iteration (a residual
+and two sweeps) 0.14 s: a ratio of 200. At 25 × 25, 0.11 s and 0.011 s: 10.
+The ratio is N B/(12 R) for N unknowns, B the sweeps' bandwidth and R the
+LU's flop rate, and `meq::inverseBandKrylovCap()` is ceil( N/170 ): 199 at
+65 × 65 and 29 at 25 × 25, where the excess over the measured ratio costs
+under 0.2 s. No served band reached the cap: on the first Solve's
+continuation and three warm Solves the most a band took was 6 steps and 34
+iterations (the first Solve's stage to λ = 1), at 25 and at 65, and 0
+refactorisations. Off the default, `MirrorBandKrylovIterations = 6` at 65 ×
+65 (`PROXY_WARM = 1`, one run, load about 15): the continuation's bands
+are unchanged (1, 3 and 6 steps, 1, 9 and 34 iterations, none over 6 a
+step), and warm Solve 1's band refactorises once, 3 steps, 10 iterations
+and one LU, 28.5 s against 12.7 to 13.4 s for its 21 iterations under the
+default (the barrier pair): a cap far under the ratio buys an LU where a
+few more iterations would have done.

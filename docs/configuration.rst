@@ -2461,8 +2461,11 @@ limiter; ``examples/limited-tokamak.toml`` and
    * - ``MirrorBandKrylovIterations``
      - ``0``
      - A box's only: GMRES's iterations a band Newton step takes before it
-       refactorises. ``0`` derives it from the band's size, about the
-       iterations one refactorisation costs; measure before setting it.
+       refactorises. ``0`` derives it from the band's size: the
+       iterations one refactorisation costs, which grows like the band's
+       unknowns, with a constant measured on one workstation. A machine
+       whose memory bandwidth is larger against its flop rate gains from
+       a larger value; measure before setting it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is

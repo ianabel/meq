@@ -1212,7 +1212,10 @@ namespace meq
 
 	std::size_t inverseBandKrylovCap( std::size_t unknowns )
 	{
-		return static_cast<std::size_t>( std::ceil( std::sqrt( static_cast<double>( unknowns ) ) ) );
+		// The refactorisation's cost over an iteration's, unknowns/170 on
+		// eight threads here (InverseBand.hpp, MEASUREMENTS.md M-668).
+		constexpr std::size_t unknownsAnIteration = 170;
+		return std::max<std::size_t>( 1, ( unknowns + unknownsAnIteration - 1 )/unknownsAnIteration );
 	}
 
 	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
