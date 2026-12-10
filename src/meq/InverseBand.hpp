@@ -300,6 +300,8 @@ namespace meq
 	inline constexpr std::size_t inverseBandStartNodes = 9;
 	inline constexpr std::size_t inverseBandMaxNodes = 65;
 
+	struct InverseBandSolution;
+
 	struct InverseBandOptions
 	{
 		/// Nodes in psi, and in sigma per domain, each at least 3. Derived
@@ -378,6 +380,25 @@ namespace meq
 		/// partial-pivoting LU, which is what single precision always takes.
 		/// A caller holding a tuned LAPACK hands it in here.
 		BandDenseSolverFactory denseSolver;
+
+		/**
+		 * NEWTON-KRYLOV ON ANOTHER STATE'S LU (MirrorBandNewtonKrylov, a
+		 * measurement mode, off by default). Given a solution at the same
+		 * axes whose factors were kept, each Newton step solves
+		 * J( X ) d = -r( X ) by GMRES, J v a forward difference of the
+		 * residual, right-preconditioned by that solution's LU, and nothing
+		 * is factored. The answer keeps the preconditioner's factors, which
+		 * are another state's: its solveJacobian() refuses
+		 * (InverseBandSolution::factorsAtAnswer). Double precision only.
+		 * @throws std::runtime_error where GMRES does not reach
+		 *         krylovTolerance of the residual in krylovMaxIterations, so
+		 *         that a caller falls back to the dense Newton.
+		 */
+		std::shared_ptr<InverseBandSolution const> krylovPreconditioner;
+		/// GMRES's iterations a Newton step, no restart. Derived: 40.
+		std::size_t krylovMaxIterations = 0;
+		/// GMRES's stop, relative to the step's residual. Derived: 1e-3.
+		double krylovTolerance = 0.0;
 
 		/// The threads the Newton's assembly and row scaling share its nodes
 		/// over, and a caller's dense solver is handed for its LU, which is
@@ -488,6 +509,17 @@ namespace meq
 		void solveJacobianTransposed( std::vector<double> &rhs ) const;
 		std::shared_ptr<BandDenseSolver const> lastFactors;
 		std::vector<double> lastRowScales;
+		/// False where lastFactors are another state's (Newton-Krylov,
+		/// InverseBandOptions::krylovPreconditioner): solveJacobian() and
+		/// its transpose then refuse, and applyKeptFactors() serves a
+		/// preconditioner.
+		bool factorsAtAnswer = true;
+		/// The kept factors applied, J_kept x = @a rhs in place, whatever
+		/// state they are at: a preconditioner's use.
+		void applyKeptFactors( std::vector<double> &rhs ) const;
+		/// Newton-Krylov's GMRES iterations over the solve; 0 on the dense
+		/// Newton.
+		std::size_t krylovIterations = 0;
 
 		/// X at ( psi, sigma ) by the collocation polynomial.
 		void at( double psi, double sigma, double &r, double &zOut ) const;

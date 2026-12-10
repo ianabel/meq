@@ -2269,6 +2269,13 @@ namespace meq
 		// answer is the same discrete solution to the band's step tolerance;
 		// only the steps to it differ.
 		bool mirrorBandWarmStart = false;
+		// MirrorBandNewtonKrylov: at fixed counts, a state's band is solved
+		// from the last band's nodes by Newton-Krylov on the last band's kept
+		// LU (meq::InverseBandOptions::krylovPreconditioner), factoring
+		// nothing, and falls back to the dense Newton from the rays where
+		// GMRES misses. A measurement mode, off by default: the band's
+		// tangent (solveJacobian()) is refused on it.
+		bool mirrorBandNewtonKrylov = false;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

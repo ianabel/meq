@@ -10939,12 +10939,17 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		double const bandStart = elapsedSince( started );
 		double const bandStartCpu = cpuNow();
 		std::shared_ptr<meq::Run::InverseBandResult const> solved;
-		if ( config->getOutput().mirrorBandWarmStart && psiNodes != 0 && sigmaNodes != 0 && lastBand
+		bool const krylov = config->getOutput().mirrorBandNewtonKrylov;
+		if ( ( config->getOutput().mirrorBandWarmStart || krylov ) && psiNodes != 0 && sigmaNodes != 0 && lastBand
 		     && !differs( lastBand->solution ) )
 		{
 			meq::Run::InverseBandRequest warm = request;
 			warm.startRadius = lastBand->solution.radius;
 			warm.startZ = lastBand->solution.z;
+			// Newton-Krylov on the last band's kept LU: nothing factored.
+			if ( krylov && lastBand->solution.lastFactors )
+				warm.options.krylovPreconditioner
+					= std::shared_ptr<meq::InverseBandSolution const>( lastBand, &lastBand->solution );
 			try
 			{
 				solved = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( warm ) );
@@ -10966,8 +10971,13 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		bandSolveCpuSeconds += cpuNow() - bandStartCpu;
 		// Kept only where it is started from: it holds its factors, the
 		// band's dense LU, beside the next state's.
-		if ( config->getOutput().mirrorBandWarmStart || std::getenv( "MEQ_PROBE_CHORD" ) )
+		if ( config->getOutput().mirrorBandWarmStart || krylov || std::getenv( "MEQ_PROBE_CHORD" ) )
 			lastBand = solvedBand;
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+			std::printf( "PROBE band served: %s, %zu Newton steps, %zu factorisations, %zu Krylov iterations, %.2f s\n",
+			             solvedBand->solution.factorsAtAnswer ? "dense" : "Newton-Krylov",
+			             solvedBand->solution.steps.size(), solvedBand->solution.timings.factorisations,
+			             solvedBand->solution.krylovIterations, solvedBand->solveSeconds );
 	}
 	double const readStart = elapsedSince( started );
 	double const readStartCpu = cpuNow();

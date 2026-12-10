@@ -558,6 +558,51 @@ BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 	BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
 }
 
+/*
+ * NEWTON-KRYLOV ON A NEIGHBOUR'S LU (InverseBandOptions::krylovPreconditioner,
+ * the driver's MirrorBandNewtonKrylov): the band of the moved data, solved
+ * from the neighbour's nodes by GMRES on its kept factors, is the dense
+ * Newton's answer to the step tolerance, with no factorisation; its
+ * factors are the neighbour's, so its tangent is refused; and a GMRES
+ * that misses its stop in its cap (here 1, off the derived 40) is refused
+ * for the caller's dense fall-back.
+ */
+BOOST_AUTO_TEST_CASE( newtonKrylovOnANeighboursFactorsMeetsTheDenseAnswer )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = moved( psiDependent( band ), 1.0e-2 );
+	auto const neighbour = std::make_shared<meq::InverseBandSolution const>( solvePsiDependent( band ) );
+	meq::InverseBandOptions const dense = tangentOptions();
+	meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, neighbour->radius,
+	                                                                  neighbour->z );
+	meq::InverseBandOptions krylov = dense;
+	krylov.krylovPreconditioner = neighbour;
+	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
+	double worst = 0.0, moved = 0.0;
+	for ( std::size_t m = 0; m < s.radius.size(); ++m )
+	{
+		worst = std::max( worst, std::hypot( s.radius[ m ] - reference.radius[ m ], s.z[ m ] - reference.z[ m ] ) );
+		moved = std::max( moved, std::hypot( neighbour->radius[ m ] - reference.radius[ m ],
+		                                     neighbour->z[ m ] - reference.z[ m ] ) );
+	}
+	double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
+	BOOST_TEST_MESSAGE( "Newton-Krylov: " << s.steps.size() << " Newton steps, " << s.krylovIterations
+	                    << " GMRES iterations, " << worst/s.extent << " of the extent from the dense answer ("
+	                    << reference.steps.size() << " steps), the start " << moved/s.extent << " from it" );
+	BOOST_TEST( moved > 1.0e3*tolerance*s.extent );
+	BOOST_TEST( worst <= tolerance*s.extent );
+	BOOST_TEST( s.timings.factorisations == 0u );
+	BOOST_TEST( s.krylovIterations > 0u );
+	BOOST_TEST( !s.factorsAtAnswer );
+	BOOST_TEST( reference.factorsAtAnswer );
+	std::vector<double> b( 2*s.radius.size(), 1.0 );
+	BOOST_CHECK_THROW( s.solveJacobian( b ), std::logic_error );
+	BOOST_CHECK_THROW( s.solveJacobianTransposed( b ), std::logic_error );
+	krylov.krylovMaxIterations = 1;
+	krylov.krylovTolerance = 1.0e-12;
+	BOOST_CHECK_THROW( meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z ), std::runtime_error );
+}
+
 /// < bar, E' d > = < E'^T bar, d >, to round-off.
 BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
 {
