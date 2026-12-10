@@ -52,6 +52,7 @@
 #include "meq/Run.hpp"
 
 #include "SessionCases.hpp"
+#include "SessionContract.hpp"
 
 namespace
 {
@@ -681,11 +682,6 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 
 namespace
 {
-	/// THE RESTART'S TANGENT AGAINST THE FIRST, off the reproducible mode:
-	/// relative to each slot's largest entry. PROVISIONAL (unmeasured): the
-	/// first build reports the measured difference and this is set from it.
-	double const restartTangentTolerance = 1.0e-12;
-
 	/// The lines of two families, to the bit: every node, the field, and
 	/// the volumes.
 	void sameLines( meq::MirrorGeometry const &a, meq::MirrorGeometry const &b )
@@ -715,12 +711,23 @@ namespace
  *      snapshot, since every band is then the dense Newton's from the rays.
  * The snapshot holds no LU, so the restart's tangent refactorises at the
  * answer. Under the reproducible mode every tangent does, and it is the
- * first time's to the bit; by default the first time's LU may be the dense
- * Newton's last iterate's, and PARDISO's sums follow its threads, so it is
- * the first time's to the reported relative difference only.
+ * first time's to the bit.
+ *
+ * BY DEFAULT the two tangents are two factorisations of one linearisation,
+ * PARDISO's sums following its threads: the session contract's case of two
+ * solves of the same tables (SessionContract.hpp), its bound C kappa eps
+ * with kappa the band's, the largest the contract measures, since the
+ * response's geometric slots are read through the band's map. It is
+ * applied to each slot relative to that slot's largest entry. It does not
+ * cover a first band whose kept LU is the dense Newton's last iterate's
+ * rather than the answer's (a Newton-Krylov band whose last step
+ * refactorised): that tangent differs from the answer's by the band's last
+ * step through the tangent's conditioning, which the contract does not
+ * bound. Where the bound fails, that is a finding, not a bound to raise.
  */
 BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 {
+	namespace contract = meq::test::session;
 	enum class Route { carried, carriedReproducible, rebuiltReproducible };
 	for ( Route const route : { Route::carried, Route::carriedReproducible, Route::rebuiltReproducible } )
 	{
@@ -790,7 +797,7 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 			}
 			BOOST_TEST_MESSAGE( "the restart's tangent against the first: " << worst << " relative" );
 			if ( !reproducibleMode )
-				BOOST_TEST( worst <= restartTangentTolerance );
+				BOOST_TEST( worst <= contract::noiseBound( contract::bandAmplification ) );
 		}
 	}
 }
