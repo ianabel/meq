@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A REPRODUCTION, NOT A TEST: gf1-jump's cold solve crawls and fails when its
 electron density table is moved by a small knot-alternating direction
-(MEASUREMENTS.md M-SL-CRAWL).
+(MEASUREMENTS.md M-672).
 
     crawl_repro.py run --amplitude 4e-3 [--arm cut|fixed] [--degree 3] [--plasma-size 0.1]
     crawl_repro.py rough --amplitude 4e-3

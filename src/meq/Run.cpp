@@ -1322,6 +1322,9 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
+	/// The last band any state solved, kept across resolves as a start
+	/// ([output] MirrorBandWarmStart): never served, only started from.
+	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
 	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
 	                                std::size_t lineNodes = 0 );
@@ -1376,6 +1379,15 @@ struct meq::Run::Impl
 	double checkCpuSeconds = 0.0;
 	double postSeconds = 0.0;
 	double postCpuSeconds = 0.0;
+	/// The output phase's mirror legs: the band's solve (inverseBand()), the
+	/// family read off it (bandFamily() less its band), and the family's
+	/// tangent (Run::mirrorFamilyTangent()).
+	double bandSolveSeconds = 0.0;
+	double bandSolveCpuSeconds = 0.0;
+	double bandReadSeconds = 0.0;
+	double bandReadCpuSeconds = 0.0;
+	double bandTangentSeconds = 0.0;
+	double bandTangentCpuSeconds = 0.0;
 	double driverPrepareSeconds = 0.0;
 	double driverPrepareCpuSeconds = 0.0;
 	double sweepOverheadSeconds = 0.0;
@@ -1595,7 +1607,9 @@ namespace
 			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.supportSeconds,
 			         &impl.supportCpuSeconds, &impl.buildSeconds, &impl.buildCpuSeconds,
 			         &impl.checkSeconds, &impl.checkCpuSeconds, &impl.postSeconds,
-			         &impl.postCpuSeconds, &impl.driverPrepareSeconds,
+			         &impl.postCpuSeconds, &impl.bandSolveSeconds, &impl.bandSolveCpuSeconds,
+			         &impl.bandReadSeconds, &impl.bandReadCpuSeconds, &impl.bandTangentSeconds,
+			         &impl.bandTangentCpuSeconds, &impl.driverPrepareSeconds,
 			         &impl.driverPrepareCpuSeconds, &impl.sweepOverheadSeconds,
 			         &impl.sweepOverheadCpuSeconds };
 		}
@@ -3315,6 +3329,9 @@ int meq::Run::Impl::configure()
 	/// output phase rather than the solve.
 	postSeconds = 0.0;
 	postCpuSeconds = 0.0;
+	bandSolveSeconds = bandSolveCpuSeconds = 0.0;
+	bandReadSeconds = bandReadCpuSeconds = 0.0;
+	bandTangentSeconds = bandTangentCpuSeconds = 0.0;
 	/*
 	 * THE TWO THAT NAME `outside solve()`'s UNNAMED REMAINDER.
 	 *
@@ -5322,7 +5339,13 @@ int meq::Run::Impl::setUp()
 			// The orders and R5's tolerance follow [accuracy] Target where
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
+			// PROBE: MEQ_PROBE_DOUBLY_CUT_DAMPS, the diagnostic that rejects a
+			// trial meeting a doubly cut element rather than stopping.
+			if ( std::getenv( "MEQ_PROBE_DOUBLY_CUT_DAMPS" ) )
+				cut.doublyCutStops = false;
 			fresh->setCutPlasmaEdge( cut );
+			fresh->setContentMomentRule( discretisation.contentMomentOrder, discretisation.contentMomentInterfaceOrder,
+			                             discretisation.contentMomentQuadtree );
 		}
 
 		if ( gammaHMarker )
@@ -9732,11 +9755,26 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	meq::Run::InverseBandResult const &band = *m.solvedBand;
 	if ( !band.problem )
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the band kept no problem" );
+	// A TANGENT ON A NEWTON-KRYLOV BAND REFACTORISES, ON DEMAND: its kept
+	// factors are another state's, and the tangent wants the answer's. One
+	// dense LU, here and nowhere else; the next state's band is then
+	// preconditioned by it.
+	if ( !band.solution.factorsAtAnswer )
+	{
+		meq::InverseBandOptions refactor = meq::fieldBandOptions( {} );
+		double const refactorStart = elapsedSince( m.started );
+		meq::refactorInverseBand( *band.problem, band.solution, refactor );
+		m.bandSolveSeconds += elapsedSince( m.started ) - refactorStart;
+	}
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( m.solver->continuousFlux() );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
+	double const tangentStart = elapsedSince( m.started );
+	double const tangentStartCpu = cpuNow();
 	m.familyTangent = std::make_shared<meq::InverseBandFamilyTangent const>( *band.problem, band.solution, family,
 	                                                                        band.ends, options, options.gradient );
+	m.bandTangentSeconds += elapsedSince( m.started ) - tangentStart;
+	m.bandTangentCpuSeconds += cpuNow() - tangentStartCpu;
 	m.familyTangentBand = m.solvedBand;
 	return *m.familyTangent;
 }
@@ -10720,6 +10758,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	auto const setup = std::chrono::steady_clock::now();
 	double const setupCpu = cpuNow();
 	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
+	out.rays = rays;
 	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
 	out.setupCpuSeconds = cpuNow() - setupCpu;
 
@@ -10735,10 +10774,69 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			requested.tailTolerance = accuracy.bandTail();
 		if ( requested.stepTolerance == 0.0 )
 			requested.stepTolerance = accuracy.bandStep();
+		if ( requested.deliveredShare == 0.0 )
+			requested.deliveredShare = accuracy.bandDelivered();
 		if ( requested.startNodes == 0 )
 			requested.startNodes = static_cast<std::size_t>( output.mirrorBandStartNodes );
 		if ( requested.maxNodes == 0 )
 			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
+	}
+	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 ) && request.startRadius.empty() )
+	{
+		/*
+		 * WHAT THE LINES DELIVER, ON EVERY RUNG: the family at the lines asked
+		 * for, read off the rung's answer as bandFamily() reads it off the
+		 * last, V measured from zero (an offset common to every line, which a
+		 * difference does not see). Each slot a group across the lines, each
+		 * node array a group across the lines' nodes.
+		 */
+		ensurePostProcessed();
+		meq::BandFamilyOptions family = familyOptions( request.deliveredLabels, request.deliveredNodes,
+		                                               continuousPoloidal( solver->continuousFlux() ) );
+		// AT A NODE COUNT EVERY RUNG SHARES: a count left to the family is
+		// derived from each rung's sigma count, so the lines' node arrays
+		// would change size between rungs; they are read at the count the
+		// cap's rung would derive (two domains' nodes less the shared one).
+		if ( family.nodes == 0 )
+			family.nodes = 2*( requested.maxNodes != 0 ? requested.maxNodes : meq::inverseBandMaxNodes ) - 1;
+		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
+		double const axialEdge = config->getSource().axialEdge;
+		meq::BandEnds const ends = out.ends;
+		requested.delivered = [ family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
+			meq::InverseBandSolution const &solution )
+		{
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, psiInner, psiBoundary, bandEdge,
+			                                                          axialEdge, 0.0, ends, family );
+			std::vector<std::vector<double>> groups;
+			auto scalar = [ & ]( double meq::MirrorFieldLine::*member )
+			{
+				std::vector<double> group;
+				for ( meq::MirrorFieldLine const &line : lines.lines )
+					group.push_back( line.*member );
+				groups.push_back( std::move( group ) );
+			};
+			auto nodes = [ & ]( std::vector<double> meq::MirrorFieldLine::*member )
+			{
+				std::vector<double> group;
+				for ( meq::MirrorFieldLine const &line : lines.lines )
+					group.insert( group.end(), ( line.*member ).begin(), ( line.*member ).end() );
+				groups.push_back( std::move( group ) );
+			};
+			for ( double meq::MirrorFieldLine::*member :
+			      { &meq::MirrorFieldLine::rMidplane, &meq::MirrorFieldLine::rMidplanePrime,
+			        &meq::MirrorFieldLine::vPrime, &meq::MirrorFieldLine::vPrimePrime, &meq::MirrorFieldLine::length,
+			        &meq::MirrorFieldLine::lengthLower, &meq::MirrorFieldLine::lengthUpper,
+			        &meq::MirrorFieldLine::lengthLowerPrime, &meq::MirrorFieldLine::lengthUpperPrime,
+			        &meq::MirrorFieldLine::bMidplane, &meq::MirrorFieldLine::bThroatLower,
+			        &meq::MirrorFieldLine::bThroatUpper } )
+				scalar( member );
+			for ( std::vector<double> meq::MirrorFieldLine::*member :
+			      { &meq::MirrorFieldLine::radius, &meq::MirrorFieldLine::z, &meq::MirrorFieldLine::field,
+			        &meq::MirrorFieldLine::dRdV, &meq::MirrorFieldLine::radiusPrime, &meq::MirrorFieldLine::zPrime,
+			        &meq::MirrorFieldLine::fieldPrime } )
+				nodes( member );
+			return groups;
+		};
 	}
 	meq::InverseBandOptions const options = meq::fieldBandOptions( requested );
 
@@ -10764,6 +10862,53 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	}
 	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
 	                   - out.warmSeconds;
+	/*
+	 * THE DELIVERED STOP UNMET: the ladder's cap (MirrorBandMaxNodes) ended
+	 * a direction whose delivered quantities still moved by more than the
+	 * target's share. The band stands at the cap; the run says what it
+	 * misses and where.
+	 */
+	if ( out.solution.unmetDeliveredChange > 0.0 )
+	{
+		static char const *const groups[] = { "R_mid", "dR_mid/dpsi", "V'", "dV'/dpsi", "L", "L_lower", "L_upper",
+		                                      "dL_lower/dpsi", "dL_upper/dpsi", "B_mid", "B_throat_lower",
+		                                      "B_throat_upper", "R", "z", "B", "dR/dV", "dR/dpsi", "dz/dpsi",
+		                                      "dB/dpsi" };
+		std::size_t const g = out.solution.unmetGroup;
+		std::size_t const lines = !request.deliveredLabels.empty()
+		                          ? request.deliveredLabels.size()
+		                          : static_cast<std::size_t>( config->getOutput().mirrorLineCount );
+		// A node array holds each line's nodes in turn.
+		std::size_t const perLine = lines != 0 ? std::max<std::size_t>( 1, out.solution.unmetGroupSize/lines ) : 1;
+		std::size_t const line = out.solution.unmetEntry/perLine;
+		char where[ 96 ];
+		if ( line < request.deliveredLabels.size() )
+			std::snprintf( where, sizeof where, "line %zu (psi_N = %.4g)", line, request.deliveredLabels[ line ] );
+		else
+			std::snprintf( where, sizeof where, "line %zu", line );
+		std::fflush( stdout );
+		std::fprintf( stderr,
+			"MEQ: warning: the band's counts reached their cap (MirrorBandMaxNodes, %zu psi by %zu sigma nodes)\n"
+			"     with what the lines deliver still moving: %s at %s changed by %.3e of\n"
+			"     its largest on the last rung, against the target's share %.3e (BandDeliveredShare\n"
+			"     of [accuracy] Target). The band stands at the cap; raise MirrorBandMaxNodes to go on.\n",
+			out.solution.psiAxis.size(), out.solution.sigmaAxis.size()/( out.solution.sigmaAxis.interfaces.size() + 1 ),
+			g < std::size( groups ) ? groups[ g ] : "a delivered quantity", where, out.solution.unmetDeliveredChange,
+			out.solution.deliveredTolerance );
+	}
+	if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the band's cost, by phase
+	{
+		meq::InverseBandTimings const &t = out.solution.timings;
+		std::printf( "PROBE band solve (%s): %zu x %zu, warm %.2f s + solve %.2f s; residual %.2f flux %.2f source %.2f "
+		             "assembly %.2f equilibration %.2f factor %.2f triangular %.2f folds %.2f warmStart %.2f; %zu "
+		             "factorisations, %zu unknowns, %zu rungs, %zu steps\n",
+		             !request.startRadius.empty() ? "given start"
+		             : ( options.psiNodes == 0 || options.sigmaNodes == 0 ) ? "ladder" : "fixed counts, rays",
+		             out.solution.psiAxis.size(), out.solution.sigmaAxis.size(), out.warmSeconds, out.solveSeconds,
+		             t.residual, t.flux, t.source, t.assembly, t.equilibration, t.factor, t.triangular, t.folds,
+		             t.warmStart, t.factorisations, t.unknowns, out.solution.rungs.size(), out.solution.steps.size() );
+		std::fflush( stdout );
+	}
 	out.problem = std::make_shared<meq::InverseBandProblem const>( problem );
 
 	// The inner label's own line, where V is measured from: psi~'s contour
@@ -10786,6 +10931,231 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		out.normalGap[ m ] = out.fluxGap[ m ]/std::hypot( dR[ m ], dZ[ m ] );
 	}
 	return out;
+}
+
+namespace
+{
+	/*
+	 * PROBE (MEQ_PROBE_CHORD): the band's Newton against two cheaper solves of
+	 * the same frozen-count problem, each from the last state's band and its
+	 * kept LU (InverseBandSolution::solveJacobian()), measured and printed,
+	 * the band served untouched.
+	 *   chord: X <- X - J_last^-1 r( X ), no factorisation, until a step is
+	 *     at most @a tolerance of the extent;
+	 *   Newton-Krylov: each Newton step's J( X ) d = -r( X ) by GMRES( 40 ),
+	 *     J v a forward difference of the residual, right-preconditioned by
+	 *     J_last^-1, to 1e-3 of the residual, until a step meets @a tolerance.
+	 * Each prints its iterations, residual evaluations, LU solves, seconds,
+	 * and its answer's largest distance from the dense Newton's.
+	 */
+	void probeBandChord( meq::Run::InverseBandResult const &last, meq::Run::InverseBandResult const &now,
+	                     double tolerance )
+	{
+		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() )
+			return;
+		meq::InverseBandProblem const &problem = *now.problem;
+		meq::InverseBandSolution const &before = last.solution, &dense = now.solution;
+		std::size_t const n = dense.radius.size();
+		double const extent = dense.extent;
+		auto residualAt = [ & ]( std::vector<double> const &r, std::vector<double> const &z, std::vector<double> &out )
+		{
+			meq::inverseBandResidual( problem, dense.psiAxis, dense.sigmaAxis, r, z, out );
+		};
+		auto distance = [ & ]( std::vector<double> const &r, std::vector<double> const &z )
+		{
+			double worst = 0.0;
+			for ( std::size_t m = 0; m < n; ++m )
+				worst = std::max( { worst, std::abs( r[ m ] - dense.radius[ m ] ), std::abs( z[ m ] - dense.z[ m ] ) } );
+			return worst/extent;
+		};
+		auto norm = []( std::vector<double> const &v )
+		{
+			double sum = 0.0;
+			for ( double x : v )
+				sum += x*x;
+			return std::sqrt( sum );
+		};
+		auto maxAbs = []( std::vector<double> const &v )
+		{
+			double worst = 0.0;
+			for ( double x : v )
+				worst = std::max( worst, std::abs( x ) );
+			return worst;
+		};
+		auto chord = [ & ]( char const *from, std::vector<double> r, std::vector<double> z )
+		{
+			auto const start = std::chrono::steady_clock::now();
+			std::vector<double> res;
+			std::string steps;
+			int it = 0;
+			bool met = false;
+			double lastStep = std::numeric_limits<double>::infinity();
+			for ( ; it < 80 && !met; ++it )
+			{
+				residualAt( r, z, res );
+				for ( double &x : res )
+					x = -x;
+				before.applyKeptFactors( res );
+				double const step = maxAbs( res )/extent;
+				for ( std::size_t m = 0; m < n; ++m )
+				{
+					r[ m ] += res[ m ];
+					z[ m ] += res[ n + m ];
+				}
+				char one[ 16 ];
+				std::snprintf( one, sizeof one, " %.1e", step );
+				steps += one;
+				met = step <= tolerance;
+				if ( !std::isfinite( step ) || ( it > 4 && step > lastStep ) )
+					break;
+				lastStep = step;
+			}
+			std::printf( "PROBE chord from %s: %s in %d iterations (%d residuals, %d LU solves, 0 factorisations), "
+			             "%.2f s; from the dense Newton %.2e of the extent; steps%s\n", from, met ? "met" : "NOT met", it,
+			             it, it, std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count(),
+			             distance( r, z ), steps.c_str() );
+		};
+		chord( "the last band", before.radius, before.z );
+		// The rays' start: psi_h's contours, whose inverse residual is the
+		// forward solve's error.
+		{
+			std::vector<double> r, z, res;
+			auto const start = std::chrono::steady_clock::now();
+			meq::inverseBandWarmStart( problem, dense.psiAxis, dense.sigmaAxis, now.rays, r, z );
+			double const raySeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			residualAt( r, z, res );
+			double scaled = 0.0;
+			for ( std::size_t i = 0; i < res.size() && i < before.lastRowScales.size(); ++i )
+				scaled = std::max( scaled, std::abs( res[ i ]/before.lastRowScales[ i ] ) );
+			std::printf( "PROBE rays start: %.2f s; residual %.2e (rows scaled as the last band's); from the dense "
+			             "Newton %.2e of the extent, the last band %.2e; the served solve's first residual %.2e and "
+			             "step %.2e\n", raySeconds, scaled,
+			             distance( r, z ),
+			             [ & ]
+			             {
+				             double worst = 0.0;
+				             for ( std::size_t m = 0; m < n; ++m )
+					             worst = std::max( { worst, std::abs( before.radius[ m ] - dense.radius[ m ] ),
+					                                 std::abs( before.z[ m ] - dense.z[ m ] ) } );
+				             return worst/extent;
+			             }(),
+			             dense.steps.empty() ? 0.0 : dense.steps.front().residual,
+			             dense.steps.empty() ? 0.0 : dense.steps.front().step );
+			chord( "the rays", std::move( r ), std::move( z ) );
+		}
+		{
+			auto const start = std::chrono::steady_clock::now();
+			std::vector<double> r = before.radius, z = before.z, res, plus;
+			int newton = 0, krylov = 0, residuals = 0, solves = 0;
+			std::string per;
+			bool met = false;
+			for ( ; newton < 12 && !met; ++newton )
+			{
+				residualAt( r, z, res );
+				++residuals;
+				std::vector<double> b( res.size() );
+				for ( std::size_t i = 0; i < b.size(); ++i )
+					b[ i ] = -res[ i ];
+				double const beta = norm( b );
+				// GMRES( 40 ) on J M y = b, M = J_last^-1, d = M y.
+				std::size_t const m = 40;
+				std::vector<std::vector<double>> v( 1, b );
+				for ( double &x : v[ 0 ] )
+					x /= beta;
+				std::vector<std::vector<double>> h( m + 1, std::vector<double>( m, 0.0 ) );
+				std::vector<double> cs( m ), sn( m ), g( m + 1, 0.0 );
+				g[ 0 ] = beta;
+				std::size_t k = 0;
+				auto apply = [ & ]( std::vector<double> x )
+				{
+					before.applyKeptFactors( x );
+					++solves;
+					double const size = norm( x );
+					double const eps = 1e-7*std::max( 1.0, extent )/std::max( size, 1e-300 );
+					std::vector<double> rp( r ), zp( z );
+					for ( std::size_t i = 0; i < n; ++i )
+					{
+						rp[ i ] += eps*x[ i ];
+						zp[ i ] += eps*x[ n + i ];
+					}
+					residualAt( rp, zp, plus );
+					++residuals;
+					for ( std::size_t i = 0; i < plus.size(); ++i )
+						plus[ i ] = ( plus[ i ] - res[ i ] )/eps;
+					return plus;
+				};
+				for ( ; k < m; ++k )
+				{
+					std::vector<double> w = apply( v[ k ] );
+					++krylov;
+					for ( std::size_t j = 0; j <= k; ++j )
+					{
+						double dot = 0.0;
+						for ( std::size_t i = 0; i < w.size(); ++i )
+							dot += w[ i ]*v[ j ][ i ];
+						h[ j ][ k ] = dot;
+						for ( std::size_t i = 0; i < w.size(); ++i )
+							w[ i ] -= dot*v[ j ][ i ];
+					}
+					double const wn = norm( w );
+					h[ k + 1 ][ k ] = wn;
+					for ( std::size_t j = 0; j < k; ++j )
+					{
+						double const t = cs[ j ]*h[ j ][ k ] + sn[ j ]*h[ j + 1 ][ k ];
+						h[ j + 1 ][ k ] = -sn[ j ]*h[ j ][ k ] + cs[ j ]*h[ j + 1 ][ k ];
+						h[ j ][ k ] = t;
+					}
+					double const d = std::hypot( h[ k ][ k ], h[ k + 1 ][ k ] );
+					cs[ k ] = h[ k ][ k ]/d;
+					sn[ k ] = h[ k + 1 ][ k ]/d;
+					h[ k ][ k ] = d;
+					h[ k + 1 ][ k ] = 0.0;
+					g[ k + 1 ] = -sn[ k ]*g[ k ];
+					g[ k ] = cs[ k ]*g[ k ];
+					if ( std::abs( g[ k + 1 ] ) <= 1e-3*beta || !( wn > 0.0 ) )
+					{
+						++k;
+						break;
+					}
+					for ( double &x : w )
+						x /= wn;
+					v.push_back( std::move( w ) );
+				}
+				std::vector<double> y( k, 0.0 );
+				for ( std::size_t i = k; i-- > 0; )
+				{
+					double sum = g[ i ];
+					for ( std::size_t j = i + 1; j < k; ++j )
+						sum -= h[ i ][ j ]*y[ j ];
+					y[ i ] = sum/h[ i ][ i ];
+				}
+				std::vector<double> dvec( b.size(), 0.0 );
+				for ( std::size_t j = 0; j < k; ++j )
+					for ( std::size_t i = 0; i < dvec.size(); ++i )
+						dvec[ i ] += y[ j ]*v[ j ][ i ];
+				before.applyKeptFactors( dvec );
+				++solves;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					r[ i ] += dvec[ i ];
+					z[ i ] += dvec[ n + i ];
+				}
+				double const step = maxAbs( dvec )/extent;
+				char one[ 40 ];
+				std::snprintf( one, sizeof one, " %zu its step %.1e;", k, step );
+				per += one;
+				met = step <= tolerance;
+			}
+			std::printf( "PROBE newton-krylov: %s in %d Newton steps, %d Krylov iterations (%d residuals, %d LU solves, 0 "
+			             "factorisations), %.2f s; from the dense Newton %.2e of the extent;%s\n", met ? "met" : "NOT met",
+			             newton, krylov, residuals, solves,
+			             std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count(),
+			             distance( r, z ), per.c_str() );
+		}
+		std::printf( "PROBE dense band: %zu Newton steps, %zu factorisations, factor %.2f s, solve %.2f s in all\n",
+		             dense.steps.size(), dense.timings.factorisations, dense.timings.factor, now.solveSeconds );
+		std::fflush( stdout );
+	}
 }
 
 /*
@@ -10813,8 +11183,75 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		request.options.psiNodes = psiNodes;
 		request.options.sigmaNodes = sigmaNodes;
 		request.options.sigmaDomains = sigmaDomains;
-		solvedBand = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		request.deliver = true;
+		request.deliveredLabels = labels;
+		request.deliveredNodes = lineNodes;
+		// THE LAST STATE'S BAND AS THE START, at frozen counts that are its
+		// own: a neighbouring state's band is a closer start than the rays,
+		// and Newton ends on the same discrete solution to its step tolerance.
+		// A start Newton cannot leave (a fold, the iterations out) is the
+		// last state's and not this one's: the rays are tried after it.
+		double const bandStart = elapsedSince( started );
+		double const bandStartCpu = cpuNow();
+		std::shared_ptr<meq::Run::InverseBandResult const> solved;
+		bool const krylov = config->getOutput().mirrorBandNewtonKrylov;
+		if ( ( config->getOutput().mirrorBandWarmStart || krylov ) && psiNodes != 0 && sigmaNodes != 0 && lastBand
+		     && !differs( lastBand->solution ) )
+		{
+			meq::Run::InverseBandRequest warm = request;
+			warm.startRadius = lastBand->solution.radius;
+			warm.startZ = lastBand->solution.z;
+			// Newton-Krylov on the last band's kept LU: nothing factored.
+			if ( krylov && lastBand->solution.lastFactors )
+			{
+				warm.options.krylovPreconditioner
+					= std::shared_ptr<meq::InverseBandSolution const>( lastBand, &lastBand->solution );
+				warm.options.krylovMaxIterations =
+					static_cast<std::size_t>( config->getOutput().mirrorBandKrylovIterations );
+			}
+			try
+			{
+				solved = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( warm ) );
+			}
+			catch ( std::runtime_error const &failure )
+			{
+				if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+					std::printf( "PROBE band warm start refused: %s\n", failure.what() );
+			}
+		}
+		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		if ( std::getenv( "MEQ_PROBE_CHORD" ) && lastBand && !differs( lastBand->solution ) ) // PROBE
+		{
+			meq::AccuracyConfig const &accuracy = config->getAccuracy();
+			probeBandChord( *lastBand, *solvedBand,
+			                accuracy.bandStep() > 0.0 ? accuracy.bandStep() : meq::bandStepToleranceFor( accuracy.target ) );
+		}
+		bandSolveSeconds += elapsedSince( started ) - bandStart;
+		bandSolveCpuSeconds += cpuNow() - bandStartCpu;
+		// Kept only where it is started from: it holds its factors, the
+		// band's dense LU, beside the next state's.
+		if ( config->getOutput().mirrorBandWarmStart || krylov || std::getenv( "MEQ_PROBE_CHORD" ) )
+			lastBand = solvedBand;
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+			std::printf( "PROBE band served: %s, %zu Newton steps, %zu factorisations (%zu refactorisations), %zu Krylov "
+			             "iterations, %.2f s\n",
+			             solvedBand->solution.factorsAtAnswer ? "dense" : "Newton-Krylov",
+			             solvedBand->solution.steps.size(), solvedBand->solution.timings.factorisations,
+			             solvedBand->solution.krylovRefactorisations, solvedBand->solution.krylovIterations,
+			             solvedBand->solveSeconds );
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the band solve's legs, wall (busy cores)
+		{
+			meq::InverseBandTimings const &t = solvedBand->solution.timings;
+			auto busy = []( double cpu, double wall ) { return wall > 0.0 ? cpu/wall : 0.0; };
+			std::printf( "PROBE band legs: residual %.2f s (%.1f), assembly %.2f (%.1f), factor %.2f (%.1f), "
+			             "triangular %.2f (%.1f), GMRES own %.2f (%.1f), folds %.2f\n",
+			             t.residual, busy( t.residualCpu, t.residual ), t.assembly, busy( t.assemblyCpu, t.assembly ),
+			             t.factor, busy( t.factorCpu, t.factor ), t.triangular, busy( t.triangularCpu, t.triangular ),
+			             t.krylov, busy( t.krylovCpu, t.krylov ), t.folds );
+		}
 	}
+	double const readStart = elapsedSince( started );
+	double const readStartCpu = cpuNow();
 	meq::Run::InverseBandResult const &band = *solvedBand;
 	ensurePostProcessed();
 	meq::BandFamilyOptions const options = familyOptions( labels, lineNodes,
@@ -10834,6 +11271,8 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			line.fitDistance = std::max( line.fitDistance, gap/std::hypot( dR[ j ], dZ[ j ] ) );
 		}
 	}
+	bandReadSeconds += elapsedSince( started ) - readStart;
+	bandReadCpuSeconds += cpuNow() - readStartCpu;
 	return family;
 }
 
@@ -11075,6 +11514,30 @@ meq::MirrorGeometry meq::Run::extractedMirrorGeometry()
 	if ( !impl->config->getSource().supportIsBox() )
 		throw std::logic_error( "meq::Run::extractedMirrorGeometry(): the open field lines are a box mirror's" );
 	return impl->extractedMirror();
+}
+
+meq::Run::ContentMomentReading meq::Run::contentMomentsOn( std::optional<ContentMomentRule> const &rule )
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::contentMomentsOn(): there is no solved state" );
+	meq::GradShafranovSolver const &solver = *impl->solver;
+	if ( solver.contentSource() == nullptr )
+		throw std::logic_error( "meq::Run::contentMomentsOn(): the run has no content source" );
+	std::optional<meq::GradShafranovSolver::MomentRule> given;
+	if ( rule )
+	{
+		given.emplace();
+		given->order = rule->order;
+		given->interfaceOrder = rule->interfaceOrder;
+		given->bisect = !rule->quadtree;
+		given->strips = rule->quadtree ? 0 : 1;
+	}
+	std::vector<meq::GradShafranovSolver::PlasmaPoint> points;
+	solver.momentPoints( solver.state(), points, nullptr, given ? &*given : nullptr );
+	ContentMomentReading out;
+	out.points = points.size();
+	out.moments = solver.contentMomentsOn( points, false );
+	return out;
 }
 
 int meq::Run::Impl::write()
@@ -12676,6 +13139,12 @@ int meq::Run::Impl::write()
 		// enriched order per element -- the price of reporting psi* rather than
 		// psi_h, and it does not move with the output grid.
 		leg( "  of which postProcess", postSeconds, postCpuSeconds, 1 );
+		if ( bandSolveSeconds > 0.0 || bandReadSeconds > 0.0 || bandTangentSeconds > 0.0 )
+		{
+			leg( "  of which band solve", bandSolveSeconds, bandSolveCpuSeconds, 1 );
+			leg( "  of which band read", bandReadSeconds, bandReadCpuSeconds, 1 );
+			leg( "  of which band tangent", bandTangentSeconds, bandTangentCpuSeconds, 1 );
+		}
 
 		std::printf( "MEQ: the solve phase by leg, over %ld solve%s\n",
 		             p.solves, p.solves == 1 ? "" : "s" );
@@ -12714,10 +13183,11 @@ int meq::Run::Impl::write()
 		     p.currentCalls );
 		leg( "border assembly", p.borderAssemblySeconds,
 		     p.borderAssemblyCpuSeconds, p.borderAssemblyCalls );
-		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation
-		// and its elimination beside the legs above, in no leg of them and
-		// so inside "other (remainder)", and the moments each residual
-		// refreshes, inside "residual".
+		// ROUTE A's CONTENT ROWS (the last solve's): the step's preparation,
+		// the content refreshes (the moments at each iterate) and the
+		// elimination, beside the legs above and in no leg of them, so all
+		// three inside "other (remainder)" (M-660: 95.96 s of remainder
+		// against 43.73 + 50.90 + 0.95 s).
 		if ( solver->contentSource() != nullptr )
 		{
 			meq::GradShafranovSolver::ContentState const &c = solver->contentState();

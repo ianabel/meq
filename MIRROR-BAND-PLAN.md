@@ -95,8 +95,8 @@ both builds; run here in double, the single tree not built for MB-0):
 * The fixtures whose profiles fall to a millionth of their peak at the
   labels (the three-species GF1) are cut to `ψ_N ∈ [0.08, 0.92]` and
   stretched to the whole band wherever a test hands MEQ a content or a band
-  table (`SessionCases.hpp`'s `gf1EdgeCut`, `test_manta_adapter.py`'s
-  `EDGE_CUT`): a transport code hands over nonzero boundary values, and a
+  table (`SessionCases.hpp`'s `gf1EdgeCut`): a transport code hands over
+  nonzero boundary values, and a
   taper to 1e-7 is not positive once projected on 16 cells (deuterium's
   content −1.0e13 per unit `ψ_N` at the outer label, refused by name).
 * `test_session.py` read the content asked for by LINEAR interpolation
@@ -116,7 +116,7 @@ is not yet attributed. `PythonSession` asserts it last, at the bound it
 held on the old band. On the same line `PythonResponse`'s `T_e` direction
 reads `V′` against Richardson at 1.13e-6 of its scale in one take and
 3.96e-7 in another, against the 5e-7 target: a knife edge. And MaNTA's first GF1 solve
-(`PythonMantaAdapter`, `test_manta_s_first_gf1_solve_continues_from_the_tables`)
+(`PythonMantaAdapterGF1`, `test_manta_s_first_gf1_solve_continues_from_the_tables`)
 stops at `λ = 0.67` of its continuation: its fixture is MaNTA's initial
 state on the OLD band, read on the whole one as another state; MaNTA's
 whole-band state replaces it, and whether the stall is a fold or a Newton

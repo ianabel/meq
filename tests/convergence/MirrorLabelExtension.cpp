@@ -11,14 +11,14 @@
 // C^1 across them, so F, which carries their slopes, no longer jumps there
 // (it is C^0), and the field at the inner label converges at the
 // design min( k + 1, l + 1 ) = 2 once h is under half the extension's width
-// there (55 mm at the midplane; MEASUREMENTS.md M-SL-0, M-SL-1).
+// there (55 mm at the midplane; MEASUREMENTS.md M-669, M-670).
 //
 // THE MEASURE needs no reference: the four rungs' B at fixed points in a
 // strip of the finest rung's Psi, the three successive differences' largest
 // against the strip's largest |B|, and their two ratios, 4 at rate 2, BOTH
 // asserted: a steady rate. One ratio does not separate the extension from
 // the jump on these rungs: on the cut rule without the extension the inner
-// label's ratios are 2.0 and then 7.4 (MEASUREMENTS.md M-SL-1). The points
+// label's ratios are 2.0 and then 7.4 (MEASUREMENTS.md M-670). The points
 // are a fixed (R, z) lattice, |z| <= 1 to keep the throat's own cut out.
 //
 // WHAT IT DOES NOT COVER. The outer label's extension is 6.5 mm at the
@@ -27,7 +27,7 @@
 // The ratios are read on the fixed rule at 2k + 4, the one the extension
 // runs on (QuadratureExtraOrder's default; SL-2 is not built), and its
 // quadrature across the extension's kinks is of
-// the discretisation's size on these rungs (M-SL-1): they are the rule's and
+// the discretisation's size on these rungs (M-670): they are the rule's and
 // the discretisation's together. Two ratios do not show the asymptotic rate.
 
 #define BOOST_TEST_MODULE MirrorLabelExtension
@@ -434,7 +434,7 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
  * stalls near 4e-7 of its first residual, the jump with no edge term in its
  * Jacobian, and on the cut rule the ratios are 2.0 and then 7.4, F's jump
  * holding B to O(h) at the label on the coarser pair (MEASUREMENTS.md
- * M-SL-1).
+ * M-670).
  */
 BOOST_AUTO_TEST_CASE( theInnerLabelWithoutTheExtensionOnTheFixedRule, *boost::unit_test::disabled() )
 {

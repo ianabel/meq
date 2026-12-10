@@ -148,7 +148,7 @@ with `s₀` the first root of `A − f` on `s > 0`.
   then ½; on `gf1-jump` and both shipped mirrors (one set of coils and
   labels, room 0.0932) the gap spans 2.2 cells at PlasmaSize 0.1, 4.8 at
   0.05, 6.5 at 0.035, 10.0 at 0.025 and 11.1 at 0.02 along the midplane,
-  so ⅓ (→ **[M-SL-WIDTH](MEASUREMENTS.md#m-sl-width)**). `1 − f` is the
+  so ⅓ (→ **[M-671](MEASUREMENTS.md#m-671)**). `1 − f` is the
   share by which the plasma may shrink the room (`gf1-jump`'s answer by
   23%) before a flat density's inner zero passes the axis. *Not taken:* a
   width of one or two cells would make the model change with `h` and
@@ -356,7 +356,7 @@ the support (`Run`, `layMidplaneGauge()`).
   a box's default cut rule, says so, and refuses a `CutRule = true` the
   file writes; where it acts at neither label the cut rule runs as today.
   The fixed rule's order is `2k + [source.extension]
-  QuadratureExtraOrder`, 4 by default and not yet derived: M-SL-1 measured
+  QuadratureExtraOrder`, 4 by default and not yet derived: M-670 measured
   the rule's share at `2k + 4` as of the discretisation's size on its rungs,
   and the measurement that derives the least order meeting `[accuracy]
   Target` per `k`, at most 25 on MFEM's positive triangle rules, is next.
@@ -404,7 +404,7 @@ the support (`Run`, `layMidplaneGauge()`).
   choice.** The extension carries current where today F is zero, between
   the labels and the zeros: on `gf1-jump` about 2% of the particles sit
   beyond the labels and `ψ` inside moves by 1.4e-3 of the span
-  (→ **[M-SL-0](MEASUREMENTS.md#m-sl-0)**). The plain jump stays available
+  (→ **[M-669](MEASUREMENTS.md#m-669)**). The plain jump stays available
   with the key off; `docs/rotation.rst` states the trade-off.
 * **The tokamak path**: unchanged; refused by name beside it.
 * **The device path**: the rotating source has no device form
@@ -414,8 +414,8 @@ the support (`Run`, `layMidplaneGauge()`).
 
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
-| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-SL-0), branch `feature/smooth-label-extension` |
-| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-SL-1) |
+| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-669), branch `feature/smooth-label-extension` |
+| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-670) |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros — **not built** (the user's decision; §4, *The cut rule*): the fixed rule where the extension acts, its order `QuadratureExtraOrder` | the three cases of the rule taken (acts and absent: fixed; written true: refused; acts at neither: the cut rule), `RunSession`; the order's derivation per `k` from the rule's share at `2k + 4` to `2k + 16` (next) | not built; the fixed rule and its key built, untested until the merge gate clears |
 | SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | in progress: tables handed in (a front end's, a session's) are extended and decided afresh at each resolve; the wrappers' table weights built (unit-tested against differences, LabelOrder 1 and 2; 3 refused), and `stateResponse()` on `gf1-jump` with the electrons' density handed in matches four resolves differenced to 3.3e-7 of its scale (`MirrorLabelExtension`). Route A built: `ContentDrivenMirror`'s step pieces meet their difference ladders with the extension on, under a fixed and a following `τ` (red with the extension's columns replaced by the table's); a content session beside the extension resolves warm (`RunSession`); `meq.manta`'s `[MEQEquilibrium] Extension` table, off unless given |
 | SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |
@@ -433,8 +433,7 @@ is `k = 4`** (`table --reference-degree 4`, the default): the cut rule's
 reference bounds the finest rung's error only to its own, so that rung's
 rate against it is a lower bound where the two errors are alike; the
 successive differences, which need no reference, carry the rates.
-→ **[M-SL-0](MEASUREMENTS.md#m-sl-0)** (an anchor numbered at merge: M-660
-is `main`'s).
+→ **[M-669](MEASUREMENTS.md#m-669)**.
 
 What it shows:
 

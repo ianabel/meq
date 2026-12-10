@@ -444,6 +444,16 @@ namespace
 	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) PARDISO's
 	 * own N stands: its sums are the same at any count of threads. A build
 	 * whose MKL layer is sequential (no MEQ_MKL_THREADED) has nothing to set.
+	 *
+	 * ONE HANDLE, ONE COUNT (MEASUREMENTS.md M-662). A PARDISO handle must not
+	 * be factorised at a count of threads other than its analysis's. A
+	 * session analysed at OpenMP 8 and resolved at 1 on its retained analysis
+	 * (setTraceAnalysisRetained()) took a first iterate of NaN, and
+	 * destroying that solver corrupted the heap inside PARDISO's release,
+	 * with the reproducible mode or without it. Held at one count
+	 * (TraceSolverThreads = 8) the same sequence converges. So a factorisation
+	 * at a count other than its analysis's analyses afresh, and every back-solve
+	 * runs at its factorisation's count.
 	 */
 	[[maybe_unused]] int traceThreadCount( int setting )
 	{
@@ -464,14 +474,23 @@ namespace
 			void SetOperator( // NOLINT(readability-identifier-naming)
 				mfem::Operator const &op ) override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, 0 );
+				// An analysis at another count is not this factorisation's: its
+				// pattern dropped, so the call below releases it and analyses
+				// afresh. Without reuse every call analyses already.
+				if ( factoredAt != 0 && lastThreads != factoredAt && GetReuseSymbolic() )
+				{
+					SetReuseSymbolic( false );
+					SetReuseSymbolic( true );
+				}
 				mfem::PardisoSolver::SetOperator( op );
+				factoredAt = lastThreads;
 			}
 
 			void Mult( mfem::Vector const &b, // NOLINT(readability-identifier-naming)
 			           mfem::Vector &x ) const override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, factoredAt );
 				mfem::PardisoSolver::Mult( b, x );
 			}
 
@@ -479,7 +498,7 @@ namespace
 				mfem::Array<mfem::Vector const *> const &b,
 				mfem::Array<mfem::Vector *> &x ) const override
 			{
-				Scope const scope( *this );
+				Scope const scope( *this, factoredAt );
 				mfem::PardisoSolver::ArrayMult( b, x );
 			}
 
@@ -491,13 +510,15 @@ namespace
 			}
 
 		private:
-			/// MKL's threads for this thread's calls, for one call.
+			/// MKL's threads for this thread's calls, for one call: @a pinned
+			/// where it is positive and no parallel region is active (a
+			/// back-solve's, its factorisation's count), else the setting's.
 			struct Scope
 			{
-				explicit Scope( BudgetedPardiso const &owner )
+				Scope( BudgetedPardiso const &owner, int pinned )
 				{
 #ifdef MEQ_MKL_THREADED
-					int const count = traceThreadCount( owner.setting );
+					int const count = pinned > 0 && !inParallel() ? pinned : traceThreadCount( owner.setting );
 					if ( count > 0 )
 					{
 						previous = MKL_Set_Num_Threads_Local( count );
@@ -505,7 +526,16 @@ namespace
 					}
 					owner.lastThreads = MKL_Get_Max_Threads();
 #else
+					(void)pinned;
 					owner.lastThreads = 1;
+#endif
+				}
+				static bool inParallel()
+				{
+#ifdef _OPENMP
+					return omp_in_parallel() != 0;
+#else
+					return false;
 #endif
 				}
 				~Scope()
@@ -523,6 +553,9 @@ namespace
 
 			int const setting;
 			mutable int lastThreads = 0;
+			/// The count the factorisation in hand, and its analysis, ran at;
+			/// 0 before the first.
+			int factoredAt = 0;
 	};
 
 	/*
@@ -20280,6 +20313,8 @@ namespace
 		mfem::Vector const &state )
 	{
 		// The unknowns at this state first: the step reads the entries in force.
+		// One set of moment points for the refresh and the step (MomentReuse).
+		MomentReuse const momentReuse( *this );
 		refreshContent( state );
 		/*
 		 * A STEP ALREADY MADE AT THIS POINT IS THIS POINT'S: the held
@@ -21573,6 +21608,8 @@ namespace
 
 	void GradShafranovSolver::solveWithNormalisation()
 	{
+		// One set of moment points a state, for the solve (MomentReuse).
+		MomentReuse const momentReuse( *this );
 		// The doubly cut elements this solve meets (EDGE-NEWTON-PLAN.md
 		// section 1.9), counted afresh.
 		doublyCutEvaluationCount = 0;
@@ -28650,6 +28687,83 @@ namespace
 				borderStepHistory.back().directionNorm = yNorm;
 				borderStepHistory.back().directionFinite = std::isfinite( yNorm );
 			}
+			// PROBE: MEQ_PROBE_STEP, the full step's size by part: the field
+			// against the iterate, the labels, and each content block's entries
+			// (the largest change over the largest entry, and the least
+			// ( N - dN )/N over the value entries: below zero the full step
+			// makes a knot's density negative).
+			if ( std::getenv( "MEQ_PROBE_STEP" ) ) // PROBE
+			{
+				std::printf( "PROBE step %zu: |y| %.3e of |x| %.3e; d psi_inner %.3e of %.3e, d psi_bnd %.3e of %.3e",
+				             borderStepHistory.size(), static_cast<double>( y.Norml2() ),
+				             static_cast<double>( unknown.Norml2() ), deltaS, s, deltaB, sB );
+				if ( contentStepActive && contentSystemValue )
+				{
+					std::vector<double> total = contentNY;
+					for ( std::size_t i = 0; i < total.size(); ++i )
+					{
+						total[ i ] += deltaS*contentNZ[ i ];
+						if ( boundaryFluxIsUnknown )
+							total[ i ] += deltaB*contentNB[ i ];
+						for ( int k = 0; k < nGauge; ++k )
+							total[ i ] += step[ static_cast<std::size_t>( gaugeBase + k ) ]
+							              *contentNK[ static_cast<std::size_t>( k ) ][ i ];
+						for ( int mode = 0; mode < nModes; ++mode )
+							total[ i ] += step[ static_cast<std::size_t>( nBorders + mode ) ]
+							              *contentNM[ static_cast<std::size_t>( mode ) ][ i ];
+					}
+					std::size_t const k = contentSystemValue->blockSize();
+					for ( std::size_t b = 0; b < contentSystemValue->blocks(); ++b )
+					{
+						double largest = 0.0, change = 0.0, least = std::numeric_limits<double>::infinity();
+						std::size_t at = 0;
+						for ( std::size_t i = 0; i < k; ++i )
+						{
+							double const n = contentEntries[ b*k + i ], d = total[ b*k + i ];
+							largest = std::max( largest, std::abs( n ) );
+							change = std::max( change, std::abs( d ) );
+							if ( i % 2 == 0 && n != 0.0 && ( n - d )/n < least )
+							{
+								least = ( n - d )/n;
+								at = i/2;
+							}
+						}
+						std::printf( "; block %zu: |dN| %.3e of |N| %.3e, least (N - dN)/N %.3e at knot %zu", b, change,
+						             largest, least, at );
+						// The values alone (even entries): their range, the
+						// largest relative change and where, and the block's
+						// rows' miss at this iterate (the last refresh's).
+						double vmin = std::numeric_limits<double>::infinity(), vmax = -vmin, rel = 0.0;
+						std::size_t relAt = 0;
+						for ( std::size_t i = 0; i < k; i += 2 )
+						{
+							double const n = contentEntries[ b*k + i ], d = total[ b*k + i ];
+							vmin = std::min( vmin, n );
+							vmax = std::max( vmax, n );
+							if ( n != 0.0 && std::abs( d/n ) > rel )
+							{
+								rel = std::abs( d/n );
+								relAt = i/2;
+							}
+						}
+						std::printf( " [values %.3e to %.3e, |dN/N| %.3e at knot %zu, rows' miss %.3e]", vmin, vmax, rel,
+						             relAt,
+						             b < contentStateValue.relativeMiss.size() ? contentStateValue.relativeMiss[ b ] : -1.0 );
+						// PROBE: MEQ_PROBE_STEP=2, every knot's value and slope
+						// with the full step's change of each.
+						if ( std::atoi( std::getenv( "MEQ_PROBE_STEP" ) ) >= 2 )
+						{
+							std::printf( "\nPROBE step knots block %zu:", b );
+							for ( std::size_t i = 0; i + 1 < k; i += 2 )
+								std::printf( " [%zu] %.3e %+.2e, %.3e %+.2e", i/2, contentEntries[ b*k + i ],
+								             -total[ b*k + i ], contentEntries[ b*k + i + 1 ], -total[ b*k + i + 1 ] );
+							std::printf( "\n" );
+						}
+					}
+				}
+				std::printf( "\n" );
+				std::fflush( stdout );
+			}
 
 			/*
 			 * THE LADDER, AND ITS RUNGS ARE NOT ALL THE SAME SIZE ONCE
@@ -28680,6 +28794,9 @@ namespace
 			 * direction's. Taken before the trials, which re-decide everything
 			 * the difference moved.
 			 */
+			// PROBE: the content rows at the iterate, before the prediction's
+			// residual below moves them.
+			std::vector<double> const probeContentAtX = contentConstraintValue;
 			mfem::Vector directionalChange;
 			mfem::Vector residualBefore;
 			if ( policy->wantsPrediction() )
@@ -28701,8 +28818,29 @@ namespace
 
 			int gentleUsed = 0;
 			int const trialBudget = 12 + topologyRetryValue;
+			// PROBE: MEQ_PROBE_DIRECTION = t1;t2;...: before the trials, the
+			// merit's parts at each small damping t against the Newton model
+			// r( t ) = ( 1 - t ) r( 0 ), group by group: |( r( t ) - r0 )/t +
+			// r0| over |r0|. A group whose reading stays put as t falls has
+			// an inexact Jacobian; one that falls with t is curvature.
+			std::vector<double> probeDampings;
+			if ( char const *pd = std::getenv( "MEQ_PROBE_DIRECTION" ) ) // PROBE
+			{
+				std::stringstream list( pd );
+				std::string one;
+				while ( std::getline( list, one, ';' ) )
+					probeDampings.push_back( std::atof( one.c_str() ) );
+			}
+			mfem::Vector const probeField0( residual );
+			double const probeAx0 = constraint, probeB0 = constraintB;
+			std::vector<double> const probeModes0 = transmission, probeGauge0 = gaugeConstraint,
+			                          probeContent0 = probeContentAtX;
+			std::size_t probeNext = 0;
 			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )
 			{
+				bool const probing = probeNext < probeDampings.size(); // PROBE
+				if ( probing )
+					damping = probeDampings[ probeNext ];
 				double trialNorm = std::numeric_limits<double>::infinity();
 				double trialField = std::numeric_limits<double>::infinity();
 				bool threw = false;
@@ -28883,6 +29021,63 @@ namespace
 				}
 
 
+				if ( probing ) // PROBE
+				{
+					double const t = damping;
+					auto groupMiss = [ t ]( double const *now, double const *was, std::size_t n, std::size_t &worst )
+					{
+						double miss = 0.0, base = 0.0, largest = -1.0;
+						for ( std::size_t i = 0; i < n; ++i )
+						{
+							double const d = ( now[ i ] - was[ i ] )/t + was[ i ];
+							miss += d*d;
+							base += was[ i ]*was[ i ];
+							if ( std::abs( d ) > largest )
+							{
+								largest = std::abs( d );
+								worst = i;
+							}
+						}
+						return std::pair<double, double>( std::sqrt( miss ), std::sqrt( base ) );
+					};
+					std::size_t w = 0;
+					std::printf( "PROBE direction step %zu t %.1e%s:", borderStepHistory.size(), t, threw ? " THREW" : "" );
+					if ( !threw )
+					{
+						auto f = groupMiss( residual.GetData(), probeField0.GetData(),
+						                    static_cast<std::size_t>( residual.Size() ), w );
+						std::printf( " field %.3e of %.3e;", f.first, f.second );
+						auto a0 = groupMiss( &constraint, &probeAx0, 1, w );
+						auto b0 = groupMiss( &constraintB, &probeB0, 1, w );
+						std::printf( " axis %.3e of %.3e; bnd %.3e of %.3e;", a0.first, a0.second, b0.first, b0.second );
+						if ( !probeModes0.empty() && transmission.size() == probeModes0.size() )
+						{
+							auto m = groupMiss( transmission.data(), probeModes0.data(), probeModes0.size(), w );
+							std::printf( " modes %.3e of %.3e (worst %zu);", m.first, m.second, w );
+						}
+						if ( !probeGauge0.empty() && gaugeConstraint.size() == probeGauge0.size() )
+						{
+							auto g = groupMiss( gaugeConstraint.data(), probeGauge0.data(), probeGauge0.size(), w );
+							std::printf( " gauge %.3e of %.3e (worst %zu);", g.first, g.second, w );
+						}
+						if ( contentSystemValue && contentConstraintValue.size() == probeContent0.size() )
+						{
+							std::size_t const k = contentSystemValue->blockSize();
+							for ( std::size_t blk = 0; blk < contentSystemValue->blocks(); ++blk )
+							{
+								auto c = groupMiss( contentConstraintValue.data() + blk*k, probeContent0.data() + blk*k, k,
+								                    w );
+								std::printf( " content %zu %.3e of %.3e (worst row %zu);", blk, c.first, c.second, w );
+							}
+						}
+					}
+					std::printf( "\n" );
+					std::fflush( stdout );
+					++probeNext;
+					damping = 1.0;
+					--trial;
+					continue;
+				}
 				// EVERY TRIAL, ACCEPTED OR NOT, AND THE FULL STEP FIRST. What
 				// this separates: a full step barely worse than the iterate
 				// means the direction is good and the merit is mis-scaled; a

@@ -16,7 +16,7 @@ RESUME-ADAPTIVE-SESSION).
   WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
   O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
   continuous there and converges at the inner label at 6 then 9 a halving
-  on gf1-jump (M-SL-1), but its outer ramp, 6.5 mm on gf1-jump, is narrower
+  on gf1-jump (M-670), but its outer ramp, 6.5 mm on gf1-jump, is narrower
   than an element on every rung measured; [source.extension] MinimumWidth
   (opt-in, no default) widens a steep ramp to about w_min
   (SMOOTH-LABEL-EXTENSION-PLAN.md section 2), at the price of more plasma
@@ -108,13 +108,14 @@ Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
     * moments to coefficients by the band's block-banded mass matrix;
     * a device route, or a refusal by name.
   ACCEPTANCE:
-    * at p = 3, bit for bit today's moments;
+    * at p = 3, bit for bit the exact moments meq.manta forms today;
     * moments and recovered content converge at order p + 1 for a smooth
       profile;
     * the degree-p rows meet the contents asked for, as RunSession's content
       cases do today.
-  Comes after fix/manta-exact-moments, which makes the adapter's moments
-  exact.
+  meq.manta forms the moments exactly on Solve's cell polynomials
+  (MirrorCoupling.cell_quadrature(), M-660); the degree-p basis reads them
+  on the same rule, its Gauss count following p.
 
 ================================================================================
 A VertexConePath direction is decided by a tie
@@ -285,27 +286,18 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   cut elements that no k removes); the shipped mirror's IE-1 and B_throats
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
-
-================================================================================
-Route A's moments: the cut leaves' points grow as the knots squared
-Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
-================================================================================
-
-  WHAT IS ESTABLISHED. W_t and V_t are fit in the face-knot Hermite space
-  and the moments read on cut leaves (GradShafranovSolver::momentPoints(),
-  MEASUREMENTS.md M-635): each element split until a part holds one knot
-  of the fit, that part on meq::CutRule's rules on the knot's level set,
-  the interface a chord, whose motion the rows' Jacobian carries (M-643).
-  Every point's loops run over the at most four moments it meets, so each
-  leg of a resolve is linear in the points (M-643: 14.5, 44.2 and 155.8 s
-  a resolve at 9, 17 and 33 knots on the shipped mirror at PlasmaSize
-  0.1).
-  WHAT IS OPEN: the points, 4.5e5, 1.7e6 and 6.8e6 at 9, 17 and 33 knots:
-  the leaves fill the plasma at the knots' spacing. The levers: the base
-  rule's order on a small part following the accuracy target, not
-  exactness, or a part shaped along the level lines (strips cut by the
-  corners' linear interpolant are declined, CLAUDE_DECLINED.md). Judge at
-  MaNTA's 17 faces and at 33, at production's 1e-4 to 1e-3.
+  THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
+  M-666). The run's band stops on what its lines deliver
+  ([accuracy] BandDeliveredShare); on M-661's proxy at 1e-4 the stop ends
+  on ψ's cap of 65 unmet, driven by dV'/dx at x = 0, and warns. σ is
+  converged at 33 (33 to 65 moves the contents 1.05e-5); ψ is not: 33 to
+  65 moves them 5.9e-4 and 65 to 129 3.3e-4, about n^-0.85. A coupling
+  at 1e-3 or looser runs 25 x 25 (meq.manta, the user's decision); below
+  that the counts stay derived. WHAT IS OPEN: why ψ converges
+  algebraically (not measured: the contents' change is smooth in x and
+  zero at both ends), and the counts or discretisation in ψ that meet
+  1e-4 (the ψ-elements route, block-banded and linear in cells, is the
+  candidate the band-solve study estimates).
 
 ================================================================================
 Route A's outer label at k = 3
@@ -4102,8 +4094,35 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   Newton loop with no crawl, and the content-driven GF1 cases' steps and
   rates unchanged.
 
+  ON MaNTA's SHAPE OF A GF1 RUN (M-661: 24 cells at transport k = 3, the
+  initial state's cubic on them) the continuation takes one stage, and that
+  stage crawls. Steps 1 to 12 are damped to 1/64, 1/8, 1/4, 1/32, 1/2, 1,
+  1/2 and 1/4 four times. The trial steps are rejected on deuterium's density
+  at -2.4e18 m^-3 at psi_N 0.057 and on a Boltzmann exponent of 423 at
+  R = 0.088. Quadratic convergence follows from step 13, 18 steps and 810 s
+  in all. continue_to() refuses a stage only on a step damped below 1/64,
+  so it does not see this crawl. The log is runs/manta-proxy/main.txt
+  (2026-12-08).
+
   Closes: that resolve converges with no crawl in its step table, and the
-  adapter's continuation takes one stage on it.
+  adapter's continuation takes one stage on it. The same holds for M-661's
+  first Solve.
+
+  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
+  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
+  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
+  Jacobian is exact (an FD J.d along each step misses like t) and the
+  residual smooth; the iterate settles where ||r|| has a non-zero floor and
+  the content rows' Schur complement is singular, its least singular vector
+  omega's (and N_D's) Hermite slope at the inner label's knot, while every
+  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
+  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
+  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
+  label's end slopes to the interior knots, after a column-scaled SVD
+  confirms the direction, with delivered V'<n_s> and L converging under h
+  and k; the test then asserts lambda = 1, no crawling stage and nothing
+  negative accepted, a refused trial stage halved by the continuation being
+  allowed.
 
 
 ================================================================================

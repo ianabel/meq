@@ -1,6 +1,9 @@
 #include "InverseBand.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdlib> // PROBE
+#include <cstdio> // PROBE
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -634,6 +637,173 @@ namespace meq
 				EigenLU<double> lu;
 		};
 
+		/*
+		 * ONE NEWTON-KRYLOV STEP (InverseBandOptions::krylovPreconditioner):
+		 * J( X ) d = -r( X ) by GMRES without restart, right-preconditioned
+		 * by @a kept's LU, J v a forward difference of the residual at a
+		 * step 1e-7 of the extent over | M v |. @a step gets d; returns the
+		 * residual's max norm scaled by the kept rows' scales, as the dense
+		 * Newton reports its own, in @a residualNorm. False, @a step
+		 * untouched, where GMRES misses @a tolerance in @a cap: the caller
+		 * refactorises.
+		 */
+		template <typename T>
+		bool krylovStep( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
+		                 WorkingAxis<T> const &sigmaAxis, bool periodic, std::vector<T> const &radius,
+		                 std::vector<T> const &z, BandDenseSolver const &factors, std::vector<double> const &scales,
+		                 std::size_t cap, double tolerance, std::size_t threads, InverseBandTimings &timings,
+		                 std::vector<T> &residual, std::vector<T> &step, std::size_t &iterations,
+		                 double &residualNorm )
+		{
+			if constexpr ( !std::is_same_v<T, double> )
+				throw std::logic_error( "meq::solveInverseBand: Newton-Krylov is double precision only" );
+			else
+			{
+				using Matrix = BandMatrixOf<double>;
+				std::size_t const n = radius.size(), size = 2*n;
+				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, static_cast<Matrix *>( nullptr ),
+				          threads, &timings );
+				double extent = 0.0;
+				for ( std::size_t m = 0; m < n; ++m )
+					extent = std::max( { extent, std::abs( radius[ m ] ), std::abs( z[ m ] ) } );
+				double scaledNorm = 0.0;
+				for ( std::size_t row = 0; row < size; ++row )
+					scaledNorm = std::max( scaledNorm, std::abs( residual[ row ]/scales[ row ] ) );
+				residualNorm = scaledNorm;
+				auto precondition = [ &factors, &scales ]( std::vector<double> &x )
+				{
+					for ( std::size_t row = 0; row < x.size(); ++row )
+						x[ row ] /= scales[ row ];
+					factors.solve( x.data() );
+				};
+				// GMRES's vector operations over the unknowns, threaded in fixed
+				// chunks summed in order: the bits do not move with the threads.
+				std::size_t const chunk = 4096, chunks = ( size + chunk - 1 )/chunk;
+				std::vector<double> partial( chunks );
+				auto dot = [ &, threads ]( std::vector<double> const &a, std::vector<double> const &c )
+				{
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+					        if ( chunks > 1 )
+#endif
+					for ( std::size_t q = 0; q < chunks; ++q )
+					{
+						double sum = 0.0;
+						for ( std::size_t i = q*chunk; i < std::min( size, ( q + 1 )*chunk ); ++i )
+							sum += a[ i ]*c[ i ];
+						partial[ q ] = sum;
+					}
+					double total = 0.0;
+					for ( double p : partial )
+						total += p;
+					return total;
+				};
+				auto axpy = [ &, threads ]( double alpha, std::vector<double> const &x, std::vector<double> &into )
+				{
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+					        if ( chunks > 1 )
+#endif
+					for ( std::size_t q = 0; q < chunks; ++q )
+						for ( std::size_t i = q*chunk; i < std::min( size, ( q + 1 )*chunk ); ++i )
+							into[ i ] += alpha*x[ i ];
+				};
+				auto norm = [ & ]( std::vector<double> const &v ) { return std::sqrt( dot( v, v ) ); };
+				auto timedPrecondition = [ & ]( std::vector<double> &x )
+				{
+					Clock::time_point const start = Clock::now();
+					double const startCpu = cpuNow();
+					precondition( x );
+					timings.triangular += secondsSince( start );
+					timings.triangularCpu += cpuNow() - startCpu;
+				};
+				std::vector<double> b( size );
+				for ( std::size_t i = 0; i < size; ++i )
+					b[ i ] = -residual[ i ];
+				double const beta = norm( b );
+				std::fill( step.begin(), step.end(), 0.0 );
+				if ( !( beta > 0.0 ) )
+					return true;
+				std::vector<std::vector<double>> v( 1, b );
+				for ( double &x : v[ 0 ] )
+					x /= beta;
+				std::vector<std::vector<double>> h( cap + 1, std::vector<double>( cap, 0.0 ) );
+				std::vector<double> cs( cap ), sn( cap ), g( cap + 1, 0.0 ), plus;
+				std::vector<double> rp( n ), zp( n );
+				g[ 0 ] = beta;
+				std::size_t k = 0;
+				bool met = false;
+				double own = 0.0, ownCpu = 0.0;
+				for ( ; k < cap && !met; ++k )
+				{
+					std::vector<double> w( v[ k ] );
+					timedPrecondition( w );
+					double const size2 = norm( w );
+					double const eps = 1e-7*std::max( 1.0, extent )/std::max( size2, 1e-300 );
+					for ( std::size_t i = 0; i < n; ++i )
+					{
+						rp[ i ] = radius[ i ] + eps*w[ i ];
+						zp[ i ] = z[ i ] + eps*w[ n + i ];
+					}
+					evaluate( problem, psiAxis, sigmaAxis, periodic, rp, zp, plus, static_cast<Matrix *>( nullptr ),
+					          threads, &timings );
+					Clock::time_point const basisStart = Clock::now();
+					double const basisStartCpu = cpuNow();
+					for ( std::size_t i = 0; i < size; ++i )
+						w[ i ] = ( plus[ i ] - residual[ i ] )/eps;
+					for ( std::size_t j = 0; j <= k; ++j )
+					{
+						double const projection = dot( w, v[ j ] );
+						h[ j ][ k ] = projection;
+						axpy( -projection, v[ j ], w );
+					}
+					double const wn = norm( w );
+					h[ k + 1 ][ k ] = wn;
+					for ( std::size_t j = 0; j < k; ++j )
+					{
+						double const t = cs[ j ]*h[ j ][ k ] + sn[ j ]*h[ j + 1 ][ k ];
+						h[ j + 1 ][ k ] = -sn[ j ]*h[ j ][ k ] + cs[ j ]*h[ j + 1 ][ k ];
+						h[ j ][ k ] = t;
+					}
+					double const d = std::hypot( h[ k ][ k ], h[ k + 1 ][ k ] );
+					cs[ k ] = h[ k ][ k ]/d;
+					sn[ k ] = h[ k + 1 ][ k ]/d;
+					h[ k ][ k ] = d;
+					h[ k + 1 ][ k ] = 0.0;
+					g[ k + 1 ] = -sn[ k ]*g[ k ];
+					g[ k ] = cs[ k ]*g[ k ];
+					met = std::abs( g[ k + 1 ] ) <= tolerance*beta || !( wn > 0.0 );
+					if ( !met )
+					{
+						for ( double &x : w )
+							x /= wn;
+						v.push_back( std::move( w ) );
+					}
+					own += secondsSince( basisStart );
+					ownCpu += cpuNow() - basisStartCpu;
+				}
+				iterations += k;
+				timings.krylov += own;
+				timings.krylovCpu += ownCpu;
+				if ( !met )
+					return false;
+				std::vector<double> y( k, 0.0 );
+				for ( std::size_t i = k; i-- > 0; )
+				{
+					double sum = g[ i ];
+					for ( std::size_t j = i + 1; j < k; ++j )
+						sum -= h[ i ][ j ]*y[ j ];
+					y[ i ] = sum/h[ i ][ i ];
+				}
+				std::vector<double> d( size, 0.0 );
+				for ( std::size_t j = 0; j < k; ++j )
+					axpy( y[ j ], v[ j ], d );
+				timedPrecondition( d );
+				std::copy( d.begin(), d.end(), step.begin() );
+				return true;
+			}
+		}
+
 		template <typename T>
 		InverseBandSolution newton( InverseBandProblem const &problem, InverseBandOptions const &options,
 		                            BandAxis const &psiAxisIn, BandAxis const &sigmaAxisIn,
@@ -688,9 +858,65 @@ namespace meq
 			if constexpr ( std::is_same_v<T, double> )
 				given = options.denseSolver ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
 				                            : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+			// NEWTON-KRYLOV on another state's LU, where one is given, and on
+			// this solve's own once a step has refactorised.
+			bool const krylov = [ & ]
+			{
+				if constexpr ( std::is_same_v<T, double> )
+					return options.krylovPreconditioner && options.krylovPreconditioner->lastFactors
+					       && options.krylovPreconditioner->lastRowScales.size() == 2*n;
+				return false;
+			}();
+			std::shared_ptr<BandDenseSolver const> preconditioner;
+			std::vector<double> preconditionerScales;
+			if ( krylov )
+			{
+				preconditioner = options.krylovPreconditioner->lastFactors;
+				preconditionerScales = options.krylovPreconditioner->lastRowScales;
+			}
+			bool lastStepDense = !krylov;
+			// The cap's two prices, the preconditioner's as measured, each
+			// replaced as this solve measures its own.
+			double factorSeconds = 0.0, iterationSeconds = 0.0;
+			if ( krylov )
+			{
+				factorSeconds = options.krylovPreconditioner->factorSeconds;
+				iterationSeconds = options.krylovPreconditioner->krylovIterationSeconds;
+			}
+			double const krylovTolerance = options.krylovTolerance > 0.0 ? options.krylovTolerance : 1.0e-3;
 			bool converged = false;
 			for ( int iteration = 0; iteration < maxIterations && !converged; ++iteration )
 			{
+				double residualNorm = 0.0;
+				bool krylovStepped = false;
+				if constexpr ( std::is_same_v<T, double> )
+					if ( krylov )
+					{
+						std::size_t const krylovCap =
+							options.krylovMaxIterations > 0
+								? options.krylovMaxIterations
+								: inverseBandKrylovCap( 2*n, factorSeconds, iterationSeconds );
+						std::size_t const iterationsBefore = out.krylovIterations;
+						Clock::time_point const krylovStart = Clock::now();
+						krylovStepped = krylovStep( problem, psiAxis, sigmaAxis, periodic, radius, z, *preconditioner,
+						                            preconditionerScales, krylovCap, krylovTolerance, threads,
+						                            timings, residual, step, out.krylovIterations, residualNorm );
+						if ( std::size_t const done = out.krylovIterations - iterationsBefore; done > 0 )
+							iterationSeconds = secondsSince( krylovStart )/static_cast<double>( done );
+						if ( krylovStepped )
+							lastStepDense = false;
+						else
+						{
+							// Refactorised: the old preconditioner is let go
+							// first, so that at most two LUs are held at once,
+							// the caller's and this one's.
+							++out.krylovRefactorisations;
+							preconditioner.reset();
+						}
+					}
+				if ( !krylovStepped )
+				{
+				Clock::time_point const denseStart = Clock::now();
 				// The last step's matrix storage, for this step's assembly.
 				if ( iteration > 0 )
 				{
@@ -707,7 +933,6 @@ namespace meq
 				// length's square per sigma, flux, length), so each is scaled
 				// by its largest entry before the factorisation, and the
 				// residual reported is the scaled one.
-				double residualNorm = 0.0;
 #ifdef _OPENMP
 				#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
 				        reduction( max : residualNorm )
@@ -753,6 +978,15 @@ namespace meq
 				timings.triangular += secondsSince( solveStart );
 				timings.triangularCpu += cpuNow() - solveStartCpu;
 				jacobian.clear();
+				factorSeconds = secondsSince( denseStart );
+				if constexpr ( std::is_same_v<T, double> )
+					if ( krylov )
+					{
+						preconditioner = given;
+						preconditionerScales.assign( scales.begin(), scales.end() );
+					}
+				lastStepDense = true;
+				}
 				double stepNorm = 0.0;
 				for ( std::size_t m = 0; m < size; ++m )
 					stepNorm = std::max( stepNorm, std::abs( static_cast<double>( step[ m ] ) ) );
@@ -809,10 +1043,21 @@ namespace meq
 			out.radius.assign( radius.begin(), radius.end() );
 			out.z.assign( z.begin(), z.end() );
 			out.jacobian.assign( jac.begin(), jac.end() );
+			out.factorSeconds = factorSeconds;
+			out.krylovIterationSeconds = iterationSeconds;
 			if constexpr ( std::is_same_v<T, double> )
 			{
-				out.lastFactors = given;
-				out.lastRowScales.assign( scales.begin(), scales.end() );
+				if ( krylov )
+				{
+					out.lastFactors = preconditioner;
+					out.lastRowScales = preconditionerScales;
+					out.factorsAtAnswer = lastStepDense;
+				}
+				else
+				{
+					out.lastFactors = given;
+					out.lastRowScales.assign( scales.begin(), scales.end() );
+				}
 			}
 
 			// L( psi ): | X_sigma | by Clenshaw-Curtis along each line.
@@ -963,6 +1208,7 @@ namespace meq
 		factor += other.factor;
 		triangular += other.triangular;
 		folds += other.folds;
+		krylov += other.krylov;
 		factorisations += other.factorisations;
 		unknowns = other.unknowns;
 		warmStartCpu += other.warmStartCpu;
@@ -974,15 +1220,89 @@ namespace meq
 		factorCpu += other.factorCpu;
 		triangularCpu += other.triangularCpu;
 		foldsCpu += other.foldsCpu;
+		krylovCpu += other.krylovCpu;
 	}
 
 	double InverseBandTimings::total() const
 	{
-		return warmStart + residual + flux + source + assembly + equilibration + factor + triangular + folds;
+		return warmStart + residual + flux + source + assembly + equilibration + factor + triangular + folds + krylov;
+	}
+
+	std::size_t inverseBandKrylovCap( std::size_t unknowns, double factorSeconds, double iterationSeconds )
+	{
+		std::size_t const most = std::max<std::size_t>( 1, unknowns );
+		if ( factorSeconds > 0.0 && iterationSeconds > 0.0 && std::isfinite( factorSeconds/iterationSeconds ) )
+		{
+			double const ratio = std::ceil( factorSeconds/iterationSeconds );
+			return ratio >= static_cast<double>( most ) ? most
+			                                            : std::max<std::size_t>( 1, static_cast<std::size_t>( ratio ) );
+		}
+		// The seed: unknowns/170, the ratio one workstation measured on
+		// eight threads (InverseBand.hpp, MEASUREMENTS.md M-668).
+		constexpr std::size_t unknownsAnIteration = 170;
+		return std::min( most, std::max<std::size_t>( 1, ( unknowns + unknownsAnIteration - 1 )/unknownsAnIteration ) );
+	}
+
+	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                          InverseBandOptions const &options )
+	{
+		if ( solution.factorsAtAnswer && solution.lastFactors )
+			return;
+		std::size_t const n = solution.radius.size(), size = 2*n;
+		if ( n == 0 || solution.z.size() != n )
+			throw std::logic_error( "meq::refactorInverseBand: the solution holds no answer" );
+		WorkingAxis<double> const psiAxis = working<double>( solution.psiAxis );
+		WorkingAxis<double> const sigmaAxis = working<double>( solution.sigmaAxis );
+		std::size_t const threads = bandThreads( options );
+		std::vector<double> residual;
+		BandMatrixOf<double> jacobian;
+		Clock::time_point const started = Clock::now();
+		// The old factors go first: one LU held at a time.
+		solution.lastFactors.reset();
+		evaluate( problem, psiAxis, sigmaAxis, solution.sigmaAxis.periodic, solution.radius, solution.z, residual,
+		          &jacobian, threads );
+		std::vector<double> scales( size );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) )
+#endif
+		for ( std::size_t row = 0; row < size; ++row )
+		{
+			double *const r = jacobian.data() + row*size;
+			double scale = 0.0;
+			for ( std::size_t col = 0; col < size; ++col )
+				scale = std::max( scale, std::abs( r[ col ] ) );
+			if ( !( scale > 0.0 ) )
+				scale = 1.0;
+			for ( std::size_t col = 0; col < size; ++col )
+				r[ col ] /= scale;
+			scales[ row ] = scale;
+		}
+		std::shared_ptr<BandDenseSolver> factors = options.denseSolver
+		                                             ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
+		                                             : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+		factors->factor( size, std::move( jacobian ) );
+		solution.lastFactors = std::move( factors );
+		solution.lastRowScales = std::move( scales );
+		solution.factorsAtAnswer = true;
+		solution.factorSeconds = secondsSince( started );
+	}
+
+	void InverseBandSolution::applyKeptFactors( std::vector<double> &rhs ) const
+	{
+		if ( !lastFactors || rhs.size() != lastRowScales.size() )
+			throw std::logic_error( "meq::InverseBandSolution::applyKeptFactors: no double-precision factors kept, "
+			                        "or a right-hand side of another size" );
+		for ( std::size_t row = 0; row < rhs.size(); ++row )
+			rhs[ row ] /= lastRowScales[ row ];
+		lastFactors->solve( rhs.data() );
 	}
 
 	void InverseBandSolution::solveJacobian( std::vector<double> &rhs ) const
 	{
+		if ( !factorsAtAnswer )
+			throw std::logic_error( "meq::InverseBandSolution::solveJacobian: the band was solved by Newton-Krylov "
+			                        "(MirrorBandNewtonKrylov) and its kept factors are another state's: its tangent "
+			                        "is not served on them until meq::refactorInverseBand() makes them the answer's" );
 		if ( !lastFactors || rhs.size() != lastRowScales.size() )
 			throw std::logic_error( "meq::InverseBandSolution::solveJacobian: no double-precision factors kept, "
 			                        "or a right-hand side of another size" );
@@ -996,6 +1316,9 @@ namespace meq
 		if ( !lastFactors || rhs.size() != lastRowScales.size() )
 			throw std::logic_error( "meq::InverseBandSolution::solveJacobianTransposed: no double-precision factors "
 			                        "kept, or a right-hand side of another size" );
+		if ( !factorsAtAnswer )
+			throw std::logic_error( "meq::InverseBandSolution::solveJacobianTransposed: the band was solved by "
+			                        "Newton-Krylov (MirrorBandNewtonKrylov) and its kept factors are another state's" );
 		// J = S J_s, the rows scaled: J^T y = b is J_s^T z = b, y = S^-1 z.
 		lastFactors->solveTransposed( rhs.data() );
 		for ( std::size_t row = 0; row < rhs.size(); ++row )
@@ -1576,8 +1899,8 @@ namespace meq
 	InverseBandSolution solveInverseBand( InverseBandProblem const &problem, InverseBandOptions const &options,
 	                                      BandWarmStartOptions const &rays )
 	{
-		std::size_t const start = options.startNodes > 0 ? options.startNodes : 9;
-		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : 65;
+		std::size_t const start = options.startNodes > 0 ? options.startNodes : inverseBandStartNodes;
+		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : inverseBandMaxNodes;
 		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance
 		                                                  : 1.0e-2*( options.accuracyTarget > 0.0 ? options.accuracyTarget
 		                                                                                           : bandAccuracyTarget );
@@ -1663,6 +1986,53 @@ namespace meq
 			}
 		}
 		bool stalledPsi = !freePsi, stalledSigma = !freeSigma;
+		// THE DELIVERED STOP (InverseBandOptions::delivered): each direction's
+		// last change, infinite until a rung that refined it is read.
+		bool const delivering = static_cast<bool>( options.delivered );
+		double const deliveredTolerance = ( options.deliveredShare > 0.0 ? options.deliveredShare : 0.1 )
+		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
+		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange;
+		std::vector<std::vector<double>> lastDelivered;
+		// Each direction's last change's group and entry, for the record
+		// when the cap stops it unmet.
+		std::size_t worstGroup = 0, worstEntry = 0;
+		std::size_t worstSize = 0;
+		std::array<std::size_t, 3> psiWhere{}, sigmaWhere{};
+		auto changeOf = [ & ]( std::vector<std::vector<double>> const &now )
+		{
+			if ( now.size() != lastDelivered.size() )
+				throw std::logic_error( "meq::solveInverseBand: the delivered quantities' groups changed between rungs" );
+			double worst = 0.0;
+			for ( std::size_t g = 0; g < now.size(); ++g )
+			{
+				if ( now[ g ].size() != lastDelivered[ g ].size() )
+					throw std::logic_error( "meq::solveInverseBand: delivered group " + std::to_string( g )
+					                        + " changed its size between rungs, " + std::to_string( lastDelivered[ g ].size() )
+					                        + " to " + std::to_string( now[ g ].size() ) );
+				double big = 0.0, moved = 0.0;
+				std::size_t where = 0;
+				for ( std::size_t i = 0; i < now[ g ].size(); ++i )
+				{
+					big = std::max( big, std::abs( now[ g ][ i ] ) );
+					if ( std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] ) > moved )
+					{
+						moved = std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] );
+						where = i;
+					}
+				}
+				if ( ( big > 0.0 ? moved/big : moved ) > worst )
+				{
+					worst = big > 0.0 ? moved/big : moved;
+					worstGroup = g;
+					worstEntry = where;
+					worstSize = now[ g ].size();
+				}
+				if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: each group's change and where
+					std::printf( "PROBE band group %zu: change %.3e of its largest, worst at %zu of %zu\n", g,
+					             big > 0.0 ? moved/big : moved, where, now[ g ].size() );
+			}
+			return worst;
+		};
 		while ( true )
 		{
 			InverseBandRung here;
@@ -1670,6 +2040,29 @@ namespace meq
 			here.sigmaNodes = rung.sigmaNodes;
 			here.newtonSteps = solution.steps.size();
 			bandTails( solution, here.psiTail, here.sigmaTail );
+			if ( delivering )
+			{
+				std::vector<std::vector<double>> now = options.delivered( solution );
+				if ( !lastDelivered.empty() )
+				{
+					InverseBandRung const &last = ladder.back();
+					if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+						std::printf( "PROBE band rung %zu x %zu against %zu x %zu\n", here.psiNodes, here.sigmaNodes,
+						             last.psiNodes, last.sigmaNodes );
+					here.deliveredChange = changeOf( now );
+					if ( here.psiNodes != last.psiNodes )
+					{
+						psiChange = here.deliveredChange;
+						psiWhere = { worstGroup, worstEntry, worstSize };
+					}
+					if ( here.sigmaNodes != last.sigmaNodes )
+					{
+						sigmaChange = here.deliveredChange;
+						sigmaWhere = { worstGroup, worstEntry, worstSize };
+					}
+				}
+				lastDelivered = std::move( now );
+			}
 			Clock::time_point const gapStart = Clock::now();
 			double const gapCpu = cpuNow();
 			here.gap = gapOf( solution );
@@ -1701,19 +2094,33 @@ namespace meq
 			std::size_t const second = std::min( 2*start - 1, cap );
 			bool refinePsi = freePsi && rung.psiNodes < second;
 			bool refineSigma = freeSigma && rung.sigmaNodes < second;
-			refinePsi = refinePsi
-			            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
-			refineSigma = refineSigma
-			              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
-			                   && 2*rung.sigmaNodes - 1 <= cap );
+			if ( delivering )
+			{
+				// Every free direction reaches its second rung, as above; then
+				// a direction refines while its delivered change is above the
+				// target's share, and the cap allows it.
+				refinePsi = refinePsi || ( freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 <= cap );
+				refineSigma = refineSigma
+				              || ( freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 <= cap );
+			}
+			else
+			{
+				refinePsi = refinePsi
+				            || ( !psiResolved && !stalledPsi && here.psiTail > tolerance && 2*rung.psiNodes - 1 <= cap );
+				refineSigma = refineSigma
+				              || ( !sigmaResolved && !stalledSigma && here.sigmaTail > tolerance
+				                   && 2*rung.sigmaNodes - 1 <= cap );
+			}
 			// ONE DIRECTION A RUNG, THE FARTHER: doubling both multiplies the
-			// LU by 64, and the other's tail is read again on the next rung.
+			// LU by 64, and the other's tail (or delivered change) is read
+			// again on the next rung.
 			if ( refinePsi && refineSigma && rung.psiNodes >= second && rung.sigmaNodes >= second )
 			{
-				if ( here.psiTail < here.sigmaTail )
-					refinePsi = false;
-				else
+				bool const psiFarther = delivering ? psiChange >= sigmaChange : here.psiTail >= here.sigmaTail;
+				if ( psiFarther )
 					refineSigma = false;
+				else
+					refinePsi = false;
 			}
 			if ( !refinePsi && !refineSigma )
 				break;
@@ -1750,6 +2157,35 @@ namespace meq
 				break;
 			}
 			rung = next;
+		}
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the ladder's rungs
+		{
+			for ( InverseBandRung const &r : ladder )
+				std::printf( "PROBE band rung psi %zu sigma %zu: psiTail %.3e sigmaTail %.3e gap %.3e delivered %.3e "
+				             "(tolerance %.3e, delivered %.3e)\n",
+				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, r.deliveredChange, tolerance,
+				             delivering ? deliveredTolerance : 0.0 );
+			std::fflush( stdout );
+		}
+		// A free direction the cap (or a failed rung) stopped with its last
+		// change above the tolerance: the stop is unmet, and says so.
+		if ( delivering )
+		{
+			solution.deliveredTolerance = deliveredTolerance;
+			if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
+			{
+				solution.unmetDeliveredChange = psiChange;
+				solution.unmetGroup = psiWhere[ 0 ];
+				solution.unmetEntry = psiWhere[ 1 ];
+				solution.unmetGroupSize = psiWhere[ 2 ];
+			}
+			else if ( freeSigma && sigmaChange > deliveredTolerance )
+			{
+				solution.unmetDeliveredChange = sigmaChange;
+				solution.unmetGroup = sigmaWhere[ 0 ];
+				solution.unmetEntry = sigmaWhere[ 1 ];
+				solution.unmetGroupSize = sigmaWhere[ 2 ];
+			}
 		}
 		solution.rungs = std::move( ladder );
 		solution.timings = spent;

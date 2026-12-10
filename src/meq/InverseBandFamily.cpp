@@ -586,6 +586,7 @@ namespace meq
 		family.bandPsiNodes = band.psiAxis.size();
 		family.bandSigmaNodes = domainNodes;
 		family.bandSigmaDomains = band.sigmaAxis.interfaces.size() + 1;
+		family.bandNewtonSteps = band.steps.size();
 
 		BandData const data( band );
 		double const sign = psiBoundary > psiInner ? 1.0 : -1.0;

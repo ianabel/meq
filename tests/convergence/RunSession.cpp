@@ -1012,7 +1012,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		double const coarse = gap[ std::make_pair( k, 0.1 ) ].inside, fine = gap[ std::make_pair( k, 0.05 ) ].inside;
 		BOOST_TEST( fine < coarse, "k = " << k << ": the lines inside the band miss their contents by " << fine
 			<< " at PlasmaSize 0.05 and " << coarse << " at 0.1; the projection's error falls with h, and the "
-			"moments' own rule (contentMomentRuleOrder() on the parts momentPoints() splits) is what lets it" );
+			"moments' own rule (contentMomentOrderFor() on the parts momentPoints() cuts) is what lets it" );
 	}
 	for ( double size : sizes )
 	{
@@ -1045,6 +1045,115 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		BOOST_TEST( fine < coarse, "k = " << k << ": the outer label misses its content by " << fine
 			<< " at PlasmaSize 0.05 and " << coarse << " at 0.1; it is to fall with h (TODO, \"Route A's outer "
 			"label at k = 3\")" );
+	}
+}
+
+/*
+ * THE MOMENTS' RULE FOLLOWS [accuracy] Target (MEASUREMENTS.md M-664): at
+ * two targets off the default, 1e-3 (order 6) and 1e-7 (order 9), the
+ * solved content session's
+ * moments on the derived rule (strips between the knots,
+ * contentMomentOrderFor() and contentMomentInterfaceOrderFor()) are within
+ * contentMomentShare of the target of the same moments on a reference
+ * rule, strips at order 16 with a cubic interface, itself within a hundredth
+ * of that of order 14's; and the looser target reads fewer points. At the
+ * tighter, the chord at the derived order misses the share: the control,
+ * and what the interface order's floor of 2 is for.
+ */
+BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
+{
+	std::size_t loosePoints = 0;
+	for ( double target : { 1.0e-3, 1.0e-7 } )
+	{
+		char accuracy[ 64 ];
+		std::snprintf( accuracy, sizeof accuracy, "\n[accuracy]\nTarget = %.17g\n", target );
+		meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) + accuracy );
+		options.mirrorDecisions.lines = transportLabels();
+		auto run = solvedMirror( options );
+		BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17 ) ) == meq::Solved, "target " << target );
+		auto apart = []( std::vector<double> const &a, std::vector<double> const &b )
+		{
+			BOOST_TEST_REQUIRE( a.size() == b.size() );
+			double worst = 0.0, scale = 0.0;
+			for ( std::size_t i = 0; i < a.size(); ++i )
+			{
+				worst = std::max( worst, std::abs( a[ i ] - b[ i ] ) );
+				scale = std::max( scale, std::abs( b[ i ] ) );
+			}
+			return worst/scale;
+		};
+		meq::Run::ContentMomentReading const derived = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const reference = run->contentMomentsOn( meq::Run::ContentMomentRule{ 16, 3 } );
+		meq::Run::ContentMomentReading const check = run->contentMomentsOn( meq::Run::ContentMomentRule{ 14, 3 } );
+		int const order = meq::contentMomentOrderFor( target );
+		meq::Run::ContentMomentReading const chord = run->contentMomentsOn( meq::Run::ContentMomentRule{ order, 1 } );
+		double const miss = apart( derived.moments, reference.moments ),
+		             resolved = apart( check.moments, reference.moments ),
+		             chordMiss = apart( chord.moments, reference.moments );
+		std::printf( "  target %.0e: the derived rule (order %d, interface %d) %zu points, %.3e from the reference "
+		             "(%zu points, %.3e from order 14's); the chord at order %d %.3e\n", target, order,
+		             meq::contentMomentInterfaceOrderFor( target ), derived.points, miss, reference.points, resolved,
+		             order, chordMiss );
+		BOOST_TEST( resolved <= 0.01*meq::contentMomentShare*target, "the reference rule is not resolved at "
+		            << target << ": order 14's moments are " << resolved << " from order 16's" );
+		BOOST_TEST( miss <= meq::contentMomentShare*target, "at [accuracy] Target " << target << " the moments' "
+		            "derived rule misses by " << miss << ", above the share " << meq::contentMomentShare*target
+		            << ": contentMomentOrderFor() or contentMomentInterfaceOrderFor() is too low for this target" );
+		if ( loosePoints > 0 )
+		{
+			BOOST_TEST( loosePoints < derived.points, "the looser target reads " << loosePoints << " points, the "
+			            "tighter " << derived.points );
+			// The control: at the tighter target the chord misses the share,
+			// which is what the interface order's floor of 2 is for.
+			BOOST_TEST( chordMiss > meq::contentMomentShare*target, "the chord meets the share at " << target
+			            << " (" << chordMiss << "): this target no longer tells the interface orders apart" );
+		}
+		loosePoints = derived.points;
+	}
+}
+
+/*
+ * THE MOMENTS' RULE KEYS REPLACE THE DERIVED RULE ([discretisation]
+ * ContentMomentOrder, ContentMomentInterfaceOrder, ContentMomentForm): at
+ * the default target, whose derived rule is strips at order 8 with m = 2, a
+ * session given order 5 reads its moments on strips at order 5, the same
+ * points and the same bits as that rule given by hand and not order 8's;
+ * given order 5, m = 3 and the quadtree, on that rule.
+ */
+BOOST_AUTO_TEST_CASE( theMomentRuleKeysReplaceTheDerivedRule )
+{
+	BOOST_TEST_REQUIRE( meq::contentMomentOrderFor( meq::defaultAccuracyTarget ) == 8 );
+	BOOST_TEST_REQUIRE( meq::contentMomentInterfaceOrderFor( meq::defaultAccuracyTarget ) == 2 );
+	auto keyed = []( std::string const &keys )
+	{
+		std::string text = mirrorText( 3, true );
+		std::size_t const at = text.find( "\nPolynomialDegree = 3\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.insert( at + 1, keys );
+		meq::RunOptions options = mirrorOptions( text );
+		options.mirrorDecisions.lines = transportLabels();
+		auto run = solvedMirror( options );
+		BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17 ) ) == meq::Solved, keys );
+		return run;
+	};
+	{
+		auto run = keyed( "ContentMomentOrder = 5\n" );
+		meq::Run::ContentMomentReading const given = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const byHand = run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 2 } );
+		meq::Run::ContentMomentReading const derived = run->contentMomentsOn( meq::Run::ContentMomentRule{ 8, 2 } );
+		BOOST_TEST( given.points == byHand.points );
+		BOOST_TEST( given.points != derived.points );
+		BOOST_TEST( given.moments == byHand.moments, "the key's order-5 moments are not the order-5 rule's" );
+	}
+	{
+		auto run = keyed( "ContentMomentOrder = 5\nContentMomentInterfaceOrder = 3\nContentMomentForm = \"quadtree\"\n" );
+		meq::Run::ContentMomentReading const given = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const byHand =
+			run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 3, true } );
+		meq::Run::ContentMomentReading const strips = run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 3 } );
+		BOOST_TEST( given.points == byHand.points );
+		BOOST_TEST( given.points != strips.points );
+		BOOST_TEST( given.moments == byHand.moments, "the keys' quadtree moments are not that rule's" );
 	}
 }
 
@@ -1113,6 +1222,65 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	std::printf( "\n  MC-1: %zu lines at the transport code's labels, %zu nodes, the band's %zu psi nodes "
 	             "and %zu sigma nodes in each of %zu domains\n", labels.size(), decided.nodes,
 	             decided.bandPsiNodes, decided.bandSigmaNodes, decided.bandSigmaDomains );
+}
+
+/*
+ * [output] MirrorBandWarmStart, OFF THE DEFAULT: a state's band started from
+ * the last state's band at the session's frozen counts serves the lines the
+ * rays' start serves, to the share of the target the band's delivered stop
+ * grants (InverseBandOptions::deliveredShare, 0.1 of [accuracy] Target): in
+ * fewer of the band's Newton steps at the first state, where the ladder's
+ * last rung at the same state is the start, and in no more after a resolve,
+ * where Newton from either start ends on the step that meets the band's
+ * step tolerance (3 against 3 on this fixture, Omega 1% up).
+ */
+BOOST_AUTO_TEST_CASE( aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps )
+{
+	std::vector<double> const labels = transportLabels();
+	std::string const text = mirrorText( 3, true );
+	std::string warmText = text;
+	std::string const directory = "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n";
+	std::size_t const at = warmText.find( directory );
+	BOOST_TEST_REQUIRE( at != std::string::npos );
+	warmText.replace( at, directory.size(), directory + "MirrorBandWarmStart = true\n" );
+	meq::RunOptions rays = mirrorOptions( text );
+	meq::RunOptions warm = mirrorOptions( warmText );
+	rays.mirrorDecisions.lines = warm.mirrorDecisions.lines = labels;
+	auto fromRays = solvedMirror( rays );
+	auto fromLast = solvedMirror( warm );
+	double const bound = 0.1*meq::defaultAccuracyTarget;
+	auto agree = [ & ]( char const *when, bool fewer )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const a = fromRays->snapshot();
+		std::shared_ptr<meq::EquilibriumSnapshot const> const b = fromLast->snapshot();
+		BOOST_TEST_REQUIRE( a->mirror );
+		BOOST_TEST_REQUIRE( b->mirror );
+		BOOST_TEST( ( fewer ? b->mirror->bandNewtonSteps < a->mirror->bandNewtonSteps
+		                    : b->mirror->bandNewtonSteps <= a->mirror->bandNewtonSteps ),
+		            when << ": the band started from the last took " << b->mirror->bandNewtonSteps
+		                 << " Newton steps against the rays' " << a->mirror->bandNewtonSteps );
+		std::vector<std::vector<double>> const x = columnsOf( *a->mirror ), y = columnsOf( *b->mirror );
+		BOOST_TEST_REQUIRE( x.size() == y.size() );
+		double worst = 0.0;
+		for ( std::size_t c = 0; c < x.size(); ++c )
+		{
+			BOOST_TEST_REQUIRE( x[ c ].size() == y[ c ].size() );
+			double big = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < x[ c ].size(); ++i )
+			{
+				big = std::max( big, std::abs( x[ c ][ i ] ) );
+				miss = std::max( miss, std::abs( x[ c ][ i ] - y[ c ][ i ] ) );
+			}
+			worst = std::max( worst, big > 0.0 ? miss/big : miss );
+		}
+		BOOST_TEST( worst <= bound, when << ": the lines differ by " << worst << " of a column's largest" );
+		std::printf( "\n  %s: the band in %zu Newton steps from the last state's, %zu from the rays; the lines "
+		             "%.3e apart\n", when, b->mirror->bandNewtonSteps, a->mirror->bandNewtonSteps, worst );
+	};
+	agree( "the first state", true );
+	BOOST_TEST_REQUIRE( fromRays->resolve( changed() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( fromLast->resolve( changed() ) == meq::Solved );
+	agree( "after a resolve", false );
 }
 
 /*

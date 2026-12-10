@@ -296,6 +296,10 @@ namespace meq
 		std::size_t bandPsiNodes = 0;
 		std::size_t bandSigmaNodes = 0;
 		std::size_t bandSigmaDomains = 0;
+		/// The band's Newton steps at those counts (its last rung's): what a
+		/// start from the last state's band saves ([output]
+		/// MirrorBandWarmStart). Zero for a traced family.
+		std::size_t bandNewtonSteps = 0;
 
 		/// s at the nodes, ascending in [ -1, 1 ]: mirrorNodes().
 		std::vector<double> s;

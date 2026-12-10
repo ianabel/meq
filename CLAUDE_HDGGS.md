@@ -1948,7 +1948,11 @@ more).
 make the serial element loop's dense work slower at `k = 3`. PARDISO's own calls
 take the OpenMP budget for the calling thread alone
 (`MKL_Set_Num_Threads_Local()`, `[solver] TraceSolverThreads`, M-620), so a run
-keeps `MKL_NUM_THREADS=1` and the trace solve still threads. Raising
+keeps `MKL_NUM_THREADS=1` and the trace solve still threads. **A handle keeps one
+count**: a factorisation at a count other than its analysis's analyses afresh,
+and its back-solves run at its count, because a retained analysis factorised at
+another count gave a NaN iterate and a corrupt heap (`BudgetedPardiso`, M-662).
+Raising
 `MKL_NUM_THREADS` as well is safe under threaded assembly, because:
 
 **MKL SUPPRESSES ITS OWN THREADING INSIDE AN ACTIVE OpenMP REGION.** Once the
