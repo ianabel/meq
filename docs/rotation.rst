@@ -726,9 +726,11 @@ field. ``MinimumWidth`` widens a steeper ramp to about the width it names,
 which the mesh can resolve, and puts more plasma past the labels; it is off
 unless given. Past the inner label there is only the electrode's shadow, up
 to the axis's :math:`\Psi = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
-\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`), and a flat
-density there ends at a fraction of the vacuum's room, a third by default
-(``InnerWidthFraction``); an extension reaching past the axis is refused
+\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`), and there the
+ramp is smoothly capped at a fraction of the vacuum's room, a third by
+default (``InnerWidthFraction``): a flat density ends at the cap, and a
+sloped one wider than it is shortened to about it, which the mesh must then
+resolve; an extension reaching past the axis is refused
 under the midplane gauges and warned of under the fixed radius. Where the
 extension acts the source is integrated on the fixed rule, not the box's
 exact cut rule. Measure both models on your own case.

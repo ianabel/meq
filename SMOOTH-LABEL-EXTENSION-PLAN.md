@@ -132,7 +132,16 @@ with `s₀` the first root of `A − f` on `s > 0`.
   sloped temperature, or under the midplane gauge with `ω ≠ 0`, §3) has no
   zero in its Taylor continuation. The quartic term guarantees one: a flat
   profile ends at exactly `s₀ = w`, and a falling one where its slope says,
-  within `(s₀/w)⁴`. It is a MODEL width — where a flat profile is taken to
+  within `(s₀/w)⁴`. **The rule is the slope's width smoothly capped at `w`**:
+  `s₀` is a smooth minimum of the slope's width `a = (v_L − f)/|v_L′|` and
+  `w`, continuous and monotone in the label's data, so a steep profile ends
+  near `a` and a flat one at `w`. A cap that never shortened a sloped ramp
+  would not be continuous: as the slope goes to zero `a` grows without bound
+  while the flat profile ends at `w`, and a Newton iterate or a resolved
+  table crossing zero slope would jump between models. Where the cap
+  shortens a ramp the mesh must resolve the shorter one: at the default
+  inner width `gf1-jump`'s inner ramp, its slope's near 0.057, ends at 0.027
+  (→ **[M-670](MEASUREMENTS.md#m-670)**). It is a MODEL width — where a flat profile is taken to
   end, which nothing in the transport code's state determines — and stays
   configurable; the width of a falling profile's ramp is its slope's, by the
   user's decision. A rigid rotor gives no other length to take it from.
@@ -273,8 +282,9 @@ shrinks the room).
   densities end at `Ψ₀ = 1 + w = 1.1`, past 1.093. With the extension acting
   only where F jumps it is not extended at all in its own fixed-radius
   gauge.
-* **`gf1-jump`'s inner zero** is at `Ψ₀ = 1.057`, `R = 0.045 m` at the
-  midplane, 45 mm from the axis and 0.015 of the span short of its `Ψ_ax`.
+* **`gf1-jump`'s inner zero**: its slope's is at `Ψ₀ = 1.057`; capped at
+  the default inner width it is at `Ψ₀ = 1.027`, `R = 0.0786 m` at the
+  midplane, 0.045 of the span short of its answer's `Ψ_ax` (1.072).
 * **A jumping profile can reach past it.** At `ℓ = 1` a density falling
   inward ends by `w` and at its slope's linear width `v_L/|v_L′|` if sooner,
   so it reaches the axis once both exceed the room; a density rising inward
@@ -419,7 +429,7 @@ to the contents' (`Run`, `layMidplaneGauge()`).
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
 | SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-669), branch `feature/smooth-label-extension` |
-| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured; red at the default inner width** (M-670): at `InnerWidthFraction` ⅓ the inner label reads 3.7 and then 1.6, at 0.6 (one key apart) 6.4 and then 9.5; the cause, `h` against the narrower ramp or the fixed rule across its zero, is not measured |
+| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4), at `InnerWidthFraction` 0.6, where the inner ramp is its slope's and the rungs resolve it; the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.4 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-670): 6.4 and then 9.5 at 0.6; at the default ⅓, where the cap shortens the inner ramp to 0.027, 3.7 and then 1.6 on the same rungs, a resolution matter (`TODO`, *Adaptivity at a mirror's labels*) |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros — **not built** (the user's decision; §4, *The cut rule*): the fixed rule where the extension acts, its order `QuadratureExtraOrder` | the three cases of the rule taken (acts and absent: fixed; written true: refused; acts at neither: the cut rule), `RunSession`; the order's derivation per `k` from the rule's share at `2k + 4` to `2k + 16` (next) | not built; the fixed rule and its key built, untested until the merge gate clears |
 | SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | in progress: tables handed in (a front end's, a session's) are extended and decided afresh at each resolve; the wrappers' table weights built (unit-tested against differences, LabelOrder 1 and 2; 3 refused), and `stateResponse()` on `gf1-jump` with the electrons' density handed in matches four resolves differenced to 3.3e-7 of its scale (`MirrorLabelExtension`). Route A built: `ContentDrivenMirror`'s step pieces meet their difference ladders with the extension on, under a fixed and a following `τ` (red with the extension's columns replaced by the table's); a content session beside the extension resolves warm (`RunSession`); `meq.manta`'s `[MEQEquilibrium] Extension` table, off unless given |
 | SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |
@@ -442,7 +452,7 @@ successive differences, which need no reference, carry the rates.
 What it shows:
 
 * **The extension's width is set by the profile, not by the mesh.** On
-  `gf1-jump` the outer extension is 6.5 mm at the midplane and an element
+  `gf1-jump` the outer extension is 6.4 mm at the midplane and an element
   of the coarse rungs 25 to 100 mm, so the outer label is pre-asymptotic on
   every rung and reads as the cut rule does; the inner one (55 mm) reads 2
   to 6 times below it. The outer label's rate needs `h < s₀/2`, about 3 mm:

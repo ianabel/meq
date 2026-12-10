@@ -1030,12 +1030,14 @@ says what it changes.
      - :math:`m`: a density reaches zero at this order, 2 to 5.
    * - ``Width``
      - 0.1
-     - In :math:`\Psi`: where a density flat at the outer label ends, if it
-       acts there. A falling density ends where its own slope says, and
-       within this.
+     - In :math:`\Psi`, the cap on the ramp at the outer label, if it acts
+       there. A falling density's ramp is its own slope's width, its value
+       over its slope at the label, smoothly capped at this; a flat one ends
+       at exactly this. The cap is smooth so that the ramp moves
+       continuously as the slope goes to zero.
    * - ``InnerWidthFraction``
      - 1/3
-     - The same at the inner label, as a fraction :math:`f` of the room the
+     - The cap at the inner label, as a fraction :math:`f` of the room the
        ``[[coils]]``' vacuum field leaves between it and the axis:
        :math:`f(\Psi_\mathrm{ax,vac} - 1)`, with
        :math:`\Psi_\mathrm{ax,vac} = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
@@ -1043,7 +1045,9 @@ says what it changes.
        (:math:`\psi = 0` on :math:`R = 0`), read before the solve. In
        :math:`(0, 1)`. The plasma shrinks that room, and :math:`1 - f` is
        the share it may shrink by before a flat density's zero passes the
-       axis.
+       axis. A sloped ramp wider than the cap is shortened to about it, and
+       the mesh must then resolve the shorter ramp to converge at the
+       extension's order there.
    * - ``Blend``
      - 0.5
      - The fraction of the label's height the rounding to zero acts over,

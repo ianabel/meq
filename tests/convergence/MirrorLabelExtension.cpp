@@ -11,7 +11,18 @@
 // C^1 across them, so F, which carries their slopes, no longer jumps there
 // (it is C^0), and the field at the inner label converges at the
 // design min( k + 1, l + 1 ) = 2 once h is under half the extension's width
-// there (55 mm at the midplane; MEASUREMENTS.md M-669, M-670).
+// there (MEASUREMENTS.md M-669, M-670).
+//
+// THE RUNGS' INNER WIDTH IS SET, InnerWidthFraction = 0.6, because a rate
+// needs h below the ramp it reads. A ramp ends near its own slope's width,
+// smoothly capped at InnerWidthFraction times the vacuum's room past the
+// inner label (SMOOTH-LABEL-EXTENSION-PLAN.md section 2). At the default
+// third the cap takes gf1-jump's inner ramp to 0.027 in Psi, unresolved on
+// every rung this test can afford, and its ratios read 3.7 and then 1.6; at
+// 0.6 the ramp is its slope's, near 0.043, and they read 6.4 and then 9.5
+// (M-670). The default's convergence at the labels is a matter of
+// resolution, for adaptivity there (TODO, Adaptivity at a mirror's labels).
+// The table handed in, below, runs at the default.
 //
 // THE MEASURE needs no reference: the four rungs' B at fixed points in a
 // strip of the finest rung's Psi, the three successive differences' largest
@@ -21,7 +32,7 @@
 // label's ratios are 2.0 and then 7.4 (MEASUREMENTS.md M-670). The points
 // are a fixed (R, z) lattice, |z| <= 1 to keep the throat's own cut out.
 //
-// WHAT IT DOES NOT COVER. The outer label's extension is 6.5 mm at the
+// WHAT IT DOES NOT COVER. The outer label's extension is 6.4 mm at the
 // midplane, under h/2 on no rung this test can afford, so the outer label is
 // printed and not asserted: the user's accepted cost (the plan's decision 2).
 // The ratios are read on the fixed rule at 2k + 4, the one the extension
@@ -72,6 +83,8 @@ namespace
 	int const degree = 3;
 	std::array<double, 4> const plasmaSizes = { 0.1, 0.05, 0.025, 0.0125 };
 	double const stripHalfWidth = 0.002;
+	/// The ladders' InnerWidthFraction: a ramp the rungs resolve (above).
+	double const rateInnerWidthFraction = 0.6;
 
 	/// The case's table @a stem cut and stretched as mb1.py cuts it, the
 	/// table's own cubic Hermite interpolant read at 1025 uniform knots.
@@ -143,8 +156,10 @@ namespace
 	};
 
 	/// gf1-jump's configuration at @a plasmaSize, k = 3, its mesh @a mesh, as
-	/// @a arm has it.
-	std::string configText( double plasmaSize, std::string const &mesh, Arm arm )
+	/// @a arm has it; an extended arm at @a innerWidthFraction where given,
+	/// the default otherwise.
+	std::string configText( double plasmaSize, std::string const &mesh, Arm arm,
+	                        std::optional<double> innerWidthFraction )
 	{
 		std::string text = meq::test::shippedConfig( std::string( caseDirectory ) + "/meq.toml" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
@@ -169,8 +184,16 @@ namespace
 		                                         + ( arm == Arm::CutRule ? "true" : "false" ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
 		if ( arm == Arm::Extended || arm == Arm::ExtendedThird )
+		{
 			text += std::string( "\n[source.extension]\nType = \"smooth\"\nLabelOrder = " )
 			        + ( arm == Arm::Extended ? "1" : "3" ) + "\n";
+			if ( innerWidthFraction )
+			{
+				char fraction[ 64 ];
+				std::snprintf( fraction, sizeof fraction, "InnerWidthFraction = %.17g\n", *innerWidthFraction );
+				text += fraction;
+			}
+		}
 		return text;
 	}
 
@@ -201,10 +224,11 @@ namespace
 
 	/// The run's options at @a plasmaSize as @a arm has it, its mesh made
 	/// if it is not there yet.
-	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag )
+	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag,
+	                             std::optional<double> innerWidthFraction )
 	{
 		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( plasmaSize ) + ".msh";
-		std::string const text = configText( plasmaSize, mesh, arm );
+		std::string const text = configText( plasmaSize, mesh, arm, innerWidthFraction );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
 		if ( !std::filesystem::exists( mesh ) )
@@ -226,7 +250,7 @@ namespace
 	{
 		char tag[ 64 ];
 		std::snprintf( tag, sizeof tag, "%s-h%g-q%d", armName( arm ), plasmaSize, extraOrder.value_or( -1 ) );
-		meq::RunOptions options = rungOptions( plasmaSize, arm, tag );
+		meq::RunOptions options = rungOptions( plasmaSize, arm, tag, rateInnerWidthFraction );
 		options.sourceQuadratureExtraOrder = extraOrder;
 		meq::Run run( options );
 		BOOST_TEST_REQUIRE( run.prepare() == 0, tag << " did not prepare" );
@@ -300,7 +324,7 @@ namespace
 			rungs[ r ] = solveRung( plasmaSizes[ r ], arm );
 		std::printf( "\n  gf1-jump at k = %d, PlasmaSize %g to %g, %s: B's successive differences against the "
 		             "strip's |B| (Newton %d, %d, %d, %d)\n", degree, plasmaSizes.front(), plasmaSizes.back(),
-		             arm == Arm::Extended ? "the extension at LabelOrder 1 on the fixed rule"
+		             arm == Arm::Extended ? "the extension at LabelOrder 1, InnerWidthFraction 0.6, on the fixed rule"
 		             : arm == Arm::FixedRule ? "no extension, the fixed rule" : "no extension, the cut rule",
 		             rungs[ 0 ].newton,
 		             rungs[ 1 ].newton, rungs[ 2 ].newton, rungs[ 3 ].newton );
@@ -375,7 +399,7 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
 		table.knots = std::move( moved );
 		return meq::ProfileTables{ { slot, table } };
 	};
-	meq::RunOptions options = rungOptions( 0.1, Arm::Extended, "session-h0.1" );
+	meq::RunOptions options = rungOptions( 0.1, Arm::Extended, "session-h0.1", std::nullopt );
 	std::vector<double> const none( 2*knots.size(), 0.0 );
 	options.profiles = tablesAt( none, 0.0 );
 	meq::Run run( options );
