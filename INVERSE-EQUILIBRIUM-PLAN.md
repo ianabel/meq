@@ -119,7 +119,7 @@ a slot.
   parameter, tested off-default (→ **[M-581](MEASUREMENTS.md#m-581)**). A
   session freezes the counts it settled at (`MirrorGeometry::bandPsiNodes`,
   `bandSigmaNodes`, `bandSigmaDomains`).
-- **Each Newton step is one dense LU.** An interior equilibrium row couples every
+- **A cold band's Newton step is one dense LU.** An interior equilibrium row couples every
   unknown, since ∂_ψ acts on a quantity built from X_σ: the Jacobian is 47% full
   at 33 × 65, so a sparse direct solve has no structure to exploit. The LU is
   66% to 90% of a band solve on one thread. It runs on `InverseBandOptions::
@@ -133,6 +133,18 @@ a slot.
   solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it
   and factors nothing (→ **[M-579](MEASUREMENTS.md#m-579)**,
   **[M-584](MEASUREMENTS.md#m-584)**).
+- **At fixed counts a state's band factors nothing.** By default
+  (`MirrorBandNewtonKrylov`) it starts from the last state's band and each
+  Newton step solves J d = −r by GMRES, J v a forward difference of the
+  residual, right-preconditioned by the last band's kept LU; a step whose
+  GMRES misses its cap (`MirrorBandKrylovIterations`, derived from the
+  size, `inverseBandKrylovCap()`) refactorises there, and that LU
+  preconditions the rest. The kept factors are then another state's, so a
+  tangent asked of the band refactorises at its answer first
+  (`refactorInverseBand()`, in `Run::mirrorFamilyTangent()`). The
+  triangular sweeps are threaded by hand as the LU is, the same bits at
+  every thread count (→ **[M-667](MEASUREMENTS.md#m-667)**,
+  **[M-668](MEASUREMENTS.md#m-668)**).
 
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated

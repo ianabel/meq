@@ -55,6 +55,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -248,12 +249,13 @@ namespace meq
 		double factor = 0.0;         ///< the dense LU
 		double triangular = 0.0;     ///< its triangular solves
 		double folds = 0.0;          ///< D's sign at every node of each trial
+		double krylov = 0.0;         ///< GMRES's own: its basis and least squares
 		std::size_t factorisations = 0;
 		std::size_t unknowns = 0;    ///< of the last factorisation
 		/// The same phases' process CPU seconds: CPU over wall is the
 		/// phase's busy cores.
 		double warmStartCpu = 0.0, residualCpu = 0.0, fluxCpu = 0.0, sourceCpu = 0.0, assemblyCpu = 0.0,
-		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0;
+		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0, krylovCpu = 0.0;
 
 		void add( InverseBandTimings const &other );
 		double total() const;
@@ -284,7 +286,23 @@ namespace meq
 		BandEnd upperEnd;
 	};
 
+	struct InverseBandSolution;
+
+	/**
+	 * WHAT THE LINES DELIVER, read off one rung's answer: groups of
+	 * quantities, each group one kind (every line's R_mid, every line's V',
+	 * every node's B, ...), the same layout on every rung.
+	 */
+	using BandDelivered = std::function<std::vector<std::vector<double>>( InverseBandSolution const & )>;
+
 	/// What to solve with. A zero is DERIVED, as each says.
+	/// The counts' ladder's first count and its cap where the options leave
+	/// them zero (InverseBandOptions::startNodes, maxNodes).
+	inline constexpr std::size_t inverseBandStartNodes = 9;
+	inline constexpr std::size_t inverseBandMaxNodes = 65;
+
+	struct InverseBandSolution;
+
 	struct InverseBandOptions
 	{
 		/// Nodes in psi, and in sigma per domain, each at least 3. Derived
@@ -364,6 +382,30 @@ namespace meq
 		/// A caller holding a tuned LAPACK hands it in here.
 		BandDenseSolverFactory denseSolver;
 
+		/**
+		 * NEWTON-KRYLOV ON ANOTHER STATE'S LU (MirrorBandNewtonKrylov, the
+		 * default at fixed counts). Given a solution at the same axes whose
+		 * factors were kept, each Newton step solves J( X ) d = -r( X ) by
+		 * GMRES without restart, J v a forward difference of the residual,
+		 * right-preconditioned by those factors. A step whose GMRES does not
+		 * reach krylovTolerance in krylovMaxIterations REFACTORISES: the
+		 * dense Newton step at that iterate, whose LU then preconditions the
+		 * steps after it. So a stale preconditioner costs at most about one
+		 * factorisation's worth of iterations before it is replaced. The
+		 * answer keeps the last preconditioner's factors; where the last step
+		 * was a Krylov one they are another state's, and solveJacobian()
+		 * refuses (InverseBandSolution::factorsAtAnswer;
+		 * refactorInverseBand() makes them the answer's). Double precision
+		 * only.
+		 */
+		std::shared_ptr<InverseBandSolution const> krylovPreconditioner;
+		/// GMRES's iterations a Newton step, no restart, before the step
+		/// refactorises. Derived, step by step, from the measured prices:
+		/// inverseBandKrylovCap().
+		std::size_t krylovMaxIterations = 0;
+		/// GMRES's stop, relative to the step's residual. Derived: 1e-3.
+		double krylovTolerance = 0.0;
+
 		/// The threads the Newton's assembly and row scaling share its nodes
 		/// over, and a caller's dense solver is handed for its LU, which is
 		/// most of a solve (MEASUREMENTS.md M-584). Derived: the OpenMP
@@ -371,6 +413,27 @@ namespace meq
 		/// is the same bits whatever it says (meq::lapackDenseSolver(),
 		/// M-614). Eigen's LU is serial whatever it says.
 		std::size_t threads = 0;
+
+		/**
+		 * THE LADDER'S STOP ON WHAT THE LINES DELIVER (MEASUREMENTS.md
+		 * M-663: the coefficient tails under-read the delivered contents'
+		 * error by four to five orders). With delivered set, the counts'
+		 * ladder reads it on every rung and stops on it, not on the tails
+		 * or the gap: a direction's change is the largest, over the groups,
+		 * of a group's largest difference from the last rung over its
+		 * largest value on this one, charged to the direction (or both)
+		 * that rung refined; the coarser rung's error, and so a bound on
+		 * the finer's where the counts converge. A direction is resolved
+		 * once its change is at most deliveredShare of accuracyTarget, and
+		 * each rung refines the unresolved direction with the larger change
+		 * (unmeasured counts as infinite), up to maxNodes. The answer kept
+		 * is the last rung's. Empty: the tails' stop above.
+		 */
+		BandDelivered delivered;
+		/// The share of accuracyTarget the delivered change may take.
+		/// Derived: a tenth, the cut rule's quadrature share
+		/// (meq::cutQuadratureShare).
+		double deliveredShare = 0.0;
 	};
 
 	/// The accuracy MEQ asks of a final quantity by default, in both builds:
@@ -404,6 +467,9 @@ namespace meq
 		/// The worst node's distance from the boundary flux's contour of its
 		/// level, over the extent.
 		double gap = 0.0;
+		/// With InverseBandOptions::delivered: the delivered quantities'
+		/// change from the last rung (NaN on the first, and without it).
+		double deliveredChange = std::numeric_limits<double>::quiet_NaN();
 		std::size_t newtonSteps = 0;
 	};
 
@@ -414,6 +480,18 @@ namespace meq
 
 		/// The counts' ladder, where they were derived; one rung otherwise.
 		std::vector<InverseBandRung> rungs;
+
+		/// THE DELIVERED STOP UNMET (InverseBandOptions::delivered): where the
+		/// cap stopped a direction whose last delivered change was above the
+		/// tolerance, that change (of its group's largest), the tolerance,
+		/// the group (the order InverseBandOptions::delivered gives them) and
+		/// the entry in it where the change was largest. Zero change where the
+		/// stop was met, or with no delivered quantities.
+		double unmetDeliveredChange = 0.0;
+		double deliveredTolerance = 0.0;
+		std::size_t unmetGroup = 0;
+		std::size_t unmetEntry = 0;
+		std::size_t unmetGroupSize = 0;   ///< that group's entries
 
 		/// At the nodes, psi-major: node ( i, j ) is i sigmaAxis.size() + j.
 		std::vector<double> radius;
@@ -435,12 +513,66 @@ namespace meq
 		void solveJacobian( std::vector<double> &rhs ) const;
 		/// J^T y = @a rhs in place on the same factors.
 		void solveJacobianTransposed( std::vector<double> &rhs ) const;
-		std::shared_ptr<BandDenseSolver const> lastFactors;
-		std::vector<double> lastRowScales;
+		/// Mutable: refactorInverseBand() refreshes them, a cache of the
+		/// answer, without moving it.
+		mutable std::shared_ptr<BandDenseSolver const> lastFactors;
+		mutable std::vector<double> lastRowScales;
+		/// False where lastFactors are another state's (Newton-Krylov,
+		/// InverseBandOptions::krylovPreconditioner): solveJacobian() and
+		/// its transpose then refuse, and applyKeptFactors() serves a
+		/// preconditioner.
+		mutable bool factorsAtAnswer = true;
+		/// The Newton steps whose GMRES missed its cap and refactorised.
+		std::size_t krylovRefactorisations = 0;
+		/// GMRES'S CAP'S TWO PRICES, measured and carried from band to band
+		/// with the factors (inverseBandKrylovCap()): the wall seconds of
+		/// the last dense Newton step, its Jacobian, row scaling, LU and
+		/// solve (a refactorisation's price), and of one GMRES iteration,
+		/// the mean over the last Newton-Krylov step. 0 where not measured
+		/// yet. Mutable: refactorInverseBand() measures its own.
+		mutable double factorSeconds = 0.0;
+		double krylovIterationSeconds = 0.0;
+		/// The kept factors applied, J_kept x = @a rhs in place, whatever
+		/// state they are at: a preconditioner's use.
+		void applyKeptFactors( std::vector<double> &rhs ) const;
+		/// Newton-Krylov's GMRES iterations over the solve; 0 on the dense
+		/// Newton.
+		std::size_t krylovIterations = 0;
 
 		/// X at ( psi, sigma ) by the collocation polynomial.
 		void at( double psi, double sigma, double &r, double &zOut ) const;
 	};
+
+	/**
+	 * GMRES'S CAP A NEWTON STEP, DERIVED (InverseBandOptions::
+	 * krylovMaxIterations): the iterations whose price matches one
+	 * refactorisation's, so that a step whose GMRES misses costs at most
+	 * twice what the better of the two would have (the rent-or-buy bound):
+	 * ceil( @a factorSeconds/@a iterationSeconds ), the two prices as this
+	 * process measured them (InverseBandSolution::factorSeconds,
+	 * krylovIterationSeconds), so the cap follows the machine and its load.
+	 * Before both are measured it is seeded: the ratio is N B/( 12 R ) for
+	 * N = @a unknowns, B the sweeps' bandwidth and R the LU's flop rate,
+	 * and the seed is ceil( N/170 ), what one workstation measured
+	 * (MEASUREMENTS.md M-668). At most N. A cap that binds is a timing, so
+	 * where it binds the answer's bits are the clock's; a comparison to the
+	 * bit sets InverseBandOptions::krylovMaxIterations.
+	 */
+	std::size_t inverseBandKrylovCap( std::size_t unknowns, double factorSeconds = 0.0,
+	                                  double iterationSeconds = 0.0 );
+
+	/**
+	 * THE KEPT FACTORS MADE THE ANSWER'S: where @a solution's factors are
+	 * another state's (factorsAtAnswer false, after Newton-Krylov), the
+	 * Jacobian at the answer is assembled, its rows scaled and factored with
+	 * @a options' dense solver, and kept in their place; otherwise nothing.
+	 * The answer does not move: the factors are a cache of it, which is why
+	 * they are mutable. One dense factorisation, paid only where a tangent
+	 * is asked for (meq::Run::mirrorFamilyTangent()). Not thread-safe on one
+	 * solution.
+	 */
+	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                          InverseBandOptions const &options );
 
 	/// The axes a solve with @a options uses.
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options );

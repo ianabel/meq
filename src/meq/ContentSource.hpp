@@ -78,24 +78,49 @@ namespace meq
 	inline constexpr int contentFitDegree = 3;
 
 	/**
-	 * THE MOMENTS' OWN RULE ORDER on a triangle where Psi_h is of degree
-	 * @a k, for weights whose pieces are of degree @a p in Psi before q's
-	 * four: q f_m is a polynomial of degree p + 4 in Psi on each piece, and
-	 * Psi_h one of degree k in the reference coordinates, so the weight is
-	 * of degree ( p + 4 ) k there, and the volume element's R one more; e^A,
-	 * smooth and not a polynomial, is read at that order too. The rule reads
-	 * one piece at a time: GradShafranovSolver::momentPoints() cuts the
-	 * element along the knots.
+	 * THE MOMENTS' RULE AT A TARGET (GradShafranovSolver::momentPoints(),
+	 * MEASUREMENTS.md M-664). The moments are read on strips between the
+	 * fit's knots, each knot placed by meq::CutRule with a curved interface,
+	 * and their error is held to contentMomentShare of [accuracy] Target,
+	 * relative to the largest moment, as the cut rule's quadrature is
+	 * (cutQuadratureShare). Two parameters follow the target:
 	 *
-	 * CAPPED AT contentMomentRuleCap, MFEM's last tabulated triangle rule:
-	 * above it MFEM falls back to Grundmann-Moller, whose negative weights
-	 * lose accuracy (MFEM's own warning: 2.7e-5 at order 64).
+	 * THE BASE ORDER q, of the whole parts' rule and of the cut parts'
+	 * pieces (the user's rule, 2026-12-09): 8 at meq::defaultAccuracyTarget,
+	 * 6 at every looser target, and below the default one order more for
+	 * each 0.75 decade, the rows' error falling 1.5 decades for two orders
+	 * on the proxy (GF1, 25 knots, k = 3: 2.7e-5 at q = 4, 1.35e-7 at 6,
+	 * 2.8e-8 at 8), up to contentMomentRuleCap, MFEM's last tabulated
+	 * triangle rule (above it MFEM falls back to Grundmann-Moller, whose
+	 * negative weights lose accuracy). Order 6 is the floor because below it
+	 * the rows' Jacobian is no longer exact (9.6e-7 at q = 3 and 4 against
+	 * 3e-9 from 6 up). [discretisation] ContentMomentOrder replaces it, and a
+	 * MaNTA session (meq.manta) gives 6 unless configured otherwise.
+	 *
+	 * THE INTERFACE ORDER m. The chord (m = 1) misses by 1.6e-5 at base
+	 * order 8 and 2.4e-6 still at 12 and 16, which is M-635's failure on the label lines (CLAUDE_DECLINED.md,
+	 * the strips cut by the linear interpolant), so m is 2 at least; m = 2
+	 * takes it below 2.8e-8, a factor of 1.8e-3 or less, and m is one more
+	 * for each such factor the share asks below the chord's error.
 	 */
+	inline constexpr double contentMomentShare = 0.1;
+	/// The base order at meq::defaultAccuracyTarget, and at every looser one.
+	inline constexpr int contentMomentOrderAtDefault = 8;
+	inline constexpr int contentMomentOrderLoose = 6;
+	/// Decades of the rows' error each base order buys below the default (M-664).
+	inline constexpr double contentMomentDecadesPerOrder = 0.75;
+	/// The chord's error, and what each interface order more multiplies it by (M-664).
+	inline constexpr double contentChordError = 1.6e-5;
+	inline constexpr double contentInterfaceFactor = 1.8e-3;
+	/// MFEM's last tabulated triangle rule.
 	inline constexpr int contentMomentRuleCap = 25;
-	inline constexpr int contentMomentRuleOrder( int k, int p )
-	{
-		return ( p + 4 )*k + 1 < contentMomentRuleCap ? ( p + 4 )*k + 1 : contentMomentRuleCap;
-	}
+
+	/// The moments' base order at @a target. @throws std::invalid_argument
+	/// unless target is in ( 0, 1 ).
+	int contentMomentOrderFor( double target );
+	/// The moments' interface order at @a target: 2 at least.
+	/// @throws std::invalid_argument unless target is in ( 0, 1 ).
+	int contentMomentInterfaceOrderFor( double target );
 
 	/**
 	 * THE FACE-KNOT HERMITE BASIS (the user's Q2, 2026-11-29): one Hermite
@@ -142,6 +167,31 @@ namespace meq
 			void basisAt( double psiNormalised, std::vector<std::size_t> &index,
 			              std::vector<double> &value, std::vector<double> &slope,
 			              std::vector<double> *curvature = nullptr ) const;
+
+			/**
+			 * ONE PIECE EXTENDED: the Hermite cubic every l_k is on the knot
+			 * interval @a piece in Psi (0 the interval from Psi = 0, the outer
+			 * label, up; bandIntervals()' order), read at @a psiNormalised
+			 * wherever that lies, value and Psi-slope appended after clearing
+			 * for each k with a share on that piece. A piece below 0 or past
+			 * the last interval is zero: nothing lies beyond the band. On its
+			 * own interval it is basisAt()'s value and slope.
+			 */
+			void pieceAt( double psiNormalised, int piece, std::vector<std::size_t> &index,
+			              std::vector<double> &value, std::vector<double> &slope ) const;
+
+			/**
+			 * THE JUMP AT A KNOT: the piece above Psi-knot @a knot less the
+			 * piece below it, both extended (pieceAt()), at @a psiNormalised.
+			 * Every l_k is C^1, so at an inner knot the jump and its slope
+			 * vanish; at an end knot it is the edge piece itself, the band's
+			 * edge, which the moments' q ~ Psi^2 ( 1 - Psi )^2 carries.
+			 */
+			void jumpAt( double psiNormalised, int knot, std::vector<std::size_t> &index,
+			             std::vector<double> &value, std::vector<double> &slope ) const;
+
+			/// The knots in Psi, ascending: knot j is psi_N's knot n - 1 - j.
+			std::vector<double> knotsPsi() const;
 
 			/// Sum_k @a entries_k l_k: a BandSplineProfile in Psi on [ 0, 1 ].
 			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries ) const;
@@ -287,6 +337,26 @@ namespace meq
 			                      std::vector<double> &slope ) const;
 
 			/**
+			 * WHICH POLYNOMIAL A MOMENT POINT READS (GradShafranovSolver::
+			 * momentPoints()' element-and-crossing form): q f_m itself (both
+			 * -1), q times the fit's piece @a extended read past its interval
+			 * (ContentBasis::pieceAt()), or q times the jump at the fit's
+			 * Psi-knot @a jump (ContentBasis::jumpAt()), negated with
+			 * @a negate.
+			 */
+			struct Piece
+			{
+				int extended = -1;
+				int jump = -1;
+				bool negate = false;
+			};
+			/// momentWeightsAt() on @a piece's polynomial.
+			void momentWeightsAt( double psiNormalised, Piece piece, std::vector<std::size_t> &index,
+			                      std::vector<double> &value, std::vector<double> &slope ) const;
+			/// The same into the two arrays of momentCount().
+			void momentWeightsAt( double psiNormalised, Piece piece, double *value, double *slope ) const;
+
+			/**
 			 * MaNTA's MOMENTS: @a contents, one an ion in ions()' order, and the
 			 * angular momentum's, each blockSize() long in the basis's layout.
 			 * @a names, if given, name the ions in the messages.
@@ -340,6 +410,20 @@ namespace meq
 			void evaluate( std::vector<double> const &momentValues, std::vector<double> const &unknowns,
 			               Evaluation &out, bool derivatives = true ) const;
 
+			/**
+			 * PROBE (MEQ_PROBE_L_ROWS, M-604's option (c)): omega's rows become
+			 * int_band l_j S ( omega - L_h/lambda ) dPsi, L_h the Hermite cubic
+			 * whose moments are the angular momentum's (the band's mass
+			 * matrix), lambda = Sum_t m_t N_t V_t, S the largest lambda at the
+			 * first evaluation after setMoments(). Off, these are the
+			 * production rows. // PROBE
+			 */
+			static bool probeLRows();
+			/// The omega rows' motion for a motion @a dL of the angular
+			/// momentum's moments, at the last evaluation's lambda: -dL off
+			/// the probe, -S int l_j dL_h/lambda on it. // PROBE
+			std::vector<double> angularMomentumRows( std::vector<double> const &dL ) const;
+
 		private:
 			ContentBasis basisValue;
 			std::vector<double> massValues, chargeValues;
@@ -357,6 +441,12 @@ namespace meq
 				std::vector<double> fit;
 			};
 			std::vector<BandPoint> points;
+			// PROBE (MEQ_PROBE_L_ROWS): L_h's coefficients, the scale S, the
+			// last evaluation's lambda at each band point.
+			std::vector<double> probeL;
+			mutable double probeScale = 0.0;
+			mutable std::vector<double> probeLambda;
+			std::vector<double> probeHermite( std::vector<double> const &moments ) const;
 	};
 
 	/**

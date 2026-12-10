@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -838,4 +839,84 @@ BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
 	             miss, rungs, floor, dInner, innerRichardson, innerMiss, innerRungs );
 	BOOST_TEST( miss <= rungs + floor, "the content tangent misses the difference by " << miss );
 	BOOST_TEST( innerMiss <= innerRungs + floor, "d psi_inner misses the difference by " << innerMiss );
+}
+
+/*
+ * ONE SET OF MOMENT POINTS A STATE, AND PSI_C HELD FOR THE SESSION
+ * (GradShafranovSolver::MomentReuse, conductorPointCacheStats()). At the
+ * solved state, under a MomentReuse: the same state twice builds the points
+ * once; a state moved by one entry, or other unknowns, builds again, and so
+ * does a closed scope. Every served row is the rebuilt one to the bit. With
+ * no scope each call builds, and psi_c is served from the session's hold at
+ * every point of an unmoved state, and evaluated afresh at every point once
+ * the conductors' currents change (no hit; the cut points move with the
+ * total flux, so their count changes too).
+ */
+BOOST_AUTO_TEST_CASE( theMomentPointsAreBuiltOnceAStateAndPsiCIsHeld )
+{
+	Construction const c = construct();
+	Setup driven;
+	driven.system = c.system;
+	std::unique_ptr<ContentRun> const base = run( driven );
+	BOOST_TEST_REQUIRE( base->converged, base->failure );
+	meq::GradShafranovSolver &solver = *base->solver;
+	mfem::Vector const state = solver.state();
+	std::vector<double> const unknowns = solver.contentState().unknowns;
+	auto same = []( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		return a.size() == b.size() && std::memcmp( a.data(), b.data(), a.size()*sizeof( double ) ) == 0;
+	};
+	// The reference rows, rebuilt with no scope.
+	std::vector<double> const reference = solver.contentRows( state, unknowns ).residual;
+	mfem::Vector moved( state );
+	moved( moved.Size()/2 ) *= 1.0 + 1e-9;
+	std::vector<double> const movedReference = solver.contentRows( moved, unknowns ).residual;
+	std::vector<double> otherUnknowns( unknowns );
+	otherUnknowns[ 0 ] *= 1.0 + 1e-6;
+	std::vector<double> const otherReference = solver.contentRows( state, otherUnknowns ).residual;
+	{
+		meq::GradShafranovSolver::MomentReuse const reuse( solver );
+		long const before = solver.momentPointBuilds();
+		BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
+		BOOST_TEST( solver.momentPointBuilds() == before + 1 );
+		BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
+		BOOST_TEST( solver.momentPointBuilds() == before + 1, "an unchanged state does not rebuild" );
+		BOOST_TEST( same( solver.contentRows( moved, unknowns ).residual, movedReference ) );
+		BOOST_TEST( solver.momentPointBuilds() == before + 2, "a changed state rebuilds" );
+		BOOST_TEST( same( solver.contentRows( state, otherUnknowns ).residual, otherReference ) );
+		BOOST_TEST( solver.momentPointBuilds() == before + 3, "changed unknowns rebuild" );
+	}
+	long const closed = solver.momentPointBuilds();
+	solver.contentRows( state, unknowns );
+	solver.contentRows( state, unknowns );
+	BOOST_TEST( solver.momentPointBuilds() == closed + 2, "with no scope, every call builds" );
+
+	// psi_c: an unmoved state reads every point from the hold.
+	meq::GradShafranovSolver::ConductorPointCacheStats const first = solver.conductorPointCacheStats();
+	BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
+	meq::GradShafranovSolver::ConductorPointCacheStats const second = solver.conductorPointCacheStats();
+	std::printf( "psi_c held: %ld hits, %ld misses at an unmoved state\n", second.hits - first.hits,
+	             second.misses - first.misses );
+	BOOST_TEST( second.hits > first.hits );
+	BOOST_TEST( second.misses == first.misses );
+	// Other currents: every point evaluated afresh.
+	meq::ConductorField scaled;
+	for ( meq::CurrentFilament const &f : base->filaments.filaments() )
+		scaled.add( meq::CurrentFilament( f.radius(), f.height(), 1.01*f.current() ) );
+	for ( meq::Coil const &coil : base->filaments.coils().coils() )
+	{
+		meq::Coil movedCoil = coil;
+		movedCoil.setCurrent( 1.01*coil.current() );
+		scaled.add( movedCoil );
+	}
+	solver.setConductorField( scaled );
+	solver.contentRows( state, unknowns );
+	meq::GradShafranovSolver::ConductorPointCacheStats const third = solver.conductorPointCacheStats();
+	std::printf( "psi_c after the currents change: %ld hits, %ld misses, %ld clears\n", third.hits - second.hits,
+	             third.misses - second.misses, third.clears - second.clears );
+	BOOST_TEST( third.hits == second.hits );
+	// The labels' level sets are the total flux's, so the points move too.
+	BOOST_TEST( third.misses > second.misses );
+	BOOST_TEST( third.clears == second.clears + 1 );
+	solver.setConductorField( base->filaments );
 }

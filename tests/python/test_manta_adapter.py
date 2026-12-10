@@ -2,15 +2,19 @@
 content-driven meq.Session (MC-8, MEQ's half; MANTA-EQUILIBRIUM-PLAN.md
 section 4.7 and MC-8's row).
 
-On GF1 (tests/data/mirror-three-species.toml: electrons, deuterons and fully
-stripped carbon) at k = 3, the adapter's default, with MaNTA's mesh stood in
-for by 16 uniform cells in x and four Gauss-Legendre nodes a cell, and its
-state by the table state's own: each ion's content and L per unit x at the
-nodes (Snapshot.delivered_contents), W_s = ( 3/2 ) T_s N_s from the files'
-temperatures. Asserted:
+On the shipped rotating mirror (tests/data/mirror-rotating.toml: electrons
+and deuterons) at MEQ's k = 2, with MaNTA's mesh stood in for by 8 uniform
+cells in x at transport degree 2, its basis nodes (Chebyshev nodes of the
+first kind) and Solve weights, and its state by the table state's own: the
+ion's content and L per unit x at the nodes (Snapshot.delivered_contents),
+W_s = ( 3/2 ) T_s N_s from the files' temperatures. Asserted:
 - the face-knot basis is meq::ContentBasis's: the moments of a Hermite
-  content by MaNTA's quadrature are meq.content_moments' to round-off, and
-  the L2 projection of a Hermite temperature returns it;
+  content are meq.content_moments' to round-off, and the L2 projection of a
+  Hermite temperature returns it;
+- the moments are the Galerkin moments of MaNTA's state, its polynomial in
+  each cell integrated exactly: the content recovered from them converges at
+  the face-knot space's order from MaNTA's nodes and weights, and a k = 1
+  state's temperatures project;
 - the adapter's solve is a fresh session's resolve on the same inputs, to
   the bit (the theta pinch's pattern, MaNTA's python/Tests);
 - the lines are MaNTA's faces, the basis nodes of the first solve and, under
@@ -24,20 +28,23 @@ temperatures. Asserted:
 - a content that is not positive is refused by name;
 - MaNTA's output points are served for their values only, the same bits as
   physics lines at the same labels, and a response there is refused;
-- MaNTA's first GF1 Solve from its initial state (mirror-manta-gf1.toml,
-  manta-gf1-initial.dat) is reached by continuation from the tables, the
-  whole way in one stage stopped at its first crawl; a continuation that
-  cannot step is refused by name;
+- a continuation that cannot step is refused by name;
 - R_midplane is the gauge's crossing, content_lines' 'crossing' to the bit,
   dR_midplane_dx its served values differenced, and with it as the
   reference n_j/n_hat = exp A at every node to round-off;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
+Marked `long` and run as its own test (PythonMantaAdapterGF1): MaNTA's first
+GF1 Solve from its initial state (mirror-manta-gf1.toml,
+manta-gf1-initial.dat) is reached by continuation from the tables, the whole
+way in one stage stopped at its first crawl.
 In this process, which imports meq first (meq/__init__.py).
 """
 
 import importlib.util
+import math
 import os
+import pathlib
 import shutil
 import tomllib
 
@@ -49,68 +56,45 @@ import pytest
 
 from harness import FIXTURES, REPRODUCIBLE, fresh, run_binary
 
-GF1 = FIXTURES / "mirror-three-species.toml"
-
-#: GF1's tables cut to psi_N in [EDGE_CUT, 1 - EDGE_CUT] and stretched back to
-#: the whole band, as tests/convergence/SessionCases.hpp's gf1EdgeCut. The band
-#: is the whole plasma and MaNTA hands over nonzero boundary values
-#: (MIRROR-BAND-PLAN.md MB-0); the shipped profiles fall to a millionth of
-#: their peak at the labels, where a state's Hermite moments on 16 cells are
-#: not positive, and MEQ refuses a content that is not.
-EDGE_CUT = 0.08
-
-
-def cut_table(source, target):
-    """A table in Psi on Psi in [EDGE_CUT, 1 - EDGE_CUT] of `source`, its own
-    cubic Hermite, stretched to [0, 1] on the file's own knot count."""
-    lines = [line for line in open(source) if line.strip()]
-    rows = numpy.array([[float(t) for t in line.split()[:3]] for line in lines if not line.startswith("#")])
-    width = 1.0 - 2.0 * EDGE_CUT
-    x = numpy.linspace(0.0, 1.0, len(rows))
-    psi = EDGE_CUT + width * x
-    i = numpy.clip(numpy.searchsorted(rows[:, 0], psi, side="right") - 1, 0, len(rows) - 2)
-    h = rows[i + 1, 0] - rows[i, 0]
-    t = (psi - rows[i, 0]) / h
-    value = ((2 * t**3 - 3 * t**2 + 1) * rows[i, 1] + h * (t**3 - 2 * t**2 + t) * rows[i, 2]
-             + (-2 * t**3 + 3 * t**2) * rows[i + 1, 1] + h * (t**3 - t**2) * rows[i + 1, 2])
-    slope = ((6 * t**2 - 6 * t) * rows[i, 1] + h * (3 * t**2 - 4 * t + 1) * rows[i, 2]
-             + (-6 * t**2 + 6 * t) * rows[i + 1, 1] + h * (3 * t**2 - 2 * t) * rows[i + 1, 2]) / h
-    with open(target, "w") as out:
-        out.writelines(line for line in lines if line.startswith("#"))
-        for a, b, c in zip(x, value, width * slope):
-            out.write(f"{a:.17e} {b:.17e} {c:.17e}\n")
+#: THE SMALL FIXTURE every case but MaNTA's first GF1 solve runs on: the
+#: shipped rotating mirror (tests/data/mirror-rotating.toml: electrons and
+#: deuterons, its densities finite at both labels) at its own k = 2 and
+#: PlasmaSize 0.1, on CELLS uniform cells of MaNTA's at TRANSPORT_DEGREE.
+#: The adapter's properties are a fixture's, not a resolution's, and each
+#: case asserts the same property it would on GF1.
+MIRROR = FIXTURES / "mirror-rotating.toml"
+ION = "deuterium"
 
 
-def whole_band_gf1():
-    """GF1 with its tables cut (EDGE_CUT), in a directory of its own: the
-    configuration's path. Its mesh is GF1's, which a run makes or copies into
-    its working directory."""
+def small_mirror():
+    """The shipped mirror in the midplane gauge a content-driven session
+    needs (ReferenceRadius's place), in a directory of its own with its
+    tables' paths absolute: the configuration's path."""
     here = fresh("manta/inputs")
-    text = GF1.read_text()
-    for name in ("omega", "T-electron", "n-electron", "T-ion", "n-carbon"):
-        given = f"../../examples/mirror-three-species-{name}.dat"
-        assert given in text, given
-        cut_table(FIXTURES / given, here / f"cut-{name}.dat")
-        text = text.replace(given, f"cut-{name}.dat")
-    (here / GF1.name).write_text(text)
-    return here / GF1.name
+    text = MIRROR.read_text()
+    assert text.count("ReferenceRadius = 0.213") == 1
+    text = text.replace("ReferenceRadius = 0.213", 'Gauge = "midplane"')
+    text = text.replace('"../../tools/', f'"{FIXTURES}/../../tools/')
+    (here / MIRROR.name).write_text(text)
+    return here / MIRROR.name
 
 
-GF1_CUT = whole_band_gf1()
+SMALL = small_mirror()
 TARGET = meq.DEFAULT_ACCURACY_TARGET
 EV = 1.602176634e-19
-CELLS = 16
-NODES = 65
+CELLS = 8
+NODES = 33
 
-#: MaNTA's transport degree, which the four nodes a cell of the first Solve
+#: MaNTA's transport degree, which the k + 1 nodes a cell of the first Solve
 #: fix; under its superconvergent scheme the star nodes, k + 2 a cell, are
 #: served beside the faces and the basis nodes.
-TRANSPORT_DEGREE = 3
+TRANSPORT_DEGREE = 2
 
-CONFIG = {"Config": str(GF1_CUT), "Ions": ["deuterium", "carbon"], "Electron": "electron",
-          "Charges": {"deuterium": 1.0, "carbon": 6.0},
-          "Contents": {"deuterium": 0, "carbon": 1}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 4,
-          "MirrorNodeCount": NODES,
+#: MaNTA's columns: the ion's content, the ions' and the electrons' energy
+#: contents, L.
+CONFIG = {"Config": str(SMALL), "Ions": [ION], "Electron": "electron", "Charges": {ION: 1.0},
+          "Contents": {ION: 0}, "IonEnergy": 1, "ElectronEnergy": 2, "AngularMomentum": 3,
+          "MirrorNodeCount": NODES, "PolynomialDegree": 2,
           # Sessions compared to the bit (a fresh one, a reset run, the output
           # points swapped): PARDISO's reproducible mode, since threaded its
           # bits move from run to run (harness.REPRODUCIBLE).
@@ -147,37 +131,51 @@ def faces():
     return numpy.linspace(0.0, 1.0, CELLS + 1)
 
 
+def manta_nodes_and_weights(cells, degree):
+    """MaNTA's basis nodes at transport degree ``degree`` on ``cells``
+    uniform cells -- Chebyshev nodes of the first kind, k + 1 a cell, as
+    star_points() places k + 2 -- and its Solve weights, the interpolatory
+    rule on them (Fejer's first), w_i = int_cell l_i."""
+    f = numpy.linspace(0.0, 1.0, cells + 1)
+    points = adapter.star_points(f, degree - 1)
+    g, gw = numpy.polynomial.legendre.leggauss(degree + 2)
+    g, gw = 0.5 * (g + 1.0), 0.5 * gw
+    t = (points[:degree + 1] - f[0]) / (f[1] - f[0])
+    lagrange = numpy.ones((g.size, t.size))
+    for i in range(t.size):
+        for j in range(t.size):
+            if i != j:
+                lagrange[:, i] *= (g - t[j]) / (t[i] - t[j])
+    return points, numpy.tile((f[1] - f[0]) * (gw @ lagrange), cells)
+
+
 def nodes_and_weights():
-    """Four Gauss-Legendre nodes a cell and their weights in x."""
-    g, w = numpy.polynomial.legendre.leggauss(4)
-    f = faces()
-    points, weights = [], []
-    for a, b in zip(f[:-1], f[1:]):
-        points += list(0.5 * (a + b) + 0.5 * (b - a) * g)
-        weights += list(0.5 * (b - a) * w)
-    return numpy.array(points), numpy.array(weights)
+    """MaNTA's basis nodes and Solve weights on the fixture's cells."""
+    return manta_nodes_and_weights(CELLS, TRANSPORT_DEGREE)
 
 
 def file_temperature(name, psi_n):
-    """A cut table's temperature in J at psi_n, its own cubic Hermite in Psi."""
+    """The fixture's temperature table for species ``name`` in J at psi_n,
+    its own cubic Hermite in Psi."""
+    with open(MIRROR, "rb") as f:
+        table = {one["Name"]: one for one in tomllib.load(f)["source"]["species"]}[name]["TemperatureFile"]
     rows = numpy.array([[float(t) for t in line.split()[:3]]
-                        for line in open(GF1_CUT.parent / name)
+                        for line in open(MIRROR.parent / table)
                         if line.strip() and not line.startswith("#")])
     psi = 1.0 - numpy.asarray(psi_n)
     i = numpy.clip(numpy.searchsorted(rows[:, 0], psi) - 1, 0, len(rows) - 2)
     h = rows[i + 1, 0] - rows[i, 0]
     t = (psi - rows[i, 0]) / h
-    value = ((2 * t**3 - 3 * t**2 + 1) * rows[i, 1] + h * (t**3 - 2 * t**2 + t) * rows[i, 2]
-             + (-2 * t**3 + 3 * t**2) * rows[i + 1, 1] + h * (t**3 - t**2) * rows[i + 1, 2])
-    return EV * value
+    return ((2 * t**3 - 3 * t**2 + 1) * rows[i, 1] + h * (t**3 - 2 * t**2 + t) * rows[i, 2]
+            + (-2 * t**3 + 3 * t**2) * rows[i + 1, 1] + h * (t**3 - t**2) * rows[i + 1, 2])
 
 
 @pytest.fixture(scope="module")
 def coupled():
-    """The adapter opened on GF1 at MaNTA's faces and nodes, the table
+    """The adapter opened on the fixture at MaNTA's faces and nodes, the table
     state's contents as MaNTA's state, and one solve."""
     mesh = fresh("manta/mesh")
-    assert run_binary(GF1, mesh, wrapper=True) == 0
+    assert run_binary(SMALL, mesh, wrapper=True) == 0
     here = fresh("manta/run")
     for one in mesh.iterdir():
         if one.suffix in (".msh", ".meq-mesh"):
@@ -192,13 +190,12 @@ def coupled():
         index = coupling.line_index(points)
         # x is psi_n (the band is the whole plasma), so a content per unit x
         # is the delivered content per unit psi_n.
-        nd = numpy.asarray(table.delivered_contents["deuterium"])[index]
-        nc = numpy.asarray(table.delivered_contents["carbon"])[index]
+        nd = numpy.asarray(table.delivered_contents[ION])[index]
         momentum = numpy.asarray(table.delivered_angular_momentum)[index]
         psi = coupling.psi_n(points)
-        ti = file_temperature("cut-T-ion.dat", psi)
-        te = file_temperature("cut-T-electron.dat", psi)
-        variables = numpy.column_stack([nd, nc, 1.5 * ti * (nd + nc), 1.5 * te * (nd + 6.0 * nc), momentum])
+        ti = file_temperature(ION, psi)
+        te = file_temperature("electron", psi)
+        variables = numpy.column_stack([nd, 1.5 * ti * nd, 1.5 * te * nd, momentum])
         # A source of geometry is never handed the scalars (MaNTA's
         # fix/scalars-with-geometry): an empty Scalars entry is read past.
         states = {"Variable": variables, "Scalars": numpy.zeros(0)}
@@ -214,7 +211,8 @@ def test_the_basis_is_meqs():
     round-off; and the L2 projection of a Hermite function returns its
     values and slopes at the faces."""
     coupling = adapter.MirrorCoupling(CONFIG, faces())
-    points, weights = nodes_and_weights()
+    # Four nodes a cell, k = 3, so that the state holds the cubic itself.
+    points, weights = manta_nodes_and_weights(CELLS, 3)
     knots = coupling.knots
     value = 2.0 + numpy.sin(3.0 * knots)
     slope = 3.0 * numpy.cos(3.0 * knots)
@@ -232,6 +230,73 @@ def test_the_basis_is_meqs():
     miss = numpy.max(numpy.abs(back - entries)) / numpy.max(numpy.abs(entries))
     print(f"  the projection of a Hermite function against itself: {miss:.3e}")
     assert miss <= 1.0e4 * numpy.finfo(float).eps
+
+
+def smooth_profile(x):
+    """A content profile with the scales of a mirror's: a peak and a floor."""
+    return numpy.exp(-((x - 0.4) / 0.15) ** 2) + 0.1
+
+
+def l2_against_profile(coupling, entries):
+    """The L2 distance in x of the Hermite function ``entries`` from
+    smooth_profile(), by Gauss at 12 points a cell."""
+    g, gw = numpy.polynomial.legendre.leggauss(12)
+    f = coupling.faces
+    x = numpy.concatenate([a + 0.5 * (b - a) * (g + 1.0) for a, b in zip(f[:-1], f[1:])])
+    w = numpy.concatenate([0.5 * (b - a) * gw for a, b in zip(f[:-1], f[1:])])
+    miss = adapter.hermite_basis(coupling.knots, x) @ entries - smooth_profile(x)
+    return math.sqrt(w @ miss**2)
+
+
+@pytest.mark.parametrize("degree", [3, 4])
+def test_the_moments_are_galerkin_at_manta_s_nodes(degree):
+    """MaNTA's state at its own basis nodes and with its own Solve weights
+    (Fejer's first rule, exact only to degree k, where l_j N is of degree
+    p + k): the content recovered from the adapter's moments by the exact
+    mass matrix converges at the face-knot space's own order, p + 1 = 4 at
+    p = 3, and stays within 1 % of the L2 best approximation of the profile
+    in that space at every N -- the moments are the state's Galerkin
+    moments, its polynomial in each cell integrated exactly."""
+    errors, best = [], []
+    for cells in (12, 24, 48, 96):
+        coupling = adapter.MirrorCoupling(CONFIG, numpy.linspace(0.0, 1.0, cells + 1))
+        points, weights = manta_nodes_and_weights(cells, degree)
+        # The exact mass matrix and the profile's own moments, by Gauss at
+        # 12 points a cell.
+        g, gw = numpy.polynomial.legendre.leggauss(12)
+        f = coupling.faces
+        x = numpy.concatenate([a + 0.5 * (b - a) * (g + 1.0) for a, b in zip(f[:-1], f[1:])])
+        w = numpy.concatenate([0.5 * (b - a) * gw for a, b in zip(f[:-1], f[1:])])
+        basis = adapter.hermite_basis(coupling.knots, x)
+        mass = basis.T @ (w[:, None] * basis)
+        recovered = numpy.linalg.solve(mass, coupling.moments(smooth_profile(points), points, weights))
+        errors.append(l2_against_profile(coupling, recovered))
+        best.append(l2_against_profile(coupling, numpy.linalg.solve(mass, basis.T @ (w * smooth_profile(x)))))
+    rates = [math.log2(a / b) for a, b in zip(errors[:-1], errors[1:])]
+    print(f"  k = {degree}: the recovered content's L2 error " + ", ".join(f"{e:.2e}" for e in errors)
+          + "; rates " + ", ".join(f"{r:.2f}" for r in rates)
+          + "; the best approximation's " + ", ".join(f"{e:.2e}" for e in best))
+    for e, b in zip(errors, best):
+        assert e <= 1.01 * b, (errors, best)
+    assert rates[-1] >= adapter.BASIS_DEGREE + 1 - 0.25, rates
+
+
+def test_a_first_order_state_s_temperatures_are_projected():
+    """At k = 1 MaNTA hands two nodes a cell, 2N values for the 2N + 2
+    entries of the face-knot space, and a projection in its own quadrature
+    is singular. The projection of the cellwise linear interpolant with the
+    exact mass matrix is well posed and converges at k + 1 = 2."""
+    errors = []
+    for cells in (12, 24, 48, 96):
+        coupling = adapter.MirrorCoupling(CONFIG, numpy.linspace(0.0, 1.0, cells + 1))
+        points, weights = manta_nodes_and_weights(cells, 1)
+        entries = coupling.projection(smooth_profile(points), points, weights)
+        assert numpy.all(numpy.isfinite(entries))
+        errors.append(l2_against_profile(coupling, entries))
+    rates = [math.log2(a / b) for a, b in zip(errors[:-1], errors[1:])]
+    print("  k = 1: the projected temperature's L2 error " + ", ".join(f"{e:.2e}" for e in errors)
+          + "; rates " + ", ".join(f"{r:.2f}" for r in rates))
+    assert rates[-1] >= 2.0 - 0.25, rates
 
 
 def test_the_adapter_is_a_fresh_session(coupled):
@@ -263,7 +328,8 @@ def test_the_geometry_is_the_lines(coupled):
     assert numpy.array_equal(g[row[f"R_j_{NODES - 1}"]], lines["R"][index, -1])
     content = answer.snapshot.content_lines
     assert numpy.array_equal(g[row["omega"]], content["omega"][index])
-    assert numpy.array_equal(g[row["n_j_carbon_32"]], content["n_j"]["carbon"][index, 32])
+    mid = (NODES - 1) // 2
+    assert numpy.array_equal(g[row[f"n_j_{ION}_{mid}"]], content["n_j"][ION][index, mid])
     with pytest.raises(ValueError, match="not one of the session's lines"):
         answer.geometry([0.5 * (points[0] + points[1])])
 
@@ -287,9 +353,9 @@ def test_the_lines_are_the_faces_nodes_and_star_nodes():
     stated = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=True, transport_degree=TRANSPORT_DEGREE)
     assert numpy.array_equal(stated.lines_for(points), superconvergent.lines_for(points))
     for scheme in (True, False):
-        wrong = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=scheme, transport_degree=2)
-        with pytest.raises(ValueError, match=r"PolynomialDegree = 2, but its first Solve hands 4 basis nodes a "
-                                             r"cell, degree 3"):
+        wrong = adapter.MirrorCoupling(CONFIG, faces(), superconvergent=scheme, transport_degree=TRANSPORT_DEGREE + 1)
+        with pytest.raises(ValueError, match=rf"PolynomialDegree = {TRANSPORT_DEGREE + 1}, but its first Solve hands "
+                                             rf"{TRANSPORT_DEGREE + 1} basis nodes a cell, degree {TRANSPORT_DEGREE}"):
             wrong.lines_for(points)
     # A scheme off where MaNTA asks for a star node is refused at Geometry,
     # naming where the scheme is read.
@@ -330,13 +396,14 @@ def test_what_the_factory_is_handed():
         # points fix k.
         for restart in ("restart", "Restart"):
             restarted = adapter.coupling_from(shape({**WHOLE, "configuration": {
-                "PolynomialDegree": 2, "Superconvergent": True, restart: True}}), faces())
+                "PolynomialDegree": TRANSPORT_DEGREE + 1, "Superconvergent": True, restart: True}}), faces())
             assert restarted.stated_degree is None
             assert restarted.transport_degree(points) == TRANSPORT_DEGREE
             assert numpy.array_equal(restarted.lines_for(points), on.lines_for(points))
         # A fresh run's degree that disagrees with the first Solve's points.
-        wrong = adapter.coupling_from(shape({**WHOLE, "configuration": {"PolynomialDegree": 2}}), faces())
-        with pytest.raises(ValueError, match="PolynomialDegree = 2"):
+        wrong = adapter.coupling_from(shape({**WHOLE, "configuration": {"PolynomialDegree": TRANSPORT_DEGREE + 1}}),
+                                      faces())
+        with pytest.raises(ValueError, match=f"PolynomialDegree = {TRANSPORT_DEGREE + 1}"):
             wrong.lines_for(points)
 
 
@@ -361,10 +428,9 @@ def direction_of(coupling, points):
     """A direction of MaNTA's state: each content and L shaped by a tenth of
     a sine, the energies by a tenth of a cosine."""
     x = numpy.asarray(points)
+    shapes = (0.1 * numpy.sin(3.0 * x), 0.1 * numpy.cos(2.5 * x), 0.1 * numpy.cos(3.5 * x), 0.1 * numpy.sin(2.0 * x))
     return lambda states: {"Variable": numpy.column_stack([
-        0.1 * numpy.sin(3.0 * x) * states["Variable"][:, 0], -0.1 * numpy.sin(2.0 * x) * states["Variable"][:, 1],
-        0.1 * numpy.cos(2.5 * x) * states["Variable"][:, 2], 0.1 * numpy.cos(3.5 * x) * states["Variable"][:, 3],
-        0.1 * numpy.sin(2.0 * x) * states["Variable"][:, 4]])}
+        shape * states["Variable"][:, k] for k, shape in enumerate(shapes)])}
 
 
 def test_pi_prime_is_pi_differenced(coupled):
@@ -517,8 +583,8 @@ def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
 def test_a_content_that_is_not_positive_is_refused(coupled):
     coupling, states, points, weights, answer, here = coupled
     bad = {"Variable": states["Variable"].copy()}
-    bad["Variable"][3, 1] = 0.0
-    with pytest.raises(ValueError, match="'carbon'"):
+    bad["Variable"][3, CONFIG["Contents"][ION]] = 0.0
+    with pytest.raises(ValueError, match=f"'{ION}'"):
         coupling.inputs(bad, points, weights)
 
 
@@ -624,6 +690,14 @@ def test_the_output_count_is_manta_s():
                                                                     "OutputPoints": 1}}), faces())
 
 
+#: MEQ's degree for the lines differenced. B_j kinks where a node's read point
+#: crosses an element face (M-593), by a jump that falls with k: at the
+#: fixture's k = 2, node 11's kink at x = 0.77 lies inside the ladder's
+#: finest step and dB_j_dx_11 misses the central differences by 3.2e-3 of its
+#: scale at every rung (M-660). At k = 3 the kinks sit below the ladder's
+#: spread, as they did on GF1.
+LINES_DEGREE = 3
+
 #: The line's x-derivatives the band's polynomial in psi gives exactly, and
 #: the values they are of, by slot.
 X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
@@ -643,7 +717,7 @@ def _lines_differenced(coupled, pairs, exact_slots):
     steps = numpy.array([0.5, 1.0, 2.0, 4.0])
     extra = numpy.concatenate([centres[:, None] - h * steps[None, :], centres[:, None] + h * steps[None, :]],
                               axis=1).ravel()
-    lined = adapter.MirrorCoupling(CONFIG, faces(), mesh_ready=True)
+    lined = adapter.MirrorCoupling({**CONFIG, "PolynomialDegree": LINES_DEGREE}, faces(), mesh_ready=True)
     lined.open(numpy.concatenate([points, centres, extra]))
     at = lined.solve(states, points, weights)
     row = {name: k for k, name in enumerate(lined.slot_names())}
@@ -706,17 +780,56 @@ MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": 
                    "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
 
 
-def test_manta_s_first_gf1_solve_continues_from_the_tables():
-    """MaNTA's first Solve on its GF1 from its initial state: the whole way
-    from the configuration's tables in one resolve crawls, so the adapter
-    stops that stage at its first crawl, halves it, and reaches MaNTA's
-    inputs themselves with no stage crawling."""
+@pytest.mark.long
+def manta_gf1_initial_on(cells):
+    """MaNTA's GF1 initial state (manta-gf1-initial.dat, 8 cells at k = 3)
+    on `cells` cells: the 8 cells' cubics at the new cells' Chebyshev
+    nodes, the weights MaNTA's interpolatory rule; 8 cells is the file's
+    own nodes and weights. tools/manta-proxy/proxy.py's construction."""
     rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
-    points, weights = rows[:, 0], rows[:, 1]
-    states = {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    k = 3
+    if cells == 8:
+        return rows[:, 0], rows[:, 1], {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    coarse = numpy.linspace(0.0, 1.0, 9)
+    x8, v8 = rows[:, 0].reshape(8, k + 1), rows[:, 2:].reshape(8, k + 1, -1)
+    faces = numpy.linspace(0.0, 1.0, cells + 1)
+    points = adapter.star_points(faces, k - 1)
+
+    def lagrange(nodes, t):
+        out = numpy.ones((t.size, nodes.size))
+        for i in range(nodes.size):
+            for j in range(nodes.size):
+                if i != j:
+                    out[:, i] *= (t - nodes[j]) / (nodes[i] - nodes[j])
+        return out
+
+    cell = numpy.clip(numpy.searchsorted(coarse, points, side="right") - 1, 0, 7)
+    variables = numpy.zeros((points.size, v8.shape[2]))
+    for c in range(8):
+        on = cell == c
+        variables[on] = lagrange(x8[c], points[on]) @ v8[c]
+    g, gw = numpy.polynomial.legendre.leggauss(k + 2)
+    g, gw = 0.5 * (g + 1.0), 0.5 * gw
+    t = (points[:k + 1] - faces[0]) / (faces[1] - faces[0])
+    weights = numpy.tile((faces[1] - faces[0]) * (gw @ lagrange(t, g)), cells)
+    return points, weights, {"Variable": variables, "Scalars": numpy.zeros(0)}
+
+
+@pytest.mark.parametrize("cells", [8, 16])
+def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
+    """MaNTA's first Solve on its GF1 from its initial state, on the file's
+    8 cells and on 16 (17 faces, where the continuation stopped at lambda =
+    0.234 for a step below ContinuationMinimumStep): it reaches MaNTA's
+    inputs with no stage refused and none crawling, and resolved again
+    there it does not move. FAILS while route A's content rows leave the
+    inner label's end-knot slopes (omega's and the ions') near-null: the
+    Schur complement's least singular value, that direction, falls from
+    3e-5 to 1e-6 .. 8e-9 of its largest along every stage that crawls
+    (MEASUREMENTS.md M-604)."""
+    points, weights, states = manta_gf1_initial_on(cells)
     mesh = fresh("manta-gf1/mesh")
     assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
-    here = fresh("manta-gf1/run")
+    here = fresh(f"manta-gf1/run-{cells}")
     for one in mesh.iterdir():
         if one.suffix in (".msh", ".meq-mesh"):
             shutil.copy(one, here / one.name)
@@ -724,15 +837,11 @@ def test_manta_s_first_gf1_solve_continues_from_the_tables():
     os.chdir(here)
     try:
         coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": 3}, "MEQEquilibrium": MANTA_GF1_TABLE},
-                                         numpy.linspace(0.0, 1.0, 9), mesh_ready=True)
+                                         numpy.linspace(0.0, 1.0, cells + 1), mesh_ready=True)
         answer = coupling.solve(states, points, weights)
         print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
         refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
-        assert refused and refused[0][0] == 1.0, "the whole way in one stage was not refused"
-        # Stopped at its first crawl (Session.resolve's stall_limit), not
-        # run on to an answer it would be rejected for: the whole way
-        # converges after crawling when nothing stops it (M-604).
-        assert refused[0][1].startswith("refused or stopped at a crawl"), refused[0]
+        assert not refused, f"stages refused or stopped at a crawl: {refused}"
         assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
         assert answer.snapshot.longest_crawl == 0
         # Its inputs are MaNTA's own: resolved at them again from the answer,
@@ -874,7 +983,7 @@ def test_the_densities_are_boltzmann_from_r_midplane(coupled):
     n_j = n_hat where h = 0, and no re-zeroing is needed. The same read with
     R_mid in R0's place misses by the gap's centrifugal term, printed."""
     coupling, states, points, weights, answer, here = coupled
-    with open(GF1, "rb") as f:
+    with open(MIRROR, "rb") as f:
         species = {one["Name"]: one for one in tomllib.load(f)["source"]["species"]}
     snapshot = answer.snapshot
     lines, content = snapshot.lines(), snapshot.content_lines
@@ -903,10 +1012,17 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
     steps at an interpolated state, warm from the latest step's, leaves the
     run as it was. With warm passed on every Solve, as MaNTA passes it, the
     next step's Solve and the applyResponse before and after it are the same
-    bits as in a run without the extra Solve: the response holds its
-    Answer's snapshot again (Session.hold()) rather than solving to it. PARDISO
-    in its reproducible mode (TraceSolverReproducible), at OpenMP 1, 2 and 8
-    threads, each against its own run without the extra Solve."""
+    bits with the extra Solve between them as without it: the response holds
+    its Answer's snapshot again (Session.hold()) rather than solving to it,
+    and a Solve warm from an Answer starts from that Answer's state whatever
+    the session solved since. One session, its step to x = 0.02 solved once;
+    at OpenMP 1, 2 and 8 threads the next step, x = 0.04, is solved warm from
+    it before and after an output-time Solve at x = 0.03, each with its
+    responses. PARDISO in its reproducible mode (TraceSolverReproducible);
+    each thread count is compared with itself. The one session crosses
+    the counts, its solvers analysed at the ambient count and reused at
+    each: a PARDISO handle factorised at a count other than its
+    analysis's took a NaN first iterate and corrupted the heap (M-662)."""
     import ctypes
 
     coupling, states, points, weights, answer, here = coupled
@@ -916,36 +1032,90 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
     shape = direction_of(coupling, points)(states)["Variable"]
     at = lambda h: {"Variable": states["Variable"] + h * shape, "Scalars": numpy.zeros(0)}  # noqa: E731
     dp = direction_of(coupling, points)(states)
-
-    def run(interleaved):
-        # Two output points, the faces' ends: the output lines are not what
-        # this checks, and 301 of them would be most of its time.
-        steps = adapter.coupling_from({**WHOLE, "configuration": {**WHOLE["configuration"], "OutputPoints": 2}},
-                                      faces(), mesh_ready=True)
-        steps.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = 8
+    # Two output points, the faces' ends: the output lines are not what this
+    # checks, and 301 of them would be most of its time.
+    steps = adapter.coupling_from({**WHOLE, "configuration": {**WHOLE["configuration"], "OutputPoints": 2}},
+                                  faces(), mesh_ready=True)
+    steps.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = 8
+    try:
         first = steps.solve(at(0.0), points, weights)
         second = steps.solve(at(0.02), points, weights, first)
-        if interleaved:
-            steps.solve(at(0.03), points, weights, second)
-            assert steps.session.snapshot().sequence != second.snapshot.sequence
-        before = adapter.response(steps, second, at(0.02), dp, points, weights, points)
-        assert steps.session.snapshot().sequence == second.snapshot.sequence
-        third = steps.solve(at(0.04), points, weights, second)
-        after = adapter.response(steps, third, at(0.04), dp, points, weights, points)
-        return second, before, third, after
-
-    try:
         for threads in (1, 2, 8):
             gomp.omp_set_num_threads(threads)
-            plain, interleaved = run(False), run(True)
-            for name, a, b in (("the second step's state", plain[0].snapshot.state, interleaved[0].snapshot.state),
-                               ("the response at the second step", plain[1], interleaved[1]),
-                               ("the third step's state", plain[2].snapshot.state, interleaved[2].snapshot.state),
-                               ("the third step's slots", plain[2].slots, interleaved[2].slots),
-                               ("the response at the third step", plain[3], interleaved[3])):
+
+            def next_step():
+                before = adapter.response(steps, second, at(0.02), dp, points, weights, points)
+                assert steps.session.snapshot().sequence == second.snapshot.sequence
+                third = steps.solve(at(0.04), points, weights, second)
+                after = adapter.response(steps, third, at(0.04), dp, points, weights, points)
+                return before, third, after
+
+            plain = next_step()
+            extra = steps.solve(at(0.03), points, weights, second)
+            assert steps.session.snapshot().sequence == extra.snapshot.sequence != second.snapshot.sequence
+            interleaved = next_step()
+            for name, a, b in (("the response at the second step", plain[0], interleaved[0]),
+                               ("the third step's state", plain[1].snapshot.state, interleaved[1].snapshot.state),
+                               ("the third step's slots", plain[1].slots, interleaved[1].slots),
+                               ("the response at the third step", plain[2], interleaved[2])):
                 gap = numpy.max(numpy.abs(numpy.asarray(a) - numpy.asarray(b)))
                 print(f"  OpenMP {threads}: {name} with and without the output-time Solve: {gap:.3e} apart")
                 assert numpy.array_equal(a, b), f"OpenMP {threads}: {name} moved by {gap}"
-            assert interleaved[2].snapshot.newton_iterations == plain[2].snapshot.newton_iterations
+            assert interleaved[1].snapshot.newton_iterations == plain[1].snapshot.newton_iterations
     finally:
         gomp.omp_set_num_threads(ambient)
+
+
+def test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured(tmp_path):
+    """A MaNTA session's band counts (the user's, 2026-12-09, MEASUREMENTS.md
+    M-666): MEQ's [output] MirrorBandPsiNodes = MirrorBandSigmaNodes = 25
+    where MEQ's [accuracy] Target is 1e-3 or looser, and left derived (absent)
+    at a tighter target, the default 5e-7 and 1e-4 included; [MEQEquilibrium]
+    MirrorBandPsiNodes / MirrorBandSigmaNodes, then MEQ's TOML, replace it, the
+    table winning. At construction (no solve), on both sides of 1e-3 and off
+    the default."""
+    text = pathlib.Path(CONFIG["Config"]).read_text()
+    assert "\n[accuracy]" not in text and "MirrorBandPsiNodes" not in text and "\n[output]\n" in text
+
+    def at(target, output_lines="", **table):
+        own = tmp_path / f"own-{target}-{len(output_lines)}.toml"
+        body = text.replace("\n[output]\n", "\n[output]\n" + output_lines)
+        own.write_text(body + ("" if target is None else f"\n[accuracy]\nTarget = {target}\n"))
+        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), **table}},
+                                         faces())
+        output = coupling.meq_config["output"]
+        return output.get("MirrorBandPsiNodes"), output.get("MirrorBandSigmaNodes")
+
+    assert adapter.BAND_NODES_LOOSE == 25 and adapter.BAND_NODES_LOOSE_TARGET == 1e-3
+    assert at(None) == (None, None)            # the default target, 5e-7: derived
+    assert at(1e-4) == (None, None)
+    assert at(9.9e-4) == (None, None)
+    assert at(1e-3) == (25, 25)
+    assert at(1e-2) == (25, 25)
+    assert at(1e-3, MirrorBandPsiNodes=33) == (33, 25)
+    assert at(1e-4, MirrorBandSigmaNodes=17) == (None, 17)
+    filed = "MirrorBandPsiNodes = 17\nMirrorBandSigmaNodes = 33\n"
+    assert at(1e-3, filed) == (17, 33)
+    assert at(1e-4, filed) == (17, 33)
+    assert at(1e-3, filed, MirrorBandPsiNodes=65) == (65, 33)
+
+
+def test_the_content_moment_order_is_six_unless_configured(tmp_path):
+    """A MaNTA session reads its content moments at order 6 whatever the
+    target (MEASUREMENTS.md M-664): the coupling gives MEQ's [discretisation]
+    ContentMomentOrder = 6 unless [MEQEquilibrium] ContentMomentOrder, or
+    MEQ's TOML, gives another, the table's winning. Off the default both
+    ways, at construction (no solve)."""
+    default = adapter.coupling_from(WHOLE, faces())
+    assert default.meq_config["discretisation"]["ContentMomentOrder"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT == 6
+    tabled = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContentMomentOrder": 9}}, faces())
+    assert tabled.meq_config["discretisation"]["ContentMomentOrder"] == 9
+    text = pathlib.Path(CONFIG["Config"]).read_text()
+    assert "\n[discretisation]\n" in text and "ContentMomentOrder" not in text
+    own = tmp_path / "own.toml"
+    own.write_text(text.replace("\n[discretisation]\n", "\n[discretisation]\nContentMomentOrder = 7\n"))
+    filed = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own)}}, faces())
+    assert filed.meq_config["discretisation"]["ContentMomentOrder"] == 7
+    both = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), "ContentMomentOrder": 9}},
+                                 faces())
+    assert both.meq_config["discretisation"]["ContentMomentOrder"] == 9

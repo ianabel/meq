@@ -23,11 +23,13 @@
 #define BOOST_TEST_MODULE InverseBandTests
 #include <boost/test/included/unit_test.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "meq/InverseBand.hpp"
@@ -556,6 +558,150 @@ BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 	BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
 }
 
+/*
+ * NEWTON-KRYLOV ON A NEIGHBOUR'S LU (InverseBandOptions::krylovPreconditioner,
+ * the driver's MirrorBandNewtonKrylov): the band of the moved data, solved
+ * from the neighbour's nodes by GMRES on its kept factors, is the dense
+ * Newton's answer to the step tolerance, with no factorisation at the
+ * derived cap; its factors are the neighbour's, so its tangent is refused
+ * until refactorInverseBand() makes them the answer's, after which the
+ * tangent is the dense band's. Off the derived cap, a GMRES that misses its
+ * stop in one iteration refactorises that step, and the answer is the same.
+ */
+BOOST_AUTO_TEST_CASE( newtonKrylovOnANeighboursFactorsMeetsTheDenseAnswer )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = moved( psiDependent( band ), 1.0e-2 );
+	// The neighbour's LU priced far above an iteration, so that the derived
+	// cap, which follows the measured prices, never binds here.
+	auto const neighbour = std::make_shared<meq::InverseBandSolution const>( [ & ]
+	{
+		meq::InverseBandSolution priced = solvePsiDependent( band );
+		priced.factorSeconds = 1.0e3;
+		priced.krylovIterationSeconds = 1.0e-9;
+		return priced;
+	}() );
+	meq::InverseBandOptions const dense = tangentOptions();
+	meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, neighbour->radius,
+	                                                                  neighbour->z );
+	meq::InverseBandOptions krylov = dense;
+	krylov.krylovPreconditioner = neighbour;
+	double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
+	auto distance = [ & ]( meq::InverseBandSolution const &s, meq::InverseBandSolution const &from )
+	{
+		double worst = 0.0;
+		for ( std::size_t m = 0; m < s.radius.size(); ++m )
+			worst = std::max( worst, std::hypot( s.radius[ m ] - from.radius[ m ], s.z[ m ] - from.z[ m ] ) );
+		return worst/s.extent;
+	};
+	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
+	BOOST_TEST_MESSAGE( "Newton-Krylov: " << s.steps.size() << " Newton steps, " << s.krylovIterations
+	                    << " GMRES iterations, "
+	                    << distance( s, reference ) << " of the extent from the dense answer ("
+	                    << reference.steps.size() << " steps), the start " << distance( *neighbour, reference )
+	                    << " from it" );
+	BOOST_TEST( distance( *neighbour, reference ) > 1.0e3*tolerance );
+	BOOST_TEST( distance( s, reference ) <= tolerance );
+	BOOST_TEST( s.timings.factorisations == 0u );
+	BOOST_TEST( s.krylovRefactorisations == 0u );
+	BOOST_TEST( s.krylovIterations > 0u );
+	BOOST_TEST( !s.factorsAtAnswer );
+	BOOST_TEST( reference.factorsAtAnswer );
+	std::size_t const size = 2*s.radius.size();
+	std::vector<double> b( size );
+	for ( std::size_t m = 0; m < size; ++m )
+		b[ m ] = std::cos( 0.37*static_cast<double>( m ) );
+	std::vector<double> x( b );
+	BOOST_CHECK_THROW( s.solveJacobian( x ), std::logic_error );
+	BOOST_CHECK_THROW( s.solveJacobianTransposed( x ), std::logic_error );
+
+	// On demand, at the answer: the tangent is the dense band's, whose
+	// factors are the last iterate's, within the step tolerance of it.
+	meq::refactorInverseBand( problem, s, dense );
+	BOOST_TEST( s.factorsAtAnswer );
+	std::vector<double> fromNk( b ), fromDense( b );
+	s.solveJacobian( fromNk );
+	reference.solveJacobian( fromDense );
+	double gap = 0.0, scale = 0.0;
+	for ( std::size_t m = 0; m < size; ++m )
+	{
+		gap = std::max( gap, std::abs( fromNk[ m ] - fromDense[ m ] ) );
+		scale = std::max( scale, std::abs( fromDense[ m ] ) );
+	}
+	BOOST_TEST_MESSAGE( "the refactorised tangent against the dense band's: " << gap/scale );
+	BOOST_TEST( gap <= 1.0e3*tolerance*scale );
+
+	// Off the derived cap: one iteration to 1e-12 misses, and the step
+	// refactorises.
+	krylov.krylovMaxIterations = 1;
+	krylov.krylovTolerance = 1.0e-12;
+	meq::InverseBandSolution const refactored = meq::solveInverseBand( problem, krylov, neighbour->radius,
+	                                                                   neighbour->z );
+	BOOST_TEST_MESSAGE( "cap 1: " << refactored.steps.size() << " Newton steps, " << refactored.krylovRefactorisations
+	                    << " refactorisations, " << distance( refactored, reference ) << " from the dense answer" );
+	BOOST_TEST( refactored.krylovRefactorisations >= 1u );
+	BOOST_TEST( refactored.timings.factorisations == refactored.krylovRefactorisations );
+	BOOST_TEST( distance( refactored, reference ) <= tolerance );
+}
+
+/*
+ * GMRES'S CAP FOLLOWS THE MEASURED PRICES (inverseBandKrylovCap()): the ratio
+ * of a refactorisation's seconds to an iteration's, rounded up, at most the
+ * unknowns, and the seed unknowns/170 before either is measured. A Newton-
+ * Krylov band whose preconditioner's LU is priced at nothing refactorises
+ * at its first step, and one priced far above an iteration does not; both
+ * meet the dense answer, and each reports the prices it measured.
+ */
+BOOST_AUTO_TEST_CASE( theKrylovCapFollowsTheMeasuredPrices )
+{
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000, 2.0, 0.1 ) == 20u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000, 2.05, 0.1 ) == 21u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000, 1.0e-9, 1.0 ) == 1u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000, 1.0e3, 1.0e-6 ) == 1000u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000 ) == 6u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 1000, 1.0, 0.0 ) == 6u );
+	BOOST_TEST( meq::inverseBandKrylovCap( 33800 ) == 199u );
+
+	CircleBand const band;
+	meq::InverseBandProblem const problem = moved( psiDependent( band ), 1.0e-2 );
+	meq::InverseBandSolution const base = solvePsiDependent( band );
+	BOOST_TEST( base.factorSeconds > 0.0 );
+	BOOST_TEST( base.krylovIterationSeconds == 0.0 );
+	meq::InverseBandOptions const dense = tangentOptions();
+	meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, base.radius, base.z );
+	double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
+	auto solveAt = [ & ]( double factorSeconds )
+	{
+		meq::InverseBandSolution priced = base;
+		priced.factorSeconds = factorSeconds;
+		priced.krylovIterationSeconds = 1.0;
+		meq::InverseBandOptions krylov = dense;
+		krylov.krylovPreconditioner = std::make_shared<meq::InverseBandSolution const>( std::move( priced ) );
+		return meq::solveInverseBand( problem, krylov, base.radius, base.z );
+	};
+	auto distance = [ & ]( meq::InverseBandSolution const &s )
+	{
+		double worst = 0.0;
+		for ( std::size_t m = 0; m < s.radius.size(); ++m )
+			worst = std::max( worst, std::hypot( s.radius[ m ] - reference.radius[ m ], s.z[ m ] - reference.z[ m ] ) );
+		return worst/s.extent;
+	};
+	meq::InverseBandSolution const cheap = solveAt( 1.0e-12 ), dear = solveAt( 1.0e12 );
+	BOOST_TEST_MESSAGE( "an LU priced at nothing: " << cheap.krylovRefactorisations << " refactorisations, "
+	                    << cheap.krylovIterations << " iterations, prices measured " << cheap.factorSeconds << " s and "
+	                    << cheap.krylovIterationSeconds << " s; priced high: " << dear.krylovRefactorisations
+	                    << " refactorisations, " << dear.krylovIterations << " iterations" );
+	BOOST_TEST( cheap.krylovRefactorisations >= 1u );
+	BOOST_TEST( cheap.factorSeconds > 0.0 );
+	BOOST_TEST( cheap.factorSeconds != 1.0e-12 );
+	BOOST_TEST( dear.krylovRefactorisations == 0u );
+	BOOST_TEST( dear.timings.factorisations == 0u );
+	BOOST_TEST( dear.krylovIterationSeconds > 0.0 );
+	BOOST_TEST( dear.krylovIterationSeconds != 1.0 );
+	BOOST_TEST( distance( cheap ) <= tolerance );
+	BOOST_TEST( distance( dear ) <= tolerance );
+}
+
 /// < bar, E' d > = < E'^T bar, d >, to round-off.
 BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
 {
@@ -806,6 +952,121 @@ BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 	                       {
 		                       return std::string( e.what() ).find( "does not reach its level" ) != std::string::npos;
 	                       } );
+}
+
+/*
+ * THE LADDER STOPS ON WHAT IT DELIVERS (InverseBandOptions::delivered,
+ * MEASUREMENTS.md M-663): handed the answer at fixed ( psi, sigma ) points
+ * as its delivered quantities, the counts' ladder ends where those points
+ * meet the closed form to the target asked, at two targets off the default
+ * (1e-4 and 1e-9), the tighter on at least as many nodes; each rung past the
+ * first records its change. The tails' stop at 1e-9 is printed beside it.
+ */
+BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	std::vector<std::pair<double, double>> samples;
+	for ( double t : { 0.0, 0.13, 0.5, 0.87, 1.0 } )
+		for ( double sigma : { -1.0, -0.4, 0.3, 1.0 } )
+			samples.push_back( { problem.psiInner + t*( problem.psiOuter - problem.psiInner ), sigma } );
+	auto delivered = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::vector<std::vector<double>> groups( 2 );
+		for ( auto const &[ psi, sigma ] : samples )
+		{
+			double r = 0.0, z = 0.0;
+			solution.at( psi, sigma, r, z );
+			groups[ 0 ].push_back( r );
+			groups[ 1 ].push_back( z );
+		}
+		return groups;
+	};
+	// The worst sample's distance from the closed form, relative to the
+	// largest |R| among them (what the delivered change is relative to).
+	auto missOf = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::vector<std::vector<double>> const got = delivered( solution );
+		double worst = 0.0, scale = 0.0;
+		for ( std::size_t i = 0; i < samples.size(); ++i )
+		{
+			double r = 0.0, z = 0.0;
+			band.exact( samples[ i ].first, samples[ i ].second, r, z );
+			worst = std::max( { worst, std::abs( got[ 0 ][ i ] - r ), std::abs( got[ 1 ][ i ] - z ) } );
+			scale = std::max( scale, std::abs( r ) );
+		}
+		return worst/scale;
+	};
+	std::size_t looseNodes = 0;
+	for ( double target : { 1.0e-4, 1.0e-9 } )
+	{
+		meq::InverseBandOptions options;
+		options.sigmaDomains = 1;
+		options.accuracyTarget = target;
+		options.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
+		double const miss = missOf( solution );
+		std::size_t const nodes = solution.psiAxis.size()*solution.sigmaAxis.size();
+		BOOST_TEST_MESSAGE( "target " << target << ": " << solution.rungs.back().psiNodes << " x "
+		                    << solution.rungs.back().sigmaNodes << ", miss " << miss );
+		BOOST_TEST( miss <= target );
+		BOOST_TEST_REQUIRE( solution.rungs.size() >= 2u );
+		BOOST_TEST( std::isnan( solution.rungs.front().deliveredChange ) );
+		for ( std::size_t i = 1; i < solution.rungs.size(); ++i )
+			BOOST_TEST( std::isfinite( solution.rungs[ i ].deliveredChange ) );
+		if ( looseNodes > 0 )
+			BOOST_TEST( nodes >= looseNodes );
+		looseNodes = nodes;
+	}
+	// A smaller share asks more of the same target: at 1e-4 with a
+	// thousandth in place of the tenth, the ladder runs at least as far.
+	{
+		meq::InverseBandOptions options;
+		options.sigmaDomains = 1;
+		options.accuracyTarget = 1.0e-4;
+		options.delivered = delivered;
+		meq::InverseBandSolution const tenth = meq::solveInverseBand( problem, options, rays() );
+		options.deliveredShare = 1.0e-3;
+		meq::InverseBandSolution const thousandth = meq::solveInverseBand( problem, options, rays() );
+		BOOST_TEST_MESSAGE( "share 1e-3 at 1e-4: " << thousandth.rungs.back().psiNodes << " x "
+		                    << thousandth.rungs.back().sigmaNodes << ", miss " << missOf( thousandth ) );
+		BOOST_TEST( thousandth.psiAxis.size()*thousandth.sigmaAxis.size()
+		            >= tenth.psiAxis.size()*tenth.sigmaAxis.size() );
+		BOOST_TEST( missOf( thousandth ) <= 1.0e-3*1.0e-4 );
+	}
+	// A met stop records nothing unmet.
+	{
+		meq::InverseBandOptions met;
+		met.sigmaDomains = 1;
+		met.accuracyTarget = 1.0e-4;
+		met.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, met, rays() );
+		BOOST_TEST( solution.unmetDeliveredChange == 0.0 );
+	}
+	// THE CAP STOPS THE LADDER UNMET, AND IT SAYS SO: a target no count up to
+	// the cap reaches (1e-13 under a cap of 17) records the last change, above
+	// the tolerance, and where in the delivered groups it was largest.
+	{
+		meq::InverseBandOptions capped;
+		capped.sigmaDomains = 1;
+		capped.accuracyTarget = 1.0e-13;
+		capped.maxNodes = 17;
+		capped.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, capped, rays() );
+		BOOST_TEST( solution.psiAxis.size() <= 17u );
+		BOOST_TEST( solution.unmetDeliveredChange > solution.deliveredTolerance );
+		BOOST_TEST( solution.deliveredTolerance > 0.0 );
+		BOOST_TEST( solution.unmetGroup < 2u );
+		BOOST_TEST( solution.unmetGroupSize == samples.size() );
+		BOOST_TEST( solution.unmetEntry < samples.size() );
+	}
+	// The tails' stop at the same tight target, for the record.
+	meq::InverseBandOptions tails;
+	tails.sigmaDomains = 1;
+	tails.accuracyTarget = 1.0e-9;
+	meq::InverseBandSolution const byTails = meq::solveInverseBand( problem, tails, rays() );
+	BOOST_TEST_MESSAGE( "tails at 1e-9: " << byTails.rungs.back().psiNodes << " x " << byTails.rungs.back().sigmaNodes
+	                    << ", miss " << missOf( byTails ) );
 }
 
 BOOST_AUTO_TEST_CASE( printConvergence, *boost::unit_test::disabled() )

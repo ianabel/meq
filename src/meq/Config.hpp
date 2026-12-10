@@ -489,6 +489,21 @@ namespace meq
 		// own error. Refused without Normalised = true, where no label is an
 		// unknown, and under --device (Run.cpp).
 		LabelReadingType labelReading = LabelReadingType::Potential;
+		// ContentMomentOrder: route A's content moments' base rule order
+		// (GradShafranovSolver::momentPoints()), absent for derived from
+		// [accuracy] Target (meq::contentMomentOrderFor(): 8 at 5e-7, 6
+		// looser, more below); meq.manta gives 6 unless configured. A
+		// discretisation choice: it moves the moments by the rule's error.
+		std::optional< int > contentMomentOrder;
+		// ContentMomentInterfaceOrder: the order m of the interface element
+		// placing each knot in the moments' cut parts, 1 (the chord) to 16;
+		// absent for derived (meq::contentMomentInterfaceOrderFor(): 2 at
+		// and above 5e-7, more below).
+		std::optional< int > contentMomentInterfaceOrder;
+		// ContentMomentForm: how an element is cut until each part holds one
+		// of the fit's knots -- "strips" between the knots, the default, or
+		// "quadtree", four ways at a time (GradShafranovSolver::MomentRule).
+		bool contentMomentQuadtree = false;
 
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
@@ -2087,6 +2102,9 @@ namespace meq
 	 *   BandTailTolerance   the band's counts ladder's tail stop (Target/100)
 	 *   BandStepTolerance   the band Newton's step stop (Target/1000, and no
 	 *                       lower than 64 eps)
+	 *   BandDeliveredShare  the share of Target the band's lines' delivered
+	 *                       quantities may change by at its last rung (0.1;
+	 *                       InverseBandOptions::deliveredShare), in ( 0, 1 ]
 	 *   QSolveTolerance     the q-driven solve's removable residual (2e-3 Target)
 	 *   TracerTolerance     the flux-surface tracer's corrector (2e-6 Target)
 	 *
@@ -2101,12 +2119,14 @@ namespace meq
 		std::optional< double > bandStepTolerance;
 		std::optional< double > qSolveTolerance;
 		std::optional< double > tracerTolerance;
+		std::optional< double > bandDeliveredShare;
 
 		/// Each tolerance as the run uses it: the override, or the derivation.
 		/// The band's two are zero without one: the band solver derives them
 		/// from its accuracyTarget, with its own round-off floor.
 		double bandTail() const { return bandTailTolerance.value_or( 0.0 ); }
 		double bandStep() const { return bandStepTolerance.value_or( 0.0 ); }
+		double bandDelivered() const { return bandDeliveredShare.value_or( 0.0 ); }
 		double qSolve() const { return qSolveTolerance.value_or( meq::qSolveTolerance( target ) ); }
 		double tracer() const { return tracerTolerance.value_or( meq::tracerTolerance( target ) ); }
 	};
@@ -2243,6 +2263,24 @@ namespace meq
 		// band reaches round-off: raise it to go on.
 		int mirrorBandStartNodes = 0;
 		int mirrorBandMaxNodes = 0;
+		// MirrorBandWarmStart: a state's band, at the counts the last band
+		// was solved at, starts Newton from the last band's nodes rather than
+		// from the rays (meq::Run::InverseBandRequest::startRadius). The
+		// answer is the same discrete solution to the band's step tolerance;
+		// only the steps to it differ.
+		bool mirrorBandWarmStart = false;
+		// MirrorBandNewtonKrylov: at fixed counts, a state's band is solved
+		// from the last band's nodes by Newton-Krylov on the last band's kept
+		// LU (meq::InverseBandOptions::krylovPreconditioner); a step whose
+		// GMRES misses MirrorBandKrylovIterations refactorises there. On by
+		// default; false solves every band by the dense Newton from the
+		// rays. A tangent asked of a Newton-Krylov band refactorises at its
+		// answer first (meq::refactorInverseBand()).
+		bool mirrorBandNewtonKrylov = true;
+		// MirrorBandKrylovIterations: GMRES's iterations a Newton step before
+		// it refactorises; 0 derives meq::inverseBandKrylovCap() from the
+		// measured prices of a refactorisation and an iteration.
+		int mirrorBandKrylovIterations = 0;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

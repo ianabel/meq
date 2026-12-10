@@ -4047,6 +4047,49 @@ namespace meq
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
+			/**
+			 * ONE SET OF MOMENT POINTS A STATE, while a MomentReuse lives
+			 * (solveWithNormalisation() holds one): the moments' points and
+			 * their sums -- psi_c, the profiles' reads, e^A -- are built once
+			 * at a state and served again wherever the moments are asked at
+			 * the same state, labels, gauge crossings, unknowns and
+			 * conductors to the bit (the merit's refresh, the refresh before
+			 * the gradient, prepareContentStep()). Any other state builds
+			 * afresh. The last state's set is held, and let go when the last
+			 * MomentReuse ends. Nested scopes share it.
+			 */
+			class MomentReuse
+			{
+				public:
+					explicit MomentReuse( GradShafranovSolver const &solver );
+					~MomentReuse();
+					MomentReuse( MomentReuse const & ) = delete;
+					MomentReuse &operator=( MomentReuse const & ) = delete;
+
+				private:
+					GradShafranovSolver const &owner;
+			};
+			/// momentPoints()' calls over the solver's life: what MomentReuse
+			/// saves, counted.
+			long momentPointBuilds() const { return momentPointBuildCount; }
+			/**
+			 * PSI_C AT THE MOMENT POINTS, HELD FOR THE SESSION, EXACT: each
+			 * element's last points' psi_c (the filaments' own,
+			 * conductorPsi(), no interpolant), served again to a point at
+			 * the same reference coordinates to the bit, while the conductor
+			 * field and its digest (ConductorField::digest(): geometry and
+			 * currents) hold. A point that moved is a miss and evaluated; an
+			 * element's entries its last visit did not read are dropped.
+			 * The counts are over the solver's life.
+			 */
+			struct ConductorPointCacheStats
+			{
+				long hits = 0;
+				long misses = 0;
+				long clears = 0;
+			};
+			ConductorPointCacheStats conductorPointCacheStats() const { return conductorPointStats; }
+
 			/// The rows at @a state for @a unknowns, with their derivatives at
 			/// fixed moments (ContentSystem::evaluate()), at the labels and
 			/// gauge in force: what a test differences.
@@ -9433,6 +9476,9 @@ namespace meq
 			/// state-dependent tau is recomputed at every call.
 			mutable std::vector<double> foldLambda;
 			mutable long foldLambdaSequence = -1;
+			std::optional<int> contentMomentOrderChoice;
+			std::optional<int> contentMomentInterfaceChoice;
+			bool contentMomentQuadtreeChoice = false;
 			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
 			mutable long faceTauShiftSequence = -1;
@@ -10408,6 +10454,8 @@ namespace meq
 				double weight = 0.0;
 				double xi = 0.0;
 				double eta = 0.0;
+				/// The polynomial in Psi it reads (ContentSystem::Piece).
+				ContentSystem::Piece piece;
 			};
 
 			/// One moment's integrand at a point, per unit of the point's
@@ -10426,14 +10474,14 @@ namespace meq
 			 * part and with the knot's flux, and the moments' exact Jacobian
 			 * carries that motion (meq::CutQuadrature's motion records).
 			 * @a integrand appends, after clearing, the moments with a share at
-			 * ( R, z, psi ), gated; their derivatives in the state are added
+			 * ( R, z, psi ) on the point's piece (PlasmaPoint::piece), gated; their derivatives in the state are added
 			 * into @a rows (one a moment, the state's size) at potentialStart +
 			 * the element's dofs, and in the labels into @a axis and
 			 * @a boundary (moments long, summed in element order).
 			 */
 			struct MomentMotion
 			{
-				std::function<void( double, double, double, std::vector<MomentTerm> & )> integrand;
+				std::function<void( double, double, double, ContentSystem::Piece, std::vector<MomentTerm> & )> integrand;
 				std::vector<mfem::real_t *> rows;
 				int potentialStart = 0;
 				std::vector<double> axis;
@@ -10441,14 +10489,75 @@ namespace meq
 			};
 
 			/// The content moments' points at @a state, in element order:
-			/// every plasma element, the labels' cut elements included, split
+			/// every plasma element, the labels' cut elements included, cut
 			/// until each part holds at most one of the fit's knots, a part
-			/// with none on the moments' rule (contentMomentRuleOrder()) and a
-			/// part with one on meq::CutRule's on that knot's level set; with
-			/// @a motion, the cut parts' motion too. Host only, threaded over
-			/// elements.
+			/// with none on the moments' base rule and a part with one on
+			/// meq::CutRule's on that knot's level set; with @a motion, the
+			/// cut parts' motion too. Host only, threaded over elements.
+			/// The moments' rule's two choices: the base rule's order on a
+			/// part (zero takes the derived one) and how many of the fit's
+			/// knots a part may hold before it is split.
+			struct MomentRule
+			{
+				int order = 0;
+				int knotsPerPart = 1;
+				bool cut = true;
+				int cutDepth = 0;
+				/**
+				 * THE ELEMENT-AND-CROSSING FORM: a part holding up to
+				 * knotsPerPart knots is read as one piece of the fit,
+				 * extended over the whole part on the base rule, plus, for
+				 * each knot it holds, the jump there, extended, on the cut
+				 * rule's one side of that knot's level set: f = P_s + sum_i
+				 * H( +-( Psi - y_i ) ) ( +-D_i ). Work is one base rule a part
+				 * and one cut side a crossing.
+				 */
+				bool jumps = false;
+				/// The cut parts' interface order (0: the chord) and R5
+				/// tolerance (0: none), in every form.
+				int interfaceOrder = 0;
+				double interfaceTolerance = 0.0;
+				/**
+				 * BISECTION ACROSS THE LEVEL LINES: a part holding more knots
+				 * than knotsPerPart is halved through the midpoint of its edge
+				 * with the greatest change in Psi, not split four ways, so
+				 * that the parts follow the knots across the element and not
+				 * along it: about one part a knot, not the knots squared.
+				 */
+				bool bisect = false;
+				/**
+				 * STRIPS BETWEEN THE KNOTS: a part holding more knots than
+				 * knotsPerPart is cut, by lines of its corners' linear
+				 * interpolant of Psi placed midway between consecutive knots,
+				 * into strips that each hold one knot where Psi is nearly
+				 * linear on it: one unit an ( element, knot ). The strips'
+				 * edges lie between the knots, where the integrand is smooth,
+				 * and each strip's knot is placed by the cut rule, as a cut
+				 * leaf's is; a strip still holding two goes on as the rule
+				 * says (bisect or split), or is cut in strips again, by its
+				 * own corners' interpolant, while its depth is below strips.
+				 * Zero: no strips; 1: the element alone.
+				 */
+				int strips = 0;
+			};
+
+			/// The rule [accuracy] Target @a target asks: strips between the
+			/// knots (bisect, strips 1), contentMomentOrderFor() and
+			/// contentMomentInterfaceOrderFor() (MEASUREMENTS.md M-664).
+			static MomentRule derivedMomentRule( double target );
+			/// [discretisation] ContentMomentOrder, ContentMomentInterfaceOrder
+			/// and ContentMomentForm: the derived rule's base order and
+			/// interface order replaced where given (empty: derived from the
+			/// target), and the quadtree in place of the strips.
+			void setContentMomentRule( std::optional<int> order, std::optional<int> interfaceOrder, bool quadtree )
+			{
+				contentMomentOrderChoice = order;
+				contentMomentInterfaceChoice = interfaceOrder;
+				contentMomentQuadtreeChoice = quadtree;
+			}
+
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
-			                   MomentMotion *motion = nullptr ) const;
+			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr ) const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.
@@ -10585,6 +10694,40 @@ namespace meq
 			/// The last step contentStepAt() made, which it serves again at the
 			/// same point.
 			std::shared_ptr<ContentStep const> lastContentStep;
+
+			/// MomentReuse's: the open scopes, and the last state's points and
+			/// moments with the key they were built at.
+			struct MomentCache
+			{
+				bool valid = false;
+				bool unit = false;
+				mfem::Vector at;
+				double axis = 0.0, boundary = 0.0;
+				std::vector<double> crossings, unknowns;
+				ConductorField const *conductors = nullptr;
+				std::uint64_t conductorDigest = 0;
+				std::vector<PlasmaPoint> points;
+				std::vector<double> moments;
+			};
+			mutable int momentReuseDepth = 0;
+			mutable MomentCache momentCache;
+			mutable long momentPointBuildCount = 0;
+			/// Whether @a state and the rest of the key are the cache's.
+			bool momentCacheHolds( mfem::Vector const &state, bool unit ) const;
+			/// The key at @a state, stored with @a points and @a moments.
+			void momentCacheStore( mfem::Vector const &state, bool unit, std::vector<PlasmaPoint> const &points,
+			                       std::vector<double> const &moments ) const;
+
+			/// psi_c at the points, element by element: ( xi, eta, psi_c ),
+			/// sorted by ( xi, eta ) after each visit.
+			struct ConductorPointEntry
+			{
+				double xi, eta, psi;
+			};
+			mutable std::vector<std::vector<ConductorPointEntry>> conductorPointCache;
+			mutable ConductorField const *conductorPointField = nullptr;
+			mutable std::uint64_t conductorPointDigest = 0;
+			mutable ConductorPointCacheStats conductorPointStats;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.

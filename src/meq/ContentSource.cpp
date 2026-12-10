@@ -1,15 +1,49 @@
 #include "ContentSource.hpp"
 
+#include "Accuracy.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
 #include <cstdio>
+#include <cstdlib> // PROBE
 #include <string>
 #include <utility>
 
 namespace meq
 {
+	namespace
+	{
+		void requireTarget( double target, char const *who )
+		{
+			if ( !( target > 0.0 && target < 1.0 ) )
+				throw std::invalid_argument( std::string( who ) + ": the accuracy target " + std::to_string( target )
+				                             + " is not in ( 0, 1 )" );
+		}
+	}
+
+	int contentMomentOrderFor( double target )
+	{
+		requireTarget( target, "meq::contentMomentOrderFor()" );
+		if ( target > defaultAccuracyTarget )
+			return contentMomentOrderLoose;
+		// Decades below the default, rounded up towards the more accurate rule.
+		double const decades = std::log10( defaultAccuracyTarget/target );
+		int const shift = static_cast<int>( std::ceil( decades/contentMomentDecadesPerOrder - 1e-9 ) );
+		return std::min( contentMomentOrderAtDefault + shift, contentMomentRuleCap );
+	}
+
+	int contentMomentInterfaceOrderFor( double target )
+	{
+		requireTarget( target, "meq::contentMomentInterfaceOrderFor()" );
+		double const asked = contentMomentShare*target;
+		if ( asked >= contentChordError*contentInterfaceFactor )
+			return 2;
+		double const factors = std::log10( asked/contentChordError )/std::log10( contentInterfaceFactor );
+		return 1 + static_cast<int>( std::ceil( factors - 1e-9 ) );
+	}
+
 	namespace
 	{
 		/// Legendre's P_m( y ) and P_m'( y ), m = 0 .. degree.
@@ -206,6 +240,73 @@ namespace meq
 			std::size_t const from = n - 1 - i;
 			entryMap[ 2*i ].emplace_back( 2*from, 1.0 );
 			entryMap[ 2*i + 1 ].emplace_back( 2*from + 1, -1.0 );
+		}
+	}
+
+	std::vector<double> ContentBasis::knotsPsi() const
+	{
+		std::vector<double> out( knotsPsiN.rbegin(), knotsPsiN.rend() );
+		for ( double &knot : out )
+			knot = 1.0 - knot;
+		// The ends exactly: knotsPsiN's are 0 and 1.
+		out.front() = 0.0;
+		out.back() = 1.0;
+		return out;
+	}
+
+	/*
+	 * THE HERMITE CUBIC ON ONE INTERVAL, in Psi: on [ y_s, y_s+1 ], width d,
+	 * t = ( Psi - y_s )/d, Psi-knot j's value function is h00 ( h01 at the
+	 * right end) and its Psi-slope function d h10 ( d h11 ), the standard
+	 * cubic Hermite functions, read at any t. Psi-knot j is psi_N's knot
+	 * n - 1 - j: its value function is basis entry 2( n - 1 - j ), and its
+	 * psi_N-slope function, basis entry 2( n - 1 - j ) + 1, is minus its
+	 * Psi-slope function (the constructor's entry map). ContentSourceTests
+	 * holds this to basisAt() on every interval.
+	 */
+	void ContentBasis::pieceAt( double psiNormalised, int piece, std::vector<std::size_t> &index,
+	                            std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		index.clear();
+		value.clear();
+		slope.clear();
+		std::size_t const n = knotsPsiN.size();
+		if ( piece < 0 || static_cast<std::size_t>( piece ) + 1 >= n )
+			return;
+		std::size_t const j = static_cast<std::size_t>( piece );
+		// Psi-knot j is psi_N-knot n - 1 - j.
+		double const low = 1.0 - knotsPsiN[ n - 1 - j ], high = 1.0 - knotsPsiN[ n - 2 - j ];
+		double const d = high - low;
+		double const t = ( psiNormalised - low )/d;
+		double const t2 = t*t, t3 = t2*t;
+		std::size_t const left = 2*( n - 1 - j ), right = 2*( n - 2 - j );
+		index.assign( { left, left + 1, right, right + 1 } );
+		value.assign( { 2.0*t3 - 3.0*t2 + 1.0, -d*( t3 - 2.0*t2 + t ), -2.0*t3 + 3.0*t2, -d*( t3 - t2 ) } );
+		slope.assign( { ( 6.0*t2 - 6.0*t )/d, -( 3.0*t2 - 4.0*t + 1.0 ), ( -6.0*t2 + 6.0*t )/d, -( 3.0*t2 - 2.0*t ) } );
+	}
+
+	void ContentBasis::jumpAt( double psiNormalised, int knot, std::vector<std::size_t> &index,
+	                           std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		pieceAt( psiNormalised, knot, index, value, slope );
+		thread_local std::vector<std::size_t> belowIndex;
+		thread_local std::vector<double> belowValue, belowSlope;
+		pieceAt( psiNormalised, knot - 1, belowIndex, belowValue, belowSlope );
+		for ( std::size_t b = 0; b < belowIndex.size(); ++b )
+		{
+			auto const at = std::find( index.begin(), index.end(), belowIndex[ b ] );
+			if ( at == index.end() )
+			{
+				index.push_back( belowIndex[ b ] );
+				value.push_back( -belowValue[ b ] );
+				slope.push_back( -belowSlope[ b ] );
+			}
+			else
+			{
+				std::size_t const a = static_cast<std::size_t>( at - index.begin() );
+				value[ a ] -= belowValue[ b ];
+				slope[ a ] -= belowSlope[ b ];
+			}
 		}
 	}
 
@@ -504,6 +605,44 @@ namespace meq
 		}
 	}
 
+	void ContentSystem::momentWeightsAt( double psiNormalised, Piece piece, std::vector<std::size_t> &index,
+	                                     std::vector<double> &value, std::vector<double> &slope ) const
+	{
+		if ( piece.jump < 0 && piece.extended < 0 )
+		{
+			momentWeightsAt( psiNormalised, index, value, slope );
+			return;
+		}
+		double q, dq;
+		labelWeight( psiNormalised, q, dq );
+		if ( piece.jump >= 0 )
+			fitBasisValue.jumpAt( psiNormalised, piece.jump, index, value, slope );
+		else
+			fitBasisValue.pieceAt( psiNormalised, piece.extended, index, value, slope );
+		double const sign = piece.negate ? -1.0 : 1.0;
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			double const f = value[ a ], df = slope[ a ];
+			value[ a ] = sign*q*f;
+			slope[ a ] = sign*( dq*f + q*df );
+		}
+	}
+
+	void ContentSystem::momentWeightsAt( double psiNormalised, Piece piece, double *value, double *slope ) const
+	{
+		std::size_t const count = momentCount();
+		std::fill( value, value + count, 0.0 );
+		std::fill( slope, slope + count, 0.0 );
+		thread_local std::vector<std::size_t> index;
+		thread_local std::vector<double> f, df;
+		momentWeightsAt( psiNormalised, piece, index, f, df );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+		{
+			value[ index[ a ] ] += f[ a ];
+			slope[ index[ a ] ] += df[ a ];
+		}
+	}
+
 	void ContentSystem::setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum,
 	                                std::vector<std::string> const &names )
 	{
@@ -556,6 +695,86 @@ namespace meq
 				}
 		}
 		rhs = std::move( out );
+		if ( probeLRows() ) // PROBE
+		{
+			probeL = probeHermite( angularMomentum );
+			probeScale = 0.0;
+		}
+	}
+
+	bool ContentSystem::probeLRows() // PROBE
+	{
+		static bool const on = std::getenv( "MEQ_PROBE_L_ROWS" ) != nullptr;
+		return on;
+	}
+
+	std::vector<double> ContentSystem::probeHermite( std::vector<double> const &moments ) const // PROBE
+	{
+		// The band rule's own mass matrix, so int l_j L_h over the rule is
+		// the moment exactly; partial-pivoting elimination, k small.
+		std::size_t const k = blockSize();
+		std::vector<double> m( k*k, 0.0 ), x = moments;
+		for ( BandPoint const &point : points )
+			for ( std::size_t r = 0; r < point.index.size(); ++r )
+				for ( std::size_t c = 0; c < point.index.size(); ++c )
+					m[ point.index[ r ]*k + point.index[ c ] ] += point.weight*point.value[ r ]*point.value[ c ];
+		for ( std::size_t c = 0; c < k; ++c )
+		{
+			std::size_t pivot = c;
+			for ( std::size_t r = c + 1; r < k; ++r )
+				if ( std::abs( m[ r*k + c ] ) > std::abs( m[ pivot*k + c ] ) )
+					pivot = r;
+			if ( m[ pivot*k + c ] == 0.0 )
+				throw std::runtime_error( "meq::ContentSystem: PROBE the band's mass matrix is singular" );
+			if ( pivot != c )
+			{
+				for ( std::size_t j = 0; j < k; ++j )
+					std::swap( m[ c*k + j ], m[ pivot*k + j ] );
+				std::swap( x[ c ], x[ pivot ] );
+			}
+			for ( std::size_t r = c + 1; r < k; ++r )
+			{
+				double const f = m[ r*k + c ]/m[ c*k + c ];
+				if ( f == 0.0 )
+					continue;
+				for ( std::size_t j = c; j < k; ++j )
+					m[ r*k + j ] -= f*m[ c*k + j ];
+				x[ r ] -= f*x[ c ];
+			}
+		}
+		for ( std::size_t c = k; c-- > 0; )
+		{
+			for ( std::size_t j = c + 1; j < k; ++j )
+				x[ c ] -= m[ c*k + j ]*x[ j ];
+			x[ c ] /= m[ c*k + c ];
+		}
+		return x;
+	}
+
+	std::vector<double> ContentSystem::angularMomentumRows( std::vector<double> const &dL ) const // PROBE
+	{
+		std::vector<double> out( dL.size(), 0.0 );
+		if ( !probeLRows() )
+		{
+			for ( std::size_t j = 0; j < dL.size(); ++j )
+				out[ j ] = -dL[ j ];
+			return out;
+		}
+		if ( probeLambda.size() != points.size() )
+			throw std::logic_error( "meq::ContentSystem::angularMomentumRows: PROBE no evaluation yet" );
+		std::vector<double> const h = probeHermite( dL );
+		for ( std::size_t p = 0; p < points.size(); ++p )
+		{
+			BandPoint const &point = points[ p ];
+			if ( !( probeLambda[ p ] > 0.0 ) )
+				continue;
+			double lh = 0.0;
+			for ( std::size_t i = 0; i < point.index.size(); ++i )
+				lh += point.value[ i ]*h[ point.index[ i ] ];
+			for ( std::size_t r = 0; r < point.index.size(); ++r )
+				out[ point.index[ r ] ] -= probeScale*point.weight*point.value[ r ]*lh/probeLambda[ p ];
+		}
+		return out;
 	}
 
 	std::shared_ptr<SplineProfile const> ContentSystem::prefactor( std::size_t block,
@@ -619,6 +838,10 @@ namespace meq
 		std::size_t const ions = ionIndices.size();
 		std::size_t const omegaRow = omegaBlock()*k;
 		std::array<double, maxSpecies> weight{}, inertia{}, prefactorAt{};
+		bool const probe = probeLRows(); // PROBE
+		if ( probe )
+			probeLambda.assign( points.size(), 0.0 );
+		for ( std::size_t pass = probe && probeScale == 0.0 ? 0 : 1; pass < 2; ++pass ) // PROBE: pass 0 sets S
 		for ( BandPoint const &point : points )
 		{
 			// The fits W_t, V_t at the point, N_t and omega there.
@@ -647,6 +870,20 @@ namespace meq
 			double lambda = 0.0;
 			for ( std::size_t t = 0; t < species; ++t )
 				lambda += massValues[ t ]*prefactorAt[ t ]*inertia[ t ];
+			// PROBE (MEQ_PROBE_L_ROWS): omega's row is S ( omega - L_h/lambda ).
+			double lh = 0.0, lOverLambda2 = 0.0;
+			if ( probe )
+			{
+				if ( pass == 0 )
+				{
+					probeScale = std::max( probeScale, lambda );
+					continue;
+				}
+				probeLambda[ static_cast<std::size_t>( &point - points.data() ) ] = lambda;
+				for ( std::size_t i = 0; i < point.index.size(); ++i )
+					lh += point.value[ i ]*probeL[ point.index[ i ] ];
+				lOverLambda2 = lambda > 0.0 ? lh/( lambda*lambda ) : 0.0;
+			}
 
 			for ( std::size_t r = 0; r < point.index.size(); ++r )
 			{
@@ -657,7 +894,10 @@ namespace meq
 					std::size_t const s = ionIndices[ b ];
 					out.residual[ b*k + j ] += lw*prefactorAt[ s ]*weight[ s ];
 				}
-				out.residual[ omegaRow + j ] += lw*omega*lambda;
+				if ( probe ) // PROBE
+					out.residual[ omegaRow + j ] += lw*probeScale*( omega - ( lambda > 0.0 ? lh/lambda : 0.0 ) );
+				else
+					out.residual[ omegaRow + j ] += lw*omega*lambda;
 				out.electronMoments[ j ] += lw*prefactorAt[ electronIndex ]*weight[ electronIndex ];
 				if ( !derivatives )
 					continue;
@@ -673,10 +913,11 @@ namespace meq
 						// share through N_e = -Sum Z_i N_i/Z_e.
 						double const share = massValues[ s ]*inertia[ s ]
 						                     - massValues[ electronIndex ]*inertia[ electronIndex ]*chargeValues[ s ]/ze;
-						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] += lwl*omega*share;
+						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] +=
+							probe ? lwl*probeScale*lOverLambda2*share : lwl*omega*share; // PROBE
 						out.dElectronUnknowns[ j*total + b*k + kk ] -= lwl*weight[ electronIndex ]*chargeValues[ s ]/ze;
 					}
-					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += lwl*lambda;
+					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += probe ? lwl*probeScale : lwl*lambda; // PROBE
 				}
 				for ( std::size_t m = 0; m < count; ++m )
 				{
@@ -688,12 +929,13 @@ namespace meq
 					}
 					for ( std::size_t t = 0; t < species; ++t )
 						out.dMoments[ ( omegaRow + j )*width + ( 2*t + 1 )*count + m ] +=
-							a*omega*massValues[ t ]*prefactorAt[ t ];
+							probe ? probeScale*lOverLambda2*massValues[ t ]*prefactorAt[ t ]*a // PROBE
+							      : a*omega*massValues[ t ]*prefactorAt[ t ];
 					out.dElectronMoments[ j*width + ( 2*electronIndex )*count + m ] += a*prefactorAt[ electronIndex ];
 				}
 			}
 		}
-		for ( std::size_t i = 0; i < total; ++i )
+		for ( std::size_t i = 0; i < ( probe ? omegaRow : total ); ++i ) // PROBE: omega's rows carry L_h
 			out.residual[ i ] -= rhs[ i ];
 	}
 
