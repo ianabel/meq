@@ -1579,8 +1579,8 @@ namespace meq
 	InverseBandSolution solveInverseBand( InverseBandProblem const &problem, InverseBandOptions const &options,
 	                                      BandWarmStartOptions const &rays )
 	{
-		std::size_t const start = options.startNodes > 0 ? options.startNodes : 9;
-		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : 65;
+		std::size_t const start = options.startNodes > 0 ? options.startNodes : inverseBandStartNodes;
+		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : inverseBandMaxNodes;
 		double const tolerance = options.tailTolerance > 0.0 ? options.tailTolerance
 		                                                  : 1.0e-2*( options.accuracyTarget > 0.0 ? options.accuracyTarget
 		                                                                                           : bandAccuracyTarget );
@@ -1686,7 +1686,9 @@ namespace meq
 			for ( std::size_t g = 0; g < now.size(); ++g )
 			{
 				if ( now[ g ].size() != lastDelivered[ g ].size() )
-					throw std::logic_error( "meq::solveInverseBand: a delivered group changed its size between rungs" );
+					throw std::logic_error( "meq::solveInverseBand: delivered group " + std::to_string( g )
+					                        + " changed its size between rungs, " + std::to_string( lastDelivered[ g ].size() )
+					                        + " to " + std::to_string( now[ g ].size() ) );
 				double big = 0.0, moved = 0.0;
 				std::size_t where = 0;
 				for ( std::size_t i = 0; i < now[ g ].size(); ++i )

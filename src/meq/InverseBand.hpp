@@ -295,6 +295,11 @@ namespace meq
 	using BandDelivered = std::function<std::vector<std::vector<double>>( InverseBandSolution const & )>;
 
 	/// What to solve with. A zero is DERIVED, as each says.
+	/// The counts' ladder's first count and its cap where the options leave
+	/// them zero (InverseBandOptions::startNodes, maxNodes).
+	inline constexpr std::size_t inverseBandStartNodes = 9;
+	inline constexpr std::size_t inverseBandMaxNodes = 65;
+
 	struct InverseBandOptions
 	{
 		/// Nodes in psi, and in sigma per domain, each at least 3. Derived

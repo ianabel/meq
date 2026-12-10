@@ -10535,8 +10535,14 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		 * node array a group across the lines' nodes.
 		 */
 		ensurePostProcessed();
-		meq::BandFamilyOptions const family = familyOptions( request.deliveredLabels, request.deliveredNodes,
-		                                                     continuousPoloidal( solver->continuousFlux() ) );
+		meq::BandFamilyOptions family = familyOptions( request.deliveredLabels, request.deliveredNodes,
+		                                               continuousPoloidal( solver->continuousFlux() ) );
+		// AT A NODE COUNT EVERY RUNG SHARES: a count left to the family is
+		// derived from each rung's sigma count, so the lines' node arrays
+		// would change size between rungs; they are read at the count the
+		// cap's rung would derive (two domains' nodes less the shared one).
+		if ( family.nodes == 0 )
+			family.nodes = 2*( requested.maxNodes != 0 ? requested.maxNodes : meq::inverseBandMaxNodes ) - 1;
 		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
 		double const axialEdge = config->getSource().axialEdge;
 		meq::BandEnds const ends = out.ends;
@@ -10626,14 +10632,10 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			std::snprintf( where, sizeof where, "line %zu", line );
 		std::fflush( stdout );
 		std::fprintf( stderr,
-			"MEQ: warning: the band's counts reached their cap (MirrorBandMaxNodes, %zu psi by %zu sigma nodes)
-"
-			"     with what the lines deliver still moving: %s at %s changed by %.3e of
-"
-			"     its largest on the last rung, against the target's share %.3e (BandDeliveredShare
-"
-			"     of [accuracy] Target). The band stands at the cap; raise MirrorBandMaxNodes to go on.
-",
+			"MEQ: warning: the band's counts reached their cap (MirrorBandMaxNodes, %zu psi by %zu sigma nodes)\n"
+			"     with what the lines deliver still moving: %s at %s changed by %.3e of\n"
+			"     its largest on the last rung, against the target's share %.3e (BandDeliveredShare\n"
+			"     of [accuracy] Target). The band stands at the cap; raise MirrorBandMaxNodes to go on.\n",
 			out.solution.psiAxis.size(), out.solution.sigmaAxis.size()/( out.solution.sigmaAxis.interfaces.size() + 1 ),
 			g < std::size( groups ) ? groups[ g ] : "a delivered quantity", where, out.solution.unmetDeliveredChange,
 			out.solution.deliveredTolerance );
