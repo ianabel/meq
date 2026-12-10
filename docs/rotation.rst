@@ -689,6 +689,13 @@ temperature down to a floor, a sloped :math:`\omega` by its Taylor
 continuation. The support then ends at the densities' zeros, where :math:`F`
 vanishes smoothly. It acts only at a label where :math:`F` jumps; a profile
 set whose :math:`F` is continuous at its labels is solved as without it.
+Under the midplane gauges that test is on :math:`F` and not on the tables:
+tables flat at a label still give :math:`F` a jump there wherever
+:math:`\omega \ne 0`, through the :math:`-n_s m_s\omega^2 R_0 R_0'/T_s` term
+of :math:`\partial n_s/\partial\psi|_R`, and the extension acts there as it
+should. ``examples/mirror-rotating.toml`` is one such case: flat at its
+labels, it is not extended at its fixed radius and is extended in
+``Gauge = "midplane"``.
 
 **It is a choice of model, and it changes the answer.** The plasma no longer
 stops at the labels: the extension puts particles and current between each

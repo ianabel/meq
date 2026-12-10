@@ -1024,6 +1024,7 @@ struct meq::Run::Impl
 		  traceRefinementCap( options.traceRefinementCap ),
 		  traceSolverReproducible( options.traceSolverReproducible ),
 		  qIterationCap( options.qIterationCap ),
+		  sourceQuadratureExtraOrder( options.sourceQuadratureExtraOrder ),
 		  wantGridFunctions( options.wantGridFunctions ),
 		  wantVtk( options.wantVtk )
 	{
@@ -1242,7 +1243,13 @@ struct meq::Run::Impl
 	/// The session's tables by slot, as the source holds them (MC-5).
 	meq::SlotTables slotTables;
 	/// The splines of @a slots, refused by name where no table fills one.
-	std::vector<meq::SplineProfile const *> slotSplines( std::vector<std::string> const &slots ) const;
+	/// The tables filling @a slots. @a differentiated: for a derivative
+	/// through the source, refused where [source.extension] acts, whose
+	/// wrapped profiles carry no table weights and would drop out of it.
+	/// Unreachable while the factory refuses the extension beside a table
+	/// handed in, the only tables that fill a slot; the guard SL-3 lifts.
+	std::vector<meq::SplineProfile const *> slotSplines( std::vector<std::string> const &slots,
+	                                                     bool differentiated = true ) const;
 	/// MC-6's data direction for a state direction @a direction and the
 	/// inputs moving along @a inputs -- the tables, and beside a content
 	/// source N's motion with them, phi's: mirrorDataDirection()'s body,
@@ -1300,6 +1307,7 @@ struct meq::Run::Impl
 	std::optional<int> traceRefinementCap;
 	std::optional<int> traceSolverReproducible;
 	std::optional<int> qIterationCap;
+	std::optional<int> sourceQuadratureExtraOrder;
 	bool wantGridFunctions = false;
 	bool wantVtk = false;
 
@@ -5528,6 +5536,8 @@ int meq::Run::Impl::setUp()
 		fresh->setTraceSolverThreads( config->getSolver().traceSolverThreads );
 		if ( traceRefinementCap )
 			fresh->setTraceRefinementCap( *traceRefinementCap );
+		if ( sourceQuadratureExtraOrder )
+			fresh->setSourceQuadratureOrder( *sourceQuadratureExtraOrder );
 
 		if ( sessionWarm && firstCycle )
 		{
@@ -9877,8 +9887,14 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 	                               m.config->getSource().axialEdge, base.innerVolumeOffset, base.ends, options );
 }
 
-std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector<std::string> const &slots ) const
+std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector<std::string> const &slots,
+                                                                     bool differentiated ) const
 {
+	if ( differentiated && extensionActs() )
+		throw std::logic_error( "meq::Run: a derivative with respect to a table is not built through "
+		                        "[source.extension]'s continuation past the labels "
+		                        "(SMOOTH-LABEL-EXTENSION-PLAN.md, SL-3): the extended profiles would drop out "
+		                        "of it" );
 	std::vector<meq::SplineProfile const *> out;
 	for ( std::string const &slot : slots )
 	{
@@ -9892,7 +9908,7 @@ std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector
 
 std::vector<double> meq::Run::tableEntries( std::string const &slot ) const
 {
-	return impl->slotSplines( { slot } ).front()->entries();
+	return impl->slotSplines( { slot }, false ).front()->entries();
 }
 
 std::vector<double> meq::Run::tableDerivative( std::vector<TableDirection> const &direction )

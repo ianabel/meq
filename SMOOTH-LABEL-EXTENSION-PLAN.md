@@ -130,7 +130,13 @@ with `s₀` the first root of `A − f` on `s > 0`.
   within `(s₀/w)⁴`. It is a MODEL width — where a flat profile is taken to
   end, which nothing in the transport code's state determines — and stays
   configurable; the width of a falling profile's ramp is its slope's, by the
-  user's decision. Quartic and not `(s/w)^{ℓ+1}`, so the label's derivatives
+  user's decision. A rigid rotor gives no other length to take it from.
+  **On the inner side it becomes a fraction of `ψ_inner`** (queued after
+  SL-3): the zero at `ψ = (1 − f) ψ_inner`, strictly off the axis's `ψ = 0`
+  for any equilibrium. *Not taken:* a width of one or two cells would make
+  the model change with `h` and converge to the plain jump as `h → 0`, not to
+  a fixed extended model — a regularisation of the jump, not a requested
+  mode that converges — and it would give back the rate the extension buys. Quartic and not `(s/w)^{ℓ+1}`, so the label's derivatives
   to the third are untouched at every `ℓ`.
 * **`β`, `[source.extension] Blend`, default ½**: the fraction of the
   label's height over which `C` rounds the argument off, `δ = β(v_L − f)`.
@@ -197,10 +203,11 @@ labels, and `ψ`'s coefficients, `ψ*`'s, `ψ`, `B_R` and `B_Z` with the key on
 equal the key-off run's to the bit at `k = 3`, PlasmaSize 0.1, 0.05 and
 0.025 (PARDISO reproducible at 8 threads); on `gf1-jump` (every table sloped
 at both labels) the run is the one measured before the test existed, to the
-bit, at every rung. **The shipped mirror in the midplane gauge is not
-exempt**: there F at the outer label is 1.8e-3 of its peak on the line
-(1.1e-3 on the solved answer) and at the inner 1.5e-4, through `ω`'s term
-above, so the extension acts and its flat densities end at `Width`.
+bit, at every rung. **The shipped mirror in the midplane gauge is
+extended, as intended** (the user's decision): there F at the outer label
+is 1.8e-3 of its peak on the line (1.1e-3 on the solved answer) and at the
+inner 1.5e-4, through `ω`'s term above — a jump the rule exists to remove —
+so the extension acts and its flat densities end at `Width`.
 
 ### Where the inner extension ends
 
@@ -326,7 +333,7 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
 | SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-SL-0), branch `feature/smooth-label-extension` |
-| SL-1 | the rate at the labels as a test | a convergence case on `gf1-jump` at `k = 3`, PlasmaSize 0.05, 0.025, 0.0125, read on the reference-free successive differences of `B` in the inner label's strip: at least 3 a halving with the extension at `ℓ = 1` (design 4, `min(k+1, ℓ+1)` with `h < s₀/2 ≈ 27 mm` there), where M-636 reads about 2 with it off (red on `main`, which has no key). The outer label's extension, 6.5 mm, is under `h/2` on every rung the test can afford and is not asserted (decision 2) | planned |
+| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-SL-1) |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros | `ψ_h` at `min(k+1, ℓ+1.5, m+0.5)` in `L²` on the cut rule; the fixed and cut rules within the discretisation error of each other | planned |
 | SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | planned; the user's go-ahead given |
 | SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |

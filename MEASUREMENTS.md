@@ -30284,3 +30284,73 @@ So:
   removes that case.
 - The change to the answer is the plasma the extension adds, 2% of the
   particles, 1.4e-3 of the span in `ψ` inside on `gf1-jump`.
+
+### M-SL-1
+
+*Numbered at merge.*
+
+**SL-1: GF1-JUMP'S INNER LABEL CONVERGES STEADILY WITH THE EXTENSION, 6.4
+AND THEN 9.4 A HALVING FROM PlasmaSize 0.1 TO 0.0125 AT k = 3, WHERE THE
+CUT RULE WITHOUT IT READS 2.0 AND THEN 7.4, AND THE FIXED RULE WITHOUT IT
+DOES NOT SOLVE THE FINEST RUNG.**
+
+`tests/convergence/MirrorLabelExtension.cpp`: `gf1-jump` (GF1's tables cut
+to `Ψ` in [0.08, 0.92] and stretched, in process), `k = 3`, PlasmaSize 0.1,
+0.05, 0.025, 0.0125, through `meq::Run`. `|B|` at a fixed lattice, `R` in
+[0.002, 0.5] every 0.5 mm and `z` in [−1, 1] every 0.05 m, in strips
+`|Ψ − c| < 0.002` of the finest rung's `Ψ`; each successive difference's
+largest over the strip against the strip's largest `|B|`, and their ratios
+(4 at rate 2). OMP 8.
+
+| strip | extension, `ℓ = 1`, fixed rule | cut rule, no extension |
+|---|---|---|
+| `Ψ = 0` | 1.9e-3, 3.1e-4, 3.1e-5; 6.3, 9.9 | 1.5e-3, 8.9e-5, 9.1e-5; 17, 0.98 |
+| `Ψ = 0.01` | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.2e-3, 3.4e-4, 7.3e-5; 6.4, 4.6 |
+| `Ψ = ½` | 8.9e-3, 1.2e-4, 1.2e-5; 75, 10 | 8.6e-3, 1.1e-4, 8.4e-6; 79, 13 |
+| `Ψ = 0.99` | 2.4e-4, 3.8e-5, 4.6e-6; 6.3, 8.3 | 1.8e-4, 4.0e-5, 1.5e-5; 4.6, 2.6 |
+| `Ψ = 1` | 2.6e-4, 4.1e-5, 4.4e-6; **6.4, 9.4** | 2.3e-4, 1.1e-4, 1.6e-5; **2.0, 7.4** |
+
+Newton 7 steps on every rung of both. The fixed rule without the extension
+(one thing apart from the asserted arm) solves the three coarse rungs at
+inner ratio 1.3 (M-SL-0's `fixed`) and stalls at the finest between 2e-7
+and 5e-7 of its first residual for 30 steps, exit 2: the jump with no edge
+term in its Jacobian. Wall 5:42 for the asserted ladder; RSS 5.2 GB, 6.6 GB
+for the cut rule's.
+
+**The fixed rule's share** (`theFixedRulesShareOfTheExtensionsError`, run
+by name): the extension's arm with the source rule raised from `2k + 4` to
+`2k + 16` (`RunOptions::sourceQuadratureExtraOrder`), `|ΔB|` against the
+strip's `|B|`, beside the `2k + 4` arm's successive differences. Newton 7 at
+`2k + 16` on every rung; wall 13:34, RSS 5.3 GB.
+
+| strip | rule, h 0.05 | rule, h 0.025 | rule, h 0.0125 | h 0.05 → 0.025 | h 0.025 → 0.0125 |
+|---|---|---|---|---|---|
+| `Ψ = −0.05` (outer ramp) | 8.8e-5 | 3.0e-5 | 2.2e-5 | 2.0e-4 | 8.7e-5 |
+| `Ψ = 0` | 1.6e-4 | 5.5e-5 | 8.8e-6 | 3.1e-4 | 3.1e-5 |
+| `Ψ = 0.01` | 1.2e-4 | 2.4e-5 | 7.3e-6 | 4.8e-4 | 2.6e-5 |
+| `Ψ = ½` | 1.8e-4 | 1.5e-5 | 2.6e-6 | 1.2e-4 | 1.2e-5 |
+| `Ψ = 0.99` | 3.3e-5 | 5.5e-6 | 1.2e-6 | 3.8e-5 | 4.6e-6 |
+| `Ψ = 1` | 3.2e-5 | 5.4e-6 | 1.2e-6 | 4.1e-5 | 4.4e-6 |
+| `Ψ = 1.05` (inner ramp) | 2.8e-5 | 4.8e-6 | 1.1e-6 | 4.3e-5 | 5.0e-6 |
+
+The rule's change at a rung is of the size of the discretisation's
+successive difference from that rung down: at the inner label 5.4e-6 at
+`h = 0.025` against 4.4e-6 from 0.025 to 0.0125, and inside (`Ψ = ½`) the
+rule's 1.8e-4 at `h = 0.05` exceeds 1.2e-4. It falls 5.9 and then 4.6 a
+halving at the inner label. **So the fixed rule at `2k + 4` is a large
+part of the extension's error on these rungs**, and the ladder's ratios
+above are the rule's and the discretisation's together; `2k + 16` is not
+itself exact across the kinks, so its own share is not bounded here.
+
+So:
+- At the inner label the extension's two ratios are both above the design
+  4, the cut rule's first is the jump's 2; one ratio alone would not
+  separate them on these rungs, so the test asserts both.
+- The outer label (`Ψ = 0`), whose extension is 6.5 mm wide against
+  elements of 12.5 mm and more, reads 6.3 and 9.9 with the extension and
+  17 then 0.98 without: not asserted (the plan's decision 2).
+- The fixed rule's quadrature across the extension's kinks is of the
+  discretisation's size on these rungs: an exact rule (SL-2), or a higher
+  fixed order where the extension acts, is not decoration.
+- What it does not cover: the asymptotic rate (two ratios), any `ℓ` but 1,
+  the cut rule with the extension (refused until SL-2), and route A.

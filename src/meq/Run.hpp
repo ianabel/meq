@@ -140,6 +140,11 @@ namespace meq
 		/// `--q-iteration-cap`; unset leaves meq::LeastSquaresOptions' own.
 		std::optional<int> qIterationCap;
 
+		/// An instrument and not a key: the source rule's order above 2k
+		/// (GradShafranovSolver::setSourceQuadratureOrder()), for a test that
+		/// asks whether a rate is the rule's; unset leaves the solver's own.
+		std::optional<int> sourceQuadratureExtraOrder;
+
 		/// `--gf` and `--vtk`: formats beside the .nc, either asking enough.
 		bool wantGridFunctions = false;
 		bool wantVtk = false;

@@ -1130,6 +1130,23 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# MirrorLabelExtension: SMOOTH-LABEL-EXTENSION-PLAN.md SL-1, gf1-jump's
+# inner label at the extension's rate through meq::Run, on meq-run's meshes.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorLabelExtension.cpp")
+	add_executable(MirrorLabelExtension "convergence/MirrorLabelExtension.cpp")
+	target_include_directories(MirrorLabelExtension PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorLabelExtension PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorLabelExtension PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME MirrorLabelExtension COMMAND MirrorLabelExtension)
+	set_tests_properties(MirrorLabelExtension PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
 # band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
 # on meq-run's meshes.
@@ -1518,7 +1535,7 @@ set(MEQ_LONG_TESTS
 	AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
 	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
 	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
-	MirrorBoxCutRule MirrorGeometry MirrorTableResponse PedestalConvergence
+	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
 	PythonMantaAdapter PythonResponse QDrivenConsistency QDrivenFreeEdge
 	RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorMidplane
