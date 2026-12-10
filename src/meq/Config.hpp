@@ -881,12 +881,11 @@ namespace meq
 	/**
 	 * `[source.extension]`, SMOOTH-LABEL-EXTENSION-PLAN.md: a box mirror's
 	 * profiles continued past its labels to zero through the blend C, F
-	 * continuous across each label. A measuring prototype (SL-0), off by
-	 * default: `Type = "none"` (the default) or `"smooth"`; the rest are
-	 * meq::LabelExtensionOptions's, each a model parameter. A rotating box
-	 * only, on the fixed rule (`[discretisation] CutRule = false`), from
-	 * files alone (refused under a session or a table handed in), and not
-	 * under a Device.
+	 * continuous across each label. Off by default: `Type = "none"` (the
+	 * default) or `"smooth"`; the rest are meq::LabelExtensionOptions's,
+	 * each a model parameter. A rotating box only, on the fixed rule where
+	 * it acts (`[discretisation] CutRule = false`), from files or tables
+	 * handed in, not under route A's contents (SL-3) nor under a Device.
 	 */
 	struct LabelExtensionConfig
 	{

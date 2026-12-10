@@ -38,7 +38,9 @@
 
 #include "SourceTree.hpp"
 
+#include "meq/Accuracy.hpp"
 #include "meq/EquilibriumSnapshot.hpp"
+#include "meq/Profiles.hpp"
 #include "meq/Run.hpp"
 
 #include <algorithm>
@@ -71,9 +73,8 @@ namespace
 	double const stripHalfWidth = 0.002;
 
 	/// The case's table @a stem cut and stretched as mb1.py cuts it, the
-	/// table's own cubic Hermite interpolant read at 1025 uniform knots,
-	/// written into the scratch directory; its absolute path.
-	std::string cutTable( std::string const &stem )
+	/// table's own cubic Hermite interpolant read at 1025 uniform knots.
+	std::vector<meq::Knot> cutKnotsOf( std::string const &stem )
 	{
 		std::ifstream in( meq::test::sourcePath( std::string( caseDirectory ) + "/" + stem + ".dat" ) );
 		BOOST_TEST_REQUIRE( static_cast<bool>( in ), "no table " << stem );
@@ -89,12 +90,8 @@ namespace
 			rows.push_back( r );
 		}
 		BOOST_TEST_REQUIRE( rows.size() > 2u );
-		std::string const path = std::filesystem::absolute( std::string( scratch ) + "/" + stem + ".dat" ).string();
-		std::ofstream out( path );
-		out << "# " << stem << " of GF1 cut to [ " << alpha << ", " << 1.0 - alpha
-		    << " ] and stretched: tests/convergence/MirrorLabelExtension.cpp\n";
 		double const width = 1.0 - 2.0*alpha;
-		char buffer[ 96 ];
+		std::vector<meq::Knot> knots;
 		for ( int i = 0; i < cutKnots; ++i )
 		{
 			double const p = i/static_cast<double>( cutKnots - 1 );
@@ -111,7 +108,23 @@ namespace
 			                     + ( -2*s*s*s + 3*s*s )*rows[ hi ][ 1 ] + ( s*s*s - s*s )*h*rows[ hi ][ 2 ];
 			double const slope = ( ( 6*s*s - 6*s )*rows[ lo ][ 1 ] + ( 3*s*s - 4*s + 1 )*h*rows[ lo ][ 2 ]
 			                       + ( -6*s*s + 6*s )*rows[ hi ][ 1 ] + ( 3*s*s - 2*s )*h*rows[ hi ][ 2 ] )/h;
-			std::snprintf( buffer, sizeof buffer, "%.17e %.17e %.17e\n", p, value, slope*width );
+			knots.push_back( meq::Knot{ p, value, slope*width } );
+		}
+		return knots;
+	}
+
+	/// cutKnotsOf( @a stem ) written into the scratch directory; its
+	/// absolute path.
+	std::string cutTable( std::string const &stem )
+	{
+		std::string const path = std::filesystem::absolute( std::string( scratch ) + "/" + stem + ".dat" ).string();
+		std::ofstream out( path );
+		out << "# " << stem << " of GF1 cut to [ " << alpha << ", " << 1.0 - alpha
+		    << " ] and stretched: tests/convergence/MirrorLabelExtension.cpp\n";
+		char buffer[ 96 ];
+		for ( meq::Knot const &k : cutKnotsOf( stem ) )
+		{
+			std::snprintf( buffer, sizeof buffer, "%.17e %.17e %.17e\n", k.psi, k.value, k.derivative );
 			out << buffer;
 		}
 		return path;
@@ -185,10 +198,10 @@ namespace
 		       : arm == Arm::FixedRule ? "fixed" : "cut";
 	}
 
-	Rung solveRung( double plasmaSize, Arm arm, std::optional<int> extraOrder = std::nullopt )
+	/// The run's options at @a plasmaSize as @a arm has it, its mesh made
+	/// if it is not there yet.
+	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag )
 	{
-		char tag[ 64 ];
-		std::snprintf( tag, sizeof tag, "%s-h%g-q%d", armName( arm ), plasmaSize, extraOrder.value_or( -1 ) );
 		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( plasmaSize ) + ".msh";
 		std::string const text = configText( plasmaSize, mesh, arm );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
@@ -205,6 +218,14 @@ namespace
 		options.configText = text;
 		options.meshReady = true;
 		options.version = "MirrorLabelExtension";
+		return options;
+	}
+
+	Rung solveRung( double plasmaSize, Arm arm, std::optional<int> extraOrder = std::nullopt )
+	{
+		char tag[ 64 ];
+		std::snprintf( tag, sizeof tag, "%s-h%g-q%d", armName( arm ), plasmaSize, extraOrder.value_or( -1 ) );
+		meq::RunOptions options = rungOptions( plasmaSize, arm, tag );
 		options.sourceQuadratureExtraOrder = extraOrder;
 		meq::Run run( options );
 		BOOST_TEST_REQUIRE( run.prepare() == 0, tag << " did not prepare" );
@@ -309,6 +330,100 @@ BOOST_AUTO_TEST_CASE( theInnerLabelConvergesAtTheExtensionsRate )
 		                      << " a halving with the extension; each should be at least 3 (design 4, rate 2): the "
 		                         "extension does not make F continuous across the label, or h is not yet under half its "
 		                         "width there" );
+}
+
+namespace
+{
+	/// A MirrorState as one vector, the state then psi_inner, psi_bnd and the
+	/// gauge's knots.
+	std::vector<double> flat( meq::Run::MirrorState const &s )
+	{
+		std::vector<double> out = s.state;
+		out.push_back( s.psiInner );
+		out.push_back( s.psiBoundary );
+		out.insert( out.end(), s.gaugeCrossings.begin(), s.gaugeCrossings.end() );
+		return out;
+	}
+}
+
+/*
+ * A TABLE HANDED IN IS EXTENDED, AND THE STATE'S RESPONSE TO IT IS THE
+ * RESOLVES DIFFERENCED. The electrons' density handed in (the deuterons are
+ * its neutralising complement, so the table reaches the extension through
+ * both ions' label data and the electrons' quasineutral continuation),
+ * PlasmaSize 0.1; stateResponse() along a shape change of the table against
+ * a Richardson difference of four warm resolves, each its own extension
+ * decided afresh, within the accuracy target of the response's scale -- the
+ * plan's "linearise() against differenced solves" for a table, route A's
+ * contents aside.
+ */
+BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDifferenced )
+{
+	std::filesystem::create_directories( scratch );
+	std::string const slot = "species.electron.Density";
+	std::vector<meq::Knot> const knots = cutKnotsOf( "n_electron" );
+	auto tablesAt = [ & ]( std::vector<double> const &direction, double e )
+	{
+		std::vector<meq::Knot> moved = knots;
+		for ( std::size_t i = 0; i < moved.size(); ++i )
+		{
+			moved[ i ].value += e*direction[ 2*i ];
+			moved[ i ].derivative += e*direction[ 2*i + 1 ];
+		}
+		meq::ProfileTable table;
+		table.knots = std::move( moved );
+		return meq::ProfileTables{ { slot, table } };
+	};
+	meq::RunOptions options = rungOptions( 0.1, Arm::Extended, "session-h0.1" );
+	std::vector<double> const none( 2*knots.size(), 0.0 );
+	options.profiles = tablesAt( none, 0.0 );
+	meq::Run run( options );
+	BOOST_TEST_REQUIRE( run.prepare() == 0 );
+	BOOST_TEST_REQUIRE( run.solve() == 0, "gf1-jump with the electrons' density handed in did not solve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const base = run.snapshot();
+	// A smooth change of shape, n( 1 + c ) with c = cos( 4.1 Psi + 0.2 )/2,
+	// that moves the value and the slope at both labels: its entries are
+	// n c and ( n c )' at each knot. A direction that alternates from knot to
+	// knot is not a profile the mesh can carry, and does not solve cold.
+	BOOST_TEST_REQUIRE( run.tableEntries( slot ).size() == 2*knots.size() );
+	std::vector<double> direction( 2*knots.size() );
+	for ( std::size_t i = 0; i < knots.size(); ++i )
+	{
+		double const x = knots[ i ].psi;
+		double const c = 0.5*std::cos( 4.1*x + 0.2 ), dc = -0.5*4.1*std::sin( 4.1*x + 0.2 );
+		direction[ 2*i ] = knots[ i ].value*c;
+		direction[ 2*i + 1 ] = knots[ i ].derivative*c + knots[ i ].value*dc;
+	}
+	std::vector<double> const response = flat( run.stateResponse( { { slot, direction } } ) );
+	std::size_t const borders = 2 + run.mirrorState().gaugeCrossings.size();
+
+	// The difference's own floor: 8.4e-7 of the scale at a step of 1e-3 (the
+	// resolves' convergence over the step), 3.3e-7 at 2e-3 and 5.8e-6 at 4e-3
+	// (Richardson's step^4); with the extension's weights dropped, 2.4e-2.
+	double const eps = 2.0e-3;
+	std::vector<std::vector<double>> states;
+	for ( double e : { 2.0*eps, -2.0*eps, eps, -eps } )
+	{
+		BOOST_TEST_REQUIRE( run.resolve( tablesAt( direction, e ), base ) == meq::Solved );
+		states.push_back( flat( run.mirrorState() ) );
+		BOOST_TEST_REQUIRE( states.back().size() == response.size(),
+		                    "a resolve's state has another length: the gauge's knots moved with the support" );
+	}
+	double scale = 0.0, error = 0.0, labelScale = 0.0, labels = 0.0;
+	for ( std::size_t i = 0; i < response.size(); ++i )
+	{
+		double const r = ( 4.0*( states[ 2 ][ i ] - states[ 3 ][ i ] )/( 2.0*eps )
+		                   - ( states[ 0 ][ i ] - states[ 1 ][ i ] )/( 4.0*eps ) )/3.0;
+		double &s = i + borders < response.size() ? scale : labelScale;
+		double &d = i + borders < response.size() ? error : labels;
+		s = std::max( s, std::abs( response[ i ] ) );
+		d = std::max( d, std::abs( r - response[ i ] ) );
+	}
+	std::printf( "\n  gf1-jump, the electrons' density handed in, extended: the state's response against four "
+	             "resolves differenced, %.2e of its scale %.3e; the borders %.2e of %.3e\n", error/scale, scale,
+	             labels/labelScale, labelScale );
+	BOOST_TEST( error <= meq::defaultAccuracyTarget*scale );
+	BOOST_TEST( labels <= meq::defaultAccuracyTarget*labelScale );
 }
 
 /*

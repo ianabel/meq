@@ -1013,8 +1013,9 @@ Where it acts, ``[discretisation] CutRule = false`` is required, and under
 ``Gauge = "midplane"`` or ``"vacuum-midplane"`` an inner extension reaching
 past the axis's :math:`\Psi` is refused, naming the ``Width`` that fits;
 under the fixed radius the run warns and records it in the ``.nc``
-(``plasma_support_past_axis``). Refused under ``--device`` and for a table
-handed in by a front end.
+(``plasma_support_past_axis``). Tables handed in by a front end or a
+session are extended as files are, decided afresh at each resolve. Refused
+under ``--device`` and beside a content-driven session's contents.
 
 **The cutoff is a modelling approximation.** ``AxialEdge`` is prescribed, and
 where current still flows at the throat it is a jump in :math:`F`. Every mirror

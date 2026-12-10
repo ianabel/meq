@@ -775,10 +775,6 @@ namespace meq
 				std::pair<double, double> range{ 0.0, 1.0 };
 				if ( config.labelExtension.smooth )
 				{
-					if ( !lookup.empty() )
-						throw ConfigError( configFileName, "source.extension", "is a prototype for "
-						                   "file-driven runs (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0), and a "
-						                   "table handed in by a front end or a session is not extended until SL-3" );
 					auto const constant = std::dynamic_pointer_cast<ConstantProfile const>( pieces.ggPrime );
 					if ( pieces.ggPrime && !( constant && constant->value() == 0.0 ) )
 						throw ConfigError( configFileName, "source.GGPrime", "must be zero beside [source.extension] "
