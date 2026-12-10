@@ -1282,7 +1282,10 @@ namespace meq
 			std::vector<double> a( k*k ), rhs( k );
 			for ( std::size_t i = 0; i < k; ++i )
 			{
-				rhs[ i ] = system.rightHandSide()[ block*k + i ];
+				// PROBE (MEQ_PROBE_L_ROWS): omega's rows carry L_h, not b; at
+				// u_omega = 0 the block's rows are -( its right-hand side ).
+				rhs[ i ] = ContentSystem::probeLRows() && block == system.omegaBlock()
+				           ? -e.residual[ block*k + i ] : system.rightHandSide()[ block*k + i ];
 				for ( std::size_t j = 0; j < k; ++j )
 					a[ i*k + j ] = e.dUnknowns[ ( block*k + i )*total + block*k + j ];
 			}
@@ -2255,8 +2258,9 @@ namespace meq
 			if ( direction.angularMomentum.size() != blockSize )
 				throw std::invalid_argument( "meq::GradShafranovSolver: the angular momentum's direction is one "
 				                             "moment a basis function" );
+			std::vector<double> const moved = system.angularMomentumRows( direction.angularMomentum ); // PROBE
 			for ( std::size_t i = 0; i < blockSize; ++i )
-				dRows[ system.omegaBlock()*blockSize + i ] -= direction.angularMomentum[ i ];
+				dRows[ system.omegaBlock()*blockSize + i ] += moved[ i ];
 		}
 
 		std::vector<double> const dMu = contentTableMoments( state, direction );

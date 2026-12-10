@@ -410,6 +410,20 @@ namespace meq
 			void evaluate( std::vector<double> const &momentValues, std::vector<double> const &unknowns,
 			               Evaluation &out, bool derivatives = true ) const;
 
+			/**
+			 * PROBE (MEQ_PROBE_L_ROWS, M-604's option (c)): omega's rows become
+			 * int_band l_j S ( omega - L_h/lambda ) dPsi, L_h the Hermite cubic
+			 * whose moments are the angular momentum's (the band's mass
+			 * matrix), lambda = Sum_t m_t N_t V_t, S the largest lambda at the
+			 * first evaluation after setMoments(). Off, these are the
+			 * production rows. // PROBE
+			 */
+			static bool probeLRows();
+			/// The omega rows' motion for a motion @a dL of the angular
+			/// momentum's moments, at the last evaluation's lambda: -dL off
+			/// the probe, -S int l_j dL_h/lambda on it. // PROBE
+			std::vector<double> angularMomentumRows( std::vector<double> const &dL ) const;
+
 		private:
 			ContentBasis basisValue;
 			std::vector<double> massValues, chargeValues;
@@ -427,6 +441,12 @@ namespace meq
 				std::vector<double> fit;
 			};
 			std::vector<BandPoint> points;
+			// PROBE (MEQ_PROBE_L_ROWS): L_h's coefficients, the scale S, the
+			// last evaluation's lambda at each band point.
+			std::vector<double> probeL;
+			mutable double probeScale = 0.0;
+			mutable std::vector<double> probeLambda;
+			std::vector<double> probeHermite( std::vector<double> const &moments ) const;
 	};
 
 	/**

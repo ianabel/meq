@@ -7,6 +7,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <cstdio>
+#include <cstdlib> // PROBE
 #include <string>
 #include <utility>
 
@@ -694,6 +695,86 @@ namespace meq
 				}
 		}
 		rhs = std::move( out );
+		if ( probeLRows() ) // PROBE
+		{
+			probeL = probeHermite( angularMomentum );
+			probeScale = 0.0;
+		}
+	}
+
+	bool ContentSystem::probeLRows() // PROBE
+	{
+		static bool const on = std::getenv( "MEQ_PROBE_L_ROWS" ) != nullptr;
+		return on;
+	}
+
+	std::vector<double> ContentSystem::probeHermite( std::vector<double> const &moments ) const // PROBE
+	{
+		// The band rule's own mass matrix, so int l_j L_h over the rule is
+		// the moment exactly; partial-pivoting elimination, k small.
+		std::size_t const k = blockSize();
+		std::vector<double> m( k*k, 0.0 ), x = moments;
+		for ( BandPoint const &point : points )
+			for ( std::size_t r = 0; r < point.index.size(); ++r )
+				for ( std::size_t c = 0; c < point.index.size(); ++c )
+					m[ point.index[ r ]*k + point.index[ c ] ] += point.weight*point.value[ r ]*point.value[ c ];
+		for ( std::size_t c = 0; c < k; ++c )
+		{
+			std::size_t pivot = c;
+			for ( std::size_t r = c + 1; r < k; ++r )
+				if ( std::abs( m[ r*k + c ] ) > std::abs( m[ pivot*k + c ] ) )
+					pivot = r;
+			if ( m[ pivot*k + c ] == 0.0 )
+				throw std::runtime_error( "meq::ContentSystem: PROBE the band's mass matrix is singular" );
+			if ( pivot != c )
+			{
+				for ( std::size_t j = 0; j < k; ++j )
+					std::swap( m[ c*k + j ], m[ pivot*k + j ] );
+				std::swap( x[ c ], x[ pivot ] );
+			}
+			for ( std::size_t r = c + 1; r < k; ++r )
+			{
+				double const f = m[ r*k + c ]/m[ c*k + c ];
+				if ( f == 0.0 )
+					continue;
+				for ( std::size_t j = c; j < k; ++j )
+					m[ r*k + j ] -= f*m[ c*k + j ];
+				x[ r ] -= f*x[ c ];
+			}
+		}
+		for ( std::size_t c = k; c-- > 0; )
+		{
+			for ( std::size_t j = c + 1; j < k; ++j )
+				x[ c ] -= m[ c*k + j ]*x[ j ];
+			x[ c ] /= m[ c*k + c ];
+		}
+		return x;
+	}
+
+	std::vector<double> ContentSystem::angularMomentumRows( std::vector<double> const &dL ) const // PROBE
+	{
+		std::vector<double> out( dL.size(), 0.0 );
+		if ( !probeLRows() )
+		{
+			for ( std::size_t j = 0; j < dL.size(); ++j )
+				out[ j ] = -dL[ j ];
+			return out;
+		}
+		if ( probeLambda.size() != points.size() )
+			throw std::logic_error( "meq::ContentSystem::angularMomentumRows: PROBE no evaluation yet" );
+		std::vector<double> const h = probeHermite( dL );
+		for ( std::size_t p = 0; p < points.size(); ++p )
+		{
+			BandPoint const &point = points[ p ];
+			if ( !( probeLambda[ p ] > 0.0 ) )
+				continue;
+			double lh = 0.0;
+			for ( std::size_t i = 0; i < point.index.size(); ++i )
+				lh += point.value[ i ]*h[ point.index[ i ] ];
+			for ( std::size_t r = 0; r < point.index.size(); ++r )
+				out[ point.index[ r ] ] -= probeScale*point.weight*point.value[ r ]*lh/probeLambda[ p ];
+		}
+		return out;
 	}
 
 	std::shared_ptr<SplineProfile const> ContentSystem::prefactor( std::size_t block,
@@ -757,6 +838,10 @@ namespace meq
 		std::size_t const ions = ionIndices.size();
 		std::size_t const omegaRow = omegaBlock()*k;
 		std::array<double, maxSpecies> weight{}, inertia{}, prefactorAt{};
+		bool const probe = probeLRows(); // PROBE
+		if ( probe )
+			probeLambda.assign( points.size(), 0.0 );
+		for ( std::size_t pass = probe && probeScale == 0.0 ? 0 : 1; pass < 2; ++pass ) // PROBE: pass 0 sets S
 		for ( BandPoint const &point : points )
 		{
 			// The fits W_t, V_t at the point, N_t and omega there.
@@ -785,6 +870,20 @@ namespace meq
 			double lambda = 0.0;
 			for ( std::size_t t = 0; t < species; ++t )
 				lambda += massValues[ t ]*prefactorAt[ t ]*inertia[ t ];
+			// PROBE (MEQ_PROBE_L_ROWS): omega's row is S ( omega - L_h/lambda ).
+			double lh = 0.0, lOverLambda2 = 0.0;
+			if ( probe )
+			{
+				if ( pass == 0 )
+				{
+					probeScale = std::max( probeScale, lambda );
+					continue;
+				}
+				probeLambda[ static_cast<std::size_t>( &point - points.data() ) ] = lambda;
+				for ( std::size_t i = 0; i < point.index.size(); ++i )
+					lh += point.value[ i ]*probeL[ point.index[ i ] ];
+				lOverLambda2 = lambda > 0.0 ? lh/( lambda*lambda ) : 0.0;
+			}
 
 			for ( std::size_t r = 0; r < point.index.size(); ++r )
 			{
@@ -795,7 +894,10 @@ namespace meq
 					std::size_t const s = ionIndices[ b ];
 					out.residual[ b*k + j ] += lw*prefactorAt[ s ]*weight[ s ];
 				}
-				out.residual[ omegaRow + j ] += lw*omega*lambda;
+				if ( probe ) // PROBE
+					out.residual[ omegaRow + j ] += lw*probeScale*( omega - ( lambda > 0.0 ? lh/lambda : 0.0 ) );
+				else
+					out.residual[ omegaRow + j ] += lw*omega*lambda;
 				out.electronMoments[ j ] += lw*prefactorAt[ electronIndex ]*weight[ electronIndex ];
 				if ( !derivatives )
 					continue;
@@ -811,10 +913,11 @@ namespace meq
 						// share through N_e = -Sum Z_i N_i/Z_e.
 						double const share = massValues[ s ]*inertia[ s ]
 						                     - massValues[ electronIndex ]*inertia[ electronIndex ]*chargeValues[ s ]/ze;
-						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] += lwl*omega*share;
+						out.dUnknowns[ ( omegaRow + j )*total + b*k + kk ] +=
+							probe ? lwl*probeScale*lOverLambda2*share : lwl*omega*share; // PROBE
 						out.dElectronUnknowns[ j*total + b*k + kk ] -= lwl*weight[ electronIndex ]*chargeValues[ s ]/ze;
 					}
-					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += lwl*lambda;
+					out.dUnknowns[ ( omegaRow + j )*total + omegaRow + kk ] += probe ? lwl*probeScale : lwl*lambda; // PROBE
 				}
 				for ( std::size_t m = 0; m < count; ++m )
 				{
@@ -826,12 +929,13 @@ namespace meq
 					}
 					for ( std::size_t t = 0; t < species; ++t )
 						out.dMoments[ ( omegaRow + j )*width + ( 2*t + 1 )*count + m ] +=
-							a*omega*massValues[ t ]*prefactorAt[ t ];
+							probe ? probeScale*lOverLambda2*massValues[ t ]*prefactorAt[ t ]*a // PROBE
+							      : a*omega*massValues[ t ]*prefactorAt[ t ];
 					out.dElectronMoments[ j*width + ( 2*electronIndex )*count + m ] += a*prefactorAt[ electronIndex ];
 				}
 			}
 		}
-		for ( std::size_t i = 0; i < total; ++i )
+		for ( std::size_t i = 0; i < ( probe ? omegaRow : total ); ++i ) // PROBE: omega's rows carry L_h
 			out.residual[ i ] -= rhs[ i ];
 	}
 
