@@ -30523,6 +30523,72 @@ finer run is M-666's. The side-by-side timings move up to twofold with
 the load (the HDG legs read 2.7 times slower in the strips run than in
 the quadtree run, which shares no code with them).
 
+### M-665
+
+**A WARM SOLVE ON THE PROXY AT 1e-4, BY LEG: AT 65 × 65 THE DENSE BAND IS
+46 OF 62 s; THE NEWTON'S 15 s IS THE CONTENT ROWS' POINTS, AND A THIRD OF
+THOSE POINTS' WORK IS ψ_c's FILAMENT GREEN FUNCTIONS. EVERY NEWTON LEG
+RUNS ON 7.4 TO 8.1 BUSY CORES OF 8, AND THE WARM SOLVE SCALES 5.9 TIMES
+FROM 1 THREAD TO 8.**
+
+M-666's proxy at `ACCURACY_TARGET = 1e-4`, the content moments on strips
+at order 6 (M-664), 24 cells, warm Solve 1 (3 Newton steps), OMP 8, MKL 1,
+load about 8 on 8 cores and 16 hardware threads. The session's own clocks
+(`Session.write()`), and `perf record -e cpu-clock:u -F 49 --call-graph
+dwarf --user-callchains` attached for the warm Solve (23,627 samples,
+each a thread's 1/49 s on a core), each sample assigned by its stack.
+
+| leg, warm Solve 1 | 65 × 65 dense band | busy cores | 25 × 25, at 1, 2, 4, 8 threads | busy at 8 |
+|---|---|---|---|---|
+| warm Solve | 62.7 s | 7.76 | 93.4, 48.2, 25.9, 15.9 s | 7.74 |
+| solve phase | 15.3 s | 7.76 | 89.4, 46.1, 24.6, 15.0 s | 7.83 |
+| content step preparation, 3 | 6.13 s | 7.9 | 35.7, 18.3, 9.8, 6.0 s | 7.9 |
+| of which moments' rows | 3.48 s | 7.89 | 21.9, 11.1, 5.8, 3.5 s | 7.89 |
+| content refresh, 12 calls | 5.17 s | 7.95 | 32.5, 16.8, 8.7, 5.0 s | 7.99 |
+| content elimination | 0.98 s | 7.84 | 6.6, 3.4, 1.8, 1.0 s | 7.87 |
+| border assembly, 16 | 0.95 s | 7.97 | 5.3, 2.7, 1.5, 0.95 s | 8.09 |
+| residual, 9, and gradient, 3 | 0.90 s | 8.0 | 5.2, 2.6, 1.4, 0.91 s | 7.9 |
+| NPC reduce and recover | 0.57 s | 7.53 | 2.6, 1.4, 0.83, 0.58 s | 7.38 |
+| trace factorisation and 501 backsolves | 0.20 s | 7.7 | 0.57 to 0.14 s (backsolves) | 7.79 |
+| output phase | 47.5 s | 7.75 | 4.1, 2.2, 1.4, 1.05 s | 6.47 |
+| of which the band's solve | 46.2 s | 7.83 | 1.36, 0.72, 0.44, 0.34 s | 7.93 |
+| of which the band's read | 0.70 s | 5.76 | 1.76, 0.96, 0.60, 0.43 s | 5.66 |
+
+The solve phase's samples (outside the band: 114 core-seconds), by what
+the sample's innermost frame was:
+
+| work | share | where |
+|---|---|---|
+| ψ_c exact: the filament Green functions (`geometricKernel`, Carlson's R_D, `filamentPsi`, `requireFinite`) | 31.8% | 85% of it in `momentPoints()`, 11% in the band's flux reads |
+| the profiles and e^A (`ContentSource::read`, splines, `exp`) | 20.5% | `contentMomentsOn()` and `prepareContentStep()` |
+| dense BLAS and LAPACK | 8.7% | the rows' LU and the element blocks |
+| allocation and copies | 8.0% | `memset`, `memmove`, `malloc` |
+| elimination (`dotTable`, `addColumns`) | 6.7% | |
+| `prepareContentStep()` itself | 6.5% | |
+| shapes and transformations (`CalcShape`'s LU, `EvalWeight`) | 3.4% | |
+| the cut and strips construction | 2.8% | `momentPoints()`, `CutRule::construct` |
+| other | 11.6% | |
+
+Of the band's samples (369 core-seconds), all but 1% are its three dense
+LUs (`dgemm` under `LapackDenseSolver::factorBlocked`).
+
+The redundancy, from the call sites (`GradShafranov.cpp`, the bordered
+Newton): within one Newton iteration, at the one state `unknown`, the
+content moments' points are built three times, by the merit's
+`refreshContent()`, by the `refreshContent()` before the gradient, and by
+`prepareContentStep()`. Each time every point's ψ_c is evaluated exactly
+and every point's profiles and e^A read again; nothing is cached across
+them. ψ_c does not change between them, nor between Solves at fixed coil
+currents.
+
+**What this does not cover.** One warm Solve at one load; perf's
+attribution is by the innermost frame, and the stacks of OpenMP workers
+are cut at their parallel region, so a leg's share is read from the
+session's clocks and the work inside it from perf. The redundancy is read
+from the call sites and the call counts (12 refreshes over 3 steps), not
+instrumented per state. The 1-to-8 scaling ran beside other jobs on 8
+physical cores.
+
 ### M-666
 
 **THE BAND'S COUNTS ON THE PROXY AT 1e-4: 25 × 25 DELIVERS THE CONTENTS
@@ -30576,6 +30642,14 @@ x, zero at both ends and largest at x ≈ 0.3, and falls by 1.8 a doubling
 of ψ's count: about n^-0.85, not spectral. 65 × 65 does not meet 1e-4 in
 the contents if 129 is nearer the answer; why ψ converges so slowly is
 not measured.
+
+At 1e-5 and at 5e-8 the ladder too ends on the cap, 65 × 65, and warns.
+Everything else then delivers its target: the 1e-4 run against the 5e-8
+run, both at 65 × 65, reads 1.9e-8 in the contents and 7.6e-7 in dV′/dx
+at x = 0; the shipped quadtree rule's runs at 1e-4 and 1e-5 (a third
+binary) read 8.9e-7 and 9.5e-7. So a target of 1e-5 delivers 1e-5 of the
+65 × 65 band, and not of the answer: ψ's count alone moves the contents
+3.3e-4 between 65 and 129.
 
 Per line, dV′/dx and dR_mid/dx against 65 × 65, over each one's largest
 (the 129 × 33 row crosses the two binaries):
