@@ -1481,3 +1481,20 @@ BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit )
 BOOST_AUTO_TEST_SUITE_END()
 
 #endif
+
+/*
+ * ROUTE A'S CONTENTS BESIDE [source.extension] ARE REFUSED BY NAME, until the
+ * user decides whether V'<n_s> counts the plasma the extension puts beyond
+ * the labels (SMOOTH-LABEL-EXTENSION-PLAN.md, SL-3). The fixture in the
+ * midplane gauge, where its flat tables' F jumps at the labels through
+ * omega and the extension acts, on the fixed rule, its flat densities ending
+ * at Width 0.05 short of the axis.
+ */
+BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionIsRefused )
+{
+	namespace session = meq::test::session;
+	std::string const text = session::mirrorText( 2, false )
+	                         + "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
+	auto run = session::solvedMirror( session::mirrorOptions( text ) );
+	BOOST_TEST( run->resolve( session::routeAInput( 1.0 ) ) == meq::ConfigurationError );
+}
