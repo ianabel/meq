@@ -48,6 +48,7 @@ set(MEQ_UNIT_TESTS
 	FluxFamilyTests
 	InverseBandTests
 	InverseBandFamilyTests
+	LabelExtensionTests
 	MaterialsTests
 	NewtonTailTests
 	OutputTests

@@ -699,7 +699,32 @@ namespace meq
 				if ( !axialByElement && !( std::abs( z ) <= axialEdgeValue ) )
 					return false;
 				double const normalised = ( psi - boundary )/span;
-				return normalised > 0.0 && normalised <= 1.0;
+				return normalised > supportLowerValue && normalised <= supportUpperValue;
+			}
+
+			/**
+			 * A BOX'S RANGE IN `Psi`, ( lower, upper ], in place of ( 0, 1 ]:
+			 * where a smooth extension past the labels
+			 * (SMOOTH-LABEL-EXTENSION-PLAN.md, meq::LabelExtensionProfile) puts
+			 * the profiles' zeros. The labels are unchanged; only where F is
+			 * allowed to be nonzero moves, to where it vanishes to the
+			 * extension's order. Virtual for the reason setPlasmaSupport() is.
+			 *
+			 * @throws std::invalid_argument unless lower <= 0 < 1 <= upper,
+			 *         both finite.
+			 */
+			virtual void setPlasmaSupportRange( double lower, double upper );
+
+			/// @see setPlasmaSupportRange
+			double plasmaSupportLower() const
+			{
+				return supportLowerValue;
+			}
+
+			/// @see setPlasmaSupportRange
+			double plasmaSupportUpper() const
+			{
+				return supportUpperValue;
 			}
 
 			/**
@@ -1288,6 +1313,8 @@ namespace meq
 		private:
 			/// setPlasmaSupport(). Off by default; see it for why.
 			bool confinedToPlasma = false;
+			double supportLowerValue = 0.0;
+			double supportUpperValue = 1.0;
 
 			/// setPlasmaSupportShape(). The tokamak's unless asked, so every
 			/// existing caller takes the branch it always took.

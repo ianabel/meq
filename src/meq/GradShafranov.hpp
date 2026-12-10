@@ -3787,6 +3787,30 @@ namespace meq
 			static constexpr int defaultMidplaneGaugeKnots = 32;
 
 			/**
+			 * THE RANGE OF Psi THE BORDERED GAUGE'S KNOTS SPAN, [ 0, 1 ] unless
+			 * set: a smooth extension past the labels
+			 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3) puts F where Psi is
+			 * outside [ 0, 1 ], and the crossing's spline clamps outside its
+			 * range, which would kink F at the label. The knots stay uniform on
+			 * the range; the caller keeps their spacing by the count.
+			 *
+			 * @throws std::invalid_argument unless lower <= 0 < 1 <= upper.
+			 */
+			void setMidplaneGaugeRange( double lower, double upper );
+
+			/// setMidplaneGaugeRange()'s ends.
+			double midplaneGaugeLower() const
+			{
+				return midplaneGaugeLowerValue;
+			}
+
+			/// @see midplaneGaugeLower
+			double midplaneGaugeUpper() const
+			{
+				return midplaneGaugeUpperValue;
+			}
+
+			/**
 			 * WHERE THE BORDERED GAUGE'S KNOTS START: R_0( Psi ) sampled at the
 			 * knots, in place of the starting iterate's crossings. What a start
 			 * from another solve hands over -- a solve in a fixed-curve gauge
@@ -9810,6 +9834,8 @@ namespace meq
 			/// setMidplaneGaugeKnots(), setMidplaneCrossingInitial() and
 			/// midplaneGaugeCrossings().
 			int midplaneGaugeKnotCount = defaultMidplaneGaugeKnots;
+			double midplaneGaugeLowerValue = 0.0;
+			double midplaneGaugeUpperValue = 1.0;
 			std::shared_ptr<Profile const> midplaneCrossingStart;
 			std::vector<double> midplaneCrossingKnotsStart;
 			std::vector<double> midplaneGaugeCrossingValues;

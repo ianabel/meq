@@ -2207,6 +2207,12 @@ namespace meq
 		NormalisedSource::setAxialBoundByElement( byElement );
 	}
 
+	void CoilAugmentedNormalisedSource::setPlasmaSupportRange( double lower, double upper )
+	{
+		plasmaSource->setPlasmaSupportRange( lower, upper );
+		NormalisedSource::setPlasmaSupportRange( lower, upper );
+	}
+
 	void CoilAugmentedNormalisedSource::setPlasmaSupportShape(
 		PlasmaSupportShape shape, double axialEdge )
 	{

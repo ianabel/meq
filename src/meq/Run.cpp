@@ -1834,7 +1834,7 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		std::vector<double> const &crossings = solver->midplaneGaugeCrossings();
 		if ( !crossings.empty() )
 		{
-			meq::CardinalSpline const basis( 0.0, 1.0, crossings.size() );
+			meq::CardinalSpline const basis( solver->midplaneGaugeLower(), solver->midplaneGaugeUpper(), crossings.size() );
 			for ( std::size_t k = 0; k < crossings.size(); ++k )
 				out->midplaneGaugeKnots.push_back( basis.knot( k ) );
 			out->midplaneGaugeCrossings = crossings;
@@ -2012,7 +2012,7 @@ void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot )
 	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() )
 		return;
 	std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
-		std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, snapshot.midplaneGaugeCrossings.size() ),
+		std::make_shared<meq::CardinalSpline const>( solver->midplaneGaugeLower(), solver->midplaneGaugeUpper(), snapshot.midplaneGaugeCrossings.size() ),
 		snapshot.midplaneGaugeCrossings );
 	double const dPsiDpsi = -1.0/( snapshot.psiBoundary - snapshot.psiInner );
 	auto along = [ & ]( std::vector<meq::MirrorFieldLine> const &lines, std::vector<double> &value,
@@ -2923,6 +2923,16 @@ void meq::Run::Impl::buildSources()
 			// (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
 			if ( meq::boxEndsFitted( *config ) )
 				normalised->setAxialBoundByElement( true );
+			// THE SMOOTH EXTENSION'S RANGE, which the factory set on the
+			// plasma source: onto the handle too, for the reason the shape is
+			// (SMOOTH-LABEL-EXTENSION-PLAN.md section 3).
+			if ( config->getSource().labelExtension.smooth )
+			{
+				auto const *held = dynamic_cast<meq::NormalisedSource const *>( plasmaSource.get() );
+				if ( held == nullptr )
+					held = normalised.get();
+				normalised->setPlasmaSupportRange( held->plasmaSupportLower(), held->plasmaSupportUpper() );
+			}
 		}
 
 		source = normalised;
@@ -3550,6 +3560,15 @@ int meq::Run::Impl::configure()
 				"     anisotropy's flux mass is a host coefficient or a flux law\n"
 				"     whose residual and gradient run in MFEM's host element\n"
 				"     loop (DEVICE-PLAN.md section 10). Run it on the host.\n" );
+			return ConfigurationError;
+		}
+		// THE SMOOTH LABEL EXTENSION IS A HOST PROTOTYPE
+		// (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0): refused under every Device.
+		if ( deviceGiven && config->getSource().labelExtension.smooth )
+		{
+			std::fprintf( stderr,
+				"MEQ: [source.extension] Type = \"smooth\" is a host prototype and is\n"
+				"     not solved under --device (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0).\n" );
 			return ConfigurationError;
 		}
 		// [discretisation] LabelReading = "post-processed" UNDER A DEVICE: each
@@ -5443,6 +5462,20 @@ int meq::Run::Impl::setUp()
 		// the solver's own default of 32 where the key is absent.
 		if ( config->getSource().midplaneGaugeKnots > 0 )
 			fresh->setMidplaneGaugeKnots( config->getSource().midplaneGaugeKnots );
+		// THE SMOOTH EXTENSION'S SUPPORT REACHES PAST THE LABELS, and the
+		// gauge's crossing must cover it (SMOOTH-LABEL-EXTENSION-PLAN.md
+		// section 3): the knots keep their spacing on [ 0, 1 ] and continue
+		// past each label to the first knot at or beyond the support's end.
+		if ( config->getSource().labelExtension.smooth && normalised )
+		{
+			int const knots = fresh->midplaneGaugeKnots();
+			double const spacing = 1.0/( knots - 1 );
+			double const lower = normalised->plasmaSupportLower(), upper = normalised->plasmaSupportUpper();
+			int const below = static_cast<int>( std::ceil( -lower/spacing - 1.0e-9 ) );
+			int const above = static_cast<int>( std::ceil( ( upper - 1.0 )/spacing - 1.0e-9 ) );
+			fresh->setMidplaneGaugeKnots( knots + below + above );
+			fresh->setMidplaneGaugeRange( -below*spacing, 1.0 + above*spacing );
+		}
 
 		// The two performance keys. Availability was checked once at startup,
 		// before any mesh was built -- see checkSolverCapabilities() -- so
@@ -7809,7 +7842,18 @@ int meq::Run::Impl::solve()
 			             followingTheta(),
 			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
-		if ( config->getSource().supportIsBox() )
+		if ( config->getSource().supportIsBox() && config->getSource().labelExtension.smooth )
+		{
+			meq::LabelExtensionConfig const &e = config->getSource().labelExtension;
+			std::printf( "MEQ: the plasma support is the BOX %.6g < Psi <= %.6g, abs( z ) <= %g, live "
+			             "within Newton: the profiles continued smoothly past both labels to their zeros "
+			             "(ZeroOrder %d, LabelOrder %d, Blend %g, Width %g, TemperatureFloor %g)\n",
+			             normalised ? normalised->plasmaSupportLower() : 0.0,
+			             normalised ? normalised->plasmaSupportUpper() : 1.0,
+			             config->getSource().axialEdge, e.zeroOrder, e.labelOrder, e.blend, e.width,
+			             e.temperatureFloor );
+		}
+		else if ( config->getSource().supportIsBox() )
 			std::printf( "MEQ: the plasma support is the BOX 0 < Psi <= 1, "
 			             "abs( z ) <= %g, live within Newton\n",
 			             config->getSource().axialEdge );
@@ -9634,7 +9678,7 @@ meq::Run::MirrorDataDirection meq::Run::Impl::dataDirection( MirrorState const &
 		std::size_t const knots = crossings.size();
 		std::unique_ptr<meq::CardinalSpline const> basis;
 		if ( gaugeMoves )
-			basis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, knots );
+			basis = std::make_unique<meq::CardinalSpline const>( solver.midplaneGaugeLower(), solver.midplaneGaugeUpper(), knots );
 		std::vector<double> phi( knots ), phiPrime( knots );
 		std::vector<std::size_t> const offsets = meq::GradShafranovSolver::tableEntryOffsets( inputs.tables );
 		bool const tablesMove = std::any_of( inputs.tableDirection.begin(), inputs.tableDirection.end(),
@@ -9711,7 +9755,7 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 		throw std::invalid_argument( "meq::Run::mirrorFamilyOfState(): the gauge's knots are not the solve's" );
 	meq::NormalisedSource &source = *m.normalised;
 	std::shared_ptr<meq::CardinalSpline const> const basis = solvedCrossings.empty()
-		? nullptr : std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, solvedCrossings.size() );
+		? nullptr : std::make_shared<meq::CardinalSpline const>( solver.midplaneGaugeLower(), solver.midplaneGaugeUpper(), solvedCrossings.size() );
 
 	// The source at the state's labels and crossing for the read, restored
 	// after however it ends.
@@ -10067,7 +10111,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 	 */
 	std::vector<double> const &gaugeKnots = solver.midplaneGaugeCrossings();
 	std::shared_ptr<meq::CardinalSpline const> const gaugeSpline = gaugeKnots.empty()
-		? nullptr : std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, gaugeKnots.size() );
+		? nullptr : std::make_shared<meq::CardinalSpline const>( solver.midplaneGaugeLower(), solver.midplaneGaugeUpper(), gaugeKnots.size() );
 	std::shared_ptr<meq::Profile const> const gaugeCrossing = gaugeKnots.empty()
 		? nullptr : meq::crossingThroughKnots( gaugeSpline, gaugeKnots );
 	double const dLabelDx = -1.0;
@@ -10098,7 +10142,7 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			electronMoments = solver.contentElectronsDirection( state, dx, r.psiInner, r.psiBoundary,
 			                                                    r.gaugeCrossings, inputs[ d ], entries );
 			if ( !r.gaugeCrossings.empty() )
-				gaugeBasis = std::make_unique<meq::CardinalSpline const>( 0.0, 1.0, r.gaugeCrossings.size() );
+				gaugeBasis = std::make_unique<meq::CardinalSpline const>( solver.midplaneGaugeLower(), solver.midplaneGaugeUpper(), r.gaugeCrossings.size() );
 			tableOffsets = meq::GradShafranovSolver::tableEntryOffsets( inputs[ d ].tables );
 		}
 		Response one;
@@ -11204,7 +11248,10 @@ int meq::Run::Impl::write()
 					// Jacobian also misses its edge term. The vacuum-midplane
 					// gauge, its curve known in advance, refused it at setup
 					// with the cut rule off.
-					if ( config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane )
+					// Under the smooth extension F is continuous across the
+					// labels, and the jump this reports is not there.
+					if ( config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane
+					     && !config->getSource().labelExtension.smooth )
 					{
 						meq::RotatingSource::LabelCheck const check =
 							scaled->unnormalised().labelCheck( trueCrossing );
@@ -11498,8 +11545,17 @@ int meq::Run::Impl::write()
 		}
 		if ( config->getSource().supportIsBox() )
 		{
-			writer.attribute( "plasma_support", "box (F = 0 outside 0 < Psi <= 1 "
-			                  "and abs(z) <= plasma_support_axial_edge)" );
+			if ( !( config->getSource().labelExtension.smooth && normalised ) )
+				writer.attribute( "plasma_support", "box (F = 0 outside 0 < Psi <= 1 "
+				                  "and abs(z) <= plasma_support_axial_edge)" );
+			else
+			{
+				writer.attribute( "plasma_support", "box (F = 0 outside plasma_support_lower < Psi <= "
+				                  "plasma_support_upper and abs(z) <= plasma_support_axial_edge): "
+				                  "the profiles continued smoothly past the labels" );
+				writer.attribute( "plasma_support_lower", normalised->plasmaSupportLower() );
+				writer.attribute( "plasma_support_upper", normalised->plasmaSupportUpper() );
+			}
 			writer.attribute( "plasma_support_axial_edge",
 			                  config->getSource().axialEdge );
 			writer.attribute( "plasma_support_nodes", supportNodes.inside );

@@ -1,5 +1,6 @@
 #include "SourceFactory.hpp"
 
+#include "LabelExtension.hpp"
 #include "RotatingSource.hpp"
 
 #include <algorithm>
@@ -412,6 +413,70 @@ namespace meq
 			return pieces;
 		}
 
+		/**
+		 * SMOOTH-LABEL-EXTENSION-PLAN.md section 3, SL-0: each ion's density
+		 * and every temperature extended past both labels, omega by its Taylor
+		 * continuation, and the one negative species' density on the band as
+		 * configured and quasineutrality's of the extended ions beyond it.
+		 * Returns the support's range in Psi: the ions' outermost zeros.
+		 */
+		std::pair<double, double> extendPastLabels( RotatingPieces & pieces, LabelExtensionConfig const & config,
+		                                            std::string const & configFileName )
+		{
+			LabelExtensionOptions options;
+			options.zeroOrder = config.zeroOrder;
+			options.labelOrder = config.labelOrder;
+			options.blend = config.blend;
+			options.width = config.width;
+			options.temperatureFloor = config.temperatureFloor;
+
+			auto const constant = std::dynamic_pointer_cast<ConstantProfile const>( pieces.ggPrime );
+			if ( pieces.ggPrime && !( constant && constant->value() == 0.0 ) )
+				throw ConfigError( configFileName, "source.GGPrime", "must be zero beside [source.extension] "
+				                   "Type = \"smooth\": a box mirror's g g' is, and its extension past the labels "
+				                   "is not designed (SMOOTH-LABEL-EXTENSION-PLAN.md section 3)" );
+
+			std::size_t negative = pieces.species.size();
+			for ( std::size_t i = 0; i < pieces.species.size(); ++i )
+				if ( pieces.species[ i ].charge < 0.0 )
+				{
+					if ( negative != pieces.species.size() )
+						throw ConfigError( configFileName, "source.species", "[source.extension] derives the "
+						                   "one negative species' density past the labels from the ions', and "
+						                   "this source has more than one" );
+					negative = i;
+				}
+
+			double lower = 0.0, upper = 1.0;
+			std::vector<Species> extended = pieces.species;
+			try
+			{
+				for ( std::size_t i = 0; i < extended.size(); ++i )
+				{
+					extended[ i ].temperature = std::make_shared<LabelExtensionProfile const>(
+						pieces.species[ i ].temperature, LabelExtensionKind::Temperature, options );
+					if ( i == negative )
+						continue;
+					auto const density = std::make_shared<LabelExtensionProfile const>(
+						pieces.species[ i ].density, LabelExtensionKind::Density, options );
+					lower = std::min( lower, -density->reach( false ) );
+					upper = std::max( upper, 1.0 + density->reach( true ) );
+					extended[ i ].density = density;
+				}
+				extended[ negative ].density = std::make_shared<LabelPiecewiseProfile const>(
+					pieces.species[ negative ].density, neutralisingDensity( extended, negative ) );
+				if ( pieces.omega )
+					pieces.omega = std::make_shared<LabelExtensionProfile const>( pieces.omega,
+						LabelExtensionKind::Free, options );
+			}
+			catch ( std::invalid_argument const & error )
+			{
+				throw ConfigError( configFileName, "source.extension", error.what() );
+			}
+			pieces.species = std::move( extended );
+			return { lower, upper };
+		}
+
 		/// Tables go only into a rotating source: species are the one array
 		/// route (PYTHON-PLAN.md, PY-2).
 		void refuseTablesFor( TableLookup const &lookup, SourceConfig const &config,
@@ -601,6 +666,15 @@ namespace meq
 				RotatingPieces pieces = loadRotating( parameters, configFileName, lookup );
 				if ( lookup.anyInFlux() )
 					lookup.requireNothingInPsi( parameters );
+				std::pair<double, double> range{ 0.0, 1.0 };
+				if ( config.labelExtension.smooth )
+				{
+					if ( !lookup.empty() )
+						throw ConfigError( configFileName, "source.extension", "is a prototype for "
+						                   "file-driven runs (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0), and a "
+						                   "table handed in by a front end or a session is not extended until SL-3" );
+					range = extendPastLabels( pieces, config.labelExtension, configFileName );
+				}
 
 				return guarded( [ & ]() -> std::shared_ptr<NormalisedSource>
 				{
@@ -610,6 +684,8 @@ namespace meq
 						RotatingSource::Closure::Automatic, rotatingGauge( parameters ) );
 					if ( lookup.anyInFlux() )
 						built->setProfilesInFlux( lookup.fluxLabels() );
+					if ( config.labelExtension.smooth )
+						built->setPlasmaSupportRange( range.first, range.second );
 					return built;
 				}, configFileName, "source.species" );
 			}

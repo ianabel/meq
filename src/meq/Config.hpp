@@ -878,6 +878,26 @@ namespace meq
 		std::string axialShapeFile;
 	};
 
+	/**
+	 * `[source.extension]`, SMOOTH-LABEL-EXTENSION-PLAN.md: a box mirror's
+	 * profiles continued past its labels to zero through the blend C, F
+	 * continuous across each label. A measuring prototype (SL-0), off by
+	 * default: `Type = "none"` (the default) or `"smooth"`; the rest are
+	 * meq::LabelExtensionOptions's, each a model parameter. A rotating box
+	 * only, on the fixed rule (`[discretisation] CutRule = false`), from
+	 * files alone (refused under a session or a table handed in), and not
+	 * under a Device.
+	 */
+	struct LabelExtensionConfig
+	{
+		bool smooth = false;
+		int zeroOrder = 4;
+		int labelOrder = 1;
+		double blend = 0.5;
+		double width = 0.1;
+		double temperatureFloor = 0.5;
+	};
+
 	struct SourceConfig
 	{
 		SourceType type = SourceType::Soloviev;
@@ -926,6 +946,9 @@ namespace meq
 
 		/// `[source.anisotropy]`; see AnisotropyConfig.
 		AnisotropyConfig anisotropy;
+
+		/// `[source.extension]`; see LabelExtensionConfig.
+		LabelExtensionConfig labelExtension;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.

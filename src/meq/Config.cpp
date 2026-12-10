@@ -995,6 +995,47 @@ namespace meq
 		}
 
 		/*
+		 * `[source.extension]` -- SMOOTH-LABEL-EXTENSION-PLAN.md, SL-0: a box
+		 * mirror's profiles continued past its labels. Off unless Type =
+		 * "smooth"; a box's only. The fixed rule is required where
+		 * [discretisation] is read.
+		 */
+		void readLabelExtension( Table const & source, std::string const & configFile, SourceConfig & options )
+		{
+			Table extension( source, "extension", configFile, false );
+			extension.rejectUnknownKeys( { "Type", "ZeroOrder", "LabelOrder", "Blend", "Width",
+			                               "TemperatureFloor" } );
+			if ( !extension.isPresent() )
+				return;
+			std::string const type = extension.getStringOr( "Type", "none" );
+			if ( type == "none" )
+				return;
+			if ( type != "smooth" )
+				extension.fail( "Type", "must be \"none\" or \"smooth\", but is \"" + type + "\"" );
+			if ( !options.supportIsBox() )
+				source.fail( "extension", "continues a mirror's profiles past its two labels, and needs "
+				             "SupportShape = \"box\"" );
+			LabelExtensionConfig & out = options.labelExtension;
+			out.smooth = true;
+			out.zeroOrder = static_cast< int >( extension.getIntegerOr( "ZeroOrder", out.zeroOrder ) );
+			if ( out.zeroOrder < 2 || out.zeroOrder > 5 )
+				extension.fail( "ZeroOrder", "is the order m at which C vanishes at its zero, 2 to 5" );
+			out.labelOrder = static_cast< int >( extension.getIntegerOr( "LabelOrder", out.labelOrder ) );
+			if ( out.labelOrder < 1 || out.labelOrder > 3 )
+				extension.fail( "LabelOrder", "is the Taylor continuation's order at a label, 1 to 3" );
+			out.blend = extension.getFloatOr( "Blend", out.blend );
+			if ( !( out.blend > 0.0 && out.blend <= 1.0 ) )
+				extension.fail( "Blend", "must be in ( 0, 1 ]: the fraction of the label's height C rounds off" );
+			out.width = extension.getFloatOr( "Width", out.width );
+			if ( !( out.width > 0.0 ) || !std::isfinite( out.width ) )
+				extension.fail( "Width", "must be positive and finite: the backstop's width in Psi" );
+			out.temperatureFloor = extension.getFloatOr( "TemperatureFloor", out.temperatureFloor );
+			if ( !( out.temperatureFloor > 0.0 && out.temperatureFloor < 1.0 ) )
+				extension.fail( "TemperatureFloor", "must be in ( 0, 1 ): a temperature falls to this fraction "
+				                "of its label value" );
+		}
+
+		/*
 		 * THE BAND-EDGE EXTENSION'S KEYS ARE REFUSED BY NAME, on every rotating
 		 * source: a mirror's band is the whole plasma, psi_N in [ 0, 1 ] from
 		 * the electrode's label to the limiter's, so a band table reaches the
@@ -2088,7 +2129,7 @@ namespace meq
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
 					                            "BandEdgeKnee", "BandEdgeWarningRatio", "MidplaneGaugeKnots",
 					                            "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
-					                            "BandEdgeOmegaOrder", "anisotropy" } );
+					                            "BandEdgeOmegaOrder", "anisotropy", "extension" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2146,6 +2187,7 @@ namespace meq
 					readSupportShape( source, parameters.normalised, parameters.confineToPlasma,
 					                  false, parameters.plasmaCurrent, sourceOptions );
 					readBandKeys( source, sourceOptions );
+					readLabelExtension( source, sourceName, sourceOptions );
 
 					// THE MIDPLANE GAUGE IS A MIRROR'S, and both refusals say why.
 					// Its crossings are re-tabulated once per Newton iteration of
@@ -2359,6 +2401,11 @@ namespace meq
 			 * driver with no sweeps (CE-5), and is refused until then.
 			 */
 			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			if ( discretisationOptions.cutRule && sourceOptions.labelExtension.smooth )
+				discretisation.fail( "CutRule", "is the exact cut rule at the labels, and with [source.extension] "
+				                     "Type = \"smooth\" F is continuous there and vanishes at the extension's "
+				                     "zeros instead, which the cut rule does not cut at yet "
+				                     "(SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Set CutRule = false" );
 			if ( discretisationOptions.cutRule && !box )
 				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
