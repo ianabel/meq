@@ -3101,7 +3101,8 @@ namespace meq
 			                            "MirrorNodeCount", "MirrorBandEdge",
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
 			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
-			                            "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov" } );
+			                            "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
+			                            "MirrorBandKrylovIterations" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3225,6 +3226,12 @@ namespace meq
 				output.getBooleanOr( "MirrorBandWarmStart", outputOptions.mirrorBandWarmStart );
 			outputOptions.mirrorBandNewtonKrylov =
 				output.getBooleanOr( "MirrorBandNewtonKrylov", outputOptions.mirrorBandNewtonKrylov );
+			outputOptions.mirrorBandKrylovIterations =
+				output.getIntegerOr( "MirrorBandKrylovIterations", outputOptions.mirrorBandKrylovIterations );
+			if ( outputOptions.mirrorBandKrylovIterations < 0 )
+				output.fail( "MirrorBandKrylovIterations", "must be 0, which derives GMRES's cap from the band's "
+				             "size, or a positive count of GMRES iterations a band Newton step takes before it "
+				             "refactorises" );
 			if ( outputOptions.mirrorBandStartNodes != 0 && outputOptions.mirrorBandStartNodes < 3 )
 				output.fail( "MirrorBandStartNodes", "must be 0, which is 9, or at least 3: the first count of "
 				             "the band's counts ladder" );
@@ -3276,9 +3283,10 @@ namespace meq
 				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount",
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
 				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
-				                          "MirrorBandMaxNodes" } )
+				                          "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
+				                          "MirrorBandKrylovIterations" } )
 					if ( output.has( key ) )
-						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
+						output.fail( key, "configures a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );
 			}
 		}

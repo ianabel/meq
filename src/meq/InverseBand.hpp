@@ -249,12 +249,13 @@ namespace meq
 		double factor = 0.0;         ///< the dense LU
 		double triangular = 0.0;     ///< its triangular solves
 		double folds = 0.0;          ///< D's sign at every node of each trial
+		double krylov = 0.0;         ///< GMRES's own: its basis and least squares
 		std::size_t factorisations = 0;
 		std::size_t unknowns = 0;    ///< of the last factorisation
 		/// The same phases' process CPU seconds: CPU over wall is the
 		/// phase's busy cores.
 		double warmStartCpu = 0.0, residualCpu = 0.0, fluxCpu = 0.0, sourceCpu = 0.0, assemblyCpu = 0.0,
-		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0;
+		       equilibrationCpu = 0.0, factorCpu = 0.0, triangularCpu = 0.0, foldsCpu = 0.0, krylovCpu = 0.0;
 
 		void add( InverseBandTimings const &other );
 		double total() const;
@@ -382,20 +383,24 @@ namespace meq
 		BandDenseSolverFactory denseSolver;
 
 		/**
-		 * NEWTON-KRYLOV ON ANOTHER STATE'S LU (MirrorBandNewtonKrylov, a
-		 * measurement mode, off by default). Given a solution at the same
-		 * axes whose factors were kept, each Newton step solves
-		 * J( X ) d = -r( X ) by GMRES, J v a forward difference of the
-		 * residual, right-preconditioned by that solution's LU, and nothing
-		 * is factored. The answer keeps the preconditioner's factors, which
-		 * are another state's: its solveJacobian() refuses
-		 * (InverseBandSolution::factorsAtAnswer). Double precision only.
-		 * @throws std::runtime_error where GMRES does not reach
-		 *         krylovTolerance of the residual in krylovMaxIterations, so
-		 *         that a caller falls back to the dense Newton.
+		 * NEWTON-KRYLOV ON ANOTHER STATE'S LU (MirrorBandNewtonKrylov, the
+		 * default at fixed counts). Given a solution at the same axes whose
+		 * factors were kept, each Newton step solves J( X ) d = -r( X ) by
+		 * GMRES without restart, J v a forward difference of the residual,
+		 * right-preconditioned by those factors. A step whose GMRES does not
+		 * reach krylovTolerance in krylovMaxIterations REFACTORISES: the
+		 * dense Newton step at that iterate, whose LU then preconditions the
+		 * steps after it. So a stale preconditioner costs at most about one
+		 * factorisation's worth of iterations before it is replaced. The
+		 * answer keeps the last preconditioner's factors; where the last step
+		 * was a Krylov one they are another state's, and solveJacobian()
+		 * refuses (InverseBandSolution::factorsAtAnswer;
+		 * refactorInverseBand() makes them the answer's). Double precision
+		 * only.
 		 */
 		std::shared_ptr<InverseBandSolution const> krylovPreconditioner;
-		/// GMRES's iterations a Newton step, no restart. Derived: 40.
+		/// GMRES's iterations a Newton step, no restart, before the step
+		/// refactorises. Derived: inverseBandKrylovCap().
 		std::size_t krylovMaxIterations = 0;
 		/// GMRES's stop, relative to the step's residual. Derived: 1e-3.
 		double krylovTolerance = 0.0;
@@ -507,13 +512,17 @@ namespace meq
 		void solveJacobian( std::vector<double> &rhs ) const;
 		/// J^T y = @a rhs in place on the same factors.
 		void solveJacobianTransposed( std::vector<double> &rhs ) const;
-		std::shared_ptr<BandDenseSolver const> lastFactors;
-		std::vector<double> lastRowScales;
+		/// Mutable: refactorInverseBand() refreshes them, a cache of the
+		/// answer, without moving it.
+		mutable std::shared_ptr<BandDenseSolver const> lastFactors;
+		mutable std::vector<double> lastRowScales;
 		/// False where lastFactors are another state's (Newton-Krylov,
 		/// InverseBandOptions::krylovPreconditioner): solveJacobian() and
 		/// its transpose then refuse, and applyKeptFactors() serves a
 		/// preconditioner.
-		bool factorsAtAnswer = true;
+		mutable bool factorsAtAnswer = true;
+		/// The Newton steps whose GMRES missed its cap and refactorised.
+		std::size_t krylovRefactorisations = 0;
 		/// The kept factors applied, J_kept x = @a rhs in place, whatever
 		/// state they are at: a preconditioner's use.
 		void applyKeptFactors( std::vector<double> &rhs ) const;
@@ -524,6 +533,30 @@ namespace meq
 		/// X at ( psi, sigma ) by the collocation polynomial.
 		void at( double psi, double sigma, double &r, double &zOut ) const;
 	};
+
+	/**
+	 * GMRES'S CAP A NEWTON STEP, DERIVED (InverseBandOptions::
+	 * krylovMaxIterations): the iterations whose cost matches one
+	 * refactorisation at @a unknowns, so a stale preconditioner costs a step
+	 * at most twice the dense one before it is replaced. An iteration is a
+	 * residual and a pair of triangular sweeps, O( n^2 ) reads; a
+	 * factorisation is the Jacobian and its LU, O( n^3 ) flops at BLAS-3
+	 * speed. MEASUREMENTS.md M-668 measures the ratio.
+	 */
+	std::size_t inverseBandKrylovCap( std::size_t unknowns );
+
+	/**
+	 * THE KEPT FACTORS MADE THE ANSWER'S: where @a solution's factors are
+	 * another state's (factorsAtAnswer false, after Newton-Krylov), the
+	 * Jacobian at the answer is assembled, its rows scaled and factored with
+	 * @a options' dense solver, and kept in their place; otherwise nothing.
+	 * The answer does not move: the factors are a cache of it, which is why
+	 * they are mutable. One dense factorisation, paid only where a tangent
+	 * is asked for (meq::Run::mirrorFamilyTangent()). Not thread-safe on one
+	 * solution.
+	 */
+	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                          InverseBandOptions const &options );
 
 	/// The axes a solve with @a options uses.
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options );

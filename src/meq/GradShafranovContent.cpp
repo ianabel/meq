@@ -24,7 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio> // PROBE
-#include <cstring> // PROBE
+#include <cstring>
 #include <cstdint> // PROBE
 #include <cstdlib> // PROBE
 #include <sstream> // PROBE
@@ -545,6 +545,25 @@ namespace meq
 		std::vector<std::vector<LabelPart>> labelParts( motion ? static_cast<std::size_t>( elementTotal ) : 0 );
 		std::vector<std::vector<PlasmaPoint>> perElement( static_cast<std::size_t>( elementTotal ) );
 		std::exception_ptr failure;
+		++momentPointBuildCount;
+		// PSI_C HELD FOR THE SESSION (conductorPointCacheStats()): cleared
+		// where the conductors or their digest moved, or the mesh did.
+		// PROBE: MEQ_PROBE_NO_PSIC_CACHE evaluates every point (today's path).
+		bool const holdConductor = conductorFieldSet && !std::getenv( "MEQ_PROBE_NO_PSIC_CACHE" );
+		if ( holdConductor )
+		{
+			std::uint64_t const digest = conductorFieldSet->digest();
+			if ( conductorPointField != conductorFieldSet || conductorPointDigest != digest
+			     || conductorPointCache.size() != static_cast<std::size_t>( elementTotal ) )
+			{
+				conductorPointCache.assign( static_cast<std::size_t>( elementTotal ), {} );
+				conductorPointField = conductorFieldSet;
+				conductorPointDigest = digest;
+				++conductorPointStats.clears;
+			}
+		}
+		std::vector<std::array<long, 2>> conductorCounts( holdConductor ? static_cast<std::size_t>( elementTotal )
+		                                                                : 0 );
 		// PROBE: each element's crossings at depth 0, its whole and cut parts,
 		// their points, and its deepest part (MEQ_PROBE_PARTS).
 		bool const probeParts = std::getenv( "MEQ_PROBE_PARTS" ) != nullptr; // PROBE
@@ -582,9 +601,44 @@ namespace meq
 				int const sampleDegree = levelDegree + 1;
 				mfem::IntegrationRule const &base = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
 					std::min( contentMomentRuleCap, baseOrder + tr.OrderW() ) );
-				// psi_c here: the filaments' own (conductorPsi()); its
-				// gradient is read from the conductor field where it is asked.
-				auto conductorAt = [ & ]( double radius, double z ) { return conductorPsi( radius, z ); };
+				// psi_c here: the filaments' own (conductorPsi()), held for the
+				// session by the point's reference coordinates in its element
+				// (conductorPointCache: last visit's, sorted; this visit's in
+				// `visited`); its gradient is read from the conductor field
+				// where it is asked.
+				thread_local std::vector<ConductorPointEntry> visited;
+				visited.clear();
+				std::vector<ConductorPointEntry> *const held =
+					holdConductor ? &conductorPointCache[ static_cast<std::size_t>( e ) ] : nullptr;
+				long hitCount = 0, missCount = 0;
+				auto conductorAt = [ & ]( double x, double y, double radius, double z )
+				{
+					if ( !held )
+						return conductorPsi( radius, z );
+					auto const less = []( ConductorPointEntry const &a, ConductorPointEntry const &b )
+					{
+						return a.xi < b.xi || ( a.xi == b.xi && a.eta < b.eta );
+					};
+					ConductorPointEntry const key{ x, y, 0.0 };
+					auto const found = std::lower_bound( held->begin(), held->end(), key, less );
+					double value;
+					if ( found != held->end() && found->xi == x && found->eta == y )
+					{
+						value = found->psi;
+						++hitCount;
+					}
+					else
+					{
+						value = conductorPsi( radius, z );
+						++missCount;
+					}
+					visited.push_back( { x, y, value } );
+					return value;
+				};
+				// Each added point's psi_c, in order, for the cut parts' motion
+				// (addMotion()), which reads the same points again.
+				thread_local std::vector<double> addedConductor;
+				addedConductor.clear();
 				auto psiAt = [ & ]( double x, double y )
 				{
 					mfem::IntegrationPoint ip;
@@ -592,7 +646,9 @@ namespace meq
 					el.CalcShape( ip, shape );
 					tr.SetIntPoint( &ip );
 					tr.Transform( ip, point );
-					return shape*elfun + conductorAt( point( 0 ), point( 1 ) );
+					double const conductor = conductorAt( x, y, point( 0 ), point( 1 ) );
+					addedConductor.push_back( conductor );
+					return shape*elfun + conductor;
 				};
 				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
@@ -615,8 +671,11 @@ namespace meq
 				enum class Sides { both, inside, outside };
 				auto addMotion = [ & ]( RulePart const &part, double knot, CutQuadrature<double> const &cutPoints,
 				                        std::vector<double> const &lattice, std::vector<double> const &inverse,
-				                        Sides only, ContentSystem::Piece piece )
+				                        Sides only, ContentSystem::Piece piece, std::size_t firstAdded )
 				{
+					// The parts' points were added in this order, inside then
+					// outside: their psi_c is read back, not evaluated again.
+					std::size_t cursor = firstAdded;
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
 					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
 					double const area = std::abs( ux*vy - uy*vx );
@@ -650,7 +709,7 @@ namespace meq
 							double const radius = point( 0 ), z = point( 1 );
 							el.CalcShape( ip, shape );
 							el.CalcDShape( ip, dshape );
-							double psi = conductorAt( radius, z ), psiX = 0.0, psiY = 0.0;
+							double psi = addedConductor[ cursor++ ], psiX = 0.0, psiY = 0.0;
 							for ( int j = 0; j < dof; ++j )
 							{
 								psi += shape( j )*elfun( j );
@@ -776,6 +835,7 @@ namespace meq
 					cut.bernsteinFromLattice( values.data(), coefficients.data() );
 					thread_local CutQuadrature<double> cutPoints;
 					cut.build( coefficients.data(), cutPoints, motion != nullptr );
+					std::size_t const firstAdded = addedConductor.size();
 					if ( only != Sides::outside )
 						for ( auto const &p : cutPoints.inside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
@@ -783,7 +843,7 @@ namespace meq
 						for ( auto const &p : cutPoints.outside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
 					if ( motion && cutPoints.motionCount > 0 )
-						addMotion( part, knot, cutPoints, lattice, inverse, only, piece );
+						addMotion( part, knot, cutPoints, lattice, inverse, only, piece, firstAdded );
 				};
 				thread_local std::vector<RulePart> pending, children;
 				pending.clear();
@@ -993,6 +1053,22 @@ namespace meq
 						}
 					}
 				}
+				// This visit's psi_c, sorted, in place of the last: a point
+				// it did not read has moved, and is let go.
+				if ( held )
+				{
+					auto const less = []( ConductorPointEntry const &a, ConductorPointEntry const &b )
+					{
+						return a.xi < b.xi || ( a.xi == b.xi && a.eta < b.eta );
+					};
+					std::sort( visited.begin(), visited.end(), less );
+					visited.erase( std::unique( visited.begin(), visited.end(),
+					                            []( ConductorPointEntry const &a, ConductorPointEntry const &b )
+					                            { return a.xi == b.xi && a.eta == b.eta; } ),
+					               visited.end() );
+					held->swap( visited );
+					conductorCounts[ static_cast<std::size_t>( e ) ] = { hitCount, missCount };
+				}
 			}
 			catch ( ... )
 			{
@@ -1005,6 +1081,11 @@ namespace meq
 		}
 		if ( failure )
 			std::rethrow_exception( failure );
+		for ( std::array<long, 2> const &count : conductorCounts )
+		{
+			conductorPointStats.hits += count[ 0 ];
+			conductorPointStats.misses += count[ 1 ];
+		}
 		if ( probeParts ) // PROBE: units, by the crossings an element holds
 		{
 			long elements = 0, crossed = 0, crossings = 0, whole = 0, cut = 0, wholePoints = 0, cutPoints = 0, deepest = 0;
@@ -1068,9 +1149,65 @@ namespace meq
 	 */
 	std::vector<double> GradShafranovSolver::assembleContentMoments( mfem::Vector const &state, bool unit ) const
 	{
+		// PROBE: MEQ_PROBE_NO_REUSE, every call builds (today's path).
+		bool const reuse = momentReuseDepth > 0 && !std::getenv( "MEQ_PROBE_NO_REUSE" );
+		if ( reuse && momentCacheHolds( state, unit ) )
+			return momentCache.moments;
 		std::vector<PlasmaPoint> points;
 		momentPoints( state, points );
-		return contentMomentsOn( points, unit );
+		std::vector<double> moments = contentMomentsOn( points, unit );
+		if ( reuse )
+			momentCacheStore( state, unit, points, moments );
+		return moments;
+	}
+
+	GradShafranovSolver::MomentReuse::MomentReuse( GradShafranovSolver const &solver ) : owner( solver )
+	{
+		++owner.momentReuseDepth;
+	}
+
+	GradShafranovSolver::MomentReuse::~MomentReuse()
+	{
+		if ( --owner.momentReuseDepth == 0 )
+			owner.momentCache = MomentCache{};
+	}
+
+	bool GradShafranovSolver::momentCacheHolds( mfem::Vector const &state, bool unit ) const
+	{
+		MomentCache const &c = momentCache;
+		if ( !c.valid || c.unit != unit || c.at.Size() != state.Size() || c.unknowns != contentEntries
+		     || c.conductors != conductorFieldSet
+		     || ( conductorFieldSet && c.conductorDigest != conductorFieldSet->digest() ) )
+			return false;
+		if ( normalisedSource
+		     && ( c.axis != normalisedSource->normalisation()
+		          || c.boundary != normalisedSource->boundaryNormalisation()
+		          || c.crossings != ( normalisedSource->readsMidplane() ? midplaneGaugeCrossingValues
+		                                                                : std::vector<double>{} ) ) )
+			return false;
+		double const *const a = c.at.HostRead();
+		double const *const b = state.HostRead();
+		return std::memcmp( a, b, static_cast<std::size_t>( state.Size() )*sizeof( double ) ) == 0;
+	}
+
+	void GradShafranovSolver::momentCacheStore( mfem::Vector const &state, bool unit,
+	                                            std::vector<PlasmaPoint> const &points,
+	                                            std::vector<double> const &moments ) const
+	{
+		MomentCache &c = momentCache;
+		c.valid = true;
+		c.unit = unit;
+		c.at.SetSize( state.Size() );
+		c.at = state;
+		c.unknowns = contentEntries;
+		c.conductors = conductorFieldSet;
+		c.conductorDigest = conductorFieldSet ? conductorFieldSet->digest() : 0;
+		c.axis = normalisedSource ? normalisedSource->normalisation() : 0.0;
+		c.boundary = normalisedSource ? normalisedSource->boundaryNormalisation() : 0.0;
+		c.crossings = normalisedSource && normalisedSource->readsMidplane() ? midplaneGaugeCrossingValues
+		                                                                     : std::vector<double>{};
+		c.points = points;
+		c.moments = moments;
 	}
 
 	std::vector<double> GradShafranovSolver::contentMomentsOn( std::vector<PlasmaPoint> const &points, bool unit ) const
@@ -1550,7 +1687,10 @@ namespace meq
 
 		// The rows through the moments, on the moments' points already read.
 		ContentSystem::Evaluation e;
-		std::vector<double> const momentValues = contentMomentsOn( points, false );
+		// At the state the merit's refresh read, its moments (MomentReuse).
+		bool const reuse = momentReuseDepth > 0 && !std::getenv( "MEQ_PROBE_NO_REUSE" );
+		std::vector<double> const momentValues = reuse && momentCacheHolds( state, false )
+		                                         ? momentCache.moments : contentMomentsOn( points, false );
 		system.evaluate( momentValues, contentEntries, e, true );
 		// PROBE: the moments' rule's variants against the shipped rule at this
 		// state, MEQ_PROBE_MOMENT_RULES = "order:knots,...": each block's rows

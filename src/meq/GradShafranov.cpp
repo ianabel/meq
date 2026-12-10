@@ -20305,6 +20305,8 @@ namespace
 		mfem::Vector const &state )
 	{
 		// The unknowns at this state first: the step reads the entries in force.
+		// One set of moment points for the refresh and the step (MomentReuse).
+		MomentReuse const momentReuse( *this );
 		refreshContent( state );
 		/*
 		 * A STEP ALREADY MADE AT THIS POINT IS THIS POINT'S: the held
@@ -21598,6 +21600,8 @@ namespace
 
 	void GradShafranovSolver::solveWithNormalisation()
 	{
+		// One set of moment points a state, for the solve (MomentReuse).
+		MomentReuse const momentReuse( *this );
 		// The doubly cut elements this solve meets (EDGE-NEWTON-PLAN.md
 		// section 1.9), counted afresh.
 		doublyCutEvaluationCount = 0;
@@ -28718,6 +28722,25 @@ namespace
 						}
 						std::printf( "; block %zu: |dN| %.3e of |N| %.3e, least (N - dN)/N %.3e at knot %zu", b, change,
 						             largest, least, at );
+						// The values alone (even entries): their range, the
+						// largest relative change and where, and the block's
+						// rows' miss at this iterate (the last refresh's).
+						double vmin = std::numeric_limits<double>::infinity(), vmax = -vmin, rel = 0.0;
+						std::size_t relAt = 0;
+						for ( std::size_t i = 0; i < k; i += 2 )
+						{
+							double const n = contentEntries[ b*k + i ], d = total[ b*k + i ];
+							vmin = std::min( vmin, n );
+							vmax = std::max( vmax, n );
+							if ( n != 0.0 && std::abs( d/n ) > rel )
+							{
+								rel = std::abs( d/n );
+								relAt = i/2;
+							}
+						}
+						std::printf( " [values %.3e to %.3e, |dN/N| %.3e at knot %zu, rows' miss %.3e]", vmin, vmax, rel,
+						             relAt,
+						             b < contentStateValue.relativeMiss.size() ? contentStateValue.relativeMiss[ b ] : -1.0 );
 					}
 				}
 				std::printf( "\n" );
@@ -28753,6 +28776,9 @@ namespace
 			 * direction's. Taken before the trials, which re-decide everything
 			 * the difference moved.
 			 */
+			// PROBE: the content rows at the iterate, before the prediction's
+			// residual below moves them.
+			std::vector<double> const probeContentAtX = contentConstraintValue;
 			mfem::Vector directionalChange;
 			mfem::Vector residualBefore;
 			if ( policy->wantsPrediction() )
@@ -28774,8 +28800,29 @@ namespace
 
 			int gentleUsed = 0;
 			int const trialBudget = 12 + topologyRetryValue;
+			// PROBE: MEQ_PROBE_DIRECTION = t1;t2;...: before the trials, the
+			// merit's parts at each small damping t against the Newton model
+			// r( t ) = ( 1 - t ) r( 0 ), group by group: |( r( t ) - r0 )/t +
+			// r0| over |r0|. A group whose reading stays put as t falls has
+			// an inexact Jacobian; one that falls with t is curvature.
+			std::vector<double> probeDampings;
+			if ( char const *pd = std::getenv( "MEQ_PROBE_DIRECTION" ) ) // PROBE
+			{
+				std::stringstream list( pd );
+				std::string one;
+				while ( std::getline( list, one, ';' ) )
+					probeDampings.push_back( std::atof( one.c_str() ) );
+			}
+			mfem::Vector const probeField0( residual );
+			double const probeAx0 = constraint, probeB0 = constraintB;
+			std::vector<double> const probeModes0 = transmission, probeGauge0 = gaugeConstraint,
+			                          probeContent0 = probeContentAtX;
+			std::size_t probeNext = 0;
 			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )
 			{
+				bool const probing = probeNext < probeDampings.size(); // PROBE
+				if ( probing )
+					damping = probeDampings[ probeNext ];
 				double trialNorm = std::numeric_limits<double>::infinity();
 				double trialField = std::numeric_limits<double>::infinity();
 				bool threw = false;
@@ -28956,6 +29003,63 @@ namespace
 				}
 
 
+				if ( probing ) // PROBE
+				{
+					double const t = damping;
+					auto groupMiss = [ t ]( double const *now, double const *was, std::size_t n, std::size_t &worst )
+					{
+						double miss = 0.0, base = 0.0, largest = -1.0;
+						for ( std::size_t i = 0; i < n; ++i )
+						{
+							double const d = ( now[ i ] - was[ i ] )/t + was[ i ];
+							miss += d*d;
+							base += was[ i ]*was[ i ];
+							if ( std::abs( d ) > largest )
+							{
+								largest = std::abs( d );
+								worst = i;
+							}
+						}
+						return std::pair<double, double>( std::sqrt( miss ), std::sqrt( base ) );
+					};
+					std::size_t w = 0;
+					std::printf( "PROBE direction step %zu t %.1e%s:", borderStepHistory.size(), t, threw ? " THREW" : "" );
+					if ( !threw )
+					{
+						auto f = groupMiss( residual.GetData(), probeField0.GetData(),
+						                    static_cast<std::size_t>( residual.Size() ), w );
+						std::printf( " field %.3e of %.3e;", f.first, f.second );
+						auto a0 = groupMiss( &constraint, &probeAx0, 1, w );
+						auto b0 = groupMiss( &constraintB, &probeB0, 1, w );
+						std::printf( " axis %.3e of %.3e; bnd %.3e of %.3e;", a0.first, a0.second, b0.first, b0.second );
+						if ( !probeModes0.empty() && transmission.size() == probeModes0.size() )
+						{
+							auto m = groupMiss( transmission.data(), probeModes0.data(), probeModes0.size(), w );
+							std::printf( " modes %.3e of %.3e (worst %zu);", m.first, m.second, w );
+						}
+						if ( !probeGauge0.empty() && gaugeConstraint.size() == probeGauge0.size() )
+						{
+							auto g = groupMiss( gaugeConstraint.data(), probeGauge0.data(), probeGauge0.size(), w );
+							std::printf( " gauge %.3e of %.3e (worst %zu);", g.first, g.second, w );
+						}
+						if ( contentSystemValue && contentConstraintValue.size() == probeContent0.size() )
+						{
+							std::size_t const k = contentSystemValue->blockSize();
+							for ( std::size_t blk = 0; blk < contentSystemValue->blocks(); ++blk )
+							{
+								auto c = groupMiss( contentConstraintValue.data() + blk*k, probeContent0.data() + blk*k, k,
+								                    w );
+								std::printf( " content %zu %.3e of %.3e (worst row %zu);", blk, c.first, c.second, w );
+							}
+						}
+					}
+					std::printf( "\n" );
+					std::fflush( stdout );
+					++probeNext;
+					damping = 1.0;
+					--trial;
+					continue;
+				}
 				// EVERY TRIAL, ACCEPTED OR NOT, AND THE FULL STEP FIRST. What
 				// this separates: a full step barely worse than the iterate
 				// means the direction is good and the merit is mis-scaled; a

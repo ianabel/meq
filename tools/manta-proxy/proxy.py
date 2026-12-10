@@ -60,7 +60,8 @@ size = os.environ.get("PLASMA_SIZE")
 target = os.environ.get("ACCURACY_TARGET")
 config = FIXTURES / "mirror-manta-gf1.toml"
 output_extra = os.environ.get("OUTPUT_EXTRA")
-if size or target or output_extra:
+solver_extra = os.environ.get("SOLVER_EXTRA")
+if size or target or output_extra or solver_extra:
     text = config.read_text()
     if size:
         assert text.count("PlasmaSize = 0.05") == 1
@@ -75,6 +76,11 @@ if size or target or output_extra:
         # OUTPUT_EXTRA: "Key = value;...", keys added at the top of [output].
         assert text.count("\n[output]\n") == 1
         text = text.replace("\n[output]\n", "\n[output]\n" + "".join(k.strip() + "\n" for k in output_extra.split(";")
+                                                                  if k.strip()))
+    if solver_extra:
+        # SOLVER_EXTRA: "Key = value;...", keys added at the top of [solver].
+        assert text.count("\n[solver]\n") == 1
+        text = text.replace("\n[solver]\n", "\n[solver]\n" + "".join(k.strip() + "\n" for k in solver_extra.split(";")
                                                                   if k.strip()))
     text = text.replace('"../../tools/', f'"{FIXTURES}/../../tools/')
     config = work / "gf1.toml"

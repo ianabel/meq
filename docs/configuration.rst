@@ -2447,13 +2447,22 @@ limiter; ``examples/limited-tokamak.toml`` and
        the same discrete band to its step tolerance; only the steps to it
        differ. Measure it before relying on a saving.
    * - ``MirrorBandNewtonKrylov``
-     - ``false``
+     - ``true``
      - A box's only, at fixed band counts: a state's band is solved from the
        last state's band by Newton-Krylov, GMRES on the residual's
-       directional derivative preconditioned by the last dense band's LU,
-       and factors nothing; where GMRES misses, the dense Newton from the
-       rays solves it. The answer is the same discrete band to its step
-       tolerance. A measurement mode: the band's tangent is refused on it.
+       directional derivative preconditioned by the last band's LU, so a
+       warm Solve's band factors nothing. A Newton step whose GMRES misses
+       ``MirrorBandKrylovIterations`` refactorises there, and its LU
+       preconditions the steps after it. The answer is the same discrete
+       band as the dense Newton's to its step tolerance. A tangent asked of
+       the band (a session's ``apply_response()``) refactorises at its
+       answer first, one dense LU. ``false`` solves every band by the dense
+       Newton from the rays.
+   * - ``MirrorBandKrylovIterations``
+     - ``0``
+     - A box's only: GMRES's iterations a band Newton step takes before it
+       refactorises. ``0`` derives it from the band's size, about the
+       iterations one refactorisation costs; measure before setting it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is

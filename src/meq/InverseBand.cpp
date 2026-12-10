@@ -643,15 +643,17 @@ namespace meq
 		 * by @a kept's LU, J v a forward difference of the residual at a
 		 * step 1e-7 of the extent over | M v |. @a step gets d; returns the
 		 * residual's max norm scaled by the kept rows' scales, as the dense
-		 * Newton reports its own.
-		 * @throws std::runtime_error where GMRES misses @a tolerance in @a cap.
+		 * Newton reports its own, in @a residualNorm. False, @a step
+		 * untouched, where GMRES misses @a tolerance in @a cap: the caller
+		 * refactorises.
 		 */
 		template <typename T>
-		double krylovStep( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
-		                   WorkingAxis<T> const &sigmaAxis, bool periodic, std::vector<T> const &radius,
-		                   std::vector<T> const &z, InverseBandSolution const &kept, std::size_t cap,
-		                   double tolerance, std::size_t threads, InverseBandTimings &timings,
-		                   std::vector<T> &residual, std::vector<T> &step, std::size_t &iterations )
+		bool krylovStep( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
+		                 WorkingAxis<T> const &sigmaAxis, bool periodic, std::vector<T> const &radius,
+		                 std::vector<T> const &z, BandDenseSolver const &factors, std::vector<double> const &scales,
+		                 std::size_t cap, double tolerance, std::size_t threads, InverseBandTimings &timings,
+		                 std::vector<T> &residual, std::vector<T> &step, std::size_t &iterations,
+		                 double &residualNorm )
 		{
 			if constexpr ( !std::is_same_v<T, double> )
 				throw std::logic_error( "meq::solveInverseBand: Newton-Krylov is double precision only" );
@@ -666,13 +668,54 @@ namespace meq
 					extent = std::max( { extent, std::abs( radius[ m ] ), std::abs( z[ m ] ) } );
 				double scaledNorm = 0.0;
 				for ( std::size_t row = 0; row < size; ++row )
-					scaledNorm = std::max( scaledNorm, std::abs( residual[ row ]/kept.lastRowScales[ row ] ) );
-				auto norm = []( std::vector<double> const &v )
+					scaledNorm = std::max( scaledNorm, std::abs( residual[ row ]/scales[ row ] ) );
+				residualNorm = scaledNorm;
+				auto precondition = [ &factors, &scales ]( std::vector<double> &x )
 				{
-					double sum = 0.0;
-					for ( double x : v )
-						sum += x*x;
-					return std::sqrt( sum );
+					for ( std::size_t row = 0; row < x.size(); ++row )
+						x[ row ] /= scales[ row ];
+					factors.solve( x.data() );
+				};
+				// GMRES's vector operations over the unknowns, threaded in fixed
+				// chunks summed in order: the bits do not move with the threads.
+				std::size_t const chunk = 4096, chunks = ( size + chunk - 1 )/chunk;
+				std::vector<double> partial( chunks );
+				auto dot = [ &, threads ]( std::vector<double> const &a, std::vector<double> const &c )
+				{
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+					        if ( chunks > 1 )
+#endif
+					for ( std::size_t q = 0; q < chunks; ++q )
+					{
+						double sum = 0.0;
+						for ( std::size_t i = q*chunk; i < std::min( size, ( q + 1 )*chunk ); ++i )
+							sum += a[ i ]*c[ i ];
+						partial[ q ] = sum;
+					}
+					double total = 0.0;
+					for ( double p : partial )
+						total += p;
+					return total;
+				};
+				auto axpy = [ &, threads ]( double alpha, std::vector<double> const &x, std::vector<double> &into )
+				{
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+					        if ( chunks > 1 )
+#endif
+					for ( std::size_t q = 0; q < chunks; ++q )
+						for ( std::size_t i = q*chunk; i < std::min( size, ( q + 1 )*chunk ); ++i )
+							into[ i ] += alpha*x[ i ];
+				};
+				auto norm = [ & ]( std::vector<double> const &v ) { return std::sqrt( dot( v, v ) ); };
+				auto timedPrecondition = [ & ]( std::vector<double> &x )
+				{
+					Clock::time_point const start = Clock::now();
+					double const startCpu = cpuNow();
+					precondition( x );
+					timings.triangular += secondsSince( start );
+					timings.triangularCpu += cpuNow() - startCpu;
 				};
 				std::vector<double> b( size );
 				for ( std::size_t i = 0; i < size; ++i )
@@ -680,7 +723,7 @@ namespace meq
 				double const beta = norm( b );
 				std::fill( step.begin(), step.end(), 0.0 );
 				if ( !( beta > 0.0 ) )
-					return scaledNorm;
+					return true;
 				std::vector<std::vector<double>> v( 1, b );
 				for ( double &x : v[ 0 ] )
 					x /= beta;
@@ -690,12 +733,11 @@ namespace meq
 				g[ 0 ] = beta;
 				std::size_t k = 0;
 				bool met = false;
-				Clock::time_point const start = Clock::now();
-				double const startCpu = cpuNow();
+				double own = 0.0, ownCpu = 0.0;
 				for ( ; k < cap && !met; ++k )
 				{
 					std::vector<double> w( v[ k ] );
-					kept.applyKeptFactors( w );
+					timedPrecondition( w );
 					double const size2 = norm( w );
 					double const eps = 1e-7*std::max( 1.0, extent )/std::max( size2, 1e-300 );
 					for ( std::size_t i = 0; i < n; ++i )
@@ -705,16 +747,15 @@ namespace meq
 					}
 					evaluate( problem, psiAxis, sigmaAxis, periodic, rp, zp, plus, static_cast<Matrix *>( nullptr ),
 					          threads, &timings );
+					Clock::time_point const basisStart = Clock::now();
+					double const basisStartCpu = cpuNow();
 					for ( std::size_t i = 0; i < size; ++i )
 						w[ i ] = ( plus[ i ] - residual[ i ] )/eps;
 					for ( std::size_t j = 0; j <= k; ++j )
 					{
-						double dot = 0.0;
-						for ( std::size_t i = 0; i < size; ++i )
-							dot += w[ i ]*v[ j ][ i ];
-						h[ j ][ k ] = dot;
-						for ( std::size_t i = 0; i < size; ++i )
-							w[ i ] -= dot*v[ j ][ i ];
+						double const projection = dot( w, v[ j ] );
+						h[ j ][ k ] = projection;
+						axpy( -projection, v[ j ], w );
 					}
 					double const wn = norm( w );
 					h[ k + 1 ][ k ] = wn;
@@ -738,18 +779,14 @@ namespace meq
 							x /= wn;
 						v.push_back( std::move( w ) );
 					}
+					own += secondsSince( basisStart );
+					ownCpu += cpuNow() - basisStartCpu;
 				}
 				iterations += k;
-				timings.triangular += secondsSince( start );
-				timings.triangularCpu += cpuNow() - startCpu;
+				timings.krylov += own;
+				timings.krylovCpu += ownCpu;
 				if ( !met )
-				{
-					std::ostringstream message;
-					message.precision( 3 );
-					message << "meq::solveInverseBand: Newton-Krylov's GMRES left " << std::abs( g[ k ] )/beta
-					        << " of the residual after " << cap << " iterations, against " << tolerance;
-					throw std::runtime_error( message.str() );
-				}
+					return false;
 				std::vector<double> y( k, 0.0 );
 				for ( std::size_t i = k; i-- > 0; )
 				{
@@ -760,11 +797,10 @@ namespace meq
 				}
 				std::vector<double> d( size, 0.0 );
 				for ( std::size_t j = 0; j < k; ++j )
-					for ( std::size_t i = 0; i < size; ++i )
-						d[ i ] += y[ j ]*v[ j ][ i ];
-				kept.applyKeptFactors( d );
+					axpy( y[ j ], v[ j ], d );
+				timedPrecondition( d );
 				std::copy( d.begin(), d.end(), step.begin() );
-				return scaledNorm;
+				return true;
 			}
 		}
 
@@ -822,13 +858,25 @@ namespace meq
 			if constexpr ( std::is_same_v<T, double> )
 				given = options.denseSolver ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
 				                            : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
-			// NEWTON-KRYLOV on another state's LU, where one is given.
-			InverseBandSolution const *krylov = nullptr;
-			if constexpr ( std::is_same_v<T, double> )
-				if ( options.krylovPreconditioner && options.krylovPreconditioner->lastFactors
-				     && options.krylovPreconditioner->lastRowScales.size() == 2*n )
-					krylov = options.krylovPreconditioner.get();
-			std::size_t const krylovCap = options.krylovMaxIterations > 0 ? options.krylovMaxIterations : 40;
+			// NEWTON-KRYLOV on another state's LU, where one is given, and on
+			// this solve's own once a step has refactorised.
+			bool const krylov = [ & ]
+			{
+				if constexpr ( std::is_same_v<T, double> )
+					return options.krylovPreconditioner && options.krylovPreconditioner->lastFactors
+					       && options.krylovPreconditioner->lastRowScales.size() == 2*n;
+				return false;
+			}();
+			std::shared_ptr<BandDenseSolver const> preconditioner;
+			std::vector<double> preconditionerScales;
+			if ( krylov )
+			{
+				preconditioner = options.krylovPreconditioner->lastFactors;
+				preconditionerScales = options.krylovPreconditioner->lastRowScales;
+			}
+			bool lastStepDense = !krylov;
+			std::size_t const krylovCap =
+				options.krylovMaxIterations > 0 ? options.krylovMaxIterations : inverseBandKrylovCap( 2*n );
 			double const krylovTolerance = options.krylovTolerance > 0.0 ? options.krylovTolerance : 1.0e-3;
 			bool converged = false;
 			for ( int iteration = 0; iteration < maxIterations && !converged; ++iteration )
@@ -838,10 +886,19 @@ namespace meq
 				if constexpr ( std::is_same_v<T, double> )
 					if ( krylov )
 					{
-						residualNorm = krylovStep( problem, psiAxis, sigmaAxis, periodic, radius, z, *krylov,
-						                           krylovCap, krylovTolerance, threads, timings, residual, step,
-						                           out.krylovIterations );
-						krylovStepped = true;
+						krylovStepped = krylovStep( problem, psiAxis, sigmaAxis, periodic, radius, z, *preconditioner,
+						                            preconditionerScales, krylovCap, krylovTolerance, threads,
+						                            timings, residual, step, out.krylovIterations, residualNorm );
+						if ( krylovStepped )
+							lastStepDense = false;
+						else
+						{
+							// Refactorised: the old preconditioner is let go
+							// first, so that at most two LUs are held at once,
+							// the caller's and this one's.
+							++out.krylovRefactorisations;
+							preconditioner.reset();
+						}
 					}
 				if ( !krylovStepped )
 				{
@@ -906,6 +963,13 @@ namespace meq
 				timings.triangular += secondsSince( solveStart );
 				timings.triangularCpu += cpuNow() - solveStartCpu;
 				jacobian.clear();
+				if constexpr ( std::is_same_v<T, double> )
+					if ( krylov )
+					{
+						preconditioner = given;
+						preconditionerScales.assign( scales.begin(), scales.end() );
+					}
+				lastStepDense = true;
 				}
 				double stepNorm = 0.0;
 				for ( std::size_t m = 0; m < size; ++m )
@@ -967,9 +1031,9 @@ namespace meq
 			{
 				if ( krylov )
 				{
-					out.lastFactors = krylov->lastFactors;
-					out.lastRowScales = krylov->lastRowScales;
-					out.factorsAtAnswer = false;
+					out.lastFactors = preconditioner;
+					out.lastRowScales = preconditionerScales;
+					out.factorsAtAnswer = lastStepDense;
 				}
 				else
 				{
@@ -1126,6 +1190,7 @@ namespace meq
 		factor += other.factor;
 		triangular += other.triangular;
 		folds += other.folds;
+		krylov += other.krylov;
 		factorisations += other.factorisations;
 		unknowns = other.unknowns;
 		warmStartCpu += other.warmStartCpu;
@@ -1137,11 +1202,59 @@ namespace meq
 		factorCpu += other.factorCpu;
 		triangularCpu += other.triangularCpu;
 		foldsCpu += other.foldsCpu;
+		krylovCpu += other.krylovCpu;
 	}
 
 	double InverseBandTimings::total() const
 	{
-		return warmStart + residual + flux + source + assembly + equilibration + factor + triangular + folds;
+		return warmStart + residual + flux + source + assembly + equilibration + factor + triangular + folds + krylov;
+	}
+
+	std::size_t inverseBandKrylovCap( std::size_t unknowns )
+	{
+		return static_cast<std::size_t>( std::ceil( std::sqrt( static_cast<double>( unknowns ) ) ) );
+	}
+
+	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
+	                          InverseBandOptions const &options )
+	{
+		if ( solution.factorsAtAnswer && solution.lastFactors )
+			return;
+		std::size_t const n = solution.radius.size(), size = 2*n;
+		if ( n == 0 || solution.z.size() != n )
+			throw std::logic_error( "meq::refactorInverseBand: the solution holds no answer" );
+		WorkingAxis<double> const psiAxis = working<double>( solution.psiAxis );
+		WorkingAxis<double> const sigmaAxis = working<double>( solution.sigmaAxis );
+		std::size_t const threads = bandThreads( options );
+		std::vector<double> residual;
+		BandMatrixOf<double> jacobian;
+		// The old factors go first: one LU held at a time.
+		solution.lastFactors.reset();
+		evaluate( problem, psiAxis, sigmaAxis, solution.sigmaAxis.periodic, solution.radius, solution.z, residual,
+		          &jacobian, threads );
+		std::vector<double> scales( size );
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) )
+#endif
+		for ( std::size_t row = 0; row < size; ++row )
+		{
+			double *const r = jacobian.data() + row*size;
+			double scale = 0.0;
+			for ( std::size_t col = 0; col < size; ++col )
+				scale = std::max( scale, std::abs( r[ col ] ) );
+			if ( !( scale > 0.0 ) )
+				scale = 1.0;
+			for ( std::size_t col = 0; col < size; ++col )
+				r[ col ] /= scale;
+			scales[ row ] = scale;
+		}
+		std::shared_ptr<BandDenseSolver> factors = options.denseSolver
+		                                             ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
+		                                             : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+		factors->factor( size, std::move( jacobian ) );
+		solution.lastFactors = std::move( factors );
+		solution.lastRowScales = std::move( scales );
+		solution.factorsAtAnswer = true;
 	}
 
 	void InverseBandSolution::applyKeptFactors( std::vector<double> &rhs ) const
@@ -1159,7 +1272,7 @@ namespace meq
 		if ( !factorsAtAnswer )
 			throw std::logic_error( "meq::InverseBandSolution::solveJacobian: the band was solved by Newton-Krylov "
 			                        "(MirrorBandNewtonKrylov) and its kept factors are another state's: its tangent "
-			                        "is not served on them" );
+			                        "is not served on them until meq::refactorInverseBand() makes them the answer's" );
 		if ( !lastFactors || rhs.size() != lastRowScales.size() )
 			throw std::logic_error( "meq::InverseBandSolution::solveJacobian: no double-precision factors kept, "
 			                        "or a right-hand side of another size" );

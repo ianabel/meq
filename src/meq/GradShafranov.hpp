@@ -4047,6 +4047,49 @@ namespace meq
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
+			/**
+			 * ONE SET OF MOMENT POINTS A STATE, while a MomentReuse lives
+			 * (solveWithNormalisation() holds one): the moments' points and
+			 * their sums -- psi_c, the profiles' reads, e^A -- are built once
+			 * at a state and served again wherever the moments are asked at
+			 * the same state, labels, gauge crossings, unknowns and
+			 * conductors to the bit (the merit's refresh, the refresh before
+			 * the gradient, prepareContentStep()). Any other state builds
+			 * afresh. The last state's set is held, and let go when the last
+			 * MomentReuse ends. Nested scopes share it.
+			 */
+			class MomentReuse
+			{
+				public:
+					explicit MomentReuse( GradShafranovSolver const &solver );
+					~MomentReuse();
+					MomentReuse( MomentReuse const & ) = delete;
+					MomentReuse &operator=( MomentReuse const & ) = delete;
+
+				private:
+					GradShafranovSolver const &owner;
+			};
+			/// momentPoints()' calls over the solver's life: what MomentReuse
+			/// saves, counted.
+			long momentPointBuilds() const { return momentPointBuildCount; }
+			/**
+			 * PSI_C AT THE MOMENT POINTS, HELD FOR THE SESSION, EXACT: each
+			 * element's last points' psi_c (the filaments' own,
+			 * conductorPsi(), no interpolant), served again to a point at
+			 * the same reference coordinates to the bit, while the conductor
+			 * field and its digest (ConductorField::digest(): geometry and
+			 * currents) hold. A point that moved is a miss and evaluated; an
+			 * element's entries its last visit did not read are dropped.
+			 * The counts are over the solver's life.
+			 */
+			struct ConductorPointCacheStats
+			{
+				long hits = 0;
+				long misses = 0;
+				long clears = 0;
+			};
+			ConductorPointCacheStats conductorPointCacheStats() const { return conductorPointStats; }
+
 			/// The rows at @a state for @a unknowns, with their derivatives at
 			/// fixed moments (ContentSystem::evaluate()), at the labels and
 			/// gauge in force: what a test differences.
@@ -10651,6 +10694,40 @@ namespace meq
 			/// The last step contentStepAt() made, which it serves again at the
 			/// same point.
 			std::shared_ptr<ContentStep const> lastContentStep;
+
+			/// MomentReuse's: the open scopes, and the last state's points and
+			/// moments with the key they were built at.
+			struct MomentCache
+			{
+				bool valid = false;
+				bool unit = false;
+				mfem::Vector at;
+				double axis = 0.0, boundary = 0.0;
+				std::vector<double> crossings, unknowns;
+				ConductorField const *conductors = nullptr;
+				std::uint64_t conductorDigest = 0;
+				std::vector<PlasmaPoint> points;
+				std::vector<double> moments;
+			};
+			mutable int momentReuseDepth = 0;
+			mutable MomentCache momentCache;
+			mutable long momentPointBuildCount = 0;
+			/// Whether @a state and the rest of the key are the cache's.
+			bool momentCacheHolds( mfem::Vector const &state, bool unit ) const;
+			/// The key at @a state, stored with @a points and @a moments.
+			void momentCacheStore( mfem::Vector const &state, bool unit, std::vector<PlasmaPoint> const &points,
+			                       std::vector<double> const &moments ) const;
+
+			/// psi_c at the points, element by element: ( xi, eta, psi_c ),
+			/// sorted by ( xi, eta ) after each visit.
+			struct ConductorPointEntry
+			{
+				double xi, eta, psi;
+			};
+			mutable std::vector<std::vector<ConductorPointEntry>> conductorPointCache;
+			mutable ConductorField const *conductorPointField = nullptr;
+			mutable std::uint64_t conductorPointDigest = 0;
+			mutable ConductorPointCacheStats conductorPointStats;
 
 			/// Bumped by everything that overwrites the hybridization's local
 			/// blocks; a linearisation records it and is stale once it moves.

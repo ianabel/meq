@@ -3091,11 +3091,16 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( plain.getOutput().mirrorBandSigmaNodes == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandStartNodes == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandMaxNodes == 0 );
+	BOOST_TEST( !plain.getOutput().mirrorBandWarmStart );
+	BOOST_TEST( plain.getOutput().mirrorBandNewtonKrylov );
+	BOOST_TEST( plain.getOutput().mirrorBandKrylovIterations == 0 );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
 	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
 	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33",
-	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65" } )
+	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65",
+	                           "MirrorBandWarmStart = true", "MirrorBandNewtonKrylov = false",
+	                           "MirrorBandKrylovIterations = 20" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -4968,6 +4973,10 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		  "output.MirrorBandMaxNodes" },
 		{ "MirrorBandMaxNodes below its start", "\n[output]\nMirrorBandStartNodes = 17\nMirrorBandMaxNodes = 9\n",
 		  "output.MirrorBandMaxNodes" },
+		{ "the band's Newton keys", "\n[output]\nMirrorBandWarmStart = true\nMirrorBandNewtonKrylov = false\n"
+		  "MirrorBandKrylovIterations = 20\n", "" },
+		{ "MirrorBandKrylovIterations = -1", "\n[output]\nMirrorBandKrylovIterations = -1\n",
+		  "output.MirrorBandKrylovIterations" },
 		{ "MirrorBandEdge = 0.08, retired", "\n[output]\nMirrorBandEdge = 0.08\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0, retired", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",

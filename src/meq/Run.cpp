@@ -9511,6 +9511,17 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	meq::Run::InverseBandResult const &band = *m.solvedBand;
 	if ( !band.problem )
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the band kept no problem" );
+	// A TANGENT ON A NEWTON-KRYLOV BAND REFACTORISES, ON DEMAND: its kept
+	// factors are another state's, and the tangent wants the answer's. One
+	// dense LU, here and nowhere else; the next state's band is then
+	// preconditioned by it.
+	if ( !band.solution.factorsAtAnswer )
+	{
+		meq::InverseBandOptions refactor = meq::fieldBandOptions( {} );
+		double const refactorStart = elapsedSince( m.started );
+		meq::refactorInverseBand( *band.problem, band.solution, refactor );
+		m.bandSolveSeconds += elapsedSince( m.started ) - refactorStart;
+	}
 	std::shared_ptr<mfem::GridFunction const> const poloidal = continuousPoloidal( m.solver->continuousFlux() );
 	meq::BandFamilyOptions const options = m.familyOptions( m.mirrorDecisions.lines, m.mirrorDecisions.nodes,
 	                                                        poloidal );
@@ -10740,7 +10751,7 @@ namespace
 				residualAt( r, z, res );
 				for ( double &x : res )
 					x = -x;
-				before.solveJacobian( res );
+				before.applyKeptFactors( res );
 				double const step = maxAbs( res )/extent;
 				for ( std::size_t m = 0; m < n; ++m )
 				{
@@ -10813,7 +10824,7 @@ namespace
 				std::size_t k = 0;
 				auto apply = [ & ]( std::vector<double> x )
 				{
-					before.solveJacobian( x );
+					before.applyKeptFactors( x );
 					++solves;
 					double const size = norm( x );
 					double const eps = 1e-7*std::max( 1.0, extent )/std::max( size, 1e-300 );
@@ -10878,7 +10889,7 @@ namespace
 				for ( std::size_t j = 0; j < k; ++j )
 					for ( std::size_t i = 0; i < dvec.size(); ++i )
 						dvec[ i ] += y[ j ]*v[ j ][ i ];
-				before.solveJacobian( dvec );
+				before.applyKeptFactors( dvec );
 				++solves;
 				for ( std::size_t i = 0; i < n; ++i )
 				{
@@ -10948,8 +10959,12 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			warm.startZ = lastBand->solution.z;
 			// Newton-Krylov on the last band's kept LU: nothing factored.
 			if ( krylov && lastBand->solution.lastFactors )
+			{
 				warm.options.krylovPreconditioner
 					= std::shared_ptr<meq::InverseBandSolution const>( lastBand, &lastBand->solution );
+				warm.options.krylovMaxIterations =
+					static_cast<std::size_t>( config->getOutput().mirrorBandKrylovIterations );
+			}
 			try
 			{
 				solved = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( warm ) );
@@ -10974,10 +10989,22 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		if ( config->getOutput().mirrorBandWarmStart || krylov || std::getenv( "MEQ_PROBE_CHORD" ) )
 			lastBand = solvedBand;
 		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
-			std::printf( "PROBE band served: %s, %zu Newton steps, %zu factorisations, %zu Krylov iterations, %.2f s\n",
+			std::printf( "PROBE band served: %s, %zu Newton steps, %zu factorisations (%zu refactorisations), %zu Krylov "
+			             "iterations, %.2f s\n",
 			             solvedBand->solution.factorsAtAnswer ? "dense" : "Newton-Krylov",
 			             solvedBand->solution.steps.size(), solvedBand->solution.timings.factorisations,
-			             solvedBand->solution.krylovIterations, solvedBand->solveSeconds );
+			             solvedBand->solution.krylovRefactorisations, solvedBand->solution.krylovIterations,
+			             solvedBand->solveSeconds );
+		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the band solve's legs, wall (busy cores)
+		{
+			meq::InverseBandTimings const &t = solvedBand->solution.timings;
+			auto busy = []( double cpu, double wall ) { return wall > 0.0 ? cpu/wall : 0.0; };
+			std::printf( "PROBE band legs: residual %.2f s (%.1f), assembly %.2f (%.1f), factor %.2f (%.1f), "
+			             "triangular %.2f (%.1f), GMRES own %.2f (%.1f), folds %.2f\n",
+			             t.residual, busy( t.residualCpu, t.residual ), t.assembly, busy( t.assemblyCpu, t.assembly ),
+			             t.factor, busy( t.factorCpu, t.factor ), t.triangular, busy( t.triangularCpu, t.triangular ),
+			             t.krylov, busy( t.krylovCpu, t.krylov ), t.folds );
+		}
 	}
 	double const readStart = elapsedSince( started );
 	double const readStartCpu = cpuNow();

@@ -562,10 +562,11 @@ BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
  * NEWTON-KRYLOV ON A NEIGHBOUR'S LU (InverseBandOptions::krylovPreconditioner,
  * the driver's MirrorBandNewtonKrylov): the band of the moved data, solved
  * from the neighbour's nodes by GMRES on its kept factors, is the dense
- * Newton's answer to the step tolerance, with no factorisation; its
- * factors are the neighbour's, so its tangent is refused; and a GMRES
- * that misses its stop in its cap (here 1, off the derived 40) is refused
- * for the caller's dense fall-back.
+ * Newton's answer to the step tolerance, with no factorisation at the
+ * derived cap; its factors are the neighbour's, so its tangent is refused
+ * until refactorInverseBand() makes them the answer's, after which the
+ * tangent is the dense band's. Off the derived cap, a GMRES that misses its
+ * stop in one iteration refactorises that step, and the answer is the same.
  */
 BOOST_AUTO_TEST_CASE( newtonKrylovOnANeighboursFactorsMeetsTheDenseAnswer )
 {
@@ -577,30 +578,62 @@ BOOST_AUTO_TEST_CASE( newtonKrylovOnANeighboursFactorsMeetsTheDenseAnswer )
 	                                                                  neighbour->z );
 	meq::InverseBandOptions krylov = dense;
 	krylov.krylovPreconditioner = neighbour;
-	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
-	double worst = 0.0, moved = 0.0;
-	for ( std::size_t m = 0; m < s.radius.size(); ++m )
-	{
-		worst = std::max( worst, std::hypot( s.radius[ m ] - reference.radius[ m ], s.z[ m ] - reference.z[ m ] ) );
-		moved = std::max( moved, std::hypot( neighbour->radius[ m ] - reference.radius[ m ],
-		                                     neighbour->z[ m ] - reference.z[ m ] ) );
-	}
 	double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
+	auto distance = [ & ]( meq::InverseBandSolution const &s, meq::InverseBandSolution const &from )
+	{
+		double worst = 0.0;
+		for ( std::size_t m = 0; m < s.radius.size(); ++m )
+			worst = std::max( worst, std::hypot( s.radius[ m ] - from.radius[ m ], s.z[ m ] - from.z[ m ] ) );
+		return worst/s.extent;
+	};
+	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
 	BOOST_TEST_MESSAGE( "Newton-Krylov: " << s.steps.size() << " Newton steps, " << s.krylovIterations
-	                    << " GMRES iterations, " << worst/s.extent << " of the extent from the dense answer ("
-	                    << reference.steps.size() << " steps), the start " << moved/s.extent << " from it" );
-	BOOST_TEST( moved > 1.0e3*tolerance*s.extent );
-	BOOST_TEST( worst <= tolerance*s.extent );
+	                    << " GMRES iterations (cap " << meq::inverseBandKrylovCap( 2*s.radius.size() ) << "), "
+	                    << distance( s, reference ) << " of the extent from the dense answer ("
+	                    << reference.steps.size() << " steps), the start " << distance( *neighbour, reference )
+	                    << " from it" );
+	BOOST_TEST( distance( *neighbour, reference ) > 1.0e3*tolerance );
+	BOOST_TEST( distance( s, reference ) <= tolerance );
 	BOOST_TEST( s.timings.factorisations == 0u );
+	BOOST_TEST( s.krylovRefactorisations == 0u );
 	BOOST_TEST( s.krylovIterations > 0u );
 	BOOST_TEST( !s.factorsAtAnswer );
 	BOOST_TEST( reference.factorsAtAnswer );
-	std::vector<double> b( 2*s.radius.size(), 1.0 );
-	BOOST_CHECK_THROW( s.solveJacobian( b ), std::logic_error );
-	BOOST_CHECK_THROW( s.solveJacobianTransposed( b ), std::logic_error );
+	std::size_t const size = 2*s.radius.size();
+	std::vector<double> b( size );
+	for ( std::size_t m = 0; m < size; ++m )
+		b[ m ] = std::cos( 0.37*static_cast<double>( m ) );
+	std::vector<double> x( b );
+	BOOST_CHECK_THROW( s.solveJacobian( x ), std::logic_error );
+	BOOST_CHECK_THROW( s.solveJacobianTransposed( x ), std::logic_error );
+
+	// On demand, at the answer: the tangent is the dense band's, whose
+	// factors are the last iterate's, within the step tolerance of it.
+	meq::refactorInverseBand( problem, s, dense );
+	BOOST_TEST( s.factorsAtAnswer );
+	std::vector<double> fromNk( b ), fromDense( b );
+	s.solveJacobian( fromNk );
+	reference.solveJacobian( fromDense );
+	double gap = 0.0, scale = 0.0;
+	for ( std::size_t m = 0; m < size; ++m )
+	{
+		gap = std::max( gap, std::abs( fromNk[ m ] - fromDense[ m ] ) );
+		scale = std::max( scale, std::abs( fromDense[ m ] ) );
+	}
+	BOOST_TEST_MESSAGE( "the refactorised tangent against the dense band's: " << gap/scale );
+	BOOST_TEST( gap <= 1.0e3*tolerance*scale );
+
+	// Off the derived cap: one iteration to 1e-12 misses, and the step
+	// refactorises.
 	krylov.krylovMaxIterations = 1;
 	krylov.krylovTolerance = 1.0e-12;
-	BOOST_CHECK_THROW( meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z ), std::runtime_error );
+	meq::InverseBandSolution const refactored = meq::solveInverseBand( problem, krylov, neighbour->radius,
+	                                                                   neighbour->z );
+	BOOST_TEST_MESSAGE( "cap 1: " << refactored.steps.size() << " Newton steps, " << refactored.krylovRefactorisations
+	                    << " refactorisations, " << distance( refactored, reference ) << " from the dense answer" );
+	BOOST_TEST( refactored.krylovRefactorisations >= 1u );
+	BOOST_TEST( refactored.timings.factorisations == refactored.krylovRefactorisations );
+	BOOST_TEST( distance( refactored, reference ) <= tolerance );
 }
 
 /// < bar, E' d > = < E'^T bar, d >, to round-off.

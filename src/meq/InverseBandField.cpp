@@ -14,6 +14,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 /*
@@ -35,8 +36,10 @@
  * threads. The next panel's tile is taken first and its panel factored by the
  * thread that took it while the others update theirs (a lookahead of one);
  * the swaps left of each panel are applied at the end, tile by tile. The
- * factors are dgetrf's, so dgetrs solves on them, on one thread: a solve is
- * O( n^2 ), and one thread keeps its bits too.
+ * factors are dgetrf's. The solves on them are written out too, threaded
+ * the same way (solveTransposedFactors(), solvePlain()): Newton-Krylov's
+ * GMRES applies them once an iteration, and dgetrs on one thread held its
+ * band solve to 1.7 busy cores of 8 (MEASUREMENTS.md M-667).
  *
  * MKL's threads are set to one for these calls alone,
  * MKL_Set_Num_Threads_Local(), where MKL's layer is a threaded one
@@ -47,7 +50,6 @@
 extern "C"
 {
 	void dgetrf_( int *, int *, double *, int *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
-	void dgetrs_( char *, int *, int *, double *, int *, int *, double *, int *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
 	void dlaswp_( int *, double *, int *, int *, int *, int const *, int * );   // NOLINT(readability-identifier-naming): LAPACK's name
 	void dtrsm_( char *, char *, char *, char *, int *, int *, double const *, double const *, int *, double *,   // NOLINT(readability-identifier-naming): BLAS's name
 	             int * );
@@ -89,25 +91,14 @@ namespace
 
 			void solveTransposed( double *rhs ) const override
 			{
-				// The stored matrix is J^T as it lies: J^T x = b is dgetrs 'N'.
-				char plain = 'N';
-				int one = 1, info = 0, size = n;
-				Threads const scope( 1 );
-				dgetrs_( &plain, &size, &one, const_cast<double *>( stored.data() ), &size,
-				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
-				if ( info != 0 )
-					throw std::runtime_error( "meq::lapackDenseSolver: LAPACK dgetrs info " + std::to_string( info ) );
+				// The stored matrix is J^T as it lies: J^T x = b is A x = b.
+				solvePlain( rhs );
 			}
 
 			void solve( double *rhs ) const override
 			{
-				char transposed = 'T';
-				int one = 1, info = 0, size = n;
-				Threads const scope( 1 );
-				dgetrs_( &transposed, &size, &one, const_cast<double *>( stored.data() ), &size,
-				         const_cast<int *>( pivots.data() ), rhs, &size, &info );
-				if ( info != 0 )
-					throw std::runtime_error( "meq::lapackDenseSolver: LAPACK dgetrs info " + std::to_string( info ) );
+				// J x = b is A^T x = b.
+				solveTransposedFactors( rhs );
 			}
 
 			meq::BandMatrix release() override
@@ -131,6 +122,147 @@ namespace
 				explicit Threads( int ) {}
 #endif
 			};
+
+			/*
+			 * THE TRIANGULAR SWEEPS, THREADED AND THREAD-COUNT INDEPENDENT.
+			 * A = P L U as dgetrf leaves it, column-major, A = J^T. Each sweep
+			 * runs over diagonal blocks of sweepWidth: the block's own
+			 * triangle on one thread, and the rest of the block's rows (dot
+			 * form) or of the vector (axpy form) shared over the threads, every
+			 * entry's sum taken in one order whatever the threads, so the bits
+			 * do not move with the count. A sweep reads the factors once:
+			 * memory-bound, which is what the threads buy (MEASUREMENTS.md
+			 * M-668).
+			 */
+			static constexpr int sweepWidth = 512;
+			/// The multiply-adds a block's shared part must hold before it is
+			/// shared over the threads: 2^19, a megabyte or four of factors,
+			/// a fraction of a millisecond on one core. Below it a parallel
+			/// region costs more than it saves, and under a loaded machine
+			/// far more: at 25 x 25 (2450 unknowns) sweeps shared at every
+			/// block took 1.7 s over 34 GMRES iterations against 0.1 s on one
+			/// thread (MEASUREMENTS.md M-668). It changes no bits: each
+			/// entry's sum runs in one order either way.
+			static constexpr std::ptrdiff_t sweepGrain = std::ptrdiff_t( 1 ) << 19;
+
+			/// sum_j a[ j ] x[ j ] over [ 0, count ), vectorised: the lanes'
+			/// order is the compiler's, fixed in the build, so the bits do not
+			/// move with the threads.
+			static double dot( double const *a, double const *x, std::ptrdiff_t count )
+			{
+				double sum = 0.0;
+#ifdef _OPENMP
+				#pragma omp simd reduction( + : sum )
+#endif
+				for ( std::ptrdiff_t j = 0; j < count; ++j )
+					sum += a[ j ]*x[ j ];
+				return sum;
+			}
+
+			/// A^T x = b in place: U^T y = b forward, L^T w = y backward, x = P w.
+			void solveTransposedFactors( double *x ) const
+			{
+				int const size = n;
+				double const *const a = stored.data();
+				auto col = [ a, size ]( int i ) { return a + static_cast<std::ptrdiff_t>( i )*size; };
+				for ( int i0 = 0; i0 < size; i0 += sweepWidth )
+				{
+					int const i1 = std::min( size, i0 + sweepWidth );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					        if ( std::ptrdiff_t( i1 - i0 )*i0 >= sweepGrain )
+#endif
+					for ( int i = i0; i < i1; ++i )
+						x[ i ] -= dot( col( i ), x, i0 );
+					for ( int i = i0; i < i1; ++i )
+						x[ i ] = ( x[ i ] - dot( col( i ) + i0, x + i0, i - i0 ) )/col( i )[ i ];
+				}
+				for ( int i1 = size; i1 > 0; )
+				{
+					int const i0 = std::max( 0, i1 - sweepWidth );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					        if ( std::ptrdiff_t( i1 - i0 )*( size - i1 ) >= sweepGrain )
+#endif
+					for ( int i = i0; i < i1; ++i )
+						x[ i ] -= dot( col( i ) + i1, x + i1, size - i1 );
+					for ( int i = i1 - 1; i >= i0; --i )
+						x[ i ] -= dot( col( i ) + i + 1, x + i + 1, i1 - i - 1 );
+					i1 = i0;
+				}
+				for ( int i = size - 1; i >= 0; --i )
+				{
+					int const p = pivots[ static_cast<std::size_t>( i ) ] - 1;
+					if ( p != i )
+						std::swap( x[ i ], x[ p ] );
+				}
+			}
+
+			/// A x = b in place: P^T b, L y = b forward, U x = y backward,
+			/// in axpy form, the rest of the vector in fixed row chunks.
+			void solvePlain( double *x ) const
+			{
+				int const size = n;
+				double const *const a = stored.data();
+				auto col = [ a, size ]( int i ) { return a + static_cast<std::ptrdiff_t>( i )*size; };
+				for ( int i = 0; i < size; ++i )
+				{
+					int const p = pivots[ static_cast<std::size_t>( i ) ] - 1;
+					if ( p != i )
+						std::swap( x[ i ], x[ p ] );
+				}
+				int constexpr chunk = 512;
+				for ( int i0 = 0; i0 < size; i0 += sweepWidth )
+				{
+					int const i1 = std::min( size, i0 + sweepWidth );
+					for ( int i = i0; i < i1; ++i )
+						for ( int j = i + 1; j < i1; ++j )
+							x[ j ] -= col( i )[ j ]*x[ i ];
+					int const chunks = ( size - i1 + chunk - 1 )/chunk;
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					        if ( chunks > 1 && std::ptrdiff_t( i1 - i0 )*( size - i1 ) >= sweepGrain )
+#endif
+					for ( int c = 0; c < chunks; ++c )
+					{
+						int const j0 = i1 + c*chunk, j1 = std::min( size, j0 + chunk );
+						for ( int i = i0; i < i1; ++i )
+						{
+							double const xi = x[ i ];
+							double const *const l = col( i );
+							for ( int j = j0; j < j1; ++j )
+								x[ j ] -= l[ j ]*xi;
+						}
+					}
+				}
+				for ( int i1 = size; i1 > 0; )
+				{
+					int const i0 = std::max( 0, i1 - sweepWidth );
+					for ( int i = i1 - 1; i >= i0; --i )
+					{
+						x[ i ] /= col( i )[ i ];
+						for ( int j = i0; j < i; ++j )
+							x[ j ] -= col( i )[ j ]*x[ i ];
+					}
+					int const chunks = ( i0 + chunk - 1 )/chunk;
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( static ) num_threads( threads ) \
+					        if ( chunks > 1 && std::ptrdiff_t( i1 - i0 )*i0 >= sweepGrain )
+#endif
+					for ( int c = 0; c < chunks; ++c )
+					{
+						int const j0 = c*chunk, j1 = std::min( i0, j0 + chunk );
+						for ( int i = i1 - 1; i >= i0; --i )
+						{
+							double const xi = x[ i ];
+							double const *const u = col( i );
+							for ( int j = j0; j < j1; ++j )
+								x[ j ] -= u[ j ]*xi;
+						}
+					}
+					i1 = i0;
+				}
+			}
 
 			/// The blocked LU in place, dgetrf's factors and pivots. The first
 			/// zero pivot's column (1-based), or 0.

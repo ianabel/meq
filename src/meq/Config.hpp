@@ -2271,11 +2271,15 @@ namespace meq
 		bool mirrorBandWarmStart = false;
 		// MirrorBandNewtonKrylov: at fixed counts, a state's band is solved
 		// from the last band's nodes by Newton-Krylov on the last band's kept
-		// LU (meq::InverseBandOptions::krylovPreconditioner), factoring
-		// nothing, and falls back to the dense Newton from the rays where
-		// GMRES misses. A measurement mode, off by default: the band's
-		// tangent (solveJacobian()) is refused on it.
-		bool mirrorBandNewtonKrylov = false;
+		// LU (meq::InverseBandOptions::krylovPreconditioner); a step whose
+		// GMRES misses MirrorBandKrylovIterations refactorises there. On by
+		// default; false solves every band by the dense Newton from the
+		// rays. A tangent asked of a Newton-Krylov band refactorises at its
+		// answer first (meq::refactorInverseBand()).
+		bool mirrorBandNewtonKrylov = true;
+		// MirrorBandKrylovIterations: GMRES's iterations a Newton step before
+		// it refactorises; 0 derives meq::inverseBandKrylovCap().
+		int mirrorBandKrylovIterations = 0;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.
