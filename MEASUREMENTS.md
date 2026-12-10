@@ -30522,3 +30522,151 @@ not the delivered contents' error: what the strips deliver against a
 finer run is M-666's. The side-by-side timings move up to twofold with
 the load (the HDG legs read 2.7 times slower in the strips run than in
 the quadtree run, which shares no code with them).
+
+### M-666
+
+**THE BAND'S COUNTS ON THE PROXY AT 1e-4: 25 × 25 DELIVERS THE CONTENTS
+WITHIN 6.9e-4 OF 65 × 65 IN A THIRD OF THE WARM SOLVE; σ IS CONVERGED
+AT 33 (1.05e-5 FROM 65), BUT ψ IS NOT AT 65: ψ 65 TO 129 MOVES THE
+CONTENTS 3.3e-4, AND 33 TO 65 5.9e-4. THE DELIVERED STOP AT 1e-4 ENDS
+ON THE CAP, ψ UNMET, DRIVEN BY dV′/dx AT THE INNER LINE.**
+
+M-661's proxy (GF1, 24 cells, 121 lines of 65 nodes, MEQ k = 3, the
+content moments at order 6 on strips, M-664), `ACCURACY_TARGET = 1e-4`,
+the band's counts fixed by `MirrorBandPsiNodes` and `MirrorBandSigmaNodes`
+(σ per half, two σ domains), each run's first Solve and warm Solve 1
+compared line by line (`compare.py`'s slots), each quantity's largest
+difference over its largest value. OMP 8, load 14 to 24.
+
+The delivered stop (`[accuracy] BandDeliveredShare`, `MEQ_PROBE_BAND`):
+the group that decides every rung is dV′/dx at the first line, x = 0.
+Its change from the rung before, against the tolerance 1e-5 (0.1 of the
+target): 4.7 at 17 × 17, 16 at 33 × 17, 0.19 at 65 × 17, 1.1e-2 at
+65 × 33, 4.1e-5 at 65 × 65. ψ ends on the cap of 65 unmet, and the run
+warns and records it (`InverseBandSolution::unmetDeliveredChange`). A
+stop on the change's ratio would not have ended it sooner (2.4e-5 >
+1e-5 at 65).
+
+Fixed counts against 65 × 65 (one binary; warm Solve 1):
+
+| counts | contents (D) | L | R_mid | V′ | dV′/dx | band solve | output phase | warm Solve | RSS |
+|---|---|---|---|---|---|---|---|---|---|
+| 17 × 17 | 3.4e-3 | 3.7e-3 | 2.2e-4 | 3.2e-3 | 14 | 1.4 s | 5.8 s | 29.8 s | 1.72 GB |
+| 25 × 25 | 6.9e-4 | 7.5e-4 | 4.5e-5 | 2.6e-4 | 2.0 | 2.5 s | 12.4 s | 38.3 s | 1.74 GB |
+| 33 × 33 | 5.6e-4 | 6.0e-4 | 3.7e-5 | 4.5e-5 | 0.25 | 13.9 s | 39.7 s | 89.2 s | 1.85 GB |
+| 65 × 65 | — | — | — | — | — | 89.8 s | 94.3 s | 125.5 s | 3.97 GB |
+
+The contents' error alternates in sign along x and is largest at
+x ≈ 0.3; 25 against 33 is 1.24e-3. At 65 × 65 the band is 89.8 s of the
+94.3 s output phase: three dense LUs of 16,900 unknowns.
+
+ψ and σ apart (a second binary, one for all three rows and for the 65 × 65
+run below; warm Solve 1):
+
+| change | contents (D) | L | V′ | dV′/dx at x = 0 |
+|---|---|---|---|---|
+| σ 33 → 65 at ψ 65 | 1.05e-5 | 1.06e-5 | 8.1e-7 | 2.9e-3 |
+| ψ 33 → 65 at σ 33 | 5.9e-4 | 6.3e-4 | 4.7e-5 | 0.25 |
+| ψ 65 → 129 at σ 33 | 3.3e-4 | 3.5e-4 | 2.0e-5 | 7.4e-2 |
+
+On the second binary 25 × 25 and 33 × 33 read 6.8e-4 and 5.8e-4 in the
+contents against 65 × 65, as on the first; the two binaries' 65 × 65
+runs differ by 1.35e-5 in the contents. The contents' change in ψ is a smooth function of
+x, zero at both ends and largest at x ≈ 0.3, and falls by 1.8 a doubling
+of ψ's count: about n^-0.85, not spectral. 65 × 65 does not meet 1e-4 in
+the contents if 129 is nearer the answer; why ψ converges so slowly is
+not measured.
+
+Per line, dV′/dx and dR_mid/dx against 65 × 65, over each one's largest
+(the 129 × 33 row crosses the two binaries):
+
+| x | 0 | 0.00159 | 0.0129 | 0.0288 | 0.167 | 0.5 | 0.833 | 0.971 | 0.998 | 1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dV′/dx, 17 × 17 | 14 | 9.6 | 2.9 | 0.63 | 1.0 | 0.29 | 0.49 | 1.4 | 7.1 | 9.3 |
+| dV′/dx, 25 × 25 | 2.0 | 0.81 | 0.11 | 0.15 | 9.8e-2 | 2.9e-2 | 7.5e-2 | 0.18 | 0.74 | 1.5 |
+| dV′/dx, 33 × 33 | 0.25 | 3.5e-2 | 3.6e-2 | 2.1e-2 | 5.9e-3 | 3.2e-3 | 7.9e-3 | 1.7e-2 | 4.2e-2 | 0.18 |
+| dV′/dx, 129 × 33 | 7.7e-2 | 6.6e-4 | 9.6e-4 | 5.2e-4 | 5.5e-4 | 1.7e-4 | 1.8e-4 | 9.0e-5 | 1.1e-5 | 2.0e-2 |
+| dR_mid/dx, 25 × 25 | 2.8e-4 | 3.2e-4 | 8.1e-5 | 2.4e-4 | 6.5e-5 | 5.9e-5 | 2.7e-5 | 5.4e-6 | 5.7e-6 | 4.4e-5 |
+| dR_mid/dx, 33 × 33 | 3.3e-5 | 1.5e-4 | 1.0e-4 | 8.3e-5 | 2.8e-5 | 2.3e-5 | 1.5e-5 | 1.3e-5 | 1.3e-5 | 7.7e-6 |
+
+MaNTA's own measurement (its scripts, on vacuum geometry scaled by this
+band's (dV′/dx)/V′, 1.6 in the interior and 3.7 at x = 0) puts the
+converged GF1 state's change from 25 × 25's dV′/dx error at about 1e-5,
+and from 33 × 33's at about 1e-6: the wall gradients swamp ⟨u⟩ dV/dx by
+three to four orders. On that and the table, `meq.manta` runs 25 × 25 at
+a target of 1e-3 or looser (`BAND_NODES_LOOSE`), and derives the counts
+at a tighter target.
+
+**What this does not cover.** One proxy state and its 1% neighbour; the
+reference for each row is a finer band, not the answer, so a row reads
+the coarser count's error only where the finer one has converged, which
+ψ at 65 has not. MaNTA's harm estimate is theirs, on vacuum geometry.
+The timings move up to twofold with the load.
+
+### M-667
+
+**THE BAND'S NEWTON ON THE LAST SOLVE'S LU: NEWTON-KRYLOV SERVES THE DENSE
+BAND TO 4.4e-10 IN THE CONTENTS AND FACTORS NOTHING. AT 65 × 65 A WARM
+SOLVE'S BAND FALLS FROM THREE LUs (90 TO 117 s) TO 3.1 TO 3.6 s; AT 33 FROM
+1.3 TO 0.25 s, AT 25 FROM 0.3 TO 0.13 s. STARTING FROM THE LAST BAND ALONE
+SAVES NO STEP ON A WARM SOLVE.**
+
+The band at fixed counts on M-666's proxy, `ACCURACY_TARGET = 1e-4`
+(step tolerance 1e-7 of the extent), and on `RunSession`'s mirror at
+65 × 130 and the default target (tolerance 5e-10). Four ways to the same
+discrete band:
+
+- dense: Newton from the rays, one LU of the 2N × 2N collocation Jacobian
+  a step (N = 8450 nodes at 65 × 65, 16,900 unknowns, 2.3 GB);
+- warm start (`MirrorBandWarmStart`): the dense Newton from the last
+  state's band;
+- chord: X ← X − J_last⁻¹ r( X ) on the last band's kept LU
+  (`MEQ_PROBE_CHORD`, a probe);
+- Newton-Krylov (`MirrorBandNewtonKrylov`): each step's J d = −r by GMRES,
+  J v a forward difference of the residual, right-preconditioned by the
+  last band's LU, to 1e-3 of the residual, nothing factored.
+
+Proxy, 65 × 65, per band solve (the probe beside the dense solve, load 14
+to 24; Newton-Krylov served in its own run, load about 11):
+
+| state | dense (or warm start) | chord | Newton-Krylov |
+|---|---|---|---|
+| warm Solve, 1% on | 3 steps, 3 LUs, 108 to 131 s | 3 iterations, 1.0 s, 4e-11 from dense | 3 steps, 5 to 6 GMRES, 2.3 to 2.9 s, 1.5e-12 |
+| continuation stage | 6 steps, 6 LUs, 235 s | 51 iterations, 30 s, 5.6e-7: NOT met | 6 steps, 32 GMRES, 18 s, 5.7e-12 |
+| served, warm Solves 1 to 3 | — | — | 3 to 6 steps, 21 to 35 GMRES, 3.1 to 5.3 s |
+
+The warm start takes as many steps as the rays on a warm Solve (3 and 3:
+its first step is 4.1e-5 of the extent, against 1e-7), and 1 against 3
+only where the last band is the same state's. Served, every band after
+the session's first reuses that first band's LU; warm Solve 1 took 6
+steps and 35 GMRES iterations on it, and 2 and 3 took 3 and 21. The chord contracts by 0.83
+a step on a continuation stage, and its stop on the step reads its error
+six times short. Newton-Krylov's served lines against the dense run's,
+each quantity over its largest, at every Solve:
+
+| counts | contents | L | dV′/dx | band solve, dense | band solve, Newton-Krylov | RSS, dense / NK |
+|---|---|---|---|---|---|---|
+| 25 × 25 | 5.4e-12 | 5.5e-12 | 5.2e-10 | 0.25 to 0.34 s | 0.12 to 0.14 s | 1.70 / 1.70 GB |
+| 33 × 33 | 9.0e-12 | 9.1e-12 | 1.3e-9 | 1.3 to 1.6 s | 0.25 to 0.40 s | 1.81 / 1.82 GB |
+| 65 × 65 | 4.4e-10 | 4.6e-10 | 2.7e-8 | 90 to 117 s | 3.1 to 5.3 s | 3.97 / 3.90 GB |
+
+From ψ_h's contours (the rays' start) on the mirror: the band's residual
+there is 1.45e-5 (rows scaled as the band's), 2.07e-3 of the extent from
+the answer, and the chord on a neighbouring state's LU closes it in three
+iterations (2.1e-3, 2.6e-6, 2.3e-11) to 1e-14 of the dense answer. A
+start from ψ_h with an approximate Jacobian changes the iteration and
+not the answer.
+
+Newton-Krylov's band solve runs on 1.7 busy cores of 8 at 65 × 65: its
+GMRES applies the LU by a serial triangular solve. Its answer keeps the
+preconditioner's factors, another state's, so the band's tangent
+(`solveJacobian()`) is refused on it; the proxy calls none.
+
+**What this does not cover.** The session's first band is dense in every
+mode (there is no last LU); a forward-operator preconditioner, the HDG
+trace solve standing in for the collocation Jacobian, would remove it and
+is estimated, not built: a trace back-solve, about 0.3 s, a GMRES
+iteration, with the arc-length and edge rows outside the forward operator.
+A refactorisation policy (when GMRES's count grows) is not measured: no
+served solve here needed one. Timings move up to twofold with the load,
+and the dense and Newton-Krylov columns at 65 ran at different loads.

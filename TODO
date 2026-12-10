@@ -213,17 +213,18 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   cut elements that no k removes); the shipped mirror's IE-1 and B_throats
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
-  THE BAND'S STOP DOES NOT FOLLOW THE TARGET (MEASUREMENTS.md M-663): on
-  M-661's proxy at Target 1e-4 and at 1e-5 the delivered contents sit
-  2.7e-3 from the 5e-7 run's, all of it the band's ladder stopping at
-  psi 33, sigma 17, whose tails read 6.5e-8 and 2.4e-8: the tail criterion
-  under-reads the delivered contents' error by four to five orders. With
-  the tail at 5e-7's (5e-9) the gap is 2.3e-8; sigma held at 33 leaves
-  5.6e-4, psi's count. A 1e-5 run that delivers 2.7e-3 is red against its
-  own target; so is dV'/dx's 0.25 at the first line, which sigma held
-  at 33 leaves and the tail at 5e-9 closes (psi's count). WHAT IS OPEN:
-  the stopping test (a tail read in the delivered quantities, or a rung
-  chosen from them): the user's decision whether it goes in now.
+  THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
+  M-666). The run's band stops on what its lines deliver
+  ([accuracy] BandDeliveredShare); on M-661's proxy at 1e-4 the stop ends
+  on ψ's cap of 65 unmet, driven by dV'/dx at x = 0, and warns. σ is
+  converged at 33 (33 to 65 moves the contents 1.05e-5); ψ is not: 33 to
+  65 moves them 5.9e-4 and 65 to 129 3.3e-4, about n^-0.85. A coupling
+  at 1e-3 or looser runs 25 x 25 (meq.manta, the user's decision); below
+  that the counts stay derived. WHAT IS OPEN: why ψ converges
+  algebraically (not measured: the contents' change is smooth in x and
+  zero at both ends), and the counts or discretisation in ψ that meet
+  1e-4 (the ψ-elements route, block-banded and linear in cells, is the
+  candidate the band-solve study estimates).
 
 ================================================================================
 Route A's outer label at k = 3
