@@ -20,6 +20,10 @@ THE ARMS, each one thing from its neighbour:
     keyr      offr with [source.extension] Type = "smooth", LabelOrder 1:
               where the extension acts at no label, offr's bits
 
+and on any on-arm two suffixes, each one more thing: -w<w> sets
+[source.extension] MinimumWidth = w (on1-w0.012), and -q<n> its
+QuadratureExtraOrder = n (on1-w0.012-q16), the fixed rule's order above 2k.
+
 Every run is k = 3 at PlasmaSize 0.1, 0.05, 0.025, and a reference k = 4 at
 0.025 of the same arm. No flux surfaces are traced: the field is read on a
 fine (R, Z) grid -- the run's own write-phase sampling of the solved q_h,
@@ -45,10 +49,32 @@ GRID = {"GridRMin": 0.002, "GridRMax": 0.50, "GridZMin": -1.5, "GridZMax": 1.5, 
 ZMAX = 1.0
 HALF = 0.002       # a strip is |Psi_ref - c| < HALF: about 0.5 mm at the midplane
 ARMS = ("off", "fixed", "on1", "on3", "offr", "keyr")
+
+
+def parse_arm(arm):
+    """An arm's base (one of ARMS) and its MinimumWidth and
+    QuadratureExtraOrder suffixes, None where absent."""
+    base, *rest = arm.split("-")
+    if base not in ARMS:
+        raise ValueError(f"no arm {base}: the bases are {ARMS}")
+    width = order = None
+    for part in rest:
+        if part.startswith("w"):
+            width = float(part[1:])
+        elif part.startswith("q"):
+            order = int(part[1:])
+        else:
+            raise ValueError(f"arm {arm}: a suffix is -w<MinimumWidth> or -q<QuadratureExtraOrder>")
+    if (width is not None or order is not None) and not base.startswith("on"):
+        raise ValueError(f"arm {arm}: the suffixes are the extension's keys, on an on-arm")
+    return base, width, order
 RUNGS = (("k3", 3, 0.1), ("k3", 3, 0.05), ("k3", 3, 0.025), ("k4", 4, 0.025))
+# The rule's share is read wherever both arms ran, these too.
+RULE_RUNGS = (("k2", 2, 0.05), ("k2", 2, 0.025))
 
 
 def configure(case, arm, degree, plasma_size, here, width):
+    arm, minimum_width, extra_order = parse_arm(arm)
     path, cfg = mb1.base_config(case)
     base = os.path.dirname(path)
     inputs = meqpaths.runs("mirror-band", "inputs", case)
@@ -68,6 +94,10 @@ def configure(case, arm, degree, plasma_size, here, width):
         cfg["discretisation"]["CutRule"] = False
     if arm.startswith("on"):
         cfg["source"]["extension"] = {"Type": "smooth", "LabelOrder": int(arm[2:]), "Width": width}
+        if minimum_width is not None:
+            cfg["source"]["extension"]["MinimumWidth"] = minimum_width
+        if extra_order is not None:
+            cfg["source"]["extension"]["QuadratureExtraOrder"] = extra_order
     if arm == "keyr":
         cfg["source"]["extension"] = {"Type": "smooth", "LabelOrder": 1, "Width": width}
     if arm.endswith("r"):
@@ -184,12 +214,14 @@ def table(args):
     for case in args.cases:
         print(f"\n## {case}")
         runs = {}
-        for arm in ARMS:
-            for name, k, h in dict.fromkeys(RUNGS + (("ref", args.reference_degree, 0.025),)):
+        arms = list(dict.fromkeys(args.arms + [a for pair in args.against + args.rule for a in pair]))
+        every = RUNGS + (("ref", args.reference_degree, 0.025),) + RULE_RUNGS
+        for arm in arms:
+            for name, k, h in dict.fromkeys(every):
                 r = read_run(meqpaths.runs("smooth-label", case, arm, f"k{k}-h{h:g}", create=False))
                 if r is not None:
                     runs[(arm, k, h)] = r
-        for arm in ARMS:
+        for arm in args.arms:
             ref = runs.get((arm, args.reference_degree, 0.025))
             ladder = [runs.get((arm, 3, h)) for h in (0.1, 0.05, 0.025)]
             if ref is None or any(r is None for r in ladder):
@@ -219,7 +251,15 @@ def table(args):
             mins = [min(m for _, m in particles(r).values()) for r in ladder]
             print(f"least density on the ladder: {mins}")
         # The extension's change to the answer, at the reference rung.
-        for a, b in (("fixed", "off"), ("on1", "fixed"), ("on3", "on1")):
+        for arm, higher in args.rule:
+            for name, k, h in dict.fromkeys(RUNGS + RULE_RUNGS):
+                ra, rb = runs.get((arm, k, h)), runs.get((higher, k, h))
+                if ra is None or rb is None:
+                    continue
+                shares = ", ".join(f"{label} {field_error(ra, rb, mask):.2e}" for label, mask in strips(rb).items()
+                                   if mask.sum() > 0)
+                print(f"the rule's share, {arm} against {higher} at k{k}-h{h:g}: {shares}")
+        for a, b in (("fixed", "off"), ("on1", "fixed"), ("on3", "on1")) + tuple(tuple(p) for p in args.against):
             ra, rb = runs.get((a, args.reference_degree, 0.025)), runs.get((b, args.reference_degree, 0.025))
             if ra is None or rb is None:
                 continue
@@ -236,7 +276,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("run")
     one.add_argument("--case", choices=sorted(mb1.CASES), required=True)
-    one.add_argument("--arm", choices=ARMS, required=True)
+    one.add_argument("--arm", required=True, help="one of ARMS, with an on-arm's -w and -q suffixes")
     one.add_argument("--degree", type=int, required=True)
     one.add_argument("--plasma-size", type=float, required=True)
     one.add_argument("--width", type=float, default=0.1)
@@ -244,6 +284,12 @@ def main():
     one.add_argument("--meq", default=os.path.join(meqpaths.install(), "bin", "meq"))
     tab = sub.add_parser("table")
     tab.add_argument("--cases", nargs="+", default=["gf1-jump", "control"])
+    tab.add_argument("--arms", nargs="+", default=list(ARMS))
+    tab.add_argument("--against", nargs=2, action="append", default=[], metavar=("ARM", "BASE"),
+                     help="also print ARM's change to the answer against BASE's at the reference rung")
+    tab.add_argument("--rule", nargs=2, action="append", default=[], metavar=("ARM", "HIGHER"),
+                     help="also print the rule's share: ARM against HIGHER, the same arm at a higher "
+                          "QuadratureExtraOrder, rung by rung")
     tab.add_argument("--reference-degree", type=int, default=4,
                      help="the reference's k at PlasmaSize 0.025. k = 5 on the cut rule needs 8.7 GB on gf1-jump")
     args = parser.parse_args()

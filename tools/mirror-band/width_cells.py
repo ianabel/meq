@@ -16,6 +16,11 @@ is read from one side), each mesh's elements are cut by the segments
 segment: the elements it enters, and the cells it spans (the sum over those
 elements of the overlap over the element's own chord on the line).
 
+With --outer-cells N ..., the outer label instead: for each N the width w in
+Psi whose segment [R_outer, R(-w)] on the midplane spans N cells of the first
+mesh -- the vacuum's Psi, so the solved ramp's span is about N -- for
+[source.extension] MinimumWidth (SMOOTH-LABEL-EXTENSION-PLAN.md section 2).
+
 Reads the coils from the configuration's [[coils]] (FilamentsR x FilamentsZ
 filaments at the cell midpoints, as Coils.cpp places them) and its labels from
 [boundary.electrode] and [boundary.limiter]. The mesh is gmsh's, through the
@@ -91,6 +96,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", required=True)
     p.add_argument("--fractions", nargs="+", type=float, default=[1 / 3, 1 / 2])
+    p.add_argument("--outer-cells", nargs="+", type=float, default=[],
+                   help="the widths past the outer label spanning these many cells of the first mesh")
     p.add_argument("meshes", nargs="+")
     args = p.parse_args()
     with open(args.config, "rb") as f:
@@ -102,6 +109,19 @@ def main():
     label = lambda r: (psi(fils, r, 0.0) - psi_bnd) / (psi_in - psi_bnd)
     axis = label(0.0)
     print(f"vacuum: Psi_ax,vac = {axis:.6f}, room Psi_ax,vac - 1 = {axis - 1:.6f}")
+    if args.outer_cells:
+        gmsh.initialize()
+        gmsh.option.setNumber("General.Terminal", 0)
+        intervals = chords(args.meshes[0], 1e-9)
+        gmsh.finalize()
+        far = max(hi for _, hi in intervals)
+        for n in args.outer_cells:
+            end = brentq(lambda r: span(intervals, outer["R"], r)[1] - n, outer["R"] + 1e-9, far)
+            w = -label(end)
+            e, c = span(intervals, outer["R"], end)
+            print(f"outer: {n:g} cells of {args.meshes[0]} end at R = {end:.5f} m "
+                  f"({end - outer['R']:.5f} m past the label), w = {w:.6f} in the vacuum's Psi ({e} elements entered)")
+        return
     ends = {}
     for f in args.fractions:
         target = 1 + f * (axis - 1)

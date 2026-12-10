@@ -25,7 +25,8 @@
 // midplane, under h/2 on no rung this test can afford, so the outer label is
 // printed and not asserted: the user's accepted cost (the plan's decision 2).
 // The ratios are read on the fixed rule at 2k + 4, the one the extension
-// runs on until SL-2, and its quadrature across the extension's kinks is of
+// runs on (QuadratureExtraOrder's default; SL-2 is not built), and its
+// quadrature across the extension's kinks is of
 // the discretisation's size on these rungs (M-SL-1): they are the rule's and
 // the discretisation's together. Two ratios do not show the asymptotic rate.
 
@@ -131,7 +132,7 @@ namespace
 	}
 
 	/// The arms: the extension at LabelOrder 1 on the fixed rule, the one it
-	/// runs on until SL-2; without it on the fixed rule, one thing apart; and
+	/// runs on; without it on the fixed rule, one thing apart; and
 	/// without it on the exact cut rule, the box's default.
 	enum class Arm
 	{
@@ -461,7 +462,7 @@ BOOST_AUTO_TEST_CASE( theInnerLabelWithoutTheExtensionOnTheCutRule, *boost::unit
  * order raised from 2k + 4 to 2k + 16 (the triangles' positive rules end at
  * 25) cannot change the continuous problem, so B's change with it, against
  * B's change with h, says how much of the discretisation's error at each
- * strip is the rule's: SL-2's exact rule buys at most that.
+ * strip is the rule's: an exact rule would buy at most that.
  */
 namespace
 {
