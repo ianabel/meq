@@ -1225,7 +1225,10 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 }
 
 /*
- * [output] MirrorBandWarmStart, OFF THE DEFAULT: a state's band started from
+ * [output] MirrorBandWarmStart, OFF THE DEFAULT, against the dense Newton
+ * from the rays, both with MirrorBandNewtonKrylov off (on by default, it
+ * starts from the last state's band too, so the rays' arm would not be the
+ * rays'): a state's band started from
  * the last state's band at the session's frozen counts serves the lines the
  * rays' start serves, to the share of the target the band's delivered stop
  * grants (InverseBandOptions::deliveredShare, 0.1 of [accuracy] Target): in
@@ -1242,8 +1245,11 @@ BOOST_AUTO_TEST_CASE( aBandStartedFromTheLastStatesServesTheRaysLinesInFewerStep
 	std::string const directory = "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n";
 	std::size_t const at = warmText.find( directory );
 	BOOST_TEST_REQUIRE( at != std::string::npos );
-	warmText.replace( at, directory.size(), directory + "MirrorBandWarmStart = true\n" );
-	meq::RunOptions rays = mirrorOptions( text );
+	warmText.replace( at, directory.size(),
+	                  directory + "MirrorBandWarmStart = true\nMirrorBandNewtonKrylov = false\n" );
+	std::string raysText = text;
+	raysText.replace( at, directory.size(), directory + "MirrorBandNewtonKrylov = false\n" );
+	meq::RunOptions rays = mirrorOptions( raysText );
 	meq::RunOptions warm = mirrorOptions( warmText );
 	rays.mirrorDecisions.lines = warm.mirrorDecisions.lines = labels;
 	auto fromRays = solvedMirror( rays );
