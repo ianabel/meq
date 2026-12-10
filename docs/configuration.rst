@@ -956,7 +956,65 @@ inner surface down to :math:`R = 0` and, beyond the throat, the expander.
    runs under ``--device``, the Jacobian has no edge term for a jump, and the
    vacuum-midplane gauge refuses a profile set whose :math:`F` stands at a
    label (:doc:`rotation`). Let the source vanish at the labels to keep the
-   design order.
+   design order, or continue the profiles past them (below).
+
+**Continuing the profiles past the labels: ``[source.extension]``.** A
+rotating box's option, off by default. Where :math:`F` would jump at a label
+it continues the profiles past it to zero, so :math:`F` is continuous there
+and vanishes smoothly at the extension's end; the labels, and the profiles on
+:math:`0 \le \Psi \le 1`, are unchanged. It is a modelling choice, not a
+numerical one: :doc:`rotation` (*Continuing the profiles past the labels*)
+says what it changes.
+
+.. code-block:: toml
+
+   [source.extension]
+   Type = "smooth"        # "none", the default, is today's box
+   LabelOrder = 1         # match value and slope at the label (1 to 3)
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 12 68
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Type``
+     - ``"none"``
+     - ``"smooth"`` turns it on. Beside a box support only.
+   * - ``JumpThreshold``
+     - ``[accuracy] Target``
+     - It acts at a label where :math:`\max |F|/R` there exceeds this times
+       its peak, per profile where its slope (temperatures, ``Omega``) or its
+       value (densities) exceeds this times its own scale. Where it acts at
+       neither label the run is the one without the key, bit for bit, and the
+       run prints what it decided at each label.
+   * - ``LabelOrder``
+     - 1
+     - :math:`\ell`: the profile's Taylor continuation at the label to this
+       order, 1 to 3, so the label is :math:`C^\ell`.
+   * - ``ZeroOrder``
+     - 4
+     - :math:`m`: a density reaches zero at this order, 2 to 5.
+   * - ``Width``
+     - 0.1
+     - In :math:`\Psi`: where a density flat at a label it acts at ends. A
+       falling density ends where its own slope says.
+   * - ``Blend``
+     - 0.5
+     - The fraction of the label's height the rounding to zero acts over,
+       in :math:`(0, 1]`.
+   * - ``TemperatureFloor``
+     - 0.5
+     - A temperature falls to this fraction of its label value and holds, in
+       :math:`(0, 1)`.
+
+Where it acts, ``[discretisation] CutRule = false`` is required, and under
+``Gauge = "midplane"`` or ``"vacuum-midplane"`` an inner extension reaching
+past the axis's :math:`\Psi` is refused, naming the ``Width`` that fits;
+under the fixed radius the run warns and records it in the ``.nc``
+(``plasma_support_past_axis``). Refused under ``--device`` and for a table
+handed in by a front end.
 
 **The cutoff is a modelling approximation.** ``AxialEdge`` is prescribed, and
 where current still flows at the throat it is a jump in :math:`F`. Every mirror

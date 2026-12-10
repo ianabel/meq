@@ -2313,8 +2313,13 @@ BOOST_AUTO_TEST_CASE( theFixedCurveIsTheMidplaneAlgebraOnATableNobodyReplaces )
 	BOOST_CHECK_THROW( meq::RotatingSource( hydrogenicSpecies(), rotationProfile(), ggPrimeProfile(), 1.0,
 		meq::vacuumPermeability, meq::RotatingSource::Closure::Automatic,
 		meq::RotatingSource::Gauge::FixedCurve ), std::invalid_argument );
-	// The fixed radius has no curve to check on.
-	BOOST_CHECK_THROW( makeSource().labelCheck( crossingProfile() ), std::logic_error );
+	// The fixed radius reads F pointwise: the curve gives the radii alone,
+	// so its peak is sourceAlong()'s on the same samples.
+	{
+		meq::RotatingSource::LabelCheck const fixed = makeSource().labelCheck( crossingProfile() );
+		BOOST_TEST( fixed.peak == makeSource().sourceAlong( crossingProfile(), {}, 256 ).peak );
+		BOOST_TEST( fixed.worst == std::max( fixed.worstAt[ 0 ], fixed.worstAt[ 1 ] ) );
+	}
 }
 
 /*

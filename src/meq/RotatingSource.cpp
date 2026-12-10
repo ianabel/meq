@@ -1169,8 +1169,6 @@ namespace meq
 
 	RotatingSource::LabelCheck RotatingSource::labelCheck( std::shared_ptr<Profile const> curve ) const
 	{
-		if ( gaugeChoice == Gauge::FixedRadius )
-			throw std::logic_error( "meq::RotatingSource::labelCheck: this source is in Gauge::FixedRadius, which has no curve to measure on" );
 		if ( !curve )
 			throw std::invalid_argument( "meq::RotatingSource::labelCheck: the curve must not be null" );
 
@@ -1191,7 +1189,8 @@ namespace meq
 		 * densities fall to 1e-6 there.
 		 */
 		RotatingSource probe( *this );
-		probe.midplaneTable = std::move( curve );
+		if ( gaugeChoice != Gauge::FixedRadius )
+			probe.midplaneTable = curve;
 
 		int const along = 256;
 		int const across = 128;
@@ -1199,7 +1198,7 @@ namespace meq
 		for ( int i = 0; i <= along; ++i )
 		{
 			double const x = static_cast<double>( i )/along;
-			double const radius = ( *probe.midplaneTable )( x );
+			double const radius = ( *curve )( x );
 			if ( !( radius > 0.0 ) )
 				continue;
 			out.peak = std::max( out.peak, std::fabs( probe.f( radius, 0.0, x ) )/radius );
@@ -1207,8 +1206,10 @@ namespace meq
 		for ( double label : { 0.0, 1.0 } )
 			for ( int k = 1; k <= across; ++k )
 			{
-				double const radius = ( *probe.midplaneTable )( label )*static_cast<double>( k )/across;
+				double const radius = ( *curve )( label )*static_cast<double>( k )/across;
 				double const value = std::fabs( probe.f( radius, 0.0, label ) )/radius;
+				double &atLabel = out.worstAt[ label == 0.0 ? 0 : 1 ];
+				atLabel = std::max( atLabel, value );
 				if ( value > out.worst )
 				{
 					out.worst = value;

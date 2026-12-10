@@ -1004,7 +1004,7 @@ namespace meq
 		{
 			Table extension( source, "extension", configFile, false );
 			extension.rejectUnknownKeys( { "Type", "ZeroOrder", "LabelOrder", "Blend", "Width",
-			                               "TemperatureFloor" } );
+			                               "TemperatureFloor", "JumpThreshold" } );
 			if ( !extension.isPresent() )
 				return;
 			std::string const type = extension.getStringOr( "Type", "none" );
@@ -1033,6 +1033,13 @@ namespace meq
 			if ( !( out.temperatureFloor > 0.0 && out.temperatureFloor < 1.0 ) )
 				extension.fail( "TemperatureFloor", "must be in ( 0, 1 ): a temperature falls to this fraction "
 				                "of its label value" );
+			if ( extension.has( "JumpThreshold" ) )
+			{
+				out.jumpThreshold = extension.getFloat( "JumpThreshold" );
+				if ( !( *out.jumpThreshold > 0.0 && *out.jumpThreshold < 1.0 ) )
+					extension.fail( "JumpThreshold", "must be in ( 0, 1 ): F at a label, relative to its peak, "
+					                "above which the extension acts there" );
+			}
 		}
 
 		/*
@@ -2401,11 +2408,6 @@ namespace meq
 			 * driver with no sweeps (CE-5), and is refused until then.
 			 */
 			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
-			if ( discretisationOptions.cutRule && sourceOptions.labelExtension.smooth )
-				discretisation.fail( "CutRule", "is the exact cut rule at the labels, and with [source.extension] "
-				                     "Type = \"smooth\" F is continuous there and vanishes at the extension's "
-				                     "zeros instead, which the cut rule does not cut at yet "
-				                     "(SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Set CutRule = false" );
 			if ( discretisationOptions.cutRule && !box )
 				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
@@ -3542,6 +3544,22 @@ namespace meq
 					               "derived from Target" );
 				accuracyOptions.*( entry.member ) = value;
 			}
+		}
+
+		// [source.extension]'s threshold follows the target, and its curve
+		// runs between the two label points (SMOOTH-LABEL-EXTENSION-PLAN.md,
+		// section 3, Where it acts).
+		if ( sourceOptions.labelExtension.smooth )
+		{
+			LabelExtensionConfig &e = sourceOptions.labelExtension;
+			if ( !e.jumpThreshold )
+				e.jumpThreshold = accuracyOptions.target;
+			if ( !( boundaryOptions.limiter.given && boundaryOptions.limiter.surfaceAttribute <= 0 ) )
+				throw ConfigError( sourceName, "source.extension", "tests F's jump at the outer label on the "
+				                   "line from [boundary.limiter] R, Z to [boundary.electrode] R, Z, and needs the "
+				                   "limiter as a point" );
+			e.outerRadius = boundaryOptions.limiter.radius;
+			e.innerRadius = sourceOptions.axisPoint.radius;
 		}
 	}
 

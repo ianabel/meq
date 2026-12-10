@@ -16,6 +16,9 @@ THE ARMS, each one thing from its neighbour:
     on1       fixed, with [source.extension] Type = "smooth", LabelOrder 1
               (the user's: value and slope)
     on3       on1 with LabelOrder 3
+    offr      off, PARDISO in its reproducible mode at 8 threads
+    keyr      offr with [source.extension] Type = "smooth", LabelOrder 1:
+              where the extension acts at no label, offr's bits
 
 Every run is k = 3 at PlasmaSize 0.1, 0.05, 0.025, and a reference k = 4 at
 0.025 of the same arm. No flux surfaces are traced: the field is read on a
@@ -41,7 +44,7 @@ import mb1  # noqa: E402
 GRID = {"GridRMin": 0.002, "GridRMax": 0.50, "GridZMin": -1.5, "GridZMax": 1.5, "GridNR": 997, "GridNZ": 61}
 ZMAX = 1.0
 HALF = 0.002       # a strip is |Psi_ref - c| < HALF: about 0.5 mm at the midplane
-ARMS = ("off", "fixed", "on1", "on3")
+ARMS = ("off", "fixed", "on1", "on3", "offr", "keyr")
 RUNGS = (("k3", 3, 0.1), ("k3", 3, 0.05), ("k3", 3, 0.025), ("k4", 4, 0.025))
 
 
@@ -61,10 +64,14 @@ def configure(case, arm, degree, plasma_size, here, width):
     cfg["mesh"]["File"] = "mesh.msh"
     cfg["mesh"]["generate"]["PlasmaSize"] = plasma_size
     cfg["discretisation"]["PolynomialDegree"] = degree
-    if arm != "off":
+    if arm in ("fixed", "on1", "on3"):
         cfg["discretisation"]["CutRule"] = False
     if arm.startswith("on"):
         cfg["source"]["extension"] = {"Type": "smooth", "LabelOrder": int(arm[2:]), "Width": width}
+    if arm == "keyr":
+        cfg["source"]["extension"] = {"Type": "smooth", "LabelOrder": 1, "Width": width}
+    if arm.endswith("r"):
+        cfg.setdefault("solver", {})["TraceSolverReproducible"] = 8
     out = cfg.setdefault("output", {})
     out["Directory"] = "."
     out["Prefix"] = "run"
@@ -178,7 +185,7 @@ def table(args):
         print(f"\n## {case}")
         runs = {}
         for arm in ARMS:
-            for name, k, h in RUNGS + (("ref", args.reference_degree, 0.025),):
+            for name, k, h in dict.fromkeys(RUNGS + (("ref", args.reference_degree, 0.025),)):
                 r = read_run(meqpaths.runs("smooth-label", case, arm, f"k{k}-h{h:g}", create=False))
                 if r is not None:
                     runs[(arm, k, h)] = r
@@ -186,8 +193,8 @@ def table(args):
             ref = runs.get((arm, args.reference_degree, 0.025))
             ladder = [runs.get((arm, 3, h)) for h in (0.1, 0.05, 0.025)]
             if ref is None or any(r is None for r in ladder):
-                missing = [f"k{k}-h{h:g}" for _, k, h in RUNGS + (("ref", args.reference_degree, 0.025),)
-                           if (arm, k, h) not in runs]
+                missing = sorted({f"k{k}-h{h:g}" for _, k, h in RUNGS + (("ref", args.reference_degree, 0.025),)
+                                  if (arm, k, h) not in runs})
                 print(f"\n### {arm}: incomplete, missing {missing}")
                 continue
             print(f"\n### {arm} (Newton {[r['newton'] for r in ladder]} + ref {ref['newton']}; "
@@ -238,7 +245,7 @@ def main():
     tab = sub.add_parser("table")
     tab.add_argument("--cases", nargs="+", default=["gf1-jump", "control"])
     tab.add_argument("--reference-degree", type=int, default=4,
-                     help="the reference's k at PlasmaSize 0.025 (a k = 5 one is run by hand: run --degree 5)")
+                     help="the reference's k at PlasmaSize 0.025. k = 5 on the cut rule needs 8.7 GB on gf1-jump")
     args = parser.parse_args()
     if args.command == "run":
         sys.exit(run_one(args))

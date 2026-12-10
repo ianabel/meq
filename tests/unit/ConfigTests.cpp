@@ -5093,13 +5093,25 @@ BOOST_AUTO_TEST_CASE( the_smooth_label_extension_is_read_and_refused_where_it_ca
 	BOOST_TEST( read.width == 0.2 );
 	BOOST_TEST( read.blend == 0.5 );
 	BOOST_TEST( read.temperatureFloor == 0.5 );
+	// JumpThreshold follows [accuracy] Target unless given; the curve's two
+	// radii are the label points'.
+	BOOST_TEST( read.jumpThreshold.value_or( 0.0 ) == meq::defaultAccuracyTarget );
+	BOOST_TEST( read.outerRadius == 0.35 );
+	BOOST_TEST( read.innerRadius == 0.1 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-4 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + "JumpThreshold = 1e-3\n" + box
+	                                   + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-3 );
 	BOOST_TEST( !parse( fixedRule( rotatingSource( boxScalars, "\n[source.extension]\nType = \"none\"\n" + box ) ) )
 	                 .getSource().labelExtension.smooth );
 
-	BOOST_TEST( refusedKey( rotatingSource( boxScalars, extension + box ) ) == "discretisation.CutRule" );
+	// The cut rule is refused where the extension ACTS, which the run
+	// decides from F at the labels (Run.cpp): parsing accepts it.
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box ) ).getDiscretisation().cutRule );
 	BOOST_TEST( refusedKey( fixedRule( rotatingSource( oneSided, extension ) ) ) == "source.extension" );
 	for ( char const * bad : { "ZeroOrder = 6", "ZeroOrder = 1", "LabelOrder = 4", "Blend = 0", "Blend = 1.5",
-	                           "Width = -1", "TemperatureFloor = 1" } )
+	                           "Width = -1", "TemperatureFloor = 1", "JumpThreshold = 0" } )
 	{
 		std::string const key = refusedKey( fixedRule( rotatingSource( boxScalars,
 			"\n[source.extension]\nType = \"smooth\"\n" + std::string( bad ) + "\n" + box ) ) );

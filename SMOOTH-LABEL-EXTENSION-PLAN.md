@@ -9,9 +9,24 @@ don't have the negative issue, and we don't have to work out where the zero
 crossing is a priori; this will be steep, but steep and smooth beats the jump
 it seems."
 
-**A design and a measuring prototype, behind a key and off by default.**
-Nothing here is wired into the MaNTA coupling, and nothing changes a default;
-the user decides both on SL-0's measurement (below).
+**AN OPTION, OFF BY DEFAULT, THAT ACTS ONLY WHERE F JUMPS.** The user's
+decisions on SL-0's measurement (2026-12-09):
+
+1. `[source.extension] Type = "smooth"` stays an option and off by default,
+   in `meq` and in `meq.manta`. With it on, it acts at a label only where F
+   would jump there, decided per label and per profile (§3, *Where it
+   acts*); a label where F is continuous keeps today's path, so the shipped
+   mirror runs bit for bit as with the key off.
+2. The ramp's width stays the profile's own (slope-derived, §2). The
+   physical boundary layer is narrow anyway; the outer label of a steep
+   profile is not resolved without grading, and that is accepted.
+3. Where the inner extension would end past the axis, §3, *Where the inner
+   extension ends*, says why and what the run does.
+4. The plasma the extension puts beyond the labels, and the shift it makes
+   inside, are a modelling choice, recorded in `docs/rotation.rst` as one;
+   the plain jump stays available with the key off.
+
+The stages SL-1 to SL-3 follow; no default changes (SL-4 is not taken).
 
 ## Why
 
@@ -108,14 +123,15 @@ with `s₀` the first root of `A − f` on `s > 0`.
   `s₀ ≈ v_L/|v_L′|` at `ℓ = 1`, where the linear extrapolant meets zero, moved
   by the backstop by `O((s₀/w)⁴)` of itself. Nothing places it a priori.
 * **The backstop, `w`, `[source.extension] Width`, default 0.1 of the band.**
-  A profile flat or rising at its label (the shipped mirror's, at both
-  labels: `n′ = 0` there) has no zero in its Taylor continuation. The
-  quartic term guarantees one: a flat profile ends at exactly `s₀ = w`, and a
-  falling one where its slope says, within `(s₀/w)⁴`. It is a MODEL width —
-  where a flat profile is taken to end, which nothing in the transport
-  code's state determines — so its default is **the user's decision**, and
-  the key is required to stay configurable. Quartic and not `(s/w)^{ℓ+1}`, so
-  the label's derivatives to the third are untouched at every `ℓ`.
+  A density flat or rising at a label where F jumps (a flat density beside a
+  sloped temperature, or under the midplane gauge with `ω ≠ 0`, §3) has no
+  zero in its Taylor continuation. The quartic term guarantees one: a flat
+  profile ends at exactly `s₀ = w`, and a falling one where its slope says,
+  within `(s₀/w)⁴`. It is a MODEL width — where a flat profile is taken to
+  end, which nothing in the transport code's state determines — and stays
+  configurable; the width of a falling profile's ramp is its slope's, by the
+  user's decision. Quartic and not `(s/w)^{ℓ+1}`, so the label's derivatives
+  to the third are untouched at every `ℓ`.
 * **`β`, `[source.extension] Blend`, default ½**: the fraction of the
   label's height over which `C` rounds the argument off, `δ = β(v_L − f)`.
   Derived from the label's value, so the extension scales with the profile
@@ -136,12 +152,91 @@ turns back up past its first root is never read.
 |---|---|---|---|
 | each ion's `n̂_s` (or `Density`, incl. a `Neutralising` ion's quasineutral density) | `E`, its own label data | 0 | the profile goes to zero |
 | the electrons' `n̂_e` | `−(1/Z_e) Σ_ions Z_i E_i`, quasineutrality's | — | positive since every `E_i` is; `C^ℓ` at the label since the label data already satisfy quasineutrality; **route A's own rule** (`MANTA-EQUILIBRIUM-PLAN.md` §8.5.1: `n̂_e = −(1/Z_e) Σ Z_i n̂_i`) |
-| each `T_s` | `E` with a floor | `θ T_L`, `[source.extension] TemperatureFloor` `θ`, default ½ | a temperature must stay positive where a density is not zero (the closure refuses otherwise); it falls to `θ T_L` and holds |
-| `ω` | `A(s)` with no backstop and no blend | — | any sign; read only inside the support, `s < max s₀`, so bounded |
+| each `T_s` | `E` with a floor, where sloped at the label; else its table | `θ T_L`, `[source.extension] TemperatureFloor` `θ`, default ½ | a temperature must stay positive where a density is not zero (the closure refuses otherwise); it falls to `θ T_L` and holds |
+| `ω` | `A(s)` with no backstop and no blend, where sloped; else its table | — | any sign; read only inside the support, `s < max s₀`, so bounded |
 | `g g′` | refused unless zero | — | a box mirror's is zero; a table would need its own decision |
 | `φ` | quasineutrality's root at every point, unchanged | — | where every density is zero at once the closure already reads no potential (`leadingCoefficients()`) |
 
 More than one negative species is refused (the electrons' rule names one).
+
+### Where it acts
+
+**At a label, the extension acts where F jumps there**, read before the solve
+off the unextended source (`RotatingSource::labelCheck()`): `max |F|/R` over
+`R ∈ (0, R(label)]` at that label, against `|F|/R`'s peak along the straight
+curve from the limiter's point (`Ψ = 0`) to the electrode's (`Ψ = 1`), above
+**`[source.extension] JumpThreshold`, derived as `[accuracy] Target`** (5e-7)
+unless given. F is the test and not the tables' slopes: `F = μ₀R²∂p/∂ψ|_R`
+carries each density's `e^{A_s}`, and under the midplane gauge a set of
+tables all flat at a label still has `∂n_s/∂ψ|_R ∋ −n_s m_s ω² R_0 R_0′/T_s`
+wherever `ω ≠ 0` (the `φ′` terms cancel by quasineutrality,
+`RotatingSource.hpp`, *What F is*). Under the fixed radius F is pointwise
+and the curve gives only the radii; under the midplane gauge `R_0′` at a
+label is the answer's, and the line's stands in for it in a test against a
+threshold. The run prints each label's relative F and what it decided.
+
+At a label where it acts, per profile, each at the same threshold:
+
+* **an ion's density is extended to its zero**, flat or not, unless it is
+  zero at the label (its value below the threshold times its peak, where
+  nothing falls). A flat density left as its table would stay non-zero to
+  the support's end, and any temperature still ramping there would put F's
+  jump at the support's end instead;
+* **a temperature and `ω` are extended only where sloped** (`|v′|` above the
+  threshold times their largest `|v|` on `[0, 1]`); a flat one is its table
+  as it stands, today's path, read past its end (the run's "reads a profile
+  table past its ends" warning names it);
+* **the electrons** are quasineutrality's past a label where an ion is
+  extended, and their table elsewhere.
+
+Where it acts at neither label nothing is wrapped, the support stays
+`(0, 1]`, the gauge's knots and the cut rule are today's, and the run is
+today's bit for bit. Measured: on the shipped mirror (fixed radius
+`R_ref = 0.213`, every table flat at both labels) F is exactly 0 at both
+labels, and `ψ`'s coefficients, `ψ*`'s, `ψ`, `B_R` and `B_Z` with the key on
+equal the key-off run's to the bit at `k = 3`, PlasmaSize 0.1, 0.05 and
+0.025 (PARDISO reproducible at 8 threads); on `gf1-jump` (every table sloped
+at both labels) the run is the one measured before the test existed, to the
+bit, at every rung. **The shipped mirror in the midplane gauge is not
+exempt**: there F at the outer label is 1.8e-3 of its peak on the line
+(1.1e-3 on the solved answer) and at the inner 1.5e-4, through `ω`'s term
+above, so the extension acts and its flat densities end at `Width`.
+
+### Where the inner extension ends
+
+`ψ = 0` on `R = 0`, so the largest `Ψ` anywhere is the axis's,
+`Ψ_ax = ψ_bnd/(ψ_bnd − ψ_inner)`, the same at every `z`: past the inner
+label there is `Ψ_ax − 1 = ψ_inner/(ψ_bnd − ψ_inner)` of room, the flux the
+electrode's shadow holds over the flux between the labels. For a uniform
+vacuum field that is `R_e²/(R_l² − R_e²)`, 0.089 for the shipped labels at
+0.1 and 0.35 m. Measured: the shipped mirror's starting state and answer
+1.093; `gf1-jump`'s start 1.093 and answer 1.072 (its plasma's diamagnetism
+shrinks the room).
+
+* **The shipped mirror's case was the flat one**: forced on, its flat
+  densities end at `Ψ₀ = 1 + w = 1.1`, past 1.093. With the extension acting
+  only where F jumps it is not extended at all in its own fixed-radius
+  gauge.
+* **`gf1-jump`'s inner zero** is at `Ψ₀ = 1.057`, `R = 0.045 m` at the
+  midplane, 45 mm from the axis and 0.015 of the span short of its `Ψ_ax`.
+* **A jumping profile can reach past it.** At `ℓ = 1` a density falling
+  inward ends by `w` and at its slope's linear width `v_L/|v_L′|` if sooner,
+  so it reaches the axis once both exceed the room; a density rising inward
+  can end past `w`. So past-the-axis is reachable with the default `Width`
+  0.1 against rooms near 0.07 to 0.09.
+* **What the run does.** Under a crossing gauge (midplane, vacuum-midplane)
+  the midplane crossing `R_0(Ψ)` exists only below `Ψ_ax`, and the gauge's
+  knots past it have no crossing: the solve cannot start (measured: the
+  midplane-gauged shipped mirror at `Width` 0.1 stops in its first residual).
+  **Refused by name** on the starting state's `Ψ_ax`, naming the `Width`
+  that fits; at `Width` 0.05 the same case converges in 3 Newton steps.
+  Since the answer's room can be smaller than the start's (`gf1-jump`), a
+  solve that then fails says so beside its Newton report. Under the fixed
+  radius the solve is well posed, the densities reach `R = 0` non-zero, and
+  the write phase warns by name and records `plasma_support_past_axis`,
+  `plasma_support_axis_psi_n` and `plasma_support_axis_density` in the
+  `.nc`. Clipping the support at the axis is not a remedy: no point lies
+  past `Ψ_ax`, so it would change nothing.
 
 **The support** becomes `x_lo < Ψ ≤ x_hi` with `x_lo = −max_s s₀^in`, `x_hi
 = 1 + max_s s₀^out` over the ions' densities: the outermost zero. F vanishes
@@ -176,9 +271,11 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
   instead, where F vanishes to order `m − 1`. Neither cut is needed for the
   Jacobian (no jump), only for quadrature: a fixed rule on an element a
   `C^r` kink crosses errs at `O(h^{r+1})` of the element's integrand.
-  **The prototype runs the fixed rule** (`CutRule = false`) and refuses the
-  cut rule with the extension on. SL-2 restores exact integration by cutting
-  at the labels as breakpoints of a two-sided integrand and at the zeros.
+  **Where the extension acts the run requires the fixed rule**
+  (`CutRule = false`), refused by name at setup (`Run`); where it acts at
+  neither label the cut rule runs as today. SL-2 restores exact integration
+  by cutting at the labels as breakpoints of a two-sided integrand and at
+  the zeros.
 * **The support's ends** move from the labels to the zeros.
 * **The label definitions**: unchanged (above).
 * **The band**: still `[0, 1]`; its edge lines are now smooth level lines.
@@ -187,8 +284,9 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
   `O(h^{min(k+1, ℓ+1)})`, at the zeros `O(h^{min(k+1, m)})`, both once the
   mesh resolves the extension (§5).
 * **The label warning** (`Run`: "F at the outer label is … of its peak …
-  order 1.5") reports a jump the extension removes; with the extension on
-  the run prints the extension's reach instead.
+  order 1.5") reports a jump the extension removes; where the extension acts
+  the run prints the extension's reach instead, and where it acts nowhere
+  the warning is today's.
 * **MB-0's "no read outside the band"** (`BandSplineProfile::outsideReads()`)
   changes meaning: the extension reads the table at its ends only, never
   beyond, so the counter stays zero; a test asserts it at SL-3.
@@ -204,20 +302,21 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
   element on every rung**, and to the mesh it is a smeared jump. The rates
   above are asymptotic; they apply once `h` is a fraction of `s₀`, and SL-0
   measures where the coarse rungs stand. The width is the profile's own
-  (`C¹` matching fixes it at `v_L/|v_L′|`); it can be widened only by
-  breaking the match, which is a decision for the user. Near the throats the
-  flux surfaces close in and the extension narrows with them.
+  (`C¹` matching fixes it at `v_L/|v_L′|`), and stays so (the user: the
+  physical boundary layer is narrow anyway); an unresolved outer label
+  without grading is accepted. Near the throats the flux surfaces close in
+  and the extension narrows with them.
 * **Newton**: F's slope in the extension is the profile's own steepness;
   `dF/dψ` carries `C′` and `C″` of a steep argument. No edge term is missing
   anywhere, so the Jacobian is exact. SL-0 reports the steps.
 * **`requirePositiveDensities()`** (route A) checks the band's own basis on
   `[0, 1]` and is unaffected; the extension cannot be negative.
-* **The answer changes, by design.** The extension carries current where
-  today F is zero: on the shipped mirror, whose profiles are flat at
-  `1e18 m⁻³` (3.6% of the peak) at both labels, it carries the whole edge
-  pressure drop that the jump model leaves with no current; on GF1 the
-  current between the labels and the zeros. The equilibrium with and
-  without it are different problems; SL-0 states by how much.
+* **The answer changes, by design, and the user accepts it as a modelling
+  choice.** The extension carries current where today F is zero, between
+  the labels and the zeros: on `gf1-jump` about 2% of the particles sit
+  beyond the labels and `ψ` inside moves by 1.4e-3 of the span
+  (→ **[M-SL-0](MEASUREMENTS.md#m-sl-0)**). The plain jump stays available
+  with the key off; `docs/rotation.rst` states the trade-off.
 * **The tokamak path**: unchanged; refused by name beside it.
 * **The device path**: the rotating source has no device form
   (`SourceView.hpp`); the extension is refused under a Device until it does.
@@ -226,42 +325,43 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
 
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
-| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; the fixed rule only; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]`; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral. **The measurement** (below) | **built and measured** (M-660), branch `feature/smooth-label-extension` |
-| SL-1 | the rate at the labels as a test | a convergence case on `gf1-jump` whose `q_h` at the label lines converges at `min(k+1, ℓ+1)` once `h < s₀/2`, against M-636's `O(h)` with the extension off (red on `main`) | planned, on SL-0's evidence |
+| SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-SL-0), branch `feature/smooth-label-extension` |
+| SL-1 | the rate at the labels as a test | a convergence case on `gf1-jump` at `k = 3`, PlasmaSize 0.05, 0.025, 0.0125, read on the reference-free successive differences of `B` in the inner label's strip: at least 3 a halving with the extension at `ℓ = 1` (design 4, `min(k+1, ℓ+1)` with `h < s₀/2 ≈ 27 mm` there), where M-636 reads about 2 with it off (red on `main`, which has no key). The outer label's extension, 6.5 mm, is under `h/2` on every rung the test can afford and is not asserted (decision 2) | planned |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros | `ψ_h` at `min(k+1, ℓ+1.5, m+0.5)` in `L²` on the cut rule; the fixed and cut rules within the discretisation error of each other | planned |
-| SL-3 | route A: the extension's columns in the content rows; the session; `linearise()` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | planned; needs the user's go-ahead on the coupling |
-| SL-4 | defaults and docs | the user's decision on `ℓ`, `m`, `w`, `β`, `θ` and whether it becomes a box's default | — |
+| SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | planned; the user's go-ahead given |
+| SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |
 
 ### SL-0's measurement
 
 `tools/mirror-band/sl0.py` (one thing changed per comparison) runs
 `gf1-jump` and the shipped mirror (`control`) at `k = 3`, PlasmaSize 0.1,
-0.05 and 0.025, each against a `k = 5` (or `k = 4`, `table
---reference-degree 4`), PlasmaSize 0.025 reference of the same problem,
-and reads `B` on a fine `(R, Z)` grid in strips of the reference's `Ψ` at
-the labels, at 0.01 and 0.99, inside, and at the zeros, with the particle
-fraction beyond the labels and the least density.
-→ **[M-660](MEASUREMENTS.md#m-660)**.
+0.05 and 0.025, each against a reference of the same problem at PlasmaSize
+0.025, and reads `B` on a fine `(R, Z)` grid in strips of the reference's
+`Ψ` at the labels, at 0.01 and 0.99, inside, and at the zeros, with the
+particle fraction beyond the labels and the least density. **The reference
+is `k = 4`** (`table --reference-degree 4`, the default): the cut rule's
+`k = 5` reference on `gf1-jump` needs 8.7 GB, over the budget. A `k = 4`
+reference bounds the finest rung's error only to its own, so that rung's
+rate against it is a lower bound where the two errors are alike; the
+successive differences, which need no reference, carry the rates.
+→ **[M-SL-0](MEASUREMENTS.md#m-sl-0)** (an anchor numbered at merge: M-660
+is `main`'s).
 
-What it shows, and what it leaves open for the user's decision:
+What it shows:
 
 * **The extension's width is set by the profile, not by the mesh.** On
   `gf1-jump` the outer extension is 6.5 mm at the midplane and an element
   of the coarse rungs 25 to 100 mm, so the outer label is pre-asymptotic on
   every rung and reads as the cut rule does; the inner one (55 mm) reads 2
-  to 6 times below it. SL-1's rate needs `h < s₀/2` there, about 3 mm at
-  the outer label: the grading the extension was meant to avoid, or
-  label-line accuracy from MEQ adapting inside a MaNTA session
-  (`MIRROR-BAND-PLAN.md`, the item after MB-0).
-* **Beside profiles already flat at the labels it is a regression**: the
-  shipped mirror's labels lose a factor 46 to 150 (§5's steepness risk,
-  measured). A key that is on for a jumping profile only is one answer;
-  `Width` scaled to the mesh is another.
-* **Where the inner zero lies past the axis's `Ψ`**, the extended density
-  reaches `R = 0` non-zero (the shipped mirror): the electrode's shadow
-  fills with plasma.
+  to 6 times below it. The outer label's rate needs `h < s₀/2`, about 3 mm:
+  grading, or label-line accuracy from MEQ adapting inside a MaNTA session
+  (`MIRROR-BAND-PLAN.md`, the item after MB-0). Accepted (decision 2).
+* **Applied where F is continuous, it costs the labels** 150 to 210 times
+  on the shipped mirror. With the extension acting only
+  where F jumps the shipped mirror is not extended and runs bit for bit as
+  without the key (§3, *Where it acts*).
 * **The added plasma moves the answer** by 1.4e-3 of the span inside on
-  `gf1-jump`: a change of the model the user chooses, not an error.
+  `gf1-jump`: accepted as a modelling choice (decision 4).
 
 ## How this differs from what came before
 

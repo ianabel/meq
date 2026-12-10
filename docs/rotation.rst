@@ -675,6 +675,41 @@ its magnetic axis is switched off under it, as a stated branch.
 :ref:`configuration-mirror-support` has the keys and what is refused beside
 them.
 
+Continuing the profiles past the labels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A transport code hands over profiles that end at the labels with a value and
+a slope, and then :math:`F` jumps there. :math:`\psi` is only :math:`C^1`
+across a label, and the gradient converges at :math:`O(h)` in the elements
+the label cuts whatever the degree. ``[source.extension] Type = "smooth"``
+(:ref:`configuration-mirror-support`) removes the jump by continuing each
+profile past the label: each ion's density by its Taylor continuation rounded
+to zero at a chosen order, the electrons by quasineutrality, a sloped
+temperature down to a floor, a sloped :math:`\omega` by its Taylor
+continuation. The support then ends at the densities' zeros, where :math:`F`
+vanishes smoothly. It acts only at a label where :math:`F` jumps; a profile
+set whose :math:`F` is continuous at its labels is solved as without it.
+
+**It is a choice of model, and it changes the answer.** The plasma no longer
+stops at the labels: the extension puts particles and current between each
+label and its zero, a few per cent of the particles on a steep edge, and
+:math:`\psi` inside moves with them, by more than the discretisation error.
+The profiles on :math:`[0, 1]` and the labels are unchanged; what lies beyond
+them is the extension's, not the transport code's. With the key off the
+profiles stop at the labels and :math:`F` jumps there, which is the other
+model, and the one to choose when nothing may lie beyond the labels.
+
+**And the mesh must resolve it to gain the order.** The ramp's width is the
+profile's own, its value over its slope at the label, and on a steep edge it
+is a few millimetres: narrower than the elements of a uniform mesh, which then
+reads it as the jump it replaced. Where the mesh does resolve it the labels
+converge at the extension's order, :math:`O(h^{\min(k+1, \ell+1)})` in the
+field. Past the inner label there is only the electrode's shadow, up to the
+axis's :math:`\Psi = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
+\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`); an extension
+reaching past it is refused under the midplane gauges and warned of under
+the fixed radius. Measure both models on your own case.
+
 Under ``Gauge = "midplane"`` or ``"vacuum-midplane"`` (:ref:`rotation-gauge`)
 the densities are stated at a midplane crossing — the solved surface's or the
 vacuum's — rather than at one radius, which is what keeps a high-Mach,

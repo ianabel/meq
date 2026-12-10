@@ -83,8 +83,14 @@ namespace meq
 			/// @throws std::invalid_argument for a null profile, an option
 			///         out of range, or a Density or Temperature whose value
 			///         at a label is not above its floor.
+			///
+			/// @param active  which labels it extends past, [ 0 ] x = 0 and
+			///                [ 1 ] x = 1. Past an inactive label it IS the
+			///                wrapped profile, as on [ 0, 1 ] (SMOOTH-LABEL-
+			///                EXTENSION-PLAN.md section 3, Where it acts).
 			LabelExtensionProfile( std::shared_ptr<Profile const> inner, LabelExtensionKind kind,
-			                       LabelExtensionOptions const &options );
+			                       LabelExtensionOptions const &options,
+			                       std::array<bool, 2> active = { true, true } );
 
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
@@ -97,8 +103,10 @@ namespace meq
 
 			/// The outward distance to the zero (to the floor, for a
 			/// Temperature) past @a upper's label: 1 for x = 1, 0 for x = 0.
-			/// Infinite for Free.
+			/// Infinite for Free; zero past an inactive label.
 			double reach( bool upper ) const;
+			/// Whether it extends past @a upper's label.
+			bool extends( bool upper ) const { return activeSides[ upper ? 1 : 0 ]; }
 
 			/// E's value and first three x-derivatives at @a psi outside
 			/// [ 0, 1 ] (the extension alone; inside it is not read).
@@ -125,6 +133,10 @@ namespace meq
 			LabelExtensionKind kindValue;
 			LabelExtensionOptions optionsValue;
 			std::array<Side, 2> sides;  ///< [ 0 ] below x = 0, [ 1 ] above x = 1
+			std::array<bool, 2> activeSides;
+			/// Whether @a psi is read from the wrapped profile: on [ 0, 1 ],
+			/// or past an inactive label.
+			bool wrapped( double psi ) const;
 	};
 
 	/**
@@ -135,8 +147,11 @@ namespace meq
 	class LabelPiecewiseProfile : public Profile
 	{
 		public:
+			/// @param outsideAt  past which labels @a outside is read, [ 0 ]
+			///                   x = 0 and [ 1 ] x = 1; @a inside elsewhere.
 			/// @throws std::invalid_argument for a null profile.
-			LabelPiecewiseProfile( std::shared_ptr<Profile const> inside, std::shared_ptr<Profile const> outside );
+			LabelPiecewiseProfile( std::shared_ptr<Profile const> inside, std::shared_ptr<Profile const> outside,
+			                       std::array<bool, 2> outsideAt = { true, true } );
 
 			double operator()( double psi ) const override;
 			double prime( double psi ) const override;
@@ -152,6 +167,7 @@ namespace meq
 
 			std::shared_ptr<Profile const> insideProfile;
 			std::shared_ptr<Profile const> outsideProfile;
+			std::array<bool, 2> outsideSides;
 	};
 }
 

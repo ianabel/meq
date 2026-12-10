@@ -1329,6 +1329,13 @@ struct meq::Run::Impl
 	std::unique_ptr<meq::Configuration> config;
 	std::shared_ptr<meq::Source const> source;
 	std::shared_ptr<meq::NormalisedSource> normalised;
+	/// Whether [source.extension] acts at a label: the support reaches past
+	/// one (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where it acts). Where
+	/// it acts at neither, the run is today's.
+	bool extensionActs() const
+	{
+		return normalised && ( normalised->plasmaSupportLower() < 0.0 || normalised->plasmaSupportUpper() > 1.0 );
+	}
 	/// `[source.anisotropy]`'s Delta, or null; every solver borrows it.
 	std::unique_ptr<meq::SeparableAnisotropy const> anisotropy;
 	std::shared_ptr<meq::Source const> plasmaSource;
@@ -2932,6 +2939,13 @@ void meq::Run::Impl::buildSources()
 				if ( held == nullptr )
 					held = normalised.get();
 				normalised->setPlasmaSupportRange( held->plasmaSupportLower(), held->plasmaSupportUpper() );
+				// The exact cut rule cuts at the labels, and where the
+				// extension acts F vanishes at its zeros instead.
+				if ( extensionActs() && config->getDiscretisation().cutRule )
+					throw meq::ConfigError( argument, "discretisation.CutRule", "is the exact cut rule at the "
+						"labels, and [source.extension] acts at a label here, where F is continuous and "
+						"vanishes at the extension's zeros instead, which the cut rule does not cut at yet "
+						"(SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Set CutRule = false" );
 			}
 		}
 
@@ -5466,7 +5480,7 @@ int meq::Run::Impl::setUp()
 		// gauge's crossing must cover it (SMOOTH-LABEL-EXTENSION-PLAN.md
 		// section 3): the knots keep their spacing on [ 0, 1 ] and continue
 		// past each label to the first knot at or beyond the support's end.
-		if ( config->getSource().labelExtension.smooth && normalised )
+		if ( extensionActs() )
 		{
 			int const knots = fresh->midplaneGaugeKnots();
 			double const spacing = 1.0/( knots - 1 );
@@ -5809,6 +5823,30 @@ int meq::Run::Impl::setUp()
 			             inner, axisPoint.radius, axisPoint.z,
 			             seed, outer.radius, outer.z );
 			std::fflush( stdout );
+
+			/*
+			 * AN INNER EXTENSION PAST THE AXIS UNDER A CROSSING GAUGE. psi = 0
+			 * on R = 0, so no surface has Psi above the axis's, -psi_bnd/(
+			 * psi_inner - psi_bnd), and a midplane crossing R_0( Psi ) exists
+			 * only below it: a support reaching past it leaves the gauge's
+			 * knots beyond the axis with no crossing, and the solve cannot
+			 * start. Refused by name on the starting state's labels; under the
+			 * fixed radius the run goes on and the write phase warns
+			 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where the inner
+			 * extension ends).
+			 */
+			if ( extensionActs() && config->getSource().type == meq::SourceType::Rotating
+			     && config->getSource().getRotating().gauge != meq::RotatingGaugeType::FixedRadius )
+			{
+				double const axisPsi = -seed/( inner - seed );
+				if ( !( normalised->plasmaSupportUpper() < axisPsi ) )
+					throw meq::ConfigError( argument, "source.extension", "continues the profiles past the "
+						"inner label to Psi = " + std::to_string( normalised->plasmaSupportUpper() ) + ", past the "
+						"axis's Psi = " + std::to_string( axisPsi ) + " on the starting state (psi = 0 on R = 0), "
+						"and the midplane gauge's crossing R_0( Psi ) exists only below the axis's. A Width below " +
+						std::to_string( axisPsi - 1.0 ) + " ends a profile falling inward before it; a profile "
+						"flat at the inner label ends at exactly Width" );
+			}
 		}
 
 		return fresh;
@@ -7342,6 +7380,19 @@ int meq::Run::Impl::solve()
 					"     its flux at [boundary.electrode] and [boundary.limiter], and\n"
 					"     RESOLUTION.\n",
 					firstAttempt.what() );
+				// The extension's inner end against the last iterate's axis.
+				if ( solver && extensionActs() )
+				{
+					double const axisFlux = solver->psiAxis(), boundaryFlux = solver->psiBoundary();
+					double const axisPsi = -boundaryFlux/( axisFlux - boundaryFlux );
+					if ( !( normalised->plasmaSupportUpper() < axisPsi ) )
+						std::fprintf( stderr,
+							"     [source.extension] reaches Psi = %.4g past the inner label, and the\n"
+							"     last iterate's axis is at Psi = %.4g: under a crossing gauge no\n"
+							"     midplane crossing exists past it. A Width below %.4g ends a profile\n"
+							"     falling inward before it.\n",
+							normalised->plasmaSupportUpper(), axisPsi, axisPsi - 1.0 );
+				}
 				// THE HISTORY: whether it wandered, crawled or diverged.
 				if ( solver )
 				{
@@ -7842,7 +7893,7 @@ int meq::Run::Impl::solve()
 			             followingTheta(),
 			             config->getDiscretisation().tauFollowsReaction > 0.0 ? "" : ", the host's default" );
 
-		if ( config->getSource().supportIsBox() && config->getSource().labelExtension.smooth )
+		if ( config->getSource().supportIsBox() && extensionActs() )
 		{
 			meq::LabelExtensionConfig const &e = config->getSource().labelExtension;
 			std::printf( "MEQ: the plasma support is the BOX %.6g < Psi <= %.6g, abs( z ) <= %g, live "
@@ -11251,7 +11302,7 @@ int meq::Run::Impl::write()
 					// Under the smooth extension F is continuous across the
 					// labels, and the jump this reports is not there.
 					if ( config->getSource().getRotating().gauge == meq::RotatingGaugeType::Midplane
-					     && !config->getSource().labelExtension.smooth )
+					     && !extensionActs() )
 					{
 						meq::RotatingSource::LabelCheck const check =
 							scaled->unnormalised().labelCheck( trueCrossing );
@@ -11280,6 +11331,42 @@ int meq::Run::Impl::write()
 				}
 			}
 		}
+
+		/*
+		 * WHERE THE INNER EXTENSION ENDS AGAINST THE AXIS. psi = 0 on R = 0,
+		 * so the largest Psi anywhere is the axis's, psi_bnd/( psi_bnd -
+		 * psi_inner ), the same at every z: the electrode's shadow holds that
+		 * much flux past the inner label. Where the inner zero lies past it,
+		 * every extended density reaches R = 0 non-zero; a named warning and
+		 * the .nc's record, not a refusal (SMOOTH-LABEL-EXTENSION-PLAN.md
+		 * section 3, Where the inner extension ends).
+		 */
+		double extensionAxisPsi = 0.0, extensionAxisDensity = 0.0;
+		bool const extensionPastAxis = [ & ]()
+		{
+			if ( !extensionActs() || !( normalised->plasmaSupportUpper() > 1.0 ) )
+				return false;
+			double const axisFlux = solver->psiAxis(), boundaryFlux = solver->psiBoundary();
+			extensionAxisPsi = ( 0.0 - boundaryFlux )/( axisFlux - boundaryFlux );
+			if ( !( normalised->plasmaSupportUpper() > extensionAxisPsi ) )
+				return false;
+			auto const *scaled = dynamic_cast<meq::NormalisedRotatingSource const *>(
+				plasmaSource ? plasmaSource.get() : source.get() );
+			if ( scaled )
+				for ( meq::Species const &s : scaled->unnormalised().species() )
+					if ( s.charge > 0.0 && ( *s.density )( 1.0 ) > 0.0 )
+						extensionAxisDensity = std::max( extensionAxisDensity,
+							( *s.density )( extensionAxisPsi )/( *s.density )( 1.0 ) );
+			std::fprintf( stderr,
+				"MEQ: warning: [source.extension]: the inner extension's zero, Psi = %.4g, lies past the "
+				"axis's Psi = %.4g (psi = 0 on R = 0), so the extended densities reach R = 0 non-zero, the "
+				"largest at %.3e of its value at the inner label: the electrode's shadow holds plasma to the "
+				"axis. A Width at most %.4g ends a profile falling inward before it "
+				"(SMOOTH-LABEL-EXTENSION-PLAN.md section 3)\n",
+				normalised->plasmaSupportUpper(), extensionAxisPsi, extensionAxisDensity,
+				extensionAxisPsi - 1.0 );
+			return true;
+		}();
 
 		meq::NetCDFWriter writer( stem + ".nc", sampler );
 		writer.attribute( "title", "MEQ equilibrium" );
@@ -11545,7 +11632,7 @@ int meq::Run::Impl::write()
 		}
 		if ( config->getSource().supportIsBox() )
 		{
-			if ( !( config->getSource().labelExtension.smooth && normalised ) )
+			if ( !extensionActs() )
 				writer.attribute( "plasma_support", "box (F = 0 outside 0 < Psi <= 1 "
 				                  "and abs(z) <= plasma_support_axial_edge)" );
 			else
@@ -11555,6 +11642,15 @@ int meq::Run::Impl::write()
 				                  "the profiles continued smoothly past the labels" );
 				writer.attribute( "plasma_support_lower", normalised->plasmaSupportLower() );
 				writer.attribute( "plasma_support_upper", normalised->plasmaSupportUpper() );
+				// 1 where the inner zero lies past the axis's Psi, and then the
+				// largest extended ion density on the axis over its inner
+				// label value.
+				writer.attribute( "plasma_support_past_axis", extensionPastAxis ? 1 : 0 );
+				if ( extensionPastAxis )
+				{
+					writer.attribute( "plasma_support_axis_psi_n", extensionAxisPsi );
+					writer.attribute( "plasma_support_axis_density", extensionAxisDensity );
+				}
 			}
 			writer.attribute( "plasma_support_axial_edge",
 			                  config->getSource().axialEdge );

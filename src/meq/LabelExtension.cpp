@@ -78,8 +78,8 @@ namespace meq
 	}
 
 	LabelExtensionProfile::LabelExtensionProfile( std::shared_ptr<Profile const> inner, LabelExtensionKind kind,
-	                                              LabelExtensionOptions const &options )
-		: innerProfile( std::move( inner ) ), kindValue( kind ), optionsValue( options )
+	                                              LabelExtensionOptions const &options, std::array<bool, 2> active )
+		: innerProfile( std::move( inner ) ), kindValue( kind ), optionsValue( options ), activeSides( active )
 	{
 		if ( !innerProfile )
 			throw std::invalid_argument( "meq::LabelExtensionProfile: no profile to extend" );
@@ -97,6 +97,8 @@ namespace meq
 		for ( int upper = 0; upper < 2; ++upper )
 		{
 			Side &side = sides[ static_cast<std::size_t>( upper ) ];
+			if ( !activeSides[ static_cast<std::size_t>( upper ) ] )
+				continue;
 			double const x = upper ? 1.0 : 0.0;
 			double const sense = upper ? 1.0 : -1.0;
 			double v = 0.0, d1 = 0.0, d2 = 0.0;
@@ -204,7 +206,7 @@ namespace meq
 
 	double LabelExtensionProfile::reach( bool upper ) const
 	{
-		return sides[ upper ? 1 : 0 ].zero;
+		return activeSides[ upper ? 1 : 0 ] ? sides[ upper ? 1 : 0 ].zero : 0.0;
 	}
 
 	namespace
@@ -216,9 +218,14 @@ namespace meq
 		}
 	}
 
+	bool LabelExtensionProfile::wrapped( double psi ) const
+	{
+		return onBand( psi ) || ( psi < 0.0 && !activeSides[ 0 ] ) || ( psi > 1.0 && !activeSides[ 1 ] );
+	}
+
 	double LabelExtensionProfile::operator()( double psi ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 			return ( *innerProfile )( psi );
 		std::array<double, 4> e{};
 		extension( psi, e );
@@ -227,7 +234,7 @@ namespace meq
 
 	double LabelExtensionProfile::prime( double psi ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 			return innerProfile->prime( psi );
 		std::array<double, 4> e{};
 		extension( psi, e );
@@ -236,7 +243,7 @@ namespace meq
 
 	double LabelExtensionProfile::doublePrime( double psi ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 			return innerProfile->doublePrime( psi );
 		std::array<double, 4> e{};
 		extension( psi, e );
@@ -245,7 +252,7 @@ namespace meq
 
 	double LabelExtensionProfile::thirdPrime( double psi ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 			return innerProfile->thirdPrime( psi );
 		std::array<double, 4> e{};
 		extension( psi, e );
@@ -254,7 +261,7 @@ namespace meq
 
 	void LabelExtensionProfile::continuousCurvature( double psi, double &curvature, double &slope ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 		{
 			innerProfile->continuousCurvature( psi, curvature, slope );
 			return;
@@ -284,7 +291,7 @@ namespace meq
 	void LabelExtensionProfile::valueAndDerivatives( double psi, double &value, double &slope,
 	                                                 double &curvature ) const
 	{
-		if ( onBand( psi ) )
+		if ( wrapped( psi ) )
 		{
 			innerProfile->valueAndDerivatives( psi, value, slope, curvature );
 			return;
@@ -298,15 +305,18 @@ namespace meq
 
 	void LabelExtensionProfile::tableReach( double low, double high, TableReach &out ) const
 	{
-		// The extension reads the table at its ends alone.
-		double const a = std::max( low, 0.0 ), b = std::min( high, 1.0 );
+		// The extension reads the table at its ends alone; past an inactive
+		// label the table is read as it stands.
+		double const a = activeSides[ 0 ] ? std::max( low, 0.0 ) : low;
+		double const b = activeSides[ 1 ] ? std::min( high, 1.0 ) : high;
 		if ( a <= b )
 			innerProfile->tableReach( a, b, out );
 	}
 
 	LabelPiecewiseProfile::LabelPiecewiseProfile( std::shared_ptr<Profile const> inside,
-	                                              std::shared_ptr<Profile const> outside )
-		: insideProfile( std::move( inside ) ), outsideProfile( std::move( outside ) )
+	                                              std::shared_ptr<Profile const> outside,
+	                                              std::array<bool, 2> outsideAt )
+		: insideProfile( std::move( inside ) ), outsideProfile( std::move( outside ) ), outsideSides( outsideAt )
 	{
 		if ( !insideProfile || !outsideProfile )
 			throw std::invalid_argument( "meq::LabelPiecewiseProfile: a piece is null" );
@@ -314,7 +324,8 @@ namespace meq
 
 	Profile const &LabelPiecewiseProfile::at( double psi ) const
 	{
-		return onBand( psi ) ? *insideProfile : *outsideProfile;
+		bool const outside = ( psi < 0.0 && outsideSides[ 0 ] ) || ( psi > 1.0 && outsideSides[ 1 ] );
+		return outside ? *outsideProfile : *insideProfile;
 	}
 
 	double LabelPiecewiseProfile::operator()( double psi ) const
@@ -350,10 +361,11 @@ namespace meq
 
 	void LabelPiecewiseProfile::tableReach( double low, double high, TableReach &out ) const
 	{
-		double const a = std::max( low, 0.0 ), b = std::min( high, 1.0 );
+		double const a = outsideSides[ 0 ] ? std::max( low, 0.0 ) : low;
+		double const b = outsideSides[ 1 ] ? std::min( high, 1.0 ) : high;
 		if ( a <= b )
 			insideProfile->tableReach( a, b, out );
-		if ( low < 0.0 || high > 1.0 )
+		if ( ( low < 0.0 && outsideSides[ 0 ] ) || ( high > 1.0 && outsideSides[ 1 ] ) )
 			outsideProfile->tableReach( low, high, out );
 	}
 }

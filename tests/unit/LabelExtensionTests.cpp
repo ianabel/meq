@@ -312,3 +312,44 @@ BOOST_AUTO_TEST_CASE( theContinuousCurvatureIsContinuousAtTheLabelAtEveryOrder )
 			}
 		}
 }
+
+BOOST_AUTO_TEST_CASE( pastAnInactiveLabelTheTableIsReadAsItStands )
+{
+	auto const t = table( peaked, peakedPrime );
+	meq::LabelExtensionOptions const options;
+	for ( int side = 0; side < 2; ++side )
+	{
+		std::array<bool, 2> active{ true, true };
+		active[ static_cast<std::size_t>( side ) ] = false;
+		meq::LabelExtensionProfile const e( t, meq::LabelExtensionKind::Density, options, active );
+		BOOST_TEST( !e.extends( side == 1 ) );
+		BOOST_TEST( e.extends( side == 0 ) );
+		BOOST_TEST( e.reach( side == 1 ) == 0.0 );
+		BOOST_TEST( e.reach( side == 0 ) > 0.0 );
+		for ( double s : { 1e-3, 0.02, 0.2 } )
+		{
+			double const off = side == 0 ? -s : 1.0 + s;
+			BOOST_TEST( e( off ) == ( *t )( off ) );
+			BOOST_TEST( e.prime( off ) == t->prime( off ) );
+			BOOST_TEST( e.doublePrime( off ) == t->doublePrime( off ) );
+			// and the active side is the extension still
+			double const on = side == 0 ? 1.0 + s : -s;
+			meq::LabelExtensionProfile const both( t, meq::LabelExtensionKind::Density, options );
+			BOOST_TEST( e( on ) == both( on ) );
+		}
+	}
+	// A density that is not positive at an INACTIVE label is not refused:
+	// nothing falls from it.
+	auto const valley = table( []( double x ) { return x*( 1.0 - x ); },
+	                           []( double x ) { return 1.0 - 2.0*x; } );
+	BOOST_CHECK_NO_THROW( meq::LabelExtensionProfile( valley, meq::LabelExtensionKind::Density, options,
+	                                                  { false, false } ) );
+	BOOST_CHECK_THROW( meq::LabelExtensionProfile( valley, meq::LabelExtensionKind::Density, options,
+	                                               { true, false } ), std::invalid_argument );
+
+	// The piecewise profile reads its outside past the labels it is told to.
+	auto const outside = std::make_shared<meq::ConstantProfile const>( 7.0 );
+	meq::LabelPiecewiseProfile const lower( t, outside, { true, false } );
+	BOOST_TEST( lower( -0.1 ) == 7.0 );
+	BOOST_TEST( lower( 1.1 ) == ( *t )( 1.1 ) );
+}

@@ -896,6 +896,17 @@ namespace meq
 		double blend = 0.5;
 		double width = 0.1;
 		double temperatureFloor = 0.5;
+		/// `JumpThreshold`: F jumps at a label, and the extension acts there,
+		/// where max |F|/R on the label's line exceeds this times its peak; a
+		/// profile is flat at a label below this times its largest |value|,
+		/// and a density zero there below this times its peak. Derived from
+		/// [accuracy] Target, which it equals, unless given.
+		std::optional< double > jumpThreshold;
+		/// The two label points' radii, [boundary.limiter] R (Psi = 0) and
+		/// [boundary.electrode] R (Psi = 1): the straight curve between them
+		/// is where the factory reads F's jump at each label before the solve.
+		double outerRadius = 0.0;
+		double innerRadius = 0.0;
 	};
 
 	struct SourceConfig

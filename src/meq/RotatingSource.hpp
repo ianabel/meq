@@ -392,6 +392,8 @@ namespace meq
 				/// Where worst is: the label, 0 or 1, and the radius.
 				double label = 0.0;
 				double radius = 0.0;
+				/// worst at each label alone, [ 0 ] at x = 0 and [ 1 ] at x = 1.
+				std::array<double, 2> worstAt{};
 			};
 
 			/**
@@ -476,11 +478,12 @@ namespace meq
 			 * not vanish there, and on a fixed curve R_g' is known in advance,
 			 * so F at a label is too. Under Gauge::Midplane the R_0' at a
 			 * label is the ANSWER's, and the vacuum's is not an estimate of it
-			 * -- [M-281](MEASUREMENTS.md#m-281).
+			 * -- [M-281](MEASUREMENTS.md#m-281). Under Gauge::FixedRadius F is
+			 * pointwise and reads no curve: the curve gives only the radii, the
+			 * peak's along it and each label's over ( 0, R( label ) ].
 			 *
 			 * @param curve  R at each x, in this source's flux variable. The
 			 *               source's own table is neither read nor replaced.
-			 * @throws std::logic_error under Gauge::FixedRadius.
 			 * @throws std::invalid_argument for a null curve.
 			 */
 			LabelCheck labelCheck( std::shared_ptr<Profile const> curve ) const;
