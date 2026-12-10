@@ -780,7 +780,6 @@ MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": 
                    "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
 
 
-@pytest.mark.long
 def manta_gf1_initial_on(cells):
     """MaNTA's GF1 initial state (manta-gf1-initial.dat, 8 cells at k = 3)
     on `cells` cells: the 8 cells' cubics at the new cells' Chebyshev
@@ -815,6 +814,7 @@ def manta_gf1_initial_on(cells):
     return points, weights, {"Variable": variables, "Scalars": numpy.zeros(0)}
 
 
+@pytest.mark.long
 @pytest.mark.parametrize("cells", [8, 16])
 def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
     """MaNTA's first Solve on its GF1 from its initial state, on the file's

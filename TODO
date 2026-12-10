@@ -4084,6 +4084,22 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   adapter's continuation takes one stage on it. The same holds for M-661's
   first Solve.
 
+  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
+  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
+  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
+  Jacobian is exact (an FD J.d along each step misses like t) and the
+  residual smooth; the iterate settles where ||r|| has a non-zero floor and
+  the content rows' Schur complement is singular, its least singular vector
+  omega's (and N_D's) Hermite slope at the inner label's knot, while every
+  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
+  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
+  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
+  label's end slopes to the interior knots, after a column-scaled SVD
+  confirms the direction, with delivered V'<n_s> and L converging under h
+  and k; the test then asserts lambda = 1, no crawling stage and nothing
+  negative accepted, a refused trial stage halved by the continuation being
+  allowed.
+
 
 ================================================================================
 THE MIDPLANE GAUGE WITHOUT A SPLINE: R_0(Psi) as the field's exact root, to measure
