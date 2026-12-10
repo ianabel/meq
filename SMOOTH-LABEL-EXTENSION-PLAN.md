@@ -302,9 +302,13 @@ carries no edge term. The axial bound is unchanged.
 
 **The midplane gauge's crossing** `R_0(Ψ)` must cover the support: its
 `meq::CardinalSpline` clamps outside its range, which would put a kink in F
-at the label through `R_0 R_0′`. Its knots keep their spacing and are
-continued past each label to the first knot at or beyond the support's end
-(`GradShafranovSolver::setMidplaneGaugeRange()`); every surface in the
+at the label through `R_0 R_0′`. Its knots span the extension's reach, at a
+spacing no wider than the band's (`GradShafranovSolver::setMidplaneGaugeRange()`):
+on each side it acts, the further of the support and the label's backstop
+width, which no support the data give passes. The reach is the inputs', so a
+resolve whose table moves the extension's zeros keeps the knots where they
+were, and each crossing stays one unknown, as the state's response reads it
+(`MirrorLabelExtension`'s table handed in); every surface in the
 extension still crosses the midplane once (its precondition, checked as
 now). On `[0, 1]` the interpolant moves at the `h⁴` level of the knots, the
 not-a-knot spline being global. The fixed-radius gauge needs nothing.
@@ -337,11 +341,11 @@ range read off the start's zeros would move the gauge's knots, and so the
 answer, with the start. An iterate whose zero leaves that range is refused
 (`ExtensionBeyondSupportError`) and the line search rejects the step;
 1.5 is a margin, not a measured optimum. `LabelOrder` 3 is refused there
-(its table weights are not built). The gauge's knots span exactly the
-support, at a spacing no wider than the band's (rounding the range out to
-whole spacings can pass the axis's `Ψ`, where the crossing does not exist),
-and are laid again on a session's reused solver, whose new source can move
-the support (`Run`, `layMidplaneGauge()`).
+(its table weights are not built). The gauge's reach is this support, its
+knots spanning it exactly (rounding the range out to whole spacings can pass
+the axis's `Ψ`, where the crossing does not exist), and they are laid again
+on a session's reused solver, whose new source can move from a table's reach
+to the contents' (`Run`, `layMidplaneGauge()`).
 
 ## 4. What it removes or changes
 
@@ -415,7 +419,7 @@ the support (`Run`, `layMidplaneGauge()`).
 | stage | what | acceptance (each fails first) | state |
 |---|---|---|---|
 | SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-669), branch `feature/smooth-label-extension` |
-| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-670) |
+| SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured; red at the default inner width** (M-670): at `InnerWidthFraction` ⅓ the inner label reads 3.7 and then 1.6, at 0.6 (one key apart) 6.4 and then 9.5; the cause, `h` against the narrower ramp or the fixed rule across its zero, is not measured |
 | SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros — **not built** (the user's decision; §4, *The cut rule*): the fixed rule where the extension acts, its order `QuadratureExtraOrder` | the three cases of the rule taken (acts and absent: fixed; written true: refused; acts at neither: the cut rule), `RunSession`; the order's derivation per `k` from the rule's share at `2k + 4` to `2k + 16` (next) | not built; the fixed rule and its key built, untested until the merge gate clears |
 | SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | in progress: tables handed in (a front end's, a session's) are extended and decided afresh at each resolve; the wrappers' table weights built (unit-tested against differences, LabelOrder 1 and 2; 3 refused), and `stateResponse()` on `gf1-jump` with the electrons' density handed in matches four resolves differenced to 3.3e-7 of its scale (`MirrorLabelExtension`). Route A built: `ContentDrivenMirror`'s step pieces meet their difference ladders with the extension on, under a fixed and a following `τ` (red with the extension's columns replaced by the table's); a content session beside the extension resolves warm (`RunSession`); `meq.manta`'s `[MEQEquilibrium] Extension` table, off unless given |
 | SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |

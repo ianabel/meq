@@ -1078,17 +1078,32 @@ struct meq::Run::Impl
 			return config->getSource().labelExtension.quadratureExtraOrder;
 		return std::nullopt;
 	}
+	/// Where the extension can carry the plasma in Psi, from the inputs:
+	/// on each side it acts, the further of the support and the label's
+	/// backstop width; [ 0, 1 ] where it does not act.
+	std::pair<double, double> extensionReach() const
+	{
+		meq::LabelExtensionOptions const reach = meq::labelExtensionOptions( config->getSource().labelExtension );
+		double lower = normalised->plasmaSupportLower(), upper = normalised->plasmaSupportUpper();
+		lower = lower < 0.0 ? std::min( lower, -reach.width ) : 0.0;
+		upper = upper > 1.0 ? std::max( upper, 1.0 + reach.innerWidth.value_or( reach.width ) ) : 1.0;
+		return { lower, upper };
+	}
 	/*
 	 * A ROTATING BOX'S MIDPLANE GAUGE KNOTS on @a solver, for the source the
 	 * run holds now: [source] MidplaneGaugeKnots over [ 0, 1 ], the solver's
 	 * default where the key is absent. WHERE THE SMOOTH EXTENSION'S SUPPORT
 	 * REACHES PAST THE LABELS the gauge's crossing must cover it
-	 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3): the knots span the support
-	 * exactly, no wider than the band's spacing. Not past it: the inner end
-	 * lies short of the axis's Psi, where the crossing reaches R = 0 and has
-	 * no slope, and a knot rounded past the support's end can lie past the
-	 * axis. Laid on a fresh solver and on a session's reused one alike, whose
-	 * new source can move the support.
+	 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3): the knots span the
+	 * extension's reach (extensionReach()), no wider than the band's
+	 * spacing, which no support the data give passes. The reach is the
+	 * inputs', so a resolve whose table moves the extension's zeros keeps
+	 * its knots where they were, and the crossings stay one unknown each,
+	 * as the state's response reads them (route A's support is the reach
+	 * already, fixed by the configuration). Not past it: the inner end lies
+	 * short of the axis's Psi, where the crossing reaches R = 0 and has no
+	 * slope, and a knot rounded past the reach's end can lie past the axis.
+	 * Laid on a fresh solver and on a session's reused one alike.
 	 */
 	void layMidplaneGauge( meq::GradShafranovSolver &solver ) const
 	{
@@ -1100,7 +1115,7 @@ struct meq::Run::Impl
 		if ( !extensionActs() )
 			return;
 		double const spacing = 1.0/( base - 1 );
-		double const lower = normalised->plasmaSupportLower(), upper = normalised->plasmaSupportUpper();
+		auto const [ lower, upper ] = extensionReach();
 		int const intervals = static_cast<int>( std::ceil( ( upper - lower )/spacing - 1.0e-9 ) );
 		solver.setMidplaneGaugeKnots( intervals + 1 );
 		solver.setMidplaneGaugeRange( lower, upper );
@@ -5997,7 +6012,9 @@ int meq::Run::Impl::setUp()
 			 * psi_inner - psi_bnd), and a midplane crossing R_0( Psi ) exists
 			 * only below it: a support reaching past it leaves the gauge's
 			 * knots beyond the axis with no crossing, and the solve cannot
-			 * start. Refused by name on the starting state's labels; under the
+			 * start. The gauge spans the extension's reach (extensionReach()),
+			 * which the support never passes. Refused by name on the starting
+			 * state's labels; under the
 			 * fixed radius the run goes on and the write phase warns
 			 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where the inner
 			 * extension ends).
@@ -6006,9 +6023,10 @@ int meq::Run::Impl::setUp()
 			     && config->getSource().getRotating().gauge != meq::RotatingGaugeType::FixedRadius )
 			{
 				double const axisPsi = -seed/( inner - seed );
-				if ( !( normalised->plasmaSupportUpper() < axisPsi ) )
+				double const reach = extensionReach().second;
+				if ( !( reach < axisPsi ) )
 					throw meq::ConfigError( argument, "source.extension", "continues the profiles past the "
-						"inner label to Psi = " + std::to_string( normalised->plasmaSupportUpper() ) + ", past the "
+						"inner label to Psi = " + std::to_string( reach ) + ", past the "
 						"axis's Psi = " + std::to_string( axisPsi ) + " on the starting state (psi = 0 on R = 0), "
 						"and the midplane gauge's crossing R_0( Psi ) exists only below the axis's. An inner width "
 						"below " + std::to_string( axisPsi - 1.0 ) + " (InnerWidthFraction times the vacuum's "
@@ -10799,6 +10817,11 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		// cap's rung would derive (two domains' nodes less the shared one).
 		if ( family.nodes == 0 )
 			family.nodes = 2*( requested.maxNodes != 0 ? requested.maxNodes : meq::inverseBandMaxNodes ) - 1;
+		// The lines likewise: with no labels and no [output] MirrorLineCount
+		// the family takes one line a psi node of each rung's, so they are
+		// read at the cap's psi count.
+		if ( family.labels.empty() && family.lines == 0 )
+			family.lines = requested.maxNodes != 0 ? requested.maxNodes : meq::inverseBandMaxNodes;
 		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
 		double const axialEdge = config->getSource().axialEdge;
 		meq::BandEnds const ends = out.ends;

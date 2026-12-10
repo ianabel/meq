@@ -30972,33 +30972,46 @@ So:
 
 ### M-670
 
-**SL-1: GF1-JUMP'S INNER LABEL CONVERGES STEADILY WITH THE EXTENSION, 6.4
-AND THEN 9.4 A HALVING FROM PlasmaSize 0.1 TO 0.0125 AT k = 3, WHERE THE
-CUT RULE WITHOUT IT READS 2.0 AND THEN 7.4, AND THE FIXED RULE WITHOUT IT
-DOES NOT SOLVE THE FINEST RUNG.**
+**SL-1: AT THE DEFAULT INNER WIDTH, A THIRD OF THE VACUUM'S ROOM, GF1-JUMP'S
+INNER LABEL CONVERGES 3.6 AND THEN 1.6 A HALVING FROM PlasmaSize 0.1 TO
+0.0125 AT k = 3 WITH THE EXTENSION: RED. WITH THE INNER WIDTH AT 0.6 OF THE
+ROOM, THE ONE KEY CHANGED, IT READS 6.4 AND THEN 9.5. WITHOUT THE EXTENSION
+THE CUT RULE READS 2.0 AND THEN 7.4, AND THE FIXED RULE DOES NOT SOLVE THE
+FINEST RUNG.**
 
 `tests/convergence/MirrorLabelExtension.cpp`: `gf1-jump` (GF1's tables cut
 to `Ψ` in [0.08, 0.92] and stretched, in process), `k = 3`, PlasmaSize 0.1,
-0.05, 0.025, 0.0125, through `meq::Run`. `|B|` at a fixed lattice, `R` in
-[0.002, 0.5] every 0.5 mm and `z` in [−1, 1] every 0.05 m, in strips
-`|Ψ − c| < 0.002` of the finest rung's `Ψ`; each successive difference's
-largest over the strip against the strip's largest `|B|`, and their ratios
-(4 at rate 2). OMP 8.
+0.05, 0.025, 0.0125, through `meq::Run`, the gauge's knots over the
+extension's reach. `|B|` at a fixed lattice, `R` in [0.002, 0.5] every
+0.5 mm and `z` in [−1, 1] every 0.05 m, in strips `|Ψ − c| < 0.002` of the
+finest rung's `Ψ`; each successive difference's largest over the strip
+against the strip's largest `|B|`, and their ratios (4 at rate 2). OMP 8.
+The inner zero lies at `Ψ = 1.027` under `InnerWidthFraction = ⅓` (the
+backstop at 1.031) and at 1.043 under 0.6 (1.056); the outer at −0.057 in
+both.
 
-| strip | extension, `ℓ = 1`, fixed rule | cut rule, no extension |
-|---|---|---|
-| `Ψ = 0` | 1.9e-3, 3.1e-4, 3.1e-5; 6.3, 9.9 | 1.5e-3, 8.9e-5, 9.1e-5; 17, 0.98 |
-| `Ψ = 0.01` | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.2e-3, 3.4e-4, 7.3e-5; 6.4, 4.6 |
-| `Ψ = ½` | 8.9e-3, 1.2e-4, 1.2e-5; 75, 10 | 8.6e-3, 1.1e-4, 8.4e-6; 79, 13 |
-| `Ψ = 0.99` | 2.4e-4, 3.8e-5, 4.6e-6; 6.3, 8.3 | 1.8e-4, 4.0e-5, 1.5e-5; 4.6, 2.6 |
-| `Ψ = 1` | 2.6e-4, 4.1e-5, 4.4e-6; **6.4, 9.4** | 2.3e-4, 1.1e-4, 1.6e-5; **2.0, 7.4** |
+| strip | extension, `f = ⅓` (asserted) | extension, `f = 0.6` | cut rule, no extension |
+|---|---|---|---|
+| `Ψ = 0` | 1.9e-3, 3.0e-4, 3.1e-5; 6.4, 9.7 | 1.9e-3, 3.1e-4, 3.1e-5; 6.3, 9.9 | 1.5e-3, 8.9e-5, 9.1e-5; 17, 0.98 |
+| `Ψ = 0.01` | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.2e-3, 3.4e-4, 7.3e-5; 6.4, 4.6 |
+| `Ψ = ½` | 8.9e-3, 1.1e-4, 1.1e-5; 79, 10 | 8.9e-3, 1.2e-4, 1.2e-5; 76, 10 | 8.6e-3, 1.1e-4, 8.4e-6; 79, 13 |
+| `Ψ = 0.99` | 2.3e-4, 8.3e-5, 8.1e-6; 2.7, 10 | 2.5e-4, 3.9e-5, 4.6e-6; 6.4, 8.6 | 1.8e-4, 4.0e-5, 1.5e-5; 4.6, 2.6 |
+| `Ψ = 1` | 2.9e-4, 8.1e-5, 5.2e-5; **3.7, 1.6** | 2.7e-4, 4.2e-5, 4.4e-6; **6.4, 9.5** | 2.3e-4, 1.1e-4, 1.6e-5; **2.0, 7.4** |
 
-Newton 7 steps on every rung of both. The fixed rule without the extension
-(one thing apart from the asserted arm) solves the three coarse rungs at
-inner ratio 1.3 (M-669's `fixed`) and stalls at the finest between 2e-7
-and 5e-7 of its first residual for 30 steps, exit 2: the jump with no edge
-term in its Jacobian. Wall 5:42 for the asserted ladder; RSS 5.2 GB, 6.6 GB
-for the cut rule's.
+Newton 7 steps on every rung of each. At `f = ⅓` the inner ramp spans 0.2
+to 0.9 of a cell along the midplane on the three coarse rungs (M-671), and
+the finest difference at the label, 5.2e-5, stands at 0.64 of the one
+before it. Whether that is the ramp unresolved by `h` or the fixed rule's
+quadrature across its zero, narrower and so sharper, is not measured here:
+the rule's share below is at the inner zero the data give with no inner
+backstop inside it, near `Ψ = 1.05` (its `Ψ = 1.05` strip lies inside the
+ramp), at neither fraction, and is not re-taken at `f = ⅓`. A rung at PlasmaSize
+0.00625 would need about four times the finest rung's 5.2 GB. The fixed
+rule without the extension (one thing apart from the extension's arms)
+solves the three coarse rungs at inner ratio 1.3 (M-669's `fixed`) and
+stalls at the finest between 2e-7 and 5e-7 of its first residual for 30
+steps, exit 2: the jump with no edge term in its Jacobian. Wall 4:07 for the
+asserted ladder; RSS 5.2 GB, 6.6 GB for the cut rule's.
 
 **The fixed rule's share** (`theFixedRulesShareOfTheExtensionsError`, run
 by name): the extension's arm with the source rule raised from `2k + 4` to
@@ -31044,9 +31057,10 @@ above are the rule's and the discretisation's together; `2k + 16` is not
 itself exact across the kinks, so its own share is not bounded here.
 
 So:
-- At the inner label the extension's two ratios are both above the design
-  4, the cut rule's first is the jump's 2; one ratio alone would not
-  separate them on these rungs, so the test asserts both.
+- At the inner label, at `f = 0.6`, the extension's two ratios are both
+  above the design 4, the cut rule's first is the jump's 2; one ratio alone
+  would not separate them on these rungs, so the test asserts both. At the
+  default `f = ⅓` the second is 1.6: the assertion is red.
 - The outer label (`Ψ = 0`), whose extension is 6.5 mm wide against
   elements of 12.5 mm and more, reads 6.3 and 9.9 with the extension and
   17 then 0.98 without: not asserted (the plan's decision 2).
