@@ -761,6 +761,26 @@ namespace
 			return solver.contentRows( moved, u ).residual;
 		}, "B, d( rows )/dx" );
 
+		/*
+		 * B again, along a direction that reshapes the flux rather than
+		 * scaling it: 0.1 sin( 7 i/n ) of each entry. The strip rule's parts
+		 * sit where the corners' linear interpolant of Psi crosses the
+		 * midpoints between knots, so they move with any such direction, and
+		 * B must carry that motion (RulePart::dCorner); the state's own
+		 * direction alone moves every strip corner alike in Psi.
+		 */
+		solver.setContentUnknowns( u );
+		mfem::Vector reshape( state.Size() );
+		for ( int i = 0; i < state.Size(); ++i )
+			reshape( i ) = 0.1*std::sin( 7.0*double( i )/double( state.Size() ) )*state( i );
+		std::vector<double> const exactReshaped = solver.applyContentRows( state, reshape );
+		rowsCheck( exactReshaped, [ & ]( double d )
+		{
+			mfem::Vector moved( state );
+			moved.Add( d, reshape );
+			return solver.contentRows( moved, u ).residual;
+		}, "B, d( rows )/dx along a reshaping direction" );
+
 		// C, against the residual's own noise: the residual at the converged
 		// state is nothing else.
 		mfem::Vector exactC, converged;
