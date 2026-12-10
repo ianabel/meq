@@ -469,6 +469,19 @@ namespace meq
 			return scale;
 		}
 
+		/// labelExtensionSides(), here for the factory's own use.
+		std::array<bool, 2> extensionSides( Profile const &profile, LabelExtensionKind kind,
+		                                    std::array<bool, 2> const &jumps, double threshold )
+		{
+			double const scale = profileScale( profile );
+			std::array<bool, 2> out{};
+			for ( int side = 0; side < 2; ++side )
+				out[ static_cast<std::size_t>( side ) ] = jumps[ static_cast<std::size_t>( side ) ]
+					&& ( kind == LabelExtensionKind::Density ? profile( side ) > threshold*scale
+					                                         : std::fabs( profile.prime( side ) ) > threshold*scale );
+			return out;
+		}
+
 		/*
 		 * THE SMOOTH EXTENSION PAST A MIRROR'S LABELS, SMOOTH-LABEL-EXTENSION-
 		 * PLAN.md sections 2 and 3, acting at a label only where F jumps there
@@ -491,12 +504,7 @@ namespace meq
 		{
 			if ( !jumps[ 0 ] && !jumps[ 1 ] )
 				return { 0.0, 1.0 };
-			LabelExtensionOptions options;
-			options.zeroOrder = config.zeroOrder;
-			options.labelOrder = config.labelOrder;
-			options.blend = config.blend;
-			options.width = config.width;
-			options.temperatureFloor = config.temperatureFloor;
+			LabelExtensionOptions const options = labelExtensionOptions( config );
 			double const threshold = config.jumpThreshold.value_or( defaultAccuracyTarget );
 
 			std::size_t negative = pieces.species.size();
@@ -512,21 +520,11 @@ namespace meq
 
 			auto sloped = [ & ]( Profile const &profile )
 			{
-				double const scale = profileScale( profile );
-				std::array<bool, 2> out{};
-				for ( int side = 0; side < 2; ++side )
-					out[ static_cast<std::size_t>( side ) ] = jumps[ static_cast<std::size_t>( side ) ]
-						&& std::fabs( profile.prime( side ) ) > threshold*scale;
-				return out;
+				return extensionSides( profile, LabelExtensionKind::Temperature, jumps, threshold );
 			};
 			auto nonzero = [ & ]( Profile const &profile )
 			{
-				double const scale = profileScale( profile );
-				std::array<bool, 2> out{};
-				for ( int side = 0; side < 2; ++side )
-					out[ static_cast<std::size_t>( side ) ] = jumps[ static_cast<std::size_t>( side ) ]
-						&& profile( side ) > threshold*scale;
-				return out;
+				return extensionSides( profile, LabelExtensionKind::Density, jumps, threshold );
 			};
 
 			double lower = 0.0, upper = 1.0;
@@ -625,6 +623,30 @@ namespace meq
 			}
 		}
 
+	}
+
+	std::array<bool, 2> labelExtensionJumps( NormalisedRotatingSource const &plain, LabelExtensionConfig const &config )
+	{
+		return labelJumps( plain, config );
+	}
+
+	std::array<bool, 2> labelExtensionSides( Profile const &profile, LabelExtensionKind kind,
+	                                         std::array<bool, 2> const &jumps, double threshold )
+	{
+		return extensionSides( profile, kind, jumps, threshold );
+	}
+
+	LabelExtensionOptions labelExtensionOptions( LabelExtensionConfig const &config )
+	{
+		LabelExtensionOptions options;
+		options.zeroOrder = config.zeroOrder;
+		options.labelOrder = config.labelOrder;
+		options.blend = config.blend;
+		options.width = config.width;
+		options.innerWidth = config.innerWidth;
+		options.minimumWidth = config.minimumWidth;
+		options.temperatureFloor = config.temperatureFloor;
+		return options;
 	}
 
 	std::shared_ptr<Source const> makeSource( SourceConfig const &config,
@@ -942,6 +964,30 @@ namespace meq
 		}
 
 		return field;
+	}
+
+	double innerExtensionRoom( Configuration const &config )
+	{
+		double const mu0 = config.getSource().permeability();
+		std::shared_ptr< ConductorField const > field
+			= makeConductorField( config.getCoils(), config.getConductors(), mu0 );
+		if ( !field )
+		{
+			// Meshed conductors: their rectangles, evaluated.
+			auto rectangles = std::make_shared< ConductorField >( mu0 );
+			if ( std::shared_ptr< CoilSet > const set = makeCoilSet( config.getCoils(), mu0 ) )
+				for ( Coil const &coil : set->coils() )
+					rectangles->add( coil );
+			field = rectangles;
+		}
+		if ( field->empty() )
+			throw ConfigError( config.getFileName(), "source.extension", "takes the inner label's width from the "
+			                   "room the [[coils]]' vacuum field leaves between it and the axis, and the "
+			                   "configuration has no [[coils]]" );
+		LabelExtensionConfig const &e = config.getSource().labelExtension;
+		double const inner = field->psi( e.innerRadius, config.getSource().axisPoint.z );
+		double const outer = field->psi( e.outerRadius, config.getBoundary().limiter.z );
+		return inner/( outer - inner );
 	}
 
 	bool boxEndsFitted( Configuration const &config )

@@ -474,6 +474,10 @@ namespace meq
 		// mhd source; refused there for a source with no device form and beside
 		// a target q (Run.cpp).
 		bool cutRule = false;
+		/// Whether the file wrote `CutRule`: where [source.extension] acts
+		/// the run takes the fixed rule in place of the box's default and
+		/// refuses a CutRule = true the file wrote.
+		bool cutRuleGiven = false;
 
 		// LabelReading: where a label at a point is read from --
 		// GradShafranovSolver::setLabelReading(). "potential", the default,
@@ -893,7 +897,32 @@ namespace meq
 		int zeroOrder = 4;
 		int labelOrder = 1;
 		double blend = 0.5;
+		/// `Width`: the backstop's width at the outer label, in Psi.
 		double width = 0.1;
+		/// `InnerWidthFraction`, f: the backstop's width at the inner label
+		/// is f ( Psi_ax,vac - 1 ), the room the vacuum's field leaves between
+		/// the inner label and the axis's Psi (psi = 0 on R = 0), read off the
+		/// [[coils]]' field at the two label points before the solve
+		/// (meq::innerExtensionRoom()). In ( 0, 1 ).
+		double innerWidthFraction = 1.0/3.0;
+		/// f times that room, set by the driver before the source is built
+		/// (meq::Run); absent, the inner label takes `Width` as the outer.
+		std::optional< double > innerWidth;
+		/// `QuadratureExtraOrder`: where the extension acts the source rule
+		/// is the fixed rule (the exact cut rule cuts at the labels, and F is
+		/// continuous there with its kinks at the zeros), of order 2k plus
+		/// this. The solver's own 4 by default; no derivation is claimed
+		/// for it yet (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Non-negative;
+		/// MFEM's triangle rules are exact and positive to order 25 only,
+		/// so 2k plus it is held to 25 (Run).
+		int quadratureExtraOrder = 4;
+		/// `MinimumWidth`, w_min: OPT-IN, NO DEFAULT. Absent, a falling
+		/// profile's ramp is its slope's, today's. Given, a density falling
+		/// past a label more steeply than v/w_min relaxes its slope towards
+		/// about -v/w_min over its own slope's width
+		/// (SMOOTH-LABEL-EXTENSION-PLAN.md section 2, The minimum ramp
+		/// width). Positive and finite; LabelOrder 1 only.
+		std::optional< double > minimumWidth;
 		double temperatureFloor = 0.5;
 		/// `JumpThreshold`: F jumps at a label, and the extension acts there,
 		/// where max |F|/R on the label's line exceeds this times its peak; a
@@ -2342,6 +2371,12 @@ namespace meq
 			{ return conductorOptions; };
 			DiscretisationConfig const & getDiscretisation() const noexcept { return discretisationOptions; };
 			SourceConfig const & getSource() const noexcept { return sourceOptions; };
+			/// [source.extension]'s inner width, InnerWidthFraction times
+			/// @a room, the vacuum's Psi_ax - 1 (meq::innerExtensionRoom()):
+			/// the one value the driver derives into the configuration,
+			/// since it reads the [[coils]]' field, which the parser does not.
+			/// @throws std::invalid_argument for a room that is not positive.
+			void setInnerExtensionRoom( double room );
 			BoundaryConfig const & getBoundary() const noexcept { return boundaryOptions; };
 			/// `[inverse]`. Not given unless the file has `Free` currents.
 			InverseConfig const & getInverse() const noexcept { return inverseOptions; };

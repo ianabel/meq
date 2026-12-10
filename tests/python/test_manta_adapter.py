@@ -340,6 +340,23 @@ def test_what_the_factory_is_handed():
             wrong.lines_for(points)
 
 
+def test_the_extension_reaches_meq_only_when_given():
+    """[MEQEquilibrium] Extension is MEQ's [source.extension], each key as
+    MEQ types it, InnerWidthFraction among them; absent, MEQ's TOML stands
+    (GF1's has none, so the extension is off); a key MEQ does not have is
+    refused by name, as MEQ's parser refuses it."""
+    given = {"Type": "smooth", "Width": 0.05, "InnerWidthFraction": 0.5, "LabelOrder": 2}
+    for shape in (lambda c: c, TomlLike):
+        off = adapter.coupling_from(shape(WHOLE), faces())
+        assert "extension" not in off.meq_config.get("source", {})
+        on = adapter.coupling_from(shape({**WHOLE, "MEQEquilibrium": {**CONFIG, "Extension": given}}), faces())
+        extension = on.meq_config["source"]["extension"]
+        assert extension == given
+        assert isinstance(extension["LabelOrder"], int) and isinstance(extension["InnerWidthFraction"], float)
+    with pytest.raises(ValueError, match="Extension has no key InnerWidth"):
+        adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Extension": {"InnerWidth": 0.1}}}, faces())
+
+
 def test_geometry_and_the_response_at_every_set_in_one_call(coupled):
     """Geometry at the star nodes; applyResponse at the star nodes and the
     basis nodes together, in one call, MaNTA's tier 1 under the

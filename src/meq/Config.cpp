@@ -1004,6 +1004,7 @@ namespace meq
 		{
 			Table extension( source, "extension", configFile, false );
 			extension.rejectUnknownKeys( { "Type", "ZeroOrder", "LabelOrder", "Blend", "Width",
+			                               "InnerWidthFraction", "QuadratureExtraOrder", "MinimumWidth",
 			                               "TemperatureFloor", "JumpThreshold" } );
 			if ( !extension.isPresent() )
 				return;
@@ -1028,7 +1029,28 @@ namespace meq
 				extension.fail( "Blend", "must be in ( 0, 1 ]: the fraction of the label's height C rounds off" );
 			out.width = extension.getFloatOr( "Width", out.width );
 			if ( !( out.width > 0.0 ) || !std::isfinite( out.width ) )
-				extension.fail( "Width", "must be positive and finite: the backstop's width in Psi" );
+				extension.fail( "Width", "must be positive and finite: the backstop's width in Psi at the outer "
+				                "label" );
+			out.innerWidthFraction = extension.getFloatOr( "InnerWidthFraction", out.innerWidthFraction );
+			if ( !( out.innerWidthFraction > 0.0 && out.innerWidthFraction < 1.0 ) )
+				extension.fail( "InnerWidthFraction", "must be in ( 0, 1 ): the fraction of the vacuum's room "
+				                "between the inner label and the axis the backstop takes there" );
+			out.quadratureExtraOrder = static_cast< int >(
+				extension.getIntegerOr( "QuadratureExtraOrder", out.quadratureExtraOrder ) );
+			if ( out.quadratureExtraOrder < 0 )
+				extension.fail( "QuadratureExtraOrder", "is the fixed source rule's order above 2k where the "
+				                "extension acts, and cannot be negative" );
+			if ( extension.has( "MinimumWidth" ) )
+			{
+				out.minimumWidth = extension.getFloat( "MinimumWidth" );
+				if ( !( *out.minimumWidth > 0.0 ) || !std::isfinite( *out.minimumWidth ) )
+					extension.fail( "MinimumWidth", "must be positive and finite: the narrowest ramp, in Psi, a "
+					                "density falling past a label is given" );
+				if ( out.labelOrder != 1 )
+					extension.fail( "MinimumWidth", "is built at LabelOrder 1: its relaxing slope meets the "
+					                "table's value and slope at the label, and at a higher order its switch "
+					                "on would not be continuous in the table" );
+			}
 			out.temperatureFloor = extension.getFloatOr( "TemperatureFloor", out.temperatureFloor );
 			if ( !( out.temperatureFloor > 0.0 && out.temperatureFloor < 1.0 ) )
 				extension.fail( "TemperatureFloor", "must be in ( 0, 1 ): a temperature falls to this fraction "
@@ -1405,6 +1427,15 @@ namespace meq
 		: sourceName( source )
 	{
 		parse( document );
+	}
+
+	void Configuration::setInnerExtensionRoom( double room )
+	{
+		if ( !( room > 0.0 ) || !std::isfinite( room ) )
+			throw std::invalid_argument( "[source.extension]: the vacuum leaves no room between the inner label and "
+			                             "the axis (Psi_ax - 1 = " + std::to_string( room ) + "): the electrode's "
+			                             "point is not inside the vacuum's flux from the limiter's to the axis" );
+		sourceOptions.labelExtension.innerWidth = sourceOptions.labelExtension.innerWidthFraction*room;
 	}
 
 	Configuration Configuration::fromString( std::string const & text, std::string const & source )
@@ -2408,6 +2439,7 @@ namespace meq
 			 * driver with no sweeps (CE-5), and is refused until then.
 			 */
 			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			discretisationOptions.cutRuleGiven = discretisation.has( "CutRule" );
 			if ( discretisationOptions.cutRule && !box )
 				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "

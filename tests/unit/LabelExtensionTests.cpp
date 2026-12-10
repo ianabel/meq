@@ -26,8 +26,11 @@
 #include "meq/LabelExtension.hpp"
 #include "meq/Profiles.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <optional>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -214,6 +217,14 @@ BOOST_AUTO_TEST_CASE( aFlatProfileEndsAtTheWidthAndAFallingOneWhereItsSlopeSays 
 	// Flat to order 1: A = v ( 1 - ( s/w )^4 ).
 	BOOST_CHECK_CLOSE( flatOne.reach( true ), 0.07, 1e-9 );
 	BOOST_CHECK_CLOSE( flatOne.reach( false ), 0.07, 1e-9 );
+	// The inner label's own width (InnerWidthFraction's), the outer's as it was.
+	meq::LabelExtensionOptions inner = options;
+	inner.innerWidth = 0.03;
+	meq::LabelExtensionProfile const flatInner( table( flat, flatPrime ), meq::LabelExtensionKind::Density, inner );
+	BOOST_CHECK_CLOSE( flatInner.reach( true ), 0.03, 1e-9 );
+	BOOST_CHECK_CLOSE( flatInner.reach( false ), 0.07, 1e-9 );
+	BOOST_TEST( flatInner( 1.0 + 0.03 ) == 0.0 );
+	BOOST_TEST( flatInner( 1.0 + 0.029 ) > 0.0 );
 	// Falling: 1 + g s - ( s/w )^4 = 0 with v = 1.5, g = -2.5 at x = 1.
 	options.width = 10.0;
 	meq::LabelExtensionProfile const falling( table( peaked, peakedPrime ), meq::LabelExtensionKind::Density,
@@ -384,10 +395,20 @@ BOOST_AUTO_TEST_CASE( pastALabelTheTableWeightsAreTheExtensionsDerivatives )
 	std::shared_ptr<meq::Profile const> const plus = moved( 1.0 ), minus = moved( -1.0 );
 	for ( meq::LabelExtensionKind kind : { meq::LabelExtensionKind::Density, meq::LabelExtensionKind::Temperature,
 	                                       meq::LabelExtensionKind::Free } )
-		for ( int order : { 1, 2 } )
+		for ( int order : { 1, 2, 0 } )
 		{
 			meq::LabelExtensionOptions options;
-			options.labelOrder = order;
+			options.labelOrder = std::max( order, 1 );
+			// Order "0": LabelOrder 1 under MinimumWidth, whose relaxing ramp
+			// acts at both labels of the peaked table (slope widths 0.25 and
+			// 0.6), with a backstop wide enough that the ramp shapes the zero.
+			if ( order == 0 )
+			{
+				options.minimumWidth = 1.0;
+				options.width = 10.0;
+			}
+			// The inner label's width apart from the outer's.
+			options.innerWidth = 0.08;
 			meq::LabelExtensionProfile const at( base, kind, options );
 			meq::LabelExtensionProfile const up( plus, kind, options );
 			meq::LabelExtensionProfile const down( minus, kind, options );
@@ -421,6 +442,7 @@ BOOST_AUTO_TEST_CASE( pastALabelTheTableWeightsAreTheExtensionsDerivatives )
 						along( continuous, true ) };
 					for ( std::size_t l = 0; l < 4; ++l )
 						BOOST_TEST_CONTEXT( "kind " << static_cast<int>( kind ) << ", LabelOrder " << order
+						                    << ( order == 0 ? " (MinimumWidth)" : "" )
 						                    << ", psi " << psi << ", level " << l )
 							BOOST_TEST( weighed[ l ] == differenced[ l ], boost::test_tools::tolerance( 1.0e-6 ) );
 				}
@@ -434,4 +456,87 @@ BOOST_AUTO_TEST_CASE( pastALabelTheTableWeightsAreTheExtensionsDerivatives )
 	std::vector<meq::SplineProfile const *> held;
 	at.tables( held );
 	BOOST_TEST( ( held.size() == 1u && held.front() == base.get() ) );
+}
+
+/*
+ * THE MINIMUM WIDTH (SMOOTH-LABEL-EXTENSION-PLAN.md section 2): OPT-IN, AND
+ * WHERE IT DOES NOT ACT THE EXTENSION IS TODAY'S TO THE BIT. The peaked
+ * table falls past its labels over slope widths a = v/|v'| of 0.25 (outer,
+ * v = 1, v' = -4) and 0.6 (inner, v = 1.5, v' = -2.5). At w_min = 0.2 the
+ * ramp acts at neither, and every reading equals the key-off profile's
+ * bits. At w_min = 1 it acts at both: the zero is the root of the closed
+ * form v + s_min s + ( v' - s_min ) lambda ( 1 - e^{-s/lambda} ) - v ( s/w )^4,
+ * lambda = a/2, s_min = -v/( 2 w_min - a ), found here by its own bisection;
+ * the profile is C^1 at the label, never below the slope-derived one (the
+ * ramp never steepens), and never negative.
+ */
+BOOST_AUTO_TEST_CASE( aMinimumWidthRelaxesOnlyASteeperRampAndKeepsItPositive )
+{
+	std::shared_ptr<meq::Profile const> const base = table( peaked, peakedPrime );
+	meq::LabelExtensionOptions off;
+	off.width = 10.0;
+	meq::LabelExtensionProfile const today( base, meq::LabelExtensionKind::Density, off );
+	meq::LabelExtensionOptions narrow = off;
+	narrow.minimumWidth = 0.2;
+	meq::LabelExtensionProfile const untouched( base, meq::LabelExtensionKind::Density, narrow );
+	for ( int i = 1; i <= 400; ++i )
+		for ( bool upper : { false, true } )
+		{
+			double const s = 0.002*i;
+			double const psi = upper ? 1.0 + s : -s;
+			double c0 = 0.0, s0 = 0.0, c1 = 0.0, s1 = 0.0;
+			today.continuousCurvature( psi, c0, s0 );
+			untouched.continuousCurvature( psi, c1, s1 );
+			BOOST_TEST( ( today( psi ) == untouched( psi ) && today.prime( psi ) == untouched.prime( psi )
+			              && today.doublePrime( psi ) == untouched.doublePrime( psi ) && c0 == c1 && s0 == s1 ),
+			            "psi " << psi );
+		}
+	BOOST_TEST( today.reach( false ) == untouched.reach( false ) );
+	BOOST_TEST( today.reach( true ) == untouched.reach( true ) );
+
+	meq::LabelExtensionOptions wide = off;
+	wide.minimumWidth = 1.0;
+	meq::LabelExtensionProfile const relaxed( base, meq::LabelExtensionKind::Density, wide );
+	for ( bool upper : { false, true } )
+	{
+		double const x = upper ? 1.0 : 0.0, sense = upper ? 1.0 : -1.0;
+		double const v = peaked( x ), slope = sense*peakedPrime( x );
+		double const a = -v/slope, lambda = 0.5*a, floorSlope = -v/( 2.0*wide.minimumWidth.value() - a );
+		auto closed = [ & ]( double s )
+		{
+			return v + floorSlope*s + ( slope - floorSlope )*lambda*( 1.0 - std::exp( -s/lambda ) )
+			       - v*std::pow( s/off.width, 4 );
+		};
+		double low = 0.0, high = 2.0;
+		BOOST_TEST_REQUIRE( closed( high ) < 0.0 );
+		for ( int i = 0; i < 200; ++i )
+			( closed( 0.5*( low + high ) ) > 0.0 ? low : high ) = 0.5*( low + high );
+		std::printf( "  MinimumWidth 1 at x = %g: slope width %g, the zero at %.12f (closed form %.12f), "
+		             "without it %.6f\n", x, a, relaxed.reach( upper ), high, today.reach( upper ) );
+		BOOST_TEST( relaxed.reach( upper ) == high, boost::test_tools::tolerance( 1.0e-10 ) );
+		BOOST_TEST( relaxed.reach( upper ) > today.reach( upper ) );
+		// C^1 at the label, from outside against the table's own.
+		double const h = 1.0e-7;
+		double const edge = upper ? 1.0 + h : -h;
+		BOOST_TEST( relaxed( edge ) == v + slope*h, boost::test_tools::tolerance( 1.0e-9 ) );
+		BOOST_TEST( relaxed.prime( edge ) == peakedPrime( x ), boost::test_tools::tolerance( 1.0e-5 ) );
+		for ( int i = 1; i <= 2000; ++i )
+		{
+			double const s = 0.001*i;
+			double const psi = upper ? 1.0 + s : -s;
+			BOOST_TEST( relaxed( psi ) >= 0.0, "psi " << psi );
+			BOOST_TEST( relaxed( psi ) >= today( psi ), "psi " << psi );
+			if ( s >= relaxed.reach( upper ) )
+				BOOST_TEST( relaxed( psi ) == 0.0, "psi " << psi );
+		}
+	}
+
+	meq::LabelExtensionOptions third = wide;
+	third.labelOrder = 2;
+	BOOST_CHECK_THROW( meq::LabelExtensionProfile( base, meq::LabelExtensionKind::Density, third ),
+	                   std::invalid_argument );
+	meq::LabelExtensionOptions zero = off;
+	zero.minimumWidth = 0.0;
+	BOOST_CHECK_THROW( meq::LabelExtensionProfile( base, meq::LabelExtensionKind::Density, zero ),
+	                   std::invalid_argument );
 }

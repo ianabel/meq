@@ -7,6 +7,30 @@ is known and the open questions are named.
 
 
 ================================================================================
+Adaptivity at a mirror's labels, against the label extension and its minimum width
+Raised 2026-12-10 by the user, on feature/smooth-label-extension; waits on
+adaptivity inside a session (ADAPTIVE-SESSION-PLAN.md, plan/adaptive-session;
+RESUME-ADAPTIVE-SESSION).
+================================================================================
+
+  WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
+  O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
+  continuous there and converges at the inner label at 6 then 9 a halving
+  on gf1-jump (M-SL-1), but its outer ramp, 6.5 mm on gf1-jump, is narrower
+  than an element on every rung measured; [source.extension] MinimumWidth
+  (opt-in, no default) widens a steep ramp to about w_min
+  (SMOOTH-LABEL-EXTENSION-PLAN.md section 2), at the price of more plasma
+  past the labels and a shift inside.
+
+  WHAT IS OPEN. Once MEQ adapts inside a session, measure error against
+  cost at the labels at the production targets (1e-4 to 1e-3) in the four
+  arms: without the extension and with it, each with and without the
+  minimum width, the label lines' B and the delivered contents against
+  their reference, with the elements and the wall time each arm takes. That
+  decides whether the extension (or its minimum width) is still wanted
+  where the mesh can come to the labels.
+
+================================================================================
 Route A's rows on the inverse band, solved inside the Newton (FUTURE WORK)
 Raised 2026-12-09 by the user; after knots² and the cold-start crawl.
 ================================================================================

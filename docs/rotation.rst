@@ -706,16 +706,32 @@ them is the extension's, not the transport code's. With the key off the
 profiles stop at the labels and :math:`F` jumps there, which is the other
 model, and the one to choose when nothing may lie beyond the labels.
 
+**Beside a transport code's contents the particles past the labels are not
+counted.** Under route A the contents MEQ holds are MaNTA's
+:math:`V'\langle n_s\rangle` on :math:`0 \le \Psi \le 1`, and the extension
+continues the midplane densities it solves for past the labels as it
+continues a table. What lies past the labels is then an artefact of the
+extension, not a conserved quantity: nothing in the transport code's state
+holds it, and it changes as the profiles at the labels do. The run records it,
+per species, as a fraction of that species' content on the band
+(:ref:`configuration-mirror-support`), so its size can be judged against the
+accuracy asked for.
+
 **And the mesh must resolve it to gain the order.** The ramp's width is the
 profile's own, its value over its slope at the label, and on a steep edge it
 is a few millimetres: narrower than the elements of a uniform mesh, which then
 reads it as the jump it replaced. Where the mesh does resolve it the labels
 converge at the extension's order, :math:`O(h^{\min(k+1, \ell+1)})` in the
-field. Past the inner label there is only the electrode's shadow, up to the
-axis's :math:`\Psi = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
-\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`); an extension
-reaching past it is refused under the midplane gauges and warned of under
-the fixed radius. Measure both models on your own case.
+field. ``MinimumWidth`` widens a steeper ramp to about the width it names,
+which the mesh can resolve, and puts more plasma past the labels; it is off
+unless given. Past the inner label there is only the electrode's shadow, up
+to the axis's :math:`\Psi = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
+\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`), and a flat
+density there ends at a fraction of the vacuum's room, a third by default
+(``InnerWidthFraction``); an extension reaching past the axis is refused
+under the midplane gauges and warned of under the fixed radius. Where the
+extension acts the source is integrated on the fixed rule, not the box's
+exact cut rule. Measure both models on your own case.
 
 Under ``Gauge = "midplane"`` or ``"vacuum-midplane"`` (:ref:`rotation-gauge`)
 the densities are stated at a midplane crossing — the solved surface's or the

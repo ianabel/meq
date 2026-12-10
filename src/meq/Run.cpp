@@ -1053,6 +1053,58 @@ struct meq::Run::Impl
 
 	// ---- the session: Run::resolve() and Run::snapshot() ----------------
 	void buildSources();
+	/// Route A's content source beside [source.extension], acting at the
+	/// labels @a acts, where the tables' F jumps (definition's comment).
+	std::shared_ptr<meq::ContentSource> extendContentSource( std::vector<meq::ContentSpecies> content,
+	                                                         meq::ContentSystem const &system,
+	                                                         meq::RotatingSource const &tables,
+	                                                         std::array<bool, 2> const &acts ) const;
+	/// The exact cut rule at the plasma edge, as the run takes it: the file's
+	/// (a box's default), but the fixed rule wherever [source.extension]
+	/// acts at a label (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2).
+	bool cutRuleInForce() const
+	{
+		return config->getDiscretisation().cutRule && !extensionActs();
+	}
+	/// The source rule's order above 2k, where the run sets one: the
+	/// instrument's (RunOptions::sourceQuadratureExtraOrder), else
+	/// [source.extension] QuadratureExtraOrder where the extension acts;
+	/// empty leaves the solver's own.
+	std::optional<int> sourceOrderInForce() const
+	{
+		if ( sourceQuadratureExtraOrder )
+			return sourceQuadratureExtraOrder;
+		if ( extensionActs() )
+			return config->getSource().labelExtension.quadratureExtraOrder;
+		return std::nullopt;
+	}
+	/*
+	 * A ROTATING BOX'S MIDPLANE GAUGE KNOTS on @a solver, for the source the
+	 * run holds now: [source] MidplaneGaugeKnots over [ 0, 1 ], the solver's
+	 * default where the key is absent. WHERE THE SMOOTH EXTENSION'S SUPPORT
+	 * REACHES PAST THE LABELS the gauge's crossing must cover it
+	 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3): the knots span the support
+	 * exactly, no wider than the band's spacing. Not past it: the inner end
+	 * lies short of the axis's Psi, where the crossing reaches R = 0 and has
+	 * no slope, and a knot rounded past the support's end can lie past the
+	 * axis. Laid on a fresh solver and on a session's reused one alike, whose
+	 * new source can move the support.
+	 */
+	void layMidplaneGauge( meq::GradShafranovSolver &solver ) const
+	{
+		int const base = config->getSource().midplaneGaugeKnots > 0
+		                 ? config->getSource().midplaneGaugeKnots
+		                 : meq::GradShafranovSolver::defaultMidplaneGaugeKnots;
+		solver.setMidplaneGaugeKnots( base );
+		solver.setMidplaneGaugeRange( 0.0, 1.0 );
+		if ( !extensionActs() )
+			return;
+		double const spacing = 1.0/( base - 1 );
+		double const lower = normalised->plasmaSupportLower(), upper = normalised->plasmaSupportUpper();
+		int const intervals = static_cast<int>( std::ceil( ( upper - lower )/spacing - 1.0e-9 ) );
+		solver.setMidplaneGaugeKnots( intervals + 1 );
+		solver.setMidplaneGaugeRange( lower, upper );
+	}
 	/// Why this run cannot be re-solved in memory at @a incoming beside the
 	/// tables it holds, as a message, or empty.
 	std::string sessionRefusal( meq::SessionInput const &incoming ) const;
@@ -1813,7 +1865,11 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 		out->psiInner = solver->psiAxis();
 		out->electrodeR = config->getSource().axisPoint.radius;
 		out->electrodeZ = config->getSource().axisPoint.z;
+		out->plasmaSupportLower = normalised->plasmaSupportLower();
+		out->plasmaSupportUpper = normalised->plasmaSupportUpper();
 	}
+	out->cutRule = solver->cutPlasmaEdge().enabled;
+	out->sourceQuadratureExtraOrder = solver->sourceQuadratureOrder();
 	out->psiBoundary = solver->psiBoundary();
 	out->psiBoundaryIsUnknown = config->getBoundary().limiter.given
 	                            || solver->xPointIsAnUnknown();
@@ -1864,7 +1920,12 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 					contentSystem->prefactor( b, u )->knots();
 			out->contentRotation = contentSystem->rotation( u )->knots();
 			out->contentElectronMoments = solver->contentState().electronMoments;
-			( void )content;
+			if ( content != nullptr && ( content->plasmaSupportLower() < 0.0 || content->plasmaSupportUpper() > 1.0 ) )
+			{
+				std::vector<double> const beyond = solver->contentBeyondLabels( state );
+				for ( std::size_t s = 0; s < beyond.size(); ++s )
+					out->contentBeyondLabels[ named[ s ].name ] = beyond[ s ];
+			}
 		}
 	}
 	out->newtonIterations = solver->newtonIterations();
@@ -2748,6 +2809,65 @@ int meq::Run::write()
  * g, and the seeds a configuration gives psi_ax and the X-point.
  * Throws as the factories do; configure() and resolve() report it.
  */
+/*
+ * ROUTE A BESIDE THE SMOOTH LABEL EXTENSION (SMOOTH-LABEL-EXTENSION-PLAN.md
+ * SL-3), DECIDED FROM THE RUN'S INPUTS ALONE, so the discrete problem is the
+ * same from every start and an unchanged content resolves in no step. It
+ * acts at the labels @a acts, where the configuration's tables put a jump in
+ * F (the factory's decision, labelExtensionJumps(), read off the source's
+ * support: past a label where it extended a density). There every ion's N_s
+ * is extended (Density; a positive N_s at a label always is) and omega
+ * (Free: its Taylor continuation, a flat omega's a constant), whatever the
+ * unknowns' values; the temperatures, tables and so inputs, by the factory's
+ * per-profile rule (labelExtensionSides()), unwrapped of the factory's own
+ * wrapping and wrapped again here.
+ *
+ * THE SUPPORT'S RANGE holds the zeros the Newton's iterates move: past each
+ * label it acts at, contentExtensionHeadroom times the backstop's width
+ * there (Width outside, InnerWidthFraction's inside), a flat N_s's zero. A
+ * falling N_s ends within that width, so the headroom is the room a rising
+ * one has; an iterate past it is refused (ExtensionBeyondSupportError) and
+ * the line search shortens it. The gauge's knots and the start's check
+ * against the axis read this range.
+ *
+ * The rows stay on the band: route A's moments integrate Psi in [ 0, 1 ] and
+ * no further, MaNTA's V' < n_s > there, and what lies past the labels is
+ * recorded beside them (EquilibriumSnapshot::contentBeyondLabels).
+ */
+std::shared_ptr<meq::ContentSource> meq::Run::Impl::extendContentSource( std::vector<meq::ContentSpecies> content,
+                                                                         meq::ContentSystem const &system,
+                                                                         meq::RotatingSource const &tables,
+                                                                         std::array<bool, 2> const &acts ) const
+{
+	meq::LabelExtensionConfig const &e = config->getSource().labelExtension;
+	if ( e.labelOrder > 2 )
+		throw meq::ConfigError( argument, "source.extension.LabelOrder", "is at most 2 beside route A's contents: "
+		                        "the Newton's columns read the extension's derivatives in the unknowns' entries, and "
+		                        "LabelOrder 3 reads the label's third derivative, for which a Hermite table gives no "
+		                        "weights" );
+	for ( meq::ContentSpecies &one : content )
+		if ( auto const extended = std::dynamic_pointer_cast<meq::LabelExtensionProfile const>( one.temperature ) )
+			one.temperature = extended->inner();
+	double const threshold = e.jumpThreshold.value_or( meq::defaultAccuracyTarget );
+	meq::LabelExtensionOptions const options = meq::labelExtensionOptions( e );
+	for ( meq::ContentSpecies &one : content )
+	{
+		std::array<bool, 2> const sides = meq::labelExtensionSides( *one.temperature,
+			meq::LabelExtensionKind::Temperature, acts, threshold );
+		if ( sides[ 0 ] || sides[ 1 ] )
+			one.temperature = std::make_shared<meq::LabelExtensionProfile const>( one.temperature,
+				meq::LabelExtensionKind::Temperature, options, sides );
+	}
+	std::vector<std::array<bool, 2>> const sides( system.ions().size() + 1, acts );
+	auto out = std::make_shared<meq::ContentSource>( content, psiAxisGuess, tables.mu0(), tables.closure() );
+	if ( acts[ 0 ] || acts[ 1 ] )
+		out->setPlasmaSupportRange(
+			acts[ 0 ] ? -meq::contentExtensionHeadroom*options.width : 0.0,
+			acts[ 1 ] ? 1.0 + meq::contentExtensionHeadroom*options.innerWidth.value_or( options.width ) : 1.0 );
+	out->setLabelExtension( options, sides );
+	return out;
+}
+
 void meq::Run::Impl::buildSources()
 {
 	if ( config->getSource().isNormalised() )
@@ -2788,10 +2908,6 @@ void meq::Run::Impl::buildSources()
 		 * density quasineutrality's, and phi the root at every point.
 		 */
 		contentSystem.reset();
-		if ( !contentsInForce.empty() && config->getSource().labelExtension.smooth )
-			throw meq::ConfigError( argument, "source.extension", "is not built under route A's contents: "
-			                        "whether V'<n_s> counts the plasma the extension puts beyond the labels "
-			                        "is the user's open decision (SMOOTH-LABEL-EXTENSION-PLAN.md, SL-3)" );
 		if ( !contentsInForce.empty() )
 		{
 			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
@@ -2876,6 +2992,9 @@ void meq::Run::Impl::buildSources()
 					fill( *omega, system->omegaBlock() );
 				contentUnknownsWarm = u;
 			}
+			if ( config->getSource().labelExtension.smooth )
+				source = extendContentSource( content, *system, rotating->unnormalised(),
+					{ rotating->plasmaSupportLower() < 0.0, rotating->plasmaSupportUpper() > 1.0 } );
 			contentSystem = system;
 			plasma = source;
 		}
@@ -2945,13 +3064,33 @@ void meq::Run::Impl::buildSources()
 				if ( held == nullptr )
 					held = normalised.get();
 				normalised->setPlasmaSupportRange( held->plasmaSupportLower(), held->plasmaSupportUpper() );
-				// The exact cut rule cuts at the labels, and where the
-				// extension acts F vanishes at its zeros instead.
+				// THE FIXED RULE WHERE THE EXTENSION ACTS: the exact cut rule
+				// cuts at the labels, where F is continuous with the extension,
+				// and F's kinks are at the zeros, which no cut rule cuts at
+				// (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2, not built). The box's
+				// default gives way to it; a CutRule = true the file wrote is
+				// refused by name.
+				if ( extensionActs() )
+				{
+					int const order = 2*config->getDiscretisation().polynomialDegree
+					                  + config->getSource().labelExtension.quadratureExtraOrder;
+					if ( order > 25 )
+						throw meq::ConfigError( argument, "source.extension.QuadratureExtraOrder", "puts the fixed "
+							"source rule at order " + std::to_string( order ) + ", 2k plus it, and MFEM's triangle "
+							"rules are exact with positive weights to order 25 only "
+							"(GradShafranovSolver::setSourceQuadratureOrder())" );
+				}
 				if ( extensionActs() && config->getDiscretisation().cutRule )
-					throw meq::ConfigError( argument, "discretisation.CutRule", "is the exact cut rule at the "
-						"labels, and [source.extension] acts at a label here, where F is continuous and "
-						"vanishes at the extension's zeros instead, which the cut rule does not cut at yet "
-						"(SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Set CutRule = false" );
+				{
+					if ( config->getDiscretisation().cutRuleGiven )
+						throw meq::ConfigError( argument, "discretisation.CutRule", "is the exact cut rule at "
+							"the labels, and [source.extension] acts at a label here, where F is continuous and "
+							"its kinks lie at the extension's zeros, which the cut rule does not cut at: the run "
+							"takes the fixed rule there (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Remove the key" );
+					std::printf( "MEQ: [source.extension] acts at a label: the source is integrated on the fixed "
+					             "rule, 2k + %d, in place of the box's exact cut rule\n",
+					             sourceOrderInForce().value_or( meq::GradShafranovSolver::defaultSourceQuadratureExtraOrder ) );
+				}
 			}
 		}
 
@@ -3403,6 +3542,12 @@ int meq::Run::Impl::configure()
 				return ConfigurationError;
 			}
 		}
+
+		// [source.extension]'s inner width, a fraction of the room the
+		// vacuum leaves past the inner label, read off the [[coils]] before
+		// any start is made, so every start takes the same width.
+		if ( config->getSource().labelExtension.smooth )
+			config->setInnerExtensionRoom( meq::innerExtensionRoom( *config ) );
 
 		// THE MIRROR EXTRACTION'S GIVEN DECISIONS, checked before any work:
 		// a box's, on its band, each count bandFamily() takes.
@@ -5106,7 +5251,12 @@ int meq::Run::Impl::setUp()
 		 * solver. The fallback rungs, which build their own, never reach here
 		 * with one.
 		 */
-		if ( reusable && firstCycle && bordered && sessionWarm )
+		// A reused solver keeps its rules, so a resolve whose source moves
+		// where the extension acts (and with it the rule) takes a fresh one.
+		if ( reusable && firstCycle && bordered && sessionWarm
+		     && reusable->cutPlasmaEdge().enabled == cutRuleInForce()
+		     && reusable->sourceQuadratureOrder()
+		        == sourceOrderInForce().value_or( meq::GradShafranovSolver::defaultSourceQuadratureExtraOrder ) )
 		{
 			std::unique_ptr<meq::GradShafranovSolver> reused = std::move( reusable );
 			if ( normalised )
@@ -5116,6 +5266,9 @@ int meq::Run::Impl::setUp()
 			reused->setContentSystem( contentSystem );
 			if ( contentSystem && contentUnknownsWarm.size() == contentSystem->size() )
 				reused->setContentUnknowns( contentUnknownsWarm );
+			// The new source's support, which a resolve may move past the
+			// labels, under the gauge.
+			layMidplaneGauge( *reused );
 			reused->setPlasmaSupportFrozen( false );
 			reused->setStallLimit( config->getSource().supportIsBox() ? sessionStallLimit : crawlWarning );
 			if ( traceSolver == TS::Pardiso )
@@ -5160,7 +5313,7 @@ int meq::Run::Impl::setUp()
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
-			cut.enabled = discretisation.cutRule;
+			cut.enabled = cutRuleInForce();
 			cut.interfaceOrder = discretisation.cutInterfaceOrder;
 			cut.volumeDegree = discretisation.cutVolumeDegree;
 			cut.maximumDepth = discretisation.cutMaximumDepth;
@@ -5478,24 +5631,7 @@ int meq::Run::Impl::setUp()
 			config->getSolver().newtonRelativeTolerance,
 			config->getSolver().newtonAbsoluteTolerance,
 		                         config->getSolver().newtonMaxIterations );
-		// A rotating box's midplane gauge knots, [source] MidplaneGaugeKnots;
-		// the solver's own default of 32 where the key is absent.
-		if ( config->getSource().midplaneGaugeKnots > 0 )
-			fresh->setMidplaneGaugeKnots( config->getSource().midplaneGaugeKnots );
-		// THE SMOOTH EXTENSION'S SUPPORT REACHES PAST THE LABELS, and the
-		// gauge's crossing must cover it (SMOOTH-LABEL-EXTENSION-PLAN.md
-		// section 3): the knots keep their spacing on [ 0, 1 ] and continue
-		// past each label to the first knot at or beyond the support's end.
-		if ( extensionActs() )
-		{
-			int const knots = fresh->midplaneGaugeKnots();
-			double const spacing = 1.0/( knots - 1 );
-			double const lower = normalised->plasmaSupportLower(), upper = normalised->plasmaSupportUpper();
-			int const below = static_cast<int>( std::ceil( -lower/spacing - 1.0e-9 ) );
-			int const above = static_cast<int>( std::ceil( ( upper - 1.0 )/spacing - 1.0e-9 ) );
-			fresh->setMidplaneGaugeKnots( knots + below + above );
-			fresh->setMidplaneGaugeRange( -below*spacing, 1.0 + above*spacing );
-		}
+		layMidplaneGauge( *fresh );
 
 		// The two performance keys. Availability was checked once at startup,
 		// before any mesh was built -- see checkSolverCapabilities() -- so
@@ -5534,8 +5670,8 @@ int meq::Run::Impl::setUp()
 		fresh->setTraceSolverThreads( config->getSolver().traceSolverThreads );
 		if ( traceRefinementCap )
 			fresh->setTraceRefinementCap( *traceRefinementCap );
-		if ( sourceQuadratureExtraOrder )
-			fresh->setSourceQuadratureOrder( *sourceQuadratureExtraOrder );
+		if ( std::optional<int> const order = sourceOrderInForce() )
+			fresh->setSourceQuadratureOrder( *order );
 
 		if ( sessionWarm && firstCycle )
 		{
@@ -5851,9 +5987,10 @@ int meq::Run::Impl::setUp()
 					throw meq::ConfigError( argument, "source.extension", "continues the profiles past the "
 						"inner label to Psi = " + std::to_string( normalised->plasmaSupportUpper() ) + ", past the "
 						"axis's Psi = " + std::to_string( axisPsi ) + " on the starting state (psi = 0 on R = 0), "
-						"and the midplane gauge's crossing R_0( Psi ) exists only below the axis's. A Width below " +
-						std::to_string( axisPsi - 1.0 ) + " ends a profile falling inward before it; a profile "
-						"flat at the inner label ends at exactly Width" );
+						"and the midplane gauge's crossing R_0( Psi ) exists only below the axis's. An inner width "
+						"below " + std::to_string( axisPsi - 1.0 ) + " (InnerWidthFraction times the vacuum's "
+						"room) ends a profile falling inward before it; a profile flat at the inner label ends at "
+						"exactly that width" );
 			}
 		}
 
@@ -11369,7 +11506,7 @@ int meq::Run::Impl::write()
 				"MEQ: warning: [source.extension]: the inner extension's zero, Psi = %.4g, lies past the "
 				"axis's Psi = %.4g (psi = 0 on R = 0), so the extended densities reach R = 0 non-zero, the "
 				"largest at %.3e of its value at the inner label: the electrode's shadow holds plasma to the "
-				"axis. A Width at most %.4g ends a profile falling inward before it "
+				"axis. An inner width (InnerWidthFraction times the vacuum's room) at most %.4g ends a profile falling inward before it "
 				"(SMOOTH-LABEL-EXTENSION-PLAN.md section 3)\n",
 				normalised->plasmaSupportUpper(), extensionAxisPsi, extensionAxisDensity,
 				extensionAxisPsi - 1.0 );
@@ -11658,6 +11795,16 @@ int meq::Run::Impl::write()
 				{
 					writer.attribute( "plasma_support_axis_psi_n", extensionAxisPsi );
 					writer.attribute( "plasma_support_axis_density", extensionAxisDensity );
+				}
+				// Route A's: the particles past the labels over the band's,
+				// per species -- a modelling artefact of the extension, not a
+				// conserved quantity (GradShafranovSolver::contentBeyondLabels()).
+				if ( contentSystem && solver->contentSource() != nullptr )
+				{
+					std::vector<double> const beyond = solver->contentBeyondLabels( solver->state() );
+					std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+					for ( std::size_t s = 0; s < beyond.size(); ++s )
+						writer.attribute( "content_beyond_labels_" + named[ s ].name, beyond[ s ] );
 				}
 			}
 			writer.attribute( "plasma_support_axial_edge",

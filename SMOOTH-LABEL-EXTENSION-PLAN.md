@@ -17,16 +17,21 @@ decisions on SL-0's measurement (2026-12-09):
    would jump there, decided per label and per profile (§3, *Where it
    acts*); a label where F is continuous keeps today's path, so the shipped
    mirror runs bit for bit as with the key off.
-2. The ramp's width stays the profile's own (slope-derived, §2). The
-   physical boundary layer is narrow anyway; the outer label of a steep
-   profile is not resolved without grading, and that is accepted.
+2. The ramp's width stays the profile's own (slope-derived, §2) by
+   default. The physical boundary layer is narrow anyway; the outer label
+   of a steep profile is not resolved without grading, and that is
+   accepted. A minimum ramp width is opt-in, with no default (§2, *The
+   minimum ramp width*), and whether adaptivity at the labels serves better
+   waits for adaptivity inside a session (`TODO`).
 3. Where the inner extension would end past the axis, §3, *Where the inner
    extension ends*, says why and what the run does.
 4. The plasma the extension puts beyond the labels, and the shift it makes
    inside, are a modelling choice, recorded in `docs/rotation.rst` as one;
    the plain jump stays available with the key off.
 
-The stages SL-1 to SL-3 follow; no default changes (SL-4 is not taken).
+The stages SL-1 to SL-3 follow; no default changes (SL-4 is not taken), and
+SL-2 is not built: where the extension acts the source is integrated on the
+fixed rule (§4, *The cut rule*).
 
 ## Why
 
@@ -131,13 +136,27 @@ with `s₀` the first root of `A − f` on `s > 0`.
   end, which nothing in the transport code's state determines — and stays
   configurable; the width of a falling profile's ramp is its slope's, by the
   user's decision. A rigid rotor gives no other length to take it from.
-  **On the inner side it becomes a fraction of `ψ_inner`** (queued after
-  SL-3): the zero at `ψ = (1 − f) ψ_inner`, strictly off the axis's `ψ = 0`
-  for any equilibrium. *Not taken:* a width of one or two cells would make
-  the model change with `h` and converge to the plain jump as `h → 0`, not to
-  a fixed extended model — a regularisation of the jump, not a requested
-  mode that converges — and it would give back the rate the extension buys. Quartic and not `(s/w)^{ℓ+1}`, so the label's derivatives
-  to the third are untouched at every `ℓ`.
+  **At the inner label the width is a fraction of the vacuum's room**,
+  `w_in = f (Ψ_ax,vac − 1)`, `[source.extension] InnerWidthFraction` `f`,
+  default ⅓; `Width` is the outer label's. `Ψ_ax,vac − 1 =
+  ψ_inner/(ψ_bnd − ψ_inner)` of the `[[coils]]`' vacuum field at the two
+  label points (`meq::innerExtensionRoom()`: the filaments under
+  `"filament"`, the rectangles otherwise), read before the solve, so every
+  start and every resolve takes the same width and the model is fixed: a
+  requested mode that converges. **Why ⅓**: the user's rule was ⅓ unless the
+  gap from the inner label to the axis is typically only one or two cells,
+  then ½; on `gf1-jump` and both shipped mirrors (one set of coils and
+  labels, room 0.0932) the gap spans 2.2 cells at PlasmaSize 0.1, 4.8 at
+  0.05, 6.5 at 0.035, 10.0 at 0.025 and 11.1 at 0.02 along the midplane,
+  so ⅓ (→ **[M-SL-WIDTH](MEASUREMENTS.md#m-sl-width)**). `1 − f` is the
+  share by which the plasma may shrink the room (`gf1-jump`'s answer by
+  23%) before a flat density's inner zero passes the axis. *Not taken:* a
+  width of one or two cells would make the model change with `h` and
+  converge to the plain jump as `h → 0`, not to a fixed extended model — a
+  regularisation of the jump, not a requested mode that converges — and it
+  would give back the rate the extension buys. Quartic and not
+  `(s/w)^{ℓ+1}`, so the label's derivatives to the third are untouched at
+  every `ℓ`.
 * **`β`, `[source.extension] Blend`, default ½**: the fraction of the
   label's height over which `C` rounds the argument off, `δ = β(v_L − f)`.
   Derived from the label's value, so the extension scales with the profile
@@ -146,6 +165,36 @@ with `s₀` the first root of `A − f` on `s > 0`.
 * **The blend never acts inside `[0, 1]`**: the wrapper returns the table
   itself there (the same call, so the same bits), and outside reads only the
   four label numbers.
+
+### The minimum ramp width
+
+**`[source.extension] MinimumWidth`, `w_min`: opt-in, with no default.**
+Absent, the run is the slope-derived extension above, bit for bit. Given,
+a density whose slope width `a = v/|v′|` at a label is under `w_min`
+(falling faster than `v/w_min`) takes a relaxing slope in place of its
+Taylor line:
+
+    A′(s) = s_min + (v′ − s_min) e^{−s/λ},   λ = a/2,   s_min = −v/(2 w_min − a),
+
+the backstop and `C` as before. So `A(0) = v`, `A′(0) = v′` (`C¹` at the
+label), and the slope rises from `v′` towards `s_min`, never steeper than
+the Taylor line, so `E` lies above the slope-derived extension everywhere;
+positivity is `C`'s, as before. The fall of the first, steep part is
+`|v′ − s_min| λ < v/2`, and `s_min` is chosen so that what is left ends at
+`w_min` (to the exponential's tail and the backstop's `(s/w)⁴`). At
+`a = w_min` it is the Taylor line exactly, so it switches on continuously
+in the table, though not differentiably. Its columns are closed form: `λ`
+and `s_min` are algebraic in `v` and `v′`, and the table weights carry
+them (`LabelExtensionProfile`, forward partials). Densities only, and
+`LabelOrder = 1` only: at `ℓ = 2` the relaxing slope cannot meet `v″` and
+reduce to the Taylor curve at the switch, which would then jump.
+
+*Why `λ` follows the slope and not `w_min`*: the user's sketch ties the
+relaxation length to `w_min`. A slope `v′` held over a length `λ` falls by
+about `|v′| λ`, and when that exceeds `v` the profile reaches zero within
+`λ`, at its own steep width. No `λ` fixed by `w_min` survives an
+arbitrarily steep label. With `λ = a/2` the steep part spends at most half
+the label's value, and `s_min` places the zero.
 
 **Positivity is structural**: `E ≥ f ≥ 0` because `C ≥ 0`, for any table,
 any label data and any `ℓ`; nothing in it can be made negative by a steep or
@@ -235,8 +284,9 @@ shrinks the room).
   the midplane crossing `R_0(Ψ)` exists only below `Ψ_ax`, and the gauge's
   knots past it have no crossing: the solve cannot start (measured: the
   midplane-gauged shipped mirror at `Width` 0.1 stops in its first residual).
-  **Refused by name** on the starting state's `Ψ_ax`, naming the `Width`
-  that fits; at `Width` 0.05 the same case converges in 3 Newton steps.
+  **Refused by name** on the starting state's `Ψ_ax`, naming the inner
+  width that fits. The default inner width, ⅓ of the vacuum's room, ends a
+  flat density at `Ψ = 1.031` against the vacuum axis's 1.093.
   Since the answer's room can be smaller than the start's (`gf1-jump`), a
   solve that then fails says so beside its Newton report. Under the fixed
   radius the solve is well posed, the densities reach `R = 0` non-zero, and
@@ -259,15 +309,39 @@ extension still crosses the midplane once (its precondition, checked as
 now). On `[0, 1]` the interpolant moves at the `h⁴` level of the knots, the
 not-a-knot spline being global. The fixed-radius gauge needs nothing.
 
-**Route A (not in the prototype).** The line solve and the moment rows stay
-on `[0, 1]`: each ion's content `Ñ_s = V′⟨n_s⟩` and `L̃` are MaNTA's on the
-band, and the extension's particles and angular momentum are in neither.
-The extension reads `n̂_s`'s label value and derivatives, which are linear in
-the content unknowns, and `E` is algebraic in them, so its columns in the
-rows are closed form (`∂E/∂v_L^(i)` through `A` and `δ`). `s₀` moves with
-them, but F vanishes there to order `m − 1`, so its motion has no column.
-**What MaNTA must know**: the fraction of the particles (and of `L̃`) that
-sit beyond the labels, which no moment carries. SL-0 reports it.
+**Route A.** The moment rows integrate on `[0, 1]` only (the user's
+decision): each ion's `V′⟨n_s⟩` and `L̃` are MaNTA's on the band, and the
+plasma past the labels is counted in neither. That plasma is a modelling
+artefact of the extension, not a conserved quantity: **each species' share
+beyond the labels, as a fraction of its `[0, 1]` content**, is recorded in
+the `.nc` (`content_beyond_labels_<species>`) and the snapshot
+(`contentBeyondLabels`, the module's `content_beyond_labels`), integrated by
+the moment rows' own points over the whole support and split at the labels
+(`GradShafranovSolver::contentBeyondLabels()`). The extension reads each
+unknown table's label value and derivatives, linear in the content
+unknowns, and `E` is algebraic in them, so its columns are closed form:
+`ContentBasis::basisThrough()` maps the wrapper's table weights
+(`Profile::tableWeights()`, value and slope levels separately, and the
+continuous curvature's) through the basis's entry map, at the three column
+sites (`columnAt`, the face columns, the motion of the inputs), whichever
+profile is the unknown. `s₀` moves with them, but F vanishes there to order
+`m − 1`, so its motion has no column. **What extends, and the support's
+range, are the inputs' alone**, so every start solves one discrete problem
+(an unchanged content resolves in no step): the labels it acts at are those
+where the configuration's tables put a jump in F (§3's rule, the factory's);
+there every ion's `N_s` and `ω` extend whatever the unknowns' values, and the
+temperatures, being tables, by §3's per-profile rule. The range is
+**`contentExtensionHeadroom` = 1.5 times** the label's backstop width, since
+the support must be fixed while the zeros move with the unknowns, and a
+range read off the start's zeros would move the gauge's knots, and so the
+answer, with the start. An iterate whose zero leaves that range is refused
+(`ExtensionBeyondSupportError`) and the line search rejects the step;
+1.5 is a margin, not a measured optimum. `LabelOrder` 3 is refused there
+(its table weights are not built). The gauge's knots span exactly the
+support, at a spacing no wider than the band's (rounding the range out to
+whole spacings can pass the axis's `Ψ`, where the crossing does not exist),
+and are laid again on a session's reused solver, whose new source can move
+the support (`Run`, `layMidplaneGauge()`).
 
 ## 4. What it removes or changes
 
@@ -278,11 +352,19 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
   instead, where F vanishes to order `m − 1`. Neither cut is needed for the
   Jacobian (no jump), only for quadrature: a fixed rule on an element a
   `C^r` kink crosses errs at `O(h^{r+1})` of the element's integrand.
-  **Where the extension acts the run requires the fixed rule**
-  (`CutRule = false`), refused by name at setup (`Run`); where it acts at
-  neither label the cut rule runs as today. SL-2 restores exact integration
-  by cutting at the labels as breakpoints of a two-sided integrand and at
-  the zeros.
+  **Where the extension acts the run takes the fixed rule** in place of
+  a box's default cut rule, says so, and refuses a `CutRule = true` the
+  file writes; where it acts at neither label the cut rule runs as today.
+  The fixed rule's order is `2k + [source.extension]
+  QuadratureExtraOrder`, 4 by default and not yet derived: M-SL-1 measured
+  the rule's share at `2k + 4` as of the discretisation's size on its rungs,
+  and the measurement that derives the least order meeting `[accuracy]
+  Target` per `k`, at most 25 on MFEM's positive triangle rules, is next.
+  **SL-2, the exact rule cutting at the labels and the zeros, is not built**
+  (the user's decision): the extension is already a modelling
+  approximation, and the exact cut rule's cost is what made the plain jump
+  expensive (`CLAUDE_DECLINED.md`, *A nested two-level-set cut rule under
+  the label extension*).
 * **The support's ends** move from the labels to the zeros.
 * **The label definitions**: unchanged (above).
 * **The band**: still `[0, 1]`; its edge lines are now smooth level lines.
@@ -334,8 +416,8 @@ sit beyond the labels, which no moment carries. SL-0 reports it.
 |---|---|---|---|
 | SL-0 | the prototype: `[source.extension]`, `meq::LabelExtensionProfile`, the support range, the gauge range; acting per label and per profile where F jumps (§3); the fixed rule where it acts; file-driven runs only (refused under a session or a table handed in) | unit: `C` against its closed form at `m` 2 to 5 (values and derivatives at 0, 1 and inside, `C ≥ 0`); the wrapper bit for bit on `[0, 1]` and past an inactive label; one-sided derivatives at the label equal to order `ℓ` and not `ℓ + 1`; `C^{m−1}` at the zero; the derivatives against differences; the electrons' extension quasineutral; `JumpThreshold` derived from the target and read off-default. **The measurement** (below); the shipped mirror bit for bit with the key on | **built and measured** (M-SL-0), branch `feature/smooth-label-extension` |
 | SL-1 | the rate at the labels as a test | `MirrorLabelExtension`: `gf1-jump` at `k = 3`, PlasmaSize 0.1 to 0.0125, the reference-free successive differences of `B` in the inner label's strip, both ratios at least 3 a halving with the extension at `ℓ = 1` (design 4); the same assertion red without it on the fixed rule and on the cut rule (controls run by name). The outer label's extension, 6.5 mm, is under `h/2` on no rung the test can afford and is printed, not asserted (decision 2). | **built and measured** (M-SL-1) |
-| SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros | `ψ_h` at `min(k+1, ℓ+1.5, m+0.5)` in `L²` on the cut rule; the fixed and cut rules within the discretisation error of each other | planned |
-| SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | in progress: tables handed in (a front end's, a session's) are extended and decided afresh at each resolve; the wrappers' table weights built (unit-tested against differences, LabelOrder 1 and 2; 3 refused), and `stateResponse()` on `gf1-jump` with the electrons' density handed in matches four resolves differenced to 3.3e-7 of its scale (`MirrorLabelExtension`). Route A's contents beside the extension are refused by name until the user decides whether `V′⟨n_s⟩` counts the plasma beyond the labels |
+| SL-2 | exact integration: the cut rule at the labels as breakpoints of a two-sided integrand, and at the zeros — **not built** (the user's decision; §4, *The cut rule*): the fixed rule where the extension acts, its order `QuadratureExtraOrder` | the three cases of the rule taken (acts and absent: fixed; written true: refused; acts at neither: the cut rule), `RunSession`; the order's derivation per `k` from the rule's share at `2k + 4` to `2k + 16` (next) | not built; the fixed rule and its key built, untested until the merge gate clears |
+| SL-3 | route A: the extension's columns in the content rows; the session; `linearise()`; the key reaching MEQ through the coupling's table, off by default in `meq.manta` | Newton quadratic on the content-driven mirror with the extension; `linearise()` against differenced solves; the extension's particle fraction an output of the snapshot; `outsideReads()` zero | in progress: tables handed in (a front end's, a session's) are extended and decided afresh at each resolve; the wrappers' table weights built (unit-tested against differences, LabelOrder 1 and 2; 3 refused), and `stateResponse()` on `gf1-jump` with the electrons' density handed in matches four resolves differenced to 3.3e-7 of its scale (`MirrorLabelExtension`). Route A built: `ContentDrivenMirror`'s step pieces meet their difference ladders with the extension on, under a fixed and a following `τ` (red with the extension's columns replaced by the table's); a content session beside the extension resolves warm (`RunSession`); `meq.manta`'s `[MEQEquilibrium] Extension` table, off unless given |
 | SL-4 | defaults | — | not taken: the extension stays off by default (decision 1) |
 
 ### SL-0's measurement

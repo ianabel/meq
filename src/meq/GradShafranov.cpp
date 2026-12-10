@@ -4842,7 +4842,7 @@ namespace
 		  globalisationChoice( Globalisation::None ),
 		  localSolverChoice( LocalSolver::Newton ),
 		  exteriorCoupling( nullptr ),
-		  sourceQuadratureExtra( 4 ),
+		  sourceQuadratureExtra( defaultSourceQuadratureExtraOrder ),
 		  assemblyModeChoice( defaultAssemblyMode() ),
 		  traceSolverChoice( defaultTraceSolver() ),
 		  andersonDepth( 1 ),

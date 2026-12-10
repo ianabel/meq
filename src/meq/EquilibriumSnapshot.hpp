@@ -90,6 +90,18 @@ namespace meq
 		double psiInner = 0.0;
 		double electrodeR = 0.0;
 		double electrodeZ = 0.0;
+		/// A box's support in Psi, ( lower, upper ]: ( 0, 1 ] but where
+		/// [source.extension] continues the profiles past a label, and then
+		/// to the extension's zeros (the .nc's plasma_support_lower and
+		/// plasma_support_upper).
+		double plasmaSupportLower = 0.0;
+		double plasmaSupportUpper = 1.0;
+		/// The source rule the state was solved on: the exact cut rule at
+		/// the plasma edge, or the fixed rule of order 2k plus
+		/// sourceQuadratureExtraOrder ([source.extension] takes the fixed
+		/// rule wherever it acts).
+		bool cutRule = false;
+		int sourceQuadratureExtraOrder = 0;
 
 		/// Whether psi_bnd is an unknown of the solve -- a limiter or an
 		/// X-point -- and so a seed a restart carries, as the .nc's
@@ -147,6 +159,14 @@ namespace meq
 		std::map<std::string, std::vector<Knot>> contentPrefactors;
 		std::vector<Knot> contentRotation;
 		std::vector<double> contentElectronMoments;
+		/// Beside [source.extension], per species by name, the electrons
+		/// included: the particles the extension puts past the labels over
+		/// those on the band, Psi in [ 0, 1 ], which the rows hold
+		/// (GradShafranovSolver::contentBeyondLabels()). A modelling
+		/// artefact of the extension, not a conserved quantity: MaNTA's
+		/// V' < n_s > is the band's. Empty off a content-driven session
+		/// whose support reaches past a label.
+		std::map<std::string, double> contentBeyondLabels;
 
 		/**
 		 * ROUTE A's OUTPUTS ON EACH OF mirror's LINES, at MaNTA's labels

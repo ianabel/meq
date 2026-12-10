@@ -142,6 +142,30 @@ def _get(table, key, default=None):
         return default
 
 
+#: [MEQEquilibrium] Extension's keys, MEQ's [source.extension]'s, and each
+#: one's type.
+EXTENSION_KEYS = {"Type": str, "ZeroOrder": int, "LabelOrder": int, "Blend": float, "Width": float,
+                  "InnerWidthFraction": float, "QuadratureExtraOrder": int, "MinimumWidth": float,
+                  "TemperatureFloor": float, "JumpThreshold": float}
+
+
+def _extension_of(table):
+    """[MEQEquilibrium] Extension as MEQ's [source.extension]: the keys it
+    sets, each as its type. A dict's key outside EXTENSION_KEYS is refused
+    by name, as MEQ's parser refuses it; a TomlValue is asked for each."""
+    if isinstance(table, dict):
+        unknown = sorted(set(table) - set(EXTENSION_KEYS))
+        if unknown:
+            raise ValueError(f"meq.manta: [MEQEquilibrium] Extension has no key {unknown[0]}: its keys are MEQ's "
+                             f"[source.extension]'s, {', '.join(EXTENSION_KEYS)}")
+    out = {}
+    for key, kind in EXTENSION_KEYS.items():
+        value = _get(table, key, _ABSENT)
+        if value is not _ABSENT:
+            out[key] = kind(value)
+    return out
+
+
 #: MaNTA's own keys, which the coupling reads from its [configuration] and
 #: which [MEQEquilibrium] does not repeat.
 _MANTAS_KEYS = ("Superconvergent", "TransportDegree")
@@ -171,7 +195,15 @@ class MirrorCoupling:
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
       every thread count and from run to run, its backsolve on one core;
-      MEQ's TOML's, else off, by default.
+      MEQ's TOML's, else off, by default;
+    * ``Extension`` -- a table of MEQ's ``[source.extension]`` keys (``Type =
+      "smooth"`` turns it on), set as that table of MEQ's TOML for the
+      session: each ion's N_s and omega continued past the labels where F
+      would jump there, the contents still held on the band and the
+      particles past the labels recorded as a modelling artefact
+      (Snapshot.content_beyond_labels). MEQ's TOML's, else off, by default.
+      Where it acts MEQ takes the fixed source rule in place of the box's
+      exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -218,6 +250,9 @@ class MirrorCoupling:
         reproducible = get("TraceSolverReproducible")
         if reproducible is not None:
             self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)
+        extension = get("Extension")
+        if extension is not None:
+            self.meq_config.setdefault("source", {})["extension"] = _extension_of(extension)
         self.ions = [str(name) for name in get("Ions")]
         self.electron = str(get("Electron"))
         charges, contents = get("Charges"), get("Contents")

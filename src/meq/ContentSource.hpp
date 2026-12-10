@@ -50,11 +50,13 @@
 #include <array>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "BandTable.hpp"
+#include "LabelExtension.hpp"
 #include "Profiles.hpp"
 #include "RotatingSource.hpp"
 #include "Source.hpp"
@@ -143,6 +145,22 @@ namespace meq
 			              std::vector<double> &value, std::vector<double> &slope,
 			              std::vector<double> *curvature = nullptr ) const;
 
+			/**
+			 * basisAt() THROUGH A PROFILE READ OFF ONE OF THIS BASIS'S
+			 * PROFILES: @a readAs is built on @a table, a profile() of this
+			 * basis, and its weights in the basis's entries are appended
+			 * after clearing -- d( readAs )/du_k, d( readAs' )/du_k and, with
+			 * @a curvature, the curvature level's. On the band, where readAs
+			 * reads @a table as it stands, they are basisAt()'s; past a label
+			 * where readAs is a meq::LabelExtensionProfile they are the
+			 * extension's derivatives in the label's data, chained through
+			 * the table's weights there (SMOOTH-LABEL-EXTENSION-PLAN.md SL-3),
+			 * whichever profile the unknowns are.
+			 */
+			void basisThrough( Profile const &readAs, SplineProfile const &table, double psiNormalised,
+			                   std::vector<std::size_t> &index, std::vector<double> &value,
+			                   std::vector<double> &slope, std::vector<double> *curvature = nullptr ) const;
+
 			/// Sum_k @a entries_k l_k: a BandSplineProfile in Psi on [ 0, 1 ].
 			std::shared_ptr<SplineProfile const> profile( std::vector<double> const &entries ) const;
 
@@ -193,6 +211,26 @@ namespace meq
 	/// A line search rejects such a trial as it does any step that leaves
 	/// the source's domain.
 	class NonPositiveDensityError : public std::invalid_argument
+	{
+		public:
+			using std::invalid_argument::invalid_argument;
+	};
+
+	/**
+	 * ROUTE A's SUPPORT PAST A LABEL BESIDE THE LABEL EXTENSION: this times
+	 * the backstop's width there (meq::Run, extendContentSource()), fixed by
+	 * the configuration so that the discrete problem is the same from every
+	 * start. The room a zero has before its iterate is refused
+	 * (ExtensionBeyondSupportError): a falling N_s ends within the width, so
+	 * only a rising one uses it. A margin, not a measured optimum.
+	 */
+	inline constexpr double contentExtensionHeadroom = 1.5;
+
+	/// A content-driven Newton iterate whose extended density reaches past
+	/// the support's range, which the run fixes for the extension's zeros
+	/// (ContentSource::setLabelExtension()): refused, as a
+	/// density that is not positive is, so a line search rejects the trial.
+	class ExtensionBeyondSupportError : public std::invalid_argument
 	{
 		public:
 			using std::invalid_argument::invalid_argument;
@@ -391,6 +429,39 @@ namespace meq
 			void setUnknowns( std::vector<std::shared_ptr<Profile const>> ionPrefactors,
 			                  std::shared_ptr<Profile const> omega );
 			bool hasUnknowns() const { return installed; }
+
+			/**
+			 * THE SMOOTH EXTENSION PAST THE LABELS OF THE UNKNOWN PROFILES
+			 * (SMOOTH-LABEL-EXTENSION-PLAN.md SL-3), decided once a resolve and
+			 * applied at every setUnknowns() after it: @a sides, one an
+			 * unknown profile -- the ions' N_s in ions()' order, then omega's
+			 * -- gives the labels it is continued past, [ 0 ] Psi = 0 (the
+			 * outer) and [ 1 ] Psi = 1 (the inner). An ion's N_s falls to its
+			 * zero (LabelExtensionKind::Density), omega takes its Taylor
+			 * continuation (Free); the electrons' N_e is quasineutrality's of
+			 * the extended ions, beyond the labels as on the band. The
+			 * temperatures are the species' own, extended or not by whoever
+			 * built them.
+			 *
+			 * Every N_s's zero lies inside the support's range
+			 * (setPlasmaSupportRange(), set before this): an iterate whose
+			 * zero passes it is refused (ExtensionBeyondSupportError).
+			 *
+			 * @throws std::invalid_argument for a count that is not one an
+			 *         unknown profile, or options the extension refuses.
+			 */
+			void setLabelExtension( LabelExtensionOptions const &options, std::vector<std::array<bool, 2>> sides );
+			bool extendsUnknowns() const { return extension.has_value(); }
+			/// Unknown profile @a block -- ions()' order, then omega's -- as F
+			/// reads it, extended where setLabelExtension() says, and the
+			/// band table it is built on (ContentSystem::prefactor(),
+			/// rotation()).
+			Profile const &unknownProfile( std::size_t block ) const;
+			SplineProfile const &unknownTable( std::size_t block ) const;
+			/// Whether unknown profile @a block reads its table at
+			/// @a psiNormalised as it stands: on the band, or past a label it
+			/// is not extended past.
+			bool readsTableAt( std::size_t block, double psiNormalised ) const;
 			/// N_s( Psi ) of any species, the electrons' included.
 			Profile const &prefactor( std::size_t s ) const;
 			Profile const &rotation() const;
@@ -482,6 +553,16 @@ namespace meq
 			std::vector<std::shared_ptr<Profile const>> prefactors;
 			std::shared_ptr<Profile const> omegaProfile;
 			bool installed = false;
+			struct Extension
+			{
+				LabelExtensionOptions options;
+				std::vector<std::array<bool, 2>> sides;
+			};
+			std::optional<Extension> extension;
+			/// The unknown profiles as F reads them and the tables under
+			/// them: the ions' then omega's.
+			std::vector<std::shared_ptr<Profile const>> unknownProfiles;
+			std::vector<std::shared_ptr<SplineProfile const>> unknownTables;
 			double span() const { return normalisation() - boundaryNormalisation(); }
 	};
 }

@@ -30368,10 +30368,44 @@ So:
   elements of 12.5 mm and more, reads 6.3 and 9.9 with the extension and
   17 then 0.98 without: not asserted (the plan's decision 2).
 - The fixed rule's quadrature across the extension's kinks is of the
-  discretisation's size on these rungs: an exact rule (SL-2), or a higher
-  fixed order where the extension acts, is not decoration.
+  discretisation's size on these rungs: the fixed rule's order where the
+  extension acts (`QuadratureExtraOrder`) is not decoration.
 - What it does not cover: the asymptotic rate (two ratios), any `ℓ` but 1,
-  the cut rule with the extension (refused until SL-2), and route A.
+  the cut rule with the extension (not built: the fixed rule is taken
+  where it acts), and route A.
+
+### M-SL-WIDTH
+
+*Numbered at merge.*
+
+**THE VACUUM'S ROOM PAST A MIRROR'S INNER LABEL SPANS 2.2 CELLS ALONG THE
+MIDPLANE AT PlasmaSize 0.1 AND 11 AT 0.02; A THIRD OF IT, THE INNER
+EXTENSION'S DEFAULT WIDTH, 0.2 TO 1.8.**
+
+`tools/mirror-band/width_cells.py`: the [[coils]]' filament field (scipy's
+elliptic integrals, FilamentsR × FilamentsZ at the cells' midpoints, as
+`Coils.cpp` places them), `Ψ(R)` on the midplane between the labels, and
+gmsh's mesh cut by the line `z = 1e-9`. `gf1-jump`, `mirror-rotating` and
+`mirror-three-species` share their coils and labels (electrode `R = 0.1`,
+limiter `R = 0.35`), so one room for all three: `Ψ_ax,vac − 1 =
+0.09324324790070505`. ⅓ of it ends at `R = 0.0816 m`, 18.4 mm inside the
+electrode; ½ at `R = 0.0706 m`. Each mesh is the box's `[mesh.generate]` at
+the PlasmaSize given, `[0, R_inner]` the gap and `[R(1 + f·room),
+R_inner]` the width; per segment the elements it enters / the cells it
+spans (each element's overlap over its own chord, summed).
+
+| PlasmaSize | gap | `f = ⅓` | `f = ½` |
+|---|---|---|---|
+| 0.1 (`gf1-jump`'s) | 3 / 2.16 | 2 / 0.22 | 2 / 0.34 |
+| 0.05 | 5 / 4.84 | 2 / 0.91 | 3 / 2.00 |
+| 0.035 (`mirror-three-species`') | 7 / 6.52 | 2 / 1.07 | 3 / 1.74 |
+| 0.025 | 10 / 9.98 | 1 / 0.82 | 3 / 2.23 |
+| 0.02 (`mirror-rotating`'s) | 12 / 11.12 | 3 / 1.77 | 5 / 3.14 |
+
+So the gap is not typically one or two cells, and by the user's rule the
+default fraction is ⅓ (SMOOTH-LABEL-EXTENSION-PLAN.md §2). `RunSession`'s
+`theInnerWidthIsTheFractionOfTheVacuumsRoom` asserts the run's inner zero
+at `f` times this room, at ⅓ and ½.
 
 ### M-SL-CRAWL
 

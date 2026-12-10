@@ -46,6 +46,50 @@ namespace meq
 				out *= i;
 			return out;
 		}
+
+		/// A number and its partials in the label's v and v'.
+		struct Partial
+		{
+			double x = 0.0, v = 0.0, slope = 0.0;
+		};
+		Partial operator+( Partial a, Partial b ) { return { a.x + b.x, a.v + b.v, a.slope + b.slope }; }
+		Partial operator-( Partial a, Partial b ) { return { a.x - b.x, a.v - b.v, a.slope - b.slope }; }
+		Partial operator*( Partial a, Partial b )
+		{
+			return { a.x*b.x, a.v*b.x + a.x*b.v, a.slope*b.x + a.x*b.slope };
+		}
+		Partial operator/( Partial a, Partial b )
+		{
+			double const q = a.x/b.x;
+			return { q, ( a.v - q*b.v )/b.x, ( a.slope - q*b.slope )/b.x };
+		}
+		Partial constant( double x ) { return { x, 0.0, 0.0 }; }
+
+		/*
+		 * THE MINIMUM WIDTH'S RAMP at s past the label, the Taylor line's
+		 * replacement: T = v + s_min s + p ( 1 - e^{-s/lambda} ) lambda,
+		 * p = v' - s_min, so T' = s_min + p e^{-s/lambda} starts at v' and
+		 * relaxes to s_min; a = -v/v' is the slope's width, lambda = a/2 and
+		 * s_min = -v/( 2 w_min - a ). T and its three s-derivatives, each
+		 * with its partials in v and v'.
+		 */
+		std::array<Partial, 4> minimumWidthRamp( double v, double outwardSlope, double minimumWidth, double s )
+		{
+			Partial const value{ v, 1.0, 0.0 }, slope{ outwardSlope, 0.0, 1.0 };
+			Partial const width = constant( 0.0 ) - value/slope;
+			Partial const decay = width*constant( 0.5 );
+			Partial const floorSlope = constant( 0.0 ) - value/( constant( 2.0*minimumWidth ) - width );
+			Partial const excess = slope - floorSlope;
+			// e = e^{-s/lambda}: de = e s/lambda^2 d lambda.
+			double const e = std::exp( -s/decay.x );
+			double const de = e*s/( decay.x*decay.x );
+			Partial const relax{ e, de*decay.v, de*decay.slope };
+			Partial const sAt = constant( s );
+			return { value + floorSlope*sAt + excess*( constant( 1.0 ) - relax )*decay,
+			         floorSlope + excess*relax,
+			         constant( 0.0 ) - excess*relax/decay,
+			         excess*relax/( decay*decay ) };
+		}
 	}
 
 	void labelBlend( int order, double x, std::array<double, 4> &out )
@@ -91,12 +135,23 @@ namespace meq
 			throw std::invalid_argument( "meq::LabelExtensionProfile: Blend must be in ( 0, 1 ]" );
 		if ( !( options.width > 0.0 ) || !std::isfinite( options.width ) )
 			throw std::invalid_argument( "meq::LabelExtensionProfile: Width must be positive and finite" );
+		if ( options.innerWidth && ( !( *options.innerWidth > 0.0 ) || !std::isfinite( *options.innerWidth ) ) )
+			throw std::invalid_argument( "meq::LabelExtensionProfile: the inner label's width must be positive and "
+			                             "finite" );
 		if ( !( options.temperatureFloor > 0.0 && options.temperatureFloor < 1.0 ) )
 			throw std::invalid_argument( "meq::LabelExtensionProfile: TemperatureFloor must be in ( 0, 1 )" );
+		if ( options.minimumWidth )
+		{
+			if ( !( *options.minimumWidth > 0.0 ) || !std::isfinite( *options.minimumWidth ) )
+				throw std::invalid_argument( "meq::LabelExtensionProfile: MinimumWidth must be positive and finite" );
+			if ( options.labelOrder != 1 )
+				throw std::invalid_argument( "meq::LabelExtensionProfile: MinimumWidth is built at LabelOrder 1" );
+		}
 
 		for ( int upper = 0; upper < 2; ++upper )
 		{
 			Side &side = sides[ static_cast<std::size_t>( upper ) ];
+			side.width = upper && options.innerWidth ? *options.innerWidth : options.width;
 			if ( !activeSides[ static_cast<std::size_t>( upper ) ] )
 				continue;
 			double const x = upper ? 1.0 : 0.0;
@@ -120,13 +175,23 @@ namespace meq
 					+ " is " + std::to_string( v ) + " at the label Psi = " + std::to_string( x )
 					+ ", not positive, so it has nothing to fall from" );
 			side.delta = options.blend*( v - side.floor );
+			// THE MINIMUM WIDTH, where the density falls faster than v/w_min:
+			// at a = w_min the ramp is the Taylor line itself, so it switches
+			// on continuously and never steepens a ramp.
+			if ( kind == LabelExtensionKind::Density && options.minimumWidth
+			     && side.taylor[ 1 ] < -v/ *options.minimumWidth )
+			{
+				side.ramp = true;
+				side.curvatureGap = continuous
+				                    - minimumWidthRamp( v, side.taylor[ 1 ], *options.minimumWidth, 0.0 )[ 2 ].x;
+			}
 
 			// s0, A - f's first root: A - f is v - f > 0 at s = 0 and the
 			// quartic backstop takes it below zero by s = w ( 1 + ... ); find
 			// a negative end by doubling, the first sign change on a fine
 			// scan, and bisect it.
 			std::array<double, 4> a{};
-			double end = options.width;
+			double end = side.width;
 			for ( int i = 0; i < 64; ++i )
 			{
 				argument( side, end, a );
@@ -163,7 +228,14 @@ namespace meq
 	void LabelExtensionProfile::argument( Side const &side, double s, std::array<double, 4> &out ) const
 	{
 		out = { 0.0, 0.0, 0.0, 0.0 };
-		int const order = optionsValue.labelOrder;
+		if ( side.ramp )
+		{
+			std::array<Partial, 4> const t
+				= minimumWidthRamp( side.taylor[ 0 ], side.taylor[ 1 ], *optionsValue.minimumWidth, s );
+			for ( std::size_t d = 0; d < 4; ++d )
+				out[ d ] = t[ d ].x;
+		}
+		int const order = side.ramp ? -1 : optionsValue.labelOrder;
 		for ( int i = 0; i <= order; ++i )
 			for ( int d = 0; d <= std::min( i, 3 ); ++d )
 				out[ static_cast<std::size_t>( d ) ] += side.taylor[ static_cast<std::size_t>( i ) ]
@@ -171,7 +243,7 @@ namespace meq
 		out[ 0 ] -= side.floor;
 		if ( kindValue == LabelExtensionKind::Free )
 			return;
-		double const w4 = power( optionsValue.width, 4 );
+		double const w4 = power( side.width, 4 );
 		double const height = side.taylor[ 0 ] - side.floor;
 		out[ 0 ] -= height*power( s, 4 )/w4;
 		out[ 1 ] -= 4.0*height*power( s, 3 )/w4;
@@ -278,7 +350,7 @@ namespace meq
 		bool const upper = psi > 0.5;
 		Side const &side = sides[ upper ? 1 : 0 ];
 		double const s = upper ? psi - 1.0 : -psi;
-		double const span = std::isfinite( side.zero ) ? side.zero : optionsValue.width;
+		double const span = std::isfinite( side.zero ) ? side.zero : side.width;
 		curvature = e[ 2 ];
 		slope = e[ 3 ];
 		if ( s < span )
@@ -313,11 +385,22 @@ namespace meq
 			innerProfile->tableReach( a, b, out );
 	}
 
-	void LabelExtensionProfile::argumentPartials( double s, std::array<std::array<double, 4>, 3> &out ) const
+	void LabelExtensionProfile::argumentPartials( Side const &side, double s,
+	                                              std::array<std::array<double, 4>, 3> &out ) const
 	{
 		for ( auto &level : out )
 			level = { 0.0, 0.0, 0.0, 0.0 };
-		int const order = optionsValue.labelOrder;
+		if ( side.ramp )
+		{
+			std::array<Partial, 4> const t
+				= minimumWidthRamp( side.taylor[ 0 ], side.taylor[ 1 ], *optionsValue.minimumWidth, s );
+			for ( std::size_t d = 0; d < 3; ++d )
+			{
+				out[ d ][ 0 ] = t[ d ].v;
+				out[ d ][ 1 ] = t[ d ].slope;
+			}
+		}
+		int const order = side.ramp ? -1 : optionsValue.labelOrder;
 		for ( int i = 0; i <= order; ++i )
 			for ( int d = 0; d <= std::min( i, 2 ); ++d )
 				out[ static_cast<std::size_t>( d ) ][ static_cast<std::size_t>( i ) ]
@@ -326,7 +409,7 @@ namespace meq
 			return;
 		// f = phi v and the backstop's height ( 1 - phi ) v.
 		double const phi = kindValue == LabelExtensionKind::Temperature ? optionsValue.temperatureFloor : 0.0;
-		double const w4 = power( optionsValue.width, 4 );
+		double const w4 = power( side.width, 4 );
 		out[ 0 ][ 0 ] -= phi + ( 1.0 - phi )*power( s, 4 )/w4;
 		out[ 1 ][ 0 ] -= ( 1.0 - phi )*4.0*power( s, 3 )/w4;
 		out[ 2 ][ 0 ] -= ( 1.0 - phi )*12.0*s*s/w4;
@@ -339,7 +422,7 @@ namespace meq
 		double const sense = upper ? 1.0 : -1.0;
 		double const s = upper ? psi - 1.0 : -psi;
 		std::array<std::array<double, 4>, 3> dg{};
-		argumentPartials( s, dg );
+		argumentPartials( side, s, dg );
 		if ( kindValue == LabelExtensionKind::Free )
 			out = dg;
 		else if ( s >= side.zero )
@@ -447,7 +530,7 @@ namespace meq
 		Side const &side = sides[ upper ? 1 : 0 ];
 		double const s = upper ? psi - 1.0 : -psi;
 		bool const hasZero = std::isfinite( side.zero );
-		double const span = hasZero ? side.zero : optionsValue.width;
+		double const span = hasZero ? side.zero : side.width;
 		if ( !( s < span ) )
 			return;
 		/*
@@ -459,12 +542,23 @@ namespace meq
 		double const x = upper ? 1.0 : 0.0;
 		double const k = scale*( 1.0 - s/span );
 		innerProfile->continuousCurvatureWeights( x, table, k, out );
-		if ( optionsValue.labelOrder >= 2 )
+		if ( side.ramp )
+		{
+			// The gap less the ramp's own curvature at the label, which moves
+			// with v and v'.
+			std::array<std::array<double, 4>, 3> atLabel{};
+			argumentPartials( side, 0.0, atLabel );
+			std::array<double, 4> weights{};
+			for ( std::size_t p = 0; p < 4; ++p )
+				weights[ p ] = -k*atLabel[ 2 ][ p ];
+			chain( psi, weights, table, out );
+		}
+		else if ( optionsValue.labelOrder >= 2 )
 			innerProfile->curvatureWeights( x, table, -k, out );
 		if ( hasZero && side.curvatureGap != 0.0 )
 		{
 			std::array<std::array<double, 4>, 3> dg{};
-			argumentPartials( span, dg );
+			argumentPartials( side, span, dg );
 			std::array<double, 4> a{};
 			argument( side, span, a );
 			std::array<double, 4> weights{};

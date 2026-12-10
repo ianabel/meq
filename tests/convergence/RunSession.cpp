@@ -1483,18 +1483,134 @@ BOOST_AUTO_TEST_SUITE_END()
 #endif
 
 /*
- * ROUTE A'S CONTENTS BESIDE [source.extension] ARE REFUSED BY NAME, until the
- * user decides whether V'<n_s> counts the plasma the extension puts beyond
- * the labels (SMOOTH-LABEL-EXTENSION-PLAN.md, SL-3). The fixture in the
- * midplane gauge, where its flat tables' F jumps at the labels through
- * omega and the extension acts, on the fixed rule, its flat densities ending
- * at Width 0.05 short of the axis.
+ * THE INNER LABEL'S WIDTH IS InnerWidthFraction OF THE VACUUM'S ROOM
+ * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where the inner extension
+ * ends): the fixture's densities are flat at the inner label, so its zero is
+ * exactly f ( Psi_ax,vac - 1 ) past it, the room the [[coils]]' filaments
+ * leave between the electrode's flux and the axis's (psi = 0 on R = 0),
+ * computed independently (tools/mirror-band/width_cells.py, the filaments'
+ * elliptic integrals in scipy): 0.09324324790070505. At the default third
+ * and off it, at a half; the outer label keeps Width.
  */
-BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionIsRefused )
+BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom )
+{
+	namespace session = meq::test::session;
+	double const room = 0.09324324790070505;
+	for ( double fraction : { 1.0/3.0, 0.5 } )
+	{
+		std::string text = session::mirrorText( 2, false ) + "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
+		if ( fraction != 1.0/3.0 )
+			text += "InnerWidthFraction = 0.5\n";
+		auto run = session::solvedMirror( session::mirrorOptions( text ) );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const state = run->snapshot();
+		std::printf( "  InnerWidthFraction %g: the support ( %.12f, %.12f ]\n", fraction, state->plasmaSupportLower,
+		             state->plasmaSupportUpper );
+		BOOST_TEST( state->plasmaSupportUpper - 1.0 == fraction*room, boost::test_tools::tolerance( 1.0e-9 ) );
+		BOOST_TEST( -state->plasmaSupportLower == 0.05, boost::test_tools::tolerance( 1.0e-9 ) );
+	}
+}
+
+/*
+ * THE FIXED RULE WHERE THE EXTENSION ACTS (SMOOTH-LABEL-EXTENSION-PLAN.md
+ * SL-2): the box's default cut rule gives way to the fixed rule of order 2k
+ * plus [source.extension] QuadratureExtraOrder (4, and 6 off the default)
+ * where the extension acts, in the midplane gauge, where omega's term puts
+ * a jump in F at both labels; a CutRule = true the file writes is refused
+ * there, and so is an order past MFEM's positive triangle rules; where the
+ * extension acts at neither label -- the fixed radius, every table flat
+ * there, F exactly zero -- the cut rule stays.
+ */
+BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken )
+{
+	namespace session = meq::test::session;
+	std::string const extension = "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
+	auto edited = []( std::string text, std::string const &from, std::string const &to )
+	{
+		std::size_t const at = text.find( from );
+		BOOST_TEST_REQUIRE( at != std::string::npos, "the mirror fixture has no " << from );
+		return text.replace( at, from.size(), to );
+	};
+	std::string const midplane = session::mirrorText( 2, true );
+	BOOST_TEST_REQUIRE( midplane.find( "CutRule" ) == std::string::npos );
+	for ( int order : { -1, 6 } )
+	{
+		std::string const text = midplane + extension
+		                         + ( order < 0 ? std::string() : "QuadratureExtraOrder = " + std::to_string( order ) + "\n" );
+		auto run = session::solvedMirror( session::mirrorOptions( text ) );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const state = run->snapshot();
+		BOOST_TEST( state->plasmaSupportLower < 0.0 );
+		BOOST_TEST( !state->cutRule );
+		BOOST_TEST( state->sourceQuadratureExtraOrder == ( order < 0 ? 4 : order ) );
+	}
+	{
+		meq::Run run( session::mirrorOptions( edited( midplane, "\nPolynomialDegree = 2\n",
+		                                              "\nPolynomialDegree = 2\nCutRule = true\n" ) + extension ) );
+		BOOST_TEST( run.prepare() == meq::ConfigurationError );
+	}
+	{
+		meq::Run run( session::mirrorOptions( midplane + extension + "QuadratureExtraOrder = 22\n" ) );
+		BOOST_TEST( run.prepare() == meq::ConfigurationError );
+	}
+	std::string const fixedRadius = edited( midplane, "\nMu0 = ", "\nReferenceRadius = 0.213\nMu0 = " );
+	auto run = session::solvedMirror( session::mirrorOptions( fixedRadius + extension ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const state = run->snapshot();
+	BOOST_TEST( state->plasmaSupportLower == 0.0 );
+	BOOST_TEST( state->plasmaSupportUpper == 1.0 );
+	BOOST_TEST( state->cutRule );
+}
+
+/*
+ * ROUTE A'S CONTENTS BESIDE [source.extension] (SMOOTH-LABEL-EXTENSION-PLAN.md
+ * SL-3): the rows hold the contents on the band, Psi in [ 0, 1 ], MaNTA's
+ * V' < n_s > there, and the extension's particles past the labels are a
+ * modelling artefact recorded beside them, per species, positive. The
+ * fixture in the midplane gauge, where its flat tables' F jumps at the
+ * labels through omega and the extension acts, on the fixed rule, its flat
+ * densities ending at Width 0.05 outside and at a third of the vacuum's room
+ * inside, short of the axis. The content resolves; an
+ * unchanged content resolves in no Newton step to the same bits; a changed
+ * content reaches the same answer warm from the last content state and from
+ * the table state -- which holds only if the extension, its support and the
+ * gauge's knots over it are the inputs' alone, the same from every start
+ * and on the session's reused solver.
+ */
+BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionResolvesWarm )
 {
 	namespace session = meq::test::session;
 	std::string const text = session::mirrorText( 2, false )
 	                         + "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
 	auto run = session::solvedMirror( session::mirrorOptions( text ) );
-	BOOST_TEST( run->resolve( session::routeAInput( 1.0 ) ) == meq::ConfigurationError );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const tableState = run->snapshot();
+	BOOST_TEST_REQUIRE( run->resolve( session::routeAInput( 1.0 ) ) == meq::Solved, "the first content resolve" );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	std::printf( "\n  route A beside the extension: the first resolve took %d Newton steps\n",
+	             first->newtonIterations );
+	BOOST_TEST_REQUIRE( first->contentBeyondLabels.size() == 2u );
+	for ( auto const &entry : first->contentBeyondLabels )
+	{
+		std::printf( "  %s: %.4e of its band content past the labels\n", entry.first.c_str(), entry.second );
+		BOOST_TEST( entry.second > 0.0, entry.first );
+	}
+
+	auto support = []( char const *what, meq::EquilibriumSnapshot const &state )
+	{
+		std::printf( "  %s: the support ( %.15f, %.15f ], %d Newton steps\n", what, state.plasmaSupportLower,
+		             state.plasmaSupportUpper, state.newtonIterations );
+	};
+	support( "the table state", *tableState );
+	support( "the first content resolve", *first );
+	BOOST_TEST_REQUIRE( run->resolve( session::routeAInput( 1.0 ) ) == meq::Solved );
+	support( "the same content again", *run->snapshot() );
+	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+	BOOST_TEST( sameBits( run->snapshot()->state, first->state ) );
+
+	BOOST_TEST_REQUIRE( run->resolve( session::routeAInput( 1.01, 1.01 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+	support( "content 1% up, warm", *warm );
+	BOOST_TEST_REQUIRE( run->resolve( session::routeAInput( 1.01, 1.01 ), tableState ) == meq::Solved );
+	support( "content 1% up, from the table state", *run->snapshot() );
+	double const gap = relativeGap( run->snapshot()->state, warm->state );
+	std::printf( "  content 1%% up: %d steps warm, %d from the table state, %.3e apart\n", warm->newtonIterations,
+	             run->snapshot()->newtonIterations, gap );
+	BOOST_TEST( gap <= meq::defaultAccuracyTarget );
 }

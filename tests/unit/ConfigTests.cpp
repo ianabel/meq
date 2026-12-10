@@ -5091,6 +5091,32 @@ BOOST_AUTO_TEST_CASE( the_smooth_label_extension_is_read_and_refused_where_it_ca
 	BOOST_TEST( read.labelOrder == 3 );
 	BOOST_TEST( read.zeroOrder == 4 );
 	BOOST_TEST( read.width == 0.2 );
+	// The inner label's width is a fraction of the vacuum's room, a third
+	// unless given (MEASUREMENTS.md M-SL-WIDTH), set by the driver from the
+	// [[coils]]: absent until then.
+	BOOST_TEST( read.innerWidthFraction == 1.0/3.0 );
+	BOOST_TEST( !read.innerWidth.has_value() );
+	// The fixed rule's order above 2k where it acts, the solver's 4 unless
+	// given; the minimum width opt-in, absent unless given, and refused at
+	// LabelOrder 3 (the extension's text above).
+	BOOST_TEST( read.quadratureExtraOrder == 4 );
+	BOOST_TEST( !read.minimumWidth.has_value() );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "QuadratureExtraOrder = 8\n" + box ) ) )
+	                .getSource().labelExtension.quadratureExtraOrder == 8 );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars,
+	                "\n[source.extension]\nType = \"smooth\"\nMinimumWidth = 0.02\n" + box ) ) )
+	                .getSource().labelExtension.minimumWidth.value_or( 0.0 ) == 0.02 );
+	BOOST_TEST( refusedKey( fixedRule( rotatingSource( boxScalars, extension + "MinimumWidth = 0.02\n" + box ) ) )
+	            == "source.extension.MinimumWidth" );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "InnerWidthFraction = 0.5\n" + box ) ) )
+	                .getSource().labelExtension.innerWidthFraction == 0.5 );
+	{
+		meq::Configuration given = parse( fixedRule( rotatingSource( boxScalars,
+			extension + "InnerWidthFraction = 0.25\n" + box ) ) );
+		given.setInnerExtensionRoom( 0.08 );
+		BOOST_TEST( given.getSource().labelExtension.innerWidth.value_or( 0.0 ) == 0.25*0.08 );
+		BOOST_CHECK_THROW( given.setInnerExtensionRoom( 0.0 ), std::invalid_argument );
+	}
 	BOOST_TEST( read.blend == 0.5 );
 	BOOST_TEST( read.temperatureFloor == 0.5 );
 	// JumpThreshold follows [accuracy] Target unless given; the curve's two
@@ -5111,7 +5137,9 @@ BOOST_AUTO_TEST_CASE( the_smooth_label_extension_is_read_and_refused_where_it_ca
 	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box ) ).getDiscretisation().cutRule );
 	BOOST_TEST( refusedKey( fixedRule( rotatingSource( oneSided, extension ) ) ) == "source.extension" );
 	for ( char const * bad : { "ZeroOrder = 6", "ZeroOrder = 1", "LabelOrder = 4", "Blend = 0", "Blend = 1.5",
-	                           "Width = -1", "TemperatureFloor = 1", "JumpThreshold = 0" } )
+	                           "Width = -1", "InnerWidthFraction = 0", "InnerWidthFraction = 1",
+	                           "QuadratureExtraOrder = -1", "MinimumWidth = 0",
+	                           "TemperatureFloor = 1", "JumpThreshold = 0" } )
 	{
 		std::string const key = refusedKey( fixedRule( rotatingSource( boxScalars,
 			"\n[source.extension]\nType = \"smooth\"\n" + std::string( bad ) + "\n" + box ) ) );

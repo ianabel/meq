@@ -124,6 +124,40 @@ namespace meq
 
 		double const twoPi = 2.0*3.14159265358979323846;
 
+		/// The band, Psi in [ 0, 1 ]: what the moments integrate over, the
+		/// plasma the extension puts past the labels excluded (route A's
+		/// rows are MaNTA's V' < n_s > on the band; SMOOTH-LABEL-EXTENSION-
+		/// PLAN.md SL-3).
+		bool inBand( double psiNormalised )
+		{
+			return psiNormalised >= 0.0 && psiNormalised <= 1.0;
+		}
+
+		/// One unknown profile's weights in the basis's entries at a point.
+		struct EntryWeights
+		{
+			std::vector<std::size_t> index;
+			std::vector<double> value, slope, curvature;
+		};
+
+		/*
+		 * UNKNOWN PROFILE @a block's WEIGHTS AT @a x, whichever profile the
+		 * unknowns are: @a shared, the basis's own (basisAt(), read once for
+		 * every block), where the profile reads its table as it stands, and
+		 * past a label it is extended past, the extension's derivatives in
+		 * the entries into @a own (ContentBasis::basisThrough()). Returns
+		 * the one to read.
+		 */
+		EntryWeights const &weightsOf( ContentSource const &content, ContentBasis const &basis, std::size_t block,
+		                               double x, bool curvature, EntryWeights const &shared, EntryWeights &own )
+		{
+			if ( content.readsTableAt( block, x ) )
+				return shared;
+			basis.basisThrough( content.unknownProfile( block ), content.unknownTable( block ), x, own.index, own.value,
+			                    own.slope, curvature ? &own.curvature : nullptr );
+			return own;
+		}
+
 		/// Dense row-major LU with partial pivoting, in place; @a pivot the rows.
 		void luFactor( std::vector<double> &a, std::size_t n, std::vector<std::size_t> &pivot, char const *what )
 		{
@@ -420,12 +454,14 @@ namespace meq
 	 * in element order.
 	 */
 	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
-	                                        MomentMotion *motion ) const
+	                                        MomentMotion *motion, bool wholeSupport ) const
 	{
 		countedHostRead( state, __LINE__ );
 		ContentSource *const content = contentSource();
 		Labels const labels = labelsOf( *content );
 		ContentSystem const &system = *contentSystemValue;
+		double const keepLow = wholeSupport ? std::min( 0.0, content->plasmaSupportLower() ) : 0.0;
+		double const keepHigh = wholeSupport ? std::max( 1.0, content->plasmaSupportUpper() ) : 1.0;
 		// The fit's knots in Psi = 1 - psi_N, increasing.
 		std::vector<double> knots( system.fitBasis().knots().rbegin(), system.fitBasis().knots().rend() );
 		for ( double &knot : knots )
@@ -736,7 +772,7 @@ namespace meq
 							low = std::min( low, x );
 							high = std::max( high, x );
 						}
-					if ( high < 0.0 || low > 1.0 )
+					if ( high < keepLow || low > keepHigh )
 						continue;
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
@@ -814,7 +850,7 @@ namespace meq
 		chunkedSum( points.size(), out.size(), out.data(), [ & ]( std::size_t i, double *into )
 		{
 			PlasmaPoint const &p = points[ i ];
-			if ( !content->insidePlasma( p.radius, p.z, p.psi ) )
+			if ( !content->insidePlasma( p.radius, p.z, p.psi ) || !inBand( labels.normalised( p.psi ) ) )
 				return;
 			thread_local std::vector<std::size_t> index;
 			thread_local std::vector<double> value, slope;
@@ -834,6 +870,34 @@ namespace meq
 				}
 			}
 		} );
+		return out;
+	}
+
+	std::vector<double> GradShafranovSolver::contentBeyondLabels( mfem::Vector const &state ) const
+	{
+		ContentSource *const content = contentSource();
+		if ( content == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::contentBeyondLabels: no content system" );
+		std::size_t const species = content->species().size();
+		if ( !( content->plasmaSupportLower() < 0.0 || content->plasmaSupportUpper() > 1.0 ) )
+			return std::vector<double>( species, 0.0 );
+		Labels const labels = labelsOf( *content );
+		std::vector<PlasmaPoint> points;
+		momentPoints( state, points, nullptr, true );
+		// [ 0, species ) on the band, [ species, 2 species ) past the labels.
+		std::vector<double> sums( 2*species, 0.0 );
+		chunkedSum( points.size(), sums.size(), sums.data(), [ & ]( std::size_t i, double *into )
+		{
+			PlasmaPoint const &p = points[ i ];
+			if ( !content->insidePlasma( p.radius, p.z, p.psi ) )
+				return;
+			std::size_t const at = inBand( labels.normalised( p.psi ) ) ? 0 : species;
+			for ( std::size_t s = 0; s < species; ++s )
+				into[ at + s ] += p.weight*twoPi*p.radius*content->density( s, p.radius, p.z, p.psi );
+		} );
+		std::vector<double> out( species, 0.0 );
+		for ( std::size_t s = 0; s < species; ++s )
+			out[ s ] = sums[ s ] > 0.0 ? sums[ species + s ]/sums[ s ] : 0.0;
 		return out;
 	}
 
@@ -1055,14 +1119,19 @@ namespace meq
 			std::array<double, 2*maxSpecies> dN{};
 			std::array<double, 2> dOmega{};
 			content->unknownDerivatives( radius, z, psi, dN.data(), dOmega.data() );
-			thread_local std::vector<std::size_t> index;
-			thread_local std::vector<double> value, slope;
-			system.basis().basisAt( x, index, value, slope );
+			// Each profile's weights: the basis's on the band, the
+			// extension's past a label it extends (weightsOf()).
+			thread_local EntryWeights shared, own;
+			system.basis().basisAt( x, shared.index, shared.value, shared.slope );
 			for ( std::size_t b = 0; b < ions; ++b )
-				for ( std::size_t i = 0; i < index.size(); ++i )
-					g[ b*blockSize + index[ i ] ] = dN[ 2*b ]*value[ i ] + dN[ 2*b + 1 ]*slope[ i ];
-			for ( std::size_t i = 0; i < index.size(); ++i )
-				g[ omegaFirst + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*slope[ i ];
+			{
+				EntryWeights const &w = weightsOf( *content, system.basis(), b, x, false, shared, own );
+				for ( std::size_t i = 0; i < w.index.size(); ++i )
+					g[ b*blockSize + w.index[ i ] ] += dN[ 2*b ]*w.value[ i ] + dN[ 2*b + 1 ]*w.slope[ i ];
+			}
+			EntryWeights const &w = weightsOf( *content, system.basis(), ions, x, false, shared, own );
+			for ( std::size_t i = 0; i < w.index.size(); ++i )
+				g[ omegaFirst + w.index[ i ] ] += dOmega[ 0 ]*w.value[ i ] + dOmega[ 1 ]*w.slope[ i ];
 			return true;
 		};
 		// THE MOMENTS' INTEGRANDS at a point, gated, only the moments with a
@@ -1072,7 +1141,7 @@ namespace meq
 		                                                              std::vector<MomentTerm> &terms )
 		{
 			terms.clear();
-			if ( !content->insidePlasma( radius, z, psi ) )
+			if ( !content->insidePlasma( radius, z, psi ) || !inBand( labels.normalised( psi ) ) )
 				return;
 			double const x = labels.normalised( psi );
 			thread_local std::vector<std::size_t> index;
@@ -1210,7 +1279,7 @@ namespace meq
 		chunkedSum( points.size(), sums.size(), sums.data(), [ & ]( std::size_t i, double *into )
 		{
 			PlasmaPoint const &p = points[ i ];
-			if ( !content->insidePlasma( p.radius, p.z, p.psi ) )
+			if ( !content->insidePlasma( p.radius, p.z, p.psi ) || !inBand( labels.normalised( p.psi ) ) )
 				return;
 			thread_local std::vector<double> spline, value, slope;
 			thread_local std::vector<std::size_t> index, nIndex;
@@ -1451,16 +1520,20 @@ namespace meq
 			std::array<double, 3*maxSpecies> dN{};
 			std::array<double, 3> dOmega{};
 			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
-			thread_local std::vector<std::size_t> index;
-			thread_local std::vector<double> value, prime, curvature;
-			system->basis().basisAt( x, index, value, prime, &curvature );
+			thread_local EntryWeights shared, own;
+			system->basis().basisAt( x, shared.index, shared.value, shared.slope, &shared.curvature );
 			for ( std::size_t b = 0; b < system->ions().size(); ++b )
-				for ( std::size_t i = 0; i < index.size(); ++i )
-					g[ offset[ b ] + index[ i ] ] = dN[ 3*b ]*value[ i ] + dN[ 3*b + 1 ]*prime[ i ]
-					                                + dN[ 3*b + 2 ]*curvature[ i ];
+			{
+				EntryWeights const &e = weightsOf( *content, system->basis(), b, x, true, shared, own );
+				for ( std::size_t i = 0; i < e.index.size(); ++i )
+					g[ offset[ b ] + e.index[ i ] ] += dN[ 3*b ]*e.value[ i ] + dN[ 3*b + 1 ]*e.slope[ i ]
+					                                   + dN[ 3*b + 2 ]*e.curvature[ i ];
+			}
+			EntryWeights const &e = weightsOf( *content, system->basis(), system->omegaBlock(), x, true, shared, own );
 			std::size_t const w = offset[ system->omegaBlock() ];
-			for ( std::size_t i = 0; i < index.size(); ++i )
-				g[ w + index[ i ] ] = dOmega[ 0 ]*value[ i ] + dOmega[ 1 ]*prime[ i ] + dOmega[ 2 ]*curvature[ i ];
+			for ( std::size_t i = 0; i < e.index.size(); ++i )
+				g[ w + e.index[ i ] ] += dOmega[ 0 ]*e.value[ i ] + dOmega[ 1 ]*e.slope[ i ]
+				                         + dOmega[ 2 ]*e.curvature[ i ];
 			return true;
 		};
 	}
@@ -1540,7 +1613,7 @@ namespace meq
 		chunkedSum( points.size(), dMu.size(), dMu.data(), [ & ]( std::size_t i, double *into )
 		{
 			PlasmaPoint const &p = points[ i ];
-			if ( !content->insidePlasma( p.radius, p.z, p.psi ) )
+			if ( !content->insidePlasma( p.radius, p.z, p.psi ) || !inBand( labels.normalised( p.psi ) ) )
 				return;
 			thread_local std::vector<double> value, slope;
 			thread_local TableWeights weights;
@@ -1726,7 +1799,9 @@ namespace meq
 		ContentProfiles const du = unknownsMove ? contentUnknownProfiles( unknownsDirection ) : ContentProfiles{};
 		std::vector<SplineProfile const *> const tables = direction.tables;
 		std::vector<double> const tableDirection = direction.tableDirection;
-		return [ source, content, faceCut, offsets, tables, tableDirection, du ]( double radius, double z, double psi )
+		ContentSystem const *const system = contentSystemValue.get();
+		return [ source, content, system, faceCut, offsets, tables, tableDirection, du, unknownsDirection ](
+			double radius, double z, double psi )
 		{
 			double out = 0.0;
 			if ( !tables.empty() )
@@ -1751,12 +1826,25 @@ namespace meq
 			std::array<double, 3> dOmega{};
 			content->unknownDerivativesOfDFdPsi( radius, z, psi, dN.data(), dOmega.data() );
 			// The curvature as dF/dpsi reads it: the continuous one under the
-			// face term's meq::ContinuousCurvature (curvatureLevel()).
+			// face term's meq::ContinuousCurvature (curvatureLevel()). Past a
+			// label a profile is extended past, the extension's tangent along
+			// the direction: its weights in the entries (weightsOf()).
+			std::size_t const blockSize = system->blockSize();
+			thread_local EntryWeights shared, own;
+			auto along = [ & ]( std::size_t block, Profile const &direction, double const *d )
+			{
+				if ( content->readsTableAt( block, x ) )
+					return d[ 0 ]*direction( x ) + d[ 1 ]*direction.prime( x ) + d[ 2 ]*curvatureLevel( direction, x );
+				EntryWeights const &e = weightsOf( *content, system->basis(), block, x, true, shared, own );
+				double total = 0.0;
+				for ( std::size_t i = 0; i < e.index.size(); ++i )
+					total += unknownsDirection[ block*blockSize + e.index[ i ] ]
+					         *( d[ 0 ]*e.value[ i ] + d[ 1 ]*e.slope[ i ] + d[ 2 ]*e.curvature[ i ] );
+				return total;
+			};
 			for ( std::size_t b = 0; b < du.prefactors.size(); ++b )
-				out += dN[ 3*b ]*( *du.prefactors[ b ] )( x ) + dN[ 3*b + 1 ]*du.prefactors[ b ]->prime( x )
-				       + dN[ 3*b + 2 ]*curvatureLevel( *du.prefactors[ b ], x );
-			out += dOmega[ 0 ]*( *du.rotation )( x ) + dOmega[ 1 ]*du.rotation->prime( x )
-			       + dOmega[ 2 ]*curvatureLevel( *du.rotation, x );
+				out += along( b, *du.prefactors[ b ], dN.data() + 3*b );
+			out += along( du.prefactors.size(), *du.rotation, dOmega.data() );
 			return out;
 		};
 	}

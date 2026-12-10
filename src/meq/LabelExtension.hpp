@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace meq
 {
@@ -46,6 +47,17 @@ namespace meq
 		/// w: the quartic backstop's width, in the profile's own argument;
 		/// a profile flat at its label ends at exactly w.
 		double width = 0.1;
+		/// The backstop's width at the label x = 1 -- a mirror's inner label
+		/// -- where given; width otherwise.
+		std::optional<double> innerWidth;
+		/// w_min, OPT-IN: a density falling past a label faster than
+		/// v/w_min (its slope's width a = v/|v'| under w_min) takes the
+		/// relaxing slope s_min + ( v' - s_min ) e^{-s/lambda} in place of
+		/// its Taylor line, lambda = a/2 and s_min = -v/( 2 w_min - a ), so
+		/// that it ends near w_min (SMOOTH-LABEL-EXTENSION-PLAN.md section 2,
+		/// The minimum ramp width). Absent, every ramp is its slope's.
+		/// LabelOrder 1 only.
+		std::optional<double> minimumWidth;
 		/// theta: a temperature falls to theta T_L and holds; 0 < theta < 1.
 		double temperatureFloor = 0.5;
 	};
@@ -119,6 +131,8 @@ namespace meq
 			double reach( bool upper ) const;
 			/// Whether it extends past @a upper's label.
 			bool extends( bool upper ) const { return activeSides[ upper ? 1 : 0 ]; }
+			/// The profile it extends.
+			std::shared_ptr<Profile const> const &inner() const { return innerProfile; }
 
 			/// E's value and first three x-derivatives at @a psi outside
 			/// [ 0, 1 ] (the extension alone; inside it is not read).
@@ -130,6 +144,10 @@ namespace meq
 				std::array<double, 4> taylor{};  ///< v, and outward v', v'', v'''
 				double floor = 0.0;
 				double delta = 0.0;
+				double width = 0.0;              ///< w at this label
+				/// The minimum width's relaxing slope acts at this label
+				/// (LabelExtensionOptions::minimumWidth).
+				bool ramp = false;
 				double zero = 0.0;               ///< s0
 				/// The table's continuous curvature at the label less the
 				/// extension's curvature there: continuousCurvature() carries
@@ -143,7 +161,7 @@ namespace meq
 			/// The partials of A - f and its first two s-derivatives in the
 			/// label's data ( v and its outward derivatives to the third ) at
 			/// @a s.
-			void argumentPartials( double s, std::array<std::array<double, 4>, 3> &out ) const;
+			void argumentPartials( Side const &side, double s, std::array<std::array<double, 4>, 3> &out ) const;
 			/// The partials of E, E' and E'' in psi at @a psi past an active
 			/// label in that label's data.
 			void extensionPartials( double psi, std::array<std::array<double, 4>, 3> &out ) const;
