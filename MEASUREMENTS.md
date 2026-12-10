@@ -30372,3 +30372,48 @@ So:
   fixed order where the extension acts, is not decoration.
 - What it does not cover: the asymptotic rate (two ratios), any `ℓ` but 1,
   the cut rule with the extension (refused until SL-2), and route A.
+
+### M-SL-CRAWL
+
+*Numbered at merge. A defect report, not explained: open.*
+
+**GF1-JUMP'S SOLVE FAILS, COLD AND WARM, ON EVERY ARM, WHEN ITS ELECTRON
+DENSITY TABLE IS MOVED ALONG A KNOT-ALTERNATING DIRECTION OF RELATIVE SIZE
+2.5e-4 TO 4e-3; THE UNMOVED TABLE SOLVES COLD IN 7 STEPS.**
+
+Reproduction (`tools/mirror-band/crawl_repro.py`, not a test): `gf1-jump`
+(GF1 cut to `Ψ` in [0.08, 0.92] and stretched, `mb1.py`), `k = 3`,
+PlasmaSize 0.1, the electron density table's entries `e_j` (`j = 2i` knot
+`i`'s value, `2i + 1` its slope, 1025 knots) moved to
+`e_j (1 + a cos(0.37 j + 0.1))`:
+
+    MEQ_RUNS_DIR=runs OMP_NUM_THREADS=8 tools/mirror-band/crawl_repro.py run \
+        --amplitude 2.5e-4 --arm cut --meq-run <build>/meq-run --meq <build>/meq
+
+| `a` | largest `|δn′|` / largest `|n′|` | largest `|n″|` (unmoved 2.9e21) | cold, cut rule: `‖r‖` at steps 0, 1 | outcome |
+|---|---|---|---|---|
+| 0 | 0 | 2.9e21 at `Ψ` 0.007 | 1.60, 4.6e-2 | converges, 7 steps |
+| 2.5e-4 | 0.11 | 1.2e23 at `Ψ` 0.499 | 1.94, 1.1e-1 | exit 2 after step 1 |
+| 1e-3 | 0.44 | 4.6e23 at `Ψ` 0.499 | 5.86, 1.08 | exit 2 after step 1 |
+| 4e-3 | 1.74 | 1.8e24 at `Ψ` 0.499 | 23.7, 11.9 | exit 2 after step 1 |
+
+On the cut rule the cold failure is the refusal of an element both labels
+cut (element 357 at (0.283, −0.297) at `a` = 2.5e-4), met after the first
+step. The roughest place is the density's peak, `Ψ ≈ 0.5`: the value moves
+alternate in sign every four knots or so (a period of about 8.5 knots,
+8.3e-3 in `Ψ`), and since F carries `n′` the source moves by 11% to 174% of
+its largest slope term where the table moves by 2.5e-4 to 4e-3. No density
+or temperature approaches zero (the least electron density is 1.04e19 m⁻³
+at every `a`, of a 1e20 peak).
+
+Warm, at `a` = 4e-3 from the unmoved answer (`Run::resolve()`, PlasmaSize
+0.1, `tests/convergence/MirrorLabelExtension.cpp`'s session case with this
+direction): the cut rule, the fixed rule and the fixed rule with the
+extension each crawl from a first residual of 1.9e-3 to 2.4e-3, contracting
+0.84 to 0.96 a step, and stop at the 30-step limit at 0.38 to 0.62 of it,
+exit 2. The extension's arm fails cold at that `a` too (exit 2).
+
+Not covered: the smallest failing `a` (every value tried fails), any other
+case, `k`, mesh or direction; whether the cold failure and the warm crawl
+are one defect. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
+session case's) converges warm in a few steps.
