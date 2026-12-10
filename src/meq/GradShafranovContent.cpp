@@ -710,7 +710,7 @@ namespace meq
 				// lattice's shape values to the element's dofs, and through
 				// dc_k/d psi_knot = -1 to the labels.
 				// Both sides on f itself, or with @a only one side on @a piece.
-				enum class Sides { both, inside, outside };
+				enum class Sides { Both, Inside, Outside };
 				auto addMotion = [ & ]( RulePart const &part, double knot, CutQuadrature<double> const &cutPoints,
 				                        std::vector<double> const &lattice, std::vector<double> const &inverse,
 				                        Sides only, ContentSystem::Piece piece, std::size_t firstAdded )
@@ -809,9 +809,9 @@ namespace meq
 							}
 						}
 					};
-					if ( only != Sides::outside )
+					if ( only != Sides::Outside )
 						side( cutPoints.inside, cutPoints.insideMotion );
-					if ( only != Sides::inside )
+					if ( only != Sides::Inside )
 						side( cutPoints.outside, cutPoints.outsideMotion );
 					thread_local std::vector<double> perValue;
 					perValue.resize( count );
@@ -843,7 +843,7 @@ namespace meq
 				};
 				// The cut rule's on the level set Psi_h - knot, mapped: both
 				// sides on f, or one side on @a piece.
-				auto addCut = [ & ]( RulePart const &part, double knot, Sides only = Sides::both,
+				auto addCut = [ & ]( RulePart const &part, double knot, Sides only = Sides::Both,
 				                     ContentSystem::Piece piece = {} )
 				{
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
@@ -878,10 +878,10 @@ namespace meq
 					thread_local CutQuadrature<double> cutPoints;
 					cut.build( coefficients.data(), cutPoints, motion != nullptr );
 					std::size_t const firstAdded = addedConductor.size();
-					if ( only != Sides::outside )
+					if ( only != Sides::Outside )
 						for ( auto const &p : cutPoints.inside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
-					if ( only != Sides::inside )
+					if ( only != Sides::Inside )
 						for ( auto const &p : cutPoints.outside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
 					if ( motion && cutPoints.motionCount > 0 )
@@ -954,7 +954,7 @@ namespace meq
 						for ( long i = firstKnot; i < firstKnot + crossing; ++i )
 						{
 							bool const above = i > reference;
-							Sides const sides = above == insideIsAbove ? Sides::inside : Sides::outside;
+							Sides const sides = above == insideIsAbove ? Sides::Inside : Sides::Outside;
 							addCut( part, knots[ static_cast<std::size_t>( i ) ], sides,
 							        { -1, static_cast<int>( i ), !above } );
 						}
