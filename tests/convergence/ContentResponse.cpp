@@ -679,5 +679,70 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 	std::fclose( f );
 }
 
+namespace
+{
+	/// The lines of two families, to the bit: every node, the field, and
+	/// the volumes.
+	void sameLines( meq::MirrorGeometry const &a, meq::MirrorGeometry const &b )
+	{
+		BOOST_TEST_REQUIRE( a.lines.size() == b.lines.size() );
+		for ( std::size_t i = 0; i < a.lines.size(); ++i )
+		{
+			BOOST_TEST_CONTEXT( "line " << i )
+			{
+				BOOST_TEST( a.lines[ i ].radius == b.lines[ i ].radius, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].z == b.lines[ i ].z, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].field == b.lines[ i ].field, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].vPrime == b.lines[ i ].vPrime );
+			}
+		}
+	}
+}
 
+/*
+ * ONE STATE, ONE BAND, WHATEVER THE ROUTE TO IT, where the bits are asked
+ * for. A state is solved, a neighbouring one after it, and the first state
+ * again, warm from its snapshot: the exact restart, no Newton step. Its lines
+ * are the first time's to the bit
+ *  (A) by default, since the snapshot carries its band and the restart
+ *      serves it again, and
+ *  (B) under TraceSolverReproducible with the band taken away from the
+ *      snapshot, since every band is then the dense Newton's from the rays.
+ * Before either, the restart's band was Newton-Krylov's from the
+ * neighbour's, and its lines the first time's only to the band's stop.
+ */
+BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
+{
+	for ( bool const reproducibleMode : { false, true } )
+	{
+		BOOST_TEST_CONTEXT( ( reproducibleMode ? "(B) reproducible, the band not carried"
+		                                       : "(A) by default, the band carried" ) )
+		{
+			meq::RunOptions const options = reproducibleMode ? reproducible( gf1Options( 3 ) ) : gf1Options( 3 );
+			std::unique_ptr<meq::Run> const run = solvedMirror( options );
+			Inputs const base = inputsOf( *run->snapshot() );
+			BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+			BOOST_TEST_REQUIRE( there->mirror );
 
+			// A neighbour, its band solved from this one's.
+			Inputs const away = kinds( base, ionEntries( *run ) ).front().moved( base, 1.0e-3 );
+			BOOST_TEST_REQUIRE( run->resolve( away.session(), there ) == meq::Solved );
+			BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+
+			// Back, by the exact restart.
+			std::shared_ptr<meq::EquilibriumSnapshot const> from = there;
+			if ( reproducibleMode )
+			{
+				auto bare = std::make_shared<meq::EquilibriumSnapshot>( *there );
+				bare->band.reset();
+				from = bare;
+			}
+			BOOST_TEST_REQUIRE( run->resolve( base.session(), from ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const back = run->snapshot();
+			BOOST_TEST_REQUIRE( back->mirror );
+			BOOST_TEST( back->state == there->state, boost::test_tools::per_element() );
+			sameLines( *there->mirror, *back->mirror );
+		}
+	}
+}

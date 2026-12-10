@@ -1504,7 +1504,11 @@ since that is an ellipse.
        the thread count. The factorisation stays threaded. Measure what it
        costs your case with ``--profile``, whose ``trace backsolve`` leg is
        the one that grows. PARDISO only, and
-       only PARDISO: MKL's other work in the run is not covered.
+       only PARDISO: MKL's other work in the run is not covered. Beside a
+       box it also solves every mirror band by the dense Newton from the
+       rays (``[output] MirrorBandNewtonKrylov`` and ``MirrorBandWarmStart``
+       are set aside), so that a state's lines do not depend on the states
+       solved before it.
    * - ``TraceSolverThreads``
      - ``"openmp"``
      - MKL's threads for PARDISO's own calls — the trace factorisation and its
@@ -2562,8 +2566,13 @@ limiter; ``examples/limited-tokamak.toml`` and
        directional derivative preconditioned by the last band's LU, so a
        warm Solve's band factors nothing. A Newton step whose GMRES misses
        ``MirrorBandKrylovIterations`` refactorises there, and its LU
-       preconditions the steps after it. The answer is the same discrete
-       band as the dense Newton's to its step tolerance. A tangent asked of
+       preconditions the steps after it. It stops where the dense Newton
+       does, at round-off of the band's extent, so its answer is the dense
+       Newton's to round-off: the lines depend on the states solved before
+       at that level. An exact restart serves its snapshot's band again,
+       and under ``[solver] TraceSolverReproducible`` every band is the
+       dense Newton's from the rays, so two routes to one state then serve
+       the same lines to the bit. A tangent asked of
        the band (a session's ``apply_response()``) refactorises at its
        answer first, one dense LU. ``false`` solves every band by the dense
        Newton from the rays.

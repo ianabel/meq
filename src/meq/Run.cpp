@@ -2308,6 +2308,28 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		if ( same )
 			solvedBand = transaction.saved.solvedBand;
 	}
+	// THE EXACT RESTART FROM A SNAPSHOT keeps that snapshot's band, by the
+	// same test against the snapshot's own state: what was solved between
+	// the snapshot and this resolve leaves no trace in its lines.
+	if ( !solvedBand && start && start->band && solver->newtonIterations() == 0
+	     && start->inputFingerprint == inputDigest )
+	{
+		mfem::Vector const &b = solver->state();
+		bool const same = static_cast<std::size_t>( b.Size() ) == start->state.size()
+		                  && std::equal( b.HostRead(), b.HostRead() + b.Size(), start->state.begin() )
+		                  && ( start->hasPsiInner ? start->psiInner == solver->psiAxis()
+		                                          : start->psiAxis == solver->psiAxis() )
+		                  && start->psiBoundary == solver->psiBoundary()
+		                  && start->midplaneGaugeCrossings == solver->midplaneGaugeCrossings()
+		                  && start->exteriorCoefficients == solver->exteriorCoefficients();
+		if ( same )
+		{
+			// And the next band starts from it, as it would have had this
+			// state never been left.
+			solvedBand = std::static_pointer_cast<meq::Run::InverseBandResult const>( start->band );
+			lastBand = solvedBand;
+		}
+	}
 
 	// The state this resolve replaced: its solver is the next spare, with the
 	// sources it points at.
@@ -2517,6 +2539,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
+			taken->band = impl->solvedBand;
 			// THE VALUES-ONLY LINES, off the same band at the same frozen
 			// counts: read, never differentiated.
 			if ( !impl->mirrorDecisions.outputLines.empty() )
@@ -9674,10 +9697,18 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 	if ( !mirrorDecisions.complete() )
 	{
 		// THE FIRST STATE'S COUNTS ARE THE LADDER'S, and the band served is
-		// the one solved AT them, as every later state's is: a band is a
-		// function of the state and the decisions, not of whether its counts
-		// were derived on the way (the two Newton paths end a few round-offs
-		// apart, so the ladder's own answer is not served).
+		// the one solved AT them, as every later state's is, not the ladder's
+		// own answer (the two Newton paths end a few round-offs apart).
+		//
+		// WHAT A BAND IS A FUNCTION OF. Exactly, of the state and the
+		// decisions, under an exact restart (the band comes back with its
+		// snapshot, Impl::resolve()) and under [solver]
+		// TraceSolverReproducible (every band the dense Newton's from the
+		// rays, bandFamily()). Otherwise to round-off of the band's stop:
+		// Newton-Krylov starts from, and is preconditioned by, the last
+		// state's band, and it stops where the dense Newton does, at
+		// round-off of the extent (solveInverseBand()), so the lines carry
+		// a history dependence at that level and no more.
 		std::vector<double> outputLines = std::move( mirrorDecisions.outputLines );
 		mirrorDecisions = family.decisions();
 		mirrorDecisions.outputLines = std::move( outputLines );
@@ -11217,9 +11248,14 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		double const bandStart = elapsedSince( started );
 		double const bandStartCpu = cpuNow();
 		std::shared_ptr<meq::Run::InverseBandResult const> solved;
-		bool const krylov = config->getOutput().mirrorBandNewtonKrylov;
-		if ( ( config->getOutput().mirrorBandWarmStart || krylov ) && psiNodes != 0 && sigmaNodes != 0 && lastBand
-		     && !differs( lastBand->solution ) )
+		// UNDER THE REPRODUCIBLE MODE every band is the dense Newton's from
+		// the rays, a function of its state alone: two routes to one state
+		// serve the same lines to the bit ([solver] TraceSolverReproducible,
+		// the switch a bit-for-bit comparison of two solves turns on).
+		bool const reproducible = solver->traceSolverReproducible() > 0;
+		bool const krylov = config->getOutput().mirrorBandNewtonKrylov && !reproducible;
+		if ( ( ( config->getOutput().mirrorBandWarmStart && !reproducible ) || krylov ) && psiNodes != 0
+		     && sigmaNodes != 0 && lastBand && !differs( lastBand->solution ) )
 		{
 			meq::Run::InverseBandRequest warm = request;
 			warm.startRadius = lastBand->solution.radius;
