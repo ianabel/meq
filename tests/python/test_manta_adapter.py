@@ -781,17 +781,55 @@ MANTA_GF1_TABLE = {"Config": str(MANTA_GF1), "Ions": ["deuterium"], "Electron": 
 
 
 @pytest.mark.long
-def test_manta_s_first_gf1_solve_continues_from_the_tables():
-    """MaNTA's first Solve on its GF1 from its initial state: the whole way
-    from the configuration's tables in one resolve crawls, so the adapter
-    stops that stage at its first crawl, halves it, and reaches MaNTA's
-    inputs themselves with no stage crawling."""
+def manta_gf1_initial_on(cells):
+    """MaNTA's GF1 initial state (manta-gf1-initial.dat, 8 cells at k = 3)
+    on `cells` cells: the 8 cells' cubics at the new cells' Chebyshev
+    nodes, the weights MaNTA's interpolatory rule; 8 cells is the file's
+    own nodes and weights. tools/manta-proxy/proxy.py's construction."""
     rows = numpy.loadtxt(FIXTURES / "manta-gf1-initial.dat")
-    points, weights = rows[:, 0], rows[:, 1]
-    states = {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    k = 3
+    if cells == 8:
+        return rows[:, 0], rows[:, 1], {"Variable": rows[:, 2:], "Scalars": numpy.zeros(0)}
+    coarse = numpy.linspace(0.0, 1.0, 9)
+    x8, v8 = rows[:, 0].reshape(8, k + 1), rows[:, 2:].reshape(8, k + 1, -1)
+    faces = numpy.linspace(0.0, 1.0, cells + 1)
+    points = adapter.star_points(faces, k - 1)
+
+    def lagrange(nodes, t):
+        out = numpy.ones((t.size, nodes.size))
+        for i in range(nodes.size):
+            for j in range(nodes.size):
+                if i != j:
+                    out[:, i] *= (t - nodes[j]) / (nodes[i] - nodes[j])
+        return out
+
+    cell = numpy.clip(numpy.searchsorted(coarse, points, side="right") - 1, 0, 7)
+    variables = numpy.zeros((points.size, v8.shape[2]))
+    for c in range(8):
+        on = cell == c
+        variables[on] = lagrange(x8[c], points[on]) @ v8[c]
+    g, gw = numpy.polynomial.legendre.leggauss(k + 2)
+    g, gw = 0.5 * (g + 1.0), 0.5 * gw
+    t = (points[:k + 1] - faces[0]) / (faces[1] - faces[0])
+    weights = numpy.tile((faces[1] - faces[0]) * (gw @ lagrange(t, g)), cells)
+    return points, weights, {"Variable": variables, "Scalars": numpy.zeros(0)}
+
+
+@pytest.mark.parametrize("cells", [8, 16])
+def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
+    """MaNTA's first Solve on its GF1 from its initial state, on the file's
+    8 cells and on 16 (17 faces, where the continuation stopped at lambda =
+    0.234 for a step below ContinuationMinimumStep): it reaches MaNTA's
+    inputs with no stage refused and none crawling, and resolved again
+    there it does not move. FAILS while route A's content rows leave the
+    inner label's end-knot slopes (omega's and the ions') near-null: the
+    Schur complement's least singular value, that direction, falls from
+    3e-5 to 1e-6 .. 8e-9 of its largest along every stage that crawls
+    (MEASUREMENTS.md M-604)."""
+    points, weights, states = manta_gf1_initial_on(cells)
     mesh = fresh("manta-gf1/mesh")
     assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
-    here = fresh("manta-gf1/run")
+    here = fresh(f"manta-gf1/run-{cells}")
     for one in mesh.iterdir():
         if one.suffix in (".msh", ".meq-mesh"):
             shutil.copy(one, here / one.name)
@@ -799,15 +837,11 @@ def test_manta_s_first_gf1_solve_continues_from_the_tables():
     os.chdir(here)
     try:
         coupling = adapter.coupling_from({"configuration": {"PolynomialDegree": 3}, "MEQEquilibrium": MANTA_GF1_TABLE},
-                                         numpy.linspace(0.0, 1.0, 9), mesh_ready=True)
+                                         numpy.linspace(0.0, 1.0, cells + 1), mesh_ready=True)
         answer = coupling.solve(states, points, weights)
         print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
         refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
-        assert refused and refused[0][0] == 1.0, "the whole way in one stage was not refused"
-        # Stopped at its first crawl (Session.resolve's stall_limit), not
-        # run on to an answer it would be rejected for: the whole way
-        # converges after crawling when nothing stops it (M-604).
-        assert refused[0][1].startswith("refused or stopped at a crawl"), refused[0]
+        assert not refused, f"stages refused or stopped at a crawl: {refused}"
         assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
         assert answer.snapshot.longest_crawl == 0
         # Its inputs are MaNTA's own: resolved at them again from the answer,

@@ -1314,6 +1314,9 @@ namespace meq
 		std::vector<double> const moments = assembleContentMoments( state, false );
 		ContentSystem::Evaluation e;
 		system.evaluate( moments, contentEntries, e, false );
+		if ( std::getenv( "MEQ_PROBE_PIN_KNOT0_SLOPE" ) ) // PROBE
+			for ( std::size_t p = 1; p < e.residual.size(); p += system.blockSize() )
+				e.residual[ p ] = 0.0;
 		contentRowResidual = e.residual;
 		contentConstraintValue.assign( system.size(), 0.0 );
 		std::size_t const k = system.blockSize();
@@ -2571,7 +2574,39 @@ namespace meq
 				}
 				std::printf( "\n" );
 			}
+			// PROBE: knot 0's entries and A's columns there (each column's
+			// 2-norm over the median column's, A unscaled): omega's value
+			// column is int l_j f_0 Sum_t m_t N_t V_t, the R^2-weighted
+			// coefficient that identifies omega from L.
+			std::vector<double> norms( k, 0.0 );
+			for ( std::size_t c = 0; c < k; ++c )
+			{
+				double sum = 0.0;
+				for ( std::size_t j = 0; j < k; ++j )
+					sum += step.fullMatrix[ j*k + c ]*step.fullMatrix[ j*k + c ];
+				norms[ c ] = std::sqrt( sum );
+			}
+			std::size_t const omega = contentSystemValue->omegaBlock()*blockSize;
+			std::printf( "PROBE content knot 0: N_D %.3e slope %.3e (knot 1 %.3e), omega %.3e slope %.3e (knot 1 %.3e);"
+			             " |A col| N_D value %.3e slope %.3e, omega value %.3e slope %.3e, N_D knot 1 value %.3e,"
+			             " omega knot 1 value %.3e\n",
+			             contentEntries[ 0 ], contentEntries[ 1 ], contentEntries[ 2 ], contentEntries[ omega ],
+			             contentEntries[ omega + 1 ], contentEntries[ omega + 2 ], norms[ 0 ], norms[ 1 ],
+			             norms[ omega ], norms[ omega + 1 ], norms[ 2 ], norms[ omega + 2 ] );
 			std::fflush( stdout );
+		}
+		// PROBE: MEQ_PROBE_PIN_KNOT0_SLOPE, every block's knot-0 slope held
+		// where it is: its row replaced by n_p = 0 (and dropped from the
+		// rows' residual in refreshContent()).
+		if ( std::getenv( "MEQ_PROBE_PIN_KNOT0_SLOPE" ) )
+		{
+			std::size_t const blockSize = contentSystemValue->blockSize();
+			for ( std::size_t p = 1; p < k; p += blockSize )
+			{
+				for ( std::size_t c = 0; c < k; ++c )
+					step.small[ p*k + c ] = 0.0;
+				step.small[ p*k + p ] = 1.0;
+			}
 		}
 		luFactor( step.small, k, step.smallPivot, "the content rows' Schur complement A - B J^-1 C" );
 	}
@@ -2585,6 +2620,9 @@ namespace meq
 		std::vector<double> rhs = dots( step.rows, z );
 		for ( std::size_t j = 0; j < k; ++j )
 			rhs[ j ] = ( g.empty() ? 0.0 : g[ j ] ) - rhs[ j ];
+		if ( std::getenv( "MEQ_PROBE_PIN_KNOT0_SLOPE" ) ) // PROBE
+			for ( std::size_t p = 1; p < k; p += contentSystemValue->blockSize() )
+				rhs[ p ] = 0.0;
 		n = luSolve( step.small, step.smallPivot, rhs );
 		addColumns( { &z }, step.solved, { &n }, true );
 	}
@@ -2612,6 +2650,9 @@ namespace meq
 			std::vector<double> rhs( k );
 			for ( std::size_t j = 0; j < k; ++j )
 				rhs[ j ] = ( g[ m ] == nullptr || g[ m ]->empty() ? 0.0 : ( *g[ m ] )[ j ] ) - bz[ j*columns + m ];
+			if ( std::getenv( "MEQ_PROBE_PIN_KNOT0_SLOPE" ) ) // PROBE
+				for ( std::size_t p = 1; p < k; p += contentSystemValue->blockSize() )
+					rhs[ p ] = 0.0;
 			*n[ m ] = luSolve( step.small, step.smallPivot, rhs );
 			solved.push_back( n[ m ] );
 		}
