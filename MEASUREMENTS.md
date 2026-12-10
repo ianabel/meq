@@ -30195,7 +30195,9 @@ measurement*; `tools/mirror-band/sl0.py`, `runs/smooth-label/`). Arms of one
 problem, each differing from the next in one thing: `off`, the exact cut
 rule (the default); `fixed`, `CutRule = false`; `on1`, the extension at
 `LabelOrder = 1` on the fixed rule; `on3`, `LabelOrder = 3`. All at
-`ZeroOrder = 4`, `Blend = 0.5`, `Width = 0.1`, `TemperatureFloor = 0.5`.
+`ZeroOrder = 4`, `Blend = 0.5`, `Width = 0.1` at both labels (the run's inner
+backstop is `InnerWidthFraction`'s, M-SL-WIDTH, and cannot be 0.1 on these
+coils), `TemperatureFloor = 0.5`.
 `|B|` on a 997 × 61 `(R, Z)` grid, `|z| ≤ 1`, in strips
 `|Ψ_ref − c| < 0.002` of the reference's own `Ψ` (`Ψ = 0` the limiter's
 outer label, `Ψ = 1` the electrode's inner one; 0.01 is about 2.5 mm at
