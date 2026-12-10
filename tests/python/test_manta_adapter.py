@@ -44,6 +44,7 @@ In this process, which imports meq first (meq/__init__.py).
 import importlib.util
 import math
 import os
+import pathlib
 import shutil
 import tomllib
 
@@ -1029,3 +1030,24 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
             assert interleaved[1].snapshot.newton_iterations == plain[1].snapshot.newton_iterations
     finally:
         gomp.omp_set_num_threads(ambient)
+
+
+def test_the_content_moment_order_is_six_unless_configured(tmp_path):
+    """A MaNTA session reads its content moments at order 6 whatever the
+    target (MEASUREMENTS.md M-664): the coupling gives MEQ's [discretisation]
+    ContentMomentOrder = 6 unless [MEQEquilibrium] ContentMomentOrder, or
+    MEQ's TOML, gives another, the table's winning. Off the default both
+    ways, at construction (no solve)."""
+    default = adapter.coupling_from(WHOLE, faces())
+    assert default.meq_config["discretisation"]["ContentMomentOrder"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT == 6
+    tabled = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "ContentMomentOrder": 9}}, faces())
+    assert tabled.meq_config["discretisation"]["ContentMomentOrder"] == 9
+    text = pathlib.Path(CONFIG["Config"]).read_text()
+    assert "\n[discretisation]\n" in text and "ContentMomentOrder" not in text
+    own = tmp_path / "own.toml"
+    own.write_text(text.replace("\n[discretisation]\n", "\n[discretisation]\nContentMomentOrder = 7\n"))
+    filed = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own)}}, faces())
+    assert filed.meq_config["discretisation"]["ContentMomentOrder"] == 7
+    both = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), "ContentMomentOrder": 9}},
+                                 faces())
+    assert both.meq_config["discretisation"]["ContentMomentOrder"] == 9

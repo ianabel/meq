@@ -63,6 +63,11 @@ OUTPUT_POINTS_DEFAULT = 301
 #: smallest step in its parameter before it refuses, six halvings of the
 #: whole way; [MEQEquilibrium] ContinuationMinimumStep.
 CONTINUATION_MINIMUM_STEP_DEFAULT = 2.0**-6
+#: The content moments' base rule order a MaNTA session runs at, every
+#: target (the user's rule, 2026-12-09, MEASUREMENTS.md M-664): order 6 is the
+#: lowest whose rows' Jacobian is exact; [MEQEquilibrium] ContentMomentOrder,
+#: or MEQ's [discretisation] ContentMomentOrder, replaces it.
+CONTENT_MOMENT_ORDER_DEFAULT = 6
 
 #: How near a point is to a line to be read there: MaNTA's points and the
 #: lines frozen from them are the same doubles up to their own arithmetic.
@@ -198,6 +203,9 @@ class MirrorCoupling:
       sets one, else required here);
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
+    * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
+      the session, the content moments' base rule order: MEQ's TOML's, else
+      6 (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
       every thread count and from run to run, its backsolve on one core;
@@ -243,8 +251,13 @@ class MirrorCoupling:
                              "in [MEQEquilibrium] or in MEQ's [output]")
         self.nodes = int(nodes)
         output["MirrorNodeCount"] = self.nodes
-        self.meq_config.setdefault("discretisation", {})["PolynomialDegree"] = int(
-            get("PolynomialDegree", DEGREE_DEFAULT))
+        discretisation = self.meq_config.setdefault("discretisation", {})
+        discretisation["PolynomialDegree"] = int(get("PolynomialDegree", DEGREE_DEFAULT))
+        # The content moments' base order: MaNTA's coupling runs order 6 at
+        # every target unless [MEQEquilibrium] or MEQ's TOML says otherwise
+        # (MEASUREMENTS.md M-664).
+        discretisation["ContentMomentOrder"] = int(get("ContentMomentOrder", discretisation.get(
+            "ContentMomentOrder", CONTENT_MOMENT_ORDER_DEFAULT)))
         reproducible = get("TraceSolverReproducible")
         if reproducible is not None:
             self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)

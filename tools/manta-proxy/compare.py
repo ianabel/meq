@@ -4,13 +4,17 @@ relative to the reference's largest value of that kind, and for the slots
 the worst slot family by name. The slots are grouped by the name before
 their node index (R_j_12 into R_j).
 
-usage: compare.py REFERENCE/delivered.npz OTHER/delivered.npz"""
+usage: compare.py REFERENCE/delivered.npz OTHER/delivered.npz [FAMILY ...]
+
+Each FAMILY named (R_mid, Vprime, dVprime_dx, ...) is printed on its own
+beside the worst eight."""
 import re
 import sys
 
 import numpy
 
 a, b = numpy.load(sys.argv[1]), numpy.load(sys.argv[2])
+named = sys.argv[3:]
 names = [str(n) for n in a["slot_names"]]
 family = [re.sub(r"_[0-9]+$", "", n) for n in names]
 labels = []
@@ -36,3 +40,5 @@ for label in labels:
     print("  slots, by family, relative to the family's largest: "
           + ", ".join(f"{f} {m:.2e}" for f, m in ranked[:8]))
     print(f"  slots, the median family: {numpy.median(list(worst.values())):.2e}")
+    if named:
+        print("  slots named: " + ", ".join(f"{f} {worst[f]:.2e}" if f in worst else f"{f} (none)" for f in named))

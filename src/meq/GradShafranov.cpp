@@ -28675,6 +28675,54 @@ namespace
 				borderStepHistory.back().directionNorm = yNorm;
 				borderStepHistory.back().directionFinite = std::isfinite( yNorm );
 			}
+			// PROBE: MEQ_PROBE_STEP, the full step's size by part: the field
+			// against the iterate, the labels, and each content block's entries
+			// (the largest change over the largest entry, and the least
+			// ( N - dN )/N over the value entries: below zero the full step
+			// makes a knot's density negative).
+			if ( std::getenv( "MEQ_PROBE_STEP" ) ) // PROBE
+			{
+				std::printf( "PROBE step %zu: |y| %.3e of |x| %.3e; d psi_inner %.3e of %.3e, d psi_bnd %.3e of %.3e",
+				             borderStepHistory.size(), static_cast<double>( y.Norml2() ),
+				             static_cast<double>( unknown.Norml2() ), deltaS, s, deltaB, sB );
+				if ( contentStepActive && contentSystemValue )
+				{
+					std::vector<double> total = contentNY;
+					for ( std::size_t i = 0; i < total.size(); ++i )
+					{
+						total[ i ] += deltaS*contentNZ[ i ];
+						if ( boundaryFluxIsUnknown )
+							total[ i ] += deltaB*contentNB[ i ];
+						for ( int k = 0; k < nGauge; ++k )
+							total[ i ] += step[ static_cast<std::size_t>( gaugeBase + k ) ]
+							              *contentNK[ static_cast<std::size_t>( k ) ][ i ];
+						for ( int mode = 0; mode < nModes; ++mode )
+							total[ i ] += step[ static_cast<std::size_t>( nBorders + mode ) ]
+							              *contentNM[ static_cast<std::size_t>( mode ) ][ i ];
+					}
+					std::size_t const k = contentSystemValue->blockSize();
+					for ( std::size_t b = 0; b < contentSystemValue->blocks(); ++b )
+					{
+						double largest = 0.0, change = 0.0, least = std::numeric_limits<double>::infinity();
+						std::size_t at = 0;
+						for ( std::size_t i = 0; i < k; ++i )
+						{
+							double const n = contentEntries[ b*k + i ], d = total[ b*k + i ];
+							largest = std::max( largest, std::abs( n ) );
+							change = std::max( change, std::abs( d ) );
+							if ( i % 2 == 0 && n != 0.0 && ( n - d )/n < least )
+							{
+								least = ( n - d )/n;
+								at = i/2;
+							}
+						}
+						std::printf( "; block %zu: |dN| %.3e of |N| %.3e, least (N - dN)/N %.3e at knot %zu", b, change,
+						             largest, least, at );
+					}
+				}
+				std::printf( "\n" );
+				std::fflush( stdout );
+			}
 
 			/*
 			 * THE LADDER, AND ITS RUNGS ARE NOT ALL THE SAME SIZE ONCE

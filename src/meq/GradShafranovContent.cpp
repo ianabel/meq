@@ -577,6 +577,18 @@ namespace meq
 		// knot on a curved interface, unless one is given.
 		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
 		MomentRule choice = rule ? *rule : derivedMomentRule( target );
+		if ( !rule )
+		{
+			if ( contentMomentOrderChoice )
+				choice.order = *contentMomentOrderChoice;
+			if ( contentMomentInterfaceChoice )
+				choice.interfaceOrder = *contentMomentInterfaceChoice;
+			if ( contentMomentQuadtreeChoice )
+			{
+				choice.bisect = false;
+				choice.strips = 0;
+			}
+		}
 		// PROBE: MEQ_PROBE_DEFAULT_RULE, the probe's syntax, replaces the
 		// shipped rule where none is given.
 		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given && !rule ) // PROBE

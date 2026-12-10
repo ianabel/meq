@@ -9455,6 +9455,9 @@ namespace meq
 				std::vector<std::unique_ptr<mfem::L2_FECollection>> collections;
 			};
 			mutable MomentConductorCache momentConductor;
+			std::optional<int> contentMomentOrderChoice;
+			std::optional<int> contentMomentInterfaceChoice;
+			bool contentMomentQuadtreeChoice = false;
 			/// Its interpolant's FiniteElement of @a degree for @a geometry.
 			mfem::FiniteElement const &momentConductorElement( int degree, mfem::Geometry::Type geometry ) const;
 			/// Make every plasma element's interpolant meet @a tolerance.
@@ -10531,6 +10534,16 @@ namespace meq
 			/// knots (bisect, strips 1), contentMomentOrderFor() and
 			/// contentMomentInterfaceOrderFor() (MEASUREMENTS.md M-664).
 			static MomentRule derivedMomentRule( double target );
+			/// [discretisation] ContentMomentOrder, ContentMomentInterfaceOrder
+			/// and ContentMomentForm: the derived rule's base order and
+			/// interface order replaced where given (empty: derived from the
+			/// target), and the quadtree in place of the strips.
+			void setContentMomentRule( std::optional<int> order, std::optional<int> interfaceOrder, bool quadtree )
+			{
+				contentMomentOrderChoice = order;
+				contentMomentInterfaceChoice = interfaceOrder;
+				contentMomentQuadtreeChoice = quadtree;
+			}
 
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr ) const;

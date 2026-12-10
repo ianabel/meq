@@ -874,6 +874,22 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 			BOOST_TEST( nodes >= looseNodes );
 		looseNodes = nodes;
 	}
+	// A smaller share asks more of the same target: at 1e-4 with a
+	// thousandth in place of the tenth, the ladder runs at least as far.
+	{
+		meq::InverseBandOptions options;
+		options.sigmaDomains = 1;
+		options.accuracyTarget = 1.0e-4;
+		options.delivered = delivered;
+		meq::InverseBandSolution const tenth = meq::solveInverseBand( problem, options, rays() );
+		options.deliveredShare = 1.0e-3;
+		meq::InverseBandSolution const thousandth = meq::solveInverseBand( problem, options, rays() );
+		BOOST_TEST_MESSAGE( "share 1e-3 at 1e-4: " << thousandth.rungs.back().psiNodes << " x "
+		                    << thousandth.rungs.back().sigmaNodes << ", miss " << missOf( thousandth ) );
+		BOOST_TEST( thousandth.psiAxis.size()*thousandth.sigmaAxis.size()
+		            >= tenth.psiAxis.size()*tenth.sigmaAxis.size() );
+		BOOST_TEST( missOf( thousandth ) <= 1.0e-3*1.0e-4 );
+	}
 	// The tails' stop at the same tight target, for the record.
 	meq::InverseBandOptions tails;
 	tails.sigmaDomains = 1;

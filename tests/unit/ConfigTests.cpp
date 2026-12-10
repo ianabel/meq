@@ -43,6 +43,7 @@
 
 #include "Coils.hpp"
 #include "Config.hpp"
+#include "ContentSource.hpp"
 #include "SourceFactory.hpp"
 
 #include "SourceTree.hpp"
@@ -895,6 +896,63 @@ BOOST_AUTO_TEST_CASE( label_reading_defaults_to_the_potential_and_refuses_an_unk
 		{
 			return e.getKey() == "discretisation.LabelReading" && mentions( e, "Normalised = true" );
 		} );
+}
+
+/// [discretisation] ContentMomentOrder, ContentMomentInterfaceOrder and
+/// ContentMomentForm: absent, the orders are empty, derived from [accuracy]
+/// Target (meq::contentMomentOrderFor(), contentMomentInterfaceOrderFor()),
+/// and the form is the strips; an order from 1 to meq::contentMomentRuleCap,
+/// an interface order from 1 to 16 and "quadtree" are read as given, off
+/// the derived values; out of range, a float, a string or another form is
+/// refused by name.
+BOOST_AUTO_TEST_CASE( content_moment_order_is_derived_unless_given_and_refuses_what_no_rule_has )
+{
+	auto with = []( std::string const & line )
+	{
+		return
+			"[mesh]\n"
+			"RMin = 0.2\n"
+			"RMax = 1.8\n"
+			"ZMin = -1.6\n"
+			"ZMax = 1.6\n"
+			"\n"
+			"[discretisation]\n"
+			"PolynomialDegree = 2\n"
+			+ line +
+			"\n"
+			"[source]\n"
+			"Type = \"mhd\"\n"
+			"PPrimeFile = \"profiles/pprime.dat\"\n"
+			"GGPrimeFile = \"profiles/ggprime.dat\"\n";
+	};
+	BOOST_TEST( !parse( minimal() ).getDiscretisation().contentMomentOrder );
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentOrder );
+	for ( int order : { 1, 5, 11, meq::contentMomentRuleCap } )
+		BOOST_TEST( parse( with( "ContentMomentOrder = " + std::to_string( order ) + "\n" ) )
+		            .getDiscretisation().contentMomentOrder.value_or( -1 ) == order );
+	for ( std::string const bad : { std::string( "ContentMomentOrder = 0\n" ),
+	                                "ContentMomentOrder = " + std::to_string( meq::contentMomentRuleCap + 1 ) + "\n",
+	                                std::string( "ContentMomentOrder = 6.5\n" ),
+	                                std::string( "ContentMomentOrder = \"six\"\n" ) } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentOrder"; } );
+
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentInterfaceOrder );
+	for ( int m : { 1, 3, 16 } )
+		BOOST_TEST( parse( with( "ContentMomentInterfaceOrder = " + std::to_string( m ) + "\n" ) )
+		            .getDiscretisation().contentMomentInterfaceOrder.value_or( -1 ) == m );
+	for ( std::string const bad : { "ContentMomentInterfaceOrder = 0\n", "ContentMomentInterfaceOrder = 17\n",
+	                                "ContentMomentInterfaceOrder = 2.0\n" } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentInterfaceOrder"; } );
+
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentQuadtree );
+	BOOST_TEST( !parse( with( "ContentMomentForm = \"strips\"\n" ) ).getDiscretisation().contentMomentQuadtree );
+	BOOST_TEST( parse( with( "ContentMomentForm = \"quadtree\"\n" ) ).getDiscretisation().contentMomentQuadtree );
+	for ( std::string const bad : { "ContentMomentForm = \"Strips\"\n", "ContentMomentForm = \"bisect\"\n",
+	                                "ContentMomentForm = 1\n" } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentForm"; } );
 }
 
 /// [discretisation] TauFollowsReaction: absent reads 0, and the driver
@@ -4984,6 +5042,7 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		// with its own round-off floor: zero here says no override.
 		BOOST_TEST( a.bandTail() == 0.0 );
 		BOOST_TEST( a.bandStep() == 0.0 );
+		BOOST_TEST( a.bandDelivered() == 0.0 );
 	}
 
 	// AN OFF-DEFAULT TARGET reaches each one by the ratio it was measured at.
@@ -5009,6 +5068,10 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		meq::AccuracyConfig const one = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
 			"QSolveTolerance = 5.0e-12\n" ).getAccuracy();
 		BOOST_TEST( one.qSolve() == 5.0e-12 );
+		BOOST_TEST( parse( minimal() + "\n[accuracy]\nBandDeliveredShare = 0.5\n" ).getAccuracy().bandDelivered()
+		            == 0.5 );
+		BOOST_TEST( parse( minimal() + "\n[accuracy]\nBandDeliveredShare = 1\n" ).getAccuracy().bandDelivered()
+		            == 1.0 );
 	}
 
 	// REFUSED: a target outside ( 0, 1 ), an override that is not positive, an unknown key.
@@ -5019,6 +5082,8 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		refuses( minimal() + "\n[accuracy]\n" + key + " = 0.0\n", std::string( "accuracy." ) + key );
 		refuses( minimal() + "\n[accuracy]\n" + key + " = -1.0e-9\n", std::string( "accuracy." ) + key );
 	}
+	for ( char const * bad : { "0.0", "-0.1", "1.5" } )
+		refuses( minimal() + "\n[accuracy]\nBandDeliveredShare = " + bad + "\n", "accuracy.BandDeliveredShare" );
 	refuses( minimal() + "\n[accuracy]\nTolerance = 1.0e-6\n", "accuracy.Tolerance" );
 	// The band-edge extension's tolerance is retired with the extension, at
 	// any value (MIRROR-BAND-PLAN.md MB-0).

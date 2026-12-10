@@ -1129,13 +1129,13 @@ BOOST_AUTO_TEST_CASE( theReadingsSecondDerivativesMeetTheirLadders )
 /*
  * THE MOMENTS' RULE FROM THE TARGET (contentMomentOrderFor(),
  * contentMomentInterfaceOrderFor(), MEASUREMENTS.md M-664): the base order
- * is the least whose modelled error, 1.5 decades for two orders from the
- * default order's, keeps the default's margin over the target, and the
- * interface order the least whose error, the chord's 1.6e-5 times 1.8e-3 a
- * further order, meets contentMomentShare of it, within the floor and the
- * cap; the interface order is never the chord; the base order does not rise
- * as the target loosens; a target outside ( 0, 1 ) is refused. At targets
- * off the default on both sides.
+ * is 8 at the default target and 6 at every looser one; below the default
+ * it is the least whose modelled error, 1.5 decades for two orders from the
+ * default order's, keeps the default's margin over the target, up to the
+ * cap; it never falls as the target tightens. The interface order is the
+ * least whose error, the chord's 1.6e-5 times 1.8e-3 a further order, meets
+ * contentMomentShare of the target, and never the chord. A target outside
+ * ( 0, 1 ) is refused. At targets off the default on both sides.
  */
 BOOST_AUTO_TEST_CASE( theMomentRuleIsTheLeastThatMeetsTheTargetsShare )
 {
@@ -1145,23 +1145,25 @@ BOOST_AUTO_TEST_CASE( theMomentRuleIsTheLeastThatMeetsTheTargetsShare )
 		return atDefault*std::pow( 10.0, meq::contentMomentDecadesPerOrder*( meq::contentMomentOrderAtDefault - order ) );
 	};
 	int last = meq::contentMomentRuleCap;
-	for ( double target : { 1.0e-9, 5.0e-8, 5.0e-7, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2 } )
+	for ( double target : { 1.0e-12, 1.0e-9, 5.0e-8, 5.0e-7, 1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2 } )
 	{
-		// What the order must reach: the default order's error scaled with
-		// the target, so that every target keeps the default's margin over
-		// its share (1.8 at k = 3, 25 knots).
-		double const share = atDefault*target/meq::defaultAccuracyTarget;
 		int const order = meq::contentMomentOrderFor( target );
 		BOOST_TEST_MESSAGE( "target " << target << ": order " << order << ", interface "
 		                    << meq::contentMomentInterfaceOrderFor( target ) );
-		BOOST_TEST( order >= meq::contentMomentOrderFloor );
 		BOOST_TEST( order <= meq::contentMomentRuleCap );
 		BOOST_TEST( order <= last );
 		last = order;
-		if ( order > meq::contentMomentOrderFloor && order < meq::contentMomentRuleCap )
+		if ( target > meq::defaultAccuracyTarget )
+			BOOST_TEST( order == meq::contentMomentOrderLoose, "target " << target );
+		else if ( order < meq::contentMomentRuleCap )
 		{
+			// What the order must reach: the default order's error scaled
+			// with the target, the default's margin over its share kept.
+			double const share = atDefault*target/meq::defaultAccuracyTarget;
 			BOOST_TEST( modelled( order ) <= share*( 1.0 + 1e-9 ), "target " << target );
-			BOOST_TEST( modelled( order - 1 ) > share, "target " << target << ": order " << order - 1 << " would do" );
+			if ( order > meq::contentMomentOrderAtDefault )
+				BOOST_TEST( modelled( order - 1 ) > share, "target " << target << ": order " << order - 1
+				            << " would do" );
 		}
 		int const m = meq::contentMomentInterfaceOrderFor( target );
 		BOOST_TEST( m >= 2 );
@@ -1172,6 +1174,7 @@ BOOST_AUTO_TEST_CASE( theMomentRuleIsTheLeastThatMeetsTheTargetsShare )
 			            > meq::contentMomentShare*target );
 	}
 	BOOST_TEST( meq::contentMomentOrderFor( meq::defaultAccuracyTarget ) == meq::contentMomentOrderAtDefault );
+	BOOST_TEST( meq::contentMomentOrderFor( 1.0e-30 ) == meq::contentMomentRuleCap );
 	BOOST_TEST( meq::contentMomentInterfaceOrderFor( meq::defaultAccuracyTarget ) == 2 );
 	for ( double bad : { 0.0, -1.0e-4, 1.0, 2.0 } )
 	{

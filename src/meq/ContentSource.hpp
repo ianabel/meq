@@ -92,14 +92,16 @@ namespace meq
 	 * (cutQuadratureShare). Two parameters follow the target:
 	 *
 	 * THE BASE ORDER q, of the whole parts' rule and of the cut parts'
-	 * pieces. On the proxy (GF1, 25 knots, k = 3) the rows' error falls 1.5
-	 * decades for each two orders, 2.7e-5 at q = 4 to 2.8e-8 at q = 8, so
-	 * q = 8 at meq::defaultAccuracyTarget, where it meets the share with a
-	 * margin of 1.8, and one order more or less for each 0.75 decade below
-	 * or above it, not below contentMomentOrderFloor nor above
-	 * contentMomentRuleCap (MFEM's last tabulated triangle rule: above it
-	 * MFEM falls back to Grundmann-Moller, whose negative weights lose
-	 * accuracy).
+	 * pieces (the user's rule, 2026-12-09): 8 at meq::defaultAccuracyTarget,
+	 * 6 at every looser target, and below the default one order more for
+	 * each 0.75 decade, the rows' error falling 1.5 decades for two orders
+	 * on the proxy (GF1, 25 knots, k = 3: 2.7e-5 at q = 4, 1.35e-7 at 6,
+	 * 2.8e-8 at 8), up to contentMomentRuleCap, MFEM's last tabulated
+	 * triangle rule (above it MFEM falls back to Grundmann-Moller, whose
+	 * negative weights lose accuracy). Order 6 is the floor because below it
+	 * the rows' Jacobian is no longer exact (9.6e-7 at q = 3 and 4 against
+	 * 3e-9 from 6 up). [discretisation] ContentMomentOrder replaces it, and a
+	 * MaNTA session (meq.manta) gives 6 unless configured otherwise.
 	 *
 	 * THE INTERFACE ORDER m. The chord (m = 1) misses by 1.6e-5 at any base
 	 * order, which is M-635's failure on the label lines (CLAUDE_DECLINED.md,
@@ -108,10 +110,10 @@ namespace meq
 	 * for each such factor the share asks below the chord's error.
 	 */
 	inline constexpr double contentMomentShare = 0.1;
-	/// The base order at meq::defaultAccuracyTarget, and its floor.
+	/// The base order at meq::defaultAccuracyTarget, and at every looser one.
 	inline constexpr int contentMomentOrderAtDefault = 8;
-	inline constexpr int contentMomentOrderFloor = 3;
-	/// Decades of the rows' error each base order buys (M-664).
+	inline constexpr int contentMomentOrderLoose = 6;
+	/// Decades of the rows' error each base order buys below the default (M-664).
 	inline constexpr double contentMomentDecadesPerOrder = 0.75;
 	/// The chord's error, and what each interface order more multiplies it by (M-664).
 	inline constexpr double contentChordError = 1.6e-5;

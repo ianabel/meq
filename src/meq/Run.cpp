@@ -5131,6 +5131,8 @@ int meq::Run::Impl::setUp()
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
 			fresh->setCutPlasmaEdge( cut );
+			fresh->setContentMomentRule( discretisation.contentMomentOrder, discretisation.contentMomentInterfaceOrder,
+			                             discretisation.contentMomentQuadtree );
 		}
 
 		if ( gammaHMarker )
@@ -10495,6 +10497,8 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			requested.tailTolerance = accuracy.bandTail();
 		if ( requested.stepTolerance == 0.0 )
 			requested.stepTolerance = accuracy.bandStep();
+		if ( requested.deliveredShare == 0.0 )
+			requested.deliveredShare = accuracy.bandDelivered();
 		if ( requested.startNodes == 0 )
 			requested.startNodes = static_cast<std::size_t>( output.mirrorBandStartNodes );
 		if ( requested.maxNodes == 0 )

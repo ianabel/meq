@@ -25,11 +25,12 @@ namespace meq
 	int contentMomentOrderFor( double target )
 	{
 		requireTarget( target, "meq::contentMomentOrderFor()" );
-		// Decades below the default: positive asks more orders, negative
-		// fewer; rounded up either way, towards the more accurate rule.
+		if ( target > defaultAccuracyTarget )
+			return contentMomentOrderLoose;
+		// Decades below the default, rounded up towards the more accurate rule.
 		double const decades = std::log10( defaultAccuracyTarget/target );
 		int const shift = static_cast<int>( std::ceil( decades/contentMomentDecadesPerOrder - 1e-9 ) );
-		return std::clamp( contentMomentOrderAtDefault + shift, contentMomentOrderFloor, contentMomentRuleCap );
+		return std::min( contentMomentOrderAtDefault + shift, contentMomentRuleCap );
 	}
 
 	int contentMomentInterfaceOrderFor( double target )

@@ -1050,19 +1050,20 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 
 /*
  * THE MOMENTS' RULE FOLLOWS [accuracy] Target (MEASUREMENTS.md M-664): at
- * two targets off the default, 1e-3 and 1e-5, the solved content session's
+ * two targets off the default, 1e-3 (order 6) and 1e-7 (order 9), the
+ * solved content session's
  * moments on the derived rule (strips between the knots,
  * contentMomentOrderFor() and contentMomentInterfaceOrderFor()) are within
  * contentMomentShare of the target of the same moments on a reference
  * rule, strips at order 16 with a cubic interface, itself within a hundredth
- * of that of order 14's; and the looser target reads fewer points. The
- * chord at the derived order is printed beside them, the error the
- * interface order's floor of 2 is for.
+ * of that of order 14's; and the looser target reads fewer points. At the
+ * tighter, the chord at the derived order misses the share: the control,
+ * and what the interface order's floor of 2 is for.
  */
 BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
 {
 	std::size_t loosePoints = 0;
-	for ( double target : { 1.0e-3, 1.0e-5 } )
+	for ( double target : { 1.0e-3, 1.0e-7 } )
 	{
 		char accuracy[ 64 ];
 		std::snprintf( accuracy, sizeof accuracy, "\n[accuracy]\nTarget = %.17g\n", target );
@@ -1099,9 +1100,60 @@ BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
 		            "derived rule misses by " << miss << ", above the share " << meq::contentMomentShare*target
 		            << ": contentMomentOrderFor() or contentMomentInterfaceOrderFor() is too low for this target" );
 		if ( loosePoints > 0 )
+		{
 			BOOST_TEST( loosePoints < derived.points, "the looser target reads " << loosePoints << " points, the "
 			            "tighter " << derived.points );
+			// The control: at the tighter target the chord misses the share,
+			// which is what the interface order's floor of 2 is for.
+			BOOST_TEST( chordMiss > meq::contentMomentShare*target, "the chord meets the share at " << target
+			            << " (" << chordMiss << "): this target no longer tells the interface orders apart" );
+		}
 		loosePoints = derived.points;
+	}
+}
+
+/*
+ * THE MOMENTS' RULE KEYS REPLACE THE DERIVED RULE ([discretisation]
+ * ContentMomentOrder, ContentMomentInterfaceOrder, ContentMomentForm): at
+ * the default target, whose derived rule is strips at order 8 with m = 2, a
+ * session given order 5 reads its moments on strips at order 5, the same
+ * points and the same bits as that rule given by hand and not order 8's;
+ * given order 5, m = 3 and the quadtree, on that rule.
+ */
+BOOST_AUTO_TEST_CASE( theMomentRuleKeysReplaceTheDerivedRule )
+{
+	BOOST_TEST_REQUIRE( meq::contentMomentOrderFor( meq::defaultAccuracyTarget ) == 8 );
+	BOOST_TEST_REQUIRE( meq::contentMomentInterfaceOrderFor( meq::defaultAccuracyTarget ) == 2 );
+	auto keyed = []( std::string const &keys )
+	{
+		std::string text = mirrorText( 3, true );
+		std::size_t const at = text.find( "\nPolynomialDegree = 3\n" );
+		BOOST_TEST_REQUIRE( at != std::string::npos );
+		text.insert( at + 1, keys );
+		meq::RunOptions options = mirrorOptions( text );
+		options.mirrorDecisions.lines = transportLabels();
+		auto run = solvedMirror( options );
+		BOOST_TEST_REQUIRE( run->resolve( routeAInput( 1.0, 1.0, 17 ) ) == meq::Solved, keys );
+		return run;
+	};
+	{
+		auto run = keyed( "ContentMomentOrder = 5\n" );
+		meq::Run::ContentMomentReading const given = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const byHand = run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 2 } );
+		meq::Run::ContentMomentReading const derived = run->contentMomentsOn( meq::Run::ContentMomentRule{ 8, 2 } );
+		BOOST_TEST( given.points == byHand.points );
+		BOOST_TEST( given.points != derived.points );
+		BOOST_TEST( given.moments == byHand.moments, "the key's order-5 moments are not the order-5 rule's" );
+	}
+	{
+		auto run = keyed( "ContentMomentOrder = 5\nContentMomentInterfaceOrder = 3\nContentMomentForm = \"quadtree\"\n" );
+		meq::Run::ContentMomentReading const given = run->contentMomentsOn();
+		meq::Run::ContentMomentReading const byHand =
+			run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 3, true } );
+		meq::Run::ContentMomentReading const strips = run->contentMomentsOn( meq::Run::ContentMomentRule{ 5, 3 } );
+		BOOST_TEST( given.points == byHand.points );
+		BOOST_TEST( given.points != strips.points );
+		BOOST_TEST( given.moments == byHand.moments, "the keys' quadtree moments are not that rule's" );
 	}
 }
 

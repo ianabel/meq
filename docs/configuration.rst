@@ -457,6 +457,37 @@ are read at.
        :math:`\psi_{\mathrm{ax}}`, not on it. Any other value is refused.
        See :ref:`the output's label_reading <output-label-reading>` for
        what the ``.nc`` records.
+   * - ``ContentMomentForm``
+     - ``"strips"``
+     - How a content-driven run cuts each element until a part holds at
+       most one of the face-knot basis's knots: ``"strips"``, along the
+       level lines between the knots, about one part per element and knot;
+       or ``"quadtree"``, four ways at a time, whose parts grow as the knots
+       squared. The two are discretisations of the same moments, and differ
+       by the rule's own error.
+   * - ``ContentMomentInterfaceOrder``
+     - from ``[accuracy] Target``
+     - The order :math:`m` of the curved element on which a cut part places
+       its knot's level set, 1 to 16: 2 at the default target and any
+       looser one, more below. ``1`` is the chord through the level set's
+       crossings, which misses the moments by about 1.6e-5 at any rule
+       order and the label lines' contents by more.
+   * - ``ContentMomentOrder``
+     - from ``[accuracy] Target``
+     - The order of the triangle rule that reads a content-driven run's
+       moments (route A: each species' content against the face-knot
+       Hermite basis, integrated over the plasma), 1 to 25. Each element is
+       cut into strips between the basis's knots, and each knot is placed
+       on :math:`\psi_h`'s own level set with a curved interface; this is
+       the order of the rule on each piece. Absent, it follows the target:
+       8 at the default 5e-7, 6 at any looser target, and one order more
+       for each 0.75 decade below 5e-7. A MaNTA coupling (``meq.manta``)
+       sets 6 unless its ``[MEQEquilibrium]`` table or this key says
+       otherwise. Below 6 the moments' Jacobian is no longer exact, so a
+       Newton step converges more slowly. A discretisation choice: it
+       moves the delivered contents by the rule's own error. Measure the
+       difference against a higher order on your case before relying on a
+       low one.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2393,9 +2424,11 @@ limiter; ``examples/limited-tokamak.toml`` and
      - ``0``
      - A box's only: the band's own Chebyshev nodes in :math:`\psi` and in
        :math:`\sigma` on each half (:ref:`output-mirror-lines`). ``0`` derives
-       each from the band's coefficient tails. Given, they hold across runs a
-       comparison of neighbouring states would otherwise see change, as a
-       derived count can between two of them. Otherwise at least 3.
+       each on the counts ladder, which stops on what the lines deliver
+       (``[accuracy] BandDeliveredShare``). Given, any count of at least 3,
+       on the ladder's rungs or between them, is used as it stands; and they
+       hold across runs a comparison of neighbouring states would otherwise
+       see change, as a derived count can between two of them.
    * - ``MirrorBandStartNodes``, ``MirrorBandMaxNodes``
      - ``0``
      - A box's only: the counts ladder's first count and its cap, for each
@@ -2587,13 +2620,30 @@ and the counts, is what the answer then is.
      - Meaning
    * - ``Target``
      - ``5e-7``
-     - In :math:`(0, 1)`. The accuracy target the five tolerances below
-       follow, and the exact cut rule's ``InterfaceTolerance`` and
-       ``InterfaceOrder`` (``[discretisation.cut]``).
+     - In :math:`(0, 1)`. The accuracy target the tolerances below
+       follow, the exact cut rule's ``InterfaceTolerance`` and
+       ``InterfaceOrder`` (``[discretisation.cut]``), and the content
+       moments' rule (``[discretisation] ContentMomentOrder``,
+       ``ContentMomentInterfaceOrder``).
+   * - ``BandDeliveredShare``
+     - ``0.1``
+     - In :math:`(0, 1]`. A box's band, as the run solves it for its open
+       field lines: the counts ladder stops refining a direction once what
+       the lines deliver (each line's :math:`R` at the midplane,
+       :math:`V'`, its lengths and throat fields and their
+       :math:`\psi`-derivatives, and every node's :math:`R`, :math:`z`,
+       :math:`B` and their derivatives) changes from the last rung by at
+       most this share of ``Target``, relative to each quantity's largest
+       value. The change measures the coarser rung's error, so the answer
+       kept, the finer rung's, is usually well inside it.
+       ``MirrorBandPsiNodes`` and ``MirrorBandSigmaNodes`` fix the counts
+       instead.
    * - ``BandTailTolerance``
      - ``Target/100``
-     - A box's band: the counts ladder stops a direction when its
-       coefficient tail, relative to the band's extent, is below this.
+     - A box's band solved without its lines (``meq::Run::inverseBand()``):
+       the counts ladder stops a direction when its coefficient tail,
+       relative to the band's extent, is below this. The run's own band
+       stops on ``BandDeliveredShare``.
    * - ``BandStepTolerance``
      - ``Target/1000``
      - A box's band: the band Newton stops on a step at most this, relative

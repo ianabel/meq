@@ -5,6 +5,7 @@
 // meq::filamentStack three layers down. MFEM-free, like everything Config
 // reaches: Coils.hpp pulls Source.hpp and Profiles.hpp and nothing else.
 #include "Coils.hpp"
+#include "ContentSource.hpp"
 // defaultCircuitName, the one circuit name [[circuits]] may not take.
 #include "Materials.hpp"
 #include "RotatingSource.hpp"
@@ -2006,7 +2007,9 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "CutRule", "LabelReading", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "LabelReading",
+			                                     "ContentMomentOrder", "ContentMomentInterfaceOrder",
+			                                     "ContentMomentForm", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2388,6 +2391,33 @@ namespace meq
 					discretisation.fail( "LabelReading", "\"post-processed\" reads the labels psi_ax and "
 					                     "psi_bnd from psi* at their points, and without [source] "
 					                     "Normalised = true neither is an unknown: there is no label to read" );
+			}
+
+			// ContentMomentOrder: route A's moments' base order, absent for
+			// derived from [accuracy] Target (meq::contentMomentOrderFor()).
+			if ( discretisation.has( "ContentMomentOrder" ) )
+			{
+				int const order = discretisation.getInteger( "ContentMomentOrder" );
+				if ( order < 1 || order > contentMomentRuleCap )
+					discretisation.fail( "ContentMomentOrder", "is the content moments' triangle rule order, 1 to "
+					                     + std::to_string( contentMomentRuleCap ) + " (MFEM's last tabulated "
+					                     "rule)" );
+				discretisationOptions.contentMomentOrder = order;
+			}
+			if ( discretisation.has( "ContentMomentInterfaceOrder" ) )
+			{
+				int const m = discretisation.getInteger( "ContentMomentInterfaceOrder" );
+				if ( m < 1 || m > 16 )
+					discretisation.fail( "ContentMomentInterfaceOrder", "is the order of the interface element "
+					                     "placing a knot in the moments' cut parts, 1 (the chord) to 16" );
+				discretisationOptions.contentMomentInterfaceOrder = m;
+			}
+			{
+				std::string const form = discretisation.getStringOr( "ContentMomentForm", "strips" );
+				if ( form != "strips" && form != "quadtree" )
+					discretisation.fail( "ContentMomentForm", "must be one of strips, quadtree, but is \"" + form
+					                     + "\"" );
+				discretisationOptions.contentMomentQuadtree = form == "quadtree";
 			}
 
 			// [discretisation.cut]: the exact cut rule's orders, depth and
@@ -3467,7 +3497,16 @@ namespace meq
 		{
 			Table accuracy( document, "accuracy", sourceName, false );
 			accuracy.rejectUnknownKeys( { "Target", "BandTailTolerance", "BandStepTolerance",
-			                              "BandEdgeTolerance", "QSolveTolerance", "TracerTolerance" } );
+			                              "BandEdgeTolerance", "BandDeliveredShare", "QSolveTolerance",
+			                              "TracerTolerance" } );
+			if ( accuracy.has( "BandDeliveredShare" ) )
+			{
+				double const share = accuracy.getFloat( "BandDeliveredShare" );
+				if ( !( share > 0.0 && share <= 1.0 ) )
+					accuracy.fail( "BandDeliveredShare", "must be in ( 0, 1 ]: the share of Target the band's "
+					               "delivered quantities may still change by when its counts stop" );
+				accuracyOptions.bandDeliveredShare = share;
+			}
 
 			if ( accuracy.has( "BandEdgeTolerance" ) )
 				accuracy.fail( "BandEdgeTolerance", "is not a key: a mirror's band is the whole plasma, so nothing "
