@@ -30449,8 +30449,8 @@ not σ's.
 **What this does not cover.** One Solve, one state, one mesh; the
 default run's own rung is not printed, so "ψ's count" is read from the σ
 rows by difference and not from a run that holds ψ. Which tail criterion
-reads the delivered error is not measured; the band's code is unchanged
-(the user decides whether its fix goes in, `TODO`, MB-3a).
+reads the delivered error is not measured: the run's band stops on the
+delivered quantities themselves (`[accuracy] BandDeliveredShare`, M-666).
 
 ### M-664
 

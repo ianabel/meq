@@ -10503,6 +10503,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	auto const setup = std::chrono::steady_clock::now();
 	double const setupCpu = cpuNow();
 	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
+	out.rays = rays;
 	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
 	out.setupCpuSeconds = cpuNow() - setupCpu;
 
@@ -10677,6 +10678,231 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	return out;
 }
 
+namespace
+{
+	/*
+	 * PROBE (MEQ_PROBE_CHORD): the band's Newton against two cheaper solves of
+	 * the same frozen-count problem, each from the last state's band and its
+	 * kept LU (InverseBandSolution::solveJacobian()), measured and printed,
+	 * the band served untouched.
+	 *   chord: X <- X - J_last^-1 r( X ), no factorisation, until a step is
+	 *     at most @a tolerance of the extent;
+	 *   Newton-Krylov: each Newton step's J( X ) d = -r( X ) by GMRES( 40 ),
+	 *     J v a forward difference of the residual, right-preconditioned by
+	 *     J_last^-1, to 1e-3 of the residual, until a step meets @a tolerance.
+	 * Each prints its iterations, residual evaluations, LU solves, seconds,
+	 * and its answer's largest distance from the dense Newton's.
+	 */
+	void probeBandChord( meq::Run::InverseBandResult const &last, meq::Run::InverseBandResult const &now,
+	                     double tolerance )
+	{
+		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() )
+			return;
+		meq::InverseBandProblem const &problem = *now.problem;
+		meq::InverseBandSolution const &before = last.solution, &dense = now.solution;
+		std::size_t const n = dense.radius.size();
+		double const extent = dense.extent;
+		auto residualAt = [ & ]( std::vector<double> const &r, std::vector<double> const &z, std::vector<double> &out )
+		{
+			meq::inverseBandResidual( problem, dense.psiAxis, dense.sigmaAxis, r, z, out );
+		};
+		auto distance = [ & ]( std::vector<double> const &r, std::vector<double> const &z )
+		{
+			double worst = 0.0;
+			for ( std::size_t m = 0; m < n; ++m )
+				worst = std::max( { worst, std::abs( r[ m ] - dense.radius[ m ] ), std::abs( z[ m ] - dense.z[ m ] ) } );
+			return worst/extent;
+		};
+		auto norm = []( std::vector<double> const &v )
+		{
+			double sum = 0.0;
+			for ( double x : v )
+				sum += x*x;
+			return std::sqrt( sum );
+		};
+		auto maxAbs = []( std::vector<double> const &v )
+		{
+			double worst = 0.0;
+			for ( double x : v )
+				worst = std::max( worst, std::abs( x ) );
+			return worst;
+		};
+		auto chord = [ & ]( char const *from, std::vector<double> r, std::vector<double> z )
+		{
+			auto const start = std::chrono::steady_clock::now();
+			std::vector<double> res;
+			std::string steps;
+			int it = 0;
+			bool met = false;
+			double lastStep = std::numeric_limits<double>::infinity();
+			for ( ; it < 80 && !met; ++it )
+			{
+				residualAt( r, z, res );
+				for ( double &x : res )
+					x = -x;
+				before.solveJacobian( res );
+				double const step = maxAbs( res )/extent;
+				for ( std::size_t m = 0; m < n; ++m )
+				{
+					r[ m ] += res[ m ];
+					z[ m ] += res[ n + m ];
+				}
+				char one[ 16 ];
+				std::snprintf( one, sizeof one, " %.1e", step );
+				steps += one;
+				met = step <= tolerance;
+				if ( !std::isfinite( step ) || ( it > 4 && step > lastStep ) )
+					break;
+				lastStep = step;
+			}
+			std::printf( "PROBE chord from %s: %s in %d iterations (%d residuals, %d LU solves, 0 factorisations), "
+			             "%.2f s; from the dense Newton %.2e of the extent; steps%s\n", from, met ? "met" : "NOT met", it,
+			             it, it, std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count(),
+			             distance( r, z ), steps.c_str() );
+		};
+		chord( "the last band", before.radius, before.z );
+		// The rays' start: psi_h's contours, whose inverse residual is the
+		// forward solve's error.
+		{
+			std::vector<double> r, z, res;
+			auto const start = std::chrono::steady_clock::now();
+			meq::inverseBandWarmStart( problem, dense.psiAxis, dense.sigmaAxis, now.rays, r, z );
+			double const raySeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count();
+			residualAt( r, z, res );
+			double scaled = 0.0;
+			for ( std::size_t i = 0; i < res.size() && i < before.lastRowScales.size(); ++i )
+				scaled = std::max( scaled, std::abs( res[ i ]/before.lastRowScales[ i ] ) );
+			std::printf( "PROBE rays start: %.2f s; residual %.2e (rows scaled as the last band's); from the dense "
+			             "Newton %.2e of the extent, the last band %.2e; the served solve's first residual %.2e and "
+			             "step %.2e\n", raySeconds, scaled,
+			             distance( r, z ),
+			             [ & ]
+			             {
+				             double worst = 0.0;
+				             for ( std::size_t m = 0; m < n; ++m )
+					             worst = std::max( { worst, std::abs( before.radius[ m ] - dense.radius[ m ] ),
+					                                 std::abs( before.z[ m ] - dense.z[ m ] ) } );
+				             return worst/extent;
+			             }(),
+			             dense.steps.empty() ? 0.0 : dense.steps.front().residual,
+			             dense.steps.empty() ? 0.0 : dense.steps.front().step );
+			chord( "the rays", std::move( r ), std::move( z ) );
+		}
+		{
+			auto const start = std::chrono::steady_clock::now();
+			std::vector<double> r = before.radius, z = before.z, res, plus;
+			int newton = 0, krylov = 0, residuals = 0, solves = 0;
+			std::string per;
+			bool met = false;
+			for ( ; newton < 12 && !met; ++newton )
+			{
+				residualAt( r, z, res );
+				++residuals;
+				std::vector<double> b( res.size() );
+				for ( std::size_t i = 0; i < b.size(); ++i )
+					b[ i ] = -res[ i ];
+				double const beta = norm( b );
+				// GMRES( 40 ) on J M y = b, M = J_last^-1, d = M y.
+				std::size_t const m = 40;
+				std::vector<std::vector<double>> v( 1, b );
+				for ( double &x : v[ 0 ] )
+					x /= beta;
+				std::vector<std::vector<double>> h( m + 1, std::vector<double>( m, 0.0 ) );
+				std::vector<double> cs( m ), sn( m ), g( m + 1, 0.0 );
+				g[ 0 ] = beta;
+				std::size_t k = 0;
+				auto apply = [ & ]( std::vector<double> x )
+				{
+					before.solveJacobian( x );
+					++solves;
+					double const size = norm( x );
+					double const eps = 1e-7*std::max( 1.0, extent )/std::max( size, 1e-300 );
+					std::vector<double> rp( r ), zp( z );
+					for ( std::size_t i = 0; i < n; ++i )
+					{
+						rp[ i ] += eps*x[ i ];
+						zp[ i ] += eps*x[ n + i ];
+					}
+					residualAt( rp, zp, plus );
+					++residuals;
+					for ( std::size_t i = 0; i < plus.size(); ++i )
+						plus[ i ] = ( plus[ i ] - res[ i ] )/eps;
+					return plus;
+				};
+				for ( ; k < m; ++k )
+				{
+					std::vector<double> w = apply( v[ k ] );
+					++krylov;
+					for ( std::size_t j = 0; j <= k; ++j )
+					{
+						double dot = 0.0;
+						for ( std::size_t i = 0; i < w.size(); ++i )
+							dot += w[ i ]*v[ j ][ i ];
+						h[ j ][ k ] = dot;
+						for ( std::size_t i = 0; i < w.size(); ++i )
+							w[ i ] -= dot*v[ j ][ i ];
+					}
+					double const wn = norm( w );
+					h[ k + 1 ][ k ] = wn;
+					for ( std::size_t j = 0; j < k; ++j )
+					{
+						double const t = cs[ j ]*h[ j ][ k ] + sn[ j ]*h[ j + 1 ][ k ];
+						h[ j + 1 ][ k ] = -sn[ j ]*h[ j ][ k ] + cs[ j ]*h[ j + 1 ][ k ];
+						h[ j ][ k ] = t;
+					}
+					double const d = std::hypot( h[ k ][ k ], h[ k + 1 ][ k ] );
+					cs[ k ] = h[ k ][ k ]/d;
+					sn[ k ] = h[ k + 1 ][ k ]/d;
+					h[ k ][ k ] = d;
+					h[ k + 1 ][ k ] = 0.0;
+					g[ k + 1 ] = -sn[ k ]*g[ k ];
+					g[ k ] = cs[ k ]*g[ k ];
+					if ( std::abs( g[ k + 1 ] ) <= 1e-3*beta || !( wn > 0.0 ) )
+					{
+						++k;
+						break;
+					}
+					for ( double &x : w )
+						x /= wn;
+					v.push_back( std::move( w ) );
+				}
+				std::vector<double> y( k, 0.0 );
+				for ( std::size_t i = k; i-- > 0; )
+				{
+					double sum = g[ i ];
+					for ( std::size_t j = i + 1; j < k; ++j )
+						sum -= h[ i ][ j ]*y[ j ];
+					y[ i ] = sum/h[ i ][ i ];
+				}
+				std::vector<double> dvec( b.size(), 0.0 );
+				for ( std::size_t j = 0; j < k; ++j )
+					for ( std::size_t i = 0; i < dvec.size(); ++i )
+						dvec[ i ] += y[ j ]*v[ j ][ i ];
+				before.solveJacobian( dvec );
+				++solves;
+				for ( std::size_t i = 0; i < n; ++i )
+				{
+					r[ i ] += dvec[ i ];
+					z[ i ] += dvec[ n + i ];
+				}
+				double const step = maxAbs( dvec )/extent;
+				char one[ 40 ];
+				std::snprintf( one, sizeof one, " %zu its step %.1e;", k, step );
+				per += one;
+				met = step <= tolerance;
+			}
+			std::printf( "PROBE newton-krylov: %s in %d Newton steps, %d Krylov iterations (%d residuals, %d LU solves, 0 "
+			             "factorisations), %.2f s; from the dense Newton %.2e of the extent;%s\n", met ? "met" : "NOT met",
+			             newton, krylov, residuals, solves,
+			             std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count(),
+			             distance( r, z ), per.c_str() );
+		}
+		std::printf( "PROBE dense band: %zu Newton steps, %zu factorisations, factor %.2f s, solve %.2f s in all\n",
+		             dense.steps.size(), dense.timings.factorisations, dense.timings.factor, now.solveSeconds );
+		std::fflush( stdout );
+	}
+}
+
 /*
  * THE FAMILY OFF THE BAND at @a labels (psi_N, ascending; empty: the file's
  * MirrorLineCount evenly spaced): the band solved once per state and kept --
@@ -10723,14 +10949,25 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			{
 				solved = std::make_shared<meq::Run::InverseBandResult const>( inverseBand( warm ) );
 			}
-			catch ( std::runtime_error const & )
+			catch ( std::runtime_error const &failure )
 			{
+				if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+					std::printf( "PROBE band warm start refused: %s\n", failure.what() );
 			}
 		}
 		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		if ( std::getenv( "MEQ_PROBE_CHORD" ) && lastBand && !differs( lastBand->solution ) ) // PROBE
+		{
+			meq::AccuracyConfig const &accuracy = config->getAccuracy();
+			probeBandChord( *lastBand, *solvedBand,
+			                accuracy.bandStep() > 0.0 ? accuracy.bandStep() : meq::bandStepToleranceFor( accuracy.target ) );
+		}
 		bandSolveSeconds += elapsedSince( started ) - bandStart;
 		bandSolveCpuSeconds += cpuNow() - bandStartCpu;
-		lastBand = solvedBand;
+		// Kept only where it is started from: it holds its factors, the
+		// band's dense LU, beside the next state's.
+		if ( config->getOutput().mirrorBandWarmStart || std::getenv( "MEQ_PROBE_CHORD" ) )
+			lastBand = solvedBand;
 	}
 	double const readStart = elapsedSince( started );
 	double const readStartCpu = cpuNow();

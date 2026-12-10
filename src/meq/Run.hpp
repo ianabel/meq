@@ -419,6 +419,8 @@ namespace meq
 				/// (meq::inverseBandTangent()): its callbacks read this run's
 				/// state, so it answers for that state only.
 				std::shared_ptr<InverseBandProblem const> problem;
+				/// The rays' bracket the start was (or would be) rooted in.
+				BandWarmStartOptions rays;
 				/// The problem's set-up: the post-processed field on a
 				/// state's first call, the point locator, the ends, and the
 				/// midplane crossing table the rays' bracket reads.
