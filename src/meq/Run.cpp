@@ -1337,6 +1337,21 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
+	/// A copy of @a band without its LU, which a tangent refactorises at
+	/// the answer on demand (meq::refactorInverseBand()): what a snapshot
+	/// holds, since the LU is the band's unknowns squared (2.3 GB at 65 by
+	/// 65) and a session may hold several snapshots. Null for null.
+	static std::shared_ptr<meq::Run::InverseBandResult const>
+	bandWithoutFactors( std::shared_ptr<meq::Run::InverseBandResult const> const &band )
+	{
+		if ( !band )
+			return nullptr;
+		auto out = std::make_shared<meq::Run::InverseBandResult>( *band );
+		out->solution.lastFactors.reset();
+		out->solution.lastRowScales.clear();
+		out->solution.factorsAtAnswer = false;
+		return out;
+	}
 	/// The last band any state solved, kept across resolves as a start
 	/// ([output] MirrorBandWarmStart): never served, only started from.
 	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
@@ -2326,7 +2341,10 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		{
 			// And the next band starts from it, as it would have had this
 			// state never been left.
-			solvedBand = std::static_pointer_cast<meq::Run::InverseBandResult const>( start->band );
+			// A copy, so that a tangent's refactorisation lands in this
+			// run's band and not in the snapshot's.
+			solvedBand = bandWithoutFactors(
+				std::static_pointer_cast<meq::Run::InverseBandResult const>( start->band ) );
 			lastBand = solvedBand;
 		}
 	}
@@ -2539,7 +2557,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
-			taken->band = impl->solvedBand;
+			taken->band = impl->bandWithoutFactors( impl->solvedBand );
 			// THE VALUES-ONLY LINES, off the same band at the same frozen
 			// counts: read, never differentiated.
 			if ( !impl->mirrorDecisions.outputLines.empty() )
@@ -11279,6 +11297,12 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			}
 		}
 		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		// UNDER THE REPRODUCIBLE MODE A TANGENT FACTORS AT THE ANSWER: the
+		// dense Newton's last LU is the iterate's before it, and a band that
+		// came back without its LU (an exact restart) is refactorised at the
+		// answer, so both routes take the same one.
+		if ( reproducible )
+			solvedBand->solution.factorsAtAnswer = false;
 		if ( std::getenv( "MEQ_PROBE_CHORD" ) && lastBand && !differs( lastBand->solution ) ) // PROBE
 		{
 			meq::AccuracyConfig const &accuracy = config->getAccuracy();

@@ -681,6 +681,11 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 
 namespace
 {
+	/// THE RESTART'S TANGENT AGAINST THE FIRST, off the reproducible mode:
+	/// relative to each slot's largest entry. PROVISIONAL (unmeasured): the
+	/// first build reports the measured difference and this is set from it.
+	double const restartTangentTolerance = 1.0e-12;
+
 	/// The lines of two families, to the bit: every node, the field, and
 	/// the volumes.
 	void sameLines( meq::MirrorGeometry const &a, meq::MirrorGeometry const &b )
@@ -700,23 +705,29 @@ namespace
 }
 
 /*
- * ONE STATE, ONE BAND, WHATEVER THE ROUTE TO IT, where the bits are asked
- * for. A state is solved, a neighbouring one after it, and the first state
- * again, warm from its snapshot: the exact restart, no Newton step. Its lines
- * are the first time's to the bit
- *  (A) by default, since the snapshot carries its band and the restart
- *      serves it again, and
+ * ONE STATE, ONE BAND, WHATEVER THE ROUTE TO IT. A state is solved and its
+ * tangent taken (applyResponse()), a neighbouring state solved after it, and
+ * the first state again, warm from its snapshot: the exact restart, no
+ * Newton step. Its lines are the first time's to the bit
+ *  (A) since the snapshot carries its band and the restart serves it again,
+ *      by default and under TraceSolverReproducible, and
  *  (B) under TraceSolverReproducible with the band taken away from the
  *      snapshot, since every band is then the dense Newton's from the rays.
- * Before either, the restart's band was Newton-Krylov's from the
- * neighbour's, and its lines the first time's only to the band's stop.
+ * The snapshot holds no LU, so the restart's tangent refactorises at the
+ * answer. Under the reproducible mode every tangent does, and it is the
+ * first time's to the bit; by default the first time's LU may be the dense
+ * Newton's last iterate's, and PARDISO's sums follow its threads, so it is
+ * the first time's to the reported relative difference only.
  */
 BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 {
-	for ( bool const reproducibleMode : { false, true } )
+	enum class Route { carried, carriedReproducible, rebuiltReproducible };
+	for ( Route const route : { Route::carried, Route::carriedReproducible, Route::rebuiltReproducible } )
 	{
-		BOOST_TEST_CONTEXT( ( reproducibleMode ? "(B) reproducible, the band not carried"
-		                                       : "(A) by default, the band carried" ) )
+		bool const reproducibleMode = route != Route::carried;
+		BOOST_TEST_CONTEXT( ( route == Route::carried               ? "(A) by default"
+		                      : route == Route::carriedReproducible ? "(A) reproducible"
+		                                                            : "(B) reproducible, the band not carried" ) )
 		{
 			meq::RunOptions const options = reproducibleMode ? reproducible( gf1Options( 3 ) ) : gf1Options( 3 );
 			std::unique_ptr<meq::Run> const run = solvedMirror( options );
@@ -724,15 +735,30 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 			BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
 			BOOST_TEST_REQUIRE( there->mirror );
+			std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+			std::vector<std::vector<double>> const tangent
+				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
+
+			// What the snapshot holds of its band, against the LU it leaves.
+			if ( auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( there->band ) )
+			{
+				std::size_t const unknowns = 2*band->solution.radius.size();
+				BOOST_TEST( !band->solution.lastFactors );
+				BOOST_TEST_MESSAGE( "the band's unknowns " << unknowns << ": its nodes "
+				                    << 8*unknowns << " B, the LU left out " << 8*unknowns*unknowns << " B" );
+			}
+			else
+				BOOST_TEST( false, "the snapshot carries its band" );
 
 			// A neighbour, its band solved from this one's.
-			Inputs const away = kinds( base, ionEntries( *run ) ).front().moved( base, 1.0e-3 );
+			Inputs const away = directions.front().moved( base, 1.0e-3 );
 			BOOST_TEST_REQUIRE( run->resolve( away.session(), there ) == meq::Solved );
 			BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+			run->applyResponse( { directions.front().direction } );
 
 			// Back, by the exact restart.
 			std::shared_ptr<meq::EquilibriumSnapshot const> from = there;
-			if ( reproducibleMode )
+			if ( route == Route::rebuiltReproducible )
 			{
 				auto bare = std::make_shared<meq::EquilibriumSnapshot>( *there );
 				bare->band.reset();
@@ -743,6 +769,28 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 			BOOST_TEST_REQUIRE( back->mirror );
 			BOOST_TEST( back->state == there->state, boost::test_tools::per_element() );
 			sameLines( *there->mirror, *back->mirror );
+
+			std::vector<std::vector<double>> const again
+				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
+			BOOST_TEST_REQUIRE( again.size() == tangent.size() );
+			double worst = 0.0;
+			for ( std::size_t k = 0; k < tangent.size(); ++k )
+			{
+				BOOST_TEST_REQUIRE( again[ k ].size() == tangent[ k ].size() );
+				double scale = 0.0, difference = 0.0;
+				for ( std::size_t j = 0; j < tangent[ k ].size(); ++j )
+				{
+					scale = std::max( scale, std::abs( tangent[ k ][ j ] ) );
+					difference = std::max( difference, std::abs( again[ k ][ j ] - tangent[ k ][ j ] ) );
+				}
+				if ( scale > 0.0 )
+					worst = std::max( worst, difference/scale );
+				if ( reproducibleMode )
+					BOOST_TEST( again[ k ] == tangent[ k ], boost::test_tools::per_element() );
+			}
+			BOOST_TEST_MESSAGE( "the restart's tangent against the first: " << worst << " relative" );
+			if ( !reproducibleMode )
+				BOOST_TEST( worst <= restartTangentTolerance );
 		}
 	}
 }

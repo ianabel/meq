@@ -257,7 +257,9 @@ namespace meq
 		/// step, the same inputs, labels, gauge crossings and exterior --
 		/// serves this band again rather than solving one, so an exact
 		/// restart's open field lines are this snapshot's to the bit whatever
-		/// the run solved in between. Null off a box.
+		/// the run solved in between. Its nodes and lines only, not its LU
+		/// (the band's unknowns squared): a tangent asked after the restart
+		/// refactorises at the answer. Null off a box.
 		std::shared_ptr<void const> band;
 	};
 }
