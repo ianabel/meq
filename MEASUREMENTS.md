@@ -30413,7 +30413,25 @@ extension each crawl from a first residual of 1.9e-3 to 2.4e-3, contracting
 0.84 to 0.96 a step, and stop at the 30-step limit at 0.38 to 0.62 of it,
 exit 2. The extension's arm fails cold at that `a` too (exit 2).
 
+Cold, with the doubly-cut stop turned into a rejected trial
+(`MEQ_PROBE_DOUBLY_CUT_DAMPS`, `CutPlasmaEdge::doublyCutStops = false`): at
+`a` = 2.5e-4 the first doubly cut element is 357, in a step-2 trial state,
+and Newton, damped instead of stopped, crawls all 30 steps from 1.94 to
+3.5e-2; at `a` = 4e-3 every damping meets doubly cut elements (301, 357,
+…) and the run ends "no damping gave a finite residual". So the stop is
+not what fails the cold solve, and **doubly cut elements arise in trial
+states, not only at solutions**: evidence against CE-8's assumption
+(EDGE-NEWTON-PLAN §1.9; M-474 found none in a transient at `n ≥ 16`). The
+stop is unchanged, pending the user.
+
+The Jacobian is consistent: an FD `J·d` along each step misses like `t` at
+`t` = 1e-6 and 1e-7. The residual is not quadratic about the iterate above
+`t` ≈ 1e-5 (`a` = 2.5e-4) and 1e-6 (`a` = 4e-3): step 3 at `a` = 4e-3
+misses 49% of `r0` at `t` = 1e-6. The moved table's `n″` is 600 times the
+smooth table's and jumps at every knot, so Newton's linear model holds only
+far below a useful step. This is a different mechanism from M-604's crawl,
+whose residual is smooth and whose Jacobian is exact.
+
 Not covered: the smallest failing `a` (every value tried fails), any other
-case, `k`, mesh or direction; whether the cold failure and the warm crawl
-are one defect. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
+case, `k`, mesh or direction. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
 session case's) converges warm in a few steps.
