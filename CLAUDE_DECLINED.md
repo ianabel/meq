@@ -219,6 +219,13 @@ has changed** — a new library, mesh or case can move a cost.
   `j = 0`. With a fixed rule the width cannot go to zero, so the smoothing is
   part of the discretisation and adds a consistency error an exact cut rule
   does not have.
+* **A nested two-level-set cut rule under the label extension** (SL-2) —
+  declined. Where `[source.extension]` acts, `F` is continuous at the labels
+  with kinks at the extension's zeros, so an exact rule must cut at both:
+  two level sets per element. The extension is already a modelling
+  approximation, and the exact cut rule's cost is what made the plain jump
+  expensive. The fixed rule, at `2k + QuadratureExtraOrder`, is taken there
+  (SMOOTH-LABEL-EXTENSION-PLAN.md §4).
 * **Locating the plasma edge with `ψ*` rather than `ψ_h`** — closed. The exact
   edge, an upper bound on what `ψ*` could buy, buys no order.
 * **The source-including post-processing of Sánchez-Vizuet, Solano & Cerfon

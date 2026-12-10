@@ -356,6 +356,58 @@ namespace meq
 			}
 	}
 
+	void ContentBasis::basisThrough( Profile const &readAs, SplineProfile const &table, double psiNormalised,
+	                                 std::vector<std::size_t> &index, std::vector<double> &value,
+	                                 std::vector<double> &slope, std::vector<double> *curvature ) const
+	{
+		if ( table.knots().size() != knotsInPsiValue.size() )
+			throw std::invalid_argument( "meq::ContentBasis::basisThrough: the table is not one of this basis's "
+			                             "profiles" );
+		index.clear();
+		value.clear();
+		slope.clear();
+		if ( curvature != nullptr )
+			curvature->clear();
+		auto positionOf = [ & ]( std::size_t entry )
+		{
+			auto const at = std::find( index.begin(), index.end(), entry );
+			std::size_t const position = static_cast<std::size_t>( at - index.begin() );
+			if ( at == index.end() )
+			{
+				index.push_back( entry );
+				value.push_back( 0.0 );
+				slope.push_back( 0.0 );
+				if ( curvature != nullptr )
+					curvature->push_back( 0.0 );
+			}
+			return position;
+		};
+		// Each level by itself: a weight's value + slope is the level's
+		// derivative in the entry (Profile::tableWeights()), and a wrapper
+		// that is not linear in its table -- the extension -- puts both its
+		// data's shares into one level only when asked for that level alone.
+		auto level = [ & ]( TableWeights const &weights, std::vector<double> &into )
+		{
+			for ( std::size_t w = 0; w < weights.size(); ++w )
+				for ( auto const &term : entryMap[ weights[ w ].entry ] )
+				{
+					std::size_t const position = positionOf( term.first );
+					into[ position ] += ( weights[ w ].value + weights[ w ].slope )*term.second;
+				}
+		};
+		TableWeights weights;
+		readAs.tableWeights( psiNormalised, table, 1.0, 0.0, weights );
+		level( weights, value );
+		weights.clear();
+		readAs.tableWeights( psiNormalised, table, 0.0, 1.0, weights );
+		level( weights, slope );
+		if ( curvature == nullptr )
+			return;
+		weights.clear();
+		curvatureLevelWeights( readAs, psiNormalised, table, 1.0, weights );
+		level( weights, *curvature );
+	}
+
 	std::shared_ptr<SplineProfile const> ContentBasis::profile( std::vector<double> const &entries ) const
 	{
 		if ( entries.size() != size() )
@@ -985,13 +1037,51 @@ namespace meq
 	{
 		if ( ionPrefactors.size() != ionIndices.size() || !omega )
 			throw std::invalid_argument( "meq::ContentSource::setUnknowns: one prefactor an ion, and omega" );
+		for ( auto const &p : ionPrefactors )
+			if ( !p )
+				throw std::invalid_argument( "meq::ContentSource::setUnknowns: a null prefactor" );
+		/*
+		 * THE EXTENSION, where set: each unknown profile wrapped past the
+		 * labels its sides give, and every N_s's zero inside the support's
+		 * range, or the iterate is refused before anything is installed.
+		 */
+		std::vector<std::shared_ptr<Profile const>> profiles( ionPrefactors );
+		profiles.push_back( omega );
+		std::vector<std::shared_ptr<SplineProfile const>> tables;
+		if ( extension )
+		{
+			for ( std::size_t b = 0; b < profiles.size(); ++b )
+			{
+				auto table = std::dynamic_pointer_cast<SplineProfile const>( profiles[ b ] );
+				if ( !table )
+					throw std::invalid_argument( "meq::ContentSource::setUnknowns: beside the label extension each "
+					                             "unknown profile is one of the content basis's tables" );
+				tables.push_back( table );
+				std::array<bool, 2> const sides = extension->sides[ b ];
+				if ( !sides[ 0 ] && !sides[ 1 ] )
+					continue;
+				bool const isOmega = b == ionIndices.size();
+				auto extended = std::make_shared<LabelExtensionProfile const>( table,
+					isOmega ? LabelExtensionKind::Free : LabelExtensionKind::Density, extension->options, sides );
+				if ( !isOmega )
+				{
+					double const lower = -extended->reach( false ), upper = 1.0 + extended->reach( true );
+					if ( lower < plasmaSupportLower() || upper > plasmaSupportUpper() )
+						throw ExtensionBeyondSupportError( "meq::ContentSource::setUnknowns: "
+							+ speciesData[ ionIndices[ b ] ].name + "'s extended density ends at Psi = "
+							+ std::to_string( sides[ 0 ] && lower < plasmaSupportLower() ? lower : upper )
+							+ ", past the support's range ( " + std::to_string( plasmaSupportLower() ) + ", "
+							+ std::to_string( plasmaSupportUpper() ) + " ], contentExtensionHeadroom times the "
+							"backstop's width ([source.extension] Width outside, InnerWidthFraction's inside): a "
+							"density rising past its label that far" );
+				}
+				profiles[ b ] = extended;
+			}
+		}
 		std::vector<Species> species = unnormalised().species();
 		for ( std::size_t b = 0; b < ionIndices.size(); ++b )
-		{
-			if ( !ionPrefactors[ b ] )
-				throw std::invalid_argument( "meq::ContentSource::setUnknowns: a null prefactor" );
-			species[ ionIndices[ b ] ].density = ionPrefactors[ b ];
-		}
+			species[ ionIndices[ b ] ].density = profiles[ b ];
+		omega = profiles.back();
 		species[ electronIndex ].density = nullptr;
 		std::shared_ptr<Profile const> const electrons = neutralisingDensity( species, electronIndex );
 		std::vector<std::shared_ptr<Profile const>> densities;
@@ -1000,7 +1090,46 @@ namespace meq
 		unnormalised().replaceProfiles( densities, omega );
 		prefactors = std::move( densities );
 		omegaProfile = std::move( omega );
+		unknownProfiles = std::move( profiles );
+		unknownTables = std::move( tables );
 		installed = true;
+	}
+
+	void ContentSource::setLabelExtension( LabelExtensionOptions const &options,
+	                                       std::vector<std::array<bool, 2>> sides )
+	{
+		if ( sides.size() != ionIndices.size() + 1 )
+			throw std::invalid_argument( "meq::ContentSource::setLabelExtension: one pair of sides an ion's N_s, "
+			                             "then omega's" );
+		// The options checked as the extension checks them, on a unit table.
+		LabelExtensionProfile const probe( std::make_shared<ConstantProfile const>( 1.0 ), LabelExtensionKind::Density,
+		                                   options );
+		( void )probe;
+		extension = Extension{ options, std::move( sides ) };
+		installed = false;
+		unknownProfiles.clear();
+		unknownTables.clear();
+	}
+
+	Profile const &ContentSource::unknownProfile( std::size_t block ) const
+	{
+		if ( !installed )
+			throw std::logic_error( "meq::ContentSource::unknownProfile: no unknowns are installed" );
+		return *unknownProfiles.at( block );
+	}
+
+	SplineProfile const &ContentSource::unknownTable( std::size_t block ) const
+	{
+		if ( !installed || unknownTables.empty() )
+			throw std::logic_error( "meq::ContentSource::unknownTable: no extended unknowns are installed" );
+		return *unknownTables.at( block );
+	}
+
+	bool ContentSource::readsTableAt( std::size_t block, double psiNormalised ) const
+	{
+		if ( !extension || ( psiNormalised >= 0.0 && psiNormalised <= 1.0 ) )
+			return true;
+		return !extension->sides.at( block )[ psiNormalised > 1.0 ? 1 : 0 ];
 	}
 
 	Profile const &ContentSource::prefactor( std::size_t s ) const
@@ -1042,13 +1171,17 @@ namespace meq
 			// ContentSystem::requirePositiveDensities() before they are
 			// installed, the electrons' by quasineutrality, the tables by
 			// meq::bandTable(), and a band profile is read nowhere else
-			// (meq::BandSplineProfile). So D > 0 below, and nothing here
-			// stops half way through a reading.
-			if ( !( t[ s ] > 0.0 ) || !( nRef[ s ] > 0.0 ) )
+			// (meq::BandSplineProfile). PAST A LABEL, where only the
+			// extension reads (setLabelExtension()), a density falls to zero
+			// at its zero and stays there, and with every density zero the
+			// reading is the vacuum's: no species, so no phi to move.
+			bool const band = x >= 0.0 && x <= 1.0;
+			if ( !( t[ s ] > 0.0 ) || !( band ? nRef[ s ] > 0.0 : nRef[ s ] >= 0.0 ) )
 				throw std::logic_error( "meq::ContentSource::read: species " + std::to_string( s ) + " reads N = "
 				                        + std::to_string( nRef[ s ] ) + " and T = " + std::to_string( t[ s ] )
-				                        + " at Psi = " + std::to_string( x ) + ": a density and a temperature "
-				                        "are positive everywhere on the band, and this one was installed unchecked" );
+				                        + " at Psi = " + std::to_string( x ) + ": a temperature is positive "
+				                        "everywhere, a density on the band and not negative past it, and this "
+				                        "one was installed unchecked" );
 		}
 		double const y = inner.potential( radius, x );
 		out.y = y;
@@ -1068,15 +1201,17 @@ namespace meq
 		// dy by the implicit step through (97), per input at fixed ( R, Psi ).
 		std::array<double, maxSpecies> dYdNSpecies{};
 		double dYdOmega = 0.0, dYdH = 0.0;
+		// D = 0 only past every zero, where phi has no species to answer to.
+		double const inverseD = d > 0.0 ? 1.0/d : 0.0;
 		for ( std::size_t s = 0; s < n; ++s )
 		{
-			dYdNSpecies[ s ] = z[ s ]*std::exp( out.a[ s ] )/d;
+			dYdNSpecies[ s ] = z[ s ]*std::exp( out.a[ s ] )*inverseD;
 			dYdOmega += z[ s ]*out.n[ s ]*2.0*m[ s ]*omega*h/t[ s ];
 			dYdH += z[ s ]*out.n[ s ]*m[ s ]*omega*omega/t[ s ];
-			out.dYdT[ s ] = -z[ s ]*out.n[ s ]*out.a[ s ]/( t[ s ]*d );
+			out.dYdT[ s ] = -z[ s ]*out.n[ s ]*out.a[ s ]*inverseD/t[ s ];
 		}
-		dYdOmega /= d;
-		dYdH /= d;
+		dYdOmega *= inverseD;
+		dYdH *= inverseD;
 		double const ze = z[ electronIndex ];
 		for ( std::size_t i : ionIndices )
 			out.dYdN[ i ] = dYdNSpecies[ i ] - dYdNSpecies[ electronIndex ]*z[ i ]/ze;

@@ -675,6 +675,66 @@ its magnetic axis is switched off under it, as a stated branch.
 :ref:`configuration-mirror-support` has the keys and what is refused beside
 them.
 
+Continuing the profiles past the labels
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A transport code hands over profiles that end at the labels with a value and
+a slope, and then :math:`F` jumps there. :math:`\psi` is only :math:`C^1`
+across a label, and the gradient converges at :math:`O(h)` in the elements
+the label cuts whatever the degree. ``[source.extension] Type = "smooth"``
+(:ref:`configuration-mirror-support`) removes the jump by continuing each
+profile past the label: each ion's density by its Taylor continuation rounded
+to zero at a chosen order, the electrons by quasineutrality, a sloped
+temperature down to a floor, a sloped :math:`\omega` by its Taylor
+continuation. The support then ends at the densities' zeros, where :math:`F`
+vanishes smoothly. It acts only at a label where :math:`F` jumps; a profile
+set whose :math:`F` is continuous at its labels is solved as without it.
+Under the midplane gauges that test is on :math:`F` and not on the tables:
+tables flat at a label still give :math:`F` a jump there wherever
+:math:`\omega \ne 0`, through the :math:`-n_s m_s\omega^2 R_0 R_0'/T_s` term
+of :math:`\partial n_s/\partial\psi|_R`, and the extension acts there as it
+should. ``examples/mirror-rotating.toml`` is one such case: flat at its
+labels, it is not extended at its fixed radius and is extended in
+``Gauge = "midplane"``.
+
+**It is a choice of model, and it changes the answer.** The plasma no longer
+stops at the labels: the extension puts particles and current between each
+label and its zero, a few per cent of the particles on a steep edge, and
+:math:`\psi` inside moves with them, by more than the discretisation error.
+The profiles on :math:`[0, 1]` and the labels are unchanged; what lies beyond
+them is the extension's, not the transport code's. With the key off the
+profiles stop at the labels and :math:`F` jumps there, which is the other
+model, and the one to choose when nothing may lie beyond the labels.
+
+**Beside a transport code's contents the particles past the labels are not
+counted.** Under route A the contents MEQ holds are MaNTA's
+:math:`V'\langle n_s\rangle` on :math:`0 \le \Psi \le 1`, and the extension
+continues the midplane densities it solves for past the labels as it
+continues a table. What lies past the labels is then an artefact of the
+extension, not a conserved quantity: nothing in the transport code's state
+holds it, and it changes as the profiles at the labels do. The run records it,
+per species, as a fraction of that species' content on the band
+(:ref:`configuration-mirror-support`), so its size can be judged against the
+accuracy asked for.
+
+**And the mesh must resolve it to gain the order.** The ramp's width is the
+profile's own, its value over its slope at the label, and on a steep edge it
+is a few millimetres: narrower than the elements of a uniform mesh, which then
+reads it as the jump it replaced. Where the mesh does resolve it the labels
+converge at the extension's order, :math:`O(h^{\min(k+1, \ell+1)})` in the
+field. ``MinimumWidth`` widens a steeper ramp to about the width it names,
+which the mesh can resolve, and puts more plasma past the labels; it is off
+unless given. Past the inner label there is only the electrode's shadow, up
+to the axis's :math:`\Psi = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
+\psi_\mathrm{inner})` (:math:`\psi = 0` on :math:`R = 0`), and there the
+ramp is smoothly capped at a fraction of the vacuum's room, a third by
+default (``InnerWidthFraction``): a flat density ends at the cap, and a
+sloped one wider than it is shortened to about it, which the mesh must then
+resolve; an extension reaching past the axis is refused
+under the midplane gauges and warned of under the fixed radius. Where the
+extension acts the source is integrated on the fixed rule, not the box's
+exact cut rule. Measure both models on your own case.
+
 Under ``Gauge = "midplane"`` or ``"vacuum-midplane"`` (:ref:`rotation-gauge`)
 the densities are stated at a midplane crossing — the solved surface's or the
 vacuum's — rather than at one radius, which is what keeps a high-Mach,

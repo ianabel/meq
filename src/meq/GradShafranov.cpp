@@ -4875,7 +4875,7 @@ namespace
 		  globalisationChoice( Globalisation::None ),
 		  localSolverChoice( LocalSolver::Newton ),
 		  exteriorCoupling( nullptr ),
-		  sourceQuadratureExtra( 4 ),
+		  sourceQuadratureExtra( defaultSourceQuadratureExtraOrder ),
 		  assemblyModeChoice( defaultAssemblyMode() ),
 		  traceSolverChoice( defaultTraceSolver() ),
 		  andersonDepth( 1 ),
@@ -14782,6 +14782,14 @@ namespace
 		midplaneGaugeKnotCount = knots;
 	}
 
+	void GradShafranovSolver::setMidplaneGaugeRange( double lower, double upper )
+	{
+		if ( !std::isfinite( lower ) || !std::isfinite( upper ) || lower > 0.0 || upper < 1.0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setMidplaneGaugeRange: the range must hold [ 0, 1 ], finite" );
+		midplaneGaugeLowerValue = lower;
+		midplaneGaugeUpperValue = upper;
+	}
+
 	int GradShafranovSolver::midplaneGaugeKnots() const
 	{
 		return midplaneGaugeKnotCount;
@@ -20150,7 +20158,7 @@ namespace
 			                             "the last solve has " + std::to_string( midplaneGaugeCrossingValues.size() ) );
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		NormalisedSource const *source = normalisedSource;
-		auto const basis = std::make_shared<CardinalSpline const>( 0.0, 1.0, gaugeDirection.size() );
+		auto const basis = std::make_shared<CardinalSpline const>( midplaneGaugeLowerValue, midplaneGaugeUpperValue, gaugeDirection.size() );
 		std::vector<double> weights( gaugeDirection.size() );
 		for ( std::size_t k = 0; k < weights.size(); ++k )
 			weights[ k ] = midplaneGaugeCrossingValues[ k ]*gaugeDirection[ k ];
@@ -20337,7 +20345,7 @@ namespace
 			return lastContentStep;
 		auto step = std::make_shared<ContentStep>();
 		std::shared_ptr<CardinalSpline const> const gaugeBasis = midplaneGauge
-			? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+			? std::make_shared<CardinalSpline const>( midplaneGaugeLowerValue, midplaneGaugeUpperValue, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
 			: nullptr;
 		prepareContentStep( state, gaugeBasis.get(), crossings, *step );
 		lastContentStep = step;
@@ -20412,7 +20420,7 @@ namespace
 		// The source reads its crossing through those knots before anything
 		// below evaluates it -- the residual, the label columns.
 		std::shared_ptr<CardinalSpline const> const gaugeBasis = midplaneGauge
-			? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+			? std::make_shared<CardinalSpline const>( midplaneGaugeLowerValue, midplaneGaugeUpperValue, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
 			: nullptr;
 		if ( midplaneGauge )
 			normalisedSource->setMidplaneCrossing( crossingThroughKnots( gaugeBasis, midplaneGaugeCrossingValues ) );
@@ -24821,7 +24829,7 @@ namespace
 					"need the source's crossingDerivatives() for their columns, and this source does not "
 					"supply them" );
 			buildMidplaneRuns();
-			gaugeBasis = std::make_shared<CardinalSpline const>( 0.0, 1.0,
+			gaugeBasis = std::make_shared<CardinalSpline const>( midplaneGaugeLowerValue, midplaneGaugeUpperValue,
 				static_cast<std::size_t>( nGauge ) );
 			gaugeR.resize( static_cast<std::size_t>( nGauge ) );
 			if ( midplaneCrossingKnotsStart.size() == gaugeR.size() )
@@ -24837,7 +24845,7 @@ namespace
 				// precondition on it.
 				countedHostRead( unknown, __LINE__ );
 				std::shared_ptr<SplineProfile const> const start = tabulateMidplaneCrossing(
-					normalisedMidplane( unknown ), midplaneRMin, midplaneRMax, 0.0, 1.0,
+					normalisedMidplane( unknown ), midplaneRMin, midplaneRMax, midplaneGaugeLowerValue, midplaneGaugeUpperValue,
 					static_cast<unsigned int>( nGauge - 1 ), midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 				for ( std::size_t k = 0; k < gaugeR.size(); ++k )
 					gaugeR[ k ] = start->knots()[ k ].value;
@@ -26411,7 +26419,7 @@ namespace
 						{
 							countedHostRead( unknown, __LINE__ );
 							tabulateMidplaneCrossing( normalisedMidplane( unknown ), midplaneRMin,
-								midplaneRMax, 0.0, 1.0, static_cast<unsigned int>( nGauge - 1 ),
+								midplaneRMax, midplaneGaugeLowerValue, midplaneGaugeUpperValue, static_cast<unsigned int>( nGauge - 1 ),
 								midplaneCrossingSamples, ::meq::hostLoopsAreSafe() );
 						}
 						catch ( std::runtime_error const &folded )

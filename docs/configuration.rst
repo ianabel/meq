@@ -988,7 +988,116 @@ inner surface down to :math:`R = 0` and, beyond the throat, the expander.
    runs under ``--device``, the Jacobian has no edge term for a jump, and the
    vacuum-midplane gauge refuses a profile set whose :math:`F` stands at a
    label (:doc:`rotation`). Let the source vanish at the labels to keep the
-   design order.
+   design order, or continue the profiles past them (below).
+
+**Continuing the profiles past the labels: ``[source.extension]``.** A
+rotating box's option, off by default. Where :math:`F` would jump at a label
+it continues the profiles past it to zero, so :math:`F` is continuous there
+and vanishes smoothly at the extension's end; the labels, and the profiles on
+:math:`0 \le \Psi \le 1`, are unchanged. It is a modelling choice, not a
+numerical one: :doc:`rotation` (*Continuing the profiles past the labels*)
+says what it changes.
+
+.. code-block:: toml
+
+   [source.extension]
+   Type = "smooth"        # "none", the default, is today's box
+   LabelOrder = 1         # match value and slope at the label (1 to 3)
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 12 68
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Type``
+     - ``"none"``
+     - ``"smooth"`` turns it on. Beside a box support only.
+   * - ``JumpThreshold``
+     - ``[accuracy] Target``
+     - It acts at a label where :math:`\max |F|/R` there exceeds this times
+       its peak, per profile where its slope (temperatures, ``Omega``) or its
+       value (densities) exceeds this times its own scale. Where it acts at
+       neither label the run is the one without the key, bit for bit, and the
+       run prints what it decided at each label.
+   * - ``LabelOrder``
+     - 1
+     - :math:`\ell`: the profile's Taylor continuation at the label to this
+       order, 1 to 3, so the label is :math:`C^\ell`.
+   * - ``ZeroOrder``
+     - 4
+     - :math:`m`: a density reaches zero at this order, 2 to 5.
+   * - ``Width``
+     - 0.1
+     - In :math:`\Psi`, the cap on the ramp at the outer label, if it acts
+       there. A falling density's ramp is its own slope's width, its value
+       over its slope at the label, smoothly capped at this; a flat one ends
+       at exactly this. The cap is smooth so that the ramp moves
+       continuously as the slope goes to zero.
+   * - ``InnerWidthFraction``
+     - 1/3
+     - The cap at the inner label, as a fraction :math:`f` of the room the
+       ``[[coils]]``' vacuum field leaves between it and the axis:
+       :math:`f(\Psi_\mathrm{ax,vac} - 1)`, with
+       :math:`\Psi_\mathrm{ax,vac} = \psi_\mathrm{bnd}/(\psi_\mathrm{bnd} -
+       \psi_\mathrm{inner})` of the vacuum at the two label points
+       (:math:`\psi = 0` on :math:`R = 0`), read before the solve. In
+       :math:`(0, 1)`. The plasma shrinks that room, and :math:`1 - f` is
+       the share it may shrink by before a flat density's zero passes the
+       axis. A sloped ramp wider than the cap is shortened to about it, and
+       the mesh must then resolve the shorter ramp to converge at the
+       extension's order there.
+   * - ``Blend``
+     - 0.5
+     - The fraction of the label's height the rounding to zero acts over,
+       in :math:`(0, 1]`.
+   * - ``TemperatureFloor``
+     - 0.5
+     - A temperature falls to this fraction of its label value and holds, in
+       :math:`(0, 1)`.
+   * - ``QuadratureExtraOrder``
+     - 4
+     - Where the extension acts the source is integrated on the fixed rule,
+       of order :math:`2k` plus this. Not derived: measure it on your case.
+       :math:`2k` plus it is at most 25, the highest order of MFEM's
+       triangle rules that are exact with positive weights.
+   * - ``MinimumWidth``
+     - none (off)
+     - Opt-in, with no default. Given, a density falling past a label more
+       steeply than its value over this width relaxes its slope towards a
+       ramp about this wide, and never steepens. Absent, a falling
+       density's ramp is its slope's. ``LabelOrder = 1`` only.
+
+Where it acts at a label, the source is integrated on the fixed rule in place
+of a box's exact cut rule (the run says so), since the exact rule cuts at the
+labels, where the extension makes :math:`F` continuous, and not at the
+extension's zeros; a ``CutRule = true`` the file writes is refused there.
+Where it acts at neither label the box's default stands. Under
+``Gauge = "midplane"`` or ``"vacuum-midplane"`` an inner extension reaching
+past the starting state's axis :math:`\Psi` is refused, naming the width that fits;
+under the fixed radius the run warns and records it in the ``.nc``
+(``plasma_support_past_axis``). Tables handed in by a front end or a
+session are extended as files are, decided afresh at each resolve. Refused
+under ``--device``.
+
+Beside a content-driven session's contents (route A) the unknowns are
+extended at each label where the configuration's tables put a jump in
+:math:`F`: each ion's midplane density :math:`N_s` to its zero, :math:`\Omega`
+by its Taylor continuation, the electrons by quasineutrality, and the
+temperatures as above. That is decided from the inputs alone, never from the
+unknowns a resolve starts at, so every start solves the same discrete problem.
+``LabelOrder`` is at most 2 there. The contents are
+held on :math:`0 \le \Psi \le 1` only, which is MaNTA's
+:math:`V'\langle n_s\rangle`. The particles the extension puts past the
+labels are a **modelling artefact of the extension, not a conserved
+quantity**: the run records them per species as a fraction of that species'
+content on :math:`[0, 1]`, in the ``.nc`` (``content_beyond_labels_<species>``)
+and in the session's snapshot (``content_beyond_labels``). The support past
+each label is fixed at 1.5 times that label's backstop width (a flat
+density's zero); a Newton iterate whose density reaches past it is rejected
+as a step, so an answer whose density rises past a label that far is not
+reached.
 
 **The cutoff is a modelling approximation.** ``AxialEdge`` is prescribed, and
 where current still flows at the throat it is a jump in :math:`F`. Every mirror

@@ -30859,3 +30859,313 @@ step), and warm Solve 1's band refactorises once, 3 steps, 10 iterations
 and one LU, 28.5 s against 12.7 to 13.4 s for its 21 iterations under the
 default (the barrier pair): a cap far under the ratio buys an LU where a
 few more iterations would have done.
+
+### M-669
+
+**SL-0: THE SMOOTH EXTENSION PAST A MIRROR'S LABELS, ON GF1 WITH F JUMPING
+AT ITS LABELS AND ON THE SHIPPED MIRROR, k = 3 AT PlasmaSize 0.1, 0.05,
+0.025. ON GF1 IT TAKES THE FIXED RULE'S STALL OUT OF THE INSIDE, BUT AT
+THE DEFAULT INNER WIDTH BOTH LABELS' RAMPS ARE NARROWER THAN AN ELEMENT ON
+THE COARSE RUNGS AND READ NO BETTER THAN THE CUT RULE; NO RUNG SHOWS THE
+DESIGN RATE. APPLIED AT LABELS WHERE F
+IS CONTINUOUS (THE SHIPPED MIRROR, FLAT THERE) IT COSTS THEM 150 TO 210
+TIMES, WHICH IS WHY IT ACTS ONLY WHERE F JUMPS, AND THERE THE SHIPPED
+MIRROR RUNS BIT FOR BIT AS WITHOUT IT. IT MOVES GF1'S ψ INSIDE BY 1.4e-3
+OF THE SPAN: THE 1.4% OF THE PARTICLES IT PUTS BEYOND THE LABELS.**
+
+**The instrument** (`SMOOTH-LABEL-EXTENSION-PLAN.md`, *SL-0's
+measurement*; `tools/mirror-band/sl0.py`, `runs/smooth-label/`). Arms of one
+problem, each differing from the next in one thing: `off`, the exact cut
+rule (the default); `fixed`, `CutRule = false`; `on1`, the extension at
+`LabelOrder = 1` on the fixed rule; `on3`, `LabelOrder = 3`. All at
+`ZeroOrder = 4`, `Blend = 0.5`, `Width = 0.1` at the outer label and the
+default `InnerWidthFraction` ⅓ at the inner (0.031 in `Ψ` on these coils,
+M-671), `TemperatureFloor = 0.5`; the control's arms applied at both labels
+at `Width = 0.1` at both.
+`|B|` on a 997 × 61 `(R, Z)` grid, `|z| ≤ 1`, in strips
+`|Ψ_ref − c| < 0.002` of the reference's own `Ψ` (`Ψ = 0` the limiter's
+outer label, `Ψ = 1` the electrode's inner one; 0.01 is about 2.5 mm at
+the midplane), each strip's largest error over its nodes relative to its
+largest `|B|`. Reference: the same arm at `k = 4`, PlasmaSize 0.025, the
+largest under the 8 GB budget on every arm (the cut rule's `k = 5` needs
+8.7 GB); it bounds the finest rung's error only to its own size, so that
+rung's rate against it is a lower bound. "successive" is the
+reference-free ratio of the two successive differences, which carries the
+rates. OMP 8.
+
+Where the extension lies at the midplane (`on1`, reference):
+
+| case | outer: label → zero | inner: label → zero |
+|---|---|---|
+| `gf1-jump` | R 0.350 → 0.3564 (6.4 mm), `Ψ₀ = −0.057` | R 0.100 → 0.0786 (21 mm), `Ψ₀ = 1.027`, its slope's 1.057 capped; the axis at `Ψ = 1.072` |
+| `control`, applied at both labels | R 0.350 → 0.3665 (16.5 mm), `Ψ₀ = −0.100` | `Ψ₀ = 1.100`, past the axis's 1.093: the density reaches `R = 0` |
+
+An element is 100, 50, 25 mm on the three rungs.
+
+**`gf1-jump`**, `B` error at PlasmaSize 0.025, and its rates per halving
+(against the reference 0.1→0.05, 0.05→0.025; successive):
+
+| strip | `off` | `fixed` | `on1` | `on3` |
+|---|---|---|---|---|
+| `Ψ = 0` (outer label) | 5.6e-5; 17, 1.6; 17 | 1.3e-4; 13, 0.91; 10 | 6.6e-5; 7.2, 3.9; 6.3 | 9.5e-5; 6.2, 3.2; 6.0 |
+| `Ψ = 0.01` | 3.7e-5; 4.8, 10; 6.4 | 1.0e-4; 6.0, 3.0; 8.6 | 2.7e-5; 4.3, 18; 5.2 | 8.4e-5; 4.1, 6.0; 4.4 |
+| `Ψ = ½` | 8.5e-6; 78, 13; 79 | 1.2e-4; 84, 0.88; 83 | 1.6e-5; 75, 7.4; 79 | 4.3e-5; 68, 3.0; 51 |
+| `Ψ = 0.99` | 9.1e-6; 4.8, 4.4; 4.6 | 3.4e-5; 3.4, 1.5; 2.5 | 1.1e-5; 2.4, 7.7; 2.7 | 1.7e-5; 1.9, 5.6; 2.1 |
+| `Ψ = 1` (inner label) | 7.6e-6; 1.8, 15; 2.0 | 4.0e-5; 1.5, 3.4; 1.3 | 5.3e-5; 4.6, 1.2; 3.7 | 5.2e-5; 3.4, 1.5; 3.0 |
+| outer zero | — | — | 6.4e-5; 3.4, 3.8; 4.6 | 1.2e-4; 4.4, 1.6; 3.1 |
+| inner zero | — | — | 4.8e-5; 2.5, 3.4; 2.0 | 8.0e-5; 2.2, 2.1; 1.9 |
+
+**`control`** (`examples/mirror-rotating.toml`, fixed radius `R_ref =
+0.213`, every table flat at both labels). **With the extension acting only
+where F jumps**, F is exactly 0 at both labels, nothing is extended, and
+with the key on `ψ`'s and `ψ*`'s coefficients, `ψ`, `B_R` and `B_Z` equal
+the key-off run's to the bit at all three rungs (PARDISO reproducible at 8
+threads; 3 Newton steps each). **Applied at both labels regardless of F**
+(`fixed` stands for `off`: they agree to 2e-10 of the span inside):
+
+| strip | `fixed` | applied, `ℓ = 1` | applied, `ℓ = 3` |
+|---|---|---|---|
+| `Ψ = 0` | 5.8e-8; 32, 48; 32 | 1.2e-5; 3.9, 1.8; 3.2 | 1.2e-5; 3.9, 1.8; 3.2 |
+| `Ψ = 0.01` | 2.6e-7; 14, 23; 14 | 6.4e-6; 4.9, 2.6; 3.8 | 6.4e-6; 4.9, 2.6; 3.8 |
+| `Ψ = ½` | 3.3e-6; 17, 15; 17 | 5.5e-6; 17, 8.5; 17 | 5.6e-6; 17, 8.5; 17 |
+| `Ψ = 0.99` | 1.8e-8; 140, 32; 140 | 2.7e-6; 17, 1.5; 21 | 2.8e-6; 17, 1.5; 21 |
+| `Ψ = 1` | 1.8e-8; 210, 26; 200 | 2.7e-6; 24, 1.5; 30 | 2.7e-6; 24, 1.5; 30 |
+
+**The shipped mirror in the midplane gauge** (`Gauge = "midplane"` for
+`ReferenceRadius`, `CutRule = false`, `k = 3`, PlasmaSize 0.05): F at the
+labels on the line between the label points is 1.8e-3 (outer) and 1.5e-4
+(inner) of its peak, 1.1e-3 at the outer on the solved answer with the key
+off, so the extension acts. At `Width` 0.1 its flat densities end at
+`Ψ₀ = 1.1`, past the starting state's axis at 1.0932, and it is refused at
+setup (without the refusal the solve stops in its first residual
+with no midplane crossing past the axis); at `Width` 0.05 it converges in
+3 Newton steps.
+
+**The answer's change inside** (`Ψ` in [0.05, 0.95], at the `k = 4`
+reference, relative to the span and the strip's `|B|`), `gf1-jump`:
+`fixed` against `off` 5.5e-5, 6.0e-5; `on1` against `fixed` 1.4e-3,
+5.7e-4; `on3` against `on1` 2.3e-5, 2.4e-5.
+
+**Particles beyond the labels** (each species' `Σ n R` over the grid nodes
+the support admits), `gf1-jump`: `on1` 1.4% (e, D), 1.3% (C⁶⁺); `on3` 1.3%,
+1.2%. **No density is negative** on any rung of any arm: the least on the
+grid is 0 to 1e-8 m⁻³, at the zeros.
+
+**Newton** takes 7 steps on `gf1-jump` in every arm and rung, the
+extension included. **Wall** at PlasmaSize 0.025: `off` 25 s, `fixed`,
+`on1`, `on3` 8 to 9 s (the cut rule's cost, not the extension's). **RSS**:
+under 3.8 GB on every run tabulated.
+
+So:
+- On `gf1-jump` the extension replaces the fixed rule's stall inside
+  (`Ψ = ½`: 1.2e-4 at rate 0.88) by convergence. At the default inner width
+  the cap ends the inner ramp at 21 mm on the midplane, under the elements
+  of the two coarse rungs, and the inner label reads 5.3e-5 against the cut
+  rule's 7.6e-6, successive 3.7 against 2.0; where the ramp is its slope's
+  (`InnerWidthFraction` 0.6, M-670) it converges steadily. At the outer
+  label, whose extension is 6.4 mm against a 25 mm element, it reads no
+  better than the cut rule: these rungs do not resolve it, and the
+  asymptotic rate is not measured here.
+- Applied where F is continuous it adds a feature the mesh does not
+  resolve and costs the labels 150 to 210 times against the reference;
+  acting only where F jumps
+  removes that case.
+- The change to the answer is the plasma the extension adds, 1.4% of the
+  particles, 1.4e-3 of the span in `ψ` inside on `gf1-jump`.
+
+### M-670
+
+**SL-1: WITH THE INNER WIDTH AT 0.6 OF THE VACUUM'S ROOM, WHERE GF1-JUMP'S
+INNER RAMP IS ITS SLOPE'S, ITS INNER LABEL CONVERGES 6.4 AND THEN 9.5 A
+HALVING FROM PlasmaSize 0.1 TO 0.0125 AT k = 3 WITH THE EXTENSION. AT THE
+DEFAULT THIRD, THE ONE KEY CHANGED, THE CAP SHORTENS THAT RAMP TO 0.027 IN
+Ψ AND THE SAME RUNGS READ 3.7 AND THEN 1.6: UNRESOLVED. WITHOUT THE
+EXTENSION THE CUT RULE READS 2.0 AND THEN 7.4, AND THE FIXED RULE DOES NOT
+SOLVE THE FINEST RUNG.**
+
+`tests/convergence/MirrorLabelExtension.cpp`: `gf1-jump` (GF1's tables cut
+to `Ψ` in [0.08, 0.92] and stretched, in process), `k = 3`, PlasmaSize 0.1,
+0.05, 0.025, 0.0125, through `meq::Run`, the gauge's knots over the
+extension's reach. `|B|` at a fixed lattice, `R` in [0.002, 0.5] every
+0.5 mm and `z` in [−1, 1] every 0.05 m, in strips `|Ψ − c| < 0.002` of the
+finest rung's `Ψ`; each successive difference's largest over the strip
+against the strip's largest `|B|`, and their ratios (4 at rate 2). OMP 8.
+The inner zero lies at `Ψ = 1.027` under `InnerWidthFraction = ⅓` (the
+backstop at 1.031) and at 1.043 under 0.6 (1.056); the outer at −0.057 in
+both.
+
+| strip | extension, `f = ⅓` (the default) | extension, `f = 0.6` (asserted) | cut rule, no extension |
+|---|---|---|---|
+| `Ψ = 0` | 1.9e-3, 3.0e-4, 3.1e-5; 6.4, 9.7 | 1.9e-3, 3.1e-4, 3.1e-5; 6.3, 9.9 | 1.5e-3, 8.9e-5, 9.1e-5; 17, 0.98 |
+| `Ψ = 0.01` | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.2e-3, 3.4e-4, 7.3e-5; 6.4, 4.6 |
+| `Ψ = ½` | 8.9e-3, 1.1e-4, 1.1e-5; 79, 10 | 8.9e-3, 1.2e-4, 1.2e-5; 76, 10 | 8.6e-3, 1.1e-4, 8.4e-6; 79, 13 |
+| `Ψ = 0.99` | 2.3e-4, 8.3e-5, 8.1e-6; 2.7, 10 | 2.5e-4, 3.9e-5, 4.6e-6; 6.4, 8.6 | 1.8e-4, 4.0e-5, 1.5e-5; 4.6, 2.6 |
+| `Ψ = 1` | 2.9e-4, 8.1e-5, 5.2e-5; **3.7, 1.6** | 2.7e-4, 4.2e-5, 4.4e-6; **6.4, 9.5** | 2.3e-4, 1.1e-4, 1.6e-5; **2.0, 7.4** |
+
+Newton 7 steps on every rung of each. At `f = ⅓` the inner ramp spans 0.2
+to 0.9 of a cell along the midplane on the three coarse rungs (M-671), and
+the finest difference at the label, 5.2e-5, stands at 0.64 of the one
+before it. Whether that is the ramp unresolved by `h` or the fixed rule's
+quadrature across its zero, narrower and so sharper, is not measured here:
+the rule's share below is at the inner zero the data give with no inner
+backstop inside it, near `Ψ = 1.05` (its `Ψ = 1.05` strip lies inside the
+ramp), at neither fraction, and is not re-taken at `f = ⅓`. A rung at PlasmaSize
+0.00625 would need about four times the finest rung's 5.2 GB. The fixed
+rule without the extension (one thing apart from the extension's arms)
+solves the three coarse rungs at inner ratio 1.3 (M-669's `fixed`) and
+stalls at the finest between 2e-7 and 5e-7 of its first residual for 30
+steps, exit 2: the jump with no edge term in its Jacobian. Wall 4:07 for
+each extended ladder; RSS 5.2 GB, 6.6 GB for the cut rule's.
+
+**The fixed rule's share** (`theFixedRulesShareOfTheExtensionsError`, run
+by name): the extension's arm with the source rule raised from `2k + 4` to
+`2k + 16` (`RunOptions::sourceQuadratureExtraOrder`), `|ΔB|` against the
+strip's `|B|`, beside the `2k + 4` arm's successive differences. Newton 7 at
+`2k + 16` on every rung; wall 13:34, RSS 5.3 GB.
+
+| strip | rule, h 0.05 | rule, h 0.025 | rule, h 0.0125 | h 0.05 → 0.025 | h 0.025 → 0.0125 |
+|---|---|---|---|---|---|
+| `Ψ = −0.05` (outer ramp) | 8.8e-5 | 3.0e-5 | 2.2e-5 | 2.0e-4 | 8.7e-5 |
+| `Ψ = 0` | 1.6e-4 | 5.5e-5 | 8.8e-6 | 3.1e-4 | 3.1e-5 |
+| `Ψ = 0.01` | 1.2e-4 | 2.4e-5 | 7.3e-6 | 4.8e-4 | 2.6e-5 |
+| `Ψ = ½` | 1.8e-4 | 1.5e-5 | 2.6e-6 | 1.2e-4 | 1.2e-5 |
+| `Ψ = 0.99` | 3.3e-5 | 5.5e-6 | 1.2e-6 | 3.8e-5 | 4.6e-6 |
+| `Ψ = 1` | 3.2e-5 | 5.4e-6 | 1.2e-6 | 4.1e-5 | 4.4e-6 |
+| `Ψ = 1.05` (inner ramp) | 2.8e-5 | 4.8e-6 | 1.1e-6 | 4.3e-5 | 5.0e-6 |
+
+At `LabelOrder = 3` (`theFixedRulesShareAtLabelOrderThree`, two rungs;
+F `C²` at the labels rather than `C⁰`; Newton 7; wall 10:50, RSS 3.6 GB):
+
+| strip | rule, h 0.05 | rule, h 0.025 | h 0.05 → 0.025 |
+|---|---|---|---|
+| `Ψ = −0.05` | 2.3e-4 | 9.2e-5 | 3.0e-4 |
+| `Ψ = 0` | 2.4e-4 | 7.9e-5 | 3.2e-4 |
+| `Ψ = 0.01` | 2.5e-4 | 6.8e-5 | 5.8e-4 |
+| `Ψ = ½` | 3.2e-4 | 1.3e-5 | 1.8e-4 |
+| `Ψ = 0.99` | 6.4e-5 | 2.9e-6 | 6.4e-5 |
+| `Ψ = 1` | 6.2e-5 | 2.8e-6 | 6.4e-5 |
+| `Ψ = 1.05` | 5.7e-5 | 2.5e-6 | 7.2e-5 |
+
+At the inner label the smoother label's rule share is twice `ℓ = 1`'s at
+`h = 0.05` and half of it at 0.025, falling 22 a halving against 5.9; at the
+outer label, unresolved on both rungs, it is larger on both (2.4e-4 and
+7.9e-5 against 1.6e-4 and 5.5e-5).
+
+The rule's change at a rung is of the size of the discretisation's
+successive difference from that rung down: at the inner label 5.4e-6 at
+`h = 0.025` against 4.4e-6 from 0.025 to 0.0125, and inside (`Ψ = ½`) the
+rule's 1.8e-4 at `h = 0.05` exceeds 1.2e-4. It falls 5.9 and then 4.6 a
+halving at the inner label. **So the fixed rule at `2k + 4` is a large
+part of the extension's error on these rungs**, and the ladder's ratios
+above are the rule's and the discretisation's together; `2k + 16` is not
+itself exact across the kinks, so its own share is not bounded here.
+
+So:
+- At the inner label, at `f = 0.6`, the extension's two ratios are both
+  above the design 4, the cut rule's first is the jump's 2; one ratio alone
+  would not separate them on these rungs, so the test asserts both, at that
+  width. At the default `f = ⅓` the second is 1.6: the ramp the cap leaves
+  is for adaptivity at the labels to resolve (`TODO`).
+- The outer label (`Ψ = 0`), whose extension is 6.4 mm wide against
+  elements of 12.5 mm and more, reads 6.3 and 9.9 with the extension and
+  17 then 0.98 without: not asserted (the plan's decision 2).
+- The fixed rule's quadrature across the extension's kinks is of the
+  discretisation's size on these rungs: the fixed rule's order where the
+  extension acts (`QuadratureExtraOrder`) is not decoration.
+- What it does not cover: the asymptotic rate (two ratios), any `ℓ` but 1,
+  the cut rule with the extension (not built: the fixed rule is taken
+  where it acts), and route A.
+
+### M-671
+
+**THE VACUUM'S ROOM PAST A MIRROR'S INNER LABEL SPANS 2.2 CELLS ALONG THE
+MIDPLANE AT PlasmaSize 0.1 AND 11 AT 0.02; A THIRD OF IT, THE INNER
+EXTENSION'S DEFAULT WIDTH, 0.2 TO 1.8.**
+
+`tools/mirror-band/width_cells.py`: the [[coils]]' filament field (scipy's
+elliptic integrals, FilamentsR × FilamentsZ at the cells' midpoints, as
+`Coils.cpp` places them), `Ψ(R)` on the midplane between the labels, and
+gmsh's mesh cut by the line `z = 1e-9`. `gf1-jump`, `mirror-rotating` and
+`mirror-three-species` share their coils and labels (electrode `R = 0.1`,
+limiter `R = 0.35`), so one room for all three: `Ψ_ax,vac − 1 =
+0.09324324790070505`. ⅓ of it ends at `R = 0.0816 m`, 18.4 mm inside the
+electrode; ½ at `R = 0.0706 m`. Each mesh is the box's `[mesh.generate]` at
+the PlasmaSize given, `[0, R_inner]` the gap and `[R(1 + f·room),
+R_inner]` the width; per segment the elements it enters / the cells it
+spans (each element's overlap over its own chord, summed).
+
+| PlasmaSize | gap | `f = ⅓` | `f = ½` |
+|---|---|---|---|
+| 0.1 (`gf1-jump`'s) | 3 / 2.16 | 2 / 0.22 | 2 / 0.34 |
+| 0.05 | 5 / 4.84 | 2 / 0.91 | 3 / 2.00 |
+| 0.035 (`mirror-three-species`') | 7 / 6.52 | 2 / 1.07 | 3 / 1.74 |
+| 0.025 | 10 / 9.98 | 1 / 0.82 | 3 / 2.23 |
+| 0.02 (`mirror-rotating`'s) | 12 / 11.12 | 3 / 1.77 | 5 / 3.14 |
+
+So the gap is not typically one or two cells, and by the user's rule the
+default fraction is ⅓ (SMOOTH-LABEL-EXTENSION-PLAN.md §2). `RunSession`'s
+`theInnerWidthIsTheFractionOfTheVacuumsRoom` asserts the run's inner zero
+at `f` times this room, at ⅓ and ½.
+
+### M-672
+
+*A defect report, not explained: open.*
+
+**GF1-JUMP'S SOLVE FAILS, COLD AND WARM, ON EVERY ARM, WHEN ITS ELECTRON
+DENSITY TABLE IS MOVED ALONG A KNOT-ALTERNATING DIRECTION OF RELATIVE SIZE
+2.5e-4 TO 4e-3; THE UNMOVED TABLE SOLVES COLD IN 7 STEPS.**
+
+Reproduction (`tools/mirror-band/crawl_repro.py`, not a test): `gf1-jump`
+(GF1 cut to `Ψ` in [0.08, 0.92] and stretched, `mb1.py`), `k = 3`,
+PlasmaSize 0.1, the electron density table's entries `e_j` (`j = 2i` knot
+`i`'s value, `2i + 1` its slope, 1025 knots) moved to
+`e_j (1 + a cos(0.37 j + 0.1))`:
+
+    MEQ_RUNS_DIR=runs OMP_NUM_THREADS=8 tools/mirror-band/crawl_repro.py run \
+        --amplitude 2.5e-4 --arm cut --meq-run <build>/meq-run --meq <build>/meq
+
+| `a` | largest `|δn′|` / largest `|n′|` | largest `|n″|` (unmoved 2.9e21) | cold, cut rule: `‖r‖` at steps 0, 1 | outcome |
+|---|---|---|---|---|
+| 0 | 0 | 2.9e21 at `Ψ` 0.007 | 1.60, 4.6e-2 | converges, 7 steps |
+| 2.5e-4 | 0.11 | 1.2e23 at `Ψ` 0.499 | 1.94, 1.1e-1 | exit 2 after step 1 |
+| 1e-3 | 0.44 | 4.6e23 at `Ψ` 0.499 | 5.86, 1.08 | exit 2 after step 1 |
+| 4e-3 | 1.74 | 1.8e24 at `Ψ` 0.499 | 23.7, 11.9 | exit 2 after step 1 |
+
+On the cut rule the cold failure is the refusal of an element both labels
+cut (element 357 at (0.283, −0.297) at `a` = 2.5e-4), met after the first
+step. The roughest place is the density's peak, `Ψ ≈ 0.5`: the value moves
+alternate in sign every four knots or so (a period of about 8.5 knots,
+8.3e-3 in `Ψ`), and since F carries `n′` the source moves by 11% to 174% of
+its largest slope term where the table moves by 2.5e-4 to 4e-3. No density
+or temperature approaches zero (the least electron density is 1.04e19 m⁻³
+at every `a`, of a 1e20 peak).
+
+Warm, at `a` = 4e-3 from the unmoved answer (`Run::resolve()`, PlasmaSize
+0.1, `tests/convergence/MirrorLabelExtension.cpp`'s session case with this
+direction): the cut rule, the fixed rule and the fixed rule with the
+extension each crawl from a first residual of 1.9e-3 to 2.4e-3, contracting
+0.84 to 0.96 a step, and stop at the 30-step limit at 0.38 to 0.62 of it,
+exit 2. The extension's arm fails cold at that `a` too (exit 2).
+
+Cold, with the doubly-cut stop turned into a rejected trial
+(`MEQ_PROBE_DOUBLY_CUT_DAMPS`, `CutPlasmaEdge::doublyCutStops = false`): at
+`a` = 2.5e-4 the first doubly cut element is 357, in a step-2 trial state,
+and Newton, damped instead of stopped, crawls all 30 steps from 1.94 to
+3.5e-2; at `a` = 4e-3 every damping meets doubly cut elements (301, 357,
+…) and the run ends "no damping gave a finite residual". So the stop is
+not what fails the cold solve, and **doubly cut elements arise in trial
+states, not only at solutions**: evidence against CE-8's assumption
+(EDGE-NEWTON-PLAN §1.9; M-474 found none in a transient at `n ≥ 16`). The
+stop is unchanged, pending the user.
+
+The Jacobian is consistent: an FD `J·d` along each step misses like `t` at
+`t` = 1e-6 and 1e-7. The residual is not quadratic about the iterate above
+`t` ≈ 1e-5 (`a` = 2.5e-4) and 1e-6 (`a` = 4e-3): step 3 at `a` = 4e-3
+misses 49% of `r0` at `t` = 1e-6. The moved table's `n″` is 600 times the
+smooth table's and jumps at every knot, so Newton's linear model holds only
+far below a useful step. This is a different mechanism from M-604's crawl,
+whose residual is smooth and whose Jacobian is exact.
+
+Not covered: the smallest failing `a` (every value tried fails), any other
+case, `k`, mesh or direction. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
+session case's) converges warm in a few steps.

@@ -7,6 +7,59 @@ is known and the open questions are named.
 
 
 ================================================================================
+Adaptivity at a mirror's labels, against the label extension and its minimum width
+Raised 2026-12-10 by the user, on feature/smooth-label-extension; waits on
+adaptivity inside a session (ADAPTIVE-SESSION-PLAN.md, plan/adaptive-session;
+RESUME-ADAPTIVE-SESSION).
+================================================================================
+
+  WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
+  O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
+  continuous there and converges at the inner label at 6.4 then 9.5 a
+  halving on gf1-jump with InnerWidthFraction 0.6, where the inner ramp is
+  its slope's, near 0.043 in Psi (MirrorLabelExtension asserts it there).
+  At the default third the cap takes that ramp to 0.027, 0.2 to 0.9 of a
+  cell along the midplane on the rungs to PlasmaSize 0.025 (M-671), and the
+  ladder to 0.0125 reads 3.7 then 1.6 (successive differences 2.9e-4,
+  8.1e-5, 5.2e-5; M-670): a resolution matter, which a rung at 0.00625
+  (about 20 GB) or the mesh coming to the label would settle. Whether h or
+  the fixed rule across the narrower ramp's zero holds the last difference
+  is not measured. Its outer ramp, 6.4 mm on gf1-jump, is narrower
+  than an element on every rung measured; [source.extension] MinimumWidth
+  (opt-in, no default) widens a steep ramp to about w_min
+  (SMOOTH-LABEL-EXTENSION-PLAN.md section 2), at the price of more plasma
+  past the labels and a shift inside.
+
+  WHAT IS OPEN. Once MEQ adapts inside a session, measure error against
+  cost at the labels at the production targets (1e-4 to 1e-3) in the four
+  arms: without the extension and with it, each with and without the
+  minimum width, the label lines' B and the delivered contents against
+  their reference, with the elements and the wall time each arm takes. That
+  decides whether the extension (or its minimum width) is still wanted
+  where the mesh can come to the labels, and the default InnerWidthFraction's
+  rate at the inner label among them.
+
+================================================================================
+A wide inner extension's gauge passes the axis inside Newton (DEFECT, open)
+Raised 2026-12-10 on feature/smooth-label-extension.
+================================================================================
+
+  WHAT IS SEEN. gf1-jump at k = 3, PlasmaSize 0.1, [source.extension] at
+  LabelOrder 1 with InnerWidthFraction = 0.9 does not solve: the gauge's
+  reach, 1 + 0.9 x 0.0932 = 1.084, is short of the starting state's axis
+  (1.093), so the start refusal (Run.cpp, AN INNER EXTENSION PAST THE AXIS
+  UNDER A CROSSING GAUGE) passes, but the plasma shrinks the room as Newton
+  goes (gf1-jump's answer's axis is at 1.072), a gauge knot's crossing goes
+  negative (knot 37 at -0.0064) and the bordered Newton fails on it with
+  "no damping ... gave a finite residual". At 0.6 (reach 1.056) it solves.
+
+  WHAT IS OPEN. The run fails without naming the cause. Either refuse by
+  name where an iterate's axis Psi falls below the gauge's reach (the
+  crossing's failure is the place to say so), or bound the fraction by a
+  margin the plasma's shrinkage is measured against. The default third
+  leaves 1 - 1/3 of the room, against gf1-jump's 23% shrinkage.
+
+================================================================================
 Route A's rows on the inverse band, solved inside the Newton (FUTURE WORK)
 Raised 2026-12-09 by the user; after knots² and the cold-start crawl.
 ================================================================================

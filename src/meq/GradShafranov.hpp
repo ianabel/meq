@@ -3785,6 +3785,33 @@ namespace meq
 
 			/// The knot count a solver starts with; see setMidplaneGaugeKnots().
 			static constexpr int defaultMidplaneGaugeKnots = 32;
+			/// The source rule's order above 2k a solver starts with; see
+			/// setSourceQuadratureOrder().
+			static constexpr int defaultSourceQuadratureExtraOrder = 4;
+
+			/**
+			 * THE RANGE OF Psi THE BORDERED GAUGE'S KNOTS SPAN, [ 0, 1 ] unless
+			 * set: a smooth extension past the labels
+			 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3) puts F where Psi is
+			 * outside [ 0, 1 ], and the crossing's spline clamps outside its
+			 * range, which would kink F at the label. The knots stay uniform on
+			 * the range; the caller keeps their spacing by the count.
+			 *
+			 * @throws std::invalid_argument unless lower <= 0 < 1 <= upper.
+			 */
+			void setMidplaneGaugeRange( double lower, double upper );
+
+			/// setMidplaneGaugeRange()'s ends.
+			double midplaneGaugeLower() const
+			{
+				return midplaneGaugeLowerValue;
+			}
+
+			/// @see midplaneGaugeLower
+			double midplaneGaugeUpper() const
+			{
+				return midplaneGaugeUpperValue;
+			}
 
 			/**
 			 * WHERE THE BORDERED GAUGE'S KNOTS START: R_0( Psi ) sampled at the
@@ -4105,6 +4132,19 @@ namespace meq
 
 			/// d( rows )/d( unknowns ), the moments' chain included, row-major.
 			std::vector<double> contentRowJacobian( mfem::Vector const &state );
+
+			/**
+			 * THE PLASMA THE LABEL EXTENSION PUTS PAST THE LABELS, A MODELLING
+			 * ARTEFACT AND NOT A CONSERVED QUANTITY (SMOOTH-LABEL-EXTENSION-
+			 * PLAN.md SL-3): per species, in the source's order, the particles
+			 * beyond the labels over those on the band, Psi in [ 0, 1 ], which
+			 * the rows hold. Both from one rule, the moments' points over the
+			 * whole support (momentPoints()), the labels cut by the cut rule,
+			 * n_s the content source's at the unknowns in force. Zero for
+			 * every species where the support ends at the labels.
+			 * @throws std::logic_error without a content system.
+			 */
+			std::vector<double> contentBeyondLabels( mfem::Vector const &state ) const;
 
 			/**
 			 * A DIRECTION OF MaNTA's INPUTS ON THE CONTENT ROUTE (sections
@@ -9856,6 +9896,8 @@ namespace meq
 			/// setMidplaneGaugeKnots(), setMidplaneCrossingInitial() and
 			/// midplaneGaugeCrossings().
 			int midplaneGaugeKnotCount = defaultMidplaneGaugeKnots;
+			double midplaneGaugeLowerValue = 0.0;
+			double midplaneGaugeUpperValue = 1.0;
 			std::shared_ptr<Profile const> midplaneCrossingStart;
 			std::vector<double> midplaneCrossingKnotsStart;
 			std::vector<double> midplaneGaugeCrossingValues;
@@ -10493,7 +10535,10 @@ namespace meq
 			/// until each part holds at most one of the fit's knots, a part
 			/// with none on the moments' base rule and a part with one on
 			/// meq::CutRule's on that knot's level set; with @a motion, the
-			/// cut parts' motion too. Host only, threaded over elements.
+			/// cut parts' motion too. A part wholly off the band is dropped,
+			/// or with @a wholeSupport off the support's range, so that the
+			/// points also tile the plasma the label extension puts past the
+			/// labels. Host only, threaded over elements.
 			/// The moments' rule's two choices: the base rule's order on a
 			/// part (zero takes the derived one) and how many of the fit's
 			/// knots a part may hold before it is split.
@@ -10557,7 +10602,8 @@ namespace meq
 			}
 
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
-			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr ) const;
+			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr,
+			                   bool wholeSupport = false ) const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.

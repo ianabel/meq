@@ -20,6 +20,7 @@
 #include "meq/ContentSource.hpp"
 #include "meq/ExteriorDtN.hpp"
 #include "meq/GradShafranov.hpp"
+#include "meq/LabelExtension.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/PointLocator.hpp"
 #include "meq/Profiles.hpp"
@@ -129,7 +130,16 @@ namespace
 		bool cutRule = false;
 		double followingTau = 0.0;
 		meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic;
+		/// The smooth extension past both labels (SMOOTH-LABEL-EXTENSION-
+		/// PLAN.md SL-3): every ion's N_s, omega and the temperatures, at
+		/// Width extensionWidth, the support and the gauge's knots past
+		/// each label by the headroom meq::Run gives.
+		bool extension = false;
 	};
+
+	/// The extension's Width: a flat N_s's zero, Psi 1.05, short of the
+	/// axis's 1.093.
+	double const extensionWidth = 0.05;
 
 	/// @a field at the points; NaN where one is not found.
 	std::vector<double> valuesAt( mfem::GridFunction const &field, std::vector<double> const &radius,
@@ -302,13 +312,28 @@ namespace
 			labels[ i ] += out->filaments.psi( radius[ i ], z[ i ] );
 
 		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( p, false );
+		meq::LabelExtensionOptions options;
+		options.width = extensionWidth;
 		std::vector<meq::ContentSpecies> content;
 		for ( std::size_t s = 0; s < species.size(); ++s )
-			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, species[ s ].temperature } );
+		{
+			std::shared_ptr<meq::Profile const> temperature = species[ s ].temperature;
+			if ( setup.extension )
+				temperature = std::make_shared<meq::LabelExtensionProfile const>( temperature,
+					meq::LabelExtensionKind::Temperature, options );
+			content.push_back( { p.species[ s ].name, species[ s ].mass, species[ s ].charge, temperature } );
+		}
 		out->source = std::make_unique<meq::ContentSource>( content, labels[ 0 ], p.mu0, setup.closure );
 		out->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
 		if ( setup.cutRule )
 			out->source->setAxialBoundByElement( true );
+		if ( setup.extension )
+		{
+			double const reach = meq::contentExtensionHeadroom*extensionWidth;
+			out->source->setPlasmaSupportRange( -reach, 1.0 + reach );
+			out->source->setLabelExtension( options, std::vector<std::array<bool, 2>>(
+				setup.system->ions().size() + 1, std::array<bool, 2>{ true, true } ) );
+		}
 		if ( !setup.held.empty() )
 		{
 			std::vector<std::shared_ptr<meq::Profile const>> prefactors;
@@ -325,6 +350,16 @@ namespace
 		                      meq::MirrorStabilisation::floorRadius );
 		if ( setup.followingTau > 0.0 )
 			solver.setTauFollowsReaction( setup.followingTau );
+		if ( setup.extension )
+		{
+			// The gauge's knots span the support, no wider apart than the
+			// band's, as meq::Run lays them.
+			int const knots = solver.midplaneGaugeKnots();
+			double const spacing = 1.0/( knots - 1 );
+			double const reach = meq::contentExtensionHeadroom*extensionWidth;
+			solver.setMidplaneGaugeKnots( static_cast<int>( std::ceil( ( 1.0 + 2.0*reach )/spacing - 1.0e-9 ) ) + 1 );
+			solver.setMidplaneGaugeRange( -reach, 1.0 + reach );
+		}
 		solver.setAxisFluxPoint( p.axisPointR, p.axisPointZ );
 		solver.setBoundaryFluxPoint( p.boundaryPointR, p.boundaryPointZ );
 		solver.setBoundaryFluxInitial( labels[ 1 ] );
@@ -372,7 +407,7 @@ namespace
 	/// positive on the whole band.
 	Construction construct( bool cutRule = false, double followingTau = 0.0,
 	                        meq::RotatingSource::Closure closure = meq::RotatingSource::Closure::Automatic,
-	                        bool steepOuterEdge = false )
+	                        bool steepOuterEdge = false, bool extension = false )
 	{
 		Construction c;
 		std::vector<meq::Species> const species = meqtest::geq::speciesFrom( problem(), false );
@@ -399,6 +434,7 @@ namespace
 		held.cutRule = cutRule;
 		held.followingTau = followingTau;
 		held.closure = closure;
+		held.extension = extension;
 		c.held = run( held );
 		BOOST_TEST_REQUIRE( c.held->converged, "the held solve: " << c.held->failure );
 		printHistory( "held unknowns", *c.held->solver );
@@ -625,12 +661,14 @@ BOOST_AUTO_TEST_CASE( quasineutralityHoldsAtEveryPointAndPhiVanishesAtTheCrossin
  */
 namespace
 {
-	void piecesAgainstLadders( double followingTau )
+	void piecesAgainstLadders( double followingTau, bool extension = false )
 	{
-		Construction const c = construct( false, followingTau );
+		Construction const c = construct( false, followingTau, meq::RotatingSource::Closure::Automatic, false,
+		                                  extension );
 		Setup driven;
 		driven.system = c.system;
 		driven.followingTau = followingTau;
+		driven.extension = extension;
 		std::unique_ptr<ContentRun> const answer = run( driven );
 		BOOST_TEST_REQUIRE( answer->converged, answer->failure );
 		meq::GradShafranovSolver &solver = *answer->solver;
@@ -749,6 +787,24 @@ BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLadders )
 BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLaddersUnderAFollowingTau )
 {
 	piecesAgainstLadders( bindingTheta );
+}
+
+/*
+ * BESIDE THE SMOOTH LABEL EXTENSION (SMOOTH-LABEL-EXTENSION-PLAN.md SL-3):
+ * every ion's N_s and omega continued past both labels, so F past them reads
+ * the unknowns' entries through the extension, which is not linear in them;
+ * C's columns there are its derivatives in the entries
+ * (ContentBasis::basisThrough()), and under a following tau the face term's
+ * too. The rows stay on the band, so A and B are the band's.
+ */
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLaddersBesideTheLabelExtension )
+{
+	piecesAgainstLadders( 0.0, true );
+}
+
+BOOST_AUTO_TEST_CASE( theStepsPiecesMeetTheirLaddersBesideTheLabelExtensionUnderAFollowingTau )
+{
+	piecesAgainstLadders( bindingTheta, true );
 }
 
 /*

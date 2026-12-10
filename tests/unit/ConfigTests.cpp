@@ -5144,6 +5144,86 @@ BOOST_AUTO_TEST_CASE( the_retired_band_edge_keys_are_refused_by_name )
 			            source.name );
 }
 
+/// `[source.extension]` (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0): off by default,
+/// read on a rotating box, refused beside the exact cut rule, a one-sided
+/// support, an order out of range and an mhd source.
+BOOST_AUTO_TEST_CASE( the_smooth_label_extension_is_read_and_refused_where_it_cannot_run )
+{
+	std::string const box = electrodeTable + limiterTable;
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
+	std::string const extension = "\n[source.extension]\nType = \"smooth\"\nLabelOrder = 3\nWidth = 0.2\n";
+	auto fixedRule = []( std::string text )
+	{
+		std::string const degree = "PolynomialDegree = 2\n";
+		return text.replace( text.find( degree ), degree.size(), degree + "CutRule = false\n" );
+	};
+
+	BOOST_TEST( !parse( rotatingSource( boxScalars, box ) ).getSource().labelExtension.smooth );
+	meq::LabelExtensionConfig const read =
+		parse( fixedRule( rotatingSource( boxScalars, extension + box ) ) ).getSource().labelExtension;
+	BOOST_TEST( read.smooth );
+	BOOST_TEST( read.labelOrder == 3 );
+	BOOST_TEST( read.zeroOrder == 4 );
+	BOOST_TEST( read.width == 0.2 );
+	// The inner label's width is a fraction of the vacuum's room, a third
+	// unless given (MEASUREMENTS.md M-671), set by the driver from the
+	// [[coils]]: absent until then.
+	BOOST_TEST( read.innerWidthFraction == 1.0/3.0 );
+	BOOST_TEST( !read.innerWidth.has_value() );
+	// The fixed rule's order above 2k where it acts, the solver's 4 unless
+	// given; the minimum width opt-in, absent unless given, and refused at
+	// LabelOrder 3 (the extension's text above).
+	BOOST_TEST( read.quadratureExtraOrder == 4 );
+	BOOST_TEST( !read.minimumWidth.has_value() );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "QuadratureExtraOrder = 8\n" + box ) ) )
+	                .getSource().labelExtension.quadratureExtraOrder == 8 );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars,
+	                "\n[source.extension]\nType = \"smooth\"\nMinimumWidth = 0.02\n" + box ) ) )
+	                .getSource().labelExtension.minimumWidth.value_or( 0.0 ) == 0.02 );
+	BOOST_TEST( refusedKey( fixedRule( rotatingSource( boxScalars, extension + "MinimumWidth = 0.02\n" + box ) ) )
+	                .ends_with( "MinimumWidth" ) );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "InnerWidthFraction = 0.5\n" + box ) ) )
+	                .getSource().labelExtension.innerWidthFraction == 0.5 );
+	{
+		meq::Configuration given = parse( fixedRule( rotatingSource( boxScalars,
+			extension + "InnerWidthFraction = 0.25\n" + box ) ) );
+		given.setInnerExtensionRoom( 0.08 );
+		BOOST_TEST( given.getSource().labelExtension.innerWidth.value_or( 0.0 ) == 0.25*0.08 );
+		BOOST_CHECK_THROW( given.setInnerExtensionRoom( 0.0 ), std::invalid_argument );
+	}
+	BOOST_TEST( read.blend == 0.5 );
+	BOOST_TEST( read.temperatureFloor == 0.5 );
+	// JumpThreshold follows [accuracy] Target unless given; the curve's two
+	// radii are the label points'.
+	BOOST_TEST( read.jumpThreshold.value_or( 0.0 ) == meq::defaultAccuracyTarget );
+	BOOST_TEST( read.outerRadius == 0.35 );
+	BOOST_TEST( read.innerRadius == 0.1 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-4 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + "JumpThreshold = 1e-3\n" + box
+	                                   + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-3 );
+	BOOST_TEST( !parse( fixedRule( rotatingSource( boxScalars, "\n[source.extension]\nType = \"none\"\n" + box ) ) )
+	                 .getSource().labelExtension.smooth );
+
+	// The cut rule is refused where the extension ACTS, which the run
+	// decides from F at the labels (Run.cpp): parsing accepts it.
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box ) ).getDiscretisation().cutRule );
+	BOOST_TEST( refusedKey( fixedRule( rotatingSource( oneSided, extension ) ) ) == "source.extension" );
+	for ( char const * bad : { "ZeroOrder = 6", "ZeroOrder = 1", "LabelOrder = 4", "Blend = 0", "Blend = 1.5",
+	                           "Width = -1", "InnerWidthFraction = 0", "InnerWidthFraction = 1",
+	                           "QuadratureExtraOrder = -1", "MinimumWidth = 0",
+	                           "TemperatureFloor = 1", "JumpThreshold = 0" } )
+	{
+		std::string const key = refusedKey( fixedRule( rotatingSource( boxScalars,
+			"\n[source.extension]\nType = \"smooth\"\n" + std::string( bad ) + "\n" + box ) ) );
+		std::string const name = std::string( bad ).substr( 0, std::string( bad ).find( ' ' ) );
+		BOOST_TEST( key.size() >= name.size(), bad );
+		BOOST_TEST( key.compare( key.size() - std::min( key.size(), name.size() ), name.size(), name ) == 0, bad );
+	}
+	BOOST_TEST( refusedKey( fixedRule( mhdSource( boxScalars, extension + box ) ) ) == "source.extension" );
+}
+
 /// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, ITS DEFAULT, AND
 /// EVERYWHERE ELSE IT IS REFUSED BY NAME. It parses on the boxed rotating
 /// source and carries no radius; it is refused beside a ReferenceRadius it
