@@ -30844,9 +30844,12 @@ is descheduled.
 27.9 s (84 s for three, 7.5 busy cores) and a GMRES iteration (a residual
 and two sweeps) 0.14 s: a ratio of 200. At 25 × 25, 0.11 s and 0.011 s: 10.
 The ratio is N B/(12 R) for N unknowns, B the sweeps' bandwidth and R the
-LU's flop rate, and `meq::inverseBandKrylovCap()` is ceil( N/170 ): 199 at
-65 × 65 and 29 at 25 × 25, where the excess over the measured ratio costs
-under 0.2 s. No served band reached the cap: on the first Solve's
+LU's flop rate, so it is the machine's and its load's:
+`meq::inverseBandKrylovCap()` is the ratio as the run measures it (the
+last dense step's seconds over the last Krylov step's seconds an
+iteration, carried with the factors from band to band), seeded with
+ceil( N/170 ), these 65 × 65 numbers, before both are measured
+(`InverseBandTests`' `theKrylovCapFollowsTheMeasuredPrices`). No served band reached the cap: on the first Solve's
 continuation and three warm Solves the most a band took was 6 steps and 34
 iterations (the first Solve's stage to λ = 1), at 25 and at 65, and 0
 refactorisations. Off the default, `MirrorBandKrylovIterations = 6` at 65 ×

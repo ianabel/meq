@@ -2278,7 +2278,8 @@ namespace meq
 		// answer first (meq::refactorInverseBand()).
 		bool mirrorBandNewtonKrylov = true;
 		// MirrorBandKrylovIterations: GMRES's iterations a Newton step before
-		// it refactorises; 0 derives meq::inverseBandKrylovCap().
+		// it refactorises; 0 derives meq::inverseBandKrylovCap() from the
+		// measured prices of a refactorisation and an iteration.
 		int mirrorBandKrylovIterations = 0;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 

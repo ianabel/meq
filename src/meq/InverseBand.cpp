@@ -875,8 +875,14 @@ namespace meq
 				preconditionerScales = options.krylovPreconditioner->lastRowScales;
 			}
 			bool lastStepDense = !krylov;
-			std::size_t const krylovCap =
-				options.krylovMaxIterations > 0 ? options.krylovMaxIterations : inverseBandKrylovCap( 2*n );
+			// The cap's two prices, the preconditioner's as measured, each
+			// replaced as this solve measures its own.
+			double factorSeconds = 0.0, iterationSeconds = 0.0;
+			if ( krylov )
+			{
+				factorSeconds = options.krylovPreconditioner->factorSeconds;
+				iterationSeconds = options.krylovPreconditioner->krylovIterationSeconds;
+			}
 			double const krylovTolerance = options.krylovTolerance > 0.0 ? options.krylovTolerance : 1.0e-3;
 			bool converged = false;
 			for ( int iteration = 0; iteration < maxIterations && !converged; ++iteration )
@@ -886,9 +892,17 @@ namespace meq
 				if constexpr ( std::is_same_v<T, double> )
 					if ( krylov )
 					{
+						std::size_t const krylovCap =
+							options.krylovMaxIterations > 0
+								? options.krylovMaxIterations
+								: inverseBandKrylovCap( 2*n, factorSeconds, iterationSeconds );
+						std::size_t const iterationsBefore = out.krylovIterations;
+						Clock::time_point const krylovStart = Clock::now();
 						krylovStepped = krylovStep( problem, psiAxis, sigmaAxis, periodic, radius, z, *preconditioner,
 						                            preconditionerScales, krylovCap, krylovTolerance, threads,
 						                            timings, residual, step, out.krylovIterations, residualNorm );
+						if ( std::size_t const done = out.krylovIterations - iterationsBefore; done > 0 )
+							iterationSeconds = secondsSince( krylovStart )/static_cast<double>( done );
 						if ( krylovStepped )
 							lastStepDense = false;
 						else
@@ -902,6 +916,7 @@ namespace meq
 					}
 				if ( !krylovStepped )
 				{
+				Clock::time_point const denseStart = Clock::now();
 				// The last step's matrix storage, for this step's assembly.
 				if ( iteration > 0 )
 				{
@@ -963,6 +978,7 @@ namespace meq
 				timings.triangular += secondsSince( solveStart );
 				timings.triangularCpu += cpuNow() - solveStartCpu;
 				jacobian.clear();
+				factorSeconds = secondsSince( denseStart );
 				if constexpr ( std::is_same_v<T, double> )
 					if ( krylov )
 					{
@@ -1027,6 +1043,8 @@ namespace meq
 			out.radius.assign( radius.begin(), radius.end() );
 			out.z.assign( z.begin(), z.end() );
 			out.jacobian.assign( jac.begin(), jac.end() );
+			out.factorSeconds = factorSeconds;
+			out.krylovIterationSeconds = iterationSeconds;
 			if constexpr ( std::is_same_v<T, double> )
 			{
 				if ( krylov )
@@ -1210,12 +1228,19 @@ namespace meq
 		return warmStart + residual + flux + source + assembly + equilibration + factor + triangular + folds + krylov;
 	}
 
-	std::size_t inverseBandKrylovCap( std::size_t unknowns )
+	std::size_t inverseBandKrylovCap( std::size_t unknowns, double factorSeconds, double iterationSeconds )
 	{
-		// The refactorisation's cost over an iteration's, unknowns/170 on
-		// eight threads here (InverseBand.hpp, MEASUREMENTS.md M-668).
+		std::size_t const most = std::max<std::size_t>( 1, unknowns );
+		if ( factorSeconds > 0.0 && iterationSeconds > 0.0 && std::isfinite( factorSeconds/iterationSeconds ) )
+		{
+			double const ratio = std::ceil( factorSeconds/iterationSeconds );
+			return ratio >= static_cast<double>( most ) ? most
+			                                            : std::max<std::size_t>( 1, static_cast<std::size_t>( ratio ) );
+		}
+		// The seed: unknowns/170, the ratio one workstation measured on
+		// eight threads (InverseBand.hpp, MEASUREMENTS.md M-668).
 		constexpr std::size_t unknownsAnIteration = 170;
-		return std::max<std::size_t>( 1, ( unknowns + unknownsAnIteration - 1 )/unknownsAnIteration );
+		return std::min( most, std::max<std::size_t>( 1, ( unknowns + unknownsAnIteration - 1 )/unknownsAnIteration ) );
 	}
 
 	void refactorInverseBand( InverseBandProblem const &problem, InverseBandSolution const &solution,
@@ -1231,6 +1256,7 @@ namespace meq
 		std::size_t const threads = bandThreads( options );
 		std::vector<double> residual;
 		BandMatrixOf<double> jacobian;
+		Clock::time_point const started = Clock::now();
 		// The old factors go first: one LU held at a time.
 		solution.lastFactors.reset();
 		evaluate( problem, psiAxis, sigmaAxis, solution.sigmaAxis.periodic, solution.radius, solution.z, residual,
@@ -1258,6 +1284,7 @@ namespace meq
 		solution.lastFactors = std::move( factors );
 		solution.lastRowScales = std::move( scales );
 		solution.factorsAtAnswer = true;
+		solution.factorSeconds = secondsSince( started );
 	}
 
 	void InverseBandSolution::applyKeptFactors( std::vector<double> &rhs ) const

@@ -5147,6 +5147,10 @@ int meq::Run::Impl::setUp()
 			// The orders and R5's tolerance follow [accuracy] Target where
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
+			// PROBE: MEQ_PROBE_DOUBLY_CUT_DAMPS, the diagnostic that rejects a
+			// trial meeting a doubly cut element rather than stopping.
+			if ( std::getenv( "MEQ_PROBE_DOUBLY_CUT_DAMPS" ) )
+				cut.doublyCutStops = false;
 			fresh->setCutPlasmaEdge( cut );
 			fresh->setContentMomentRule( discretisation.contentMomentOrder, discretisation.contentMomentInterfaceOrder,
 			                             discretisation.contentMomentQuadtree );

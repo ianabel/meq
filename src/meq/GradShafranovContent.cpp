@@ -19,6 +19,8 @@
 #include "PointLocator.hpp"
 #include "Threading.hpp"
 
+#include <Eigen/SVD> // PROBE
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -2523,6 +2525,54 @@ namespace meq
 		for ( std::size_t j = 0; j < k; ++j )
 			for ( std::size_t c = 0; c < k; ++c )
 				step.small[ j*k + c ] = step.fullMatrix[ j*k + c ] - by[ j*k + c ];
+		// PROBE: MEQ_PROBE_STEP=3, the singular values of A and of S = A -
+		// B J^-1 C with each column scaled by its unknown's block's largest
+		// value, and S's least singular vector's largest entries.
+		if ( char const *const probe = std::getenv( "MEQ_PROBE_STEP" ); probe && std::atoi( probe ) >= 3 )
+		{
+			std::size_t const blockSize = contentSystemValue->blockSize();
+			std::vector<double> colScale( k, 1.0 );
+			for ( std::size_t b = 0; b * blockSize < k; ++b )
+			{
+				double largest = 0.0;
+				for ( std::size_t i = 0; i < blockSize && b*blockSize + i < k; i += 2 )
+					largest = std::max( largest, std::abs( contentEntries[ b*blockSize + i ] ) );
+				for ( std::size_t i = 0; i < blockSize && b*blockSize + i < k; ++i )
+					colScale[ b*blockSize + i ] = largest > 0.0 ? largest : 1.0;
+			}
+			for ( int which = 0; which < 2; ++which )
+			{
+				std::vector<double> const &m = which == 0 ? step.fullMatrix : step.small;
+				Eigen::MatrixXd a( k, k );
+				for ( std::size_t j = 0; j < k; ++j )
+				{
+					double rowMax = 0.0;
+					for ( std::size_t c = 0; c < k; ++c )
+						rowMax = std::max( rowMax, std::abs( m[ j*k + c ]*colScale[ c ] ) );
+					for ( std::size_t c = 0; c < k; ++c )
+						a( j, c ) = m[ j*k + c ]*colScale[ c ]/( rowMax > 0.0 ? rowMax : 1.0 );
+				}
+				Eigen::JacobiSVD<Eigen::MatrixXd> svd( a, Eigen::ComputeFullV );
+				Eigen::VectorXd const &sv = svd.singularValues();
+				std::printf( "PROBE content %s: singular values (rows and columns scaled) %.3e ... %.3e %.3e %.3e",
+				             which == 0 ? "A" : "S", sv( 0 ), sv( k - 3 ), sv( k - 2 ), sv( k - 1 ) );
+				Eigen::VectorXd const v = svd.matrixV().col( static_cast<Eigen::Index>( k - 1 ) );
+				std::vector<std::size_t> order( k );
+				for ( std::size_t i = 0; i < k; ++i )
+					order[ i ] = i;
+				std::partial_sort( order.begin(), order.begin() + 6, order.end(),
+				                   [ &v ]( std::size_t x, std::size_t y ) { return std::abs( v( x ) ) > std::abs( v( y ) ); } );
+				std::printf( "; least vector:" );
+				for ( std::size_t r = 0; r < 6; ++r )
+				{
+					std::size_t const i = order[ r ];
+					std::printf( " [block %zu knot %zu %s] %+.3f", i/blockSize, ( i % blockSize )/2,
+					             i % 2 == 0 ? "value" : "slope", v( static_cast<Eigen::Index>( i ) ) );
+				}
+				std::printf( "\n" );
+			}
+			std::fflush( stdout );
+		}
 		luFactor( step.small, k, step.smallPivot, "the content rows' Schur complement A - B J^-1 C" );
 	}
 

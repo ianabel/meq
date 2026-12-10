@@ -400,7 +400,8 @@ namespace meq
 		 */
 		std::shared_ptr<InverseBandSolution const> krylovPreconditioner;
 		/// GMRES's iterations a Newton step, no restart, before the step
-		/// refactorises. Derived: inverseBandKrylovCap().
+		/// refactorises. Derived, step by step, from the measured prices:
+		/// inverseBandKrylovCap().
 		std::size_t krylovMaxIterations = 0;
 		/// GMRES's stop, relative to the step's residual. Derived: 1e-3.
 		double krylovTolerance = 0.0;
@@ -523,6 +524,14 @@ namespace meq
 		mutable bool factorsAtAnswer = true;
 		/// The Newton steps whose GMRES missed its cap and refactorised.
 		std::size_t krylovRefactorisations = 0;
+		/// GMRES'S CAP'S TWO PRICES, measured and carried from band to band
+		/// with the factors (inverseBandKrylovCap()): the wall seconds of
+		/// the last dense Newton step, its Jacobian, row scaling, LU and
+		/// solve (a refactorisation's price), and of one GMRES iteration,
+		/// the mean over the last Newton-Krylov step. 0 where not measured
+		/// yet. Mutable: refactorInverseBand() measures its own.
+		mutable double factorSeconds = 0.0;
+		double krylovIterationSeconds = 0.0;
 		/// The kept factors applied, J_kept x = @a rhs in place, whatever
 		/// state they are at: a preconditioner's use.
 		void applyKeptFactors( std::vector<double> &rhs ) const;
@@ -536,20 +545,21 @@ namespace meq
 
 	/**
 	 * GMRES'S CAP A NEWTON STEP, DERIVED (InverseBandOptions::
-	 * krylovMaxIterations): the iterations whose cost matches one
-	 * refactorisation, so that a step whose GMRES misses costs at most
-	 * twice what the better of the two would have (the rent-or-buy
-	 * bound). An iteration is a residual and a pair of triangular sweeps,
-	 * 8 N^2 bytes read at the memory's bandwidth B; a refactorisation is
-	 * (2/3) N^3 flops at the LU's rate R, so the ratio is N B/( 12 R ),
-	 * linear in the @a unknowns N. Its constant is measured: ceil( N/170 ),
-	 * 199 at 65 x 65 (33,800 unknowns), where an LU took 28 s and an
-	 * iteration 0.14 s on eight threads; at 25 x 25 the measured ratio is
-	 * 10 against the cap's 29, where the excess is 0.2 s at most
-	 * (MEASUREMENTS.md M-668). A machine of another balance B/R sets
-	 * [output] MirrorBandKrylovIterations.
+	 * krylovMaxIterations): the iterations whose price matches one
+	 * refactorisation's, so that a step whose GMRES misses costs at most
+	 * twice what the better of the two would have (the rent-or-buy bound):
+	 * ceil( @a factorSeconds/@a iterationSeconds ), the two prices as this
+	 * process measured them (InverseBandSolution::factorSeconds,
+	 * krylovIterationSeconds), so the cap follows the machine and its load.
+	 * Before both are measured it is seeded: the ratio is N B/( 12 R ) for
+	 * N = @a unknowns, B the sweeps' bandwidth and R the LU's flop rate,
+	 * and the seed is ceil( N/170 ), what one workstation measured
+	 * (MEASUREMENTS.md M-668). At most N. A cap that binds is a timing, so
+	 * where it binds the answer's bits are the clock's; a comparison to the
+	 * bit sets InverseBandOptions::krylovMaxIterations.
 	 */
-	std::size_t inverseBandKrylovCap( std::size_t unknowns );
+	std::size_t inverseBandKrylovCap( std::size_t unknowns, double factorSeconds = 0.0,
+	                                  double iterationSeconds = 0.0 );
 
 	/**
 	 * THE KEPT FACTORS MADE THE ANSWER'S: where @a solution's factors are
