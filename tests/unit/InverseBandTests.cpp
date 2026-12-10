@@ -890,6 +890,32 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 		            >= tenth.psiAxis.size()*tenth.sigmaAxis.size() );
 		BOOST_TEST( missOf( thousandth ) <= 1.0e-3*1.0e-4 );
 	}
+	// A met stop records nothing unmet.
+	{
+		meq::InverseBandOptions met;
+		met.sigmaDomains = 1;
+		met.accuracyTarget = 1.0e-4;
+		met.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, met, rays() );
+		BOOST_TEST( solution.unmetDeliveredChange == 0.0 );
+	}
+	// THE CAP STOPS THE LADDER UNMET, AND IT SAYS SO: a target no count up to
+	// the cap reaches (1e-13 under a cap of 17) records the last change, above
+	// the tolerance, and where in the delivered groups it was largest.
+	{
+		meq::InverseBandOptions capped;
+		capped.sigmaDomains = 1;
+		capped.accuracyTarget = 1.0e-13;
+		capped.maxNodes = 17;
+		capped.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, capped, rays() );
+		BOOST_TEST( solution.psiAxis.size() <= 17u );
+		BOOST_TEST( solution.unmetDeliveredChange > solution.deliveredTolerance );
+		BOOST_TEST( solution.deliveredTolerance > 0.0 );
+		BOOST_TEST( solution.unmetGroup < 2u );
+		BOOST_TEST( solution.unmetGroupSize == samples.size() );
+		BOOST_TEST( solution.unmetEntry < samples.size() );
+	}
 	// The tails' stop at the same tight target, for the record.
 	meq::InverseBandOptions tails;
 	tails.sigmaDomains = 1;

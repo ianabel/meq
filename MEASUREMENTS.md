@@ -30451,3 +30451,74 @@ default run's own rung is not printed, so "ψ's count" is read from the σ
 rows by difference and not from a run that holds ψ. Which tail criterion
 reads the delivered error is not measured; the band's code is unchanged
 (the user decides whether its fix goes in, `TODO`, MB-3a).
+
+### M-664
+
+**ROUTE A's MOMENTS ON STRIPS WITH A CURVED INTERFACE: AT BASE ORDER 6 THE
+ROWS MEET 1.4e-7 OF THEIR LARGEST ON 815,000 POINTS, AT ORDER 8 2.8e-8 ON
+1.27 MILLION, WHERE THE SHIPPED QUADTREE AT ORDER 22 TAKES 7.3 MILLION.
+THE CHORD (INTERFACE ORDER 1) HOLDS THE ROWS AT 2.4e-6 TO 1.6e-5 WHATEVER
+THE BASE ORDER; ORDER 2 TAKES THEM 1.8e-3 OF THAT. ON THE PROXY A WARM
+SOLVE's CONTENT ROWS AND REFRESH FALL FROM 87 s TO 28 s.**
+
+M-661's proxy (GF1, 24 cells, 25 face knots, MEQ k = 3), the moment-rule
+probe (`MEQ_PROBE_MOMENT_RULES`, `GradShafranovContent.cpp`, marked
+PROBE) at the first Solve's 19th rows call: each rule's rows, their
+derivative along the Newton direction (d/dx), and their derivatives in
+`ψ_axis` and `ψ_bnd`, each block's largest difference from the reference
+over its largest entry; block b0 deuterium, b1 carbon. The reference is
+the quadtree at order 16 split once (10.7 million points, 18.8 s). A rule
+is `order : strips : interface order`; the strips' edges lie on each
+part's corners' linear interpolant, and each strip's knot is placed by
+`meq::CutRule` on `Ψ_h`'s own polynomial with an interface of the order
+given (1, the chord). OMP 8, load 14 to 20.
+
+| rule | points | s a call | rows b0, b1 | d/dx b0 | d/dψ_axis b0 | d/dψ_bnd b0 |
+|---|---|---|---|---|---|---|
+| quadtree 22 (the shipped rule) | 7,313,400 | | | | | |
+| quadtree 12 | 2,455,052 | 5.6 to 7.6 | 3.3e-8, 8.8e-9 | 2.1e-7 | 1.4e-7 | 4.6e-7 |
+| strips, order 3, m = 2 | 318,644 | 0.57 | 1.1e-5, 2.9e-6 | 5.1e-6 | 6.3e-5 | 1.1e-5 |
+| strips, order 4, m = 2 | 458,322 | 0.74 | 2.7e-5, 5.3e-6 | 1.1e-5 | 5.4e-6 | 1.3e-5 |
+| strips, order 6, m = 2 | 815,060 | 1.32 | 1.35e-7, 3.2e-9 | 3.8e-7 | 1.7e-6 | 3.5e-7 |
+| strips, order 8, m = 2 | 1,272,984 | 2.17 | 2.8e-8, 1.0e-8 | 3.2e-8 | 8.5e-8 | 3.9e-8 |
+| strips, order 6, m = 1 (chord) | 205,556 | 0.48 | 1.3e-4, 2.9e-5 | 2.3e-4 | 1.1e-3 | 4.4e-5 |
+| strips, order 8, m = 1 | 320,634 | 0.74 | 1.6e-5, 2.7e-6 | 7.8e-6 | 7.6e-5 | 1.5e-5 |
+| strips, order 12, m = 1 | 628,769 | 1.35 | 2.4e-6, 1.1e-6 | 7.4e-6 | 1.6e-6 | 1.3e-5 |
+| strips, order 16, m = 1 | 1,039,483 | 2.18 | 2.4e-6, 1.1e-6 | 5.5e-6 | 4.2e-7 | 9.1e-6 |
+| bisection only, order 6, m = 2 | 885,796 | 1.42 | 3.5e-6, 1.3e-6 | 1.8e-6 | 3.9e-5 | 1.1e-6 |
+| bisection only, order 8, m = 2 | 1,384,004 | 2.24 | 2.5e-7, 3.4e-8 | 5.3e-7 | 2.3e-6 | 5.1e-7 |
+
+At 33 cells (probe5-c32, 18.7 million reference points) the chord at
+order 8 reads 1.7e-5 and order 8 with m = 2 3.0e-9. The rows' Jacobian
+against a central difference (step 1e-6, along the Newton direction and
+along a random one) reads 1.1e-9 to 3.3e-9 of the rows' largest at
+orders 6 and 8, and 4.3e-7 to 9.6e-7 at orders 3 and 4, at m = 2 and 3
+alike: below order 6 the rows' Jacobian is not exact on this rule. An
+interface tolerance in place of the order (m = 1 to 1e-6, m = 2 to 1e-7)
+takes 4.5 and 17 million points for no better error than m = 2 reaches
+unaided (1.3e-7 and 7.9e-8).
+
+`ψ_c` read exactly at every point against a per-element interpolant held
+to a hundredth of the target (probe7-c24, the rows with their motion and
+scatter, OMP 8): order 6, 1.44 s exact and 1.59 s interpolated; order 8,
+2.34 s and 1.59 s, each rule's error against the reference the same to
+two digits. The interpolant is
+declined (`CLAUDE_DECLINED.md`).
+
+In the proxy, warm Solve 1 at Target 5e-7 (3 Newton steps each, the two
+runs side by side at OMP 8, load 14 to 20), the strips at order 6 against
+the shipped quadtree 22:
+
+| leg | strips, order 6 | quadtree 22 |
+|---|---|---|
+| content rows, 3 steps (columns C, moments' rows, point sums, LU) | 16.4 s | 41.0 s |
+| content refresh, 12 calls | 11.5 s | 46.0 s |
+| solve phase | 43.4 s | 92.6 s |
+
+**What this does not cover.** One state of one proxy run at 25 knots
+(and one at 33); the reference is itself a rule, the quadtree at order
+16, so a difference below about 1e-9 is not resolved. The rows' error is
+not the delivered contents' error: what the strips deliver against a
+finer run is M-666's. The side-by-side timings move up to twofold with
+the load (the HDG legs read 2.7 times slower in the strips run than in
+the quadtree run, which shares no code with them).

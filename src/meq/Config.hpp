@@ -2263,6 +2263,12 @@ namespace meq
 		// band reaches round-off: raise it to go on.
 		int mirrorBandStartNodes = 0;
 		int mirrorBandMaxNodes = 0;
+		// MirrorBandWarmStart: a state's band, at the counts the last band
+		// was solved at, starts Newton from the last band's nodes rather than
+		// from the rays (meq::Run::InverseBandRequest::startRadius). The
+		// answer is the same discrete solution to the band's step tolerance;
+		// only the steps to it differ.
+		bool mirrorBandWarmStart = false;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

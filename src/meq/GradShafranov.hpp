@@ -9433,35 +9433,9 @@ namespace meq
 			/// state-dependent tau is recomputed at every call.
 			mutable std::vector<double> foldLambda;
 			mutable long foldLambdaSequence = -1;
-			/**
-			 * psi_c ON EACH PLASMA ELEMENT FOR THE MOMENTS' POINTS
-			 * (momentPoints()): its nodal interpolant of the lowest degree
-			 * from k up whose largest error on a finer lattice meets the
-			 * moments' share of the target in psi, the degree, the error
-			 * measured and the coefficients per element; degree -1 where no
-			 * degree up to the cap meets it, read exactly there. Keyed on the
-			 * mesh's sequence and element count and the conductor field;
-			 * an element whose error misses a later call's tolerance (the
-			 * labels' span moved) is rebuilt.
-			 */
-			struct MomentConductorCache
-			{
-				long sequence = -1;
-				int elements = -1;
-				ConductorField const *field = nullptr;
-				std::vector<int> degree;
-				std::vector<double> error;
-				std::vector<std::vector<double>> coefficients;
-				std::vector<std::unique_ptr<mfem::L2_FECollection>> collections;
-			};
-			mutable MomentConductorCache momentConductor;
 			std::optional<int> contentMomentOrderChoice;
 			std::optional<int> contentMomentInterfaceChoice;
 			bool contentMomentQuadtreeChoice = false;
-			/// Its interpolant's FiniteElement of @a degree for @a geometry.
-			mfem::FiniteElement const &momentConductorElement( int degree, mfem::Geometry::Type geometry ) const;
-			/// Make every plasma element's interpolant meet @a tolerance.
-			void refreshMomentConductor( double tolerance ) const;
 			mutable int foldLambdaElements = -1;
 			mutable std::vector<double> faceTauShift;
 			mutable long faceTauShiftSequence = -1;
@@ -10522,12 +10496,6 @@ namespace meq
 				 * Zero: no strips; 1: the element alone.
 				 */
 				int strips = 0;
-				/**
-				 * psi_c AT EACH POINT EXACTLY (the filaments' elliptic
-				 * integrals), not by its cached interpolant on the element
-				 * (momentConductor): the probe's comparison.
-				 */
-				bool exactConductor = false;
 			};
 
 			/// The rule [accuracy] Target @a target asks: strips between the

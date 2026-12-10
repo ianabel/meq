@@ -280,6 +280,11 @@ has changed** — a new library, mesh or case can move a cost.
   MEQ's own points.
 * **Refusing a `.gf` warm start under a subtracting model** — declined: the
   run warns that the file is read as `psi_p`.
+* **`psi_c` by a cached per-element interpolant at route A's moment
+  points** — declined. It held the target (a hundredth of it in `psi_N`),
+  but saved under 2% of a Newton step on the proxy, and nothing at the
+  shipped order 6 (rows 1.44 s exact against 1.59 s interpolated, M-664):
+  the moments read the filaments' own `psi_c` at every point.
 
 ## Solution inversion
 
@@ -330,8 +335,8 @@ has changed** — a new library, mesh or case can move a cost.
   misplaced knot costs them far more than the lines inside: on the shipped
   mirror at 17 knots such strips meet the cut leaves' label lines to 1e-5
   only with every edge placed to 1/256 of an interval, on twice the cut
-  leaves' points (M-635), and the chord misses the moments by 1.6e-5 at any
-  base order (M-664). This is not the shipped rule: the strips' EDGES lie
+  leaves' points (M-635), and the chord misses the moments by 1.6e-5 at
+  base order 8 and 2.4e-6 still at 12 and 16 (M-664). This is not the shipped rule: the strips' EDGES lie
   on the corners' linear interpolant, midway between knots where the
   integrand is smooth, and each strip's KNOT is placed by `meq::CutRule`
   on `Ψ_h`'s own polynomial with an interface of order 2 or more

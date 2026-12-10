@@ -77,12 +77,6 @@ namespace meq
 	/// The fit's piece degree in Psi: the Hermite cubic's.
 	inline constexpr int contentFitDegree = 3;
 
-	/// The share of the accuracy target, in psi_N, psi_c's interpolant on
-	/// the moments' elements may miss by (GradShafranovSolver::
-	/// refreshMomentConductor()): a hundredth, one of the moments' errors
-	/// beside the rule's.
-	inline constexpr double contentConductorShare = 1.0e-2;
-
 	/**
 	 * THE MOMENTS' RULE AT A TARGET (GradShafranovSolver::momentPoints(),
 	 * MEASUREMENTS.md M-664). The moments are read on strips between the
@@ -103,8 +97,8 @@ namespace meq
 	 * 3e-9 from 6 up). [discretisation] ContentMomentOrder replaces it, and a
 	 * MaNTA session (meq.manta) gives 6 unless configured otherwise.
 	 *
-	 * THE INTERFACE ORDER m. The chord (m = 1) misses by 1.6e-5 at any base
-	 * order, which is M-635's failure on the label lines (CLAUDE_DECLINED.md,
+	 * THE INTERFACE ORDER m. The chord (m = 1) misses by 1.6e-5 at base
+	 * order 8 and 2.4e-6 still at 12 and 16, which is M-635's failure on the label lines (CLAUDE_DECLINED.md,
 	 * the strips cut by the linear interpolant), so m is 2 at least; m = 2
 	 * takes it below 2.8e-8, a factor of 1.8e-3 or less, and m is one more
 	 * for each such factor the share asks below the chord's error.

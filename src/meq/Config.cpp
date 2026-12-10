@@ -3101,7 +3101,7 @@ namespace meq
 			                            "MirrorNodeCount", "MirrorBandEdge",
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
 			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
-			                            "MirrorBandMaxNodes" } );
+			                            "MirrorBandMaxNodes", "MirrorBandWarmStart" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3221,6 +3221,8 @@ namespace meq
 				output.getIntegerOr( "MirrorBandStartNodes", outputOptions.mirrorBandStartNodes );
 			outputOptions.mirrorBandMaxNodes =
 				output.getIntegerOr( "MirrorBandMaxNodes", outputOptions.mirrorBandMaxNodes );
+			outputOptions.mirrorBandWarmStart =
+				output.getBooleanOr( "MirrorBandWarmStart", outputOptions.mirrorBandWarmStart );
 			if ( outputOptions.mirrorBandStartNodes != 0 && outputOptions.mirrorBandStartNodes < 3 )
 				output.fail( "MirrorBandStartNodes", "must be 0, which is 9, or at least 3: the first count of "
 				             "the band's counts ladder" );

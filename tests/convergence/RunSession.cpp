@@ -1225,6 +1225,62 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 }
 
 /*
+ * [output] MirrorBandWarmStart, OFF THE DEFAULT: a state's band started from
+ * the last state's band at the session's frozen counts serves the lines the
+ * rays' start serves, to the share of the target the band's delivered stop
+ * grants (InverseBandOptions::deliveredShare, 0.1 of [accuracy] Target), in
+ * fewer of the band's Newton steps -- at the first state, where the ladder's
+ * last rung is the start, and after a resolve.
+ */
+BOOST_AUTO_TEST_CASE( aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps )
+{
+	std::vector<double> const labels = transportLabels();
+	std::string const text = mirrorText( 3, true );
+	std::string warmText = text;
+	std::string const directory = "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n";
+	std::size_t const at = warmText.find( directory );
+	BOOST_TEST_REQUIRE( at != std::string::npos );
+	warmText.replace( at, directory.size(), directory + "MirrorBandWarmStart = true\n" );
+	meq::RunOptions rays = mirrorOptions( text );
+	meq::RunOptions warm = mirrorOptions( warmText );
+	rays.mirrorDecisions.lines = warm.mirrorDecisions.lines = labels;
+	auto fromRays = solvedMirror( rays );
+	auto fromLast = solvedMirror( warm );
+	double const bound = 0.1*meq::defaultAccuracyTarget;
+	auto agree = [ & ]( char const *when )
+	{
+		std::shared_ptr<meq::EquilibriumSnapshot const> const a = fromRays->snapshot();
+		std::shared_ptr<meq::EquilibriumSnapshot const> const b = fromLast->snapshot();
+		BOOST_TEST_REQUIRE( a->mirror );
+		BOOST_TEST_REQUIRE( b->mirror );
+		BOOST_TEST( b->mirror->bandNewtonSteps < a->mirror->bandNewtonSteps,
+		            when << ": the band started from the last took " << b->mirror->bandNewtonSteps
+		                 << " Newton steps against the rays' " << a->mirror->bandNewtonSteps );
+		std::vector<std::vector<double>> const x = columnsOf( *a->mirror ), y = columnsOf( *b->mirror );
+		BOOST_TEST_REQUIRE( x.size() == y.size() );
+		double worst = 0.0;
+		for ( std::size_t c = 0; c < x.size(); ++c )
+		{
+			BOOST_TEST_REQUIRE( x[ c ].size() == y[ c ].size() );
+			double big = 0.0, miss = 0.0;
+			for ( std::size_t i = 0; i < x[ c ].size(); ++i )
+			{
+				big = std::max( big, std::abs( x[ c ][ i ] ) );
+				miss = std::max( miss, std::abs( x[ c ][ i ] - y[ c ][ i ] ) );
+			}
+			worst = std::max( worst, big > 0.0 ? miss/big : miss );
+		}
+		BOOST_TEST( worst <= bound, when << ": the lines differ by " << worst << " of a column's largest" );
+		std::printf( "\n  %s: the band in %zu Newton steps from the last state's, %zu from the rays; the lines "
+		             "%.3e apart\n", when, b->mirror->bandNewtonSteps, a->mirror->bandNewtonSteps, worst );
+	};
+	agree( "the first state" );
+	BOOST_TEST_REQUIRE( fromRays->resolve( changed() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( fromLast->resolve( changed() ) == meq::Solved );
+	agree( "after a resolve" );
+}
+
+/*
  * GF1 CONTENT-DRIVEN AT k = 3 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): GF1's
  * species -- electrons, deuterons and fully stripped carbon on
  * mirror-rotating's machine at M = 6 -- stated in route A's inputs

@@ -1,6 +1,7 @@
 #include "InverseBand.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstdlib> // PROBE
 #include <cstdio> // PROBE
 #include <chrono>
@@ -1672,6 +1673,11 @@ namespace meq
 		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
 		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange;
 		std::vector<std::vector<double>> lastDelivered;
+		// Each direction's last change's group and entry, for the record
+		// when the cap stops it unmet.
+		std::size_t worstGroup = 0, worstEntry = 0;
+		std::size_t worstSize = 0;
+		std::array<std::size_t, 3> psiWhere{}, sigmaWhere{};
 		auto changeOf = [ & ]( std::vector<std::vector<double>> const &now )
 		{
 			if ( now.size() != lastDelivered.size() )
@@ -1682,12 +1688,26 @@ namespace meq
 				if ( now[ g ].size() != lastDelivered[ g ].size() )
 					throw std::logic_error( "meq::solveInverseBand: a delivered group changed its size between rungs" );
 				double big = 0.0, moved = 0.0;
+				std::size_t where = 0;
 				for ( std::size_t i = 0; i < now[ g ].size(); ++i )
 				{
 					big = std::max( big, std::abs( now[ g ][ i ] ) );
-					moved = std::max( moved, std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] ) );
+					if ( std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] ) > moved )
+					{
+						moved = std::abs( now[ g ][ i ] - lastDelivered[ g ][ i ] );
+						where = i;
+					}
 				}
-				worst = std::max( worst, big > 0.0 ? moved/big : moved );
+				if ( ( big > 0.0 ? moved/big : moved ) > worst )
+				{
+					worst = big > 0.0 ? moved/big : moved;
+					worstGroup = g;
+					worstEntry = where;
+					worstSize = now[ g ].size();
+				}
+				if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: each group's change and where
+					std::printf( "PROBE band group %zu: change %.3e of its largest, worst at %zu of %zu\n", g,
+					             big > 0.0 ? moved/big : moved, where, now[ g ].size() );
 			}
 			return worst;
 		};
@@ -1704,11 +1724,20 @@ namespace meq
 				if ( !lastDelivered.empty() )
 				{
 					InverseBandRung const &last = ladder.back();
+					if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
+						std::printf( "PROBE band rung %zu x %zu against %zu x %zu\n", here.psiNodes, here.sigmaNodes,
+						             last.psiNodes, last.sigmaNodes );
 					here.deliveredChange = changeOf( now );
 					if ( here.psiNodes != last.psiNodes )
+					{
 						psiChange = here.deliveredChange;
+						psiWhere = { worstGroup, worstEntry, worstSize };
+					}
 					if ( here.sigmaNodes != last.sigmaNodes )
+					{
 						sigmaChange = here.deliveredChange;
+						sigmaWhere = { worstGroup, worstEntry, worstSize };
+					}
 				}
 				lastDelivered = std::move( now );
 			}
@@ -1815,6 +1844,26 @@ namespace meq
 				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, r.deliveredChange, tolerance,
 				             delivering ? deliveredTolerance : 0.0 );
 			std::fflush( stdout );
+		}
+		// A free direction the cap (or a failed rung) stopped with its last
+		// change above the tolerance: the stop is unmet, and says so.
+		if ( delivering )
+		{
+			solution.deliveredTolerance = deliveredTolerance;
+			if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
+			{
+				solution.unmetDeliveredChange = psiChange;
+				solution.unmetGroup = psiWhere[ 0 ];
+				solution.unmetEntry = psiWhere[ 1 ];
+				solution.unmetGroupSize = psiWhere[ 2 ];
+			}
+			else if ( freeSigma && sigmaChange > deliveredTolerance )
+			{
+				solution.unmetDeliveredChange = sigmaChange;
+				solution.unmetGroup = sigmaWhere[ 0 ];
+				solution.unmetEntry = sigmaWhere[ 1 ];
+				solution.unmetGroupSize = sigmaWhere[ 2 ];
+			}
 		}
 		solution.rungs = std::move( ladder );
 		solution.timings = spent;

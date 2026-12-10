@@ -226,27 +226,6 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   chosen from them): the user's decision whether it goes in now.
 
 ================================================================================
-Route A's moments: the cut leaves' points grow as the knots squared
-Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
-================================================================================
-
-  WHAT IS ESTABLISHED. W_t and V_t are fit in the face-knot Hermite space
-  and the moments read on cut leaves (GradShafranovSolver::momentPoints(),
-  MEASUREMENTS.md M-635): each element split until a part holds one knot
-  of the fit, that part on meq::CutRule's rules on the knot's level set,
-  the interface a chord, whose motion the rows' Jacobian carries (M-643).
-  Every point's loops run over the at most four moments it meets, so each
-  leg of a resolve is linear in the points (M-643: 14.5, 44.2 and 155.8 s
-  a resolve at 9, 17 and 33 knots on the shipped mirror at PlasmaSize
-  0.1).
-  WHAT IS OPEN: the points, 4.5e5, 1.7e6 and 6.8e6 at 9, 17 and 33 knots:
-  the leaves fill the plasma at the knots' spacing. The levers: the base
-  rule's order on a small part following the accuracy target, not
-  exactness, or a part shaped along the level lines (strips cut by the
-  corners' linear interpolant are declined, CLAUDE_DECLINED.md). Judge at
-  MaNTA's 17 faces and at 33, at production's 1e-4 to 1e-3.
-
-================================================================================
 Route A's outer label at k = 3
 Raised 2026-12-08, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================

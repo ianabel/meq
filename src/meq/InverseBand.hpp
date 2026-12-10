@@ -449,6 +449,18 @@ namespace meq
 		/// The counts' ladder, where they were derived; one rung otherwise.
 		std::vector<InverseBandRung> rungs;
 
+		/// THE DELIVERED STOP UNMET (InverseBandOptions::delivered): where the
+		/// cap stopped a direction whose last delivered change was above the
+		/// tolerance, that change (of its group's largest), the tolerance,
+		/// the group (the order InverseBandOptions::delivered gives them) and
+		/// the entry in it where the change was largest. Zero change where the
+		/// stop was met, or with no delivered quantities.
+		double unmetDeliveredChange = 0.0;
+		double deliveredTolerance = 0.0;
+		std::size_t unmetGroup = 0;
+		std::size_t unmetEntry = 0;
+		std::size_t unmetGroupSize = 0;   ///< that group's entries
+
 		/// At the nodes, psi-major: node ( i, j ) is i sigmaAxis.size() + j.
 		std::vector<double> radius;
 		std::vector<double> z;

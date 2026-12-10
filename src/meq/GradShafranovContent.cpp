@@ -378,130 +378,6 @@ namespace meq
 		}
 	}
 
-	namespace
-	{
-		/// The highest degree psi_c's interpolant for the moments climbs to.
-		constexpr int momentConductorDegreeCap = 12;
-	}
-
-	mfem::FiniteElement const &GradShafranovSolver::momentConductorElement( int degree,
-	                                                                        mfem::Geometry::Type geometry ) const
-	{
-		std::size_t const at = static_cast<std::size_t>( degree );
-		if ( at >= momentConductor.collections.size() || !momentConductor.collections[ at ] )
-			throw std::logic_error( "meq::GradShafranovSolver: the moments' conductor interpolant of degree "
-			                        + std::to_string( degree ) + " was not made" );
-		return *momentConductor.collections[ at ]->FiniteElementForGeometry( geometry );
-	}
-
-	/*
-	 * psi_c's INTERPOLANT FOR THE MOMENTS (MomentConductorCache). Each plasma
-	 * element takes the nodal interpolant of psi_c of the lowest degree d
-	 * from k up whose largest error, read at the reference element's lattice
-	 * of degree d + 3 against the filaments' own psi_c, is at most @a
-	 * tolerance; past momentConductorDegreeCap the element is read exactly.
-	 * The conductor currents do not move within a forward solve (the
-	 * source's own cache rests on the same, SourceIntegrator::
-	 * buildConductorCache()), so it is made once a mesh and conductor field,
-	 * and an element is redone only when a call asks less error than it
-	 * holds. Threaded over elements, each writing its own slot.
-	 */
-	void GradShafranovSolver::refreshMomentConductor( double tolerance ) const
-	{
-		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		int const elements = mesh.GetNE();
-		MomentConductorCache &cache = momentConductor;
-		if ( cache.sequence != mesh.GetSequence() || cache.elements != elements || cache.field != conductorFieldSet )
-		{
-			cache.sequence = mesh.GetSequence();
-			cache.elements = elements;
-			cache.field = conductorFieldSet;
-			cache.degree.assign( static_cast<std::size_t>( elements ), -1 );
-			cache.error.assign( static_cast<std::size_t>( elements ), std::numeric_limits<double>::infinity() );
-			cache.coefficients.assign( static_cast<std::size_t>( elements ), {} );
-		}
-		if ( cache.collections.size() <= static_cast<std::size_t>( momentConductorDegreeCap ) )
-		{
-			cache.collections.resize( static_cast<std::size_t>( momentConductorDegreeCap ) + 1 );
-			for ( int d = 1; d <= momentConductorDegreeCap; ++d )
-				cache.collections[ static_cast<std::size_t>( d ) ] = std::make_unique<mfem::L2_FECollection>( d, 2 );
-		}
-		int const lowest = std::max( 1, potentialFes->GetMaxElementOrder() );
-		std::exception_ptr failure;
-		MEQ_OMP_ELEMENT_LOOP
-		for ( int e = 0; e < elements; ++e )
-		{
-			try
-			{
-				std::size_t const at = static_cast<std::size_t>( e );
-				if ( !elementInPlasma( e ) || cache.error[ at ] <= tolerance )
-					continue;
-				thread_local mfem::IsoparametricTransformation scratch;
-				mesh.GetElementTransformation( e, &scratch );
-				mfem::Geometry::Type const geometry = mesh.GetElementGeometry( e );
-				bool const triangle = geometry == mfem::Geometry::TRIANGLE;
-				mfem::Vector point, shape;
-				auto exactAt = [ & ]( mfem::IntegrationPoint const &ip )
-				{
-					scratch.SetIntPoint( &ip );
-					scratch.Transform( ip, point );
-					return conductorFieldSet->psi( point( 0 ), point( 1 ) );
-				};
-				int chosen = -1;
-				double reached = std::numeric_limits<double>::infinity();
-				std::vector<double> coefficients;
-				for ( int d = std::max( lowest, cache.degree[ at ] + 1 ); d <= momentConductorDegreeCap; ++d )
-				{
-					mfem::FiniteElement const &fe = momentConductorElement( d, geometry );
-					mfem::IntegrationRule const &nodes = fe.GetNodes();
-					coefficients.resize( static_cast<std::size_t>( nodes.GetNPoints() ) );
-					for ( int i = 0; i < nodes.GetNPoints(); ++i )
-						coefficients[ static_cast<std::size_t>( i ) ] = exactAt( nodes.IntPoint( i ) );
-					shape.SetSize( fe.GetDof() );
-					int const n = d + 3;
-					double worst = 0.0;
-					for ( int i = 0; i <= n; ++i )
-						for ( int j = 0; j <= n; ++j )
-						{
-							if ( triangle && i + j > n )
-								continue;
-							mfem::IntegrationPoint ip;
-							ip.Set2( double( i )/n, double( j )/n );
-							fe.CalcShape( ip, shape );
-							double value = 0.0;
-							for ( int k = 0; k < fe.GetDof(); ++k )
-								value += shape( k )*coefficients[ static_cast<std::size_t>( k ) ];
-							worst = std::max( worst, std::abs( value - exactAt( ip ) ) );
-						}
-					chosen = d;
-					reached = worst;
-					if ( worst <= tolerance )
-						break;
-				}
-				if ( reached > tolerance )
-				{
-					// No degree up to the cap meets it: read exactly.
-					cache.degree[ at ] = momentConductorDegreeCap;
-					cache.error[ at ] = 0.0;
-					cache.coefficients[ at ].clear();
-					continue;
-				}
-				cache.degree[ at ] = chosen;
-				cache.error[ at ] = reached;
-				cache.coefficients[ at ] = std::move( coefficients );
-			}
-			catch ( ... )
-			{
-				MEQ_OMP( critical( meqMomentConductor ) )
-				{
-					if ( !failure )
-						failure = std::current_exception();
-				}
-			}
-		}
-		if ( failure )
-			std::rethrow_exception( failure );
-	}
 
 	GradShafranovSolver::MomentRule GradShafranovSolver::derivedMomentRule( double target )
 	{
@@ -598,7 +474,7 @@ namespace meq
 			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance, &bisectFlag,
 			             &stripFlag, &exactFlag );
 			choice.strips = stripFlag;
-			choice.exactConductor = exactFlag != 0;
+			(void)exactFlag;   // psi_c is the filaments' own at every point
 			choice.cut = cutFlag != 0;
 			choice.jumps = jumpFlag != 0;
 			choice.bisect = bisectFlag != 0;
@@ -673,13 +549,6 @@ namespace meq
 		// their points, and its deepest part (MEQ_PROBE_PARTS).
 		bool const probeParts = std::getenv( "MEQ_PROBE_PARTS" ) != nullptr; // PROBE
 		std::vector<std::array<long, 6>> partStats( probeParts ? static_cast<std::size_t>( elementTotal ) : 0 ); // PROBE
-		// psi_c by its interpolant (MomentConductorCache), held to a
-		// hundredth of the target in psi_N: one of the moments' errors beside
-		// the rule's own share.
-		bool const interpolateConductor = conductorFieldSet != nullptr && !choice.exactConductor;
-		if ( interpolateConductor )
-			refreshMomentConductor( contentConductorShare*target*std::abs( labels.span() ) );
-
 		MEQ_OMP_ELEMENT_LOOP
 		for ( int e = 0; e < elementTotal; ++e )
 		{
@@ -713,40 +582,9 @@ namespace meq
 				int const sampleDegree = levelDegree + 1;
 				mfem::IntegrationRule const &base = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
 					std::min( contentMomentRuleCap, baseOrder + tr.OrderW() ) );
-				// psi_c here: the element's interpolant, its value and
-				// reference gradient, or the filaments' own.
-				std::size_t const slot = static_cast<std::size_t>( e );
-				bool const interpolated = interpolateConductor && !momentConductor.coefficients[ slot ].empty();
-				mfem::FiniteElement const *conductorFe = interpolated
-					? &momentConductorElement( momentConductor.degree[ slot ], el.GetGeomType() ) : nullptr;
-				std::vector<double> const *conductorCoefficients = interpolated ? &momentConductor.coefficients[ slot ]
-				                                                                : nullptr;
-				mfem::Vector conductorShape( conductorFe ? conductorFe->GetDof() : 0 );
-				mfem::DenseMatrix conductorDShape( conductorFe ? conductorFe->GetDof() : 0, 2 );
-				auto conductorAt = [ & ]( mfem::IntegrationPoint const &ip, double radius, double z, double *gradient )
-				{
-					if ( !conductorFe )
-					{
-						if ( gradient )
-							gradient[ 0 ] = gradient[ 1 ] = std::numeric_limits<double>::quiet_NaN();
-						return conductorPsi( radius, z );
-					}
-					conductorFe->CalcShape( ip, conductorShape );
-					double value = 0.0;
-					for ( int k = 0; k < conductorShape.Size(); ++k )
-						value += conductorShape( k )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
-					if ( gradient )
-					{
-						conductorFe->CalcDShape( ip, conductorDShape );
-						gradient[ 0 ] = gradient[ 1 ] = 0.0;
-						for ( int k = 0; k < conductorShape.Size(); ++k )
-						{
-							gradient[ 0 ] += conductorDShape( k, 0 )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
-							gradient[ 1 ] += conductorDShape( k, 1 )*( *conductorCoefficients )[ static_cast<std::size_t>( k ) ];
-						}
-					}
-					return value;
-				};
+				// psi_c here: the filaments' own (conductorPsi()); its
+				// gradient is read from the conductor field where it is asked.
+				auto conductorAt = [ & ]( double radius, double z ) { return conductorPsi( radius, z ); };
 				auto psiAt = [ & ]( double x, double y )
 				{
 					mfem::IntegrationPoint ip;
@@ -754,7 +592,7 @@ namespace meq
 					el.CalcShape( ip, shape );
 					tr.SetIntPoint( &ip );
 					tr.Transform( ip, point );
-					return shape*elfun + conductorAt( ip, point( 0 ), point( 1 ), nullptr );
+					return shape*elfun + conductorAt( point( 0 ), point( 1 ) );
 				};
 				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
@@ -812,8 +650,7 @@ namespace meq
 							double const radius = point( 0 ), z = point( 1 );
 							el.CalcShape( ip, shape );
 							el.CalcDShape( ip, dshape );
-							double conductorGradient[ 2 ];
-							double psi = conductorAt( ip, radius, z, conductorGradient ), psiX = 0.0, psiY = 0.0;
+							double psi = conductorAt( radius, z ), psiX = 0.0, psiY = 0.0;
 							for ( int j = 0; j < dof; ++j )
 							{
 								psi += shape( j )*elfun( j );
@@ -824,12 +661,7 @@ namespace meq
 							if ( terms.empty() )
 								continue;
 							mfem::DenseMatrix const &jacobian = tr.Jacobian();
-							if ( conductorFe )
-							{
-								psiX += conductorGradient[ 0 ];
-								psiY += conductorGradient[ 1 ];
-							}
-							else if ( conductorFieldSet )
+							if ( conductorFieldSet )
 							{
 								double gR = 0.0, gZ = 0.0;
 								conductorFieldSet->gradPsi( radius, z, gR, gZ );
@@ -931,15 +763,11 @@ namespace meq
 						ip.Set2( part.a[ 0 ] + x*ux + y*vx, part.a[ 1 ] + x*uy + y*vy );
 						el.CalcShape( ip, shape );
 						double value = 0.0;
-						// The level set: Psi_h with psi_c's interpolant at the
-						// lattice point where it is cached, the source's
-						// level-set field otherwise.
-						mfem::Vector const &levelField = conductorFe ? elfun : field;
+						// The level set: the source's level-set field.
+						mfem::Vector const &levelField = field;
 						for ( std::size_t j = 0; j < dofCount; ++j )
 							value += static_cast<double>( shape( static_cast<int>( j ) ) )
 							         *static_cast<double>( levelField( static_cast<int>( j ) ) );
-						if ( conductorFe )
-							value += conductorAt( ip, 0.0, 0.0, nullptr );
 						values[ q ] = value - psiKnot;
 						if ( motion )
 							for ( std::size_t j = 0; j < dofCount; ++j )
@@ -1799,7 +1627,7 @@ namespace meq
 				             &rule.cutDepth, &jumpFlag, &rule.interfaceOrder, &rule.interfaceTolerance, &bisectFlag,
 				             &stripFlag, &exactFlag );
 				rule.strips = stripFlag;
-				rule.exactConductor = exactFlag != 0;
+				(void)exactFlag;   // psi_c is the filaments' own at every point
 				rule.cut = cutFlag != 0;
 				rule.jumps = jumpFlag != 0;
 				rule.bisect = bisectFlag != 0;
