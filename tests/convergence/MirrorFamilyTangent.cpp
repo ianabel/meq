@@ -19,6 +19,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -27,6 +28,7 @@
 
 #include "meq/Run.hpp"
 
+#include "MeshEdges.hpp"
 #include "SessionCases.hpp"
 
 namespace
@@ -142,15 +144,23 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	 * B_j is held to the bound at s = 0.5, where no node crosses, and its
 	 * kinks are measured below.
 	 */
+	// Which line nodes cross an element face over the widest stencil, +-2s:
+	// where E' is one-sided (MEASUREMENTS.md M-673).
+	std::vector<std::array<double, 4>> const edges = meshEdges();
+	std::size_t const nodesPerLine = exact[ 6 ].size()/exact[ 0 ].size();
 	auto richardson = [ & ]( double step )
 	{
 		std::vector<std::vector<std::vector<double>>> central;
+		std::vector<bool> crosses( exact[ 6 ].size(), false );
 		for ( double s : { 2.0*step, step } )
 		{
 			std::vector<std::vector<double>> const plus =
 				kindsOf( base->mirrorFamilyOfState( along( state, direction, s ) ) );
 			std::vector<std::vector<double>> const minus =
 				kindsOf( base->mirrorFamilyOfState( along( state, direction, -s ) ) );
+			if ( s == 2.0*step )
+				for ( std::size_t m = 0; m < crosses.size(); ++m )
+					crosses[ m ] = crossesAnEdge( edges, plus[ 6 ][ m ], plus[ 7 ][ m ], minus[ 6 ][ m ], minus[ 7 ][ m ] );
 			std::vector<std::vector<double>> difference( plus.size() );
 			for ( std::size_t k = 0; k < plus.size(); ++k )
 				for ( std::size_t m = 0; m < plus[ k ].size(); ++m )
@@ -161,16 +171,34 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 		for ( std::size_t k = 0; k < exact.size(); ++k )
 		{
 			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
+			std::size_t worstEntry = 0;
 			for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
 			{
 				double const r = ( 4.0*central[ 1 ][ k ][ m ] - central[ 0 ][ k ][ m ] )/3.0;
 				scale = std::max( scale, std::abs( exact[ k ][ m ] ) );
 				coarse = std::max( coarse, std::abs( central[ 0 ][ k ][ m ] - exact[ k ][ m ] ) );
 				fine = std::max( fine, std::abs( central[ 1 ][ k ][ m ] - exact[ k ][ m ] ) );
-				extrapolated = std::max( extrapolated, std::abs( r - exact[ k ][ m ] ) );
+				if ( std::abs( r - exact[ k ][ m ] ) > extrapolated )
+				{
+					extrapolated = std::abs( r - exact[ k ][ m ] );
+					worstEntry = m;
+				}
 			}
+			// The worst entry's stencil: a node's own crossing, or for a
+			// line's slot, how many of its line's nodes cross.
+			std::size_t crossing = 0;
+			if ( k >= 6 )
+				crossing = crosses[ worstEntry ] ? 1 : 0;
+			else
+				for ( std::size_t j = 0; j < nodesPerLine; ++j )
+					crossing += crosses[ worstEntry*nodesPerLine + j ] ? 1 : 0;
 			BOOST_TEST_MESSAGE( "s = " << step << ", " << kindName[ k ] << ": scale " << scale << "; central at 2s "
-			                    << coarse/scale << ", at s " << fine/scale << ", Richardson " << extrapolated/scale );
+			                    << coarse/scale << ", at s " << fine/scale << ", Richardson " << extrapolated/scale
+			                    << "; worst at entry " << worstEntry << " (line "
+			                    << ( k >= 6 ? worstEntry/nodesPerLine : worstEntry ) << "), "
+			                    << ( k >= 6 ? ( crossing ? "its stencil crosses a face"
+			                                             : "its stencil crosses no face" )
+			                                : std::to_string( crossing ) + " of its line's nodes cross a face" ) );
 			BOOST_TEST( scale > 0.0 );
 			errors[ k ] = extrapolated/scale;
 		}
@@ -179,8 +207,13 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	std::vector<double> const large = richardson( 64.0 );
 	std::vector<double> const small = richardson( 0.5 );
 	double worst = 0.0;
+	std::size_t worstKind = 0;
 	for ( std::size_t k = 0; k < exact.size(); ++k )
-		worst = std::max( worst, k == 8 ? small[ k ] : large[ k ] );
+		if ( ( k == 8 ? small[ k ] : large[ k ] ) > worst )
+		{
+			worst = k == 8 ? small[ k ] : large[ k ];
+			worstKind = k;
+		}
 
 	/*
 	 * B_j's KINKS. q~ is continuous across faces and its gradient is not, so
@@ -265,7 +298,7 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 			                    << ", second difference " << d2 );
 		}
 	}
-	BOOST_TEST_MESSAGE( "worst " << worst );
+	BOOST_TEST_MESSAGE( "worst " << worst << ", " << kindName[ worstKind ] );
 	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 
 	// E'^T at the data level: < bar, E' d > = < E'^T bar, d >.
