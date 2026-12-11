@@ -7,6 +7,33 @@ is known and the open questions are named.
 
 
 ================================================================================
+A served line node's B is C^0 in the tables where it crosses an element face
+Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673);
+open, the user to decide.
+================================================================================
+
+  The family reads B_j, and anything else taken from grad q~ at a node, off
+  the continuous q~, whose gradient jumps across every element face. A node
+  that crosses a face as the tables or the contents move therefore moves B_j
+  continuously but with a kink: the tangent MaNTA's Jacobian takes (E' dx) is
+  the derivative on the side the base node lies, and is wrong on the other
+  by the jump in dB/dn times the node's normal speed. On the mirror fixture
+  at k = 2 the jump is 1.9e-3 of the largest dB/dn at the median face and 5e-2
+  at the worst, at PlasmaSize 0.1, the median falling about ninefold a
+  halving of h and the worst four- to sixfold (M-673). Over MirrorTableResponse's stencil one node of 8385 crosses a
+  face in Omega's direction (6.8e-5 of B_j's scale there); the test sets
+  such nodes aside as a precondition and bounds their count.
+
+  Unmeasured: whether MaNTA's Newton notices -- a kink of this size in one
+  node's entry, met when a node crosses a face between two of its iterates.
+
+  What would remove it: B read from a C^1 recovery of the field (a
+  higher-continuity projection of q~, or psi~ recovered in C^1 and B from its
+  gradient), or nodes reading a field smoothed across faces. Either changes
+  the served B everywhere at the discretisation's order and its tangent, and
+  needs its own rate study against today's B_j.
+
+================================================================================
 Adaptivity at a mirror's labels, against the label extension and its minimum width
 Raised 2026-12-10 by the user, on feature/smooth-label-extension; waits on
 adaptivity inside a session (ADAPTIVE-SESSION-PLAN.md, plan/adaptive-session;

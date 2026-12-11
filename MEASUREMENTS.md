@@ -31169,3 +31169,65 @@ whose residual is smooth and whose Jacobian is exact.
 Not covered: the smallest failing `a` (every value tried fails), any other
 case, `k`, mesh or direction. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
 session case's) converges warm in a few steps.
+
+### M-673
+
+**A SERVED B_j IS C⁰ IN THE TABLES WHERE A LINE NODE CROSSES AN ELEMENT
+FACE: ONE NODE OF THE MIRROR FIXTURE'S OMEGA FAMILY STRADDLES A FACE OVER
+MirrorTableResponse's STENCIL AND READS 6.8e-5 OF B_j's SCALE THERE AGAINST
+2e-10 ELSEWHERE; THE JUMP IN dB/dn ACROSS THE FACES FALLS ABOUT NINEFOLD A
+HALVING OF h.**
+
+`tests/convergence/MirrorTableResponse.cpp`, `k = 2`, PlasmaSize 0.1 (the
+session fixture, `session-mirror.msh`), the session's following `τ`, Omega
+scaled by `1 ∓ ε`, `1 ∓ 2ε`, `ε = 2e-3`, 65 lines of 129 nodes. G′dT against
+Richardson's extrapolation of the served families, node by node:
+
+| | B_j, line 25 (`ψ_N` 0.3906) node 32 | B_j, every other node | R_j, Z_j, every node |
+|---|---|---|---|
+| cut rule | 6.78e-5 | ≤ 2.4e-10 | ≤ 9.1e-9 |
+| fixed rule | 2.95e-5 | | |
+
+The node sits at `( 0.16222, −0.74895 )`, about 2.6e-6 m from the interior
+edge between elements 482 and 791 (the printed coordinates' rounding, 1e-6 m,
+is the uncertainty), and the `+2ε` resolve moves it to 5.2e-6 m on the same
+side: the `−2ε` resolve's node is at the face or just across it. With the
+dense band (`MirrorBandNewtonKrylov = false`) the two misses are 6.78286e-5
+and 2.94518e-5, the Newton–Krylov band's to six digits.
+
+The kink: from each side's own `∇B` (`sampleFieldGradient()` of the
+continuous `q̃`, coils included, as the family reads it) at `±1e-7` of the
+edge length along its normal, `|[∂B/∂n]|` at every interior edge whose
+midpoint lies in `0.02 < R < 0.33`, `|z| < 1.4`, by a probe in
+`Run::mirrorFamilyTangent()` that is not kept:
+
+| PlasmaSize | edges | `|[∂B/∂n]|`/max `|∂B/∂n|`, median | worst | `|[∂B/∂n]| h`/max `B`, worst |
+|---|---|---|---|---|
+| 0.1 | 334 | 1.92e-3 | 5.26e-2 | 5.22e-3 |
+| 0.05 | 1280 | 2.15e-4 | 9.46e-3 | 4.41e-4 |
+| 0.025 | 4931 | 2.34e-5 | 2.36e-3 | 5.56e-5 |
+
+The median falls 8.9 and then 9.2 a halving, faster than `q̃`'s gradient
+error at `h^k` (4); the worst, 5.6 and then 4.0. At the node's edge
+(length 0.103 m) the jump is 6.86e-2 T/m against a local `∂B/∂n` of 0.73
+(9.4%), 1.8% of the largest. A miss of the observed size needs the `−2ε`
+node about 1e-6 m across the face, inside the coordinates' uncertainty; the
+crossing depth itself is not measured.
+
+MirrorTableResponse sets aside, in the node kinds alone, each node whose
+`−2ε` to `+2ε` segment strictly crosses a mesh edge. All slots of both
+session-`τ` cases, set-aside counts of 8385 nodes:
+
+| | Omega | n_e | T_e | T_D | worst G′dT |
+|---|---|---|---|---|---|
+| cut rule | 3 | 3 | 2 | 1 | 1.6e-7 (T_e's dR_mid/dpsi) |
+| fixed rule | 1 | 1 | 2 | 1 | 2.6e-7 (T_e's dR_mid/dpsi) |
+
+Line 25's node 32 is set aside in Omega's two; every other is a line end on
+the throat's fitted face, at `z` within 3e-5 of `±1.5`, where the stencil
+crosses the face's polygon. Wall 8.5 minutes for the two cases at OMP 8,
+RSS 3.1 GB.
+
+Not covered: the fixed-`τ` cases (their misses matched the session `τ`'s to
+seven digits at the merge gate); the runner's mesh; whether MaNTA's Newton
+notices the kink (TODO).
