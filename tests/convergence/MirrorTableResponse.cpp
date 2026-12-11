@@ -16,19 +16,37 @@
  * tau's to round-off (MEASURED) -- so the face term is exercised only by
  * theta = 2000, written, which is red and disabled (below, and TODO).
  *
+ * A LINE NODE WHOSE STENCIL CROSSES AN ELEMENT FACE IS NOT COMPARED in the
+ * node kinds R_j, Z_j and B_j. The family reads B off q~, which is continuous
+ * and whose gradient jumps across a face, so B_j is only C^0 in the tables
+ * where a node crosses one: the tangent is the derivative on the base node's
+ * side, and the resolves' differences straddle the kink. One node of Omega's
+ * family, about 2.6e-6 m from a face, reads 6.8e-5 (cut rule) and 2.9e-5
+ * (fixed rule) of B_j's scale there, against 2e-10 at every other node; the
+ * jump in dB/dn across the faces falls about ninefold a halving of h
+ * (MEASUREMENTS.md M-673, TODO). Such nodes are named and counted, and the
+ * count is bounded at a hundredth of the nodes, so a missing term, which
+ * shows at every node, cannot hide as one. Most of them are line ends lying
+ * on the throat's fitted face to within the stencil.
+ *
  * WHAT THIS DOES NOT COVER: the snapshot-keyed linearisation solver and
- * batched directions (section 4.3's, owed); E'^T beyond the data level (D7).
+ * batched directions (section 4.3's, owed); E'^T beyond the data level (D7);
+ * the tangent at a node that crosses a face, which is one-sided by design.
  */
 
 #define BOOST_TEST_MODULE MirrorTableResponse
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <filesystem>
 #include <limits>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include "mfem.hpp"
 
 #include "meq/EquilibriumSnapshot.hpp"
 #include "meq/Run.hpp"
@@ -38,6 +56,47 @@
 namespace
 {
 	using namespace meq::test::session;
+
+	/// The fixture mesh's edges, each as its two vertices ( R, z ).
+	std::vector<std::array<double, 4>> meshEdges()
+	{
+		std::string path = std::string( mirrorScratch() ) + "/session-mirror.msh";
+		if ( !std::filesystem::exists( path ) )
+			path = "session-mirror.msh";
+		BOOST_TEST_REQUIRE( std::filesystem::exists( path ), "the fixture's mesh, session-mirror.msh" );
+		mfem::Mesh mesh( path.c_str(), 1, 1 );
+		std::vector<std::array<double, 4>> out( static_cast<std::size_t>( mesh.GetNEdges() ) );
+		mfem::Array<int> vertices;
+		for ( int i = 0; i < mesh.GetNEdges(); ++i )
+		{
+			mesh.GetEdgeVertices( i, vertices );
+			mfem::real_t const *a = mesh.GetVertex( vertices[ 0 ] ), *b = mesh.GetVertex( vertices[ 1 ] );
+			out[ static_cast<std::size_t>( i ) ] = { a[ 0 ], a[ 1 ], b[ 0 ], b[ 1 ] };
+		}
+		return out;
+	}
+
+	/// Whether the segment p q crosses an edge, each strictly on its own
+	/// side of the other's line: a node moving along a face does not.
+	bool crossesAnEdge( std::vector<std::array<double, 4>> const &edges, double pr, double pz, double qr, double qz )
+	{
+		auto orient = []( double ar, double az, double br, double bz, double cr, double cz )
+		{
+			return ( br - ar )*( cz - az ) - ( bz - az )*( cr - ar );
+		};
+		double const lowR = std::min( pr, qr ), highR = std::max( pr, qr );
+		double const lowZ = std::min( pz, qz ), highZ = std::max( pz, qz );
+		for ( std::array<double, 4> const &e : edges )
+		{
+			if ( std::max( e[ 0 ], e[ 2 ] ) < lowR || std::min( e[ 0 ], e[ 2 ] ) > highR
+			     || std::max( e[ 1 ], e[ 3 ] ) < lowZ || std::min( e[ 1 ], e[ 3 ] ) > highZ )
+				continue;
+			if ( orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], pr, pz )*orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], qr, qz ) < 0.0
+			     && orient( pr, pz, qr, qz, e[ 0 ], e[ 1 ] )*orient( pr, pz, qr, qz, e[ 2 ], e[ 3 ] ) < 0.0 )
+				return true;
+		}
+		return false;
+	}
 
 	std::vector<std::vector<double>> kindsOf( meq::MirrorGeometry const &family )
 	{
@@ -130,6 +189,7 @@ namespace
 		std::shared_ptr<meq::EquilibriumSnapshot const> const base = run->snapshot();
 		meq::InverseBandFamilyTangent const &tangent = run->mirrorFamilyTangent();
 		std::vector<double> const baseState = flat( run->mirrorState() );
+		std::vector<std::array<double, 4>> const edges = meshEdges();
 
 		// At the base: dR/dT's transpose, the response and E' of it, per kind.
 		std::vector<std::vector<double>> responses;
@@ -204,6 +264,23 @@ namespace
 			BOOST_TEST( error <= meq::defaultAccuracyTarget*scale );
 			BOOST_TEST( labels <= meq::defaultAccuracyTarget*labelScale );
 
+			// The line nodes whose stencil, 1 - 2 eps to 1 + 2 eps, crosses an
+			// element face: B_j has no derivative there to compare.
+			std::vector<bool> crossing( families[ 0 ][ 6 ].size(), false );
+			std::size_t crossings = 0;
+			for ( std::size_t m = 0; m < crossing.size(); ++m )
+				if ( crossesAnEdge( edges, families[ 0 ][ 6 ][ m ], families[ 0 ][ 7 ][ m ], families[ 1 ][ 6 ][ m ],
+				                    families[ 1 ][ 7 ][ m ] ) )
+				{
+					crossing[ m ] = true;
+					++crossings;
+					BOOST_TEST_MESSAGE( c.name() << ", " << slot << ": line node " << m << " at ( "
+					                    << families[ 0 ][ 6 ][ m ] << ", " << families[ 0 ][ 7 ][ m ]
+					                    << " ) crosses an element face over the stencil, and is not compared" );
+				}
+			BOOST_TEST( crossings*100 <= crossing.size(), crossings << " of " << crossing.size() << " line nodes "
+			            "cross an element face over the stencil: too many to set aside as the field's kinks" );
+
 			// G' dT = E' dx against the served families' differences.
 			double worst = 0.0;
 			for ( std::size_t k = 0; k < composed[ t ].size(); ++k )
@@ -211,6 +288,8 @@ namespace
 				double kindScale = 0.0, kindError = 0.0;
 				for ( std::size_t m = 0; m < composed[ t ][ k ].size(); ++m )
 				{
+					if ( k >= 6 && crossing[ m ] )
+						continue;
 					double const r = richardson( families[ 0 ][ k ][ m ], families[ 1 ][ k ][ m ], families[ 2 ][ k ][ m ],
 					                             families[ 3 ][ k ][ m ] );
 					kindScale = std::max( kindScale, std::abs( composed[ t ][ k ][ m ] ) );
