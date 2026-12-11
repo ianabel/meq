@@ -299,9 +299,15 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 		}
 	}
 	BOOST_TEST_MESSAGE( "worst " << worst << ", " << kindName[ worstKind ] );
+	// Red with the band at its cap: at s = 64 the outer lines miss by
+	// Richardson's truncation, and below s = 32 the difference's round-off
+	// rises past the bound (MEASUREMENTS.md M-676).
 	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 
-	// E'^T at the data level: < bar, E' d > = < E'^T bar, d >.
+	// E'^T at the data level: < bar, E' d > = < E'^T bar, d >. E' and E'^T
+	// are one operator, and the pair misses the bound at some thread counts
+	// by the band LU's forward error, which 4096 eps of the sums' size does
+	// not carry (MEASUREMENTS.md M-675).
 	std::vector<meq::BandLineSlots> bar = tangent.apply( data.data, data.bR, data.bZ );
 	double phase = 0.0;
 	auto next = [ &phase ]() { return std::cos( phase += 0.37 ); };

@@ -727,7 +727,9 @@ namespace
  * rather than the answer's (a Newton-Krylov band whose last step
  * refactorised): that tangent differs from the answer's by the band's last
  * step through the tangent's conditioning, which the contract does not
- * bound. Where the bound fails, that is a finding, not a bound to raise.
+ * bound. Where the bound fails, that is a finding, not a bound to raise: at
+ * 65 by 65 band nodes it fails in the x-derivative slots (MEASUREMENTS.md
+ * M-674).
  */
 BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 {

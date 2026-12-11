@@ -59,7 +59,9 @@ namespace meq::test::session
 	/// 8.5e-12). The amplifier is round-off's -- X does not respond to a
 	/// relative 1e-13 perturbation of the flux beyond its floor -- and grows
 	/// with the band's counts; it must be measured again when the resolutions
-	/// are cut (TODO).
+	/// are cut (TODO). At GF1's 65 by 65 nodes two warm starts' traces are
+	/// 3e4 u apart, so the procedure does not isolate it there (MEASUREMENTS.md
+	/// M-674).
 	constexpr double bandAmplification = 600.0;
 
 	/// C': a jump sums two noisy values and a second difference three; four
