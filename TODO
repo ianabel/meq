@@ -8,8 +8,9 @@ is known and the open questions are named.
 
 ================================================================================
 A served line node's B is C^0 in the tables where it crosses an element face
-Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673);
-open, the user to decide.
+Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673).
+The user accepts the kink for now: revisit only if MaNTA's Newton is seen to
+stall or crawl where a node crosses a face between its iterates.
 ================================================================================
 
   The family reads B_j, and anything else taken from grad q~ at a node, off
