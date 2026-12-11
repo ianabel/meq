@@ -380,7 +380,54 @@ namespace meq
 			double a[ 2 ], b[ 2 ], c[ 2 ];
 			int depth;
 			int extra = 0; // PROBE
+			/**
+			 * THE CORNERS' MOTION, where they follow the state (a strip's,
+			 * placed on the corners' linear interpolant of Psi, and every
+			 * part cut from one): d( corner i, coordinate r )/d( parameter
+			 * p ) at [ ( 2 i + r )*P + p ], the parameters the element's
+			 * dofs and then psi_ax and psi_bnd. Empty: the corners are
+			 * fixed in the element.
+			 */
+			std::vector<double> dCorner;
 		};
+
+		/// The cross product u x v of two plane vectors.
+		double cross( double ux, double uy, double vx, double vy )
+		{
+			return ux*vy - uy*vx;
+		}
+
+		/**
+		 * @a child's corners' motion from @a parent's, each child corner a
+		 * fixed affine combination of the parent's (a split's or a bisection's
+		 * midpoints): its barycentric coordinates in the parent carry the
+		 * parent corners' motion over.
+		 */
+		void inheritMotion( RulePart const &parent, RulePart &child, std::size_t params )
+		{
+			child.dCorner.clear();
+			if ( parent.dCorner.empty() )
+				return;
+			child.dCorner.assign( 6*params, 0.0 );
+			double const ux = parent.b[ 0 ] - parent.a[ 0 ], uy = parent.b[ 1 ] - parent.a[ 1 ];
+			double const vx = parent.c[ 0 ] - parent.a[ 0 ], vy = parent.c[ 1 ] - parent.a[ 1 ];
+			double const determinant = cross( ux, uy, vx, vy );
+			double const *corner[ 3 ] = { child.a, child.b, child.c };
+			for ( int i = 0; i < 3; ++i )
+			{
+				double const dx = corner[ i ][ 0 ] - parent.a[ 0 ], dy = corner[ i ][ 1 ] - parent.a[ 1 ];
+				double const xi = cross( dx, dy, vx, vy )/determinant, eta = cross( ux, uy, dx, dy )/determinant;
+				double const lambda[ 3 ] = { 1.0 - xi - eta, xi, eta };
+				for ( int r = 0; r < 2; ++r )
+					for ( std::size_t p = 0; p < params; ++p )
+					{
+						double d = 0.0;
+						for ( int k = 0; k < 3; ++k )
+							d += lambda[ k ]*parent.dCorner[ static_cast<std::size_t>( 2*k + r )*params + p ];
+						child.dCorner[ static_cast<std::size_t>( 2*i + r )*params + p ] = d;
+					}
+			}
+		}
 
 		/// The reference triangle's @a base mapped onto the triangle @a a,
 		/// @a b, @a c, appended to @a out.
@@ -407,10 +454,10 @@ namespace meq
 			double const ab[ 2 ] = { 0.5*( part.a[ 0 ] + part.b[ 0 ] ), 0.5*( part.a[ 1 ] + part.b[ 1 ] ) };
 			double const bc[ 2 ] = { 0.5*( part.b[ 0 ] + part.c[ 0 ] ), 0.5*( part.b[ 1 ] + part.c[ 1 ] ) };
 			double const ca[ 2 ] = { 0.5*( part.c[ 0 ] + part.a[ 0 ] ), 0.5*( part.c[ 1 ] + part.a[ 1 ] ) };
-			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, d, part.extra } );
-			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, d, part.extra } );
-			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, d, part.extra } );
-			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, d, part.extra } );
+			out.push_back( { { part.a[ 0 ], part.a[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, d, part.extra, {} } );
+			out.push_back( { { ab[ 0 ], ab[ 1 ] }, { part.b[ 0 ], part.b[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, d, part.extra, {} } );
+			out.push_back( { { ca[ 0 ], ca[ 1 ] }, { bc[ 0 ], bc[ 1 ] }, { part.c[ 0 ], part.c[ 1 ] }, d, part.extra, {} } );
+			out.push_back( { { bc[ 0 ], bc[ 1 ] }, { ca[ 0 ], ca[ 1 ] }, { ab[ 0 ], ab[ 1 ] }, d, part.extra, {} } );
 		}
 	}
 
@@ -705,6 +752,160 @@ namespace meq
 					for ( mfem::IntegrationPoint const &ip : rule )
 						add( ip.x, ip.y, ip.weight, piece );
 				};
+				/*
+				 * THE PARTS' OWN MOTION (RulePart::dCorner). A strip's corners
+				 * sit where the corners' linear interpolant of Psi crosses the
+				 * midpoints between knots, so they follow the state and the
+				 * labels, and so does every part cut from a strip: each of its
+				 * points moves with the corners at fixed part coordinates, its
+				 * weight with the part's area, and a cut part's lattice moves
+				 * with them too (addMotion()'s geometric lattice). The
+				 * parameters are the element's dofs, then psi_ax and psi_bnd.
+				 */
+				std::size_t const params = motion ? static_cast<std::size_t>( dof ) + 2 : 0;
+				thread_local mfem::DenseMatrix gradientShape;
+				// The total flux's gradient in the element's reference
+				// coordinates at ( x, y ), the conductor's included.
+				auto referenceGradient = [ & ]( double x, double y, double &gx, double &gy )
+				{
+					mfem::IntegrationPoint ip;
+					ip.Set2( x, y );
+					gradientShape.SetSize( dof, 2 );
+					el.CalcDShape( ip, gradientShape );
+					gx = gy = 0.0;
+					for ( int j = 0; j < dof; ++j )
+					{
+						gx += gradientShape( j, 0 )*elfun( j );
+						gy += gradientShape( j, 1 )*elfun( j );
+					}
+					if ( conductorFieldSet )
+					{
+						tr.SetIntPoint( &ip );
+						mfem::Vector at;
+						tr.Transform( ip, at );
+						mfem::DenseMatrix const &jacobian = tr.Jacobian();
+						double gR = 0.0, gZ = 0.0;
+						conductorFieldSet->gradPsi( at( 0 ), at( 1 ), gR, gZ );
+						gx += gR*jacobian( 0, 0 ) + gZ*jacobian( 1, 0 );
+						gy += gR*jacobian( 0, 1 ) + gZ*jacobian( 1, 1 );
+					}
+				};
+				// d( corner motion )/dp at part coordinates ( xi, eta ).
+				auto pointMotion = [ & ]( RulePart const &part, double xi, double eta, std::size_t p, int r )
+				{
+					double const da = part.dCorner[ static_cast<std::size_t>( r )*params + p ];
+					double const db = part.dCorner[ static_cast<std::size_t>( 2 + r )*params + p ];
+					double const dc = part.dCorner[ static_cast<std::size_t>( 4 + r )*params + p ];
+					return da + xi*( db - da ) + eta*( dc - da );
+				};
+				// The moments' rows and label parts from per-( moment, parameter )
+				// totals.
+				auto flushParameters = [ & ]( std::vector<std::size_t> const &touched,
+				                              std::vector<double> const &totals )
+				{
+					std::vector<LabelPart> &labelsHere = labelParts[ static_cast<std::size_t>( e ) ];
+					for ( std::size_t s = 0; s < touched.size(); ++s )
+					{
+						double const *const t = totals.data() + s*params;
+						mfem::real_t *const row = motion->rows[ touched[ s ] ];
+						for ( int j = 0; j < dof; ++j )
+							row[ motion->potentialStart + dofs[ j ] ] += static_cast<mfem::real_t>( t[ j ] );
+						labelsHere.push_back( { touched[ s ], t[ dof ], t[ dof + 1 ] } );
+					}
+				};
+				thread_local std::vector<long> geometrySlot;
+				thread_local std::vector<std::size_t> geometryTouched;
+				thread_local std::vector<double> geometryTotals, areaMotion, latticeMoved;
+				thread_local std::vector<MomentTerm> geometryTerms;
+				thread_local mfem::DenseMatrix pointShape;
+				// The points [ begin, end ) of @a part moved with its corners.
+				auto addGeometry = [ & ]( RulePart const &part, std::size_t begin, std::size_t end )
+				{
+					if ( !motion || part.dCorner.empty() || begin == end )
+						return;
+					if ( geometrySlot.size() != moments )
+						geometrySlot.assign( moments, -1 );
+					for ( std::size_t t : geometryTouched )
+						geometrySlot[ t ] = -1;
+					geometryTouched.clear();
+					geometryTotals.clear();
+					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
+					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
+					double const area = cross( ux, uy, vx, vy );
+					areaMotion.assign( params, 0.0 );
+					for ( std::size_t p = 0; p < params; ++p )
+					{
+						auto d = [ & ]( int corner, int r )
+						{
+							return part.dCorner[ static_cast<std::size_t>( 2*corner + r )*params + p ];
+						};
+						areaMotion[ p ] = cross( d( 1, 0 ) - d( 0, 0 ), d( 1, 1 ) - d( 0, 1 ), vx, vy )
+						                  + cross( ux, uy, d( 2, 0 ) - d( 0, 0 ), d( 2, 1 ) - d( 0, 1 ) );
+					}
+					bool const curved = tr.OrderW() > 0;
+					pointShape.SetSize( dof, 2 );
+					for ( std::size_t i = begin; i < end; ++i )
+					{
+						PlasmaPoint const &at = points[ i ];
+						motion->integrand( at.radius, at.z, at.psi, at.piece, geometryTerms );
+						if ( geometryTerms.empty() )
+							continue;
+						double const dx = at.xi - part.a[ 0 ], dy = at.eta - part.a[ 1 ];
+						double const xi = cross( dx, dy, vx, vy )/area, eta = cross( ux, uy, dx, dy )/area;
+						mfem::IntegrationPoint ip;
+						ip.Set2( at.xi, at.eta );
+						tr.SetIntPoint( &ip );
+						el.CalcDShape( ip, pointShape );
+						double psiX = 0.0, psiY = 0.0;
+						for ( int j = 0; j < dof; ++j )
+						{
+							psiX += pointShape( j, 0 )*elfun( j );
+							psiY += pointShape( j, 1 )*elfun( j );
+						}
+						mfem::DenseMatrix const &jacobian = tr.Jacobian();
+						if ( conductorFieldSet )
+						{
+							double gR = 0.0, gZ = 0.0;
+							conductorFieldSet->gradPsi( at.radius, at.z, gR, gZ );
+							psiX += gR*jacobian( 0, 0 ) + gZ*jacobian( 1, 0 );
+							psiY += gR*jacobian( 0, 1 ) + gZ*jacobian( 1, 1 );
+						}
+						double const determinant = tr.Weight();
+						double dDeterminant[ 2 ] = { 0.0, 0.0 };
+						if ( curved )
+						{
+							mfem::DenseMatrix const &hessian = tr.Hessian();
+							for ( int axis = 0; axis < 2; ++axis )
+							{
+								auto d = [ & ]( int r, int b ) { return hessian( r, axis + b ); };
+								dDeterminant[ axis ] = d( 0, 0 )*jacobian( 1, 1 ) + jacobian( 0, 0 )*d( 1, 1 )
+								                       - d( 0, 1 )*jacobian( 1, 0 ) - jacobian( 0, 1 )*d( 1, 0 );
+							}
+						}
+						for ( MomentTerm const &term : geometryTerms )
+						{
+							long &slot = geometrySlot[ term.moment ];
+							if ( slot < 0 )
+							{
+								slot = static_cast<long>( geometryTouched.size() );
+								geometryTouched.push_back( term.moment );
+								geometryTotals.resize( geometryTotals.size() + params, 0.0 );
+							}
+							double *const into = geometryTotals.data() + static_cast<std::size_t>( slot )*params;
+							// d( w I )/dX in the element's reference coordinates,
+							// and the weight's share of the part's area.
+							double const gX = at.weight/determinant*dDeterminant[ 0 ]*term.value
+							                  + at.weight*( term.dRadius*jacobian( 0, 0 ) + term.dPsi*psiX );
+							double const gY = at.weight/determinant*dDeterminant[ 1 ]*term.value
+							                  + at.weight*( term.dRadius*jacobian( 0, 1 ) + term.dPsi*psiY );
+							double const share = at.weight*term.value/area;
+							for ( std::size_t p = 0; p < params; ++p )
+								into[ p ] += gX*pointMotion( part, xi, eta, p, 0 ) + gY*pointMotion( part, xi, eta, p, 1 )
+								             + share*areaMotion[ p ];
+						}
+					}
+					flushParameters( geometryTouched, geometryTotals );
+				};
 				// THE CUT PART'S MOTION (above): each moment's share of the
 				// part's points, sum_q d( w I )/dc_k, then through B^-1 and the
 				// lattice's shape values to the element's dofs, and through
@@ -713,7 +914,8 @@ namespace meq
 				enum class Sides { Both, Inside, Outside };
 				auto addMotion = [ & ]( RulePart const &part, double knot, CutQuadrature<double> const &cutPoints,
 				                        std::vector<double> const &lattice, std::vector<double> const &inverse,
-				                        Sides only, ContentSystem::Piece piece, std::size_t firstAdded )
+				                        Sides only, ContentSystem::Piece piece, std::size_t firstAdded,
+				                        std::vector<double> const *geometricLattice )
 				{
 					// The parts' points were added in this order, inside then
 					// outside: their psi_c is read back, not evaluated again.
@@ -839,6 +1041,15 @@ namespace meq
 						}
 						// The lattice values are Psi_h less psi_knot, each.
 						labelsHere.push_back( { touched[ s ], -sum*knot, -sum*( 1.0 - knot ) } );
+						// The lattice carried by the part's own corners.
+						if ( geometricLattice )
+						{
+							latticeMoved.assign( params, 0.0 );
+							for ( std::size_t q = 0; q < count; ++q )
+								for ( std::size_t p = 0; p < params; ++p )
+									latticeMoved[ p ] += perValue[ q ]*( *geometricLattice )[ q*params + p ];
+							flushParameters( std::vector<std::size_t>{ touched[ s ] }, latticeMoved );
+						}
 					}
 				};
 				// The cut rule's on the level set Psi_h - knot, mapped: both
@@ -855,6 +1066,10 @@ namespace meq
 					values.resize( count );
 					coefficients.resize( count );
 					lattice.resize( motion ? count*dofCount : 0 );
+					bool const moving = motion && !part.dCorner.empty();
+					thread_local std::vector<double> geometricLattice;
+					thread_local mfem::DenseMatrix latticeShape;
+					geometricLattice.assign( moving ? count*params : 0, 0.0 );
 					double const psiKnot = labels.boundary + knot*labels.span();
 					for ( std::size_t q = 0; q < count; ++q )
 					{
@@ -873,6 +1088,21 @@ namespace meq
 						if ( motion )
 							for ( std::size_t j = 0; j < dofCount; ++j )
 								lattice[ q*dofCount + j ] = static_cast<double>( shape( static_cast<int>( j ) ) );
+						if ( moving )
+						{
+							// The level set's gradient there, carried by the corners.
+							latticeShape.SetSize( dof, 2 );
+							el.CalcDShape( ip, latticeShape );
+							double gx = 0.0, gy = 0.0;
+							for ( int j = 0; j < dof; ++j )
+							{
+								gx += latticeShape( j, 0 )*field( j );
+								gy += latticeShape( j, 1 )*field( j );
+							}
+							for ( std::size_t p = 0; p < params; ++p )
+								geometricLattice[ q*params + p ] = gx*pointMotion( part, x, y, p, 0 )
+								                                   + gy*pointMotion( part, x, y, p, 1 );
+						}
 					}
 					cut.bernsteinFromLattice( values.data(), coefficients.data() );
 					thread_local CutQuadrature<double> cutPoints;
@@ -885,23 +1115,24 @@ namespace meq
 						for ( auto const &p : cutPoints.outside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
 					if ( motion && cutPoints.motionCount > 0 )
-						addMotion( part, knot, cutPoints, lattice, inverse, only, piece, firstAdded );
+						addMotion( part, knot, cutPoints, lattice, inverse, only, piece, firstAdded,
+						           moving ? &geometricLattice : nullptr );
 				};
 				thread_local std::vector<RulePart> pending, children;
 				pending.clear();
 				if ( triangle )
-					pending.push_back( { { 0.0, 0.0 }, { 1.0, 0.0 }, { 0.0, 1.0 }, 0 } );
+					pending.push_back( { { 0.0, 0.0 }, { 1.0, 0.0 }, { 0.0, 1.0 }, 0, 0, {} } );
 				else
 				{
-					pending.push_back( { { 0.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 1.0 }, 0 } );
-					pending.push_back( { { 0.0, 0.0 }, { 1.0, 1.0 }, { 0.0, 1.0 }, 0 } );
+					pending.push_back( { { 0.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 1.0 }, 0, 0, {} } );
+					pending.push_back( { { 0.0, 0.0 }, { 1.0, 1.0 }, { 0.0, 1.0 }, 0, 0, {} } );
 				}
 				std::array<long, 6> *const stat = probeParts ? &partStats[ static_cast<std::size_t>( e ) ] : nullptr; // PROBE
 				if ( stat ) // PROBE
 					stat->fill( 0 );
 				while ( !pending.empty() )
 				{
-					RulePart const part = pending.back();
+					RulePart const part = std::move( pending.back() );
 					pending.pop_back();
 					std::size_t const before = points.size(); // PROBE
 					// The part's Psi range on its lattice.
@@ -948,6 +1179,7 @@ namespace meq
 							reference = -1;
 						else if ( crossing > 0 && firstKnot + crossing - 1 == lastKnot )
 							reference = lastKnot;
+						std::size_t const partBegin = points.size();
 						if ( reference >= 0 && reference < lastKnot )
 							addWhole( part, { static_cast<int>( reference ), -1, false } );
 						bool const insideIsAbove = labels.span() > 0.0;
@@ -958,6 +1190,7 @@ namespace meq
 							addCut( part, knots[ static_cast<std::size_t>( i ) ], sides,
 							        { -1, static_cast<int>( i ), !above } );
 						}
+						addGeometry( part, partBegin, points.size() );
 						continue;
 					}
 					if ( crossing > choice.knotsPerPart && part.depth < choice.strips && part.depth < deepest )
@@ -973,32 +1206,96 @@ namespace meq
 						double value[ 3 ];
 						for ( int i = 0; i < 3; ++i )
 							value[ i ] = labels.normalised( psiAt( corner[ i ][ 0 ], corner[ i ][ 1 ] ) );
+						/*
+						 * THE VERTICES' MOTION, with motion: each vertex's
+						 * ( dx, dy, dL ) in the parameters, 3 P long. A corner's
+						 * L moves with Psi_h there (its dofs, and its gradient
+						 * where the corner itself moves) and with the labels
+						 * through the normalisation; a clip point on an edge pq
+						 * at level l sits at t = ( l - L_p )/( L_q - L_p ), its L
+						 * the level, fixed.
+						 */
+						std::vector<double> cornerMotion[ 3 ];
+						if ( motion )
+						{
+							double const span = labels.span();
+							for ( int i = 0; i < 3; ++i )
+							{
+								std::vector<double> &d = cornerMotion[ i ];
+								d.assign( 3*params, 0.0 );
+								mfem::IntegrationPoint ip;
+								ip.Set2( corner[ i ][ 0 ], corner[ i ][ 1 ] );
+								el.CalcShape( ip, shape );
+								double gx = 0.0, gy = 0.0;
+								if ( !part.dCorner.empty() )
+									referenceGradient( corner[ i ][ 0 ], corner[ i ][ 1 ], gx, gy );
+								for ( std::size_t p = 0; p < params; ++p )
+								{
+									double dx = 0.0, dy = 0.0;
+									if ( !part.dCorner.empty() )
+									{
+										dx = part.dCorner[ static_cast<std::size_t>( 2*i )*params + p ];
+										dy = part.dCorner[ static_cast<std::size_t>( 2*i + 1 )*params + p ];
+									}
+									double dPsi = gx*dx + gy*dy;
+									if ( p < static_cast<std::size_t>( dof ) )
+										dPsi += shape( static_cast<int>( p ) );
+									double dL = dPsi/span;
+									if ( p == static_cast<std::size_t>( dof ) )
+										dL -= value[ i ]/span;
+									else if ( p == static_cast<std::size_t>( dof ) + 1 )
+										dL += ( value[ i ] - 1.0 )/span;
+									d[ p ] = dx;
+									d[ params + p ] = dy;
+									d[ 2*params + p ] = dL;
+								}
+							}
+						}
 						std::vector<double> cuts;
 						for ( long i = firstKnot; i + 1 < firstKnot + crossing; ++i )
 							cuts.push_back( 0.5*( knots[ static_cast<std::size_t>( i ) ] + knots[ static_cast<std::size_t>( i ) + 1 ] ) );
-						// The triangle clipped to lo < L < hi, as a polygon.
-						auto clip = [ & ]( double lo, double hi, std::vector<std::array<double, 3>> &poly )
+						// The triangle clipped to lo < L < hi, as a polygon, each
+						// vertex with its motion.
+						struct Vertex
+						{
+							double x, y, level;
+							std::vector<double> d;
+						};
+						auto clip = [ & ]( double lo, double hi, std::vector<Vertex> &poly )
 						{
 							poly.clear();
 							for ( int i = 0; i < 3; ++i )
-								poly.push_back( { corner[ i ][ 0 ], corner[ i ][ 1 ], value[ i ] } );
+								poly.push_back( { corner[ i ][ 0 ], corner[ i ][ 1 ], value[ i ], cornerMotion[ i ] } );
 							auto cutBy = [ & ]( double level, bool keepAbove )
 							{
-								std::vector<std::array<double, 3>> out;
+								std::vector<Vertex> out;
 								for ( std::size_t i = 0; i < poly.size(); ++i )
 								{
-									std::array<double, 3> const &p = poly[ i ], &q = poly[ ( i + 1 ) % poly.size() ];
-									bool const pin = keepAbove ? p[ 2 ] >= level : p[ 2 ] <= level;
-									bool const qin = keepAbove ? q[ 2 ] >= level : q[ 2 ] <= level;
+									Vertex const &p = poly[ i ], &q = poly[ ( i + 1 ) % poly.size() ];
+									bool const pin = keepAbove ? p.level >= level : p.level <= level;
+									bool const qin = keepAbove ? q.level >= level : q.level <= level;
 									if ( pin )
 										out.push_back( p );
 									if ( pin != qin )
 									{
-										double const t = ( level - p[ 2 ] )/( q[ 2 ] - p[ 2 ] );
-										out.push_back( { p[ 0 ] + t*( q[ 0 ] - p[ 0 ] ), p[ 1 ] + t*( q[ 1 ] - p[ 1 ] ), level } );
+										double const t = ( level - p.level )/( q.level - p.level );
+										Vertex v{ p.x + t*( q.x - p.x ), p.y + t*( q.y - p.y ), level, {} };
+										if ( motion )
+										{
+											v.d.assign( 3*params, 0.0 );
+											for ( std::size_t k = 0; k < params; ++k )
+											{
+												double const dt = ( -( 1.0 - t )*p.d[ 2*params + k ] - t*q.d[ 2*params + k ] )
+												                  /( q.level - p.level );
+												v.d[ k ] = ( 1.0 - t )*p.d[ k ] + t*q.d[ k ] + ( q.x - p.x )*dt;
+												v.d[ params + k ] = ( 1.0 - t )*p.d[ params + k ] + t*q.d[ params + k ]
+												                    + ( q.y - p.y )*dt;
+											}
+										}
+										out.push_back( std::move( v ) );
 									}
 								}
-								poly = out;
+								poly = std::move( out );
 							};
 							if ( std::isfinite( lo ) )
 								cutBy( lo, true );
@@ -1006,7 +1303,7 @@ namespace meq
 								cutBy( hi, false );
 						};
 						double const infinity = std::numeric_limits<double>::infinity();
-						std::vector<std::array<double, 3>> poly;
+						std::vector<Vertex> poly;
 						for ( std::size_t strip = 0; strip <= cuts.size(); ++strip )
 						{
 							clip( strip == 0 ? -infinity : cuts[ strip - 1 ], strip == cuts.size() ? infinity : cuts[ strip ],
@@ -1014,16 +1311,26 @@ namespace meq
 							for ( std::size_t i = 1; i + 1 < poly.size(); ++i )
 							{
 								RulePart child{};
-								child.a[ 0 ] = poly[ 0 ][ 0 ]; child.a[ 1 ] = poly[ 0 ][ 1 ];
-								child.b[ 0 ] = poly[ i ][ 0 ]; child.b[ 1 ] = poly[ i ][ 1 ];
-								child.c[ 0 ] = poly[ i + 1 ][ 0 ]; child.c[ 1 ] = poly[ i + 1 ][ 1 ];
+								Vertex const *vertex[ 3 ] = { &poly[ 0 ], &poly[ i ], &poly[ i + 1 ] };
+								child.a[ 0 ] = vertex[ 0 ]->x; child.a[ 1 ] = vertex[ 0 ]->y;
+								child.b[ 0 ] = vertex[ 1 ]->x; child.b[ 1 ] = vertex[ 1 ]->y;
+								child.c[ 0 ] = vertex[ 2 ]->x; child.c[ 1 ] = vertex[ 2 ]->y;
 								double const area = ( child.b[ 0 ] - child.a[ 0 ] )*( child.c[ 1 ] - child.a[ 1 ] )
 								                    - ( child.b[ 1 ] - child.a[ 1 ] )*( child.c[ 0 ] - child.a[ 0 ] );
 								if ( area == 0.0 )
 									continue;
 								child.depth = part.depth + 1;
 								child.extra = part.extra;
-								pending.push_back( child );
+								if ( motion )
+								{
+									child.dCorner.assign( 6*params, 0.0 );
+									for ( int k = 0; k < 3; ++k )
+										for ( int r = 0; r < 2; ++r )
+											for ( std::size_t pp = 0; pp < params; ++pp )
+												child.dCorner[ static_cast<std::size_t>( 2*k + r )*params + pp ] =
+													vertex[ k ]->d[ static_cast<std::size_t>( r )*params + pp ];
+								}
+								pending.push_back( std::move( child ) );
 							}
 						}
 					}
@@ -1059,13 +1366,17 @@ namespace meq
 						};
 						set( first, p, mid, o );
 						set( second, mid, q, o );
-						pending.push_back( first );
-						pending.push_back( second );
+						inheritMotion( part, first, params );
+						inheritMotion( part, second, params );
+						pending.push_back( std::move( first ) );
+						pending.push_back( std::move( second ) );
 					}
 					else if ( crossing > choice.knotsPerPart && part.depth < deepest )
 					{
 						children.clear();
 						split( part, children );
+						for ( RulePart &child : children )
+							inheritMotion( part, child, params );
 						pending.insert( pending.end(), children.begin(), children.end() );
 					}
 					else if ( crossing >= 1 && part.extra < choice.cutDepth ) // PROBE
@@ -1073,12 +1384,17 @@ namespace meq
 						children.clear();
 						split( part, children );
 						for ( RulePart &child : children )
+						{
 							child.extra = part.extra + 1;
+							inheritMotion( part, child, params );
+						}
 						pending.insert( pending.end(), children.begin(), children.end() );
 					}
 					else if ( crossing == 1 && choice.cut )
 					{
+						std::size_t const partBegin = points.size();
 						addCut( part, *first );
+						addGeometry( part, partBegin, points.size() );
 						if ( stat ) // PROBE
 						{
 							++( *stat )[ 2 ];
@@ -1087,7 +1403,9 @@ namespace meq
 					}
 					else
 					{
+						std::size_t const partBegin = points.size();
 						addWhole( part, {} );
+						addGeometry( part, partBegin, points.size() );
 						if ( stat ) // PROBE
 						{
 							++( *stat )[ 1 ];
@@ -1479,7 +1797,7 @@ namespace meq
 	 *
 	 *   C_k = dR/du_k        -w ( dF/dN l_k + dF/dN' l_k' )/R, a column (omega's alike)
 	 *   d mu/dx              w 2 pi R e^A ( ( q f_m )' + q f_m A_Psi )/span, R^2 more for nu,
-	 *                        and the cut parts' motion (momentPoints())
+	 *                        the cut parts' motion and the strip parts' own (momentPoints())
 	 *   d mu/du_k            w 2 pi R e^A q f_m dA/du_k
 	 *   d mu/d labels, R_0k  the same integrand through dPsi/dlabel, and dA/dW R_0k phi_k
 	 *

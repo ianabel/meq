@@ -10535,7 +10535,9 @@ namespace meq
 			/// until each part holds at most one of the fit's knots, a part
 			/// with none on the moments' base rule and a part with one on
 			/// meq::CutRule's on that knot's level set; with @a motion, the
-			/// cut parts' motion too. A part wholly off the band is dropped,
+			/// cut parts' motion too, and the parts' own where they follow
+			/// the state and the labels (a strip's corners, and every part
+			/// cut from a strip). A part wholly off the band is dropped,
 			/// or with @a wholeSupport off the support's range, so that the
 			/// points also tile the plasma the label extension puts past the
 			/// labels. Host only, threaded over elements.
