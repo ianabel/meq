@@ -5888,6 +5888,12 @@ namespace meq
 			 * enforced because a quadrilateral mesh has different rules, and
 			 * theLossIsTheRulesBlindnessAndNotItsResolution pins the boundary so
 			 * a change upstream fails loudly.
+			 *
+			 * The rule taken is at meq::sourceRuleOrder() of 2k + OrderW +
+			 * extraOrder: the least order at least that whose rule has no point
+			 * on an element's boundary, since the integrand's f/R is undefined
+			 * on the axis (order 16's triangle rule is the one replaced, by
+			 * 17's; MEASUREMENTS.md M-680).
 			 */
 			void setSourceQuadratureOrder( int extraOrder );
 

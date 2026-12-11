@@ -1,4 +1,5 @@
 #include "DeviceQuadrature.hpp"
+#include "SourceRule.hpp"
 
 namespace meq
 {
@@ -63,7 +64,7 @@ namespace meq
 		}
 
 		mfem::IntegrationRule const &rule =
-			mfem::IntRules.Get( geometry, wantedOrder );
+			mfem::IntRules.Get( geometry, sourceRuleOrder( geometry, wantedOrder ) );
 		int const quadPoints = rule.GetNPoints();
 		int const dofs = first->GetDof();
 		int const spaceDimension = mesh->SpaceDimension();

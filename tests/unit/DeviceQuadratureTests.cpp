@@ -29,6 +29,8 @@
 
 #include "convergence/RoundOffFloor.hpp"
 #include "meq/DeviceQuadrature.hpp"
+#include "meq/GradShafranov.hpp"
+#include "meq/SourceRule.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/RulePoint.hpp"
 #include "meq/Source.hpp"
@@ -143,7 +145,7 @@ BOOST_AUTO_TEST_CASE( theDeviceElementLoopReproducesTheHostQuadrature,
 
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get(
 			el.GetGeomType(),
-			2*el.GetOrder() + transformation.OrderW() + extraOrder );
+			meq::sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + transformation.OrderW() + extraOrder ) );
 
 		double elementSum = 0.0;
 		for ( int q = 0; q < rule.GetNPoints(); ++q )
@@ -288,7 +290,7 @@ BOOST_AUTO_TEST_CASE( theConductorShiftIsAddedAtTheRightQuadraturePoint,
 	mfem::IsoparametricTransformation tr0;
 	mesh.GetElementTransformation( 0, &tr0 );
 	mfem::IntegrationRule const &rule = mfem::IntRules.Get(
-		el0.GetGeomType(), 2*el0.GetOrder() + tr0.OrderW() + extraOrder );
+		el0.GetGeomType(), meq::sourceRuleOrder( el0.GetGeomType(), 2*el0.GetOrder() + tr0.OrderW() + extraOrder ) );
 	int const nq = rule.GetNPoints();
 
 	// A shift that VARIES with the point, so an index error cannot cancel.
@@ -458,4 +460,77 @@ BOOST_AUTO_TEST_CASE( onlyARulesOwnPointsAreFoundInIt )
 
 	mfem::IntegrationRule const empty;
 	BOOST_TEST( meq::indexInRule( empty, rule.IntPoint( 0 ) ) == -1 );
+}
+
+/*
+ * THE SOURCE RULE HAS NO POINT ON AN ELEMENT'S BOUNDARY, SO NONE ON THE AXIS.
+ *
+ * The source integrand is f/R, and an element with an edge on R = 0 has f/R
+ * undefined there (0/0 where f vanishes on the axis). MFEM's triangle rule of
+ * order 16 has three points at the edges' midpoints, so at 2k + extra = 16 --
+ * k = 2 at QuadratureExtraOrder 12, k = 6 at the default 4 -- that rule
+ * would make a mirror's residual NaN and its bordered Newton refuse the first
+ * step (MEASUREMENTS.md M-680). meq::sourceRuleOrder() takes the least order at
+ * least the one asked whose rule is strictly interior; every source-rule site
+ * goes through it. Asserted on the property, every order MFEM tabulates on
+ * both 2D geometries, and on the assembled element vector of an axis-touching
+ * mesh at every QuadratureExtraOrder the driver accepts at k = 2.
+ */
+BOOST_AUTO_TEST_CASE( theSourceRuleHasNoPointOnTheAxis )
+{
+	for ( mfem::Geometry::Type const geometry : { mfem::Geometry::TRIANGLE, mfem::Geometry::SQUARE } )
+		for ( int order = 0; order <= 25; ++order )
+		{
+			int const taken = meq::sourceRuleOrder( geometry, order );
+			mfem::IntegrationRule const &rule = mfem::IntRules.Get( geometry, taken );
+			BOOST_TEST( taken >= order );
+			BOOST_TEST( rule.GetOrder() >= order, "geometry " << geometry << ", order " << order );
+			BOOST_TEST( meq::ruleIsStrictlyInterior( geometry, rule ),
+			            "geometry " << geometry << ", order " << order << " -> " << taken );
+			if ( meq::ruleIsStrictlyInterior( geometry, mfem::IntRules.Get( geometry, order ) ) )
+				BOOST_TEST( taken == order, "an interior rule of order " << order << " was replaced" );
+		}
+
+	// The unit square from the axis, R in [ 0, 1 ]: its left edge is ON R = 0.
+	mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D( 6, 5, mfem::Element::TRIANGLE, false, 1.0, 1.0 );
+	mesh.Transform( []( mfem::Vector const &in, mfem::Vector &out )
+	{
+		out.SetSize( in.Size() );
+		out( 0 ) = in( 0 );
+		out( 1 ) = in( 1 ) - 0.5;
+	} );
+	int const degree = 2;
+	mfem::L2_FECollection collection( degree, mesh.Dimension() );
+	mfem::FiniteElementSpace space( &mesh, &collection );
+
+	double const psiAxis = 0.4;
+	meq::NormalisedMHDSource source( rampProfile(), rampProfile(), psiAxis );
+	source.setNormalisation( psiAxis, 0.05 );
+	mfem::GridFunction potential( &space );
+	mfem::FunctionCoefficient field( []( mfem::Vector const &x )
+	{
+		return 0.15 + 0.10*std::sin( 2.0*x( 0 ) )*std::cos( 1.5*x( 1 ) );
+	} );
+	potential.ProjectCoefficient( field );
+
+	for ( int extra = 0; 2*degree + extra <= 25; ++extra )
+	{
+		meq::SourceIntegrator integrator( source, extra );
+		int notFinite = 0;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( e, &tr );
+			mfem::Array<int> dofs;
+			space.GetElementDofs( e, dofs );
+			mfem::Vector elfun, elvect;
+			potential.GetSubVector( dofs, elfun );
+			integrator.AssembleElementVector( *space.GetFE( e ), tr, elfun, elvect );
+			for ( int i = 0; i < elvect.Size(); ++i )
+				notFinite += !std::isfinite( elvect( i ) );
+		}
+		BOOST_TEST( notFinite == 0, "k = " << degree << ", QuadratureExtraOrder " << extra << " (rule order "
+		                            << 2*degree + extra << "): " << notFinite
+		                            << " entries of the source's element vectors are not finite" );
+	}
 }

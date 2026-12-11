@@ -1059,9 +1059,13 @@ says what it changes.
    * - ``QuadratureExtraOrder``
      - 4
      - Where the extension acts the source is integrated on the fixed rule,
-       of order :math:`2k` plus this. Not derived: measure it on your case.
-       :math:`2k` plus it is at most 25, the highest order of MFEM's
-       triangle rules that are exact with positive weights.
+       of order :math:`2k` plus this. Measured, the rule's error across the
+       extension's kinks falls with the element size and not steadily with
+       this order, so the default is the cheapest order measured and the
+       accuracy near the extension's zeros is a matter of resolution there;
+       measure it on your case. :math:`2k` plus it is at most 25, the
+       highest order of MFEM's triangle rules that are exact with positive
+       weights.
    * - ``MinimumWidth``
      - none (off)
      - Opt-in, with no default. Given, a density falling past a label more

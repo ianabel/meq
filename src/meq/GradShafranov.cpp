@@ -6,6 +6,7 @@
 // includes this header, so the dependency goes one way and only through
 // the .cpp.
 #include "Accuracy.hpp"
+#include "SourceRule.hpp"
 #include "CriticalPoints.hpp"
 #include "Crossings.hpp"
 #include "AxisSearch.hpp"
@@ -4347,7 +4348,7 @@ namespace
 		if ( mfem::IntegrationRule const *const given = GetIntRule() )
 			return *given;
 
-		int const quadratureOrder = 2*el.GetOrder() + tr.OrderW() + extraOrder;
+		int const quadratureOrder = sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() + extraOrder );
 		return mfem::IntRules.Get( el.GetGeomType(), quadratureOrder );
 	}
 
@@ -12547,7 +12548,7 @@ namespace
 
 				if ( uniform )
 					sourceTerm->SetIntRule(
-						&mfem::IntRules.Get( geometry, uniformOrder ) );
+						&mfem::IntRules.Get( geometry, sourceRuleOrder( geometry, uniformOrder ) ) );
 			}
 
 			// Borrowed for conductorPsiAtQuadrature(), which is the five
@@ -15875,7 +15876,7 @@ namespace
 		                                         int extra )
 		{
 			return mfem::IntRules.Get( el.GetGeomType(),
-			                           2*el.GetOrder() + tr.OrderW() + extra );
+			                           sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() + extra ) );
 		}
 
 		/**
@@ -18593,8 +18594,8 @@ namespace
 
 				// SourceIntegrator's rule, for assembleNormalisationColumn()'s
 				// reason: the column of the ASSEMBLED residual.
-				int const quadratureOrder = 2*el.GetOrder() + tr.OrderW()
-				                            + sourceQuadratureExtra;
+				int const quadratureOrder = sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW()
+				                                                               + sourceQuadratureExtra );
 				mfem::IntegrationRule const &ir =
 					mfem::IntRules.Get( el.GetGeomType(), quadratureOrder );
 
@@ -21492,8 +21493,8 @@ namespace
 				// column is the derivative of the assembled residual, not of the
 				// continuous one, so a different rule would be the derivative of a
 				// different function. See SourceIntegrator::rule().
-				int const quadratureOrder = 2*el.GetOrder() + tr.OrderW()
-				                            + sourceQuadratureExtra;
+				int const quadratureOrder = sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW()
+				                                                               + sourceQuadratureExtra );
 				mfem::IntegrationRule const &ir =
 					mfem::IntRules.Get( el.GetGeomType(), quadratureOrder );
 
