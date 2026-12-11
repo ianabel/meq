@@ -22,6 +22,9 @@
  * table state, under the host's following tau (theta = 10, the file setting
  * no Tau).
  *
+ * theBandsAmplifierAcrossWarmStarts measures the session contract's kappa for
+ * the band at its counts; run by name, it asserts nothing (M-674).
+ *
  * WHAT THIS DOES NOT COVER: the transpose
  * (deferred, section 4.4); single precision.
  *
@@ -811,4 +814,99 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 				BOOST_TEST( worst <= contract::noiseBound( contract::bandAmplification ) );
 		}
 	}
+}
+
+/*
+ * THE BAND'S AMPLIFIER kappa, BY THE SESSION CONTRACT'S PROCEDURE
+ * (SessionContract.hpp): the same tables solved from several warm starts,
+ * each answer's served slots and its tangent along the contents' direction
+ * read, and each slot's largest gap between two takes, relative to the
+ * slot's largest entry, over the trace's own gap. Run by name; it asserts
+ * nothing and prints the value slots and the x-derivative slots apart
+ * (MEASUREMENTS.md M-674).
+ */
+BOOST_AUTO_TEST_CASE( theBandsAmplifierAcrossWarmStarts, *boost::unit_test::disabled() )
+{
+	namespace contract = meq::test::session;
+	std::unique_ptr<meq::Run> const run = solvedMirror( gf1Options( 3 ) );
+	Inputs const base = inputsOf( *run->snapshot() );
+	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+	BOOST_TEST_REQUIRE( there->mirror );
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+	Kind const &kind = directions.front();
+	struct Take
+	{
+		std::vector<double> trace;
+		std::vector<std::vector<double>> served, tangent;
+	};
+	std::vector<Take> takes;
+	for ( double const e : { 1.0e-3, -1.0e-3, 2.0e-3, -2.0e-3 } )
+	{
+		BOOST_TEST_REQUIRE( run->resolve( kind.moved( base, e ).session(), there ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const near = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), near ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const back = run->snapshot();
+		BOOST_TEST_REQUIRE( back->mirror );
+		Take take;
+		take.trace.assign( back->state.begin() + static_cast<std::ptrdiff_t>( back->potentialEnd ), back->state.end() );
+		take.served = servedSlots( *back );
+		take.tangent = responseSlots( run->applyResponse( { kind.direction } ).front() );
+		takes.push_back( std::move( take ) );
+	}
+	auto gap = []( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		double scale = 0.0, apart = 0.0;
+		for ( std::size_t j = 0; j < a.size(); ++j )
+		{
+			scale = std::max( scale, std::abs( a[ j ] ) );
+			apart = std::max( apart, std::abs( a[ j ] - b[ j ] ) );
+		}
+		return scale > 0.0 ? apart/scale : 0.0;
+	};
+	double trace = 0.0;
+	std::vector<double> served( slotCount, 0.0 ), tangent( slotCount, 0.0 );
+	for ( std::size_t i = 0; i < takes.size(); ++i )
+		for ( std::size_t j = i + 1; j < takes.size(); ++j )
+		{
+			trace = std::max( trace, gap( takes[ i ].trace, takes[ j ].trace ) );
+			for ( std::size_t k = 0; k < slotCount; ++k )
+			{
+				served[ k ] = std::max( served[ k ], gap( takes[ i ].served[ k ], takes[ j ].served[ k ] ) );
+				tangent[ k ] = std::max( tangent[ k ], gap( takes[ i ].tangent[ k ], takes[ j ].tangent[ k ] ) );
+			}
+		}
+	double const u = contract::unitRoundoff();
+	BOOST_TEST_MESSAGE( "the trace's gap over " << takes.size() << " warm starts: " << trace << " ("
+	                    << trace/u << " u; the contract's C is " << contract::noiseConstant << ")" );
+	double value[ 2 ] = { 0.0, 0.0 }, derivative[ 2 ] = { 0.0, 0.0 };
+	std::size_t valueSlot[ 2 ] = { 0, 0 }, derivativeSlot[ 2 ] = { 0, 0 };
+	for ( std::size_t k = 0; k < slotCount; ++k )
+	{
+		bool const isDerivative = std::string( slotName[ k ] ).find( "/dx" ) != std::string::npos;
+		BOOST_TEST_MESSAGE( "slot " << k << " (" << slotName[ k ] << ( isDerivative ? ", x-derivative" : ", value" )
+		                    << "): served " << served[ k ] << " (kappa " << served[ k ]/trace << "), tangent "
+		                    << tangent[ k ] << " (kappa " << tangent[ k ]/trace << ")" );
+		for ( int which = 0; which < 2; ++which )
+		{
+			double const g = which == 0 ? served[ k ] : tangent[ k ];
+			if ( isDerivative && g > derivative[ which ] )
+			{
+				derivative[ which ] = g;
+				derivativeSlot[ which ] = k;
+			}
+			if ( !isDerivative && g > value[ which ] )
+			{
+				value[ which ] = g;
+				valueSlot[ which ] = k;
+			}
+		}
+	}
+	for ( int which = 0; which < 2; ++which )
+		BOOST_TEST_MESSAGE( ( which == 0 ? "served" : "tangent" ) << ": the value slots' largest gap " << value[ which ]
+		                    << " (" << slotName[ valueSlot[ which ] ] << "), kappa " << value[ which ]/trace
+		                    << ", C kappa u with the trace's gap at C u: " << value[ which ]/( contract::noiseConstant*u )
+		                    << " as kappa; the x-derivative slots' " << derivative[ which ] << " ("
+		                    << slotName[ derivativeSlot[ which ] ] << "), kappa " << derivative[ which ]/trace << ", "
+		                    << derivative[ which ]/( contract::noiseConstant*u ) << " as kappa" );
 }
