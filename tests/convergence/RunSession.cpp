@@ -1235,7 +1235,9 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
  * fewer of the band's Newton steps at the first state, where the ladder's
  * last rung at the same state is the start, and in no more after a resolve,
  * where Newton from either start ends on the step that meets the band's
- * step tolerance (3 against 3 on this fixture, Omega 1% up).
+ * step tolerance (3 against 3 on this fixture, Omega 1% up). The default
+ * path's start from the last band, Newton-Krylov on its kept LU, is
+ * covered by M-668's warm-Solve timings and not by this test.
  */
 BOOST_AUTO_TEST_CASE( aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps )
 {
