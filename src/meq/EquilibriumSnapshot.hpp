@@ -259,7 +259,9 @@ namespace meq
 		/// restart's open field lines are this snapshot's to the bit whatever
 		/// the run solved in between. Its nodes and lines only, not its LU
 		/// (the band's unknowns squared): a tangent asked after the restart
-		/// refactorises at the answer. Null off a box.
+		/// refactorises at the answer. Nor its problem, whose callbacks read
+		/// the solver and source it was solved on, which the session frees:
+		/// the restart poses it again on its own. Null off a box.
 		std::shared_ptr<void const> band;
 	};
 }

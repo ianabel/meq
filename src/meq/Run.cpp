@@ -1338,9 +1338,13 @@ struct meq::Run::Impl
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
 	/// A copy of @a band without its LU, which a tangent refactorises at
-	/// the answer on demand (meq::refactorInverseBand()): what a snapshot
-	/// holds, since the LU is the band's unknowns squared (2.3 GB at 65 by
-	/// 65) and a session may hold several snapshots. Null for null.
+	/// the answer on demand (meq::refactorInverseBand()), and without its
+	/// problem: what a snapshot holds. The LU is the band's unknowns
+	/// squared (2.3 GB at 65 by 65) and a session may hold several
+	/// snapshots; the problem's callbacks read the solver and the source
+	/// the band was solved on (bandProblem()), which the session reuses or
+	/// frees once another state is solved, and a snapshot outlives them.
+	/// Null for null.
 	static std::shared_ptr<meq::Run::InverseBandResult const>
 	bandWithoutFactors( std::shared_ptr<meq::Run::InverseBandResult const> const &band )
 	{
@@ -1350,8 +1354,17 @@ struct meq::Run::Impl
 		out->solution.lastFactors.reset();
 		out->solution.lastRowScales.clear();
 		out->solution.factorsAtAnswer = false;
+		out->problem.reset();
 		return out;
 	}
+	/// @a band, solved on another solver at this state's bits, installed as
+	/// this state's: a copy whose problem is posed again on this run's
+	/// solver and source (bandProblem() at the band's own edge, ends and
+	/// rays' bracket), so that a tangent or a refactorisation reads the
+	/// state's own field and source and not the solver it was solved on,
+	/// which the session reuses or frees. Its LU, if it kept one, is shared.
+	std::shared_ptr<meq::Run::InverseBandResult const>
+	bandOnThisSolver( std::shared_ptr<meq::Run::InverseBandResult const> const &band );
 	/// The last band any state solved, kept across resolves as a start
 	/// ([output] MirrorBandWarmStart): never served, only started from.
 	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
@@ -2321,7 +2334,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		                  && before.midplaneGaugeCrossings() == solver->midplaneGaugeCrossings()
 		                  && before.exteriorCoefficients() == solver->exteriorCoefficients();
 		if ( same )
-			solvedBand = transaction.saved.solvedBand;
+			solvedBand = bandOnThisSolver( transaction.saved.solvedBand );
 	}
 	// THE EXACT RESTART FROM A SNAPSHOT keeps that snapshot's band, by the
 	// same test against the snapshot's own state: what was solved between
@@ -2342,8 +2355,8 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 			// And the next band starts from it, as it would have had this
 			// state never been left.
 			// A copy, so that a tangent's refactorisation lands in this
-			// run's band and not in the snapshot's.
-			solvedBand = bandWithoutFactors(
+			// run's band and not in the snapshot's, posed on this solver.
+			solvedBand = bandOnThisSolver(
 				std::static_pointer_cast<meq::Run::InverseBandResult const>( start->band ) );
 			lastBand = solvedBand;
 		}
@@ -10813,6 +10826,19 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 	if ( rays.radiusLow == 0.0 )
 		rays.radiusLow = 1.0e-3*rays.radiusHigh;
 	return problem;
+}
+
+std::shared_ptr<meq::Run::InverseBandResult const>
+meq::Run::Impl::bandOnThisSolver( std::shared_ptr<meq::Run::InverseBandResult const> const &band )
+{
+	if ( !band )
+		return nullptr;
+	auto out = std::make_shared<meq::Run::InverseBandResult>( *band );
+	meq::BandEnds ends = out->ends;
+	meq::BandWarmStartOptions rays = out->rays;
+	out->problem = std::make_shared<meq::InverseBandProblem const>(
+		bandProblem( out->bandEdge, out->ends.smooth, ends, rays ) );
+	return out;
 }
 
 meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRequest const &request )
