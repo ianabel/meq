@@ -38,5 +38,5 @@ PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of 
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
 DriverAcceptance        # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung; theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
 MirrorTableResponse     # the table response against its difference: worst 3.9e-04 (cut rule) and 4.2e-04 (fixed rule) against 5e-7
-ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge; theStepsPiecesMeetTheirLadders (and the extension's two arms): the strip rule's parts move with the state and the labels, and the step's derivative does not move them (TODO, The strip rule's geometry is not differentiated)
+ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
 RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08
