@@ -41,6 +41,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -781,6 +782,8 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
 			BOOST_TEST_REQUIRE( again.size() == tangent.size() );
 			double worst = 0.0;
+			std::size_t worstSlot = 0;
+			std::ostringstream bySlot;
 			for ( std::size_t k = 0; k < tangent.size(); ++k )
 			{
 				BOOST_TEST_REQUIRE( again[ k ].size() == tangent[ k ].size() );
@@ -791,11 +794,19 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 					difference = std::max( difference, std::abs( again[ k ][ j ] - tangent[ k ][ j ] ) );
 				}
 				if ( scale > 0.0 )
-					worst = std::max( worst, difference/scale );
+				{
+					bySlot << " " << k << ":" << difference/scale;
+					if ( difference/scale > worst )
+					{
+						worst = difference/scale;
+						worstSlot = k;
+					}
+				}
 				if ( reproducibleMode )
 					BOOST_TEST( again[ k ] == tangent[ k ], boost::test_tools::per_element() );
 			}
-			BOOST_TEST_MESSAGE( "the restart's tangent against the first: " << worst << " relative" );
+			BOOST_TEST_MESSAGE( "the restart's tangent against the first: " << worst << " relative, slot "
+			                    << worstSlot << " (responseSlots()' order); by slot" << bySlot.str() );
 			if ( !reproducibleMode )
 				BOOST_TEST( worst <= contract::noiseBound( contract::bandAmplification ) );
 		}
