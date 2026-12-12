@@ -1652,8 +1652,9 @@ namespace meq
 	// 1e-14 or better.
 	enum class TraceSolverType
 	{
-		// SuiteSparse UMFPACK, METIS ordering. The default, and the only one
-		// present in every build -- every rate in the suite was measured with it.
+		// SuiteSparse UMFPACK, METIS ordering. The only one present in every
+		// build, and what an unnamed TraceSolver falls back to where PARDISO
+		// is absent. PARDISO is the default where the build has it.
 		UMFPack,
 		// oneMKL PARDISO. Faster than UMFPack even single-threaded, and it takes
 		// MKL threads where UMFPack cannot. Needs MFEM_USE_MKL_PARDISO.

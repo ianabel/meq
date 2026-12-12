@@ -129,8 +129,9 @@ that wants the bit-exact host loops names `"serial"`), threaded assembly refused
 above one thread, `TraceSolver = "cudss"` refused without a Device. **Every
 anisotropy (`setAnisotropy()`) is refused under a Device**, having no device
 route (→ **[M-470](MEASUREMENTS.md#m-470)**, `DEVICE-PLAN.md` §10).
-**Single precision** builds and runs at parity with double, qualified per
-problem. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
+**Single precision is deferred** (the user, 2026-12-08): MEQ supports double
+on the CPU and double on a device; single returns around v1.1, under the
+5e-7 parity rule. `CLAUDE_DEVICE.md` is the record. **This machine's GPU is for
 correctness, not timing** — consumer FP64 is 1/32 to 1/64 of FP32.
 
 **Anything that only works in serial is a bug; design multi-threading in from
