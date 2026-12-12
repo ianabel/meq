@@ -80,7 +80,7 @@ seeks :math:`(q_h, \psi_h, \hat\psi_h)` satisfying
    \langle \hat{q}_h\cdot n, \mu \rangle_{\partial\Th \setminus \Gamma_h} &= 0 \\
    \hat\psi_h &= \varphi_h \ \text{ on } \Gamma_h
 
-for all test functions, with the **numerical flux**
+for all test functions :math:`(v, w, \mu)`, with the **numerical flux**
 
 .. math::
 
@@ -133,8 +133,7 @@ gives :math:`k+1` convergence in both :math:`\psi` and :math:`q`.
    *integral*, computed by quadrature against both bases. This was measured
    both ways and the answers agree to the last place.
 
-   It is kept for alignment with the MFEM miniapp MEQ was ported from. **What
-   it costs** is that a degree of freedom is a point value *on* the element
+   **What it costs** is that a degree of freedom is a point value *on* the element
    boundary, where a discontinuous field is ambiguous — so reading
    :math:`W_h` by nodal interpolation at another mesh's node points is not
    well defined. :cpp:class:`meq::FieldTransfer` projects rather than
