@@ -2437,17 +2437,20 @@ namespace meq
 			 * meq::CutPlasmaEdge), or on the fixed rule with the pointwise gate.
 			 * A DISCRETISATION CHOICE, NOT A SOLVER KNOB: both are discretisations
 			 * of one equilibrium, 1.5e-07 of psi_inner apart on geq's mirror
-			 * (M-476). True by default beside a box support (CE-8), false
-			 * everywhere else; true beside a one-sided support waits for the
-			 * driver with no sweeps (CE-5), and is refused until then.
+			 * (M-476). True by default wherever the plasma has an edge the rule
+			 * cuts: a box support (CE-8), and a normalised source confined to the
+			 * plasma on a one-sided support, which the driver solves with no
+			 * sweeps and no freeze (CE-5). False elsewhere, where there is no
+			 * edge to cut, and refused there.
 			 */
-			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			bool const cutEdge = box || ( sourceOptions.confinesToPlasma() && sourceOptions.isNormalised() );
+			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", cutEdge );
 			discretisationOptions.cutRuleGiven = discretisation.has( "CutRule" );
-			if ( discretisationOptions.cutRule && !box )
-				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
-				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
-				                     "one-sided one: that is EDGE-NEWTON-PLAN.md CE-5, the driver with no sweeps. "
-				                     "Remove the key" );
+			if ( discretisationOptions.cutRule && !cutEdge )
+				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, and this source has no "
+				                     "edge to cut: it applies to a normalised source ([source] Normalised = true) "
+				                     "confined to the plasma ([source] ConfineToPlasma = true, or SupportShape = "
+				                     "\"box\"). Remove the key" );
 			/*
 			 * `LabelReading` -- WHERE A LABEL AT A POINT IS READ FROM: psi_h
 			 * there ("potential", the default) or psi* there ("post-processed",

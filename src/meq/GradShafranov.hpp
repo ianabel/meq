@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 #include <string>
+#include <stdexcept>
 
 #include "mfem.hpp"
 
@@ -966,6 +967,52 @@ namespace meq
 			double tolerance;
 			bool picard = true;
 			bool atTolerance = false;
+	};
+
+	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 2.5's SAFEGUARD AGAINST CYCLING, on the
+	 * bordered loop's decisions: the plasma component (XP-1's fill, re-made at
+	 * every residual) and the limiter contact's argmax
+	 * (LimiterConstraint::LocatedContact). Each accepted iterate records a
+	 * signature of them. Where a signature recurs within @a window accepted
+	 * steps, a different one between, and the merit has not fallen by
+	 * @a meritFactor since its last appearance, the recurring decisions are
+	 * HELD -- not re-made at the trials -- until the merit falls by
+	 * @a meritFactor from where the hold began: Newton on one smooth branch.
+	 * A run that meets its tolerance on a held decision re-makes it live; if
+	 * the live decision differs the hold is released and the loop continues,
+	 * and past @a releaseCap releases the solve throws
+	 * meq::DecisionCycleError, naming the decision. It never reports a held
+	 * branch the live iterate does not take.
+	 */
+	struct DecisionSafeguard
+	{
+		/// false: every decision re-made at every residual, no hold.
+		bool enabled = true;
+		/// rho in ( 0, 1 ): the merit's fall that clears a recurrence.
+		double meritFactor = 0.5;
+		/// How many accepted steps back a recurrence is looked for, >= 2.
+		int window = 2;
+		/// Releases at convergence before the solve stops, >= 0.
+		int releaseCap = 8;
+	};
+
+	/// A bordered solve whose held decision kept differing from the live one
+	/// at convergence: DecisionSafeguard::releaseCap releases.
+	class DecisionCycleError : public std::runtime_error
+	{
+		public:
+			DecisionCycleError( std::string const &decision, std::string const &what )
+				: std::runtime_error( what ), decisionValue( decision )
+			{
+			}
+			/// "the plasma component" or "the limiter contact".
+			std::string const &decision() const
+			{
+				return decisionValue;
+			}
+		private:
+			std::string decisionValue;
 	};
 
 	/**
@@ -5798,6 +5845,19 @@ namespace meq
 			/// setStallLimit().
 			int stallLimit() const;
 
+			/// The bordered loop's safeguard against cycling decisions
+			/// (meq::DecisionSafeguard, EDGE-NEWTON-PLAN.md section 2.5).
+			/// @throws std::invalid_argument for a factor outside ( 0, 1 ), a
+			///         window below 2 or a negative cap.
+			void setDecisionSafeguard( DecisionSafeguard const &settings );
+			DecisionSafeguard const &decisionSafeguard() const;
+			/// The last bordered solve's decision flips (accepted iterates whose
+			/// decisions' signature differs from the one before), holds and
+			/// releases at convergence.
+			int decisionFlips() const;
+			int decisionHolds() const;
+			int decisionReleases() const;
+
 			/**
 			 * THE LONGEST RUN OF CRAWLS IN THE LAST BORDERED solve(), whether
 			 * or not setStallLimit() acted on it. Zero on every other path.
@@ -8447,6 +8507,42 @@ namespace meq
 			/// newtonResiduals().
 			void solve();
 
+			/**
+			 * A COLD DIVERTED SOLVE ON THE CUT RULE CHOOSES ITS BRANCH FIRST
+			 * (EDGE-NEWTON-PLAN.md sections 1.6 and 9; TODO, SECOND). The
+			 * diverted machine has three discrete equilibria at j >= 1 within
+			 * 3 cm of one another, and which one a cold solve reaches is the
+			 * off-root residual's question (M-449). Under the X-point's patch
+			 * cut from the located X-point the cold path from psi_bnd = 0 ends
+			 * at the relocation cap, because off the root the patch puts a
+			 * saddle at psi_bnd at an x_X that is not the iterate's (M-455);
+			 * the X-point element alone on its own psi_h reaches freegs4e's
+			 * branch, and every root stands under the patch warm from it
+			 * (M-682). So, with the cut rule, XP-3 and a patch configured
+			 * (CutPlasmaEdge::xPointPatchRings > 0 or xPointAnchor), this runs
+			 * two bordered Newtons, each one loop with no freeze:
+			 *
+			 *   the branch   the X-point element alone, cut on its own psi_h
+			 *                (xPointPatchRings = 0, xPointAnchor and
+			 *                xPointLocatedHessian off), from the state set;
+			 *   the answer   the configured patch, warm from the branch's
+			 *                state, X-point, psi_bnd and scale.
+			 *
+			 * The answer is the configured discretisation's; the branch stage
+			 * chooses only where it starts. Anything else is solve(). A finer
+			 * mesh is reached from a coarser one's answer, warm, and not by
+			 * this (the driver's level ladder): the branch is chosen once, on
+			 * the coarsest mesh. A stage that throws leaves the configured
+			 * settings in force and rethrows, naming the stage.
+			 */
+			void solveChoosingBranch();
+
+			/// Whether the last solveChoosingBranch() ran its branch stage, and
+			/// that stage's Newton steps and longest crawl.
+			bool branchStageRan() const;
+			int branchStageSteps() const;
+			int branchStageCrawl() const;
+
 			/// **PHASE D OF `DEVICE-PLAN.md` SECTION 3.3: THE ANSWER RETURNS,
 			/// ONCE.** Brings `solution` and its three aliases to the host
 			/// through counted funnels, so that everything after it -- the
@@ -10333,6 +10429,18 @@ namespace meq
 			/// The X-point element's split, set by the bordered loop at each
 			/// X-point it locates; borrowed by the source integrator.
 			XPointSplit xPointSplitValue;
+
+			/// The safeguard and what the last bordered solve counted.
+			DecisionSafeguard decisionSafeguardValue;
+			bool decisionsHeldValue = false;
+			int decisionFlipsValue = 0;
+			int decisionHoldsValue = 0;
+			int decisionReleasesValue = 0;
+
+			/// solveChoosingBranch()'s branch stage, as it last ran.
+			bool branchStageRanValue = false;
+			int branchStageStepsValue = 0;
+			int branchStageCrawlValue = 0;
 
 			/// CutPlasmaEdge::xPointLevels, or its derived default, on
 			/// @a element.

@@ -1506,6 +1506,13 @@ struct meq::Run::Impl
 	int answerCrawl = 0;
 	// The answer's solve's linear tail: GradShafranovSolver::linearTail().
 	meq::LinearTail answerLinearTail;
+	// The cold diverted solve's branch stage (solveChoosingBranch()): its
+	// Newton steps, zero where it did not run.
+	int branchSteps = 0;
+	// Whether the first cycle's solver starts AT an answer -- a restart's
+	// whole iterate, or a session's warm snapshot -- and so has its branch
+	// already. Set by makeSolver().
+	bool startedWarm = false;
 	bool firstFreezeTaken = false;
 	double firstFreezeAxis = 0.0;
 	double firstFreezeBoundary = 0.0;
@@ -1586,6 +1593,7 @@ namespace
 		decltype( Impl::history ) history;
 		int answerCrawl = 0;
 		meq::LinearTail answerLinearTail;
+		int branchSteps = 0;
 		decltype( Impl::axisCheck ) axisCheck{};
 		bool axisChecked = false;
 		bool axisRefused = false;
@@ -1665,6 +1673,7 @@ namespace
 			swap( history, impl.history );
 			swap( answerCrawl, impl.answerCrawl );
 			swap( answerLinearTail, impl.answerLinearTail );
+			swap( branchSteps, impl.branchSteps );
 			swap( axisCheck, impl.axisCheck );
 			swap( axisChecked, impl.axisChecked );
 			swap( axisRefused, impl.axisRefused );
@@ -1799,6 +1808,7 @@ void meq::Run::Impl::seedFromSession( meq::GradShafranovSolver &solverIn )
 		( *sessionGuess )( i ) = state( fluxSize + i );
 	solverIn.setInitialGuess( *sessionGuess );
 	solverIn.setInitialState( state, sessionWarm->exteriorCoefficients );
+	startedWarm = true;
 	// THE SAME INPUTS, AS THE .nc RESTART READS ITS FINGERPRINT: the state is
 	// this problem's answer, and a start under the round-off gate takes no
 	// step. Any other is a changed input, and its first step is taken
@@ -4596,6 +4606,8 @@ int meq::Run::Impl::setUp()
 	// the .nc. GradShafranovSolver::longestCrawl() says why it is reported.
 	answerCrawl = 0;
 	answerLinearTail = meq::LinearTail{};
+	branchSteps = 0;
+	startedWarm = false;
 
 	/*
 	 * THE EDGE THE FIRST ATTEMPT STARTED FROM, so the retry can start there too.
@@ -5354,6 +5366,24 @@ int meq::Run::Impl::setUp()
 			// The orders and R5's tolerance follow [accuracy] Target where
 			// [discretisation.cut] does not give them (CutRule.hpp).
 			cut.accuracyTarget = config->getAccuracy().target;
+			/*
+			 * THE X-POINT'S PATCH AS THE DISCRETISATION CAN HOLD IT
+			 * (EDGE-NEWTON-PLAN.md section 1.6). Its cut from the located
+			 * X-point needs k >= 2, and its quadratic part from the located
+			 * Hessian needs q_h's second derivative at x_X in closed form, which
+			 * the conductor split's q_c does not have: at k = 1 each element of
+			 * the patch is cut on its own psi_h, and beside the split on its own
+			 * Hessian. Under a Device the located Hessian is refused by name
+			 * (CE-6), never switched off, so a device run solves the host's
+			 * discretisation or none.
+			 */
+			if ( config->getDiscretisation().polynomialDegree < 2 )
+			{
+				cut.xPointAnchor = false;
+				cut.xPointLocatedHessian = false;
+			}
+			if ( conductorField )
+				cut.xPointLocatedHessian = false;
 			// PROBE: MEQ_PROBE_DOUBLY_CUT_DAMPS, the diagnostic that rejects a
 			// trial meeting a doubly cut element rather than stopping.
 			if ( std::getenv( "MEQ_PROBE_DOUBLY_CUT_DAMPS" ) )
@@ -5859,6 +5889,8 @@ int meq::Run::Impl::setUp()
 							// measures that it lands there.
 							if ( storedGuess->hasPsiBoundary() )
 								fresh->setBoundaryFluxInitial( storedGuess->psiBoundary() );
+							// AND ITS BRANCH: no branch stage (solveChoosingBranch()).
+							startedWarm = true;
 
 							// THE PROFILE SCALE IS THE FILE'S TOO, through
 							// profileScaleSeed, set where the file was read. The
@@ -6791,6 +6823,24 @@ int meq::Run::Impl::solve()
 		{
 			if ( toroidalDriven )
 				runToroidalLoop();
+			else if ( cycle == 0 && !startedWarm )
+			{
+				// A COLD DIVERTED SOLVE ON THE CUT RULE CHOOSES ITS BRANCH FIRST,
+				// on this mesh, the coarsest the run solves on
+				// (solveChoosingBranch(), EDGE-NEWTON-PLAN.md section 9); every
+				// later cycle starts from the one before, warm. Anything else
+				// is solve().
+				solver->solveChoosingBranch();
+				if ( solver->branchStageRan() )
+				{
+					std::printf( "MEQ: the branch chosen on the X-point element alone, on its own psi_h, in %d "
+					             "Newton steps%s; the answer under the X-point's patch from it\n",
+					             solver->branchStageSteps(),
+					             solver->branchStageCrawl() > 0 ? " (it CRAWLED)" : "" );
+					answerCrawl = std::max( answerCrawl, solver->branchStageCrawl() );
+					branchSteps = solver->branchStageSteps();
+				}
+			}
 			else
 				solver->solve();
 			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
@@ -8433,6 +8483,16 @@ int meq::Run::Impl::solve()
 				                 ? "" : "; IT LEFT THE MESH -- the value is the "
 				                        "last one inside it" );
 			}
+			// THE DECISIONS (EDGE-NEWTON-PLAN.md section 2.5): how often the
+			// plasma component or the limiter contact changed between accepted
+			// iterates, how often the safeguard held one, and how often a held
+			// one was released at convergence.
+			std::printf( "     decisions: %d flip%s, %d hold%s, %d release%s%s\n", solver->decisionFlips(),
+			             solver->decisionFlips() == 1 ? "" : "s", solver->decisionHolds(),
+			             solver->decisionHolds() == 1 ? "" : "s", solver->decisionReleases(),
+			             solver->decisionReleases() == 1 ? "" : "s",
+			             branchSteps > 0 ? ( "; the branch stage took " + std::to_string( branchSteps )
+			                                 + " Newton steps" ).c_str() : "" );
 			if ( sweepsRun > 0 )
 				std::printf( "     the plasma support took %d sweep%s and %s\n",
 				             sweepsRun, sweepsRun == 1 ? "" : "s",

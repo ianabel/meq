@@ -39,6 +39,7 @@
 #include <ctime>
 #include <cmath>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -9148,6 +9149,40 @@ namespace
 	int GradShafranovSolver::topologyRetry() const
 	{
 		return topologyRetryValue;
+	}
+
+	void GradShafranovSolver::setDecisionSafeguard( DecisionSafeguard const &settings )
+	{
+		if ( !( settings.meritFactor > 0.0 && settings.meritFactor < 1.0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setDecisionSafeguard: the merit factor rho is in "
+			                             "( 0, 1 )" );
+		if ( settings.window < 2 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setDecisionSafeguard: a recurrence is looked for "
+			                             "at least two accepted steps back" );
+		if ( settings.releaseCap < 0 )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setDecisionSafeguard: the release cap must not be "
+			                             "negative" );
+		decisionSafeguardValue = settings;
+	}
+
+	DecisionSafeguard const &GradShafranovSolver::decisionSafeguard() const
+	{
+		return decisionSafeguardValue;
+	}
+
+	int GradShafranovSolver::decisionFlips() const
+	{
+		return decisionFlipsValue;
+	}
+
+	int GradShafranovSolver::decisionHolds() const
+	{
+		return decisionHoldsValue;
+	}
+
+	int GradShafranovSolver::decisionReleases() const
+	{
+		return decisionReleasesValue;
 	}
 
 	void GradShafranovSolver::setStallLimit( int steps )
@@ -22534,7 +22569,9 @@ namespace
 		{
 			// NO TIMER HERE. locateLimiterContact() carries one, and two
 			// LegTimers on the same accumulator around the same work add twice.
-			if ( limiterConstraintChoice != LimiterConstraint::LocatedContact )
+			// HELD by the safeguard (DecisionSafeguard): the argmax stays the
+			// last one made, and the row its shape functions.
+			if ( limiterConstraintChoice != LimiterConstraint::LocatedContact || decisionsHeldValue )
 				return;
 			double radius = 0.0, z = 0.0;
 			locateLimiterContact( state, limiterElement, limiterShape,
@@ -23770,7 +23807,7 @@ namespace
 				// still moves the support between solves. The leg is not
 				// charged when nothing ran, which is what makes a frozen run's
 				// profile honest rather than a zero with calls against it.
-				if ( !plasmaSupportFrozenValue )
+				if ( !plasmaSupportFrozenValue && !decisionsHeldValue )
 				{
 					double const tc = profileNow();
 					double const cc = profileCpuNow();
@@ -26793,6 +26830,52 @@ namespace
 		};
 
 		bool converged = false;
+		/*
+		 * EDGE-NEWTON-PLAN.md SECTION 2.5's SAFEGUARD (DecisionSafeguard): the
+		 * decisions' signature at each accepted iterate -- the plasma
+		 * component's mask and the limiter contact's argmax element -- with
+		 * the merit there; a hold while one recurs, and the consistency test
+		 * at convergence.
+		 */
+		decisionsHeldValue = false;
+		decisionFlipsValue = 0;
+		decisionHoldsValue = 0;
+		decisionReleasesValue = 0;
+		struct DecisionSignature
+		{
+			std::uint64_t component = 0;
+			int contact = -1;
+			bool operator==( DecisionSignature const & ) const = default;
+		};
+		auto signatureNow = [ & ]()
+		{
+			DecisionSignature out;
+			if ( plasmaComponentMask.active() )
+			{
+				std::uint64_t hash = 1469598103934665603ULL;
+				int const elements = potentialFes->GetMesh()->GetNE();
+				for ( int e = 0; e < elements; ++e )
+				{
+					hash ^= plasmaComponentMask.holds( e ) ? 0x9e3779b97f4a7c15ULL : 0x1ULL;
+					hash *= 1099511628211ULL;
+				}
+				out.component = hash;
+			}
+			if ( limiterConstraintChoice == LimiterConstraint::LocatedContact )
+				out.contact = limiterElement;
+			return out;
+		};
+		auto decisionName = []( DecisionSignature const &a, DecisionSignature const &b ) -> std::string
+		{
+			if ( a.component != b.component && a.contact != b.contact )
+				return "the plasma component and the limiter contact";
+			return a.component != b.component ? "the plasma component" : "the limiter contact";
+		};
+		std::vector< DecisionSignature > signatures;
+		std::vector< double > signatureMerits;
+		DecisionSignature heldSignature;
+		std::string heldDecision;
+		double holdMerit = 0.0;
 		// A neighbour's coupled first step, and the decoupled one it stands
 		// in for, to go back to when the line search will not take it whole.
 		bool neighbourCoupled = false;
@@ -26831,6 +26914,32 @@ namespace
 			newtonResidualHistory.push_back( norm );
 			fieldHistory.push_back( fieldReference );
 			newtonIterationCount = iteration;
+
+			// THE SAFEGUARD AT THE ACCEPTED ITERATE (DecisionSafeguard).
+			{
+				DecisionSignature const now = signatureNow();
+				if ( !signatures.empty() && !( now == signatures.back() ) )
+					++decisionFlipsValue;
+				signatures.push_back( now );
+				signatureMerits.push_back( norm );
+				std::size_t const k = signatures.size() - 1;
+				DecisionSafeguard const &guard = decisionSafeguardValue;
+				if ( decisionsHeldValue && norm <= guard.meritFactor*holdMerit )
+					decisionsHeldValue = false;
+				else if ( guard.enabled && !decisionsHeldValue && k >= 2 )
+					for ( std::size_t back = 2; back <= static_cast< std::size_t >( guard.window ) && back <= k;
+					      ++back )
+						if ( now == signatures[ k - back ] && !( now == signatures[ k - 1 ] )
+						     && norm > guard.meritFactor*signatureMerits[ k - back ] )
+						{
+							decisionsHeldValue = true;
+							++decisionHoldsValue;
+							heldSignature = now;
+							heldDecision = decisionName( now, signatures[ k - 1 ] );
+							holdMerit = norm;
+							break;
+						}
+			}
 
 			/*
 			 * THE SAME NUMBER, DECOMPOSED. `norm` above is the whole merit and
@@ -26952,6 +27061,45 @@ namespace
 							throw std::runtime_error( std::string( "meq::GradShafranovSolver::solve: "
 								"the bordered midplane gauge converged on a field whose midplane "
 								"fails the gauge's precondition: " ) + folded.what() );
+						}
+					}
+					/*
+					 * CONSISTENCY AT CONVERGENCE (DecisionSafeguard): a held
+					 * decision is re-made live on the answer. The same, the
+					 * held branch's root is the max's; another, the hold is
+					 * released, the residual re-read with it, and the loop
+					 * goes on, at most releaseCap times.
+					 */
+					if ( decisionsHeldValue )
+					{
+						decisionsHeldValue = false;
+						if ( plasmaComponentWanted() && !plasmaSupportFrozenValue )
+							refreshPlasmaComponent( unknown );
+						refreshLimiterContact( unknown );
+						DecisionSignature const live = signatureNow();
+						if ( !( live == heldSignature ) )
+						{
+							++decisionReleasesValue;
+							if ( decisionReleasesValue > decisionSafeguardValue.releaseCap )
+								throw DecisionCycleError( heldDecision,
+									"meq::GradShafranovSolver::solve: " + heldDecision + " cycled: the bordered "
+									"Newton met its tolerance on a held decision that the live iterate does not "
+									"take, " + std::to_string( decisionReleasesValue ) + " times, past the cap of "
+									+ std::to_string( decisionSafeguardValue.releaseCap )
+									+ " (DecisionSafeguard, EDGE-NEWTON-PLAN.md section 2.5)" );
+							peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+							constraint = hasNormalisation ? s - peak : 0.0;
+							refreshXPoint( unknown );
+							refreshXPointSplit();
+							constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+							if ( currentIsUnknown )
+								constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
+							fieldResidual( unknown, s, residual );
+							transmissionAll( unknown, transmission );
+							targetsAll( unknown, targetValues );
+							if ( gaugeBordered )
+								gaugeAll( unknown, gaugeConstraint );
+							continue;
 						}
 					}
 					inverseTargetsMetValue = true;
@@ -27569,7 +27717,7 @@ namespace
 				// which is the whole point: a Jacobian assembled on a different
 				// support from its residual is the defect this guards, one
 				// level up from the moving support itself.
-				if ( !plasmaSupportFrozenValue )
+				if ( !plasmaSupportFrozenValue && !decisionsHeldValue )
 					refreshPlasmaComponent( unknown );
 				// The support this step is assembled on, read here rather than
 				// where the record was opened: that one is the mask of the last
@@ -30216,6 +30364,66 @@ namespace
 			                          "Newton step" );
 		if ( !converged )
 			throw std::runtime_error( "meq::GradShafranovSolver::solve: the non-linear iteration did not converge" );
+	}
+
+	void GradShafranovSolver::solveChoosingBranch()
+	{
+		branchStageRanValue = false;
+		branchStageStepsValue = 0;
+		branchStageCrawlValue = 0;
+		CutPlasmaEdge const configured = cutPlasmaEdgeChoice;
+		bool const patched = configured.xPointPatchRings > 0 || configured.xPointAnchor;
+		if ( !( configured.enabled && xPointIsAnUnknown() && patched ) )
+		{
+			solve();
+			return;
+		}
+		CutPlasmaEdge branch = configured;
+		branch.xPointPatchRings = 0;
+		branch.xPointAnchor = false;
+		branch.xPointLocatedHessian = false;
+		setCutPlasmaEdge( branch );
+		branchStageRanValue = true;
+		try
+		{
+			solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			branchStageStepsValue = static_cast< int >( borderSteps().size() );
+			branchStageCrawlValue = longestCrawl();
+			setCutPlasmaEdge( configured );
+			throw std::runtime_error( std::string( "meq::GradShafranovSolver::solveChoosingBranch: the branch stage "
+			                                       "(the X-point element alone, on its own psi_h) did not converge: " )
+			                          + failed.what() );
+		}
+		branchStageStepsValue = static_cast< int >( borderSteps().size() );
+		branchStageCrawlValue = longestCrawl();
+		mfem::Vector const chosen( state() );
+		std::vector< double > const exterior = exteriorCoefficients();
+		double const boundary = psiBoundary();
+		double const scale = plasmaCurrentScale();
+		setCutPlasmaEdge( configured );
+		setInitialState( chosen, exterior );
+		setBoundaryFluxInitial( boundary );
+		if ( currentIsUnknown )
+			setPlasmaCurrentScaleInitial( scale );
+		solve();
+	}
+
+	bool GradShafranovSolver::branchStageRan() const
+	{
+		return branchStageRanValue;
+	}
+
+	int GradShafranovSolver::branchStageSteps() const
+	{
+		return branchStageStepsValue;
+	}
+
+	int GradShafranovSolver::branchStageCrawl() const
+	{
+		return branchStageCrawlValue;
 	}
 
 	void GradShafranovSolver::solve()

@@ -4730,12 +4730,14 @@ BOOST_AUTO_TEST_CASE( a_box_support_defaults_to_the_mirrors_stabilisation )
 }
 
 /// [discretisation] CutRule: the exact cut rule at the plasma edge, TRUE BY
-/// DEFAULT BESIDE A BOX SUPPORT and false beside a one-sided one, where true
-/// is refused, naming EDGE-NEWTON-PLAN.md CE-5, until the driver runs with no
-/// sweeps. Each on both source types that carry a support, for the reserved-key
-/// trap's reason. The shipped mirrors take the default. (Its refusal under
-/// --device is the driver's: RotatingMirror's device suite.)
-BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_elsewhere )
+/// DEFAULT WHEREVER THE PLASMA HAS AN EDGE TO CUT -- a box support, and a
+/// normalised source confined to the plasma on a one-sided support, which the
+/// driver solves with no sweeps (EDGE-NEWTON-PLAN.md CE-5) -- false where the
+/// source is not confined, and refused there, naming why. Each on both source
+/// types that carry a support, for the reserved-key trap's reason. The shipped
+/// mirrors and confined tokamaks take the default. (Its refusal under --device
+/// is the driver's: RotatingMirror's device suite.)
+BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_wherever_the_plasma_has_an_edge_and_is_refused_elsewhere )
 {
 	auto withDiscretisation = []( std::string text, std::string const & lines )
 	{
@@ -4754,13 +4756,20 @@ BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_els
 		BOOST_TEST( !parse( withDiscretisation( box, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 
+		std::string const confined = source.build( oneSided + "ConfineToPlasma = true\n", "" );
+		BOOST_TEST( parse( confined ).getDiscretisation().cutRule, source.name << ": a confined one-sided default" );
+		BOOST_TEST( parse( withDiscretisation( confined, "CutRule = true\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+		BOOST_TEST( !parse( withDiscretisation( confined, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+
 		std::string const tokamak = source.build( oneSided, "" );
-		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": a one-sided default" );
+		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": an unconfined default" );
 		BOOST_TEST( !parse( withDiscretisation( tokamak, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( tokamak, "CutRule = true\n" ) ) == "discretisation.CutRule",
 		            source.name );
-		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "CE-5" )
+		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "no edge to cut" )
 		            != std::string::npos, source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
 		            source.name << ": a number is not a boolean" );
