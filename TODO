@@ -1132,10 +1132,11 @@ MEASUREMENTS.md M-594). NEXT, NOT STARTED: the crawl's diagnosis.
   RotatingSourceTests' second-level ladders are not run in single.
 
 ================================================================================
-SECOND: the diverted machine at j = 0 does not converge under refinement
+SECOND: the diverted machine at j = 0 under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
-section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
+section 7). The user's decisions of 2026-12-11 are in EDGE-NEWTON-PLAN.md
+section 9.
 ================================================================================
 
   THE MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT j >= 1 (M-449): A
@@ -1144,144 +1145,80 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
   converging under refinement. j = 0 is M-443's pedestal on each profile,
   reached by continuation from A.
 
-  - THE j = 0 REFINEMENT STUDY SITS AT A FOLD (M-450, M-457).
-    theDivertedMachineAtJZeroConvergesUnderRefinement takes A at pedestal
-    0.05; A's scale accelerates towards a fold between 0.0525 (converged)
-    and 0.053 (201 steps), on the X-point's patch as as built, and on 10701
-    elements between 0.052 and 0.054. A has a root at 0.05 and the patch
-    reaches it, every level converging, but the differences do not fall
-    (-3.49, -1.06, 0.08; as built red too). Off the fold A refines at
-    5.51, 4.92, 4.38 at 0.02, and at 0.03 at 3.37, 0.10, 2.48 over three
-    levels, its fourth (172583) not converging (M-454, M-458, M-460); B at
-    0.05, far from any fold, at 3.04, 3.11, 3.00 as built. The case also
-    stops at its continuation's cold first stage (CE-5, below). DECISION:
-    which state the requested mode is asserted on, the fold not having
-    moved below 0.05.
-  - THE COLD REFINED SOLVE IS A BRANCH QUESTION (M-449).
-    theDivertedMachineSolvesColdOnTheCutRuleOnceRefined asserts a cold solve
-    reaches A on 10701 elements. From freegs4e's guess, psi_bnd from zero,
-    10701 and 43026 elements end at the relocation cap (the first step's
-    x_X move is 28 m on 10701, taken at damping 2e-03, and x_X then climbs
-    0.15 m from A's null); with psi_bnd started at the guess's flux at the
-    seed, 2642 and 43026 reach A and 10701 reaches B; seeded 0.02 m off,
-    10701 reaches C. Which root a cold solve finds is CE-5's branch
-    question ("where the freeze goes"). DECISION: the branch control a cold
-    diverted solve on the cut rule uses, or what the test asserts instead.
+  - THE j = 0 REFINEMENT STUDY. DECISION: it asserts on A at pedestal 0.02
+    (freegs4e's branch, off the fold), with a separate case asserting that
+    a solve parked at the fold or chattering on the support fails by name.
+    NOT YET DONE: theDivertedMachineAtJZeroConvergesUnderRefinement still
+    takes A at 0.05, 0.002 to 0.004 below the fold of its branch (between
+    0.0525 and 0.053 on the shipped mesh, M-450, M-457), where the
+    differences do not fall (-3.49, -1.06, 0.08); B at 0.05, far from any
+    fold, refines at 3.04, 3.11, 3.00. The fold case is not written.
+    WHAT THE 0.02 CASE IS TO ASSERT IS OPEN (M-683): with the patch's
+    quadratic part the located X-point's Hessian, A at 0.02 and 0.03
+    converges at every level to 172583 elements, in 4 or 5 steps, no
+    crawl. At 0.03 the differences' last pair reads 1.76, 1.73, 1.47 in
+    psi_ax, psi_bnd and the scale, the fixed-mesh target j+1.5 (section 0),
+    after a first pair of 2.96, -0.21, 2.37. At 0.02 the first pair reads
+    6.56, 9.59, 3.55 and the last 0.31, 0.84, -1.06: psi_ax's differences
+    -3.5e-05, -3.7e-07, -3.0e-07, the scale's +6.9e-05, +5.9e-06,
+    +1.2e-05. Under each element's own Hessian 0.02 reads 5.51, 4.92, 4.38
+    over three levels and on 172583 does not converge in 201 steps,
+    crawling 46, as it stalls at 0.03 (M-458). A fifth level is above the
+    8 GB a run may take (172583 peaks at 6.8 GB).
+  - THE COLD SOLVE. DECISION: a cold diverted solve on the cut rule
+    chooses its branch on the coarse shipped mesh and is transferred up
+    level by level (warm starts), not by a psi_bnd start rule; a crawl on
+    the way is a defect. NOT YET BUILT. psi_bnd starts at zero (Run.cpp,
+    tokamaks). From freegs4e's guess, psi_bnd from zero, the shipped mesh
+    reaches A as built (the X-point element alone, on its own psi_h) and
+    under the patch ends at the relocation cap at step 11, the field
+    residual parked at 6.2e-03 (M-455, M-682): off the root the whole
+    patch is Psi > 0 and the patch replaces it by the split and a saddle
+    placed at an x_X that is not one, and the path, which as built comes
+    within 0.086 m of the 0.1 m cap, does not turn back. 10701 and 43026
+    elements from psi_bnd = 0 end at the cap; with psi_bnd at the guess's
+    flux at the seed 2642 and 43026 reach A and 10701 reaches B, crawling 12
+    of 26 steps; seeded 0.02 m off, 10701 reaches C (M-449, M-455). So
+    theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit and
+    theDivertedMachineAtJZeroSolvesOnTheCutRule are red, and
+    theDivertedMachineSolvesColdOnTheCutRuleOnceRefined with them, until
+    the cold solve is the decision's. Warm from A as built, every stage
+    and level converges (M-457, M-683).
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at
     pedestal 0.01 and 14 to 66 at 0.05, against 2.35 constant at j >= 1, and
-    a uniform shift gives e_1 ~ e_0^1.5. The X-point's columns change none of
-    it. At 0.01 theDivertedMachineAtJZeroSolvesOnTheCutRule is red (1.67,
-    2.31, 1.06), so moving the j = 0 stage off the fold moves this red onto
-    that case. At 0.05 every e_1 below eps = 1e-3 is the X-point element's
-    own, its polynomial's saddle inside it 9.8e-07 from the edge (M-452).
-  - THE j = 0 TAIL IS THE X-POINT'S NEIGHBOURHOOD, NOT THE JACOBIAN (M-452).
-    Along every bordered step the field residual meets (1 - t) R_0 to
-    O( t^2 ), so no term of the bordered Jacobian is missing. On every mesh
-    and pedestal measured the tail's residual is one element's, the X-point
-    element or one touching it, where the element polynomial's |grad psi_h|
-    on the cut reads 1e-04 (2642 elements) down to 6e-07 (172583) in
-    reference units, against 7.5e-03 to 1.2e-02 for a cut element away from
-    x_X on the shipped mesh. Two things, separately:
-    (a) THE PRIVATE FLUX REGION BESIDE THE X-POINT ELEMENT. At 0.03 an
-        element sharing an edge with the X-point element is crossed by the
-        dividing line and the fill gives all of it to the plasma, private
-        side included (1.45e-05 of its 3.24e-05 m^2 inside on 43026; one
-        element with 1.5e-04 m^2 on 10701). EDGE-NEWTON-PLAN.md section 1.6
-        cuts the private side off in the X-point element alone. The split
-        alone on the X-point element's vertex patch takes the shipped mesh's
-        cold j >= 1 solve to B and leaves (b)'s stall (M-454, M-455); the
-        remedy below closes both.
-    (b) THE CURVATURE AT A SMALL |grad psi_h|. At 0.02 on 43026 the stall is
-        element 22039, sharing one vertex with the X-point element: its cut
-        is a corner sliver at that vertex, 3.5 mm from x_X on the core side,
-        1e-07 from the edge, the polynomial's |grad psi_h| there 1.5e-05 in
-        reference units, the sliver's area about 1e10 v^2 in the vertex's
-        value v. The step's quadratic term is 0.2 to 4.5e5 times ||R_0||, and
-        a full step moves v by up to 2.8e-06. As a diagnostic, freezing that
-        element's rule converges in 4 steps, quadratically, psi_ax moving
-        2.6e-10, so the element is the cause. On 172583 at 0.03 the tail is
-        the X-point element's own polynomial saddle, 1.6e-08 from the edge
-        at the full step, |grad psi_h| down to 6e-07. Nothing here is
-        missing from the Jacobian: where the cut meets a vertex beside x_X
-        at a small |grad psi_h| (the sliver's area ~ v^2/|grad psi_h|^2) or
-        passes the element polynomial's saddle (section 1.6's Delta ln Delta)
-        the residual's second derivative is large, carrying [F], and the
-        discrete root sits within Newton's step of it.
-    THE REMEDY FOR BOTH IS IN (M-453 to M-456): section 1.6's split on the
-    X-point element's vertex patch, and on every element of it the cut from
-    the located X-point: the level set is the element's own polynomial less
-    its first-order Taylor part at x_X, plus psi_bnd, so its critical point
-    is x_X and its value there psi_bnd (CutPlasmaEdge::xPointPatchRings = 1,
-    xPointAnchor), moving with x_X through XP-3's two columns and not with
-    psi_bnd; integrated in polar coordinates about x_X, where it crosses
-    itself (SourceIntegrator::certifyPolar(), decided 2026-11-17: each fan
-    triangle from x_X in Duffy's coordinates, 46 to 110 thousand points an
-    element, M-456). In the residual, one bordered Newton, exact, no width.
-    The Jacobian is the residual's derivative on every element of the
-    patch, 1e-10 to 6e-7 against a difference; the patch's area error falls
-    at k+1 against the exact cut (3.0 to 3.8 at k = 2, 4.1 to 4.8 at
-    k = 3), so the orders survive (M-453). A at 0.02 refines at 5.51, 4.92,
-    4.38 in psi_ax, psi_bnd and the scale, 43026 elements in 5 steps where
-    the split alone stalls for 201, and at 0.03 at 3.37, 0.10, 2.48 (M-454);
-    the three j >= 1 roots stand, each converging warm in 3 to 5 steps
-    (M-455, M-460). The bordered step moves the field along x_X's
-    backsolved columns, as along every border's (M-457); without it the
-    0.05 stage could not reach A's root. XP-3's dividing-line columns
-    (xPointColumnWeight, off) go through the same step, so M-443's reading
-    of them assembled wants re-taking before it decides that default.
-    THE PATCH'S MEMBERSHIP: DECIDED 2026-11-17, ITS GEOMETRY. The anchored
-    patch is the plasma's by its cut, the fill neither walking it nor
-    sharing it out and the patch joining the fill's component whole where
-    the fill touches it (PlasmaComponent::fill() with a decided set). The
-    fill's nodal test had left the X-point element's core sector, or a
-    neighbour's, out of A's answer at every level, at 0.02 and 0.03 1e-05
-    to 4e-05 m^2 that does not fall with h, and its orders at 0.03 were two 3e-06
-    figures cancelling to 7% (M-460). The polar rule reads a half of a fan
-    triangle that is its own round-off at every sample as no level set, the
-    bound taken from the arithmetic (M-459).
-    THE 172583 TAIL AT 0.03 (M-458). OPEN, AND A DESIGN DECISION. Steps 3
-    to 7 are the X-point element's, its mismatch falling as t^2 (a true
-    second derivative); from step 8 Newton sits at 4.55e-10 on element
-    88335, the steps alternating in sign. The anchored cut takes each patch
-    element's quadratic part from its own polynomial, and there that
-    Hessian is 1 : 10 (88335) or 1 : 9 to 6 : 1 (the X-point element) where
-    the located X-point's H_q is a balanced saddle (0.289, -0.295); a full
-    step changes the sign of its smaller eigenvalue, and the element's
-    plasma goes from a sector to nothing (step 9) or to the whole element
-    (step 10). DECIDED 2026-11-18, NOT STARTED (mirrors first, above):
-    Lambda's quadratic part on the patch is to come from the located
-    X-point's H_q, which is q_h's, so every patch element cuts on one
-    saddle. The source then reads the flux block near x_X, a coupling with
-    its own Jacobian columns, inside the one bordered Newton. Before the
-    refinement studies or the 172583 tail: its consistency on the patch
-    against the quartic-saddle closed form at k = 2 and 3 (k+1 wanted),
-    and the new columns against a central difference. Whether it also
-    accounts for psi_bnd's order 0.10 at pedestal 0.03 (M-460) is to be
-    measured, not assumed.
-    DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
-    starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
-    cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
-    it reaches A: off the root, psi_bnd still 0, the whole patch is
-    Psi > 0 and the patch replaces it by the split and a saddle placed at
-    an x_X that is not one; the first steps move, and the path, which as
-    built comes within 0.086 m of the 0.1 m cap, does not turn back. With
-    psi_bnd at the guess's flux at the seed it reaches A in 16, and on 10701
-    B in 26, crawling 12 of them (M-455). So
-    theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit and
-    theDivertedMachineAtJZeroSolvesOnTheCutRule are red, and
-    theDivertedMachineAtJZeroConvergesUnderRefinement stops at the same
-    stage; CE-5's branch control for a cold diverted solve is what fixes
-    them (the branch question above).
+    a uniform shift gives e_1 ~ e_0^1.5. The sweep was taken before the
+    X-point's patch and is not re-taken under it.
+  - THE X-POINT'S NEIGHBOURHOOD (M-452 to M-460, M-681 to M-683). At j = 0
+    the Newton tail was one element's, the X-point element or one touching
+    it, at a small |grad psi_h|, with the Jacobian the residual's derivative
+    along every step (M-452). What closes it: EDGE-NEWTON-PLAN.md section
+    1.6's split on the X-point element's vertex patch, and on every element
+    of it the cut from the located X-point, Lambda = psi_bnd
+    + 1/2 dx^T H dx + ( psi_h - T_2 ), H = R_X sym( grad q_h( x_X ) ) three
+    border unknowns with their own rows and columns inside the one bordered
+    Newton (CutPlasmaEdge::xPointPatchRings = 1, xPointAnchor,
+    xPointLocatedHessian), integrated in polar coordinates about x_X
+    (SourceIntegrator::certifyPolar(), M-456, M-459), the patch the plasma's
+    by its geometry (M-460). Every column is the residual's derivative, the
+    patch's area falls at k+1 against the exact cut (3.18 to 3.59 at k = 2,
+    4.08 to 4.78 at k = 3), and along the bordered step the Newton model's
+    miss falls as the damping, where without H's columns it stays put
+    (M-681); the three j >= 1 roots stand, quadratic warm, within 1e-9 of
+    psi_ax of each element's own Hessian (M-682); the 172583 stall at 0.03
+    under each element's own Hessian (M-458) converges in 5 steps (M-683).
+    XP-3's dividing-line columns (xPointColumnWeight, off) go through the
+    same step, so M-443's reading of them assembled wants re-taking before
+    it decides that default.
   - CRAWLS BEYOND A's FOLD (M-443, M-450). From freegs4e's guess pedestal
     0.05 crawls far from every root, and 0.1 and 0.2 stop at the cap: A has
     no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
     0.05 to 0.052 crawls for 200 steps with the support chattering between
     709 and 820 elements, from 484 at the root, and C's 0.02 step from 0.06
-    lands on B. Nothing reaches 0.2. Open: a solve parked at a fold or
-    chattering on the support should fail by name (the fold half is M-441's
-    item under *The bordered cut rule*).
+    lands on B. Nothing reaches 0.2. A solve parked at a fold or chattering
+    on the support is to fail by name, the refinement study's separate case
+    above (the fold half is M-441's item under *The bordered cut rule*).
 
 ================================================================================
 The cut rule's device route: what CE-6 has not ported (EDGE-NEWTON-PLAN.md 5.3)
@@ -1314,6 +1251,14 @@ Raised 2026-11-18.
     flux) are built and integrated on the host, a handful of elements per
     evaluation, counted (cutHostClassified()). Porting is K3 on the split's
     two pieces and the polar rule's Duffy map.
+  - THE LOCATED HESSIAN'S COUPLING (CutPlasmaEdge::xPointLocatedHessian,
+    M-681): H's three border rows and columns, SourceIntegrator::
+    xPointHessianColumns() and the patch's Taylor coefficients
+    (anchorLocated()) are host loops over the patch, refused under a Device
+    by name in the bordered loop (set xPointLocatedHessian = false, or the
+    patch off as CutRouteParity's diverted case does); the port goes with
+    the patch's above. The refusal itself has no test: no case configures a
+    Device beside a diverted solve with the patch on.
   - THE POST-SOLVE CONSUMERS: the estimator's eta_1 (Estimator.cpp), the
     element regions' fractions (elementMaterials()) and Run.cpp's
     plasmaCurrentOf() build each cut element's rule on the host, once per

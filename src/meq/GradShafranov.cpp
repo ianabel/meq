@@ -1932,6 +1932,10 @@ namespace
 			entry.y = reference.y;
 			entry.normalX = jacobian( 0, 0 )*normalR + jacobian( 1, 0 )*normalZ;
 			entry.normalY = jacobian( 0, 1 )*normalR + jacobian( 1, 1 )*normalZ;
+			for ( int r = 0; r < 2; ++r )
+				for ( int c = 0; c < 2; ++c )
+					entry.jacobian[ r ][ c ] = jacobian( r, c );
+			entry.affine = map.OrderJ() == 0;
 			return entry;
 		};
 		std::vector< XPointSplit::PatchElement > patch;
@@ -2607,6 +2611,8 @@ namespace
 			throw std::logic_error( "meq::SourceIntegrator: the X-point's patch is cut on the element's own "
 			                        "polynomial less its Taylor part at x_X, written in a nodal basis; this "
 			                        "element's is not one" );
+		if ( xPointSplit->locatedHessian )
+			return anchorLocated( el, *entry, field, geometry, anchor, noise );
 		int const dof = el.GetDof();
 		mfem::IntegrationPoint at;
 		at.Set2( entry->x, entry->y );
@@ -2762,6 +2768,298 @@ namespace
 			anchor->hessian[ 1 ][ 0 ] = mixed;
 		}
 		return true;
+	}
+
+	namespace
+	{
+		/// The monomials du^p dv^q of total degree at most @a degree, by total
+		/// degree and p descending: ( 0, 0 ), ( 1, 0 ), ( 0, 1 ), ( 2, 0 ),
+		/// ( 1, 1 ), ( 0, 2 ), ( 3, 0 ), ...
+		std::vector< std::pair< int, int > > monomialPowers( int degree )
+		{
+			std::vector< std::pair< int, int > > out;
+			for ( int total = 0; total <= degree; ++total )
+				for ( int p = total; p >= 0; --p )
+					out.emplace_back( p, total - p );
+			return out;
+		}
+
+		double monomialAt( std::pair< int, int > const &power, double du, double dv )
+		{
+			double out = 1.0;
+			for ( int i = 0; i < power.first; ++i )
+				out *= du;
+			for ( int i = 0; i < power.second; ++i )
+				out *= dv;
+			return out;
+		}
+
+		/// Each shape's reference Hessian at ( @a x, @a y ), ( dof x 3: xx,
+		/// xy, yy ), exact: along each reference axis a shape's gradient is a
+		/// polynomial of degree p - 1 in the distance, so p Chebyshev samples
+		/// half a reference length about the point determine it, and its slope
+		/// there is the Hessian's column (anchorPatch()'s construction, per
+		/// shape). Zero at p = 1.
+		void referenceShapeHessians( mfem::FiniteElement const &el, double x, double y, mfem::DenseMatrix &out )
+		{
+			int const dof = el.GetDof();
+			out.SetSize( dof, 3 );
+			out = 0.0;
+			int const samples = el.GetOrder();
+			if ( samples < 2 )
+				return;
+			Eigen::MatrixXd vandermonde( samples, samples );
+			for ( int i = 0; i < samples; ++i )
+			{
+				double const t = 0.5*std::cos( M_PI*( i + 0.5 )/samples );
+				double power = 1.0;
+				for ( int j = 0; j < samples; ++j )
+				{
+					vandermonde( i, j ) = power;
+					power *= t;
+				}
+			}
+			Eigen::PartialPivLU< Eigen::MatrixXd > const lu( vandermonde );
+			mfem::DenseMatrix along( dof, 2 );
+			Eigen::MatrixXd gradients( samples, 2*dof );
+			for ( int m = 0; m < 2; ++m )
+			{
+				for ( int i = 0; i < samples; ++i )
+				{
+					double const t = 0.5*std::cos( M_PI*( i + 0.5 )/samples );
+					mfem::IntegrationPoint ip;
+					ip.Set2( x + ( m == 0 ? t : 0.0 ), y + ( m == 1 ? t : 0.0 ) );
+					el.CalcDShape( ip, along );
+					for ( int j = 0; j < dof; ++j )
+					{
+						gradients( i, 2*j ) = along( j, 0 );
+						gradients( i, 2*j + 1 ) = along( j, 1 );
+					}
+				}
+				Eigen::MatrixXd const coefficients = lu.solve( gradients );
+				for ( int j = 0; j < dof; ++j )
+				{
+					// d/d xi_m of ( d phi/d xi, d phi/d eta ).
+					double const first = coefficients( 1, 2*j );
+					double const second = coefficients( 1, 2*j + 1 );
+					if ( m == 0 )
+					{
+						out( j, 0 ) = first;
+						out( j, 1 ) += 0.5*second;
+					}
+					else
+					{
+						out( j, 1 ) += 0.5*first;
+						out( j, 2 ) = second;
+					}
+				}
+			}
+		}
+
+		/// gamma_m in double, for the arithmetic below that runs in double
+		/// whatever real_t is.
+		double doubleGamma( int terms )
+		{
+			double const unit = 0.5*std::numeric_limits< double >::epsilon();
+			return terms*unit/( 1.0 - terms*unit );
+		}
+	}
+
+	bool SourceIntegrator::anchorLocated( mfem::FiniteElement const &el, XPointSplit::PatchElement const &entry,
+	                                      mfem::Vector const &field, mfem::Vector &geometry, PatchAnchor *anchor,
+	                                      mfem::Vector *noise ) const
+	{
+		/*
+		 * THE CUT FROM THE LOCATED X-POINT, ITS QUADRATIC PART THE LOCATED
+		 * HESSIAN's (CutPlasmaEdge::xPointLocatedHessian):
+		 *
+		 *     Lambda( xi ) = psi_bnd + 1/2 dx^T H dx + psi( xi ) - T_2( xi ),
+		 *
+		 * dx = J ( xi - xi_X ), H the located X-point's (XPointSplit::hessian),
+		 * T_2 the field's Taylor part to second order at xi_X. psi - T_2 is
+		 * the field's Taylor coefficients of degree three and up, which the
+		 * monomial Vandermonde about xi_X on the element's nodes gives
+		 * exactly: its inverse's column i is shape i's Taylor coefficients,
+		 * the nodal basis being the identity at the nodes. At k = 2 there are
+		 * none, and every element of the patch cuts on the one saddle
+		 * psi_bnd + 1/2 dx^T H dx. Lambda is a degree-k polynomial, so its
+		 * values at the nodes are its coefficients.
+		 */
+		double const determinant = entry.jacobian[ 0 ][ 0 ]*entry.jacobian[ 1 ][ 1 ]
+		                           - entry.jacobian[ 0 ][ 1 ]*entry.jacobian[ 1 ][ 0 ];
+		if ( !entry.affine || !( determinant != 0.0 ) || !std::isfinite( determinant ) )
+		{
+			std::ostringstream message;
+			message << "meq::SourceIntegrator: CutPlasmaEdge::xPointLocatedHessian writes the located Hessian's "
+			           "quadratic part in each patch element's reference coordinates through the element map's "
+			           "Jacobian, which must be affine and set (meq::xPointPatchOf()); element "
+			        << entry.element << "'s is " << ( entry.affine ? "not set" : "not affine" );
+			throw std::logic_error( message.str() );
+		}
+		int const degree = el.GetOrder();
+		int const dof = el.GetDof();
+		std::vector< std::pair< int, int > > const powers = monomialPowers( degree );
+		if ( static_cast< int >( powers.size() ) != dof )
+			throw std::logic_error( "meq::SourceIntegrator: CutPlasmaEdge::xPointLocatedHessian reads each patch "
+			                        "element's Taylor coefficients from a full P_k space on a triangle; this "
+			                        "element's dof count is not one" );
+		mfem::IntegrationRule const &nodes = el.GetNodes();
+		Eigen::MatrixXd vandermonde( dof, dof );
+		for ( int n = 0; n < dof; ++n )
+		{
+			mfem::IntegrationPoint const &node = nodes.IntPoint( n );
+			for ( int m = 0; m < dof; ++m )
+				vandermonde( n, m ) = monomialAt( powers[ static_cast< std::size_t >( m ) ], node.x - entry.x,
+				                                  node.y - entry.y );
+		}
+		Eigen::MatrixXd const inverse = Eigen::FullPivLU< Eigen::MatrixXd >( vandermonde ).inverse();
+		Eigen::VectorXd values( dof );
+		for ( int i = 0; i < dof; ++i )
+			values( i ) = field( i );
+		Eigen::VectorXd const coefficients = inverse*values;
+
+		double const boundary = normalised->supportBoundary();
+		double const *const hessian = xPointSplit->hessian;
+		double const ( &jacobian )[ 2 ][ 2 ] = entry.jacobian;
+		geometry.SetSize( dof );
+		std::vector< double > high( static_cast< std::size_t >( dof ), 0.0 );
+		std::vector< double > quadratic( static_cast< std::size_t >( dof ), 0.0 );
+		for ( int n = 0; n < dof; ++n )
+		{
+			mfem::IntegrationPoint const &node = nodes.IntPoint( n );
+			double const du = node.x - entry.x;
+			double const dv = node.y - entry.y;
+			double const dR = jacobian[ 0 ][ 0 ]*du + jacobian[ 0 ][ 1 ]*dv;
+			double const dz = jacobian[ 1 ][ 0 ]*du + jacobian[ 1 ][ 1 ]*dv;
+			double const quad = 0.5*( hessian[ 0 ]*dR*dR + 2.0*hessian[ 1 ]*dR*dz + hessian[ 2 ]*dz*dz );
+			double remainder = 0.0;
+			for ( int m = 6; m < dof; ++m )
+				remainder += coefficients( m )*monomialAt( powers[ static_cast< std::size_t >( m ) ], du, dv );
+			high[ static_cast< std::size_t >( n ) ] = remainder;
+			quadratic[ static_cast< std::size_t >( n ) ] = quad;
+			geometry( n ) = static_cast< mfem::real_t >( remainder + boundary + quad );
+		}
+		if ( noise != nullptr )
+		{
+			/*
+			 * EACH COEFFICIENT'S ROUND-OFF, FIRST ORDER IN THE UNIT ROUND-OFF,
+			 * against the exact Lambda of the stored field and the given H. The
+			 * computed inverse's error is V^-1 E, E = I - V V^-1, whose true
+			 * value lies within the computed one plus gamma_{dof+1} |V||V^-1|;
+			 * the remainder's coefficients carry that times |f| and their own
+			 * product's gamma_dof; each monomial and the remainder's sum their
+			 * own; dx = J d two terms; the quadratic form six; the stored sum
+			 * three, in real_t.
+			 */
+			Eigen::MatrixXd const absV = vandermonde.cwiseAbs();
+			Eigen::MatrixXd const absInverse = inverse.cwiseAbs();
+			Eigen::MatrixXd const residualBound
+				= ( Eigen::MatrixXd::Identity( dof, dof ) - vandermonde*inverse ).cwiseAbs()
+				  + doubleGamma( dof + 1 )*( absV*absInverse );
+			Eigen::VectorXd const absValues = values.cwiseAbs();
+			Eigen::VectorXd const coefficientError
+				= ( absInverse*residualBound )*absValues + doubleGamma( dof )*( absInverse*absValues );
+			noise->SetSize( dof );
+			for ( int n = 0; n < dof; ++n )
+			{
+				mfem::IntegrationPoint const &node = nodes.IntPoint( n );
+				double const du = node.x - entry.x;
+				double const dv = node.y - entry.y;
+				double highError = 0.0;
+				double highMagnitude = 0.0;
+				for ( int m = 6; m < dof; ++m )
+				{
+					std::pair< int, int > const &power = powers[ static_cast< std::size_t >( m ) ];
+					double const mono = std::abs( monomialAt( power, du, dv ) );
+					highError += mono*( coefficientError( m )
+					                    + doubleGamma( power.first + power.second + 1 )*std::abs( coefficients( m ) ) );
+					highMagnitude += mono*std::abs( coefficients( m ) );
+				}
+				highError += doubleGamma( std::max( 1, dof - 6 ) )*highMagnitude;
+				double const dR = jacobian[ 0 ][ 0 ]*du + jacobian[ 0 ][ 1 ]*dv;
+				double const dz = jacobian[ 1 ][ 0 ]*du + jacobian[ 1 ][ 1 ]*dv;
+				double const dRError = doubleGamma( 2 )*( std::abs( jacobian[ 0 ][ 0 ]*du ) + std::abs( jacobian[ 0 ][ 1 ]*dv ) );
+				double const dzError = doubleGamma( 2 )*( std::abs( jacobian[ 1 ][ 0 ]*du ) + std::abs( jacobian[ 1 ][ 1 ]*dv ) );
+				double const quadMagnitude = 0.5*( std::abs( hessian[ 0 ] )*dR*dR + 2.0*std::abs( hessian[ 1 ]*dR*dz )
+				                                   + std::abs( hessian[ 2 ] )*dz*dz );
+				double const quadError = doubleGamma( 6 )*quadMagnitude
+				                         + ( std::abs( hessian[ 0 ]*dR ) + std::abs( hessian[ 1 ]*dz ) )*dRError
+				                         + ( std::abs( hessian[ 1 ]*dR ) + std::abs( hessian[ 2 ]*dz ) )*dzError;
+				std::size_t const at = static_cast< std::size_t >( n );
+				( *noise )( n ) = roundOffGamma( 3 )*( std::abs( high[ at ] ) + std::abs( boundary )
+				                                       + std::abs( quadratic[ at ] ) )
+				                  + highError + quadError;
+			}
+		}
+		if ( anchor == nullptr )
+			return true;
+		anchor->x = entry.x;
+		anchor->y = entry.y;
+		anchor->located = true;
+		anchor->taylor.SetSize( dof, 6 );
+		for ( int j = 0; j < dof; ++j )
+			for ( int m = 0; m < 6; ++m )
+				anchor->taylor( j, m ) = inverse( m, j );
+		for ( int m = 0; m < 4; ++m )
+			anchor->cubic[ m ] = 6 + m < dof ? coefficients( 6 + m ) : 0.0;
+		for ( int r = 0; r < 2; ++r )
+			for ( int c = 0; c < 2; ++c )
+				anchor->jacobian[ r ][ c ] = jacobian[ r ][ c ];
+		anchor->inverse[ 0 ][ 0 ] = jacobian[ 1 ][ 1 ]/determinant;
+		anchor->inverse[ 0 ][ 1 ] = -jacobian[ 0 ][ 1 ]/determinant;
+		anchor->inverse[ 1 ][ 0 ] = -jacobian[ 1 ][ 0 ]/determinant;
+		anchor->inverse[ 1 ][ 1 ] = jacobian[ 0 ][ 0 ]/determinant;
+		for ( int m = 0; m < 3; ++m )
+			anchor->hessianQ[ m ] = hessian[ m ];
+		return true;
+	}
+
+	double SourceIntegrator::PatchAnchor::subtracted( int j, double u, double v ) const
+	{
+		double const du = u - x;
+		double const dv = v - y;
+		if ( !located )
+			return shape( j ) + dshape( j, 0 )*du + dshape( j, 1 )*dv;
+		return taylor( j, 0 ) + taylor( j, 1 )*du + taylor( j, 2 )*dv + taylor( j, 3 )*du*du + taylor( j, 4 )*du*dv
+		       + taylor( j, 5 )*dv*dv;
+	}
+
+	void SourceIntegrator::PatchAnchor::xMotion( double u, double v, double const inverseIn[ 2 ][ 2 ],
+	                                             double out[ 2 ] ) const
+	{
+		double const du = u - x;
+		double const dv = v - y;
+		if ( !located )
+		{
+			double const hu = hessian[ 0 ][ 0 ]*du + hessian[ 0 ][ 1 ]*dv;
+			double const hv = hessian[ 1 ][ 0 ]*du + hessian[ 1 ][ 1 ]*dv;
+			for ( int c = 0; c < 2; ++c )
+				out[ c ] = -( hu*inverseIn[ 0 ][ c ] + hv*inverseIn[ 1 ][ c ] );
+			return;
+		}
+		/*
+		 * Lambda = psi_bnd + 1/2 dx^T H dx + psi - T_2( . ; xi_X ): the first
+		 * part moves with x_X at -H dx, and T_2's motion in its centre is the
+		 * next Taylor term's, d T_2/d xi_X = grad_d P_3( d ), so Lambda's is
+		 * minus that, mapped by dxi/dx.
+		 */
+		double const dR = jacobian[ 0 ][ 0 ]*du + jacobian[ 0 ][ 1 ]*dv;
+		double const dz = jacobian[ 1 ][ 0 ]*du + jacobian[ 1 ][ 1 ]*dv;
+		double const pu = 3.0*cubic[ 0 ]*du*du + 2.0*cubic[ 1 ]*du*dv + cubic[ 2 ]*dv*dv;
+		double const pv = cubic[ 1 ]*du*du + 2.0*cubic[ 2 ]*du*dv + 3.0*cubic[ 3 ]*dv*dv;
+		out[ 0 ] = -( hessianQ[ 0 ]*dR + hessianQ[ 1 ]*dz ) - ( pu*inverseIn[ 0 ][ 0 ] + pv*inverseIn[ 1 ][ 0 ] );
+		out[ 1 ] = -( hessianQ[ 1 ]*dR + hessianQ[ 2 ]*dz ) - ( pu*inverseIn[ 0 ][ 1 ] + pv*inverseIn[ 1 ][ 1 ] );
+	}
+
+	void SourceIntegrator::PatchAnchor::hessianMotion( double u, double v, double out[ 3 ] ) const
+	{
+		double const du = u - x;
+		double const dv = v - y;
+		double const dR = jacobian[ 0 ][ 0 ]*du + jacobian[ 0 ][ 1 ]*dv;
+		double const dz = jacobian[ 1 ][ 0 ]*du + jacobian[ 1 ][ 1 ]*dv;
+		out[ 0 ] = 0.5*dR*dR;
+		out[ 1 ] = dR*dz;
+		out[ 2 ] = 0.5*dz*dz;
 	}
 
 	mfem::Vector const &SourceIntegrator::geometryField( mfem::FiniteElement const &el, int element,
@@ -3031,8 +3329,9 @@ namespace
 				// -s int [F] phi_i ( P phi_j )/( R |grad Lambda| ), P phi_j the
 				// shape less its first-order Taylor part at x_X.
 				for ( int j = 0; j < dof; ++j )
-					moved( j ) = shape( j ) - anchor.shape( j ) - anchor.dshape( j, 0 )*( p.x - anchor.x )
-					             - anchor.dshape( j, 1 )*( p.y - anchor.y );
+					moved( j ) = anchor.located ? shape( j ) - anchor.subtracted( j, p.x, p.y )
+					                            : shape( j ) - anchor.shape( j ) - anchor.dshape( j, 0 )*( p.x - anchor.x )
+					                              - anchor.dshape( j, 1 )*( p.y - anchor.y );
 				mfem::real_t const scale = static_cast< mfem::real_t >( a );
 				for ( int j = 0; j < dof; ++j )
 					for ( int i = 0; i < dof; ++i )
@@ -3121,8 +3420,9 @@ namespace
 			double along = shape*direction;
 			if ( anchored )
 				for ( int j = 0; j < dof; ++j )
-					along -= ( anchor.shape( j ) + anchor.dshape( j, 0 )*( p.x - anchor.x )
-					           + anchor.dshape( j, 1 )*( p.y - anchor.y ) )*direction( j );
+					along -= ( anchor.located ? anchor.subtracted( j, p.x, p.y )
+					                          : anchor.shape( j ) + anchor.dshape( j, 0 )*( p.x - anchor.x )
+					                            + anchor.dshape( j, 1 )*( p.y - anchor.y ) )*direction( j );
 			double const factor = -sign*edgeWeight*jump*std::abs( tr.Weight() )*p.weight
 			                      /( radius*std::sqrt( gx*gx + gy*gy ) )*along;
 			out.Add( factor, shape );
@@ -3691,8 +3991,10 @@ namespace
 				}
 				for ( int i = 0; i < dof; ++i )
 					term[ static_cast< std::size_t >( i ) ] = static_cast< mfem::real_t >(
-						a*( shape( i ) - anchor.shape( i ) - anchor.dshape( i, 0 )*( p.x - anchor.x )
-						    - anchor.dshape( i, 1 )*( p.y - anchor.y ) ) );
+						anchor.located
+						? a*( shape( i ) - anchor.subtracted( i, p.x, p.y ) )
+						: a*( shape( i ) - anchor.shape( i ) - anchor.dshape( i, 0 )*( p.x - anchor.x )
+						      - anchor.dshape( i, 1 )*( p.y - anchor.y ) ) );
 				term[ static_cast< std::size_t >( dof ) ] = 0;
 				vectorSum.add( term.data() );
 			}
@@ -3953,8 +4255,10 @@ namespace
 		if ( !anchored )
 			return;
 		/*
-		 * dLambda/dx_X = -H( xi_X )( xi - xi_X ) . dxi_X/dx_X, H the reference
-		 * Hessian and dxi_X/dx_X = J^-1 on an affine element; the coarea form
+		 * dLambda/dx_X = PatchAnchor::xMotion(): -H( xi_X )( xi - xi_X ) .
+		 * dxi_X/dx_X, H the reference Hessian, under the located Hessian less
+		 * the cubic Taylor part's gradient, and dxi_X/dx_X = J^-1 on an affine
+		 * element; the coarea form
 		 * ds_x/|grad_x Lambda| = |det J| ds_xi/|grad_xi Lambda|, as J^Gamma's.
 		 * Each sum compensated, as the residual's are.
 		 */
@@ -3986,15 +4290,15 @@ namespace
 				gy += dshape( i, 1 )*geometry( i );
 			}
 			mfem::CalcInverse( tr.Jacobian(), inverse );
-			double const du = p.x - anchor.x;
-			double const dv = p.y - anchor.y;
-			double const hu = anchor.hessian[ 0 ][ 0 ]*du + anchor.hessian[ 0 ][ 1 ]*dv;
-			double const hv = anchor.hessian[ 1 ][ 0 ]*du + anchor.hessian[ 1 ][ 1 ]*dv;
+			// inverse( m, c ) = dxi_m/dx_c.
+			double const inverseAt[ 2 ][ 2 ] = { { inverse( 0, 0 ), inverse( 0, 1 ) },
+			                                     { inverse( 1, 0 ), inverse( 1, 1 ) } };
+			double motion[ 2 ] = { 0.0, 0.0 };
+			anchor.xMotion( p.x, p.y, inverseAt, motion );
 			double const measure = std::abs( tr.Weight() )*p.weight/( radius*std::sqrt( gx*gx + gy*gy ) );
 			for ( int c = 0; c < 2; ++c )
 			{
-				// inverse( m, c ) = dxi_m/dx_c.
-				double const moved = -( hu*inverse( 0, c ) + hv*inverse( 1, c ) );
+				double const moved = motion[ c ];
 				for ( int i = 0; i < dof; ++i )
 					term[ static_cast< std::size_t >( i + c*dof ) ] =
 						static_cast< mfem::real_t >( -sign*jump*shape( i )*moved*measure );
@@ -4009,6 +4313,78 @@ namespace
 			for ( int i = 0; i < dof; ++i )
 				columns( i, c ) = total[ static_cast< std::size_t >( i + c*dof ) ];
 			current[ c ] = total[ static_cast< std::size_t >( 2*dof + c ) ];
+		}
+	}
+
+	void SourceIntegrator::xPointHessianColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+	                                             mfem::Vector const &elfunIn,
+	                                             CutQuadrature< mfem::real_t > const &rule, mfem::DenseMatrix &columns,
+	                                             double current[ 3 ] ) const
+	{
+		int const dof = el.GetDof();
+		columns.SetSize( dof, 3 );
+		columns = 0.0;
+		for ( int m = 0; m < 3; ++m )
+			current[ m ] = 0.0;
+		mfem::Vector shiftedField;
+		mfem::Vector const &elfun = levelSetField( tr.ElementNo, elfunIn, shiftedField );
+		PatchAnchor anchor;
+		bool anchored = false;
+		mfem::Vector anchoredField;
+		mfem::Vector const &geometry = geometryField( el, tr.ElementNo, elfun, anchoredField, &anchor, anchored );
+		if ( !anchored || !anchor.located )
+			return;
+		/*
+		 * dLambda/dH = ( dR^2/2, dR dz, dz^2/2 ) at each surface point, the
+		 * coarea form ds_x/|grad_x Lambda| = |det J| ds_xi/|grad_xi Lambda|, the
+		 * jump at the point's own flux, as xPointAnchorColumns(). Compensated.
+		 */
+		double const sign = edgeSign();
+		mfem::Vector shape( dof );
+		mfem::DenseMatrix dshape( dof, 2 );
+		mfem::IntegrationPoint ip;
+		mfem::Vector point;
+		CompensatedSum sums( 3*dof + 3 );
+		std::vector< mfem::real_t > term( static_cast< std::size_t >( 3*dof + 3 ) );
+		for ( auto const &p : rule.surface )
+		{
+			ip.Set2( p.x, p.y );
+			tr.SetIntPoint( &ip );
+			tr.Transform( ip, point );
+			double const radius = point( 0 );
+			el.CalcShape( ip, shape );
+			double const psi = shape*elfun;
+			double const jump = normalised->fInsidePlasma( radius, point( 1 ), psi )
+			                    - normalised->fOutsidePlasma( radius, point( 1 ) );
+			double const plasma = normalised->scaledFInsidePlasma( radius, point( 1 ), psi );
+			el.CalcDShape( ip, dshape );
+			double gx = 0.0;
+			double gy = 0.0;
+			for ( int i = 0; i < dof; ++i )
+			{
+				gx += dshape( i, 0 )*geometry( i );
+				gy += dshape( i, 1 )*geometry( i );
+			}
+			double motion[ 3 ] = { 0.0, 0.0, 0.0 };
+			anchor.hessianMotion( p.x, p.y, motion );
+			double const measure = std::abs( tr.Weight() )*p.weight/( radius*std::sqrt( gx*gx + gy*gy ) );
+			for ( int m = 0; m < 3; ++m )
+			{
+				for ( int i = 0; i < dof; ++i )
+					term[ static_cast< std::size_t >( i + m*dof ) ] =
+						static_cast< mfem::real_t >( -sign*jump*shape( i )*motion[ m ]*measure );
+				term[ static_cast< std::size_t >( 3*dof + m ) ] =
+					static_cast< mfem::real_t >( sign*plasma*motion[ m ]*measure );
+			}
+			sums.add( term.data() );
+		}
+		std::vector< mfem::real_t > total( static_cast< std::size_t >( 3*dof + 3 ), mfem::real_t( 0 ) );
+		sums.addInto( total.data() );
+		for ( int m = 0; m < 3; ++m )
+		{
+			for ( int i = 0; i < dof; ++i )
+				columns( i, m ) = total[ static_cast< std::size_t >( i + m*dof ) ];
+			current[ m ] = total[ static_cast< std::size_t >( 3*dof + m ) ];
 		}
 	}
 
@@ -6159,6 +6535,9 @@ namespace
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the edge weight is theta_Gamma, in [ 0, 1 ]" );
 		if ( !( settings.borderEdgeWeight >= 0.0 && settings.borderEdgeWeight <= 1.0 ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the borders' edge weight is in [ 0, 1 ]" );
+		if ( !std::isfinite( settings.xPointHessianColumnWeight ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the located Hessian's column weight "
+			                             "must be finite" );
 		if ( settings.interfaceOrder && !( *settings.interfaceOrder >= 1 && *settings.interfaceOrder <= 16 ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::setCutPlasmaEdge: the interface order m must be in "
 			                             "[ 1, 16 ], meq::CutRule's range" );
@@ -20441,6 +20820,13 @@ namespace
 		if ( exteriorCoupling && !transferPath )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: the exterior coupling has no "
 			                        "transfer path, so its columns have no closed form" );
+		// The X-point's anchored patch moves with x_X and the located
+		// Hessian, and this layout carries x_X's columns as zero and has no H.
+		if ( xPointIsUnknown && sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies()
+		     && cutPlasmaEdgeChoice.xPointAnchor )
+			throw std::logic_error( "meq::GradShafranovSolver::linearise: on the cut rule the X-point's anchored "
+			                        "patch (CutPlasmaEdge::xPointAnchor) moves with x_X and its located Hessian, "
+			                        "whose columns this layout does not carry" );
 		if ( state.Size() != blockOffsets.Last() )
 			throw std::invalid_argument( "meq::GradShafranovSolver::linearise: the state is not this "
 			                             "solver's" );
@@ -22428,6 +22814,25 @@ namespace
 		std::array< mfem::Vector, 2 > xColumnsZ;
 		std::array< double, 2 > xCurrent{ 0.0, 0.0 };
 		bool xColumnsLive = false;
+		/*
+		 * THE LOCATED HESSIAN'S BORDERS (CutPlasmaEdge::xPointLocatedHessian;
+		 * the layout below says why they are borders): h = R_X sym( grad q_h )
+		 * at x_X, ( H_RR, H_Rz, H_zz ), refreshed with the X-point; each row's
+		 * weights on the X-point element's flux vdofs, -d h/d( state ); the
+		 * corner's -d h/d x_X; and the patch's columns d r/d H, backsolved,
+		 * with the current row's d I/d H.
+		 */
+		bool const hessianWanted = xPointIsUnknown && sourceIntegrator != nullptr
+		                           && sourceIntegrator->cutRuleApplies() && cutPlasmaEdgeChoice.xPointAnchor
+		                           && cutPlasmaEdgeChoice.xPointLocatedHessian;
+		double xHessian[ 3 ] = { 0.0, 0.0, 0.0 };
+		std::array< mfem::Array< int >, 3 > hessianRowDofs;
+		std::array< mfem::Vector, 3 > hessianRowWeights;
+		double hessianAgainstX[ 3 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 }, { 0.0, 0.0 } };
+		std::array< mfem::Vector, 3 > hessianColumns;
+		std::array< mfem::Vector, 3 > hessianColumnsZ;
+		std::array< double, 3 > hessianCurrent{ 0.0, 0.0, 0.0 };
+		bool hessianColumnsLive = false;
 		if ( xPointIsUnknown )
 		{
 			xFluxField.SetSpace( fluxFes.get() );
@@ -23012,6 +23417,82 @@ namespace
 				}
 			}
 
+			/*
+			 * THE LOCATED HESSIAN AT THIS X-POINT (hessianWanted): h =
+			 * R_X sym( G ), G_ij = d q_i/d x_j the flux Jacobian above, q
+			 * physical; its rows' weights -d h/d( state ) on the element's
+			 * flux vdofs, the state holding -q, so + R_X d phi_k/d x_j; and
+			 * d h/d x_X, which reads G's own derivatives, q_h's second
+			 * derivatives on the element, exact (referenceShapeHessians())
+			 * through an affine map.
+			 */
+			if ( hessianWanted )
+			{
+				if ( scratch.OrderJ() != 0 )
+					throw std::logic_error( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointLocatedHessian "
+					                        "differentiates q_h twice at x_X through the X-point element's map, "
+					                        "which is not affine" );
+				countedHostRead( state, __LINE__ );
+				int const fluxDof = fluxFe->GetDof();
+				mfem::DenseMatrix physicalGradient( fluxDof, 2 );
+				fluxFe->CalcPhysDShape( scratch, physicalGradient );
+				mfem::DenseMatrix referenceHessian;
+				referenceShapeHessians( *fluxFe, reference.x, reference.y, referenceHessian );
+				mfem::DenseMatrix inverse( 2 );
+				mfem::CalcInverse( scratch.Jacobian(), inverse );
+				// d G_ij/d x_c = sum_k q_{i,k} d^2 phi_k/d x_j d x_c.
+				double secondDerivative[ 2 ][ 2 ][ 2 ] = {};
+				for ( int k = 0; k < fluxDof; ++k )
+				{
+					double const reference2[ 2 ][ 2 ] = {
+						{ referenceHessian( k, 0 ), referenceHessian( k, 1 ) },
+						{ referenceHessian( k, 1 ), referenceHessian( k, 2 ) } };
+					double physical2[ 2 ][ 2 ] = {};
+					for ( int a = 0; a < 2; ++a )
+						for ( int b = 0; b < 2; ++b )
+							for ( int m = 0; m < 2; ++m )
+								for ( int l = 0; l < 2; ++l )
+									physical2[ a ][ b ] += inverse( m, a )*reference2[ m ][ l ]*inverse( l, b );
+					double const qR = -state( xFluxDofsR[ k ] );
+					double const qZ = -state( xFluxDofsZ[ k ] );
+					for ( int j = 0; j < 2; ++j )
+						for ( int c = 0; c < 2; ++c )
+						{
+							secondDerivative[ 0 ][ j ][ c ] += qR*physical2[ j ][ c ];
+							secondDerivative[ 1 ][ j ][ c ] += qZ*physical2[ j ][ c ];
+						}
+				}
+				double const radius = xR;
+				double const ( &g )[ 2 ][ 2 ] = xFluxJacobian;
+				xHessian[ 0 ] = radius*g[ 0 ][ 0 ];
+				xHessian[ 1 ] = 0.5*radius*( g[ 0 ][ 1 ] + g[ 1 ][ 0 ] );
+				xHessian[ 2 ] = radius*g[ 1 ][ 1 ];
+				for ( int c = 0; c < 2; ++c )
+				{
+					double const own = c == 0 ? 1.0 : 0.0;
+					hessianAgainstX[ 0 ][ c ] = own*g[ 0 ][ 0 ] + radius*secondDerivative[ 0 ][ 0 ][ c ];
+					hessianAgainstX[ 1 ][ c ] = own*0.5*( g[ 0 ][ 1 ] + g[ 1 ][ 0 ] )
+					                            + 0.5*radius*( secondDerivative[ 0 ][ 1 ][ c ]
+					                                           + secondDerivative[ 1 ][ 0 ][ c ] );
+					hessianAgainstX[ 2 ][ c ] = own*g[ 1 ][ 1 ] + radius*secondDerivative[ 1 ][ 1 ][ c ];
+				}
+				hessianRowDofs[ 0 ] = xFluxDofsR;
+				hessianRowDofs[ 2 ] = xFluxDofsZ;
+				hessianRowDofs[ 1 ].SetSize( 2*fluxDof );
+				hessianRowWeights[ 0 ].SetSize( fluxDof );
+				hessianRowWeights[ 1 ].SetSize( 2*fluxDof );
+				hessianRowWeights[ 2 ].SetSize( fluxDof );
+				for ( int k = 0; k < fluxDof; ++k )
+				{
+					hessianRowWeights[ 0 ]( k ) = radius*physicalGradient( k, 0 );
+					hessianRowWeights[ 2 ]( k ) = radius*physicalGradient( k, 1 );
+					hessianRowDofs[ 1 ][ k ] = xFluxDofsR[ k ];
+					hessianRowDofs[ 1 ][ fluxDof + k ] = xFluxDofsZ[ k ];
+					hessianRowWeights[ 1 ]( k ) = 0.5*radius*physicalGradient( k, 1 );
+					hessianRowWeights[ 1 ]( fluxDof + k ) = 0.5*radius*physicalGradient( k, 0 );
+				}
+			}
+
 			// FROZEN AT THE FIRST REFRESH, for the reason `gamma` is frozen at
 			// the first iterate: it is a unit conversion inside the norm the
 			// line search compares against, so recomputing it per trial would
@@ -23152,10 +23633,44 @@ namespace
 
 		int const boundaryIndex = 1;
 		int const xPointIndex = xPointIsUnknown ? 2 : -1;
+		/*
+		 * THE LOCATED HESSIAN'S THREE BORDERS (CutPlasmaEdge::xPointLocatedHessian):
+		 * on the X-point's anchored patch the level set's quadratic part is
+		 * H's, H = R_X sym( grad q_h( x_X ) ), a function of the X-point
+		 * element's flux dofs and of x_X. Taken as three border unknowns with
+		 * the rows H - h( q_h, x_X ) = 0, the coupling the patch's residual has
+		 * with the flux block is the bordered system's own: their columns are
+		 * d r/d H on the patch, backsolved, their rows the flux dofs' d h/d q
+		 * and their corner d h/d x_X. H is set to h at every iterate, so the
+		 * rows' residual is zero and the step is Newton's on the residual with
+		 * H eliminated: no outer loop and nothing frozen.
+		 */
+		bool const hessianIsUnknown = hessianWanted;
+		if ( hessianIsUnknown )
+		{
+			if ( potentialFes->GetMaxElementOrder() < 2 )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointLocatedHessian "
+				                             "cuts the X-point's patch on a level set whose quadratic part is the "
+				                             "located Hessian's, which a degree-1 potential cannot hold. At k = 1 set "
+				                             "xPointAnchor = false" );
+			if ( conductorFieldSet )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointLocatedHessian "
+				                             "reads d h/d x_X, the flux's second derivative at x_X, and under the "
+				                             "conductor split q_c has none in closed form (meq::ConductorField). Set "
+				                             "xPointLocatedHessian = false with [conductors] Model" );
+			if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointLocatedHessian "
+				                             "has no device route: its three rows, read on the X-point element's "
+				                             "flux dofs, and its columns on the patch are host loops (TODO, the "
+				                             "cut rule's device route). Under a Device set xPointLocatedHessian = "
+				                             "false" );
+		}
+		int const hessianIndex = hessianIsUnknown ? xPointIndex + 2 : -1;
 		int const currentIndex = ( boundaryFluxIsUnknown ? 2 : 1 )
-		                         + ( xPointIsUnknown ? 2 : 0 );
+		                         + ( xPointIsUnknown ? 2 : 0 ) + ( hessianIsUnknown ? 3 : 0 );
 		int const nBorders = 1 + ( boundaryFluxIsUnknown ? 1 : 0 )
 		                     + ( xPointIsUnknown ? 2 : 0 )
+		                     + ( hessianIsUnknown ? 3 : 0 )
 		                     + ( currentIsUnknown ? 1 : 0 );
 		(void)boundaryIndex;
 
@@ -23163,6 +23678,11 @@ namespace
 		auto isXPointRow = [ & ]( int i )
 		{
 			return xPointIsUnknown && i >= xPointIndex && i < xPointIndex + 2;
+		};
+		/// Whether border `i` is one of the located Hessian's three.
+		auto isHessianRow = [ & ]( int i )
+		{
+			return hessianIsUnknown && i >= hessianIndex && i < hessianIndex + 3;
 		};
 
 		// The scale starts where it was left, so a re-solve continues rather
@@ -23423,6 +23943,11 @@ namespace
 			// The X-point element's patch (CutPlasmaEdge::xPointPatchRings), the
 			// same point and line in each element's reference coordinates.
 			xPointSplitValue.anchored = cutPlasmaEdgeChoice.xPointAnchor;
+			xPointSplitValue.locatedHessian = hessianWanted;
+			xPointSplitValue.xR = xR;
+			xPointSplitValue.xZ = xZ;
+			for ( int m = 0; m < 3; ++m )
+				xPointSplitValue.hessian[ m ] = xHessian[ m ];
 			if ( cutPlasmaEdgeChoice.xPointAnchor && potentialFes->GetFE( xElement )->GetOrder() < 2 )
 				throw std::invalid_argument( "meq::GradShafranovSolver::solve: CutPlasmaEdge::xPointAnchor cuts the "
 				                             "X-point's patch on a level set whose critical point is x_X, which a "
@@ -27350,6 +27875,18 @@ namespace
 						total -= xFluxShape( j )*v( dofs[ j ] );
 					return total;
 				}
+				if ( isHessianRow( i ) )
+				{
+					// H - h( q_h, x_X ) = 0: -d h/d( state ) on the X-point
+					// element's flux vdofs (refreshXPoint()), exact, as XP-3's.
+					std::size_t const m = static_cast< std::size_t >( i - hessianIndex );
+					mfem::Array<int> const &dofs = hessianRowDofs[ m ];
+					mfem::Vector const &weights = hessianRowWeights[ m ];
+					double total = 0.0;
+					for ( int j = 0; j < dofs.Size() && j < weights.Size(); ++j )
+						total += weights( j )*v( dofs[ j ] );
+					return total;
+				}
 				if ( currentIsUnknown && i == currentIndex )
 				{
 					// The row lives on the potential dofs of the elements the
@@ -27411,6 +27948,20 @@ namespace
 						// the X-point reaching the source only through psi_bnd.
 						if ( xColumnsLive && isXPointRow( j ) )
 							return xCurrent[ static_cast< std::size_t >( j - xPointIndex ) ];
+						// Against H: the patch's cut moving with its quadratic
+						// part (SourceIntegrator::xPointHessianColumns()).
+						if ( hessianColumnsLive && isHessianRow( j ) )
+							return hessianCurrent[ static_cast< std::size_t >( j - hessianIndex ) ];
+						return 0.0;
+					}
+
+					// H's rows: the unit on H itself, -d h/d x_X against x_X.
+					if ( isHessianRow( i ) )
+					{
+						if ( isHessianRow( j ) )
+							return i == j ? 1.0 : 0.0;
+						if ( isXPointRow( j ) )
+							return -hessianAgainstX[ i - hessianIndex ][ j - xPointIndex ];
 						return 0.0;
 					}
 
@@ -27471,6 +28022,8 @@ namespace
 				// q = 0 and a scale here would be a row scaling of the dense
 				// system, which changes the step rather than only the yardstick.
 				if ( isXPointRow( i ) ) return xFlux[ i - xPointIndex ];
+				// H is set to h at every iterate, so its rows hold exactly.
+				if ( isHessianRow( i ) ) return 0.0;
 				if ( currentIsUnknown && i == currentIndex ) return constraintL;
 				return transmission[ static_cast<std::size_t>( i - nBorders ) ];
 			};
@@ -27494,6 +28047,9 @@ namespace
 				 */
 				if ( isXPointRow( j ) )
 					return xColumnsLive ? xColumnsZ[ static_cast< std::size_t >( j - xPointIndex ) ] : xZeroColumn;
+				if ( isHessianRow( j ) )
+					return hessianColumnsLive ? hessianColumnsZ[ static_cast< std::size_t >( j - hessianIndex ) ]
+					                          : xZeroColumn;
 				if ( currentIsUnknown && j == currentIndex ) return zL;
 				return exteriorZ[ static_cast<std::size_t>( j - nBorders ) ];
 			};
@@ -27598,6 +28154,14 @@ namespace
 			xColumnsLive = xPointIsUnknown && xPointSplitValue.element >= 0 && sourceIntegrator != nullptr
 			               && sourceIntegrator->cutRuleApplies()
 			               && ( cutPlasmaEdgeChoice.xPointColumnWeight != 0.0 || anchoredColumns );
+			/*
+			 * AND H's THREE (hessianIsUnknown): the patch's cut moving with its
+			 * quadratic part, weighted by xPointHessianColumnWeight, whose 0 is
+			 * the control that leaves the coupling out. Zero columns where the
+			 * patch is not set or its edge parts are off.
+			 */
+			hessianColumnsLive = hessianIsUnknown && xColumnsLive && anchoredColumns
+			                     && cutPlasmaEdgeChoice.xPointHessianColumnWeight != 0.0;
 			if ( xColumnsLive )
 			{
 				countedHostRead( unknown, __LINE__ );
@@ -27605,6 +28169,7 @@ namespace
 					normalisedSource->setNormalisation( s, sB );
 				double const edgeWeight = sourceIntegrator->edgeWeight()*cutPlasmaEdgeChoice.borderEdgeWeight;
 				double const lineWeight = edgeWeight*cutPlasmaEdgeChoice.xPointColumnWeight;
+				double const hessianWeight = edgeWeight*cutPlasmaEdgeChoice.xPointHessianColumnWeight;
 				for ( int c = 0; c < 2; ++c )
 				{
 					xColumns[ static_cast< std::size_t >( c ) ].SetSize( n );
@@ -27613,25 +28178,55 @@ namespace
 					countedHostReadWrite( xColumns[ static_cast< std::size_t >( c ) ], __LINE__ );
 					xCurrent[ static_cast< std::size_t >( c ) ] = 0.0;
 				}
+				if ( hessianColumnsLive )
+					for ( std::size_t m = 0; m < 3; ++m )
+					{
+						hessianColumns[ m ].SetSize( n );
+						hessianColumnsZ[ m ].SetSize( n );
+						hessianColumns[ m ] = 0.0;
+						countedHostReadWrite( hessianColumns[ m ], __LINE__ );
+						hessianCurrent[ m ] = 0.0;
+					}
 				std::vector< XPointSplit::PatchElement > patch = xPointSplitValue.patch;
 				if ( patch.empty() )
 					patch.push_back( { xPointSplitValue.element, xPointSplitValue.x, xPointSplitValue.y,
 					                   xPointSplitValue.normalX, xPointSplitValue.normalY } );
-				for ( XPointSplit::PatchElement const &entry : patch )
+				/*
+				 * ONE ELEMENT OF THE PATCH PER THREAD, its rule built and its
+				 * columns integrated into its own slot, then summed in the
+				 * patch's order, so the bits do not move with the thread count.
+				 * Width: the patch's elements, 13 at one ring, each a polar
+				 * rule of 46 to 110 thousand points (M-456). Host only, as the
+				 * patch's rules are (TODO, the cut rule's device route).
+				 */
+				struct PatchColumns
 				{
+					bool held = false;
+					mfem::Array< int > dofs;
+					mfem::DenseMatrix line, anchor, hessian;
+					double lineCurrent[ 2 ] = { 0.0, 0.0 };
+					double anchorCurrent[ 2 ] = { 0.0, 0.0 };
+					double hessianCurrent[ 3 ] = { 0.0, 0.0, 0.0 };
+					bool cut = false;
+				};
+				std::vector< PatchColumns > slots( patch.size() );
+				int const patchSize = static_cast< int >( patch.size() );
+#pragma omp parallel for schedule( dynamic, 1 )
+				for ( int at = 0; at < patchSize; ++at )
+				{
+					XPointSplit::PatchElement const &entry = patch[ static_cast< std::size_t >( at ) ];
+					PatchColumns &slot = slots[ static_cast< std::size_t >( at ) ];
 					int const e = entry.element;
 					if ( !elementInPlasma( e ) )
 						continue;
+					slot.held = true;
 					mfem::FiniteElement const &el = *potentialFes->GetFE( e );
 					mfem::IsoparametricTransformation map;
 					potentialFes->GetMesh()->GetElementTransformation( e, &map );
-					mfem::Array< int > dofs;
-					potentialFes->GetElementVDofs( e, dofs );
-					mfem::Vector elfun( dofs.Size() );
-					for ( int j = 0; j < dofs.Size(); ++j )
-						elfun( j ) = unknown( blockOffsets[ 1 ] + dofs[ j ] );
-					mfem::DenseMatrix local;
-					double current[ 2 ] = { 0.0, 0.0 };
+					potentialFes->GetElementVDofs( e, slot.dofs );
+					mfem::Vector elfun( slot.dofs.Size() );
+					for ( int j = 0; j < slot.dofs.Size(); ++j )
+						elfun( j ) = unknown( blockOffsets[ 1 ] + slot.dofs[ j ] );
 					if ( lineWeight != 0.0 )
 					{
 						XPointSplit line = xPointSplitValue;
@@ -27641,32 +28236,55 @@ namespace
 						line.normalX = entry.normalX;
 						line.normalY = entry.normalY;
 						double length = 0.0;
-						sourceIntegrator->xPointColumns( el, map, elfun, line, local, current, length );
-						for ( int c = 0; c < 2; ++c )
-						{
-							for ( int j = 0; j < dofs.Size(); ++j )
-								xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + dofs[ j ] ) +=
-									lineWeight*local( j, c );
-							xCurrent[ static_cast< std::size_t >( c ) ] += lineWeight*current[ c ];
-						}
+						sourceIntegrator->xPointColumns( el, map, elfun, line, slot.line, slot.lineCurrent, length );
 					}
 					if ( anchoredColumns )
 					{
 						CutQuadrature< mfem::real_t > rule;
 						if ( sourceIntegrator->cutElement( el, elfun, rule, e ) != CutClass::Cut )
 							continue;
-						sourceIntegrator->xPointAnchorColumns( el, map, elfun, rule, local, current );
+						slot.cut = true;
+						sourceIntegrator->xPointAnchorColumns( el, map, elfun, rule, slot.anchor, slot.anchorCurrent );
+						if ( hessianColumnsLive )
+							sourceIntegrator->xPointHessianColumns( el, map, elfun, rule, slot.hessian,
+							                                        slot.hessianCurrent );
+					}
+				}
+				for ( PatchColumns const &slot : slots )
+				{
+					if ( !slot.held )
+						continue;
+					if ( lineWeight != 0.0 )
 						for ( int c = 0; c < 2; ++c )
 						{
-							for ( int j = 0; j < dofs.Size(); ++j )
-								xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + dofs[ j ] ) +=
-									edgeWeight*local( j, c );
-							xCurrent[ static_cast< std::size_t >( c ) ] += edgeWeight*current[ c ];
+							for ( int j = 0; j < slot.dofs.Size(); ++j )
+								xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + slot.dofs[ j ] ) +=
+									lineWeight*slot.line( j, c );
+							xCurrent[ static_cast< std::size_t >( c ) ] += lineWeight*slot.lineCurrent[ c ];
 						}
+					if ( !slot.cut )
+						continue;
+					for ( int c = 0; c < 2; ++c )
+					{
+						for ( int j = 0; j < slot.dofs.Size(); ++j )
+							xColumns[ static_cast< std::size_t >( c ) ]( blockOffsets[ 1 ] + slot.dofs[ j ] ) +=
+								edgeWeight*slot.anchor( j, c );
+						xCurrent[ static_cast< std::size_t >( c ) ] += edgeWeight*slot.anchorCurrent[ c ];
 					}
+					if ( hessianColumnsLive )
+						for ( int m = 0; m < 3; ++m )
+						{
+							for ( int j = 0; j < slot.dofs.Size(); ++j )
+								hessianColumns[ static_cast< std::size_t >( m ) ]( blockOffsets[ 1 ] + slot.dofs[ j ] ) +=
+									hessianWeight*slot.hessian( j, m );
+							hessianCurrent[ static_cast< std::size_t >( m ) ] += hessianWeight*slot.hessianCurrent[ m ];
+						}
 				}
 				for ( int c = 0; c < 2; ++c )
 					queue( xColumns[ static_cast< std::size_t >( c ) ], xColumnsZ[ static_cast< std::size_t >( c ) ] );
+				if ( hessianColumnsLive )
+					for ( std::size_t m = 0; m < 3; ++m )
+						queue( hessianColumns[ m ], hessianColumnsZ[ m ] );
 			}
 
 
@@ -28831,6 +29449,10 @@ namespace
 				while ( std::getline( list, one, ';' ) )
 					probeDampings.push_back( std::atof( one.c_str() ) );
 			}
+			bool const probePrinted = !probeDampings.empty(); // PROBE
+			// setDirectionCheck()'s instrument: the same trials, recorded.
+			if ( probeDampings.empty() )
+				probeDampings = directionCheckDampings;
 			mfem::Vector const probeField0( residual );
 			double const probeAx0 = constraint, probeB0 = constraintB;
 			std::vector<double> const probeModes0 = transmission, probeGauge0 = gaugeConstraint,
@@ -28902,6 +29524,12 @@ namespace
 							unknown.Add( -damping*deltaXr, xColumnsZ[ 0 ] );
 							unknown.Add( -damping*deltaXz, xColumnsZ[ 1 ] );
 						}
+						// H's three, which move the field along their columns; H
+						// itself is re-read from the state at the refresh.
+						if ( hessianColumnsLive )
+							for ( int m = 0; m < 3; ++m )
+								unknown.Add( -damping*step[ static_cast<std::size_t>( hessianIndex + m ) ],
+								             hessianColumnsZ[ static_cast<std::size_t>( m ) ] );
 
 						/*
 						 * THE RELOCATION CAP, refreshXPoint()'s out-of-the-mesh
@@ -29041,6 +29669,22 @@ namespace
 						return std::pair<double, double>( std::sqrt( miss ), std::sqrt( base ) );
 					};
 					std::size_t w = 0;
+					if ( !threw )
+					{
+						auto f = groupMiss( residual.GetData(), probeField0.GetData(),
+						                    static_cast<std::size_t>( residual.Size() ), w );
+						borderStepHistory.back().directionMiss.emplace_back(
+							t, f.second > 0.0 ? f.first/f.second : std::numeric_limits< double >::infinity() );
+					}
+					else
+						borderStepHistory.back().directionMiss.emplace_back( t, std::numeric_limits< double >::infinity() );
+					if ( !probePrinted )
+					{
+						++probeNext;
+						damping = 1.0;
+						--trial;
+						continue;
+					}
 					std::printf( "PROBE direction step %zu t %.1e%s:", borderStepHistory.size(), t, threw ? " THREW" : "" );
 					if ( !threw )
 					{
@@ -29322,6 +29966,12 @@ namespace
 						unknown.Add( -bestDamping*deltaXr, xColumnsZ[ 0 ] );
 						unknown.Add( -bestDamping*deltaXz, xColumnsZ[ 1 ] );
 					}
+					// H's three, which move the field along their columns; H
+					// itself is re-read from the state at the refresh.
+					if ( hessianColumnsLive )
+						for ( int m = 0; m < 3; ++m )
+							unknown.Add( -bestDamping*step[ static_cast<std::size_t>( hessianIndex + m ) ],
+							             hessianColumnsZ[ static_cast<std::size_t>( m ) ] );
 				}
 
 				/*
@@ -30940,6 +31590,15 @@ namespace
 	GradShafranovSolver::borderSteps() const
 	{
 		return borderStepHistory;
+	}
+
+	void GradShafranovSolver::setDirectionCheck( std::vector< double > dampings )
+	{
+		for ( double t : dampings )
+			if ( !( t > 0.0 && t <= 1.0 ) )
+				throw std::invalid_argument( "meq::GradShafranovSolver::setDirectionCheck: each damping is in "
+				                             "( 0, 1 ]" );
+		directionCheckDampings = std::move( dampings );
 	}
 
 	int GradShafranovSolver::picardIterations() const

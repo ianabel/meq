@@ -32,9 +32,11 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -1165,10 +1167,25 @@ namespace
 		return static_cast< int >( std::ceil( k*std::log2( span/size ) ) );
 	}
 
+	/// The saddle's Hessian at ( @a radius, @a z ), ( H_RR, H_Rz, H_zz ), by a
+	/// central difference of the closed form at 1e-4, 1e-8 of it: an input,
+	/// the located X-point's H as a test gives it.
+	std::array< double, 3 > saddleHessian( double radius, double z )
+	{
+		double const h = 1.0e-4;
+		double const centre = saddle( radius, z );
+		return { ( saddle( radius + h, z ) - 2.0*centre + saddle( radius - h, z ) )/( h*h ),
+		         ( saddle( radius + h, z + h ) - saddle( radius + h, z - h ) - saddle( radius - h, z + h )
+		           + saddle( radius - h, z - h ) )/( 4.0*h*h ),
+		         ( saddle( radius, z + h ) - 2.0*centre + saddle( radius, z - h ) )/( h*h ) };
+	}
+
 	/// The X-point's split at the physical point ( @a xR, @a xZ ) in
-	/// @a element, its patch of @a rings, the line along v with its normal +u.
+	/// @a element, its patch of @a rings, the line along v with its normal +u;
+	/// with @a hessian, the patch's quadratic part the located Hessian's
+	/// (CutPlasmaEdge::xPointLocatedHessian).
 	meq::XPointSplit splitAt( mfem::Mesh &mesh, mfem::Table const &vertexElements, int element, double xR, double xZ,
-	                          int rings, bool anchored, int levels )
+	                          int rings, bool anchored, int levels, std::array< double, 3 > const *hessian = nullptr )
 	{
 		mfem::IsoparametricTransformation map;
 		mesh.GetElementTransformation( element, &map );
@@ -1189,6 +1206,14 @@ namespace
 		split.normalY = split.patch.front().normalY;
 		split.levels = levels;
 		split.anchored = anchored;
+		split.xR = xR;
+		split.xZ = xZ;
+		if ( hessian != nullptr )
+		{
+			split.locatedHessian = true;
+			for ( std::size_t m = 0; m < 3; ++m )
+				split.hessian[ m ] = ( *hessian )[ m ];
+		}
 		return split;
 	}
 }
@@ -1204,17 +1229,23 @@ namespace
 /// against psi_bnd, which moves no edge on the patch (the column's interior
 /// part alone); and against x_X (SourceIntegrator::xPointAnchorColumns() with
 /// the dividing line's own columns), at k = 2 and 3, one ring and, off the
-/// default, two. Also: x_X maps back to itself from each element's
-/// reference coordinates, and the x_X columns are not small (the control: a
-/// check that cannot see them would pass a zero).
+/// default, two; each with the patch's quadratic part the element's own and
+/// the located Hessian's (CutPlasmaEdge::xPointLocatedHessian), where H's
+/// three columns (SourceIntegrator::xPointHessianColumns()) are differenced
+/// too, and where at k = 2 the edge does not move with the element's dofs
+/// at all, both sides zero (M-681). Also: x_X maps back to itself from each
+/// element's reference coordinates, and the x_X and H columns are not small
+/// (the control: a check that cannot see them would pass a zero).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives )
 {
 	struct Case
 	{
 		int k;
 		int rings;
+		bool located;
 	};
-	for ( Case const c : { Case{ 2, 1 }, Case{ 3, 1 }, Case{ 2, 2 } } )
+	for ( Case const c : { Case{ 2, 1, false }, Case{ 3, 1, false }, Case{ 2, 2, false }, Case{ 2, 1, true },
+	                       Case{ 3, 1, true }, Case{ 2, 2, true } } )
 	{
 		mfem::Mesh mesh = meq::tests::makeMesh( box, 8 );
 		std::unique_ptr< mfem::Table > const vertexElements( mesh.GetVertexToElementTable() );
@@ -1245,10 +1276,14 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 		BOOST_TEST_REQUIRE( mesh.FindPoints( points, found, references, false ) == 1 );
 		int const xElement = found[ 0 ];
 		int const levels = derivedLevels( mesh, xElement, c.k );
-		meq::XPointSplit split = splitAt( mesh, *vertexElements, xElement, xR, xZ, c.rings, true, levels );
+		// The located Hessian, where the case takes it: the saddle's at x_X.
+		std::array< double, 3 > const hessian = saddleHessian( xR, xZ );
+		std::array< double, 3 > const *const located = c.located ? &hessian : nullptr;
+		meq::XPointSplit split = splitAt( mesh, *vertexElements, xElement, xR, xZ, c.rings, true, levels, located );
 		integrator.setXPointSplit( &split );
-		std::printf( "  k = %d, %d ring%s: the patch of %zu elements about element %d\n", c.k, c.rings,
-		             c.rings == 1 ? "" : "s", split.patch.size(), xElement );
+		std::printf( "  k = %d, %d ring%s, quadratic part %s: the patch of %zu elements about element %d\n", c.k,
+		             c.rings, c.rings == 1 ? "" : "s", c.located ? "the located Hessian's" : "each element's own",
+		             split.patch.size(), xElement );
 
 		auto elementState = [ & ]( int e )
 		{
@@ -1385,7 +1420,18 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			gradient.Mult( applied, assembled );
 			mfem::Vector error( assembled );
 			error -= differenced;
-			double const fieldError = error.Norml2()/differenced.Norml2();
+			/*
+			 * At k = 2 under the located Hessian the patch's remainder, psi_h
+			 * less its second-order Taylor part, is zero, so the edge does not
+			 * move with the element's dofs and j = 0's interior does not either:
+			 * both sides are zero, and the check is that they are, to 1e-9 of
+			 * the residual per unit psi.
+			 */
+			bool const edgeFixed = c.located && c.k == 2;
+			double const fieldScale = residual.Norml2()/( 1.0 - boundary );
+			double const fieldError = edgeFixed
+			                          ? std::max( assembled.Norml2(), differenced.Norml2() )/fieldScale
+			                          : error.Norml2()/differenced.Norml2();
 
 			mfem::Vector currentRow( dof );
 			currentRow = 0.0;
@@ -1395,8 +1441,11 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				{
 					return source->scaledDFdPsiInsidePlasma( radius, z, psi );
 				}, &jump, currentRow, total, &jumpAt );
-			double const currentError = std::abs( ( currentRow*applied ) - currentDifferenced )
-			                            /std::abs( currentDifferenced );
+			double const currentError = edgeFixed
+			                            ? std::max( std::abs( currentRow*applied ), std::abs( currentDifferenced ) )
+			                              *( 1.0 - boundary )/std::abs( currentOf( el, tr, elfun, rule ) )
+			                            : std::abs( ( currentRow*applied ) - currentDifferenced )
+			                              /std::abs( currentDifferenced );
 
 			// Against psi_bnd: the interior's normalisation alone.
 			auto againstBoundary = [ & ]( double s )
@@ -1454,13 +1503,13 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 					double const dz = column == 1 ? s : 0.0;
 					mfem::Vector plus( dof ), minus( dof );
 					meq::XPointSplit moved = splitAt( mesh, *vertexElements, xElement, xR + dR, xZ + dz, c.rings, true,
-					                                  levels );
+					                                  levels, located );
 					integrator.setXPointSplit( &moved );
 					integrator.AssembleElementVector( el, tr, elfun, plus );
 					meq::CutQuadrature< mfem::real_t > rulePlus;
 					integrator.cutElement( el, elfun, rulePlus, e );
 					double const currentPlus = currentOf( el, tr, elfun, rulePlus );
-					moved = splitAt( mesh, *vertexElements, xElement, xR - dR, xZ - dz, c.rings, true, levels );
+					moved = splitAt( mesh, *vertexElements, xElement, xR - dR, xZ - dz, c.rings, true, levels, located );
 					integrator.setXPointSplit( &moved );
 					integrator.AssembleElementVector( el, tr, elfun, minus );
 					meq::CutQuadrature< mfem::real_t > ruleMinus;
@@ -1486,16 +1535,67 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 				                          std::abs( anchorCurrent[ column ] + lineCurrent[ column ] - xCurrentDifferenced )
 				                          /std::abs( xCurrentDifferenced ) );
 			}
+			/*
+			 * Against H, where the quadratic part is the located Hessian's
+			 * (SourceIntegrator::xPointHessianColumns()): a central difference
+			 * in each component at 1e-4 of |H|, the step x_X takes, H moving
+			 * the cut as x_X does.
+			 */
+			double worstH = 0.0, worstHCurrent = 0.0, smallestH = 1.0e300;
+			if ( c.located )
+			{
+				mfem::DenseMatrix hessianColumns;
+				double hessianCurrent[ 3 ] = { 0.0, 0.0, 0.0 };
+				integrator.xPointHessianColumns( el, tr, elfun, rule, hessianColumns, hessianCurrent );
+				double const hStep = 1.0e-4*std::max( { std::abs( hessian[ 0 ] ), std::abs( hessian[ 1 ] ),
+				                                         std::abs( hessian[ 2 ] ) } );
+				for ( int m = 0; m < 3; ++m )
+				{
+					mfem::Vector plus( dof ), minus( dof );
+					meq::XPointSplit moved = split;
+					moved.hessian[ m ] += hStep;
+					integrator.setXPointSplit( &moved );
+					integrator.AssembleElementVector( el, tr, elfun, plus );
+					meq::CutQuadrature< mfem::real_t > rulePlus;
+					integrator.cutElement( el, elfun, rulePlus, e );
+					double const currentPlus = currentOf( el, tr, elfun, rulePlus );
+					moved.hessian[ m ] = split.hessian[ m ] - hStep;
+					integrator.AssembleElementVector( el, tr, elfun, minus );
+					meq::CutQuadrature< mfem::real_t > ruleMinus;
+					integrator.cutElement( el, elfun, ruleMinus, e );
+					double const currentMinus = currentOf( el, tr, elfun, ruleMinus );
+					integrator.setXPointSplit( &split );
+					mfem::Vector hDifferenced( plus );
+					hDifferenced -= minus;
+					hDifferenced /= 2.0*hStep;
+					double const hCurrentDifferenced = ( currentPlus - currentMinus )/( 2.0*hStep );
+					mfem::Vector hError( dof );
+					for ( int i = 0; i < dof; ++i )
+						hError( i ) = hessianColumns( i, m ) - hDifferenced( i );
+					worstH = std::max( worstH, static_cast< double >( hError.Norml2()/hDifferenced.Norml2() ) );
+					worstHCurrent = std::max( worstHCurrent, std::abs( hessianCurrent[ m ] - hCurrentDifferenced )
+					                                         /std::abs( hCurrentDifferenced ) );
+					smallestH = std::min( smallestH, static_cast< double >( hDifferenced.Norml2()*std::abs( hessian[ m ] )
+					                                                        /residual.Norml2() ) );
+				}
+			}
 			std::printf( "    element %5d: %4zu surface, %6zu volume points; along the dofs %.2e, the current row %.2e; against "
-			             "psi_bnd %.2e; against x_X %.2e, its current %.2e, the column %.2e of the residual\n", e,
-			             rule.surface.size(), rule.inside.size() + rule.outside.size(), fieldError, currentError, boundaryColumnError, worstX, worstXCurrent,
-			             smallestX );
+			             "psi_bnd %.2e; against x_X %.2e, its current %.2e, the column %.2e of the residual",
+			             e, rule.surface.size(), rule.inside.size() + rule.outside.size(), fieldError, currentError,
+			             boundaryColumnError, worstX, worstXCurrent, smallestX );
+			if ( c.located )
+				std::printf( "; against H %.2e, its current %.2e, the column times |H| %.2e of the residual", worstH,
+				             worstHCurrent, smallestH );
+			std::printf( "\n" );
 			std::fflush( stdout );
 			double const bound = 1.0e-3;
-			BOOST_TEST( fieldError < bound, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
-			            "the residual's derivative along the dofs by " << fieldError );
-			BOOST_TEST( currentError < bound, "k = " << c.k << ", element " << e << ": the current row's edge part "
-			            "on the patch misses its derivative by " << currentError );
+			double const fieldBound = edgeFixed ? 1.0e-9 : bound;
+			BOOST_TEST( fieldError < fieldBound, "k = " << c.k << ", element " << e << ": J^Gamma on the patch misses "
+			            "the residual's derivative along the dofs by " << fieldError
+			            << ( edgeFixed ? " (at k = 2 under the located Hessian both should vanish)" : "" ) );
+			BOOST_TEST( currentError < fieldBound, "k = " << c.k << ", element " << e << ": the current row's edge "
+			            "part on the patch misses its derivative by " << currentError
+			            << ( edgeFixed ? " (at k = 2 under the located Hessian both should vanish)" : "" ) );
 			BOOST_TEST( boundaryColumnError < bound, "k = " << c.k << ", element " << e << ": psi_bnd's column on "
 			            "the patch misses the residual's derivative by " << boundaryColumnError
 			            << "; the patch's edge does not move with psi_bnd" );
@@ -1505,6 +1605,15 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 			            "x_X misses its derivative by " << worstXCurrent );
 			BOOST_TEST( smallestX > 1.0e-4, "k = " << c.k << ", element " << e << ": the residual hardly moves with "
 			            "x_X, so the check cannot see the columns" );
+			if ( c.located )
+			{
+				BOOST_TEST( worstH < bound, "k = " << c.k << ", element " << e << ": H's columns on the patch miss the "
+				            "residual's derivative by " << worstH );
+				BOOST_TEST( worstHCurrent < bound, "k = " << c.k << ", element " << e << ": the current row against "
+				            "H misses its derivative by " << worstHCurrent );
+				BOOST_TEST( smallestH > 1.0e-4, "k = " << c.k << ", element " << e << ": the residual hardly moves "
+				            "with H, so the check cannot see its columns" );
+			}
 		}
 		BOOST_TEST( checked >= 3, "k = " << c.k << ": only " << checked << " elements of the patch are cut" );
 		integrator.setXPointSplit( nullptr );
@@ -1525,14 +1634,36 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 /// the X-point element split alone, its neighbours on their own psi_h,
 /// which counts their private side as plasma, an O( h^2 ) area. In single
 /// the ladder meets the format's floor on the area, and the order is read
-/// above it (M-471).
+/// above it (M-471). The patch's quadratic part from the located Hessian,
+/// read from grad psi/R projected at degree k as the solver reads q_h, falls
+/// at k+1 too; its control, that Hessian's off-diagonal moved by 5%, at 2
+/// (M-681).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder )
 {
 	auto const source = makeSource( 0, 25.0 );
 	source->setNormalisation( 1.0, 0.3 );
 	source->setCurrentScale( 1.0 );
 	mfem::FunctionCoefficient field( []( mfem::Vector const &x ) { return saddle( x( 0 ), x( 1 ) ); } );
-	enum class Treatment { Anchored, OwnPolynomial, XPointElementAlone };
+	/*
+	 * Anchored: each patch element's own quadratic part; Located: the located
+	 * X-point's Hessian, read as the solver reads it, R_X sym( grad q_h ) at
+	 * x_X, q_h here grad psi/R projected on the vector space of degree k;
+	 * LocatedOff, the mutation control, that Hessian's off-diagonal moved by
+	 * 5% of sqrt( |H_RR H_zz| ): scaling H would move no cut, since at k = 2
+	 * the patch's level set is H's own.
+	 */
+	enum class Treatment { Anchored, OwnPolynomial, XPointElementAlone, Located, LocatedOff };
+	mfem::VectorFunctionCoefficient flux( 2, []( mfem::Vector const &x, mfem::Vector &q )
+	{
+		double const c = std::cos( saddleAngle ), s = std::sin( saddleAngle );
+		double const dr = x( 0 ) - saddleR, dz = x( 1 ) - saddleZ;
+		double const u = c*dr + s*dz, v = -s*dr + c*dz;
+		double const du = 2.0*u + 2.1*u*u - 0.4*v*v + 1.8*u*v*v;
+		double const dv = -3.0*v - 0.8*u*v + 0.9*v*v + 1.8*u*u*v;
+		q.SetSize( 2 );
+		q( 0 ) = ( c*du - s*dv )/x( 0 );
+		q( 1 ) = ( s*du + c*dv )/x( 0 );
+	} );
 	// The plasma's area in each element of @a patchOf's patch, under a
 	// treatment, on a space of degree @a k.
 	auto areas = [ & ]( mfem::Mesh &mesh, int k, Treatment treatment, meq::XPointSplit const &patchOf )
@@ -1541,17 +1672,50 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 		mfem::FiniteElementSpace space( &mesh, &collection );
 		mfem::GridFunction state( &space );
 		state.ProjectCoefficient( field );
+		bool const located = treatment == Treatment::Located || treatment == Treatment::LocatedOff;
 		meq::CutPlasmaEdge classifier;
 		classifier.enabled = true;
-		classifier.xPointAnchor = treatment == Treatment::Anchored;
+		classifier.xPointAnchor = treatment == Treatment::Anchored || located;
 		meq::SourceIntegrator integrator( *source );
 		integrator.setCutPlasmaEdge( &classifier );
 		integrator.buildCutTables( space );
 		meq::XPointSplit split = patchOf;
 		split.levels = derivedLevels( mesh, split.element, k );
-		split.anchored = treatment == Treatment::Anchored;
+		split.anchored = classifier.xPointAnchor;
 		if ( treatment == Treatment::XPointElementAlone )
 			split.patch.clear();
+		if ( located )
+		{
+			mfem::FiniteElementSpace vectorSpace( &mesh, &collection, 2 );
+			mfem::GridFunction q( &vectorSpace );
+			q.ProjectCoefficient( flux );
+			mfem::DenseMatrix points( 2, 1 );
+			points( 0, 0 ) = patchOf.xR;
+			points( 1, 0 ) = patchOf.xZ;
+			mfem::Array< int > found;
+			mfem::Array< mfem::IntegrationPoint > references;
+			mesh.FindPoints( points, found, references, false );
+			mfem::IsoparametricTransformation tr;
+			mesh.GetElementTransformation( patchOf.element, &tr );
+			mfem::IntegrationPoint at = references[ 0 ];
+			if ( found[ 0 ] != patchOf.element )
+			{
+				mfem::InverseElementTransformation inverse( &tr );
+				mfem::Vector x( 2 );
+				x( 0 ) = patchOf.xR;
+				x( 1 ) = patchOf.xZ;
+				inverse.Transform( x, at );
+			}
+			tr.SetIntPoint( &at );
+			mfem::DenseMatrix gradient;
+			q.GetVectorGradient( tr, gradient );
+			split.locatedHessian = true;
+			split.hessian[ 0 ] = patchOf.xR*gradient( 0, 0 );
+			split.hessian[ 1 ] = patchOf.xR*0.5*( gradient( 0, 1 ) + gradient( 1, 0 ) );
+			split.hessian[ 2 ] = patchOf.xR*gradient( 1, 1 );
+			if ( treatment == Treatment::LocatedOff )
+				split.hessian[ 1 ] += 0.05*std::sqrt( std::abs( split.hessian[ 0 ]*split.hessian[ 2 ] ) );
+		}
 		integrator.setXPointSplit( &split );
 		std::vector< double > out;
 		for ( meq::XPointSplit::PatchElement const &entry : patchOf.patch )
@@ -1584,8 +1748,8 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 	{
 		// k = 3 against P_4 still: the quartic term is what P_3 misses.
 		std::printf( "  k = %d: the patch's area error, summed over it\n      n  elements   from x_X       own psi_h     "
-		             "X element alone\n", k );
-		std::vector< double > anchored, own;
+		             "X element alone   located H     H_Rz moved\n", k );
+		std::vector< double > anchored, own, locatedH, locatedOff;
 		for ( int n : { 8, 16, 32, 64 } )
 		{
 			mfem::Mesh mesh = meq::tests::makeMesh( box, n );
@@ -1599,8 +1763,9 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 			BOOST_TEST_REQUIRE( mesh.FindPoints( points, found, references, false ) == 1 );
 			meq::XPointSplit const patchOf = splitAt( mesh, *vertexElements, found[ 0 ], saddleR, saddleZ, 1, false, 0 );
 			std::vector< double > const exact = areas( mesh, 4, Treatment::OwnPolynomial, patchOf );
-			double errors[ 3 ] = { 0.0, 0.0, 0.0 };
-			for ( Treatment t : { Treatment::Anchored, Treatment::OwnPolynomial, Treatment::XPointElementAlone } )
+			double errors[ 5 ] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+			for ( Treatment t : { Treatment::Anchored, Treatment::OwnPolynomial, Treatment::XPointElementAlone,
+			                      Treatment::Located, Treatment::LocatedOff } )
 			{
 				std::vector< double > const got = areas( mesh, k, t, patchOf );
 				for ( std::size_t i = 0; i < got.size(); ++i )
@@ -1608,8 +1773,10 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 			}
 			anchored.push_back( errors[ 0 ] );
 			own.push_back( errors[ 1 ] );
-			std::printf( "    %3d %9zu   %.4e   %.4e   %.4e\n", n, patchOf.patch.size(), errors[ 0 ], errors[ 1 ],
-			             errors[ 2 ] );
+			locatedH.push_back( errors[ 3 ] );
+			locatedOff.push_back( errors[ 4 ] );
+			std::printf( "    %3d %9zu   %.4e   %.4e   %.4e     %.4e    %.4e\n", n, patchOf.patch.size(), errors[ 0 ],
+			             errors[ 1 ], errors[ 2 ], errors[ 3 ], errors[ 4 ] );
 			std::fflush( stdout );
 		}
 		std::printf( "    orders, from x_X:" );
@@ -1618,6 +1785,12 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 		std::printf( "; own psi_h:" );
 		for ( std::size_t i = 1; i < own.size(); ++i )
 			std::printf( " %.2f", std::log2( own[ i - 1 ]/own[ i ] ) );
+		std::printf( "; located H:" );
+		for ( std::size_t i = 1; i < locatedH.size(); ++i )
+			std::printf( " %.2f", std::log2( locatedH[ i - 1 ]/locatedH[ i ] ) );
+		std::printf( "; H_Rz moved:" );
+		for ( std::size_t i = 1; i < locatedOff.size(); ++i )
+			std::printf( " %.2f", std::log2( locatedOff[ i - 1 ]/locatedOff[ i ] ) );
 		std::printf( "\n" );
 		std::fflush( stdout );
 		/*
@@ -1665,6 +1838,15 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOr
 		double const order = std::log2( anchored[ last - 1 ]/anchored[ last ] );
 		BOOST_TEST( order > k + 1 - 0.3, "k = " << k << ": cut from the located X-point, the patch's area falls at "
 		            << order << ", short of k+1 = " << k + 1 << " less the pair slack" );
+		// The located Hessian's quadratic part, and its control: H_Rz moved,
+		// the asymptotes turn by O( 1 ) on the patch, an O( h^2 ) area.
+		double const locatedOrder = std::log2( locatedH[ last - 1 ]/locatedH[ last ] );
+		BOOST_TEST( locatedOrder > k + 1 - 0.3, "k = " << k << ": the patch's quadratic part from the located "
+		            "Hessian, the area falls at " << locatedOrder << ", short of k+1 = " << k + 1 << " less the pair "
+		            "slack" );
+		double const offOrder = std::log2( locatedOff[ last - 1 ]/locatedOff[ last ] );
+		BOOST_TEST( offOrder < k + 1 - 0.3, "k = " << k << ": the control, the located Hessian's H_Rz moved, "
+		            "still falls at " << offOrder << ", so the check cannot see the Hessian" );
 	}
 }
 
@@ -2555,4 +2737,350 @@ BOOST_AUTO_TEST_CASE( theAnchoredPatchIsThePlasmasByItsGeometry )
 	BOOST_TEST( pushed( coreElement, -0.1 ) > 0, "the control: an element of the core pushed below the edge "
 	            "stayed held, so the push cannot see the fill" );
 	solver.refreshPlasmaComponent( state );
+}
+
+namespace
+{
+	/// A as built at j >= 1 on the shipped mesh, cold (the X-point element
+	/// alone, on its own psi_h): the start the patch's stages are continued
+	/// from, since under the patch the cold j >= 1 solve from psi_bnd = 0
+	/// ends at the relocation cap (M-455).
+	std::unique_ptr< meqtest::Machine > rootAAsBuilt()
+	{
+		meq::CutPlasmaEdge asBuilt;
+		asBuilt.enabled = true;
+		asBuilt.xPointPatchRings = 0;
+		asBuilt.xPointAnchor = false;
+		auto m = divertedMachine( 0, 0.0 );
+		m->solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
+		m->solver->setXPointRelocationCap( 0.1 );
+		m->solver->setCutPlasmaEdge( asBuilt );
+		std::string failure;
+		try
+		{
+			m->solver->solve();
+		}
+		catch ( std::exception const &failed )
+		{
+			failure = failed.what();
+		}
+		BOOST_TEST_REQUIRE( failure.empty(), "A as built at j >= 1: " << failure );
+		return m;
+	}
+
+	/// solveDivertedFrom() under @a settings.
+	std::string solveDivertedFrom( meqtest::Machine &m, meqtest::Machine &from, meq::CutPlasmaEdge const &settings )
+	{
+		m.solver->setCutPlasmaEdge( settings );
+		return solveDivertedFrom( m, from );
+	}
+
+	/// The best tail order of each component of @a steps, as
+	/// theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit reads
+	/// it: the last three rows above a thousand epsilon of the first. NaN
+	/// where fewer than three rows stand above it, and where the component
+	/// never rises above sqrt( eps ) of the largest first row of any
+	/// component: from a warm start at a root, psi_bnd's and XP-3's rows are
+	/// linear and met, and read their evaluation's round-off throughout.
+	std::vector< std::pair< char const *, double > > tailOrders(
+		std::vector< meq::GradShafranovSolver::BorderStep > const &steps )
+	{
+		using Step = meq::GradShafranovSolver::BorderStep;
+		BorderedRun run;
+		run.steps = steps;
+		std::vector< std::pair< char const *, double > > out;
+		double const eps = std::numeric_limits< mfem::real_t >::epsilon();
+		double const scale = steps.empty() ? 0.0
+		                     : std::max( { std::abs( steps.front().fieldNorm ), std::abs( steps.front().axis ),
+		                                   std::abs( steps.front().boundary ), std::abs( steps.front().current ),
+		                                   std::abs( steps.front().xPoint ) } );
+		struct Named
+		{
+			char const *name;
+			double Step::*field;
+		};
+		for ( Named const n : { Named{ "field", &Step::fieldNorm }, Named{ "axis", &Step::axis },
+		                        Named{ "boundary", &Step::boundary }, Named{ "current", &Step::current },
+		                        Named{ "x-point", &Step::xPoint } } )
+		{
+			std::vector< double > const history = component( run, n.field );
+			double const floor = 1.0e3*eps*history.front();
+			std::vector< double > above;
+			for ( double v : history )
+				if ( v > floor )
+					above.push_back( v );
+			double best = std::numeric_limits< double >::quiet_NaN();
+			bool const significant = !history.empty()
+			                         && *std::max_element( history.begin(), history.end() ) > std::sqrt( eps )*scale;
+			if ( above.size() >= 3 && significant )
+			{
+				best = 0.0;
+				for ( std::size_t i = std::max< std::size_t >( 2, above.size() - 3 ); i < above.size(); ++i )
+					best = std::max( best, std::log( above[ i ]/above[ i - 1 ] )
+					                       /std::log( above[ i - 1 ]/above[ i - 2 ] ) );
+			}
+			out.emplace_back( n.name, best );
+		}
+		return out;
+	}
+
+	void printBorderHistory( std::vector< meq::GradShafranovSolver::BorderStep > const &steps )
+	{
+		using Step = meq::GradShafranovSolver::BorderStep;
+		BorderedRun run;
+		run.steps = steps;
+		printHistory( "field", component( run, &Step::fieldNorm ) );
+		printHistory( "axis", component( run, &Step::axis ) );
+		printHistory( "boundary", component( run, &Step::boundary ) );
+		printHistory( "current", component( run, &Step::current ) );
+		printHistory( "x-point", component( run, &Step::xPoint ) );
+		printHistory( "damping", component( run, &Step::damping ) );
+		std::fflush( stdout );
+	}
+}
+
+/// THE LOCATED HESSIAN'S COUPLING IS THE RESIDUAL'S DERIVATIVE ALONG THE
+/// BORDERED STEP (CutPlasmaEdge::xPointLocatedHessian): on the diverted
+/// machine at j = 0, pedestal 0.02, from A's root at 0.01, every step's
+/// Newton model is checked against the field residual at small dampings t
+/// (setDirectionCheck()), H and every border re-read at the moved state.
+/// The miss || ( R( t ) - R_0 )/t + R_0 ||/|| R_0 || falls as t where the
+/// bordered Jacobian is the derivative; a missing term holds it up. The
+/// control: H's columns weighted 0 (xPointHessianColumnWeight), the
+/// cut's motion with H missing from the Jacobian, must fail the check.
+BOOST_AUTO_TEST_CASE( theLocatedHessiansCouplingIsTheResidualsDerivativeAlongTheStep )
+{
+	auto const asBuilt = rootAAsBuilt();
+	printDivertedState( "A as built, j >= 1", *asBuilt, "" );
+	auto start = divertedMachine( 0, 0.01 );
+	std::string failure = solveDivertedFrom( *start, *asBuilt );
+	printDivertedState( "on the patch, pedestal 0.010", *start, failure );
+	BOOST_TEST_REQUIRE( failure.empty(), failure );
+	std::vector< double > const dampings = { 1.0e-2, 1.0e-3, 1.0e-4 };
+	struct Arm
+	{
+		char const *label;
+		double weight;
+	};
+	// Per arm, per step: the miss at each damping.
+	std::vector< std::vector< std::vector< double > > > misses;
+	for ( Arm const arm : { Arm{ "H's columns", 1.0 }, Arm{ "H's columns off (the control)", 0.0 } } )
+	{
+		meq::CutPlasmaEdge settings;
+		settings.enabled = true;
+		settings.xPointHessianColumnWeight = arm.weight;
+		auto m = divertedMachine( 0, 0.02 );
+		m->solver->setDirectionCheck( dampings );
+		failure = solveDivertedFrom( *m, *start, settings );
+		std::printf( "\n  %s:\n", arm.label );
+		printDivertedState( "pedestal 0.020", *m, failure );
+		printBorderHistory( m->solver->borderSteps() );
+		std::vector< std::vector< double > > armMisses;
+		for ( auto const &step : m->solver->borderSteps() )
+		{
+			std::vector< double > row;
+			std::printf( "      miss at t =" );
+			for ( auto const &[ t, miss ] : step.directionMiss )
+			{
+				std::printf( " %.0e: %.3e", t, miss );
+				row.push_back( miss );
+			}
+			std::printf( "\n" );
+			armMisses.push_back( row );
+		}
+		std::fflush( stdout );
+		misses.push_back( armMisses );
+	}
+	/*
+	 * Read on each arm's first two steps, the residual still far above the
+	 * miss's round-off ( eps ||R||/( t ||R_0|| ), which holds the later steps'
+	 * readings up as t falls), from t = 1e-3 to 1e-4: with H's columns the
+	 * miss falls as t, 0.100 at both steps; without them it stays put at
+	 * the missing term, 0.958 and 0.938 (M-681).
+	 */
+	BOOST_TEST_REQUIRE( ( misses[ 0 ].size() >= 2 && misses[ 1 ].size() >= 2 ) );
+	for ( std::size_t step = 0; step < 2; ++step )
+	{
+		BOOST_TEST_REQUIRE( ( misses[ 0 ][ step ].size() == dampings.size()
+		                      && misses[ 1 ][ step ].size() == dampings.size() ) );
+		double const exact = misses[ 0 ][ step ][ 2 ]/misses[ 0 ][ step ][ 1 ];
+		double const off = misses[ 1 ][ step ][ 2 ]/misses[ 1 ][ step ][ 1 ];
+		std::printf( "    step %zu, the miss from t = 1e-3 to 1e-4: with H's columns x %.3e, without x %.3e\n", step,
+		             exact, off );
+		BOOST_TEST( exact < 0.2, "step " << step << ": with H's columns the Newton model's miss falls by only "
+		            << exact << " from t = 1e-3 to 1e-4; the bordered Jacobian is not the residual's derivative "
+		            "along the step" );
+		BOOST_TEST( off > 0.5, "step " << step << ": the control, H's columns off, falls by " << off
+		            << ": the check cannot see H's coupling" );
+	}
+}
+
+/// THE THREE j >= 1 ROOTS STAND UNDER THE LOCATED HESSIAN, EACH CONVERGING
+/// WARM, QUADRATIC IN EVERY COMPONENT AND WITH NO CRAWL. A from the shipped
+/// mesh's cold solve as built; B and C from one refinement's (B: seed +0.05,
+/// psi_bnd from the guess; C: seed +0.02, psi_bnd from 0, M-449), and from
+/// each carried to the shipped mesh. Each root is solved warm on its own
+/// mesh under the default patch (the located Hessian), and under the
+/// patch's own Hessian beside it, one change: at j >= 1 [F] = 0, so the
+/// roots should not move by more than the patch's change of the volume
+/// integrals near x_X. Asserted: converged, quadratic, no crawl, and each
+/// root within 1e-6 of psi_ax of the one under the element's own Hessian.
+BOOST_AUTO_TEST_CASE( theThreeRootsStandUnderTheLocatedHessian )
+{
+	meq::CutPlasmaEdge asBuilt;
+	asBuilt.enabled = true;
+	asBuilt.xPointPatchRings = 0;
+	asBuilt.xPointAnchor = false;
+	struct Cold
+	{
+		char const *label;
+		int refinements;
+		double offset;
+		bool boundaryFromGuess;
+	};
+	std::vector< std::pair< std::string, std::unique_ptr< meqtest::Machine > > > roots;
+	for ( Cold const &c : { Cold{ "A", 0, 0.05, false }, Cold{ "B", 1, 0.05, true }, Cold{ "C", 1, 0.02, false } } )
+	{
+		auto m = divertedMachine( c.refinements, 0.0 );
+		m->solver->setCutPlasmaEdge( asBuilt );
+		std::string const failure = solveDivertedCold( *m, c.offset, c.boundaryFromGuess );
+		printDivertedState( std::string( c.label ) + " as built, cold", *m, failure );
+		BOOST_TEST_REQUIRE( failure.empty(), c.label << "'s cold solve as built: " << failure );
+		if ( c.refinements > 0 )
+		{
+			auto coarse = divertedMachine( 0, 0.0 );
+			coarse->solver->setCutPlasmaEdge( asBuilt );
+			std::string const down = solveDivertedFrom( *coarse, *m );
+			printDivertedState( std::string( c.label ) + " as built, carried down", *coarse, down );
+			BOOST_TEST_REQUIRE( down.empty(), c.label << " carried to the shipped mesh: " << down );
+			roots.emplace_back( c.label, std::move( coarse ) );
+		}
+		roots.emplace_back( c.label, std::move( m ) );
+	}
+	for ( auto const &[ label, root ] : roots )
+	{
+		double psiAxis[ 2 ] = { 0.0, 0.0 };
+		for ( bool const located : { false, true } )
+		{
+			meq::CutPlasmaEdge settings;
+			settings.enabled = true;
+			settings.xPointLocatedHessian = located;
+			auto m = divertedMachine( root->sub->GetNE() == 2642 ? 0 : 1, 0.0 );
+			std::string const failure = solveDivertedFrom( *m, *root, settings );
+			std::string const name = label + ( located ? ", the located Hessian" : ", each element's own" );
+			printDivertedState( name, *m, failure );
+			printBorderHistory( m->solver->borderSteps() );
+			BOOST_TEST_REQUIRE( failure.empty(), name << ", warm from its root as built: " << failure );
+			BOOST_TEST( m->solver->longestCrawl() == 0, name << ": the warm solve crawled "
+			            << m->solver->longestCrawl() << " steps" );
+			psiAxis[ located ? 1 : 0 ] = m->solver->psiAxis();
+			if ( !located )
+				continue;
+			for ( auto const &[ component, order ] : tailOrders( m->solver->borderSteps() ) )
+			{
+				if ( std::isnan( order ) )
+				{
+					std::printf( "      %s: at its round-off, or fewer than three rows above it: not asserted\n",
+					             component );
+					continue;
+				}
+				std::printf( "      %s: best tail order %.2f\n", component, order );
+				BOOST_TEST( order > 1.8, name << ": " << component << " reads a best tail order of " << order
+				            << ", not quadratic" );
+			}
+		}
+		std::printf( "    %s on %d elements: psi_ax %.9e under the located Hessian, %.9e under each element's own, "
+		             "apart %.2e\n", label.c_str(), root->sub->GetNE(), psiAxis[ 1 ], psiAxis[ 0 ],
+		             psiAxis[ 1 ] - psiAxis[ 0 ] );
+		std::fflush( stdout );
+		BOOST_TEST( std::abs( psiAxis[ 1 ] - psiAxis[ 0 ] ) < 1.0e-6*std::abs( psiAxis[ 0 ] ),
+		            label << ": the located Hessian moves the root by " << psiAxis[ 1 ] - psiAxis[ 0 ] );
+	}
+}
+
+/// A AT PEDESTALS 0.02 AND 0.03 UNDER REFINEMENT, the patch's quadratic part
+/// the located Hessian's and, beside it, each element's own: an instrument,
+/// run by name, for MEASUREMENTS.md. A as built at j >= 1 on the shipped
+/// mesh, continued in the pedestal on it in stages of 0.01, then each level
+/// from the one below. MEQ_REFINEMENTS (default 2) sets the finest level;
+/// MEQ_PEDESTALS ("0.02;0.03") which pedestals; MEQ_ARMS ("located;own").
+BOOST_AUTO_TEST_CASE( theDivertedMachineUnderRefinementWithTheLocatedHessian, * boost::unit_test::disabled() )
+{
+	int const finest = std::getenv( "MEQ_REFINEMENTS" ) ? std::atoi( std::getenv( "MEQ_REFINEMENTS" ) ) : 2;
+	std::vector< double > pedestals;
+	{
+		std::stringstream list( std::getenv( "MEQ_PEDESTALS" ) ? std::getenv( "MEQ_PEDESTALS" ) : "0.02;0.03" );
+		std::string one;
+		while ( std::getline( list, one, ';' ) )
+			pedestals.push_back( std::atof( one.c_str() ) );
+	}
+	std::vector< bool > arms;
+	{
+		std::stringstream list( std::getenv( "MEQ_ARMS" ) ? std::getenv( "MEQ_ARMS" ) : "located;own" );
+		std::string one;
+		while ( std::getline( list, one, ';' ) )
+			arms.push_back( one == "located" );
+	}
+	auto const asBuilt = rootAAsBuilt();
+	printDivertedState( "A as built, j >= 1", *asBuilt, "" );
+	for ( bool const located : arms )
+	{
+		meq::CutPlasmaEdge settings;
+		settings.enabled = true;
+		settings.xPointLocatedHessian = located;
+		std::printf( "\n  A, the patch's quadratic part %s\n", located ? "the located Hessian's" : "each element's own" );
+		std::vector< std::unique_ptr< meqtest::Machine > > stages;
+		meqtest::Machine *from = asBuilt.get();
+		double const top = *std::max_element( pedestals.begin(), pedestals.end() );
+		for ( int i = 1; 0.01*i <= top + 1.0e-9; ++i )
+		{
+			auto m = divertedMachine( 0, 0.01*i );
+			std::string const stage = solveDivertedFrom( *m, *from, settings );
+			char label[ 32 ];
+			std::snprintf( label, sizeof label, "pedestal %.3f", 0.01*i );
+			printDivertedState( label, *m, stage );
+			BOOST_TEST_REQUIRE( stage.empty(), label << ": " << stage );
+			stages.push_back( std::move( m ) );
+			from = stages.back().get();
+		}
+		for ( double const pedestal : pedestals )
+		{
+			meqtest::Machine *below = stages[ static_cast< std::size_t >( std::lround( pedestal/0.01 ) ) - 1 ].get();
+			std::printf( "\n  A at pedestal %.3f under refinement\n", pedestal );
+			std::vector< std::unique_ptr< meqtest::Machine > > levels;
+			std::vector< std::array< double, 3 > > values = { { below->solver->psiAxis(), below->solver->psiBoundary(),
+			                                                     below->solver->plasmaCurrentScale() } };
+			printDivertedState( "", *below, "" );
+			for ( int refinements = 1; refinements <= finest; ++refinements )
+			{
+				auto m = divertedMachine( refinements, pedestal );
+				std::string const level = solveDivertedFrom( *m, *below, settings );
+				printDivertedState( "", *m, level );
+				printBorderHistory( m->solver->borderSteps() );
+				std::printf( "      longest crawl %d\n", m->solver->longestCrawl() );
+				if ( !level.empty() )
+					break;
+				values.push_back( { m->solver->psiAxis(), m->solver->psiBoundary(),
+				                    m->solver->plasmaCurrentScale() } );
+				levels.push_back( std::move( m ) );
+				below = levels.back().get();
+				// Only the level below is needed from here.
+				if ( levels.size() > 1 )
+					levels.erase( levels.begin() );
+			}
+			char const *quantities[] = { "psi_ax", "psi_bnd", "the scale" };
+			for ( int q = 0; q < 3; ++q )
+			{
+				std::printf( "      %-9s differences", quantities[ q ] );
+				for ( std::size_t i = 1; i < values.size(); ++i )
+					std::printf( " %+.3e", values[ i ][ q ] - values[ i - 1 ][ q ] );
+				std::printf( "; orders" );
+				for ( std::size_t i = 2; i < values.size(); ++i )
+					std::printf( " %.2f", std::log2( std::abs( ( values[ i - 1 ][ q ] - values[ i - 2 ][ q ] )
+					                                            /( values[ i ][ q ] - values[ i - 1 ][ q ] ) ) ) );
+				std::printf( "\n" );
+			}
+			std::fflush( stdout );
+		}
+	}
 }

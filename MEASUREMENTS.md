@@ -31231,3 +31231,148 @@ RSS 3.1 GB.
 Not covered: the fixed-`τ` cases (their misses matched the session `τ`'s to
 seven digits at the merge gate); the runner's mesh; whether MaNTA's Newton
 notices the kink (TODO).
+
+
+### M-681
+
+**THE PATCH'S QUADRATIC PART FROM THE LOCATED X-POINT'S HESSIAN IS
+CONSISTENT AT `k+1`, ITS THREE COLUMNS ARE THE RESIDUAL'S DERIVATIVE, AND
+THE BORDERED STEP CARRYING THEM IS NEWTON'S: WITHOUT THEM THE MODEL'S MISS
+STAYS PUT AS THE DAMPING FALLS.** `CutBorderJacobian`, double.
+`CutPlasmaEdge::xPointLocatedHessian`: on every element of the anchored
+patch `Λ = ψ_b + ½ ΔxᵀHΔx + ( ψ_h − T₂ )`, `Δx = x − x_X`, `T₂` the
+element polynomial's second-order Taylor part at `x_X` and
+`H = R_X sym( ∇q_h( x_X ) )` three border unknowns, each row `H − h( U, x_X )`
+re-read at every refresh; the corner carries `∂h/∂x_X`, the rows `∂h/∂U`
+on the X-point element's `q` dofs, the columns
+`−s ∫ [F] φ_i ( ∂Λ/∂H )/( R |∇Λ| ) ds`. `x_X`'s columns take
+`∂Λ/∂x_X = −HΔx − ∇P₃`, `P₃` the polynomial's cubic Taylor part.
+
+The patch's area against the exact cut, the quartic saddle, summed over the
+13 elements about `x_X` at the saddle (`thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder`,
+`H` read from `∇ψ/R` projected at degree `k`, as the solver reads `q_h`):
+
+| `k` | n = 8 | 16 | 32 | 64 | orders | the element's own Hessian, orders | control: `H_Rz` moved by 5% of `√|H_RR H_zz|`, orders |
+|---|---|---|---|---|---|---|---|
+| 2 | 1.137e-03 | 1.255e-04 | 1.280e-05 | 1.061e-06 | 3.18, 3.29, 3.59 | 3.04, 3.30, 3.81 | 2.41, 1.85, 2.14 |
+| 3 | 4.338e-04 | 2.569e-05 | 1.267e-06 | 4.609e-08 | 4.08, 4.34, 4.78 | 4.10, 4.38, 4.80 | 2.32, 2.32, 2.35 |
+
+Scaling `H` is no control: at `k = 2` the remainder is zero and the patch's
+level set is `H`'s own, so `1.05 H` reads the same areas to every digit.
+
+Element by element (`thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives`,
+x_X 0.015 m off the saddle, 7 cut elements on one ring and 11 on two),
+relative to a central difference:
+
+| | `k = 2` | `k = 3` | `k = 2`, two rings |
+|---|---|---|---|
+| along the dofs | both sides zero, ≤ 1.1e-10 of the residual per unit `ψ` | 4.2e-10 to 3.0e-07 | zero, ≤ 1.1e-10 |
+| the current row, along the dofs | zero, ≤ 1.0e-11 | 5.2e-11 to 4.8e-09 | zero, ≤ 1.0e-11 |
+| `x_X`'s columns | 1.0e-06 to 7.2e-06 | 1.2e-06 to 1.4e-05 | 1.0e-06 to 7.2e-06 |
+| `H`'s columns | 5.6e-09 to 7.8e-08 | 4.9e-09 to 8.5e-08 | 5.6e-09 to 3.0e-07 |
+| the current row against `H` | 4.8e-09 to 7.8e-08 | 4.0e-09 to 5.8e-08 | 4.8e-09 to 7.8e-08 |
+| `H`'s column times `|H|`, of the residual | 7.4e-02 to 2.0 | 6.3e-02 to 1.6 | 7.3e-02 to 2.0 |
+
+At `k = 2` the patch's cut does not move with its own dofs at all: it moves
+with them only through `H` and `x_X`, in the rows.
+
+On the diverted machine at pedestal 0.02 from A's root at 0.01, 2642
+elements (`theLocatedHessiansCouplingIsTheResidualsDerivativeAlongTheStep`,
+`setDirectionCheck()`): the Newton model's miss
+`‖( R( t ) − R₀ )/t + R₀‖/‖R₀‖`, `H` and every border re-read at the moved
+state, at `t` = 1e-2, 1e-3, 1e-4:
+
+| step | `‖R₀‖` | with `H`'s columns | `H`'s columns weighted 0 (the control) |
+|---|---|---|---|
+| 0 | 1.55e-04 | 6.26e-03, 6.27e-04, 6.27e-05 | 6.62e-03, 2.18e-03, 2.09e-03 |
+| 1 | 8.05e-05 | 6.13e-03, 6.19e-04, 6.19e-05 | 6.41e-03, 1.81e-03, 1.70e-03 |
+| 2 | 5.10e-05 | 2.65e-04, 2.65e-05, 2.65e-06 | 9.17e-04, 8.72e-04, 8.71e-04 |
+| 3 | 1.34e-06 | 1.35e-04, 1.35e-05, 1.53e-06 | 2.36e-03, 2.36e-03, 2.36e-03 |
+| 4 | 1.81e-08 | 5.47e-07, 5.30e-06, 5.12e-05 | 1.17e-03, 1.17e-03, 1.17e-03 |
+
+With the columns the miss falls as `t` until step 4, whose `R₀` is low
+enough that the difference's round-off, `ε‖R‖/( t ‖R₀‖ )`, rises as `t`
+falls; without them it stays at the missing term. The case asserts the
+ratio from 1e-3 to 1e-4 on steps 0 and 1: 0.100 and 0.100 with, 0.958 and
+0.938 without. Both arms converge to the same root (`ψ_ax` 8.303787555e-02),
+in 6 steps with the columns and 7 without, the field 1.34e-06, 1.81e-08,
+1.69e-13 against 1.35e-06, 1.87e-08, 2.18e-11, 1.12e-13. Peak resident
+memory 0.72 GB.
+
+Not covered: a curved X-point or patch element (refused by name), the
+conductor split (refused), `k = 1` (refused: `T₂` needs `k ≥ 2`), a Device
+(refused, TODO's CE-6 list); `j ≥ 1`, where `[F] = 0` and the columns are
+zero (M-682).
+
+
+### M-682
+
+**THE THREE `j ≥ 1` ROOTS STAND UNDER THE LOCATED HESSIAN, EACH CONVERGING
+WARM, QUADRATICALLY, IN 3 TO 5 STEPS, NONE CRAWLING, AND NONE MOVING BY MORE
+THAN 1e-9 IN `ψ_ax`.** `CutBorderJacobian`'s
+`theThreeRootsStandUnderTheLocatedHessian`, double. A from the shipped
+mesh's cold solve as built, B and C from one refinement's (M-449), each
+carried to the shipped mesh; each solved warm on its mesh under the patch,
+its quadratic part each element's own and the located Hessian's, one change:
+
+| root | elements | steps | field residual, the located Hessian | best tail orders: field, axis, current | `ψ_ax`, the located Hessian | its own | apart |
+|---|---|---|---|---|---|---|---|
+| A | 2642 | 3 | 1.99e-05, 4.53e-08, 2.63e-13 | 1.98, 1.99, 1.84 | 8.266113589e-02 | 8.266113492e-02 | 9.6e-10 |
+| B | 2642 | 5 | 1.05e-03, 7.21e-05, 5.18e-07, 1.16e-09, 1.1e-15 | 2.28, 2.37, 2.72 | 8.486740190e-02 | 8.486740175e-02 | 1.5e-10 |
+| B | 10701 | 5 | 5.28e-04, 3.76e-05, 3.09e-07, 2.41e-10, 1.5e-16 | 2.00, 2.53, 2.66 | 8.487063576e-02 | 8.487063576e-02 | 1.4e-14 |
+| C | 2642 | 5 | 1.07e-03, 7.26e-05, 3.36e-07, 1.11e-09, 2.6e-16 | 2.67, 2.55, 2.52 | 8.052104213e-02 | 8.052104204e-02 | 9.3e-11 |
+| C | 10701 | 5 | 5.25e-04, 3.48e-05, 1.80e-07, 5.11e-10, 3.7e-16 | 2.41, 4.15, 3.03 | 8.057057426e-02 | 8.057057426e-02 | 7.4e-13 |
+
+`ψ_b`'s and XP-3's rows, linear and met at a warm root, read their
+evaluation round-off on A (7e-15) and are not read for an order there. At
+`j ≥ 1` `[F] = 0`, so the coupling's columns vanish and the roots move only
+through the patch's volume integrals near `x_X`; the coupling's control is
+M-681's, at `j = 0`. The shipped mesh's cold `j ≥ 1` solve from `ψ_b = 0`
+under the patch still ends at the relocation cap at step 11, the field
+residual parked at 6.17e-03 (M-455's).
+
+
+### M-683
+
+**UNDER THE LOCATED HESSIAN A CONVERGES AT EVERY LEVEL TO 172583 ELEMENTS
+AT PEDESTALS 0.02 AND 0.03, IN 4 OR 5 STEPS, NONE CRAWLING: THE 172583
+STALL AT 0.03 IS GONE. AT 0.03 THE DIFFERENCES' LAST PAIR READS 1.76, 1.73,
+1.47; AT 0.02 THE LAST PAIR DOES NOT FALL.** `CutBorderJacobian`'s
+`theDivertedMachineUnderRefinementWithTheLocatedHessian`, double, run by
+name: A as built at `j ≥ 1` on the shipped mesh, continued in the pedestal
+in stages of 0.01, then each level from the one below (M-454's study), the
+patch's quadratic part the located X-point's Hessian (M-681) and, one change,
+each element's own (`xPointLocatedHessian = false`). Peak resident memory
+6.8 GB with 172583 elements.
+
+| pedestal | quadratic part | steps: 2642's stage, 10701, 43026, 172583 | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|---|
+| 0.02 | located | 6, 4, 4, 4 | 8.303787555e-02, 8.300274806e-02, 8.300237630e-02, 8.300207546e-02 | 3.348839305e-02, 3.348061972e-02, 3.348062978e-02, 3.348063541e-02 | 0.998117, 0.998186, 0.998191, 0.998204 |
+| 0.03 | located | 6, 5, 5, 5 | 8.330117103e-02, 8.328482096e-02, 8.328691508e-02, 8.328753519e-02 | 3.413086906e-02, 3.412810505e-02, 3.413130423e-02, 3.413226772e-02 | 1.001745, 1.002431, 1.002564, 1.002612 |
+| 0.02 | its own | 6, 4, 5, **not in 201** | 8.303886174e-02, 8.300312909e-02, 8.300234469e-02 | 3.348904422e-02, 3.348086728e-02, 3.348059766e-02 | 0.998136, 0.998193, 0.998190 |
+| 0.03 | its own | 6, 5, 5, stalls (M-458) | 8.330177146e-02, 8.328502101e-02, 8.328664233e-02 | 3.413127344e-02, 3.412822485e-02, 3.413107396e-02 | 1.001758, 1.002435, 1.002556 |
+
+Differences between levels, and the orders of neighbouring pairs:
+
+| pedestal | quadratic part | `ψ_ax` | orders | `ψ_b` | orders | scale | orders |
+|---|---|---|---|---|---|---|---|
+| 0.02 | located | −3.513e-05, −3.718e-07, −3.008e-07 | 6.56, 0.31 | −7.773e-06, +1.006e-08, +5.635e-09 | 9.59, 0.84 | +6.898e-05, +5.888e-06, +1.227e-05 | 3.55, −1.06 |
+| 0.03 | located | −1.635e-05, +2.094e-06, +6.201e-07 | 2.96, 1.76 | −2.764e-06, +3.199e-06, +9.635e-07 | −0.21, 1.73 | +6.859e-04, +1.326e-04, +4.785e-05 | 2.37, 1.47 |
+| 0.02 | its own | −3.573e-05, −7.844e-07 | 5.51 | −8.177e-06, −2.696e-07 | 4.92 | +5.671e-05, −2.729e-06 | 4.38 |
+| 0.03 | its own | −1.675e-05, +1.621e-06 | 3.37 | −3.049e-06, +2.849e-06 | 0.10 | +6.769e-04, +1.215e-04 | 2.48 |
+
+Each element's own rows reproduce M-454's and M-460's to every printed
+digit on this branch. Under each element's own Hessian 172583 at 0.02 does
+not converge in 201 steps and crawls, as at 0.03 (M-458): the field residual
+3.56e-02, 3.69e-07, 1.44e-08, 1.36e-08, 4.06e-09, then 2.7e-09 down to
+2.3e-09 for the remaining steps at dampings 5e-04 to 0.5, the longest crawl
+46 steps; 30 minutes' wall, peak 6.3 GB. Where it stops, `ψ_ax`
+8.300212486e-02, it is 4.9e-08 from the located Hessian's answer. `ψ_b`'s order 0.10 at 0.03 over three levels is
+−0.21 under the located Hessian over the same three; the fourth level's
+pair reads 1.73. Every level's Newton tail at 172583 under the located
+Hessian: at 0.02 the field 3.56e-02, 3.65e-07, 9.23e-09, 2.99e-13; at 0.03
+3.59e-02, 1.25e-06, 1.51e-07, 4.20e-11, 3.1e-16. Wall time 2 minutes for
+both pedestals to 172583 at OMP 8.
+
+Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
+C at `j = 0`; why the 0.02 ladder's last pair does not fall.

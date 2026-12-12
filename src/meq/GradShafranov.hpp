@@ -1034,6 +1034,12 @@ namespace meq
 		/// cold diverted machine's first step thrown past the X-point's
 		/// relocation cap with them in (M-443).
 		double xPointColumnWeight = 0.0;
+		/// A weight on the located Hessian's coupling (xPointLocatedHessian):
+		/// the patch's residual and the current row against H's three border
+		/// unknowns, d r/d H and d I/d H. 1, the default, is the residual's
+		/// derivative; 0 is the control that leaves the coupling out, which a
+		/// check of the bordered residual's derivative must fail.
+		double xPointHessianColumnWeight = 1.0;
 
 		/*
 		 * A BOX SUPPORT'S TWO LABELS (EDGE-NEWTON-PLAN.md section 1.9): the
@@ -1198,6 +1204,25 @@ namespace meq
 		/// patch cut on its own psi_h, graded on the X-point element, with
 		/// the dividing line's split.
 		bool xPointAnchor = true;
+		/// The quadratic part of the patch's level set from the located
+		/// X-point's Hessian (EDGE-NEWTON-PLAN.md section 1.6): with
+		/// xPointAnchor, every element of the patch is cut on
+		///
+		///     Lambda = psi_bnd + 1/2 ( x - x_X )^T H ( x - x_X ) + ( psi_h less its
+		///              Taylor part to second order at x_X ),
+		///
+		/// H = R_X sym( grad q_h( x_X ) ), q_h's Hessian of the flux at its zero,
+		/// so that every element of the patch cuts on one saddle and no
+		/// element's own Hessian, which near x_X may sit within a step of
+		/// losing the saddle (M-458), decides its plasma. H's three
+		/// components are border unknowns of the one bordered Newton, their
+		/// rows H - R_X sym( grad q_h( x_X ) ) = 0 on the X-point element's
+		/// flux dofs. false is the control: each element's own Hessian, the
+		/// level set less its first-order Taylor part alone. Needs k >= 2,
+		/// affine elements on the patch, no conductor split (grad grad q_c
+		/// has no closed form) and no Device (its rows and columns are host
+		/// loops), each refused by name.
+		bool xPointLocatedHessian = true;
 		/// The device's bound on one cut element's volume points
 		/// (EDGE-NEWTON-PLAN.md section 5.3's K3): an element whose rule
 		/// needs more is built on the host, counted and printed. Unset is
@@ -1317,6 +1342,11 @@ namespace meq
 			double y = 0.0;
 			double normalX = 0.0;
 			double normalY = 0.0;
+			/// The element map's Jacobian dx/dxi at x_X's reference point,
+			/// row-major ( dR/dxi, dR/deta; dz/dxi, dz/deta ), and whether the
+			/// map is affine, so that it is the Jacobian everywhere.
+			double jacobian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+			bool affine = false;
 		};
 		/// The patch (CutPlasmaEdge::xPointPatchRings), the X-point element
 		/// first. Empty is the X-point element alone, from the fields above.
@@ -1324,6 +1354,15 @@ namespace meq
 		/// CutPlasmaEdge::xPointAnchor: the patch cut from the located
 		/// X-point, not on each element's own psi_h.
 		bool anchored = false;
+		/// CutPlasmaEdge::xPointLocatedHessian: on an anchored patch the
+		/// level set's quadratic part is @a hessian's, not each element's.
+		bool locatedHessian = false;
+		/// x_X, physical.
+		double xR = 0.0;
+		double xZ = 0.0;
+		/// The located X-point's Hessian of the flux, physical
+		/// ( H_RR, H_Rz, H_zz ): R_X sym( grad q_h( x_X ) ), psi's sign.
+		double hessian[ 3 ] = { 0.0, 0.0, 0.0 };
 	};
 
 	/**
@@ -1905,11 +1944,16 @@ namespace meq
 			/**
 			 * THE X-POINT'S TWO COLUMNS FROM THE PATCH'S CUT
 			 * (CutPlasmaEdge::xPointAnchor): on an element of the X-point's
-			 * patch the level set is Lambda = psi_h - psi_h( x_X )
-			 * - grad psi_h( x_X ) . ( x - x_X ) + psi_bnd, so the edge moves
-			 * with x_X at s dLambda/dx_X/|grad Lambda|,
-			 * dLambda/dx_X = -H( x_X ) ( x - x_X ), H the element polynomial's
-			 * Hessian, and by Reynolds
+			 * patch the level set is Lambda = psi_bnd + 1/2 dx^T H dx
+			 * + ( psi_h - T_2 ), dx = x - x_X, H the located X-point's Hessian
+			 * and T_2 the element polynomial's second-order Taylor part at x_X
+			 * (CutPlasmaEdge::xPointLocatedHessian); off it, H is the element
+			 * polynomial's own and Lambda = psi_h - psi_h( x_X )
+			 * - grad psi_h( x_X ) . dx + psi_bnd. The edge moves with x_X at
+			 * s dLambda/dx_X/|grad Lambda|, H held: dLambda/dx_X = -H dx less,
+			 * under the located Hessian, the remainder's own gradient, the
+			 * polynomial's cubic part about x_X (PatchAnchor::xMotion()), and
+			 * by Reynolds
 			 *
 			 *     d r_i/d x_X = - s int [F] phi_i dLambda/dx_X/( R |grad Lambda| ) ds,
 			 *     d I/d x_X   = + s int [F_p] dLambda/dx_X/( R |grad Lambda| ) ds,
@@ -1921,6 +1965,24 @@ namespace meq
 			void xPointAnchorColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                          mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                          mfem::DenseMatrix &columns, double current[ 2 ] ) const;
+
+			/**
+			 * THE LOCATED HESSIAN'S THREE COLUMNS
+			 * (CutPlasmaEdge::xPointLocatedHessian): on an element of the
+			 * anchored patch Lambda carries 1/2 dx^T H dx, dx = x - x_X, so the
+			 * edge moves with H at dLambda/dH = ( dR^2/2, dR dz, dz^2/2 ), and
+			 * by Reynolds, as xPointAnchorColumns(),
+			 *
+			 *     d r_i/d H_m = - s int [F] phi_i dLambda/dH_m/( R |grad Lambda| ) ds,
+			 *     d I/d H_m   = + s int [F_p] dLambda/dH_m/( R |grad Lambda| ) ds.
+			 *
+			 * Into @a columns ( dof x 3, H_RR, H_Rz, H_zz ) and @a current,
+			 * both set; zero off the anchored patch or where its quadratic part
+			 * is the element's own. Not weighted.
+			 */
+			void xPointHessianColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                           mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                           mfem::DenseMatrix &columns, double current[ 3 ] ) const;
 
 			/// The largest |[F]| h/|grad psi_h| over the surface points of one
 			/// cut element of size @a size: StepRecord::edgeShare's term.
@@ -2190,6 +2252,34 @@ namespace meq
 				mfem::Vector shape;
 				mfem::DenseMatrix dshape;
 				double hessian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				/// XPointSplit::locatedHessian: Lambda's quadratic part is
+				/// @a hessianQ's, and the subtracted Taylor part is second
+				/// order, @a taylor's.
+				bool located = false;
+				/// Each shape's Taylor coefficients at xi_X to second order
+				/// ( dof x 6 ), in the monomials 1, du, dv, du^2, du dv, dv^2
+				/// of d = xi - xi_X.
+				mfem::DenseMatrix taylor;
+				/// The level-set field's cubic Taylor coefficients at xi_X,
+				/// du^3, du^2 dv, du dv^2, dv^3: zero at k = 2.
+				double cubic[ 4 ] = { 0.0, 0.0, 0.0, 0.0 };
+				/// dx/dxi, its inverse dxi/dx, and the physical x_X and H.
+				double jacobian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				double inverse[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				double hessianQ[ 3 ] = { 0.0, 0.0, 0.0 };
+
+				/// Shape @a j's Taylor part at xi_X, the part Lambda subtracts,
+				/// at the reference point ( @a u, @a v ): first order, or
+				/// second where @a located.
+				double subtracted( int j, double u, double v ) const;
+				/// d Lambda/d x_X at the reference point ( @a u, @a v ),
+				/// physical ( R, z ), H held: -H( xi ) ( xi - xi_X ), or where
+				/// @a located -H_q dx - J^-T grad_d P_3( d ), P_3 the field's
+				/// cubic Taylor part. @a inverseIn is dxi/dx.
+				void xMotion( double u, double v, double const inverseIn[ 2 ][ 2 ], double out[ 2 ] ) const;
+				/// d Lambda/d H at the reference point ( @a u, @a v ), where
+				/// @a located: ( dR^2/2, dR dz, dz^2/2 ), dx = J ( xi - xi_X ).
+				void hessianMotion( double u, double v, double out[ 3 ] ) const;
 			};
 
 			/**
@@ -2204,6 +2294,20 @@ namespace meq
 			 */
 			bool anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
 			                  mfem::Vector &geometry, PatchAnchor *anchor, mfem::Vector *noise = nullptr ) const;
+
+			/**
+			 * anchorPatch() under XPointSplit::locatedHessian: Lambda =
+			 * psi_bnd + 1/2 dx^T H dx + the field less its Taylor part to second
+			 * order at x_X, dx = J ( xi - xi_X ), written into @a geometry at the
+			 * nodes. The Taylor parts come from the monomial Vandermonde about
+			 * xi_X on the element's nodes, whose inverse's columns are the
+			 * shapes' Taylor coefficients, so the remainder is the field's
+			 * coefficients of degree three and up, exact at k = 2 where there
+			 * are none. @a noise, as anchorPatch()'s, from the arithmetic.
+			 */
+			bool anchorLocated( mfem::FiniteElement const &el, XPointSplit::PatchElement const &entry,
+			                    mfem::Vector const &field, mfem::Vector &geometry, PatchAnchor *anchor,
+			                    mfem::Vector *noise ) const;
 
 			/// The field the cut is read on: anchorPatch()'s on an anchored
 			/// patch, levelSetField()'s @a field elsewhere.
@@ -8640,6 +8744,14 @@ namespace meq
 				double gauge = 0.0;
 				/// The damping finally applied, 1.0 for a full Newton step.
 				double damping = 0.0;
+				/// setDirectionCheck()'s reading at this step: for each damping
+				/// t asked for, ( t, || ( R( t ) - R_0 )/t + R_0 ||/|| R_0 || ),
+				/// R( t ) the field residual at the state moved by t of the
+				/// whole bordered step and every border re-read there. Falls as
+				/// t where the bordered Jacobian is the residual's derivative
+				/// along the step; a term missing from it holds it up as t
+				/// falls. Empty unless asked.
+				std::vector< std::pair< double, double > > directionMiss;
 				/// Which linearisation the field block of this step's Jacobian
 				/// carried. Picard only under
 				/// Globalisation::BorderedPicardThenNewton, and it is the one
@@ -8850,6 +8962,16 @@ namespace meq
 			/// The per-iteration decomposition of the bordered step. Empty on
 			/// every path where psi_ax is not an unknown.
 			std::vector<BorderStep> const &borderSteps() const;
+
+			/**
+			 * A TEST INSTRUMENT: at every bordered step, before the line
+			 * search, the field residual at each damping in @a dampings of the
+			 * whole step, every border moved and re-read as a trial does,
+			 * against Newton's model ( 1 - t ) R_0, recorded in
+			 * BorderStep::directionMiss. It costs a residual per damping and
+			 * changes no step. Empty, the default, is off.
+			 */
+			void setDirectionCheck( std::vector< double > dampings );
 
 			/// Iterations spent in stage 1 of Globalisation::PicardThenNewton.
 			/// Zero on every other path. newtonIterations() and newtonResiduals()
@@ -10957,6 +11079,8 @@ namespace meq
 			long numericFactorisationCount = 0;
 			std::vector<double> newtonResidualHistory;
 			std::vector<BorderStep> borderStepHistory;
+			/// setDirectionCheck().
+			std::vector< double > directionCheckDampings;
 			/// The Picard iterate that seeds stage 2. It must be a COPY: the
 			/// GridFunction overload of setInitialGuess() keeps a coefficient that
 			/// only references its argument, and stage 2 overwrites potentialGf.
