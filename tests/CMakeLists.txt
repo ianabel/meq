@@ -285,6 +285,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# residual at j = 0 with the borders' edge parts off as the control; and
 	# Newton's order per component on bordered solves.
 	CutBorderJacobian
+	# EDGE-NEWTON-PLAN.md CE-7, MEQ's own half: the limited machine
+	# (examples/limited-tokamak.toml) at j = 0 on the cut rule under
+	# refinement, a pedestal on each profile, the bordered Newton as
+	# production runs it; no X-point, beside CutBorderJacobian's diverted one.
+	LimitedMachineAtJZero
 	# EDGE-NEWTON-PLAN.md CE-6: the cut rule under a Device against the host,
 	# on printed digits, and upstream's additive element-local term against
 	# the serial element loop. Its plain run is the cpu reference and asserts
@@ -1539,7 +1544,7 @@ endif()
 # skipped.
 set(MEQ_LONG_TESTS
 	AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
-	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
+	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance LimitedMachineAtJZero
 	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
@@ -1552,6 +1557,22 @@ set(MEQ_LONG_TESTS
 foreach(_test IN LISTS MEQ_LONG_TESTS)
 	if(TEST ${_test})
 		set_property(TEST ${_test} APPEND PROPERTY LABELS long)
+	endif()
+endforeach()
+
+# THE HEAVY TESTS RUN ALONE. A test whose peak resident memory would put a
+# `ctest -j` past the machine's memory beside another such test is RUN_SERIAL,
+# so ctest runs nothing beside it. MEASURED, as the long set is: the peak of
+# the test's largest case, by /usr/bin/time -v on the binary run alone.
+# CutBorderJacobian: theDivertedMachineAtJZeroConvergesUnderRefinement's
+# 172583-element level, 6.5 GB (M-683). LimitedMachineAtJZero:
+# theLimitedMachineAtJZeroConvergesUnderRefinement's 105924-element level,
+# 3.8 GB (M-750).
+set(MEQ_HEAVY_TESTS
+	CutBorderJacobian LimitedMachineAtJZero)
+foreach(_test IN LISTS MEQ_HEAVY_TESTS)
+	if(TEST ${_test})
+		set_property(TEST ${_test} PROPERTY RUN_SERIAL TRUE)
 	endif()
 endforeach()
 

@@ -446,7 +446,10 @@ built by `tools/ci/build-dependencies.sh` with `builds/double`'s options and
 cached on the pins; MEQ in double on top, then **`ctest -LE long`** on every
 push and PR and the whole suite on pushes to `main`, nightly and on demand.
 **`long` is a measured label** (`tests/CMakeLists.txt`, ≥ 60 s in a whole
-suite run). **`tests/known-red.txt` lists double's reds** (those above, and
+suite run), and **the heavy tests run alone**: `MEQ_HEAVY_TESTS`
+(`CutBorderJacobian` at 6.5 GB, `LimitedMachineAtJZero` at 3.8 GB, each
+its largest case's measured peak) are `RUN_SERIAL`, so `ctest -j` runs
+nothing beside them. **`tests/known-red.txt` lists double's reds** (those above, and
 `MirrorGeometry`'s throat rate, `TODO`), and in a labelled section the
 **runner-only reds**, green here and red on GitHub's x86-64-v3 image: each is a
 portability defect with a `TODO` entry. Both run in a non-blocking step; removing a name is how a fix is recorded, so a fix that

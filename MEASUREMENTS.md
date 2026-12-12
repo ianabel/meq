@@ -31376,3 +31376,72 @@ both pedestals to 172583 at OMP 8.
 
 Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
 C at `j = 0`; why the 0.02 ladder's last pair does not fall.
+
+### M-750
+
+**THE LIMITED MACHINE AT j = 0 ON THE CUT RULE CONVERGES AT EVERY LEVEL TO
+105924 ELEMENTS AT k = 2, IN 4 OR 5 WARM STEPS, NONE CRAWLING, AND ITS
+FINEST PAIR READS 1.95 TO 4.61 AGAINST THE TARGET 1.5.**
+`LimitedMachineAtJZero`'s `theLimitedMachineUnderRefinementAtJZero`,
+double, OMP 8, run by name, on `test/limited-jzero-refinement` over
+7903ce4: `examples/limited-tokamak.toml` (FB-6's limited circular machine,
+no X-point in range) through `DivertedMachine.hpp`'s assembly at `k = 2`,
+`ψ_b` at the file's limiter point, the located axis and the prescribed
+current bordered, the exact cut rule. The shipped mesh at `j ≥ 1` from the
+file's guess (8 steps), continued in the pedestal (`p′` and `g g′` each
+raised by that fraction of its own value at `Ψ = 1/2`, M-443) in stages of
+0.01 (6, 5, 5 steps), then each uniform refinement warm from the one
+below. Pedestal 0 is the machine's own `Ψ²` profiles, `j = 2`, target
+`min( k+1, j+1.5 ) = 3`. Peak 3.8 GB, 100 s for the three ladders.
+
+| pedestal | steps: 1601, 6527, 26375, 105924 | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|
+| 0 | 8, 5, 4, 4 | 9.349924708e-02, 9.485809190e-02, 9.481613988e-02, 9.482458566e-02 | 2.729181732e-02, 2.778348110e-02, 2.781652683e-02, 2.782125975e-02 | 0.951722, 1.002637, 1.000176, 1.000461 |
+| 0.02 | 5, 4, 5, 4 | 9.459691132e-02, 9.553190263e-02, 9.549663614e-02, 9.550577172e-02 | 2.866859600e-02, 2.917571224e-02, 2.920689173e-02, 2.921092630e-02 | 0.967823, 1.000266, 0.998067, 0.998450 |
+| 0.03 | 5, 5, 5, 4 | 9.510086428e-02, 9.582605502e-02, 9.581422564e-02, 9.581496491e-02 | 2.932532440e-02, 2.982723349e-02, 2.985890755e-02, 2.986209662e-02 | 0.974501, 0.997874, 0.996687, 0.996736 |
+
+Differences between levels, and the orders of neighbouring pairs:
+
+| pedestal | target | `ψ_ax` | orders | `ψ_b` | orders | scale | orders |
+|---|---|---|---|---|---|---|---|
+| 0 | 3 | +1.359e-03, −4.195e-05, +8.446e-06 | 5.02, 2.31 | +4.917e-04, +3.305e-05, +4.733e-06 | 3.90, 2.80 | +5.091e-02, −2.461e-03, +2.852e-04 | 4.37, 3.11 |
+| 0.02 | 1.5 | +9.350e-04, −3.527e-05, +9.136e-06 | 4.73, 1.95 | +5.071e-04, +3.118e-05, +4.035e-06 | 4.02, 2.95 | +3.244e-02, −2.200e-03, +3.836e-04 | 3.88, 2.52 |
+| 0.03 | 1.5 | +7.252e-04, −1.183e-05, +7.393e-07 | 5.94, 4.00 | +5.019e-04, +3.167e-05, +3.189e-06 | 3.99, 3.31 | +2.337e-02, −1.187e-03, +4.855e-05 | 4.30, 4.61 |
+
+Every solve's merit falls at every step, with no linear tail. `ψ_ax`'s and
+the scale's differences change sign from the first pair to the second at
+every pedestal, and the shipped mesh's scale is 2% to 5% from the next
+level's, so the ladder is not in its asymptotic range and an order above
+the target is not a rate; `ψ_b`'s differences keep one sign. At `j = 2`
+the finest pair reads 2.31 and 2.80 in `ψ_ax` and `ψ_b`, below its target
+3. `theLimitedMachineAtJZeroConvergesUnderRefinement` asserts the 0.02 and
+0.03 ladders at 1.2, reproducing these rows to every printed digit (60 s,
+3.8 GB).
+
+Not covered: a fifth level (105924 at `k = 2` is the last under 8 GB by
+a factor of four); `k = 3` past 26375 ([M-751](#m-751)); `ψ_b` from a
+located limiter contact (`LocatedContact`) rather than the file's point;
+the comparison with `freegs4e`, CE-7's other half.
+
+### M-751
+
+**AT k = 3 THE LIMITED MACHINE'S ψ_b DIFFERENCES GROW ON THE THIRD LEVEL,
+AT j = 0 AND AT j = 2 ALIKE, ON THE CUT RULE AND ON THE FIXED RULE ALIKE.**
+M-750's instrument at `k = 3` with `MEQ_REFINEMENTS=2` (three levels; the
+fourth is above 8 GB, the third peaking at 2.2 GB), and its fixed-rule
+control (`MEQ_CUT_RULE=0`, pedestal 0 only, one change). Every solve
+converges, no crawl, 11 cold steps and 4 or 5 warm.
+
+| pedestal | rule | `ψ_ax` differences | order | `ψ_b` differences | order | scale differences | order |
+|---|---|---|---|---|---|---|---|
+| 0 | cut | −1.776e-05, −2.283e-06 | 2.96 | +5.563e-07, −1.824e-06 | −1.71 | −7.367e-04, −7.501e-05 | 3.30 |
+| 0 | fixed | −1.752e-05, −2.293e-06 | 2.93 | +7.079e-07, −1.829e-06 | −1.37 | −7.297e-04, −7.514e-05 | 3.28 |
+| 0.02 | cut | −1.013e-05, −3.917e-06 | 1.37 | +7.616e-07, −2.305e-06 | −1.60 | −4.629e-04, −1.107e-04 | 2.06 |
+| 0.03 | cut | −4.592e-06, −4.940e-06 | −0.11 | +8.705e-07, −2.684e-06 | −1.62 | −2.465e-04, −1.353e-04 | 0.87 |
+
+`ψ_b`'s third level moves it by 1.8e-06 to 2.7e-06 at every pedestal and
+on either rule, 6e-05 to 9e-05 of `ψ_b`, after a second level of 6e-07 to
+9e-07: not the cut rule's and not `j = 0`'s. At `j = 0` `ψ_ax` and the
+scale fall short of 1.5 at 0.03 beside it. Not measured: where the
+1.8e-06 comes from (the limiter point's element, the exterior coupling at
+`Γ`, or the extension), and the fourth level.

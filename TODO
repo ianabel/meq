@@ -1221,6 +1221,37 @@ section 9.
     above (the fold half is M-441's item under *The bordered cut rule*).
 
 ================================================================================
+The limited machine at j = 0 under refinement (EDGE-NEWTON-PLAN.md CE-7)
+Raised 2026-12-11 (MEASUREMENTS.md M-750, M-751). Beside SECOND: the same
+study on a machine with no X-point.
+================================================================================
+
+  MEQ's own half of CE-7 is measured; the freegs4e comparison is not
+  started. examples/limited-tokamak.toml (FB-6's limited circular machine)
+  with a pedestal on each profile, psi_b at the file's limiter point, on the
+  cut rule through the library (the driver refuses CutRule = true for a
+  tokamak until CE-5): LimitedMachineAtJZero.
+  - k = 2 HOLDS j = 0's ORDER WITHOUT AN X-POINT (M-750). At pedestals 0.02
+    and 0.03 every level to 105924 elements converges in 4 or 5 warm steps,
+    no crawl, no linear tail; the finest pair reads 1.95, 2.95, 2.52 (0.02)
+    and 4.00, 3.31, 4.61 (0.03) in psi_ax, psi_b and the scale, against
+    1.5. theLimitedMachineAtJZeroConvergesUnderRefinement asserts it at 1.2.
+    Where the diverted machine at 0.02 has a last pair that does not fall,
+    this one falls (SECOND). The ladder is not asymptotic: psi_ax's and the
+    scale's differences change sign between pairs, and at j = 2 its finest
+    pair reads 2.31 and 2.80 in psi_ax and psi_b against 3.
+  - OPEN: AT k = 3 psi_b's DIFFERENCES GROW ON THE THIRD LEVEL (M-751), by
+    1.8e-06 to 2.7e-06 after 6e-07 to 9e-07, at j = 0 and at j = 2, on the
+    cut rule and on the fixed rule alike: not the cut rule's and not
+    j = 0's. At pedestal 0.03 psi_ax and the scale fall short of 1.5 beside
+    it (-0.11, 0.87). Where it comes from is not measured: the limiter
+    point's element, the exterior coupling at Gamma or the extension. A
+    fourth level at k = 3 is above 8 GB. Not asserted until it is found.
+  - NOT COVERED: psi_b from a located contact (LocatedContact,
+    examples/limiter-halfdisc.toml) rather than a point; the freegs4e
+    comparison at j = 0, CE-7's acceptance.
+
+================================================================================
 The cut rule's device route: what CE-6 has not ported (EDGE-NEWTON-PLAN.md 5.3)
 Raised 2026-11-18.
 ================================================================================

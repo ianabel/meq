@@ -60,6 +60,12 @@ namespace meqtest
 	/// or tuned -- see the header for why that matters.
 	inline std::string const machineFile = meq::test::sourcePath( "examples/diverted-tokamak.toml" );
 
+	/// examples/limited-tokamak.toml, FB-6's limited circular machine and
+	/// CE-7's: the same assembly on another file, freegs4e's
+	/// H_limited_circular, vertical-field coils only, so no X-point in range,
+	/// psi_bnd at the limiter point the file names.
+	inline std::string const limitedMachineFile = meq::test::sourcePath( "examples/limited-tokamak.toml" );
+
 	/// freegs4e's own answer for this machine, from
 	/// tools/freegs4e-benchmark/A_testtokamak_classic.json. The ACTIVE null is
 	/// the lower one; the upper sits 3.5e-03 further out.
@@ -116,6 +122,8 @@ namespace meqtest
 	/// Nothing here may outlive anything below it.
 	struct Machine
 	{
+		/// The configuration file the machine was built from.
+		std::string file;
 		std::unique_ptr<meq::Configuration> config;
 		std::unique_ptr<mfem::Mesh> background;
 		std::unique_ptr<mfem::SubMesh> sub;
@@ -156,10 +164,13 @@ namespace meqtest
 	///        region occupy, which is a second variable in a study about the
 	///        first. Uniform refinement subdivides and carries the material
 	///        attributes down, so the machine is unchanged and only `h` moves.
-	inline Machine buildMachine( int refinements = 0 )
+	/// @param file the machine's configuration, machineFile unless a case asks
+	///        for another built the same way (limitedMachineFile).
+	inline Machine buildMachine( int refinements = 0, std::string const &file = machineFile )
 	{
 		Machine m;
-		m.config = std::make_unique<meq::Configuration>( machineFile );
+		m.file = file;
+		m.config = std::make_unique<meq::Configuration>( m.file );
 
 		meq::SourceConfig const &sourceConfig = m.config->getSource();
 		m.mu0 = sourceConfig.permeability();
@@ -240,7 +251,8 @@ namespace meqtest
 	///        the edge (j >= 1); otherwise each of p' and g g' is raised by
 	///        that fraction of its own value at Psi = 1/2, so the source does
 	///        not vanish at the edge: the machine at j = 0.
-	inline void completeMachine( Machine &m, double pedestal = 0.0 )
+	/// @param degree the polynomial degree k, or zero for the file's.
+	inline void completeMachine( Machine &m, double pedestal = 0.0, int degree = 0 )
 	{
 		meq::SourceConfig const &sourceConfig = m.config->getSource();
 
@@ -250,9 +262,9 @@ namespace meqtest
 		// which is the whole reason this tree stopped designing single nulls
 		// by hand.
 		m.coils = meq::makeCoilSet( m.config->getCoils(),
-		                            sourceConfig.permeability(), machineFile );
+		                            sourceConfig.permeability(), m.file );
 
-		m.plasma = meq::makeNormalisedSource( sourceConfig, machineFile );
+		m.plasma = meq::makeNormalisedSource( sourceConfig, m.file );
 		if ( pedestal != 0.0 )
 		{
 			auto const *tables = dynamic_cast< meq::NormalisedMHDSource const * >( m.plasma.get() );
@@ -307,7 +319,7 @@ namespace meqtest
 		m.limiterZ = limiterConfig.z;
 
 		m.solver = std::make_unique<meq::GradShafranovSolver>(
-			*m.sub, m.config->getDiscretisation().polynomialDegree );
+			*m.sub, degree > 0 ? degree : m.config->getDiscretisation().polynomialDegree );
 		m.solver->setNewtonControl(
 			m.config->getSolver().newtonRelativeTolerance,
 			m.config->getSolver().newtonAbsoluteTolerance,
