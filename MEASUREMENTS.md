@@ -21732,10 +21732,10 @@ At `j ≥ 1` the differences fall by 145 to 198 from one refinement to the
 next (`ψ_b` 3.1e-05 to 2.1e-07), the coarse mesh outside the asymptotic
 range. At `j = 0` they do not fall: `ψ_ax` −4.6e-06 then +1.5e-05, `ψ_b`
 8.0e-06 then 1.6e-05, the scale 8.6e-04 then 6.4e-04, `z_X` −3.0e-04 then
-−2.0e-04. No order is read off three meshes here;
-`theDivertedMachineAtJZeroConvergesUnderRefinement` asserts the
-differences fall at the fixed-mesh target and is red on it; 0.05 is 0.002 to
-0.004 below a fold of this branch ([M-450](#m-450)).
+−2.0e-04. No order is read off three meshes here; 0.05 is 0.002 to 0.004
+below a fold of this branch ([M-450](#m-450)), and the refinement study
+`theDivertedMachineAtJZeroConvergesUnderRefinement` asserts on A at 0.03
+under the located Hessian instead ([M-683](#m-683)).
 
 ### M-444
 
@@ -22010,10 +22010,9 @@ neither accelerating — and neither reaches the 0.2 of M-443's cold start:
   −0.598886 ), identical to B's own continuation at 0.08), which continues
   to 0.12 and fails at 0.14 in 201 steps.
 
-The refinement study `theDivertedMachineAtJZeroConvergesUnderRefinement`
-runs, the shipped mesh then one and two uniform refinements, each level from
-the one below's answer, against M-443's at A, 0.05 (`ψ_b` 8.0e-06 then
-1.6e-05, red):
+Each is refined as M-443 refines A at 0.05, the shipped mesh then one and
+two uniform refinements, each level from the one below's answer, against
+M-443's at A, 0.05 (`ψ_b` 8.0e-06 then 1.6e-05):
 
 | branch | pedestal | steps at 2642, 10701, 43026 | `ψ_ax` differences | `ψ_b` differences | scale differences | orders |
 |---|---|---|---|---|---|---|

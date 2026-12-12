@@ -1145,26 +1145,33 @@ section 9.
   converging under refinement. j = 0 is M-443's pedestal on each profile,
   reached by continuation from A.
 
-  - THE j = 0 REFINEMENT STUDY. DECISION: it asserts on A at pedestal 0.02
-    (freegs4e's branch, off the fold), with a separate case asserting that
-    a solve parked at the fold or chattering on the support fails by name.
-    NOT YET DONE: theDivertedMachineAtJZeroConvergesUnderRefinement still
-    takes A at 0.05, 0.002 to 0.004 below the fold of its branch (between
-    0.0525 and 0.053 on the shipped mesh, M-450, M-457), where the
-    differences do not fall (-3.49, -1.06, 0.08); B at 0.05, far from any
-    fold, refines at 3.04, 3.11, 3.00. The fold case is not written.
-    WHAT THE 0.02 CASE IS TO ASSERT IS OPEN (M-683): with the patch's
-    quadratic part the located X-point's Hessian, A at 0.02 and 0.03
-    converges at every level to 172583 elements, in 4 or 5 steps, no
-    crawl. At 0.03 the differences' last pair reads 1.76, 1.73, 1.47 in
-    psi_ax, psi_bnd and the scale, the fixed-mesh target j+1.5 (section 0),
-    after a first pair of 2.96, -0.21, 2.37. At 0.02 the first pair reads
-    6.56, 9.59, 3.55 and the last 0.31, 0.84, -1.06: psi_ax's differences
-    -3.5e-05, -3.7e-07, -3.0e-07, the scale's +6.9e-05, +5.9e-06,
-    +1.2e-05. Under each element's own Hessian 0.02 reads 5.51, 4.92, 4.38
-    over three levels and on 172583 does not converge in 201 steps,
-    crawling 46, as it stalls at 0.03 (M-458). A fifth level is above the
-    8 GB a run may take (172583 peaks at 6.8 GB).
+  - THE j = 0 REFINEMENT STUDY. DECISION (the user, 2026-12-11): it
+    asserts on A at pedestal 0.03 (freegs4e's branch, off the fold of its
+    branch between 0.0525 and 0.053 on the shipped mesh, M-450), under the
+    X-point patch's located Hessian, the finest pair's order in psi_ax,
+    psi_b and the scale; a separate case asserts that a solve parked at the
+    fold or chattering on the support fails by name. This is a very hard
+    case, on which the user is happy to lose an order if one has to be lost
+    somewhere: if a future change costs it an order, the floor may move
+    down to j + 0.5, by the user's decision and no further.
+    theDivertedMachineAtJZeroConvergesUnderRefinement asserts it: A as
+    built at j >= 1, continued in the pedestal in stages of 0.01, each
+    level warm from the one below to 172583 elements (peak 6.8 GB); every
+    level converging with no crawl, in at most 8 steps with its merit
+    falling at every step; the finest pair at no less than j + 1.5 less the
+    pair slack 0.30, so 1.2. M-683 reads 6, 5, 5, 5 steps, and the
+    differences' orders 2.96 then 1.76 in psi_ax, -0.21 then 1.73 in psi_b,
+    2.37 then 1.47 in the scale. The fold case is not written.
+    OPEN: AT PEDESTAL 0.02 THE LAST PAIR DOES NOT FALL (M-683), and why is
+    not understood. Under the located Hessian every level converges in 6,
+    4, 4, 4 steps; the first pair reads 6.56, 9.59, 3.55 in psi_ax, psi_b
+    and the scale, the last 0.31, 0.84, -1.06. psi_ax's differences are
+    -3.5e-05, -3.7e-07, -3.0e-07, the last two already below MEQ's ~5e-7
+    accuracy target, while the scale's grow from +5.9e-06 to +1.2e-05
+    (+6.9e-05 first). Under each element's own Hessian 0.02 reads 5.51,
+    4.92, 4.38 over three levels and on 172583 does not converge in 201
+    steps, crawling 46, as it stalls at 0.03 (M-458). A fifth level is
+    above the 8 GB a run may take.
   - THE COLD SOLVE. DECISION: a cold diverted solve on the cut rule
     chooses its branch on the coarse shipped mesh and is transferred up
     level by level (warm starts), not by a psi_bnd start rule; a crawl on

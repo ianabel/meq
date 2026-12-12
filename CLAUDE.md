@@ -250,13 +250,11 @@ EDGE-NEWTON-PLAN.md §0),
 even, read as a tail order of 6.84 once the adaptive axis row lands its last
 step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
 solves that CRAWL*), and `CutBorderJacobian`'s
-`theDivertedMachineAtJZeroConvergesUnderRefinement` and
-`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the `j = 0` stage
-the first refines sits 0.002 to 0.004 below a fold of its branch, and the
-machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
-on a refined mesh ends at the relocation cap or on another of them
+`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the machine has three
+discrete equilibria at `j ≥ 1`, so its cold solve on a refined mesh ends at
+the relocation cap or on another of them
 (→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
-**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND); and
+`TODO`, SECOND); and
 `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
 `theDivertedMachineAtJZeroSolvesOnTheCutRule`, with the first above, whose
 shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the
@@ -264,7 +262,7 @@ relocation cap under the X-point's patch cut from the located X-point, a
 path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
 branch control for a cold diverted solve is what fixes them
 (→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
-the only one of these four that runs, the other three in double only; a
+the only one of these three that runs, the other two in double only; a
 single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
 device arms: the cut rule under a Device reaches the host's answer to
 single's floor and not to every printed digit (the limited machine's
