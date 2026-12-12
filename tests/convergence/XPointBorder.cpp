@@ -77,6 +77,7 @@
 // make a disagreement ambiguous between the two borders and the two fixtures.
 #include "convergence/DivertedMachine.hpp"
 #include "convergence/ConvergenceHarness.hpp"
+#include "convergence/ReproducibleTrace.hpp"
 
 using namespace meqtest;
 
@@ -104,42 +105,6 @@ namespace
 		(void)b;
 		return 0.0;
 #endif
-	}
-
-	/// One solve of the machine with the X-point in the border, with the plasma
-	/// support frozen at @a state and re-decided here rather than inside Newton.
-	///
-	/// setXPointBoundary() is called ONCE, on the first sweep: the solver keeps
-	/// the X-point where the last solve left it, so a re-solve continues from
-	/// it. Calling it again is refused, which is the interface saying that the
-	/// point is an unknown rather than a setting.
-	bool solveWithBorder( Machine &m, bool first, mfem::GridFunction const &state,
-	                      double axis, double boundary )
-	{
-		freezeSupportAt( m, state, axis, boundary );
-		if ( first )
-			m.solver->setXPointBoundary( bootstrapR, bootstrapZ );
-		else
-			m.solver->setInitialGuess( state );
-
-		try
-		{
-			m.solver->solve();
-			// TO THE TOLERANCE THE SOLVE CAN REACH, WHICH FOLLOWS real_t: in
-			// single the solver stops at its round-off floor
-			// (newtonStoppedAtRoundOff()), and a literal 1e-8 rejects that.
-			// M-220, M-306.
-			m.converged = !m.solver->newtonResiduals().empty()
-			              && m.solver->newtonResiduals().back()
-			                 < meq::tests::convergedResidualFloor(
-				                 1.0e-8, m.solver->newtonResiduals() );
-		}
-		catch ( std::exception const &error )
-		{
-			std::printf( "      solve threw: %s\n", error.what() );
-			m.converged = false;
-		}
-		return m.converged;
 	}
 
 	void printHistory( std::vector<double> const &history )
@@ -208,120 +173,115 @@ namespace
 		double saddlePsi = 0.0;
 		double depth = 0.0;
 		bool saddleFound = false;
+		/// Solves that converged: one for XP-3 (its branch stage and its
+		/// answer, solveChoosingBranch()), the outer iterates for XP-2.
 		int sweeps = 0;
-		int supportMoved = 0;
 		std::size_t iterations = 0;
 		double order = 0.0;
-		/// The order off the FIRST sweep, which is the only history long enough
-		/// to carry one -- see theXPointBorderClosesOnTheSaddle's fifth
-		/// assertion. A warm sweep reaches the floor in two steps.
+		/// The order off the COLD history -- XP-3's branch stage, XP-2's
+		/// bootstrap -- the only one long enough to carry one; see
+		/// theXPointBorderClosesOnTheSaddle's fifth assertion. A warm solve
+		/// reaches the floor in one or two steps.
 		double bootstrapOrder = 0.0;
+		/// The same, read off the FIELD BLOCK's residual alone (BorderStep::
+		/// fieldNorm), EDGE-NEWTON-PLAN.md section 3's per-component rule.
+		double bootstrapFieldOrder = 0.0;
 		std::size_t bootstrapIterations = 0;
-		/// How many of the bootstrap sweep's iterations ran under
+		/// The longest crawl in either stage.
+		int crawl = 0;
+		/// How many of the cold history's steps ran under
 		/// FieldLinearisation::Picard, and whether that phase reached its own
 		/// tolerance before handing off. Zero and false under
 		/// Globalisation::None, which is what says the two runs really were
 		/// different iterations rather than the same one twice.
 		int picardIterations = 0;
 		bool picardConverged = false;
-		/// The largest move of psi_ax and of psi_bnd between two consecutive
-		/// sweeps on the SAME support: the same discrete system solved twice
-		/// from neighbouring starts, so what one route agrees with ITSELF to.
+		/// The largest move of psi_ax and of psi_bnd between two solves of one
+		/// discrete system: zero with one solve. Read by jitterBound(), whose
+		/// single-precision bound it was.
 		double axisJitter = 0.0;
 		double boundaryJitter = 0.0;
+		/// The answer's whole newtonResiduals(), for a bit-for-bit comparison.
+		std::vector< double > history;
+		std::vector< double > coldHistory;
 	};
 
-	/// XP-3, end to end: bootstrap, then the SUPPORT alone as an outer state.
-	/// `weight` is `[solver] XPointMeritWeight`, which scales XP-3's two rows
-	/// in the LINE SEARCH and in nothing else.
+	/// XP-3, end to end, as the driver runs it cold: the exact cut rule, the
+	/// support live, one bordered Newton per stage -- the branch on the
+	/// X-point element alone, then the configured patch warm from it
+	/// (solveChoosingBranch()). `weight` is `[solver] XPointMeritWeight`,
+	/// which scales XP-3's two rows in the LINE SEARCH and in nothing else;
+	/// `policy`, where given, is the loop's meq::LinearisationPolicy in place
+	/// of `globalisation`.
 	Answer runBorder(
 		Machine &m, double weight = 1.0,
 		meq::GradShafranovSolver::Globalisation globalisation =
-			meq::GradShafranovSolver::Globalisation::None )
+			meq::GradShafranovSolver::Globalisation::None,
+		meq::LinearisationPolicy *policy = nullptr )
 	{
 		m.solver->setXPointMeritWeight( weight );
 		m.solver->setGlobalisation( globalisation );
+		m.solver->setLinearisationPolicy( policy );
+		// Two routes' histories compared to the bit: PARDISO's reproducible
+		// mode (ReproducibleTrace.hpp, M-620).
+		m.solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
+		m.solver->setCutPlasmaEdge( true );
+		m.solver->setXPointRelocationCap( 0.1 );
+		m.solver->setXPointBoundary( bootstrapR, bootstrapZ );
 
 		Answer answer;
-
-		double bootstrapEdge = 0.0;
-		BOOST_TEST_REQUIRE( valueAt( *m.carried, bootstrapR, bootstrapZ,
-		                             bootstrapEdge ),
-		                    "the transferred guess cannot be evaluated at the "
-		                    "bootstrap pin, so there is no edge to freeze at" );
-
-		std::printf( "\n  XP-3: the X-POINT IS IN THE BORDER, bootstrapped at "
+		std::printf( "\n  XP-3: the X-POINT IS IN THE BORDER, the cut rule, seeded at "
 		             "( %.3f, %.3f )\n", bootstrapR, bootstrapZ );
-		std::printf( "    %-6s %5s %19s %11s %13s %13s %7s %8s\n", "sweep",
-		             "its", "X-point", "moved", "psi_ax", "psi_bnd", "order",
-		             "support" );
 		std::fflush( stdout );
-
-		mfem::GridFunction previous( *m.carried );
-		double axis = m.config->getSource().psiAxisGuess();
-		double boundary = bootstrapEdge;
-
-		double lastR = bootstrapR;
-		double lastZ = bootstrapZ;
-
-		for ( int sweep = 0; sweep < 6; ++sweep )
+		try
 		{
-			int const supportBefore = m.solver->plasmaComponentElements();
-			if ( !solveWithBorder( m, sweep == 0, previous, axis, boundary ) )
-			{
-				std::printf( "    %-6d %5s %19s\n", sweep, "-", "NO SOLVE" );
-				return answer;
-			}
-			bool const sameSupport =
-				m.solver->plasmaComponentElements() == supportBefore;
-			answer.supportMoved += !sameSupport;
-			if ( sweep > 0 && sameSupport )
-			{
-				answer.axisJitter = std::max( answer.axisJitter,
-				                              std::abs( m.solver->psiAxis() - axis ) );
-				answer.boundaryJitter = std::max(
-					answer.boundaryJitter, std::abs( m.solver->psiBoundary() - boundary ) );
-			}
-
-			answer.xR = m.solver->xPointR();
-			answer.xZ = m.solver->xPointZ();
-			answer.psiAxis = m.solver->psiAxis();
-			answer.psiBoundary = m.solver->psiBoundary();
-			answer.iterations = m.solver->newtonResiduals().size() - 1;
-			answer.order = tailOrder( m.solver->newtonResiduals() );
-			if ( sweep == 0 )
-			{
-				answer.bootstrapOrder = answer.order;
-				answer.bootstrapIterations = answer.iterations;
-				answer.picardIterations = m.solver->borderedPicardIterations();
-				answer.picardConverged = m.solver->borderedPicardConverged();
-			}
-			double const moved = std::hypot( answer.xR - lastR,
-			                                 answer.xZ - lastZ );
-
-			std::printf( "    %-6d %5zu   (%6.3f,%7.3f) %11.3e %13.6e %13.6e "
-			             "%7.3f %4d/%d\n", sweep, answer.iterations, answer.xR,
-			             answer.xZ, moved, answer.psiAxis, answer.psiBoundary,
-			             answer.order, m.solver->plasmaComponentElements(),
-			             m.solver->plasmaCandidateElements() );
-			std::printf( "      Newton history of sweep %d\n", sweep );
-			printHistory( m.solver->newtonResiduals() );
-
-			previous = m.solver->potential();
-			axis = answer.psiAxis;
-			boundary = answer.psiBoundary;
-			lastR = answer.xR;
-			lastZ = answer.xZ;
-			++answer.sweeps;
-
-			// The support is the only outer state left, so the loop stops when
-			// it stops moving -- and one more sweep after that, whose Newton
-			// history is the one the order is read off, since by then nothing
-			// outside the solve has changed under it.
-			if ( sweep > 0 && moved < 1.0e-10
-			     && m.solver->plasmaComponentElements() == supportBefore )
-				break;
+			m.solver->solveChoosingBranch();
+			m.converged = !m.solver->newtonResiduals().empty()
+			              && m.solver->newtonResiduals().back()
+			                 < meq::tests::convergedResidualFloor(
+				                 1.0e-8, m.solver->newtonResiduals() );
 		}
+		catch ( std::exception const &error )
+		{
+			std::printf( "      solve threw: %s\n", error.what() );
+			m.converged = false;
+		}
+		std::vector< double > const &cold = m.solver->branchStageRan()
+		                                    ? m.solver->branchStageResiduals()
+		                                    : m.solver->newtonResiduals();
+		std::vector< meq::GradShafranovSolver::BorderStep > const &coldSteps
+			= m.solver->branchStageRan() ? m.solver->branchStageBorderSteps() : m.solver->borderSteps();
+		std::printf( "      the branch stage, the X-point element alone: %zu steps\n",
+		             cold.empty() ? std::size_t( 0 ) : cold.size() - 1 );
+		printHistory( cold );
+		if ( !m.converged )
+			return answer;
+		answer.sweeps = 1;
+		answer.history = m.solver->newtonResiduals();
+		answer.coldHistory = cold;
+		answer.xR = m.solver->xPointR();
+		answer.xZ = m.solver->xPointZ();
+		answer.psiAxis = m.solver->psiAxis();
+		answer.psiBoundary = m.solver->psiBoundary();
+		answer.iterations = m.solver->newtonResiduals().size() - 1;
+		answer.order = tailOrder( m.solver->newtonResiduals() );
+		answer.bootstrapIterations = cold.size() - 1;
+		answer.bootstrapOrder = tailOrder( cold );
+		{
+			std::vector< double > field;
+			for ( meq::GradShafranovSolver::BorderStep const &step : coldSteps )
+				field.push_back( step.fieldNorm );
+			answer.bootstrapFieldOrder = tailOrder( field );
+		}
+		answer.crawl = std::max( m.solver->longestCrawl(), m.solver->branchStageCrawl() );
+		for ( meq::GradShafranovSolver::BorderStep const &step : coldSteps )
+			answer.picardIterations += step.linearisation == meq::FieldLinearisation::Picard;
+		answer.picardConverged = m.solver->borderedPicardConverged();
+		std::printf( "      the answer, under the X-point's patch: %zu steps, X ( %.6f, %.6f ), "
+		             "psi_ax %.9e, psi_bnd %.9e, %d/%d elements\n", answer.iterations, answer.xR,
+		             answer.xZ, answer.psiAxis, answer.psiBoundary, m.solver->plasmaComponentElements(),
+		             m.solver->plasmaCandidateElements() );
+		printHistory( m.solver->newtonResiduals() );
 
 		/*
 		 * THE FIXED-POINT PROPERTY, AND IT IS WHAT XP-2 SPENDS FOUR SWEEPS
@@ -359,8 +319,8 @@ namespace
 		                             bootstrapEdge ),
 		                    "the transferred guess cannot be evaluated at the "
 		                    "bootstrap pin" );
-		freezeSupportAt( m, *m.carried, m.config->getSource().psiAxisGuess(),
-		                 bootstrapEdge );
+		// The same rule as XP-3's, the support live.
+		m.solver->setCutPlasmaEdge( true );
 
 		std::printf( "\n  XP-2 ON THE SAME FIXTURE, FOR THE COMPARISON\n" );
 		std::fflush( stdout );
@@ -389,8 +349,6 @@ namespace
 		{
 			double const pinnedR = x.radius;
 			double const pinnedZ = x.z;
-			freezeSupportAt( m, previous, m.solver->psiAxis(),
-			                 m.solver->psiBoundary() );
 			if ( !solveAt( m, pinnedR, pinnedZ, &previous ) )
 				return answer;
 
@@ -449,11 +407,9 @@ BOOST_AUTO_TEST_CASE( theXPointBorderClosesOnTheSaddle )
 	Answer const border = runBorder( m );
 
 	BOOST_TEST_REQUIRE( border.sweeps > 0,
-		"the diverted machine did not converge with the X-point in the border. "
-		"M-82 measured the two things this needs -- XP-1's fill running and the "
-		"plasma edge frozen within each solve -- and the fixture supplies both; "
-		"a failure here with those in place is the border and not the "
-		"configuration." );
+		"the diverted machine did not converge with the X-point in the border, "
+		"on the cut rule with the support live: the branch stage and the "
+		"answer's histories are printed above." );
 	BOOST_TEST_REQUIRE( border.saddleFound,
 		"no off-axis saddle in the solved field, so this configuration is not "
 		"diverted and the border closed on something else" );
@@ -550,78 +506,54 @@ BOOST_AUTO_TEST_CASE( theXPointBorderClosesOnTheSaddle )
 		<< referencePsiAxis );
 
 	/*
-	 * FIVE: THE OBSERVED ORDER, WHICH IS THE ONLY ASSERTION HERE THAT CAN SEE
-	 * THE CORNER BLOCK AT ALL -- AND IT IS READ OFF THE BOOTSTRAP.
+	 * FIVE: THE OBSERVED ORDER OF THE FIELD BLOCK, WHICH IS THE ONLY ASSERTION
+	 * HERE THAT CAN SEE THE CORNER BLOCK AT ALL -- READ OFF THE COLD HISTORY.
 	 *
 	 * Everything above is satisfied by a border whose corner block is merely
 	 * WRONG: Newton reaches the same discrete solution whatever Jacobian
 	 * carried it there, which is CLAUDE_HDGGS.md's *A wrong Jacobian is invisible to
 	 * a convergence table*. So this is the assertion the stage stands on.
 	 *
-	 * **IT IS THE FIRST SWEEP AND NOT THE LAST, AND THE REASON IS A PROPERTY OF
-	 * THE FIXTURE RATHER THAN A CHOICE.** Every sweep after the first is
-	 * warm-started from a converged answer and reaches the solve's own floor in
-	 * TWO steps -- 8.26e-03, 1.96e-08, 7.15e-12 -- so its "tail triple" is the
-	 * whole history and its last term is the floor. An order read off that
-	 * measures where the floor is, and reads 0.61 for XP-2's identical
-	 * two-step sweeps as readily as for XP-3's. The bootstrap is the only
-	 * history on this fixture with an asymptotic regime in it.
-	 *
-	 * **AND THE BOUND IS 1.2 RATHER THAN 1.5, WHICH IS THIS MACHINE'S CEILING
-	 * AND NOT THIS BORDER'S.** Measured, XP-2's own bootstrap -- the same
-	 * bordered system less exactly these two rows -- runs in the same band, and
-	 * theBorderAndTheOuterLoopReachTheSameEquilibrium asserts the comparison
-	 * directly rather than leaving it to two absolute bounds. What caps it is
-	 * not known and is not XP-3's: the candidates are the axis argmax hopping
-	 * elements, an O( h^( k+1 ) ) kink CLAUDE.md already records, and the
-	 * element-granular plasma support. A clean quadratic run on a bordered
-	 * free-boundary solve is LimiterCurve's, on a fixture with none of that.
+	 * **IT IS THE BRANCH STAGE AND NOT THE ANSWER'S SOLVE**: the answer starts
+	 * warm at the branch's root and reaches its floor in one or two steps,
+	 * which carry no rate. The cold history is the one with an asymptotic
+	 * regime in it. **AND IT IS THE FIELD BLOCK'S RESIDUAL**, EDGE-NEWTON-PLAN.md
+	 * section 3's per-component rule: on the exact cut rule with the support
+	 * live there is no bootstrap sweep and no point crossing the edge, so the
+	 * Jacobian is the residual's derivative and the field block's tail is
+	 * Newton's. The merit's tail is printed beside it.
 	 */
-	std::printf( "    tail order: bootstrap %.3f over %zu iterations, last "
-	             "sweep %.3f over %zu\n", border.bootstrapOrder,
-	             border.bootstrapIterations, border.order, border.iterations );
+	std::printf( "    tail order: the branch stage's field block %.3f and merit %.3f over %zu "
+	             "iterations; the answer %.3f over %zu; longest crawl %d\n",
+	             border.bootstrapFieldOrder, border.bootstrapOrder, border.bootstrapIterations,
+	             border.order, border.iterations, border.crawl );
 	if ( !bootstrapOrderIsMeasurable() )
-		BOOST_TEST_MESSAGE( "  *** SKIPPED the bootstrap's tail order "
-		                    << border.bootstrapOrder << ": in this build's real_t "
+		BOOST_TEST_MESSAGE( "  *** SKIPPED the cold history's tail order "
+		                    << border.bootstrapFieldOrder << ": in this build's real_t "
 		                    "its tail is at the format's floor. M-322" );
 	else
-	BOOST_TEST( border.bootstrapOrder > 1.2,
-		"the bordered Newton's tail order on the bootstrap is "
-		<< border.bootstrapOrder << ". A rate near 1 is a Jacobian statement, "
-		"and the entries this stage owns are the two flux rows and the corner "
-		"block grad q -- so the first thing to suspect is the corner block, "
-		"which this file argues is exact. If it really cannot be made exact, "
-		"the fallback is to difference the two rows in "
-		"( R_X, z_X ), which is two residual evaluations in a 2-vector. Read "
-		"the printed history before believing this number: a run that damped "
-		"its way through the first half has no asymptotic regime." );
-	// AND THE CEILING IS A STATEMENT ABOUT THE HISTORY BEING READABLE AS A
-	// RATE, which in single it is not: an observed order is a ratio of logs of
-	// consecutive residuals, and once the last of them is at the format's floor
-	// the ratio is the floor's arithmetic rather than Newton's. Measured, 6.15
-	// here. newtonOrderIsUnmeasurable() is the same refusal the fixture ladder
-	// makes, and is false in double where the floor is fifteen decades down.
+	BOOST_TEST( border.bootstrapFieldOrder > 1.5,
+		"the bordered Newton's field-block tail order on the cold history is "
+		<< border.bootstrapFieldOrder << ". On the exact cut rule with the support "
+		"live the Jacobian is the residual's derivative, and the entries this "
+		"stage owns are the two flux rows and the corner block grad q -- so the "
+		"first thing to suspect is the corner block. Read the printed history "
+		"before believing this number: a run that damped its way through the "
+		"first half has no asymptotic regime." );
 	if ( meq::tests::newtonOrderCeilingIsMeasurable() )
-	BOOST_TEST( border.bootstrapOrder < 3.5,
-		"the tail order reads " << border.bootstrapOrder << ", which is not a "
+	BOOST_TEST( border.bootstrapFieldOrder < 3.5,
+		"the tail order reads " << border.bootstrapFieldOrder << ", which is not a "
 		"rate -- it is a short or non-monotone history being read as one. The "
 		"printed history above is the thing to look at." );
 
 	/*
-	 * SIX: ONE OUTER STATE WHERE XP-2 HAS TWO. The support is still re-decided
-	 * between solves -- a combinatorial state, which has no
-	 * globalisation -- and it has to settle for psi_bnd to mean anything. The
-	 * X-point is no longer on that list, which is the stage.
+	 * SIX: NO OUTER STATE AND NO CRAWL. The support is re-decided at every
+	 * residual inside the one Newton, so nothing is left outside it; a run
+	 * that converges after crawling is a defect report, not a pass.
 	 */
-	std::printf( "    the frozen support changed size on %d of %d sweeps\n",
-	             border.supportMoved, border.sweeps );
-	BOOST_TEST( border.supportMoved < border.sweeps,
-		"the frozen support changed size on every one of " << border.sweeps
-		<< " sweeps, so the one outer state this stage leaves has not settled "
-		"on a topology -- a discrete outer state alternating between two "
-		"supports. The "
-		"X-point's own convergence says nothing about this: they are separate "
-		"states and either can chatter while the other closes." );
+	BOOST_TEST( border.crawl == 0,
+		"the bordered Newton crawled " << border.crawl << " steps in a row before "
+		"converging; the histories are printed above." );
 }
 
 /*
@@ -1098,14 +1030,12 @@ BOOST_AUTO_TEST_CASE( theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNew
 
 	BOOST_TEST( std::abs( picard.psiAxis - newton.psiAxis ) <= axisBound,
 	            "psi_ax moved with the globalisation: " << picard.psiAxis
-	            << " against " << newton.psiAxis << ", where each route moves it by "
-	            "at most " << std::max( newton.axisJitter, picard.axisJitter )
-	            << " between two sweeps on one support" );
+	            << " against " << newton.psiAxis << ", where each route's jitter is "
+	            "at most " << std::max( newton.axisJitter, picard.axisJitter ) );
 	BOOST_TEST( std::abs( picard.psiBoundary - newton.psiBoundary ) <= boundaryBound,
 	            "psi_bnd moved with the globalisation: " << picard.psiBoundary
-	            << " against " << newton.psiBoundary << ", where each route moves it "
-	            "by at most " << std::max( newton.boundaryJitter, picard.boundaryJitter )
-	            << " between two sweeps on one support" );
+	            << " against " << newton.psiBoundary << ", where each route's jitter "
+	            "is at most " << std::max( newton.boundaryJitter, picard.boundaryJitter ) );
 	BOOST_TEST( std::abs( picard.xR - newton.xR ) <= achievedPoint,
 	            "the X-point's R moved with the globalisation: " << picard.xR
 	            << " against " << newton.xR );
@@ -1137,9 +1067,55 @@ BOOST_AUTO_TEST_CASE( theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNew
 	             std::abs( picard.psiBoundary - newton.psiBoundary ), boundaryBound,
 	             std::abs( picard.xR - newton.xR ), std::abs( picard.xZ - newton.xZ ),
 	             achievedPoint );
-	std::printf( "    jitter between sweeps on one support: psi_ax %.3e and %.3e, "
-	             "psi_bnd %.3e and %.3e\n", newton.axisJitter, picard.axisJitter,
-	             newton.boundaryJitter, picard.boundaryJitter );
+	std::fflush( stdout );
+
+	/*
+	 * AND THE TWO POLICIES ARE THE TWO ROUTES, TO THE BIT (EDGE-NEWTON-PLAN.md
+	 * CE-5): meq::BorderedPicardThenNewtonPolicy set by hand, at the solver's
+	 * own handoff tolerance, takes the globalisation's every step and prints
+	 * every digit it does; meq::NewtonPolicy set by hand is the plain loop's
+	 * every step. Each in PARDISO's reproducible mode, as the two above are.
+	 */
+	Machine byHand = buildMachine();
+	completeMachine( byHand );
+	meq::BorderedPicardThenNewtonPolicy picardPolicy( byHand.solver->borderedPicardTolerance() );
+	Answer const picardByHand = runBorder( byHand, 1.0, meq::GradShafranovSolver::Globalisation::None,
+	                                       &picardPolicy );
+	BOOST_TEST_REQUIRE( picardByHand.sweeps > 0, "the BorderedPicardThenNewton policy did not solve" );
+	BOOST_TEST( picardByHand.coldHistory == picard.coldHistory,
+	            "the BorderedPicardThenNewton policy's branch stage took different steps from "
+	            "Globalisation::BorderedPicardThenNewton's" );
+	BOOST_TEST( picardByHand.history == picard.history,
+	            "the BorderedPicardThenNewton policy's answer took different steps" );
+	BOOST_TEST( picardByHand.picardIterations == picard.picardIterations );
+	auto printed = []( Answer const &a )
+	{
+		char line[ 256 ];
+		std::snprintf( line, sizeof line, "%5zu %8d %15.8e %15.8e %.6f %.6f", a.bootstrapIterations,
+		               a.picardIterations, a.psiAxis, a.psiBoundary, a.xR, a.xZ );
+		return std::string( line );
+	};
+	std::printf( "    %-28s %s\n    %-28s %s\n", "the globalisation", printed( picard ).c_str(),
+	             "the policy", printed( picardByHand ).c_str() );
+	BOOST_TEST( printed( picardByHand ) == printed( picard ) );
+
+	Machine plain = buildMachine();
+	completeMachine( plain );
+	meq::NewtonPolicy newtonPolicy;
+	Answer const newtonByHand = runBorder( plain, 1.0, meq::GradShafranovSolver::Globalisation::None,
+	                                       &newtonPolicy );
+	BOOST_TEST_REQUIRE( newtonByHand.sweeps > 0, "the Newton policy did not solve" );
+	BOOST_TEST( newtonByHand.coldHistory == newton.coldHistory,
+	            "the Newton policy's branch stage is not the plain loop's, bit for bit" );
+	BOOST_TEST( newtonByHand.history == newton.history,
+	            "the Newton policy's answer is not the plain loop's, bit for bit" );
+	BOOST_TEST( newtonByHand.psiAxis == newton.psiAxis );
+	BOOST_TEST( newtonByHand.psiBoundary == newton.psiBoundary );
+	BOOST_TEST( newtonByHand.xR == newton.xR );
+	BOOST_TEST( newtonByHand.xZ == newton.xZ );
+	std::printf( "    the Newton policy against the plain loop: %zu and %zu cold steps, psi_ax %.17e "
+	             "and %.17e\n", newtonByHand.bootstrapIterations, newton.bootstrapIterations,
+	             newtonByHand.psiAxis, newton.psiAxis );
 	std::fflush( stdout );
 }
 

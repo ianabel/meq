@@ -764,8 +764,8 @@ namespace
 		mfem::FiniteElement const &el = *space.GetFE( split.element );
 		int const dof = el.GetDof();
 		mfem::Vector shape( dof );
-		double const axisLabel = m.source->supportAxis();
-		double const edgeLabel = m.source->supportBoundary();
+		double const axisLabel = m.source->normalisation();
+		double const edgeLabel = m.source->boundaryNormalisation();
 		double const sign = axisLabel - edgeLabel > 0.0 ? 1.0 : -1.0;
 		// The line in the reference: through ( x, y ) along the normal's
 		// perpendicular, clipped to the triangle by sampling.
@@ -851,7 +851,9 @@ BOOST_AUTO_TEST_CASE( theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSp
 	m.solver->setXPointBoundary( meqtest::referenceXPointR + 0.05, meqtest::referenceXPointZ + 0.05 );
 	// freegs4e's branch: with no freeze and no cap the X-point walks to the
 	// other null, ( 1.49, 0.65 ), the axis to R = 2.26 (M-440). The cap is
-	// the driver's retry rung's (setXPointRelocationCap()).
+	// the driver's retry rung's (setXPointRelocationCap()), AND ITS LENGTH
+	// CHOOSES THE BRANCH: in the driver 0.08 m reaches B and 0.11 m stops at
+	// the cap (M-702). So this case is green at 0.1 m, not for any cap.
 	m.solver->setXPointRelocationCap( 0.1 );
 	m.solver->setCutPlasmaEdge( true );
 	BorderedRun run;

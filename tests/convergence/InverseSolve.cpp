@@ -7,7 +7,8 @@
  * cold on every route (MEASUREMENTS.md M-103), so a failure here is the
  * inverse border's and not the machine's. The case:
  *
- *   1. solve the file forward, with its support sweeps, as src/meq/Run.cpp does;
+ *   1. solve the file forward, one bordered Newton with the support live, as
+ *      src/meq/Run.cpp does;
  *   2. read isoflux targets OFF ITS OWN CONVERGED SEPARATRIX -- points where
  *      psi_h = psi_bnd, found by bisection along rays from the located axis;
  *   3. perturb some coil currents, make them unknowns, and solve again;
@@ -110,6 +111,9 @@ namespace
 		                          *sourceConfig.plasmaCurrent() );
 		solver->setBoundaryData( m.zero );
 		solver->setExteriorCoupling( *m.exterior );
+		// The file's rule: the exact cut rule wherever the plasma has an
+		// edge ([discretisation] CutRule's default), as the driver poses it.
+		solver->setCutPlasmaEdge( m.config->getDiscretisation().cutRule );
 		return solver;
 	}
 
@@ -293,37 +297,14 @@ namespace
 		}
 	}
 
-	/// The driver's support loop: freeze the edge, refresh the component,
-	/// solve, repeat until the support repeats. Returns whether it settled.
-	bool solveWithSweeps( Machine &m, int &sweepsRun )
+	/// The driver's first solve: one bordered Newton with the support live,
+	/// the branch chosen on the X-point element alone where the cut rule and
+	/// the X-point border are in force (solveChoosingBranch()). Throws where
+	/// it does not converge.
+	void solveLive( Machine &m )
 	{
-		meq::GradShafranovSolver &solver = *m.solver;
-		int const sweeps = m.config->getSolver().plasmaSupportSweeps;
-		solver.prepare();
-		mfem::GridFunction state( solver.potential() );
-		double axis = m.config->getSource().psiAxisGuess();
-		meq::XPointConfig const &xpoint = m.config->getBoundary().xpoint;
-		double boundary = psiAt( solver, { xpoint.radius }, { xpoint.z } )[ 0 ];
-
-		sweepsRun = 0;
-		for ( int sweep = 0; sweep < sweeps; ++sweep )
-		{
-			int const before = solver.plasmaComponentElements();
-			m.source->freezePlasmaEdge( axis, boundary );
-			solver.setPlasmaSupportFrozen( false );
-			solver.refreshPlasmaComponent( state );
-			solver.setPlasmaSupportFrozen( true );
-			if ( sweep > 0 )
-				solver.setInitialGuess( state );
-			solver.solve();
-			++sweepsRun;
-			state = solver.potential();
-			axis = solver.psiAxis();
-			boundary = solver.psiBoundary();
-			if ( sweep > 0 && solver.plasmaComponentElements() == before )
-				return true;
-		}
-		return false;
+		m.solver->prepare();
+		m.solver->solveChoosingBranch();
 	}
 
 	/// Points on the converged separatrix, rays at `count` equal angles
@@ -477,14 +458,11 @@ BOOST_AUTO_TEST_CASE( theInverseSolveRecoversAKnownCurrentSet )
 	meq::GradShafranovSolver &solver = *m.solver;
 
 	// 1. FORWARD, as the driver runs the file.
-	int sweeps = 0;
-	BOOST_TEST_REQUIRE( solveWithSweeps( m, sweeps ),
-	                    "the forward support did not settle in " << sweeps
-	                    << " sweeps" );
+	solveLive( m );
 	BOOST_TEST_REQUIRE( solver.axisWasLocated() );
 	double const forwardAxis = solver.psiAxis();
-	std::printf( "forward: %d sweeps, psi_ax %.10e  psi_bnd %.10e  X ( %.6f, %.6f )\n",
-	             sweeps, forwardAxis, solver.psiBoundary(), solver.xPointR(),
+	std::printf( "forward: psi_ax %.10e  psi_bnd %.10e  X ( %.6f, %.6f )\n",
+	             forwardAxis, solver.psiBoundary(), solver.xPointR(),
 	             solver.xPointZ() );
 
 	// 2. THE TARGETS, off the converged separatrix.
@@ -587,8 +565,7 @@ BOOST_AUTO_TEST_CASE( tooFewTargetsMeetTheShapeWithOtherCurrents )
 	ensureMesh();
 	Machine m = buildMachine();
 	meq::GradShafranovSolver &solver = *m.solver;
-	int sweeps = 0;
-	BOOST_TEST_REQUIRE( solveWithSweeps( m, sweeps ) );
+	solveLive( m );
 
 	std::vector<double> targetR, targetZ;
 	separatrixPoints( solver, 6, targetR, targetZ );
@@ -698,8 +675,7 @@ BOOST_AUTO_TEST_CASE( theXPointTargetMovesTheTrackedSaddle )
 {
 	ensureMesh();
 	Machine m = buildMachine();
-	int sweeps = 0;
-	BOOST_TEST_REQUIRE( solveWithSweeps( m, sweeps ) );
+	solveLive( m );
 
 	// THE FORWARD SOLVER IS KEPT ALIVE: the saved field borrows its space.
 	std::unique_ptr<meq::GradShafranovSolver> const forwardSolver =
@@ -720,17 +696,15 @@ BOOST_AUTO_TEST_CASE( theXPointTargetMovesTheTrackedSaddle )
 	for ( std::size_t index : pair )
 		original.push_back( m.coils->coil( index ).current() );
 
-	/// A fresh solver at the forward answer, on its frozen support -- the
-	/// source keeps the last sweep's edge -- with the original currents.
+	/// A fresh solver at the forward answer, its support filled there, with
+	/// the original currents.
 	auto restart = [ & ]() -> meq::GradShafranovSolver &
 	{
 		for ( std::size_t k = 0; k < pair.size(); ++k )
 			m.coils->setCurrent( pair[ k ], original[ k ] );
 		m.solver = makeSolver( m, forwardAxis, forwardXR, forwardXZ );
 		m.solver->prepare();
-		m.solver->setPlasmaSupportFrozen( false );
 		m.solver->refreshPlasmaComponent( forward );
-		m.solver->setPlasmaSupportFrozen( true );
 		m.solver->setInitialGuess( forward );
 		return *m.solver;
 	};
@@ -879,29 +853,23 @@ BOOST_AUTO_TEST_CASE( theXPointTargetMovesTheTrackedSaddle )
 }
 
 /*
- * IV-5: THROUGH THE DRIVER, WITH THE SUPPORT SWEEPS.
+ * IV-5: THROUGH THE DRIVER, THE SUPPORT LIVE.
  * INVERSE-AND-RECONSTRUCTION-PLAN.md section 9.
  *
  * examples/machine-f-diiid-inverse.toml is the forward DIII-D file with four
  * currents Free at seeds 2 to 3 per cent off, and [inverse] targets read off
  * the forward equilibrium's separatrix and X-point. The driver runs it FROM
- * THE FILE'S COLD GUESS, inside the support sweeps, which IV-3 and IV-4 did
- * not: there the support was frozen at an answer.
+ * THE FILE'S COLD GUESS, one bordered Newton with the support live.
  *
  * Asserted, in the manner of theDriverRunsTheAdaptiveLoop:
- *   * the driver exits 0, says the targets are met, and the support SETTLES --
- *     section 6.2's hazard, the support depending on currents that move;
- *   * the same file posed through the library by meq::poseInverse() and swept
- *     as the driver sweeps reaches the driver's psi_h dof for dof and the same
- *     sweep count;
+ *   * the driver exits 0 and says the targets are met -- section 6.2's
+ *     hazard, the support depending on currents that move;
+ *   * the same file posed through the library by meq::poseInverse() and
+ *     solved as the driver solves it reaches the driver's psi_h dof for dof;
  *   * the four currents come back to the forward file's.
  *
- * THE CASE THAT FORCED THE DESIGN IS THE FIRST SWEEP. Its support is frozen at
- * the cold guess's edge, so the targets -- read off the converged
- * equilibrium -- are not exactly reachable on it. A corner fitting every row
- * at once stalled there with the equilibrium's own border rows violated at
- * 1e-08 to 3e-07; the border rows are now constraints and the sweep stops at
- * the best fit, which the next sweep's support improves. M-252.
+ * The border rows are constraints and a solve whose targets cannot all be met
+ * stops at the best fit (M-252).
  */
 namespace
 {
@@ -978,11 +946,6 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 	std::remove( log.c_str() );
 	BOOST_TEST_REQUIRE( exit == 0, "the driver exited " << exit << ":\n" << printed );
 	BOOST_TEST( printed.find( "the targets are met" ) != std::string::npos );
-	std::size_t const at = printed.find( "the plasma support took " );
-	BOOST_TEST_REQUIRE( at != std::string::npos );
-	int const driverSweeps = std::atoi( printed.c_str() + at + 24 );
-	BOOST_TEST( printed.find( "sweeps and settled", at ) != std::string::npos,
-	            "the driver's support did not settle" );
 
 	// THE SAME FILE THROUGH THE LIBRARY, by the one translation the driver
 	// uses, in the driver's reproducible mode.
@@ -990,10 +953,8 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 	m.solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	meq::poseInverse( *m.solver, m.coils, m.config->getCoils(),
 	                  m.config->getInverse() );
-	int librarySweeps = 0;
-	BOOST_TEST_REQUIRE( solveWithSweeps( m, librarySweeps ) );
+	solveLive( m );
 	BOOST_TEST_REQUIRE( m.solver->inverseTargetsMet() );
-	BOOST_TEST( librarySweeps == driverSweeps );
 
 	mfem::Mesh storedMesh( "machine-f-diiid-inverse.mesh", 1, 1 );
 	std::ifstream stream( "machine-f-diiid-inverse_psi.gf" );
@@ -1021,9 +982,9 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 		worstCurrent = std::max( worstCurrent,
 		                         std::abs( solved[ k ] - original )/std::abs( original ) );
 	}
-	std::printf( "driver against library: %d and %d sweeps, psi_h to %.3e over %d "
+	std::printf( "driver against library: psi_h to %.3e over %d "
 	             "dofs ( max |psi_h| %.3e ), currents to the forward file's %.3e, "
-	             "rank %d nullity %d\n", driverSweeps, librarySweeps, worst,
+	             "rank %d nullity %d\n", worst,
 	             stored.Size(), largest, worstCurrent, m.solver->inverseRank(),
 	             m.solver->inverseNullity() );
 

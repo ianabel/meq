@@ -114,8 +114,7 @@ namespace
 		/// as shipped: each line starting with an edit's key is REPLACED by its
 		/// text, or removed where the text is empty. The copy is written into
 		/// the scratch directory, its input paths made absolute
-		/// (meq::test::shippedConfig()); see the moving-support case for why
-		/// one exists. An edit whose key is missing throws.
+		/// (meq::test::shippedConfig()). An edit whose key is missing throws.
 		std::vector<std::pair<char const *, char const *>> edits = {};
 		/// Whole tables replaced: each named header (as written, e.g.
 		/// `[source]`) and every line up to the next header give way to the
@@ -401,20 +400,14 @@ namespace
 	 * the host's followed refreshPlasmaComponent() at every residual -- so
 	 * `--device cuda` parted from the host at the first Newton step and
 	 * settled with its axis inside a coil, at `HEAD` as well as after.
-	 * MEASUREMENTS.md M-239. The two cases above freeze the support within a
-	 * solve, which is why neither could see it.
-	 *
-	 * **RUN WITH `PlasmaSupportSweeps` STRIPPED, BECAUSE THE SHIPPED FILE NOW
-	 * FREEZES IT** -- that is what puts it on the benchmarked branch (M-239) --
-	 * and no other shipped example moves a FILLED support: `limited-tokamak`
-	 * moves one without the fill and agreed under CUDA with the stale flags.
-	 * So the copy is the only configuration in the tree that reaches the path,
-	 * and the strip throws if the key it removes ever disappears.
+	 * MEASUREMENTS.md M-239. The two cases above froze the support within a
+	 * solve when it was written, which is why neither could see it; the
+	 * driver has no freeze now (EDGE-NEWTON-PLAN.md CE-5), and this case is
+	 * the shipped file as it stands.
 	 */
 	Case const moving
 		{ "diverted-tokamak", false,
-		  "moving, filled plasma support -- M-239's case", false,
-		  { { "PlasmaSupportSweeps", "" } } };
+		  "moving, filled plasma support -- M-239's case", false };
 
 	/*
 	 * THE FLUX-SURFACE EXTRACTION, WHICH NO CASE ABOVE REACHES: none writes a

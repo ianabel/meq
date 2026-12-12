@@ -311,14 +311,23 @@ namespace meq
 				throw std::invalid_argument( "meq::ElementMaterials::addElement: material "
 				                             + std::to_string( w.material )
 				                             + " is not a row of the table" );
-			if ( !std::isfinite( w.weight ) || w.weight < 0.0 )
-				throw std::invalid_argument( "meq::ElementMaterials::addElement: a weight must be finite and non-negative" );
+			// SIGNED POINT WEIGHTS ARE A RULE'S, NOT A FAULT: the exact cut
+			// rule's points about the X-point carry some negative weights
+			// (MEASUREMENTS.md M-704), and what is an area is each material's
+			// sum, checked below.
+			if ( !std::isfinite( w.weight ) )
+				throw std::invalid_argument( "meq::ElementMaterials::addElement: a weight must be finite" );
 			if ( !merged.empty() && merged.back().material == w.material )
 				merged.back().weight += w.weight;
 			else
 				merged.push_back( w );
 			total += w.weight;
 		}
+		for ( Weight const &w : merged )
+			if ( w.weight < 0.0 )
+				throw std::invalid_argument( "meq::ElementMaterials::addElement: material "
+				                             + std::to_string( w.material ) + "'s weights sum to "
+				                             + std::to_string( w.weight ) + ", a negative area" );
 		if ( !( total > 0.0 ) )
 			throw std::invalid_argument( "meq::ElementMaterials::addElement: the element has no area" );
 

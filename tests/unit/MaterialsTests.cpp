@@ -11,6 +11,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -189,6 +190,22 @@ BOOST_AUTO_TEST_CASE( weightsBecomeFractionsThatSumToOne )
 	                   std::invalid_argument );
 	BOOST_CHECK_THROW( record.addElement( table, { { 0, -1.0 } }, false, false, 1 ),
 	                   std::invalid_argument );
+	// A material's negative sum is refused although the element's total is
+	// positive; a signed point inside a positive sum is not.
+	BOOST_CHECK_THROW( record.addElement( table, { { 0, 1.0 }, { 1, -0.5 } }, false, false, 1 ),
+	                   std::invalid_argument );
+	BOOST_CHECK_THROW( record.addElement( table, { { 0, 1.0 },
+	                                               { 0, std::numeric_limits< double >::quiet_NaN() } },
+	                                      false, false, 1 ),
+	                   std::invalid_argument );
+	BOOST_TEST( record.elementCount() == 3, "a refused element must not be half-appended" );
+	{
+		meq::ElementMaterials signedRecord;
+		signedRecord.addElement( table, { { 0, 1.0 }, { 0, -0.25 }, { 1, 0.25 } }, false, false, 1 );
+		BOOST_TEST( std::abs( signedRecord.area[ 0 ] - 1.0 ) <= 1.0e-15 );
+		BOOST_TEST( std::abs( signedRecord.fraction( 0, 0 ) - 0.75 ) <= 1.0e-15 );
+		BOOST_TEST( std::abs( signedRecord.fraction( 0, 1 ) - 0.25 ) <= 1.0e-15 );
+	}
 	BOOST_CHECK_THROW( record.addElement( table, { { 0, 0.0 } }, false, false, 1 ),
 	                   std::invalid_argument );
 	BOOST_CHECK_THROW( record.fraction( 3, 0 ), std::out_of_range );

@@ -4056,65 +4056,6 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesEachAdaptiveCycle )
 	            "on tables twice the size an adaptive cycle needed the retry rung:\n" << two );
 }
 
-BOOST_AUTO_TEST_CASE( theProfileScaleCrossesThePicardPreStage )
-{
-	std::string const shipped = shippedConfig( "examples/machine-f-diiid.toml" );
-	std::string const picard = replaceAll( shipped, "\nPlasmaSupportSweeps = 4\n",
-	                                       "\nPlasmaSupportSweeps = 4\nPicardSweeps = 1\n" );
-	BOOST_TEST_REQUIRE( picard != shipped, "the PicardSweeps substitution matched nothing" );
-
-	writeScaledTable( "examples/machine-f-diiid-pprime.dat", 2.0, "scale-gauge-diiid-pprime.dat" );
-	writeScaledTable( "examples/machine-f-diiid-ggprime.dat", 2.0,
-	                  "scale-gauge-diiid-ggprime.dat" );
-
-	auto solve = [ & ]( std::string const &name, bool doubled )
-	{
-		std::string text = replaceAll( picard, "Prefix = \"machine-f-diiid\"",
-		                               "Prefix = \"" + name + "\"" );
-		if ( doubled )
-		{
-			std::string const before = text;
-			text = replaceAll( text, sourcePath( "examples/machine-f-diiid-pprime.dat" ),
-			                   "scale-gauge-diiid-pprime.dat" );
-			text = replaceAll( text, sourcePath( "examples/machine-f-diiid-ggprime.dat" ),
-			                   "scale-gauge-diiid-ggprime.dat" );
-			BOOST_TEST_REQUIRE( text != before, "the table substitution matched nothing" );
-		}
-		std::ofstream( name + ".toml" ) << text;
-		// The wrapper: the file carries [mesh.generate], and both runs share
-		// the mesh it makes.
-		int status = -1;
-		std::string const log = driverLog( std::string( wrapper() ) + " " + name + ".toml"
-		                                   + reproducibleFlag(), status );
-		BOOST_TEST_REQUIRE( status == 0, name << " exited " << status << ":\n" << log );
-		return log;
-	};
-	std::string const one = solve( "scale-gauge-picard", false );
-	std::string const two = solve( "scale-gauge-picard-doubled", true );
-
-	// THE PRECONDITION: the pre-stage itself sees no gauge. Its first estimate
-	// rescales the tables to the target on the guess, so its sweep is the
-	// shipped run's to the printed digit.
-	BOOST_TEST_REQUIRE( !picardRows( one ).empty(), one );
-	BOOST_TEST_REQUIRE( picardRows( two ) == picardRows( one ),
-	                    "the pre-stage is not gauge invariant, so this case cannot "
-	                    "separate the hand-off from it:\n" << picardRows( one ) << "against\n"
-	                    << picardRows( two ) );
-
-	std::string const message =
-		"the bordered solve after the Picard pre-stage did not start at the "
-		"pre-stage's profile scale (src/meq/Run.cpp, profileScaleSeed): on tables "
-		"twice the size it started at one, twice the scale the field it was handed "
-		"was solved at";
-	BOOST_TEST( two.find( "Retrying" ) == std::string::npos, message << ":\n" << two );
-	std::string const header = "sweep     its         psi_ax        psi_bnd        X-point";
-	std::vector<int> const oneSweeps = tableColumn( one, header, 1 );
-	BOOST_TEST_REQUIRE( !oneSweeps.empty(), one );
-	BOOST_TEST( tableColumn( two, header, 1 ) == oneSweeps, message );
-	BOOST_TEST( !summaryPsiAxis( one ).empty() );
-	BOOST_TEST( summaryPsiAxis( two ) == summaryPsiAxis( one ) );
-}
-
 /*
  * XP-4: A DIVERTED MACHINE AGAINST freegs4e, DRIVEN FROM A FILE. M-87.
  *
@@ -4129,7 +4070,7 @@ BOOST_AUTO_TEST_CASE( theProfileScaleCrossesThePicardPreStage )
  * library test would have caught none of them.
  *
  * So this asserts the two things only a driver test can. That [boundary.xpoint]
- * and [solver] PlasmaSupportSweeps REACH THE SOLVE at all -- an attribute that
+ * REACHES THE SOLVE at all -- an attribute that
  * is absent is a configuration that silently did not arrive -- and that what
  * comes out the other end is freegs4e's diverted equilibrium.
  *
@@ -4198,8 +4139,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	double const scale = headerAttribute( header, "profile_scale" );
 	double const border = headerAttribute( header, "normalisation_residual" );
 	double const axisFlux = headerAttribute( header, "axis_normalised_flux" );
-	double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	/*
 	 * EVERY ONE OF THESE IS A PIECE OF WIRING THAT DID NOT EXIST BEFORE XP-4, so
@@ -4215,9 +4155,6 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	BOOST_TEST_REQUIRE( std::isfinite( xZ ),
 	                    "the run reported no xpoint_z, so [boundary.xpoint] did "
 	                    "not reach the solve" );
-	BOOST_TEST_REQUIRE( std::isfinite( sweeps ),
-	                    "the run reported no plasma_support_sweeps, so [solver] "
-	                    "PlasmaSupportSweeps did not reach the solve" );
 	BOOST_TEST_REQUIRE( located == 1.0,
 	                    "the X-point left the mesh during the solve, so the "
 	                    "reported position is the last one inside it rather "
@@ -4244,7 +4181,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	             "    I_p           %16.9e %16.9e  %9.1e\n"
 	             "    profile scale %16s %16.9e\n"
 	             "    the seed was %.3e m away and the border moved it %.3e m\n"
-	             "    the support took %d sweep%s and %s, psi_ax border %9.1e\n",
+	             "    the bordered Newton's longest crawl %d, psi_ax border %9.1e\n",
 	             referenceXPointR, xR,
 	             referenceXPointZ, xZ, apart,
 	             referencePsiAxis, psiAxis, axisError,
@@ -4252,8 +4189,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	             referenceCurrent, current, currentError,
 	             "-", scale,
 	             seedApart, travelled,
-	             static_cast<int>( sweeps ), sweeps == 1.0 ? "" : "s",
-	             settled == 1.0 ? "settled" : "DID NOT SETTLE", border );
+	             static_cast<int>( crawl ), border );
 	std::fflush( stdout );
 
 	/*
@@ -4337,26 +4273,13 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	            "border did not close" );
 
 	/*
-	 * THE SUPPORT'S OUTER LOOP HAS TO HAVE REACHED A FIXED POINT, and this is
-	 * the assertion that is not about freegs4e at all.
-	 *
-	 * The equilibrium written is the solution of the problem the LAST sweep
-	 * posed -- that support, that threshold -- and the driver deliberately does
-	 * not thaw afterwards. So an UNSETTLED loop has written an answer whose own
-	 * support disagrees with it, which is a different object from a converged
-	 * equilibrium however small its residual is.
+	 * THE ASSERTION THAT IS NOT ABOUT freegs4e AT ALL: one bordered Newton per
+	 * stage with the support live, and a run that converges after crawling
+	 * is a defect report rather than a pass.
 	 */
-	BOOST_TEST( settled == 1.0,
-	            "the plasma support did not settle in " << sweeps << " sweeps. "
-	            "MEASURED 3 on this fixture. Either raise [solver] "
-	            "PlasmaSupportSweeps, or look at whether it is ALTERNATING "
-	            "between two supports rather than converging -- "
-	            "a real possibility for a discrete outer state, and the cap is "
-	            "what bounds it" );
-	BOOST_TEST( sweeps > 1.0,
-	            "the support loop ran " << sweeps << " sweep, so nothing was "
-	            "re-decided and the key is doing the work of a plain solve. "
-	            "MEASURED 3" );
+	BOOST_TEST( crawl == 0.0,
+	            "the bordered Newton crawled " << crawl << " steps in a row before "
+	            "converging" );
 
 	/*
 	 * AND THE REPORTED psi_ax HAS TO BE THE FLUX AT A MAGNETIC AXIS, which is
@@ -4568,7 +4491,7 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	double const xZ = headerAttribute( header, "xpoint_z" );
 	double const psiAxis = headerAttribute( header, "psi_axis" );
 	double const psiBoundary = headerAttribute( header, "psi_boundary" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	double const apart = std::hypot( xR - committedXPointR, xZ - committedXPointZ );
 	double const axisError = std::fabs( psiAxis - committedPsiAxis )
@@ -4616,9 +4539,9 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	BOOST_TEST( boundaryError < 1.0e-3,
 	            "psi_bnd is " << boundaryError << " from the committed mesh's "
 	            << committedPsiBoundary << ". MEASURED 2.6e-06" );
-	BOOST_TEST( settled == 1.0,
-	            "the plasma support did not settle on the generated mesh, where "
-	            "it settles in 3 sweeps on the committed one" );
+	BOOST_TEST( crawl == 0.0,
+	            "the bordered Newton crawled " << crawl << " steps in a row on the "
+	            "generated mesh" );
 }
 
 /// The ( Psi, theta ) flux-surface file, through the driver, on the CURVED
@@ -5432,8 +5355,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	double const axisZ = headerAttribute( header, "axis_z" );
 	double const xR = headerAttribute( header, "xpoint_r" );
 	double const xZ = headerAttribute( header, "xpoint_z" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
-	double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	double const axisError = std::fabs( psiAxis - referencePsiAxis )
 	                         /std::fabs( referencePsiAxis );
@@ -5446,9 +5368,9 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	             "    psi_ax        %.9e  vs %.9e   rel %.3e\n"
 	             "    magnetic axis ( %.6f, %+.6f )   %.3e m apart\n"
 	             "    X-point       ( %.6f, %+.6f )   %.3e m apart\n"
-	             "    support        %g sweeps, settled %g\n",
+	             "    longest crawl  %g\n",
 	             psiAxis, referencePsiAxis, axisError,
-	             axisR, axisZ, axisApart, xR, xZ, xApart, sweeps, settled );
+	             axisR, axisZ, axisApart, xR, xZ, xApart, crawl );
 	std::fflush( stdout );
 
 	/*
@@ -5464,31 +5386,17 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 		"and not at the iteration count: the failure mode here is a consumer "
 		"of the psi = psi_p + psi_c split reading the REMAINDER. MEASUREMENTS "
 		"M-148, M-154a and M-160 are the three that have been found, and the "
-		"one that costs accuracy rather than correctness is the first support "
-		"freeze -- edgeFluxOf() in src/meq/Run.cpp, whose value is paired with a "
-		"psi_ax that is a total" );
+		"one that cost accuracy rather than correctness was the driver's first "
+		"support freeze, whose psi_bnd was paired with a psi_ax that is a total" );
 
 	BOOST_TEST( axisApart < 2.0e-03,
 		"the magnetic axis is " << axisApart << " m from the reference's" );
 	BOOST_TEST( xApart < 2.0e-03,
 		"the X-point is " << xApart << " m from the reference's" );
 
-	/*
-	 * AND THE SUPPORT FIXED POINT CLOSES, WHICH IS A SECOND AND INDEPENDENT
-	 * READING OF THE SAME PROPERTY. A first sweep posed at the wrong psi_bnd
-	 * freezes a support that the sweeps after it have to walk away from, so the
-	 * loop spends its cap moving rather than repeating: measured, this
-	 * configuration reported `settled 0` before M-160 and reports `1` after.
-	 * It is not a tolerance and cannot be tuned -- the element count is an
-	 * integer and the test is that a sweep changed nothing.
-	 */
-	BOOST_TEST( settled == 1.0,
-		"the plasma support did not settle in the sweeps allowed. On this "
-		"machine that is the first freeze having been posed at a psi_bnd the "
-		"later sweeps then have to undo" );
-	BOOST_TEST( sweeps < 4.0,
-		"the support loop used every sweep it was given, so nothing says it "
-		"converged rather than stopped" );
+	BOOST_TEST( crawl == 0.0,
+		"the bordered Newton crawled " << crawl << " steps in a row before "
+		"converging" );
 
 	/*
 	 * AND IT MUST NOT HAVE NEEDED THE LADDER. CLAUDE.md's reactive fallback is
@@ -5554,7 +5462,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 	double const axisR = headerAttribute( header, "axis_r" );
 	double const axisZ = headerAttribute( header, "axis_z" );
 	double const scale = headerAttribute( header, "profile_scale" );
-	double const settled = headerAttribute( header, "plasma_support_settled" );
+	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
 	double const axisError = std::fabs( psiAxis - referencePsiAxis )
 	                         /std::fabs( referencePsiAxis );
@@ -5569,10 +5477,10 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 	             "    psi_bnd       %.9e  vs %.9e   rel %.3e\n"
 	             "    magnetic axis ( %.6f, %+.6f )   %.3e m apart\n"
 	             "    profile scale %.9f\n"
-	             "    support        settled %g\n",
+	             "    longest crawl  %g\n",
 	             psiAxis, referencePsiAxis, axisError,
 	             psiBoundary, referencePsiBoundary, boundaryError,
-	             axisR, axisZ, axisApart, scale, settled );
+	             axisR, axisZ, axisApart, scale, crawl );
 	std::fflush( stdout );
 
 	/*
@@ -5632,8 +5540,9 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedLimitedMachine )
 		"are the 129^2 grid's and are 6.03% away, MEASUREMENTS.md M-162 -- or "
 		"the solve is on a branch where scale and the span are both negative" );
 
-	BOOST_TEST( settled == 1.0,
-		"the plasma support did not settle in the sweeps allowed" );
+	BOOST_TEST( crawl == 0.0,
+		"the bordered Newton crawled " << crawl << " steps in a row before "
+		"converging" );
 	BOOST_TEST( log.find( "bordered-picard-then-newton" ) == std::string::npos,
 		"the bordered Newton failed and the run was rescued by the "
 		"Picard-then-Newton fallback, so which equilibrium is reported was "
@@ -5831,7 +5740,7 @@ namespace
 		double distance;
 	};
 
-	/// Runs it, asserts the answer and the settled support, and returns the
+	/// Runs it, asserts the answer and that it did not crawl, and returns the
 	/// wrapper's stdout for the caller's assertion on the route.
 	std::string runColdCase( ColdCase const &c )
 	{
@@ -5858,23 +5767,11 @@ namespace
 		BOOST_TEST( relative < c.relative );
 		BOOST_TEST( distance < c.distance );
 
-		/*
-		 * AND THE SUPPORT IS SWEPT TO A SETTLED ANSWER, on either route. Both
-		 * files ask for PlasmaSupportSweeps, and a retry rung that solves once
-		 * reports the support frozen from the COLD guess -- every row met, and
-		 * on F shaped 8e-03 from the settled answer in the free currents at
-		 * every rung of the inverse race. It wrote no sweep count at all,
-		 * which is what the first assertion reads.
-		 */
-		double const sweeps = headerAttribute( header, "plasma_support_sweeps" );
-		double const settled = headerAttribute( header, "plasma_support_settled" );
-		BOOST_TEST( std::isfinite( sweeps ),
-			c.stem << " reported no support loop: the solve ran once on the "
-			"support frozen from the cold guess and never re-decided it, so the "
-			"answer is not the configured problem's. runSolveWithSupportLoop() in "
-			"src/meq/Run.cpp is the route" );
-		BOOST_TEST( settled == 1.0,
-			c.stem << "'s support did not settle, in " << sweeps << " sweeps" );
+		// AND THE RUN DID NOT CRAWL, on either route: one bordered Newton with
+		// the support live, and a converged run that crawled is a defect report.
+		double const crawl = headerAttribute( header, "newton_longest_crawl" );
+		BOOST_TEST( crawl == 0.0,
+			c.stem << "'s bordered Newton crawled " << crawl << " steps in a row" );
 		return log;
 	}
 }

@@ -1,6 +1,6 @@
 // THE EXACT CUT RULE UNDER A DEVICE REPRODUCES THE HOST: EDGE-NEWTON-PLAN.md
-// CE-6's acceptance, at the library, since the driver reaches the cut rule
-// only at CE-5.
+// CE-6's acceptance, at the library; the driver's own runs under a Device
+// beside a confined source wait for CE-6's remainder.
 //
 //   * theCutRuleSolvesAsOnTheHost: three solves on the cut rule -- the
 //     machine of examples/diverted-tokamak.toml on its shipped mesh, confined

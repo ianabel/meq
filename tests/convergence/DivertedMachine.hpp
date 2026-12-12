@@ -458,29 +458,6 @@ namespace meqtest
 		return valueAt( solver.potential(), radius, z, value );
 	}
 
-	/// **FIX THE SUPPORT FOR THE NEXT SOLVE AT @a state, AND RE-DECIDE IT HERE
-	/// RATHER THAN INSIDE NEWTON.** Fix the topology within a solve and
-	/// re-decide it between solves, applied to the support as well as to the
-	/// bounding point: the threshold insidePlasma()
-	/// tests against and the connected component the fill reaches are both held
-	/// for the whole of one solve and both moved between solves.
-	///
-	/// BOTH HALVES, because either alone leaves the support moving. The
-	/// threshold is the source's -- meq::NormalisedSource::freezePlasmaEdge --
-	/// and the component is the solver's; the mask is element granular, so
-	/// freezing it while the pointwise test drifts still moves the edge inside
-	/// every element the fill reached.
-	inline void freezeSupportAt( Machine &m, mfem::GridFunction const &state,
-	                      double axis, double boundary )
-	{
-		m.source->freezePlasmaEdge( axis, boundary );
-		// The PUBLIC refresh, which setPlasmaSupportFrozen() deliberately does
-		// not suppress: this is the outer loop moving the support, and it is
-		// the only thing that may.
-		m.solver->setPlasmaSupportFrozen( false );
-		m.solver->refreshPlasmaComponent( state );
-		m.solver->setPlasmaSupportFrozen( true );
-	}
 }
 
 #endif

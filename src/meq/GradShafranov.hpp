@@ -201,13 +201,9 @@ namespace meq
 	 *
 	 * **THIS IS THE ONE IMPLEMENTATION OF THE CONSTRAINT `setLimiterSurface()`
 	 * IMPOSES, AND IT IS FREE RATHER THAN A METHOD SO THAT IT CAN STAY THE
-	 * ONLY ONE.** `src/meq/Run.cpp` needs the same number before the first solve,
-	 * on a field of its own -- `GradShafranovSolver::psiBoundary()` is the
-	 * CONVERGED value and there is none yet -- and one of its three call sites
-	 * runs on the Picard pre-stage's home solver, which is built unbordered and
-	 * never hears of the limiter. So no method could serve all three without an
-	 * ordering rule, and a caller who cannot call this writes the constraint out
-	 * again.
+	 * ONLY ONE.** A caller holding a field and no solver needs the same number
+	 * -- `GradShafranovSolver::psiBoundary()` is the CONVERGED value -- and a
+	 * caller who cannot call this writes the constraint out again.
 	 *
 	 * **WHICH IS THE THING TO AVOID, BECAUSE THE WRONG RESTATEMENT CONVERGES.**
 	 * "max psi over the meshed limiter surface" describes the maximum over the
@@ -1822,7 +1818,7 @@ namespace meq
 			 * three times over every cut element. While sharing, each element
 			 * keeps the last one it summed and hands it back to a caller with
 			 * the same field, to the bit, the same label that cuts it, and the
-			 * source at the same supportAxis(), supportBoundary(),
+			 * source at the same normalisation(), boundaryNormalisation(),
 			 * normalisation(), boundaryNormalisation() and currentScale();
 			 * what else the source reads -- a bordered gauge's crossing table
 			 * -- forgetResidualMotion() answers for, its installer calling it.
@@ -2082,7 +2078,7 @@ namespace meq
 			 * fill, and beside a box off the throat by the element's
 			 * membership, outside; then s( psi - psi_bnd ) > 0, and beside a
 			 * box s( psi_inner - psi ) >= 0 too, s the span's sign, at the
-			 * support's labels (supportBoundary(), supportAxis()). On an
+			 * support's labels (boundaryNormalisation(), normalisation()). On an
 			 * element the certificate calls Inside or Outside this is that
 			 * class at every point, since it certifies the polynomial's sign;
 			 * on a cut element it is the side of the cutting label the point
@@ -3758,43 +3754,6 @@ namespace meq
 			 *         is not in the mesh; the solver is then as it was.
 			 */
 			void setPlasmaAxisSeed( double radius, double z );
-
-			/**
-			 * **STOP solve() REFRESHING THE SUPPORT, SO IT IS FIXED WITHIN A
-			 * NEWTON AND RE-DECIDED BETWEEN SOLVES.** XP-2: the topology fixed
-			 * within a solve and re-decided between solves, applied to the
-			 * support rather than to the bounding point.
-			 *
-			 * With this off -- the default, and every existing solve is
-			 * bit-unchanged -- `refreshPlasmaComponent()` runs before every
-			 * residual and every Jacobian, so the set of elements carrying `F`
-			 * is a functional of the iterate. Its derivative is a surface term
-			 * on a moving edge and the Jacobian does not carry it.
-			 *
-			 * **MEASURED, THAT IS WHAT BREAKS THE DIVERTED SOLVE.** One key
-			 * changed and nothing else: with the support moving the bootstrap
-			 * stalls at the 200 cap, and with `ConfineToPlasma` off -- at the
-			 * IDENTICAL pin, the same coils, the same guess -- it converges in
-			 * 21 steps. `MEASUREMENTS.md` M-82.
-			 *
-			 * **IT SUPPRESSES ONLY solve()'s OWN CALLS.** The public
-			 * `refreshPlasmaComponent()` still does the work, which is how a
-			 * caller drives the outer loop: refresh at the answer just reached,
-			 * freeze, solve again. It is the same shape as
-			 * `setBoundaryFluxPoint()` being re-decided between sweeps, and it
-			 * has the same failure mode -- two states alternating -- which is a
-			 * thing to measure rather than to assume away.
-			 *
-			 * **AND IT IS ONLY HALF THE SUPPORT ON ITS OWN.** The mask is
-			 * element granular; inside an element the fill reached, the
-			 * pointwise `Psi > 0` test still moves with `psi`. The other half is
-			 * `meq::NormalisedSource::freezePlasmaEdge`, and a caller wanting a
-			 * support that genuinely does not move needs both.
-			 */
-			void setPlasmaSupportFrozen( bool frozen );
-
-			/// Whether setPlasmaSupportFrozen() is in force.
-			bool plasmaSupportFrozen() const;
 
 			/**
 			 * HOW MANY TIMES THE LAST SOLVE TABULATED THE MIDPLANE GAUGE'S
@@ -5593,11 +5552,11 @@ namespace meq
 				/// measured and dead: Normalisation::Decoupled is the OPPOSITE
 				/// split -- Newton on the field, Picard on the border -- and
 				/// it stalls at 8.239e-02 after 15 iterations where the coupled
-				/// one reaches 4.447e-15 in 4; and
-				/// the driver's own [solver] PicardSweeps freezes the
-				/// normalisation and hands an UNBORDERED solver a different
-				/// problem, which fixes none of the six cold bordered
-				/// failures and turns three of them into silent wrong answers.
+				/// one reaches 4.447e-15 in 4; and a Picard on the frozen
+				/// normalisation outside the border (the driver's removed
+				/// PicardSweeps) hands an UNBORDERED solver a different
+				/// problem, which fixed none of the six cold bordered
+				/// failures and turned three of them into silent wrong answers.
 				///
 				/// **What it can and cannot be expected to fix.** The fixed
 				/// point is unchanged, so it helps only by having a different
@@ -7385,8 +7344,7 @@ namespace meq
 			 * every fresh bordered solver that is handed a field solved at
 			 * some scale: a restart from a `.nc`, whose whole iterate is the
 			 * answer's only together with the scale that answer was solved at,
-			 * each adaptive cycle after the first, and the solve after the
-			 * Picard pre-stage (MEASUREMENTS.md M-312).
+			 * and each adaptive cycle after the first (MEASUREMENTS.md M-312).
 			 *
 			 * **MEASURED, AND IT IS THE WHOLE OF A SINGLE-PRECISION RESTART'S
 			 * DRIFT.** `examples/limited-tokamak.toml` restarted from its own
@@ -7401,9 +7359,8 @@ namespace meq
 			 * OutputConversion's theRestartCarriesTheWholeState.
 			 *
 			 * CONSUMED by the solve that reads it, as setBoundaryFluxInitial()
-			 * is: a support loop re-solves on the same solver, and each sweep
-			 * after the first continues from the previous sweep's scale as an
-			 * ordinary re-solve does.
+			 * is: a second solve on the same solver continues from the
+			 * previous answer's scale, as an ordinary re-solve does.
 			 *
 			 * @throws std::invalid_argument if @a scale is not finite or zero:
 			 *         the scale multiplies the whole plasma source, and zero is
@@ -7857,8 +7814,8 @@ namespace meq
 			 * solve at `psiBoundary()` -- zero on a fresh solver, and the
 			 * previous answer on a second solve, which is the warm start an
 			 * adaptive cycle wants. This overrides that for the NEXT solve
-			 * only: the solve that reads it consumes it, so a support loop's
-			 * later sweeps on the same solver start from the sweep before.
+			 * only: the solve that reads it consumes it, so a later solve on
+			 * the same solver starts from the one before.
 			 *
 			 * **IT IS NOT A TOLERANCE AND IT IS NOT A DEFAULT WAITING TO BE
 			 * FILLED IN.** Both halves are measured (CLAUDE_FB.md, *The diverted
@@ -9059,6 +9016,11 @@ namespace meq
 			/// every path where psi_ax is not an unknown.
 			std::vector<BorderStep> const &borderSteps() const;
 
+			/// The branch stage's own newtonResiduals() and borderSteps() (solveChoosingBranch()): the
+			/// cold history, the one long enough to read an order off.
+			std::vector< double > const &branchStageResiduals() const;
+			std::vector< BorderStep > const &branchStageBorderSteps() const;
+
 			/**
 			 * A TEST INSTRUMENT: at every bordered step, before the line
 			 * search, the field residual at each damping in @a dampings of the
@@ -10074,10 +10036,6 @@ namespace meq
 			/// setExtensionQuadratureOrder(). Negative is MFEM's own default.
 			int extensionFaceOrder = -1;
 
-			/// setPlasmaSupportFrozen(). Off by default, so solve() refreshes
-			/// the component itself and nothing existing moves.
-			bool plasmaSupportFrozenValue = false;
-
 			/// The runs below, built if they are not.
 			void buildMidplaneRuns();
 
@@ -10441,6 +10399,8 @@ namespace meq
 			bool branchStageRanValue = false;
 			int branchStageStepsValue = 0;
 			int branchStageCrawlValue = 0;
+			std::vector< double > branchStageResidualsValue;
+			std::vector< BorderStep > branchStageBorderStepsValue;
 
 			/// CutPlasmaEdge::xPointLevels, or its derived default, on
 			/// @a element.

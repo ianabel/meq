@@ -444,12 +444,14 @@ BOOST_AUTO_TEST_CASE( aMirrorsAxisIsOutsideItsBoxAndTheDiagnosticAgrees )
 	            << " > 0 as inside, and must go on doing so: that is the "
 	            "tokamak's reading, which the driver refuses on" );
 
-	// AND AN EMPTY SUPPORT IS COUNTED AS ONE: a frozen edge above every psi.
+	// AND AN EMPTY SUPPORT IS COUNTED AS ONE: labels above every psi.
 	source.setPlasmaSupportShape( meq::PlasmaSupportShape::Box, 1.0 );
-	source.freezePlasmaEdge( 10.0, 9.0 );
+	double const liveAxis = source.normalisation();
+	double const liveBoundary = source.boundaryNormalisation();
+	source.setNormalisation( 10.0, 9.0 );
 	GradShafranovSolver::PlasmaSupportNodes const empty = solver.plasmaSupportNodes();
-	source.thawPlasmaEdge();
-	std::printf( "    frozen at ( 10, 9 ): support holds %d of %d nodes\n",
+	source.setNormalisation( liveAxis, liveBoundary );
+	std::printf( "    labels at ( 10, 9 ): support holds %d of %d nodes\n",
 	             empty.inside, empty.total );
 	std::fflush( stdout );
 	BOOST_TEST( empty.inside == 0 );

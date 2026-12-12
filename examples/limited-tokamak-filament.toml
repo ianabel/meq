@@ -103,10 +103,6 @@ PolynomialDegree = 3
 [solver]
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-# The plasma support is a SET, so its derivative is a surface term the Jacobian
-# does not have: it is frozen within each solve and re-decided between them.
-# MEASUREMENTS.md M-82.
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"

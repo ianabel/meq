@@ -2490,8 +2490,7 @@ BOOST_AUTO_TEST_CASE( theConductorSplitSolvesOnTheCutRule )
  * The retained linearisation's applied Jacobian -- sourceTerm() under
  * applyRetainedJacobian(), which solveTangent() refines against -- is
  * CutSourceJacobian's assembled check, with the refinement on. The driver's
- * own delivered current in Run.cpp reads the solver's cut rule the same way;
- * the driver does not switch the rule on until CE-5.
+ * own delivered current in Run.cpp reads the solver's cut rule the same way.
  *
  * The bordered rows' edge parts -- the psi_b column, the current row, a
  * delivered integral's row -- are CutBorderJacobian's.

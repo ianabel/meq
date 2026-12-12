@@ -135,8 +135,8 @@ namespace meq
 	 */
 	struct CutLabels
 	{
-		double outer;  ///< psi_bnd, NormalisedSource::supportBoundary()
-		double inner;  ///< psi_inner, NormalisedSource::supportAxis()
+		double outer;  ///< psi_bnd, NormalisedSource::boundaryNormalisation()
+		double inner;  ///< psi_inner, NormalisedSource::normalisation()
 		double sign;   ///< s
 		int box;       ///< whether the inner label is an edge
 	};

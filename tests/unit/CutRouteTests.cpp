@@ -456,8 +456,8 @@ namespace
 	meq::CutLabels labelsOf( meq::NormalisedSource const &source )
 	{
 		meq::CutLabels labels{};
-		labels.outer = source.supportBoundary();
-		labels.inner = source.supportAxis();
+		labels.outer = source.boundaryNormalisation();
+		labels.inner = source.normalisation();
 		labels.sign = labels.inner - labels.outer > 0.0 ? 1.0 : -1.0;
 		labels.box = source.plasmaSupportShape() == meq::PlasmaSupportShape::Box ? 1 : 0;
 		return labels;

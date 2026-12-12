@@ -140,8 +140,8 @@ namespace meq
 		view.psiBoundary = static_cast<SourceReal>( mhd->boundaryNormalisation() );
 		view.currentScale = static_cast<SourceReal>( mhd->currentScale() );
 		view.confineToPlasma = mhd->plasmaSupport() ? 1 : 0;
-		view.supportAxis = static_cast<SourceReal>( mhd->supportAxis() );
-		view.supportBoundary = static_cast<SourceReal>( mhd->supportBoundary() );
+		view.supportAxis = static_cast<SourceReal>( mhd->normalisation() );
+		view.supportBoundary = static_cast<SourceReal>( mhd->boundaryNormalisation() );
 		view.supportShape = static_cast<int>( mhd->plasmaSupportShape() );
 		// A box whose ends are the mesh's carries no pointwise axial bound:
 		// the element mask the kernels read is it.

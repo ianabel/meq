@@ -467,8 +467,9 @@ namespace meq
 
 		// CutRule: the exact cut rule at the plasma edge (meq::CutPlasmaEdge),
 		// or the fixed rule with the pointwise gate. Resolved at parse: true
-		// beside a box support unless the key says false, and false
-		// elsewhere, where true is refused until EDGE-NEWTON-PLAN.md CE-5. A
+		// wherever the plasma has an edge to cut -- a box support, or a
+		// normalised source confined to the plasma -- unless the key says
+		// false, and false elsewhere, where true is refused. A
 		// discretisation choice, not a solver knob (CLAUDE_DRIVER.md, *The two
 		// performance keys*). Under a Device it is meq::DeviceCutRoute's for an
 		// mhd source; refused there for a source with no device form and beside
@@ -1775,38 +1776,10 @@ namespace meq
 		double newtonRelativeTolerance = 1.0e-8;
 		double newtonAbsoluteTolerance = 1.0e-12;
 
-		/*
-		 * PlasmaSupportSweeps -- THE SUPPORT'S OWN OUTER LOOP, and the one
-		 * discrete state the bordered Newton structurally cannot carry.
-		 *
-		 * With `ConfineToPlasma = true` the set of elements carrying `F` is a
-		 * functional of the iterate: the pointwise `Psi > 0` test moves with
-		 * `psi`, and so does the connected component the flood fill reaches.
-		 * Its derivative is a surface term on a moving edge and the Jacobian
-		 * does not carry it -- which is not a small error. **MEASURED, one key
-		 * changed and nothing else: on the diverted machine the bootstrap
-		 * stalls at the 200-iteration cap with the support moving and converges
-		 * in 21 steps with the confinement off.** MEASUREMENTS.md M-82.
-		 *
-		 * The answer is to fix the topology within a solve and re-decide it
-		 * between solves, applied to the support rather than to the bounding
-		 * point (docs/free_boundary.rst, *The plasma support*). This is how
-		 * many times the driver may re-decide it -- freeze at the answer just
-		 * reached, solve again, and stop when the support stops moving.
-		 *
-		 * **ZERO IS THE DEFAULT AND MEANS TODAY'S BEHAVIOUR**, the support
-		 * moving inside Newton, so every existing file is bit-unchanged. It is
-		 * opt-in rather than implied by `ConfineToPlasma` because the LIMITED
-		 * machine converges perfectly well without it -- examples/
-		 * limited-tokamak.toml takes 11 Newton steps -- and a key that silently
-		 * changed which equilibrium those runs report would be exactly the kind
-		 * of thing CLAUDE.md refuses to expose.
-		 *
-		 * One sweep is a freeze and a solve, so `1` is "decide the support from
-		 * the initial guess and hold it", and the loop below that is the whole
-		 * of the outer iteration XP-3 leaves standing.
-		 */
-		int plasmaSupportSweeps = 0;
+		// [solver] PlasmaSupportSweeps, PicardSweeps and PicardBlend are
+		// removed and refused by name (EDGE-NEWTON-PLAN.md, CE-5): the support
+		// moves inside the one bordered Newton, which carries its edge's
+		// derivative on the exact cut rule.
 
 		// [solver] XPointMeritWeight -- a multiplier on the length that puts
 		// XP-3's two rows into the LINE SEARCH's merit, and into nothing else.
@@ -1880,67 +1853,6 @@ namespace meq
 		// and NOT what is solved or when it stops. See
 		// meq::GradShafranovSolver::LineSearchMerit.
 		LineSearchMeritChoice lineSearchMerit = LineSearchMeritChoice::Augmented;
-
-
-		/**
-		 * `PicardSweeps` -- FIND THE BASIN BEFORE DRIVING THE NEWTON.
-		 *
-		 * A free-boundary Grad-Shafranov problem has SEVERAL solutions and
-		 * which one is reported is decided by where the iteration starts.
-		 * Measured on freegs4e's TestTokamak from a cold start -- the
-		 * conductors at their given currents, a current blob shaped by the
-		 * design profiles, and nothing from a converged equilibrium -- MEQ's
-		 * bordered Newton converges cleanly to `psi_ax = 1.30e-01` where the
-		 * reference has `8.27e-02`, at the same `I_p`. Seeding `PsiAxis` with
-		 * the reference's own converged value changes it by not one digit, so
-		 * it is the basin and not the normalisation.
-		 *
-		 * **AND THERE IS NO GLOBALISATION TO REACH FOR.**
-		 * `GradShafranovSolver::solve` refuses every
-		 * `Globalisation` but `None` once `psi_ax` is an unknown: the KINSOL
-		 * paths drive a residual of their own and the Picard ones build no
-		 * Jacobian to border. The bordered loop's own Armijo backtracking is
-		 * what there is, and on these machines the step it is damping is
-		 * already leaving the branch.
-		 *
-		 * **SO THE PICARD IS OUTSIDE THE BORDER RATHER THAN INSIDE IT.** With
-		 * `( psi_ax, psi_bnd )` held FIXED, a normalised source is an ordinary
-		 * `meq::Source` -- `F( R, z, psi )` with no unknowns in it -- and the
-		 * field solve is the unbordered problem MEQ has always been able to
-		 * solve. This key counts sweeps of
-		 *
-		 *     freeze the normalisation at the current estimate
-		 *     solve the unbordered problem
-		 *     re-read `psi_ax` at the located O-point and `psi_bnd` at the
-		 *         bounding point, and rescale the profiles to the target `I_p`
-		 *
-		 * which is freegs4e's own algorithm, and which converges globally where
-		 * a Newton converges locally. The state it reaches is handed to the
-		 * bordered solve as its initial guess.
-		 *
-		 * **IT IS AN INITIALISER AND NOT A SOLVER.** It is not asked to meet
-		 * any tolerance and its answer is not the run's; what it has to do is
-		 * choose the branch, which is a topological question and survives a
-		 * loose sweep. `Globalisation::PicardThenNewton`'s own documentation
-		 * makes the same distinction for the unbordered problem.
-		 *
-		 * Zero is the default, so every existing configuration is unchanged,
-		 * and a run that converges without it does not want it.
-		 */
-		int picardSweeps = 0;
-
-		/**
-		 * `PicardBlend` -- how much of each Picard sweep's answer is taken.
-		 *
-		 * `1.0` is the plain fixed point and `0.5` is what freegs4e's own
-		 * adaptive blending averages out at on these cases. Under-relaxation
-		 * is what stops the normalisation and the support chasing each other:
-		 * the core is `{ psi > psi_bnd }`, so a `psi_bnd` that overshoots
-		 * shrinks the plasma, which concentrates the current, which moves
-		 * `psi_bnd` further -- measured here on a standalone reimplementation,
-		 * that runaway takes the core from 310 cells to 1 in 150 sweeps.
-		 */
-		double picardBlend = 0.5;
 
 		// THERE ARE NO INNER-LINEAR-SOLVE CONTROLS HERE, AND THAT IS THE POINT.
 		// LinearMaxIterations and LinearTolerance used to sit in this struct,

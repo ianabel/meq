@@ -38,9 +38,9 @@
  * had no state.
  *
  * IT IS NOT AVAILABLE HERE, AND THE REASON IS WHERE THE STATE LIVES.
- * meq::NormalisedMHDSource::f() reads psi_ax, psi_bnd, the current scale and
- * the frozen support, and three of those four are unknowns of the bordered
- * Newton that move between residual evaluations. Routing the virtual through a
+ * meq::NormalisedMHDSource::f() reads psi_ax, psi_bnd and the current scale,
+ * and all three are unknowns of the bordered Newton that move between residual
+ * evaluations. Routing the virtual through a
  * SourceView would mean rebuilding that struct per call -- on MEQ's hottest
  * path, the residual leg at 48.2% serial and 23.1% threaded (M-80) -- or
  * caching it and inheriting a staleness bug whose symptom is a Jacobian taken
@@ -175,13 +175,11 @@ namespace meq
 		SourceReal currentScale;     ///< the profile scale the I_p border sets
 		SourceReal solovievA;        ///< Soloviev only: F = -( ( 1 - a ) R^2 + a )
 		/*
-		 * THE SUPPORT BOUNDS ARE SEPARATE FROM psiAxis/psiBoundary AND MUST BE.
-		 * meq::Source::insidePlasma() tests against supportAxis() and
-		 * supportBoundary(), which XP-2 FREEZES for the duration of a solve so
-		 * that the support stops moving while psi_ax and psi_bnd remain
-		 * unknowns of the same Newton. Reusing psiAxis here would make the
-		 * support move with every border update -- which is precisely the
-		 * oscillation the freeze exists to stop, and it would do it silently.
+		 * THE LABELS THE SUPPORT TEST READS: meq::Source::insidePlasma()'s,
+		 * the live normalisation (the freeze that once held them apart from
+		 * psiAxis/psiBoundary is gone, EDGE-NEWTON-PLAN.md CE-5). Carried as
+		 * their own fields so the device's support test reads what the host's
+		 * does by name.
 		 */
 		SourceReal supportAxis;
 		SourceReal supportBoundary;
@@ -687,7 +685,7 @@ namespace meq
 	/**
 	 * `[F]`, THE PLASMA TERM'S JUMP ACROSS AN EDGE AT THE LABEL @a label:
 	 * sourceFInside() there, a coil term cancelling out of it, which is
-	 * meq::NormalisedSource::edgeJump() at `label = supportBoundary()`. The
+	 * meq::NormalisedSource::edgeJump() at `label = boundaryNormalisation()`. The
 	 * label is the caller's because the element says which one cuts it
 	 * (EDGE-NEWTON-PLAN.md section 1.9).
 	 */

@@ -1541,8 +1541,8 @@ namespace
 		}
 		thread_local mfem::Vector shifted;
 		mfem::Vector const &field = levelSetField( element, elfun, shifted );
-		double const boundary = normalised->supportBoundary();
-		double const inner = normalised->supportAxis();
+		double const boundary = normalised->boundaryNormalisation();
+		double const inner = normalised->normalisation();
 		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
 		int const dof = el.GetDof();
 		int const count = table->rule->coefficientCount();
@@ -1679,7 +1679,7 @@ namespace
 		 * Bernstein form: its values at the degree-k lattice, by the element's
 		 * own shapes, through the lattice's inverse Bernstein Vandermonde.
 		 * EDGE-NEWTON-PLAN.md section 1.2 says why this field and no other.
-		 * The edge is the support test's own, supportBoundary(), with
+		 * The edge is the support test's own, boundaryNormalisation(), with
 		 * s the sign of the span the test multiplies by.
 		 */
 		// Not built for this space: correct, and slow.
@@ -1699,8 +1699,8 @@ namespace
 			rule->interfaceOrder = 0;
 		if ( boxSupport() )
 			return certifyBox( el, field, *table, rule, element, doublyCut, motion );
-		double const boundary = normalised->supportBoundary();
-		double const sign = normalised->supportAxis() - boundary > 0.0 ? 1.0 : -1.0;
+		double const boundary = normalised->boundaryNormalisation();
+		double const sign = normalised->normalisation() - boundary > 0.0 ? 1.0 : -1.0;
 		if ( XPointSplit::PatchElement const *const entry = patchEntry( element ) )
 		{
 			/*
@@ -1864,8 +1864,8 @@ namespace
 		if ( membership < 0 || ( element >= 0 && !elementCarriesPlasma( element ) ) )
 			return clear( CutClass::Outside );
 
-		double const boundary = normalised->supportBoundary();
-		double const inner = normalised->supportAxis();
+		double const boundary = normalised->boundaryNormalisation();
+		double const inner = normalised->normalisation();
 		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
 		int const dof = el.GetDof();
 		int const count = table.rule->coefficientCount();
@@ -2630,7 +2630,7 @@ namespace
 			gx += static_cast< double >( dshape( i, 0 ) )*field( i );
 			gy += static_cast< double >( dshape( i, 1 ) )*field( i );
 		}
-		double const boundary = normalised->supportBoundary();
+		double const boundary = normalised->boundaryNormalisation();
 		mfem::IntegrationRule const &nodes = el.GetNodes();
 		geometry.SetSize( dof );
 		for ( int i = 0; i < dof; ++i )
@@ -2919,7 +2919,7 @@ namespace
 			values( i ) = field( i );
 		Eigen::VectorXd const coefficients = inverse*values;
 
-		double const boundary = normalised->supportBoundary();
+		double const boundary = normalised->boundaryNormalisation();
 		double const *const hessian = xPointSplit->hessian;
 		double const ( &jacobian )[ 2 ][ 2 ] = entry.jacobian;
 		geometry.SetSize( dof );
@@ -3465,8 +3465,8 @@ namespace
 		     && tr.ElementNo < static_cast< int >( sharedMotion.size() ) )
 		{
 			shared = &sharedMotion[ static_cast< std::size_t >( tr.ElementNo ) ];
-			sourceKey[ 0 ] = normalised->supportAxis();
-			sourceKey[ 1 ] = normalised->supportBoundary();
+			sourceKey[ 0 ] = normalised->normalisation();
+			sourceKey[ 1 ] = normalised->boundaryNormalisation();
 			sourceKey[ 2 ] = normalised->normalisation();
 			sourceKey[ 3 ] = normalised->boundaryNormalisation();
 			sourceKey[ 4 ] = normalised->currentScale();
@@ -3820,8 +3820,8 @@ namespace
 				psi += static_cast< double >( table.latticeShape[ static_cast< std::size_t >( q*dof + i ) ] )
 				       *field[ i ];
 			values[ static_cast< std::size_t >( q ) ] = rule.levelSet == 1
-			                                            ? sign*( normalised->supportAxis() - psi )
-			                                            : sign*( psi - normalised->supportBoundary() );
+			                                            ? sign*( normalised->normalisation() - psi )
+			                                            : sign*( psi - normalised->boundaryNormalisation() );
 		}
 		construction->bernsteinFromLattice( values.data(), bernstein.data() );
 		exact = CutQuadrature< double >();
@@ -3865,7 +3865,7 @@ namespace
 
 	double SourceIntegrator::edgeSign() const
 	{
-		return normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
+		return normalised->normalisation() - normalised->boundaryNormalisation() > 0.0 ? 1.0 : -1.0;
 	}
 
 	void SourceIntegrator::integrateCutBorder( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
@@ -4128,7 +4128,7 @@ namespace
 		if ( !( high > low ) )
 			return;
 
-		double const boundary = normalised->supportBoundary();
+		double const boundary = normalised->boundaryNormalisation();
 		double const sign = edgeSign();
 		mfem::Vector shape( dof );
 		auto levelAt = [ & ]( double t )
@@ -4646,8 +4646,8 @@ namespace
 			if ( membership < 0 )
 				return false;
 		}
-		double const boundary = normalised->supportBoundary();
-		double const inner = normalised->supportAxis();
+		double const boundary = normalised->boundaryNormalisation();
+		double const inner = normalised->normalisation();
 		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
 		if ( !( sign*( total - boundary ) > 0.0 ) )
 			return false;
@@ -6863,8 +6863,8 @@ namespace
 		auto const *source = dynamic_cast< NormalisedSource const * >( nonlinearSource );
 		if ( source == nullptr )
 			return false;
-		labels.outer = source->supportBoundary();
-		labels.inner = source->supportAxis();
+		labels.outer = source->boundaryNormalisation();
+		labels.inner = source->normalisation();
 		labels.sign = labels.inner - labels.outer > 0.0 ? 1.0 : -1.0;
 		labels.box = sourceIntegrator->boxSupport() ? 1 : 0;
 		/*
@@ -14873,16 +14873,6 @@ namespace
 		plasmaAdjacencyBuilt = true;
 	}
 
-	void GradShafranovSolver::setPlasmaSupportFrozen( bool frozen )
-	{
-		plasmaSupportFrozenValue = frozen;
-	}
-
-	bool GradShafranovSolver::plasmaSupportFrozen() const
-	{
-		return plasmaSupportFrozenValue;
-	}
-
 	int GradShafranovSolver::midplaneGaugeRefreshes() const
 	{
 		return midplaneRefreshCount;
@@ -15736,14 +15726,12 @@ namespace
 		 */
 		countedHostRead( state, __LINE__ );
 
-		// THE SUPPORT EDGE AND NOT THE LIVE NORMALISATION, which are the same
-		// thing until freezePlasmaEdge() is on and must not diverge after it:
-		// insidePlasma() is the pointwise test this fill is the connectivity
-		// half of, so a fill taken at one edge under a pointwise test taken at
-		// another would disagree element by element, in the band where it
-		// matters most. See meq::NormalisedSource::supportAxis.
-		double const psiBnd = normalisedSource->supportBoundary();
-		double const span = normalisedSource->supportAxis() - psiBnd;
+		// THE LIVE NORMALISATION, which is the edge insidePlasma()'s pointwise
+		// test reads: this fill is its connectivity half, so a fill taken at
+		// one edge under a pointwise test taken at another would disagree
+		// element by element, in the band where it matters most.
+		double const psiBnd = normalisedSource->boundaryNormalisation();
+		double const span = normalisedSource->normalisation() - psiBnd;
 
 		int const elements = mesh.GetNE();
 
@@ -17399,6 +17387,13 @@ namespace
 		 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md section 5.1),
 		 * and its points are the cut rule's. Decided first, serially, since
 		 * the points' offsets follow from it.
+		 *
+		 * EXCEPT ON THE X-POINT'S PATCH, which is classified point by point
+		 * on the source rule like an uncut element: there the cut rule's
+		 * points carry signed weights, the split's correction about x_X and
+		 * not a partition of the element, and an outside piece's weights
+		 * sum to a negative area (-2.3e-05 on
+		 * examples/diverted-tokamak-xpoint.toml, MEASUREMENTS.md M-704).
 		 * TODO(CE-6): K1 and K3; the cut path is host-only until then.
 		 */
 		std::vector< CutQuadrature< mfem::real_t > > cutRules;
@@ -17408,6 +17403,8 @@ namespace
 			mfem::Array< int > dofs;
 			for ( int e = 0; e < elementTotal; ++e )
 			{
+				if ( sourceIntegrator->onXPointPatch( e ) )
+					continue;
 				potentialFes->GetElementVDofs( e, dofs );
 				mfem::Vector elfun( dofs.Size() );
 				for ( int j = 0; j < dofs.Size(); ++j )
@@ -22233,9 +22230,8 @@ namespace
 		 * build, and the element loop is what happens when either says no.
 		 *
 		 * The flag vector is declared here so it outlives the operator that
-		 * borrows it. Under XP-2's frozen support it is filled once per solve.
-		 * **Under a MOVING support it is not enough, and this comment said it
-		 * was**: the operator is rebuilt only by reprepare(), while
+		 * borrows it. **Under the MOVING support it is not enough to fill it
+		 * once per solve**: the operator is rebuilt only by reprepare(), while
 		 * refreshPlasmaComponent() moves the mask at every residual -- so the
 		 * device integrand integrated a stale support and
 		 * `examples/diverted-tokamak.toml` reached a different equilibrium
@@ -22250,7 +22246,7 @@ namespace
 		 *
 		 * As a local they outlived every rebuild of the operator -- 16 of them
 		 * on the shipped machine case -- and died with this function, which
-		 * runs once per support sweep, so the per-mesh constants were still
+		 * runs once per solve, so the per-mesh constants were still
 		 * uploaded three times. `npcConstants` is declared on the solver for
 		 * that reason; see its declaration for why comparing against host
 		 * shadows makes a member safe across an adaptive mesh change without an
@@ -22461,8 +22457,7 @@ namespace
 			// solver and a warm start on a second call -- what an adaptive
 			// cycle wants. setBoundaryFluxInitial() overrides it for the next
 			// solve only, as setPlasmaCurrentScaleInitial() does the scale:
-			// a support loop's later sweeps continue from the sweep before,
-			// not from the seed. The header says at length why it is a library
+			// a later solve continues from the one before, not from the seed. The header says at length why it is a library
 			// setter and not a TOML key: it selects between discrete
 			// equilibria rather than changing how well one is reached.
 			sB = boundaryFluxInitialGiven ? boundaryFluxInitialValue
@@ -23634,11 +23629,11 @@ namespace
 			 */
 			if ( normalisedSource )
 			{
-				double const supportSpan = normalisedSource->supportAxis()
-				                           - normalisedSource->supportBoundary();
+				double const supportSpan = normalisedSource->normalisation()
+				                           - normalisedSource->boundaryNormalisation();
 				out << "     the support edge is ( axis "
-				    << normalisedSource->supportAxis() << ", boundary "
-				    << normalisedSource->supportBoundary() << " ), span "
+				    << normalisedSource->normalisation() << ", boundary "
+				    << normalisedSource->boundaryNormalisation() << " ), span "
 				    << supportSpan;
 				if ( !( supportSpan != 0.0 ) || !std::isfinite( supportSpan ) )
 					out << "   <== ZERO OR NOT FINITE: Psi is undefined, so"
@@ -23802,12 +23797,10 @@ namespace
 				// finite-difference column in psi_ax and the limiter column --
 				// which is exactly the thing a per-step share of the bordered
 				// path is being asked about.
-				// setPlasmaSupportFrozen() suppresses solve()'s own refreshes
-				// and leaves the public one alone, so the caller's outer loop
-				// still moves the support between solves. The leg is not
-				// charged when nothing ran, which is what makes a frozen run's
-				// profile honest rather than a zero with calls against it.
-				if ( !plasmaSupportFrozenValue && !decisionsHeldValue )
+				// A decision the safeguard holds (DecisionSafeguard) is not
+				// re-made at the trials. The leg is not charged when nothing
+				// ran, which keeps a held step's profile honest.
+				if ( !decisionsHeldValue )
 				{
 					double const tc = profileNow();
 					double const cc = profileCpuNow();
@@ -23892,11 +23885,11 @@ namespace
 		 * from the second evaluation onwards, and then thrown away at the
 		 * closing brace.
 		 *
-		 * THAT COST A FULL SWEEP PER SOLVE AND THERE IS MORE THAN ONE SOLVE.
-		 * `[solver] PlasmaSupportSweeps` re-decides the plasma support between
-		 * solves and calls solve() again on the SAME solver, so the diverted
-		 * machine pays it three times over a run for an axis that moves by
-		 * about a millimetre between sweeps. Measured on the DIII-D case:
+		 * THAT COST A FULL SWEEP PER SOLVE AND THERE IS MORE THAN ONE SOLVE:
+		 * an adaptive cycle, a session's resolve and the branch stage each
+		 * call solve() again on the SAME solver, for an axis that moves by
+		 * about a millimetre between them. Measured on the DIII-D case, when
+		 * the driver still swept the support:
 		 * 100 ms for a sweep against 2.5 ms for a seeded search, a factor of
 		 * 40, and 20.9% of a threaded Newton step went on two sweeps.
 		 *
@@ -23937,7 +23930,7 @@ namespace
 				xPointSplitValue.patch.clear();
 				return;
 			}
-			double const sign = normalisedSource->supportAxis() - normalisedSource->supportBoundary() > 0.0 ? 1.0 : -1.0;
+			double const sign = normalisedSource->normalisation() - normalisedSource->boundaryNormalisation() > 0.0 ? 1.0 : -1.0;
 			double const h00 = sign*xR*xFluxJacobian[ 0 ][ 0 ];
 			double const h11 = sign*xR*xFluxJacobian[ 1 ][ 1 ];
 			double const h01 = sign*0.5*xR*( xFluxJacobian[ 0 ][ 1 ] + xFluxJacobian[ 1 ][ 0 ] );
@@ -25750,7 +25743,7 @@ namespace
 		 * disagree with the first. Costs one residual per circuit per solve.
 		 *
 		 * The support does not move here: the iterate is the same in both
-		 * evaluations, and a frozen support does not refresh at all.
+		 * evaluations.
 		 */
 		std::vector< mfem::Vector > coilColumns, coilZ;
 		std::vector< double > coilScale;
@@ -27073,7 +27066,7 @@ namespace
 					if ( decisionsHeldValue )
 					{
 						decisionsHeldValue = false;
-						if ( plasmaComponentWanted() && !plasmaSupportFrozenValue )
+						if ( plasmaComponentWanted() )
 							refreshPlasmaComponent( unknown );
 						refreshLimiterContact( unknown );
 						DecisionSignature const live = signatureNow();
@@ -27717,7 +27710,7 @@ namespace
 				// which is the whole point: a Jacobian assembled on a different
 				// support from its residual is the defect this guards, one
 				// level up from the moving support itself.
-				if ( !plasmaSupportFrozenValue && !decisionsHeldValue )
+				if ( !decisionsHeldValue )
 					refreshPlasmaComponent( unknown );
 				// The support this step is assembled on, read here rather than
 				// where the record was opened: that one is the mask of the last
@@ -30371,6 +30364,8 @@ namespace
 		branchStageRanValue = false;
 		branchStageStepsValue = 0;
 		branchStageCrawlValue = 0;
+		branchStageResidualsValue.clear();
+		branchStageBorderStepsValue.clear();
 		CutPlasmaEdge const configured = cutPlasmaEdgeChoice;
 		bool const patched = configured.xPointPatchRings > 0 || configured.xPointAnchor;
 		if ( !( configured.enabled && xPointIsAnUnknown() && patched ) )
@@ -30392,6 +30387,8 @@ namespace
 		{
 			branchStageStepsValue = static_cast< int >( borderSteps().size() );
 			branchStageCrawlValue = longestCrawl();
+			branchStageResidualsValue = newtonResiduals();
+			branchStageBorderStepsValue = borderSteps();
 			setCutPlasmaEdge( configured );
 			throw std::runtime_error( std::string( "meq::GradShafranovSolver::solveChoosingBranch: the branch stage "
 			                                       "(the X-point element alone, on its own psi_h) did not converge: " )
@@ -30399,6 +30396,8 @@ namespace
 		}
 		branchStageStepsValue = static_cast< int >( borderSteps().size() );
 		branchStageCrawlValue = longestCrawl();
+		branchStageResidualsValue = newtonResiduals();
+		branchStageBorderStepsValue = borderSteps();
 		mfem::Vector const chosen( state() );
 		std::vector< double > const exterior = exteriorCoefficients();
 		double const boundary = psiBoundary();
@@ -30424,6 +30423,16 @@ namespace
 	int GradShafranovSolver::branchStageCrawl() const
 	{
 		return branchStageCrawlValue;
+	}
+
+	std::vector< double > const &GradShafranovSolver::branchStageResiduals() const
+	{
+		return branchStageResidualsValue;
+	}
+
+	std::vector< GradShafranovSolver::BorderStep > const &GradShafranovSolver::branchStageBorderSteps() const
+	{
+		return branchStageBorderStepsValue;
 	}
 
 	void GradShafranovSolver::solve()
@@ -30956,7 +30965,7 @@ namespace
 			TimedOperator timedOperator( bareOperator, profile );
 
 			std::unique_ptr<ComponentRefreshed> refreshed;
-			if ( plasmaComponentWanted() && !plasmaSupportFrozenValue )
+			if ( plasmaComponentWanted() )
 				refreshed = std::make_unique<ComponentRefreshed>(
 					timedOperator,
 					[ this ]( mfem::Vector const &x )

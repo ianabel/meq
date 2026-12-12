@@ -1386,8 +1386,6 @@ struct meq::Run::Impl
 	double solveSeconds = 0.0;
 	double setupCpuSeconds = 0.0;
 	double solveCpuSeconds = 0.0;
-	double supportSeconds = 0.0;
-	double supportCpuSeconds = 0.0;
 	double buildSeconds = 0.0;
 	double buildCpuSeconds = 0.0;
 	double checkSeconds = 0.0;
@@ -1403,10 +1401,6 @@ struct meq::Run::Impl
 	double bandReadCpuSeconds = 0.0;
 	double bandTangentSeconds = 0.0;
 	double bandTangentCpuSeconds = 0.0;
-	double driverPrepareSeconds = 0.0;
-	double driverPrepareCpuSeconds = 0.0;
-	double sweepOverheadSeconds = 0.0;
-	double sweepOverheadCpuSeconds = 0.0;
 	std::unique_ptr<meq::Configuration> config;
 	std::shared_ptr<meq::Source const> source;
 	std::shared_ptr<meq::NormalisedSource> normalised;
@@ -1496,13 +1490,6 @@ struct meq::Run::Impl
 	/// transfer distance.
 	double pathSearchLength = 0.0;
 	std::unique_ptr<mfem::GridFunction> carried;
-	std::unique_ptr<mfem::GridFunction> sweepState;
-	int supportSweeps = 0;
-	int picardSweeps = 0;
-	std::unique_ptr<mfem::GridFunction> picardState;
-	std::unique_ptr<meq::GradShafranovSolver> picardHome;
-	int sweepsRun = 0;
-	bool supportSettled = false;
 	int answerCrawl = 0;
 	// The answer's solve's linear tail: GradShafranovSolver::linearTail().
 	meq::LinearTail answerLinearTail;
@@ -1513,9 +1500,6 @@ struct meq::Run::Impl
 	// whole iterate, or a session's warm snapshot -- and so has its branch
 	// already. Set by makeSolver().
 	bool startedWarm = false;
-	bool firstFreezeTaken = false;
-	double firstFreezeAxis = 0.0;
-	double firstFreezeBoundary = 0.0;
 	meq::AdaptivityConfig adapt;
 	int maxCycles = 1;
 	std::vector<Cycle> history;
@@ -1602,14 +1586,6 @@ namespace
 		decltype( Impl::exteriorSource ) exteriorSource{};
 		decltype( Impl::elementRecord ) elementRecord;
 		decltype( Impl::materialTable ) materialTable{};
-		bool firstFreezeTaken = false;
-		double firstFreezeAxis = 0.0;
-		double firstFreezeBoundary = 0.0;
-		bool supportSettled = false;
-		std::unique_ptr<mfem::GridFunction> sweepState;
-		int sweepsRun = 0;
-		std::unique_ptr<mfem::GridFunction> picardState;
-		std::unique_ptr<meq::GradShafranovSolver> picardHome;
 		std::unique_ptr<mfem::GridFunction> carried;
 		std::shared_ptr<meq::Dataset const> writtenSurfaces;
 		std::shared_ptr<meq::FluxSurfaceFamily const> writtenFamily;
@@ -1627,14 +1603,11 @@ namespace
 
 		static std::vector<double *> clocksOf( Impl &impl )
 		{
-			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.supportSeconds,
-			         &impl.supportCpuSeconds, &impl.buildSeconds, &impl.buildCpuSeconds,
-			         &impl.checkSeconds, &impl.checkCpuSeconds, &impl.postSeconds,
-			         &impl.postCpuSeconds, &impl.bandSolveSeconds, &impl.bandSolveCpuSeconds,
-			         &impl.bandReadSeconds, &impl.bandReadCpuSeconds, &impl.bandTangentSeconds,
-			         &impl.bandTangentCpuSeconds, &impl.driverPrepareSeconds,
-			         &impl.driverPrepareCpuSeconds, &impl.sweepOverheadSeconds,
-			         &impl.sweepOverheadCpuSeconds };
+			return { &impl.solveSeconds, &impl.solveCpuSeconds, &impl.buildSeconds,
+			         &impl.buildCpuSeconds, &impl.checkSeconds, &impl.checkCpuSeconds,
+			         &impl.postSeconds, &impl.postCpuSeconds, &impl.bandSolveSeconds,
+			         &impl.bandSolveCpuSeconds, &impl.bandReadSeconds, &impl.bandReadCpuSeconds,
+			         &impl.bandTangentSeconds, &impl.bandTangentCpuSeconds };
 		}
 
 		/// Swap every member with the run's: from a default SolvedState that
@@ -1682,14 +1655,6 @@ namespace
 			swap( exteriorSource, impl.exteriorSource );
 			swap( elementRecord, impl.elementRecord );
 			swap( materialTable, impl.materialTable );
-			swap( firstFreezeTaken, impl.firstFreezeTaken );
-			swap( firstFreezeAxis, impl.firstFreezeAxis );
-			swap( firstFreezeBoundary, impl.firstFreezeBoundary );
-			swap( supportSettled, impl.supportSettled );
-			swap( sweepState, impl.sweepState );
-			swap( sweepsRun, impl.sweepsRun );
-			swap( picardState, impl.picardState );
-			swap( picardHome, impl.picardHome );
 			swap( carried, impl.carried );
 			swap( writtenSurfaces, impl.writtenSurfaces );
 			swap( writtenFamily, impl.writtenFamily );
@@ -3318,19 +3283,6 @@ int meq::Run::Impl::configure()
 	setupCpuSeconds = 0.0;
 	solveCpuSeconds = 0.0;
 	/*
-	 * THE SUPPORT MOVE BETWEEN SWEEPS, TIMED HERE BECAUSE NOTHING ELSE CAN.
-	 *
-	 * `StepProfile::componentSeconds` counts the flood fills a NEWTON STEP
-	 * takes, deliberately: the leg is charged where the call is known to
-	 * belong to a step, since refreshPlasmaComponent() is also reached from
-	 * the post-processing. The outer loop's own fill -- the one that MOVES the
-	 * support, which solve() is forbidden to do -- is therefore outside every
-	 * leg, and on a moving-support run it read as an unexplained remainder
-	 * between solves. It is the driver's call and this is the driver.
-	 */
-	supportSeconds = 0.0;
-	supportCpuSeconds = 0.0;
-	/*
 	 * AND BUILDING THE SOLVER, WHICH IS IN THE SOLVE PHASE AND NOT IN SETUP.
 	 *
 	 * makeSolver() runs LAZILY -- once per adaptive cycle, and on the ordinary
@@ -3357,33 +3309,6 @@ int meq::Run::Impl::configure()
 	bandSolveSeconds = bandSolveCpuSeconds = 0.0;
 	bandReadSeconds = bandReadCpuSeconds = 0.0;
 	bandTangentSeconds = bandTangentCpuSeconds = 0.0;
-	/*
-	 * THE TWO THAT NAME `outside solve()`'s UNNAMED REMAINDER.
-	 *
-	 * `outside solve()` is the solve phase less everything solve() itself
-	 * timed, and on the shipped machine case about HALF of it belonged to no
-	 * leg at all: the whole is 6.0% of the run and `makeSolver` (1.1%),
-	 * `support move` (0.0%) and `axis checks` (1.7%) account for 2.8% of it,
-	 * leaving 3.2% with no name. This project's own record says not to
-	 * act on an unnamed remainder -- M-126 exists because `otherSeconds()` was
-	 * 45% of a step and named nothing, and the work was in const members the
-	 * call-site timers could not see -- so the two largest
-	 * candidates get a name before anybody decides whether they are worth
-	 * doing anything about.
-	 *
-	 *   * the DRIVER's own prepare(), once per adaptive cycle before the
-	 *     support sweeps, which is a full FormLinearSystem(). Separate from
-	 *     StepProfile::prepareSeconds, which is the solve's own reprepare().
-	 *   * the per-sweep block: everything in the support loop that is neither
-	 *     the support move nor the solve -- plasmaComponentElements() twice,
-	 *     edgeFluxOf(), the printf and its fflush, and the state copy.
-	 *
-	 * Instruments, not optimisations. They cost two clock reads per sweep.
-	 */
-	driverPrepareSeconds = 0.0;
-	driverPrepareCpuSeconds = 0.0;
-	sweepOverheadSeconds = 0.0;
-	sweepOverheadCpuSeconds = 0.0;
 
 	// ---- configuration -------------------------------------------------
 	/*
@@ -3515,16 +3440,15 @@ int meq::Run::Impl::configure()
 	 *
 	 * With [source] PlasmaCurrent the scale is a border unknown, and a fresh
 	 * solver starts it at one and TELLS THE SHARED SOURCE SO before its first
-	 * residual -- so a scale left on the source by the cycle before, by the
-	 * Picard pre-stage or by a restart's file is overwritten unread. One is the
+	 * residual -- so a scale left on the source by the cycle before or by a
+	 * restart's file is overwritten unread. One is the
 	 * profile tables' own amplitude, which the current then corrects, and
 	 * starting there throws away what was established: the field handed on is
 	 * the previous answer only together with the scale it was solved at.
 	 * makeSolver() puts this on every bordered solver it builds, through
 	 * setPlasmaCurrentScaleInitial(), consumed by that solver's first solve.
 	 *
-	 * SET BY a restart's file, by the Picard pre-stage's estimate, and by each
-	 * converged cycle; a retry within a cycle starts from the cycle's, as it
+	 * SET BY a restart's file and by each converged cycle; a retry within a cycle starts from the cycle's, as it
 	 * does from the cycle's currents. Empty is one. MEASUREMENTS.md M-312:
 	 * reset to one, tables twice the size cost limited-tokamak two Newton
 	 * steps in every adaptive cycle after the first, and DIII-D after one
@@ -4491,6 +4415,13 @@ double meq::Run::Impl::followingTheta() const
 	meq::SourceConfig const &source = config->getSource();
 	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev )
 		return 0.0;
+	// A FIXED TAU BESIDE THE CUT RULE AND THE X-POINT BORDER: the following
+	// tau's face term reads each element by its own level set, and the cut
+	// rule reads the X-point's patch by its dividing line, which that term
+	// does not (GradShafranovSolver::setTauFollowsReaction() refuses the
+	// pair). Config refuses the key there.
+	if ( discretisation.cutRule && config->getBoundary().xpoint.given )
+		return 0.0;
 	return meq::DiscretisationConfig::defaultTauFollowsReaction;
 }
 
@@ -4561,46 +4492,6 @@ int meq::Run::Impl::setUp()
 	/// The guess actually handed to the next solver, on ITS space.
 	/// setInitialGuess() borrows, so this has to outlive the solve.
 
-	/// THE STATE THE SUPPORT LOOP CARRIES BETWEEN ITS SWEEPS, and out here for
-	/// `carried`'s reason: setInitialGuess() BORROWS, so a guess declared inside
-	/// the loop would leave the solver holding a dangling pointer the moment the
-	/// loop returned. Nothing dereferences it afterwards today, which is exactly
-	/// how this tree's SubMesh parent and MixedSystemForm alias defects stayed latent
-	/// for months.
-
-	/// The support's outer loop -- [solver] PlasmaSupportSweeps -- and what it
-	/// did on the LAST cycle. Out here because the summary that reports them is
-	/// outside the adaptive loop that runs them.
-	///
-	/// GATED ON A NORMALISATION, which Config has already refused a file for
-	/// wanting without one; the guard is here so that the loop below reads its
-	/// own precondition rather than relying on a check in another file.
-	///
-	/// AND NEVER ABOVE ZERO UNDER A MIRROR'S BOX, which Config refuses: the
-	/// loop's settled test is the fill's component repeating, and the box has
-	/// no component -- it would read settled at its second sweep whatever the
-	/// labels did.
-	supportSweeps =
-		normalised ? config->getSolver().plasmaSupportSweeps : 0;
-
-	/// The basin-finding pre-stage -- [solver] PicardSweeps -- and the state it
-	/// reached. Outer-scoped for setInitialGuess()'s sake: it BORROWS, so the
-	/// guess has to outlive the solve that reads it, which is sweepState's
-	/// reason above.
-	picardSweeps =
-		normalised ? config->getSolver().picardSweeps : 0;
-
-	/// AND THE SOLVER WHOSE SPACE `picardState` LIVES ON, kept alive beside it.
-	/// mfem::GridFunction's copy constructor takes the FiniteElementSpace by
-	/// POINTER, so a state copied out of a solver that then goes out of scope
-	/// is a dangling space -- which surfaces as
-	/// "Verification failed: GetLastOperation() == Mesh::REFINE" from inside
-	/// MFEM, naming neither the state nor the solver. Assignment is Vector
-	/// assignment and keeps this space, which is why one home serves every
-	/// sweep: they all share the mesh and the degree.
-
-	sweepsRun = 0;
-	supportSettled = false;
 	// The longest crawl among the solves that produced the answer -- the
 	// first attempt's, or the retry's once it starts -- for the report and
 	// the .nc. GradShafranovSolver::longestCrawl() says why it is reported.
@@ -4609,21 +4500,6 @@ int meq::Run::Impl::setUp()
 	branchSteps = 0;
 	startedWarm = false;
 
-	/*
-	 * THE EDGE THE FIRST ATTEMPT STARTED FROM, so the retry can start there too.
-	 *
-	 * The support loop freezes the source's plasma edge at every sweep and
-	 * leaves the last freeze in force -- deliberately, see the note at the end
-	 * of that loop. A sweep that FAILED leaves its freeze in force as well, and
-	 * the source is shared by every solver this driver builds, so the retry
-	 * rung inherited whatever edge the failed attempt had reached: identically
-	 * configured, it closed one machine or not depending on how the attempt
-	 * before it had failed. MEASUREMENTS.md M-247. A second attempt is only a
-	 * second attempt if it starts where the first did.
-	 */
-	firstFreezeTaken = false;
-	firstFreezeAxis = 0.0;
-	firstFreezeBoundary = 0.0;
 
 	adapt = config->getAdaptivity();
 	// MaxIterations counts SOLVES, not refinements: a run with MaxIterations = 1
@@ -5233,9 +5109,8 @@ int meq::Run::Impl::setUp()
 	 * read a point. False where the point is not in the mesh.
 	 *
 	 * ONE IMPLEMENTATION for every place the driver reads a label off a state
-	 * before the solver has one of its own: the support loop's and the Picard
-	 * pre-stage's edge estimate, and the starting psi_bnd a mirror's solver is
-	 * seeded with. A copy per caller is how two of them come to disagree about
+	 * before the solver has one of its own: the starting psi_bnd a mirror's
+	 * solver is seeded with. A copy per caller is how two of them come to disagree about
 	 * whether psi_c is in the number. Mesh::FindPoints is
 	 * O( elements ) per point and not reentrant, which is fine for the single
 	 * points it is asked here, outside any parallel region.
@@ -5313,7 +5188,6 @@ int meq::Run::Impl::setUp()
 			// The new source's support, which a resolve may move past the
 			// labels, under the gauge.
 			layMidplaneGauge( *reused );
-			reused->setPlasmaSupportFrozen( false );
 			reused->setStallLimit( config->getSource().supportIsBox() ? sessionStallLimit : crawlWarning );
 			if ( traceSolver == TS::Pardiso )
 				reused->setTraceAnalysisRetained( true );
@@ -5351,9 +5225,9 @@ int meq::Run::Impl::setUp()
 			fresh->setTauFollowsReaction( followingTheta() );
 		// [discretisation] CutRule and [discretisation.cut]: the exact cut
 		// rule at the plasma edge, true by default beside a box support
-		// (EDGE-NEWTON-PLAN.md CE-8) and refused elsewhere until CE-5, and
-		// its parameters, so a value the rule cannot build is refused here,
-		// by the solver.
+		// (EDGE-NEWTON-PLAN.md CE-8) and a normalised source confined to the
+		// plasma (CE-5), and its parameters, so a value the rule cannot build
+		// is refused here, by the solver.
 		{
 			meq::DiscretisationConfig const &discretisation = config->getDiscretisation();
 			meq::CutPlasmaEdge cut = fresh->cutPlasmaEdge();
@@ -5476,9 +5350,8 @@ int meq::Run::Impl::setUp()
 		 * `[discretisation] LabelReading = "post-processed"`: EVERY LABEL AT A
 		 * POINT READ FROM psi*, by the solver's defect-correction passes --
 		 * the located axis, and the prescribed points above. Only on the
-		 * bordered solver: the Picard pre-stage's has no label, the
-		 * normalisation being frozen there, and the solver refuses the passes
-		 * without one. Config refuses the key without Normalised = true, and
+		 * bordered solver, since the solver refuses the passes without a
+		 * label. Config refuses the key without Normalised = true, and
 		 * configure() under a Device, so on this solver a label exists.
 		 */
 		if ( normalised && bordered
@@ -5991,8 +5864,7 @@ int meq::Run::Impl::setUp()
 		 * starting state's total flux at its own point, on the box path only.
 		 * prepare() is what puts the guess -- whichever route supplied it, the
 		 * previous adaptive cycle's included -- into potential(); it costs one
-		 * assembly, and solve() repeats it. The Picard pre-stage, which sets
-		 * its guess after this lambda returns, is refused beside the box.
+		 * assembly, and solve() repeats it.
 		 *
 		 * AND THE INNER LABEL, psi_inner, BY THE SAME RULE AT THE ELECTRODE.
 		 * It is not a choice either: the electrode's position sets it, and it
@@ -6498,326 +6370,6 @@ int meq::Run::Impl::solve()
 			             : "PlasmaCurrent" );
 		};
 
-		/*
-		 * THE SUPPORT'S OWN OUTER LOOP, [solver] PlasmaSupportSweeps: the one
-		 * discrete state XP-3 leaves outside the Newton.
-		 *
-		 * WITH ConfineToPlasma THE SET OF ELEMENTS CARRYING F IS A FUNCTIONAL OF
-		 * THE ITERATE, and its derivative is a surface term on a moving edge that
-		 * the Jacobian does not carry. Measured, one key changed and nothing
-		 * else: the diverted machine's bootstrap stalls at the 200 cap with the
-		 * support moving and converges in 21 steps with the confinement off.
-		 * MEASUREMENTS.md M-82. So the support is FIXED within a solve and
-		 * RE-DECIDED between solves, which is what this loop is.
-		 *
-		 * BOTH HALVES OF THE FREEZE, because either alone leaves the support
-		 * moving. The THRESHOLD insidePlasma() tests against is the source's --
-		 * meq::NormalisedSource::freezePlasmaEdge -- and the connected COMPONENT
-		 * the fill reaches is the solver's. The mask is element granular, so
-		 * freezing it while the pointwise test drifts still moves the edge inside
-		 * every element the fill reached.
-		 *
-		 * AND IT IS A FIXED POINT RATHER THAN A CONVERGENT ITERATION, which is
-		 * why the loop stops on the support REPEATING rather than on a tolerance:
-		 * the element count is an integer and the honest test is that a sweep
-		 * changed nothing. Alternation between two supports is a real possibility
-		 * and the cap is what bounds it; a run that
-		 * reaches the cap says so rather than reporting the last sweep as an
-		 * answer.
-		 */
-
-		/*
-		 * psi_bnd OF THE ITERATE THE FIRST SWEEP WILL START FROM, which is the
-		 * one number the freeze needs and the one the solver cannot yet supply:
-		 * psiBoundary() is the CONVERGED value and there is no converged value
-		 * before the first solve.
-		 *
-		 * It is read at the bounding point of whichever border the file named --
-		 * the X-point seed, the limiter contact, or the maximum over the meshed
-		 * limiter surface, which is what setLimiterSurface() itself computes. A
-		 * file with no border at all has psi_bnd fixed at zero and this returns
-		 * it, which is correct rather than a fallback.
-		 *
-		 * **AND A BAD ESTIMATE COSTS SWEEPS RATHER THAN CORRECTNESS**, which is
-		 * what makes this an acceptable amount of arithmetic to do here. The
-		 * loop is a fixed-point iteration over the support: whatever it starts
-		 * from, every sweep after the first re-decides it at the answer just
-		 * reached, and the run reports whether it settled. So this only has to
-		 * be in the right neighbourhood.
-		 *
-		 * **AND THE BOUND ABOVE HOLDS ONLY FOR AN ESTIMATE OF psi_bnd, WHICH IS
-		 * THE ONE WAY OUT OF IT AND HAS BEEN TAKEN.** "A bad estimate costs
-		 * sweeps rather than correctness" is a property of the fixed point over
-		 * the SUPPORT: any starting psi_bnd in the neighbourhood is recovered by
-		 * the next sweep. An estimate of a DIFFERENT QUANTITY is not in that
-		 * neighbourhood, and the loop then converges rather than failing.
-		 *
-		 * **THE QUANTITY THAT IS EASIEST TO REACH BY MISTAKE IS THE LIMITER
-		 * REGION'S MAXIMUM.** "max psi over the meshed limiter surface"
-		 * describes the maximum over the region the attribute marks exactly as
-		 * well as it describes the maximum over the faces BOUNDING it, and only
-		 * the second is what setLimiterSurface() imposes. The region contains
-		 * the magnetic axis, so the first IS psi_ax: measured on
-		 * examples/limited-tokamak-filament-curve.toml, 7.545003e-02 against a
-		 * psiAxisGuess of 7.543374e-02, a span of -1.63e-05 where the true one
-		 * is +4.76e-02 -- NEGATIVE, so the support inverts and the run reaches a
-		 * wall-hugging annulus from two starting points a whole equilibrium
-		 * apart, in every printed digit. MEASUREMENTS.md M-165.
-		 *
-		 * So the branch below CALLS the constraint rather than restating it, and
-		 * meq::limiterPolygonMaximum() is the only implementation there is.
-		 */
-		/*
-		 * AND IT RETURNS THE TOTAL, WHICH UNDER [conductors] Model IS NOT WHAT
-		 * THE FIELD HOLDS.
-		 *
-		 * `field` is the solver's own potential, and with a subtracting
-		 * conductor model that is `psi_p`, the REMAINDER. Every consumer of
-		 * this function pairs the value with `psi_ax` -- `freezePlasmaEdge(
-		 * axis, boundary )` and `setNormalisation( axis, boundary )` -- and
-		 * `psi_ax` is a TOTAL, from `[source] PsiAxis` before the first solve
-		 * and from `psiAxis()` after it. Returning a remainder beside a total
-		 * makes the normalised flux a ratio of two different fields.
-		 *
-		 * MEASURED, ON machine-f-diiid UNDER Model = "filament": `psi_c` at the
-		 * X-point seed is -8.945e-02, so this returned 1.602e-01 where the
-		 * physical `psi_bnd` is 7.076e-02 -- a factor of 2.26, and a span
-		 * `psi_ax - psi_bnd` 41% short. The support the first sweep freezes is
-		 * then cut at a contour well inside the plasma: 517 elements against
-		 * the 1159 the answer carries, and Newton spends 114 iterations on it
-		 * against the 6, 3 and 2 of the sweeps that follow.
-		 * MEASUREMENTS.md M-160.
-		 *
-		 * IT IS ONLY EVER APPLIED TO A STATE, which is what makes adding a
-		 * constant right here and wrong in `rowDot()`. M-154a's
-		 * `limiterValue()`/`limiterTotal()` split is the same question answered
-		 * for the border, where the Jacobian differences this and the constant
-		 * must not survive; there are no directions here.
-		 *
-		 * AND IT COSTS THE SHIPPED MESHED PATH NOTHING: with no subtracting
-		 * model `conductorField` is null and every branch below is unchanged.
-		 */
-		auto edgeFluxOf = [ & ]( mfem::GridFunction const &field ) -> double
-		{
-			double value = 0.0;
-			meq::LimiterConfig const &l = config->getBoundary().limiter;
-			meq::XPointConfig const &x = config->getBoundary().xpoint;
-
-			// totalFluxAt() adds psi_c at the point, exactly; see it.
-			if ( x.given && totalFluxAt( field, xPointSeedR, xPointSeedZ, value ) )
-				return value;
-			if ( l.given && l.surfaceAttribute == 0
-			     && totalFluxAt( field, l.radius, l.z, value ) )
-				return value;
-			if ( l.surfaceAttribute > 0 )
-				// THE CURVE, AND IT IS THE CURVE AND NOT THE DISC -- see the
-				// note above for what the disc costs and what it measures.
-				// meq::limiterPolygonMaximum() is the ONE implementation of the
-				// constraint setLimiterSurface() imposes, so this estimate and
-				// the border it is an estimate of cannot drift apart.
-				return meq::limiterPolygonMaximum( field, l.surfaceAttribute,
-				                                   conductorField.get() );
-			return 0.0;
-		};
-
-		/**
-		 * `mu0 I_p` OF A STATE, BY QUADRATURE, AND WHY THE DRIVER OWNS IT.
-		 *
-		 * `GradShafranovSolver::plasmaCurrent()` answers only where
-		 * `setPlasmaCurrent()` made the current an unknown, and the Picard
-		 * pre-stage below deliberately has no borders at all -- that is the
-		 * whole of what makes its field solve an ordinary one. So the delivered
-		 * current has to be measured rather than read, and `int F/R` over the
-		 * domain IS `mu0 I_p`, which is the same identity the solver's own
-		 * constraint is assembled from.
-		 *
-		 * THE PLASMA SOURCE AND NOT THE SUM. `source` is a
-		 * meq::CoilAugmentedSource wherever the file carries [[coils]], and the
-		 * conductors current is not the plasma’s -- integrating it would
-		 * rescale the profiles to make the coils' contribution up.
-		 * `plasmaSource` is the handle kept for exactly this kind of question.
-		 */
-		auto plasmaCurrentOf = [ & ]( mfem::GridFunction const &field ) -> double
-		{
-			meq::Source const &f = plasmaSource ? *plasmaSource : *source;
-			mfem::FiniteElementSpace const &space = *field.FESpace();
-			mfem::Mesh &mesh = *space.GetMesh();
-
-			double total = 0.0;
-			mfem::Vector shape;
-			mfem::Array<int> dofs;
-			for ( int e = 0; e < mesh.GetNE(); ++e )
-			{
-				mfem::FiniteElement const &element = *space.GetFE( e );
-				// Two orders above the field, as the source integrator itself
-				// takes: F is a profile of psi and is not a polynomial in it.
-				mfem::IntegrationRule const &rule = mfem::IntRules.Get(
-					element.GetGeomType(), 2*element.GetOrder() + 4 );
-				mfem::ElementTransformation &map = *mesh.GetElementTransformation( e );
-				space.GetElementDofs( e, dofs );
-				shape.SetSize( element.GetDof() );
-
-				/*
-				 * ON THE SOLVER'S CUT RULE WHERE IT CERTIFIES THE ELEMENT CUT,
-				 * the plasma the residual integrates (EDGE-NEWTON-PLAN.md
-				 * section 5.1): the inside points read the source ungated, the
-				 * outside points what survives there. picardHome is the solver
-				 * whose space the field lives on.
-				 * TODO(CE-6): K3; the cut path is host-only until then.
-				 */
-				{
-					mfem::Vector elfun( dofs.Size() );
-					for ( int i = 0; i < dofs.Size(); ++i )
-						elfun( i ) = field( dofs[ i ] );
-					meq::CutQuadrature< mfem::real_t > cut;
-					if ( picardHome && picardHome->cutRuleAt( e, elfun, cut ) )
-					{
-						mfem::Vector const levelSet = picardHome->cutRuleField( e, elfun );
-						auto const *confined = dynamic_cast< meq::NormalisedSource const * >( &f );
-						mfem::IntegrationPoint at;
-						for ( auto const *side : { &cut.inside, &cut.outside } )
-							for ( auto const &p : *side )
-							{
-								at.Set2( p.x, p.y );
-								map.SetIntPoint( &at );
-								element.CalcShape( at, shape );
-								mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
-								mfem::Vector here( coordinates, mesh.Dimension() );
-								map.Transform( at, here );
-								double const radius = here( 0 );
-								if ( !( radius > 0.0 ) )
-									continue;
-								double const psi = shape*levelSet;
-								double const value
-									= side == &cut.outside
-									  ? ( confined ? confined->fOutsidePlasma( radius, here( 1 ) ) : f.f( radius, here( 1 ), psi ) )
-									  : ( confined && confined->admitsCutEdge()
-									      ? confined->fInsidePlasma( radius, here( 1 ), psi )
-									      : f.f( radius, here( 1 ), psi ) );
-								total += p.weight*map.Weight()*value/radius;
-							}
-						continue;
-					}
-				}
-
-				for ( int q = 0; q < rule.GetNPoints(); ++q )
-				{
-					mfem::IntegrationPoint const &point = rule.IntPoint( q );
-					map.SetIntPoint( &point );
-					element.CalcShape( point, shape );
-
-					double psi = 0.0;
-					for ( int i = 0; i < dofs.Size(); ++i )
-						psi += shape( i )*field( dofs[ i ] );
-
-					mfem::real_t coordinates[ 3 ] = { 0.0, 0.0, 0.0 };
-					mfem::Vector here( coordinates, mesh.Dimension() );
-					map.Transform( point, here );
-					double const radius = here( 0 );
-					if ( !( radius > 0.0 ) )
-						continue;          // the axis carries no area anyway
-					total += point.weight*map.Weight()
-					         *f.f( radius, here( 1 ), psi )/radius;
-				}
-			}
-			return total;
-		};
-
-		/**
-		 * psi AT THE MAGNETIC AXIS OF A STATE -- a zero of `q_h` OUTSIDE EVERY
-		 * CONDUCTOR, and the filter is the point.
-		 *
-		 * The largest nodal value will not do and the reason is measured: MEQ's
-		 * domain is a half-disc that CONTAINS the conductors, where the
-		 * reference codes' boxes stop short of them, so a coil carrying current
-		 * of the plasma's own sign has an O-point in the same field and can
-		 * WIN. On case A's cold guess it does -- 8.24e-02 inside P1L against
-		 * 6.02e-02 at the plasma -- and a normalisation taken from it puts the
-		 * first frozen support inside the conductor.
-		 *
-		 * This is the same filter GradShafranovSolver's own located-axis
-		 * constraint applies, and for the same reason: a plasma has no magnetic
-		 * axis inside a conductor.
-		 */
-		double axisR = 0.0;
-		double axisZ = 0.0;
-		auto axisFluxOf = [ & ]( meq::GradShafranovSolver const &from,
-		                         double span, double &out ) -> bool
-		{
-			meq::CriticalPointFinder const finder( from );
-			meq::CriticalPointType const wanted =
-				span >= 0.0 ? meq::CriticalPointType::Maximum
-				            : meq::CriticalPointType::Minimum;
-
-			bool found = false;
-			double best = 0.0;
-			for ( meq::CriticalPoint const &point : finder.sweep() )
-			{
-				if ( point.type != wanted )
-					continue;
-				if ( conductorGeometry
-				     && conductorGeometry->indexContaining( point.radius,
-				                                            point.z ) >= 0 )
-					continue;
-				double const score = span >= 0.0 ? point.psi : -point.psi;
-				if ( !found || score > best )
-				{
-					found = true;
-					best = score;
-					out = point.psi;
-					axisR = point.radius;
-					axisZ = point.z;
-				}
-			}
-			return found;
-		};
-
-		/**
-		 * psi AT THE ACTIVE NULL OF A STATE, and why a FIXED point will not do.
-		 *
-		 * `edgeFluxOf` reads `psi` at the seed the file named, which is exactly
-		 * right for a limiter -- the tile is where the drawings say -- and
-		 * exactly wrong inside a fixed-point iteration on a DIVERTED machine.
-		 * The seed is a target, so it sits somewhere inside the plasma rather
-		 * than on its boundary, and `psi` there RISES as the current
-		 * concentrates: the core `{ psi > psi_bnd }` then shrinks, which
-		 * concentrates the current further. Measured, that runaway takes case
-		 * A's pre-stage from `psi_ax 4.5e-02` to `4.6e-01` and an `I_p` of
-		 * 4.5e+06 against a target of 2.0e+05 in one sweep, and the sweep after
-		 * it finds no O-point at all.
-		 *
-		 * The separatrix is what bounds the closed surfaces, so the null has to
-		 * be FOUND on each iterate. It is the same search XP-3's border does
-		 * with a Newton row; here it is a sweep and a nearest-to-the-seed pick,
-		 * which is cheap and is all an initialiser needs.
-		 */
-		auto nullFluxOf = [ & ]( meq::GradShafranovSolver const &from,
-		                         double reach, double &out ) -> bool
-		{
-			if ( !config->getBoundary().xpoint.given )
-				return false;
-
-			meq::CriticalPointFinder const finder( from );
-			bool found = false;
-			double nearest = 0.0;
-			for ( meq::CriticalPoint const &point : finder.sweep() )
-			{
-				if ( point.type != meq::CriticalPointType::Saddle )
-					continue;
-				double const gap = std::hypot( point.radius - xPointSeedR,
-				                               point.z - xPointSeedZ );
-				if ( gap > reach )
-					continue;
-				if ( !found || gap < nearest )
-				{
-					found = true;
-					nearest = gap;
-					out = point.psi;
-				}
-			}
-			return found;
-		};
-
 		/// One solve, whichever kind this configuration asks for.
 		auto runSolve = [ & ]()
 		{
@@ -6830,7 +6382,38 @@ int meq::Run::Impl::solve()
 				// (solveChoosingBranch(), EDGE-NEWTON-PLAN.md section 9); every
 				// later cycle starts from the one before, warm. Anything else
 				// is solve().
-				solver->solveChoosingBranch();
+				//
+				// WITH THE X-POINT HELD NEAR ITS SEED while it does: uncapped,
+				// the branch stage walks the null to the machine's other one
+				// and converges there (diverted-tokamak-xpoint.toml: 1.26 m
+				// from the seed, psi_ax 1.58e-01 against 8.27e-02; M-440 in
+				// the library). The retry rung's cap, for the cold solve only;
+				// a warm cycle is not capped. THE CAP'S LENGTH CHOOSES THE
+				// BRANCH there (M-702): 0.08 m reaches B, 0.1 m A, 0.11 m and
+				// this 0.12 m stop at the cap and the retry reaches B.
+				meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
+				double const cap = cutRuleInForce() && solver->xPointIsAnUnknown() && exterior.given
+				                   ? xPointRelocationFraction*exterior.radius : 0.0;
+				double const capBefore = solver->xPointRelocationCap();
+				if ( cap > 0.0 )
+				{
+					solver->setXPointRelocationCap( cap );
+					std::printf( "MEQ: the cold solve holds the X-point within %.4g m of its seed "
+					             "( %.4f, %.4f ): %.2f of Gamma's radius\n",
+					             cap, xPointSeedR, xPointSeedZ, xPointRelocationFraction );
+				}
+				try
+				{
+					solver->solveChoosingBranch();
+				}
+				catch ( ... )
+				{
+					if ( cap > 0.0 )
+						solver->setXPointRelocationCap( capBefore );
+					throw;
+				}
+				if ( cap > 0.0 )
+					solver->setXPointRelocationCap( capBefore );
 				if ( solver->branchStageRan() )
 				{
 					std::printf( "MEQ: the branch chosen on the X-point element alone, on its own psi_h, in %d "
@@ -6847,269 +6430,13 @@ int meq::Run::Impl::solve()
 			answerLinearTail = solver->linearTail();
 		};
 
-		/// The support loop, or the single solve it degenerates to at zero
-		/// sweeps -- which is what every file without the key gets, bit for bit.
-		/**
-		 * PICARD ON THE NORMALISATION, OUTSIDE THE BORDER: find the basin, then
-		 * let the Newton have it.
-		 *
-		 * WHAT IT IS FOR. A free-boundary Grad-Shafranov problem has several
-		 * solutions and which one is reported is decided by where the iteration
-		 * starts. Measured on freegs4e's TestTokamak from a cold start, MEQ's
-		 * bordered Newton converges CLEANLY -- seven steps, then six, then four
-		 * -- to psi_ax = 1.41e-01 where the reference has 8.27e-02, at the same
-		 * I_p and with psi_bnd right to 3.4%. It is not a failure to converge;
-		 * it is the wrong root, and seeding [source] PsiAxis with the
-		 * reference's own converged value moves it by not one digit.
-		 *
-		 * AND THERE IS NO GLOBALISATION TO REACH FOR. solve() refuses every
-		 * Globalisation but None once psi_ax is an unknown -- the KINSOL paths
-		 * drive a residual of their own and the Picard ones build no Jacobian
-		 * to border -- so the bordered loop's Armijo backtracking is all there
-		 * is, and it is damping a step that is already leaving the branch.
-		 *
-		 * SO THE PICARD GOES OUTSIDE. With ( psi_ax, psi_bnd ) HELD FIXED a
-		 * normalised source is an ordinary meq::Source, and the field solve is
-		 * the unbordered problem MEQ has always been able to solve. Each sweep
-		 *
-		 *     freezes the normalisation at the current estimate,
-		 *     solves that unbordered problem,
-		 *     re-reads psi_ax at the located O-point and psi_bnd at the
-		 *         bounding point, and rescales the profiles to the target I_p,
-		 *
-		 * under-relaxed by [solver] PicardBlend. That is freegs4e's own
-		 * algorithm, and it converges globally where a Newton converges
-		 * locally -- which is why freegs4e reaches these equilibria from a bare
-		 * Gaussian with no coil field in it at all.
-		 *
-		 * IT IS AN INITIALISER. It is not asked to meet a tolerance and its
-		 * answer is not the run's; the state it reaches becomes the bordered
-		 * solve's initial guess and its psi_ax becomes that solve's starting
-		 * value. Globalisation::PicardThenNewton's own documentation draws the
-		 * same line for the unbordered problem: "Picard's job here is NOT to
-		 * solve the problem."
-		 */
-		auto runPicardPrestage = [ & ]()
-		{
-			bool const confinedSource = config->getSource().confinesToPlasma();
-
-			picardHome = makeSolver( *solveMesh, cycle == 0, false );
-			picardHome->prepare();
-			picardState =
-				std::make_unique<mfem::GridFunction>( picardHome->potential() );
-
-			double axis = psiAxisGuess;
-			double boundary = edgeFluxOf( *picardState );
-			double scale = profileScaleSeed.value_or( 1.0 );
-			// A q-driven run's PlasmaCurrent is its loop's pin and not a
-			// profile scale; see makeSolver().
-			double const target = toroidalDriven ? 0.0
-			                      : config->getSource().permeability()
-			                        *config->getSource().plasmaCurrent();
-
-			/*
-			 * THE AMPLITUDE BEFORE THE FIRST SOLVE, AND WITHOUT IT THE FIRST
-			 * SOLVE DOES NOT CONVERGE.
-			 *
-			 * The profile tables carry the reference's own SHAPE and not the
-			 * scale its control system found -- fgsref.py records
-			 * `Ip_logic_for_saved_profile: false` and an `Ip_logic_L` of
-			 * 3.45e+05 for case A -- so on the bordered path the scale is an
-			 * unknown and here it is nothing at all. Solving the unbordered
-			 * problem at scale 1 asks for an equilibrium carrying a current
-			 * five orders from the one wanted, and it diverges.
-			 *
-			 * One Picard update of the scale on the GUESS fixes it: `int F/R`
-			 * evaluated at the guess is not the delivered current of any
-			 * equilibrium, but it is the right order, which is all the first
-			 * solve needs.
-			 */
-			if ( target != 0.0 )
-			{
-				normalised->setNormalisation( axis, boundary );
-				normalised->setCurrentScale( scale );
-				if ( confinedSource )
-					normalised->freezePlasmaEdge( axis, boundary );
-				double const atGuess = plasmaCurrentOf( *picardState );
-				if ( std::isfinite( atGuess ) && atGuess != 0.0 )
-					scale *= target/atGuess;
-			}
-			double const blend = config->getSolver().picardBlend;
-
-			std::printf( "MEQ: %d Picard sweep%s on the normalisation before the "
-			             "bordered Newton, blend %.2f\n", picardSweeps,
-			             picardSweeps == 1 ? "" : "s", blend );
-			std::printf( "     %-6s %6s %14s %14s %14s %10s\n", "sweep", "its",
-			             "psi_ax", "psi_bnd", "I_p", "move" );
-			std::fflush( stdout );
-
-			for ( int sweep = 0; sweep < picardSweeps; ++sweep )
-			{
-				normalised->setNormalisation( axis, boundary );
-				normalised->setCurrentScale( scale );
-				if ( confinedSource )
-					normalised->freezePlasmaEdge( axis, boundary );
-
-				auto step = makeSolver( *solveMesh, cycle == 0, false );
-				// THE GLOBALISATION IS LEGAL HERE AND NOWHERE ELSE IN THIS RUN.
-				// solve() refuses anything but None once psi_ax is an unknown;
-				// with the normalisation frozen there is no such unknown, so
-				// Anderson-accelerated Picard into Newton is available -- which
-				// is the whole reason this stage is outside the border.
-				step->setGlobalisation(
-					meq::GradShafranovSolver::Globalisation::PicardThenNewton );
-
-				/*
-				 * A LOOSE TOLERANCE, BECAUSE THIS IS AN INITIALISER.
-				 *
-				 * The file's is 1e-10, which is right for the answer and wrong
-				 * for a stage whose only job is to choose a branch. Measured on
-				 * case A: the sweep drops from 8.985e-01 to 1.26e-01 in two
-				 * steps and then STALLS at about 1e-03, oscillating in the
-				 * fourth digit -- a limit cycle, not a divergence -- so at the
-				 * run's own tolerance every sweep "fails" while sitting on a
-				 * state that is a 0.1% solve of the problem it was posed.
-				 *
-				 * 1e-04 relative is three digits of the normalisation, which is
-				 * more than a topological question needs.
-				 */
-				step->setNewtonControl(
-					1.0e-4,
-					config->getSolver().newtonAbsoluteTolerance,
-					std::min( 60, config->getSolver().newtonMaxIterations ) );
-				if ( confinedSource )
-				{
-					step->setPlasmaSupportFrozen( false );
-					step->refreshPlasmaComponent( *picardState );
-					step->setPlasmaSupportFrozen( true );
-				}
-				step->setInitialGuess( *picardState );
-				bool stalled = false;
-				try
-				{
-					step->solve();
-				}
-				catch ( std::exception const &error )
-				{
-					// A SWEEP THAT DOES NOT CONVERGE IS NOT AN ERROR AND IS NOT
-					// THE END OF THE LOOP, for the reason
-					// Globalisation::PicardThenNewton's stage 1 is neither:
-					// this is a globalisation, and the state it has reached is
-					// very often already in the right basin. Take it and carry
-					// on -- the next sweep re-poses the problem anyway, and a
-					// normalisation read off a 1e-03 solve is a better estimate
-					// than the one it replaces.
-					stalled = true;
-					std::printf( "     %-6d %6s  %s\n", sweep, "-",
-					             error.what() );
-					// THE HISTORY, because "did not converge" on a stage whose
-					// whole job is robustness is the one place a reader needs
-					// to see whether it was wandering or diverging.
-					std::vector<double> const &history = step->newtonResiduals();
-					std::printf( "            residuals:" );
-					for ( std::size_t i = 0; i < history.size(); ++i )
-						if ( i < 4 || i + 4 >= history.size() )
-							std::printf( " %.3e", history[ i ] );
-						else if ( i == 4 )
-							std::printf( " ..." );
-					std::printf( "\n" );
-					std::fflush( stdout );
-				}
-
-				// AFTER THE CATCH AND NOT INSIDE THE TRY. A solve that threw
-				// still leaves its last iterate in the solver, which is the
-				// state this stage is after; what it does not leave is a
-				// converged one, and nothing here claims otherwise.
-				//
-				// AND THE FIELD IS UNDER-RELAXED WITH THE NORMALISATION, not
-				// instead of it. Blending ( psi_ax, psi_bnd ) while taking the
-				// field whole leaves the two inconsistent -- the source is
-				// evaluated at a normalisation the field it came from never
-				// had -- and measured, that is the runaway: I_p goes from
-				// 3.2e+05 to 4.4e+06 in one sweep. freegs4e blends psi itself,
-				// which is what this is.
-				{
-					mfem::GridFunction const &latest = step->potential();
-					*picardState *= ( 1.0 - blend );
-					picardState->Add( blend, latest );
-				}
-				if ( stalled && !std::isfinite( picardState->Normlinf() ) )
-				{
-					std::printf( "            the iterate is not finite; "
-					             "stopping\n" );
-					break;
-				}
-
-				double freshAxis = axis;
-				if ( !axisFluxOf( *step, axis - boundary, freshAxis ) )
-				{
-					std::printf( "     %-6d %6d  no O-point outside the "
-					             "conductors; stopping\n", sweep,
-					             step->newtonIterations() );
-					break;
-				}
-				// THE NULL IF THERE IS ONE WITHIN REACH, else the seed. `reach`
-				// is the plasma's own scale -- the seed to the axis -- which is
-				// generous enough to follow a null that moves and tight enough
-				// not to adopt one of the coils'.
-				double freshBoundary = edgeFluxOf( *picardState );
-				if ( config->getBoundary().xpoint.given )
-				{
-					double atNull = freshBoundary;
-					double const reach = std::max(
-						0.5*std::hypot( xPointSeedR - axisR,
-						                xPointSeedZ - axisZ ), 0.1 );
-					if ( nullFluxOf( *step, reach, atNull ) )
-						freshBoundary = atNull;
-				}
-
-				// THE AMPLITUDE, freegs4e's Ip_logic by another name. Without
-				// it the tables deliver whatever current their own amplitude
-				// gives, which for these cases is out by the very factor the
-				// bordered solve exists to find.
-				double delivered = 0.0;
-				if ( target != 0.0 )
-				{
-					delivered = plasmaCurrentOf( *picardState );
-					// UNDER-RELAXED TOO, and by the same factor: a scale that
-					// jumped while the normalisation crept would be the same
-					// inconsistency from the other side.
-					if ( std::isfinite( delivered ) && delivered != 0.0
-					     && target/delivered > 0.0 )
-						scale *= std::pow( target/delivered, blend );
-				}
-
-				double const move =
-					( std::fabs( freshAxis - axis )
-					  + std::fabs( freshBoundary - boundary ) )
-					/std::max( std::fabs( axis - boundary ), 1.0e-300 );
-				axis += blend*( freshAxis - axis );
-				boundary += blend*( freshBoundary - boundary );
-
-				std::printf( "     %-6d %6d %14.6e %14.6e %14.6e %10.3e%s\n",
-				             sweep, step->newtonIterations(), axis, boundary,
-				             delivered/config->getSource().permeability(),
-				             move, stalled ? "  (stalled)" : "" );
-				std::fflush( stdout );
-			}
-
-			// THE ESTIMATE THE BORDERED SOLVE STARTS FROM. psi_ax is an initial
-			// value there, so this is the one number the pre-stage exists to
-			// produce; the state it reached is the other. AND THE SCALE, AS A
-			// SEED: the field it hands on was solved at this scale, and a fresh
-			// bordered solver started at one is a solve of the tables' own
-			// amplitude from that field. See profileScaleSeed.
-			psiAxisGuess = axis;
-			if ( target != 0.0 )
-				profileScaleSeed = scale;
-		};
-
 		/*
 		 * THE BORDERED PATH'S RETRY RUNG, BUILT ONE WAY FOR BOTH ITS TRIGGERS.
 		 *
 		 * REBUILT, for the reason the unbordered rung below rebuilds: a caught
 		 * mfem::ErrorException leaves a solver unusable. STARTED FROM WHERE THE
-		 * FIRST ATTEMPT STARTED; see firstFreezeTaken. And with the X-point held
+		 * FIRST ATTEMPT STARTED: makeSolver() from the run's own guess, the
+		 * support live, as the first attempt's was. And with the X-point held
 		 * near its seed: BS-5, MEASUREMENTS.md M-248, a trial that carries the
 		 * null further than a twentieth of Gamma's radius from where the file put
 		 * it is halved. HERE AND NOWHERE ELSE, because it is a branch control: on
@@ -7127,8 +6454,6 @@ int meq::Run::Impl::solve()
 			solver->setStallLimit( 0 );
 			answerCrawl = 0;
 			answerLinearTail = meq::LinearTail{};
-			if ( firstFreezeTaken )
-				normalised->freezePlasmaEdge( firstFreezeAxis, firstFreezeBoundary );
 
 			meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
 			double const cap = solver->xPointIsAnUnknown() && exterior.given
@@ -7146,164 +6471,6 @@ int meq::Run::Impl::solve()
 			if ( cap > 0.0 )
 				std::printf( "     the cap rejected %ld line-search trials\n",
 				             solver->xPointCapRejections() );
-		};
-
-		/*
-		 * THE SUPPORT LOOP, AND THE RETRY RUNG IS ITS FIRST SWEEP WHEN `retry`.
-		 *
-		 * A retry that solves once and stops reports the support it froze from
-		 * the COLD guess: the edge at the guess's psi_ax and psi_bnd, never
-		 * re-decided at the answer. Every target row is met on that answer and
-		 * it is a different equilibrium -- 8.2e-03 to 8.5e-03 in the free
-		 * currents from the settled one, at every rung of F shaped, and
-		 * self-consistent across them, so refining does not show it. A retry
-		 * is a different ITERATION and the same problem only if it is swept
-		 * like the first attempt.
-		 */
-		auto runSolveWithSupportLoop = [ & ]( bool retry )
-		{
-			if ( supportSweeps < 1 )
-			{
-				if ( retry )
-					runRetryRung();
-				else
-					runSolve();
-				return;
-			}
-
-			/*
-			 * THE FIRST SWEEP'S STATE IS THE INITIAL GUESS, and prepare() is how
-			 * it is read. setInitialGuess() only records the guess; what puts it
-			 * into potential() is the projection prepare() does, and solve()
-			 * would do it a moment later anyway. So this costs one assembly per
-			 * cycle and is the only route that works for every guess route --
-			 * including the ramp and the bump, which arrive as Coefficients and
-			 * have no field to read.
-			 */
-			if ( !retry )
-			{
-				double const prepareStart = elapsedSince( started );
-				double const prepareStartCpu = cpuNow();
-				solver->prepare();
-				driverPrepareSeconds += elapsedSince( started ) - prepareStart;
-				driverPrepareCpuSeconds += cpuNow() - prepareStartCpu;
-			}
-
-			// PER CYCLE, not per run: a refined mesh re-decides its own support
-			// from the carried field, and the summary reports the last cycle's
-			// loop rather than the sum of every cycle's.
-			sweepsRun = 0;
-			supportSettled = false;
-
-			// A COPY, because this is handed back to setInitialGuess() and
-			// prepare() overwrites potential() from it. Aliasing the two would
-			// project a field onto itself while reading it. On a retry it is
-			// taken after the rung's own solve, from the rebuilt solver: a copy
-			// carries its space by pointer, and the failed solver's is gone.
-			if ( !retry )
-				sweepState = std::make_unique<mfem::GridFunction>(
-					solver->potential() );
-			double axis = psiAxisGuess;
-			double boundary = retry ? 0.0 : edgeFluxOf( *sweepState );
-
-			std::printf( "MEQ: the plasma support is frozen within each solve and "
-			             "re-decided between them, at most %d sweeps%s\n",
-			             supportSweeps,
-			             retry ? ", the retry rung's solve the first" : "" );
-			std::printf( "     %-6s %6s %14s %14s %14s %s\n", "sweep", "its",
-			             "psi_ax", "psi_bnd", "X-point", "support" );
-
-			for ( int sweep = 0; sweep < supportSweeps; ++sweep )
-			{
-				// THE RETRY'S FIRST SWEEP IS THE RUNG, AS IT WAS MEASURED: a
-				// rebuilt solver from the first attempt's freeze (M-247, M-248).
-				// Its `before` is never read, since the first sweep cannot settle.
-				int before = 0;
-				if ( retry && sweep == 0 )
-				{
-					runRetryRung();
-					sweepState = std::make_unique<mfem::GridFunction>(
-						solver->potential() );
-				}
-				else
-				{
-					double const overheadStart = elapsedSince( started );
-					double const overheadStartCpu = cpuNow();
-					before = solver->plasmaComponentElements();
-					sweepOverheadSeconds += elapsedSince( started ) - overheadStart;
-					sweepOverheadCpuSeconds += cpuNow() - overheadStartCpu;
-
-					double const supportStart = elapsedSince( started );
-					double const supportStartCpu = cpuNow();
-					normalised->freezePlasmaEdge( axis, boundary );
-					if ( sweep == 0 )
-					{
-						firstFreezeTaken = true;
-						firstFreezeAxis = axis;
-						firstFreezeBoundary = boundary;
-					}
-					// The PUBLIC refresh, which setPlasmaSupportFrozen()
-					// deliberately does not suppress: this is the outer loop
-					// moving the support, and it is the only thing that may.
-					solver->setPlasmaSupportFrozen( false );
-					solver->refreshPlasmaComponent( *sweepState );
-					solver->setPlasmaSupportFrozen( true );
-
-					if ( sweep > 0 )
-						solver->setInitialGuess( *sweepState );
-					supportSeconds += elapsedSince( started ) - supportStart;
-					supportCpuSeconds += cpuNow() - supportStartCpu;
-
-					runSolve();
-				}
-				++sweepsRun;
-
-				double const tailStart = elapsedSince( started );
-				double const tailStartCpu = cpuNow();
-
-				int const after = solver->plasmaComponentElements();
-				std::printf( "     %-6d %6d %14.6e %14.6e", sweep,
-				             solver->newtonIterations(), solver->psiAxis(),
-				             solver->psiBoundary() );
-				if ( solver->xPointIsAnUnknown() )
-					std::printf( "  (%6.3f,%7.3f)", solver->xPointR(),
-					             solver->xPointZ() );
-				else
-					std::printf( " %14s", "-" );
-				std::printf( "  %d/%d\n", after, solver->plasmaCandidateElements() );
-				std::fflush( stdout );
-
-				*sweepState = solver->potential();
-				axis = solver->psiAxis();
-				boundary = solver->psiBoundary();
-
-				sweepOverheadSeconds += elapsedSince( started ) - tailStart;
-				sweepOverheadCpuSeconds += cpuNow() - tailStartCpu;
-
-				// THE SUPPORT REPEATING IS THE FIXED POINT. The count alone
-				// would miss a swap of one element for another, so the mask is
-				// what the solver compares -- see refreshPlasmaComponent().
-				if ( sweep > 0 && after == before )
-				{
-					supportSettled = true;
-					break;
-				}
-			}
-
-			/*
-			 * AND THE FREEZE IS LEFT IN FORCE, DELIBERATELY.
-			 *
-			 * The answer is the solution of the problem the LAST sweep posed --
-			 * that support, that threshold -- and everything downstream reads
-			 * the source: the post-processing, the estimator, the flux surfaces
-			 * and the axis check. Thawing here would evaluate F on a support the
-			 * residual was never driven to zero on, which on a settled loop is
-			 * the same support to round-off and on an unsettled one is a
-			 * different problem wearing the answer's numbers.
-			 *
-			 * So the fixed-point question is answered by the loop and reported,
-			 * rather than smoothed over by a last refresh nobody solved with.
-			 */
 		};
 
 		/*
@@ -7330,22 +6497,9 @@ int meq::Run::Impl::solve()
 
 		try
 		{
-			// THE BASIN FIRST, WHEN ASKED FOR, AND THE SOLVER IS REBUILT AFTER
-			// IT. psi_ax is bound into the bordered solver at construction --
-			// setSource( NormalisedSource &, double ) takes it -- so a
-			// pre-stage that moved it has to be followed by a fresh one.
-			if ( picardSweeps > 0 && normalised )
-			{
-				runPicardPrestage();
-				solver = makeSolver( *solveMesh, cycle == 0 );
-				if ( picardState )
-					solver->setInitialGuess( *picardState );
-			}
-
-			firstFreezeTaken = false;
 			answerCrawl = 0;
 			answerLinearTail = meq::LinearTail{};
-			runSolveWithSupportLoop( false );
+			runSolve();
 
 			/*
 			 * A DIVERTED RUN THAT CONVERGES WITH NO MAGNETIC AXIS HAS FAILED,
@@ -7396,25 +6550,16 @@ int meq::Run::Impl::solve()
 						"     psi_h -- an annulus, not a plasma with an axis. Retrying on\n"
 						"     the bordered Picard-then-Newton rung; the first answer stands\n"
 						"     if the retry does not find one.\n" );
-					// THE FIRST ANSWER'S SUPPORT LOOP TOO, declared before the
-					// solver that borrows its state so that it outlives it: the
-					// retry runs a loop of its own and the summary reports one.
-					std::unique_ptr<mfem::GridFunction> firstState = std::move( sweepState );
-					int const keptSweeps = sweepsRun;
-					bool const keptSettled = supportSettled;
 					std::unique_ptr<meq::GradShafranovSolver> first = std::move( solver );
 					double const keptAxis = normalised->normalisation();
 					double const keptBoundary = normalised->boundaryNormalisation();
 					double const keptScale = normalised->currentScale();
-					bool const keptFrozen = normalised->plasmaEdgeIsFrozen();
-					double const keptFrozenAxis = normalised->supportAxis();
-					double const keptFrozenBoundary = normalised->supportBoundary();
 
 					bool adopted = false;
 					bool retryConverged = false;
 					try
 					{
-						runSolveWithSupportLoop( true );
+						runRetryRung();
 						retryConverged = true;
 						std::optional<meq::AxisAgreement> const again
 							= checkSolvedAxis( *solver );
@@ -7433,9 +6578,6 @@ int meq::Run::Impl::solve()
 					else
 					{
 						solver = std::move( first );
-						sweepState = std::move( firstState );
-						sweepsRun = keptSweeps;
-						supportSettled = keptSettled;
 						// THE COIL SET IS SHARED STATE TOO: the retry wrote its
 						// own currents into it, and the first answer was solved
 						// with the first solver's.
@@ -7444,10 +6586,6 @@ int meq::Run::Impl::solve()
 							                         solver->freeCircuitCurrents() );
 						normalised->setNormalisation( keptAxis, keptBoundary );
 						normalised->setCurrentScale( keptScale );
-						if ( keptFrozen )
-							normalised->freezePlasmaEdge( keptFrozenAxis, keptFrozenBoundary );
-						else
-							normalised->thawPlasmaEdge();
 						std::fprintf( stderr, "MEQ: %sthe first answer stands.\n",
 						              retryConverged ? "the retry found no axis either; " : "" );
 					}
@@ -7656,7 +6794,7 @@ int meq::Run::Impl::solve()
 
 				try
 				{
-					runSolveWithSupportLoop( true );
+					runRetryRung();
 					globalised = true;
 					rung = "bordered-picard-then-newton";
 				}
@@ -8145,12 +7283,8 @@ int meq::Run::Impl::solve()
 			             "abs( z ) <= %g, live within Newton\n",
 			             config->getSource().axialEdge );
 		else if ( config->getSource().confinesToPlasma() )
-			std::printf( "MEQ: the plasma support %s: F = 0 wherever the "
-			             "normalised flux is non-positive\n",
-			             supportSweeps > 0
-			                 ? "is FIXED within each solve and re-decided "
-			                   "between them"
-			                 : "MOVES" );
+			std::printf( "MEQ: the plasma support MOVES: F = 0 wherever the "
+			             "normalised flux is non-positive\n" );
 
 		Cycle const &last = history.back();
 		/*
@@ -8493,14 +7627,6 @@ int meq::Run::Impl::solve()
 			             solver->decisionReleases() == 1 ? "" : "s",
 			             branchSteps > 0 ? ( "; the branch stage took " + std::to_string( branchSteps )
 			                                 + " Newton steps" ).c_str() : "" );
-			if ( sweepsRun > 0 )
-				std::printf( "     the plasma support took %d sweep%s and %s\n",
-				             sweepsRun, sweepsRun == 1 ? "" : "s",
-				             supportSettled
-				                 ? "settled"
-				                 : "DID NOT SETTLE -- raise [solver] "
-				                   "PlasmaSupportSweeps, and see whether it is "
-				                   "alternating rather than converging" );
 		}
 		// Every bordered run, fixed boundary too, and outside the block above.
 		if ( answerCrawl >= crawlWarning )
@@ -12438,13 +11564,6 @@ int meq::Run::Impl::write()
 			                  solver->xPointWasLocated() ? 1 : 0 );
 			writer.attribute( "psi_boundary", solver->psiBoundary() );
 		}
-		if ( sweepsRun > 0 )
-		{
-			// The support's outer loop, so that an equilibrium written from an
-			// UNSETTLED loop cannot be mistaken for a converged one.
-			writer.attribute( "plasma_support_sweeps", sweepsRun );
-			writer.attribute( "plasma_support_settled", supportSettled ? 1 : 0 );
-		}
 		if ( normalised )
 		{
 			writer.attribute( "newton_longest_crawl", answerCrawl );
@@ -13315,18 +12434,8 @@ int meq::Run::Impl::write()
 			leg( "    cut tables", b.cutTablesSeconds, b.cutTablesCpuSeconds, b.cutTableBuilds );
 			leg( "    EnableHybridization", b.hybridizationSeconds, b.hybridizationCpuSeconds, b.hybridizations );
 		}
-		leg( "  of which support move", supportSeconds, supportCpuSeconds,
-		     p.solves );
 		// The axis diagnostics, which root the mesh and are the driver's own.
 		leg( "  of which axis checks", checkSeconds, checkCpuSeconds, 1 );
-		// AND THE TWO THAT NAME WHAT THE THREE ABOVE LEFT OVER. The driver's
-		// own prepare() is a full FormLinearSystem() once per adaptive cycle;
-		// the sweep overhead is the support loop's body less the support move
-		// and less the solve. Both are instruments: see their declarations.
-		leg( "  of which driver prepare", driverPrepareSeconds,
-		     driverPrepareCpuSeconds, 1 );
-		leg( "  of which sweep overhead", sweepOverheadSeconds,
-		     sweepOverheadCpuSeconds, sweepsRun );
 		// THE TWO REGIME PREDICATES, printed beside the legs they explain.
 		// Both are silent when false: the answer does not change and only the
 		// gradient leg grows. See fluxMassIsPrefactored().

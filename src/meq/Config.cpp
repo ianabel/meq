@@ -2779,6 +2779,19 @@ namespace meq
 					"delivered flux integrates g( 0 ) != 0 up to an edge that moves, so it is not "
 					"differentiable in the state. Pin R0B0 or PlasmaCurrent instead" );
 
+			// A FOLLOWING TAU BESIDE THE CUT RULE AND THE X-POINT BORDER IS NOT
+			// BUILT: its face term reads each element by its own level set, and
+			// the cut rule reads the X-point's patch by its dividing line
+			// (GradShafranovSolver::setTauFollowsReaction()). Without the key
+			// the run takes a fixed tau there.
+			if ( boundaryOptions.xpoint.given && discretisationOptions.cutRule
+			     && discretisationOptions.tauFollowsReaction > 0.0 )
+				boundary.fail( "xpoint", "beside the exact cut rule ([discretisation] CutRule) takes a fixed tau, "
+				               "and the file sets [discretisation] TauFollowsReaction: the following tau's face "
+				               "term reads each element by its own level set, and the cut rule reads the "
+				               "X-point's patch by its dividing line, which that term does not "
+				               "(EDGE-NEWTON-PLAN.md section 1.6). Remove TauFollowsReaction, or set CutRule = false" );
+
 			// [boundary.exterior] -- the exact exterior DtN, FB-5, and what
 			// makes a run FREE boundary.
 			{
@@ -2929,10 +2942,17 @@ namespace meq
 				solverOptions.compensatedAssembly = solver.getBooleanOr( "CompensatedAssembly", false );
 			refuseIterativeSolverKeys( solver );
 
-			// PlasmaSupportSweeps -- the support's own outer loop. See
-			// SolverConfig for what it buys and M-82 for what its absence
-			// costs on a diverted machine.
-			solverOptions.plasmaSupportSweeps = solver.getIntegerOr( "PlasmaSupportSweeps", solverOptions.plasmaSupportSweeps );
+			/*
+			 * THE REMOVED KEYS, REFUSED BY NAME (EDGE-NEWTON-PLAN.md section 9):
+			 * a file that still sets one asked for a stage the driver no longer
+			 * has, and reading it silently would answer a different question.
+			 */
+			if ( solver.has( "PlasmaSupportSweeps" ) )
+				solver.fail( "PlasmaSupportSweeps", "is removed: the plasma support is no longer frozen within a solve and re-decided between sweeps. The bordered Newton carries the moving edge's derivative on the exact cut rule ([discretisation] CutRule, the default beside a confined normalised source) and re-decides the support at every residual, one loop to convergence, holding a decision that cycles (EDGE-NEWTON-PLAN.md, CE-5). Remove the key" );
+			if ( solver.has( "PicardSweeps" ) )
+				solver.fail( "PicardSweeps", "is removed: the Picard pre-stage on the normalisation is gone, and the bordered Newton starts from the initial guess. A diverted run on the cut rule chooses its branch on the X-point element alone before the configured patch (EDGE-NEWTON-PLAN.md, CE-5); a different linearisation per step is meq::LinearisationPolicy's, in the library. Remove the key" );
+			if ( solver.has( "PicardBlend" ) )
+				solver.fail( "PicardBlend", "under-relaxed the removed Picard pre-stage ([solver] PicardSweeps), which the driver no longer has (EDGE-NEWTON-PLAN.md, CE-5). Remove the key" );
 
 			/*
 			 * `XPointMeritWeight` -- HOW HEAVILY XP-3's TWO ROWS COUNT IN THE
@@ -3013,66 +3033,6 @@ namespace meq
 
 			if ( solver.has( "XPointMeritWeight" ) && !boundaryOptions.xpoint.given )
 				solver.fail( "XPointMeritWeight", "weights the X-point rows of the bordered Newton, and this file has no [boundary.xpoint] for them to weight" );
-			if ( solverOptions.plasmaSupportSweeps < 0 )
-				solver.fail( "PlasmaSupportSweeps", "cannot be negative; 0 leaves the support moving inside Newton, which is what a run without this key does" );
-
-			// INERT WITHOUT A CONFINED SOURCE, and refused rather than ignored.
-			// The freeze fixes the threshold insidePlasma() tests against and
-			// the component the fill reaches -- and NormalisedSource::
-			// freezePlasmaEdge is documented inert unless setPlasmaSupport() is
-			// on, so on an unconfined source this key buys a loop that re-solves
-			// the identical problem until the iteration cap.
-			if ( solverOptions.plasmaSupportSweeps > 0 && !sourceOptions.confinesToPlasma() )
-				solver.fail( "PlasmaSupportSweeps", "freezes the plasma SUPPORT between solves, and there is no support to freeze unless the source is confined to one: set [source] ConfineToPlasma = true or remove this key" );
-
-			/*
-			 * AND NOT UNDER THE BOX, WHICH HAS NO DISCRETE STATE TO SETTLE.
-			 *
-			 * The loop freezes an ELEMENT-GRANULAR moving support -- XP-1's
-			 * connectivity component -- and judges a sweep settled by that
-			 * component repeating. The box switches the fill off by a stated
-			 * branch, so the component is identically empty and the loop would
-			 * "settle" at its second sweep whatever the labels did; and the
-			 * labels themselves are doubles, which never repeat exactly, so
-			 * judging by them would need a tolerance -- a new solver knob. The
-			 * box needs neither: F vanishes at both labels, so a live edge
-			 * leaves the Jacobian nothing to miss, and MR-4b converged that way.
-			 */
-			if ( solverOptions.plasmaSupportSweeps > 0 && sourceOptions.supportIsBox() )
-				solver.fail( "PlasmaSupportSweeps", "freezes and re-decides the connectivity fill's element support, and [source] SupportShape = \"box\" has none -- the box is pointwise and its edge stays live within Newton. Remove this key" );
-
-			// PicardSweeps -- the basin, before the border. See SolverConfig.
-			solverOptions.picardSweeps = solver.getIntegerOr( "PicardSweeps", solverOptions.picardSweeps );
-			solverOptions.picardBlend = solver.getFloatOr( "PicardBlend", solverOptions.picardBlend );
-
-			if ( solverOptions.picardSweeps < 0 )
-				solver.fail( "PicardSweeps", "cannot be negative; 0 drives the bordered Newton from the initial guess, which is what a run without this key does" );
-			if ( !( solverOptions.picardBlend > 0.0 && solverOptions.picardBlend <= 1.0 ) )
-				solver.fail( "PicardBlend", "must lie in ( 0, 1 ]: 1 is the plain fixed point and anything below it under-relaxes. Zero would take none of each sweep's answer, which is not an iteration" );
-
-			// NOTHING TO ITERATE WITHOUT A NORMALISATION, and refused rather
-			// than ignored. The whole of what these sweeps do is hold
-			// ( psi_ax, psi_bnd ) fixed so the source becomes an ordinary
-			// meq::Source, and on an unnormalised source it already is one --
-			// so the loop would re-solve the identical problem N times.
-			if ( solverOptions.picardSweeps > 0 && !sourceOptions.isNormalised() )
-				solver.fail( "PicardSweeps", "iterates the NORMALISATION, and an unnormalised source has none: set [source] Normalised = true or remove this key" );
-
-			/*
-			 * NOT BESIDE A PRESCRIBED AXIS, WHICH IS MEASURED RATHER THAN
-			 * ARGUED. Each sweep solves the unbordered problem at frozen labels
-			 * under Picard-then-Newton, and on both configurations tried with
-			 * [source.axis] that solve does not do its job: on the shipped mirror
-			 * every sweep's solve diverges -- a non-finite first Newton residual
-			 * of 5e+47 -- while the bordered Newton needs no initialiser there,
-			 * converging from the cold start in four steps; on
-			 * examples/limited-tokamak.toml with its axis pinned the run ends at
-			 * exit 2. An initialiser that cannot be shown to help a constraint
-			 * is refused beside it until a case measures one.
-			 */
-			if ( solverOptions.picardSweeps > 0 && sourceOptions.axisPoint.given )
-				solver.fail( "PicardSweeps", "is not measured to work with the inner label at a point, [boundary.electrode] or [source.axis]: on a mirror every sweep's frozen-label solve diverges, and on a tokamak with its axis pinned the run fails. The bordered Newton reads the label at the point from the first step; remove this key" );
-
 			// AssemblyMode and TraceSolver. Both are performance keys and
 			// neither may change the answer, which is why they can be exposed at
 			// all: the two assembly modes are bit-identical and the three trace

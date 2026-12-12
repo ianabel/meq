@@ -2704,23 +2704,6 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 }
 
 /*
- * A MIRROR WITH PicardSweeps IS REFUSED BEFORE ANYTHING IS SOLVED. Each sweep
- * solves the unbordered problem at frozen labels under Picard-then-Newton, and
- * on this file every one of them diverges -- a non-finite first residual --
- * while the bordered Newton needs no initialiser; so Config refuses the pair,
- * and this asserts the binary carries that through as exit 1 naming the key.
- */
-BOOST_AUTO_TEST_CASE( aMirrorWithPicardSweepsIsRefusedAtParse )
-{
-	std::string const config = configureMirror( "mirror-driver-picard", "PicardSweeps = 2\n" );
-	std::string const log = std::string( driverScratch ) + "/mirror-driver-picard.log";
-	int const status = runLogged( std::string( MEQ_DRIVER_PATH ) + " " + config, log );
-	std::string const text = readText( log );
-	BOOST_TEST( status == 1, "exit " << status << ":\n" << text );
-	BOOST_TEST( says( text, "solver.PicardSweeps" ), text );
-}
-
-/*
  * THE SHIPPED MIRROR IN THE MIDPLANE GAUGE, THROUGH THE DRIVER: its fixed-radius
  * tables read as midplane densities, which is another plasma and one the box's
  * precondition does not suit. ReferenceRadius out, Gauge = "midplane" in.
