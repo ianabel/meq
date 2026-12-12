@@ -393,7 +393,7 @@ are read at.
        the table as it is. Where the reaction is weak :math:`\tau` is
        :math:`\tau_b` exactly. It changes the discretisation where it binds,
        so the answer at a fixed mesh.
-       Beside ``CutRule = true``, the default beside a box support, each
+       Beside ``CutRule = true``, the default wherever the plasma has an edge, each
        face point reads :math:`c` as the cut rule classifies that point, so
        :math:`c` is zero on the part of a cut element outside the plasma, at
        both of a box's labels and at its throat. A :math:`q`-driven run
@@ -412,7 +412,9 @@ are read at.
        with an element past the fold criterion is refused with exit 2, and
        this key is the remedy.
    * - ``CutRule``
-     - ``true`` beside a box support; ``false`` otherwise
+     - ``true`` wherever the plasma has an edge: beside a box support, and
+       beside a normalised source confined to the plasma; ``false``
+       otherwise
      - Whether the plasma's edge is integrated **exactly**, on each element
        the edge cuts, or on the element's fixed quadrature rule with the
        source switched off point by point. A discretisation choice: the two
@@ -420,7 +422,11 @@ are read at.
        together, the exact rule at the edge's own rate where the source jumps
        there. Beside ``[source] SupportShape = "box"`` it defaults to
        ``true``, both of the box's labels edges; beside a one-sided support
-       ``true`` is refused, for now. Under ``--device`` the exact rule runs
+       confined to the plasma (``ConfineToPlasma = true``, ``Normalised =
+       true``) it defaults to ``true``, the plasma's edge at
+       :math:`\psi_b`. Where there is no edge to cut ``true`` is refused.
+       Beside ``[boundary.xpoint]`` the cut rule takes a fixed :math:`\tau`
+       (``TauFollowsReaction`` is refused there). Under ``--device`` the exact rule runs
        on the device for an ``"mhd"`` source; ``true`` is **refused** there
        for a rotating source, which has no device form, and beside
        ``SafetyFactorFile``: run those on a device with ``CutRule = false``.
@@ -689,8 +695,8 @@ under a Solov'ev source is an unknown key, not an ignored one.
        the mesh's element adjacency: a level of :math:`\psi` can cut the domain
        into several pieces, and the ones that do not contain the axis are
        pockets rather than plasma. **Refused unless** ``Normalised = true``,
-       since the test is on :math:`\Psi`. See the warning below before setting
-       it.
+       since the test is on :math:`\Psi`. See the note below on profiles
+       that do not vanish at the edge.
    * - ``ExcludeAttributes``
      - ``[]``
      - Mesh **element attributes** that can never be plasma, whatever the flux
@@ -746,16 +752,18 @@ under a Solov'ev source is an unknown key, not an ignored one.
    lives in**, not against the working directory of the run; see
    :ref:`configuration-paths`.
 
-.. warning::
+.. note::
 
-   ``ConfineToPlasma = true`` **requires a profile that vanishes at the plasma
-   edge**, :math:`p'(0) = 0`, and nothing can check that for you — the profile
-   is a table.
-
-   With :math:`p'(0) \ne 0` the source *jumps* across the plasma boundary, so
-   the assembled residual is discontinuous in the unknowns and there is no
-   Jacobian to iterate with. Measured, it does not converge at any degree, on
-   any mesh, from the exact solution, or under ``PicardThenNewton``.
+   **A profile that does not vanish at the plasma edge**, :math:`p'(0) \ne 0`,
+   makes the source *jump* across the plasma boundary. On the exact cut rule,
+   the default beside ``ConfineToPlasma = true``
+   (``[discretisation] CutRule``), the Jacobian carries the moving edge's
+   derivative and such a source converges quadratically. On the fixed rule
+   (``CutRule = false``) the assembled residual is discontinuous in the
+   unknowns and there is no Jacobian to iterate with: measured, it does not
+   converge at any degree, on any mesh, from the exact solution, or under
+   ``PicardThenNewton``, so there the profile must vanish at the edge, and
+   nothing can check that for you — the profile is a table.
 
    Note also that :math:`\psi_{\mathrm{bnd}}` is zero unless a limiter is
    given.  With ``[boundary.limiter]`` present it is an unknown of the same
@@ -934,11 +942,8 @@ which stays required. **A sub-table, so every key written after its header
 belongs to it** until the next header; a ``[source]`` key written there by
 mistake is refused by name.
 
-Refused without ``Normalised = true``; refused at the same point as
-``[boundary.limiter] R, Z``, where the span would be zero; and refused beside
-``[solver] PicardSweeps``, whose frozen-label sweeps are measured not to work
-with it — on a mirror every sweep's solve diverges, and on a tokamak with its
-axis pinned the run fails.
+Refused without ``Normalised = true``, and refused at the same point as
+``[boundary.limiter] R, Z``, where the span would be zero.
 
 .. _configuration-mirror-support:
 
@@ -1138,10 +1143,7 @@ relying on them.
 poses a problem not measured on a mirror: ``ExcludeAttributes`` (it acts
 through the connectivity fill, which the box switches off), ``PlasmaCurrent``,
 ``SafetyFactorFile``, ``[boundary.limiter] SurfaceAttribute``,
-``[boundary.xpoint]``, ``[solver] PlasmaSupportSweeps`` (the loop judges a
-sweep settled by the fill's component, which the box does not have — its edge
-stays live within Newton, which is right because :math:`F` vanishes at both
-labels), ``[solver] UpDownSymmetry``, ``TopologyRetry`` and
+``[boundary.xpoint]``, ``[solver] UpDownSymmetry``, ``TopologyRetry`` and
 ``BorderRegularisation`` (applied only with an X-point), ``[inverse]`` and
 ``[output]``'s ``FluxSurfaceCount``, ``FluxAngleCount``, ``FluxInnerCut`` and
 ``FluxOuterCut`` (a mirror has no closed surfaces about an axis: its
@@ -1430,11 +1432,6 @@ since that is an ellipse.
      - Both tolerances are a request. Where the build's precision cannot reach
        it — a single-precision build asked for ``1e-12`` — Newton stops at the
        residual's own round-off floor instead of failing.
-   * - ``PlasmaSupportSweeps``
-     - ``0``
-     - Freeze the plasma support within each solve and re-decide it between
-       them, at most this many times. ``0`` leaves it moving inside Newton.
-       Needs ``[source] ConfineToPlasma = true``; see the note below.
    * - ``XPointMeritWeight``
      - ``1.0``
      - How heavily the X-point's two rows count in the **line search's merit**,
@@ -1523,32 +1520,17 @@ since that is an ellipse.
 
 .. note::
 
-   **What** ``PlasmaSupportSweeps`` **is for.** With ``ConfineToPlasma = true``
-   the set of elements carrying :math:`F` is a functional of the iterate: the
-   pointwise :math:`\Psi > 0` test moves with :math:`\psi`, and so does the
-   connected component the flood fill reaches. Its derivative is a surface term
-   on a moving edge and the Jacobian does not carry it.
-
-   On a **limited** machine that costs nothing measurable and the default of
-   ``0`` is right. On a **diverted** one it is the difference between a solve
-   and a failure: measured with one key changed and nothing else, the first
-   solve of ``examples/diverted-tokamak-xpoint.toml`` stalls at the 200-iteration
-   cap with the support moving, and converges in 14 steps with it held. So the
-   support is fixed within a solve and re-decided between solves — freeze,
-   solve, refreeze at the answer, solve again — and the loop stops when a sweep
-   changes nothing.
-
-   The run reports how many sweeps it took and whether it **settled**, and
-   writes both into the ``.nc`` as ``plasma_support_sweeps`` and
-   ``plasma_support_settled``. A loop that hit the cap has written the solution
-   of the problem its last sweep posed, which is not the same object as a
-   converged equilibrium; treat it as a failure to converge rather than as a
-   loose tolerance. Alternation between two supports is possible and the cap is
-   what bounds it.
-
-   The key is **refused without** ``ConfineToPlasma``, because there is then no
-   support to freeze and the loop would re-solve the identical problem until the
-   cap.
+   **The plasma support moves inside the one Newton.** With
+   ``ConfineToPlasma = true`` the set of elements carrying :math:`F` is a
+   functional of the iterate, re-decided at every residual. On the exact cut
+   rule (``[discretisation] CutRule``, the default beside a confined
+   normalised source) the Jacobian carries the moving edge's derivative, so
+   there is no outer loop: ``[solver] PlasmaSupportSweeps``, ``PicardSweeps``
+   and ``PicardBlend`` are removed, and a file that still sets one is refused
+   with a message naming what replaces it. A decision that cycles between
+   steps -- the plasma's component, a limiter's contact -- is held until the
+   merit falls and re-made live at convergence; the run prints how many
+   times each decision flipped and was held.
 
 .. note::
 
@@ -2319,7 +2301,7 @@ both labels started, and reports the converged one as ``psi_inner``.
 a tokamak's inner label is its magnetic axis, located or pinned with
 ``[source.axis]`` (:ref:`configuration-axis-point`), which is in turn refused
 beside the box. Also refused at the same point as ``[boundary.limiter] R, Z``,
-where the span would be zero, and beside ``[solver] PicardSweeps``. See
+where the span would be zero. See
 :ref:`configuration-mirror-support`.
 
 ``[boundary.xpoint]``
@@ -2383,11 +2365,13 @@ dense corner.
 
 .. note::
 
-   **A diverted run wants** ``[solver] PlasmaSupportSweeps`` **as well.**  The
-   border makes the X-point's *position* an unknown, which it can be because it
-   is differentiable.  *Which elements carry current* is not, and on a diverted
-   plasma the level set is disconnected across the null, so that choice is a
-   real one.  See that key, and ``[source] ConfineToPlasma``.
+   **A diverted run chooses its branch first.**  The border makes the
+   X-point's *position* an unknown, which it can be because it is
+   differentiable.  On a diverted plasma the level set is disconnected across
+   the null, and the machine has more than one discrete equilibrium; a cold
+   run on the cut rule solves first with the X-point's element alone, on its
+   own :math:`\psi_h`, and then with the X-point's patch warm from that
+   answer. The run prints the first stage's Newton steps.
 
 ``examples/diverted-tokamak-xpoint.toml`` is the worked example, and
 ``examples/diverted-tokamak.toml`` is the same machine with the contact

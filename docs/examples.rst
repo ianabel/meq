@@ -72,14 +72,13 @@ is found from any working directory:
        converged equilibrium. :doc:`validation`.
    * - ``diverted-tokamak-xpoint.toml``
      - The same, **diverted**: the X-point is two more unknowns of the Newton
-       rather than a point the file names, and the plasma support gets an outer
-       loop of its own. :doc:`validation`.
+       rather than a point the file names. :doc:`validation`.
    * - ``diverted-tokamak.toml``
      - The same machine with the bounding point *prescribed* at the reference's
-       X-point instead. Kept as the comparison that isolates the border. Its
-       ``PlasmaSupportSweeps`` is what puts it on the reference's equilibrium:
-       this formulation has more than one, and with the support re-decided at
-       every Newton step instead it converges to another, 2.6% away.
+       X-point instead. Kept as the comparison that isolates the border. This
+       formulation has more than one equilibrium, and with the support
+       re-decided at every Newton step it reaches another, 2.6% from the
+       reference's.
    * - ``diverted-tokamak-generated.toml``
      - The same machine again, **meshing itself**: ``[mesh.generate]`` describes
        the half-disc and the conductors' rectangles are derived from the

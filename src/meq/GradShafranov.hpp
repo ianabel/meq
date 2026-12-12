@@ -7258,15 +7258,16 @@ namespace meq
 			 * BS-5, MEASUREMENTS.md M-247 and M-248.
 			 *
 			 * **A BRANCH CONTROL, NOT A STEP RULE, AND MEASURED TO BE ONE**
-			 * (MEASUREMENTS.md M-247). Applied from the first solve it changes
-			 * which equilibrium a run that converges today reports -- it loses
-			 * MAST's and MAST-U's cold solves and reports one machine converged
-			 * with its axis 1.39 m off. Applied only after a solve has FAILED,
-			 * at 0.03 to 0.10 of `[boundary.exterior] Radius`, it closes the two
-			 * X-point excursions among the cold failures and moves nothing,
-			 * because a run that converges never reaches it. So it is a library
-			 * setter and never a TOML key, and the driver sets it on its retry
-			 * rung alone.
+			 * (MEASUREMENTS.md M-247). On the frozen support, applied from the
+			 * first solve it lost MAST's and MAST-U's cold solves and reported
+			 * one machine converged with its axis 1.39 m off; applied only after
+			 * a solve had FAILED, at 0.03 to 0.10 of `[boundary.exterior]
+			 * Radius`, it closed the two X-point excursions among the cold
+			 * failures and moved nothing. On the live support with the cut
+			 * rule its length chooses which equilibrium the cold solve reaches
+			 * (M-702). So it is a library setter and never a TOML key; the
+			 * driver sets it on its retry rung and on the cut rule's cold
+			 * branch stage.
 			 *
 			 * ANCHORED AT THE SEED and not at each step's start: a cap on one
 			 * step lets a run of short steps walk past it, and measured worse on

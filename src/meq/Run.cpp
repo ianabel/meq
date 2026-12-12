@@ -947,11 +947,13 @@ namespace
 				std::rethrow_exception( failure );
 	}
 
-	/// BS-5's cap on the retry rung, as a fraction of `[boundary.exterior]
-	/// Radius`. MEASUREMENTS.md M-247 measured 0.03, 0.05 and 0.10 to give the
-	/// same answers on all fourteen cold configurations and 0.25 to close
-	/// nothing, so this sits in the middle of the range that works rather than
-	/// at either end of it. Not a key: it is a branch control.
+	/// BS-5's cap on the retry rung and on the cut rule's cold branch stage,
+	/// as a fraction of `[boundary.exterior] Radius`. MEASUREMENTS.md M-247
+	/// measured 0.03, 0.05 and 0.10 to give the same answers on all fourteen
+	/// cold configurations on the frozen support and 0.25 to close nothing,
+	/// so this sits in the middle of that range. Not a key: it is a branch
+	/// control, and on the live support its length chooses the branch
+	/// (M-702).
 	constexpr double xPointRelocationFraction = 0.05;
 
 	/// Consecutive crawls -- steps below 1/64 of the Newton step -- after which
@@ -6439,11 +6441,12 @@ int meq::Run::Impl::solve()
 		 * support live, as the first attempt's was. And with the X-point held
 		 * near its seed: BS-5, MEASUREMENTS.md M-248, a trial that carries the
 		 * null further than a twentieth of Gamma's radius from where the file put
-		 * it is halved. HERE AND NOWHERE ELSE, because it is a branch control: on
-		 * the first attempt it loses two machines that converge today, and here --
-		 * reached only by a run that has already failed or found no axis -- it
-		 * closes the two X-point excursions among the cold failures and the two
-		 * annuli, and moves nothing. MEASUREMENTS.md M-247.
+		 * it is halved. A branch control: on the frozen support's first attempt
+		 * it lost two machines, and here -- reached only by a run that has
+		 * already failed or found no axis -- it closed the two X-point
+		 * excursions among the cold failures and the two annuli and moved
+		 * nothing (MEASUREMENTS.md M-247). The cut rule's cold branch stage
+		 * carries it too (runSolve(), M-702).
 		 */
 		auto runRetryRung = [ & ]()
 		{

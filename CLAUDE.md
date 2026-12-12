@@ -109,7 +109,8 @@ the exact cut rule at the plasma edge and the fixed rule are two
 discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the
 mirror at `k = 2`, PlasmaSize 0.1, where halving `PlasmaSize` moves it 1.1e-07
 (→ **[M-491](MEASUREMENTS.md#m-491)**). True by default beside a box
-support, refused elsewhere until CE-5; under `--device` it is the cut rule's
+support and beside a normalised source confined to the plasma, refused
+where there is no edge to cut; under `--device` it is the cut rule's
 device route for an mhd box (CE-6) and refused for a rotating one, whose
 source has no device form (`CLAUDE_DRIVER.md`, *The two performance keys*).
 
@@ -177,7 +178,7 @@ the next, for a third of the Newton work (→ **[M-01](MEASUREMENTS.md#m-01)**).
 |---|---|---|
 | toroidal flow | FL-0 to FL-8, **done** | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | solution inversion | IN-A to IN-P, **done** | `docs/flux_surfaces.rst`, `docs/surface_geometry.rst`, `CLAUDE_INVERSION.md` |
-| free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
+| free boundary | FB-A to FB-7 done or answered, FB-6 met, XP-0 to XP-4 done — MEQ reproduces `freegs4e`'s diverted equilibrium on the frozen support; on CE-5's live support (branch `feature/ce5-driver-no-sweeps`) the shipped diverted files reach the machine's second equilibrium, B, and seven examples exit worse than on `main` (M-703), open | `docs/free_boundary.rst`, `CLAUDE_FB.md` |
 | rotating mirror | MR-0 to MR-5 and both midplane gauges done — every free-boundary mirror run reports the fraction of `∫|F|/R` its answer puts beyond `Γ` and warns above 1e-4, exactly zero on both shipped examples (M-310); MEQ solves geq's rotating mirror and agrees with it to geq's own resolution in either gauge (M-261 to M-263, M-278); `examples/mirror-rotating.toml` runs it through the driver (M-264) with the inner label `ψ_inner` at the limiting electrode, `[boundary.electrode]`, started like `ψ_bnd` at the starting state's flux at its point (so `PsiAxis` and `[source.axis]` are refused beside the box), adaptively under a judged estimator (M-279), on the card (M-280), and with no retry rung beside the box (M-277); `examples/mirror-three-species.toml` solves e, D and C⁶⁺ at `M = 6` in the midplane gauge (M-278), quadratic with `R₀` at 32 knots as border unknowns (M-283, M-284); `Gauge = "vacuum-midplane"` pins the potential on the vacuum's crossing, quadratic with an exact Jacobian (M-281), and the `.nc` carries the true-midplane densities (M-282). A box support defaults to `τ = 3/max(R, 0.1 m)` (`meq::MirrorStabilisation`, M-293): the three-species ceiling at constant `τ = 1` was the stabilisation's fold inside one element (M-291), and under the default 2e19 converges on level 0 in both midplane gauges and 5e19 in the midplane gauge, asserted; only the vacuum-midplane gauge has a fold of its own, near 4.16e19 (M-294). Under `--device` both gauges reproduce the host (M-318). A box runs on the exact cut rule at `j = 0` by default (`[discretisation] CutRule`, CE-8, M-472 to M-476, M-491), its ends meshed fitted to the field (M-490), and on the device for an mhd box (CE-6); a rotating mirror runs there with `CutRule = false`. Open: `TODO`, *The free-boundary mirror: what is still open* | `docs/rotation.rst`, `CLAUDE_FLOW.md` |
 | element regions | ER-0 to ER-3 done — each element's material fractions, the material, circuit and permeability curve tables in the `.nc`, VTK cell data and the `node_material` grid mask, classified by the solver's own source predicate (M-267, M-270) | `docs/output.rst`, `CLAUDE_DRIVER.md` |
 | conductors out of the mesh | CS-0 to CS-C done — `[conductors] Model` takes the coils out of the mesh as `ψ = ψ_c + ψ_p`, `ψ_c` exact, as rectangles or filaments, with the meshed coil the default and the split's cross-check (M-143 to M-145, M-147 to M-150); on a machine the filament model reproduces `freegs4e`'s point-filament DIII-D below M-111's floor (M-154); `ψ_c` and `q_c` cached at the solver's own points. Open: a shipped MAST-U filament case (`TODO`) | `docs/conductors.rst`, `CLAUDE_FB.md` |
@@ -246,25 +247,23 @@ EDGE-NEWTON-PLAN.md §0),
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
 `TODO`, *Anisotropic pressure*), and `XPointBorder`'s
-`theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
-even, read as a tail order of 6.84 once the adaptive axis row lands its last
-step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
-solves that CRAWL*), and `CutBorderJacobian`'s
-`theDivertedMachineAtJZeroConvergesUnderRefinement` and
-`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the `j = 0` stage
+`theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton`, whose
+bordered Picard pre-stage, cold on the live support, takes the X-point element
+alone to the machine's second equilibrium (`ψ_ax` 8.4867e-02, in 21 steps, 15
+of them Picard) where the bordered Newton takes it to freegs4e's (8.2661e-02,
+in 17), and `theBorderAndTheOuterLoopReachTheSameEquilibrium`, XP-2's outer
+loop on the live support stopping after its bootstrap, its control waiting on
+CE-7 (→ **[M-701](MEASUREMENTS.md#m-701)**), `DriverAcceptance`'s
+`theDriverSolvesADivertedTokamak` and `theDriverMeshesTheMachineItSolves`,
+whose diverted files reach B on CE-5's live support (`ψ_ax` 0.026 to 0.027
+from freegs4e's and the committed mesh's), and
+`theDriverSolvesACoilSubtractedMachine`, rescued by the retry rung
+(→ **[M-703](MEASUREMENTS.md#m-703)**), and `CutBorderJacobian`'s
+`theDivertedMachineAtJZeroConvergesUnderRefinement`: the `j = 0` stage
 the first refines sits 0.002 to 0.004 below a fold of its branch, and the
-machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
-on a refined mesh ends at the relocation cap or on another of them
+machine has three discrete equilibria at `j ≥ 1`
 (→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
-**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND); and
-`theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
-`theDivertedMachineAtJZeroSolvesOnTheCutRule`, with the first above, whose
-shared cold `j ≥ 1` solve from `ψ_b = 0` on the shipped mesh ends at the
-relocation cap under the X-point's patch cut from the located X-point, a
-path that as built already comes within 0.086 m of the 0.1 m cap: CE-5's
-branch control for a cold diverted solve is what fixes them
-(→ **[M-455](MEASUREMENTS.md#m-455)**), and in single the split's case is
-the only one of these four that runs, the other three in double only; a
+**[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND), in double only; a
 single build adds `CutRouteParity`'s `theCutRuleSolvesAsOnTheHost` in both
 device arms: the cut rule under a Device reaches the host's answer to
 single's floor and not to every printed digit (the limited machine's

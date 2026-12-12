@@ -202,8 +202,8 @@ invisible to the others. Reach for them in this order.
   `machine-f-diiid` under it. The card arm costs 35 s.
 * It skips loudly where MFEM's own `Device configuration:` line reports no
   device.
-* It runs a copy of `diverted-tokamak` with `PlasmaSupportSweeps` stripped, so
-  that a **moving** support stays covered (M-239). *A device test's cases have to
+* It runs `diverted-tokamak`, whose support **moves** inside the Newton, so
+  that a moving support stays covered (M-239). *A device test's cases have to
   exercise every way host state can move, not only every leg.*
 * **It runs `flux-surfaces` and a ToroidalFlux-pinned `q-driven`** (level 0,
   both arms: under `debug` the q loop is 45× the host's, 1254 s against 28 s
@@ -353,8 +353,8 @@ comment says so and says what is owed.
     `= 0.0` is a host loop. Every later mode reads zero.
   * The bordered Jacobian's exterior block is then nine tenths missing while
     the exterior coupling stays exact in the **residual**: the M-187 signature,
-    the right answer at 4× the work (**31 / 16 / 4** Newton iterations per
-    support sweep against the host's **7 / 3 / 2**), linear convergence at a
+    the right answer at 4× the work (**31 / 16 / 4** Newton iterations over
+    M-187's three solves against the host's **7 / 3 / 2**), linear convergence at a
     fixed factor of about ten, which is what an inexact Jacobian looks like.
   * Neither `debug` nor any assertion can see it; the stage checksum does.
 
@@ -466,9 +466,7 @@ any Device then converges to a different equilibrium.
 
 **The signature tells semantics from arithmetic**: seven host perturbations
 agree exactly, and four device arms agree exactly with each other but not with
-the host. Read that before any code. `diverted-tokamak` carries
-`PlasmaSupportSweeps = 4`, which puts it on M-132's benchmarked branch rather
-than the other, 2.6% from its `freegs4e` reference.
+the host. Read that before any code.
 
 ### Host-filled vectors handed to SUNDIALS → [M-206](MEASUREMENTS.md#m-206)
 
@@ -535,7 +533,7 @@ host scratch — `assembleExteriorColumns()`'s `load` and the X-point's
 `xFluxField` / `xPotentialField` — carries `UseDevice( false )`: with it
 `machine-f-diiid` makes 3 transfers and 0.888 MB, without it 36 and 14.9 MB. No
 answer changes, and no leg profile can see it, because the waste happens once
-per support sweep.
+per solve.
 
 ## A Device and a host OpenMP region are mutually exclusive → [M-188](MEASUREMENTS.md#m-188)
 

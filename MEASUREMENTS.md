@@ -31376,3 +31376,239 @@ both pedestals to 172583 at OMP 8.
 
 Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
 C at `j = 0`; why the 0.02 ladder's last pair does not fall.
+
+
+### M-700
+
+**UNDER A 0.1 m RELOCATION CAP, A COLD DIVERTED SOLVE ON THE CUT RULE
+CHOOSES ITS BRANCH ON THE X-POINT ELEMENT ALONE AND REACHES A, freegs4e's,
+IN 18 STEPS WITH NO CRAWL; THE PATCH THEN CONVERGES FROM IT IN ONE, AND ONE
+REFINEMENT WARM FROM THAT IN FIVE. THE CAP'S LENGTH CHOOSES THE BRANCH
+(M-702).** `CutBorderJacobian`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`. `GradShafranovSolver::solveChoosingBranch()`
+solves first with the X-point's patch off (`xPointPatchRings = 0`, no
+anchor, no located Hessian: the X-point element split alone, on its own
+`ψ_h`), then restores the configured patch and solves warm from that state,
+`ψ_b` and the scale. One bordered Newton in each stage, no inner loop, no
+freeze. From freegs4e's guess, `ψ_b` from zero, the X-point seeded 0.05 m
+off in R and Z and held within 0.1 m of the seed (`setXPointRelocationCap`),
+the shipped mesh (2642 elements, `k = 2`):
+
+| case | branch stage | the answer | `ψ_ax` | wall, peak |
+|---|---|---|---|---|
+| `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` | 18 steps, crawl 0 | 1 step, crawl 0; field 8.73e-12 | 8.266114e-02, X ( 1.093109, −0.603531 ) | 9.4 s, 0.69 GB |
+| `theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`, 2642 | 18, crawl 0 | 1 | 8.266113582e-02 | |
+| the same, 10701 warm from 2642 | — | 5 steps, crawl 0 | 8.257518741e-02 | 13.2 s, 0.87 GB |
+| `theDivertedMachineAtJZeroSolvesOnTheCutRule`, pedestal 0 to 0.05 | 18 (its `j ≥ 1` start) | 1, 6, 6, 6, 6, 8, crawl 0 | 8.266113582e-02 … 8.451981804e-02 | 45 s, 0.69 GB |
+
+Without the branch stage the same cold solve ends at the relocation cap at
+step 11, the field residual parked at 6.17e-03 (M-455's, reproduced on this
+branch before the stage was wired in). The pedestal stages reproduce
+M-683's 2642 column to every printed digit (0.02: 8.303787555e-02,
+3.348839305e-02, 0.998117), and the sweep's Newton orders read 1.98 in the
+field, 2.10 in `ψ_b` and 2.03 in the current. The refined level's `ψ_ax` is
+1.7e-04 relative from freegs4e's 8.271751e-02, which the old 1e-3 bound
+passed and a 1e-4 reading would not; the case now asserts the nearest root
+on both levels, within half the smaller gap to B (8.486740e-02) and C
+(8.052104e-02) at 2642, 1.07e-03. 8.257518741e-02 against M-449's A of
+8.257562e-02 on 43026 is A.
+
+Not covered: any cap but 0.1 m here (M-702 measures the driver's); the
+driver's own level ladder (a `[mesh]` refined by the driver is solved cold on
+the refined mesh, its branch stage there and not on the shipped mesh);
+`k = 3`; a Device (the patch is refused under one,
+CE-6); a machine whose X-point element is not the one the patch is built
+round (every diverted fixture here is machine A).
+
+
+### M-701
+
+**`XPointBorder` ON THE LIVE SUPPORT: THE BRANCH STAGE'S FIELD BLOCK READS
+2.03, NO CRAWL, AND BOTH POLICIES REPRODUCE THEIR ROUTES TO THE BIT; THE
+BORDERED PICARD PRE-STAGE REACHES B WHERE THE NEWTON REACHES A, AND XP-2'S
+OUTER LOOP STOPS AFTER ITS BOOTSTRAP.** Double, OMP 8, 189 s, 0.87 GB, the
+cut rule, relocation cap 0.1 m, seeded at ( 1.143, −0.554 ). Each run
+through `solveChoosingBranch()`; PARDISO's reproducible trace on (M-620).
+
+| route | branch-stage steps (Picard) | `ψ_ax` | `ψ_b` | X |
+|---|---|---|---|---|
+| the bordered Newton | 17 (0) | 8.26611358e-02 | 3.23798237e-02 | ( 1.093109, −0.603531 ) |
+| `NewtonPolicy` | 17 (0) | 8.26611358153322706e-02, bitwise the plain loop's, both histories | | |
+| `Globalisation::BorderedPicardThenNewton` | 21 (15), reached its tolerance | 8.48674019e-02 | 3.23101582e-02 | ( 1.110441, −0.596051 ) |
+| `BorderedPicardThenNewtonPolicy( borderedPicardTolerance() )` | 21 (15) | the globalisation's, both histories and the printed row equal | | |
+
+The branch stage's field residual: 1.47e-01, 1.44e-01, 9.24e-02, 7.38e-02,
+2.91e-02, 2.51e-02, 7.04e-03, 8.89e-03, 5.40e-03, 2.72e-03, 1.64e-04,
+1.06e-04, 8.24e-05, 6.62e-05, 1.29e-05, 2.55e-07, 2.41e-11, 1.3e-16; the
+field block's tail order 2.029 and the merit's 2.364 (the assertion is
+between 1.5 and 3.5 and no crawl, `theXPointBorderClosesOnTheSaddle`, green).
+The merit weight at 0.25, 0.5, 2 and 4 gives 17 steps and the same
+`ψ_ax` and X to every printed digit. The Picard route lands on M-682's B
+(8.486740190e-02 on 2642), so
+`theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` is red by
+2.2e-03 in `ψ_ax` against a bound of 8.3e-11. On main, whose fixture
+freezes the support, the case is not among `CLAUDE.md`'s reds; which of the
+15 Picard steps takes the iterate towards B is not measured. XP-2's outer loop (`runOuterLoop`, the cut rule, the
+support live, `ψ_b` pinned per outer iterate at the located saddle) converges
+its bootstrap at the seed in 16 steps, tail order 1.51, and its first
+re-pinned solve fails (the helper swallows the exception), so
+`theBorderAndTheOuterLoopReachTheSameEquilibrium` is red with nothing to
+compare.
+
+Not covered: why the first re-pinned XP-2 solve fails (not printed); the
+Picard route's basin on a refined mesh; the policies off this fixture.
+
+
+### M-702
+
+**THE RELOCATION CAP'S LENGTH CHOOSES WHICH EQUILIBRIUM THE COLD BRANCH STAGE
+REACHES: 0.08 m GIVES B, 0.1 m GIVES A, 0.11 AND 0.12 m STOP AT THE CAP AND
+THE RETRY RUNG REACHES B, AND NO CAP WALKS THE NULL TO THE OTHER ONE, 1.26 m
+AWAY.** The driver, `meq examples/diverted-tokamak-xpoint.toml` (2642
+elements, `k = 2`, XP-3 on the cut rule, fixed `τ`), the cold attempt
+through `solveChoosingBranch()` with the cap set for it alone, double, OMP 8,
+branch `feature/ce5-driver-no-sweeps`; one change per row, the cap:
+
+| cap | branch stage | the answer | `ψ_ax` | X, distance from the seed |
+|---|---|---|---|---|
+| none | 15 steps | 1 step, then the run aborts in `elementMaterials()` on a non-finite quadrature weight | 1.582932e-01, axis ( 2.2586, 0.1610 ) | ( 1.486812, 0.654785 ), 1.257 m |
+| 0.08 m | 15 | 1 | 8.486740e-02 (B) | ( 1.110441, −0.596051 ), 0.053 m |
+| 0.10 m | 18 | 0 | 8.266114e-02 (A) | ( 1.093109, −0.603531 ), 0.070 m |
+| 0.11 m | stops at the cap | the retry rung (bordered Picard, capped): 21 | 8.486740e-02 (B) | 0.053 m |
+| 0.12 m (0.05 of Γ's radius, the retry's rule) | stops at the cap, a trial 0.120019 m out | the retry: 21 steps, 15 flips | 8.486740e-02 (B) | 0.053 m |
+
+The first Newton direction is the same in the driver and in
+`CutBorderJacobian`'s fixture to every printed digit (`|y|` 6.946e+01,
+`δψ_ax` −1.928e-03, `δψ_b` 4.879e-02, `MEQ_PROBE_STEP`); the line search then
+accepts 1/32 of it under the 0.1 m cap (`ψ_b` 1.525e-03) and 1/16 under
+0.12 m (3.050e-03), and the paths separate from there. Under 0.12 m the
+branch stage's `ψ_ax` falls to 4.4e-02 by step 5 before the cap stops it. So
+the branch stage alone does not select A: M-700's green cases rest on the
+0.1 m cap, a branch control (M-247).
+
+Not covered: caps between the rows; another seed; `k = 3`; why the uncapped
+answer's quadrature weights are non-finite.
+
+
+### M-704
+
+**ON THE X-POINT'S PATCH THE CUT RULE'S POINTS CARRY SIGNED WEIGHTS, AND AN
+OUTSIDE PIECE'S SUM IS NEGATIVE, SO THE DRIVER'S REGION RECORD ABORTED EVERY
+CONVERGED XP-3 RUN ON THE CUT RULE.** `meq examples/diverted-tokamak-xpoint.toml`
+(2642 elements, `k = 2`), double, branch `feature/ce5-driver-no-sweeps`,
+after the solve, in `GradShafranovSolver::elementMaterials()`. Every point
+weight that is negative, at the converged state: elements 736, 799, 1235
+(the X-point element, 13116 inside points and 13452 outside), 1296, 1360 and
+1374, the weights −3.9e-07 to −9.9e-05; the elements other than 1235 carry
+no inside points. `ElementMaterials::addElement()` refused any negative
+point weight and the exception left `main()` uncaught (exit 134, signal 6),
+on B and on the uncapped answer alike. Allowing signed point weights and
+refusing a negative per-material sum still refuses one element, material
+0's weights summing to −2.3e-05. Classifying the patch's elements point by
+point on the source rule, as an uncut element is, the run exits 0: 2055
+vacuum, 368 plasma, 104 coil, 115 plasma-boundary elements, no faults.
+
+Not covered: what the patch's plasma fraction would read on its own rule
+(the record now holds the pointwise fraction there); whether any other
+consumer of `cutRuleAt()` sums the patch's weights as an area.
+
+
+### M-703
+
+**CE-5'S EXAMPLES TABLE: EVERY ROW WITHOUT AN X-POINT IS MAIN'S, AND THE
+DIVERTED ROWS ARE RED. SEVEN ROWS EXIT WORSE THAN ON MAIN, SIX MOVE TO
+ANOTHER EQUILIBRIUM, AND TWO THAT FAIL ON MAIN NOW CONVERGE.** Every
+shipped `examples/*.toml` through `meq-run`, main (`builds/double`,
+6044b2a, the sweeps and the freeze) against branch
+`feature/ce5-driver-no-sweeps` at 188e1bc (the support live, the cut rule
+by default beside a confined normalised source, the cold attempt through
+`solveChoosingBranch()` under the retry rung's cap, a fixed `τ` beside the
+cut rule and XP-3), one run each, double, OMP 8, nice 19, load 2 to 7.
+Main's steps are summed over its sweeps; the branch's are the answer's,
+`b+a` where the branch stage ran (its steps, then the answer's), "retry"
+where the first attempt failed and the bordered Picard rung converged.
+Flips and holds are §2.5's decision counts (holds were zero on every row).
+
+Unchanged to every printed digit, both exit 0: coils-rectangle,
+fixed-a/d/e/f/g/h/i/j/k/l, flux-surfaces, free-boundary-halfdisc,
+limiter-halfdisc, manufactured-driver, mhd-rectangle, miller-adaptive,
+miller-curved, mirror-three-species (`ψ_inner` 6.584062e-02, 3 steps),
+q-driven, rotating-normalised, rotating-rectangle, soloviev-nstx;
+manufactured and mirror-rotating exit 1 on both (the same refusal). Branch
+walls are 0.8 to 1.0 of main's on these.
+
+| example | main `ψ_ax`, `ψ_b`, steps, exit, wall | branch `ψ_ax`, `ψ_b`, steps, flips, crawl, exit, wall | reading |
+|---|---|---|---|
+| limited-tokamak | 9.483209e-02, 2.782311e-02, 10, 0, 21.1 s | 9.483233e-02, 2.782326e-02, 10, 8, 0, 0, 4.9 s | 2.5e-06 relative: the cut rule against the fixed |
+| limited-tokamak-filament | 9.309100e-02, 2.622482e-02, 17 (4 sweeps), 0, 2.3 s | 9.309088e-02, 2.622478e-02, 31, 24, 0, 0, 20.6 s | 1.3e-06 relative; 9× the wall |
+| limited-tokamak-filament-curve | 9.273847e-02, 2.606985e-02, 15 (3), 0, 2.1 s | refused: elements 6 and 255 cut into more than one arc where the Newton stopped, exit 2, 23.1 s | **worse** |
+| diverted-tokamak (limiter point at the X-point) | 8.266089e-02, 3.237971e-02, 12 (3), 0, 1.3 s | 8.486310e-02, 3.229763e-02, 24, 22, 0, 0, 10.9 s | **moved to B** (M-239 predicted it) |
+| diverted-tokamak-xpoint | 8.266089e-02, 3.237971e-02, 19 (3), 0, 1.7 s | 8.486740e-02, 3.231016e-02, 21 retry, 15, 0, 0, 10.6 s | **moved to B**; the branch stage stops at the 0.12 m cap (M-702) |
+| diverted-tokamak-generated | 8.266115e-02, 3.237979e-02, 19 (3), 0, 3.7 s | 8.486705e-02, 3.231032e-02, 21 retry, 15, 0, 0, 10.1 s | **moved to B** |
+| machine-a-testtokamak | 8.068041e-02, 3.137621e-02, 15 (3), 0, 1.5 s | 8.484914e-02, 3.228483e-02, 229 retry, 40, **170**, 0, 196 s | **moved, and crawled**; the branch stage refused 14 multi-arc elements |
+| machine-a-testtokamak-shaped | 8.073564e-02, 3.140365e-02, 15 (3), 0, 1.5 s | 8.484510e-02, 3.228737e-02, 229 retry, 40, **169**, 0, 212 s | **moved, and crawled** |
+| machine-b-ffprime, -shaped | exit 2 at 27 and 29 s | exit 2: the branch stage and the retry both stop at the cap, 21 and 20 s | both fail |
+| machine-c-mast | 5.896471e-02, −2.356704e-02, 28 (4), 0, 3.2 s | exit 2: the branch stage and the retry stop at the cap, 13 s | **worse** |
+| machine-c-mast-shaped | exit 2, 41 s | 9.019574e-02, 9.250143e-03, 14 retry, 9, 1, 0, 9.4 s | converges where main fails; unchecked |
+| machine-d-tcv | exit 2, 104 s | exit 2, the cap, 49 s | both fail |
+| machine-d-tcv-shaped | 2.250492e-02, 4.038132e-03, 214 (3), 0, crawl 45, 46 s | exit 2: the cap (0.1227 m against 0.1225), 17 s | **worse** |
+| machine-e-diamagnetic | 8.369145e-02, 3.789356e-02, 18 (3), 0, 1.4 s | exit 2: the cap (0.1201 against 0.12), 6.6 s | **worse** |
+| machine-e-diamagnetic-shaped | 8.369947e-02, 3.790132e-02, 17 (3), 0, 21.7 s | exit 2: the cap, 6.7 s | **worse** |
+| machine-f-diiid | 3.759850e-01, 7.081392e-02, 11 (3), 0, 1.9 s | 3.759846e-01, 7.081350e-02, 12 retry, 8, 0, 0, 15.4 s | 1.1e-06 relative; the first attempt failed |
+| machine-f-diiid-filament | 3.758649e-01, 7.076249e-02, 11 (3), 0, 1.2 s | 3.758659e-01, 7.076326e-02, 12 retry, 7, 0, 0, 8.2 s | 2.7e-06 relative |
+| machine-f-diiid-shaped | 3.758923e-01, 7.078936e-02, 11 (3), 0, 2.3 s | 3.758918e-01, 7.078890e-02, 12 retry, 8, 0, 0, 15.3 s | 1.3e-06 relative |
+| machine-f-diiid-inverse | 3.759850e-01, 7.081392e-02, 10 (3), 0, 2.9 s | 3.759844e-01, 7.081336e-02, 7+1, 1, –, **4**, 6.4 s | **worse**: largest target residual 8.8e-07, "targets not met" |
+| machine-g-mastu | 8.804161e-02, 2.249531e-03, 19 (4), 0, 3.7 s | 8.395715e-02, 5.954331e-04, 21 retry, 16, 0, 0, 29.8 s | **moved**, 4.6% in `ψ_ax` |
+| machine-g-mastu-shaped | exit 2, 91 s | 9.353423e-02, 9.261541e-03, 11+1, 1, 0, 0, 8.6 s | converges where main fails; unchecked |
+| mastu-nke | 9.162569e-02, 2.864065e-02, 12 (4), 0, 13.7 s | exit 2: `CutRule` R3 stops 864 children at depth 24, a double root of `ψ_h − ψ_b` along an arc, in both attempts, 32 s | **worse** |
+
+So no row exits worse is red seven times (limited-tokamak-filament-curve,
+machine-c-mast, machine-d-tcv-shaped, machine-e-diamagnetic and -shaped,
+machine-f-diiid-inverse, mastu-nke), six rows move (the three diverted
+files and machine A's two to B; machine G by 4.6%), and machine A's crawl
+170 steps. Every cap failure is a trial a few tenths of a millimetre past
+0.05 of Γ's radius from the seed. The rows without an X-point reproduce
+main within 2.7e-06 relative and change no exit code but the
+filament-curve's.
+
+Not covered: the moved rows against `freegs4e` beyond machine A (M-705);
+the two rows that now converge, against anything; a cap other than 0.05 of
+Γ's radius on the machines; repeat timings (one run each).
+
+
+### M-705
+
+**freegs4e, FORWARD, SEEDED FROM ITS OWN ANSWER, HOLDS A (8.27175e-02) AND
+E, AND DOES NOT CONVERGE ON C, D OR G; COLD IT REACHES A THIRD EQUILIBRIUM OF
+MACHINE A, 1.044e-01. SO THE ROWS CE-5 MOVES TO B ARE NOT freegs4e's
+ANSWER, AND MACHINE G's MOVE IS UNCHECKED.** `../../freegs4e` at
+939a499 (`fix/hagenow-on-boundary`, which contains `origin/main` 5b6cf06;
+fetched 2026-12-12, nothing newer), through
+`tools/freegs4e-benchmark/forward.py` in the benchmark venv: the
+reference's coil currents frozen, `I_p` prescribed, no constraint — MEQ's
+forward mode — on its 129² grid.
+
+| reference | seeded: status, iterations, `ψ_ax` | relative to the inverse reference | cold: status, iterations, `ψ_ax` |
+|---|---|---|---|
+| A_testtokamak_classic | converged, 4, 8.2717509219e-02 | 6.3e-08 | converged, 87, 1.0441063572e-01 |
+| A_testtokamak_classic_shaped | converged, 4, 8.2716844508e-02 | 6.4e-08 | converged, 87, 1.0440176657e-01 |
+| C_mast_spherical | iteration cap 401, −2.149e-01 | 4.7 | not run |
+| C_mast_spherical_shaped | cap 401, 4.403e-02 | 0.51 | not run |
+| D_tcv_conventional | cap 401, 6.903e-03 | 0.69 | not run |
+| D_tcv_conventional_shaped | cap 401, −6.203e-03 | 1.28 | not run |
+| E_testtokamak_diamagnetic | converged, 16, 8.3765613848e-02 | 9.2e-08 | not run |
+| E_testtokamak_diamagnetic_shaped | converged, 4, 8.3767813710e-02 | 8.4e-08 | not run |
+| G_mastu_simple | cap 401, 1.266e-01 | 0.51 | not run |
+
+Machine A is the three diverted files' and machine-a-testtokamak's
+machine. Main reports 8.266e-02 (the diverted files) and 8.068e-02 (machine
+A's own file, another mesh and guess), CE-5's branch 8.487e-02 and
+8.485e-02 (M-703): freegs4e forward holds A where it is seeded and finds
+neither B nor its own A cold. The moved rows are therefore not checked
+into acceptance; they block CE-5. Machine G's move (8.804e-02 to 8.396e-02)
+and the two rows that newly converge (C shaped, G shaped) are where
+freegs4e's forward solve does not converge and NICE is the check (EDGE-NEWTON-
+PLAN.md §9); NICE was not run. The cold-forward runs past A were stopped.
+
+Not covered: B as a fixed point of freegs4e (seeding it from MEQ's B);
+NICE on any row; the grid's own error (one grid).

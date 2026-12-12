@@ -414,14 +414,16 @@ the located axis, excluding conductors and the symmetry axis.
 :math:`p' \sim \Psi^j` at the edge the exact :math:`\psi` carries
 :math:`|d|^{j+2}` across it, so the best approximation by any method caps
 :math:`\psi^\star` at :math:`\min(k + 2, j + 2.5)`: :math:`k+2` holds exactly
-when :math:`k \le j`. That cap is the profile's, and it is the same for an exact
-cut quadrature rule as for MEQ's plain one, which is why MEQ adopts no cut rule.
-With fixed quadrature points the assembled Jacobian is the exact derivative of
-the assembled residual. At :math:`j = 0` that residual is **discontinuous** in
-the unknowns, a quadrature point crossing the edge making :math:`F` jump, and the
-moving support does not converge at any degree, on any mesh, from the exact
-solution or under ``PicardThenNewton``. **So** :math:`j \ge 1` **is a
-precondition of the free-boundary path**, not a convention. ``freegs4e``'s
+when :math:`k \le j`. That cap is the profile's, and it is the same for the
+exact cut rule as for the fixed one. On the fixed rule the assembled residual
+is **discontinuous** in the unknowns at :math:`j = 0`, a quadrature point
+crossing the edge making :math:`F` jump, and the moving support does not
+converge there at any degree. The **exact cut rule**
+(``[discretisation] CutRule``, the default beside a confined normalised
+source) integrates each cut element over the part :math:`\psi_h` puts inside
+the plasma, so the residual is differentiable in the unknowns and its
+Jacobian carries the moving edge's term: :math:`j = 0` converges on it, one
+bordered Newton with the support live. ``freegs4e``'s
 :math:`(1 - \Psi_n^{\alpha})^{\beta}` has :math:`j = \beta`, and a published
 profile with :math:`\beta < 2` also has an unbounded :math:`\partial
 F/\partial\psi` at the edge.
@@ -431,11 +433,13 @@ at the null, so :math:`F \sim \Psi^j` vanishes to order :math:`2j` there, and
 the corner the support acquires is measured to cost the best approximation no
 order.
 
-**On a diverted plasma the support is frozen within a solve.** The fill's
-choice of elements is not differentiable, and on a diverted machine letting it
-move inside Newton stalls the solve. ``[solver] PlasmaSupportSweeps`` fixes it
-within a solve and re-decides it between solves, stopping when a sweep changes
-nothing; see that key in :doc:`configuration`. A near-double-null makes the
+**On a diverted plasma the support moves inside the one Newton.** The fill's
+choice of component is re-made at every residual; a choice that cycles between
+steps is held until the merit falls and re-made live at convergence, and the
+run reports how often each decision flipped and was held. A diverted machine
+has more than one discrete equilibrium, and a cold run on the cut rule chooses
+its branch with the X-point's element alone, on its own :math:`\psi_h`, before
+solving under the X-point's patch warm from it. A near-double-null makes the
 choice of bounding saddle arbitrarily sensitive, and that is ill-conditioning
 in the problem rather than a defect.
 

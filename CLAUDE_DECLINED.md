@@ -59,9 +59,11 @@ has changed** — a new library, mesh or case can move a cost.
   Picard (`BorderedPicardThenNewton`) is built and closes none of the six cold
   failures, four of them reaching a worse minimum than Newton; a frozen source
   is not built, since `meq::FieldLinearisation` covers the Jacobian side.
-* **PicardSweeps and BorderedPicardThenNewton** — declined as repairs.
-  `PicardSweeps` fixes none of the six cold failures and turns three into
-  `exit 0` with a wrong answer and no warning.
+* **A Picard pre-stage, and BorderedPicardThenNewton, as repairs** —
+  declined. The pre-stage fixes none of the six cold failures and turns three
+  into `exit 0` with a wrong answer and no warning; `[solver] PicardSweeps` is
+  removed (EDGE-NEWTON-PLAN.md, CE-5), and a cold diverted solve chooses its
+  branch on the X-point element alone instead.
 * **Globalisation, and a transferable merit weight, as the repair for the cold
   failures** — declined. None of the six has a non-finite direction; they are
   single fatal steps, one chronic case and X-point excursions, and the merit's

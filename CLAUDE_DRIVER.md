@@ -389,15 +389,9 @@ only from a first sweep seeded at a coil's O-point
 legal ONLY here**: from the first solve it loses MAST's and MAST-U's cold
 solves; on the retry rung it closes TCV shaped's stall and every cold rung of
 F shaped in the inverse race, and moves nothing. **And the
-rung starts from the edge the first attempt started from** —
-`freezePlasmaEdge()` on the shared source otherwise carries the failed attempt's
-freeze into the retry, so one configuration closes or not depending on how the
-attempt before it failed. *A second attempt is only a second attempt if it
-starts where the first did.* **And the rung is the support loop's first sweep,
-not a solve in place of the loop** (`runSolveWithSupportLoop( true )`): a rung
-that solves once reports the support frozen from the cold guess — every row met,
-the `.nc` silent on sweeps, and a different equilibrium, self-consistent across
-refinement so a ladder does not show it.
+rung starts where the first attempt started**, a solver rebuilt from the run's
+own guess with the support live. *A second attempt is only a second attempt if
+it starts where the first did.*
 
 **A q-DRIVEN RUN'S OUTER-LOOP FAILURE NEVER REACHES THE RUNG**: it is thrown as
 `ToroidalLoopFailed` and exits 2 with nothing written. The rung re-solves one
@@ -480,15 +474,9 @@ points, `ψ_inner` at the electrode and `ψ_bnd` at the limiter:
   through `setAxisFluxInitial()`, overriding the placeholder 1 that
   `setSource()` was handed, since `[source] PsiAxis` is refused beside the box.
   The electrode's position sets `ψ_inner`, so a free start could only select a
-  root. `totalFluxAt()` is the one reader of a point's flux off a state;
-  `edgeFluxOf()` uses it too. The seeds are a fixed rule, not a key, and the
+  root. `totalFluxAt()` is the one reader of a point's flux off a state. The seeds are a fixed rule, not a key, and the
   `ψ_bnd` one does not spread to a tokamak: on `limited-tokamak` it costs 12
   steps → 129, and `DriverAcceptance` bounds that count.
-* **`PlasmaSupportSweeps` is refused beside the box.** Its "settled" test has
-  no state to read there.
-* **`PicardSweeps` is refused beside any inner label at a point**,
-  `[boundary.electrode]` or `[source.axis]`. That is measured, not argued: each
-  sweep's Picard-then-Newton diverges.
 * **The retry rung is skipped beside the box**, and the first failure exits 2
   as it is → **[M-277](MEASUREMENTS.md#m-277)**. Where both converge the
   rung's answer is the first attempt's to round-off, but from two of the four
@@ -593,8 +581,11 @@ to it together: on the mirror at `k = 2`, PlasmaSize 0.1 they are 6.4e-08 of `ψ
 what halving `PlasmaSize` moves each, 1.1e-07 and 4.2e-05,
 which `RotatingMirror`'s `theShippedMirrorOnEitherRuleIsOneEquilibrium`
 asserts. It does not pick a root or a globalisation. It defaults to `true`
-beside a box support (CE-8) and `false` elsewhere, where `true` is refused
-until the driver runs with no sweeps (CE-5). **Under `--device` a `true` runs
+wherever the plasma has an edge -- beside a box support (CE-8) and beside a
+normalised source confined to the plasma (CE-5) -- and `false` elsewhere,
+where `true` is refused. Beside `[boundary.xpoint]` it takes a fixed `τ`:
+the following `τ`'s face term does not read the X-point's patch, and
+`TauFollowsReaction` is refused there. **Under `--device` a `true` runs
 on the cut rule's device route (CE-6) for an `mhd` source, and is refused**,
 naming the key and CE-6, where a consumer is still host-only: a rotating
 source, which has no device form, and a target q (`SafetyFactorFile`). It is

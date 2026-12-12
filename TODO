@@ -1168,22 +1168,29 @@ section 9.
   - THE COLD SOLVE. DECISION: a cold diverted solve on the cut rule
     chooses its branch on the coarse shipped mesh and is transferred up
     level by level (warm starts), not by a psi_bnd start rule; a crawl on
-    the way is a defect. NOT YET BUILT. psi_bnd starts at zero (Run.cpp,
-    tokamaks). From freegs4e's guess, psi_bnd from zero, the shipped mesh
-    reaches A as built (the X-point element alone, on its own psi_h) and
-    under the patch ends at the relocation cap at step 11, the field
-    residual parked at 6.2e-03 (M-455, M-682): off the root the whole
-    patch is Psi > 0 and the patch replaces it by the split and a saddle
-    placed at an x_X that is not one, and the path, which as built comes
-    within 0.086 m of the 0.1 m cap, does not turn back. 10701 and 43026
-    elements from psi_bnd = 0 end at the cap; with psi_bnd at the guess's
-    flux at the seed 2642 and 43026 reach A and 10701 reaches B, crawling 12
-    of 26 steps; seeded 0.02 m off, 10701 reaches C (M-449, M-455). So
-    theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit and
-    theDivertedMachineAtJZeroSolvesOnTheCutRule are red, and
-    theDivertedMachineSolvesColdOnTheCutRuleOnceRefined with them, until
-    the cold solve is the decision's. Warm from A as built, every stage
-    and level converges (M-457, M-683).
+    the way is a defect. BUILT FOR ONE LEVEL (CE-5, M-700):
+    GradShafranovSolver::solveChoosingBranch() solves the X-point element
+    alone, then the answer warm under the patch, and the driver's cold
+    attempt goes through it under the retry rung's relocation cap; under a
+    0.1 m cap the shipped mesh reaches A cold in 18 steps and the patch in
+    1, the refined level warm in 5, no crawl. OPEN, AND IT IS THE DECISION'S
+    PREMISE: THE CAP'S LENGTH CHOOSES THE BRANCH (M-702). 0.08 m reaches B,
+    0.1 m A, 0.11 and 0.12 m (the driver's, 0.05 of Gamma's radius) stop at
+    the cap and the retry reaches B, and no cap walks the null 1.26 m to the
+    other one, where the run then aborts on a non-finite quadrature weight
+    in elementMaterials(). So the branch stage does not select A by itself,
+    and the three cases green on it are green at one cap. ALSO OPEN: the
+    driver does not yet climb levels (a refined [mesh] is solved cold, the
+    branch stage on the refined mesh itself); CE-5's examples table (M-703)
+    has seven rows exiting worse than main (limited-tokamak-filament-curve's
+    multi-arc refusal, mastu-nke's R3 depth cap, and five XP-3 machines at
+    the cap or short of their targets) and six moved (the three diverted
+    files and machine A's two to B, machine A crawling 170 steps; machine G
+    4.6%); examples/diverted-tokamak.toml, whose edge is posed by the
+    limiter point and not the X-point border, reaches B through 22 decision
+    flips with no branch stage at all; and the bordered Picard
+    pre-stage reaches B on XPointBorder's fixture where the Newton reaches A
+    (M-701).
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at
@@ -1572,7 +1579,9 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   cut changes at every step single can read), CutSourceJacobian's assembled
   check (the residual's rounding through the trace conditioning at the
   largest step double allows), and the polar patch case above. The three
-  cold-start diverted cases are red in both builds for CE-5's reason.
+  cold-start diverted cases are green in double under a 0.1 m relocation
+  cap, whose length chooses the branch (M-700, M-702), and not run in
+  single.
   MIRRORBOXCUTRULE IS RED IN SINGLE on two cases (M-548):
   theAssembledJacobianIsTheDerivativeAtBothLabels (the residual's rounding
   through J^-1 at the largest step double's rule allows, 1.2e-2 to 9.8e-2;
@@ -2209,10 +2218,8 @@ EDGE-NEWTON-PLAN.md CE-3).
     fixture.
   * WITHOUT A RELOCATION CAP the live cut-rule solve of the diverted machine
     walks from freegs4e's lower null to the other, ( 1.49, 0.65 ), the axis
-    to R = 2.26 (M-440): CE-5's branch question, where the freeze goes.
-    With the cap, the cold solve from psi_bnd = 0 ends at the cap in both
-    formats, under the X-point's patch cut from the located X-point (M-455,
-    CE-5's branch control, SECOND above).
+    to R = 2.26 (M-440). With a 0.1 m cap the branch stage reaches A
+    (M-700), and the cap's length chooses the branch (M-702).
 
 ================================================================================
 The flux pin beside a free plasma edge
@@ -2233,7 +2240,8 @@ Raised 2026-11-09 (MEASUREMENTS.md M-401).
   the delivered flux must be made differentiable. On the cut rule it is:
   the flux pin's row carries its edge part, g( 0 ) on the edge
   (GradShafranovSolver::assemblePsiIntegrandEdge(), M-438), and the cut
-  rule is not yet the driver's (CE-5). What differentiable takes:
+  rule is the driver's default beside a confined normalised source (CE-5).
+  What differentiable takes:
 
   * A CUT QUADRATURE AT Gamma_p,h. On each element the edge crosses, the
     region Psi > 0 integrated exactly for the element's polynomial psi_h --
@@ -2296,7 +2304,7 @@ Raised 2026-11-09.
     support decided from a guess does not hold this machine's equilibrium. A
     fix either decides the support from a state that holds it, or refuses
     with the reason named, not as a degenerate current. CE-5 deletes the
-    sweeps altogether.
+    sweeps and the freeze; the support is live.
   * Not shipped as a test: the forward run alone is minutes.
 
 ================================================================================
