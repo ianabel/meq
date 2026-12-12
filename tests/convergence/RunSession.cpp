@@ -423,8 +423,13 @@ namespace
 {
 	using namespace meq::test::session;
 
-	/// What the electron density is multiplied by for a resolve that fails.
-	double const failingFactor = 40.0;
+	/// What the electron density is multiplied by for a resolve that fails:
+	/// ten times the 40 that solves at k = 3 on the fixed rule, where the
+	/// following tau reads each table's continuous curvature. At 400 the
+	/// fixed rule's Newton makes no progress (0.79 to 0.97 of its first
+	/// residual over its steps), and on the cut rule the labels close in
+	/// until elements are cut by both, which the rule refuses.
+	double const failingFactor = 400.0;
 
 	struct Variant
 	{
