@@ -31672,3 +31672,32 @@ first stage twice and fail naming the cuts.
 Not covered: a start at the vacuum saddle (not built); a first stage started
 from `ψ_vac + λ( ψ_guess − ψ_vac )`; the other machines' rows; `k = 3`;
 whether any continuation from a small current reaches A, B or C on machine A.
+
+
+### M-707
+
+**XP-2'S OUTER LOOP ON THE LIVE SUPPORT STOPPED BECAUSE ITS FIRST PIN WAS THE
+UPPER NULL; FOLLOWING THE SADDLE FROM THE SEED IT CONVERGES IN FOUR SWEEPS, TO
+AN EQUILIBRIUM THAT IS NONE OF A, B AND C.** `XPointBorder`,
+`theBorderAndTheOuterLoopReachTheSameEquilibrium`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`, the cut rule, the support live, `ψ_b` pinned
+per outer iterate at the located saddle (`setBoundaryFluxPoint()`), the
+bootstrap pinned at the seed ( 1.143, −0.554 ) and converging in 16 steps,
+tail order 1.512. One change per row, the first pin's saddle:
+
+| first pin | the loop | `ψ_ax` | `ψ_b` | X |
+|---|---|---|---|---|
+| the highest saddle on the bootstrap's `ψ_h` (`findXPoint()`, M-701's) | the first pinned solve stalls at 1.175e-03 in 200 steps and throws | — | — | pinned at ( 1.183358, 0.792196 ), the upper null |
+| the saddle followed from the seed (`tryFindCriticalPointFrom()`) | 4, 2, 2, 2 Newton steps, the pin moving 1.1e-03, 1.7e-06, 1.2e-09, 7.9e-13 m | 7.538005e-02 | 2.680399e-02 | ( 1.113814, −0.536172 ) |
+
+XP-3 on the same fixture: 8.266114e-02, 3.237982e-02, ( 1.093109, −0.603531 )
+(A). The two X-points are 0.070 m apart and `ψ_ax` differs by 0.15 of the
+span, so the case stays red. XP-2's pinned solve does not split its X-point
+element or cut the private flux region off inside it (EDGE-NEWTON-PLAN.md
+section 1.6), so it is a different discrete problem from XP-3's; whether
+7.538e-02 is that problem's discretisation of A or another root is not
+measured.
+
+Not covered: the 200-step stall at the upper null (a crawl, not examined);
+XP-2 under the X-point's split, which is its rewrite and waits on CE-7; the
+Picard route (M-701's other red), unchanged here.

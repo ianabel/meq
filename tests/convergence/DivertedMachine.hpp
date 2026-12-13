@@ -373,10 +373,15 @@ namespace meqtest
 			                 < meq::tests::convergedResidualFloor(
 				                 1.0e-8, m.solver->newtonResiduals() );
 		}
-		catch ( std::exception const & )
+		catch ( std::exception const &failed )
 		{
+			std::printf( "    the solve pinned at ( %.6f, %.6f ) threw: %s\n", radius, z, failed.what() );
 			m.converged = false;
 		}
+		if ( !m.converged && !m.solver->newtonResiduals().empty() )
+			std::printf( "    the solve pinned at ( %.6f, %.6f ) stopped at %.3e after %zu steps\n", radius, z,
+			             m.solver->newtonResiduals().back(), m.solver->newtonResiduals().size() - 1 );
+		std::fflush( stdout );
 		return m.converged;
 	}
 

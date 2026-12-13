@@ -339,10 +339,19 @@ namespace
 		             answer.bootstrapIterations, answer.bootstrapOrder );
 		printHistory( m.solver->newtonResiduals() );
 
+		// THE SADDLE FOLLOWED FROM THE SEED, as XP-3 follows one: the
+		// highest saddle on the bootstrap's psi_h is the upper null,
+		// ( 1.183, 0.792 ), and a solve pinned there stalls at 1.2e-03 in
+		// 200 steps (M-707).
 		meq::CriticalPointFinder first( *m.solver );
 		meq::CriticalPoint x;
-		if ( !findXPoint( first, x ) )
+		if ( !first.tryFindCriticalPointFrom( bootstrapR, bootstrapZ, meq::AxisSense::Saddle, x )
+		     && !findXPoint( first, x ) )
+		{
+			std::printf( "    XP-2 stops: no saddle found on the bootstrap's psi_h\n" );
 			return answer;
+		}
+		std::printf( "    the saddle followed from the seed: ( %.6f, %.6f )\n", x.radius, x.z );
 
 		mfem::GridFunction previous( m.solver->potential() );
 		for ( int sweep = 0; sweep < 8; ++sweep )
@@ -357,7 +366,11 @@ namespace
 			if ( !finder.tryFindCriticalPointFrom( pinnedR, pinnedZ,
 			                                       meq::AxisSense::Saddle, next )
 			     && !findXPoint( finder, next ) )
+			{
+				std::printf( "    XP-2 stops at sweep %d: no saddle found from the pin ( %.6f, %.6f )\n",
+				             sweep + 1, pinnedR, pinnedZ );
 				return answer;
+			}
 
 			double const step = std::hypot( next.radius - pinnedR, next.z - pinnedZ );
 			x = next;

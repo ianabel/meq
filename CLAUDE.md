@@ -252,8 +252,11 @@ bordered Picard pre-stage, cold on the live support, takes the X-point element
 alone to the machine's second equilibrium (`ψ_ax` 8.4867e-02, in 21 steps, 15
 of them Picard) where the bordered Newton takes it to freegs4e's (8.2661e-02,
 in 17), and `theBorderAndTheOuterLoopReachTheSameEquilibrium`, XP-2's outer
-loop on the live support stopping after its bootstrap, its control waiting on
-CE-7 (→ **[M-701](MEASUREMENTS.md#m-701)**), `DriverAcceptance`'s
+loop on the live support, following the saddle from the seed, converging in
+four sweeps to a fourth equilibrium (`ψ_ax` 7.5380e-02, X ( 1.1138, −0.5362 )),
+0.070 m from XP-3's X-point, its X-point element not split, its rewrite as the
+control waiting on CE-7 (→ **[M-701](MEASUREMENTS.md#m-701)**,
+**[M-707](MEASUREMENTS.md#m-707)**), `DriverAcceptance`'s
 `theDriverSolvesADivertedTokamak` and `theDriverMeshesTheMachineItSolves`,
 whose diverted files reach B on CE-5's live support (`ψ_ax` 0.026 to 0.027
 from freegs4e's and the committed mesh's), and
