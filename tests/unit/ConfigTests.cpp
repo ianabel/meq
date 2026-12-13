@@ -2906,6 +2906,70 @@ BOOST_AUTO_TEST_CASE( the_removed_sweep_keys_are_refused_naming_what_replaces_th
 }
 
 /*
+ * [solver] CurrentContinuationStart, Growth and Retries: the cold solve's
+ * continuation in [source] PlasmaCurrent, off unless one is given, read
+ * beside a prescribed current, refused out of range at its own key and
+ * refused without a current, since it would be read and do nothing.
+ */
+BOOST_AUTO_TEST_CASE( the_current_continuation_keys_are_read_beside_a_prescribed_current )
+{
+	std::string const head =
+		"[mesh]\nRMin = 0.0\nRMax = 1.7\nZMin = -1.7\nZMax = 1.7\n\n"
+		"[discretisation]\nPolynomialDegree = 2\n\n";
+	std::string const sourceHead =
+		"[source]\nType = \"mhd\"\nNormalised = true\nConfineToPlasma = true\n"
+		"PsiAxis = 0.1\n"
+		"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
+		"GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
+	std::string const current = sourceHead + "PlasmaCurrent = 2.0e5\n";
+
+	{
+		Configuration const plain = parse( head + current );
+		BOOST_TEST( !plain.getSolver().continuationGiven );
+		BOOST_TEST( plain.getSolver().continuationStart == 0.125 );
+		BOOST_TEST( plain.getSolver().continuationGrowth == 2.0 );
+		BOOST_TEST( plain.getSolver().continuationRetries == 6 );
+	}
+	{
+		Configuration const given = parse( head + current + "\n[solver]\nCurrentContinuationStart = 0.25\n"
+		                            "CurrentContinuationGrowth = 1.5\nCurrentContinuationRetries = 3\n" );
+		BOOST_TEST( given.getSolver().continuationGiven );
+		BOOST_TEST( given.getSolver().continuationStart == 0.25 );
+		BOOST_TEST( given.getSolver().continuationGrowth == 1.5 );
+		BOOST_TEST( given.getSolver().continuationRetries == 3 );
+	}
+	struct Case
+	{
+		std::string source;
+		char const *line;
+		char const *key;
+		char const *why;
+	};
+	std::vector< Case > const cases = {
+		{ current, "CurrentContinuationStart = 0.0", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationStart = 1.5", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationGrowth = 1.0", "solver.CurrentContinuationGrowth", "greater than one" },
+		{ current, "CurrentContinuationRetries = -1", "solver.CurrentContinuationRetries", "cannot be negative" },
+		{ sourceHead, "CurrentContinuationStart = 0.25", "solver.CurrentContinuationStart", "prescribes no current" },
+		{ sourceHead, "CurrentContinuationRetries = 2", "solver.CurrentContinuationRetries", "prescribes no current" } };
+	for ( Case const &c : cases )
+	{
+		bool refused = false;
+		try
+		{
+			parse( head + c.source + "\n[solver]\n" + c.line + "\n" );
+		}
+		catch ( ConfigError const &e )
+		{
+			refused = true;
+			BOOST_TEST( e.getKey() == c.key, c.line << ": refused at " << e.getKey() );
+			BOOST_TEST( std::string( e.what() ).find( c.why ) != std::string::npos, c.line << ": " << e.what() );
+		}
+		BOOST_TEST( refused, c.line << " was accepted" );
+	}
+}
+
+/*
  * THE BUMP GUESS, AND WHY A RAMP IS NOT ENOUGH ONCE THE BOUNDARY IS FREE.
  *
  * A ramp is antisymmetric in z: it exists so that psi = 0 falls in the INTERIOR

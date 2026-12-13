@@ -2007,6 +2007,150 @@ BOOST_AUTO_TEST_CASE( aPrescribedCurrentThePlasmaCannotCarryIsRefused )
 }
 
 /**
+ * A CONTINUATION IN THE PLASMA CURRENT REACHES THE DIRECT SOLVE'S ANSWER, ON
+ * ITS DERIVED SCHEDULE AND OFF IT (GradShafranovSolver::solveContinuingInCurrent(),
+ * meq::CurrentContinuation). The carried MovingPlasmaEdge fixture at k = 2,
+ * n = 16, the current prescribed at what its exact solution delivers, from the
+ * exact solution, psi_bnd = 0 on the fixed boundary: a problem with one
+ * equilibrium, so the continuation must reach the direct solve's root.
+ * Asserted: the stages' fractions are the schedule's (1/8, 1/4, 1/2, 1 by
+ * default; 1/4, 3/8, 9/16, 27/32, 1 at start 1/4 and growth 1.5), every stage
+ * converges with no crawl, the answer's scale and psi_ax agree with the direct
+ * solve's to 1e-9 relative, and the requested current stands afterwards. A
+ * disabled schedule is solve(), one stage recorded as none. A schedule out of
+ * range is refused by name, and a schedule whose stages cannot converge
+ * (two Newton steps a stage) retreats by the growth and fails after its
+ * retries, naming them.
+ *
+ * NOT COVERED: a stage cut and then converging (the square-root growth); a
+ * free boundary. On the diverted and limited machines the
+ * small-current equilibrium sits at a saddle of the vacuum field, far from
+ * the requested plasma, and from the shipped guesses the continuation reaches
+ * none of their requested equilibria (MEASUREMENTS.md M-706).
+ */
+BOOST_AUTO_TEST_CASE( aContinuationInTheCurrentReachesTheDirectSolvesAnswer )
+{
+	MovingPlasmaEdge const eq = cutFixture( 0 );
+	double const a = eq.edgeRadius();
+	struct Outcome
+	{
+		bool converged = false;
+		std::string failure;
+		double scale = 0.0;
+		double axis = 0.0;
+		double target = 0.0;
+		double requested = 0.0;
+		std::vector< meq::ContinuationStage > stages;
+	};
+	auto attempt = [ & ]( std::optional< meq::CurrentContinuation > schedule, int newtonSteps = 0 )
+	{
+		mfem::Mesh mesh = makeMesh( 16 );
+		meq::tests::BorderedEdgeSource source( eq, 0.5*a );
+		mfem::FunctionCoefficient psiCoeff( [ &eq ]( mfem::Vector const &x ) { return eq.psi( x( 0 ), x( 1 ) ); } );
+		meq::GradShafranovSolver solver( mesh, 2 );
+		if ( newtonSteps > 0 )
+			solver.setNewtonControl( 1.0e-10, 1.0e-14, newtonSteps );
+		solver.setSource( source, eq.psi( 1.0, 0.0 ) );
+		solver.setBoundaryData( psiCoeff );
+		solver.setInitialGuess( psiCoeff );
+		Outcome out;
+		out.target = meq::tests::deliveredCurrent( eq, source );
+		solver.setPlasmaCurrent( out.target );
+		solver.setCutPlasmaEdge( true );
+		try
+		{
+			if ( schedule )
+				solver.solveContinuingInCurrent( *schedule );
+			else
+				solver.solve();
+			out.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.failure = failed.what();
+		}
+		out.scale = solver.plasmaCurrentScale();
+		out.axis = solver.psiAxis();
+		out.requested = solver.plasmaCurrentTarget();
+		out.stages = solver.continuationStages();
+		return out;
+	};
+
+	Outcome const direct = attempt( std::nullopt );
+	BOOST_TEST_REQUIRE( direct.converged, "the direct solve failed: " << direct.failure );
+	std::printf( "\n  continuation in the current, the carried MovingPlasmaEdge, k = 2, n = 16\n"
+	             "    direct: scale %.12f, psi_ax %.12e\n", direct.scale, direct.axis );
+
+	meq::CurrentContinuation derived;
+	derived.enabled = true;
+	meq::CurrentContinuation off;
+	off.enabled = true;
+	off.start = 0.25;
+	off.growth = 1.5;
+	off.retries = 3;
+	for ( auto const &[ name, schedule, fractions ] :
+	      { std::tuple< char const *, meq::CurrentContinuation, std::vector< double > >(
+	            "derived", derived, { 0.125, 0.25, 0.5, 1.0 } ),
+	        std::tuple< char const *, meq::CurrentContinuation, std::vector< double > >(
+	            "start 1/4, growth 1.5", off, { 0.25, 0.375, 0.5625, 0.84375, 1.0 } ) } )
+	{
+		Outcome const run = attempt( schedule );
+		std::printf( "    %s: %s; scale %.12f, psi_ax %.12e; stages", name,
+		             run.converged ? "converged" : run.failure.c_str(), run.scale, run.axis );
+		for ( meq::ContinuationStage const &stage : run.stages )
+			std::printf( " %.6g:%d%s%s", stage.fraction, stage.steps, stage.converged ? "" : " failed",
+			             stage.crawl > 0 ? " crawl" : "" );
+		std::printf( "\n" );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run.converged, name << ": " << run.failure );
+		BOOST_TEST_REQUIRE( run.stages.size() == fractions.size(),
+		                    name << ": " << run.stages.size() << " stages against " << fractions.size() );
+		for ( std::size_t i = 0; i < fractions.size(); ++i )
+		{
+			BOOST_TEST( std::abs( run.stages[ i ].fraction - fractions[ i ] ) < 1.0e-14,
+			            name << ": stage " << i << " at " << run.stages[ i ].fraction << " against " << fractions[ i ] );
+			BOOST_TEST( run.stages[ i ].converged, name << ": stage " << i << " failed: " << run.stages[ i ].failure );
+			BOOST_TEST( run.stages[ i ].crawl == 0, name << ": stage " << i << " crawled " << run.stages[ i ].crawl );
+		}
+		BOOST_TEST( std::abs( run.scale - direct.scale ) <= 1.0e-9*std::abs( direct.scale ),
+		            name << ": scale " << run.scale << " against the direct solve's " << direct.scale );
+		BOOST_TEST( std::abs( run.axis - direct.axis ) <= 1.0e-9*std::abs( direct.axis ),
+		            name << ": psi_ax " << run.axis << " against the direct solve's " << direct.axis );
+		BOOST_TEST( run.requested == run.target, name << ": the requested current was left at " << run.requested );
+	}
+
+	Outcome const disabled = attempt( meq::CurrentContinuation{} );
+	BOOST_TEST( disabled.converged, "a disabled schedule did not solve: " << disabled.failure );
+	BOOST_TEST( disabled.stages.empty(), "a disabled schedule recorded " << disabled.stages.size() << " stages" );
+	BOOST_TEST( disabled.scale == direct.scale, "a disabled schedule is not solve(): scale " << disabled.scale );
+
+	meq::CurrentContinuation bad;
+	bad.enabled = true;
+	bad.growth = 1.0;
+	Outcome const refused = attempt( bad );
+	BOOST_TEST( refused.failure.find( "the schedule needs" ) != std::string::npos,
+	            "a growth of one was not refused by name: '" << refused.failure << "'" );
+
+	// THE RETREAT AND ITS FLOOR: two Newton steps a stage converge no stage,
+	// so the first is cut by the growth `retries` times and the solve then
+	// fails, naming the cuts, with the requested current put back.
+	meq::CurrentContinuation starved;
+	starved.enabled = true;
+	starved.retries = 2;
+	Outcome const floor = attempt( starved, 2 );
+	std::printf( "    two Newton steps a stage: %s; stages", floor.failure.c_str() );
+	for ( meq::ContinuationStage const &stage : floor.stages )
+		std::printf( " %.6g%s", stage.fraction, stage.converged ? "" : " failed" );
+	std::printf( "\n" );
+	BOOST_TEST( floor.failure.find( "after 2 cuts" ) != std::string::npos,
+	            "a starved schedule did not fail naming its cuts: '" << floor.failure << "'" );
+	BOOST_TEST_REQUIRE( floor.stages.size() == 3u, "a starved schedule ran " << floor.stages.size() << " stages" );
+	BOOST_TEST( floor.stages[ 1 ].fraction == 0.0625 );
+	BOOST_TEST( floor.stages[ 2 ].fraction == 0.03125 );
+	BOOST_TEST( floor.requested == floor.target, "the requested current was left at " << floor.requested );
+}
+
+/**
  * THE CUT RULE AT j = 0 WITH THE PLASMA CURRENT PRESCRIBED: the current border
  * on MovingPlasmaEdge, the fixture's plasma term carrying the background
  * withdrawn from a disc of radius a/2 (meq::tests::BorderedEdgeSource), so the

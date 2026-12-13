@@ -1165,10 +1165,23 @@ section 9.
     over three levels and on 172583 does not converge in 201 steps,
     crawling 46, as it stalls at 0.03 (M-458). A fifth level is above the
     8 GB a run may take (172583 peaks at 6.8 GB).
-  - THE COLD SOLVE. DECISION: a cold diverted solve on the cut rule
-    chooses its branch on the coarse shipped mesh and is transferred up
-    level by level (warm starts), not by a psi_bnd start rule; a crawl on
-    the way is a defect. BUILT FOR ONE LEVEL (CE-5, M-700):
+  - THE COLD SOLVE. DECISION (user, 2026-12-13): the cold diverted solve
+    continues from a small plasma current, where the equilibrium is unique
+    and near the vacuum field, to the requested one; the cap chooses
+    nothing. BUILT AS AN OPT-IN AND NOT THE DEFAULT, BECAUSE AS POSED IT
+    REACHES NO REQUESTED EQUILIBRIUM (M-706):
+    GradShafranovSolver::solveContinuingInCurrent(), [solver]
+    CurrentContinuationStart, Growth and Retries (1/8, 2, 6), each stage one
+    bordered Newton warm from the last. With the coil currents held, a
+    small-current equilibrium sits at a saddle of the vacuum field (a vacuum
+    field has no O-point): machine A has one, at ( 2.00, 0.09 ), 0.6 m
+    outboard of the requested plasma and bounded across the midplane, and
+    every other machine has three to thirteen, so the start is not unique.
+    From the shipped guesses, diverted-tokamak-xpoint's X-point goes to the
+    symmetry axis, diverted-tokamak ends with its axis inside a coil,
+    limited-tokamak at psi_ax 1.57e-02 against 9.48e-02, machine A fails
+    to 1/128. OPEN, FOR THE USER: the cold path given that. Until it is
+    decided the driver's cold path is CE-5's:
     GradShafranovSolver::solveChoosingBranch() solves the X-point element
     alone, then the answer warm under the patch, and the driver's cold
     attempt goes through it under the retry rung's relocation cap; under a

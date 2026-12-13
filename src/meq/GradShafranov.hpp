@@ -1011,6 +1011,59 @@ namespace meq
 			std::string decisionValue;
 	};
 
+	/// One stage of a current continuation, as it ran.
+	struct ContinuationStage
+	{
+		double fraction = 0.0;
+		bool converged = false;
+		int steps = 0;
+		int crawl = 0;
+		/// The labels and the X-point where the stage ended.
+		double psiAxis = 0.0;
+		double psiBoundary = 0.0;
+		double xPointR = 0.0;
+		double xPointZ = 0.0;
+		/// Why it failed, empty where it converged.
+		std::string failure;
+	};
+
+	/**
+	 * THE COLD SOLVE'S CONTINUATION IN THE PLASMA CURRENT
+	 * (GradShafranovSolver::solveContinuingInCurrent(), EDGE-NEWTON-PLAN.md
+	 * section 9). The prescribed current is reached through stages
+	 * `lambda I_p`, `lambda` from @a start to one, each stage one bordered
+	 * Newton warm from the last, so the branch the run reports is the one
+	 * that continues from the first stage's. On a free boundary with the coil
+	 * currents held, the small-current equilibrium sits at a saddle of the
+	 * vacuum field, which need not be where the requested plasma is, and
+	 * there is one per saddle (MEASUREMENTS.md M-706); the first stage starts
+	 * from the caller's guess, which says nothing about that saddle.
+	 *
+	 * THE SCHEDULE IS ADAPTIVE, NOT A COUNT. `lambda` grows by @a growth after
+	 * each stage that converges; a stage that fails is retried from the last
+	 * admitted one with the growth's square root, and the first stage, from
+	 * the cold state, with `lambda` divided by the growth; each stage that
+	 * converges squares a cut growth back, up to @a growth. The solve gives up,
+	 * naming the stage, after @a retries such cuts in a row: below
+	 * `growth^( 2^-retries )` or a start of `start/growth^retries`. A stage
+	 * that converges after crawling is admitted and counted: the caller
+	 * reports it as a defect.
+	 *
+	 * DERIVED DEFAULTS: three doublings to the request (start 1/8, growth 2),
+	 * and six cuts before giving up. `start = 1` asks for the request at once,
+	 * with the same retreat on failure.
+	 */
+	struct CurrentContinuation
+	{
+		bool enabled = false;
+		double start = 1.0/8.0;
+		double growth = 2.0;
+		int retries = 6;
+		/// Called with each stage as it ends, converged or not; may be empty.
+		std::function< void( ContinuationStage const & ) > report;
+	};
+
+
 	/**
 	 * THE EXACT CUT RULE AT THE PLASMA EDGE: EDGE-NEWTON-PLAN.md CE-1, the
 	 * serial route of its section 5.1.
@@ -1025,8 +1078,8 @@ namespace meq
 	 * on the same interface element's surface rule. An element certified
 	 * uncut keeps today's rule and gate, which agree with the certificate.
 	 *
-	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
-	 * so no answer the driver gives moves. A solve on it runs the bordered
+	 * **OFF BY DEFAULT IN THE LIBRARY**; the driver sets it beside a confined
+	 * normalised source ([discretisation] CutRule). A solve on it runs the bordered
 	 * loop (solveWithNormalisation()) and every plasma consumer that solve
 	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the
 	 * borders' columns and rows carry their edge parts (CE-3,
@@ -7330,6 +7383,12 @@ namespace meq
 			 */
 			void setPlasmaCurrent( double muZeroCurrent );
 
+			/// The prescribed `mu0 I_p` (setPlasmaCurrent()), zero where none is.
+			double plasmaCurrentTarget() const
+			{
+				return currentIsUnknown ? targetMuZeroCurrent : 0.0;
+			}
+
 			/// The converged scale. One unless setPlasmaCurrent() was called.
 			double plasmaCurrentScale() const;
 
@@ -8494,6 +8553,26 @@ namespace meq
 			 * settings in force and rethrows, naming the stage.
 			 */
 			void solveChoosingBranch();
+
+			/**
+			 * THE COLD SOLVE BY CONTINUATION IN THE PLASMA CURRENT
+			 * (meq::CurrentContinuation; EDGE-NEWTON-PLAN.md section 9). With a
+			 * prescribed current (setPlasmaCurrent()) and @a schedule enabled,
+			 * solves at `lambda I_p` for an adaptive sequence of `lambda` ending
+			 * at one, each stage one bordered Newton warm from the last
+			 * admitted stage's state, labels, scale (predicted in proportion to
+			 * the current) and located points. Otherwise it is solve().
+			 *
+			 * The answer is the last stage's, at the requested current; the
+			 * stages are continuationStages(). Throws, naming the stage and its
+			 * fraction, when the schedule's floor is reached; the requested
+			 * current is restored either way.
+			 */
+			void solveContinuingInCurrent( CurrentContinuation const &schedule );
+
+			/// The stages the last solveContinuingInCurrent() ran, refused
+			/// ones included, in order.
+			std::vector< ContinuationStage > const &continuationStages() const;
 
 			/// Whether the last solveChoosingBranch() ran its branch stage, and
 			/// that stage's Newton steps and longest crawl.
@@ -10395,6 +10474,9 @@ namespace meq
 			int decisionFlipsValue = 0;
 			int decisionHoldsValue = 0;
 			int decisionReleasesValue = 0;
+
+			/// solveContinuingInCurrent()'s stages, as they last ran.
+			std::vector< ContinuationStage > continuationStagesValue;
 
 			/// solveChoosingBranch()'s branch stage, as it last ran.
 			bool branchStageRanValue = false;

@@ -30410,6 +30410,159 @@ namespace
 		solve();
 	}
 
+	void GradShafranovSolver::solveContinuingInCurrent( CurrentContinuation const &schedule )
+	{
+		continuationStagesValue.clear();
+		if ( !schedule.enabled || !currentIsUnknown )
+		{
+			solve();
+			return;
+		}
+		if ( !( schedule.start > 0.0 && schedule.start <= 1.0 && schedule.growth > 1.0
+		        && std::isfinite( schedule.growth ) && schedule.retries >= 0 ) )
+			throw std::invalid_argument( "meq::GradShafranovSolver::solveContinuingInCurrent: the schedule needs "
+			                             "0 < start <= 1, a finite growth > 1 and retries >= 0" );
+		int cuts = 0;
+
+		double const target = targetMuZeroCurrent;
+		// THE ADMITTED STAGE every later one starts from. Before the first,
+		// the caller's own start stands, consumed by the first solve.
+		struct Admitted
+		{
+			bool held = false;
+			double fraction = 0.0;
+			mfem::Vector state;
+			std::vector< double > exterior;
+			double axis = 0.0, boundary = 0.0, scale = 1.0;
+			double xR = 0.0, xZ = 0.0, axisR = 0.0, axisZ = 0.0;
+			bool axisLocated = false;
+		} admitted;
+		// THE COLD START, for a first stage retried at a smaller current: the
+		// caller's setInitialState() if it gave one, else nothing, and the
+		// retried stage's preparation seeds from the guess again, as the first
+		// did (setPlasmaCurrent() unprepares the solver); the labels, the
+		// X-point seed and the profile scale as they stand before any stage
+		// reads them.
+		mfem::Vector coldState;
+		std::vector< double > coldExterior;
+		if ( initialStateGiven )
+		{
+			coldState = initialStateValue;
+			coldExterior = initialStateCoefficients;
+		}
+		double const coldScale = currentScaleInitialGiven ? currentScaleInitialValue : currentScaleValue;
+		double const coldAxis = psiAxisValue;
+		double const coldBoundary = psiBoundary();
+		double const coldXR = xPointRValue;
+		double const coldXZ = xPointZ();
+
+		double fraction = schedule.start;
+		double growth = schedule.growth;
+		auto restore = [ & ]()
+		{
+			setPlasmaCurrent( target );
+		};
+		while ( true )
+		{
+			if ( admitted.held )
+			{
+				setInitialState( admitted.state, admitted.exterior );
+				setAxisFluxInitial( admitted.axis );
+				setBoundaryFluxInitial( admitted.boundary );
+				setPlasmaCurrentScaleInitial( admitted.scale*fraction/admitted.fraction );
+				if ( xPointIsAnUnknown() )
+					setLocatedPointsInitial( admitted.xR, admitted.xZ, admitted.axisR, admitted.axisZ,
+					                         admitted.axisLocated );
+			}
+			else if ( !continuationStagesValue.empty() )
+			{
+				if ( coldState.Size() > 0 )
+					setInitialState( coldState, coldExterior );
+				setAxisFluxInitial( coldAxis );
+				setBoundaryFluxInitial( coldBoundary );
+				if ( xPointIsAnUnknown() )
+					setLocatedPointsInitial( coldXR, coldXZ, 0.0, 0.0, false );
+			}
+			if ( !admitted.held )
+				setPlasmaCurrentScaleInitial( coldScale*fraction );
+			setPlasmaCurrent( fraction*target );
+			ContinuationStage stage;
+			stage.fraction = fraction;
+			try
+			{
+				solve();
+				stage.converged = true;
+			}
+			catch ( std::exception const &failed )
+			{
+				stage.steps = static_cast< int >( borderSteps().size() );
+				stage.crawl = longestCrawl();
+				stage.psiAxis = psiAxisValue;
+				stage.psiBoundary = psiBoundary();
+				stage.xPointR = xPointRValue;
+				stage.xPointZ = xPointZ();
+				stage.failure = failed.what();
+				continuationStagesValue.push_back( stage );
+				if ( schedule.report )
+					schedule.report( stage );
+				if ( ++cuts > schedule.retries )
+				{
+					restore();
+					throw std::runtime_error( std::string( "meq::GradShafranovSolver::solveContinuingInCurrent: " )
+					                          + ( admitted.held
+					                              ? "the stage after " + std::to_string( admitted.fraction )
+					                                + " of the current"
+					                              : std::string( "the first stage" ) )
+					                          + " failed at " + std::to_string( fraction ) + " of it after "
+					                          + std::to_string( schedule.retries ) + " cuts: " + failed.what() );
+				}
+				if ( !admitted.held )
+					fraction /= schedule.growth;
+				else
+				{
+					growth = std::sqrt( growth );
+					fraction = std::min( 1.0, admitted.fraction*growth );
+				}
+				continue;
+			}
+			stage.steps = static_cast< int >( borderSteps().size() );
+			stage.crawl = longestCrawl();
+			stage.psiAxis = psiAxis();
+			stage.psiBoundary = psiBoundary();
+			stage.xPointR = xPointIsAnUnknown() ? xPointR() : 0.0;
+			stage.xPointZ = xPointIsAnUnknown() ? xPointZ() : 0.0;
+			continuationStagesValue.push_back( stage );
+			if ( schedule.report )
+				schedule.report( stage );
+			if ( fraction >= 1.0 )
+				return;
+			admitted.held = true;
+			admitted.fraction = fraction;
+			admitted.state = state();
+			admitted.exterior = exteriorCoefficients();
+			admitted.axis = psiAxis();
+			admitted.boundary = psiBoundary();
+			admitted.scale = plasmaCurrentScale();
+			if ( xPointIsAnUnknown() )
+			{
+				admitted.xR = xPointR();
+				admitted.xZ = xPointZ();
+			}
+			admitted.axisLocated = axisWasLocated();
+			admitted.axisR = axisR();
+			admitted.axisZ = axisZ();
+			// A cut step earns its length back one squaring per success.
+			cuts = 0;
+			growth = std::min( schedule.growth, growth*growth );
+			fraction = std::min( 1.0, fraction*growth );
+		}
+	}
+
+	std::vector< ContinuationStage > const &GradShafranovSolver::continuationStages() const
+	{
+		return continuationStagesValue;
+	}
+
 	bool GradShafranovSolver::branchStageRan() const
 	{
 		return branchStageRanValue;

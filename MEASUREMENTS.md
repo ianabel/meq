@@ -31612,3 +31612,63 @@ PLAN.md §9); NICE was not run. The cold-forward runs past A were stopped.
 
 Not covered: B as a fixed point of freegs4e (seeding it from MEQ's B);
 NICE on any row; the grid's own error (one grid).
+
+
+### M-706
+
+**A COLD SOLVE CONTINUED IN THE PLASMA CURRENT FROM 1/8 OF IT, THE COIL
+CURRENTS HELD, REACHES NONE OF THE REQUESTED EQUILIBRIA ON THE FOUR MACHINES
+TRIED: THE SMALL-CURRENT EQUILIBRIUM OF A FREE BOUNDARY SITS AT A SADDLE OF
+THE VACUUM FIELD, AND ON THESE MACHINES THAT SADDLE IS NOT WHERE THE
+REQUESTED PLASMA IS.** The driver, branch `feature/ce5-driver-no-sweeps`,
+double, OMP 8, the shipped meshes at `k = 2`, the cut rule with XP-3 where the
+file has `[boundary.xpoint]`; `GradShafranovSolver::solveContinuingInCurrent()`
+on its derived schedule (start 1/8, growth 2, six cuts), its first stage from
+the file's guess with the profile scale started at 1/8 of the file's, each
+later stage warm from the last, no relocation cap. One change against the
+CE-5 driver (M-703's branch column): the cold path.
+
+| file | stages (fraction: Newton steps) | where it ends | main | CE-5's cold path |
+|---|---|---|---|---|
+| `diverted-tokamak-xpoint` | 1/8: 10, 1/4: 5, 1/2: 6, 1: failed in 5 | the X-point on the symmetry axis at every converged stage, ( −0.000558, 0.689842 ), ( 0.000176, 0.639323 ), ( −0.003507, 0.469106 ), `ψ_b` 2.5e-07 to 6.4e-07, `ψ_ax` 8.351e-02, 9.131e-02, 1.052e-01; at 1 a trial's X-point left the mesh at ( −0.045, 0.278 ); stopped there by hand | 8.266089e-02 (A) | 8.486740e-02 (B) |
+| `diverted-tokamak` (the limiter point) | 1/8: 5, 1/4: 5, 1/2: 5, 1: 9 | exit 0 at `ψ_ax` 1.410788e-01, `ψ_b` 3.212941e-02; no interior extremum, the located axis ( 1.0150, −1.1054 ) inside coil P1L ( 1.00, −1.10 ), 26 elements carrying plasma current inside a conductor | 8.266089e-02 | 8.486310e-02 |
+| `limited-tokamak` | 1/8: 8, 1/4: 4, 1/2: 4, 1: 5 | exit 1 at `ψ_ax` 1.571547e-02, `ψ_b` −7.695581e-02 | 9.483209e-02, `ψ_b` 2.782311e-02 | 9.483233e-02 |
+| `machine-a-testtokamak` | 1/8, 1/16, 1/32, 1/64 each failed (a trial's X-point left the mesh at Z 1.77 to 2.07), 1/128 failed crawling with 27 elements cut into more than one arc, 1/256: 15 | X ( 0.079037, 2.274138 ), `ψ_ax` −1.271e-01; stopped there by hand | 8.068041e-02 | 8.484914e-02 |
+
+WHY, from the vacuum field: `Δ*` has no zeroth-order term, so a vacuum field
+has no interior extremum and no O-point anywhere; the net force on a current
+`I` is `I` times the vacuum field at it plus a hoop force of order `I²`, so as
+`I → 0` an equilibrium's current must sit at a null of the vacuum field, and
+every such null is a saddle. The nulls, coils as filaments at their centres,
+free space (a check of the geometry, not MEQ's field):
+
+| file | vacuum saddles |
+|---|---|
+| machine A (`diverted-tokamak*`, `machine-a-testtokamak`) | one: ( 2.001, 0.091 ) |
+| `limited-tokamak` | three: ( 0.626, ±1.093 ), ( 2.224, 0 ) |
+| `machine-c-mast` | six |
+| `machine-f-diiid` | seven |
+| `machine-g-mastu` | twelve |
+| `mastu-nke` | thirteen |
+
+On machine A a 1/8 current on a disc of radius 0.05 m at that saddle has its
+own saddles at ( 1.709, 0.074 ) and ( 2.410, 0.164 ), the outer one, which
+bounds it, beyond Γ's 2.4 m: the small-current plasma is on the outboard
+midplane, bounded across the midplane, 0.6 m from the requested plasma and its
+lower X-point at ( 1.09, −0.60 ). A continuation that starts there has to move
+the plasma and change which saddle bounds it on the way, which XP-3, following
+one saddle, does not do (EDGE-NEWTON-PLAN.md section 1.7). Where there are
+several saddles, as on every machine but A, there is one small-current
+equilibrium per saddle, so the start is not unique.
+
+The mechanism itself, on a fixed boundary with one equilibrium
+(`PlasmaEdgeConvergence`, `aContinuationInTheCurrentReachesTheDirectSolvesAnswer`,
+the carried MovingPlasmaEdge, `k = 2`, `n = 16`): the derived schedule's four
+stages take 5, 4, 5, 5 Newton steps and start 1/4 with growth 1.5 takes 5, 4,
+5, 5, 4, and both reach the direct solve's scale 1.000210984682 and `ψ_ax`
+5.802040942706e-02 to every printed digit; two Newton steps a stage cut the
+first stage twice and fail naming the cuts.
+
+Not covered: a start at the vacuum saddle (not built); a first stage started
+from `ψ_vac + λ( ψ_guess − ψ_vac )`; the other machines' rows; `k = 3`;
+whether any continuation from a small current reaches A, B or C on machine A.

@@ -370,10 +370,9 @@ format and in single floors the patch's area at `k = 3` from `n = 32`
 (→ **[M-471](MEASUREMENTS.md#m-471)**);
 the graded rule below is the control's (`xPointAnchor` off). Under the patch the shipped
 mesh's cold `j ≥ 1` solve from `ψ_b = 0` ends at the relocation cap, the
-roots standing; a cold diverted solve chooses its branch on the coarse
-shipped mesh and is carried up level by level, warm (§9), and the cases
-that start from the cold `ψ_b = 0` solve are red until that lands
-(→ **[M-455](MEASUREMENTS.md#m-455)**, `TODO`, SECOND).
+roots standing; the cold diverted solve's start is §9's open row
+(→ **[M-455](MEASUREMENTS.md#m-455)**, **[M-706](MEASUREMENTS.md#m-706)**,
+`TODO`, SECOND).
 
 **THE PRIVATE FLUX REGION MUST BE CUT OFF INSIDE THE X-POINT ELEMENT, OR THE
 RESIDUAL JUMPS AT ANY `j`.** Near the node,
@@ -1375,6 +1374,7 @@ unfitted best approximation's `min( k+1, j+2.5 )` and past it. That is
 | **XP-2, `XPointOuter`** | **kept, rewritten** on the live support as XP-3's independent control; **low priority**, after CE-7 |
 | **The axis maximum** | becomes the default **if CE-4's numbers support it**; otherwise it stays a control |
 | **Both bounding borders in one file** (§2.3) | **accepted**: `[boundary.limiter]` beside `[boundary.xpoint]`. Moving smoothly between limited and diverted as coil currents change is wanted, and not an acceptance criterion |
+| **The cold diverted solve** | decided (2026-12-13): it **continues from a small plasma current**, where the equilibrium is unique and near the vacuum field, to the requested one, and no cap chooses the branch. **Open**: built as the opt-in `[solver] CurrentContinuationStart` (`solveContinuingInCurrent()`), it reaches none of four machines' requested equilibria, because with the coil currents held a small-current equilibrium sits at a saddle of the vacuum field, one on machine A 0.6 m from the requested plasma and several on the others (→ **[M-706](MEASUREMENTS.md#m-706)**); the default cold path stays CE-5's branch stage under the cap |
 | **CE-5's acceptance where a branch moves** | a moved row **blocks** the stage until it is checked against `freegs4e`, or against NICE where `freegs4e` does not converge |
 | **The mirror's box at `j = 0`** (§1.9) | **in this plan, CE-8**, under three assumptions: an element both labels cut is rejected for refinement; the throat's plane is always mesh-aligned; the throat's density is low enough that its source is negligible, `∇×B ≈ 0` there |
 | **This plan's place in `ROADMAP.md`'s order** | **first** |

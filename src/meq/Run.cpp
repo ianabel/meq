@@ -1498,6 +1498,11 @@ struct meq::Run::Impl
 	// The cold diverted solve's branch stage (solveChoosingBranch()): its
 	// Newton steps, zero where it did not run.
 	int branchSteps = 0;
+	// The cold solve's continuation in the plasma current
+	// (solveContinuingInCurrent(), asked for by [solver]
+	// CurrentContinuationStart and its two companions): its stages, refused
+	// ones included, empty where it did not run.
+	std::vector<meq::ContinuationStage> continuation;
 	// Whether the first cycle's solver starts AT an answer -- a restart's
 	// whole iterate, or a session's warm snapshot -- and so has its branch
 	// already. Set by makeSolver().
@@ -1580,6 +1585,7 @@ namespace
 		int answerCrawl = 0;
 		meq::LinearTail answerLinearTail;
 		int branchSteps = 0;
+		decltype( Impl::continuation ) continuation;
 		decltype( Impl::axisCheck ) axisCheck{};
 		bool axisChecked = false;
 		bool axisRefused = false;
@@ -1649,6 +1655,7 @@ namespace
 			swap( answerCrawl, impl.answerCrawl );
 			swap( answerLinearTail, impl.answerLinearTail );
 			swap( branchSteps, impl.branchSteps );
+			swap( continuation, impl.continuation );
 			swap( axisCheck, impl.axisCheck );
 			swap( axisChecked, impl.axisChecked );
 			swap( axisRefused, impl.axisRefused );
@@ -4500,6 +4507,7 @@ int meq::Run::Impl::setUp()
 	answerCrawl = 0;
 	answerLinearTail = meq::LinearTail{};
 	branchSteps = 0;
+	continuation.clear();
 	startedWarm = false;
 
 
@@ -6377,6 +6385,52 @@ int meq::Run::Impl::solve()
 		{
 			if ( toroidalDriven )
 				runToroidalLoop();
+			else if ( cycle == 0 && !startedWarm && config->getSolver().continuationGiven )
+			{
+				// A COLD SOLVE CONTINUED IN THE PLASMA CURRENT, WHERE THE FILE
+				// ASKS FOR IT ([solver] CurrentContinuationStart, Growth or
+				// Retries; solveContinuingInCurrent(), EDGE-NEWTON-PLAN.md
+				// section 9): from that fraction of [source] PlasmaCurrent to
+				// the request, each stage one bordered Newton warm from the
+				// last, no relocation cap. NOT THE DEFAULT: from the shipped
+				// guesses it reaches no requested equilibrium on the diverted
+				// and limited machines, whose small-current equilibria sit at
+				// a saddle of the vacuum field, far from the requested plasma
+				// (M-706). Config refuses the keys without a prescribed
+				// current and beside the box.
+				meq::SolverConfig const &options = config->getSolver();
+				meq::CurrentContinuation schedule;
+				schedule.enabled = true;
+				schedule.start = options.continuationStart;
+				schedule.growth = options.continuationGrowth;
+				schedule.retries = options.continuationRetries;
+				schedule.report = [ & ]( meq::ContinuationStage const &stage )
+				{
+					std::printf( "MEQ: the current at %.6g of [source] PlasmaCurrent: %s in %d Newton steps%s; "
+					             "psi_ax %.9e, psi_bnd %.9e",
+					             stage.fraction, stage.converged ? "converged" : "FAILED", stage.steps,
+					             stage.crawl >= crawlWarning ? " (it CRAWLED)" : "", stage.psiAxis,
+					             stage.psiBoundary );
+					if ( solver->xPointIsAnUnknown() )
+						std::printf( ", X ( %.6f, %.6f )", stage.xPointR, stage.xPointZ );
+					if ( !stage.converged )
+						std::printf( "\n     %s", stage.failure.c_str() );
+					std::printf( "\n" );
+					std::fflush( stdout );
+				};
+				try
+				{
+					solver->solveContinuingInCurrent( schedule );
+				}
+				catch ( ... )
+				{
+					continuation = solver->continuationStages();
+					throw;
+				}
+				continuation = solver->continuationStages();
+				for ( meq::ContinuationStage const &stage : continuation )
+					answerCrawl = std::max( answerCrawl, stage.crawl );
+			}
 			else if ( cycle == 0 && !startedWarm )
 			{
 				// A COLD DIVERTED SOLVE ON THE CUT RULE CHOOSES ITS BRANCH FIRST,

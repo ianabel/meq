@@ -1781,6 +1781,27 @@ namespace meq
 		// moves inside the one bordered Newton, which carries its edge's
 		// derivative on the exact cut rule.
 
+		/**
+		 * `[solver] CurrentContinuationStart`, `CurrentContinuationGrowth` and
+		 * `CurrentContinuationRetries` -- the schedule on which a cold solve
+		 * with a prescribed `[source] PlasmaCurrent` reaches it
+		 * (meq::CurrentContinuation, EDGE-NEWTON-PLAN.md section 9): first at
+		 * `Start` of the current, where the equilibrium is unique and near the
+		 * vacuum field, then multiplied by `Growth` per converged stage, each
+		 * stage one bordered Newton warm from the last. A failed stage is cut
+		 * (the growth to its square root, or the start divided by the growth)
+		 * at most `Retries` times in a row before the run fails. `Start = 1`
+		 * asks for the requested current at once. Derived defaults: three
+		 * doublings, six cuts. OFF UNLESS ONE OF THE THREE IS GIVEN
+		 * (`continuationGiven`): from the shipped guesses it reaches no
+		 * requested equilibrium on the diverted and limited machines
+		 * (MEASUREMENTS.md M-706).
+		 */
+		bool continuationGiven = false;
+		double continuationStart = 1.0/8.0;
+		double continuationGrowth = 2.0;
+		int continuationRetries = 6;
+
 		// [solver] XPointMeritWeight -- a multiplier on the length that puts
 		// XP-3's two rows into the LINE SEARCH's merit, and into nothing else.
 		// The border solves q_r = q_z = 0 whatever this is, so it changes how

@@ -2927,7 +2927,8 @@ namespace meq
 			                            "UpDownSymmetry",
 			                            "NewtonMaxIterations", "NewtonRelativeTolerance", "NewtonAbsoluteTolerance",
 			                            "PlasmaSupportSweeps", "XPointMeritWeight", "LineSearchMerit",
-			                            			                            "AssemblyMode",
+			                            "CurrentContinuationStart", "CurrentContinuationGrowth",
+			                            "CurrentContinuationRetries", "AssemblyMode",
 			                            "LocalFactorMode", "TraceAssemblyMode", "TraceSolver", "TraceSolverReproducible",
 			                            "TraceSolverThreads",
 			                            "LinearMaxIterations", "LinearTolerance",
@@ -3030,6 +3031,30 @@ namespace meq
 				if ( solverOptions.borderRegularisation > 0.0 )
 					solver.fail( "BorderRegularisation", "is applied with the X-point border, and a [source] SupportShape = \"box\" run has none, so the key would be read and do nothing. Remove it" );
 			}
+
+			/*
+			 * THE COLD SOLVE'S CONTINUATION IN THE CURRENT (EDGE-NEWTON-PLAN.md
+			 * section 9). Read only beside a prescribed [source] PlasmaCurrent,
+			 * which is what it continues in; refused without one, since it would
+			 * be read and do nothing.
+			 */
+			solverOptions.continuationGiven = solver.has( "CurrentContinuationStart" )
+			                                  || solver.has( "CurrentContinuationGrowth" )
+			                                  || solver.has( "CurrentContinuationRetries" );
+			solverOptions.continuationStart = solver.getFloatOr( "CurrentContinuationStart", solverOptions.continuationStart );
+			solverOptions.continuationGrowth = solver.getFloatOr( "CurrentContinuationGrowth", solverOptions.continuationGrowth );
+			solverOptions.continuationRetries = solver.getIntegerOr( "CurrentContinuationRetries", solverOptions.continuationRetries );
+			if ( !( solverOptions.continuationStart > 0.0 && solverOptions.continuationStart <= 1.0 ) )
+				solver.fail( "CurrentContinuationStart", "is the fraction of [source] PlasmaCurrent the cold solve starts at, so it must lie in ( 0, 1 ]; 1 asks for the current at once" );
+			if ( !( solverOptions.continuationGrowth > 1.0 ) || !std::isfinite( solverOptions.continuationGrowth ) )
+				solver.fail( "CurrentContinuationGrowth", "multiplies the current from one continuation stage to the next, so it must be finite and greater than one" );
+			if ( solverOptions.continuationRetries < 0 )
+				solver.fail( "CurrentContinuationRetries", "counts the cuts a failed continuation stage gets, and cannot be negative; zero fails at the first" );
+			for ( char const *key : { "CurrentContinuationStart", "CurrentContinuationGrowth", "CurrentContinuationRetries" } )
+				if ( solver.has( key ) && sourceOptions.plasmaCurrent() == 0.0 )
+					solver.fail( key, "schedules the cold solve's continuation in [source] PlasmaCurrent, and this file prescribes no current, so the key would be read and do nothing. Remove it" );
+				else if ( solver.has( key ) && sourceOptions.supportIsBox() )
+					solver.fail( key, "schedules a tokamak's cold continuation in [source] PlasmaCurrent, and a [source] SupportShape = \"box\" run -- a mirror -- solves at its current directly, so the key would be read and do nothing. Remove it" );
 
 			if ( solver.has( "XPointMeritWeight" ) && !boundaryOptions.xpoint.given )
 				solver.fail( "XPointMeritWeight", "weights the X-point rows of the bordered Newton, and this file has no [boundary.xpoint] for them to weight" );

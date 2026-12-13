@@ -1444,6 +1444,24 @@ since that is an ellipse.
        outright at 30, while another goes from 14 to 82 at weight 4. Measure
        your own case and do not carry a value between them. Refused without
        ``[boundary.xpoint]``, and refused if non-positive.
+   * - ``CurrentContinuationStart``
+     - ``0.125``; off unless one of the three continuation keys is given
+     - Solve a cold run first at this fraction of ``[source] PlasmaCurrent``,
+       then at ``Growth`` times it per converged stage up to the request, each
+       stage one Newton warm from the last. ``1`` asks for the current at
+       once. **Not the default, and not a way to choose a branch on a free
+       boundary**: with the coil currents held, a small-current equilibrium
+       sits at a saddle of the vacuum field, which on the shipped machines is
+       far from the requested plasma (``MEASUREMENTS.md`` M-706). In ``(0, 1]``;
+       refused without a ``PlasmaCurrent`` and beside ``SupportShape = "box"``.
+   * - ``CurrentContinuationGrowth``
+     - ``2.0``
+     - The factor on the current from one converged stage to the next; a
+       failed stage is retried at its square root, and a failed first stage
+       at the start divided by it. Greater than one.
+   * - ``CurrentContinuationRetries``
+     - ``6``
+     - Cuts in a row before the run fails. Not negative.
    * - ``AssemblyMode``
      - ``"threaded"``
      - ``"serial"``, ``"threaded"`` or ``"batched"``. Who computes the
