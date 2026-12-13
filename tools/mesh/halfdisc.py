@@ -953,7 +953,14 @@ def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
     half-disc affordable.  Gamma has to sit far enough out that the exterior
     expansion converges, and the plasma occupies a small part of what that
     encloses; meshing the whole disc at the plasma's resolution would spend most
-    of the elements on vacuum that carries no source and needs no accuracy.
+    of the elements on vacuum that carries no source.
+
+    THE EXCEPTION IS THE BAND BETWEEN A CONDUCTOR AND GAMMA, which no field
+    here refines.  The vacuum field there varies on the conductor's distance to
+    Gamma.  On examples/limited-tokamak.msh, with P1U and P1L 0.37 m inside
+    Gamma and the band's elements 0.2 m to 0.27 m across, the band's error
+    reaches the plasma at about 1e-6, barely falls with the degree, and goes
+    when the band alone is refined (MEASUREMENTS.md M-760).
 
     Boxes rather than a distance field, because both regions ARE boxes and a
     Box field is exact on them -- `Thickness` gives the graded transition

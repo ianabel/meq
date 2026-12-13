@@ -514,9 +514,12 @@ The coefficients fall geometrically, at a rate set by the ratio of the plasma's
 and the conductors' extent to :math:`\rho_\Gamma`, so the mode count is small and
 :math:`\rho_\Gamma` trades modes against elements: a larger semicircle needs
 fewer modes and more mesh. The mesh between the plasma and :math:`\Gamma` is the
-source-free, :math:`\dstar`-harmonic vacuum, the smoothest part of the problem,
-so it is where a coarse mesh is cheapest and an elongated plasma does not force
-a large mesh.
+source-free, :math:`\dstar`-harmonic vacuum, so a coarse mesh is cheap there and
+an elongated plasma does not force a large mesh — **except between a conductor
+and** :math:`\Gamma`. There the field varies on the conductor's distance to
+:math:`\Gamma`, and a band whose elements do not resolve that distance carries
+an error into the plasma that raising the degree barely reduces and refining the
+band removes. Measure it on your own case by refining the band alone.
 
 **Read the spectrum in energy, not in raw coefficients.** :math:`a_n` carries
 the mode's own normalisation, :math:`h_n \sim n^{-3}`, so raw coefficients of a

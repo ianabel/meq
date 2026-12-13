@@ -1222,8 +1222,8 @@ section 9.
 
 ================================================================================
 The limited machine at j = 0 under refinement (EDGE-NEWTON-PLAN.md CE-7)
-Raised 2026-12-11 (MEASUREMENTS.md M-750, M-751). Beside SECOND: the same
-study on a machine with no X-point.
+Raised 2026-12-11 (MEASUREMENTS.md M-750, M-751, M-760 to M-762). Beside
+SECOND: the same study on a machine with no X-point.
 ================================================================================
 
   MEQ's own half of CE-7 is measured; the freegs4e comparison is not
@@ -1238,15 +1238,44 @@ study on a machine with no X-point.
     1.5. theLimitedMachineAtJZeroConvergesUnderRefinement asserts it at 1.2.
     Where the diverted machine at 0.02 has a last pair that does not fall,
     this one falls (SECOND). The ladder is not asymptotic: psi_ax's and the
-    scale's differences change sign between pairs, and at j = 2 its finest
-    pair reads 2.31 and 2.80 in psi_ax and psi_b against 3.
-  - OPEN: AT k = 3 psi_b's DIFFERENCES GROW ON THE THIRD LEVEL (M-751), by
-    1.8e-06 to 2.7e-06 after 6e-07 to 9e-07, at j = 0 and at j = 2, on the
-    cut rule and on the fixed rule alike: not the cut rule's and not
-    j = 0's. At pedestal 0.03 psi_ax and the scale fall short of 1.5 beside
-    it (-0.11, 0.87). Where it comes from is not measured: the limiter
-    point's element, the exterior coupling at Gamma or the extension. A
-    fourth level at k = 3 is above 8 GB. Not asserted until it is found.
+    scale's differences change sign between pairs. At j = 2 its finest pair
+    reads 2.31 and 2.80 in psi_ax and psi_b against 3. That shortfall is the
+    exterior band's (below): with the band bisected the pair reads 4.92,
+    3.42 and 4.99 (M-761).
+  - FOUND, FIX AWAITING A DECISION: THE k = 3 psi_b FLOOR IS THE EXTERIOR
+    BAND BESIDE P1U AND P1L (M-760, M-761). The shipped mesh's elements
+    between those coils (rho 1.97 to 2.04) and Gamma (2.4) are 0.2 to 0.27 m
+    across. In the coils' own vacuum field the error this band carries into
+    the plasma's disc is about 1e-06 on levels 0 and 1, and barely changes
+    from k = 3 to 5. Bisecting only the elements beyond rho = 2.1 makes each
+    level read as the next uniform level. With it, the k = 3, j = 2 ladder's
+    psi_b differences are -2.08e-06 and -1.45e-08 (order 7.16), and level 2
+    is 3e-08 from k = 4, level 2. Not the label read, the cut rule, the axis,
+    the quadrature or the mode count. The cost, k = 3, three levels: 1.41x
+    to 1.45x the elements, 1.20x the wall time, 1.34x the peak. The options
+    for the user:
+    (a) a band size field in tools/mesh/halfdisc.py and [mesh.generate], and
+        a regenerated limited-tokamak.msh, which re-measures FB-6 and every
+        number on that mesh;
+    (b) the test fixture bisects the band (BandRefinement in
+        DivertedMachine.hpp, MEQ_REFINE_BEYOND in the instrument), which
+        exposes the red below;
+    (c) a library rule that refines Gamma_h's band beside a conductor near
+        Gamma, sized from the conductor's distance to Gamma (a new default).
+    Not asserted at k = 3 until one is chosen.
+  - OPEN, EXPOSED BY THE BAND: AT j = 0 psi_b's FINEST PAIR AT PEDESTAL
+    0.03 READS 0.95 AT k = 2 AND 0.69 AT k = 3 (M-761), and 2.47 and 1.75 at
+    0.02. The differences are about 1e-06. k = 2 at 0.03 falls below the
+    asserted floor 1.2 once the band is bisected. The uniform mesh's band
+    error hid it. psi* - psi_h at the limiter point does not fall at 0.03
+    (k = 3: -4.5e-06, +1.8e-06, -1.2e-06; at pedestal 0, -1.5e-09 on
+    level 2). The limiter point lies on the plasma edge, where psi'' jumps
+    at j = 0, but what holds psi_b is not measured.
+  - OPEN: Modes = 10 in limited-tokamak.toml is 3.1e-06 out in psi_b and
+    4.3e-06 in psi_ax at k = 3, level 2. 20 modes are within 2e-09 of 40
+    (M-762). The truncation depends on the mesh (1.2e-05, 3.7e-06, 3.1e-06
+    on levels 0 to 2), so it does not cancel in a ladder. It matters
+    against freegs4e at CE-7's floor, not for MEQ's own order.
   - NOT COVERED: psi_b from a located contact (LocatedContact,
     examples/limiter-halfdisc.toml) rather than a point; the freegs4e
     comparison at j = 0, CE-7's acceptance.

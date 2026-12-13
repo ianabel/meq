@@ -48,19 +48,48 @@
 
 namespace
 {
+	/// The instruments' band refinement: MEQ_REFINE_BEYOND, the radius beyond
+	/// which the background's elements are bisected, MEQ_REFINE_BEYOND_TIMES
+	/// (default 1) how often. Unset, the uniform mesh.
+	meqtest::BandRefinement bandFromEnvironment()
+	{
+		meqtest::BandRefinement band;
+		if ( char const *radius = std::getenv( "MEQ_REFINE_BEYOND" ) )
+		{
+			band.radius = std::atof( radius );
+			band.times = std::getenv( "MEQ_REFINE_BEYOND_TIMES" ) ? std::atoi( std::getenv( "MEQ_REFINE_BEYOND_TIMES" ) )
+			                                                       : 1;
+		}
+		return band;
+	}
+
 	/// The limited machine at @a refinements uniform refinements of its
 	/// shipped mesh, degree @a degree, with @a pedestal on each profile, on
 	/// the exact cut rule, psi_bnd at the file's limiter point.
+	///
+	/// AN INSTRUMENT RUN'S KNOBS, each inert when unset: MEQ_CUT_RULE=0 the
+	/// fixed rule; MEQ_EXTERIOR_MODES the exterior expansion's mode count in
+	/// place of the file's; MEQ_LABEL_POST the labels read from psi*
+	/// (LabelReading::PostProcessed); MEQ_REFINE_BEYOND the band refinement
+	/// (bandFromEnvironment()).
 	std::unique_ptr< meqtest::Machine > limitedMachine( int refinements, double pedestal, int degree )
 	{
 		auto m = std::make_unique< meqtest::Machine >(
-			meqtest::buildMachine( refinements, meqtest::limitedMachineFile ) );
+			meqtest::buildMachine( refinements, meqtest::limitedMachineFile, bandFromEnvironment() ) );
 		meqtest::completeMachine( *m, pedestal, degree );
 		m->solver->setBoundaryFluxPoint( m->limiterR, m->limiterZ );
-		// MEQ_CUT_RULE=0: the control, the fixed rule, for an instrument run.
 		meq::CutPlasmaEdge cut;
 		cut.enabled = std::getenv( "MEQ_CUT_RULE" ) == nullptr || std::string( std::getenv( "MEQ_CUT_RULE" ) ) != "0";
 		m->solver->setCutPlasmaEdge( cut );
+		if ( char const *modes = std::getenv( "MEQ_EXTERIOR_MODES" ) )
+		{
+			meq::ExteriorConfig const &exteriorConfig = m->config->getBoundary().exterior;
+			m->exterior = std::make_unique< meq::ExteriorDtN >( exteriorConfig.centreZ, exteriorConfig.radius,
+			                                                   std::atoi( modes ) );
+			m->solver->setExteriorCoupling( *m->exterior );
+		}
+		if ( std::getenv( "MEQ_LABEL_POST" ) != nullptr )
+			m->solver->setLabelReading( meq::GradShafranovSolver::LabelReading::PostProcessed );
 		return m;
 	}
 
@@ -155,6 +184,33 @@ namespace
 		for ( auto const &s : m.solver->borderSteps() )
 			std::printf( " %.2e", s.damping );
 		std::printf( "\n" );
+		if ( std::getenv( "MEQ_DIAGNOSE" ) != nullptr && l.converged )
+		{
+			// MEQ_DIAGNOSE: psi_h and psi* at the limiter point and at the
+			// located axis, the read's own error psi* - psi_h beside the label.
+			m.solver->postProcess();
+			mfem::Mesh &mesh = *m.solver->potential().FESpace()->GetMesh();
+			auto at = [ & ]( double r, double z )
+			{
+				mfem::DenseMatrix points( 2, 1 );
+				points( 0, 0 ) = r;
+				points( 1, 0 ) = z;
+				mfem::Array< int > elements;
+				mfem::Array< mfem::IntegrationPoint > local;
+				mesh.FindPoints( points, elements, local );
+				double const h = m.solver->potential().GetValue( elements[ 0 ], local[ 0 ] );
+				double const star = m.solver->postProcessedPotential().GetValue( elements[ 0 ], local[ 0 ] );
+				std::printf( "( %.5f, %.5f ) in %d at ( %.4f, %.4f ): psi_h %.12e, psi* %.12e, psi* - psi_h %+.3e\n",
+				             r, z, elements[ 0 ], local[ 0 ].x, local[ 0 ].y, h, star, star - h );
+			};
+			std::printf( "      limiter  " );
+			at( m.limiterR, m.limiterZ );
+			std::printf( "      axis     " );
+			at( l.axisR, l.axisZ );
+			std::printf( "      label corrections: axis %+.3e, boundary %+.3e, passes %d\n",
+			             m.solver->axisLabelCorrection(), m.solver->boundaryLabelCorrection(),
+			             m.solver->labelReadingPasses() );
+		}
 		std::fflush( stdout );
 	}
 
@@ -285,7 +341,12 @@ namespace
 /// is not yet in its asymptotic range and the orders above the target are
 /// not a rate. Not asserted, and open (TODO, *The limited machine at j = 0*):
 /// k = 3, where psi_b's differences grow on the third level at j = 0 and at
-/// j >= 1 alike, on the cut rule and on the fixed rule alike (M-751).
+/// j >= 1 alike (M-751). The cause is the shipped mesh's exterior band
+/// beside P1U and P1L, and bisecting the band alone removes it (M-760,
+/// M-761). The band's resolution is a design decision. With the band
+/// bisected (MEQ_REFINE_BEYOND=2.1 on the instrument), this ladder's psi_b
+/// pair at 0.03 reads 0.95, below the floor; on the shipped mesh it reads
+/// 3.31.
 BOOST_AUTO_TEST_CASE( theLimitedMachineAtJZeroConvergesUnderRefinement )
 {
 	int const j = 0;
@@ -340,4 +401,109 @@ BOOST_AUTO_TEST_CASE( theLimitedMachineUnderRefinementAtJZero, * boost::unit_tes
 	int const finest = std::getenv( "MEQ_REFINEMENTS" ) ? std::atoi( std::getenv( "MEQ_REFINEMENTS" ) ) : 3;
 	for ( double const degree : degrees )
 		ladders( static_cast< int >( degree ), pedestals, finest, 0.01 );
+}
+
+/// THE LIMITED MACHINE'S VACUUM UNDER REFINEMENT: an instrument, run by name,
+/// for MEASUREMENTS.md M-760 and M-761. The machine's mesh, Gamma, extension
+/// and exterior expansion with its meshed coils as the only source and no
+/// plasma, so the exact field is the coils' own closed form
+/// (meq::CoilSet::psi()) and the errors are the coupling's and the coils'
+/// alone: psi_h's L2 error over the mesh, and psi*'s at the file's limiter
+/// point, at the located axis of M-750's solve, ( 1.0557, 0 ), and the
+/// largest over a polar grid on the plasma's disc, R0 = 1, a = 0.35.
+/// MEQ_DEGREES ("3;5"), MEQ_REFINEMENTS (default 1), MEQ_EXTERIOR_MODES (the
+/// file's), MEQ_EXTENSION_ORDER and MEQ_TRANSMISSION_ORDER (the solver's
+/// defaults), MEQ_VACUUM_COILS (the file's coils kept, by index: "0;1" the
+/// pair nearest Gamma, "2;3" the other), MEQ_REFINE_BEYOND (the band,
+/// bandFromEnvironment()).
+BOOST_AUTO_TEST_CASE( theLimitedMachinesVacuumUnderRefinement, * boost::unit_test::disabled() )
+{
+	struct MeshedCoilSource : public meq::Source
+	{
+		explicit MeshedCoilSource( meq::CoilSet const &c ) : coils( c ) {}
+		double f( double radius, double z, double ) const override
+		{
+			return coils.f( radius, z );
+		}
+		double dFdPsi( double, double, double ) const override
+		{
+			return 0.0;
+		}
+		meq::CoilSet const &coils;
+	};
+	std::vector< double > const degrees = listFromEnvironment( "MEQ_DEGREES", "3;5" );
+	int const finest = std::getenv( "MEQ_REFINEMENTS" ) ? std::atoi( std::getenv( "MEQ_REFINEMENTS" ) ) : 1;
+	for ( double const degreeValue : degrees )
+	{
+		int const degree = static_cast< int >( degreeValue );
+		std::printf( "\n  the limited machine's vacuum at k = %d\n", degree );
+		for ( int refinements = 0; refinements <= finest; ++refinements )
+		{
+			meqtest::Machine m = meqtest::buildMachine( refinements, meqtest::limitedMachineFile,
+			                                            bandFromEnvironment() );
+			meq::SourceConfig const &sourceConfig = m.config->getSource();
+			auto coils = meq::makeCoilSet( m.config->getCoils(), sourceConfig.permeability(), m.file );
+			if ( std::getenv( "MEQ_VACUUM_COILS" ) != nullptr )
+			{
+				auto kept = std::make_shared< meq::CoilSet >();
+				for ( double const index : listFromEnvironment( "MEQ_VACUUM_COILS", "" ) )
+					kept->add( coils->coil( static_cast< std::size_t >( index ) ) );
+				coils = kept;
+			}
+			meq::ExteriorConfig const &exteriorConfig = m.config->getBoundary().exterior;
+			int const modes = std::getenv( "MEQ_EXTERIOR_MODES" ) ? std::atoi( std::getenv( "MEQ_EXTERIOR_MODES" ) )
+			                                                      : exteriorConfig.modes;
+			meq::ExteriorDtN const dtn( exteriorConfig.centreZ, exteriorConfig.radius, modes );
+			MeshedCoilSource const source( *coils );
+			meq::GradShafranovSolver solver( *m.sub, degree );
+			solver.setSource( source );
+			solver.setBoundaryData( m.zero );
+			solver.setExtension( *m.path, m.gammaHMarker );
+			solver.setExteriorCoupling( dtn );
+			if ( char const *order = std::getenv( "MEQ_EXTENSION_ORDER" ) )
+				solver.setExtensionQuadratureOrder( std::atoi( order ) );
+			if ( char const *order = std::getenv( "MEQ_TRANSMISSION_ORDER" ) )
+				solver.setTransmissionQuadratureOrder( std::atoi( order ) );
+			solver.solve();
+			solver.postProcess();
+			mfem::FunctionCoefficient exact( [ & ]( mfem::Vector const &x ) { return coils->psi( x( 0 ), x( 1 ) ); } );
+			double const l2 = solver.potential().ComputeL2Error( exact );
+			// psi* - psi at a set of points, located in one pass:
+			// mfem::Mesh::FindPoints is O( elements x points ).
+			std::vector< double > radii, heights;
+			meq::LimiterConfig const &limiter = m.config->getBoundary().limiter;
+			radii.push_back( limiter.radius );
+			heights.push_back( limiter.z );
+			radii.push_back( 1.0557 );
+			heights.push_back( 0.0 );
+			for ( int i = 1; i <= 7; ++i )
+				for ( int j = 0; j < 24; ++j )
+				{
+					double const rho = 0.35*i/7.0, angle = 2.0*M_PI*( j + 0.5 )/24.0;
+					radii.push_back( 1.0 + rho*std::cos( angle ) );
+					heights.push_back( rho*std::sin( angle ) );
+				}
+			mfem::DenseMatrix points( 2, static_cast< int >( radii.size() ) );
+			for ( std::size_t i = 0; i < radii.size(); ++i )
+			{
+				points( 0, static_cast< int >( i ) ) = radii[ i ];
+				points( 1, static_cast< int >( i ) ) = heights[ i ];
+			}
+			mfem::Array< int > elements;
+			mfem::Array< mfem::IntegrationPoint > local;
+			BOOST_TEST_REQUIRE( m.sub->FindPoints( points, elements, local ) == points.Width() );
+			std::vector< double > error( radii.size() );
+			for ( std::size_t i = 0; i < radii.size(); ++i )
+				error[ i ] = solver.postProcessedPotential().GetValue( elements[ static_cast< int >( i ) ],
+				                                                        local[ static_cast< int >( i ) ] )
+				             - coils->psi( radii[ i ], heights[ i ] );
+			double disc = 0.0;
+			for ( std::size_t i = 2; i < error.size(); ++i )
+				disc = std::max( disc, std::abs( error[ i ] ) );
+			std::printf( "    level %d, %6d elements, %d modes: L2 psi_h %.3e; psi* - psi at the limiter %+.3e, at the "
+			             "axis %+.3e, largest on the disc %.3e\n", refinements, m.sub->GetNE(), modes, l2, error[ 0 ],
+			             error[ 1 ], disc );
+			std::fflush( stdout );
+		}
+	}
 }

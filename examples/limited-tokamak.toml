@@ -149,8 +149,11 @@ Z = 0.0
 
 # rho = 2.4 is inside the background mesh's 2.6, so Gamma_h is a staircase of
 # element faces strictly inside Gamma and the transfer has a band to cross.
-# Modes = 10 is converged: 4 costs 2.4%, 6 costs 0.3%, and 10 -> 14 moves
-# psi_ax by 0.02%.  THE PRINTED COEFFICIENTS ARE NOT A DECAY TEST -- a_n carries
+# Modes = 10 is converged to 0.02% in psi_ax (4 costs 2.4%, 6 costs 0.3%), not
+# to 1e-6: at k = 3 it is 3.1e-6 out in psi_b and 4.3e-6 in psi_ax on the
+# second refinement, and 20 modes are within 2e-9 of 40 (MEASUREMENTS.md M-762).
+# The band between P1U/P1L and Gamma is this mesh's coarsest resolved region;
+# at 1e-6 it limits psi_b at every degree (M-760).  THE PRINTED COEFFICIENTS ARE NOT A DECAY TEST -- a_n carries
 # its own mode's normalisation through ExteriorDtN::mass( n ), so a2 = -2.1e-01
 # beside a6 = +2.5e-01 looks like no decay and is not.  Sweep Modes instead.
 [boundary.exterior]

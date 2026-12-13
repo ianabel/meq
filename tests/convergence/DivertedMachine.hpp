@@ -148,6 +148,18 @@ namespace meqtest
 		double limiterZ = 0.0;
 	};
 
+	/// A graded refinement of the band inside Gamma: every background element
+	/// whose centre lies further than @a radius from the semicircle's centre
+	/// is bisected, @a times times, after the uniform refinements. Zero times
+	/// is the uniform mesh. An instrument's knob: between a conductor near
+	/// Gamma and Gamma the vacuum field is what the shipped meshes
+	/// under-resolve (MEASUREMENTS.md M-760 to M-763).
+	struct BandRefinement
+	{
+		double radius = 0.0;
+		int times = 0;
+	};
+
 	/// The machine of machineFile: the gmsh half-disc with its conductors
 	/// meshed to, the two profile tables, the coil currents, the limiter
 	/// contact, the exterior expansion and the reference initial guess.
@@ -166,7 +178,10 @@ namespace meqtest
 	///        attributes down, so the machine is unchanged and only `h` moves.
 	/// @param file the machine's configuration, machineFile unless a case asks
 	///        for another built the same way (limitedMachineFile).
-	inline Machine buildMachine( int refinements = 0, std::string const &file = machineFile )
+	/// @param band a graded refinement of the band beside Gamma, none unless
+	///        asked.
+	inline Machine buildMachine( int refinements = 0, std::string const &file = machineFile,
+	                             BandRefinement const &band = {} )
 	{
 		Machine m;
 		m.file = file;
@@ -179,6 +194,19 @@ namespace meqtest
 			m.config->getMesh().file.c_str(), 1, 1 );
 		for ( int level = 0; level < refinements; ++level )
 			m.background->UniformRefinement();
+		for ( int pass = 0; pass < band.times; ++pass )
+		{
+			double const centreZ = m.config->getBoundary().exterior.centreZ;
+			mfem::Array<int> marked;
+			mfem::Vector centre;
+			for ( int e = 0; e < m.background->GetNE(); ++e )
+			{
+				m.background->GetElementCenter( e, centre );
+				if ( std::hypot( centre( 0 ), centre( 1 ) - centreZ ) > band.radius )
+					marked.Append( e );
+			}
+			m.background->GeneralRefinement( marked, 0 );
+		}
 
 		// A MESH READ FROM A FILE HAS TO BE MEASURED RATHER THAN COMPUTED, and
 		// a zero search length is not a loose tolerance -- it is

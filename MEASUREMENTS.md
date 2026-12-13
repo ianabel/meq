@@ -31442,6 +31442,173 @@ converges, no crawl, 11 cold steps and 4 or 5 warm.
 `ψ_b`'s third level moves it by 1.8e-06 to 2.7e-06 at every pedestal and
 on either rule, 6e-05 to 9e-05 of `ψ_b`, after a second level of 6e-07 to
 9e-07: not the cut rule's and not `j = 0`'s. At `j = 0` `ψ_ax` and the
-scale fall short of 1.5 at 0.03 beside it. Not measured: where the
-1.8e-06 comes from (the limiter point's element, the exterior coupling at
-`Γ`, or the extension), and the fourth level.
+scale fall short of 1.5 at 0.03 beside it. The 1.8e-06 is the exterior
+band's, under-resolved beside P1U and P1L ([M-760](#m-760),
+[M-761](#m-761)); the fourth level is not measured.
+
+### M-760
+
+**THE LIMITED MACHINE'S VACUUM: THE ERROR IN THE PLASMA'S DISC IS THE BAND
+BETWEEN P1U/P1L AND `Γ`. ON THE SHIPPED MESH IT IS ABOUT 1e-06 AT EVERY
+DEGREE FROM 3 TO 5. BISECTING THE BAND ALONE MAKES A LEVEL READ AS THE
+NEXT UNIFORM LEVEL, TO THREE FIGURES.**
+`LimitedMachineAtJZero`'s `theLimitedMachinesVacuumUnderRefinement`,
+double, OMP 8, run by name, on `fix/limited-k3-psib-floor` over 5a73eb6.
+The setup is `examples/limited-tokamak.toml`'s mesh, `Γ`, extension and
+exterior expansion, with its four meshed coils as the only source and no
+plasma. The exact field is `meq::CoilSet::psi()`. Columns: `ψ* − ψ` at the
+limiter point ( 1.3375, 0 ), at the located axis's point ( 1.0557, 0 ), and
+the largest over a polar grid on the plasma's disc (R₀ = 1, a = 0.35,
+168 points). 40 modes. "Band" is `MEQ_REFINE_BEYOND=2.1`: every background
+element whose centre is beyond ρ = 2.1 is bisected once after the uniform
+refinements. That is +715 elements on the shipped mesh, and none in the
+coils or the plasma. In the shipped mesh P1U and P1L reach ρ = 2.04, 0.36 m
+inside `Γ` at 2.4. The band's elements are 0.2 to 0.27 m across. The distance
+`d` from `Γ_h` to `Γ` is at most 1.07, 1.23 and 1.04 times the face's
+element size on levels 0 to 2 (median 0.72 to 0.64).
+
+| coils | mesh | k | level 0: limiter, axis, disc | level 1: limiter, axis, disc |
+|---|---|---|---|---|
+| all four | uniform | 3 | +1.03e-08, +8.06e-07, 3.81e-06 | −9.47e-07, −6.06e-07, 1.22e-06 |
+| | | 4 | −1.28e-06, −9.54e-07, 2.97e-06 | +3.44e-07, +2.26e-07, 4.36e-07 |
+| | | 5 | −1.57e-06, −9.67e-07, 2.01e-06 | −6.36e-08, −4.19e-08, 7.76e-08 |
+| | band | 3 | −9.47e-07, −6.06e-07, 1.22e-06 | −9.63e-08, −5.94e-08, 9.93e-08 |
+| | | 4 | +3.44e-07, +2.26e-07, 4.36e-07 | +6.89e-09, +4.36e-09, 7.60e-09 |
+| | | 5 | −6.36e-08, −4.19e-08, 7.76e-08 | −4.30e-10, −2.81e-10, 5.24e-10 |
+| P1U, P1L | uniform | 3 | −6.38e-07, +3.43e-07, 3.32e-06 | −9.57e-07, −6.13e-07, 1.23e-06 |
+| | | 5 | −1.60e-06, −9.90e-07, 2.05e-06 | −6.37e-08, −4.20e-08, 7.77e-08 |
+| | band | 3 | −9.57e-07, −6.13e-07, 1.23e-06 | −9.65e-08, −5.96e-08, 9.95e-08 |
+| | | 5 | −6.37e-08, −4.20e-08, 7.77e-08 | −4.31e-10, −2.82e-10, 5.25e-10 |
+| P2U, P2L | uniform | 3 | +6.48e-07, +4.63e-07, 6.78e-07 | +9.56e-09, +7.12e-09, 1.01e-08 |
+| | | 5 | +3.20e-08, +2.27e-08, 3.26e-08 | +7.94e-11, +5.67e-11, 8.41e-11 |
+| | band | 3 | +9.57e-09, +7.13e-09, 1.01e-08 | +2.63e-10, +1.98e-10, 3.06e-10 |
+| | | 5 | +7.96e-11, +5.68e-11, 8.42e-11 | +8.91e-13, +6.24e-13, 1.02e-12 |
+
+- **The error belongs to P1U and P1L.** With them alone it matches the
+  four coils to two figures. With P2U and P2L alone, 0.8 m further from `Γ`,
+  it is 20 to 50 times smaller at level 0 and falls by k as `k+1` predicts.
+- **Raising `k` barely moves it at level 0.** On the disc, 3.8e-06, 3.0e-06
+  and 2.0e-06 at k = 3, 4 and 5; at the limiter point k = 5 is the worst
+  of the three.
+- **The band alone decides it.** With the band bisected, a level reproduces
+  the next uniform level's three columns to three figures, the fourth
+  differing by at most one, although the plasma's disc is not refined. This
+  holds for level 0 against uniform level 1 at every k and for each coil
+  pair. It also holds for k = 3, level 1 against uniform level 2:
+  −9.625e-08, −5.944e-08, 9.927e-08 against −9.625e-08, −5.944e-08,
+  9.926e-08. At k = 5, level 0, the following do not move the limiter's
+  −1.57e-06 beyond its third figure: extension face order 30 with
+  transmission order 80 (−1.572e-06); 20 modes (−1.763e-06); 100 modes
+  (−1.740e-06).
+- **Peak and cost.** Peak 2.2 GB for k = 3 to level 2 at 40 modes. At the
+  file's 10 modes, k = 3, uniform, the limiter reads +7.72e-06, +1.31e-06
+  and +1.99e-06 on levels 0 to 2, against −9.6e-08 at 40 modes on level 2.
+  That floor is the truncation's ([M-762](#m-762)).
+
+Not measured: why a band with `d/h` near 1 makes the error insensitive to
+the degree. A fitted `Γ` at the mesh's own boundary is the control that
+would separate the extension from the band's element size. Run at
+`Radius = 2.6`, it does not reach the coupling: errors of 3e-02 at every
+level. Also not measured: the error away from the plasma's disc.
+
+**Reproduce.** `MEQ_DEGREES="3;4;5" MEQ_REFINEMENTS=1
+MEQ_EXTERIOR_MODES=40 [MEQ_VACUUM_COILS="0;1"|"2;3"]
+[MEQ_REFINE_BEYOND=2.1] ./LimitedMachineAtJZero
+--run_test=theLimitedMachinesVacuumUnderRefinement`.
+
+### M-761
+
+**THE LIMITED MACHINE WITH THE BAND BISECTED: AT k = 3 AND j = 2, `ψ_b`'s
+LAST DIFFERENCE FALLS FROM −1.82e-06 TO −1.45e-08 (ORDER 7.16), AND AT k = 2
+THE j = 2 CONTROL'S FINEST PAIR CLEARS 3. THE j = 0 LADDERS DO NOT CLEAN UP
+WITH IT: AT PEDESTAL 0.03 `ψ_b`'s FINEST PAIR READS 0.95 AT k = 2 AND 0.69 AT
+k = 3.** M-750's instrument, unchanged but for `MEQ_REFINE_BEYOND=2.1`
+([M-760](#m-760)'s band, bisected once on every level), the file's 10
+modes, the cut rule, labels from `ψ_h`. Every solve converges with its merit
+falling and no crawl, warm levels in 3 to 5 steps. "Before" is M-750 (k = 2)
+and M-751 (k = 3).
+
+| k | pedestal | target | | `ψ_ax` differences (orders) | `ψ_b` differences (orders) | scale differences (orders) |
+|---|---|---|---|---|---|---|
+| 3 | 0 | 3.5 | before | −1.776e-05, −2.283e-06 (2.96) | +5.563e-07, −1.824e-06 (−1.71) | −7.367e-04, −7.501e-05 (3.30) |
+| | | | band | −2.226e-05, +1.312e-07 (7.41) | −2.082e-06, −1.454e-08 (7.16) | −9.313e-04, −1.644e-06 (9.15) |
+| 3 | 0.02 | 1.5 | before | −1.013e-05, −3.917e-06 (1.37) | +7.616e-07, −2.305e-06 (−1.60) | −4.629e-04, −1.107e-04 (2.06) |
+| | | | band | −1.428e-05, −1.498e-06 (3.25) | −1.618e-06, −4.799e-07 (1.75) | −6.476e-04, −3.748e-05 (4.11) |
+| 3 | 0.03 | 1.5 | before | −4.592e-06, −4.940e-06 (−0.11) | +8.705e-07, −2.684e-06 (−1.62) | −2.465e-04, −1.353e-04 (0.87) |
+| | | | band | −8.576e-06, −2.523e-06 (1.77) | −1.376e-06, −8.538e-07 (0.69) | −4.265e-04, −6.216e-05 (2.78) |
+| 4 | 0.03 | 1.5 | band | +3.762e-06, +3.736e-07 (3.33) | +9.311e-07, +2.192e-07 (2.09) | +1.576e-04, +6.503e-06 (4.60) |
+| 2 | 0 | 3 | before | +1.359e-03, −4.195e-05, +8.446e-06 (5.02, 2.31) | +4.917e-04, +3.305e-05, +4.733e-06 (3.90, 2.80) | +5.091e-02, −2.461e-03, +2.852e-04 (4.37, 3.11) |
+| | | | band | +6.225e-04, −8.064e-05, +2.665e-06 (2.95, 4.92) | +5.792e-05, +3.999e-06, +3.738e-07 (3.86, 3.42) | +2.758e-02, −3.604e-03, +1.138e-04 (2.94, 4.99) |
+| 2 | 0.02 | 1.5 | before | +9.350e-04, −3.527e-05, +9.136e-06 (4.73, 1.95) | +5.071e-04, +3.118e-05, +4.035e-06 (4.02, 2.95) | +3.244e-02, −2.200e-03, +3.836e-04 (3.88, 2.52) |
+| | | | band | +1.912e-04, −7.292e-05, +3.271e-06 (1.39, 4.48) | +6.379e-05, +1.961e-06, −3.547e-07 (5.02, 2.47) | +8.543e-03, −3.293e-03, +2.089e-04 (1.38, 3.98) |
+| 2 | 0.03 | 1.5 | before | +7.252e-04, −1.183e-05, +7.393e-07 (5.94, 4.00) | +5.019e-04, +3.167e-05, +3.189e-06 (3.99, 3.31) | +2.337e-02, −1.187e-03, +4.855e-05 (4.30, 4.61) |
+| | | | band | −1.792e-05, −4.909e-05, −5.101e-06 (−1.45, 3.27) | +5.436e-05, +2.340e-06, −1.211e-06 (4.54, 0.95) | −5.921e-04, −2.259e-03, −1.248e-04 (−1.93, 4.18) |
+
+- **j = 2 is the band's.** At k = 3, level 2 with the band reads `ψ_b`
+  2.782166060e-02, `ψ_ax` 9.482402662e-02 and scale 1.000429628. These are
+  3.0e-08, 8.3e-08 and 3.0e-06 from k = 4, level 2, uniform
+  (2.782163050e-02, 9.482394330e-02, 1.000426598). They are 1.25e-07,
+  1.29e-07 and 3.4e-06 from k = 5, level 1, uniform (2.782178551e-02,
+  9.482415526e-02, 1.000433023). All are at the file's 10 modes. Uniform
+  k = 3, level 2 lies within 2.9e-08 of the second reference in `ψ_b`. Its
+  last difference, −1.82e-06, is therefore level 1's error. Level 1's error
+  is the band's: the band-refined level 1 already sits 4.5e-09 from k = 4,
+  level 2. The references carry the band too. Uniform k = 4's `ψ_b`
+  differences are +7.84e-07 and +8.24e-07 (order −0.07), and in the vacuum
+  its level 0 is 1.28e-06 out at the limiter point. That is why the two
+  references differ by 1.6e-07.
+- **At k = 2 the j = 2 control's finest pair reads 4.92, 3.42 and 4.99**,
+  against 2.31, 2.80 and 3.11 before. `ψ_ax`'s and the scale's differences
+  still change sign from pair to pair.
+- **At j = 0 the band was hiding a red.** At pedestal 0.03 `ψ_b`'s finest
+  pair falls from 3.31 to 0.95 at k = 2, below
+  `theLimitedMachineAtJZeroConvergesUnderRefinement`'s floor of 1.2, and it
+  reads 0.69 at k = 3. At 0.02 the pair reads 2.47 and 1.75. At 0.03 and
+  k = 4, `ψ* − ψ_h` at the limiter point is +7.7e-07, +1.9e-07 and +6.8e-07
+  on levels 0 to 2. At k = 3 with the band it reads −4.49e-06, +1.82e-06
+  and −1.16e-06 at 0.03, against +1.14e-06, −6.75e-07 and −1.5e-09 at
+  pedestal 0. At k = 2, 0.03, on four levels it reads +4.15e-05,
+  +1.64e-06, +2.50e-06 and −4.54e-06. The limiter point lies on the plasma edge, so at j = 0
+  `ψ`'s second derivative jumps there. Whether that is what holds `ψ_b` is
+  not measured.
+- **Cost.** At k = 3, pedestal 0, three levels, back to back on one
+  machine: 19.7 s and 2.77 GB with the band against 16.4 s and 2.07 GB
+  uniform (1.20× and 1.34×). Level by level that is 1.41× to 1.45× the
+  elements. The band's level 1 (9299 elements) is closer to the references
+  than uniform level 2 (26375). The k = 2 ladder to 148608 elements peaks
+  at 5.3 GB.
+
+**Reproduce.** `MEQ_DEGREES=3 MEQ_PEDESTALS="0;0.02;0.03"
+MEQ_REFINEMENTS=2 MEQ_REFINE_BEYOND=2.1 ./LimitedMachineAtJZero
+--run_test=theLimitedMachineUnderRefinementAtJZero`; `MEQ_DEGREES=2
+MEQ_REFINEMENTS=3` for k = 2.
+
+### M-762
+
+**THE FILE'S 10 MODES PUT `ψ_b` 3.1e-06 AND `ψ_ax` 4.3e-06 FROM THE
+CONVERGED EXPANSION AT k = 3, LEVEL 2; 20 MODES ARE WITHIN 2e-09 OF 40.
+READING THE LABELS FROM `ψ*` CHANGES LEVEL 2 BY 3e-08 AND DOES NOT CLEAN
+THE LADDER.** M-750's instrument at k = 3, pedestal 0, uniform, with
+`MEQ_EXTERIOR_MODES` and `MEQ_LABEL_POST`. "Post" is
+`LabelReading::PostProcessed`.
+
+| modes, labels | `ψ_b` on levels 0, 1, 2 | `ψ_ax` on levels 0, 1, 2 | `ψ_b` orders | `ψ_ax` orders | scale orders |
+|---|---|---|---|---|---|
+| 10, `ψ_h` | 2.782308243e-02, 2.782363870e-02, 2.782181442e-02 | 9.484427499e-02, 9.482651435e-02, 9.482423120e-02 | −1.71 | 2.96 | 3.30 |
+| 20, `ψ_h` | 2.783502565e-02, 2.782728926e-02, 2.782492085e-02 | 9.486045170e-02, 9.483152973e-02, 9.482852485e-02 | 1.71 | 3.27 | 3.47 |
+| 40, `ψ_h` | 2.783925222e-02, 2.782718876e-02, 2.782493609e-02 | 9.486588892e-02, 9.483139538e-02, 9.482854501e-02 | 2.42 | 3.60 | 3.75 |
+| 40, post | 2.783901298e-02, 2.782732876e-02, 2.782493640e-02 | 9.484753542e-02, 9.483169651e-02, 9.482850772e-02 | 2.29 | 2.31 | 2.15 |
+
+- **The truncation depends on the mesh.** 10 against 20 modes moves
+  `ψ_b` by 1.19e-05, 3.65e-06 and 3.11e-06 on levels 0 to 2. In the vacuum
+  the same truncation puts the limiter point 2.0e-06 from the exact field at
+  level 2 ([M-760](#m-760)).
+- **Every mode count shows the band.** At 40 modes `ψ_b`'s last difference
+  is −2.25e-06.
+- **The label read is not the floor.** `ψ* − ψ_h` at the limiter point is
+  +1.15e-06, −6.76e-07 and −1.52e-09 on levels 0 to 2. At the located axis
+  it is −1.78e-05, −1.07e-08 and −3.79e-08.
+
+**Reproduce.** `MEQ_DEGREES=3 MEQ_PEDESTALS=0 MEQ_REFINEMENTS=2
+MEQ_EXTERIOR_MODES=40 [MEQ_LABEL_POST=1] MEQ_DIAGNOSE=1
+./LimitedMachineAtJZero --run_test=theLimitedMachineUnderRefinementAtJZero`.
