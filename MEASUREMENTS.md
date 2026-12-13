@@ -31701,3 +31701,134 @@ measured.
 Not covered: the 200-step stall at the upper null (a crawl, not examined);
 XP-2 under the X-point's split, which is its rewrite and waits on CE-7; the
 Picard route (M-701's other red), unchanged here.
+
+
+### M-708
+
+**MASTU-NKE'S COLD START IS REFUSED BY THE CUT RULE ON THE SYMMETRY AXIS,
+WHERE `ψ_h − ψ_b` HAS A GENUINE DOUBLE ROOT; THE REFUSAL IS AT THE START
+STATE, NOT AT A TRIAL.** `examples/mastu-nke.toml`, double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`, the default path. The branch stage and the
+Picard-then-Newton retry both stop at iteration 0 with R3's refusal (more
+than 864 children at the depth cap 24) on element 2080, exit 2; main, with
+no cut rule, converges. The four refused elements, 2072, 2073, 2080 and
+2081, each have one edge on `R = 0` (element 2080's vertices
+( 0.059, −0.804 ), ( 0, −0.758 ), ( 0, −0.830 )). On each, `ψ_h` is exactly 0
+at the three lattice dofs of that edge (the axis Dirichlet datum) and
+positive inside, 3.6e-04 and 1.46e-03 at a half and a whole element width
+from the axis: a ratio of 4.0, `ψ ∝ R²`. A fresh solver starts `ψ_b` at 0,
+the axis datum, so `ψ_h − ψ_b` is one-signed with a ridge at zero along the
+whole edge, which R3 correctly refuses. `ψ_ax` = 9.187e-02 there.
+
+A line search cannot cut back from a state it starts in, so the brief's
+remedy (a refusal at a trial becoming a rejected step) does not reach this
+case; that already happens at a trial (`solve()` rejects a trial that
+throws). What changes it is a design choice: a starting `ψ_b` off the axis
+datum, axis-touching elements excluded from the cut rule's support, or an
+`R²`-factored rule on elements with an edge on `R = 0`.
+
+Not covered: whether the start would converge with any of the three; main's
+answer as a reference for the branch; the other machines' axis elements.
+
+
+### M-709
+
+**THE LINE SEARCH READS A TRIAL'S CURRENT ROW BEFORE ITS FIELD RESIDUAL, ON
+THE LAST EVALUATION'S SUPPORT AND LABELS; READ AFTER IT, ONE CASE'S MERIT
+BECOMES MONOTONE AND XP-3 ON THE DIVERTED FIXTURE STALLS. NOT COMMITTED.**
+Branch `feature/ce5-driver-no-sweeps` at 4bd052a, double, OMP 8.
+`fieldResidual()` sets the trial's normalisation ( `s`, `s_B` ) and
+re-decides the plasma component; `assemblePlasmaCurrent()` integrates over
+both, and runs first at the trial and at the two restore sites. One change,
+that order at the three sites:
+
+| case | current row first (4bd052a) | field residual first |
+|---|---|---|
+| `limited-tokamak-filament-curve` | a step accepted at a merit below 1.9e-01 re-reads 2.98, the component falling 1127 to 350 nodes; exit 2 | merit monotone 4.04e-01 to 1.355e-02; exit 2, 19.4 s (M-711) |
+| `XPointBorder`, XP-3 on the diverted fixture | converges (M-707's 8.266114e-02); 7 failures in the suite | the branch stage stalls 200 steps between 3.9e-03 and 5.2e-03, the merit rising over accepted steps; 4 failures, `theXPointBorderClosesOnTheSaddle` and `theXPointMeritWeightChangesTheWorkAndNotTheAnswer` new |
+| `machine-a-testtokamak` | 23 + 2 steps, `ψ_ax` 8.484914e-02, 9.9 s | the same |
+| `limited-tokamak`, `diverted-tokamak-xpoint`, `limited-tokamak-filament` | 10, 21, 31 steps | the same steps, `ψ_ax` and `ψ_b` to every printed digit |
+| `DriverAcceptance` | 12 failures in 7 cases | the same 12 |
+| `PlasmaEdgeConvergence`'s prescribed-current cases | M-706's numbers | the same, to every printed digit |
+
+The reorder makes the trial's merit the one the accepted iterate re-reads,
+and with it XP-3's merit still rises across accepted steps, so some other
+row the trial evaluates is not the one the next iteration starts from, or
+the current row's derivative is not the current row's. Neither is
+measured: the direction probe has no current group.
+
+Not covered: the current row against its difference on the cut rule under
+the X-point's split; the decision-release path's read (after an explicit
+component refresh on an unchanged iterate); single precision.
+
+
+### M-710
+
+**MACHINE-F-DIIID-INVERSE'S TARGETS WERE READ OFF THE FROZEN-SUPPORT SWEEPS'
+ANSWER; ON CE-5'S LIVE SUPPORT 23 ROWS AGAINST 4 CURRENTS ARE A BEST FIT AT
+8.8e-07 UNTIL THEY ARE READ OFF THE LIVE ANSWER.** Double, OMP 8, branch
+`feature/ce5-driver-no-sweeps`. The forward `machine-f-diiid.toml` on main
+(sweeps) gives `ψ_ax` 3.759850e-01, `ψ_b` 7.081392e-02; on the branch (the
+cut rule, the support live) 3.759846e-01, 7.081350e-02: the two
+discretisations differ by 4e-07 in each label. With the shipped targets the
+branch's final Newton starts at 4.43e-07 and stops on the best-fit test
+(the linear model removes no more than the tolerance of the misfit), the
+largest target residual 8.818e-07, exit 4. The targets rewritten off the
+branch's forward answer (InverseSolve's `separatrixPoints()`, 24 rays, the
+X-point ray dropped; the 22 points move up to 1.3e-05 m, the X-point
+( 1.200929983807, −0.999489108360 )): exit 0, residuals 1.58e-09 then
+3.31e-13 in the final Newton after the branch stage's 7 steps, largest
+target residual 1.046e-12, the four currents equal to the forward file's to
+every printed digit (11), 8.5 s.
+
+Not covered: a target set read off another mesh or degree; the
+frozen-support answer as a target for the live one at any tolerance looser
+than the Newton's.
+
+
+### M-711
+
+**ON CE-5'S LIVE SUPPORT TWO LIMITED CASES ARE GLOBALISATION DEFECTS, NOT
+INEXACT JACOBIANS: A FULL STEP ACROSS A COMPONENT JUMP, AND A DAMPED CRAWL
+WHERE THE FULL STEP IS CURVATURE.** Branch `feature/ce5-driver-no-sweeps`
+at 4bd052a, double, OMP 8, `MEQ_PROBE_DIRECTION="0.1;0.01;0.001"` (the miss
+`|( r(t) − r_0 )/t + r_0|` per group).
+
+`limited-tokamak-filament-curve`, with M-709's reorder so that the merit
+is monotone, exit 2, 19.4 s (main converges with sweeps). The guess is read as `ψ_p`, as on main. Steps 1 to 3 take
+dampings 4.9e-04, 1/32, 1/8; at step 1 the axis row's miss grows as `t`
+falls (9.7e-02, 0.87, 1.05 against `r_0` 2.9e-04): the located axis jumps.
+Step 4 is taken whole: its field miss grows as `t` falls (0.29, 0.49, 1.45
+against 0.27), a jump, as the plasma component drops from 6 pieces and 996
+nodes to 2 and 503; the merit falls 0.363 to 0.285, so Armijo accepts it,
+but the current row changes sign ( +0.247 to −0.273 ), the scale falls 0.870
+to 6.0e-03 and `ψ_b` to −1.48e-02. From there the plasma collapses beside
+the limiter contact (element 6; 86, then 47 nodes; scale 0.22 to 11.3,
+`ψ_ax` 0.104 to 0.204) and stalls at merit 1.355e-02 (field 6.7e-03, current
+1.12e-02), dampings 7.8e-03 down to 4.9e-04, `|y|` 35 to 98. There the axis
+row's miss holds at 2e-02 to 8e-02 as `t` falls: an inexact axis row, beside
+element 6, which one label cuts into two arcs, the refusal the run ends on.
+The cause is the accepted step across the component jump; the refusal and
+the stall follow from where it lands.
+
+`limited-tokamak-filament`, exit 0, 31 steps, 22.0 s, against main's
+10 + 3 + 2 sweep steps in 2.3 s; `ψ_ax` 9.309088e-02. Steps 5 to 16 are all
+accepted at 1/32 with `|y|` near 2.4 falling about 2.3% a step, then 1/16 up
+to 1 by step 21. The contact is fixed (element 683); the component changes
+on 24 steps, none held. The field and axis misses fall in proportion to `t`
+(an exact Jacobian), and at `t = 0.1` the miss is about `r_0`: the full step
+is curvature. About five trials a step make a step 0.66 s against main's
+0.13 s. M-709's reorder leaves it unchanged.
+
+`machine-a-testtokamak`'s 229-step run (the cold attempt refused by the
+X-point cap at 0.120083 m against 0.12, the Picard-then-Newton retry
+crawling 170 steps at 2.48e-03, 195.9 s) was a254600's. At 4bd052a the cold
+attempt converges: the branch stage 23 steps with a longest crawl of 4, the
+answer 2, 9.9 s, the same `ψ_ax` 8.484914e-02 and `ψ_b` 3.228483e-02. Which
+of da73297 and 4bd052a moved it is not measured. Main's answer, 8.068041e-02
+with the X-point at ( 1.082834, −0.597790 ), is another equilibrium: the
+branch choice of M-702.
+
+Not covered: a line search that refuses or splits a step across a component
+change; a start nearer the answer than the file's guess; whether main's
+answer is a zero of the live-support problem.

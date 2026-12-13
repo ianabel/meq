@@ -1195,13 +1195,24 @@ section 9.
     and the three cases green on it are green at one cap. ALSO OPEN: the
     driver does not yet climb levels (a refined [mesh] is solved cold, the
     branch stage on the refined mesh itself); CE-5's examples table (M-703)
-    has seven rows exiting worse than main (limited-tokamak-filament-curve's
-    multi-arc refusal, mastu-nke's R3 depth cap, and five XP-3 machines at
-    the cap or short of their targets) and six moved (the three diverted
-    files and machine A's two to B, machine A crawling 170 steps; machine G
-    4.6%); examples/diverted-tokamak.toml, whose edge is posed by the
-    limiter point and not the X-point border, reaches B through 22 decision
-    flips with no branch stage at all; and the bordered Picard
+    has six rows exiting worse than main and six moved (the three diverted
+    files and machine A's two to B; machine G 4.6%). Of the six:
+    limited-tokamak-filament-curve takes a whole step across a plasma
+    component jump and stalls on the collapsed plasma beside a multi-arc
+    element (M-711), which wants a line search that refuses or splits a
+    step across a component change -- a design choice; mastu-nke's cold
+    start has psi_h - psi_b = 0 along the R = 0 edge (a double root R3
+    rightly refuses, M-708), which wants psi_b started off the axis datum,
+    the axis elements out of the cut rule, or an R^2-factored rule -- a
+    design choice; and four XP-3 machines stop at the cap or short of
+    their targets.
+    limited-tokamak-filament converges in 31 damped steps (1/32 for twelve,
+    the full step curvature-dominated, M-711) against main's 15, and the
+    line search's trial reads its current row before the field residual
+    that sets its labels; reordered, XP-3 on XPointBorder's fixture stalls
+    (M-709, not committed). examples/diverted-tokamak.toml, whose edge is
+    posed by the limiter point and not the X-point border, reaches B through
+    22 decision flips with no branch stage at all; and the bordered Picard
     pre-stage reaches B on XPointBorder's fixture where the Newton reaches A
     (M-701).
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
