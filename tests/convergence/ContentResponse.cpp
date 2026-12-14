@@ -716,7 +716,11 @@ namespace
 	 * profile's entries, which repeat as its value slots do -- times the
 	 * amplification of the differentiation it applies, computed at @a state
 	 * from its band and its profiles' knots. The amplification's scales are
-	 * the served state's, the tangent's own being of the same shape.
+	 * the served state's, the tangent's own being of the same shape. The
+	 * band-read slots' bounds are worst cases and sit 1e-9 to 2e-6 above
+	 * their gaps; the profile slopes' are red in some runs, d omega/dx's
+	 * gap up to 29 times omega's against the derived 2.35 (MEASUREMENTS.md
+	 * M-678): open.
 	 */
 	std::vector<double> routeBounds( meq::EquilibriumSnapshot const &state, Inputs const &inputs )
 	{
