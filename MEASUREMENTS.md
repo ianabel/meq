@@ -31395,8 +31395,9 @@ of take 0's snapshot without its band) and solves only the band, by
 Newton–Krylov from each take's live band: it reproduces the first row's
 band-read slots, so the trace's 4.6e-12 (4e4 u) does not reach the band.
 It does reach the content line's `φ_j`, 2.4e-13 against 3.8e-15. Four more
-band solves at an unchanged state, each one Newton–Krylov step from the
-last state's band, move `X` by 3.8e-15, 4.0e-15, 4.2e-15 and 4.7e-15 and
+band solves at an unchanged state (each take's state again, its
+fingerprint cleared), each one Newton–Krylov step from the last state's
+band, move `X` by 3.8e-15, 4.0e-15, 4.2e-15 and 4.7e-15 and
 `dV′/dx` by 1.4e-8, 4.5e-9, 3.2e-9 and 3.4e-9: a step from an answer moves
 it by as much as the takes differ.
 
@@ -31417,6 +31418,6 @@ about 1.4e-8 × 0.5/36, 2e-10, two thousand times the 1e-13.
 
 Not covered: why the Newton–Krylov band's `dV′/dx` gap is 4 times the
 dense band's (M-674, 3.0e-9); whether the GS state's 4e4 u gap is its stop
-or its floor (the probe's extra GS step from each take, its fingerprint
-cleared, took no Newton step: one iteration at 1.8e-16, the state
-unchanged); any other count or degree.
+or its floor (a resolve from each take with its fingerprint cleared starts
+at 1.8e-16, under the request, and in double takes no step, M-484); any
+other count or degree.

@@ -3865,11 +3865,13 @@ namespace meq
 			 * stopped mattering (LabelReading::PostProcessed). Consumed by
 			 * the next solve, as the state is. A start under the round-off gate
 			 * then takes no step and reproduces the state to the bit. Without
-			 * it a whole-iterate start is taken to answer CHANGED inputs, and
-			 * one under the gate takes its first step and keeps it, so a change
-			 * of any size registers in single as in double (MEASUREMENTS.md
-			 * M-480). A start above the gate is solved as any other, so a state
-			 * that is not the answer is not taken for one.
+			 * it a whole-iterate start is taken to answer CHANGED inputs: where
+			 * the gate lies above the request, as in single, one under the gate
+			 * takes its first step and keeps it, so a change of any size
+			 * registers (MEASUREMENTS.md M-480). In double the gate is the
+			 * request, and a start under it has met the request and takes no
+			 * step either way (M-484). A start above the gate is solved as any
+			 * other, so a state that is not the answer is not taken for one.
 			 */
 			void setInitialStateExact();
 

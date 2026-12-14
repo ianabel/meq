@@ -922,9 +922,9 @@ BOOST_AUTO_TEST_CASE( theBandsAmplifierAcrossWarmStarts, *boost::unit_test::disa
  * psi. (1) the four takes as theBandsAmplifierAcrossWarmStarts takes them;
  * (2) the band alone: take 0's state restored exactly from a copy of its
  * snapshot without its band, the band solved again warm from each take's
- * live band; (3) each take's state again with its fingerprint cleared, which
- * M-480's rule would take a step from and which takes none (M-678), so its
- * rows measure band solves at an unchanged state. Run by name; it asserts
+ * live band; (3) each take's state again with its fingerprint cleared: in
+ * double a start under the request takes no Newton step (M-484), so its rows
+ * measure band solves at an unchanged state. Run by name; it asserts
  * nothing.
  */
 namespace
