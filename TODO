@@ -338,9 +338,10 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   field's at every rung. The band's reading of its ends adds nothing larger.
   At 1e-4 the labels cost no more than the inside (k = 3, PlasmaSize
   0.025); at 5e-7 they are two orders off where the inside is met.
-  WHAT IS OPEN: whether to grade the mesh at the labels, or fit it to them
-  (the user's decision: F's jump puts an O(h) gradient error in the labels'
-  cut elements that no k removes); the shipped mirror's IE-1 and B_throats
+  The adaptive loop refines the labels' cut elements, inside a MaNTA
+  session (the user's decision; MIRROR-BAND-PLAN.md MB-2,
+  ADAPTIVE-SESSION-PLAN.md): F's jump puts an O(h) gradient error there
+  that no k removes. WHAT IS OPEN: the shipped mirror's IE-1 and B_throats
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
   THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
@@ -3601,7 +3602,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     MB-0), so the coupled run's F jumps at the labels, j = 0, and c steps
     there: MB-1 measured what that costs (the slots on the label lines
     fall by 1.6 to 3.5 a halving of h whatever k, MIRROR-BAND-PLAN.md
-    MB-1), and MB-2 grades the mesh for it. REVISIT ONLY ONCE THE SOURCES
+    MB-1), and MB-2's adaptive loop refines the labels for it. REVISIT ONLY ONCE THE SOURCES
     GIVE c's DERIVATIVES DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the
     R and z slopes of dF/dpsi from the source rather than differenced at
     each cut-rule point, which is where the cut rule's border assembly
