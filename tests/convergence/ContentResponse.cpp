@@ -24,6 +24,8 @@
  *
  * theBandsAmplifierAcrossWarmStarts measures the session contract's kappa for
  * the band at its counts; run by name, it asserts nothing (M-674).
+ * whereWarmStartsComeApart separates the GS state's gap from the band's
+ * own; run by name, it asserts nothing (M-678).
  *
  * WHAT THIS DOES NOT COVER: the transpose
  * (deferred, section 4.4); single precision.
@@ -911,4 +913,194 @@ BOOST_AUTO_TEST_CASE( theBandsAmplifierAcrossWarmStarts, *boost::unit_test::disa
 		                    << " as kappa; the x-derivative slots' " << derivative[ which ] << " ("
 		                    << slotName[ derivativeSlot[ which ] ] << "), kappa " << derivative[ which ]/trace << ", "
 		                    << derivative[ which ]/( contract::noiseConstant*u ) << " as kappa" );
+}
+
+/*
+ * WHERE TWO WARM STARTS OF THE SAME TABLES COME APART (MEASUREMENTS.md
+ * M-678): the GS state's blocks and labels, the band's nodes, the served
+ * values and the served x-derivatives, and the nodes' difference's shape in
+ * psi. (1) the four takes as theBandsAmplifierAcrossWarmStarts takes them;
+ * (2) the band alone: take 0's state restored exactly from a copy of its
+ * snapshot without its band, the band solved again warm from each take's
+ * live band; (3) each take's state again with its fingerprint cleared, which
+ * M-480's rule would take a step from and which takes none (M-678), so its
+ * rows measure band solves at an unchanged state. Run by name; it asserts
+ * nothing.
+ */
+namespace
+{
+	struct ProbeRecord
+	{
+		std::vector<double> q, psi, trace, labels, radius, z;
+		double extent = 0.0;
+		std::vector<std::vector<double>> served;
+		meq::BandAxis psiAxis;
+		std::size_t sigmaCount = 0;
+	};
+
+	ProbeRecord probeRecordOf( meq::EquilibriumSnapshot const &s )
+	{
+		ProbeRecord p;
+		auto const b = s.state.begin();
+		p.q.assign( b, b + static_cast<std::ptrdiff_t>( s.fluxEnd ) );
+		p.psi.assign( b + static_cast<std::ptrdiff_t>( s.fluxEnd ), b + static_cast<std::ptrdiff_t>( s.potentialEnd ) );
+		p.trace.assign( b + static_cast<std::ptrdiff_t>( s.potentialEnd ), s.state.end() );
+		p.labels = { s.psiInner, s.psiBoundary };
+		p.labels.insert( p.labels.end(), s.midplaneGaugeCrossings.begin(), s.midplaneGaugeCrossings.end() );
+		auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( s.band );
+		BOOST_TEST_REQUIRE( band != nullptr );
+		p.radius = band->solution.radius;
+		p.z = band->solution.z;
+		p.extent = band->solution.extent;
+		p.psiAxis = band->solution.psiAxis;
+		p.sigmaCount = band->solution.sigmaAxis.size();
+		p.served = servedSlots( s );
+		return p;
+	}
+
+	double probeGap( std::vector<double> const &a, std::vector<double> const &b, double scale = 0.0 )
+	{
+		double largest = 0.0, apart = 0.0;
+		for ( std::size_t j = 0; j < a.size(); ++j )
+		{
+			largest = std::max( largest, std::abs( a[ j ] ) );
+			apart = std::max( apart, std::abs( a[ j ] - b[ j ] ) );
+		}
+		double const over = scale > 0.0 ? scale : largest;
+		return over > 0.0 ? apart/over : 0.0;
+	}
+
+	/// delta X along psi at every sigma column: its max, and the max of its
+	/// first and second psi-derivatives by the band's own matrix, and the
+	/// share of its Chebyshev coefficients' max in the upper half of degrees.
+	void probeShape( char const *what, ProbeRecord const &a, ProbeRecord const &b )
+	{
+		std::size_t const np = a.psiAxis.size(), ns = a.sigmaCount;
+		double d0 = 0.0, d1 = 0.0, d2 = 0.0, lowMax = 0.0, highMax = 0.0;
+		for ( int which = 0; which < 2; ++which )
+		{
+			std::vector<double> const &x = which == 0 ? a.radius : a.z;
+			std::vector<double> const &y = which == 0 ? b.radius : b.z;
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				std::vector<double> col( np ), c1( np, 0.0 ), c2( np, 0.0 );
+				for ( std::size_t i = 0; i < np; ++i )
+					col[ i ] = ( x[ i*ns + j ] - y[ i*ns + j ] )/a.extent;
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t k = 0; k < np; ++k )
+						c1[ i ] += a.psiAxis.derivative[ i*np + k ]*col[ k ];
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t k = 0; k < np; ++k )
+						c2[ i ] += a.psiAxis.derivative[ i*np + k ]*c1[ k ];
+				for ( std::size_t i = 0; i < np; ++i )
+				{
+					d0 = std::max( d0, std::abs( col[ i ] ) );
+					d1 = std::max( d1, std::abs( c1[ i ] ) );
+					d2 = std::max( d2, std::abs( c2[ i ] ) );
+				}
+				std::vector<double> const coefficients = meq::chebyshevCoefficients( col );
+				for ( std::size_t k = 0; k < coefficients.size(); ++k )
+					( 2*k < coefficients.size() ? lowMax : highMax )
+						= std::max( 2*k < coefficients.size() ? lowMax : highMax, std::abs( coefficients[ k ] ) );
+			}
+		}
+		std::printf( "PROBE678 %s: dX/extent %.3e, its psi-derivative %.3e, second %.3e; Chebyshev max low half %.3e, "
+		             "high half %.3e\n", what, d0, d1, d2, lowMax, highMax );
+	}
+
+	void probeCompare( char const *what, std::vector<ProbeRecord> const &r )
+	{
+		double q = 0, psi = 0, trace = 0, labels = 0, x = 0;
+		std::vector<double> slot( slotCount, 0.0 );
+		for ( std::size_t i = 0; i < r.size(); ++i )
+			for ( std::size_t j = i + 1; j < r.size(); ++j )
+			{
+				q = std::max( q, probeGap( r[ i ].q, r[ j ].q ) );
+				psi = std::max( psi, probeGap( r[ i ].psi, r[ j ].psi ) );
+				trace = std::max( trace, probeGap( r[ i ].trace, r[ j ].trace ) );
+				labels = std::max( labels, probeGap( r[ i ].labels, r[ j ].labels ) );
+				x = std::max( { x, probeGap( r[ i ].radius, r[ j ].radius, r[ i ].extent ),
+				                probeGap( r[ i ].z, r[ j ].z, r[ i ].extent ) } );
+				for ( std::size_t k = 0; k < slotCount; ++k )
+					slot[ k ] = std::max( slot[ k ], probeGap( r[ i ].served[ k ], r[ j ].served[ k ] ) );
+			}
+		std::printf( "PROBE678 %s: q %.3e psi %.3e trace %.3e labels %.3e band X %.3e | R_mid %.3e dR_mid/dx %.3e V' %.3e "
+		             "dV'/dx %.3e L_lower %.3e dL_half/dx %.3e R_j %.3e dR_j/dx %.3e B_j %.3e phi_j %.3e dphi_j/dx %.3e\n",
+		             what, q, psi, trace, labels, x, slot[ 2 ], slot[ 3 ], slot[ 5 ], slot[ 21 ], slot[ 6 ], slot[ 22 ],
+		             slot[ 10 ], slot[ 23 ], slot[ 12 ], slot[ 16 ], slot[ 25 ] );
+		if ( r.size() >= 2 )
+			probeShape( what, r[ 0 ], r[ 1 ] );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( whereWarmStartsComeApart, *boost::unit_test::disabled() )
+{
+	meq::RunOptions options = gf1Options( 3 );
+	if ( std::getenv( "MEQ_PROBE_DENSE_BAND" ) )
+		options.configText.insert( options.configText.find( "\n[output]\n" ) + 10, "MirrorBandNewtonKrylov = false\n" );
+	std::unique_ptr<meq::Run> const run = solvedMirror( options );
+	Inputs const base = inputsOf( *run->snapshot() );
+	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+	Kind const &kind = directions.front();
+	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> backs;
+	std::vector<ProbeRecord> takes, bandAlone;
+	for ( double const e : { 1.0e-3, -1.0e-3, 2.0e-3, -2.0e-3 } )
+	{
+		std::printf( "PROBE678 take e = %g\n", e );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( kind.moved( base, e ).session(), there ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const near = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), near ) == meq::Solved );
+		backs.push_back( run->snapshot() );
+		takes.push_back( probeRecordOf( *backs.back() ) );
+		// (2) take 0's state held, its band solved warm from this take's
+		// live band (its factors kept: the Newton-Krylov route's start).
+		// The exact restart (its fingerprint kept: no Newton step) from a
+		// copy without its band, so the band is solved again.
+		auto held = std::make_shared<meq::EquilibriumSnapshot>( *backs.front() );
+		held->band.reset();
+		std::printf( "PROBE678 band alone from take %zu\n", backs.size() - 1 );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), held ) == meq::Solved );
+		bandAlone.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const one{ bandAlone.back(), takes.front() };
+		probeCompare( "band at take 0's state from this take's band, against take 0's", one );
+	}
+	probeCompare( "(1) four takes", takes );
+	probeCompare( "(2) band alone, take 0's state", bandAlone );
+	// (3) each take's state with its fingerprint cleared.
+	std::vector<ProbeRecord> stepped;
+	for ( std::size_t i = 0; i < backs.size(); ++i )
+	{
+		auto start = std::make_shared<meq::EquilibriumSnapshot>( *backs[ i ] );
+		start->band.reset();
+		start->inputFingerprint.clear();
+		std::printf( "PROBE678 one more GS step from take %zu\n", i );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
+		stepped.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const pair{ stepped.back(), takes[ i ] };
+		probeCompare( "the extra step's size (stepped against its take)", pair );
+	}
+	probeCompare( "(3) four takes, each one GS step on", stepped );
+	// (3b) and a second step.
+	std::vector<ProbeRecord> stepped2;
+	std::shared_ptr<meq::EquilibriumSnapshot const> last;
+	for ( std::size_t i = 0; i < backs.size(); ++i )
+	{
+		auto start = std::make_shared<meq::EquilibriumSnapshot>( *backs[ i ] );
+		start->band.reset();
+		start->inputFingerprint.clear();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
+		auto again = std::make_shared<meq::EquilibriumSnapshot>( *run->snapshot() );
+		again->band.reset();
+		again->inputFingerprint.clear();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), again ) == meq::Solved );
+		stepped2.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const pair{ stepped2.back(), stepped[ i ] };
+		probeCompare( "the second step's size", pair );
+	}
+	probeCompare( "(3b) four takes, each two GS steps on", stepped2 );
 }
