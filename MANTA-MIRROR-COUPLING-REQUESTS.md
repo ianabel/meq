@@ -79,11 +79,14 @@ with them is refused there, naming both. A `[MEQEquilibrium]` that still sets
   This stands until MaNTA's batched output API gives the points in advance.
 - **The scalars are not read**: a geometry source is never handed them, and
   an empty `Scalars` entry in the state is passed over.
-- **The contents, `L̃` and the energies are read at the basis nodes with the
-  run's own `weights`**: the adapter takes their moments against MEQ's
-  face-knot basis with MaNTA's quadrature, as the answers file has it
-  (`b_j = Σ_q w_q l_j(x_q) Ñ(x_q)`), and projects `T` onto the same space in
-  that inner product. A content that is not positive at a node is refused.
+- **The contents, `L̃` and the energies are read at the basis nodes**: the
+  adapter takes their moments against MEQ's face-knot basis exactly,
+  `b_j = ∫ l_j Ñ dx` on the degree-`k` polynomial the nodes fix in each cell,
+  by Gauss–Legendre at enough points for degree `p + k` (MaNTA's reply,
+  MANTA-CONTENT-BASIS-DEGREE item 3; its `weights`, exact only to degree `k`,
+  are not used), and projects `T`'s cellwise interpolant onto the same space
+  with the exact mass matrix. A content that is not positive at a node is
+  refused.
 
 ## 3. Read the geometry by DM4's names
 

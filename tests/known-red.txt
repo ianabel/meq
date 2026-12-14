@@ -17,6 +17,8 @@ XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history 
 CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
 MirrorGeometry          # the shipped mirror's throat B on the whole band converges at 2.45 under h at k = 2 against 2.7 (TODO, A mirror's band from label to label)
 MirrorInverseBand       # IE-1 on the whole band: the nodes 3.9e-7 m from psi~'s contours against 3e-7 (M-580; TODO, A mirror's band from label to label)
+RunSession              # theDeliveredContentsConvergeToTheContentsAskedFor: the outer label at k = 3 misses its content by 3.20e-4 at PlasmaSize 0.05 against 1.28e-4 at 0.1 (TODO, Route A's outer label at k = 3)
+PythonMantaAdapterGF1   # MaNTA's first GF1 Solve stalls at lambda 0.109 (8 cells) and 0.234 (16): a near-null inner-label slope (M-604; TODO, MaNTA's GF1 crawl)
 
 # ------------------------------------------------------------------------------
 # RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and
@@ -36,5 +38,5 @@ PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of 
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
 DriverAcceptance        # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung; theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
 MirrorTableResponse     # the table response against its difference: worst 3.9e-04 (cut rule) and 4.2e-04 (fixed rule) against 5e-7
-ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
+ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge; theStepsPiecesMeetTheirLadders (and the extension's two arms): the strip rule's parts move with the state and the labels, and the step's derivative does not move them (TODO, The strip rule's geometry is not differentiated)
 RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08

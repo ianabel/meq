@@ -330,6 +330,7 @@ set_target_properties(toml11::toml11 PROPERTIES
 # owns itself. What was left of its job lives on GradShafranovSolver.
 set(MEQ_CORE_SOURCES
 	src/meq/BandTable.cpp
+	src/meq/LabelExtension.cpp
 	src/meq/BoundaryShape.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp

@@ -1414,6 +1414,17 @@ class Lines(dict):
 		      "The electrons' content found, as its moments against the face-knot "
 		      "basis, in the contents' layout: an output, MaNTA's check against "
 		      "Sum_s Z_s of the ions'." )
+		.def_property_readonly( "content_beyond_labels", []( Snapshot const &s )
+		      {
+		          py::dict d;
+		          for ( auto const &entry : s.held->contentBeyondLabels )
+		              d[ py::str( entry.first ) ] = entry.second;
+		          return d;
+		      },
+		      "Beside [source.extension] on a content-driven session, per species "
+		      "by name: the particles the extension puts past the labels over those "
+		      "on the band, psi_n in [ 0, 1 ], which the contents hold. A modelling "
+		      "artefact of the extension, not a conserved quantity. Empty otherwise." )
 		.def_property_readonly( "content_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return contentLinesOf( s.held->contentLines );

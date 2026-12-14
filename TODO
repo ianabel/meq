@@ -7,6 +7,174 @@ is known and the open questions are named.
 
 
 ================================================================================
+A served line node's B is C^0 in the tables where it crosses an element face
+Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673).
+The user accepts the kink for now: revisit only if MaNTA's Newton is seen to
+stall or crawl where a node crosses a face between its iterates.
+================================================================================
+
+  The family reads B_j, and anything else taken from grad q~ at a node, off
+  the continuous q~, whose gradient jumps across every element face. A node
+  that crosses a face as the tables or the contents move therefore moves B_j
+  continuously but with a kink: the tangent MaNTA's Jacobian takes (E' dx) is
+  the derivative on the side the base node lies, and is wrong on the other
+  by the jump in dB/dn times the node's normal speed. On the mirror fixture
+  at k = 2 the jump is 1.9e-3 of the largest dB/dn at the median face and 5e-2
+  at the worst, at PlasmaSize 0.1, the median falling about ninefold a
+  halving of h and the worst four- to sixfold (M-673). Over MirrorTableResponse's stencil one node of 8385 crosses a
+  face in Omega's direction (6.8e-5 of B_j's scale there); the test sets
+  such nodes aside as a precondition and bounds their count.
+
+  Unmeasured: whether MaNTA's Newton notices -- a kink of this size in one
+  node's entry, met when a node crosses a face between two of its iterates.
+
+  What would remove it: B read from a C^1 recovery of the field (a
+  higher-continuity projection of q~, or psi~ recovered in C^1 and B from its
+  gradient), or nodes reading a field smoothed across faces. Either changes
+  the served B everywhere at the discretisation's order and its tangent, and
+  needs its own rate study against today's B_j.
+
+================================================================================
+Adaptivity at a mirror's labels, against the label extension and its minimum width
+Raised 2026-12-10 by the user, on feature/smooth-label-extension; waits on
+adaptivity inside a session (ADAPTIVE-SESSION-PLAN.md, plan/adaptive-session;
+RESUME-ADAPTIVE-SESSION).
+================================================================================
+
+  WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
+  O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
+  continuous there and converges at the inner label at 6.4 then 9.5 a
+  halving on gf1-jump with InnerWidthFraction 0.6, where the inner ramp is
+  its slope's, near 0.043 in Psi (MirrorLabelExtension asserts it there).
+  At the default third the cap takes that ramp to 0.027, 0.2 to 0.9 of a
+  cell along the midplane on the rungs to PlasmaSize 0.025 (M-671), and the
+  ladder to 0.0125 reads 3.7 then 1.6 (successive differences 2.9e-4,
+  8.1e-5, 5.2e-5; M-670): a resolution matter, which a rung at 0.00625
+  (about 20 GB) or the mesh coming to the label would settle. Whether h or
+  the fixed rule across the narrower ramp's zero holds the last difference
+  is not measured. Its outer ramp, 6.4 mm on gf1-jump, is narrower
+  than an element on every rung measured; [source.extension] MinimumWidth
+  (opt-in, no default) widens a steep ramp to about w_min
+  (SMOOTH-LABEL-EXTENSION-PLAN.md section 2), at the price of more plasma
+  past the labels and a shift inside.
+
+  WHAT IS OPEN. Once MEQ adapts inside a session, measure error against
+  cost at the labels at the production targets (1e-4 to 1e-3) in the four
+  arms: without the extension and with it, each with and without the
+  minimum width, the label lines' B and the delivered contents against
+  their reference, with the elements and the wall time each arm takes. That
+  decides whether the extension (or its minimum width) is still wanted
+  where the mesh can come to the labels, and the default InnerWidthFraction's
+  rate at the inner label among them.
+
+================================================================================
+A wide inner extension's gauge passes the axis inside Newton (DEFECT, open)
+Raised 2026-12-10 on feature/smooth-label-extension.
+================================================================================
+
+  WHAT IS SEEN. gf1-jump at k = 3, PlasmaSize 0.1, [source.extension] at
+  LabelOrder 1 with InnerWidthFraction = 0.9 does not solve: the gauge's
+  reach, 1 + 0.9 x 0.0932 = 1.084, is short of the starting state's axis
+  (1.093), so the start refusal (Run.cpp, AN INNER EXTENSION PAST THE AXIS
+  UNDER A CROSSING GAUGE) passes, but the plasma shrinks the room as Newton
+  goes (gf1-jump's answer's axis is at 1.072), a gauge knot's crossing goes
+  negative (knot 37 at -0.0064) and the bordered Newton fails on it with
+  "no damping ... gave a finite residual". At 0.6 (reach 1.056) it solves.
+
+  WHAT IS OPEN. The run fails without naming the cause. Either refuse by
+  name where an iterate's axis Psi falls below the gauge's reach (the
+  crossing's failure is the place to say so), or bound the fraction by a
+  margin the plasma's shrinkage is measured against. The default third
+  leaves 1 - 1/3 of the room, against gf1-jump's 23% shrinkage.
+
+================================================================================
+Route A's rows on the inverse band, solved inside the Newton (FUTURE WORK)
+Raised 2026-12-09 by the user; after knots² and the cold-start crawl.
+================================================================================
+
+  THE IDEA. Compute the content rows on the field-aligned band X(psi, sigma)
+  (INVERSE-EQUILIBRIUM-PLAN.md). Each row is then a tensor-product integral,
+  cell by cell between the knots, which are lines of constant psi there:
+      V'<e^{A_t}> = 2 pi Int e^{A_t(X)} R |D| d sigma.
+  No cut cells, a unit per psi cell (weak scaling over the knots), no
+  1/|grad psi_h|, and the same points as the lines MaNTA is served.
+
+  WHY IT WAS NOT PURSUED IN THE knots² COMPARISON (2026-12-09):
+  - It puts the band inside every residual: either a band solve per Newton
+    iterate (an inner solve, which MANTA-EQUILIBRIUM-PLAN §8.5.2 retired and
+    "one Newton loop" forbids), or the band's unknowns in the bordered
+    Newton.
+  - The band is a dense LU: 8580 unknowns on GF1 at PlasmaSize 0.05 is about
+    2.2 s a factorisation and about 9 s a solve at OMP 8 (M-614). On the 8 mm
+    graded mesh it was 217 s of 310 s and 2.13 GiB (PERFORMANCE_TODO,
+    adaptive session). A global Chebyshev band grows as (N_psi N_sigma)^3,
+    so it does not weak-scale. The warm-step budget is about 4.8 s.
+  - The band's stopping test under-reads the delivered error by 4 to 5
+    orders (M-663), so rows read on today's band inherit 1e-5 at 5e-7 and
+    2.7e-3 at 1e-4.
+
+  WHAT TO WORK OUT (the user: "use our existing solver structure to
+  precondition that better, or predictor-corrector or something"):
+  - Precondition the band, or the coupled HDG + band system, with what the
+    solver already has: the HDG trace factorisation, the bordered Schur
+    complement, and the band's kept LU (solveJacobian()) reused across
+    Newton steps as a chord or Shamanskii preconditioner for an iterative
+    band solve, rather than a fresh dense LU per iterate.
+  - Predictor-corrector: predict the band from the HDG step through its
+    tangent (IE-4, inverseBandTangent on the kept factors), and correct it
+    once per outer step inside the one Newton, with no inner loop. Find the
+    convergence rate this costs the outer Newton.
+  - Structure: elements in psi, the plan's fallback, with element
+    boundaries at MaNTA's faces, gives a block-banded band, linear in cells
+    and parallel over them, and makes the band's cells the rows' cells.
+  - Prerequisite: the band's stopping test fixed against delivered
+    quantities (M-663, MB-3a).
+
+  ACCEPTANCE (when picked up): rows on the band against the volume form's
+  reference at 1e-4 and 1e-3; warm Newton steps per Solve unchanged (3 on
+  the proxy, tools/manta-proxy); seconds per step against the 4.8 s budget;
+  work per unit as the knots double; same bits at 1/4/8 threads; under
+  8 GB.
+
+================================================================================
+Route A's content basis at MaNTA's order
+Raised 2026-12-08; queued behind route A's point cost and the warm GF1 crawl.
+================================================================================
+
+  DECIDED (the user, 2026-12-08). Contents stay Galerkin moments against a C1
+  spline on MaNTA's cell faces: MaNTA's DG state jumps at its faces, so it
+  has to reconstruct a continuous field anyway, and MEQ's line solve needs a
+  C1 input. The space's degree must follow MaNTA's order. At k >= 3 the
+  face-knot cubic Hermite (meq::ContentBasis) loses information.
+  THE BASIS (requested of MaNTA:
+  ~/projects/manta/MANTA-CONTENT-BASIS-DEGREE-REQUEST-FROM-MEQ.md):
+  degree p = max( 3, k ). Today's knot functions, plus p - 3 bubbles per cell,
+  t^2 ( 1 - t )^2 P_j^(4,4)( 2t - 1 ) in the standard Jacobi normalisation
+  (P_j(1) = C( j + 4, j )), the banded mass solve diagonally scaled. At p = 3
+  it is today's basis. The temperatures move into the same space. CONFIRMED
+  by MaNTA (~/projects/manta/MANTA-CONTENT-BASIS-DEGREE-REPLY-TO-MEQ.md):
+  nothing new is needed from MaNTA, because meq.manta forms the moments from
+  Solve's nodal states and sets p from transport_degree(). The p = 3 test
+  compares against exact moments.
+  The condition: evaluation and its derivative are local, O(p) on one cell,
+  with no cost per cell count beyond locating the cell.
+  MEQ'S WORK:
+    * ContentBasis, meq.content_moments(), the content rows and meq.manta
+      generalised to degree p, with a bubble layout and a refusal of a
+      degree mismatch;
+    * moments to coefficients by the band's block-banded mass matrix;
+    * a device route, or a refusal by name.
+  ACCEPTANCE:
+    * at p = 3, bit for bit the exact moments meq.manta forms today;
+    * moments and recovered content converge at order p + 1 for a smooth
+      profile;
+    * the degree-p rows meet the contents asked for, as RunSession's content
+      cases do today.
+  meq.manta forms the moments exactly on Solve's cell polynomials
+  (MirrorCoupling.cell_quadrature(), M-660); the degree-p basis reads them
+  on the same rule, its Gauss count following p.
+
+================================================================================
 A VertexConePath direction is decided by a tie
 Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
 ================================================================================
@@ -175,27 +343,18 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   cut elements that no k removes); the shipped mirror's IE-1 and B_throats
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
-
-================================================================================
-Route A's moments: the cut leaves' points grow as the knots squared
-Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
-================================================================================
-
-  WHAT IS ESTABLISHED. W_t and V_t are fit in the face-knot Hermite space
-  and the moments read on cut leaves (GradShafranovSolver::momentPoints(),
-  MEASUREMENTS.md M-635): each element split until a part holds one knot
-  of the fit, that part on meq::CutRule's rules on the knot's level set,
-  the interface a chord, whose motion the rows' Jacobian carries (M-643).
-  Every point's loops run over the at most four moments it meets, so each
-  leg of a resolve is linear in the points (M-643: 14.5, 44.2 and 155.8 s
-  a resolve at 9, 17 and 33 knots on the shipped mirror at PlasmaSize
-  0.1).
-  WHAT IS OPEN: the points, 4.5e5, 1.7e6 and 6.8e6 at 9, 17 and 33 knots:
-  the leaves fill the plasma at the knots' spacing. The levers: the base
-  rule's order on a small part following the accuracy target, not
-  exactness, or a part shaped along the level lines (strips cut by the
-  corners' linear interpolant are declined, CLAUDE_DECLINED.md). Judge at
-  MaNTA's 17 faces and at 33, at production's 1e-4 to 1e-3.
+  THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
+  M-666). The run's band stops on what its lines deliver
+  ([accuracy] BandDeliveredShare); on M-661's proxy at 1e-4 the stop ends
+  on ψ's cap of 65 unmet, driven by dV'/dx at x = 0, and warns. σ is
+  converged at 33 (33 to 65 moves the contents 1.05e-5); ψ is not: 33 to
+  65 moves them 5.9e-4 and 65 to 129 3.3e-4, about n^-0.85. A coupling
+  at 1e-3 or looser runs 25 x 25 (meq.manta, the user's decision); below
+  that the counts stay derived. WHAT IS OPEN: why ψ converges
+  algebraically (not measured: the contents' change is smooth in x and
+  zero at both ends), and the counts or discretisation in ψ that meet
+  1e-4 (the ψ-elements route, block-banded and linear in cells, is the
+  candidate the band-solve study estimates).
 
 ================================================================================
 Route A's outer label at k = 3
@@ -3966,6 +4125,30 @@ current stack of work is done (the user, 2026-12-02).
 
 
 ================================================================================
+The strip rule's geometry is not differentiated: route A's content Jacobian is
+inexact at about 1e-4 relative (ContentDrivenMirror's theStepsPiecesMeetTheirLadders)
+Raised 2026-12-10, found at the merge gate; fix in progress on fix/content-ladder.
+================================================================================
+
+  The strip rule places each strip's corners where the corners' linear
+  interpolant of psi_N crosses the midpoints between knots, so every strip
+  child's geometry is a function of the state x and of the two labels. The
+  step's derivative (d mu/dx) carries the integrand at fixed points and the
+  cut interface moving inside a fixed part, never the parts themselves, so
+  piece B (d rows/dx) misses by 4.93e12 against a slope of 4.90e16 in block
+  0 at interface order 2 (1.06e11 at 8). The quadtree, whose parts are fixed,
+  meets its ladder (6.7e7 against a spread of 1.2e8). The caches are not
+  involved: with the psi_c cache and the point reuse off the misses are
+  bit-identical.
+
+  Fix: carry each part's corner derivatives in the element's dofs and the
+  labels through the strips, the bisection and the splits, and add each
+  moving leaf's points' motion at fixed part coordinates (and, for a cut
+  leaf, the level-set lattice's motion through the existing B^-T records).
+  Closes: the ladder, and a ladder on the strip rule alone with the part
+  geometry as the moved quantity.
+
+================================================================================
 The bordered Newton's step is not limited in the potential: owed, the proper fix
 for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
 Raised 2026-12-02, on manta/adapter; the user's option (c).
@@ -3992,8 +4175,35 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   Newton loop with no crawl, and the content-driven GF1 cases' steps and
   rates unchanged.
 
+  ON MaNTA's SHAPE OF A GF1 RUN (M-661: 24 cells at transport k = 3, the
+  initial state's cubic on them) the continuation takes one stage, and that
+  stage crawls. Steps 1 to 12 are damped to 1/64, 1/8, 1/4, 1/32, 1/2, 1,
+  1/2 and 1/4 four times. The trial steps are rejected on deuterium's density
+  at -2.4e18 m^-3 at psi_N 0.057 and on a Boltzmann exponent of 423 at
+  R = 0.088. Quadratic convergence follows from step 13, 18 steps and 810 s
+  in all. continue_to() refuses a stage only on a step damped below 1/64,
+  so it does not see this crawl. The log is runs/manta-proxy/main.txt
+  (2026-12-08).
+
   Closes: that resolve converges with no crawl in its step table, and the
-  adapter's continuation takes one stage on it.
+  adapter's continuation takes one stage on it. The same holds for M-661's
+  first Solve.
+
+  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
+  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
+  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
+  Jacobian is exact (an FD J.d along each step misses like t) and the
+  residual smooth; the iterate settles where ||r|| has a non-zero floor and
+  the content rows' Schur complement is singular, its least singular vector
+  omega's (and N_D's) Hermite slope at the inner label's knot, while every
+  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
+  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
+  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
+  label's end slopes to the interior knots, after a column-scaled SVD
+  confirms the direction, with delivered V'<n_s> and L converging under h
+  and k; the test then asserts lambda = 1, no crawling stage and nothing
+  negative accepted, a refused trial stage halved by the continuation being
+  allowed.
 
 
 ================================================================================

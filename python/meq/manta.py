@@ -9,16 +9,21 @@ that state. The model owns the maps between MaNTA's variables and MEQ's
 inputs (Pi, section 4.7):
 
 * each ion's content ``N_s`` and the angular momentum ``L`` (per unit x) pass
-  through as their moments against MEQ's face-knot basis, computed with
-  MaNTA's own quadrature, ``b_j = sum_q w_q l_j( x_q ) N( x_q )`` -- MaNTA's
-  answers' decision (section 8.5.9); or, as a fallback, from values and
-  slopes at the faces, by ``meq.content_moments``;
+  through as their moments against MEQ's face-knot basis, ``b_j = int l_j N
+  dx``, the Galerkin moments of MaNTA's state: in every cell the degree-k
+  polynomial its k + 1 basis nodes' values fix (MaNTA's state is that
+  polynomial), integrated exactly by Gauss-Legendre at enough points for
+  degree p + k (cell_quadrature()); or, as a fallback, from values and
+  slopes at the faces, by ``meq.content_moments``. MaNTA's weights, its
+  interpolatory rule on its nodes, are exact only to degree k, and are not
+  used;
 * the temperatures ``T_s = ( 2/3 ) W_s/N_s`` at the nodes, ``W_s`` the energy
-  content, projected onto the same face-knot Hermite space in MaNTA's L2
-  inner product: values and psi_n-slopes at the faces, one ``T_i`` shared by
-  every ion (Q6) and ``T_e`` from the electrons' energy over their
-  quasineutral content ``sum_i Z_i N_i``. A node where a content is not
-  positive is refused, never clamped.
+  content: the L2 projection onto the same face-knot Hermite space, with
+  the exact mass matrix, of the cellwise degree-k interpolant of the nodal
+  T_s -- values and psi_n-slopes at the faces, one ``T_i`` shared by every
+  ion (Q6) and ``T_e`` from the electrons' energy over their quasineutral
+  content ``sum_i Z_i N_i``. A node where a content is not positive is
+  refused, never clamped.
 
 ``x = psi_n`` (DM1): the band is the whole plasma, from the electrode's label,
 x = 0, to the limiter's, x = 1 (MIRROR-BAND-PLAN.md MB-0). The lines MEQ serves are at
@@ -46,7 +51,7 @@ import tomllib
 
 import numpy
 
-from ._meq import BandTable, Session, SolveError, Table, content_moments
+from ._meq import DEFAULT_ACCURACY_TARGET, BandTable, Session, SolveError, Table, content_moments
 
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
@@ -58,6 +63,20 @@ OUTPUT_POINTS_DEFAULT = 301
 #: smallest step in its parameter before it refuses, six halvings of the
 #: whole way; [MEQEquilibrium] ContinuationMinimumStep.
 CONTINUATION_MINIMUM_STEP_DEFAULT = 2.0**-6
+#: The content moments' base rule order a MaNTA session runs at, every
+#: target (the user's rule, 2026-12-09, MEASUREMENTS.md M-664): order 6 is the
+#: lowest whose rows' Jacobian is exact; [MEQEquilibrium] ContentMomentOrder,
+#: or MEQ's [discretisation] ContentMomentOrder, replaces it.
+CONTENT_MOMENT_ORDER_DEFAULT = 6
+#: The band's counts a MaNTA session runs at, at a target of
+#: BAND_NODES_LOOSE_TARGET or looser (the user's, 2026-12-09, MEASUREMENTS.md
+#: M-666): 25 in psi and 25 in sigma a half, where 25 x 25 delivers the
+#: contents within 6.9e-4 and L within 7.5e-4 of 65 x 65 in a third of the
+#: warm Solve's time. At a tighter target the band's counts stay derived (the
+#: delivered stop). [MEQEquilibrium] MirrorBandPsiNodes / MirrorBandSigmaNodes,
+#: or MEQ's [output] keys of those names, replace it.
+BAND_NODES_LOOSE = 25
+BAND_NODES_LOOSE_TARGET = 1e-3
 
 #: How near a point is to a line to be read there: MaNTA's points and the
 #: lines frozen from them are the same doubles up to their own arithmetic.
@@ -105,6 +124,31 @@ def hermite_basis(knots, psi):
     return out
 
 
+#: The face-knot basis's degree, p: the cubic Hermite functions
+#: (meq::ContentBasis).
+BASIS_DEGREE = 3
+
+
+def cell_rule(degree, nodes):
+    """The Gauss-Legendre rule cell_quadrature() integrates a cell on when
+    the state is of degree ``degree`` (k) and the basis of BASIS_DEGREE (p),
+    and ``nodes`` (k + 1) are where the state is given: ceil( ( p + k + 1 )/2 )
+    points, exact for the moments' degree p + k, and at least p + 1, exact for
+    the mass matrix's 2p. Returns the points and weights on [ 0, 1 ] and
+    the Lagrange matrix from the nodes' values (scaled to [ 0, 1 ]) to the
+    points'."""
+    count = max(math.ceil((BASIS_DEGREE + degree + 1) / 2), BASIS_DEGREE + 1)
+    g, w = numpy.polynomial.legendre.leggauss(count)
+    g, w = 0.5 * (g + 1.0), 0.5 * w
+    nodes = numpy.asarray(nodes, dtype=float)
+    lagrange = numpy.ones((count, nodes.size))
+    for i in range(nodes.size):
+        for j in range(nodes.size):
+            if i != j:
+                lagrange[:, i] *= (g - nodes[j]) / (nodes[i] - nodes[j])
+    return g, w, lagrange
+
+
 def star_points(faces, degree):
     """MaNTA's k + 2 star nodes in every cell, cell-major, as
     Postprocessor::starPointsOn() places them for transport degree
@@ -142,6 +186,30 @@ def _get(table, key, default=None):
         return default
 
 
+#: [MEQEquilibrium] Extension's keys, MEQ's [source.extension]'s, and each
+#: one's type.
+EXTENSION_KEYS = {"Type": str, "ZeroOrder": int, "LabelOrder": int, "Blend": float, "Width": float,
+                  "InnerWidthFraction": float, "QuadratureExtraOrder": int, "MinimumWidth": float,
+                  "TemperatureFloor": float, "JumpThreshold": float}
+
+
+def _extension_of(table):
+    """[MEQEquilibrium] Extension as MEQ's [source.extension]: the keys it
+    sets, each as its type. A dict's key outside EXTENSION_KEYS is refused
+    by name, as MEQ's parser refuses it; a TomlValue is asked for each."""
+    if isinstance(table, dict):
+        unknown = sorted(set(table) - set(EXTENSION_KEYS))
+        if unknown:
+            raise ValueError(f"meq.manta: [MEQEquilibrium] Extension has no key {unknown[0]}: its keys are MEQ's "
+                             f"[source.extension]'s, {', '.join(EXTENSION_KEYS)}")
+    out = {}
+    for key, kind in EXTENSION_KEYS.items():
+        value = _get(table, key, _ABSENT)
+        if value is not _ABSENT:
+            out[key] = kind(value)
+    return out
+
+
 #: MaNTA's own keys, which the coupling reads from its [configuration] and
 #: which [MEQEquilibrium] does not repeat.
 _MANTAS_KEYS = ("Superconvergent", "TransportDegree")
@@ -168,10 +236,25 @@ class MirrorCoupling:
       sets one, else required here);
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
+    * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
+      the session, the content moments' base rule order: MEQ's TOML's, else
+      6 (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target;
+    * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
+      keys of those names for the session, the band's counts: MEQ's TOML's,
+      else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
+      or looser, else derived by the band's delivered stop;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
       every thread count and from run to run, its backsolve on one core;
-      MEQ's TOML's, else off, by default.
+      MEQ's TOML's, else off, by default;
+    * ``Extension`` -- a table of MEQ's ``[source.extension]`` keys (``Type =
+      "smooth"`` turns it on), set as that table of MEQ's TOML for the
+      session: each ion's N_s and omega continued past the labels where F
+      would jump there, the contents still held on the band and the
+      particles past the labels recorded as a modelling artefact
+      (Snapshot.content_beyond_labels). MEQ's TOML's, else off, by default.
+      Where it acts MEQ takes the fixed source rule in place of the box's
+      exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -213,11 +296,29 @@ class MirrorCoupling:
                              "in [MEQEquilibrium] or in MEQ's [output]")
         self.nodes = int(nodes)
         output["MirrorNodeCount"] = self.nodes
-        self.meq_config.setdefault("discretisation", {})["PolynomialDegree"] = int(
-            get("PolynomialDegree", DEGREE_DEFAULT))
+        discretisation = self.meq_config.setdefault("discretisation", {})
+        discretisation["PolynomialDegree"] = int(get("PolynomialDegree", DEGREE_DEFAULT))
+        # The content moments' base order: MaNTA's coupling runs order 6 at
+        # every target unless [MEQEquilibrium] or MEQ's TOML says otherwise
+        # (MEASUREMENTS.md M-664).
+        discretisation["ContentMomentOrder"] = int(get("ContentMomentOrder", discretisation.get(
+            "ContentMomentOrder", CONTENT_MOMENT_ORDER_DEFAULT)))
+        # The band's counts: 25 x 25 at a target of 1e-3 or looser, derived
+        # at a tighter one, unless [MEQEquilibrium] or MEQ's TOML says
+        # otherwise (MEASUREMENTS.md M-666).
+        target = float(self.meq_config.get("accuracy", {}).get("Target", DEFAULT_ACCURACY_TARGET))
+        for key in ("MirrorBandPsiNodes", "MirrorBandSigmaNodes"):
+            count = get(key, output.get(key))
+            if count is None and target >= BAND_NODES_LOOSE_TARGET:
+                count = BAND_NODES_LOOSE
+            if count is not None:
+                output[key] = int(count)
         reproducible = get("TraceSolverReproducible")
         if reproducible is not None:
             self.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = int(reproducible)
+        extension = get("Extension")
+        if extension is not None:
+            self.meq_config.setdefault("source", {})["extension"] = _extension_of(extension)
         self.ions = [str(name) for name in get("Ions")]
         self.electron = str(get("Electron"))
         charges, contents = get("Charges"), get("Contents")
@@ -258,20 +359,50 @@ class MirrorCoupling:
         return numpy.array(x, dtype=float)
 
     # ---- Pi: MaNTA's state to MEQ's inputs --------------------------------
+    def cell_quadrature(self, values, points):
+        """MaNTA's state f, given at ``points`` (its k + 1 basis nodes in
+        every cell, cell-major), as the polynomial of degree k they fix in
+        each cell, at each cell's Gauss-Legendre points (cell_rule()):
+        the points, their weights in x and f there. Exact, for the state is
+        that polynomial. ``points`` off their cell are refused by name."""
+        points = numpy.asarray(points, dtype=float)
+        degree = self.transport_degree(points)
+        cells = self.faces.size - 1
+        nodes = points.reshape(cells, degree + 1)
+        f = numpy.asarray(values, dtype=float).reshape(cells, degree + 1)
+        x, w, at = [], [], []
+        for c in range(cells):
+            lower, upper = self.faces[c], self.faces[c + 1]
+            h = upper - lower
+            t = (nodes[c] - lower) / h
+            if numpy.any(t < 0.0) or numpy.any(t > 1.0) or numpy.any(numpy.diff(t) <= 0.0):
+                raise ValueError(f"meq.manta: the points handed in cell {c}, x in [{lower}, {upper}], are "
+                                 f"{list(nodes[c])}: not {degree + 1} increasing basis nodes inside it")
+            g, gw, lagrange = cell_rule(degree, t)
+            x.append(lower + h * g)
+            w.append(h * gw)
+            at.append(lagrange @ f[c])
+        return numpy.concatenate(x), numpy.concatenate(w), numpy.concatenate(at)
+
     def moments(self, values, points, weights):
-        """b_j = sum_q w_q l_j( x_q ) f( x_q ), MaNTA's own quadrature: the
-        moments of f per unit x against the face-knot basis, which are its
-        moments per unit psi_n (section 8.5.9)."""
-        basis = hermite_basis(self.knots, self.psi_n(points))
-        return basis.T @ (numpy.asarray(weights, dtype=float) * numpy.asarray(values, dtype=float))
+        """b_j = int l_j f dx: the Galerkin moments of MaNTA's state f per
+        unit x, given at its basis nodes ``points``, against the face-knot
+        basis, which are its moments per unit psi_n (section 8.5.9); exact,
+        on the cells' polynomials (cell_quadrature()). MaNTA's ``weights``
+        are not used: its rule on its nodes is exact only to degree k, and
+        l_j f is of degree p + k."""
+        x, w, f = self.cell_quadrature(values, points)
+        return hermite_basis(self.knots, self.psi_n(x)).T @ (w * f)
 
     def projection(self, values, points, weights):
-        """The L2 projection of f onto the face-knot Hermite space in MaNTA's
-        quadrature: values and psi_n-slopes at the faces."""
-        basis = hermite_basis(self.knots, self.psi_n(points))
-        w = numpy.asarray(weights, dtype=float)
+        """The L2 projection onto the face-knot Hermite space of f's cellwise
+        degree-k interpolant at its basis nodes ``points``, with the exact
+        mass matrix: values and psi_n-slopes at the faces. Well posed at
+        every k, k = 1 included. ``weights`` are not used (moments())."""
+        x, w, f = self.cell_quadrature(values, points)
+        basis = hermite_basis(self.knots, self.psi_n(x))
         mass = basis.T @ (w[:, None] * basis)
-        return numpy.linalg.solve(mass, basis.T @ (w * numpy.asarray(values, dtype=float)))
+        return numpy.linalg.solve(mass, basis.T @ (w * f))
 
     def contents_at(self, variables):
         """Each ion's content at the nodes, MEQ's units; refused where not

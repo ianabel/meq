@@ -48,6 +48,8 @@ set(MEQ_UNIT_TESTS
 	FluxFamilyTests
 	InverseBandTests
 	InverseBandFamilyTests
+	InverseBandFieldTests
+	LabelExtensionTests
 	MaterialsTests
 	NewtonTailTests
 	OutputTests
@@ -1129,6 +1131,23 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# MirrorLabelExtension: SMOOTH-LABEL-EXTENSION-PLAN.md SL-1, gf1-jump's
+# inner label at the extension's rate through meq::Run, on meq-run's meshes.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/MirrorLabelExtension.cpp")
+	add_executable(MirrorLabelExtension "convergence/MirrorLabelExtension.cpp")
+	target_include_directories(MirrorLabelExtension PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(MirrorLabelExtension PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(MirrorLabelExtension PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME MirrorLabelExtension COMMAND MirrorLabelExtension)
+	set_tests_properties(MirrorLabelExtension PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
 # band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
 # on meq-run's meshes.
@@ -1445,10 +1464,15 @@ if(TARGET _meq)
 	if(MEQ_MANTA_PYTHONPATH)
 		set(_meq_manta_path ":${MEQ_MANTA_PYTHONPATH}")
 	endif()
+	# Its cases on the small fixture here; MaNTA's first GF1 solve by
+	# continuation, the file's `long` case, as PythonMantaAdapterGF1.
 	add_test(NAME PythonMantaAdapter
-		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m "not long"
 			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
-	set_tests_properties(PythonMantaAdapter PROPERTIES
+	add_test(NAME PythonMantaAdapterGF1
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m long
+			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
+	set_tests_properties(PythonMantaAdapter PythonMantaAdapterGF1 PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python${_meq_manta_path};PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 
 	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
@@ -1517,11 +1541,12 @@ set(MEQ_LONG_TESTS
 	AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
 	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
 	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
-	MirrorBoxCutRule MirrorGeometry MirrorTableResponse PedestalConvergence
+	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
-	PythonMantaAdapter PythonResponse QDrivenConsistency QDrivenFreeEdge
-	RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorMidplane
-	RotatingMirrorResolution RotatingMirrorVacuumGauge RunSession
+	PythonMantaAdapter PythonMantaAdapterGF1 PythonResponse QDrivenConsistency
+	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder
+	RotatingMirrorMidplane RotatingMirrorResolution RotatingMirrorVacuumGauge
+	RunSession
 	SafetyFactorShapeDevice_debug SessionSmoothness SurfaceFitConvergence
 	TangentConvergenceDevice_debug VacuumMirror)
 foreach(_test IN LISTS MEQ_LONG_TESTS)

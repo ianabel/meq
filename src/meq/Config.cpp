@@ -5,6 +5,7 @@
 // meq::filamentStack three layers down. MFEM-free, like everything Config
 // reaches: Coils.hpp pulls Source.hpp and Profiles.hpp and nothing else.
 #include "Coils.hpp"
+#include "ContentSource.hpp"
 // defaultCircuitName, the one circuit name [[circuits]] may not take.
 #include "Materials.hpp"
 #include "RotatingSource.hpp"
@@ -995,6 +996,76 @@ namespace meq
 		}
 
 		/*
+		 * `[source.extension]` -- SMOOTH-LABEL-EXTENSION-PLAN.md, SL-0: a box
+		 * mirror's profiles continued past its labels. Off unless Type =
+		 * "smooth"; a box's only. The fixed rule is required where
+		 * [discretisation] is read.
+		 */
+		void readLabelExtension( Table const & source, std::string const & configFile, SourceConfig & options )
+		{
+			Table extension( source, "extension", configFile, false );
+			extension.rejectUnknownKeys( { "Type", "ZeroOrder", "LabelOrder", "Blend", "Width",
+			                               "InnerWidthFraction", "QuadratureExtraOrder", "MinimumWidth",
+			                               "TemperatureFloor", "JumpThreshold" } );
+			if ( !extension.isPresent() )
+				return;
+			std::string const type = extension.getStringOr( "Type", "none" );
+			if ( type == "none" )
+				return;
+			if ( type != "smooth" )
+				extension.fail( "Type", "must be \"none\" or \"smooth\", but is \"" + type + "\"" );
+			if ( !options.supportIsBox() )
+				source.fail( "extension", "continues a mirror's profiles past its two labels, and needs "
+				             "SupportShape = \"box\"" );
+			LabelExtensionConfig & out = options.labelExtension;
+			out.smooth = true;
+			out.zeroOrder = static_cast< int >( extension.getIntegerOr( "ZeroOrder", out.zeroOrder ) );
+			if ( out.zeroOrder < 2 || out.zeroOrder > 5 )
+				extension.fail( "ZeroOrder", "is the order m at which C vanishes at its zero, 2 to 5" );
+			out.labelOrder = static_cast< int >( extension.getIntegerOr( "LabelOrder", out.labelOrder ) );
+			if ( out.labelOrder < 1 || out.labelOrder > 3 )
+				extension.fail( "LabelOrder", "is the Taylor continuation's order at a label, 1 to 3" );
+			out.blend = extension.getFloatOr( "Blend", out.blend );
+			if ( !( out.blend > 0.0 && out.blend <= 1.0 ) )
+				extension.fail( "Blend", "must be in ( 0, 1 ]: the fraction of the label's height C rounds off" );
+			out.width = extension.getFloatOr( "Width", out.width );
+			if ( !( out.width > 0.0 ) || !std::isfinite( out.width ) )
+				extension.fail( "Width", "must be positive and finite: the backstop's width in Psi at the outer "
+				                "label" );
+			out.innerWidthFraction = extension.getFloatOr( "InnerWidthFraction", out.innerWidthFraction );
+			if ( !( out.innerWidthFraction > 0.0 && out.innerWidthFraction < 1.0 ) )
+				extension.fail( "InnerWidthFraction", "must be in ( 0, 1 ): the fraction of the vacuum's room "
+				                "between the inner label and the axis the backstop takes there" );
+			out.quadratureExtraOrder = static_cast< int >(
+				extension.getIntegerOr( "QuadratureExtraOrder", out.quadratureExtraOrder ) );
+			if ( out.quadratureExtraOrder < 0 )
+				extension.fail( "QuadratureExtraOrder", "is the fixed source rule's order above 2k where the "
+				                "extension acts, and cannot be negative" );
+			if ( extension.has( "MinimumWidth" ) )
+			{
+				out.minimumWidth = extension.getFloat( "MinimumWidth" );
+				if ( !( *out.minimumWidth > 0.0 ) || !std::isfinite( *out.minimumWidth ) )
+					extension.fail( "MinimumWidth", "must be positive and finite: the narrowest ramp, in Psi, a "
+					                "density falling past a label is given" );
+				if ( out.labelOrder != 1 )
+					extension.fail( "MinimumWidth", "is built at LabelOrder 1: its relaxing slope meets the "
+					                "table's value and slope at the label, and at a higher order its switch "
+					                "on would not be continuous in the table" );
+			}
+			out.temperatureFloor = extension.getFloatOr( "TemperatureFloor", out.temperatureFloor );
+			if ( !( out.temperatureFloor > 0.0 && out.temperatureFloor < 1.0 ) )
+				extension.fail( "TemperatureFloor", "must be in ( 0, 1 ): a temperature falls to this fraction "
+				                "of its label value" );
+			if ( extension.has( "JumpThreshold" ) )
+			{
+				out.jumpThreshold = extension.getFloat( "JumpThreshold" );
+				if ( !( *out.jumpThreshold > 0.0 && *out.jumpThreshold < 1.0 ) )
+					extension.fail( "JumpThreshold", "must be in ( 0, 1 ): F at a label, relative to its peak, "
+					                "above which the extension acts there" );
+			}
+		}
+
+		/*
 		 * THE BAND-EDGE EXTENSION'S KEYS ARE REFUSED BY NAME, on every rotating
 		 * source: a mirror's band is the whole plasma, psi_N in [ 0, 1 ] from
 		 * the electrode's label to the limiter's, so a band table reaches the
@@ -1357,6 +1428,15 @@ namespace meq
 		: sourceName( source )
 	{
 		parse( document );
+	}
+
+	void Configuration::setInnerExtensionRoom( double room )
+	{
+		if ( !( room > 0.0 ) || !std::isfinite( room ) )
+			throw std::invalid_argument( "[source.extension]: the vacuum leaves no room between the inner label and "
+			                             "the axis (Psi_ax - 1 = " + std::to_string( room ) + "): the electrode's "
+			                             "point is not inside the vacuum's flux from the limiter's to the axis" );
+		sourceOptions.labelExtension.innerWidth = sourceOptions.labelExtension.innerWidthFraction*room;
 	}
 
 	Configuration Configuration::fromString( std::string const & text, std::string const & source )
@@ -2006,7 +2086,9 @@ namespace meq
 		{
 			Table discretisation( document, "discretisation", sourceName, true );
 			discretisation.rejectUnknownKeys( { "PolynomialDegree", "Tau", "TauScaling", "TauFloorRadius",
-			                                     "TauFollowsReaction", "CutRule", "LabelReading", "cut" } );
+			                                     "TauFollowsReaction", "CutRule", "LabelReading",
+			                                     "ContentMomentOrder", "ContentMomentInterfaceOrder",
+			                                     "ContentMomentForm", "cut" } );
 
 			discretisationOptions.polynomialDegree = discretisation.getInteger( "PolynomialDegree" );
 			if ( discretisationOptions.polynomialDegree < 0 )
@@ -2088,7 +2170,7 @@ namespace meq
 					                            "BandEdgeOrder", "BandEdgeSmoothness", "BandEdgeIntervals",
 					                            "BandEdgeKnee", "BandEdgeWarningRatio", "MidplaneGaugeKnots",
 					                            "BandEdgeIonTemperatureOrder", "BandEdgeElectronTemperatureOrder",
-					                            "BandEdgeOmegaOrder", "anisotropy" } );
+					                            "BandEdgeOmegaOrder", "anisotropy", "extension" } );
 					refuseReservedProfileFile( source );
 					RotatingParameters parameters;
 
@@ -2146,6 +2228,7 @@ namespace meq
 					readSupportShape( source, parameters.normalised, parameters.confineToPlasma,
 					                  false, parameters.plasmaCurrent, sourceOptions );
 					readBandKeys( source, sourceOptions );
+					readLabelExtension( source, sourceName, sourceOptions );
 
 					// THE MIDPLANE GAUGE IS A MIRROR'S, and both refusals say why.
 					// Its crossings are re-tabulated once per Newton iteration of
@@ -2359,6 +2442,7 @@ namespace meq
 			 * driver with no sweeps (CE-5), and is refused until then.
 			 */
 			discretisationOptions.cutRule = discretisation.getBooleanOr( "CutRule", box );
+			discretisationOptions.cutRuleGiven = discretisation.has( "CutRule" );
 			if ( discretisationOptions.cutRule && !box )
 				discretisation.fail( "CutRule", "is the exact cut rule at the plasma edge, which the driver runs "
 				                     "beside a box support ([source] SupportShape = \"box\") and not yet beside a "
@@ -2388,6 +2472,33 @@ namespace meq
 					discretisation.fail( "LabelReading", "\"post-processed\" reads the labels psi_ax and "
 					                     "psi_bnd from psi* at their points, and without [source] "
 					                     "Normalised = true neither is an unknown: there is no label to read" );
+			}
+
+			// ContentMomentOrder: route A's moments' base order, absent for
+			// derived from [accuracy] Target (meq::contentMomentOrderFor()).
+			if ( discretisation.has( "ContentMomentOrder" ) )
+			{
+				int const order = discretisation.getInteger( "ContentMomentOrder" );
+				if ( order < 1 || order > contentMomentRuleCap )
+					discretisation.fail( "ContentMomentOrder", "is the content moments' triangle rule order, 1 to "
+					                     + std::to_string( contentMomentRuleCap ) + " (MFEM's last tabulated "
+					                     "rule)" );
+				discretisationOptions.contentMomentOrder = order;
+			}
+			if ( discretisation.has( "ContentMomentInterfaceOrder" ) )
+			{
+				int const m = discretisation.getInteger( "ContentMomentInterfaceOrder" );
+				if ( m < 1 || m > 16 )
+					discretisation.fail( "ContentMomentInterfaceOrder", "is the order of the interface element "
+					                     "placing a knot in the moments' cut parts, 1 (the chord) to 16" );
+				discretisationOptions.contentMomentInterfaceOrder = m;
+			}
+			{
+				std::string const form = discretisation.getStringOr( "ContentMomentForm", "strips" );
+				if ( form != "strips" && form != "quadtree" )
+					discretisation.fail( "ContentMomentForm", "must be one of strips, quadtree, but is \"" + form
+					                     + "\"" );
+				discretisationOptions.contentMomentQuadtree = form == "quadtree";
 			}
 
 			// [discretisation.cut]: the exact cut rule's orders, depth and
@@ -3071,7 +3182,8 @@ namespace meq
 			                            "MirrorNodeCount", "MirrorBandEdge",
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
 			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
-			                            "MirrorBandMaxNodes" } );
+			                            "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
+			                            "MirrorBandKrylovIterations" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3191,6 +3303,16 @@ namespace meq
 				output.getIntegerOr( "MirrorBandStartNodes", outputOptions.mirrorBandStartNodes );
 			outputOptions.mirrorBandMaxNodes =
 				output.getIntegerOr( "MirrorBandMaxNodes", outputOptions.mirrorBandMaxNodes );
+			outputOptions.mirrorBandWarmStart =
+				output.getBooleanOr( "MirrorBandWarmStart", outputOptions.mirrorBandWarmStart );
+			outputOptions.mirrorBandNewtonKrylov =
+				output.getBooleanOr( "MirrorBandNewtonKrylov", outputOptions.mirrorBandNewtonKrylov );
+			outputOptions.mirrorBandKrylovIterations =
+				output.getIntegerOr( "MirrorBandKrylovIterations", outputOptions.mirrorBandKrylovIterations );
+			if ( outputOptions.mirrorBandKrylovIterations < 0 )
+				output.fail( "MirrorBandKrylovIterations", "must be 0, which derives GMRES's cap from the band's "
+				             "size, or a positive count of GMRES iterations a band Newton step takes before it "
+				             "refactorises" );
 			if ( outputOptions.mirrorBandStartNodes != 0 && outputOptions.mirrorBandStartNodes < 3 )
 				output.fail( "MirrorBandStartNodes", "must be 0, which is 9, or at least 3: the first count of "
 				             "the band's counts ladder" );
@@ -3242,9 +3364,10 @@ namespace meq
 				for ( char const *key : { "MirrorLineCount", "MirrorNodeCount",
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
 				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
-				                          "MirrorBandMaxNodes" } )
+				                          "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
+				                          "MirrorBandKrylovIterations" } )
 					if ( output.has( key ) )
-						output.fail( key, "sizes a mirror's open field lines, and only a [source] "
+						output.fail( key, "configures a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );
 			}
 		}
@@ -3467,7 +3590,16 @@ namespace meq
 		{
 			Table accuracy( document, "accuracy", sourceName, false );
 			accuracy.rejectUnknownKeys( { "Target", "BandTailTolerance", "BandStepTolerance",
-			                              "BandEdgeTolerance", "QSolveTolerance", "TracerTolerance" } );
+			                              "BandEdgeTolerance", "BandDeliveredShare", "QSolveTolerance",
+			                              "TracerTolerance" } );
+			if ( accuracy.has( "BandDeliveredShare" ) )
+			{
+				double const share = accuracy.getFloat( "BandDeliveredShare" );
+				if ( !( share > 0.0 && share <= 1.0 ) )
+					accuracy.fail( "BandDeliveredShare", "must be in ( 0, 1 ]: the share of Target the band's "
+					               "delivered quantities may still change by when its counts stop" );
+				accuracyOptions.bandDeliveredShare = share;
+			}
 
 			if ( accuracy.has( "BandEdgeTolerance" ) )
 				accuracy.fail( "BandEdgeTolerance", "is not a key: a mirror's band is the whole plasma, so nothing "
@@ -3495,6 +3627,22 @@ namespace meq
 					               "derived from Target" );
 				accuracyOptions.*( entry.member ) = value;
 			}
+		}
+
+		// [source.extension]'s threshold follows the target, and its curve
+		// runs between the two label points (SMOOTH-LABEL-EXTENSION-PLAN.md,
+		// section 3, Where it acts).
+		if ( sourceOptions.labelExtension.smooth )
+		{
+			LabelExtensionConfig &e = sourceOptions.labelExtension;
+			if ( !e.jumpThreshold )
+				e.jumpThreshold = accuracyOptions.target;
+			if ( !( boundaryOptions.limiter.given && boundaryOptions.limiter.surfaceAttribute <= 0 ) )
+				throw ConfigError( sourceName, "source.extension", "tests F's jump at the outer label on the "
+				                   "line from [boundary.limiter] R, Z to [boundary.electrode] R, Z, and needs the "
+				                   "limiter as a point" );
+			e.outerRadius = boundaryOptions.limiter.radius;
+			e.innerRadius = sourceOptions.axisPoint.radius;
 		}
 	}
 

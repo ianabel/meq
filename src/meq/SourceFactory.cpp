@@ -1,8 +1,12 @@
 #include "SourceFactory.hpp"
 
+#include "LabelExtension.hpp"
 #include "RotatingSource.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdio>
+#include <limits>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -412,6 +416,160 @@ namespace meq
 			return pieces;
 		}
 
+		/**
+		 * SMOOTH-LABEL-EXTENSION-PLAN.md section 3, SL-0: each ion's density
+		 * and every temperature extended past both labels, omega by its Taylor
+		 * continuation, and the one negative species' density on the band as
+		 * configured and quasineutrality's of the extended ions beyond it.
+		 * Returns the support's range in Psi: the ions' outermost zeros.
+		 */
+		/*
+		 * WHERE F JUMPS: F at each label against its peak, read off the
+		 * UNEXTENDED source by RotatingSource::labelCheck() on the straight
+		 * curve from the limiter's point ( Psi = 0 ) to the electrode's
+		 * ( Psi = 1 ), and compared with the threshold. Under the fixed radius
+		 * F is pointwise and the curve gives only the radii; under the
+		 * midplane gauge its R_0' at a label is the answer's, and the line's
+		 * stands in for it (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where
+		 * it acts). Each label's relative F is printed, so a run shows why.
+		 */
+		std::array<bool, 2> labelJumps( NormalisedRotatingSource const &plain, LabelExtensionConfig const &config )
+		{
+			double const outer = config.outerRadius, inner = config.innerRadius;
+			if ( !( outer > 0.0 && inner > 0.0 ) )
+				throw std::invalid_argument( "meq::makeNormalisedSource: [source.extension] needs both label "
+				                             "points' radii" );
+			auto const curve = std::make_shared<SplineProfile const>( std::vector<Knot>{
+				{ 0.0, outer, inner - outer }, { 1.0, inner, inner - outer } } );
+			RotatingSource::LabelCheck const check = plain.unnormalised().labelCheck( curve );
+			double const threshold = config.jumpThreshold.value_or( defaultAccuracyTarget );
+			std::array<bool, 2> out{};
+			for ( int side = 0; side < 2; ++side )
+			{
+				double const worst = check.worstAt[ static_cast<std::size_t>( side ) ];
+				double const relative = check.peak > 0.0 ? worst/check.peak
+				                                         : ( worst > 0.0 ? std::numeric_limits<double>::infinity() : 0.0 );
+				out[ static_cast<std::size_t>( side ) ] = relative > threshold;
+				std::printf( "MEQ: [source.extension]: F at the %s label is %.3e of its peak on the line between "
+				             "the label points, %s %.1e: %s\n", side == 0 ? "outer" : "inner", relative,
+				             out[ static_cast<std::size_t>( side ) ] ? "above" : "at or below", threshold,
+				             out[ static_cast<std::size_t>( side ) ] ? "the profiles are extended past it"
+				                                                    : "today's support ends there" );
+			}
+			return out;
+		}
+
+		/// The largest |value| of @a profile over [ 0, 1 ], on 4096 equal steps.
+		double profileScale( Profile const &profile )
+		{
+			double scale = 0.0;
+			int const steps = 4096;
+			for ( int i = 0; i <= steps; ++i )
+				scale = std::max( scale, std::fabs( profile( static_cast<double>( i )/steps ) ) );
+			return scale;
+		}
+
+		/// labelExtensionSides(), here for the factory's own use.
+		std::array<bool, 2> extensionSides( Profile const &profile, LabelExtensionKind kind,
+		                                    std::array<bool, 2> const &jumps, double threshold )
+		{
+			double const scale = profileScale( profile );
+			std::array<bool, 2> out{};
+			for ( int side = 0; side < 2; ++side )
+				out[ static_cast<std::size_t>( side ) ] = jumps[ static_cast<std::size_t>( side ) ]
+					&& ( kind == LabelExtensionKind::Density ? profile( side ) > threshold*scale
+					                                         : std::fabs( profile.prime( side ) ) > threshold*scale );
+			return out;
+		}
+
+		/*
+		 * THE SMOOTH EXTENSION PAST A MIRROR'S LABELS, SMOOTH-LABEL-EXTENSION-
+		 * PLAN.md sections 2 and 3, acting at a label only where F jumps there
+		 * (@a jumps, read by the caller off the unextended source) and, at
+		 * such a label, per profile:
+		 *   - an ion's density is extended to its zero unless it is zero at
+		 *     the label (below the threshold times its peak): the plasma must
+		 *     end with F continuous, so a density flat there is extended too;
+		 *   - a temperature and omega are extended unless flat at the label
+		 *     (|slope| below the threshold times the largest |value|), and a
+		 *     flat one is the table as it stands, today's path;
+		 *   - the one negative species is quasineutrality's past a label where
+		 *     an ion is extended, and its table elsewhere.
+		 * Returns the support's range; ( 0, 1 ) with the pieces untouched
+		 * where nothing acts, so the run is today's.
+		 */
+		std::pair<double, double> extendPastLabels( RotatingPieces & pieces, LabelExtensionConfig const & config,
+		                                            std::array<bool, 2> const & jumps,
+		                                            std::string const & configFileName )
+		{
+			if ( !jumps[ 0 ] && !jumps[ 1 ] )
+				return { 0.0, 1.0 };
+			LabelExtensionOptions const options = labelExtensionOptions( config );
+			double const threshold = config.jumpThreshold.value_or( defaultAccuracyTarget );
+
+			std::size_t negative = pieces.species.size();
+			for ( std::size_t i = 0; i < pieces.species.size(); ++i )
+				if ( pieces.species[ i ].charge < 0.0 )
+				{
+					if ( negative != pieces.species.size() )
+						throw ConfigError( configFileName, "source.species", "[source.extension] derives the "
+						                   "one negative species' density past the labels from the ions', and "
+						                   "this source has more than one" );
+					negative = i;
+				}
+
+			auto sloped = [ & ]( Profile const &profile )
+			{
+				return extensionSides( profile, LabelExtensionKind::Temperature, jumps, threshold );
+			};
+			auto nonzero = [ & ]( Profile const &profile )
+			{
+				return extensionSides( profile, LabelExtensionKind::Density, jumps, threshold );
+			};
+
+			double lower = 0.0, upper = 1.0;
+			std::array<bool, 2> ionExtended{};
+			std::vector<Species> extended = pieces.species;
+			try
+			{
+				for ( std::size_t i = 0; i < extended.size(); ++i )
+				{
+					std::array<bool, 2> const t = sloped( *pieces.species[ i ].temperature );
+					if ( t[ 0 ] || t[ 1 ] )
+						extended[ i ].temperature = std::make_shared<LabelExtensionProfile const>(
+							pieces.species[ i ].temperature, LabelExtensionKind::Temperature, options, t );
+					if ( i == negative )
+						continue;
+					std::array<bool, 2> const n = nonzero( *pieces.species[ i ].density );
+					if ( !n[ 0 ] && !n[ 1 ] )
+						continue;
+					auto const density = std::make_shared<LabelExtensionProfile const>(
+						pieces.species[ i ].density, LabelExtensionKind::Density, options, n );
+					lower = std::min( lower, -density->reach( false ) );
+					upper = std::max( upper, 1.0 + density->reach( true ) );
+					ionExtended[ 0 ] = ionExtended[ 0 ] || n[ 0 ];
+					ionExtended[ 1 ] = ionExtended[ 1 ] || n[ 1 ];
+					extended[ i ].density = density;
+				}
+				if ( negative < extended.size() && ( ionExtended[ 0 ] || ionExtended[ 1 ] ) )
+					extended[ negative ].density = std::make_shared<LabelPiecewiseProfile const>(
+						pieces.species[ negative ].density, neutralisingDensity( extended, negative ), ionExtended );
+				if ( pieces.omega )
+				{
+					std::array<bool, 2> const w = sloped( *pieces.omega );
+					if ( w[ 0 ] || w[ 1 ] )
+						pieces.omega = std::make_shared<LabelExtensionProfile const>( pieces.omega,
+							LabelExtensionKind::Free, options, w );
+				}
+			}
+			catch ( std::invalid_argument const & error )
+			{
+				throw ConfigError( configFileName, "source.extension", error.what() );
+			}
+			pieces.species = std::move( extended );
+			return { lower, upper };
+		}
+
 		/// Tables go only into a rotating source: species are the one array
 		/// route (PYTHON-PLAN.md, PY-2).
 		void refuseTablesFor( TableLookup const &lookup, SourceConfig const &config,
@@ -465,6 +623,30 @@ namespace meq
 			}
 		}
 
+	}
+
+	std::array<bool, 2> labelExtensionJumps( NormalisedRotatingSource const &plain, LabelExtensionConfig const &config )
+	{
+		return labelJumps( plain, config );
+	}
+
+	std::array<bool, 2> labelExtensionSides( Profile const &profile, LabelExtensionKind kind,
+	                                         std::array<bool, 2> const &jumps, double threshold )
+	{
+		return extensionSides( profile, kind, jumps, threshold );
+	}
+
+	LabelExtensionOptions labelExtensionOptions( LabelExtensionConfig const &config )
+	{
+		LabelExtensionOptions options;
+		options.zeroOrder = config.zeroOrder;
+		options.labelOrder = config.labelOrder;
+		options.blend = config.blend;
+		options.width = config.width;
+		options.innerWidth = config.innerWidth;
+		options.minimumWidth = config.minimumWidth;
+		options.temperatureFloor = config.temperatureFloor;
+		return options;
 	}
 
 	std::shared_ptr<Source const> makeSource( SourceConfig const &config,
@@ -601,15 +783,35 @@ namespace meq
 				RotatingPieces pieces = loadRotating( parameters, configFileName, lookup );
 				if ( lookup.anyInFlux() )
 					lookup.requireNothingInPsi( parameters );
-
-				return guarded( [ & ]() -> std::shared_ptr<NormalisedSource>
+				auto build = [ & ]( RotatingPieces made ) -> std::shared_ptr<NormalisedRotatingSource>
 				{
-					auto built = std::make_shared<NormalisedRotatingSource>( std::move( pieces.species ),
-						std::move( pieces.omega ), std::move( pieces.ggPrime ),
+					auto built = std::make_shared<NormalisedRotatingSource>( std::move( made.species ),
+						std::move( made.omega ), std::move( made.ggPrime ),
 						parameters.referenceRadius, psiAxis, parameters.mu0,
 						RotatingSource::Closure::Automatic, rotatingGauge( parameters ) );
 					if ( lookup.anyInFlux() )
 						built->setProfilesInFlux( lookup.fluxLabels() );
+					return built;
+				};
+
+				std::pair<double, double> range{ 0.0, 1.0 };
+				if ( config.labelExtension.smooth )
+				{
+					auto const constant = std::dynamic_pointer_cast<ConstantProfile const>( pieces.ggPrime );
+					if ( pieces.ggPrime && !( constant && constant->value() == 0.0 ) )
+						throw ConfigError( configFileName, "source.GGPrime", "must be zero beside [source.extension] "
+						                   "Type = \"smooth\": a box mirror's g g' is, and its extension past the "
+						                   "labels is not designed (SMOOTH-LABEL-EXTENSION-PLAN.md section 3)" );
+					std::array<bool, 2> const jumps = labelJumps( *guarded( [ & ]() { return build( pieces ); },
+						configFileName, "source.species" ), config.labelExtension );
+					range = extendPastLabels( pieces, config.labelExtension, jumps, configFileName );
+				}
+
+				return guarded( [ & ]() -> std::shared_ptr<NormalisedSource>
+				{
+					auto built = build( std::move( pieces ) );
+					if ( range.first != 0.0 || range.second != 1.0 )
+						built->setPlasmaSupportRange( range.first, range.second );
 					return built;
 				}, configFileName, "source.species" );
 			}
@@ -762,6 +964,30 @@ namespace meq
 		}
 
 		return field;
+	}
+
+	double innerExtensionRoom( Configuration const &config )
+	{
+		double const mu0 = config.getSource().permeability();
+		std::shared_ptr< ConductorField const > field
+			= makeConductorField( config.getCoils(), config.getConductors(), mu0 );
+		if ( !field )
+		{
+			// Meshed conductors: their rectangles, evaluated.
+			auto rectangles = std::make_shared< ConductorField >( mu0 );
+			if ( std::shared_ptr< CoilSet > const set = makeCoilSet( config.getCoils(), mu0 ) )
+				for ( Coil const &coil : set->coils() )
+					rectangles->add( coil );
+			field = rectangles;
+		}
+		if ( field->empty() )
+			throw ConfigError( config.getFileName(), "source.extension", "takes the inner label's width from the "
+			                   "room the [[coils]]' vacuum field leaves between it and the axis, and the "
+			                   "configuration has no [[coils]]" );
+		LabelExtensionConfig const &e = config.getSource().labelExtension;
+		double const inner = field->psi( e.innerRadius, config.getSource().axisPoint.z );
+		double const outer = field->psi( e.outerRadius, config.getBoundary().limiter.z );
+		return inner/( outer - inner );
 	}
 
 	bool boxEndsFitted( Configuration const &config )

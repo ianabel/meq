@@ -474,6 +474,10 @@ namespace meq
 		// mhd source; refused there for a source with no device form and beside
 		// a target q (Run.cpp).
 		bool cutRule = false;
+		/// Whether the file wrote `CutRule`: where [source.extension] acts
+		/// the run takes the fixed rule in place of the box's default and
+		/// refuses a CutRule = true the file wrote.
+		bool cutRuleGiven = false;
 
 		// LabelReading: where a label at a point is read from --
 		// GradShafranovSolver::setLabelReading(). "potential", the default,
@@ -489,6 +493,21 @@ namespace meq
 		// own error. Refused without Normalised = true, where no label is an
 		// unknown, and under --device (Run.cpp).
 		LabelReadingType labelReading = LabelReadingType::Potential;
+		// ContentMomentOrder: route A's content moments' base rule order
+		// (GradShafranovSolver::momentPoints()), absent for derived from
+		// [accuracy] Target (meq::contentMomentOrderFor(): 8 at 5e-7, 6
+		// looser, more below); meq.manta gives 6 unless configured. A
+		// discretisation choice: it moves the moments by the rule's error.
+		std::optional< int > contentMomentOrder;
+		// ContentMomentInterfaceOrder: the order m of the interface element
+		// placing each knot in the moments' cut parts, 1 (the chord) to 16;
+		// absent for derived (meq::contentMomentInterfaceOrderFor(): 2 at
+		// and above 5e-7, more below).
+		std::optional< int > contentMomentInterfaceOrder;
+		// ContentMomentForm: how an element is cut until each part holds one
+		// of the fit's knots -- "strips" between the knots, the default, or
+		// "quadtree", four ways at a time (GradShafranovSolver::MomentRule).
+		bool contentMomentQuadtree = false;
 
 		// [discretisation.cut]: the exact cut rule's parameters, meq::
 		// CutPlasmaEdge's (EDGE-NEWTON-PLAN.md section 4.5), each absent for
@@ -878,6 +897,61 @@ namespace meq
 		std::string axialShapeFile;
 	};
 
+	/**
+	 * `[source.extension]`, SMOOTH-LABEL-EXTENSION-PLAN.md: a box mirror's
+	 * profiles continued past its labels to zero through the blend C, F
+	 * continuous across each label. Off by default: `Type = "none"` (the
+	 * default) or `"smooth"`; the rest are meq::LabelExtensionOptions's,
+	 * each a model parameter. A rotating box only, on the fixed rule where
+	 * it acts (`[discretisation] CutRule = false`), from files or tables
+	 * handed in, not under route A's contents (SL-3) nor under a Device.
+	 */
+	struct LabelExtensionConfig
+	{
+		bool smooth = false;
+		int zeroOrder = 4;
+		int labelOrder = 1;
+		double blend = 0.5;
+		/// `Width`: the backstop's width at the outer label, in Psi.
+		double width = 0.1;
+		/// `InnerWidthFraction`, f: the backstop's width at the inner label
+		/// is f ( Psi_ax,vac - 1 ), the room the vacuum's field leaves between
+		/// the inner label and the axis's Psi (psi = 0 on R = 0), read off the
+		/// [[coils]]' field at the two label points before the solve
+		/// (meq::innerExtensionRoom()). In ( 0, 1 ).
+		double innerWidthFraction = 1.0/3.0;
+		/// f times that room, set by the driver before the source is built
+		/// (meq::Run); absent, the inner label takes `Width` as the outer.
+		std::optional< double > innerWidth;
+		/// `QuadratureExtraOrder`: where the extension acts the source rule
+		/// is the fixed rule (the exact cut rule cuts at the labels, and F is
+		/// continuous there with its kinks at the zeros), of order 2k plus
+		/// this. The solver's own 4 by default; no derivation is claimed
+		/// for it yet (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Non-negative;
+		/// MFEM's triangle rules are exact and positive to order 25 only,
+		/// so 2k plus it is held to 25 (Run).
+		int quadratureExtraOrder = 4;
+		/// `MinimumWidth`, w_min: OPT-IN, NO DEFAULT. Absent, a falling
+		/// profile's ramp is its slope's, today's. Given, a density falling
+		/// past a label more steeply than v/w_min relaxes its slope towards
+		/// about -v/w_min over its own slope's width
+		/// (SMOOTH-LABEL-EXTENSION-PLAN.md section 2, The minimum ramp
+		/// width). Positive and finite; LabelOrder 1 only.
+		std::optional< double > minimumWidth;
+		double temperatureFloor = 0.5;
+		/// `JumpThreshold`: F jumps at a label, and the extension acts there,
+		/// where max |F|/R on the label's line exceeds this times its peak; a
+		/// profile is flat at a label below this times its largest |value|,
+		/// and a density zero there below this times its peak. Derived from
+		/// [accuracy] Target, which it equals, unless given.
+		std::optional< double > jumpThreshold;
+		/// The two label points' radii, [boundary.limiter] R (Psi = 0) and
+		/// [boundary.electrode] R (Psi = 1): the straight curve between them
+		/// is where the factory reads F's jump at each label before the solve.
+		double outerRadius = 0.0;
+		double innerRadius = 0.0;
+	};
+
 	struct SourceConfig
 	{
 		SourceType type = SourceType::Soloviev;
@@ -926,6 +1000,9 @@ namespace meq
 
 		/// `[source.anisotropy]`; see AnisotropyConfig.
 		AnisotropyConfig anisotropy;
+
+		/// `[source.extension]`; see LabelExtensionConfig.
+		LabelExtensionConfig labelExtension;
 
 		/// Whether the support is a mirror's box. Every driver branch that is
 		/// different on a mirror asks this rather than comparing the enum.
@@ -2087,6 +2164,9 @@ namespace meq
 	 *   BandTailTolerance   the band's counts ladder's tail stop (Target/100)
 	 *   BandStepTolerance   the band Newton's step stop (Target/1000, and no
 	 *                       lower than 64 eps)
+	 *   BandDeliveredShare  the share of Target the band's lines' delivered
+	 *                       quantities may change by at its last rung (0.1;
+	 *                       InverseBandOptions::deliveredShare), in ( 0, 1 ]
 	 *   QSolveTolerance     the q-driven solve's removable residual (2e-3 Target)
 	 *   TracerTolerance     the flux-surface tracer's corrector (2e-6 Target)
 	 *
@@ -2101,12 +2181,14 @@ namespace meq
 		std::optional< double > bandStepTolerance;
 		std::optional< double > qSolveTolerance;
 		std::optional< double > tracerTolerance;
+		std::optional< double > bandDeliveredShare;
 
 		/// Each tolerance as the run uses it: the override, or the derivation.
 		/// The band's two are zero without one: the band solver derives them
 		/// from its accuracyTarget, with its own round-off floor.
 		double bandTail() const { return bandTailTolerance.value_or( 0.0 ); }
 		double bandStep() const { return bandStepTolerance.value_or( 0.0 ); }
+		double bandDelivered() const { return bandDeliveredShare.value_or( 0.0 ); }
 		double qSolve() const { return qSolveTolerance.value_or( meq::qSolveTolerance( target ) ); }
 		double tracer() const { return tracerTolerance.value_or( meq::tracerTolerance( target ) ); }
 	};
@@ -2243,6 +2325,24 @@ namespace meq
 		// band reaches round-off: raise it to go on.
 		int mirrorBandStartNodes = 0;
 		int mirrorBandMaxNodes = 0;
+		// MirrorBandWarmStart: a state's band, at the counts the last band
+		// was solved at, starts Newton from the last band's nodes rather than
+		// from the rays (meq::Run::InverseBandRequest::startRadius). The
+		// answer is the same discrete solution to the band's step tolerance;
+		// only the steps to it differ.
+		bool mirrorBandWarmStart = false;
+		// MirrorBandNewtonKrylov: at fixed counts, a state's band is solved
+		// from the last band's nodes by Newton-Krylov on the last band's kept
+		// LU (meq::InverseBandOptions::krylovPreconditioner); a step whose
+		// GMRES misses MirrorBandKrylovIterations refactorises there. On by
+		// default; false solves every band by the dense Newton from the
+		// rays. A tangent asked of a Newton-Krylov band refactorises at its
+		// answer first (meq::refactorInverseBand()).
+		bool mirrorBandNewtonKrylov = true;
+		// MirrorBandKrylovIterations: GMRES's iterations a Newton step before
+		// it refactorises; 0 derives meq::inverseBandKrylovCap() from the
+		// measured prices of a refactorisation and an iteration.
+		int mirrorBandKrylovIterations = 0;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.
@@ -2309,6 +2409,12 @@ namespace meq
 			{ return conductorOptions; };
 			DiscretisationConfig const & getDiscretisation() const noexcept { return discretisationOptions; };
 			SourceConfig const & getSource() const noexcept { return sourceOptions; };
+			/// [source.extension]'s inner width, InnerWidthFraction times
+			/// @a room, the vacuum's Psi_ax - 1 (meq::innerExtensionRoom()):
+			/// the one value the driver derives into the configuration,
+			/// since it reads the [[coils]]' field, which the parser does not.
+			/// @throws std::invalid_argument for a room that is not positive.
+			void setInnerExtensionRoom( double room );
 			BoundaryConfig const & getBoundary() const noexcept { return boundaryOptions; };
 			/// `[inverse]`. Not given unless the file has `Free` currents.
 			InverseConfig const & getInverse() const noexcept { return inverseOptions; };

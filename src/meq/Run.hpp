@@ -141,6 +141,11 @@ namespace meq
 		/// `--q-iteration-cap`; unset leaves meq::LeastSquaresOptions' own.
 		std::optional<int> qIterationCap;
 
+		/// An instrument and not a key: the source rule's order above 2k
+		/// (GradShafranovSolver::setSourceQuadratureOrder()), for a test that
+		/// asks whether a rate is the rule's; unset leaves the solver's own.
+		std::optional<int> sourceQuadratureExtraOrder;
+
 		/// `--gf` and `--vtk`: formats beside the .nc, either asking enough.
 		bool wantGridFunctions = false;
 		bool wantVtk = false;
@@ -459,6 +464,16 @@ namespace meq
 				/// A start at the options' nodes, psi-major, in place of the
 				/// rays': a session's previous X. Empty: the rays'.
 				std::vector<double> startRadius, startZ;
+				/// THE LADDER STOPS ON WHAT THE LINES DELIVER (InverseBandOptions::
+				/// delivered, MEASUREMENTS.md M-663): with deliver, a ladder reads
+				/// each rung's family at deliveredLabels (psi_N; empty: the file's
+				/// MirrorLineCount evenly spaced) of deliveredNodes nodes (0:
+				/// MirrorNodeCount), every line's slots and their psi-derivatives,
+				/// and stops on their change, not on the tails. The run's family
+				/// (the session's lines and the output's) asks it.
+				bool deliver = false;
+				std::vector<double> deliveredLabels;
+				std::size_t deliveredNodes = 0;
 			};
 			struct InverseBandResult
 			{
@@ -479,6 +494,8 @@ namespace meq
 				/// (meq::inverseBandTangent()): its callbacks read this run's
 				/// state, so it answers for that state only.
 				std::shared_ptr<InverseBandProblem const> problem;
+				/// The rays' bracket the start was (or would be) rooted in.
+				BandWarmStartOptions rays;
 				/// The problem's set-up: the post-processed field on a
 				/// state's first call, the point locator, the ends, and the
 				/// midplane crossing table the rays' bracket reads.
@@ -506,6 +523,31 @@ namespace meq
 			 *         support that is not a box.
 			 */
 			MirrorGeometry extractedMirrorGeometry();
+
+			/**
+			 * ROUTE A's CONTENT MOMENTS ON A GIVEN RULE at the solved state
+			 * (GradShafranovSolver::momentPoints()): the instrument the
+			 * moments' derived rule is checked against (MEASUREMENTS.md
+			 * M-664). @a order and @a interfaceOrder as
+			 * GradShafranovSolver::MomentRule's (zero: the derived order;
+			 * an interface order of zero is the chord); @a quadtree splits
+			 * four ways in place of the strips. With no rule, the derived
+			 * one, [accuracy] Target's.
+			 */
+			struct ContentMomentRule
+			{
+				int order = 0;
+				int interfaceOrder = 0;
+				bool quadtree = false;
+			};
+			struct ContentMomentReading
+			{
+				std::vector<double> moments; ///< ContentSystem's layout
+				std::size_t points = 0;      ///< the rule's points
+			};
+			/// @throws std::logic_error before a successful solve, or with no
+			///         content source.
+			ContentMomentReading contentMomentsOn( std::optional<ContentMomentRule> const &rule = std::nullopt );
 
 			/*
 			 * MC-6's E' ON A BOX MIRROR'S FAMILY (MANTA-EQUILIBRIUM-PLAN.md;

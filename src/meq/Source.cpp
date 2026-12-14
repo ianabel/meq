@@ -127,6 +127,15 @@ namespace meq
 		return permeability;
 	}
 
+	void NormalisedSource::setPlasmaSupportRange( double lower, double upper )
+	{
+		if ( !std::isfinite( lower ) || !std::isfinite( upper ) || lower > 0.0 || upper < 1.0 )
+			throw std::invalid_argument( "meq::NormalisedSource::setPlasmaSupportRange: the range must hold "
+			                             "( 0, 1 ], finite" );
+		supportLowerValue = lower;
+		supportUpperValue = upper;
+	}
+
 	void NormalisedSource::setPlasmaSupportShape( PlasmaSupportShape shape,
 	                                              double axialEdge )
 	{

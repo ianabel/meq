@@ -43,6 +43,7 @@
 
 #include "Coils.hpp"
 #include "Config.hpp"
+#include "ContentSource.hpp"
 #include "SourceFactory.hpp"
 
 #include "SourceTree.hpp"
@@ -895,6 +896,63 @@ BOOST_AUTO_TEST_CASE( label_reading_defaults_to_the_potential_and_refuses_an_unk
 		{
 			return e.getKey() == "discretisation.LabelReading" && mentions( e, "Normalised = true" );
 		} );
+}
+
+/// [discretisation] ContentMomentOrder, ContentMomentInterfaceOrder and
+/// ContentMomentForm: absent, the orders are empty, derived from [accuracy]
+/// Target (meq::contentMomentOrderFor(), contentMomentInterfaceOrderFor()),
+/// and the form is the strips; an order from 1 to meq::contentMomentRuleCap,
+/// an interface order from 1 to 16 and "quadtree" are read as given, off
+/// the derived values; out of range, a float, a string or another form is
+/// refused by name.
+BOOST_AUTO_TEST_CASE( content_moment_order_is_derived_unless_given_and_refuses_what_no_rule_has )
+{
+	auto with = []( std::string const & line )
+	{
+		return
+			"[mesh]\n"
+			"RMin = 0.2\n"
+			"RMax = 1.8\n"
+			"ZMin = -1.6\n"
+			"ZMax = 1.6\n"
+			"\n"
+			"[discretisation]\n"
+			"PolynomialDegree = 2\n"
+			+ line +
+			"\n"
+			"[source]\n"
+			"Type = \"mhd\"\n"
+			"PPrimeFile = \"profiles/pprime.dat\"\n"
+			"GGPrimeFile = \"profiles/ggprime.dat\"\n";
+	};
+	BOOST_TEST( !parse( minimal() ).getDiscretisation().contentMomentOrder );
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentOrder );
+	for ( int order : { 1, 5, 11, meq::contentMomentRuleCap } )
+		BOOST_TEST( parse( with( "ContentMomentOrder = " + std::to_string( order ) + "\n" ) )
+		            .getDiscretisation().contentMomentOrder.value_or( -1 ) == order );
+	for ( std::string const bad : { std::string( "ContentMomentOrder = 0\n" ),
+	                                "ContentMomentOrder = " + std::to_string( meq::contentMomentRuleCap + 1 ) + "\n",
+	                                std::string( "ContentMomentOrder = 6.5\n" ),
+	                                std::string( "ContentMomentOrder = \"six\"\n" ) } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentOrder"; } );
+
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentInterfaceOrder );
+	for ( int m : { 1, 3, 16 } )
+		BOOST_TEST( parse( with( "ContentMomentInterfaceOrder = " + std::to_string( m ) + "\n" ) )
+		            .getDiscretisation().contentMomentInterfaceOrder.value_or( -1 ) == m );
+	for ( std::string const bad : { "ContentMomentInterfaceOrder = 0\n", "ContentMomentInterfaceOrder = 17\n",
+	                                "ContentMomentInterfaceOrder = 2.0\n" } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentInterfaceOrder"; } );
+
+	BOOST_TEST( !parse( with( "" ) ).getDiscretisation().contentMomentQuadtree );
+	BOOST_TEST( !parse( with( "ContentMomentForm = \"strips\"\n" ) ).getDiscretisation().contentMomentQuadtree );
+	BOOST_TEST( parse( with( "ContentMomentForm = \"quadtree\"\n" ) ).getDiscretisation().contentMomentQuadtree );
+	for ( std::string const bad : { "ContentMomentForm = \"Strips\"\n", "ContentMomentForm = \"bisect\"\n",
+	                                "ContentMomentForm = 1\n" } )
+		BOOST_CHECK_EXCEPTION( parse( with( bad ) ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "discretisation.ContentMomentForm"; } );
 }
 
 /// [discretisation] TauFollowsReaction: absent reads 0, and the driver
@@ -3033,11 +3091,16 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( plain.getOutput().mirrorBandSigmaNodes == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandStartNodes == 0 );
 	BOOST_TEST( plain.getOutput().mirrorBandMaxNodes == 0 );
+	BOOST_TEST( !plain.getOutput().mirrorBandWarmStart );
+	BOOST_TEST( plain.getOutput().mirrorBandNewtonKrylov );
+	BOOST_TEST( plain.getOutput().mirrorBandKrylovIterations == 0 );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
 	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
 	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33",
-	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65" } )
+	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65",
+	                           "MirrorBandWarmStart = true", "MirrorBandNewtonKrylov = false",
+	                           "MirrorBandKrylovIterations = 20" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -4910,6 +4973,10 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		  "output.MirrorBandMaxNodes" },
 		{ "MirrorBandMaxNodes below its start", "\n[output]\nMirrorBandStartNodes = 17\nMirrorBandMaxNodes = 9\n",
 		  "output.MirrorBandMaxNodes" },
+		{ "the band's Newton keys", "\n[output]\nMirrorBandWarmStart = true\nMirrorBandNewtonKrylov = false\n"
+		  "MirrorBandKrylovIterations = 20\n", "" },
+		{ "MirrorBandKrylovIterations = -1", "\n[output]\nMirrorBandKrylovIterations = -1\n",
+		  "output.MirrorBandKrylovIterations" },
 		{ "MirrorBandEdge = 0.08, retired", "\n[output]\nMirrorBandEdge = 0.08\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0, retired", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
@@ -4984,6 +5051,7 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		// with its own round-off floor: zero here says no override.
 		BOOST_TEST( a.bandTail() == 0.0 );
 		BOOST_TEST( a.bandStep() == 0.0 );
+		BOOST_TEST( a.bandDelivered() == 0.0 );
 	}
 
 	// AN OFF-DEFAULT TARGET reaches each one by the ratio it was measured at.
@@ -5009,6 +5077,10 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		meq::AccuracyConfig const one = parse( minimal() + "\n[accuracy]\nTarget = 1.0e-4\n"
 			"QSolveTolerance = 5.0e-12\n" ).getAccuracy();
 		BOOST_TEST( one.qSolve() == 5.0e-12 );
+		BOOST_TEST( parse( minimal() + "\n[accuracy]\nBandDeliveredShare = 0.5\n" ).getAccuracy().bandDelivered()
+		            == 0.5 );
+		BOOST_TEST( parse( minimal() + "\n[accuracy]\nBandDeliveredShare = 1\n" ).getAccuracy().bandDelivered()
+		            == 1.0 );
 	}
 
 	// REFUSED: a target outside ( 0, 1 ), an override that is not positive, an unknown key.
@@ -5019,6 +5091,8 @@ BOOST_AUTO_TEST_CASE( the_accuracy_target_reaches_every_derived_tolerance )
 		refuses( minimal() + "\n[accuracy]\n" + key + " = 0.0\n", std::string( "accuracy." ) + key );
 		refuses( minimal() + "\n[accuracy]\n" + key + " = -1.0e-9\n", std::string( "accuracy." ) + key );
 	}
+	for ( char const * bad : { "0.0", "-0.1", "1.5" } )
+		refuses( minimal() + "\n[accuracy]\nBandDeliveredShare = " + bad + "\n", "accuracy.BandDeliveredShare" );
 	refuses( minimal() + "\n[accuracy]\nTolerance = 1.0e-6\n", "accuracy.Tolerance" );
 	// The band-edge extension's tolerance is retired with the extension, at
 	// any value (MIRROR-BAND-PLAN.md MB-0).
@@ -5068,6 +5142,86 @@ BOOST_AUTO_TEST_CASE( the_retired_band_edge_keys_are_refused_by_name )
 		if ( std::string( source.name ) != "rotating" )
 			BOOST_TEST( refusedKey( source.build( boxScalars + "BandEdgeOrder = 2\n", box ) ) == "source.BandEdgeOrder",
 			            source.name );
+}
+
+/// `[source.extension]` (SMOOTH-LABEL-EXTENSION-PLAN.md SL-0): off by default,
+/// read on a rotating box, refused beside the exact cut rule, a one-sided
+/// support, an order out of range and an mhd source.
+BOOST_AUTO_TEST_CASE( the_smooth_label_extension_is_read_and_refused_where_it_cannot_run )
+{
+	std::string const box = electrodeTable + limiterTable;
+	std::string const oneSided = "Normalised = true\nPsiAxis = 1.0\nConfineToPlasma = true\n";
+	std::string const extension = "\n[source.extension]\nType = \"smooth\"\nLabelOrder = 3\nWidth = 0.2\n";
+	auto fixedRule = []( std::string text )
+	{
+		std::string const degree = "PolynomialDegree = 2\n";
+		return text.replace( text.find( degree ), degree.size(), degree + "CutRule = false\n" );
+	};
+
+	BOOST_TEST( !parse( rotatingSource( boxScalars, box ) ).getSource().labelExtension.smooth );
+	meq::LabelExtensionConfig const read =
+		parse( fixedRule( rotatingSource( boxScalars, extension + box ) ) ).getSource().labelExtension;
+	BOOST_TEST( read.smooth );
+	BOOST_TEST( read.labelOrder == 3 );
+	BOOST_TEST( read.zeroOrder == 4 );
+	BOOST_TEST( read.width == 0.2 );
+	// The inner label's width is a fraction of the vacuum's room, a third
+	// unless given (MEASUREMENTS.md M-671), set by the driver from the
+	// [[coils]]: absent until then.
+	BOOST_TEST( read.innerWidthFraction == 1.0/3.0 );
+	BOOST_TEST( !read.innerWidth.has_value() );
+	// The fixed rule's order above 2k where it acts, the solver's 4 unless
+	// given; the minimum width opt-in, absent unless given, and refused at
+	// LabelOrder 3 (the extension's text above).
+	BOOST_TEST( read.quadratureExtraOrder == 4 );
+	BOOST_TEST( !read.minimumWidth.has_value() );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "QuadratureExtraOrder = 8\n" + box ) ) )
+	                .getSource().labelExtension.quadratureExtraOrder == 8 );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars,
+	                "\n[source.extension]\nType = \"smooth\"\nMinimumWidth = 0.02\n" + box ) ) )
+	                .getSource().labelExtension.minimumWidth.value_or( 0.0 ) == 0.02 );
+	BOOST_TEST( refusedKey( fixedRule( rotatingSource( boxScalars, extension + "MinimumWidth = 0.02\n" + box ) ) )
+	                .ends_with( "MinimumWidth" ) );
+	BOOST_TEST( parse( fixedRule( rotatingSource( boxScalars, extension + "InnerWidthFraction = 0.5\n" + box ) ) )
+	                .getSource().labelExtension.innerWidthFraction == 0.5 );
+	{
+		meq::Configuration given = parse( fixedRule( rotatingSource( boxScalars,
+			extension + "InnerWidthFraction = 0.25\n" + box ) ) );
+		given.setInnerExtensionRoom( 0.08 );
+		BOOST_TEST( given.getSource().labelExtension.innerWidth.value_or( 0.0 ) == 0.25*0.08 );
+		BOOST_CHECK_THROW( given.setInnerExtensionRoom( 0.0 ), std::invalid_argument );
+	}
+	BOOST_TEST( read.blend == 0.5 );
+	BOOST_TEST( read.temperatureFloor == 0.5 );
+	// JumpThreshold follows [accuracy] Target unless given; the curve's two
+	// radii are the label points'.
+	BOOST_TEST( read.jumpThreshold.value_or( 0.0 ) == meq::defaultAccuracyTarget );
+	BOOST_TEST( read.outerRadius == 0.35 );
+	BOOST_TEST( read.innerRadius == 0.1 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-4 );
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + "JumpThreshold = 1e-3\n" + box
+	                                   + "\n[accuracy]\nTarget = 1e-4\n" ) )
+	                .getSource().labelExtension.jumpThreshold.value_or( 0.0 ) == 1e-3 );
+	BOOST_TEST( !parse( fixedRule( rotatingSource( boxScalars, "\n[source.extension]\nType = \"none\"\n" + box ) ) )
+	                 .getSource().labelExtension.smooth );
+
+	// The cut rule is refused where the extension ACTS, which the run
+	// decides from F at the labels (Run.cpp): parsing accepts it.
+	BOOST_TEST( parse( rotatingSource( boxScalars, extension + box ) ).getDiscretisation().cutRule );
+	BOOST_TEST( refusedKey( fixedRule( rotatingSource( oneSided, extension ) ) ) == "source.extension" );
+	for ( char const * bad : { "ZeroOrder = 6", "ZeroOrder = 1", "LabelOrder = 4", "Blend = 0", "Blend = 1.5",
+	                           "Width = -1", "InnerWidthFraction = 0", "InnerWidthFraction = 1",
+	                           "QuadratureExtraOrder = -1", "MinimumWidth = 0",
+	                           "TemperatureFloor = 1", "JumpThreshold = 0" } )
+	{
+		std::string const key = refusedKey( fixedRule( rotatingSource( boxScalars,
+			"\n[source.extension]\nType = \"smooth\"\n" + std::string( bad ) + "\n" + box ) ) );
+		std::string const name = std::string( bad ).substr( 0, std::string( bad ).find( ' ' ) );
+		BOOST_TEST( key.size() >= name.size(), bad );
+		BOOST_TEST( key.compare( key.size() - std::min( key.size(), name.size() ), name.size(), name ) == 0, bad );
+	}
+	BOOST_TEST( refusedKey( fixedRule( mhdSource( boxScalars, extension + box ) ) ) == "source.extension" );
 }
 
 /// `[source] Gauge`: THE MIDPLANE GAUGE IS A MIRROR'S, ITS DEFAULT, AND

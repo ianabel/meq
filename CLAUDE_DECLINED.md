@@ -219,6 +219,13 @@ has changed** — a new library, mesh or case can move a cost.
   `j = 0`. With a fixed rule the width cannot go to zero, so the smoothing is
   part of the discretisation and adds a consistency error an exact cut rule
   does not have.
+* **A nested two-level-set cut rule under the label extension** (SL-2) —
+  declined. Where `[source.extension]` acts, `F` is continuous at the labels
+  with kinks at the extension's zeros, so an exact rule must cut at both:
+  two level sets per element. The extension is already a modelling
+  approximation, and the exact cut rule's cost is what made the plain jump
+  expensive. The fixed rule, at `2k + QuadratureExtraOrder`, is taken there
+  (SMOOTH-LABEL-EXTENSION-PLAN.md §4).
 * **Locating the plasma edge with `ψ*` rather than `ψ_h`** — closed. The exact
   edge, an upper bound on what `ψ*` could buy, buys no order.
 * **The source-including post-processing of Sánchez-Vizuet, Solano & Cerfon
@@ -280,6 +287,11 @@ has changed** — a new library, mesh or case can move a cost.
   MEQ's own points.
 * **Refusing a `.gf` warm start under a subtracting model** — declined: the
   run warns that the file is read as `psi_p`.
+* **`psi_c` by a cached per-element interpolant at route A's moment
+  points** — declined. It is an approximation the target must budget,
+  where the filaments' own `psi_c`, held at the points for the session
+  while the conductors' digest holds (`conductorPointCacheStats()`,
+  M-668), is exact and costs nothing at a point that has not moved.
 
 ## Solution inversion
 
@@ -324,12 +336,19 @@ has changed** — a new library, mesh or case can move a cost.
   and the border columns omit it and Newton is not quadratic. MFEM would have
   to carry a per-element rank-one derivative. `TauFollowsReaction` samples `c`
   at each face point instead.
-* **Route A's moments on strips cut by the linear interpolant of each
-  part's corners** — declined. The label lines' contents are the fit's end
-  values, read through `q ~ Ψ²`, so a strip's misplaced knot costs them
-  far more than the lines inside: on the shipped mirror at 17 knots the
-  strips meet the cut leaves' label lines to 1e-5 only with every edge
-  placed to 1/256 of an interval, on twice the cut leaves' points (M-635).
+* **Route A's moments on strips whose knot is placed on the strip's
+  linear interpolant, or by the cut rule's chord** — declined. The label
+  lines' contents are the fit's end values, read through `q ~ Ψ²`, so a
+  misplaced knot costs them far more than the lines inside: on the shipped
+  mirror at 17 knots such strips meet the cut leaves' label lines to 1e-5
+  only with every edge placed to 1/256 of an interval, on twice the cut
+  leaves' points (M-635), and the chord misses the moments by 1.6e-5 at
+  base order 8 and 2.4e-6 still at 12 and 16 (M-664). This is not the shipped rule: the strips' EDGES lie
+  on the corners' linear interpolant, midway between knots where the
+  integrand is smooth, and each strip's KNOT is placed by `meq::CutRule`
+  on `Ψ_h`'s own polynomial with an interface of order 2 or more
+  (`contentMomentInterfaceOrderFor()`), which is why that order is never
+  the chord (M-664).
 
 ## Interpolatory HDG
 

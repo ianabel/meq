@@ -30271,3 +30271,1065 @@ about 1e-4 there are bounds and not measurements. The times were taken
 under load. No `k = 3` adaptive run of `gf1-jump` is here: all three stop
 in the warm transfer on the binary they ran, which predates the end-wedge
 rule (930224a, M-640).
+
+The points' count, the square, is not reduced here: a base rule whose
+order on a small part follows the accuracy target would be one lever, a
+leaf shaped along the level lines the other (strips are declined,
+CLAUDE_DECLINED.md).
+
+**The adapter's suite on GF1.** PythonMantaAdapter on GF1 (e, D, C⁶⁺,
+MEQ k = 3, 16 cells of MaNTA's at k = 3, 161 lines of 65 nodes), its
+response case included, passes with the motion, as one ctest at OMP 8:
+7216 s, against 1553 s for the suite before the whole-plasma band (ba05e99,
+the same machine that evening). By case (another take, 8059 s in all,
+`--durations`): the output-time Solve's case 6825 s -- six runs of four
+Solves each at OpenMP 1, 2 and 8, so its serial run carries route A's
+legs on one core -- the response against the solves 297 s, MaNTA's first
+GF1 solve 284 s, the output points 155 s, every other case under 90 s.
+So the time is route A's per-step cost times the Solves the suite makes,
+most of it on one thread; M-660 moves the suite to a small fixture.
+
+### M-660
+
+**meq.manta's MOMENTS ARE THE GALERKIN MOMENTS OF MaNTA's CELLWISE
+STATE, AND ITS TEMPERATURES THE EXACT L2 PROJECTION: THE RECOVERED
+CONTENT CONVERGES AT p + 1 = 4 AT k = 3 AND 4, WITHIN 1 % OF THE BEST
+APPROXIMATION, WHERE MaNTA's OWN WEIGHTS GAVE FIRST ORDER AT k = 3; AND THE
+ADAPTER'S SUITE RUNS ON THE SHIPPED MIRROR, ITS GF1 CASE APART.**
+
+**The moments.** MaNTA hands its state at its basis nodes (Chebyshev
+first kind, k + 1 a cell) with its Solve weights (Fejer's first rule,
+exact to degree k), and a moment l_j N is of degree p + k, p = 3 the
+face-knot basis's. `MirrorCoupling.cell_quadrature()` integrates the
+state's cellwise Lagrange interpolant by Gauss at max( ceil( ( p + k + 1
+)/2 ), p + 1 ) points a cell, so moments() is exact on it and
+projection() is the exact mass matrix's solve; MaNTA's weights are not
+read. `test_the_moments_are_galerkin_at_manta_s_nodes` and
+`test_a_first_order_state_s_temperatures_are_projected`, a smooth
+profile (a Gaussian on a floor), the L2 error of the content recovered
+by the exact mass matrix, N cells:
+
+| | N = 12 | 24 | 48 | 96 | last rate |
+|---|---|---|---|---|---|
+| k = 3, MaNTA's weights | 2.91e-3 | 1.69e-3 | 8.91e-4 | 4.52e-4 | 0.98 |
+| k = 3, exact | 2.28e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| k = 4, MaNTA's weights | 2.30e-4 | 2.10e-5 | 1.72e-6 | 1.55e-7 | 3.47 |
+| k = 4, exact | 2.27e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| either k, the best approximation | 2.27e-4 | 1.99e-5 | 1.42e-6 | 9.26e-8 | 3.94 |
+| k = 1 temperatures, MaNTA's weights | 1.36e-2 | 2.68e-1 | 1.76 | 5.57e-1 | 1.66 |
+| k = 1 temperatures, exact | 6.67e-3 | 1.43e-3 | 3.20e-4 | 7.67e-5 | 2.06 |
+
+The exact rows meet the best approximation in the space to 1 % at every
+N (k = 3, 4); MaNTA's weights miss it by 67 % at k = 4, N = 96, and fall
+to first order at k = 3. At k = 1 MaNTA hands 2N values for 2N + 2 entries, and a
+projection in its own quadrature is singular: it returned the row above
+rather than refusing. On MaNTA's GF1 initial state (16 cells, k = 3)
+MaNTA's weights move the moments 3.4e-4 of the largest (the content)
+and 4.5e-4 (L) from the exact ones: at the production targets, 1e-4 to
+1e-3. The basis case still reads the moments of a Hermite content as
+meq.content_moments' to 3.0e-16.
+
+**The fixture.** Every case but MaNTA's first GF1 solve runs on
+examples' rotating mirror (`mirror-rotating.toml`, its ReferenceRadius
+swapped for the midplane gauge a content-driven session needs), MEQ k =
+2, 8 cells of MaNTA's at k = 2; the GF1 continuation is the file's
+`long` case, PythonMantaAdapterGF1. The lines differenced read MEQ at k
+= 3: at k = 2, node 11's B_j kink (M-593) at x = 0.77 lies inside the
+ladder's finest step, and dB_j_dx_11 misses the central differences by
+3.35e-3, 3.91e-3, 7.68e-2 and 1.38e-1 of its scale down the ladder.
+The output-time case solves one session's second step once and, at
+OpenMP 1, 2 and 8, its next step with and without an output-time Solve
+between, 11 Solves in all; it crosses thread counts in one session
+(M-662). The file but its `long` case (OMP 8, load 8 to 10): 24 passed
+and the MaNTA-import case skipped, 643 s, peak RSS 1.0 GB; the
+output-time case 390 s, the response against the solves 59 s, the
+lines' x-derivatives 42, 33 and 24 s, the output points 38 s, every
+other case under 20 s. PythonResponse on the same build: 4 passed, 649
+s.
+
+### M-661
+
+**A COUPLED GF1 RUN'S TIMING PROXY: A WARM SOLVE TAKES 3 NEWTON STEPS,
+QUADRATIC, AT 44 s A STEP, AND ROUTE A's MOMENTS ARE 94 % OF THE SOLVE
+PHASE. THE 900 s RUN ALLOWS ABOUT 4.8 s A STEP, AND A STEP TAKES 9 TIMES
+THAT (14 TIMES THE 600 s RUN'S 3.2 s).**
+
+`tools/manta-proxy/proxy.py`: MaNTA's GF1
+(`tests/data/mirror-manta-gf1.toml`, PlasmaSize 0.05, 3295 elements, MEQ
+k = 3) through meq.manta at a GF1 run's shape: 24 cells at
+transport k = 3 (25 faces, 121 lines of 65 nodes), MaNTA's initial
+state's cellwise cubic on them. The first Solve is the continuation;
+then 10 Solves, each warm from the last, 1 % apart along a smooth
+direction; then a cold-path step 0.1 % further. main at fe9ba7c (MB-0),
+OMP 8, load 14 to 16, peak RSS 3.2 GB:
+
+| Solve | wall s | Newton steps | s a step |
+|---|---|---|---|
+| first (cold, from the tables) | 810.5 | 18 | 45.0 |
+| warm 1 to 10 | 103.9 to 164.5, 1317.0 in all | 3 each | 34.6 to 54.8, 43.9 overall |
+| cold-path step | 114.0 | 2 | 57.0 |
+
+Every warm tail is quadratic (warm 1: 9.0e-4, 1.6e-6, 4.4e-11, 1.3e-15).
+The first Solve damps its steps 1 to 12 (step lengths 1/64 to 1/2, the
+trial steps rejected on a negative deuterium density and a Boltzmann
+exponent of 423) before converging quadratically: a crawl (`TODO`).
+
+**Where a step goes** (the cold-path step's Solve, 2 Newton steps, the
+session's profile; wall s, cores busy 7.1 to 7.3):
+
+| leg | s | of the solve phase |
+|---|---|---|
+| route A: moments' rows (with the motion) | 32.61 | 32 % |
+| route A: moments' point sums | 5.68 | 6 % |
+| route A: content refresh, 9 calls | 50.90 | 50 % |
+| route A: rows and their LU, columns C, face terms | 5.21 | 5 % |
+| route A: content elimination | 0.95 | 1 % |
+| HDG: residual, gradient, trace factorisation and backsolve, NPC, border assembly, re-assembly | 5.03 | 5 % |
+| solve phase | 101.34 | |
+| output | 12.84 | |
+
+The moment points and their motion (the rows, the point sums, the
+refresh) are 89.2 s of the 101.3 s. Route A's legs are inside "other
+(remainder)", 95.96 s. The line solve is inside the content rows'
+evaluation and is not timed apart, nor is output's 12.5 s beside
+postProcess.
+
+**The budget.** MaNTA's cold path is about 150 Solves and its warm path
+9 to 14. At one Newton step a cold Solve and three a warm one, that is
+about 186 steps, and 900 s allows 4.8 s a step (600 s: 3.2 s).
+
+**With exact moments (M-660), and at Target 1e-4.** The same proxy on
+this branch's build, at the default target (5e-7) and with `[accuracy]
+Target = 1e-4` in a copy of the configuration (ACCURACY_TARGET). The two
+ran side by side at OMP 8 each, on 16 cores, at load 9 to 14:
+
+| run | first Solve | warm 1 to 10 | cold-path step | peak RSS |
+|---|---|---|---|---|
+| 5e-7 | 749.7 s | 1301.9 s, 3 steps each, 43.4 s a step | 71.2 s, 2 steps | 3.19 GB |
+| 1e-4 | 702.2 s | 1217.6 s, 3 steps each, 40.6 s a step | 87.0 s, 2 steps | 2.39 GB |
+
+Both first Solves take three stages: the full step (lambda = 1) is
+refused or stops at a crawl, then lambda = 0.5 takes 11 steps and
+lambda = 1 takes 6. On main it was one stage of 18 steps. This branch
+differs from main in the moments and in the PARDISO fix (M-662), and
+which of them changes the cold path is not measured. Both paths crawl
+(`TODO`).
+
+One warm Solve's legs (warm 1, 3 Newton steps, wall s):
+
+| leg | 5e-7 | 1e-4 |
+|---|---|---|
+| moments' rows | 40.36 | 40.55 |
+| moments' point sums | 7.31 | 7.61 |
+| content refresh, 12 calls | 57.94 | 60.27 |
+| rows and their LU, columns C, face terms, elimination | 7.83 | 7.10 |
+| HDG: residual, gradient, trace factorisation and backsolve, NPC, border assembly, re-assembly | 6.07 | 3.83 |
+| solve phase | 120.49 | 120.23 |
+| output | 9.84 | 1.24 |
+
+So at 1e-4 the HDG legs take 0.63 of their time at 5e-7 and the output
+an eighth, while route A's legs (rows, point sums, refresh) take 1.00 to
+1.04 of theirs: a warm step costs 0.94 of its time at 5e-7. The moments'
+rule in these runs is the quadtree at order ( p + 4 ) k + 1 capped at 25,
+a function of the degrees with no input from the target; M-664 is the
+rule derived from it.
+
+What the 1e-4 run delivers against the 5e-7 run's, each Solve, relative
+to the largest of its kind (`tools/manta-proxy/compare.py`):
+
+| delivered | warm 1 | where |
+|---|---|---|
+| contents (deuterium, electrons) | 2.73e-3 | lines 32 to 37 of 121, 3.0e-3 of the local value |
+| angular momentum | 2.85e-3 | lines 37 to 42 |
+| temperatures | 0 | |
+| V' | 1.86e-4 worst, 6.6e-5 median | line 0 |
+| dV'/dx | 2.49e-1 worst, 6.6e-3 median | line 0 |
+| n_j | 5.28e-3 worst, 6.0e-8 median | node 32, line 33 |
+| dn_j/dx | 4.21e-2 worst | line 0 |
+| R_mid | 2.06e-4 worst, 1.1e-4 median | |
+| R_j, phi_j | 2.06e-4, 8.52e-4 worst | node 32 |
+| B_j, omega, psi | 3.6e-5, 1.2e-7, 1.7e-9 worst | |
+
+Along the sequence the contents' difference grows from 2.68e-3 (the
+first Solve) to 3.32e-3 (the cold-path step), the angular momentum's from
+2.79e-3 to 3.57e-3, and the median slot family's from 3.5e-5 to 4.8e-5.
+The delivered contents and angular momentum move 27 to 36 times the 1e-4
+target, peaked at lines 32 to 42 of 121 and not at the ends of the range,
+and dV'/dx by a quarter at the first line.
+
+**What this does not cover.** The cold path's Solves at one step each
+are an assumption; the proxy's one cold-path step took two. The step
+counts come from one direction and one step size. Load drift moves
+the seconds a step by up to 1.6 times between neighbouring Solves; the
+side-by-side runs are compared with each other, not with main's single
+run. The 5e-7 run is taken as the reference without a third target, so
+how much of each difference is the 1e-4 run's own error is not measured,
+nor where the delivered contents' 2.7e-3 comes from.
+
+### M-662
+
+**A PARDISO HANDLE FACTORISED AT A COUNT OF THREADS OTHER THAN ITS
+ANALYSIS's TAKES A NaN FIRST ITERATE AND CORRUPTS THE HEAP: A SESSION
+ANALYSED AT OpenMP 8 AND RESOLVED AT 1 ON A REUSED SOLVER FAILS, WITH
+THE REPRODUCIBLE MODE OR WITHOUT IT, AND CONVERGES WITH PARDISO's COUNT
+HELD AT 8 OR UNDER UMFPACK.**
+
+The output-time case (M-660's fixture) carries one session across
+`omp_set_num_threads()`. A resolve's first solver is the spare
+(`Run.cpp`, the spare solver), which retains its trace analysis across
+solves (`setTraceAnalysisRetained()`), and `BudgetedPardiso` runs each
+PARDISO call at the caller's OpenMP count (M-620). The sequences, on
+the small fixture (MEQ k = 2), each Solve warm from the last unless
+named; the process starts at the count in the first column:
+
+| start | sequence | trace solver | outcome |
+|---|---|---|---|
+| 1 | first, second, third, extra warm second | PARDISO, reproducible 8 | converges; third again warm second equals third to the bit |
+| 1 | the same with both responses | PARDISO, reproducible 8 | converges |
+| 8 | first, second, then 1 thread: third, extra warm second | PARDISO, reproducible 8 | extra: NaN first iterate, then SIGABRT |
+| 8 | the same with both responses | PARDISO, reproducible 8 | extra: NaN first iterate, then SIGSEGV |
+| 8 | first, second, then 1 thread: third, fourth | PARDISO, reproducible 8 | fourth: SIGSEGV |
+| 8 | first, second, then 1 thread: third, extra warm second | PARDISO, not reproducible | SIGSEGV |
+| 8 | the same | UMFPACK | converges |
+| 8 | first, second, third, extra warm second, no switch | PARDISO, reproducible 8 | converges |
+| 8 | first, second, then 1 thread: third, extra warm second, with and without both responses | PARDISO, reproducible 8, TraceSolverThreads = 8 | converges |
+
+The failing Solve is the first on the solver whose retained analysis
+was made at 8 threads (the solver that solved second; third's, made
+fresh, is analysed at 1). Its first iterate's bordered corner has every
+row zero and every right-hand side NaN. Under glibc's malloc check
+(MALLOC_CHECK_ = 3) destroying that attempt's solver segfaults in
+PARDISO's release (`mfem::PardisoSolver::ReleaseFactorization()`), or
+frees an invalid pointer in the retained linearisation's disposal; without
+it, glibc reports a corrupted list at the next free. Main's adapter and
+the exact moments fail alike. MFEM's PardisoSolver does not check
+PARDISO's error after a phase in a release build (`MFEM_ASSERT`).
+
+`BudgetedPardiso` now keeps one count to a handle: a factorisation at a
+count other than its analysis's analyses afresh, and every back-solve
+runs at its factorisation's count.
+
+**What this does not cover.** That the analysis's count is what MKL
+requires is read from the cross above, not from MKL's documentation; a
+count that changes between a factorisation and its back-solves is not
+exercised.
+
+### M-663
+
+**AT [accuracy] Target 1e-4 (AND 1e-5) THE PROXY's DELIVERED CONTENTS
+SIT 2.7e-3 FROM THE 5e-7 RUN's, AND THE WHOLE GAP IS THE INVERSE BAND's
+STOPPING TEST: WITH THE BAND's TAIL TOLERANCE AT 5e-7's IT FALLS TO
+2.3e-8. THE TAIL CRITERION UNDER-READS THE DELIVERED ERROR BY FOUR TO
+FIVE ORDERS; HOLDING σ AT 33 NODES TAKES THE GAP TO 5.6e-4, THE REST
+BEING ψ's COUNT.**
+
+M-661's proxy (GF1, 24 cells, MEQ k = 3), its first Solve only, each run
+against the default-target run's deliveries (`compare.py`, each kind's
+largest difference over its largest value). Band rungs from the
+`MEQ_PROBE_BAND` print (ψ nodes, σ nodes: ψ tail, σ tail):
+
+| run | [accuracy] / [output] | band's last rung | contents | angular momentum | median slot family |
+|---|---|---|---|---|---|
+| 1e-4 | Target 1e-4 | 33, 17: 6.5e-8, 2.4e-8 | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-5 | Target 1e-5 | not printed | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-4, step | BandStepTolerance 5e-10 | not printed | 2.68e-3 | 2.79e-3 | 3.5e-5 |
+| 1e-4, tail | BandTailTolerance 5e-9 | not printed | 2.3e-8 | 9.0e-9 | 1.1e-8 |
+| 1e-4, tail and step | both | not printed | 2.3e-8 | 9.0e-9 | 1.1e-8 |
+| 1e-4, σ held | MirrorBandSigmaNodes 33 | 33, 33: 6.5e-8, 3.1e-10 | 5.6e-4 | 6.0e-4 | 6.8e-6 |
+| 5e-7, σ held | MirrorBandSigmaNodes 65 | 65, 65: 5.8e-9, 2.6e-10 | 1.05e-5 | 1.07e-5 | 1.2e-7 |
+| 5e-8 | Target 5e-8 | not printed | 2.5e-8 | 1.1e-8 | 1.2e-8 |
+
+So at 1e-4 everything but the band delivers within 2.3e-8 of the 5e-7
+run, and the band's own stop decides the contents. Its tails at the
+stopping rung read 6.5e-8 (ψ) and 2.4e-8 (σ) where σ's 17 against 33
+moves the contents 2.1e-3 and ψ's 33 against the default run's count
+5.6e-4. σ from 33 to 65 moves them 1.05e-5, about 200 times less than
+17 to 33. dV'/dx at the first line differs by 0.25 in the 1e-4 rows, σ
+held or not, and by 7.2e-7 with the tail at 5e-9: it follows ψ's count,
+not σ's.
+
+**What this does not cover.** One Solve, one state, one mesh; the
+default run's own rung is not printed, so "ψ's count" is read from the σ
+rows by difference and not from a run that holds ψ. Which tail criterion
+reads the delivered error is not measured: the run's band stops on the
+delivered quantities themselves (`[accuracy] BandDeliveredShare`, M-666).
+
+### M-664
+
+**ROUTE A's MOMENTS ON STRIPS WITH A CURVED INTERFACE: AT BASE ORDER 6 THE
+ROWS MEET 1.4e-7 OF THEIR LARGEST ON 815,000 POINTS, AT ORDER 8 2.8e-8 ON
+1.27 MILLION, WHERE THE SHIPPED QUADTREE AT ORDER 22 TAKES 7.3 MILLION.
+THE CHORD (INTERFACE ORDER 1) HOLDS THE ROWS AT 2.4e-6 TO 1.6e-5 WHATEVER
+THE BASE ORDER; ORDER 2 TAKES THEM 1.8e-3 OF THAT. ON THE PROXY A WARM
+SOLVE's CONTENT ROWS AND REFRESH FALL FROM 87 s TO 28 s.**
+
+M-661's proxy (GF1, 24 cells, 25 face knots, MEQ k = 3), the moment-rule
+probe (`MEQ_PROBE_MOMENT_RULES`, `GradShafranovContent.cpp`, marked
+PROBE) at the first Solve's 19th rows call: each rule's rows, their
+derivative along the Newton direction (d/dx), and their derivatives in
+`ψ_axis` and `ψ_bnd`, each block's largest difference from the reference
+over its largest entry; block b0 deuterium, b1 carbon. The reference is
+the quadtree at order 16 split once (10.7 million points, 18.8 s). A rule
+is `order : strips : interface order`; the strips' edges lie on each
+part's corners' linear interpolant, and each strip's knot is placed by
+`meq::CutRule` on `Ψ_h`'s own polynomial with an interface of the order
+given (1, the chord). OMP 8, load 14 to 20.
+
+| rule | points | s a call | rows b0, b1 | d/dx b0 | d/dψ_axis b0 | d/dψ_bnd b0 |
+|---|---|---|---|---|---|---|
+| quadtree 22 (the shipped rule) | 7,313,400 | | | | | |
+| quadtree 12 | 2,455,052 | 5.6 to 7.6 | 3.3e-8, 8.8e-9 | 2.1e-7 | 1.4e-7 | 4.6e-7 |
+| strips, order 3, m = 2 | 318,644 | 0.57 | 1.1e-5, 2.9e-6 | 5.1e-6 | 6.3e-5 | 1.1e-5 |
+| strips, order 4, m = 2 | 458,322 | 0.74 | 2.7e-5, 5.3e-6 | 1.1e-5 | 5.4e-6 | 1.3e-5 |
+| strips, order 6, m = 2 | 815,060 | 1.32 | 1.35e-7, 3.2e-9 | 3.8e-7 | 1.7e-6 | 3.5e-7 |
+| strips, order 8, m = 2 | 1,272,984 | 2.17 | 2.8e-8, 1.0e-8 | 3.2e-8 | 8.5e-8 | 3.9e-8 |
+| strips, order 6, m = 1 (chord) | 205,556 | 0.48 | 1.3e-4, 2.9e-5 | 2.3e-4 | 1.1e-3 | 4.4e-5 |
+| strips, order 8, m = 1 | 320,634 | 0.74 | 1.6e-5, 2.7e-6 | 7.8e-6 | 7.6e-5 | 1.5e-5 |
+| strips, order 12, m = 1 | 628,769 | 1.35 | 2.4e-6, 1.1e-6 | 7.4e-6 | 1.6e-6 | 1.3e-5 |
+| strips, order 16, m = 1 | 1,039,483 | 2.18 | 2.4e-6, 1.1e-6 | 5.5e-6 | 4.2e-7 | 9.1e-6 |
+| bisection only, order 6, m = 2 | 885,796 | 1.42 | 3.5e-6, 1.3e-6 | 1.8e-6 | 3.9e-5 | 1.1e-6 |
+| bisection only, order 8, m = 2 | 1,384,004 | 2.24 | 2.5e-7, 3.4e-8 | 5.3e-7 | 2.3e-6 | 5.1e-7 |
+
+At 33 cells (probe5-c32, 18.7 million reference points) the chord at
+order 8 reads 1.7e-5 and order 8 with m = 2 3.0e-9. The rows' Jacobian
+against a central difference (step 1e-6, along the Newton direction and
+along a random one) reads 1.1e-9 to 3.3e-9 of the rows' largest at
+orders 6 and 8, and 4.3e-7 to 9.6e-7 at orders 3 and 4, at m = 2 and 3
+alike: below order 6 the rows' Jacobian is not exact on this rule. An
+interface tolerance in place of the order (m = 1 to 1e-6, m = 2 to 1e-7)
+takes 4.5 and 17 million points for no better error than m = 2 reaches
+unaided (1.3e-7 and 7.9e-8).
+
+`ψ_c` read exactly at every point against a per-element interpolant held
+to a hundredth of the target (probe7-c24, the rows with their motion and
+scatter, OMP 8): order 6, 1.44 s exact and 1.59 s interpolated; order 8,
+2.34 s and 1.59 s, each rule's error against the reference the same to
+two digits. Those timings count the interpolant's build inside every
+call, so they do not measure what holding `ψ_c` saves: the filaments'
+Green functions are 32% of a warm Solve's solve phase (M-665). `ψ_c` is
+held exactly at the points instead, for the session (M-668), and the
+interpolant is declined (`CLAUDE_DECLINED.md`).
+
+In the proxy, warm Solve 1 at Target 5e-7 (3 Newton steps each, the two
+runs side by side at OMP 8, load 14 to 20), the strips at order 6 against
+the shipped quadtree 22:
+
+| leg | strips, order 6 | quadtree 22 |
+|---|---|---|
+| content rows, 3 steps (columns C, moments' rows, point sums, LU) | 16.4 s | 41.0 s |
+| content refresh, 12 calls | 11.5 s | 46.0 s |
+| solve phase | 43.4 s | 92.6 s |
+
+**What this does not cover.** One state of one proxy run at 25 knots
+(and one at 33); the reference is itself a rule, the quadtree at order
+16, so a difference below about 1e-9 is not resolved. The rows' error is
+not the delivered contents' error: what the strips deliver against a
+finer run is M-666's. The side-by-side timings move up to twofold with
+the load (the HDG legs read 2.7 times slower in the strips run than in
+the quadtree run, which shares no code with them).
+
+### M-665
+
+**A WARM SOLVE ON THE PROXY AT 1e-4, BY LEG: AT 65 × 65 THE DENSE BAND IS
+46 OF 62 s; THE NEWTON'S 15 s IS THE CONTENT ROWS' POINTS, AND A THIRD OF
+THOSE POINTS' WORK IS ψ_c's FILAMENT GREEN FUNCTIONS. EVERY NEWTON LEG
+RUNS ON 7.4 TO 8.1 BUSY CORES OF 8, AND THE WARM SOLVE SCALES 5.9 TIMES
+FROM 1 THREAD TO 8.**
+
+M-666's proxy at `ACCURACY_TARGET = 1e-4`, the content moments on strips
+at order 6 (M-664), 24 cells, warm Solve 1 (3 Newton steps), OMP 8, MKL 1,
+load about 8 on 8 cores and 16 hardware threads. The session's own clocks
+(`Session.write()`), and `perf record -e cpu-clock:u -F 49 --call-graph
+dwarf --user-callchains` attached for the warm Solve (23,627 samples,
+each a thread's 1/49 s on a core), each sample assigned by its stack.
+
+| leg, warm Solve 1 | 65 × 65 dense band | busy cores | 25 × 25, at 1, 2, 4, 8 threads | busy at 8 |
+|---|---|---|---|---|
+| warm Solve | 62.7 s | 7.76 | 93.4, 48.2, 25.9, 15.9 s | 7.74 |
+| solve phase | 15.3 s | 7.76 | 89.4, 46.1, 24.6, 15.0 s | 7.83 |
+| content step preparation, 3 | 6.13 s | 7.9 | 35.7, 18.3, 9.8, 6.0 s | 7.9 |
+| of which moments' rows | 3.48 s | 7.89 | 21.9, 11.1, 5.8, 3.5 s | 7.89 |
+| content refresh, 12 calls | 5.17 s | 7.95 | 32.5, 16.8, 8.7, 5.0 s | 7.99 |
+| content elimination | 0.98 s | 7.84 | 6.6, 3.4, 1.8, 1.0 s | 7.87 |
+| border assembly, 16 | 0.95 s | 7.97 | 5.3, 2.7, 1.5, 0.95 s | 8.09 |
+| residual, 9, and gradient, 3 | 0.90 s | 8.0 | 5.2, 2.6, 1.4, 0.91 s | 7.9 |
+| NPC reduce and recover | 0.57 s | 7.53 | 2.6, 1.4, 0.83, 0.58 s | 7.38 |
+| trace factorisation and 501 backsolves | 0.20 s | 7.7 | 0.57 to 0.14 s (backsolves) | 7.79 |
+| output phase | 47.5 s | 7.75 | 4.1, 2.2, 1.4, 1.05 s | 6.47 |
+| of which the band's solve | 46.2 s | 7.83 | 1.36, 0.72, 0.44, 0.34 s | 7.93 |
+| of which the band's read | 0.70 s | 5.76 | 1.76, 0.96, 0.60, 0.43 s | 5.66 |
+
+The solve phase's samples (outside the band: 114 core-seconds), by what
+the sample's innermost frame was:
+
+| work | share | where |
+|---|---|---|
+| ψ_c exact: the filament Green functions (`geometricKernel`, Carlson's R_D, `filamentPsi`, `requireFinite`) | 31.8% | 85% of it in `momentPoints()`, 11% in the band's flux reads |
+| the profiles and e^A (`ContentSource::read`, splines, `exp`) | 20.5% | `contentMomentsOn()` and `prepareContentStep()` |
+| dense BLAS and LAPACK | 8.7% | the rows' LU and the element blocks |
+| allocation and copies | 8.0% | `memset`, `memmove`, `malloc` |
+| elimination (`dotTable`, `addColumns`) | 6.7% | |
+| `prepareContentStep()` itself | 6.5% | |
+| shapes and transformations (`CalcShape`'s LU, `EvalWeight`) | 3.4% | |
+| the cut and strips construction | 2.8% | `momentPoints()`, `CutRule::construct` |
+| other | 11.6% | |
+
+Of the band's samples (369 core-seconds), all but 1% are its three dense
+LUs (`dgemm` under `LapackDenseSolver::factorBlocked`).
+
+The redundancy, from the call sites (`GradShafranov.cpp`, the bordered
+Newton): within one Newton iteration, at the one state `unknown`, the
+content moments' points are built three times, by the merit's
+`refreshContent()`, by the `refreshContent()` before the gradient, and by
+`prepareContentStep()`. Each time every point's ψ_c is evaluated exactly
+and every point's profiles and e^A read again; nothing is cached across
+them. ψ_c does not change between them, nor between Solves at fixed coil
+currents.
+
+**What this does not cover.** One warm Solve at one load; perf's
+attribution is by the innermost frame, and the stacks of OpenMP workers
+are cut at their parallel region, so a leg's share is read from the
+session's clocks and the work inside it from perf. The redundancy is read
+from the call sites and the call counts (12 refreshes over 3 steps), not
+instrumented per state. The 1-to-8 scaling ran beside other jobs on 8
+physical cores.
+
+### M-666
+
+**THE BAND'S COUNTS ON THE PROXY AT 1e-4: 25 × 25 DELIVERS THE CONTENTS
+WITHIN 6.9e-4 OF 65 × 65 IN A THIRD OF THE WARM SOLVE; σ IS CONVERGED
+AT 33 (1.05e-5 FROM 65), BUT ψ IS NOT AT 65: ψ 65 TO 129 MOVES THE
+CONTENTS 3.3e-4, AND 33 TO 65 5.9e-4. THE DELIVERED STOP AT 1e-4 ENDS
+ON THE CAP, ψ UNMET, DRIVEN BY dV′/dx AT THE INNER LINE.**
+
+M-661's proxy (GF1, 24 cells, 121 lines of 65 nodes, MEQ k = 3, the
+content moments at order 6 on strips, M-664), `ACCURACY_TARGET = 1e-4`,
+the band's counts fixed by `MirrorBandPsiNodes` and `MirrorBandSigmaNodes`
+(σ per half, two σ domains), each run's first Solve and warm Solve 1
+compared line by line (`compare.py`'s slots), each quantity's largest
+difference over its largest value. OMP 8, load 14 to 24.
+
+The delivered stop (`[accuracy] BandDeliveredShare`, `MEQ_PROBE_BAND`):
+the group that decides every rung is dV′/dx at the first line, x = 0.
+Its change from the rung before, against the tolerance 1e-5 (0.1 of the
+target): 4.7 at 17 × 17, 16 at 33 × 17, 0.19 at 65 × 17, 1.1e-2 at
+65 × 33, 4.1e-5 at 65 × 65. ψ ends on the cap of 65 unmet, and the run
+warns and records it (`InverseBandSolution::unmetDeliveredChange`). A
+stop on the change's ratio would not have ended it sooner (2.4e-5 >
+1e-5 at 65).
+
+Fixed counts against 65 × 65 (one binary; warm Solve 1):
+
+| counts | contents (D) | L | R_mid | V′ | dV′/dx | band solve | output phase | warm Solve | RSS |
+|---|---|---|---|---|---|---|---|---|---|
+| 17 × 17 | 3.4e-3 | 3.7e-3 | 2.2e-4 | 3.2e-3 | 14 | 1.4 s | 5.8 s | 29.8 s | 1.72 GB |
+| 25 × 25 | 6.9e-4 | 7.5e-4 | 4.5e-5 | 2.6e-4 | 2.0 | 2.5 s | 12.4 s | 38.3 s | 1.74 GB |
+| 33 × 33 | 5.6e-4 | 6.0e-4 | 3.7e-5 | 4.5e-5 | 0.25 | 13.9 s | 39.7 s | 89.2 s | 1.85 GB |
+| 65 × 65 | — | — | — | — | — | 89.8 s | 94.3 s | 125.5 s | 3.97 GB |
+
+The contents' error alternates in sign along x and is largest at
+x ≈ 0.3; 25 against 33 is 1.24e-3. At 65 × 65 the band is 89.8 s of the
+94.3 s output phase: three dense LUs of 16,900 unknowns.
+
+ψ and σ apart (a second binary, one for all three rows and for the 65 × 65
+run below; warm Solve 1):
+
+| change | contents (D) | L | V′ | dV′/dx at x = 0 |
+|---|---|---|---|---|
+| σ 33 → 65 at ψ 65 | 1.05e-5 | 1.06e-5 | 8.1e-7 | 2.9e-3 |
+| ψ 33 → 65 at σ 33 | 5.9e-4 | 6.3e-4 | 4.7e-5 | 0.25 |
+| ψ 65 → 129 at σ 33 | 3.3e-4 | 3.5e-4 | 2.0e-5 | 7.4e-2 |
+
+On the second binary 25 × 25 and 33 × 33 read 6.8e-4 and 5.8e-4 in the
+contents against 65 × 65, as on the first; the two binaries' 65 × 65
+runs differ by 1.35e-5 in the contents. The contents' change in ψ is a smooth function of
+x, zero at both ends and largest at x ≈ 0.3, and falls by 1.8 a doubling
+of ψ's count: about n^-0.85, not spectral. 65 × 65 does not meet 1e-4 in
+the contents if 129 is nearer the answer; why ψ converges so slowly is
+not measured.
+
+At 1e-5 and at 5e-8 the ladder too ends on the cap, 65 × 65, and warns.
+Everything else then delivers its target: the 1e-4 run against the 5e-8
+run, both at 65 × 65, reads 1.9e-8 in the contents and 7.6e-7 in dV′/dx
+at x = 0; the shipped quadtree rule's runs at 1e-4 and 1e-5 (a third
+binary) read 8.9e-7 and 9.5e-7. So a target of 1e-5 delivers 1e-5 of the
+65 × 65 band, and not of the answer: ψ's count alone moves the contents
+3.3e-4 between 65 and 129.
+
+Per line, dV′/dx and dR_mid/dx against 65 × 65, over each one's largest
+(the 129 × 33 row crosses the two binaries):
+
+| x | 0 | 0.00159 | 0.0129 | 0.0288 | 0.167 | 0.5 | 0.833 | 0.971 | 0.998 | 1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| dV′/dx, 17 × 17 | 14 | 9.6 | 2.9 | 0.63 | 1.0 | 0.29 | 0.49 | 1.4 | 7.1 | 9.3 |
+| dV′/dx, 25 × 25 | 2.0 | 0.81 | 0.11 | 0.15 | 9.8e-2 | 2.9e-2 | 7.5e-2 | 0.18 | 0.74 | 1.5 |
+| dV′/dx, 33 × 33 | 0.25 | 3.5e-2 | 3.6e-2 | 2.1e-2 | 5.9e-3 | 3.2e-3 | 7.9e-3 | 1.7e-2 | 4.2e-2 | 0.18 |
+| dV′/dx, 129 × 33 | 7.7e-2 | 6.6e-4 | 9.6e-4 | 5.2e-4 | 5.5e-4 | 1.7e-4 | 1.8e-4 | 9.0e-5 | 1.1e-5 | 2.0e-2 |
+| dR_mid/dx, 25 × 25 | 2.8e-4 | 3.2e-4 | 8.1e-5 | 2.4e-4 | 6.5e-5 | 5.9e-5 | 2.7e-5 | 5.4e-6 | 5.7e-6 | 4.4e-5 |
+| dR_mid/dx, 33 × 33 | 3.3e-5 | 1.5e-4 | 1.0e-4 | 8.3e-5 | 2.8e-5 | 2.3e-5 | 1.5e-5 | 1.3e-5 | 1.3e-5 | 7.7e-6 |
+
+MaNTA's own measurement (its scripts, on vacuum geometry scaled by this
+band's (dV′/dx)/V′, 1.6 in the interior and 3.7 at x = 0) puts the
+converged GF1 state's change from 25 × 25's dV′/dx error at about 1e-5,
+and from 33 × 33's at about 1e-6: the wall gradients swamp ⟨u⟩ dV/dx by
+three to four orders. On that and the table, `meq.manta` runs 25 × 25 at
+a target of 1e-3 or looser (`BAND_NODES_LOOSE`), and derives the counts
+at a tighter target.
+
+**What this does not cover.** One proxy state and its 1% neighbour; the
+reference for each row is a finer band, not the answer, so a row reads
+the coarser count's error only where the finer one has converged, which
+ψ at 65 has not. MaNTA's harm estimate is theirs, on vacuum geometry.
+The timings move up to twofold with the load.
+
+### M-667
+
+**THE BAND'S NEWTON ON THE LAST SOLVE'S LU: NEWTON-KRYLOV SERVES THE DENSE
+BAND TO 4.4e-10 IN THE CONTENTS AND FACTORS NOTHING. AT 65 × 65 A WARM
+SOLVE'S BAND FALLS FROM THREE LUs (90 TO 117 s) TO 3.1 TO 3.6 s; AT 33 FROM
+1.3 TO 0.25 s, AT 25 FROM 0.3 TO 0.13 s. STARTING FROM THE LAST BAND ALONE
+SAVES NO STEP ON A WARM SOLVE.**
+
+The band at fixed counts on M-666's proxy, `ACCURACY_TARGET = 1e-4`
+(step tolerance 1e-7 of the extent), and on `RunSession`'s mirror at
+65 × 130 and the default target (tolerance 5e-10). Four ways to the same
+discrete band:
+
+- dense: Newton from the rays, one LU of the 2N × 2N collocation Jacobian
+  a step (N = 8450 nodes at 65 × 65, 16,900 unknowns, 2.3 GB);
+- warm start (`MirrorBandWarmStart`): the dense Newton from the last
+  state's band;
+- chord: X ← X − J_last⁻¹ r( X ) on the last band's kept LU
+  (`MEQ_PROBE_CHORD`, a probe);
+- Newton-Krylov (`MirrorBandNewtonKrylov`): each step's J d = −r by GMRES,
+  J v a forward difference of the residual, right-preconditioned by the
+  last band's LU, to 1e-3 of the residual, nothing factored.
+
+Proxy, 65 × 65, per band solve (the probe beside the dense solve, load 14
+to 24; Newton-Krylov served in its own run, load about 11):
+
+| state | dense (or warm start) | chord | Newton-Krylov |
+|---|---|---|---|
+| warm Solve, 1% on | 3 steps, 3 LUs, 108 to 131 s | 3 iterations, 1.0 s, 4e-11 from dense | 3 steps, 5 to 6 GMRES, 2.3 to 2.9 s, 1.5e-12 |
+| continuation stage | 6 steps, 6 LUs, 235 s | 51 iterations, 30 s, 5.6e-7: NOT met | 6 steps, 32 GMRES, 18 s, 5.7e-12 |
+| served, warm Solves 1 to 3 | — | — | 3 to 6 steps, 21 to 35 GMRES, 3.1 to 5.3 s |
+
+The warm start takes as many steps as the rays on a warm Solve (3 and 3:
+its first step is 4.1e-5 of the extent, against 1e-7), and 1 against 3
+only where the last band is the same state's. Served, every band after
+the session's first reuses that first band's LU; warm Solve 1 took 6
+steps and 35 GMRES iterations on it, and 2 and 3 took 3 and 21. The chord contracts by 0.83
+a step on a continuation stage, and its stop on the step reads its error
+six times short. Newton-Krylov's served lines against the dense run's,
+each quantity over its largest, at every Solve:
+
+| counts | contents | L | dV′/dx | band solve, dense | band solve, Newton-Krylov | RSS, dense / NK |
+|---|---|---|---|---|---|---|
+| 25 × 25 | 5.4e-12 | 5.5e-12 | 5.2e-10 | 0.25 to 0.34 s | 0.12 to 0.14 s | 1.70 / 1.70 GB |
+| 33 × 33 | 9.0e-12 | 9.1e-12 | 1.3e-9 | 1.3 to 1.6 s | 0.25 to 0.40 s | 1.81 / 1.82 GB |
+| 65 × 65 | 4.4e-10 | 4.6e-10 | 2.7e-8 | 90 to 117 s | 3.1 to 5.3 s | 3.97 / 3.90 GB |
+
+From ψ_h's contours (the rays' start) on the mirror: the band's residual
+there is 1.45e-5 (rows scaled as the band's), 2.07e-3 of the extent from
+the answer, and the chord on a neighbouring state's LU closes it in three
+iterations (2.1e-3, 2.6e-6, 2.3e-11) to 1e-14 of the dense answer. A
+start from ψ_h with an approximate Jacobian changes the iteration and
+not the answer.
+
+Newton-Krylov's GMRES applies the kept LU by MEQ's own triangular
+sweeps (M-668). Its answer keeps the preconditioner's factors, another
+state's, so a tangent asked of it refactorises at the answer first
+(`refactorInverseBand()`); the proxy asks none.
+
+**What this does not cover.** The session's first band is dense in every
+mode (there is no last LU); a forward-operator preconditioner, the HDG
+trace solve standing in for the collocation Jacobian, would remove it and
+is estimated, not built: a trace back-solve, about 0.3 s, a GMRES
+iteration, with the arc-length and edge rows outside the forward operator.
+The refactorisation policy is M-668's. Timings move up to twofold with the load,
+and the dense and Newton-Krylov columns at 65 ran at different loads.
+
+### M-668
+
+**A WARM SOLVE ON ROUTE A'S PROXY AT FIXED BAND COUNTS, BEFORE AND AFTER
+THREE CHANGES — NEWTON-KRYLOV ON THE KEPT LU BY DEFAULT, THE MOMENT POINTS
+BUILT ONCE A STATE, AND ψ_c HELD AT THE POINTS FOR THE SESSION: 6.47 TO
+4.96 s A NEWTON STEP AT 25 × 25, AND 126 TO 43 s FOR WARM SOLVE 1 AT 65 ×
+65. THE SERVED LINES ARE THE SAME BITS WITH AND WITHOUT THE TWO CACHES.**
+
+M-666's proxy (`tools/manta-proxy/proxy.py`), `ACCURACY_TARGET = 1e-4`,
+OMP 8, `PROXY_WARM = 3`. Each comparison is two runs started together
+under one gate, each waiting for the other before every warm Solve
+(`PROXY_BARRIER`), so both run their warm Solves at the same load. Before:
+`MirrorBandNewtonKrylov = false`, `MEQ_PROBE_NO_REUSE`,
+`MEQ_PROBE_NO_PSIC_CACHE` (the moments rebuilt at every call and ψ_c
+evaluated at every point, as before the caches). After: the defaults.
+
+| warm Solve | 25 × 25 before | 25 × 25 after | 65 × 65 before | 65 × 65 after |
+|---|---|---|---|---|
+| 1 | 20.1 s | 15.3 s | 125.8 s | 43.1 s |
+| 2 | 19.1 s | 14.6 s | 92.3 s | 44.0 s |
+| 3 | 19.1 s | 14.7 s | 70.4 s | 22.0 s |
+| a Newton step | 6.47 s | 4.96 s | 32.1 s | 12.1 s |
+
+Warm Solve 1's legs (wall, busy cores of 8; nested legs indented):
+
+| leg | 25 before | 25 after | 65 before | 65 after |
+|---|---|---|---|---|
+| solve | 19.13 (7.5) | 14.37 (7.5) | 37.38 (5.0) | 26.46 (5.1) |
+| content refresh | 6.74 | 2.37 | 11.17 | 4.43 |
+| moments' rows | 3.70 | 3.33 | 7.06 | 5.67 |
+| rows and their LU | 1.10 | 0.78 | 2.73 | 1.60 |
+| border assembly | 1.33 | 1.40 | 2.34 | 2.36 |
+| residual + gradient | 1.30 | 1.40 | 2.77 | 2.99 |
+| trace factorisation + backsolve | 0.40 | 0.37 | 1.10 | 0.89 |
+| NPC reduce+recover | 0.83 | 0.84 | 1.98 | 1.62 |
+| content elimination | 1.15 | 1.28 | 2.65 | 2.06 |
+| output | 1.06 | 1.06 | 88.52 | 17.02 |
+|   band solve | 0.32 | 0.16 | 86.06 (7.7) | 13.10 (5.8) |
+|   band read | 0.45 | 0.56 | 1.35 | 3.05 |
+
+At 65 the two arms' loads are not the same within a Solve: the before
+arm's dense LU (three a band, 28 s each on 7.5 cores) ran beside the after
+arm's whole warm Solve, and its own Solve ran on, alone, while the after
+arm waited at the barrier. The after column at 65 is the slower side of
+that; the same build, the same counts, beside a Newton-Krylov arm instead
+(the sweep pair below) took 22.8, 22.3 and 20.4 s, 7.3 s a step.
+
+**The two caches change no bit.** Dense band, PARDISO's reproducible mode
+at N = 8, caches off against on, the same build, at 25 × 25: all 31
+arrays of `delivered.npz` (the first Solve's continuation and three warm
+Solves: slots, contents, angular momentum, the moments) identical, and the
+caches save 4.2 s a warm Solve (28.9, 37.9, 37.9 s against 24.7, 33.7,
+34.1 s; reproducible mode's back-solve is serial, M-612). Newton-Krylov
+against the dense band, served lines over their largest: 3.1e-12 to
+6.2e-12 in the contents and 4.6e-10 in dV′/dx at 25; 8.2e-11 to 3.9e-10
+and 1.8e-8 at 65 (M-667's 4.4e-10 and 2.7e-8). Each cache alone, in a
+second pair under one barrier (reproducible mode, dense band): the same 31
+arrays, bit for bit; warm Solves 21.5, 20.0, 19.9 s with ψ_c evaluated at
+every point and the moments reused, against 22.4, 21.1, 20.9 s with ψ_c
+held and the moments rebuilt at every call. Reuse takes warm Solve 1's
+content refresh from 4.90 to 2.28 s; holding ψ_c takes its moments' rows
+from 4.59 to 3.76 s. In `ContentDrivenMirror`'s
+`theMomentPointsAreBuiltOnceAStateAndPsiCIsHeld`, a second build of an
+unmoved state's points reads ψ_c at 351,667 points with no miss; after the
+coil currents change, the cache is cleared once and the points, which move
+with the total flux, all miss (351,743).
+
+**The triangular sweeps.** `meq::lapackDenseSolver()` applies its LU by
+MEQ's own blocked sweeps (`InverseBandField.cpp`), threaded over each 512
+-row block's off-diagonal part where that part holds 2^19 multiply-adds,
+each entry's sum in one order, so the answer is the same bits at 1, 2, 4
+and 8 threads (`InverseBandFieldTests`). The disabled case
+`theSweepsScaleWithTheThreads` times them against LAPACK's serial
+`dgetrs` (best of 5, loaded machine; `MEQ_SWEEP_SIZE` sets N):
+
+| N | dgetrs | 1 thread | 2 | 4 | 8 |
+|---|---|---|---|---|---|
+| 2450 (25 × 25), Jx = b | 0.0075 s | 0.0102 | 0.0069 | 0.0086 | 0.0053 |
+| 16,900 (65 × 65), Jx = b | 0.109 to 0.116 s | 0.151 to 0.205 | 0.137 | 0.129 | 0.104 to 0.106 |
+| 16,900, Jᵀx = b | | | | | 0.122 to 0.124 |
+
+A sweep reads the 2.3 GB of factors once, about 21 GB/s here on one core
+already, so eight threads buy 1.4 to 1.9 times; a node with more memory
+channels per core buys more. In the proxy at 65 × 65, the same build with
+the sweeps on one thread (`MEQ_PROBE_SWEEP_SERIAL`) beside the threaded
+default under one barrier: a warm band's triangular leg 2.9 to 3.4 s on
+7.9 busy cores against 6.5 to 7.8 s on 1.3, and the warm Solves 22.8,
+22.3, 20.4 s against 27.2, 26.3, 24.4 s. Shared at every block, without
+the 2^19 grain, the sweeps took 1.7 s over a 25 × 25 band's 34 GMRES
+iterations on a loaded machine against 0.1 s on one thread: a parallel
+region per block costs a scheduler's quantum whenever one of its threads
+is descheduled.
+
+**GMRES's cap and the refactorisation.** A refactorisation at 65 × 65 took
+27.9 s (84 s for three, 7.5 busy cores) and a GMRES iteration (a residual
+and two sweeps) 0.14 s: a ratio of 200. At 25 × 25, 0.11 s and 0.011 s: 10.
+The ratio is N B/(12 R) for N unknowns, B the sweeps' bandwidth and R the
+LU's flop rate, so it is the machine's and its load's:
+`meq::inverseBandKrylovCap()` is the ratio as the run measures it (the
+last dense step's seconds over the last Krylov step's seconds an
+iteration, carried with the factors from band to band), seeded with
+ceil( N/170 ), these 65 × 65 numbers, before both are measured
+(`InverseBandTests`' `theKrylovCapFollowsTheMeasuredPrices`). No served band reached the cap: on the first Solve's
+continuation and three warm Solves the most a band took was 6 steps and 34
+iterations (the first Solve's stage to λ = 1), at 25 and at 65, and 0
+refactorisations. Off the default, `MirrorBandKrylovIterations = 6` at 65 ×
+65 (`PROXY_WARM = 1`, one run, load about 15): the continuation's bands
+are unchanged (1, 3 and 6 steps, 1, 9 and 34 iterations, none over 6 a
+step), and warm Solve 1's band refactorises once, 3 steps, 10 iterations
+and one LU, 28.5 s against 12.7 to 13.4 s for its 21 iterations under the
+default (the barrier pair): a cap far under the ratio buys an LU where a
+few more iterations would have done.
+
+### M-669
+
+**SL-0: THE SMOOTH EXTENSION PAST A MIRROR'S LABELS, ON GF1 WITH F JUMPING
+AT ITS LABELS AND ON THE SHIPPED MIRROR, k = 3 AT PlasmaSize 0.1, 0.05,
+0.025. ON GF1 IT TAKES THE FIXED RULE'S STALL OUT OF THE INSIDE, BUT AT
+THE DEFAULT INNER WIDTH BOTH LABELS' RAMPS ARE NARROWER THAN AN ELEMENT ON
+THE COARSE RUNGS AND READ NO BETTER THAN THE CUT RULE; NO RUNG SHOWS THE
+DESIGN RATE. APPLIED AT LABELS WHERE F
+IS CONTINUOUS (THE SHIPPED MIRROR, FLAT THERE) IT COSTS THEM 150 TO 210
+TIMES, WHICH IS WHY IT ACTS ONLY WHERE F JUMPS, AND THERE THE SHIPPED
+MIRROR RUNS BIT FOR BIT AS WITHOUT IT. IT MOVES GF1'S ψ INSIDE BY 1.4e-3
+OF THE SPAN: THE 1.4% OF THE PARTICLES IT PUTS BEYOND THE LABELS.**
+
+**The instrument** (`SMOOTH-LABEL-EXTENSION-PLAN.md`, *SL-0's
+measurement*; `tools/mirror-band/sl0.py`, `runs/smooth-label/`). Arms of one
+problem, each differing from the next in one thing: `off`, the exact cut
+rule (the default); `fixed`, `CutRule = false`; `on1`, the extension at
+`LabelOrder = 1` on the fixed rule; `on3`, `LabelOrder = 3`. All at
+`ZeroOrder = 4`, `Blend = 0.5`, `Width = 0.1` at the outer label and the
+default `InnerWidthFraction` ⅓ at the inner (0.031 in `Ψ` on these coils,
+M-671), `TemperatureFloor = 0.5`; the control's arms applied at both labels
+at `Width = 0.1` at both.
+`|B|` on a 997 × 61 `(R, Z)` grid, `|z| ≤ 1`, in strips
+`|Ψ_ref − c| < 0.002` of the reference's own `Ψ` (`Ψ = 0` the limiter's
+outer label, `Ψ = 1` the electrode's inner one; 0.01 is about 2.5 mm at
+the midplane), each strip's largest error over its nodes relative to its
+largest `|B|`. Reference: the same arm at `k = 4`, PlasmaSize 0.025, the
+largest under the 8 GB budget on every arm (the cut rule's `k = 5` needs
+8.7 GB); it bounds the finest rung's error only to its own size, so that
+rung's rate against it is a lower bound. "successive" is the
+reference-free ratio of the two successive differences, which carries the
+rates. OMP 8.
+
+Where the extension lies at the midplane (`on1`, reference):
+
+| case | outer: label → zero | inner: label → zero |
+|---|---|---|
+| `gf1-jump` | R 0.350 → 0.3564 (6.4 mm), `Ψ₀ = −0.057` | R 0.100 → 0.0786 (21 mm), `Ψ₀ = 1.027`, its slope's 1.057 capped; the axis at `Ψ = 1.072` |
+| `control`, applied at both labels | R 0.350 → 0.3665 (16.5 mm), `Ψ₀ = −0.100` | `Ψ₀ = 1.100`, past the axis's 1.093: the density reaches `R = 0` |
+
+An element is 100, 50, 25 mm on the three rungs.
+
+**`gf1-jump`**, `B` error at PlasmaSize 0.025, and its rates per halving
+(against the reference 0.1→0.05, 0.05→0.025; successive):
+
+| strip | `off` | `fixed` | `on1` | `on3` |
+|---|---|---|---|---|
+| `Ψ = 0` (outer label) | 5.6e-5; 17, 1.6; 17 | 1.3e-4; 13, 0.91; 10 | 6.6e-5; 7.2, 3.9; 6.3 | 9.5e-5; 6.2, 3.2; 6.0 |
+| `Ψ = 0.01` | 3.7e-5; 4.8, 10; 6.4 | 1.0e-4; 6.0, 3.0; 8.6 | 2.7e-5; 4.3, 18; 5.2 | 8.4e-5; 4.1, 6.0; 4.4 |
+| `Ψ = ½` | 8.5e-6; 78, 13; 79 | 1.2e-4; 84, 0.88; 83 | 1.6e-5; 75, 7.4; 79 | 4.3e-5; 68, 3.0; 51 |
+| `Ψ = 0.99` | 9.1e-6; 4.8, 4.4; 4.6 | 3.4e-5; 3.4, 1.5; 2.5 | 1.1e-5; 2.4, 7.7; 2.7 | 1.7e-5; 1.9, 5.6; 2.1 |
+| `Ψ = 1` (inner label) | 7.6e-6; 1.8, 15; 2.0 | 4.0e-5; 1.5, 3.4; 1.3 | 5.3e-5; 4.6, 1.2; 3.7 | 5.2e-5; 3.4, 1.5; 3.0 |
+| outer zero | — | — | 6.4e-5; 3.4, 3.8; 4.6 | 1.2e-4; 4.4, 1.6; 3.1 |
+| inner zero | — | — | 4.8e-5; 2.5, 3.4; 2.0 | 8.0e-5; 2.2, 2.1; 1.9 |
+
+**`control`** (`examples/mirror-rotating.toml`, fixed radius `R_ref =
+0.213`, every table flat at both labels). **With the extension acting only
+where F jumps**, F is exactly 0 at both labels, nothing is extended, and
+with the key on `ψ`'s and `ψ*`'s coefficients, `ψ`, `B_R` and `B_Z` equal
+the key-off run's to the bit at all three rungs (PARDISO reproducible at 8
+threads; 3 Newton steps each). **Applied at both labels regardless of F**
+(`fixed` stands for `off`: they agree to 2e-10 of the span inside):
+
+| strip | `fixed` | applied, `ℓ = 1` | applied, `ℓ = 3` |
+|---|---|---|---|
+| `Ψ = 0` | 5.8e-8; 32, 48; 32 | 1.2e-5; 3.9, 1.8; 3.2 | 1.2e-5; 3.9, 1.8; 3.2 |
+| `Ψ = 0.01` | 2.6e-7; 14, 23; 14 | 6.4e-6; 4.9, 2.6; 3.8 | 6.4e-6; 4.9, 2.6; 3.8 |
+| `Ψ = ½` | 3.3e-6; 17, 15; 17 | 5.5e-6; 17, 8.5; 17 | 5.6e-6; 17, 8.5; 17 |
+| `Ψ = 0.99` | 1.8e-8; 140, 32; 140 | 2.7e-6; 17, 1.5; 21 | 2.8e-6; 17, 1.5; 21 |
+| `Ψ = 1` | 1.8e-8; 210, 26; 200 | 2.7e-6; 24, 1.5; 30 | 2.7e-6; 24, 1.5; 30 |
+
+**The shipped mirror in the midplane gauge** (`Gauge = "midplane"` for
+`ReferenceRadius`, `CutRule = false`, `k = 3`, PlasmaSize 0.05): F at the
+labels on the line between the label points is 1.8e-3 (outer) and 1.5e-4
+(inner) of its peak, 1.1e-3 at the outer on the solved answer with the key
+off, so the extension acts. At `Width` 0.1 its flat densities end at
+`Ψ₀ = 1.1`, past the starting state's axis at 1.0932, and it is refused at
+setup (without the refusal the solve stops in its first residual
+with no midplane crossing past the axis); at `Width` 0.05 it converges in
+3 Newton steps.
+
+**The answer's change inside** (`Ψ` in [0.05, 0.95], at the `k = 4`
+reference, relative to the span and the strip's `|B|`), `gf1-jump`:
+`fixed` against `off` 5.5e-5, 6.0e-5; `on1` against `fixed` 1.4e-3,
+5.7e-4; `on3` against `on1` 2.3e-5, 2.4e-5.
+
+**Particles beyond the labels** (each species' `Σ n R` over the grid nodes
+the support admits), `gf1-jump`: `on1` 1.4% (e, D), 1.3% (C⁶⁺); `on3` 1.3%,
+1.2%. **No density is negative** on any rung of any arm: the least on the
+grid is 0 to 1e-8 m⁻³, at the zeros.
+
+**Newton** takes 7 steps on `gf1-jump` in every arm and rung, the
+extension included. **Wall** at PlasmaSize 0.025: `off` 25 s, `fixed`,
+`on1`, `on3` 8 to 9 s (the cut rule's cost, not the extension's). **RSS**:
+under 3.8 GB on every run tabulated.
+
+So:
+- On `gf1-jump` the extension replaces the fixed rule's stall inside
+  (`Ψ = ½`: 1.2e-4 at rate 0.88) by convergence. At the default inner width
+  the cap ends the inner ramp at 21 mm on the midplane, under the elements
+  of the two coarse rungs, and the inner label reads 5.3e-5 against the cut
+  rule's 7.6e-6, successive 3.7 against 2.0; where the ramp is its slope's
+  (`InnerWidthFraction` 0.6, M-670) it converges steadily. At the outer
+  label, whose extension is 6.4 mm against a 25 mm element, it reads no
+  better than the cut rule: these rungs do not resolve it, and the
+  asymptotic rate is not measured here.
+- Applied where F is continuous it adds a feature the mesh does not
+  resolve and costs the labels 150 to 210 times against the reference;
+  acting only where F jumps
+  removes that case.
+- The change to the answer is the plasma the extension adds, 1.4% of the
+  particles, 1.4e-3 of the span in `ψ` inside on `gf1-jump`.
+
+### M-670
+
+**SL-1: WITH THE INNER WIDTH AT 0.6 OF THE VACUUM'S ROOM, WHERE GF1-JUMP'S
+INNER RAMP IS ITS SLOPE'S, ITS INNER LABEL CONVERGES 6.4 AND THEN 9.5 A
+HALVING FROM PlasmaSize 0.1 TO 0.0125 AT k = 3 WITH THE EXTENSION. AT THE
+DEFAULT THIRD, THE ONE KEY CHANGED, THE CAP SHORTENS THAT RAMP TO 0.027 IN
+Ψ AND THE SAME RUNGS READ 3.7 AND THEN 1.6: UNRESOLVED. WITHOUT THE
+EXTENSION THE CUT RULE READS 2.0 AND THEN 7.4, AND THE FIXED RULE DOES NOT
+SOLVE THE FINEST RUNG.**
+
+`tests/convergence/MirrorLabelExtension.cpp`: `gf1-jump` (GF1's tables cut
+to `Ψ` in [0.08, 0.92] and stretched, in process), `k = 3`, PlasmaSize 0.1,
+0.05, 0.025, 0.0125, through `meq::Run`, the gauge's knots over the
+extension's reach. `|B|` at a fixed lattice, `R` in [0.002, 0.5] every
+0.5 mm and `z` in [−1, 1] every 0.05 m, in strips `|Ψ − c| < 0.002` of the
+finest rung's `Ψ`; each successive difference's largest over the strip
+against the strip's largest `|B|`, and their ratios (4 at rate 2). OMP 8.
+The inner zero lies at `Ψ = 1.027` under `InnerWidthFraction = ⅓` (the
+backstop at 1.031) and at 1.043 under 0.6 (1.056); the outer at −0.057 in
+both.
+
+| strip | extension, `f = ⅓` (the default) | extension, `f = 0.6` (asserted) | cut rule, no extension |
+|---|---|---|---|
+| `Ψ = 0` | 1.9e-3, 3.0e-4, 3.1e-5; 6.4, 9.7 | 1.9e-3, 3.1e-4, 3.1e-5; 6.3, 9.9 | 1.5e-3, 8.9e-5, 9.1e-5; 17, 0.98 |
+| `Ψ = 0.01` | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.5e-3, 4.8e-4, 2.6e-5; 5.3, 18 | 2.2e-3, 3.4e-4, 7.3e-5; 6.4, 4.6 |
+| `Ψ = ½` | 8.9e-3, 1.1e-4, 1.1e-5; 79, 10 | 8.9e-3, 1.2e-4, 1.2e-5; 76, 10 | 8.6e-3, 1.1e-4, 8.4e-6; 79, 13 |
+| `Ψ = 0.99` | 2.3e-4, 8.3e-5, 8.1e-6; 2.7, 10 | 2.5e-4, 3.9e-5, 4.6e-6; 6.4, 8.6 | 1.8e-4, 4.0e-5, 1.5e-5; 4.6, 2.6 |
+| `Ψ = 1` | 2.9e-4, 8.1e-5, 5.2e-5; **3.7, 1.6** | 2.7e-4, 4.2e-5, 4.4e-6; **6.4, 9.5** | 2.3e-4, 1.1e-4, 1.6e-5; **2.0, 7.4** |
+
+Newton 7 steps on every rung of each. At `f = ⅓` the inner ramp spans 0.2
+to 0.9 of a cell along the midplane on the three coarse rungs (M-671), and
+the finest difference at the label, 5.2e-5, stands at 0.64 of the one
+before it. Whether that is the ramp unresolved by `h` or the fixed rule's
+quadrature across its zero, narrower and so sharper, is not measured here:
+the rule's share below is at the inner zero the data give with no inner
+backstop inside it, near `Ψ = 1.05` (its `Ψ = 1.05` strip lies inside the
+ramp), at neither fraction, and is not re-taken at `f = ⅓`. A rung at PlasmaSize
+0.00625 would need about four times the finest rung's 5.2 GB. The fixed
+rule without the extension (one thing apart from the extension's arms)
+solves the three coarse rungs at inner ratio 1.3 (M-669's `fixed`) and
+stalls at the finest between 2e-7 and 5e-7 of its first residual for 30
+steps, exit 2: the jump with no edge term in its Jacobian. Wall 4:07 for
+each extended ladder; RSS 5.2 GB, 6.6 GB for the cut rule's.
+
+**The fixed rule's share** (`theFixedRulesShareOfTheExtensionsError`, run
+by name): the extension's arm with the source rule raised from `2k + 4` to
+`2k + 16` (`RunOptions::sourceQuadratureExtraOrder`), `|ΔB|` against the
+strip's `|B|`, beside the `2k + 4` arm's successive differences. Newton 7 at
+`2k + 16` on every rung; wall 13:34, RSS 5.3 GB.
+
+| strip | rule, h 0.05 | rule, h 0.025 | rule, h 0.0125 | h 0.05 → 0.025 | h 0.025 → 0.0125 |
+|---|---|---|---|---|---|
+| `Ψ = −0.05` (outer ramp) | 8.8e-5 | 3.0e-5 | 2.2e-5 | 2.0e-4 | 8.7e-5 |
+| `Ψ = 0` | 1.6e-4 | 5.5e-5 | 8.8e-6 | 3.1e-4 | 3.1e-5 |
+| `Ψ = 0.01` | 1.2e-4 | 2.4e-5 | 7.3e-6 | 4.8e-4 | 2.6e-5 |
+| `Ψ = ½` | 1.8e-4 | 1.5e-5 | 2.6e-6 | 1.2e-4 | 1.2e-5 |
+| `Ψ = 0.99` | 3.3e-5 | 5.5e-6 | 1.2e-6 | 3.8e-5 | 4.6e-6 |
+| `Ψ = 1` | 3.2e-5 | 5.4e-6 | 1.2e-6 | 4.1e-5 | 4.4e-6 |
+| `Ψ = 1.05` (inner ramp) | 2.8e-5 | 4.8e-6 | 1.1e-6 | 4.3e-5 | 5.0e-6 |
+
+At `LabelOrder = 3` (`theFixedRulesShareAtLabelOrderThree`, two rungs;
+F `C²` at the labels rather than `C⁰`; Newton 7; wall 10:50, RSS 3.6 GB):
+
+| strip | rule, h 0.05 | rule, h 0.025 | h 0.05 → 0.025 |
+|---|---|---|---|
+| `Ψ = −0.05` | 2.3e-4 | 9.2e-5 | 3.0e-4 |
+| `Ψ = 0` | 2.4e-4 | 7.9e-5 | 3.2e-4 |
+| `Ψ = 0.01` | 2.5e-4 | 6.8e-5 | 5.8e-4 |
+| `Ψ = ½` | 3.2e-4 | 1.3e-5 | 1.8e-4 |
+| `Ψ = 0.99` | 6.4e-5 | 2.9e-6 | 6.4e-5 |
+| `Ψ = 1` | 6.2e-5 | 2.8e-6 | 6.4e-5 |
+| `Ψ = 1.05` | 5.7e-5 | 2.5e-6 | 7.2e-5 |
+
+At the inner label the smoother label's rule share is twice `ℓ = 1`'s at
+`h = 0.05` and half of it at 0.025, falling 22 a halving against 5.9; at the
+outer label, unresolved on both rungs, it is larger on both (2.4e-4 and
+7.9e-5 against 1.6e-4 and 5.5e-5).
+
+The rule's change at a rung is of the size of the discretisation's
+successive difference from that rung down: at the inner label 5.4e-6 at
+`h = 0.025` against 4.4e-6 from 0.025 to 0.0125, and inside (`Ψ = ½`) the
+rule's 1.8e-4 at `h = 0.05` exceeds 1.2e-4. It falls 5.9 and then 4.6 a
+halving at the inner label. **So the fixed rule at `2k + 4` is a large
+part of the extension's error on these rungs**, and the ladder's ratios
+above are the rule's and the discretisation's together; `2k + 16` is not
+itself exact across the kinks, so its own share is not bounded here.
+
+So:
+- At the inner label, at `f = 0.6`, the extension's two ratios are both
+  above the design 4, the cut rule's first is the jump's 2; one ratio alone
+  would not separate them on these rungs, so the test asserts both, at that
+  width. At the default `f = ⅓` the second is 1.6: the ramp the cap leaves
+  is for adaptivity at the labels to resolve (`TODO`).
+- The outer label (`Ψ = 0`), whose extension is 6.4 mm wide against
+  elements of 12.5 mm and more, reads 6.3 and 9.9 with the extension and
+  17 then 0.98 without: not asserted (the plan's decision 2).
+- The fixed rule's quadrature across the extension's kinks is of the
+  discretisation's size on these rungs: the fixed rule's order where the
+  extension acts (`QuadratureExtraOrder`) is not decoration.
+- What it does not cover: the asymptotic rate (two ratios), any `ℓ` but 1,
+  the cut rule with the extension (not built: the fixed rule is taken
+  where it acts), and route A.
+
+### M-671
+
+**THE VACUUM'S ROOM PAST A MIRROR'S INNER LABEL SPANS 2.2 CELLS ALONG THE
+MIDPLANE AT PlasmaSize 0.1 AND 11 AT 0.02; A THIRD OF IT, THE INNER
+EXTENSION'S DEFAULT WIDTH, 0.2 TO 1.8.**
+
+`tools/mirror-band/width_cells.py`: the [[coils]]' filament field (scipy's
+elliptic integrals, FilamentsR × FilamentsZ at the cells' midpoints, as
+`Coils.cpp` places them), `Ψ(R)` on the midplane between the labels, and
+gmsh's mesh cut by the line `z = 1e-9`. `gf1-jump`, `mirror-rotating` and
+`mirror-three-species` share their coils and labels (electrode `R = 0.1`,
+limiter `R = 0.35`), so one room for all three: `Ψ_ax,vac − 1 =
+0.09324324790070505`. ⅓ of it ends at `R = 0.0816 m`, 18.4 mm inside the
+electrode; ½ at `R = 0.0706 m`. Each mesh is the box's `[mesh.generate]` at
+the PlasmaSize given, `[0, R_inner]` the gap and `[R(1 + f·room),
+R_inner]` the width; per segment the elements it enters / the cells it
+spans (each element's overlap over its own chord, summed).
+
+| PlasmaSize | gap | `f = ⅓` | `f = ½` |
+|---|---|---|---|
+| 0.1 (`gf1-jump`'s) | 3 / 2.16 | 2 / 0.22 | 2 / 0.34 |
+| 0.05 | 5 / 4.84 | 2 / 0.91 | 3 / 2.00 |
+| 0.035 (`mirror-three-species`') | 7 / 6.52 | 2 / 1.07 | 3 / 1.74 |
+| 0.025 | 10 / 9.98 | 1 / 0.82 | 3 / 2.23 |
+| 0.02 (`mirror-rotating`'s) | 12 / 11.12 | 3 / 1.77 | 5 / 3.14 |
+
+So the gap is not typically one or two cells, and by the user's rule the
+default fraction is ⅓ (SMOOTH-LABEL-EXTENSION-PLAN.md §2). `RunSession`'s
+`theInnerWidthIsTheFractionOfTheVacuumsRoom` asserts the run's inner zero
+at `f` times this room, at ⅓ and ½.
+
+### M-672
+
+*A defect report, not explained: open.*
+
+**GF1-JUMP'S SOLVE FAILS, COLD AND WARM, ON EVERY ARM, WHEN ITS ELECTRON
+DENSITY TABLE IS MOVED ALONG A KNOT-ALTERNATING DIRECTION OF RELATIVE SIZE
+2.5e-4 TO 4e-3; THE UNMOVED TABLE SOLVES COLD IN 7 STEPS.**
+
+Reproduction (`tools/mirror-band/crawl_repro.py`, not a test): `gf1-jump`
+(GF1 cut to `Ψ` in [0.08, 0.92] and stretched, `mb1.py`), `k = 3`,
+PlasmaSize 0.1, the electron density table's entries `e_j` (`j = 2i` knot
+`i`'s value, `2i + 1` its slope, 1025 knots) moved to
+`e_j (1 + a cos(0.37 j + 0.1))`:
+
+    MEQ_RUNS_DIR=runs OMP_NUM_THREADS=8 tools/mirror-band/crawl_repro.py run \
+        --amplitude 2.5e-4 --arm cut --meq-run <build>/meq-run --meq <build>/meq
+
+| `a` | largest `|δn′|` / largest `|n′|` | largest `|n″|` (unmoved 2.9e21) | cold, cut rule: `‖r‖` at steps 0, 1 | outcome |
+|---|---|---|---|---|
+| 0 | 0 | 2.9e21 at `Ψ` 0.007 | 1.60, 4.6e-2 | converges, 7 steps |
+| 2.5e-4 | 0.11 | 1.2e23 at `Ψ` 0.499 | 1.94, 1.1e-1 | exit 2 after step 1 |
+| 1e-3 | 0.44 | 4.6e23 at `Ψ` 0.499 | 5.86, 1.08 | exit 2 after step 1 |
+| 4e-3 | 1.74 | 1.8e24 at `Ψ` 0.499 | 23.7, 11.9 | exit 2 after step 1 |
+
+On the cut rule the cold failure is the refusal of an element both labels
+cut (element 357 at (0.283, −0.297) at `a` = 2.5e-4), met after the first
+step. The roughest place is the density's peak, `Ψ ≈ 0.5`: the value moves
+alternate in sign every four knots or so (a period of about 8.5 knots,
+8.3e-3 in `Ψ`), and since F carries `n′` the source moves by 11% to 174% of
+its largest slope term where the table moves by 2.5e-4 to 4e-3. No density
+or temperature approaches zero (the least electron density is 1.04e19 m⁻³
+at every `a`, of a 1e20 peak).
+
+Warm, at `a` = 4e-3 from the unmoved answer (`Run::resolve()`, PlasmaSize
+0.1, `tests/convergence/MirrorLabelExtension.cpp`'s session case with this
+direction): the cut rule, the fixed rule and the fixed rule with the
+extension each crawl from a first residual of 1.9e-3 to 2.4e-3, contracting
+0.84 to 0.96 a step, and stop at the 30-step limit at 0.38 to 0.62 of it,
+exit 2. The extension's arm fails cold at that `a` too (exit 2).
+
+Cold, with the doubly-cut stop turned into a rejected trial
+(`MEQ_PROBE_DOUBLY_CUT_DAMPS`, `CutPlasmaEdge::doublyCutStops = false`): at
+`a` = 2.5e-4 the first doubly cut element is 357, in a step-2 trial state,
+and Newton, damped instead of stopped, crawls all 30 steps from 1.94 to
+3.5e-2; at `a` = 4e-3 every damping meets doubly cut elements (301, 357,
+…) and the run ends "no damping gave a finite residual". So the stop is
+not what fails the cold solve, and **doubly cut elements arise in trial
+states, not only at solutions**: evidence against CE-8's assumption
+(EDGE-NEWTON-PLAN §1.9; M-474 found none in a transient at `n ≥ 16`). The
+stop is unchanged, pending the user.
+
+The Jacobian is consistent: an FD `J·d` along each step misses like `t` at
+`t` = 1e-6 and 1e-7. The residual is not quadratic about the iterate above
+`t` ≈ 1e-5 (`a` = 2.5e-4) and 1e-6 (`a` = 4e-3): step 3 at `a` = 4e-3
+misses 49% of `r0` at `t` = 1e-6. The moved table's `n″` is 600 times the
+smooth table's and jumps at every knot, so Newton's linear model holds only
+far below a useful step. This is a different mechanism from M-604's crawl,
+whose residual is smooth and whose Jacobian is exact.
+
+Not covered: the smallest failing `a` (every value tried fails), any other
+case, `k`, mesh or direction. A smooth direction (`n (1 + cos(4.1 Ψ + 0.2)/2)`, the
+session case's) converges warm in a few steps.
+
+### M-673
+
+**A SERVED B_j IS C⁰ IN THE TABLES WHERE A LINE NODE CROSSES AN ELEMENT
+FACE: ONE NODE OF THE MIRROR FIXTURE'S OMEGA FAMILY STRADDLES A FACE OVER
+MirrorTableResponse's STENCIL AND READS 6.8e-5 OF B_j's SCALE THERE AGAINST
+2e-10 ELSEWHERE; THE JUMP IN dB/dn ACROSS THE FACES FALLS ABOUT NINEFOLD A
+HALVING OF h.**
+
+`tests/convergence/MirrorTableResponse.cpp`, `k = 2`, PlasmaSize 0.1 (the
+session fixture, `session-mirror.msh`), the session's following `τ`, Omega
+scaled by `1 ∓ ε`, `1 ∓ 2ε`, `ε = 2e-3`, 65 lines of 129 nodes. G′dT against
+Richardson's extrapolation of the served families, node by node:
+
+| | B_j, line 25 (`ψ_N` 0.3906) node 32 | B_j, every other node | R_j, Z_j, every node |
+|---|---|---|---|
+| cut rule | 6.78e-5 | ≤ 2.4e-10 | ≤ 9.1e-9 |
+| fixed rule | 2.95e-5 | | |
+
+The node sits at `( 0.16222, −0.74895 )`, about 2.6e-6 m from the interior
+edge between elements 482 and 791 (the printed coordinates' rounding, 1e-6 m,
+is the uncertainty), and the `+2ε` resolve moves it to 5.2e-6 m on the same
+side: the `−2ε` resolve's node is at the face or just across it. With the
+dense band (`MirrorBandNewtonKrylov = false`) the two misses are 6.78286e-5
+and 2.94518e-5, the Newton–Krylov band's to six digits.
+
+The kink: from each side's own `∇B` (`sampleFieldGradient()` of the
+continuous `q̃`, coils included, as the family reads it) at `±1e-7` of the
+edge length along its normal, `|[∂B/∂n]|` at every interior edge whose
+midpoint lies in `0.02 < R < 0.33`, `|z| < 1.4`, by a probe in
+`Run::mirrorFamilyTangent()` that is not kept:
+
+| PlasmaSize | edges | `|[∂B/∂n]|`/max `|∂B/∂n|`, median | worst | `|[∂B/∂n]| h`/max `B`, worst |
+|---|---|---|---|---|
+| 0.1 | 334 | 1.92e-3 | 5.26e-2 | 5.22e-3 |
+| 0.05 | 1280 | 2.15e-4 | 9.46e-3 | 4.41e-4 |
+| 0.025 | 4931 | 2.34e-5 | 2.36e-3 | 5.56e-5 |
+
+The median falls 8.9 and then 9.2 a halving, faster than `q̃`'s gradient
+error at `h^k` (4); the worst, 5.6 and then 4.0. At the node's edge
+(length 0.103 m) the jump is 6.86e-2 T/m against a local `∂B/∂n` of 0.73
+(9.4%), 1.8% of the largest. A miss of the observed size needs the `−2ε`
+node about 1e-6 m across the face, inside the coordinates' uncertainty; the
+crossing depth itself is not measured.
+
+MirrorTableResponse sets aside, in the node kinds alone, each node whose
+`−2ε` to `+2ε` segment strictly crosses a mesh edge. All slots of both
+session-`τ` cases, set-aside counts of 8385 nodes:
+
+| | Omega | n_e | T_e | T_D | worst G′dT |
+|---|---|---|---|---|---|
+| cut rule | 3 | 3 | 2 | 1 | 1.6e-7 (T_e's dR_mid/dpsi) |
+| fixed rule | 1 | 1 | 2 | 1 | 2.6e-7 (T_e's dR_mid/dpsi) |
+
+Line 25's node 32 is set aside in Omega's two; every other is a line end on
+the throat's fitted face, at `z` within 3e-5 of `±1.5`, where the stencil
+crosses the face's polygon. Wall 8.5 minutes for the two cases at OMP 8,
+RSS 3.1 GB.
+
+Not covered: the fixed-`τ` cases (their misses matched the session `τ`'s to
+seven digits at the merge gate); the runner's mesh; whether MaNTA's Newton
+notices the kink (TODO).

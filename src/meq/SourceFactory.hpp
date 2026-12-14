@@ -11,6 +11,7 @@
  * without the numerics and the numerics without a config file.
  */
 
+#include <array>
 #include <map>
 #include <memory>
 #include <string>
@@ -18,7 +19,9 @@
 #include "Coils.hpp"
 #include "ConductorField.hpp"
 #include "Config.hpp"
+#include "LabelExtension.hpp"
 #include "Profiles.hpp"
+#include "RotatingSource.hpp"
 #include "Source.hpp"
 #include "ThroatPolygon.hpp"
 
@@ -47,6 +50,34 @@ namespace meq
 	/// @param crossing  R_0( Psi ), the midplane crossing an `RMidplane` table
 	///                  is mapped through, held for the solve; null refuses
 	///                  such a table. A mirror's only, beside a box support.
+	/**
+	 * [source.extension]'s DECISIONS, the factory's and route A's alike
+	 * (SMOOTH-LABEL-EXTENSION-PLAN.md section 3, Where it acts): whether F
+	 * jumps at each label, [ 0 ] the outer and [ 1 ] the inner, read off the
+	 * unextended @a plain on the line between the label points against
+	 * JumpThreshold, and printed; and the labels, of those, a profile is
+	 * extended past -- a density (LabelExtensionKind::Density) unless zero
+	 * there, a temperature or omega (any other kind) unless flat there, each
+	 * against @a threshold times the profile's largest |value| on the band.
+	 */
+	std::array<bool, 2> labelExtensionJumps( NormalisedRotatingSource const &plain,
+	                                         LabelExtensionConfig const &config );
+	std::array<bool, 2> labelExtensionSides( Profile const &profile, LabelExtensionKind kind,
+	                                         std::array<bool, 2> const &jumps, double threshold );
+	/**
+	 * THE ROOM PAST THE INNER LABEL, Psi_ax,vac - 1 = psi_inner/( psi_bnd -
+	 * psi_inner ), psi the [[coils]]' vacuum field at the two label points
+	 * ([boundary.electrode] and [boundary.limiter]) and zero on R = 0: the
+	 * filaments under "filament", the rectangles otherwise, as the box's
+	 * ends are fitted. Read before the solve, so the inner width
+	 * (Configuration::setInnerExtensionRoom()) is the same for every start.
+	 * @throws ConfigError for a configuration without [[coils]].
+	 */
+	double innerExtensionRoom( Configuration const &config );
+
+	/// The configuration's options, as the extension takes them.
+	LabelExtensionOptions labelExtensionOptions( LabelExtensionConfig const &config );
+
 	std::shared_ptr<Source const> makeSource( SourceConfig const &config,
 	                                          std::string const &configFileName = std::string(),
 	                                          ProfileTables const &tables = ProfileTables(),
