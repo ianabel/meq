@@ -31593,3 +31593,122 @@ nodes, not from the tangent's own, which are not served; the nodes' slots (`dR_j
 given `D_σ D_ψ`, the largest of their read's terms, without deriving each;
 a bound from white noise's expected growth, which would be tighter, is not
 derived.
+
+### M-680
+
+**`[source.extension] QuadratureExtraOrder` FROM 4 TO 16 AGAINST THE ORDER-25
+RULE ON GF1-JUMP: NO ORDER MEETS THE 5e-7 TARGET. THE RULE'S SHARE OF `B` IS
+1.3e-5 TO 2.6e-4 OF THE STRIP'S `|B|` AT EVERY ORDER, IT DOES NOT FALL
+STEADILY WITH THE ORDER, AND IT FALLS ABOUT 3 A HALVING OF `h`. AT 1e-4
+`extra = 4` MEETS IT AT PlasmaSize 0.025 AT `k = 2` AND 3; AT 1e-3 IT MEETS
+IT ON EVERY RUNG. THE ORDER-16 TRIANGLE RULE HAS POINTS ON ITS EDGES, SO ON
+THE AXIS, AND THE SOURCE RULE SKIPS ANY RULE WITH A POINT ON AN ELEMENT'S
+BOUNDARY.**
+
+`tools/mirror-band/sl0.py run --case gf1-jump --arm on1-q<n>` (MB-1's
+`gf1-jump`: GF1's tables cut to `Ψ` in [0.08, 0.92] and stretched, the
+extension on at `LabelOrder = 1`, `CutRule = false` so the fixed rule is
+taken on every element), `k = 2` and 3, PlasmaSize 0.05 and 0.025, `extra`
+= 4, 8, 12, 16 and the reference `25 − 2k` (21 at `k = 2`, 19 at `k = 3`),
+the source rule's order `2k + extra` (the mesh is straight-sided, `OrderW`
+0). Measure: sl0.py's, `|B|` on the run's own `(R, Z)` grid (`R` in [0.002,
+0.5], 997 nodes; `z` in [−1.5, 1.5], 61 nodes, `|z| ≤ 1` kept), the largest `|ΔB|` against the
+reference in each strip `|Ψ_ref − c| < 0.002` over the strip's largest
+`|B|`: the labels, 0.01 inside each, ¼, ½, ¾, and the extension's two
+zeros, at `Ψ = −0.0571` and 1.0271. Beside it the largest `|Δψ|` over the
+support (`Ψ_ref` in (−0.0571, 1.0271], `|z| ≤ 1`) against `ψ`'s span, and
+each species' largest `|Δn_s|` there against its largest `n_s`, the worst
+species. Newton 7 on every run; OMP 8, RSS 0.2 to 1.0 GB. Walls are on a
+shared machine (the other slot's jobs through the gate), so only ratios
+within a rung mean anything, and the `extra = 12`, `k = 2` rows ran later at
+another load. The default (no key) and `extra = 4` agree to the bit at
+`k = 3` on both rungs.
+
+**k = 2**, reference order 25 (126 points)
+
+| h | extra | order taken (points) | wall s | `Ψ = 0` | `Ψ = ½` | `Ψ = 1` | zero `Ψ_lo` | zero `Ψ_hi` | worst of 9 strips | `ψ`/span | `n_s` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.05 | 4 | 8 (16) | 3.2 | 1.7e-04 | 2.6e-04 | 5.7e-05 | 1.6e-04 | 9.8e-05 | 2.6e-04 | 2.3e-04 | 1.2e-03 |
+| 0.05 | 8 | 12 (33) | 3.4 | 1.7e-04 | 1.7e-04 | 5.4e-05 | 1.5e-04 | 7.7e-05 | 1.7e-04 | 1.2e-04 | 7.7e-04 |
+| 0.05 | 12 | 17 (60) | 2.4 | 4.5e-05 | 2.2e-05 | 1.9e-05 | 3.0e-05 | 4.4e-05 | 4.6e-05 | 5.7e-05 | 1.0e-04 |
+| 0.05 | 16 | 20 (79) | 4.8 | 3.5e-05 | 6.9e-06 | 1.1e-05 | 2.6e-05 | 2.5e-05 | 3.5e-05 | 2.7e-05 | 9.4e-05 |
+| 0.05 | 21 | 25 (126) | 5.3 | | | | | | | | |
+| 0.025 | 4 | 8 (16) | 7.9 | 8.7e-05 | 2.2e-05 | 2.6e-05 | 5.4e-05 | 8.0e-05 | 8.7e-05 | 4.1e-05 | 1.4e-04 |
+| 0.025 | 8 | 12 (33) | 8.4 | 1.5e-05 | 7.3e-06 | 6.6e-06 | 1.3e-05 | 1.3e-05 | 1.5e-05 | 2.2e-05 | 4.2e-05 |
+| 0.025 | 12 | 17 (60) | 6.2 | 1.3e-05 | 2.1e-06 | 3.5e-06 | 9.4e-06 | 3.1e-06 | 1.3e-05 | 3.6e-06 | 1.6e-05 |
+| 0.025 | 16 | 20 (79) | 11.1 | 2.8e-05 | 1.8e-05 | 3.7e-06 | 2.4e-05 | 5.3e-06 | 2.8e-05 | 1.9e-05 | 8.1e-05 |
+| 0.025 | 21 | 25 (126) | 14.0 | | | | | | | | |
+
+**k = 3**, reference order 25 (126 points)
+
+| h | extra | order taken (points) | wall s | `Ψ = 0` | `Ψ = ½` | `Ψ = 1` | zero `Ψ_lo` | zero `Ψ_hi` | worst of 9 strips | `ψ`/span | `n_s` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.05 | 4 | 10 (25) | 4.3 | 1.6e-04 | 1.7e-04 | 5.4e-05 | 1.6e-04 | 8.2e-05 | 1.7e-04 | 1.4e-04 | 7.5e-04 |
+| 0.05 | 8 | 14 (42) | 4.3 | 7.3e-05 | 1.3e-05 | 2.7e-05 | 7.6e-05 | 8.1e-05 | 8.1e-05 | 3.1e-05 | 1.1e-04 |
+| 0.05 | 12 | 18 (67) | 5.0 | 4.9e-05 | 6.4e-05 | 2.0e-05 | 3.3e-05 | 3.6e-05 | 6.4e-05 | 5.1e-05 | 2.9e-04 |
+| 0.05 | 16 | 22 (126) | 6.1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.05 | 19 | 25 (126) | 5.5 | | | | | | | | |
+| 0.025 | 4 | 10 (25) | 12.5 | 5.5e-05 | 1.5e-05 | 1.2e-05 | 2.9e-05 | 2.3e-05 | 5.5e-05 | 4.2e-05 | 7.7e-05 |
+| 0.025 | 8 | 14 (42) | 15.9 | 5.3e-05 | 2.5e-05 | 5.1e-06 | 3.5e-05 | 1.5e-05 | 5.3e-05 | 2.5e-05 | 1.4e-04 |
+| 0.025 | 12 | 18 (67) | 14.3 | 4.7e-05 | 2.9e-05 | 6.4e-06 | 4.6e-05 | 8.5e-06 | 4.7e-05 | 2.2e-05 | 1.3e-04 |
+| 0.025 | 16 | 22 (126) | 19.5 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| 0.025 | 19 | 25 (126) | 19.9 | | | | | | | | |
+
+MFEM tabulates one 126-point rule for orders 21 to 25, so at `k = 3`
+`extra = 16` IS the reference and its zeros are no measurement; the highest
+distinct rule below the reference is order 20 (79 points). The reference is
+not exact: neighbouring orders differ from each other by as much as from it
+(worst strip, `k = 2`: 4 to 8 1.6e-4 and 8.1e-5, 8 to 12 1.8e-4 and 1.5e-5,
+12 to 16 3.7e-5 and 1.8e-5, at h 0.05 and 0.025; `k = 3`: 4 to 8 2.3e-4 and
+5.9e-5, 8 to 12 1.1e-4 and 5.0e-5), so each row is the rule's error at that
+order to within the reference's own, which is of the same size. The
+discretisation's own change from h 0.05 to 0.025 at order 25, worst strip,
+is 1.2e-3 at `k = 2` and 4.2e-4 at `k = 3`: the rule's share at
+`extra = 4` is 0.2 and 0.4 of it.
+
+**The least `extra` meeting each target** (worst strip of `B`; `ψ`/span
+in brackets; "none" where no order to 25 does):
+
+| target | k = 2, h 0.05 | k = 2, h 0.025 | k = 3, h 0.05 | k = 3, h 0.025 |
+|---|---|---|---|---|
+| 5e-7 (`[accuracy] Target`) | none (none) | none (none) | none (none) | none (none) |
+| 1e-4 | 12 (12) | 4 (4) | 8 (8) | 4 (4) |
+| 1e-3 | 4 (4) | 4 (4) | 4 (4) | 4 (4) |
+
+`n_s` is the strictest. At 1e-4: `k = 2` needs `extra` 16 at h 0.05 (12
+reads 1.0e-4) and 8 at 0.025; `k = 3` meets it at no order measured at
+h 0.05, and at 0.025 at 4 (7.7e-5) but not at 8 or 12 (1.4e-4, 1.3e-4). At
+1e-3 every arm meets it but `k = 2`, `extra = 4`, h 0.05 (1.2e-3).
+
+**The order-16 rule.** Taking MFEM's rule at the order asked,
+`extra = 12` at `k = 2` (order 16) exits 2 at both rungs, in 0.9 and 2.4 s:
+every row of the bordered Newton's first corner NaN. Under an FE_INVALID trap the first NaN
+is `SourceIntegrator::AssembleElementVector`'s `−w f/R` at a point with
+`R = 0` exactly and `f = 0`. MFEM's triangle rule of order 16 (55 points)
+holds three points at the edges' midpoints (`AddTriPoints3` at `a = ½`); it
+is the only one of orders 1 to 25 with a point on an edge. On a mesh
+reaching the axis an element with an edge on `R = 0` puts one there.
+`meq::sourceRuleOrder()` (`src/meq/SourceRule.hpp`) takes the least order at
+least the one asked whose rule is strictly interior, at every site that
+builds the source rule; it changes no rule but order 16's, which becomes
+order 17's (60 points). The rows marked 17 above ran on it, Newton 7 at both
+rungs. `DeviceQuadratureTests`' `theSourceRuleHasNoPointOnTheAxis` asserts
+the property on triangles and squares at orders 0 to 25 and that the
+source's element vectors on an axis-touching mesh are finite at every
+`extra` from 0 to 21 at `k = 2`; with the search disabled it fails at order
+16 on both counts (30 entries not finite).
+
+So:
+- No `QuadratureExtraOrder` meets `Target` on this case; the order is not
+  the lever, so no formula in `k` and `Target` derives it. Raising it from 4
+  buys at most 7.4 times (`k = 2`, h 0.05, at 16) and 2.7 at `k = 3`, not
+  steadily (`k = 3`, h 0.05: 12 is worse than 8), for 1.4 to 1.6 times the
+  wall at 16.
+- The rule's share falls with `h`, at `extra = 4` 3.0 a halving at `k = 2`
+  and 3.1 at `k = 3` (worst strip). M-670's third rung at `k = 3` (h 0.0125,
+  4 against 16) is 8.8e-6 at `Ψ = 0`.
+- What these runs do not cover: one case, `LabelOrder = 1`, two rungs (no
+  rate), `k` 2 and 3 only, the default `InnerWidthFraction`; `V′⟨n_s⟩`
+  (no flux surfaces are traced); where in the element the rule's error
+  arises (the kinks at the zeros are the expected place, not measured
+  here); and any integrator whose rule MFEM chooses rather than MEQ.

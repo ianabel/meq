@@ -26,6 +26,7 @@
 #include <boost/test/included/unit_test.hpp>
 
 #include "meq/DeviceNPC.hpp"
+#include "meq/SourceRule.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/ResidentIterate.hpp"
 #include "meq/Source.hpp"
@@ -184,7 +185,7 @@ namespace
 				mfem::Vector shape( dof );
 				mfem::Vector point;
 				mfem::IntegrationRule const &ir = mfem::IntRules.Get(
-					el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() + extraOrder );
+					el.GetGeomType(), meq::sourceRuleOrder( el.GetGeomType(), 2*el.GetOrder() + tr.OrderW() + extraOrder ) );
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );

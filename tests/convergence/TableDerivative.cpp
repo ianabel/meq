@@ -58,6 +58,7 @@
 #include "mfem.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/RotatingSource.hpp"
+#include "meq/SourceRule.hpp"
 #include "meq/SafetyFactor.hpp"
 #include "meq/Source.hpp"
 #include "convergence/ConvergenceHarness.hpp"
@@ -551,7 +552,8 @@ namespace
 			mesh.GetElementTransformation( e, &tr );
 			mfem::FiniteElement const &el = *space.GetFE( e );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get( el.GetGeomType(),
-				2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() );
+				meq::sourceRuleOrder( el.GetGeomType(),
+				                      2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() ) );
 			for ( int i = 0; i < ir.GetNPoints(); ++i )
 			{
 				double const x = ( psi.GetValue( e, ir.IntPoint( i ) ) - boundary )/( axis - boundary );
@@ -583,7 +585,8 @@ namespace
 			mesh.GetElementTransformation( e, &tr );
 			mfem::FiniteElement const &el = *space.GetFE( e );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get( el.GetGeomType(),
-				2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() );
+				meq::sourceRuleOrder( el.GetGeomType(),
+				                      2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() ) );
 			for ( int i = 0; i < ir.GetNPoints(); ++i )
 			{
 				double const x = ( psi.GetValue( e, ir.IntPoint( i ) ) - boundary )/( axis - boundary );
@@ -784,7 +787,8 @@ BOOST_AUTO_TEST_CASE( theQDrivenGGPrimesColumnsHoldThroughItsEndPieces )
 			mesh.GetElementTransformation( e, &tr );
 			mfem::FiniteElement const &el = *space.GetFE( e );
 			mfem::IntegrationRule const &ir = mfem::IntRules.Get( el.GetGeomType(),
-				2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() );
+				meq::sourceRuleOrder( el.GetGeomType(),
+				                      2*el.GetOrder() + tr.OrderW() + c.solver->sourceQuadratureOrder() ) );
 			for ( int i = 0; i < ir.GetNPoints(); ++i )
 			{
 				double const x = ( psi.GetValue( e, ir.IntPoint( i ) ) - boundary )/( axis - boundary );

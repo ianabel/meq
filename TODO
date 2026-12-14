@@ -7,6 +7,27 @@ is known and the open questions are named.
 
 
 ================================================================================
+Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
+Raised 2026-12-10, from the QuadratureExtraOrder study (MEASUREMENTS.md M-680).
+================================================================================
+
+  MFEM's triangle rule of order 16 has three points at its edges' midpoints,
+  so on a mesh reaching R = 0 one lies on the axis. Every site building the
+  SOURCE rule takes its order through meq::sourceRuleOrder(), which skips
+  such a rule (order 16 becomes 17). Not routed through it: integrators whose
+  rule MFEM picks itself. The one found is the linear path's right-hand side,
+  GradShafranovSolver's DomainLFIntegrator( -F/R, 2, 4 ), at order 2k + 4:
+  at k = 6 on an axis-touching mesh that is order 16 and -F/R is infinite at
+  the axis point. Not run; read from the code. The other integrators with a
+  1/R weight (the flux mass, the face terms) are not audited for an order
+  that reaches 16 at some k.
+
+  What would close it: give the linear right-hand side the source rule
+  (per element, meq::sourceRuleOrder() of its order), and audit each
+  integrator whose coefficient carries 1/R for the orders it can take, with
+  a case like DeviceQuadratureTests' theSourceRuleHasNoPointOnTheAxis.
+
+================================================================================
 A served line node's B is C^0 in the tables where it crosses an element face
 Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673).
 The user accepts the kink for now: revisit only if MaNTA's Newton is seen to
