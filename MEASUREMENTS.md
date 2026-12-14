@@ -31496,8 +31496,9 @@ extrapolated value, and the uniform 6.25 mm and graded 8 mm meshes at
 **The target's other effects, one change.** `[accuracy] Target` also sets
 the cut rule's orders and the band's tolerances. With the label threshold
 given apart from it (the probe `MEQ_PROBE_LABEL_THRESHOLD`, 5e-5) at the
-default Target, the 8-cycle run takes the same meshes (cycle table equal to
-the printed digits) and its served slots agree with the Target 1e-4 run's to
+default Target, the 8-cycle run takes the same meshes (every cycle's
+elements, trace dofs and marked counts equal; η and the label term differ
+in the fifth digit, as 3.2163e-3 against 3.2160e-3) and its served slots agree with the Target 1e-4 run's to
 4.1e-10 at most, at 275 s and 4.2 GB against 176 s and 4.0 GB.
 
 **A RED: THE BAND STOPS AT ITS CAP ON EVERY ADAPTED MESH.** Each adapted run
