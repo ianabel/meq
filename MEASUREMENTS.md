@@ -31291,8 +31291,6 @@ any other band count or degree.
 
 ### M-675
 
-*A deliberate red: the bound, not the code, pending a decision.*
-
 **E′ AND E′ᵀ ARE ONE OPERATOR: `MirrorFamilyTangent`'s ADJOINT PAIR MISSES
 ITS `4096 ε` BOUND BY THE
 BAND LU'S ROUND-OFF, A COIN TOSS ON THE THREAD COUNT, AND MEETS IT TO
@@ -31325,8 +31323,27 @@ transposed solve's: the LU's forward error, which the `4096 ε × size` bound
 does not carry. **No defect is found in the code**; the bound omits the
 band Jacobian's conditioning.
 
-Not covered: any other state or band count; what bound the case should
-carry (a decision, not taken here).
+**The bound is now condition-aware** (the user's decision, 2026-12-14):
+`3 κ_est ε × size`, `κ_est` the band LU's own 1-norm condition estimate of
+the equilibrated Jacobian (`InverseBandSolution::conditionEstimate()`,
+Hager's estimator with Higham's alternating vector), computed by the code
+at the frozen state. Each side carries one solve on the kept factors, off
+by up to `κ u` of its sum's size, so the pair is off by up to `κ ε`. Hager's
+estimate is a lower bound and can read up to about three times low:
+`C = 3`. `theConditionEstimateReadsAKnownKappa` pins the estimator against
+a closed form, `κ∞ = (2+d)²/d`. It reads 404.00999999999959 against 404.01
+at `d = 1e-2` and 3.99999967e10 against 4.0e10 at `d = 1e-10`.
+At 8 threads, on the binary of `tmp/both` `0cdfde9` with the estimate:
+
+| `κ_est` | `left − right` | bound | |
+|---|---|---|---|
+| 8.28e4 | 4.22e-12 | 1.78e-10 | pass, 0.024 of it |
+
+The run took 4970 s and 4.9 GB.
+
+Not covered: the thread counts 4, 6 and 12 under the new bound (6's
+6.13e-12 is 0.034 of it); any other state or band count; how tight Hager's
+estimate is on the band's own matrix (its exact `κ` is not computed).
 
 ### M-676
 

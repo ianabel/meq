@@ -304,10 +304,18 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	// rises past the bound (MEASUREMENTS.md M-676).
 	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
 
-	// E'^T at the data level: < bar, E' d > = < E'^T bar, d >. E' and E'^T
-	// are one operator, and the pair misses the bound at some thread counts
-	// by the band LU's forward error, which 4096 eps of the sums' size does
-	// not carry (MEASUREMENTS.md M-675).
+	/*
+	 * E'^T at the data level: < bar, E' d > = < E'^T bar, d >, to the band
+	 * LU's round-off (MEASUREMENTS.md M-675). THE BOUND, C kappa eps size:
+	 * each side carries one solve on the kept factors, E' a plain one and
+	 * E'^T a transposed one, and a backward-stable LU's answer is off by up
+	 * to kappa u of itself in norm, u = eps/2 -- so each side by up to
+	 * kappa u of its sum's size, and the pair by kappa eps. kappa is the
+	 * factors' own condition number, estimated by the code
+	 * (InverseBandSolution::conditionEstimate(), Hager's estimator), which
+	 * reads low by up to a factor of about three: C = 3. The sums' own
+	 * round-off, n u of their size, is far below it.
+	 */
 	std::vector<meq::BandLineSlots> bar = tangent.apply( data.data, data.bR, data.bZ );
 	double phase = 0.0;
 	auto next = [ &phase ]() { return std::cos( phase += 0.37 ); };
@@ -375,6 +383,9 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	for ( std::size_t p = 0; p < data.bR.size(); ++p )
 		transposedSize += std::abs( bRBar[ p ]*data.bR[ p ] ) + std::abs( bZBar[ p ]*data.bZ[ p ] );
 	size = std::max( size, transposedSize );
-	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size );
-	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
+	double const kappa = tangent.band().conditionEstimate();
+	double const adjointBound = 3.0*kappa*std::numeric_limits<double>::epsilon()*size;
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size
+	                    << ", the band LU's condition estimate " << kappa << ", the bound " << adjointBound );
+	BOOST_TEST( std::abs( left - right ) <= adjointBound );
 }
