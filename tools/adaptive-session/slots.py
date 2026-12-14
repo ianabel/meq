@@ -22,6 +22,10 @@ value over the lines.
                                             lines and inside, one row a run
     slots.py pins RUN ...                   R_mid at the labels against the
                                             label points
+    slots.py sizes RUN ...                  the element diameters the label
+                                            lines cross (|z| <= 1.5 m), median
+                                            and least, and the median of the
+                                            elements wholly between them
 
 A RUN is a directory holding `run.nc` and `run_surfaces.nc`.  Nothing here
 solves; it reads.
@@ -145,6 +149,79 @@ def table(args):
               f"| {w0[0]:.1e} {w0[1]} | {w1[0]:.1e} {w1[1]} | {wi[0]:.1e} {wi[1]} | {p0:.1e} / {p1:.1e} |")
 
 
+def mesh_triangles(here):
+    """The run's mesh (run.nc's `mesh`, MFEM's text) as vertex and triangle
+    arrays; straight-sided, the vertices alone."""
+    import netCDF4
+    d = netCDF4.Dataset(os.path.join(here, "run.nc"))
+    lines = d["mesh"][...].splitlines()
+    d.close()
+    i = lines.index("elements")
+    n = int(lines[i + 1])
+    tri = numpy.array([[int(t) for t in lines[i + 2 + j].split()[2:5]] for j in range(n)])
+    i = lines.index("vertices")
+    m = int(lines[i + 1])
+    dim = int(lines[i + 2])
+    xy = numpy.array([[float(t) for t in lines[i + 3 + j].split()[:dim]] for j in range(m)])
+    return xy, tri
+
+
+def crossed(xy, tri, points):
+    """The triangle holding each point (-1 outside), by barycentric tests in
+    blocks."""
+    a, b, c = xy[tri[:, 0]], xy[tri[:, 1]], xy[tri[:, 2]]
+    det = (b[:, 0] - a[:, 0])*(c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0])*(b[:, 1] - a[:, 1])
+    out = numpy.full(len(points), -1)
+    for k, p in enumerate(points):
+        l1 = ((b[:, 0] - p[0])*(c[:, 1] - p[1]) - (c[:, 0] - p[0])*(b[:, 1] - p[1]))/det
+        l2 = ((c[:, 0] - p[0])*(a[:, 1] - p[1]) - (a[:, 0] - p[0])*(c[:, 1] - p[1]))/det
+        inside = numpy.nonzero((l1 >= -1e-12) & (l2 >= -1e-12) & (1.0 - l1 - l2 >= -1e-12))[0]
+        if inside.size:
+            out[k] = inside[0]
+    return out
+
+
+def diameters(xy, tri):
+    p = xy[tri]
+    edges = [numpy.hypot(*(p[:, i] - p[:, j]).T) for i, j in ((0, 1), (1, 2), (2, 0))]
+    return numpy.max(edges, axis=0)
+
+
+def sizes(args):
+    print("| run | elements | h on psi_N = 0, median/least (count) | h on psi_N = 1, median/least (count) "
+          "| h between, median (count) |")
+    print("|---" * 5 + "|")
+    for here in args.runs:
+        run = read(here)
+        xy, tri = mesh_triangles(here)
+        h = diameters(xy, tri)
+        cells = []
+        for line in (0, len(run["psi_n"]) - 1):
+            r, z = run["R"][line], run["Z"][line]
+            t = numpy.linspace(0.0, 1.0, len(r))
+            u = numpy.linspace(0.0, 1.0, 4001)
+            pts = numpy.column_stack((numpy.interp(u, t, r), numpy.interp(u, t, z)))
+            pts = pts[numpy.abs(pts[:, 1]) <= 1.5]
+            hit = numpy.unique(crossed(xy, tri, pts))
+            hit = hit[hit >= 0]
+            cells.append(hit)
+        centroids = xy[tri].mean(axis=1)
+        # Between the lines: the centroid's R inside the two lines' R at its z.
+        r0 = numpy.interp(centroids[:, 1], run["Z"][0][::-1] if run["Z"][0][0] > run["Z"][0][-1] else run["Z"][0],
+                          run["R"][0][::-1] if run["Z"][0][0] > run["Z"][0][-1] else run["R"][0])
+        last = len(run["psi_n"]) - 1
+        zl, rl = run["Z"][last], run["R"][last]
+        if zl[0] > zl[-1]:
+            zl, rl = zl[::-1], rl[::-1]
+        r1 = numpy.interp(centroids[:, 1], zl, rl)
+        lo, hi = numpy.minimum(r0, r1), numpy.maximum(r0, r1)
+        between = numpy.nonzero((centroids[:, 0] > lo) & (centroids[:, 0] < hi) & (numpy.abs(centroids[:, 1]) <= 1.5))[0]
+        between = numpy.setdiff1d(between, numpy.concatenate(cells))
+        f = lambda c: f"{1e3*numpy.median(h[c]):.1f}/{1e3*numpy.min(h[c]):.1f} mm ({len(c)})"
+        print(f"| {os.path.basename(os.path.normpath(here))} | {run['elements']} | {f(cells[0])} | {f(cells[1])} "
+              f"| {1e3*numpy.median(h[between]):.1f} mm ({len(between)}) |")
+
+
 def pin_table(args):
     for here in args.runs:
         p0, p1 = pins(read(here))
@@ -162,8 +239,10 @@ def main():
     many.add_argument("runs", nargs="+")
     pin = sub.add_parser("pins")
     pin.add_argument("runs", nargs="+")
+    size = sub.add_parser("sizes")
+    size.add_argument("runs", nargs="+")
     args = parser.parse_args()
-    {"compare": compare, "worst": table, "pins": pin_table}[args.command](args)
+    {"compare": compare, "worst": table, "pins": pin_table, "sizes": sizes}[args.command](args)
 
 
 if __name__ == "__main__":
