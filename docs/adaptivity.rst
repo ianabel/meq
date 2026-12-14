@@ -294,21 +294,24 @@ session's adapt takes too. Dörfler's marking on :math:`\eta` runs only while
 the first is above that aim, so a mesh whose interior already meets it is
 refined at the labels alone. A looser ``Target`` stops on a coarser mesh.
 
-**The label term marks in one shot.** Its :math:`e_K` is linear in
-:math:`h_K`, so an element marked far above the aim needs several
-refinements, not one. The loop refines it, then refines again, before the
-next solve, every element of it that the label still cuts, while
+**The label term can mark in one shot**, with ``[adaptivity] OneShot =
+true``; it is off by default. Its :math:`e_K` is linear in :math:`h_K`, so
+an element marked far above the aim needs several refinements, not one.
+In one shot the loop refines it, then refines again, before the next
+solve, every element of it that the label still cuts, while
 :math:`e_K (h/h_K)^p` stays above the aim: which elements the label cuts is
 read off the solved field, and :math:`p` is ``[adaptivity] LabelRate``, 1
 by default, the term's own form. The depth stays within the refinements
 ``MaxIterations`` leaves, and the next solve checks :math:`E`. Where the
 domain is cut from a background mesh (a curved :math:`\Gamma`), the passes
-refine the background mesh. ``LabelRate`` is worth measuring on your own
-case: where the interior sets the mesh, the one-shot refinement costs more
-than it saves, and a larger ``LabelRate`` refines less in one shot.
+refine the background mesh. It is off by default because where the
+interior sets how many cycles the loop takes, refining the label lines
+first makes every later solve a large one: on the mirror it was measured on,
+it cost more solve time than it saved, at the same accuracy. Measure it on
+your own case before turning it on.
 
 The cycle table prints the first term (``interior``) and the elements the
-one-shot passes refined (``one-shot``). How far :math:`E` sits from your
+one-shot passes refined (``one-shot``, zero unless ``OneShot`` is on). How far :math:`E` sits from your
 quantities' true error is worth measuring against a finer run on your own
 case: the interior term is a mean over the plasma, and was measured to
 bound the served quantities inside on one mirror, not derived to.

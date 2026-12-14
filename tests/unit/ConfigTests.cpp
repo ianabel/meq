@@ -5781,6 +5781,10 @@ BOOST_AUTO_TEST_CASE( adaptivity_keys_are_refused_at_their_own_key )
 	BOOST_TEST( refusedKey( adaptive + "LabelRate = inf\n" ) == "adaptivity.LabelRate" );
 	BOOST_TEST( parse( adaptive ).getAdaptivity().labelRate == meq::AdaptivityConfig::defaultLabelRate );
 	BOOST_TEST( parse( adaptive + "LabelRate = 2\n" ).getAdaptivity().labelRate == 2.0 );
+	// OneShot: a boolean, off by default (the user's decision, M-685).
+	BOOST_TEST( refusedKey( adaptive + "OneShot = 1\n" ) == "adaptivity.OneShot" );
+	BOOST_TEST( !parse( adaptive ).getAdaptivity().oneShot );
+	BOOST_TEST( parse( adaptive + "OneShot = true\n" ).getAdaptivity().oneShot );
 }
 
 /// WHAT THE ADAPTIVE LOOP STOPS ON is read off which keys the file gives

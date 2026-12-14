@@ -3552,7 +3552,8 @@ namespace meq
 		{
 			Table adaptivity( document, "adaptivity", sourceName, false );
 			adaptivity.rejectUnknownKeys( { "Enabled", "MaxIterations", "Strategy",
-			                                "Theta", "TargetError", "SessionMargin", "LabelRate" } );
+			                                "Theta", "TargetError", "SessionMargin", "LabelRate",
+			                                "OneShot" } );
 
 			adaptivityOptions.enabled =
 				adaptivity.getBooleanOr( "Enabled", adaptivityOptions.enabled );
@@ -3563,6 +3564,8 @@ namespace meq
 			adaptivityOptions.targetError =
 				adaptivity.getFloatOr( "TargetError", adaptivityOptions.targetError );
 			adaptivityOptions.targetErrorGiven = adaptivity.has( "TargetError" );
+			adaptivityOptions.oneShot =
+				adaptivity.getBooleanOr( "OneShot", adaptivityOptions.oneShot );
 			adaptivityOptions.labelRate =
 				adaptivity.getFloatOr( "LabelRate", adaptivityOptions.labelRate );
 			adaptivityOptions.sessionMargin =

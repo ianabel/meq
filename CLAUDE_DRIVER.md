@@ -421,8 +421,10 @@ wholly inside the plasma and cut by no label (`StateEstimate::interior`),
 and Dörfler on η marks only while `E_P` is above the aim. `E_P` sits
 above the served slots inside on every gf1-jump mesh measured, where η over
 the field's norm on the whole mesh, the coils' field in it, sat up to six
-times below them (→ **[M-685](MEASUREMENTS.md#m-685)**). The label term
-marks in one shot (`refineAlongLabels()`): further passes before the next
+times below them (→ **[M-685](MEASUREMENTS.md#m-685)**). Under
+`[adaptivity] OneShot`, off by default since it costs 1.05 to 1.86 times
+the loop's solve for no accuracy (M-685), the label term marks in one shot
+(`refineAlongLabels()`): further passes before the next
 solve over every element the label still cuts, read off the solved field's
 cut-rule polynomial through the refinement embeddings, on the fitted mesh
 or the `AdaptiveDomain`'s background, while `e_K (h/h_K)^LabelRate` is

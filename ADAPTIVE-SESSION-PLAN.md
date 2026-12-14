@@ -119,9 +119,9 @@ from the current answer, to `ρ Target`. So:
   cannot derefine.
 
 The rebuild takes 5 cycles at 1e-3 and 7 to 9 at 1e-4 and 5e-5 on
-`gf1-jump` (M-685). The one-shot marking (§3.3) saves at most one of them
-and costs more solve time than it saves, so it is not what keeps the count
-small: Dörfler on η sets the interior's count.
+`gf1-jump` (M-685), with the one-shot marking (§3.3) off as by default:
+on, it saves at most one of them and costs more solve time than it saves.
+Dörfler on η sets the interior's count.
 
 ### 2.2 What a remesh hands MaNTA
 
@@ -234,8 +234,10 @@ shares with `τ` rather than repeats.
 
 ### 3.3 One-shot marking
 
+**Off by default, `[adaptivity] OneShot = true` to turn on** (Q7, the
+user's decision): measured, it costs more solve time than it saves (M-685).
 The label strip's error falls about as `h` (M-636), and L1's `e_K` is linear
-in `h_K` by its form. An element L1 marks is refined, then every element
+in `h_K` by its form. In one shot, an element L1 marks is refined, then every element
 of it that the label still cuts is refined again, before the next solve,
 while `e_K ( h/h_K )^p` exceeds `ρ Target`: which elements the label cuts
 is read off the solved field, the cut rule's level-set polynomial on the
@@ -283,9 +285,10 @@ taken under load, are listed with their source, and do not rank anything.
 
 The adaptive rows meet each target three to five times over in their worst
 slot: at 1e-3 on two thirds of uniform `k = 3`'s elements (2,192 against
-3,295), and at 1e-4 on 8,602 where uniform does not reach it by 37,756. Their
-judge is the loop's own family; an independent one is the 4 mm and 2 mm
-graded rungs (M-685).
+3,295), and at 1e-4 on 8,602 where uniform does not reach it by 37,756.
+They meet them against the independent 2 mm graded rung too (19.2 GB, alone
+on the machine), which carries 3.5e-5 of its own at the outer label
+(M-682, M-685).
 
 **What an adapt costs inside a session.** One estimate, plus the rebuild's
 warm solves, plus one band build. A resolve costs one warm solve plus one
@@ -371,6 +374,7 @@ re-planned with the user.
 
 **Build:** with `[accuracy] Target` and no `TargetError`, the loop stops on
 `E` in `Target`'s units; `[adaptivity] SessionMargin`; the one-shot marking
+under `[adaptivity] OneShot`
 (§3.3), its rate parameter with a derived default.
 
 **Tests (red before):** `AdaptiveTarget`. On `gf1-jump` at `k = 3`, the
@@ -503,7 +507,7 @@ throws. AS-3 asserts that 0 points fall outside.
 ## 8. Open questions for the user
 
 One stands as the plan's recommendation until the user decides it; the
-other is decided.
+others are decided.
 
 - **Q5. The label term is on by default**, the user's decision, at every
   target, with `[adaptivity] SessionMargin` configurable: it adds nothing
@@ -511,6 +515,9 @@ other is decided.
 - **Q6. The fallback.** Recommended: if AS-1's candidates fail, the
   dual-weighted residual for the label slots (§3.2) is the route, re-planned
   with the user. **Open.**
+- **Q7. The one-shot marking is off by default**, the user's decision, and
+  stays available as `[adaptivity] OneShot`: on `gf1-jump` it costs 1.05 to
+  1.86 times the loop's solve time for no accuracy (M-685).
 
 ## 9. What each stage changes
 

@@ -2164,6 +2164,16 @@ namespace meq
 		double sessionMargin = defaultSessionMargin;
 		static constexpr double defaultSessionMargin = 0.5;
 		/**
+		 * [adaptivity] OneShot, ADAPTIVE-SESSION-PLAN.md section 3.3: with
+		 * the loop stopping on [accuracy] Target, an element the label term
+		 * marks is refined along the label, before the next solve, until the
+		 * prediction below meets rho Target. Off by default, the user's
+		 * decision: on gf1-jump it costs 1.05 to 1.86 times the loop's solve
+		 * time for no accuracy, the interior setting the cycle count
+		 * (MEASUREMENTS.md M-685).
+		 */
+		bool oneShot = false;
+		/**
 		 * p, ADAPTIVE-SESSION-PLAN.md section 3.3: the one-shot marking
 		 * predicts the label term of an element a label still cuts after
 		 * refinement as e_K ( h / h_K )^p, and refines it again while that

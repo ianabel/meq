@@ -5,8 +5,8 @@
 // E = max( the interior term, the label term ) at or below SessionMargin
 // times Target (docs/adaptivity.rst, Adapting to [accuracy] Target), the
 // interior term the root mean square of eta_K/|| B ||_K over the elements
-// wholly inside the plasma and cut by no label, the label term marking in
-// one shot. On `gf1-jump` (Gf1Jump.hpp), whose F jumps at both
+// wholly inside the plasma and cut by no label, the one-shot marking off as
+// by default. On `gf1-jump` (Gf1Jump.hpp), whose F jumps at both
 // labels, through meq::Run at k = 3, PlasmaSize 0.1, five served lines at
 // psi_N = 0, 1/4, 1/2, 3/4, 1 and 33 nodes each (MB-1's), every slot judged
 // on its own scale (tools/adaptive-session/slots.py, ADAPTIVE-SESSION-PLAN.md
@@ -21,16 +21,17 @@
 //      target and meets it, on at least as many elements as the default.
 //
 // THE JUDGE is the same loop at Target 5e-5, whose served slots sit within
-// 1e-5, a tenth of the tighter run's Target, of the loop at 2.5e-5 and of
-// the 12-cycle TargetError run (MEASUREMENTS.md M-685).
+// 1.2e-5 of the loop at 2.5e-5 and of the 12-cycle TargetError run, and
+// within 2.3e-5 of the independent 2 mm graded reference, which carries
+// 3.5e-5 of its own in the outer midplane field (MEASUREMENTS.md M-682,
+// M-685). Every run here meets its Target against the 2 mm reference too.
 //
-// WHAT IT DOES NOT COVER. AN INDEPENDENT JUDGE: the judge is this loop's
-// own family, and the graded references (AS-0) sit 1.3e-4 off it at
-// psi_N 1 at 12.5 mm, falling as h, 6.7e-5 Richardson-extrapolated; the
-// 4 mm and 2 mm rungs settle it. k = 2; the jump cases' other forms (jump,
-// the reduced-jump twin); the session's adapt (AS-3), which runs this loop
-// from the opening mesh; the band's own cap on adapted meshes (M-683),
-// which these runs reach and report.
+// WHAT IT DOES NOT COVER. k = 2; the jump cases' other forms (jump, the
+// reduced-jump twin); the session's adapt (AS-3), which runs this loop from
+// the opening mesh; the band's own cap on adapted meshes (M-683), which
+// these runs reach and report; the gap of 3.6e-6 to 8.3e-6 in L_parallel
+// and Z on every line between the adapted runs and the graded rungs
+// (M-685), under a tenth of the tighter Target.
 
 #define BOOST_TEST_MODULE AdaptiveTarget
 #ifndef BOOST_TEST_DYN_LINK

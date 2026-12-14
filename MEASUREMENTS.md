@@ -31386,10 +31386,11 @@ is AS-1's to measure against AS-0's reference.
 
 ### M-682
 
-**GF1-JUMP'S LABEL SLOTS AT k = 3 HAVE NO REFERENCE TO 1e-5 FROM GRADING
-UNDER 16 GB, AND THE MIDPLANE FIELD ON EACH LABEL IS LINEAR IN THE SIZE OF
-THE ELEMENT HOLDING IT: ONE SLOPE OVER UNIFORM, GRADED AND ADAPTED MESHES,
-AND 1/k IN THE DEGREE.**
+**GF1-JUMP'S LABEL SLOTS AT k = 3 HAVE NO REFERENCE TO 1e-5 FROM GRADING:
+THE 2 MM RUNG TAKES 19.2 GB AND CARRIES 3.5e-5 IN THE OUTER MIDPLANE FIELD.
+THAT FIELD ON EACH LABEL IS LINEAR IN THE SIZE OF THE ELEMENT HOLDING IT:
+ONE SLOPE OVER UNIFORM, GRADED AND ADAPTED MESHES, AND 1/k IN THE
+DEGREE.**
 
 **The graded rungs** (`tools/adaptive-session/reference.py`: `halfdisc.py`
 graded to `h_L` within `w` of the label lines of a finer run, `PlasmaSize`
@@ -31407,9 +31408,20 @@ graded to `h_L` within `w` of the label lines of a finer run, `PlasmaSize`
 
 `R_mid` meets the label points to 6.5e-7 to 1.8e-6 on the graded rungs
 (30 mm 1.4e-6 / 1.3e-6, 16 mm 6.5e-7 / 1.8e-6, 8 mm 1.2e-6 / 2.4e-7), not
-the 1e-6 AS-0 asks on every rung. The cut-rule cache costs about 1.6 MB a
-cut element at the default target, so a 2 mm rung (about 6,600 cut
-elements) is predicted at 18.6 GB, over the 16 GB a run may take here.
+the 1e-6 AS-0 asks on every rung.
+
+**The 4 mm and 2 mm rungs**, `h` 0.0125 elsewhere as the 8 mm rung, each
+run alone on the machine; against the 2 mm rung:
+
+| run | elements | trace dofs | h on ψ_N = 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst | wall, peak RSS |
+|---|---|---|---|---|---|---|---|
+| graded 8 mm | 42,554 | 255,924 | 8.4 / 8.3 | 5.5e-5 dR/dV | 1.0e-4 B_midplane | 1.6e-6 dR/dV | 232 s, 7.5 GB |
+| graded 4 mm | 58,262 | 350,172 | 4.2 / 4.1 | 2.1e-5 dR/dV | 5.4e-5 B_midplane | 1.5e-6 dR/dV | 176 s, 11.3 GB |
+| graded 2 mm | 92,366 | 554,792 | 2.1 / 2.1 | (reference) | | | 284 s, 19.2 GB |
+
+The cut-rule cache predicted the 2 mm rung at 18.6 GB; it peaks at 19.2.
+The three rungs share `h` 12.5 mm inside, so their agreement there, 1.6e-6,
+does not test the interior.
 
 **The midplane field.** `B_midplane` on each label line is `q_h` at one
 point, so its error can be set against the diameter `h` of the element
@@ -31422,6 +31434,8 @@ other run is read against it, relative:
 | graded 30 mm | 31.2 | 3.6e-4 | 1.15e-5 | 29.0 | −3.2e-4 | 1.10e-5 |
 | graded 16 mm | 19.3 | 2.9e-4 | 1.50e-5 | 16.4 | −1.6e-4 | 1.00e-5 |
 | graded 8 mm | 8.2 | 1.4e-4 | 1.67e-5 | 8.8 | −6.1e-5 | 0.70e-5 |
+| graded 4 mm | 4.60 | 8.8e-5 | 1.92e-5 | 4.79 | −4.0e-5 | 0.84e-5 |
+| graded 2 mm | 2.15 | 3.5e-5 | 1.60e-5 | 2.04 | −2.0e-5 | 0.97e-5 |
 | uniform 25 mm | 25.0 | 3.7e-4 | 1.49e-5 | 25.0 | −1.4e-4 | 0.57e-5 |
 | uniform 12.5 mm | 12.5 | 1.7e-4 | 1.32e-5 | 12.5 | −1.3e-4 | 1.05e-5 |
 | uniform 6.25 mm | 6.25 | 1.1e-4 | 1.82e-5 | 6.25 | −5.8e-5 | 0.93e-5 |
@@ -31429,8 +31443,11 @@ other run is read against it, relative:
 | adapted, 8 cycles | 1.67 | 2.7e-5 | (fit) | 1.56 | −7.6e-7 | |
 | adapted, 12 cycles | 0.42 | 6.8e-6 | (fit) | 0.78 | −3.8e-7 | |
 
-On the outer label six independent meshes, uniform and graded, read 1.15e-5
-to 1.82e-5 per mm, and the adapted pair's slope is 1.62e-5: the error is
+On the outer label eight independent meshes, uniform and graded, read
+1.15e-5 to 1.92e-5 per mm, and the adapted pair's slope is 1.62e-5. The
+line from that slope gives 6.6e-5 and 3.3e-5 at the 4 mm and 2 mm rungs'
+nominal size and 7.5e-5 and 3.5e-5 at the size of the element holding the
+point; they read 8.8e-5 and 3.5e-5. The error is
 `O( h )` in the element holding the point, with one sign, at a constant
 spread by where the label cuts that element. At `k = 4` on the same mesh
 the error is 0.80 of `k = 3`'s on both labels, where `1/k` gives 0.75. On
@@ -31439,14 +31456,14 @@ against `B*`, but the adapted pair differs by only 2.5e-7 at `h` 1.56 and
 0.78 mm, so the constant moves with the cut there by more than the slope
 model allows, and the inner `B*` is known to about 1e-5 rather than to its
 fit. MB-1's uniform 6.25 mm reference carries 1.1e-4 of `B_midplane` on the
-outer label and the 8 mm graded rung 1.4e-4: neither can judge a 1e-4 run.
+outer label, the 8 mm graded rung 1.4e-4 and the 2 mm rung 3.5e-5: the
+2 mm rung judges a 1e-4 run's label slots to within a third of its target,
+and nothing graded under 16 GB does.
 
 **What this does not cover.** The profiles along the label lines (`B`,
 `dR/dV`), which the band reads off the whole line and not at one point;
 `V′` and `L`; `k = 2`; `jump`, whose uniform 6.25 mm rung is already below
-1e-5 in every slot (M-647); and whether the 4 mm graded rung, which would
-check the slope from an independent mesh at a fifth `h`, lands where the
-line predicts (6.6e-5 on the outer label).
+1e-5 in every slot (M-647).
 
 ### M-683
 
@@ -31602,7 +31619,8 @@ or less at the outer midplane point by M-682's line (its element there is
 **What this does not cover.** `dR/dV`, `V′` and `L`: the term estimates the
 field, and the profiles the band reads off the whole line are another
 quantity. `jump`, where the term never reaches its threshold (M-683). An
-independent judge: the 2 mm graded rung is that.
+independent judge: the 2 mm graded rung carries 3.5e-5 of its own at the
+outer midplane point (M-682), more than these ratios' errors.
 
 ### M-685
 
@@ -31660,14 +31678,35 @@ cycles at the full size; without them the label lines and the interior
 refine together and the large solves come last. The label term falls from
 3.2e-3 to 2.6e-5 in one shot at 5e-5, against the 2.5e-5 aim.
 
-**The judge.** The loop at 5e-5 sits within 8.0e-6 of the loop at 2.5e-5
-and within 1.0e-5 of M-683's 12-cycle run (45,953 elements), which sit
-within 5.1e-6 of each other. The graded references of AS-0 converge on
-them at the label lines as `h`: at `ψ_N` 1, 3.9e-4, 2.8e-4 and 1.3e-4 off
-the 2.5e-5 run at 50, 25 and 12.5 mm, and `2 g_{12.5} − g_{25}` 6.7e-5;
-inside, 1.1e-5 at 12.5 mm and 2.0e-5 extrapolated.
+**The judge.** `AdaptiveTarget`'s, the loop at 5e-5 without the one-shot
+marking, sits within 1.2e-5 of the loop at 2.5e-5 and within 9.6e-6 of
+M-683's 12-cycle run (45,953 elements), which sit within 5.1e-6 of each
+other.
 
-**What this does not cover.** An independent judge at 1e-5: the 4 mm and
-2 mm graded rungs. `k = 2`, and every case but `gf1-jump`: `E_P` is
-measured, not derived, to bound the slots inside. `LabelRate` off its
-default.
+**Against the independent 2 mm graded reference** (M-682), which carries
+3.5e-5 and 2.0e-5 of its own in the midplane field on `ψ_N` 1 and 0:
+
+| run | elements | ψ_N 0 | ψ_N 1 | inside |
+|---|---|---|---|---|
+| 1e-3, one-shot off | 2,192 | 2.5e-4 B_midplane | 1.8e-4 B_midplane | 5.9e-5 dR/dV |
+| 1e-3, one-shot on | 2,318 | 2.6e-4 B_midplane | 1.8e-4 B_midplane | 2.6e-5 B_midplane |
+| 1e-3, one-shot on, SessionMargin 1/4 | 3,341 | 1.0e-4 B_midplane | 8.5e-5 B_midplane | 1.1e-5 dR/dV |
+| 1e-4, one-shot off | 8,602 | 2.9e-5 dR/dV | 1.5e-5 dR/dV | 1.2e-5 dR/dV |
+| 1e-4, one-shot on | 9,260 | 2.7e-5 dR/dV | 1.9e-5 dR/dV | 1.2e-5 dR/dV |
+| 5e-5, one-shot off (the judge) | 14,986 | 2.3e-5 dR/dV | 1.9e-5 B_midplane | 1.1e-5 dR/dV |
+| 2.5e-5, one-shot on | 31,792 | 2.5e-5 dR/dV | 2.8e-5 B_midplane | 1.1e-5 dR/dV |
+| M-683, 12 cycles | 45,953 | 2.3e-5 dR/dV | 2.8e-5 B_midplane | 1.1e-5 dR/dV |
+
+Every run meets its Target against it. At the labels the tighter runs'
+2e-5 to 3e-5 is the reference's own, on M-682's line. Every adapted run
+from 1e-4 on reads the same 3.6e-6 to 8.3e-6 in `L_parallel` and `Z` on
+every line and 1.1e-5 to 1.2e-5 in dR/dV on `ψ_N` 1/2, where the 4 mm and
+8 mm rungs read under 1e-8 in `L_parallel` and `Z` and under 1.6e-6 in
+dR/dV inside: a gap between the two families that the
+adaptive refinement does not close, and not located. The graded rungs share
+their 12.5 mm interior and their box ends' mesh, so they do not arbitrate
+it.
+
+**What this does not cover.** Where that gap comes from. `k = 2`, and
+every case but `gf1-jump`: `E_P` is measured, not derived, to bound the
+slots inside. `LabelRate` off its default.

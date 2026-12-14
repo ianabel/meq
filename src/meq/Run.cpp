@@ -55,7 +55,6 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
-#include <cstring>
 #include <cstdio>
 #include <chrono>
 #include <ctime>
@@ -8624,12 +8623,10 @@ int meq::Run::Impl::solve()
 			 * background's (AdaptiveDomain), and an origin is traced through
 			 * it from the background element under it, whose vertices are
 			 * the computational element's in the same order (SubMesh keeps
-			 * them; an origin where they are not is left out). PROBE:
-			 * MEQ_PROBE_ONE_SHOT=0 turns it off, to measure it.
+			 * them; an origin where they are not is left out). Only under
+			 * [adaptivity] OneShot, off by default (M-685).
 			 */
-			char const *oneShotProbe = std::getenv( "MEQ_PROBE_ONE_SHOT" );
-			bool const oneShot = servesTarget
-			                     && !( oneShotProbe != nullptr && std::strcmp( oneShotProbe, "0" ) == 0 );
+			bool const oneShot = servesTarget && adapt.oneShot;
 			if ( oneShot && estimate.labelEstimate > labelThreshold )
 			{
 				origins = labelOrigins( *solver, *solveMesh, estimate.label, labelThreshold, adapt.labelRate );

@@ -2743,12 +2743,18 @@ previous cycle.
        stops at this share of it. The term falls about twofold per
        refinement, so the default leaves one refinement's room under the
        target.
+   * - ``OneShot``
+     - ``false``
+     - Boolean. In a loop stopping on ``Target``, refine an element the
+       label term marks along the label as often as ``LabelRate`` predicts,
+       before the next solve, rather than once a cycle
+       (:ref:`adaptivity-to-target`). Off by default: measured, it cost
+       more solve time than it saved.
    * - ``LabelRate``
      - ``1``
-     - Positive. The power of :math:`h` the label term falls as, by which a
-       loop stopping on ``Target`` predicts how often to refine an element a
-       label cuts before its next solve (:ref:`adaptivity-to-target`). The
-       default is the term's own form.
+     - Positive. The power of :math:`h` the label term falls as, by which
+       ``OneShot`` predicts how often to refine an element a label cuts
+       before its next solve. The default is the term's own form.
 
 .. _configuration-accuracy:
 

@@ -231,11 +231,13 @@ def run(args):
             adaptivity["SessionMargin"] = args.session_margin
         if args.label_rate is not None:
             adaptivity["LabelRate"] = args.label_rate
+        if args.one_shot:
+            adaptivity["OneShot"] = True
         tag += f"-a{args.adapt}"
     if args.target is not None:
         tag += f"-T{args.target:g}"
     if args.served:
-        tag += "-served" + ("" if args.one_shot else "-noshot")
+        tag += "-served" + ("-oneshot" if args.one_shot else "")
         if args.label_rate is not None:
             tag += f"-p{args.label_rate:g}"
         if args.session_margin is not None:
@@ -245,8 +247,6 @@ def run(args):
     config = configure(args.case, args.degree, args.plasma_size, here, adaptivity, args.target)
     meq = os.path.abspath(args.meq)
     env = dict(os.environ, OMP_NUM_THREADS=os.environ.get("OMP_NUM_THREADS", "8"), MKL_NUM_THREADS="1")
-    if not args.one_shot:
-        env["MEQ_PROBE_ONE_SHOT"] = "0"
     query = subprocess.run([meq, "--mesh-command", config], cwd=here, env=env, capture_output=True, text=True,
                            check=True)
     words = shlex.split(query.stdout.strip())
@@ -348,8 +348,8 @@ def main():
     one.add_argument("--session-margin", type=float, default=None, help="[adaptivity] SessionMargin")
     one.add_argument("--served", action="store_true",
                      help="no TargetError: the loop stops on the served-slot estimate against --target (AS-2)")
-    one.add_argument("--no-one-shot", dest="one_shot", action="store_false",
-                     help="the one-shot marking off (MEQ_PROBE_ONE_SHOT=0), to measure it")
+    one.add_argument("--one-shot", action="store_true",
+                     help="[adaptivity] OneShot = true: the one-shot marking, off by default")
     one.add_argument("--label-rate", type=float, default=None, help="[adaptivity] LabelRate")
     one.add_argument("--target", type=float, default=None, help="[accuracy] Target")
     one.add_argument("--suffix", default="")
