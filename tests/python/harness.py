@@ -49,6 +49,17 @@ def session_contract(name):
     return float(found.group(1))
 
 
+def band_round_off_steps():
+    """meq::bandRoundOffSteps (src/meq/InverseBand.hpp): the band's Newton
+    takes a step of that many eps of the extent or less to be round-off, so
+    two solves of one state end within it of each other -- its nodes' floor."""
+    text = (SOURCE / "src" / "meq" / "InverseBand.hpp").read_text()
+    found = re.search(r"inline constexpr double bandRoundOffSteps = ([0-9.eE+-]+);", text)
+    if found is None:
+        raise LookupError("InverseBand.hpp has no bandRoundOffSteps")
+    return float(found.group(1))
+
+
 def session_noise_bound(amplification):
     """The contract's noise of a value read from the solved state, relative to
     it: C kappa u, u the double format's unit round-off (SessionContract.hpp's
