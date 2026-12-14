@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -167,6 +168,33 @@ BOOST_AUTO_TEST_CASE( theFixturesSourceIsMinusDeltaStarOfItsFlux )
 			                         + ( psi( radius, z + h ) - 2.0*psi( radius, z ) + psi( radius, z - h ) )/( h*h );
 			BOOST_TEST( std::abs( deltaStar - ( 1.0 + band.centre/radius ) ) <= 1.0e-6 );
 		}
+}
+
+/*
+ * THE KEPT FACTORS' CONDITION ESTIMATE AGAINST A CLOSED FORM: A = [ 1 1 0;
+ * 1 1+d 0; 0 0 2 ] has || A ||_inf = 2 + d and A^-1's largest row sum
+ * ( 2 + d )/d, so kappa_inf = ( 2 + d )^2/d. Hager's estimate is a lower
+ * bound, and on a matrix this small it finds the inverse's norm.
+ */
+BOOST_AUTO_TEST_CASE( theConditionEstimateReadsAKnownKappa )
+{
+	for ( double const d : { 1.0e-2, 1.0e-6, 1.0e-10 } )
+	{
+		meq::BandMatrix a{ 1.0, 1.0, 0.0, 1.0, 1.0 + d, 0.0, 0.0, 0.0, 2.0 };
+		double const exact = ( 2.0 + d )*( 2.0 + d )/d;
+		meq::InverseBandSolution solution;
+		std::shared_ptr<meq::BandDenseSolver> factors( meq::eigenDenseSolver() );
+		factors->factor( 3, std::move( a ) );
+		solution.lastFactors = factors;
+		solution.lastRowScales = { 1.0, 1.0, 1.0 };
+		solution.lastScaledNorm = 2.0 + d;
+		double const estimate = solution.conditionEstimate();
+		BOOST_TEST_MESSAGE( "d " << d << ": kappa " << exact << ", estimated " << estimate );
+		// The solves' own round-off moves it by kappa eps of itself.
+		BOOST_TEST( std::abs( estimate - exact ) <= 16.0*std::numeric_limits<double>::epsilon()*exact*exact );
+	}
+	meq::InverseBandSolution none;
+	BOOST_CHECK_THROW( none.conditionEstimate(), std::logic_error );
 }
 
 BOOST_AUTO_TEST_CASE( theJacobianIsTheResidualsCentralDifference )

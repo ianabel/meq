@@ -19,6 +19,7 @@ MirrorGeometry          # the shipped mirror's throat B on the whole band conver
 MirrorInverseBand       # IE-1 on the whole band: the nodes 3.9e-7 m from psi~'s contours against 3e-7 (M-580; TODO, A mirror's band from label to label)
 RunSession              # theDeliveredContentsConvergeToTheContentsAskedFor: the outer label at k = 3 misses its content by 3.20e-4 at PlasmaSize 0.05 against 1.28e-4 at 0.1 (TODO, Route A's outer label at k = 3)
 PythonMantaAdapterGF1   # MaNTA's first GF1 Solve stalls at lambda 0.109 (8 cells) and 0.234 (16): a near-null inner-label slope (M-604; TODO, MaNTA's GF1 crawl)
+MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: the difference's round-off, dR_mid/dpsi 4.4e-8 against 2e-9 over four steps in [32, 64]; 14 of 65 lines cross a face (M-676; TODO, MirrorFamilyTangent's difference is round-off-bound)
 
 # ------------------------------------------------------------------------------
 # RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and
@@ -27,12 +28,12 @@ PythonMantaAdapterGF1   # MaNTA's first GF1 Solve stalls at lambda 0.109 (8 cell
 # non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
 # the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
 # Each is red on the development machine too with the image's libgmsh and OCCT
-# in place of baseline amd64's, MEQ and MFEM unchanged, and the first four go
-# green on the runner with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
+# in place of baseline amd64's, MEQ and MFEM unchanged, and the first three, with
+# MirrorFamilyTangent (now red here too and listed above), go green on the runner
+# with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
 # RotatingMirrorMidplane and RotatingMirrorBorder are red there too, and are in
 # ci-excluded.txt, since other cases of theirs read geq's answers.
 
-MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: 4.03e-05 against 2.0e-09
 InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
 PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2

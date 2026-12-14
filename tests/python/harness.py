@@ -6,6 +6,7 @@ bit. Imported by each test file after `import meq`, which must come first
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,36 @@ REPRODUCIBLE_ARG = f"trace_solver_reproducible={REPRODUCIBLE}"
 # the module are linked separately and each stamps its own commit, which is
 # the same commit with or without "-dirty" and nothing else.
 STAMPS = {"meq_version"}
+
+
+def session_contract(name):
+    """A constant of the session's smoothness contract, read from
+    tests/convergence/SessionContract.hpp so that the C++ and Python suites
+    hold one statement of it: noiseConstant (C), bandAmplification and the
+    other kappas."""
+    text = (SOURCE / "tests" / "convergence" / "SessionContract.hpp").read_text()
+    found = re.search(r"constexpr double " + name + r" = ([0-9.eE+-]+);", text)
+    if found is None:
+        raise LookupError(f"SessionContract.hpp has no constexpr double {name}")
+    return float(found.group(1))
+
+
+def band_round_off_steps():
+    """meq::bandRoundOffSteps (src/meq/InverseBand.hpp): the band's Newton
+    takes a step of that many eps of the extent or less to be round-off, so
+    two solves of one state end within it of each other -- its nodes' floor."""
+    text = (SOURCE / "src" / "meq" / "InverseBand.hpp").read_text()
+    found = re.search(r"inline constexpr double bandRoundOffSteps = ([0-9.eE+-]+);", text)
+    if found is None:
+        raise LookupError("InverseBand.hpp has no bandRoundOffSteps")
+    return float(found.group(1))
+
+
+def session_noise_bound(amplification):
+    """The contract's noise of a value read from the solved state, relative to
+    it: C kappa u, u the double format's unit round-off (SessionContract.hpp's
+    noiseBound())."""
+    return session_contract("noiseConstant") * amplification * 0.5 * numpy.finfo(float).eps
 
 
 def fresh(name):

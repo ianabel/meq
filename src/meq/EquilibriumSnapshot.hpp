@@ -250,6 +250,19 @@ namespace meq
 		/// them (meq::RunOptions::mirrorDecisions) extracts at too: what pins
 		/// a fresh run's geometry to a session's, bit for bit.
 		MirrorDecisions mirrorDecisions;
+
+		/// THE BAND `mirror` WAS READ OFF, the run's own (a
+		/// meq::Run::InverseBandResult, opaque here): a resolve warm from this
+		/// snapshot that comes back to its state to the bit -- no Newton
+		/// step, the same inputs, labels, gauge crossings and exterior --
+		/// serves this band again rather than solving one, so an exact
+		/// restart's open field lines are this snapshot's to the bit whatever
+		/// the run solved in between. Its nodes and lines only, not its LU
+		/// (the band's unknowns squared): a tangent asked after the restart
+		/// refactorises at the answer. Nor its problem, whose callbacks read
+		/// the solver and source it was solved on, which the session frees:
+		/// the restart poses it again on its own. Null off a box.
+		std::shared_ptr<void const> band;
 	};
 }
 

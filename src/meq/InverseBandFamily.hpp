@@ -229,6 +229,10 @@ namespace meq
 		std::vector<double> const &readRadius() const;
 		std::vector<double> const &readZ() const;
 
+		/// The band it is the tangent of, whose kept factors its solves use
+		/// (InverseBandSolution::conditionEstimate()).
+		InverseBandSolution const &band() const;
+
 		/// The slots' direction, line by line, for the band's data direction
 		/// @a data and q_h's direction ( @a dBR, @a dBZ ) at the read points,
 		/// and with @a gradient, that direction's gradient there, the nodes'
