@@ -834,7 +834,7 @@ namespace meq
 			if ( tolerance == 0.0 )
 				tolerance = std::max( bandStepToleranceFor( options.accuracyTarget > 0.0 ? options.accuracyTarget
 				                                                                     : bandAccuracyTarget ),
-				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+				                      bandRoundOffSteps*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 				                                     options.dataEpsilon ) );
 			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
 			int const maxHalvings = options.maxHalvings > 0 ? options.maxHalvings : 30;
@@ -893,12 +893,12 @@ namespace meq
 			 * on a step below the tolerance, and being quadratic its answer is
 			 * then at round-off of the extent. A Newton-Krylov step contracts
 			 * only by GMRES's tolerance, so a Krylov step that meets the
-			 * tolerance goes on until a step is at round-off (64 eps of the
+			 * tolerance goes on until a step is at round-off (bandRoundOffSteps eps of the
 			 * extent, or the data's) or stops contracting by half, which is
 			 * round-off reached, within a few more steps: the two paths then
 			 * end at one answer to round-off, not to the tolerance.
 			 */
-			double const roundOffStep = 64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+			double const roundOffStep = bandRoundOffSteps*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 			                                           options.dataEpsilon );
 			int const extraKrylovSteps = 4;
 			int krylovPastTolerance = 0;

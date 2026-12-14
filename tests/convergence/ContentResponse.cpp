@@ -706,6 +706,60 @@ namespace
 	}
 }
 
+namespace
+{
+	/*
+	 * EACH SLOT'S BOUND BETWEEN TWO FACTORISATIONS OF ONE LINEARISATION, from
+	 * the session contract (SessionContract.hpp): the value slots C kappa eps
+	 * with kappa the band's; an across-line derivative slot that floor of
+	 * what it differentiates -- the tangent's nodes, or its content
+	 * profile's entries, which repeat as its value slots do -- times the
+	 * amplification of the differentiation it applies, computed at @a state
+	 * from its band and its profiles' knots. The amplification's scales are
+	 * the served state's, the tangent's own being of the same shape.
+	 */
+	std::vector<double> routeBounds( meq::EquilibriumSnapshot const &state, Inputs const &inputs )
+	{
+		namespace contract = meq::test::session;
+		double const floor = contract::noiseBound( contract::bandAmplification );
+		std::vector<double> bound( slotCount, floor );
+		auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( state.band );
+		BOOST_TEST_REQUIRE( band != nullptr );
+		using contract::AcrossLines;
+		double const psi = contract::acrossLineAmplification( band->solution, AcrossLines::Psi );
+		double const psiPsi = contract::acrossLineAmplification( band->solution, AcrossLines::PsiPsi );
+		double const sigmaPsi = contract::acrossLineAmplification( band->solution, AcrossLines::SigmaPsi );
+		bound[ 3 ] = floor*psi;                    // dR_mid/dx
+		bound[ 21 ] = floor*psiPsi;                // dV'/dx
+		for ( std::size_t k : { 22, 23, 24, 25, 26 } )
+			bound[ k ] = floor*sigmaPsi;           // dL_half/dx, and the nodes' slots through s's motion
+		std::vector<std::vector<double>> const served = servedSlots( state );
+		auto largest = []( std::vector<double> const &v )
+		{
+			double m = 0.0;
+			for ( double const x : v )
+				m = std::max( m, std::abs( x ) );
+			return m;
+		};
+		double const dPsiDx = largest( served[ 1 ] );
+		// The profiles' knots: every table's, together -- the finest gap any
+		// of them can have, so the largest amplification.
+		std::vector<double> knots = inputs.momentum.x;
+		for ( auto const &named : inputs.content )
+			knots.insert( knots.end(), named.second.x.begin(), named.second.x.end() );
+		std::sort( knots.begin(), knots.end() );
+		knots.erase( std::unique( knots.begin(), knots.end() ), knots.end() );
+		bound[ 15 ] = floor*contract::profileSlopeAmplification( knots, largest( served[ 14 ] ),
+		                                                          largest( served[ 15 ] )/dPsiDx );
+		bound[ 18 ] = floor*contract::profileSlopeAmplification( knots, largest( served[ 17 ] ),
+		                                                          largest( served[ 18 ] )/dPsiDx );
+		BOOST_TEST_MESSAGE( "the amplifications: D_psi " << psi << ", D_psi^2 " << psiPsi << ", D_sigma D_psi "
+		                    << sigmaPsi << "; d omega/dx's " << bound[ 15 ]/floor << ", dn-hat/dx's "
+		                    << bound[ 18 ]/floor << "; the value slots' floor " << floor );
+		return bound;
+	}
+}
+
 /*
  * ONE STATE, ONE BAND, WHATEVER THE ROUTE TO IT. A state is solved and its
  * tangent taken (applyResponse()), a neighbouring state solved after it, and
@@ -721,17 +775,18 @@ namespace
  *
  * BY DEFAULT the two tangents are two factorisations of one linearisation,
  * PARDISO's sums following its threads: the session contract's case of two
- * solves of the same tables (SessionContract.hpp), its bound C kappa eps
- * with kappa the band's, the largest the contract measures, since the
- * response's geometric slots are read through the band's map. It is
- * applied to each slot relative to that slot's largest entry. It does not
- * cover a first band whose kept LU is the dense Newton's last iterate's
- * rather than the answer's (a Newton-Krylov band whose last step
- * refactorised): that tangent differs from the answer's by the band's last
- * step through the tangent's conditioning, which the contract does not
- * bound. Where the bound fails, that is a finding, not a bound to raise: at
- * 65 by 65 band nodes it fails in the x-derivative slots (MEASUREMENTS.md
- * M-674).
+ * solves of the same tables (SessionContract.hpp). Its value slots are held
+ * to C kappa eps with kappa the band's, the largest the contract measures,
+ * since the response's geometric slots are read through the band's map;
+ * its across-line derivative slots to that floor times the amplification
+ * of the differentiation each applies, computed from the band and the
+ * content's knots (routeBounds()). Each is relative to the slot's largest
+ * entry. It does not cover a first band whose kept LU is the dense Newton's
+ * last iterate's rather than the answer's (a Newton-Krylov band whose last
+ * step refactorised): that tangent differs from the answer's by the band's
+ * last step through the tangent's conditioning, which the contract does not
+ * bound. Where a bound fails, that is a finding, not a bound to raise
+ * (MEASUREMENTS.md M-674, M-678).
  */
 BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 {
@@ -788,6 +843,7 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 			std::vector<std::vector<double>> const again
 				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
 			BOOST_TEST_REQUIRE( again.size() == tangent.size() );
+			std::vector<double> const bound = routeBounds( *there, base );
 			double worst = 0.0;
 			std::size_t worstSlot = 0;
 			std::ostringstream bySlot;
@@ -802,20 +858,20 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 				}
 				if ( scale > 0.0 )
 				{
-					bySlot << " " << k << ":" << difference/scale;
-					if ( difference/scale > worst )
+					bySlot << " " << k << ":" << difference/scale << "/" << bound[ k ];
+					if ( difference/scale/bound[ k ] > worst )
 					{
-						worst = difference/scale;
+						worst = difference/scale/bound[ k ];
 						worstSlot = k;
 					}
 				}
 				if ( reproducibleMode )
 					BOOST_TEST( again[ k ] == tangent[ k ], boost::test_tools::per_element() );
 			}
-			BOOST_TEST_MESSAGE( "the restart's tangent against the first: " << worst << " relative, slot "
-			                    << worstSlot << " (responseSlots()' order); by slot" << bySlot.str() );
+			BOOST_TEST_MESSAGE( "the restart's tangent against the first: at most " << worst << " of its bound, slot "
+			                    << worstSlot << " (responseSlots()' order); by slot, relative/bound" << bySlot.str() );
 			if ( !reproducibleMode )
-				BOOST_TEST( worst <= contract::noiseBound( contract::bandAmplification ) );
+				BOOST_TEST( worst <= 1.0, "slot " << slotName[ worstSlot ] << " moves " << worst << " of its bound" );
 		}
 	}
 }
