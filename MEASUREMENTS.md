@@ -31480,6 +31480,7 @@ element sizes by `slots.py sizes`):
 | run | elements | trace dofs | wall | peak RSS | h on ψ_N 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst |
 |---|---|---|---|---|---|---|---|---|
 | `k = 3`, Target 1e-3, 6 cycles | 3,002 | 18,384 | 66 s | 3.0 GB | 50 / 24 | 1.2e-4 dR/dV | 1.1e-4 B_midplane | 9.7e-6 dR/dV |
+| `k = 2`, Target 1e-3, 6 cycles | 3,526 | 16,170 | 109 s | 2.9 GB | | 1.8e-4 B_midplane | 2.2e-4 dR/dV | 1.5e-4 dR/dV |
 | `k = 3`, Target 1e-4, 8 cycles | 10,759 | 65,280 | 176 s | 4.0 GB | 12.5 / 3.3 | 1.4e-5 dR/dV | 2.1e-5 dR/dV | 2.2e-6 dR/dV |
 | `k = 2`, Target 1e-4, 9 cycles | 19,211 | 87,228 | 165 s | 3.6 GB | 6.8 / 1.6 | 1.5e-5 dR/dV | 1.6e-5 B_midplane | 9.4e-6 dR/dV |
 | `k = 3`, Target 1e-4, 12 cycles | 45,953 | 278,196 | 489 s | 7.5 GB | 3.1 / 1.5 | (judge) | | |
@@ -31502,17 +31503,103 @@ in the fifth digit, as 3.2163e-3 against 3.2160e-3) and its served slots agree w
 4.1e-10 at most, at 275 s and 4.2 GB against 176 s and 4.0 GB.
 
 **A RED: THE BAND STOPS AT ITS CAP ON EVERY ADAPTED MESH.** Each adapted run
-above, at either Target and at `k = 2` and 3, warns that the band's counts
+above, at either Target and at `k = 2` and 3, and `gf1` and `control` adapted
+by η alone (table below), warns that the band's counts
 reached their cap (65 by 65) with `dV'/dψ` on line 0 (`ψ_N = 0`) still
 moving by 4.5e-3 to 5.0e-3 of its largest on the last rung, against a
 share of 1e-5 (Target 1e-4) or 5e-8 (default). No uniform or graded run of
 M-647 or M-682 warns. `slots.py` does not judge `dV'/dψ`, so the slots above
-do not see it. Not measured: why an adapted mesh, from 3,002 elements on,
-stalls that one derivative's ladder.
+do not see it. The element sizes on `ψ_N = 0` (`slots.py sizes`, the run's
+own mesh; median and least diameter of the elements the line crosses within
+`|z| ≤ 1.5 m`) set the runs that stop at the cap against those that do not:
+
+| run | median / least on ψ_N = 0 (mm) | median over least | stops at the cap |
+|---|---|---|---|
+| uniform 100, 50, 25, 12.5, 6.25 mm (`k = 3`), 12.5 mm (`k = 2`) | 100 / 94 to 6.3 / 6.0 | 1.0 to 1.35 | no |
+| graded 30, 16, 8 mm | 33 / 24, 17 / 12, 8.4 / 6.2 | 1.35 to 1.36 | no |
+| adapted, Target 1e-3, `k = 3` | 50 / 12.5 | 4.0 | yes |
+| adapted, Target 1e-4, `k = 3`, 8 cycles | 12.5 / 1.6 | 7.8 | yes |
+| adapted, Target 1e-4, `k = 2`, 9 cycles | 6.8 / 1.6 | 4.3 | yes |
+| adapted, Target 1e-4, `k = 3`, 12 cycles | 3.1 / 0.8 | 3.9 | yes |
+| `gf1` adapted, Target 1e-4, `k = 3`, 6 cycles (label term marks nothing) | 100 / 49 | 2.0 | yes: `dV′/dψ` on line 0, 8.6e-3 |
+| `control` adapted, the same | 86 / 46 | 1.9 | yes: `dV′/dψ` on line 4 (`ψ_N = 1`), 1.6e-2 |
+
+The least element does not separate them: the 1e-3 run's, 12.5 mm, is the
+uniform 12.5 mm mesh's, which does not stop at the cap. Nor does the label
+term: `gf1` and `control`, refined by Dörfler on η alone, stop there too.
+The contrast along the line does, 1.9 to 7.8 against at most 1.36. That is
+what separates these runs, not a measured cause.
+
+**Where F is continuous, and where it jumps a little** (`k = 3`, Target
+1e-4, 6 cycles, the label term's largest on each cycle): on `control` it is
+exactly zero on every cycle, and on `gf1` 1.7e-8 to 8.5e-9, so it marks
+nothing on either (`AdaptiveLabelLines` asserts both). On `jump` it reads
+1.6e-5 on the opening mesh and falls to 6.5e-6 as η refines, under the
+threshold at both targets, so it marks nothing there either; `jump` meets
+1e-5 on its label lines and 1.1e-5 inside against MB-1's uniform 6.25 mm run
+at 3,100 elements (Target 1e-3, 6 cycles, 65 s) and 5,484 (Target 1e-4,
+8 cycles, 95 s), on η's cycles alone.
 
 **What this does not cover.** An independent reference: the judge is the
 same loop on a finer mesh, backed only at the two midplane points by M-682's
-line. `jump`; `k = 2` at 1e-3; the effectivity of the label term against the
-served slots on GF1 (M-681's is on the closed form); `gf1` and `control`,
-where the term must add nothing; the stop on the target and the one-shot
-marking (AS-2).
+line. The label term's effectivity against the served slots is M-684's. The
+stop on the target and the one-shot marking (AS-2).
+
+### M-684
+
+**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: AT THE MIDPLANE LABEL
+POINTS TRUE OVER e_K READS 0.08 TO 1.12 PAST THE OPENING MESH, AND ALONG THE
+LABEL LINES ITS MEDIAN IS 0.22 TO 0.57. AN UPPER BOUND WHERE THE LABEL ERROR
+LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
+
+**At the midplane label points** (`AdaptiveLabelLines`: `|B|` sampled at
+(0.1, 0) and (0.35, 0), where the electrode and the limiter put the labels,
+against the same loop at Target 1e-4 run until its own term is under its
+threshold, 14,362 elements at `k = 2` and 10,759 at `k = 3`; `e_K` the term
+of the element holding the point; the loop at Target 1e-3 stopped after n
+cycles):
+
+| k | n | elements | largest term | median cut element (mm) | ψ_N 0: true, e_K, ratio | ψ_N 1: true, e_K, ratio |
+|---|---|---|---|---|---|---|
+| 2 | 1 | 1,163 | 4.6e-3 | 100 | 1.2e-3, 2.5e-3, 0.48 | 1.7e-2, 4.2e-3, **4.09** |
+| 2 | 2 | 1,416 | 2.4e-3 | 100 | 1.1e-4, 1.3e-3, 0.08 | 1.2e-3, 2.2e-3, 0.54 |
+| 2 | 3 | 1,669 | 1.2e-3 | 99 | 7.7e-5, 6.4e-4, 0.12 | 1.9e-4, 1.1e-3, 0.17 |
+| 2 | 4 | 2,116 | 6.0e-4 | 50 | 3.5e-4, 3.2e-4, 1.11 | 2.8e-4, 5.5e-4, 0.51 |
+| 2 | 5 | 2,635 | 4.9e-4 | 49 | 3.6e-4, 3.2e-4, 1.12 | 1.8e-4, 2.8e-4, 0.66 |
+| 3 | 1 | 1,163 | 3.2e-3 | 100 | 1.8e-4, 1.7e-3, 0.11 | 3.0e-3, 3.0e-3, 1.02 |
+| 3 | 2 | 1,290 | 1.6e-3 | 100 | 4.7e-4, 8.5e-4, 0.56 | 4.7e-4, 1.5e-3, 0.32 |
+| 3 | 3 | 1,507 | 8.1e-4 | 100 | 3.6e-4, 4.2e-4, 0.85 | 2.8e-4, 7.4e-4, 0.39 |
+| 3 | 4 | 1,793 | 4.5e-4 | 97 | 3.6e-4, 4.2e-4, 0.85 | 2.1e-4, 3.7e-4, 0.56 |
+
+The largest term halves on every cycle on which every element above the
+threshold held it (0.500 to 0.525); where the largest after a cycle is an
+element under the threshold, which the term does not mark, it falls by less
+(0.806, 0.555). The median diameter of the elements the term reads falls on
+every cycle. On the opening mesh at `k = 2` the field's error away from the
+labels is the larger one: MB-1's uniform `k = 2`, 100 mm run reads
+`B_midplane` 1.0e-2 and 1.6e-2 at `ψ_N` 0.5 and 0.75 against the 12-cycle
+run of M-683, and the label term, which reads only the jump, is under the
+true error there (4.09). `AdaptiveLabelLines` asserts the band past the
+opening mesh, `( 0.04, 2.24 )`, a factor of two outside the measured.
+
+**Along the label lines** (the driver's runs of M-683, `B` at the 33 served
+nodes within `|z| ≤ 1.5 m` against the 12-cycle run, `e_K` of the element
+holding each node, read from the `.nc`'s `element_label_estimate`):
+
+| run | ψ_N 0: true over e_K, least / median / largest | ψ_N 1: least / median / largest |
+|---|---|---|
+| `k = 3`, Target 1e-3, 6 cycles | 0.16 / 0.57 / 0.87 | 0.00 / 0.35 / 1.39 |
+| `k = 3`, Target 1e-4, 8 cycles | 0.00 / 0.28 / 0.53 | 0.01 / 0.22 / 0.60 |
+| `k = 2`, Target 1e-4, 9 cycles | 0.00 / 0.32 / 0.52 | 0.00 / 0.32 / 1.42 |
+
+Every ratio above 1 is at a node near a throat (`|z|` 0.9 to 1.5 m) where
+the term and the error are both under 2e-6 of the local field, against the
+term's largest of 5e-5 to 3.7e-4 on these runs: there the label term is not
+the error that leads. The judge carries its own error, half of these runs'
+or less at the outer midplane point by M-682's line (its element there is
+0.42 mm against 0.84 to 6.7 mm).
+
+**What this does not cover.** `dR/dV`, `V′` and `L`: the term estimates the
+field, and the profiles the band reads off the whole line are another
+quantity. `jump`, where the term never reaches its threshold (M-683). An
+independent judge: the 2 mm graded rung is that.

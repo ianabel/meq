@@ -220,6 +220,44 @@ means it.
    separately for anyone assembling their own criterion, because the squares are
    the additive quantity.
 
+.. _adaptivity-label-term:
+
+The label term, where :math:`F` jumps at a mirror's label
+---------------------------------------------------------
+
+Beside a box support :math:`F` may jump at a label — a density or a
+temperature that stands sloped at :math:`\psi_N = 0` or 1. :math:`\psi` is
+then :math:`C^1` across the label and its gradient kinks, so :math:`q_h`, and
+the field :math:`B` read from it, carries an error of the size of the elements
+the label cuts, whatever the polynomial degree. :math:`\eta` is an energy
+norm and Dörfler marking on it does not refine those elements, so the open
+field lines' quantities on the label lines stop improving while
+:math:`\eta` falls.
+
+The **label term** reads that error where it is, in the units the served
+quantities are judged in:
+
+.. math::
+
+   e_K = c\,\frac{h_K}{k}\,\max_{x \in \text{label} \cap K}
+         \frac{|[F](x)|}{R(x)\,|B(x)|},
+
+on every element :math:`K` a label cuts, :math:`[F]` the jump across it,
+:math:`k` the degree. It is zero where :math:`F` is continuous, and it is on
+in every adaptive run beside a box: on a case whose :math:`F` is continuous
+at its labels it refines nothing Dörfler's marking would not. Every such
+element with :math:`e_K` above ``SessionMargin`` times ``[accuracy] Target``
+is refined beside Dörfler's set; the two are never summed. The term halves
+with each bisection, so the loop drives it under its threshold within a few
+cycles. The cycle table prints its largest value (``label``) and the
+elements it added (``by label``), and the ``.nc`` records both and the last
+cycle's term per element (:doc:`output`). The loop still stops on
+``TargetError`` or ``MaxIterations``.
+
+The constant :math:`c` was measured on a closed form, where the term bounds
+the error; how closely it bounds the field on your own case is worth reading
+off the ``.nc`` against a finer run.
+
 .. _adaptivity-companion:
 
 The companion mesh, and why the curved path needs one

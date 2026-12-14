@@ -339,10 +339,10 @@ reported apart from η; §3.2's composite marking; each term in the driver's
 cycle table and VTK cell data.
 
 **Tests (red before):**
-- `EstimatorTests/theLabelJumpIndicatorReadsAClosedForm`. A manufactured ψ
-  with a prescribed `[F]` across a circle, on a mesh the circle cuts: L1
-  equals `h_K |[F/R]|/|q|` to the rule's accuracy, and is zero for
-  continuous F.
+- `MirrorBoxCutRule/theLabelJumpIndicatorReadsAClosedForm`. The two-label
+  box's closed form (`TwoLabelEdge`), F jumping at both labels: the true
+  error on the labels falls as `h` at `k = 1, 2, 3`, L1 bounds it in one
+  effectivity band, and L1 is zero for continuous F (M-681).
 - `AdaptiveLabelLines`, a new convergence test labelled `long`. GF1 with a
   jump at PlasmaSize 0.1, `k = 2` and 3, six cycles. It asserts §3.4's 1 to
   3 against AS-0's reference, and that the four-thread estimate equals the
@@ -491,12 +491,12 @@ throws. AS-3 asserts that 0 points fall outside.
 
 ## 8. Open questions for the user
 
-Both stand as the plan's recommendations until the user decides them.
+One stands as the plan's recommendation until the user decides it; the
+other is decided.
 
-- **Q5. At 1e-3,** the shipped estimator already meets every slot (M-647),
-  and so does uniform `k = 3`. Recommended: a session at 1e-3 runs with the
-  label term on anyway, since it marks nothing where it is not needed.
-  **Open.**
+- **Q5. The label term is on by default**, the user's decision, at every
+  target, with `[adaptivity] SessionMargin` configurable: it adds nothing
+  where F is continuous (`AdaptiveLabelLines`).
 - **Q6. The fallback.** Recommended: if AS-1's candidates fail, the
   dual-weighted residual for the label slots (§3.2) is the route, re-planned
   with the user. **Open.**
@@ -506,7 +506,7 @@ Both stand as the plan's recommendations until the user decides them.
 | stage | tests | docs | `TODO` |
 |---|---|---|---|
 | AS-0 | none: an instrument (`halfdisc.py` grading, `tools/adaptive-session/slots.py`) | `MEASUREMENTS.md` (the graded reference) | — |
-| AS-1 | `EstimatorTests` (L1's closed form), `AdaptiveLabelLines` | `CLAUDE_DRIVER.md` (*The adaptive loop*), `docs/adaptivity.rst` | *Fix adaptivity on the mirror configuration*: the label half closed, or re-scoped to the DWR fallback |
+| AS-1 | `MirrorBoxCutRule` (L1's closed form), `AdaptiveLabelLines` | `CLAUDE_DRIVER.md` (*The adaptive loop*), `docs/adaptivity.rst` | *Fix adaptivity on the mirror configuration*: the label half closed, or re-scoped to the DWR fallback |
 | AS-2 | `AdaptiveTarget`, `ConfigTests` | `docs/configuration.rst` (`[adaptivity]`, `[accuracy]`) | — |
 | AS-3 | `RunSession`, `PythonSession` (the seven above), `SessionSmoothness` within a generation | `CLAUDE_DRIVER.md` (*The session*), `docs/adaptivity.rst` | the session's `[adaptivity]` refusal, removed |
 | AS-4 | `PythonMantaAdapter` | `MANTA-EQUILIBRIUM-PLAN.md` (the adapter's contract), the MaNTA request | — |

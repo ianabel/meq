@@ -48,6 +48,7 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include "Gf1Jump.hpp"
 #include "SourceTree.hpp"
 
 #include "meq/Accuracy.hpp"
@@ -75,74 +76,11 @@
 namespace
 {
 	char const *const scratch = "label-extension-scratch";
-	char const *const caseDirectory = "tools/geq-benchmark/cases/gf1";
-	char const *const tables[] = { "n_electron", "n_carbon", "T_electron", "T_deuterium", "T_carbon", "omega" };
-	/// mb1.py's cut: Psi in [ alpha, 1 - alpha ] stretched to [ 0, 1 ].
-	double const alpha = 0.08;
-	int const cutKnots = 1025;
 	int const degree = 3;
 	std::array<double, 4> const plasmaSizes = { 0.1, 0.05, 0.025, 0.0125 };
 	double const stripHalfWidth = 0.002;
 	/// The ladders' InnerWidthFraction: a ramp the rungs resolve (above).
 	double const rateInnerWidthFraction = 0.6;
-
-	/// The case's table @a stem cut and stretched as mb1.py cuts it, the
-	/// table's own cubic Hermite interpolant read at 1025 uniform knots.
-	std::vector<meq::Knot> cutKnotsOf( std::string const &stem )
-	{
-		std::ifstream in( meq::test::sourcePath( std::string( caseDirectory ) + "/" + stem + ".dat" ) );
-		BOOST_TEST_REQUIRE( static_cast<bool>( in ), "no table " << stem );
-		std::vector<std::array<double, 3>> rows;
-		std::string line;
-		while ( std::getline( in, line ) )
-		{
-			if ( line.empty() || line[ 0 ] == '#' )
-				continue;
-			std::istringstream row( line );
-			std::array<double, 3> r{};
-			row >> r[ 0 ] >> r[ 1 ] >> r[ 2 ];
-			rows.push_back( r );
-		}
-		BOOST_TEST_REQUIRE( rows.size() > 2u );
-		double const width = 1.0 - 2.0*alpha;
-		std::vector<meq::Knot> knots;
-		for ( int i = 0; i < cutKnots; ++i )
-		{
-			double const p = i/static_cast<double>( cutKnots - 1 );
-			double const x = alpha + width*p;
-			std::size_t lo = 0, hi = rows.size() - 1;
-			while ( hi - lo > 1 )
-			{
-				std::size_t const mid = ( lo + hi )/2;
-				( rows[ mid ][ 0 ] <= x ? lo : hi ) = mid;
-			}
-			double const h = rows[ hi ][ 0 ] - rows[ lo ][ 0 ];
-			double const s = ( x - rows[ lo ][ 0 ] )/h;
-			double const value = ( 2*s*s*s - 3*s*s + 1 )*rows[ lo ][ 1 ] + ( s*s*s - 2*s*s + s )*h*rows[ lo ][ 2 ]
-			                     + ( -2*s*s*s + 3*s*s )*rows[ hi ][ 1 ] + ( s*s*s - s*s )*h*rows[ hi ][ 2 ];
-			double const slope = ( ( 6*s*s - 6*s )*rows[ lo ][ 1 ] + ( 3*s*s - 4*s + 1 )*h*rows[ lo ][ 2 ]
-			                       + ( -6*s*s + 6*s )*rows[ hi ][ 1 ] + ( 3*s*s - 2*s )*h*rows[ hi ][ 2 ] )/h;
-			knots.push_back( meq::Knot{ p, value, slope*width } );
-		}
-		return knots;
-	}
-
-	/// cutKnotsOf( @a stem ) written into the scratch directory; its
-	/// absolute path.
-	std::string cutTable( std::string const &stem )
-	{
-		std::string const path = std::filesystem::absolute( std::string( scratch ) + "/" + stem + ".dat" ).string();
-		std::ofstream out( path );
-		out << "# " << stem << " of GF1 cut to [ " << alpha << ", " << 1.0 - alpha
-		    << " ] and stretched: tests/convergence/MirrorLabelExtension.cpp\n";
-		char buffer[ 96 ];
-		for ( meq::Knot const &k : cutKnotsOf( stem ) )
-		{
-			std::snprintf( buffer, sizeof buffer, "%.17e %.17e %.17e\n", k.psi, k.value, k.derivative );
-			out << buffer;
-		}
-		return path;
-	}
 
 	/// The arms: the extension at LabelOrder 1 on the fixed rule, the one it
 	/// runs on; without it on the fixed rule, one thing apart; and
@@ -161,21 +99,13 @@ namespace
 	std::string configText( double plasmaSize, std::string const &mesh, Arm arm,
 	                        std::optional<double> innerWidthFraction )
 	{
-		std::string text = meq::test::shippedConfig( std::string( caseDirectory ) + "/meq.toml" );
+		std::string text = meq::test::gf1jump::configText( scratch, "tests/convergence/MirrorLabelExtension.cpp" );
 		auto replace = [ &text ]( std::string const &from, std::string const &to )
 		{
 			std::size_t const at = text.find( from );
 			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration has no " << from );
 			text.replace( at, from.size(), to );
 		};
-		for ( char const *stem : tables )
-		{
-			std::string const name = std::string( stem ) + ".dat\"";
-			std::size_t const at = text.find( name );
-			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration names no " << name );
-			std::size_t const open = text.rfind( '"', at );
-			text.replace( open + 1, at + name.size() - 1 - ( open + 1 ), cutTable( stem ) );
-		}
 		replace( "File = \"mirror-gf1.msh\"", "File = \"" + mesh + "\"" );
 		char size[ 64 ];
 		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", plasmaSize );
@@ -386,7 +316,7 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
 {
 	std::filesystem::create_directories( scratch );
 	std::string const slot = "species.electron.Density";
-	std::vector<meq::Knot> const knots = cutKnotsOf( "n_electron" );
+	std::vector<meq::Knot> const knots = meq::test::gf1jump::cutKnotsOf( "n_electron" );
 	auto tablesAt = [ & ]( std::vector<double> const &direction, double e )
 	{
 		std::vector<meq::Knot> moved = knots;

@@ -557,6 +557,11 @@ to find where each element starts. Beside them, one value per element:
      - 1 where ``[source] ExcludeAttributes`` names the element's attribute
    * - ``element_attribute(element)``
      - the element's attribute in the ``.mesh``
+   * - ``element_label_estimate(element)``
+     - an adaptive run's label term on its last cycle (:ref:`adaptivity-label-term`):
+       nonzero only in the elements a label cuts where :math:`F` jumps.
+       Beside it, the global attributes ``adaptive_label_estimate``, its
+       largest, and ``adaptive_session_margin``
 
 **The material table**, on the dimension ``material``. Row 0 is vacuum, row 1
 plasma, and the coils follow in ``[[coils]]`` order. A column that does not

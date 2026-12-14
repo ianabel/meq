@@ -393,6 +393,30 @@ trace less `ψ_c`. Either one left physical puts η orders wrong on the mirror;
 `RotatingMirrorAdaptive` holds the effectivity index in `( 5, 40 )` there
 → **[M-279](MEASUREMENTS.md#m-279)**.
 
+**BESIDE A BOX WHOSE F JUMPS AT A LABEL, η IS NOT WHAT REFINES THE LABEL
+LINES; THE LABEL TERM IS.** `q_h` there carries an `O( h_K )` error in every
+element a label cuts, at every degree, which Dörfler on η passes by
+(→ **[M-641](MEASUREMENTS.md#m-641)**). `meq::ResidualEstimator::
+labelIndicator()` reads `e_K = c h_K max |[F]|/( k R |B| )` over the cut
+rule's surface points of each element a label cuts, in the threaded element
+loop, zero where F is continuous; `c` = 0.16 bounds the error on a closed
+form (→ **[M-681](MEASUREMENTS.md#m-681)**). The loop unions every cut
+element with `e_K > SessionMargin × [accuracy] Target` into Dörfler's set:
+the two are in different norms and never summed, as η₆'s pass is unioned
+above. The term halves on every cycle it marks; on gf1-jump the loop meets
+1e-3 at 3,002 elements and 1e-4 at 10,759 at `k = 3` against its own finer
+run, where uniform `k = 3` does not meet 1e-4 by 37,756
+(→ **[M-683](MEASUREMENTS.md#m-683)**). Against the served field it reads
+true over estimated 0.08 to 1.12 at the midplane label points past the
+opening mesh, where the error away from the labels can lead
+(→ **[M-684](MEASUREMENTS.md#m-684)**, `AdaptiveLabelLines`). The cycle table prints the term and what it added
+(`label`, `by label`); the `.nc` carries `adaptive_label_estimate` and the
+last cycle's `element_label_estimate`. The loop still stops on η's
+`TargetError` or `MaxIterations`, not on the term (AS-2). **Every adapted
+mirror mesh so far stops the band at its node cap**, with or without the
+label term marking, a label line's `dV′/dψ` still moving 5e-3 to 1.6e-2
+(M-683): open, with the band.
+
 **The driver's non-linear path is a reactive ladder**: Newton, and on *observed*
 failure `PicardThenNewton`, rebuilding the solver because a caught
 `ErrorException` leaves one unusable. **Never predictive** — nothing may be

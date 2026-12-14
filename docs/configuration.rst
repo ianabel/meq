@@ -2732,6 +2732,13 @@ previous cycle.
    * - ``TargetError``
      - ``1.0e-6``
      - Absolute, in the estimator's own norm.
+   * - ``SessionMargin``
+     - ``0.5``
+     - In :math:`(0, 1]`. Beside a box whose :math:`F` jumps at a label, every
+       element the label cuts whose label term exceeds ``SessionMargin``
+       times ``[accuracy] Target`` is refined as well as Dörfler's set
+       (:ref:`adaptivity-label-term`). The term falls about twofold per
+       bisection, so the default leaves one bisection's room under the target.
 
 .. _configuration-accuracy:
 

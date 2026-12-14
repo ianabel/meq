@@ -14,9 +14,12 @@ A) and solves it, so that slots.py can judge one graded run against another.
     reference.py run --case gf1-jump --degree 3 --plasma-size 0.1 \\
                      --adapt 8 --target 1e-4     the driver's adaptive loop
 
-THE CASES.  Both are GF1 (tools/geq-benchmark/cases/gf1/meq.toml, three
-species, midplane gauge) with its tables cut to psi_N in [0.08, 0.92] and
-stretched to [0, 1] (tools/mirror-band/mb1.py), so F jumps at both labels:
+THE CASES.  MB-1's four (tools/mirror-band/mb1.py): `jump` and `control`
+are the shipped rotating mirror with and without its tables cut, `gf1` and
+`gf1-jump` GF1 (tools/geq-benchmark/cases/gf1/meq.toml, three species,
+midplane gauge) without and with them cut; F jumps at both labels where they
+are cut and is continuous at them in `gf1` and `control`.  The jump cases
+read the cut tables mb1.py writes; and a fifth:
 
     gf1-jump       MB-1's case
     gf1-jump-low   its twin, with each density and temperature table's value
@@ -61,7 +64,7 @@ import mb1  # noqa: E402
 
 LAMBDA = 0.25
 DELTA = 0.2
-CASES = ("gf1-jump", "gf1-jump-low", "jump")
+CASES = ("gf1-jump", "gf1-jump-low", "jump", "gf1", "control")
 
 
 def phi(t):
@@ -180,14 +183,18 @@ def lines(args):
 
 
 def configure(case, degree, plasma_size, here, adaptivity=None, accuracy_target=None):
-    path, cfg = mb1.base_config("jump" if case == "jump" else "gf1-jump")
+    path, cfg = mb1.base_config("gf1-jump" if case == "gf1-jump-low" else case)
     base = os.path.dirname(path)
     inputs = {"gf1-jump": meqpaths.runs("mirror-band", "inputs", "gf1-jump"),
               "gf1-jump-low": meqpaths.runs("adaptive-session", "inputs", "gf1-jump-low"),
-              "jump": meqpaths.runs("mirror-band", "inputs", "jump")}[case]
+              "jump": meqpaths.runs("mirror-band", "inputs", "jump")}.get(case)
     for table, key in mb1.profile_files(cfg):
-        name = os.path.basename(os.path.normpath(os.path.join(base, table[key])))
-        target = os.path.join(inputs, name)
+        given = os.path.normpath(os.path.join(base, table[key]))
+        if inputs is None:
+            # gf1 and control: their own tables, F continuous at both labels.
+            table[key] = given
+            continue
+        target = os.path.join(inputs, os.path.basename(given))
         if not os.path.exists(target):
             raise SystemExit(f"{target} is missing: run `reference.py tables` (the twin) or mb1.py (gf1-jump)")
         table[key] = target

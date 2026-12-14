@@ -1570,6 +1570,10 @@ struct meq::Run::Impl
 	meq::AdaptivityConfig adapt;
 	int maxCycles = 1;
 	std::vector<Cycle> history;
+	/// The label term per element of the last cycle's answer
+	/// (meq::ResidualEstimator::labelIndicator()), on the mesh the run
+	/// holds; empty off the adaptive loop. The .nc's element_label_estimate.
+	std::vector<double> labelIndicator;
 	std::unique_ptr<meq::VtuSeries> series;
 	meq::AxisAgreement axisCheck;
 	bool axisChecked = false;
@@ -1642,6 +1646,7 @@ namespace
 		std::optional<double> profileScaleSeed;
 		std::unique_ptr<meq::GradShafranovSolver> solver;
 		decltype( Impl::history ) history;
+		decltype( Impl::labelIndicator ) labelIndicator;
 		int answerCrawl = 0;
 		meq::LinearTail answerLinearTail;
 		decltype( Impl::axisCheck ) axisCheck{};
@@ -1722,6 +1727,7 @@ namespace
 			swap( profileScaleSeed, impl.profileScaleSeed );
 			swap( solver, impl.solver );
 			swap( history, impl.history );
+			swap( labelIndicator, impl.labelIndicator );
 			swap( answerCrawl, impl.answerCrawl );
 			swap( answerLinearTail, impl.answerLinearTail );
 			swap( axisCheck, impl.axisCheck );
@@ -8160,6 +8166,7 @@ int meq::Run::Impl::solve()
 		if ( !adapt.enabled || !remesh )
 		{
 			history.push_back( record );
+			labelIndicator.clear();
 			break;
 		}
 
@@ -8190,6 +8197,7 @@ int meq::Run::Impl::solve()
 		mfem::Vector const &local = estimate.local;
 		record.eta = estimate.eta;
 		record.label = estimate.labelEstimate;
+		labelIndicator.assign( estimate.label.GetData(), estimate.label.GetData() + estimate.label.Size() );
 
 		mfem::Array<int> marked;
 		bool const lastCycle = cycle + 1 == maxCycles;
@@ -12776,6 +12784,14 @@ int meq::Run::Impl::write()
 			writer.attribute( "adaptive_cycles", static_cast<int>( history.size() ) );
 			writer.attribute( "adaptive_eta", last.eta );
 			writer.attribute( "adaptive_label_estimate", last.label );
+			// THE LABEL TERM PER ELEMENT, so that its effectivity against a
+			// served slot can be read where the slot is (ADAPTIVE-SESSION-PLAN.md
+			// section 3.4): the last cycle's, on the mesh the file holds.
+			if ( !labelIndicator.empty() && static_cast<int>( labelIndicator.size() ) == solveMesh->GetNE() )
+				writer.vector( "element", "element_label_estimate", labelIndicator,
+				               "the label term e_K of the elements a label cuts, zero elsewhere "
+				               "(meq::ResidualEstimator::labelIndicator()), on the last cycle's answer",
+				               "1" );
 			writer.attribute( "adaptive_session_margin", adapt.sessionMargin );
 			writer.attribute( "adaptive_target_error", adapt.targetError );
 			writer.attribute( "marking_strategy",
