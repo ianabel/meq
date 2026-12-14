@@ -31404,6 +31404,59 @@ hold a crossing node over `±64` (25 over `±128` before).
 Not covered: a larger direction; the band below its cap; a rule over
 steps in `[32, 64]` with smaller weights, such as a least-squares fit.
 
+### M-677
+
+*A red classified: round-off, not a missing term. The bound is left alone,
+pending a decision.*
+
+**PythonResponse's T_e MISS IN `L_par` IS THE SERVED LENGTHS' ROUND-OFF
+OVER THE STEP: ACROSS `eps` FROM 0.002 TO 0.032 THE RICHARDSON MISS FALLS
+AS `1/eps` (`miss × eps` 5e-15 TO 7.5e-15, FLAT), WITH NO FLOOR AND NO
+STEP. THE TEST'S GUARD, `16 ε` OF THE SERVED VALUES OVER `eps`, IS ABOUT
+HALF OF WHAT THE SERVED `L` CARRIES THROUGH RICHARDSON'S WEIGHTS.**
+
+`test_the_electron_temperature_against_the_resolves` (`eps = 8e-3`, red at
+`L_par_upper` 9.35e-13 against 8.16e-13) measured on its own probe dump
+(GF1's session, 17 lines, the electron temperature's direction). The
+session is resolved warm from the base at `T_e + e dT_e` for
+`e = 0, ±0.002·2^m`, `m = 0 … 5` (13 rungs, each saved). Each `eps` from
+four rungs gives Richardson's miss against `G′dT_e`, the worst over lines.
+Built from `tmp/both` `0cdfde9` with item 1, 8 threads, 2594 s, 6.0 GB:
+
+| `eps` | `L_par_lower` miss | `× eps` | `L_par_upper` miss | `× eps` | test's bound | `V′` miss (line) |
+|---|---|---|---|---|---|---|
+| 0.002 | 2.47e-12 | 4.9e-15 | 2.39e-12 | 4.8e-15 | 2.83e-12 | 3.6e-10 (16) |
+| 0.004 | 1.63e-12 | 6.5e-15 | 1.30e-12 | 5.2e-15 | 1.49e-12 | 6.1e-10 (16) |
+| 0.008 | 7.33e-13 | 5.9e-15 | **9.35e-13** | 7.5e-15 | 8.16e-13 | 6.7e-11 (16) |
+| 0.016 | 3.89e-13 | 6.2e-15 | 3.11e-13 | 5.0e-15 | 4.80e-13 | 4.1e-11 (16) |
+| 0.032 | 1.87e-13 | 6.0e-15 | 1.67e-13 | 5.3e-15 | 3.12e-13 | 2.4e-12 (0) |
+
+The worst line moves from rung to rung (6, 12, 3, 11 and 3 for the lower
+half), as noise does. A quartic in `e` through all 13 rungs leaves
+residuals of at most 4.1e-15 (`L_par_lower`, line 12) and 4.7e-15
+(`L_par_upper`, line 6) of the value: 19 and 21 `ε`, white across the
+rungs. Richardson weighs each value by up to `1.5/eps`, so that noise
+gives `miss × eps` up to 32 `ε` of `max|L|` (1.19 m), 8.4e-15. That is
+what is seen. The guard allows 16 `ε`. At 0.032 the miss is 6.5e-7 of
+`G′dT`'s scale and still falling, so the response is exact below that and
+no missing term shows. The crossing nodes (1 to 3 a step, the line ends at
+`ψ_N` 0, 0.5 and 1) do not decide `L`'s worst line.
+
+`V′` fails its bound at 0.002 and 0.004 only, on line 16 (`ψ_N = 1`),
+whose end node 128 crosses a mesh edge over `±2 eps` at both steps. The
+quartic's residual there is 2.3e-13 of the value at `e = −0.004` and at
+most 5e-14 elsewhere: one rung off, the face crossing's kink (M-673), not
+round-off. At the test's 0.008 it passes.
+
+What would fix the red is a decision, not taken here. The guard could be
+derived from the served values' noise through Richardson's weights,
+`1.5/eps` times the session contract's value-slot noise
+(`SessionContract.hpp`). That noise bounds `L`'s 21 `ε` with room to
+spare.
+
+Not covered: the other directions' cases; the probe's band at counts below
+65 by 65; why `L`'s noise is 20 `ε` rather than a few.
+
 ### M-678
 
 *Findings on what separates two warm starts' served slots: open.*
