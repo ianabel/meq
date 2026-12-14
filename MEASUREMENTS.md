@@ -31456,6 +31456,22 @@ passes: `L_par_upper`'s 9.35e-13 sits against a guard of 6.0e-10 (1643 s,
 `L` against the target. The contract's `κ` for the band (M-674) is about
 30 times what `L`'s measured 21 `ε` needs.
 
+**The lengths now carry their own derived noise** (`test_response.py`,
+`length_noise()`), worst-case, from the band's read. `L` is
+`Σ_k w_k |X_σ|_k` on the band's arc-length nodes, interpolated in `ψ`, so
+node noise `F` moves it by at most `Λ_ψ Σ_l |Dᵀ(w∘t̂)|_l F`, with `t̂` the
+unit tangent. For a straight line that sum is each domain's two ends: the
+integral telescopes. Each half adds the midplane split's
+`Λ_ψ Λ_σ F/|t̂_Z|`. `F` is `bandRoundOffSteps` `ε` of the extent, and the
+`Λ` are the axes' Lebesgue constants, 3.61 at 65 nodes. On the sweep's
+served values that gives 4.6e-13 a half, 1750 `ε` of `L`. At `eps = 8e-3`
+the guard is 8.7e-11, 3e-4 of `L`'s scale. **The guard sits about 90 times
+above the measured miss** (9.35e-13). Two worst-case factors account for
+about 40 of that: `Λ_ψ Λ_σ ≈ 13` on the midplane term, and the 64-`ε`
+Newton stop against the nodes' measured 14 to 23 `ε` (M-678). The rest is
+the sum over nodes taken at its worst signs. A tightening starts from
+those two. A statistical bound was considered and not taken (2026-12-14).
+
 Not covered: the other directions' cases; the probe's band at counts below
 65 by 65; why `L`'s noise is 20 `ε` rather than a few.
 
