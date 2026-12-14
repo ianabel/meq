@@ -395,17 +395,29 @@ snapshot; `hold()` and `applyResponse()` refusing an older generation; the
 spare solver dropped on adapt; `SolvedState` swapping the mesh, so an adapt
 is transactional; §2.1's rebuild policy; `meq.Session.adapt()`.
 
-**Tests (red before: all of these meet the refusal today).** In `RunSession`
-and `PythonSession`, on `jump` (the shipped mirror with a jump) and
-`gf1-jump`:
+**Built.** `Run::adapt()` reads the loop's own estimate: with `Target` and
+no `TargetError`, `E` against `Target`, adapting to `SessionMargin ×
+Target` (the report's `target` and `aim`); with `TargetError`, η against it.
+
+**Tests.** `RunSession` and `PythonSession` hold the plumbing on the
+rotating mirror fixture under `TargetError`; `AdaptiveTarget`'s
+`aSessionAdaptsAtItsTargetAndMeetsIt` holds the served stop on `gf1-jump`
+at `k = 3`, Target 1e-3: unchanged at `E` 4.3e-4 and, the hysteresis, at
+6.7e-4; adapted at 1.3e-3, 1,633 to 2,192 elements in 5 cycles, the fresh
+run's count at those inputs, its worst slot 2.7e-4 against the judge. `jump`
+is not covered: its label term never reaches its threshold (M-683). The
+cases, by name:
 - `anAdaptBelowTargetChangesNothing`: zero solves, the same generation, the
   same bits;
-- `anAdaptAboveTargetMeetsItAtTheSameInputs`: every served slot within
-  `Target` of AS-0's reference;
+- `anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs`: the next
+  generation, the inputs' fingerprint kept, and a pre-adapt snapshot
+  refused by name by `resolve()` and a hold, which is how a stale
+  `apply_response()` would reach it: it linearises at the held state;
+- `aSessionAdaptsAtItsTargetAndMeetsIt` (`AdaptiveTarget`): every served
+  slot within `Target` of the judge;
 - `theAdaptedMeshIsAFunctionOfTheStateAlone`: one state reached by two
   resolve paths adapts to the same mesh, under `TraceSolverReproducible`;
 - `aFailedAdaptLeavesTheSessionAsItWas`: `dataset()` byte for byte;
-- `aPreAdaptSnapshotIsRefusedByName`: `hold()` and `apply_response()`;
 - `theServedLinesKeepTheirMeaning`: `ψ_N`, node counts and face knots are
   unchanged.
 
@@ -526,6 +538,6 @@ others are decided.
 | AS-0 | none: an instrument (`halfdisc.py` grading, `tools/adaptive-session/slots.py`) | `MEASUREMENTS.md` (the graded reference) | — |
 | AS-1 | `MirrorBoxCutRule` (L1's closed form), `AdaptiveLabelLines` | `CLAUDE_DRIVER.md` (*The adaptive loop*), `docs/adaptivity.rst` | *Fix adaptivity on the mirror configuration*: the label half closed, or re-scoped to the DWR fallback |
 | AS-2 | `AdaptiveTarget`, `ConfigTests` | `docs/configuration.rst` (`[adaptivity]`, `[accuracy]`) | — |
-| AS-3 | `RunSession`, `PythonSession` (the seven above), `SessionSmoothness` within a generation | `CLAUDE_DRIVER.md` (*The session*), `docs/adaptivity.rst` | the session's `[adaptivity]` refusal, removed |
+| AS-3 | `RunSession`, `PythonSession`, `AdaptiveTarget` (the session case), `SessionSmoothness` within a generation | `CLAUDE_DRIVER.md` (*The session*), `docs/adaptivity.rst` | the session's `[adaptivity]` refusal, removed |
 | AS-4 | `PythonMantaAdapter` | `MANTA-EQUILIBRIUM-PLAN.md` (the adapter's contract), the MaNTA request | — |
 | AS-5 | `DeviceParity` | `CLAUDE_DEVICE.md` | — |

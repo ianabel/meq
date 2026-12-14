@@ -144,10 +144,14 @@ solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)
 
 **A resolve never remeshes**: under `[adaptivity]` it solves once on the mesh
 the run holds (`Impl::remesh` false, no estimate). **`Run::adapt()` moves the
-mesh** (`meq.Session.adapt()`, `ADAPTIVE-SESSION-PLAN.md` §2, AS-3): η of the
-held state (`estimateState()`, the loop's own estimate) against `TargetError`;
-at or below it, *unchanged* — no solve, every bit as it was; above it, the loop
-runs again **from the opening mesh**, an `AdaptiveDomain` cut again from the
+mesh** (`meq.Session.adapt()`, `ADAPTIVE-SESSION-PLAN.md` §2, AS-3): the loop's
+own estimate of the held state (`estimateState()`) against its target — with
+`[accuracy] Target` and no `TargetError`, the served slots' `E` against
+`Target`, the loop then run to `SessionMargin × Target`, so a state between
+the two keeps its mesh (§2.1's hysteresis, `AdaptiveTarget`); with
+`TargetError`, η against it for both. At or below the target, *unchanged* —
+no solve, every bit as it was; above it, the loop runs again **from the
+opening mesh**, an `AdaptiveDomain` cut again from the
 background the curved path never refines, its first cycle warm from the held
 answer as any later cycle is from the one before (`keepPreviousAnswer()`,
 `Impl::adaptWarm`), at the same inputs. The answer is the next **mesh
@@ -158,8 +162,8 @@ fingerprint decides as before and across one nothing is warm-started on the
 wrong numbering. **An adapt is resolve()'s transaction with the mesh taken
 aside too** — `HeldMesh` (the domain, its paths and `Γ_h` marker, `solveMesh`,
 the `previous*` warm start, the generation), declared before `SolvedState` so it
-outlives the solver built on it — and an adapt whose solve fails, or whose η
-does not reach the target within `MaxIterations`, is undone byte for byte
+outlives the solver built on it — and an adapt whose solve fails, or whose
+estimate does not reach the aim within `MaxIterations`, is undone byte for byte
 (*failed*, with its reason). A successful one drops the spare solver, the old
 mesh's. Refused by name: no `[adaptivity]`, the fitted path (it refines its
 mesh in place and holds no opening mesh), and whatever `resolve()` refuses.

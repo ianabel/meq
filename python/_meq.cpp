@@ -1559,6 +1559,7 @@ class Lines(dict):
 		          out[ "estimate_before" ] = report.estimateBefore;
 		          out[ "estimate_after" ] = report.estimateAfter;
 		          out[ "target" ] = report.target;
+		          out[ "aim" ] = report.aim;
 		          out[ "cycles" ] = report.cycles;
 		          out[ "elements_before" ] = report.elementsBefore;
 		          out[ "elements_after" ] = report.elementsAfter;
@@ -1568,10 +1569,13 @@ class Lines(dict):
 		      "Adapt the mesh at a safe point (ADAPTIVE-SESSION-PLAN.md section 2): "
 		      "the held state's estimate against the target first, and at or below it "
 		      "nothing moves ('unchanged'); above it the [adaptivity] loop runs again "
-		      "from the opening mesh, warm from the held answer, to the target, at the "
-		      "same inputs ('adapted', the next mesh generation). An adapt that fails "
+		      "from the opening mesh, warm from the held answer, to the aim, at the "
+		      "same inputs ('adapted', the next mesh generation). With [accuracy] "
+		      "Target and no [adaptivity] TargetError the estimate is the served "
+		      "slots', the target Target and the aim SessionMargin x Target; with "
+		      "TargetError, eta, and both TargetError. An adapt that fails "
 		      "leaves the session as it was ('failed', with its reason). A dict: "
-		      "outcome, reason, estimate_before, estimate_after, target, cycles, "
+		      "outcome, reason, estimate_before, estimate_after, target, aim, cycles, "
 		      "elements_before, elements_after, generation. Raises meq.ConfigError "
 		      "where the session cannot adapt (no [adaptivity], the fitted path). "
 		      "A Snapshot of an older generation is refused by resolve() and hold()." )

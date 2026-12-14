@@ -19,6 +19,10 @@
 //      elements than the 1e-4 run.
 //   3. OFF ITS DEFAULT MARGIN: SessionMargin 1/4 at Target 1e-3 stops on the
 //      target and meets it, on at least as many elements as the default.
+//   4. A SESSION ADAPTS AT ITS TARGET (AS-3): unchanged at or below Target,
+//      the hysteresis above SessionMargin x Target included, and above it
+//      adapted from the opening mesh to SessionMargin x Target, meeting
+//      Target in every served slot against the judge.
 //
 // THE JUDGE is the same loop at Target 5e-5, whose served slots sit within
 // 1.2e-5 of the loop at 2.5e-5 and of the 12-cycle TargetError run, and
@@ -52,6 +56,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -126,11 +131,31 @@ namespace
 		return std::get<std::vector<double>>( a->value ).at( 0 );
 	}
 
-	Answer solve( double target, double margin = 0.0 )
+	/// The case's electron and carbon densities times @a factor, as a session
+	/// hands tables over: the cut tables' knots, in Psi.
+	meq::ProfileTables densities( double factor )
+	{
+		meq::ProfileTables out;
+		for ( auto const &[ slot, stem ] : { std::pair<char const *, char const *>{ "species.electron.Density",
+		                                                                              "n_electron" },
+		                                     std::pair<char const *, char const *>{ "species.carbon.Density",
+		                                                                              "n_carbon" } } )
+		{
+			meq::ProfileTable table;
+			table.abscissa = meq::ProfileAbscissa::Psi;
+			for ( meq::Knot const &k : meq::test::gf1jump::cutKnotsOf( stem ) )
+				table.knots.push_back( meq::Knot{ k.psi, factor*k.value, factor*k.derivative } );
+			out[ slot ] = table;
+		}
+		return out;
+	}
+
+	/// gf1-jump solved, the loop stopping on Target @a target at margin
+	/// @a margin, the densities @a profiles if given; @a tag names its files.
+	std::unique_ptr<meq::Run> open( std::string const &tag, double target, double margin,
+	                                meq::ProfileTables const &profiles = {} )
 	{
 		std::filesystem::create_directories( scratch );
-		char tag[ 96 ];
-		std::snprintf( tag, sizeof tag, "gf1-jump-k%d-T%g-m%g", degree, target, margin );
 		std::string const text = configText( target, margin );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
@@ -145,10 +170,20 @@ namespace
 		options.configPath = config;
 		options.configText = text;
 		options.meshReady = true;
+		options.profiles = profiles;
 		options.version = "AdaptiveTarget";
-		meq::Run run( options );
-		BOOST_TEST_REQUIRE( run.prepare() == 0, tag << " did not prepare" );
-		BOOST_TEST_REQUIRE( run.solve() == 0, tag << " did not solve" );
+		auto run = std::make_unique<meq::Run>( options );
+		BOOST_TEST_REQUIRE( run->prepare() == 0, tag << " did not prepare" );
+		BOOST_TEST_REQUIRE( run->solve() == 0, tag << " did not solve" );
+		return run;
+	}
+
+	Answer solve( double target, double margin = 0.0 )
+	{
+		char tag[ 96 ];
+		std::snprintf( tag, sizeof tag, "gf1-jump-k%d-T%g-m%g", degree, target, margin );
+		std::unique_ptr<meq::Run> const opened = open( tag, target, margin );
+		meq::Run &run = *opened;
 		std::string const stem = std::string( scratch ) + "/" + tag;
 		BOOST_TEST_REQUIRE( run.writeRestart( stem ) == 0, tag << " did not write" );
 
@@ -230,12 +265,24 @@ namespace
 	}
 }
 
+namespace
+{
+	/// The judge, solved once for every case below.
+	Answer const &theJudge()
+	{
+		static Answer const judge = solve( judgeTarget );
+		return judge;
+	}
+
+	using Outcome = meq::Run::AdaptReport::Outcome;
+}
+
 /*
  * 1 TO 3 ABOVE.
  */
 BOOST_AUTO_TEST_CASE( theLoopStopsOnTheTargetAndTheServedSlotsMeetIt )
 {
-	Answer const judge = solve( judgeTarget );
+	Answer const &judge = theJudge();
 	BOOST_TEST_REQUIRE( judge.stop == "target" );
 	BOOST_TEST_REQUIRE( judge.cycles < cycleCap, "the judge ran out of cycles above its target" );
 
@@ -268,4 +315,92 @@ BOOST_AUTO_TEST_CASE( theLoopStopsOnTheTargetAndTheServedSlotsMeetIt )
 	            << " elements, not fewer than Target 1e-4's " << runs[ 1 ].elements );
 	BOOST_TEST( runs[ 2 ].elements >= runs[ 0 ].elements, "SessionMargin 1/4 ran on " << runs[ 2 ].elements
 	            << " elements, fewer than the default margin's " << runs[ 0 ].elements );
+}
+
+/*
+ * THE PROBE BEHIND sessionFactor: a session opened at the densities times f,
+ * the loop stopping on Target 1e-3, and E on that mesh after a resolve at
+ * each factor up to the case's own. Printed; run by name.
+ */
+BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
+{
+	for ( double f : { 0.25, 0.4, 0.5, 0.7 } )
+	{
+		auto run = open( "probe-session", 1.0e-3, 0.0, densities( f ) );
+		meq::Run::AdaptReport const opened = run->adapt();
+		std::printf( "\n  opened at x %.2f: E %.4e on %d elements\n", f, opened.estimateBefore, opened.elementsBefore );
+		for ( double g : { 1.25*f, 1.6*f, 2.0*f, 1.0 } )
+		{
+			if ( g > 1.0 + 1.0e-12 )
+				continue;
+			BOOST_TEST_REQUIRE( run->resolve( densities( g ) ) == meq::Solved );
+			meq::Run::AdaptReport const report = run->adapt();
+			std::printf( "    resolved to x %.2f: E %.4e (%s)\n", g, report.estimateBefore,
+			             report.outcome == Outcome::Adapted ? "adapted" : "unchanged" );
+			if ( report.outcome == Outcome::Adapted )
+				break;
+		}
+	}
+}
+
+/*
+ * 4. A SESSION ADAPTS AT ITS TARGET AND MEETS IT (ADAPTIVE-SESSION-PLAN.md
+ * AS-3, section 2.1): a session opened at the densities times sessionFactor,
+ * the loop stopping on Target 1e-3, then resolved on its own mesh.
+ *   - At or below Target an adapt changes nothing, BETWEEN SessionMargin x
+ *     Target AND Target INCLUDED (the hysteresis): at the densities times
+ *     hysteresisFactor, E sits there.
+ *   - Above it, at the case's own densities, the adapt runs the loop from the
+ *     opening mesh to SessionMargin x Target, the next generation at the same
+ *     inputs, and every served slot meets Target against the judge, which
+ *     solved those inputs on its own.
+ * probeTheSessionsFactor measures both factors: E 4.33e-4 on the opened
+ * mesh, 6.67e-4 at 0.64 and 1.32e-3 at the case's own.
+ */
+BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
+{
+	double const target = 1.0e-3;
+	double const sessionFactor = 0.4;
+	double const hysteresisFactor = 0.64;
+	double const aim = 0.5*target;
+	Answer const &judge = theJudge();
+
+	auto run = open( "session", target, 0.0, densities( sessionFactor ) );
+	meq::Run::AdaptReport const opened = run->adapt();
+	BOOST_TEST_REQUIRE( ( opened.outcome == Outcome::Unchanged ), "E " << opened.estimateBefore << ": "
+	                    << opened.reason );
+	BOOST_TEST( opened.target == target );
+	BOOST_TEST( opened.aim == aim );
+	BOOST_TEST( opened.estimateBefore <= aim, "the opening solve stopped above its aim" );
+
+	BOOST_TEST_REQUIRE( run->resolve( densities( hysteresisFactor ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const between = run->snapshot();
+	meq::Run::AdaptReport const kept = run->adapt();
+	BOOST_TEST( ( kept.outcome == Outcome::Unchanged ), "E " << kept.estimateBefore << " between the aim and "
+	            "Target moved the mesh: " << kept.reason );
+	BOOST_TEST( kept.estimateBefore > aim, "the hysteresis case's E " << kept.estimateBefore
+	            << " is not above the aim: re-measure hysteresisFactor" );
+	BOOST_TEST( kept.estimateBefore <= target );
+	BOOST_TEST( run->snapshot() == between );
+
+	BOOST_TEST_REQUIRE( run->resolve( densities( 1.0 ) ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	meq::Run::AdaptReport const report = run->adapt();
+	std::printf( "\n  a session's adapt at Target %g: E %.3e -> %.3e (aim %.3e), %d -> %d elements in %d cycles\n",
+	             target, report.estimateBefore, report.estimateAfter, report.aim, report.elementsBefore,
+	             report.elementsAfter, report.cycles );
+	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Adapted ), "E " << report.estimateBefore << ": "
+	                    << report.reason );
+	BOOST_TEST( report.estimateBefore > target );
+	BOOST_TEST( report.estimateAfter <= aim );
+	BOOST_TEST( run->generation() == 1u );
+	BOOST_TEST( run->snapshot()->inputFingerprint == before->inputFingerprint, "the adapt changed the inputs" );
+
+	Answer adapted;
+	adapted.served = run->mirrorSurfacesAt( lines, "psi_n", std::string( scratch ) + "/session_surfaces.nc" );
+	Worst const w = worst( adapted, judge );
+	std::printf( "  its worst served slot against the judge: %.2e %s on psi_N %g\n", w.error, w.slot.c_str(),
+	             w.psiN );
+	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error
+	            << " off the judge, above Target " << target );
 }

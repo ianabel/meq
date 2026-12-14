@@ -356,9 +356,14 @@ namespace meq
 			 * The mesh is so a function of the accepted state, and refinement a
 			 * label line leaves behind as it moves does not accumulate.
 			 *
-			 * E and the target are the loop's own, eta and [adaptivity]
-			 * TargetError, until the served-slot estimate lands
-			 * (ADAPTIVE-SESSION-PLAN.md AS-1, AS-2).
+			 * E AND THE TARGET ARE THE LOOP'S OWN. With [accuracy] Target and
+			 * no [adaptivity] TargetError, E is the served slots' estimate in
+			 * Target's units, max( the interior term, the label term )
+			 * (docs/adaptivity.rst, Adapting to [accuracy] Target): the run
+			 * is unchanged while E is at or below Target, and an adapt runs
+			 * the loop to SessionMargin x Target, so a state that drifts
+			 * slowly does not adapt at every safe point (section 2.1's
+			 * hysteresis). With TargetError, E is eta and both are TargetError.
 			 *
 			 * TRANSACTIONAL, mesh included: an adapt whose solve fails, or whose
 			 * E does not reach the target within MaxIterations, leaves the run
@@ -390,11 +395,13 @@ namespace meq
 				};
 				Outcome outcome = Outcome::Unchanged;
 				std::string reason;
-				/// E of the held state, and of the answer the run holds after,
-				/// against the target.
+				/// E of the held state, against the target, and of the answer
+				/// the run holds after, against the aim: Target and
+				/// SessionMargin x Target, or TargetError for both.
 				double estimateBefore = -1.0;
 				double estimateAfter = -1.0;
 				double target = 0.0;
+				double aim = 0.0;
 				/// The loop's cycles, the opening mesh's solve the first: zero
 				/// when nothing was solved.
 				int cycles = 0;

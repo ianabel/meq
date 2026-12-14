@@ -398,16 +398,22 @@ holds. The mesh moves only when the caller asks, at a point where no answer
 computed before the call is still in use — ``meq.Session.adapt()``
 (``meq::Run::adapt()``):
 
-* it estimates :math:`\eta` on the state the session holds, and at or below
-  ``TargetError`` returns ``"unchanged"``: nothing is solved and nothing moves;
+* it estimates the state the session holds, and at or below the target
+  returns ``"unchanged"``: nothing is solved and nothing moves. With
+  ``[accuracy] Target`` and no ``TargetError`` the estimate is :math:`E`
+  (:ref:`adaptivity-to-target`) and the target is ``Target``; with
+  ``TargetError`` it is :math:`\eta` and the target ``TargetError``;
 * above it, the adaptive loop runs again **from the opening mesh**, its first
-  cycle warm from the held answer, at the same tables, and returns
+  cycle warm from the held answer, at the same tables, to the aim — ``SessionMargin``
+  times ``Target``, or ``TargetError`` — and returns
   ``"adapted"``: the same equilibrium on a new mesh, in the next **mesh
   generation**. Rebuilding from the opening mesh makes the mesh a function of
   the state alone, and refinement left behind by a moving feature does not
-  accumulate;
+  accumulate. Adapting to ``SessionMargin`` times ``Target`` and not to
+  ``Target`` itself leaves room: a state that drifts slowly keeps its mesh
+  until its estimate passes ``Target``;
 * an adapt that fails — a solve that does not converge, or a loop that does
-  not reach ``TargetError`` within ``MaxIterations`` — leaves the session
+  not reach its aim within ``MaxIterations`` — leaves the session
   exactly as it was and returns ``"failed"`` with its reason.
 
 A snapshot belongs to one generation: its state is numbered by that mesh, so

@@ -2547,20 +2547,27 @@ std::string meq::Run::Impl::adaptRefusal() const
 }
 
 /*
- * RUN::ADAPT() (ADAPTIVE-SESSION-PLAN.md section 2): eta of the held state
+ * RUN::ADAPT() (ADAPTIVE-SESSION-PLAN.md section 2): E of the held state
  * against the target first, and the loop from the opening mesh only above
- * it, through resolve()'s transaction with the mesh taken aside too.
+ * it, to the aim, through resolve()'s transaction with the mesh taken aside
+ * too. Stopping on [accuracy] Target, the target is Target and the aim
+ * SessionMargin x Target, the hysteresis of section 2.1; stopping on
+ * TargetError, both are TargetError.
  */
 meq::Run::AdaptReport meq::Run::Impl::adaptSession()
 {
 	meq::Run::AdaptReport report;
-	report.target = adapt.targetError;
+	report.target = servedStop() ? config->getAccuracy().target : adapt.targetError;
+	report.aim = stopAim();
 	report.generation = generation;
 	report.elementsBefore = solveMesh->GetNE();
 	report.elementsAfter = report.elementsBefore;
-	report.estimateBefore = estimateState( *solver ).eta;
+	{
+		StateEstimate const held = estimateState( *solver );
+		report.estimateBefore = stopEstimate( held.eta, held.interior, held.labelEstimate );
+	}
 	report.estimateAfter = report.estimateBefore;
-	if ( report.estimateBefore <= adapt.targetError )
+	if ( report.estimateBefore <= report.target )
 	{
 		report.outcome = meq::Run::AdaptReport::Outcome::Unchanged;
 		return report;
@@ -2580,12 +2587,13 @@ meq::Run::AdaptReport meq::Run::Impl::adaptSession()
 	report.generation = generation;
 	report.cycles = static_cast<int>( history.size() );
 	report.elementsAfter = solveMesh->GetNE();
-	report.estimateAfter = history.back().eta;
-	std::printf( "MEQ: adapted to mesh generation %llu: eta %.4e -> %.4e against TargetError = %.4e, "
+	report.estimateAfter = stopEstimate( history.back().eta, history.back().interiorEstimate,
+	                                     history.back().label );
+	std::printf( "MEQ: adapted to mesh generation %llu: %s %.4e above %s = %.4e -> %.4e at or below %.4e, "
 	             "%d -> %d elements in %d cycles from the opening mesh\n",
-	             static_cast<unsigned long long>( generation ), report.estimateBefore,
-	             report.estimateAfter, report.target, report.elementsBefore, report.elementsAfter,
-	             report.cycles );
+	             static_cast<unsigned long long>( generation ), servedStop() ? "E" : "eta",
+	             report.estimateBefore, servedStop() ? "Target" : "TargetError", report.target,
+	             report.estimateAfter, report.aim, report.elementsBefore, report.elementsAfter, report.cycles );
 	return report;
 }
 

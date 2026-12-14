@@ -358,8 +358,9 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
 
 # ---- the session adapts its mesh: AS-3's plumbing ---------------------------
 # ADAPTIVE-SESSION-PLAN.md section 2, on the fixture in the midplane gauge as
-# RunSession's mirror suite poses it; E and the target are eta and
-# [adaptivity] TargetError until AS-1 and AS-2 land. RunSession's constants:
+# RunSession's mirror suite poses it; the configuration gives [adaptivity]
+# TargetError, so E is eta and the target and the aim are both TargetError
+# (AdaptiveTarget holds the session stopping on [accuracy] Target). RunSession's constants:
 # the target between eta on the once-refined mesh and on the opening mesh,
 # and the electron density's factor that takes eta above it again.
 ADAPT_TARGET = 2.5e-3
@@ -384,6 +385,7 @@ def test_an_adapt_below_target_changes_nothing(where, mirror_mesh):
     held = s.snapshot()
     report = s.adapt()
     assert report["outcome"] == "unchanged", report
+    assert report["target"] == report["aim"] == ADAPT_TARGET
     assert report["cycles"] == 0
     assert s.generation == 0 and report["generation"] == 0
     assert s.snapshot().sequence == held.sequence
