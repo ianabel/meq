@@ -31471,6 +31471,10 @@ about 40 of that: `Λ_ψ Λ_σ ≈ 13` on the midplane term, and the 64-`ε`
 Newton stop against the nodes' measured 14 to 23 `ε` (M-678). The rest is
 the sum over nodes taken at its worst signs. A tightening starts from
 those two. A statistical bound was considered and not taken (2026-12-14).
+The case passes (2210 s, 5.9 GB). Its derived noise is 4.637e-13 a half
+(3.07e-13 of `L`), matching the offline value, and the guard is 8.695e-11
+for both halves. `L_par_upper` misses by 9.35e-13 (3.23e-6 of its scale)
+and `L_par_lower` by 7.33e-13 (2.55e-6), the same digits as before.
 
 Not covered: the other directions' cases; the probe's band at counts below
 65 by 65; why `L`'s noise is 20 `ε` rather than a few.
