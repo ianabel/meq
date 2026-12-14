@@ -31383,3 +31383,135 @@ nested.
 reading of the line, the conductors' field, and GF1, where the label lines
 are curved and `[F]` varies along them. The constant on GF1's served slots
 is AS-1's to measure against AS-0's reference.
+
+### M-682
+
+**GF1-JUMP'S LABEL SLOTS AT k = 3 HAVE NO REFERENCE TO 1e-5 FROM GRADING
+UNDER 16 GB, AND THE MIDPLANE FIELD ON EACH LABEL IS LINEAR IN THE SIZE OF
+THE ELEMENT HOLDING IT: ONE SLOPE OVER UNIFORM, GRADED AND ADAPTED MESHES,
+AND 1/k IN THE DEGREE.**
+
+**The graded rungs** (`tools/adaptive-session/reference.py`: `halfdisc.py`
+graded to `h_L` within `w` of the label lines of a finer run, `PlasmaSize`
+`h` elsewhere, the default `[accuracy] Target`; `slots.py`), against the
+8 mm rung; the uniform rungs are MB-1's (M-647):
+
+| run | elements | trace dofs | h on ψ_N = 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst | wall, peak RSS |
+|---|---|---|---|---|---|---|---|
+| graded 30 mm, `h` 0.05 | 4,504 | 27,276 | 33.1 / 31.5 | 2.6e-4 B_midplane | 2.9e-4 dR/dV | 9.4e-5 dR/dV | 190 s, 3.5 GB |
+| graded 16 mm, `h` 0.025 | 12,979 | 78,228 | 16.8 / 16.5 | 1.0e-4 dR/dV | 1.5e-4 B_midplane | 1.8e-5 dR/dV | 206 s, 4.7 GB |
+| graded 8 mm, `h` 0.0125 | 42,554 | 255,924 | 8.4 / 8.3 | (reference) | | | 232 s, 7.5 GB |
+| uniform 12.5 mm | 37,756 | 227,136 | 12.5 / 12.5 | 6.9e-5 B_midplane | 1.4e-4 dR/dV | 1.8e-6 B_midplane | M-647 |
+| uniform 12.5 mm, `k = 4` | 37,756 | 283,920 | 12.5 / 12.5 | 4.9e-5 dR/dV | 6.8e-5 dR/dV | 1.3e-6 R_min | M-647 |
+| uniform 6.25 mm | 141,771 | 851,712 | 6.3 / 6.3 | 2.0e-5 dR/dV | 4.4e-5 dR/dV | 3.9e-6 dR/dV | M-647 |
+
+`R_mid` meets the label points to 6.5e-7 to 1.8e-6 on the graded rungs
+(30 mm 1.4e-6 / 1.3e-6, 16 mm 6.5e-7 / 1.8e-6, 8 mm 1.2e-6 / 2.4e-7), not
+the 1e-6 AS-0 asks on every rung. The cut-rule cache costs about 1.6 MB a
+cut element at the default target, so a 2 mm rung (about 6,600 cut
+elements) is predicted at 18.6 GB, over the 16 GB a run may take here.
+
+**The midplane field.** `B_midplane` on each label line is `q_h` at one
+point, so its error can be set against the diameter `h` of the element
+holding that point. `B*` is the value extrapolated linearly in `h` from the
+two adapted runs of M-683 (`h` 1.67 and 0.42 mm on `ψ_N = 1`), and every
+other run is read against it, relative:
+
+| run | `h`, ψ_N = 1 (mm) | error | per mm | `h`, ψ_N = 0 (mm) | error | per mm |
+|---|---|---|---|---|---|---|
+| graded 30 mm | 31.2 | 3.6e-4 | 1.15e-5 | 29.0 | −3.2e-4 | 1.10e-5 |
+| graded 16 mm | 19.3 | 2.9e-4 | 1.50e-5 | 16.4 | −1.6e-4 | 1.00e-5 |
+| graded 8 mm | 8.2 | 1.4e-4 | 1.67e-5 | 8.8 | −6.1e-5 | 0.70e-5 |
+| uniform 25 mm | 25.0 | 3.7e-4 | 1.49e-5 | 25.0 | −1.4e-4 | 0.57e-5 |
+| uniform 12.5 mm | 12.5 | 1.7e-4 | 1.32e-5 | 12.5 | −1.3e-4 | 1.05e-5 |
+| uniform 6.25 mm | 6.25 | 1.1e-4 | 1.82e-5 | 6.25 | −5.8e-5 | 0.93e-5 |
+| uniform 12.5 mm, `k = 4` | 12.5 | 1.3e-4 | 1.06e-5 | 12.5 | −1.0e-4 | 0.84e-5 |
+| adapted, 8 cycles | 1.67 | 2.7e-5 | (fit) | 1.56 | −7.6e-7 | |
+| adapted, 12 cycles | 0.42 | 6.8e-6 | (fit) | 0.78 | −3.8e-7 | |
+
+On the outer label six independent meshes, uniform and graded, read 1.15e-5
+to 1.82e-5 per mm, and the adapted pair's slope is 1.62e-5: the error is
+`O( h )` in the element holding the point, with one sign, at a constant
+spread by where the label cuts that element. At `k = 4` on the same mesh
+the error is 0.80 of `k = 3`'s on both labels, where `1/k` gives 0.75. On
+the inner label the uniform and graded meshes read 0.57e-5 to 1.10e-5 per mm
+against `B*`, but the adapted pair differs by only 2.5e-7 at `h` 1.56 and
+0.78 mm, so the constant moves with the cut there by more than the slope
+model allows, and the inner `B*` is known to about 1e-5 rather than to its
+fit. MB-1's uniform 6.25 mm reference carries 1.1e-4 of `B_midplane` on the
+outer label and the 8 mm graded rung 1.4e-4: neither can judge a 1e-4 run.
+
+**What this does not cover.** The profiles along the label lines (`B`,
+`dR/dV`), which the band reads off the whole line and not at one point;
+`V′` and `L`; `k = 2`; `jump`, whose uniform 6.25 mm rung is already below
+1e-5 in every slot (M-647); and whether the 4 mm graded rung, which would
+check the slope from an independent mesh at a fifth `h`, lands where the
+line predicts (6.6e-5 on the outer label).
+
+### M-683
+
+**THE ADAPTIVE LOOP WITH THE LABEL TERM ON GF1-JUMP: THE LABEL TERM HALVES
+EVERY CYCLE IT MARKS, AND AT k = 3 THE RUN MEETS 1e-3 AT 3,002 ELEMENTS AND
+1e-4 AT 10,759, WHERE UNIFORM k = 3 DOES NOT REACH 1e-4 BY 37,756. THE
+JUDGE IS THE LOOP'S OWN FINEST RUN, NOT AN INDEPENDENT REFERENCE.**
+
+**The runs** (`reference.py run --adapt N --target T`, `PlasmaSize` 0.1,
+Dörfler 0.6, `TargetError` 1e-9 so that the loop runs its N cycles,
+`SessionMargin` ½; 8 threads beside other jobs). The label term (`label`,
+M-681's `e_K`, its largest over the cut elements) and the elements it adds
+to Dörfler's (`by label`), at `k = 3`, `Target` 1e-4:
+
+| cycle | elements | η | label | by label |
+|---|---|---|---|---|
+| 0 | 1,163 | 1.6e-2 | 3.2e-3 | 36 |
+| 2 | 1,885 | 5.5e-4 | 8.1e-4 | 97 |
+| 4 | 3,898 | 1.1e-4 | 2.0e-4 | 198 |
+| 6 | 8,564 | 2.9e-5 | 5.04e-5 | 5 |
+| 7 | 10,759 | 1.7e-5 | 4.98e-5 | 0 |
+| 11 | 45,953 | 1.8e-6 | 3.1e-5 | 0 |
+
+The label term halves on every cycle it marks, as `O( h )` under bisection
+asks, and stops marking once below ½ Target; the cycles after it are
+Dörfler's on η alone (the stop on the target is AS-2's).
+
+**Each run against the 12-cycle run** (`slots.py worst`; the label lines'
+element sizes by `slots.py sizes`):
+
+| run | elements | trace dofs | wall | peak RSS | h on ψ_N 0 / 1, median (mm) | ψ_N 0 worst | ψ_N 1 worst | inside worst |
+|---|---|---|---|---|---|---|---|---|
+| `k = 3`, Target 1e-3, 6 cycles | 3,002 | 18,384 | 66 s | 3.0 GB | 50 / 24 | 1.2e-4 dR/dV | 1.1e-4 B_midplane | 9.7e-6 dR/dV |
+| `k = 3`, Target 1e-4, 8 cycles | 10,759 | 65,280 | 176 s | 4.0 GB | 12.5 / 3.3 | 1.4e-5 dR/dV | 2.1e-5 dR/dV | 2.2e-6 dR/dV |
+| `k = 2`, Target 1e-4, 9 cycles | 19,211 | 87,228 | 165 s | 3.6 GB | 6.8 / 1.6 | 1.5e-5 dR/dV | 1.6e-5 B_midplane | 9.4e-6 dR/dV |
+| `k = 3`, Target 1e-4, 12 cycles | 45,953 | 278,196 | 489 s | 7.5 GB | 3.1 / 1.5 | (judge) | | |
+| uniform `k = 3`, 6.25 mm | 141,771 | 851,712 | | | 6.3 / 6.3 | 6.1e-5 dR/dV | 1.1e-4 B_midplane | 1.3e-5 dR/dV |
+| graded `k = 3`, 8 mm | 42,554 | 255,924 | 232 s | 7.5 GB | 8.4 / 8.3 | 7.2e-5 dR/dV | 1.3e-4 B_midplane | 1.1e-5 dR/dV |
+| uniform `k = 3`, 12.5 mm | 37,756 | 227,136 | | | 12.5 / 12.5 | 1.3e-4 B_midplane | 2.0e-4 dR/dV | 1.1e-5 dR/dV |
+| uniform `k = 2`, 12.5 mm | 37,756 | 170,352 | | | 12.5 / 12.5 | 1.6e-4 dR/dV | 2.1e-4 B_midplane | 2.2e-5 B_midplane |
+
+The 12-cycle run is the judge because it is finer at the labels than any
+reference there is: M-682's line puts its outer `B_midplane` 6.8e-6 from the
+extrapolated value, and the uniform 6.25 mm and graded 8 mm meshes at
+1.1e-4 and 1.4e-4 (M-682), which is what they read here.
+
+**The target's other effects, one change.** `[accuracy] Target` also sets
+the cut rule's orders and the band's tolerances. With the label threshold
+given apart from it (the probe `MEQ_PROBE_LABEL_THRESHOLD`, 5e-5) at the
+default Target, the 8-cycle run takes the same meshes (cycle table equal to
+the printed digits) and its served slots agree with the Target 1e-4 run's to
+4.1e-10 at most, at 275 s and 4.2 GB against 176 s and 4.0 GB.
+
+**A RED: THE BAND STOPS AT ITS CAP ON EVERY ADAPTED MESH.** Each adapted run
+above, at either Target and at `k = 2` and 3, warns that the band's counts
+reached their cap (65 by 65) with `dV'/dψ` on line 0 (`ψ_N = 0`) still
+moving by 4.5e-3 to 5.0e-3 of its largest on the last rung, against a
+share of 1e-5 (Target 1e-4) or 5e-8 (default). No uniform or graded run of
+M-647 or M-682 warns. `slots.py` does not judge `dV'/dψ`, so the slots above
+do not see it. Not measured: why an adapted mesh, from 3,002 elements on,
+stalls that one derivative's ladder.
+
+**What this does not cover.** An independent reference: the judge is the
+same loop on a finer mesh, backed only at the two midplane points by M-682's
+line. `jump`; `k = 2` at 1e-3; the effectivity of the label term against the
+served slots on GF1 (M-681's is on the closed form); `gf1` and `control`,
+where the term must add nothing; the stop on the target and the one-shot
+marking (AS-2).

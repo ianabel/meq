@@ -8260,7 +8260,12 @@ int meq::Run::Impl::solve()
 			 * gradient error is the whole error, so a Doerfler competition on
 			 * eta passes them by (M-641) and the two are never summed.
 			 */
-			double const labelThreshold = adapt.sessionMargin*config->getAccuracy().target;
+			double labelThreshold = adapt.sessionMargin*config->getAccuracy().target;
+			// PROBE: MEQ_PROBE_LABEL_THRESHOLD, the label term's threshold given
+			// apart from [accuracy] Target, which also sets the cut rule's
+			// orders and the band's tolerances: to measure the marking alone.
+			if ( char const *probe = std::getenv( "MEQ_PROBE_LABEL_THRESHOLD" ) )
+				labelThreshold = std::strtod( probe, nullptr );
 			{
 				std::vector<char> already( static_cast<std::size_t>( local.Size() ), 0 );
 				for ( int i = 0; i < marked.Size(); ++i )

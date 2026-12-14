@@ -179,7 +179,7 @@ def lines(args):
           f"the left-out nodes by {worst:.2e} m at worst")
 
 
-def configure(case, degree, plasma_size, here, adaptivity=None, target=None):
+def configure(case, degree, plasma_size, here, adaptivity=None, accuracy_target=None):
     path, cfg = mb1.base_config("jump" if case == "jump" else "gf1-jump")
     base = os.path.dirname(path)
     inputs = {"gf1-jump": meqpaths.runs("mirror-band", "inputs", "gf1-jump"),
@@ -200,8 +200,8 @@ def configure(case, degree, plasma_size, here, adaptivity=None, target=None):
     out.update(mb1.GRID)
     if adaptivity:
         cfg["adaptivity"] = adaptivity
-    if target is not None:
-        cfg.setdefault("accuracy", {})["Target"] = target
+    if accuracy_target is not None:
+        cfg.setdefault("accuracy", {})["Target"] = accuracy_target
     config = os.path.join(here, "run.toml")
     with open(config, "w") as f:
         f.write(mb1.to_toml(cfg))
