@@ -31548,25 +31548,28 @@ derivative grows far less than the norm, so the gaps sit between 1e-9
 and 2e-6 of the bound. A defect up to those factors above the present gaps
 would pass.
 
-**The profile-slope bounds are red in two of the three earlier runs**,
-read on the same tree at the same thread count:
+**The profile-slope bounds were the derivation's defect, now fixed.** The
+derivation divided the served slope by `|ψ_bnd − ψ_inner|`, but the
+content lines' `dΨ/dx` is −1 (`Run.cpp`), so the slope was misread. It also
+took the served state's shape, not the tangent's. A content direction
+moves `Ω` nearly flat (the tangent's `max|δΩ|/max|δΩ′|` is 0.25), so the
+tangent's slope is the smaller part and its noise the larger. The Hermite
+slopes' weights also sum to at most 1, not 2. Rederived on the tangent's
+own scales in `x`, the amplifications are 14.2 for `dΩ/dx` and 12.0 for
+`dn̂/dx`, with bounds of 3.03e-11 and 2.55e-11:
 
-| run | `dΩ/dx` gap | bound | `dn̂/dx` gap | bound |
+| run | `dΩ/dx` gap | of the bound | `dn̂/dx` gap | of the bound |
 |---|---|---|---|---|
-| this one | 1.5e-13 | 5.0e-12 | 1.1e-12 | 6.2e-12 |
-| the merge-gate prep's (`dL_half/dx` 2.29e-10) | 1.4e-11 | 5.0e-12 | 8.1e-12 | 6.2e-12 |
-| the default route's attribution run | 5.7e-12 | 5.0e-12 | 3.4e-12 | 6.2e-12 |
-| the at-the-answer route's | 2.3e-12 | 5.0e-12 | 3.6e-12 | 6.2e-12 |
+| rerun, `tmp/both` `3adf4f2` (796 s, 5.7 GB) | 9.7e-12 | 0.32 | 6.1e-12 | 0.24 |
+| the merge-gate prep's | 1.4e-11 | 0.47 | 8.1e-12 | 0.32 |
+| the default route's attribution run | 5.7e-12 | 0.19 | 3.4e-12 | 0.13 |
+| the at-the-answer route's | 2.3e-12 | 0.08 | 3.6e-12 | 0.14 |
 
-In the merge-gate prep's run, `Ω`'s own gap is 4.9e-13 and its slope's 29
-times that, against the derived 2.35. The model is wrong somewhere. It
-takes the profiles on the input tables' knots, but `Ω` is a spline on
-the content basis's knots (`ContentSource::setUnknowns`), which were not
-read. It also takes the entries' noise to be the value slots' floor. Which
-of the two is wrong is not measured.
+The rerun's `dL_half/dx` gap is 4.4e-10, the largest seen yet, still
+8.8e-7 of its bound.
 
-Not covered: the amplification is taken from the served state's nodes,
-not from the tangent's own; the nodes' slots (`dR_j/dx` … `dn_j/dx`) are
+Not covered: the band's amplification is taken from the served state's
+nodes, not from the tangent's own, which are not served; the nodes' slots (`dR_j/dx` … `dn_j/dx`) are
 given `D_σ D_ψ`, the largest of their read's terms, without deriving each;
 a bound from white noise's expected growth, which would be tighter, is not
 derived.
