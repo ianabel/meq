@@ -4165,30 +4165,6 @@ current stack of work is done (the user, 2026-12-02).
 
 
 ================================================================================
-The strip rule's geometry is not differentiated: route A's content Jacobian is
-inexact at about 1e-4 relative (ContentDrivenMirror's theStepsPiecesMeetTheirLadders)
-Raised 2026-12-10, found at the merge gate; fix in progress on fix/content-ladder.
-================================================================================
-
-  The strip rule places each strip's corners where the corners' linear
-  interpolant of psi_N crosses the midpoints between knots, so every strip
-  child's geometry is a function of the state x and of the two labels. The
-  step's derivative (d mu/dx) carries the integrand at fixed points and the
-  cut interface moving inside a fixed part, never the parts themselves, so
-  piece B (d rows/dx) misses by 4.93e12 against a slope of 4.90e16 in block
-  0 at interface order 2 (1.06e11 at 8). The quadtree, whose parts are fixed,
-  meets its ladder (6.7e7 against a spread of 1.2e8). The caches are not
-  involved: with the psi_c cache and the point reuse off the misses are
-  bit-identical.
-
-  Fix: carry each part's corner derivatives in the element's dofs and the
-  labels through the strips, the bisection and the splits, and add each
-  moving leaf's points' motion at fixed part coordinates (and, for a cut
-  leaf, the level-set lattice's motion through the existing B^-T records).
-  Closes: the ladder, and a ladder on the strip rule alone with the part
-  geometry as the moved quantity.
-
-================================================================================
 The bordered Newton's step is not limited in the potential: owed, the proper fix
 for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
 Raised 2026-12-02, on manta/adapter; the user's option (c).
