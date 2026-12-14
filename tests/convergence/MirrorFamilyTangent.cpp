@@ -163,8 +163,8 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	 * defined at any state. FOUR STEPS EVENLY SPACED IN [ 32, 64 ], which
 	 * remove the s^2, s^4 and s^6 terms: two, at 64 and 128, left the outer
 	 * lines Richardson's s^4 truncation, and two below 32 the difference's
-	 * round-off (MEASUREMENTS.md M-676). The four weights' sizes sum to about
-	 * 17 against the two-step rule's 1.7, so the round-off of each central
+	 * round-off (MEASUREMENTS.md M-676). The four weights' sizes sum to
+	 * 15 against the two-step rule's 1.7, so the round-off of each central
 	 * difference counts that much more. B IS q~'s, CONTINUOUS ACROSS ELEMENT FACES. Read
 	 * from q_h it was not: at s = 64 B_j's difference was 7.5e-2 of its scale,
 	 * at no rate, a read point crossing a face (MEASURED, 2026-11-25). From q~

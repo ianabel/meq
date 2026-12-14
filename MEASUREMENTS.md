@@ -31379,7 +31379,85 @@ nodes sit does not decide the worst: line 63 holds none. M-593 read `V′`
 8385 here; why the outer lines' map is curved enough to miss at that step
 is not measured.
 
-Not covered: a larger direction; the band below its cap.
+**Four steps in `[32, 64]` do not reach it either** (the user's decision,
+2026-12-14: a 4-point Richardson at steps 32 to 64, the `2e-9` bound and
+the set-aside kept). Central differences at 64, 160/3, 128/3 and 32 are
+extrapolated in `s²`. The weights' sizes sum to 15.1 against the 2-point
+rule's 1.67. The set-aside is taken over the widest step, `±64`. On `tmp/both`
+`42ac9fd` (`fix/band-path` `ccef2fd`), 8 threads, 5528 s, 4.9 GB:
+
+| | crossing nodes / lines | `dR_mid/dψ` | `L_upper` | `L_lower` | `Z_j` | `V′` | `R_mid` | `R_j` | `B_j` |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 steps, `[32, 64]` | 15 / 14 of 65 | **4.4e-8** (line 55) | 1.5e-8 (3) | 1.2e-8 (3) | 5.3e-9 | 3.7e-9 | 5.5e-10 | 9.5e-11 | 6.6e-11 |
+| 2 steps, 32 and 64 (above) | 15 / 14 | 4.0e-9 (55) | 2.1e-9 | 2.6e-9 | 1.2e-9 | 1.4e-9 | | 1.9e-11 | |
+
+The truncation the four steps remove is gone, but the extrapolation is
+round-off-bound. The worst kind is the 2-point rule's worst, `dR_mid/dψ`
+on line 55, times 11. The weights' sizes predict a factor of 15.1/1.67 = 9.
+The narrowest central difference alone misses by 3.5e-8. **A red, with the
+bound kept:** no rule over steps in `[32, 64]` that removes `s⁴` holds
+`dR_mid/dψ` to `2e-9`, since the central differences' round-off at
+`s = 32` is about 4e-9 and the extrapolation multiplies it. The set-aside's
+precondition, at most a tenth of the lines, fails as well: 14 of 65 lines
+hold a crossing node over `±64` (25 over `±128` before).
+
+Not covered: a larger direction; the band below its cap; a rule over
+steps in `[32, 64]` with smaller weights, such as a least-squares fit.
+
+### M-677
+
+*A red classified: round-off, not a missing term; the guard is now derived.*
+
+**PythonResponse's T_e MISS IN `L_par` IS THE SERVED LENGTHS' ROUND-OFF
+OVER THE STEP: ACROSS `eps` FROM 0.002 TO 0.032 THE RICHARDSON MISS FALLS
+AS `1/eps` (`miss × eps` 5e-15 TO 7.5e-15, FLAT), WITH NO FLOOR AND NO
+STEP. THE TEST'S GUARD, `16 ε` OF THE SERVED VALUES OVER `eps`, IS ABOUT
+HALF OF WHAT THE SERVED `L` CARRIES THROUGH RICHARDSON'S WEIGHTS.**
+
+`test_the_electron_temperature_against_the_resolves` (`eps = 8e-3`, red at
+`L_par_upper` 9.35e-13 against 8.16e-13) measured on its own probe dump
+(GF1's session, 17 lines, the electron temperature's direction). The
+session is resolved warm from the base at `T_e + e dT_e` for
+`e = 0, ±0.002·2^m`, `m = 0 … 5` (13 rungs, each saved). Each `eps` from
+four rungs gives Richardson's miss against `G′dT_e`, the worst over lines.
+Built from `tmp/both` `0cdfde9` with item 1, 8 threads, 2594 s, 6.0 GB:
+
+| `eps` | `L_par_lower` miss | `× eps` | `L_par_upper` miss | `× eps` | test's bound | `V′` miss (line) |
+|---|---|---|---|---|---|---|
+| 0.002 | 2.47e-12 | 4.9e-15 | 2.39e-12 | 4.8e-15 | 2.83e-12 | 3.6e-10 (16) |
+| 0.004 | 1.63e-12 | 6.5e-15 | 1.30e-12 | 5.2e-15 | 1.49e-12 | 6.1e-10 (16) |
+| 0.008 | 7.33e-13 | 5.9e-15 | **9.35e-13** | 7.5e-15 | 8.16e-13 | 6.7e-11 (16) |
+| 0.016 | 3.89e-13 | 6.2e-15 | 3.11e-13 | 5.0e-15 | 4.80e-13 | 4.1e-11 (16) |
+| 0.032 | 1.87e-13 | 6.0e-15 | 1.67e-13 | 5.3e-15 | 3.12e-13 | 2.4e-12 (0) |
+
+The worst line moves from rung to rung (6, 12, 3, 11 and 3 for the lower
+half), as noise does. A quartic in `e` through all 13 rungs leaves
+residuals of at most 4.1e-15 (`L_par_lower`, line 12) and 4.7e-15
+(`L_par_upper`, line 6) of the value: 19 and 21 `ε`, white across the
+rungs. Richardson weighs each value by up to `1.5/eps`, so that noise
+gives `miss × eps` up to 32 `ε` of `max|L|` (1.19 m), 8.4e-15. That is
+what is seen. The guard allows 16 `ε`. At 0.032 the miss is 6.5e-7 of
+`G′dT`'s scale and still falling, so the response is exact below that and
+no missing term shows. The crossing nodes (1 to 3 a step, the line ends at
+`ψ_N` 0, 0.5 and 1) do not decide `L`'s worst line.
+
+`V′` fails its bound at 0.002 and 0.004 only, on line 16 (`ψ_N = 1`),
+whose end node 128 crosses a mesh edge over `±2 eps` at both steps. The
+quartic's residual there is 2.3e-13 of the value at `e = −0.004` and at
+most 5e-14 elsewhere: one rung off, the face crossing's kink (M-673), not
+round-off. At the test's 0.008 it passes.
+
+**The guard is now derived** (decided 2026-12-14): `1.5/eps` times the
+session contract's value-slot noise `C κ u` with `κ` the band's (32 × 600
+× u = 2.13e-12), read from `SessionContract.hpp` by `harness.py`'s
+`session_noise_bound()`, times the slot's largest served value. The case
+passes: `L_par_upper`'s 9.35e-13 sits against a guard of 6.0e-10 (1643 s,
+5.9 GB). That guard is 2.1e-3 of `L`'s `G′dT` scale, so it no longer tests
+`L` against the target. The contract's `κ` for the band (M-674) is about
+30 times what `L`'s measured 21 `ε` needs.
+
+Not covered: the other directions' cases; the probe's band at counts below
+65 by 65; why `L`'s noise is 20 `ε` rather than a few.
 
 ### M-678
 
@@ -31438,3 +31516,57 @@ dense band's (M-674, 3.0e-9); whether the GS state's 4e4 u gap is its stop
 or its floor (a resolve from each take with its fingerprint cleared starts
 at 1.8e-16, under the request, and in double takes no step, M-484); any
 other count or degree.
+
+**The contract's derived bound for these slots** (the user's decision,
+2026-12-14: MaNTA takes their Jacobian from the response).
+`ContentResponse`'s route test compares two factorisations of one
+linearisation. It now holds each slot to its own bound, derived in
+`SessionContract.hpp` and computed in the test from the served state:
+
+* the tangent nodes' floor, the value slots' `C κ u` (2.13e-12);
+* times `‖Op‖∞ max|X| / max|Op X|`, with `Op` the differentiation the slot
+  applies on the band's own CGL axes, or a Hermite slope's
+  `3 max|f|/Δ_min + 2 max|f′|` over `max|f′|` on the profiles' knots.
+
+At GF1's 65 by 65 (by 2 domains) nodes, on `tmp/both` with `fix/band-path`
+`ccef2fd`, at 8 threads:
+
+| slot | amplification | bound | gap | of the bound |
+|---|---|---|---|---|
+| `dR_mid/dx` (`D_ψ`) | 2.27e4 | 4.8e-8 | 1.1e-13 | 2.2e-6 |
+| `dV′/dx` (`D_ψ²`) | 1.16e7 | 2.5e-5 | 9.3e-12 | 3.8e-7 |
+| `dL_half/dx` (`D_σ D_ψ`) | 2.35e8 | 5.0e-4 | 4.8e-11 | 9.6e-8 |
+| `dR_j/dx` … `dn_j/dx` (`D_σ D_ψ`) | 2.35e8 | 5.0e-4 | ≤ 5.0e-13 | ≤ 1e-9 |
+| `dΩ/dx` (profile slope) | 2.35 | 5.0e-12 | 1.5e-13 | 0.030 |
+| `dn̂/dx` (profile slope) | 2.89 | 6.2e-12 | 1.1e-12 | 0.18 |
+
+This run passes, with 1169 s and 5.7 GB. The earlier runs' 2.29e-10
+(`dL_half/dx`) and 1.87e-10 (`dV′/dx`) are 4.6e-7 and 7.6e-6 of their
+bounds. **For the band-read slots the bound holds but is vacuous.** It is
+the worst case over the noise's signs. White noise through a Chebyshev
+derivative grows far less than the norm, so the gaps sit between 1e-9
+and 2e-6 of the bound. A defect up to those factors above the present gaps
+would pass.
+
+**The profile-slope bounds are red in two of the three earlier runs**,
+read on the same tree at the same thread count:
+
+| run | `dΩ/dx` gap | bound | `dn̂/dx` gap | bound |
+|---|---|---|---|---|
+| this one | 1.5e-13 | 5.0e-12 | 1.1e-12 | 6.2e-12 |
+| the merge-gate prep's (`dL_half/dx` 2.29e-10) | 1.4e-11 | 5.0e-12 | 8.1e-12 | 6.2e-12 |
+| the default route's attribution run | 5.7e-12 | 5.0e-12 | 3.4e-12 | 6.2e-12 |
+| the at-the-answer route's | 2.3e-12 | 5.0e-12 | 3.6e-12 | 6.2e-12 |
+
+In the merge-gate prep's run, `Ω`'s own gap is 4.9e-13 and its slope's 29
+times that, against the derived 2.35. The model is wrong somewhere. It
+takes the profiles on the input tables' knots, but `Ω` is a spline on
+the content basis's knots (`ContentSource::setUnknowns`), which were not
+read. It also takes the entries' noise to be the value slots' floor. Which
+of the two is wrong is not measured.
+
+Not covered: the amplification is taken from the served state's nodes,
+not from the tangent's own; the nodes' slots (`dR_j/dx` … `dn_j/dx`) are
+given `D_σ D_ψ`, the largest of their read's terms, without deriving each;
+a bound from white noise's expected growth, which would be tighter, is not
+derived.

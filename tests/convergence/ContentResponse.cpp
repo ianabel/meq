@@ -716,9 +716,14 @@ namespace
 	 * profile's entries, which repeat as its value slots do -- times the
 	 * amplification of the differentiation it applies, computed at @a state
 	 * from its band and its profiles' knots. The amplification's scales are
-	 * the served state's, the tangent's own being of the same shape.
+	 * the served state's for the band (the tangent's nodes are not served)
+	 * and @a tangent's own for the profiles: a tangent's profile can be
+	 * nearly flat where the state's is steep, and its slope's noise is then
+	 * the larger part of the slope. The band-read slots' bounds are worst
+	 * cases and sit 1e-9 to 2e-6 above their gaps (MEASUREMENTS.md M-678).
 	 */
-	std::vector<double> routeBounds( meq::EquilibriumSnapshot const &state, Inputs const &inputs )
+	std::vector<double> routeBounds( meq::EquilibriumSnapshot const &state, Inputs const &inputs,
+	                                 std::vector<std::vector<double>> const &tangent )
 	{
 		namespace contract = meq::test::session;
 		double const floor = contract::noiseBound( contract::bandAmplification );
@@ -733,7 +738,6 @@ namespace
 		bound[ 21 ] = floor*psiPsi;                // dV'/dx
 		for ( std::size_t k : { 22, 23, 24, 25, 26 } )
 			bound[ k ] = floor*sigmaPsi;           // dL_half/dx, and the nodes' slots through s's motion
-		std::vector<std::vector<double>> const served = servedSlots( state );
 		auto largest = []( std::vector<double> const &v )
 		{
 			double m = 0.0;
@@ -741,7 +745,6 @@ namespace
 				m = std::max( m, std::abs( x ) );
 			return m;
 		};
-		double const dPsiDx = largest( served[ 1 ] );
 		// The profiles' knots: every table's, together -- the finest gap any
 		// of them can have, so the largest amplification.
 		std::vector<double> knots = inputs.momentum.x;
@@ -749,10 +752,12 @@ namespace
 			knots.insert( knots.end(), named.second.x.begin(), named.second.x.end() );
 		std::sort( knots.begin(), knots.end() );
 		knots.erase( std::unique( knots.begin(), knots.end() ), knots.end() );
-		bound[ 15 ] = floor*contract::profileSlopeAmplification( knots, largest( served[ 14 ] ),
-		                                                          largest( served[ 15 ] )/dPsiDx );
-		bound[ 18 ] = floor*contract::profileSlopeAmplification( knots, largest( served[ 17 ] ),
-		                                                          largest( served[ 18 ] )/dPsiDx );
+		// The profiles are in x = 1 - psi_N, the knots' coordinate, and the
+		// slots' slopes d/dx of them (Run.cpp's content lines: dPsi/dx = -1).
+		bound[ 15 ] = floor*contract::profileSlopeAmplification( knots, largest( tangent[ 14 ] ),
+		                                                          largest( tangent[ 15 ] ) );
+		bound[ 18 ] = floor*contract::profileSlopeAmplification( knots, largest( tangent[ 17 ] ),
+		                                                          largest( tangent[ 18 ] ) );
 		BOOST_TEST_MESSAGE( "the amplifications: D_psi " << psi << ", D_psi^2 " << psiPsi << ", D_sigma D_psi "
 		                    << sigmaPsi << "; d omega/dx's " << bound[ 15 ]/floor << ", dn-hat/dx's "
 		                    << bound[ 18 ]/floor << "; the value slots' floor " << floor );
@@ -843,7 +848,7 @@ BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
 			std::vector<std::vector<double>> const again
 				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
 			BOOST_TEST_REQUIRE( again.size() == tangent.size() );
-			std::vector<double> const bound = routeBounds( *there, base );
+			std::vector<double> const bound = routeBounds( *there, base, tangent );
 			double worst = 0.0;
 			std::size_t worstSlot = 0;
 			std::ostringstream bySlot;

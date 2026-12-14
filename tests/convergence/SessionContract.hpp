@@ -185,10 +185,13 @@ namespace meq::test::session
 	/**
 	 * A FOR A SLOT READ OFF A CONTENT PROFILE (d omega/dx, dn-hat/dx): a
 	 * Hermite cubic's slope from its knots' values and slopes. On a knot
-	 * interval of width Delta the two values' weights in the slope sum to at
-	 * most 3/Delta (h00' peaks at 1.5/Delta) and the two slopes' to at most
-	 * 2, so noise of each entry's relative size moves the slope by at most
-	 * ( 3 max| f |/Delta_min + 2 max| f' | ) of it, over max| f' |.
+	 * interval of width Delta, at t in [ 0, 1 ] along it, the two values'
+	 * weights in the slope are -+6 t ( 1 - t )/Delta, summing in size to at
+	 * most 3/Delta, and the two slopes' are 3t^2 - 4t + 1 and 3t^2 - 2t,
+	 * summing to at most 1. So noise of each entry's relative size moves
+	 * the slope by at most ( 3 max| f |/Delta_min + max| f' | ) of it, over
+	 * max| f' |. f, f' and the knots in one coordinate; f the profile whose
+	 * noise is bounded, a tangent's own where the slot is a tangent's.
 	 */
 	inline double profileSlopeAmplification( std::vector<double> const &knots, double valueScale,
 	                                          double slopeScale )
@@ -196,7 +199,7 @@ namespace meq::test::session
 		double gap = std::numeric_limits<double>::infinity();
 		for ( std::size_t i = 1; i < knots.size(); ++i )
 			gap = std::min( gap, std::abs( knots[ i ] - knots[ i - 1 ] ) );
-		return 3.0*valueScale/( gap*slopeScale ) + 2.0;
+		return 3.0*valueScale/( gap*slopeScale ) + 1.0;
 	}
 
 	/// C': a jump sums two noisy values and a second difference three; four
