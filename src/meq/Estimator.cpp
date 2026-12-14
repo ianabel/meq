@@ -1,4 +1,5 @@
 #include "Estimator.hpp"
+#include "ConductorField.hpp"
 #include "Sampler.hpp"
 #include "Threading.hpp"
 
@@ -203,6 +204,27 @@ namespace meq
 		return squares[ static_cast<int>( term ) ];
 	}
 
+	void ResidualEstimator::setLabelConstant( double constantIn )
+	{
+		if ( !( constantIn > 0.0 ) )
+			throw std::invalid_argument( "meq::ResidualEstimator::setLabelConstant: the constant must be positive" );
+		if ( constantIn != labelConstant )
+			Reset();
+		labelConstant = constantIn;
+	}
+
+	mfem::Vector const &ResidualEstimator::labelIndicator() const
+	{
+		compute();
+		return label;
+	}
+
+	double ResidualEstimator::labelEstimate() const
+	{
+		compute();
+		return label.Size() > 0 ? label.Max() : 0.0;
+	}
+
 	void ResidualEstimator::compute() const
 	{
 		// psi* is the whole reason this class needs the solver rather than a bag
@@ -242,6 +264,11 @@ namespace meq
 		}
 		errors.SetSize( numElements );
 		errors = 0.0;
+		label.SetSize( numElements );
+		label = 0.0;
+		ConductorField const *conductors = solver->conductorField();
+		// k, psi_h's degree: the label term's 1/k (labelIndicator()).
+		double const labelDegree = solver->potentialSpace().GetMaxElementOrder();
 
 		// Twice the degree of the potential in use, plus room for the fact that
 		// neither 1/R nor F is a polynomial. Whichever potential is selected, the
@@ -330,6 +357,39 @@ namespace meq
 							double const residual = f/radius + fluxGf.GetDivergence( *tr );
 							divergenceTerm += p.weight*tr->Weight()*residual*residual;
 						}
+					/*
+					 * L1 ON THE SAME RULE: the label's jump at each surface
+					 * point, over R and the local field (labelIndicator()).
+					 * B_R = -q_z, B_z = q_R (meq::poloidalField()), plus the
+					 * conductors' field under the split, since the served B is
+					 * the total's.
+					 */
+					double worst = 0.0;
+					for ( auto const &s : cut.surface )
+					{
+						at.Set2( s.x, s.y );
+						tr->SetIntPoint( &at );
+						tr->Transform( at, point );
+						double const radius = point( 0 );
+						double const z = point( 1 );
+						double const jump = cut.levelSet == 1 ? confined->innerEdgeJump( radius, z )
+						                                      : confined->edgeJump( radius, z );
+						fluxGf.GetVectorValue( e, at, fluxValue );
+						double fieldR = -fluxValue( 1 );
+						double fieldZ = fluxValue( 0 );
+						if ( conductors != nullptr )
+						{
+							double conductorR = 0.0;
+							double conductorZ = 0.0;
+							conductors->poloidalField( radius, z, conductorR, conductorZ );
+							fieldR += conductorR;
+							fieldZ += conductorZ;
+						}
+						double const field = std::hypot( fieldR, fieldZ );
+						if ( field > 0.0 && radius > 0.0 )
+							worst = std::max( worst, std::abs( jump )/( radius*field ) );
+					}
+					label( e ) = labelConstant*hK*worst/labelDegree;
 					cutDone = true;
 				}
 			}

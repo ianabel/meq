@@ -627,6 +627,11 @@ namespace
 		///
 		/// A string literal, so it is never owned and never dangles.
 		char const *rung = "newton";
+		/// The label term's largest e_K on this cycle's answer
+		/// (meq::ResidualEstimator::labelEstimate()), and how many elements it
+		/// marked beside eta's.
+		double label = -1.0;
+		int labelMarked = 0;
 	};
 
 	/// The parenthetical the converged line carries when a fallback rung
@@ -1188,6 +1193,9 @@ struct meq::Run::Impl
 		double eta = -1.0;
 		mfem::Vector local;
 		mfem::Vector boundary;
+		/// The label term per element and its largest, kept apart from eta.
+		mfem::Vector label;
+		double labelEstimate = 0.0;
 	};
 	StateEstimate estimateState( meq::GradShafranovSolver &solved );
 	/// Copy @a solved's answer out onto its own mesh, the next cycle's warm
@@ -6448,6 +6456,8 @@ meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovS
 	StateEstimate out;
 	out.local = estimator.GetLocalErrors();
 	out.eta = estimator.GetTotalError();
+	out.label = estimator.labelIndicator();
+	out.labelEstimate = estimator.labelEstimate();
 	if ( exterior )
 	{
 		out.boundary = estimator.localSquares( meq::ResidualEstimator::Term::Transmission );
@@ -8179,6 +8189,7 @@ int meq::Run::Impl::solve()
 		StateEstimate const estimate = estimateState( *solver );
 		mfem::Vector const &local = estimate.local;
 		record.eta = estimate.eta;
+		record.label = estimate.labelEstimate;
 
 		mfem::Array<int> marked;
 		bool const lastCycle = cycle + 1 == maxCycles;
@@ -8237,6 +8248,30 @@ int meq::Run::Impl::solve()
 						marked.Append( boundaryMarked[ i ] );
 					}
 				}
+				marked.Sort();
+			}
+
+			/*
+			 * THE LABEL TERM MARKS ON ITS OWN THRESHOLD, IN THE SERVED SLOTS'
+			 * UNITS, and the sets are unioned (ADAPTIVE-SESSION-PLAN.md
+			 * section 3.2, The composition): every element a label cuts whose
+			 * e_K exceeds rho [accuracy] Target. eta is an energy norm and the
+			 * label slots are pointwise on the label lines, where the O( h )
+			 * gradient error is the whole error, so a Doerfler competition on
+			 * eta passes them by (M-641) and the two are never summed.
+			 */
+			double const labelThreshold = adapt.sessionMargin*config->getAccuracy().target;
+			{
+				std::vector<char> already( static_cast<std::size_t>( local.Size() ), 0 );
+				for ( int i = 0; i < marked.Size(); ++i )
+					already[ static_cast<std::size_t>( marked[ i ] ) ] = 1;
+				for ( int e = 0; e < estimate.label.Size(); ++e )
+					if ( estimate.label( e ) > labelThreshold && !already[ static_cast<std::size_t>( e ) ] )
+					{
+						already[ static_cast<std::size_t>( e ) ] = 1;
+						marked.Append( e );
+						++record.labelMarked;
+					}
 				marked.Sort();
 			}
 
@@ -9514,14 +9549,14 @@ int meq::Run::Impl::solve()
 			std::printf( "\n  the adaptive loop: %s marking at %.2f\n",
 			             adapt.strategy == meq::MarkingStrategy::Doerfler
 			                 ? "Doerfler" : "maximum", adapt.theta );
-			std::printf( "  %6s %8s %8s %8s %6s %12s %5s\n",
-			             "cycle", "elem", "trace", "marked", "wide", "eta", "it" );
+			std::printf( "  %6s %8s %8s %8s %6s %12s %5s %12s %8s\n",
+			             "cycle", "elem", "trace", "marked", "wide", "eta", "it", "label", "by label" );
 			for ( std::size_t c = 0; c < history.size(); ++c )
 			{
 				Cycle const &e = history[ c ];
-				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d%s\n",
+				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d %12.4e %8d%s\n",
 				             c, e.elements, e.traceDofs, e.marked, e.widened,
-				             e.eta, e.iterations,
+				             e.eta, e.iterations, e.label, e.labelMarked,
 				             e.globalised ? ( e.rung[ 0 ] == 'b' ? "  bP->N"
 				                                                 : "  P->N" )
 				                          : "" );
@@ -12735,6 +12770,8 @@ int meq::Run::Impl::write()
 			Cycle const &last = history.back();
 			writer.attribute( "adaptive_cycles", static_cast<int>( history.size() ) );
 			writer.attribute( "adaptive_eta", last.eta );
+			writer.attribute( "adaptive_label_estimate", last.label );
+			writer.attribute( "adaptive_session_margin", adapt.sessionMargin );
 			writer.attribute( "adaptive_target_error", adapt.targetError );
 			writer.attribute( "marking_strategy",
 			                  adapt.strategy == meq::MarkingStrategy::Doerfler

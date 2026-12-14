@@ -31333,3 +31333,53 @@ RSS 3.1 GB.
 Not covered: the fixed-`τ` cases (their misses matched the session `τ`'s to
 seven digits at the merge gate); the runner's mesh; whether MaNTA's Newton
 notices the kink (TODO).
+
+### M-681
+
+**THE LABEL TERM ON A CLOSED FORM. q_h's POINTWISE ERROR ON A LABEL WHERE F
+JUMPS FALLS AS h AT k = 1, 2 AND 3, AND h_K |[F]|/( k R |B| ) TRACKS IT AT
+ONE EFFECTIVITY, 0.116 TO 0.149, OVER k AND h. WHERE F IS CONTINUOUS THE
+TERM IS ZERO.**
+
+**The instrument.** `MirrorBoxCutRule/theLabelJumpIndicatorReadsAClosedForm`
+on `meq::analytic::TwoLabelEdge` (a box support whose source jumps at both
+labels, `j = 0`, the mirror's orientation `σ = −1`), solved cold on the
+exact cut rule. The true error is `max |q_h − q|/|q|` over 720 points on
+each exact label circle (B's own scale: the fixture has no conductors and
+`B = |q|`), the served `B_midplane`'s metric. The estimate is the largest
+`h_K max |[F]|/( k R |B| )` over the cut rule's surface points of the
+elements a label cuts, `[F]` from `edgeJump()` and `innerEdgeJump()`, B from
+`q_h`: the label term with its constant at 1.
+
+| k | n | cut elements | estimate | true | true/estimate |
+|---|---|---|---|---|---|
+| 1 | 16 | 100 | 1.653e-1 | 2.470e-2 | 0.149 |
+| 1 | 32 | 207 | 8.201e-2 | 1.052e-2 | 0.128 |
+| 1 | 64 | 406 | 4.084e-2 | 4.915e-3 | 0.120 |
+| 2 | 16 | 99 | 8.155e-2 | 9.423e-3 | 0.116 |
+| 2 | 32 | 202 | 4.083e-2 | 5.405e-3 | 0.132 |
+| 2 | 64 | 394 | 2.042e-2 | 2.713e-3 | 0.133 |
+| 3 | 16 | 99 | 5.448e-2 | 7.193e-3 | 0.132 |
+| 3 | 32 | 198 | 2.723e-2 | 3.532e-3 | 0.130 |
+| 3 | 64 | 392 | 1.361e-2 | 1.831e-3 | 0.135 |
+
+The true error's rate over the three meshes: 1.16, 0.90 and 0.99 at
+`k = 1, 2, 3`. Without the `1/k` the same ratios read 0.120 to 0.149 at
+`k = 1`, 0.058 to 0.066 at `k = 2` and 0.043 to 0.045 at `k = 3`: the
+error carries Bernstein's `1/k` for the best uniform approximation of a
+kink, and with it one band holds every `k`. At `j = 1` (F continuous at
+both labels) the term reads exactly zero at `k = 1, 2, 3`, `n = 32`.
+
+**What follows.** `ResidualEstimator::defaultLabelConstant` is 0.16, the
+next hundredth past the largest ratio, so the term bounds the closed form's
+error: its effectivity there reads 0.722 to 0.934, asserted in
+`( 0.68, 1 )`. The label error is `O( h )` at every `k`, so at a label a
+`k + 1` run does not check a `k` run, and the error at a node follows that
+node's cut, so it is not a smooth function of `h` on meshes that are not
+nested.
+
+**What this does not cover.** A served slot other than `B` read pointwise
+(`dR/dV`, `B` along a line relative to its largest value), the band's
+reading of the line, the conductors' field, and GF1, where the label lines
+are curved and `[F]` varies along them. The constant on GF1's served slots
+is AS-1's to measure against AS-0's reference.

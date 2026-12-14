@@ -5767,6 +5767,13 @@ BOOST_AUTO_TEST_CASE( adaptivity_keys_are_refused_at_their_own_key )
 	BOOST_TEST( refusedKey( adaptive ).empty() );
 	BOOST_TEST( refusedKey( with( adaptive, "MaxIterations = 3", "MaxIterations = 0" ) ) == "adaptivity.MaxIterations" );
 	BOOST_TEST( refusedKey( with( adaptive, "TargetError = 1.0e-4", "TargetError = 0.0" ) ) == "adaptivity.TargetError" );
+	// SessionMargin, rho: in ( 0, 1 ], its default derived (Config.hpp), read
+	// off it.
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 0.0\n" ) == "adaptivity.SessionMargin" );
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 1.5\n" ) == "adaptivity.SessionMargin" );
+	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 1\n" ).empty() );
+	BOOST_TEST( parse( adaptive ).getAdaptivity().sessionMargin == meq::AdaptivityConfig::defaultSessionMargin );
+	BOOST_TEST( parse( adaptive + "SessionMargin = 0.25\n" ).getAdaptivity().sessionMargin == 0.25 );
 }
 
 /// [conductors]: what is read only of subtracted conductors is refused on

@@ -11,6 +11,8 @@ A) and solves it, so that slots.py can judge one graded run against another.
     reference.py lines --from RUN -o FILE   a run's label lines, as polylines
     reference.py run --case gf1-jump --degree 3 --plasma-size 0.0125 \\
                      --label-lines FILE --label-size 0.001
+    reference.py run --case gf1-jump --degree 3 --plasma-size 0.1 \\
+                     --adapt 8 --target 1e-4     the driver's adaptive loop
 
 THE CASES.  Both are GF1 (tools/geq-benchmark/cases/gf1/meq.toml, three
 species, midplane gauge) with its tables cut to psi_N in [0.08, 0.92] and
@@ -59,7 +61,7 @@ import mb1  # noqa: E402
 
 LAMBDA = 0.25
 DELTA = 0.2
-CASES = ("gf1-jump", "gf1-jump-low")
+CASES = ("gf1-jump", "gf1-jump-low", "jump")
 
 
 def phi(t):
@@ -177,11 +179,12 @@ def lines(args):
           f"the left-out nodes by {worst:.2e} m at worst")
 
 
-def configure(case, degree, plasma_size, here):
-    path, cfg = mb1.base_config("gf1-jump")
+def configure(case, degree, plasma_size, here, adaptivity=None, target=None):
+    path, cfg = mb1.base_config("jump" if case == "jump" else "gf1-jump")
     base = os.path.dirname(path)
     inputs = {"gf1-jump": meqpaths.runs("mirror-band", "inputs", "gf1-jump"),
-              "gf1-jump-low": meqpaths.runs("adaptive-session", "inputs", "gf1-jump-low")}[case]
+              "gf1-jump-low": meqpaths.runs("adaptive-session", "inputs", "gf1-jump-low"),
+              "jump": meqpaths.runs("mirror-band", "inputs", "jump")}[case]
     for table, key in mb1.profile_files(cfg):
         name = os.path.basename(os.path.normpath(os.path.join(base, table[key])))
         target = os.path.join(inputs, name)
@@ -195,6 +198,10 @@ def configure(case, degree, plasma_size, here):
     out.update({"Directory": ".", "Prefix": "run", "FluxSurfaces": True,
                 "MirrorLineCount": mb1.LINES, "MirrorNodeCount": mb1.NODES})
     out.update(mb1.GRID)
+    if adaptivity:
+        cfg["adaptivity"] = adaptivity
+    if target is not None:
+        cfg.setdefault("accuracy", {})["Target"] = target
     config = os.path.join(here, "run.toml")
     with open(config, "w") as f:
         f.write(mb1.to_toml(cfg))
@@ -206,9 +213,18 @@ def run(args):
     if args.label_lines:
         width = args.label_width if args.label_width is not None else args.label_size
         tag += f"-L{args.label_size:g}-w{width:g}-g{args.label_growth:g}"
+    adaptivity = None
+    if args.adapt:
+        adaptivity = {"Enabled": True, "MaxIterations": args.adapt, "Strategy": "doerfler", "Theta": args.theta,
+                      "TargetError": args.target_error}
+        if args.session_margin is not None:
+            adaptivity["SessionMargin"] = args.session_margin
+        tag += f"-a{args.adapt}"
+    if args.target is not None:
+        tag += f"-T{args.target:g}"
     tag += args.suffix
     here = meqpaths.runs("adaptive-session", args.case, tag)
-    config = configure(args.case, args.degree, args.plasma_size, here)
+    config = configure(args.case, args.degree, args.plasma_size, here, adaptivity, args.target)
     meq = os.path.abspath(args.meq)
     env = dict(os.environ, OMP_NUM_THREADS=os.environ.get("OMP_NUM_THREADS", "8"), MKL_NUM_THREADS="1")
     query = subprocess.run([meq, "--mesh-command", config], cwd=here, env=env, capture_output=True, text=True,
@@ -305,6 +321,12 @@ def main():
     one.add_argument("--label-size", type=float, default=None)
     one.add_argument("--label-width", type=float, default=None)
     one.add_argument("--label-growth", type=float, default=0.3)
+    one.add_argument("--adapt", type=int, default=0, help="the driver's adaptive loop, this MaxIterations")
+    one.add_argument("--theta", type=float, default=0.6, help="Doerfler's fraction (default 0.6)")
+    one.add_argument("--target-error", type=float, default=1.0e-9,
+                     help="[adaptivity] TargetError, eta's stop (default 1e-9: the cycles run out first)")
+    one.add_argument("--session-margin", type=float, default=None, help="[adaptivity] SessionMargin")
+    one.add_argument("--target", type=float, default=None, help="[accuracy] Target")
     one.add_argument("--suffix", default="")
     one.add_argument("--memory-cap", type=float, default=8.0,
                      help="stop the solve above this resident set, GB (default 8)")

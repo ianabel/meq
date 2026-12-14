@@ -3552,7 +3552,7 @@ namespace meq
 		{
 			Table adaptivity( document, "adaptivity", sourceName, false );
 			adaptivity.rejectUnknownKeys( { "Enabled", "MaxIterations", "Strategy",
-			                                "Theta", "TargetError" } );
+			                                "Theta", "TargetError", "SessionMargin" } );
 
 			adaptivityOptions.enabled =
 				adaptivity.getBooleanOr( "Enabled", adaptivityOptions.enabled );
@@ -3562,6 +3562,8 @@ namespace meq
 				adaptivity.getFloatOr( "Theta", adaptivityOptions.theta );
 			adaptivityOptions.targetError =
 				adaptivity.getFloatOr( "TargetError", adaptivityOptions.targetError );
+			adaptivityOptions.sessionMargin =
+				adaptivity.getFloatOr( "SessionMargin", adaptivityOptions.sessionMargin );
 
 			std::string const strategy = adaptivity.getStringOr( "Strategy", "doerfler" );
 			if ( strategy == "doerfler" )
@@ -3578,6 +3580,9 @@ namespace meq
 				                 "estimated error the marked elements must carry" );
 			if ( !( adaptivityOptions.targetError > 0.0 ) )
 				adaptivity.fail( "TargetError", "must be positive" );
+			if ( !( adaptivityOptions.sessionMargin > 0.0 ) || adaptivityOptions.sessionMargin > 1.0 )
+				adaptivity.fail( "SessionMargin", "must be in ( 0, 1 ]: the label term marks an element whose "
+				                 "estimate exceeds this share of [accuracy] Target" );
 			// The residual estimator's terms are the isotropic operator's
 			// (meq::ResidualEstimator refuses an anisotropy).
 			if ( adaptivityOptions.enabled && sourceOptions.anisotropy.given )

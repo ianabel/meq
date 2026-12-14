@@ -2149,6 +2149,16 @@ namespace meq
 		// Stop once the estimate falls below this. Absolute, in the estimator's
 		// own norm.
 		double targetError = 1.0e-6;
+		/**
+		 * rho, ADAPTIVE-SESSION-PLAN.md section 2.1: the label term
+		 * (meq::ResidualEstimator::labelIndicator()) marks every element whose
+		 * e_K exceeds rho [accuracy] Target, and an adapt that moves the mesh
+		 * aims at rho Target. In ( 0, 1 ]. The default, 1/2, is about one
+		 * halving of h on the label strip, whose error falls 1.4 to 3.2 times
+		 * a halving (MEASUREMENTS.md M-636).
+		 */
+		double sessionMargin = defaultSessionMargin;
+		static constexpr double defaultSessionMargin = 0.5;
 	};
 
 	/**

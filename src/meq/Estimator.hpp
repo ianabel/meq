@@ -300,6 +300,50 @@ namespace meq
 			mfem::Vector const &localSquares( Term term ) const;
 
 			/**
+			 * THE LABEL TERM, L1 (ADAPTIVE-SESSION-PLAN.md section 3.2): per
+			 * element, where the solver's cut rule certifies the element cut
+			 * by a label and F jumps there,
+			 *
+			 *     e_K = c h_K max_x |[F]( x )| / ( k R( x ) |B( x )| )
+			 *
+			 * over the cut rule's surface points x, [F] the jump across the
+			 * label that cuts the element (NormalisedSource::edgeJump() at
+			 * psi_bnd, innerEdgeJump() at a box's psi_inner) and B the
+			 * poloidal field there, q_h's plus the conductors'. Zero on every
+			 * other element. It is the leading term of q_h's pointwise error
+			 * relative to the local field in an element a label cuts: psi is
+			 * C^1 across the label and grad q jumps by [F/R] across it, which
+			 * no polynomial on the element follows (MEASUREMENTS.md M-636), so
+			 * a served slot on a label line carries it. The 1/k is the best
+			 * uniform approximation's of a kink by degree-k polynomials
+			 * (Bernstein: E_k( |x| ) ~ 0.28/k on [ -1, 1 ]), k psi_h's degree.
+			 * Dimensionless, in the served slots' units, and KEPT APART FROM
+			 * eta: the two are never summed (section 3.2, The composition).
+			 * c is MEASURED, not derived (setLabelConstant()): the largest
+			 * effectivity on MirrorBoxCutRule's closed form,
+			 * theLabelJumpIndicatorReadsAClosedForm, so that e_K bounds the
+			 * true error there and reads in [accuracy] Target's units.
+			 *
+			 * Zero where F is continuous across the labels (j >= 1), and on a
+			 * source that does not admit the cut edge or a run off the cut
+			 * rule, where no element is certified cut.
+			 */
+			mfem::Vector const &labelIndicator() const;
+
+			/// c in labelIndicator(): the label term's constant.
+			/// defaultLabelConstant is the largest true-over-estimated ratio
+			/// h_K |[F]|/( k R |B| ) reads on the closed form at k = 1, 2, 3
+			/// and n = 16 to 64 (0.116 to 0.149, MEASUREMENTS.md M-681),
+			/// raised to the next hundredth past it, so that the term bounds
+			/// the closed form's error off a knife edge.
+			void setLabelConstant( double constantIn );
+			static constexpr double defaultLabelConstant = 0.16;
+
+			/// The largest labelIndicator() over the mesh: L1's estimate of the
+			/// label slots' relative error.
+			double labelEstimate() const;
+
+			/**
 			 * COUPLE eta TO THE EXTERIOR, so that the marking can see the one
 			 * error the five terms structurally cannot.
 			 *
@@ -352,6 +396,8 @@ namespace meq
 			mutable mfem::Vector errors;
 			mutable std::array<mfem::Vector, termCount> squares;
 			mutable std::array<double, termCount> sums;
+			mutable mfem::Vector label;
+			double labelConstant = defaultLabelConstant;
 	};
 
 	/**
