@@ -1165,6 +1165,23 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# AdaptiveTarget: ADAPTIVE-SESSION-PLAN.md AS-2, the adaptive loop stopping on
+# [accuracy] Target on gf1-jump through meq::Run, its served slots judged.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/AdaptiveTarget.cpp")
+	add_executable(AdaptiveTarget "convergence/AdaptiveTarget.cpp")
+	target_include_directories(AdaptiveTarget PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(AdaptiveTarget PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(AdaptiveTarget PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME AdaptiveTarget COMMAND AdaptiveTarget)
+	set_tests_properties(AdaptiveTarget PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
 # MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
 # band as a field-aligned inverse equilibrium through meq::Run::inverseBand(),
 # on meq-run's meshes.
@@ -1555,7 +1572,7 @@ endif()
 # fast until a run says otherwise. A name not registered in this build is
 # skipped.
 set(MEQ_LONG_TESTS
-	AdaptiveLabelLines AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
+	AdaptiveLabelLines AdaptiveTarget AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
 	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
 	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence

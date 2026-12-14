@@ -219,6 +219,18 @@ namespace meq
 		return label;
 	}
 
+	double ResidualEstimator::fieldNorm() const
+	{
+		compute();
+		return std::sqrt( fieldSum );
+	}
+
+	mfem::Vector const &ResidualEstimator::localFieldSquares() const
+	{
+		compute();
+		return fieldSquares;
+	}
+
 	double ResidualEstimator::labelEstimate() const
 	{
 		compute();
@@ -266,6 +278,8 @@ namespace meq
 		errors = 0.0;
 		label.SetSize( numElements );
 		label = 0.0;
+		fieldSquares.SetSize( numElements );
+		fieldSquares = 0.0;
 		ConductorField const *conductors = solver->conductorField();
 		// k, psi_h's degree: the label term's 1/k (labelIndicator()).
 		double const labelDegree = solver->potentialSpace().GetMaxElementOrder();
@@ -310,6 +324,7 @@ namespace meq
 
 			double divergenceTerm = 0.0;
 			double constitutiveTerm = 0.0;
+			double fieldTerm = 0.0;
 
 			/*
 			 * ETA_1 ON THE RESIDUAL'S OWN RULE where the solver's cut rule
@@ -420,6 +435,21 @@ namespace meq
 				// term that differentiates the potential, and the term the paper
 				// says loses an order if the potential is psi_h.
 				fluxGf.GetVectorValue( e, ip, fluxValue );
+				// |B|^2 for fieldNorm(): |q_h|^2 is |B_p|^2, plus the
+				// conductors' field under the split, the total the slots read.
+				{
+					double fieldR = -fluxValue( 1 );
+					double fieldZ = fluxValue( 0 );
+					if ( conductors != nullptr )
+					{
+						double conductorR = 0.0;
+						double conductorZ = 0.0;
+						conductors->poloidalField( radius, z, conductorR, conductorZ );
+						fieldR += conductorR;
+						fieldZ += conductorZ;
+					}
+					fieldTerm += weight*( fieldR*fieldR + fieldZ*fieldZ );
+				}
 				psiGf.GetGradient( *tr, gradient );
 				gradient /= radius;
 				fluxValue -= gradient;
@@ -428,6 +458,7 @@ namespace meq
 
 			squares[ static_cast<int>( Term::Divergence ) ]( e ) = hK*hK*divergenceTerm;
 			squares[ static_cast<int>( Term::Constitutive ) ]( e ) = constitutiveTerm;
+			fieldSquares( e ) = fieldTerm;
 		}
 
 		// ---------------------------------------------------------------------
@@ -740,6 +771,7 @@ namespace meq
 			squares[ static_cast<int>( Term::Transmission ) ] = transmission;
 		}
 
+		fieldSum = fieldSquares.Sum();
 		for ( int t = 0; t < termCount; ++t )
 		{
 			sums[ t ] = squares[ t ].Sum();
@@ -1017,6 +1049,11 @@ namespace meq
 	void AdaptiveDomain::refine( mfem::Array<int> const &marked )
 	{
 		refineBackground( marked, true );
+	}
+
+	mfem::Mesh const &AdaptiveDomain::background() const
+	{
+		return backgroundMesh;
 	}
 
 	void AdaptiveDomain::refineWithoutCompanion( mfem::Array<int> const &marked )

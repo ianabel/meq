@@ -118,8 +118,10 @@ from the current answer, to `ρ Target`. So:
   (`GeneralRefinement` with MFEM's default for simplices), which MFEM
   cannot derefine.
 
-AS-2 measures the rebuild's cycle count, and its one-shot marking (§3.3) is
-what keeps that count small.
+The rebuild takes 5 cycles at 1e-3 and 7 to 9 at 1e-4 and 5e-5 on
+`gf1-jump` (M-685). The one-shot marking (§3.3) saves at most one of them
+and costs more solve time than it saves, so it is not what keeps the count
+small: Dörfler on η sets the interior's count.
 
 ### 2.2 What a remesh hands MaNTA
 
@@ -214,9 +216,16 @@ shares with `τ` rather than repeats.
 - **Marking.** The marked set is Dörfler on η, as the loop ships, together
   with every cut element whose `e_K > ρ Target`: a maximum-type marking in
   `Target`'s units. Two norms are never summed.
-- **The estimate.** `E` is the larger of L1 or L2 on the label lines and L3
-  on the served nodes inside. Or it is L3 everywhere, if AS-1 shows L3
-  tracks the labels.
+- **The estimate.** `E = max( E_P, max_K e_K )`, `E_P` the root mean
+  square of `η_K/‖B‖_K` over the elements wholly inside the plasma and cut
+  by no label, `‖B‖_K` the field's own norm on η₂'s rule, the conductors'
+  field included (`ResidualEstimator::localFieldSquares()`); beside L1's
+  largest. Both are relative errors and are compared, never summed. Dörfler
+  on η marks only while `E_P` is above `ρ Target`. L3 is not built: `E_P`
+  is the interior's share. Measured against the served slots inside on
+  `gf1-jump` k3 it sits above them on every mesh measured; η over the
+  field's norm on the whole mesh, weighted by the coils' field, sat below
+  them (→ **[M-685](MEASUREMENTS.md#m-685)**).
 - **The fallback.** If no candidate passes AS-1's judgement, it is a
   dual-weighted residual for the label slots (`TODO`'s candidate). Its
   adjoint is a transpose back-solve on the held factorisation, one per
@@ -225,14 +234,19 @@ shares with `τ` rather than repeats.
 
 ### 3.3 One-shot marking
 
-The label strip's error falls about as `h` (M-636), and the interior's as
-`h^{k}` in `q`. From `e_K` and that rate, each marked element gets the
-number of bisections that takes it below `ρ Target`, applied in one
-`GeneralRefinement` pass. Then one warm solve, and one check of `E`. It
-replaces most of the Dörfler cycles a rebuild would take. M-641 takes five
-cycles from 1,163 to 2,038 elements, each a warm solve of 3 to 4 Newton
-steps. The rate is a measured parameter with a derived default, not a
-literal.
+The label strip's error falls about as `h` (M-636), and L1's `e_K` is linear
+in `h_K` by its form. An element L1 marks is refined, then every element
+of it that the label still cuts is refined again, before the next solve,
+while `e_K ( h/h_K )^p` exceeds `ρ Target`: which elements the label cuts
+is read off the solved field, the cut rule's level-set polynomial on the
+original element sampled on each new element through MFEM's refinement
+embeddings. Then one warm solve, and one check of `E`. `p` is
+`[adaptivity] LabelRate`, default 1, the term's own form. The depth stays
+within the refinements `MaxIterations` leaves. On the curved path
+(`AdaptiveDomain`) the passes refine the background mesh, an origin
+carried to it by `GetParentElementIDMap()`. Dörfler's set on η takes one
+refinement a cycle: η's elements carry no per-element target in Target's
+units.
 
 ### 3.4 How it is judged
 
@@ -264,18 +278,14 @@ taken under load, are listed with their source, and do not rank anything.
 | 1e-3 | adaptive as shipped, `k = 2` | 2,027 | 9,351 | 8.2 s for the whole run's solves | **measured**, M-647 |
 | 1e-4 | uniform, `k = 2`, `k = 3`, to 37,756 | not reached (dR/dV on the outer label line, 1.6e-4 and 1.5e-4) | to 227,136 | solve 72 to 423 s, band 175 to 399 s | **measured**, M-647 |
 | 1e-4 | adaptive as shipped, `k = 2`, to 3,152 | not reached; its label slots do not follow η | 14,532 | — | **measured**, M-647, M-641 |
-| 1e-4 | adaptive with the label term, `k = 3` | **about 7k to 19k, an estimate**: a label strip of 4k to 8k plus an interior that uniform puts between 3,295 and 10,638 | about 45k to 115k, at 6.0 per element (M-647) | — | AS-2 measures it |
+| 1e-3 | adaptive, stopping on `E`, `k = 3`, one-shot on / off | 2,318 / 2,192 (2.8e-4 / 2.7e-4) | 14,188 / 13,432 | the loop's solves 11.0 / 10.5 s, 5 / 5 cycles | **measured**, M-685 |
+| 1e-4 | adaptive, stopping on `E`, `k = 3`, one-shot on / off | 9,260 / 8,602 (1.9e-5 / 2.7e-5) | 56,068 / 52,144 | the loop's solves 67.8 / 45.8 s, 7 / 8 cycles | **measured**, M-685 |
 
-**The estimate in the last row, a projection from rates that AS-2
-replaces.** A label strip of element size `h_L` along two lines of length
-`L ≈ 3 m` (the case's plasma box spans `z ∈ [−1.5, 1.5]`), with about four
-triangles per `h_L` of line including the bisection's transition, holds
-`N_L ≈ 8 L/h_L` elements. The label slots fall 1.4 to 3.2 times per halving
-(M-636) and read 1.5e-4 to 1.9e-4 at `h` = 12.5 mm (M-647), so 1e-4 wants
-one or two more halvings, `h_L` ≈ 3 to 6 mm: 4k to 8k strip elements. Inside
-the band every slot reads 1.5e-5 or less at 10,638 uniform elements and up
-to 5.7e-4 at 3,295 (M-647); the adaptive interior is not yet measured at
-`k = 3`.
+The adaptive rows meet each target three to five times over in their worst
+slot: at 1e-3 on two thirds of uniform `k = 3`'s elements (2,192 against
+3,295), and at 1e-4 on 8,602 where uniform does not reach it by 37,756. Their
+judge is the loop's own family; an independent one is the 4 mm and 2 mm
+graded rungs (M-685).
 
 **What an adapt costs inside a session.** One estimate, plus the rebuild's
 warm solves, plus one band build. A resolve costs one warm solve plus one
@@ -369,8 +379,9 @@ served slot against AS-0's reference. The 1e-3 run uses fewer elements than
 the 1e-4 run. Both are tested at a margin off its default. `ConfigTests`
 covers the key's refusals and its derivation.
 
-**Acceptance:** §4's last row measured: elements, trace dofs, wall time and
-cycles for the rebuild, one-shot and Dörfler, against M-647's uniform rows.
+**Acceptance:** §4's adaptive rows measured: elements, trace dofs, wall
+time and cycles for the rebuild, one-shot and Dörfler, against M-647's
+uniform rows (M-685).
 
 ### AS-3: `Run::adapt()` in the session
 

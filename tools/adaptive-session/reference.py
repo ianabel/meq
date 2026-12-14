@@ -13,6 +13,8 @@ A) and solves it, so that slots.py can judge one graded run against another.
                      --label-lines FILE --label-size 0.001
     reference.py run --case gf1-jump --degree 3 --plasma-size 0.1 \\
                      --adapt 8 --target 1e-4     the driver's adaptive loop
+    reference.py run ... --adapt 12 --target 1e-4 --served
+                                            stopping on the served-slot estimate
 
 THE CASES.  MB-1's four (tools/mirror-band/mb1.py): `jump` and `control`
 are the shipped rotating mirror with and without its tables cut, `gf1` and
@@ -222,18 +224,29 @@ def run(args):
         tag += f"-L{args.label_size:g}-w{width:g}-g{args.label_growth:g}"
     adaptivity = None
     if args.adapt:
-        adaptivity = {"Enabled": True, "MaxIterations": args.adapt, "Strategy": "doerfler", "Theta": args.theta,
-                      "TargetError": args.target_error}
+        adaptivity = {"Enabled": True, "MaxIterations": args.adapt, "Strategy": "doerfler", "Theta": args.theta}
+        if not args.served:
+            adaptivity["TargetError"] = args.target_error
         if args.session_margin is not None:
             adaptivity["SessionMargin"] = args.session_margin
+        if args.label_rate is not None:
+            adaptivity["LabelRate"] = args.label_rate
         tag += f"-a{args.adapt}"
     if args.target is not None:
         tag += f"-T{args.target:g}"
+    if args.served:
+        tag += "-served" + ("" if args.one_shot else "-noshot")
+        if args.label_rate is not None:
+            tag += f"-p{args.label_rate:g}"
+        if args.session_margin is not None:
+            tag += f"-m{args.session_margin:g}"
     tag += args.suffix
     here = meqpaths.runs("adaptive-session", args.case, tag)
     config = configure(args.case, args.degree, args.plasma_size, here, adaptivity, args.target)
     meq = os.path.abspath(args.meq)
     env = dict(os.environ, OMP_NUM_THREADS=os.environ.get("OMP_NUM_THREADS", "8"), MKL_NUM_THREADS="1")
+    if not args.one_shot:
+        env["MEQ_PROBE_ONE_SHOT"] = "0"
     query = subprocess.run([meq, "--mesh-command", config], cwd=here, env=env, capture_output=True, text=True,
                            check=True)
     words = shlex.split(query.stdout.strip())
@@ -333,6 +346,11 @@ def main():
     one.add_argument("--target-error", type=float, default=1.0e-9,
                      help="[adaptivity] TargetError, eta's stop (default 1e-9: the cycles run out first)")
     one.add_argument("--session-margin", type=float, default=None, help="[adaptivity] SessionMargin")
+    one.add_argument("--served", action="store_true",
+                     help="no TargetError: the loop stops on the served-slot estimate against --target (AS-2)")
+    one.add_argument("--no-one-shot", dest="one_shot", action="store_false",
+                     help="the one-shot marking off (MEQ_PROBE_ONE_SHOT=0), to measure it")
+    one.add_argument("--label-rate", type=float, default=None, help="[adaptivity] LabelRate")
     one.add_argument("--target", type=float, default=None, help="[accuracy] Target")
     one.add_argument("--suffix", default="")
     one.add_argument("--memory-cap", type=float, default=8.0,
@@ -341,6 +359,8 @@ def main():
     args = parser.parse_args()
     if args.command == "run" and args.label_lines and args.label_size is None:
         parser.error("--label-lines needs --label-size")
+    if args.command == "run" and args.served and (args.target is None or not args.adapt):
+        parser.error("--served needs --target and --adapt")
     return {"tables": tables, "lines": lines, "run": run}[args.command](args)
 
 

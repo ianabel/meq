@@ -411,8 +411,23 @@ true over estimated 0.08 to 1.12 at the midplane label points past the
 opening mesh, where the error away from the labels can lead
 (→ **[M-684](MEASUREMENTS.md#m-684)**, `AdaptiveLabelLines`). The cycle table prints the term and what it added
 (`label`, `by label`); the `.nc` carries `adaptive_label_estimate` and the
-last cycle's `element_label_estimate`. The loop still stops on η's
-`TargetError` or `MaxIterations`, not on the term (AS-2). **Every adapted
+last cycle's `element_label_estimate`.
+
+**WITH `[accuracy] Target` AND NO `TargetError`, THE LOOP STOPS ON THE
+SERVED SLOTS' ESTIMATE IN TARGET'S UNITS** (`Run::Impl::servedStop()`,
+ADAPTIVE-SESSION-PLAN.md AS-2): `E = max( E_P, max_K e_K ) ≤ SessionMargin
+× Target`, `E_P` the root mean square of `η_K/‖B‖_K` over the elements
+wholly inside the plasma and cut by no label (`StateEstimate::interior`),
+and Dörfler on η marks only while `E_P` is above the aim. `E_P` sits
+above the served slots inside on every gf1-jump mesh measured, where η over
+the field's norm on the whole mesh, the coils' field in it, sat up to six
+times below them (→ **[M-685](MEASUREMENTS.md#m-685)**). The label term
+marks in one shot (`refineAlongLabels()`): further passes before the next
+solve over every element the label still cuts, read off the solved field's
+cut-rule polynomial through the refinement embeddings, on the fitted mesh
+or the `AdaptiveDomain`'s background, while `e_K (h/h_K)^LabelRate` is
+above the aim. With `TargetError` given the loop stops on `η ≤ TargetError`.
+**Every adapted
 mirror mesh so far stops the band at its node cap**, with or without the
 label term marking, a label line's `dV′/dψ` still moving 5e-3 to 1.6e-2
 (M-683): open, with the band.

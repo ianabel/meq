@@ -55,6 +55,7 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <chrono>
 #include <ctime>
@@ -604,6 +605,234 @@ namespace
 			meq::markMaximum( local, theta, marked );
 	}
 
+	/*
+	 * THE ONE-SHOT MARKING, ADAPTIVE-SESSION-PLAN.md section 3.3. The label
+	 * term is e_K = c h_K max |[F]|/( k R |B| ) on an element a label cuts,
+	 * so the elements a refinement makes of a cut element that the label
+	 * still cuts carry e_K ( h/h_K )^p, p = [adaptivity] LabelRate (1, the
+	 * term's own form). Those are refined again, before any solve, while
+	 * that prediction exceeds the threshold. Which of them the label cuts is
+	 * read off the solved answer: the element's level-set field (the cut
+	 * rule's, the total flux) is a polynomial on the original element, and
+	 * each new element is mapped into the original's reference coordinates
+	 * through MFEM's refinement embeddings and sampled there for a sign
+	 * change about the label's level. One solve then follows where Doerfler
+	 * would take one per halving.
+	 */
+	/// One element the label term marked, as the one-shot marking reads it
+	/// after the solver has gone.
+	struct LabelOrigin
+	{
+		int element = -1;
+		/// e_K and h_K.
+		double estimate = 0.0;
+		double diameter = 0.0;
+		/// The label's level in the field below: the field at the cut rule's
+		/// surface points, averaged.
+		double level = 0.0;
+		/// The cut rule's field on the element (GradShafranovSolver::
+		/// cutRuleField()), in the potential's basis.
+		std::vector<mfem::real_t> field;
+	};
+
+	/// The elements whose label term exceeds @a threshold by more than one
+	/// refinement's worth at @a rate, with what the one-shot marking needs of
+	/// each. Threaded over the candidates, compacted in element order.
+	std::vector<LabelOrigin> labelOrigins( meq::GradShafranovSolver &solver, mfem::Mesh &mesh,
+	                                       mfem::Vector const &label, double threshold, double rate )
+	{
+		std::vector<int> candidates;
+		for ( int e = 0; e < label.Size(); ++e )
+			if ( label( e ) > threshold*std::pow( 2.0, rate ) )
+				candidates.push_back( e );
+		std::vector<LabelOrigin> found( candidates.size() );
+		std::vector<char> valid( candidates.size(), 0 );
+		MEQ_OMP( parallel for schedule( dynamic, 8 ) if ( meq::hostLoopsAreSafe() ) )
+		for ( std::size_t i = 0; i < candidates.size(); ++i )
+		{
+			int const e = candidates[ i ];
+			mfem::Array<int> dofs;
+			mfem::DofTransformation dofTransformation;
+			solver.potentialSpace().GetElementVDofs( e, dofs, dofTransformation );
+			mfem::GridFunction const &solved = solver.potential();
+			mfem::Vector elfun( dofs.Size() );
+			for ( int j = 0; j < dofs.Size(); ++j )
+				elfun( j ) = solved( dofs[ j ] );
+			meq::CutQuadrature< mfem::real_t > cut;
+			if ( !solver.cutRuleAt( e, elfun, cut ) || cut.surface.empty() )
+				continue;
+			mfem::Vector const field = solver.cutRuleField( e, elfun );
+			mfem::FiniteElement const &element = *solver.potentialSpace().GetFE( e );
+			mfem::Vector shape( element.GetDof() );
+			mfem::IntegrationPoint at;
+			double level = 0.0;
+			for ( auto const &s : cut.surface )
+			{
+				at.Set2( s.x, s.y );
+				element.CalcShape( at, shape );
+				level += shape*field;
+			}
+			LabelOrigin &origin = found[ i ];
+			origin.element = e;
+			origin.estimate = label( e );
+			origin.diameter = meq::elementDiameter( mesh, e );
+			origin.level = level/static_cast<double>( cut.surface.size() );
+			origin.field.assign( field.GetData(), field.GetData() + field.Size() );
+			valid[ i ] = 1;
+		}
+		std::vector<LabelOrigin> origins;
+		for ( std::size_t i = 0; i < found.size(); ++i )
+			if ( valid[ i ] )
+				origins.push_back( std::move( found[ i ] ) );
+		return origins;
+	}
+
+	/// How the one-shot marking reaches the meshes: the mesh refinement
+	/// refines (the solve's own on the fitted path, AdaptiveDomain's
+	/// background on the curved), the mesh solved on, the refinement mesh's
+	/// element under a solve element, and the refinement itself, of solve
+	/// elements.
+	struct RefinementPath
+	{
+		std::function<mfem::Mesh const &()> refinementMesh;
+		std::function<mfem::Mesh &()> solveMesh;
+		std::function<int( int )> refinementElement;
+		std::function<void( mfem::Array<int> const & )> refine;
+	};
+
+	/// The one-shot marking's further passes, the mesh just refined once from
+	/// the one @a origins were read on (their elements in the refinement
+	/// mesh's numbering): at most @a passes more, each refining every element
+	/// a label cuts whose predicted term exceeds @a threshold. @a element is
+	/// the potential's element on a triangle, from a collection that
+	/// outlives the solver. Returns the passes taken and adds the elements
+	/// they refined to @a refined. Conforming triangles only: anything else
+	/// takes no pass.
+	int refineAlongLabels( RefinementPath const &path, std::vector<LabelOrigin> const &origins,
+	                       mfem::FiniteElement const &element, double threshold, double rate,
+	                       int passes, int &refined )
+	{
+		if ( origins.empty() || passes <= 0 )
+			return 0;
+		{
+			mfem::Mesh const &mesh = path.refinementMesh();
+			if ( mesh.Nonconforming() || mesh.Dimension() != 2 )
+				return 0;
+			for ( int e = 0; e < mesh.GetNE(); ++e )
+				if ( mesh.GetElementGeometry( e ) != mfem::Geometry::TRIANGLE )
+					return 0;
+		}
+
+		/// Per element of the refinement mesh before its last refinement: its
+		/// origin (an index into origins, or -1) and its vertices in the
+		/// origin's reference coordinates. Before the first pass that mesh is
+		/// the one the origins were read on, whose elements are the origins.
+		std::vector<int> originOf;
+		std::vector< std::array<double, 6> > vertices;
+		{
+			int largest = 0;
+			for ( LabelOrigin const &o : origins )
+				largest = std::max( largest, o.element + 1 );
+			originOf.assign( static_cast<std::size_t>( largest ), -1 );
+			vertices.assign( static_cast<std::size_t>( largest ), { 0.0, 0.0, 1.0, 0.0, 0.0, 1.0 } );
+			for ( std::size_t o = 0; o < origins.size(); ++o )
+				originOf[ static_cast<std::size_t>( origins[ o ].element ) ] = static_cast<int>( o );
+		}
+
+		// The lattice each new element is sampled on: degree k + 1 in its own
+		// reference coordinates, a degree past the field's.
+		int const lattice = element.GetOrder() + 1;
+		bool const threaded = meq::hostLoopsAreSafe();
+		int taken = 0;
+		for ( int pass = 0; pass < passes; ++pass )
+		{
+			// Each element of the refinement mesh traced to its origin.
+			mfem::Mesh const &fine = path.refinementMesh();
+			mfem::CoarseFineTransformations const &transforms = fine.GetRefinementTransforms();
+			int const count = fine.GetNE();
+			std::vector<int> nextOrigin( static_cast<std::size_t>( count ), -1 );
+			std::vector< std::array<double, 6> > nextVertices( static_cast<std::size_t>( count ) );
+			mfem::DenseMatrixStack const &matrices = transforms.point_matrices[ mfem::Geometry::TRIANGLE ];
+			MEQ_OMP( parallel for schedule( dynamic, 256 ) if ( threaded ) )
+			for ( int e = 0; e < count; ++e )
+			{
+				mfem::Embedding const &embedding = transforms.embeddings[ e ];
+				int const parent = embedding.parent;
+				if ( parent < 0 || static_cast<std::size_t>( parent ) >= originOf.size() )
+					continue;
+				int const o = originOf[ static_cast<std::size_t>( parent ) ];
+				if ( o < 0 )
+					continue;
+				std::array<double, 6> const &p = vertices[ static_cast<std::size_t>( parent ) ];
+				// The overload with a buffer of its own: the other returns one
+				// view the stack shares, which threads would race on.
+				mfem::DenseMatrix childBuffer;
+				mfem::DenseMatrix const &child = matrices( embedding.matrix, childBuffer );
+				std::array<double, 6> &v = nextVertices[ static_cast<std::size_t>( e ) ];
+				for ( int j = 0; j < 3; ++j )
+				{
+					double const xi = child( 0, j );
+					double const eta = child( 1, j );
+					v[ 2*j ] = p[ 0 ] + ( p[ 2 ] - p[ 0 ] )*xi + ( p[ 4 ] - p[ 0 ] )*eta;
+					v[ 2*j + 1 ] = p[ 1 ] + ( p[ 3 ] - p[ 1 ] )*xi + ( p[ 5 ] - p[ 1 ] )*eta;
+				}
+				nextOrigin[ static_cast<std::size_t>( e ) ] = o;
+			}
+
+			// Each solve element the label still cuts, above the threshold.
+			mfem::Mesh &solve = path.solveMesh();
+			int const solveCount = solve.GetNE();
+			std::vector<char> mark( static_cast<std::size_t>( solveCount ), 0 );
+			MEQ_OMP( parallel for schedule( dynamic, 256 ) if ( threaded ) )
+			for ( int e = 0; e < solveCount; ++e )
+			{
+				int const r = path.refinementElement( e );
+				if ( r < 0 || r >= count )
+					continue;
+				int const o = nextOrigin[ static_cast<std::size_t>( r ) ];
+				if ( o < 0 )
+					continue;
+				LabelOrigin const &origin = origins[ static_cast<std::size_t>( o ) ];
+				double const predicted = origin.estimate
+				                         *std::pow( meq::elementDiameter( solve, e )/origin.diameter, rate );
+				if ( !( predicted > threshold ) )
+					continue;
+				std::array<double, 6> const &v = nextVertices[ static_cast<std::size_t>( r ) ];
+				mfem::Vector shape( element.GetDof() );
+				mfem::Vector const field( const_cast<mfem::real_t *>( origin.field.data() ),
+				                          static_cast<int>( origin.field.size() ) );
+				mfem::IntegrationPoint at;
+				bool below = false;
+				bool above = false;
+				for ( int a = 0; a <= lattice && !( below && above ); ++a )
+					for ( int b = 0; a + b <= lattice; ++b )
+					{
+						double const s = static_cast<double>( a )/lattice;
+						double const t = static_cast<double>( b )/lattice;
+						at.Set2( v[ 0 ] + ( v[ 2 ] - v[ 0 ] )*s + ( v[ 4 ] - v[ 0 ] )*t,
+						         v[ 1 ] + ( v[ 3 ] - v[ 1 ] )*s + ( v[ 5 ] - v[ 1 ] )*t );
+						element.CalcShape( at, shape );
+						double const side = shape*field - origin.level;
+						below = below || side <= 0.0;
+						above = above || side >= 0.0;
+					}
+				mark[ static_cast<std::size_t>( e ) ] = below && above;
+			}
+			mfem::Array<int> marked;
+			for ( int e = 0; e < solveCount; ++e )
+				if ( mark[ static_cast<std::size_t>( e ) ] )
+					marked.Append( e );
+			if ( marked.Size() == 0 )
+				break;
+			path.refine( marked );
+			refined += marked.Size();
+			++taken;
+			originOf.swap( nextOrigin );
+			vertices.swap( nextVertices );
+		}
+		return taken;
+	}
+
 	/// One turn of the loop, kept for the report at the end.
 	struct Cycle
 	{
@@ -632,6 +861,14 @@ namespace
 		/// marked beside eta's.
 		double label = -1.0;
 		int labelMarked = 0;
+		/// The interior's share of the served-slot estimate, in [accuracy]
+		/// Target's units (StateEstimate::interior).
+		double interiorEstimate = -1.0;
+		/// The one-shot marking's further refinement passes before the next
+		/// solve, and the elements they refined (ADAPTIVE-SESSION-PLAN.md
+		/// section 3.3).
+		int oneShotPasses = 0;
+		int oneShotRefined = 0;
 	};
 
 	/// The parenthetical the converged line carries when a fallback rung
@@ -1196,6 +1433,22 @@ struct meq::Run::Impl
 		/// The label term per element and its largest, kept apart from eta.
 		mfem::Vector label;
 		double labelEstimate = 0.0;
+		/// meq::ResidualEstimator::fieldNorm(): eta's scale.
+		double fieldNorm = 0.0;
+		/**
+		 * THE INTERIOR'S SHARE OF THE SERVED-SLOT ESTIMATE, in [accuracy]
+		 * Target's units (ADAPTIVE-SESSION-PLAN.md section 3.2): the root
+		 * mean square, over the elements wholly inside the plasma and cut by
+		 * no label, of eta_K over the field's own norm on K. Each ratio is
+		 * a local relative error, as the served slots are each read on their
+		 * own scale; the label lines' elements are the label term's. Where
+		 * no element is wholly inside the plasma, eta over the field's norm
+		 * on the mesh. Measured against the served slots inside on gf1-jump
+		 * (MEASUREMENTS.md M-685), where eta over the field's norm on the
+		 * whole mesh, weighted by the coils' strong field, read the interior
+		 * 2 to 6 times low.
+		 */
+		double interior = 0.0;
 	};
 	StateEstimate estimateState( meq::GradShafranovSolver &solved );
 	/// Copy @a solved's answer out onto its own mesh, the next cycle's warm
@@ -1208,6 +1461,25 @@ struct meq::Run::Impl
 	std::unique_ptr<meq::AdaptiveDomain> openingDomain() const;
 	/// Why this run cannot adapt, as a message, or empty.
 	std::string adaptRefusal() const;
+	/// Whether the adaptive loop stops on the served-slot estimate against
+	/// [accuracy] Target: the file gives Target and no [adaptivity]
+	/// TargetError (ADAPTIVE-SESSION-PLAN.md section 1).
+	bool servedStop() const
+	{
+		return config->getAccuracy().targetGiven && !adapt.targetErrorGiven;
+	}
+	/// What the adaptive loop stops at: rho [accuracy] Target for the
+	/// served-slot estimate (servedStop()), TargetError for eta otherwise.
+	double stopAim() const
+	{
+		return servedStop() ? adapt.sessionMargin*config->getAccuracy().target : adapt.targetError;
+	}
+	/// The estimate stopAim() is read against: max( the interior's share,
+	/// the label term ), or eta.
+	double stopEstimate( double eta, double interiorEstimate, double label ) const
+	{
+		return servedStop() ? std::max( interiorEstimate, label ) : eta;
+	}
 	/// Run::adapt()'s body, past its refusals.
 	meq::Run::AdaptReport adaptSession();
 	/// While a resolve solves: the state its first solver starts at, psi_h
@@ -2524,11 +2796,16 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 	 * the rest: the loop ran out of cycles, or marked nothing, above it.
 	 */
 	if ( adapting && ( history.empty() || !( history.back().eta >= 0.0 )
-	                   || history.back().eta > adapt.targetError ) )
+	                   || stopEstimate( history.back().eta, history.back().interiorEstimate, history.back().label )
+	                          > stopAim() ) )
 	{
 		char line[ 160 ];
-		std::snprintf( line, sizeof line, "eta = %.4e after %zu cycles, above TargetError = %.4e",
-		               history.empty() ? -1.0 : history.back().eta, history.size(), adapt.targetError );
+		std::snprintf( line, sizeof line, "%s = %.4e after %zu cycles, above %s = %.4e",
+		               servedStop() ? "E" : "eta",
+		               history.empty() ? -1.0
+		                               : stopEstimate( history.back().eta, history.back().interiorEstimate,
+		                                               history.back().label ),
+		               history.size(), servedStop() ? "SessionMargin x Target" : "TargetError", stopAim() );
 		adaptFailure = line;
 		return SolveFailed;
 	}
@@ -6464,6 +6741,30 @@ meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovS
 	out.eta = estimator.GetTotalError();
 	out.label = estimator.labelIndicator();
 	out.labelEstimate = estimator.labelEstimate();
+	out.fieldNorm = estimator.fieldNorm();
+	{
+		mfem::Vector const &field = estimator.localFieldSquares();
+		std::vector<double> const fraction =
+			solved.elementMaterials( meq::buildMaterialTable( config->getCoils() ) ).plasmaFraction;
+		// Each element's ratio on its own (threaded), then summed in element
+		// order, so the bits do not change with the thread count.
+		int const elements = out.local.Size();
+		std::vector<double> ratio( static_cast<std::size_t>( elements ), -1.0 );
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elements; ++e )
+			if ( fraction[ static_cast<std::size_t>( e ) ] >= 1.0 && out.label( e ) == 0.0 && field( e ) > 0.0 )
+				ratio[ static_cast<std::size_t>( e ) ] = out.local( e )*out.local( e )/field( e );
+		double sum = 0.0;
+		long count = 0;
+		for ( double const r : ratio )
+			if ( r >= 0.0 )
+			{
+				sum += r;
+				++count;
+			}
+		out.interior = count > 0 ? std::sqrt( sum/static_cast<double>( count ) )
+		             : out.fieldNorm > 0.0 ? out.eta/out.fieldNorm : std::numeric_limits<double>::infinity();
+	}
 	if ( exterior )
 	{
 		out.boundary = estimator.localSquares( meq::ResidualEstimator::Term::Transmission );
@@ -8199,11 +8500,36 @@ int meq::Run::Impl::solve()
 		record.label = estimate.labelEstimate;
 		labelIndicator.assign( estimate.label.GetData(), estimate.label.GetData() + estimate.label.Size() );
 
+		/*
+		 * THE STOP. With [accuracy] Target and no TargetError, on the
+		 * served-slot estimate in Target's units (ADAPTIVE-SESSION-PLAN.md
+		 * AS-2): E = max( the interior's share, the label term ), eta's
+		 * local relative error over the plasma (StateEstimate::interior) and
+		 * the label lines' pointwise one, each a relative error and never
+		 * summed. The loop
+		 * aims at rho Target, as an adapt does (section 2.1). With
+		 * TargetError, on eta in its own norm as the driver has always
+		 * stopped.
+		 */
+		bool const servesTarget = servedStop();
+		double const aim = adapt.sessionMargin*config->getAccuracy().target;
+		record.interiorEstimate = estimate.interior;
+		double const stopping = stopEstimate( record.eta, record.interiorEstimate, record.label );
 		mfem::Array<int> marked;
 		bool const lastCycle = cycle + 1 == maxCycles;
-		bool const reachedTarget = record.eta <= adapt.targetError;
+		bool const reachedTarget = stopping <= stopAim();
+		/// The label term's threshold, the one-shot marking's too (below).
+		double labelThreshold = aim;
+		// PROBE: MEQ_PROBE_LABEL_THRESHOLD, the label term's threshold given
+		// apart from [accuracy] Target, which also sets the cut rule's
+		// orders and the band's tolerances: to measure the marking alone.
+		if ( char const *probe = std::getenv( "MEQ_PROBE_LABEL_THRESHOLD" ) )
+			labelThreshold = std::strtod( probe, nullptr );
 
-		if ( !lastCycle && !reachedTarget )
+		// Against Target, eta marks only while it is above the aim itself:
+		// a mesh whose interior already meets it is refined by the label
+		// term alone.
+		if ( !lastCycle && !reachedTarget && ( !servesTarget || record.interiorEstimate > aim ) )
 		{
 			markElements( adapt.strategy, adapt.theta, local, marked );
 
@@ -8258,7 +8584,14 @@ int meq::Run::Impl::solve()
 				}
 				marked.Sort();
 			}
+		}
 
+		/// The one-shot marking's origins and the collection it samples them
+		/// in, which outlives this cycle's solver.
+		std::vector<LabelOrigin> origins;
+		std::unique_ptr<mfem::FiniteElementCollection> originCollection;
+		if ( !lastCycle && !reachedTarget )
+		{
 			/*
 			 * THE LABEL TERM MARKS ON ITS OWN THRESHOLD, IN THE SERVED SLOTS'
 			 * UNITS, and the sets are unioned (ADAPTIVE-SESSION-PLAN.md
@@ -8268,12 +8601,6 @@ int meq::Run::Impl::solve()
 			 * gradient error is the whole error, so a Doerfler competition on
 			 * eta passes them by (M-641) and the two are never summed.
 			 */
-			double labelThreshold = adapt.sessionMargin*config->getAccuracy().target;
-			// PROBE: MEQ_PROBE_LABEL_THRESHOLD, the label term's threshold given
-			// apart from [accuracy] Target, which also sets the cut rule's
-			// orders and the band's tolerances: to measure the marking alone.
-			if ( char const *probe = std::getenv( "MEQ_PROBE_LABEL_THRESHOLD" ) )
-				labelThreshold = std::strtod( probe, nullptr );
 			{
 				std::vector<char> already( static_cast<std::size_t>( local.Size() ), 0 );
 				for ( int i = 0; i < marked.Size(); ++i )
@@ -8286,6 +8613,54 @@ int meq::Run::Impl::solve()
 						++record.labelMarked;
 					}
 				marked.Sort();
+			}
+
+			/*
+			 * AND AGAINST TARGET, IN ONE SHOT (section 3.3): an element the
+			 * term marks more than one refinement's worth above its threshold
+			 * is refined along the label until the prediction meets it, before
+			 * the next solve (refineAlongLabels()), within the refinements the
+			 * loop has left. On the curved path the refinement is the
+			 * background's (AdaptiveDomain), and an origin is traced through
+			 * it from the background element under it, whose vertices are
+			 * the computational element's in the same order (SubMesh keeps
+			 * them; an origin where they are not is left out). PROBE:
+			 * MEQ_PROBE_ONE_SHOT=0 turns it off, to measure it.
+			 */
+			char const *oneShotProbe = std::getenv( "MEQ_PROBE_ONE_SHOT" );
+			bool const oneShot = servesTarget
+			                     && !( oneShotProbe != nullptr && std::strcmp( oneShotProbe, "0" ) == 0 );
+			if ( oneShot && estimate.labelEstimate > labelThreshold )
+			{
+				origins = labelOrigins( *solver, *solveMesh, estimate.label, labelThreshold, adapt.labelRate );
+				if ( domain )
+				{
+					mfem::Mesh const &background = domain->background();
+					mfem::Array<int> const &parent = domain->computational().GetParentElementIDMap();
+					std::vector<LabelOrigin> traced;
+					for ( LabelOrigin &o : origins )
+					{
+						int const b = parent[ o.element ];
+						mfem::Array<int> mine, theirs;
+						solveMesh->GetElementVertices( o.element, mine );
+						background.GetElementVertices( b, theirs );
+						bool same = mine.Size() == theirs.Size();
+						for ( int j = 0; same && j < mine.Size(); ++j )
+						{
+							double const *x = solveMesh->GetVertex( mine[ j ] );
+							double const *y = background.GetVertex( theirs[ j ] );
+							same = x[ 0 ] == y[ 0 ] && x[ 1 ] == y[ 1 ];
+						}
+						if ( !same )
+							continue;
+						o.element = b;
+						traced.push_back( std::move( o ) );
+					}
+					origins.swap( traced );
+				}
+				if ( !origins.empty() )
+					originCollection.reset( mfem::FiniteElementCollection::New(
+						solver->potentialSpace().FEColl()->Name() ) );
 			}
 
 			record.marked = marked.Size();
@@ -8317,17 +8692,28 @@ int meq::Run::Impl::solve()
 
 		if ( reachedTarget )
 		{
-			std::printf( "MEQ: eta = %.4e is at or below TargetError = %.4e "
-			             "after %d cycle%s\n", record.eta, adapt.targetError,
-			             cycle + 1, cycle == 0 ? "" : "s" );
+			if ( servesTarget )
+				std::printf( "MEQ: E = max( the interior = %.4e, the label term = %.4e ) is at or below "
+				             "SessionMargin x Target = %.4e after %d cycle%s\n", record.interiorEstimate,
+				             record.label, stopAim(), cycle + 1, cycle == 0 ? "" : "s" );
+			else
+				std::printf( "MEQ: eta = %.4e is at or below TargetError = %.4e "
+				             "after %d cycle%s\n", record.eta, adapt.targetError,
+				             cycle + 1, cycle == 0 ? "" : "s" );
 			break;
 		}
 		if ( lastCycle )
 		{
-			std::printf( "MEQ: reached MaxIterations = %d with eta = %.4e, above "
-			             "TargetError = %.4e. The answer is the finest one "
-			             "computed, not a converged one.\n",
-			             maxCycles, record.eta, adapt.targetError );
+			if ( servesTarget )
+				std::printf( "MEQ: reached MaxIterations = %d with E = max( the interior = %.4e, the label "
+				             "term = %.4e ) above SessionMargin x Target = %.4e. The answer is the "
+				             "finest one computed, not a converged one.\n",
+				             maxCycles, record.interiorEstimate, record.label, stopAim() );
+			else
+				std::printf( "MEQ: reached MaxIterations = %d with eta = %.4e, above "
+				             "TargetError = %.4e. The answer is the finest one "
+				             "computed, not a converged one.\n",
+				             maxCycles, record.eta, adapt.targetError );
 			break;
 		}
 		if ( marked.Size() == 0 )
@@ -8356,14 +8742,32 @@ int meq::Run::Impl::solve()
 
 		try
 		{
+			RefinementPath route;
 			if ( domain )
 			{
 				domain->refine( marked );
+				meq::AdaptiveDomain *held = domain.get();
+				route.refinementMesh = [ held ]() -> mfem::Mesh const & { return held->background(); };
+				route.solveMesh = [ held ]() -> mfem::Mesh & { return held->computational(); };
+				route.refinementElement = [ held ]( int e ) { return held->computational().GetParentElementIDMap()[ e ]; };
+				route.refine = [ held ]( mfem::Array<int> const &list ) { held->refine( list ); };
 			}
 			else
 			{
 				// Conforming refinement, so it propagates beyond the marked set.
 				solveMesh->GeneralRefinement( marked );
+				mfem::Mesh *held = solveMesh;
+				route.refinementMesh = [ held ]() -> mfem::Mesh const & { return *held; };
+				route.solveMesh = [ held ]() -> mfem::Mesh & { return *held; };
+				route.refinementElement = []( int e ) { return e; };
+				route.refine = [ held ]( mfem::Array<int> const &list ) { held->GeneralRefinement( list ); };
+			}
+			if ( originCollection )
+			{
+				Cycle &last = history.back();
+				last.oneShotPasses = refineAlongLabels(
+					route, origins, *originCollection->FiniteElementForGeometry( mfem::Geometry::TRIANGLE ),
+					labelThreshold, adapt.labelRate, maxCycles - 2 - cycle, last.oneShotRefined );
 			}
 		}
 		catch ( std::exception const &error )
@@ -9562,14 +9966,15 @@ int meq::Run::Impl::solve()
 			std::printf( "\n  the adaptive loop: %s marking at %.2f\n",
 			             adapt.strategy == meq::MarkingStrategy::Doerfler
 			                 ? "Doerfler" : "maximum", adapt.theta );
-			std::printf( "  %6s %8s %8s %8s %6s %12s %5s %12s %8s\n",
-			             "cycle", "elem", "trace", "marked", "wide", "eta", "it", "label", "by label" );
+			std::printf( "  %6s %8s %8s %8s %6s %12s %5s %12s %8s %12s %8s\n",
+			             "cycle", "elem", "trace", "marked", "wide", "eta", "it", "label", "by label",
+			             "interior", "one-shot" );
 			for ( std::size_t c = 0; c < history.size(); ++c )
 			{
 				Cycle const &e = history[ c ];
-				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d %12.4e %8d%s\n",
+				std::printf( "  %6zu %8d %8d %8d %6d %12.4e %5d %12.4e %8d %12.4e %8d%s\n",
 				             c, e.elements, e.traceDofs, e.marked, e.widened,
-				             e.eta, e.iterations, e.label, e.labelMarked,
+				             e.eta, e.iterations, e.label, e.labelMarked, e.interiorEstimate, e.oneShotRefined,
 				             e.globalised ? ( e.rung[ 0 ] == 'b' ? "  bP->N"
 				                                                 : "  P->N" )
 				                          : "" );
@@ -12794,6 +13199,10 @@ int meq::Run::Impl::write()
 				               "1" );
 			writer.attribute( "adaptive_session_margin", adapt.sessionMargin );
 			writer.attribute( "adaptive_target_error", adapt.targetError );
+			// What the loop stopped on (servedStop()), and E's interior share.
+			writer.attribute( "adaptive_stop", servedStop() ? "target" : "target_error" );
+			writer.attribute( "adaptive_interior_estimate", last.interiorEstimate );
+			writer.attribute( "adaptive_label_rate", adapt.labelRate );
 			writer.attribute( "marking_strategy",
 			                  adapt.strategy == meq::MarkingStrategy::Doerfler
 			                      ? "doerfler" : "maximum" );

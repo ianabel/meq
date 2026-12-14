@@ -2149,6 +2149,10 @@ namespace meq
 		// Stop once the estimate falls below this. Absolute, in the estimator's
 		// own norm.
 		double targetError = 1.0e-6;
+		/// Whether the file gives TargetError. Without it and with
+		/// [accuracy] Target, the loop stops on the served-slot estimate in
+		/// Target's units (servesTarget()).
+		bool targetErrorGiven = false;
 		/**
 		 * rho, ADAPTIVE-SESSION-PLAN.md section 2.1: the label term
 		 * (meq::ResidualEstimator::labelIndicator()) marks every element whose
@@ -2159,6 +2163,17 @@ namespace meq
 		 */
 		double sessionMargin = defaultSessionMargin;
 		static constexpr double defaultSessionMargin = 0.5;
+		/**
+		 * p, ADAPTIVE-SESSION-PLAN.md section 3.3: the one-shot marking
+		 * predicts the label term of an element a label still cuts after
+		 * refinement as e_K ( h / h_K )^p, and refines it again while that
+		 * exceeds rho [accuracy] Target, before the next solve. Positive. The
+		 * default, 1, is the term's own form: e_K is linear in h_K
+		 * (meq::ResidualEstimator::labelIndicator()), and it halves on every
+		 * cycle it marks (MEASUREMENTS.md M-683).
+		 */
+		double labelRate = defaultLabelRate;
+		static constexpr double defaultLabelRate = 1.0;
 	};
 
 	/**
@@ -2187,6 +2202,8 @@ namespace meq
 	struct AccuracyConfig
 	{
 		double target = defaultAccuracyTarget;
+		/// Whether the file gives Target.
+		bool targetGiven = false;
 		std::optional< double > bandTailTolerance;
 		std::optional< double > bandStepTolerance;
 		std::optional< double > qSolveTolerance;

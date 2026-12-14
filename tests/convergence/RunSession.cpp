@@ -1650,8 +1650,9 @@ BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit )
 
 // ===========================================================================
 // THE SESSION ADAPTS ITS MESH: AS-3's plumbing (ADAPTIVE-SESSION-PLAN.md
-// section 2). The mirror at k = 2 on the cut rule, adaptive; E and the
-// target are eta and [adaptivity] TargetError until AS-1 and AS-2 land.
+// section 2). The mirror at k = 2 on the cut rule, adaptive; the
+// configuration gives [adaptivity] TargetError, so E and the target are eta
+// and TargetError, not AS-2's served stop.
 // ===========================================================================
 
 namespace

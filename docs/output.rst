@@ -561,7 +561,11 @@ to find where each element starts. Beside them, one value per element:
      - an adaptive run's label term on its last cycle (:ref:`adaptivity-label-term`):
        nonzero only in the elements a label cuts where :math:`F` jumps.
        Beside it, the global attributes ``adaptive_label_estimate``, its
-       largest, and ``adaptive_session_margin``
+       largest, ``adaptive_interior_estimate``, the interior's share of the
+       estimate a loop stopping on ``Target`` reads, ``adaptive_stop``, ``target`` where the loop stopped on
+       ``[accuracy] Target`` and ``target_error`` where on ``TargetError``
+       (:ref:`adaptivity-to-target`), ``adaptive_session_margin`` and
+       ``adaptive_label_rate``
 
 **The material table**, on the dimension ``material``. Row 0 is vacuum, row 1
 plasma, and the coils follow in ``[[coils]]`` order. A column that does not

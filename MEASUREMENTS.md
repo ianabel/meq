@@ -31603,3 +31603,71 @@ or less at the outer midplane point by M-682's line (its element there is
 field, and the profiles the band reads off the whole line are another
 quantity. `jump`, where the term never reaches its threshold (M-683). An
 independent judge: the 2 mm graded rung is that.
+
+### M-685
+
+**THE LOOP STOPPING ON [accuracy] Target ON GF1-JUMP, k = 3: THE INTERIOR
+TERM `E_P` SITS ABOVE THE SERVED SLOTS INSIDE ON EVERY MESH MEASURED, η OVER
+THE WHOLE MESH'S FIELD SITS UP TO SIX TIMES BELOW THEM, AND EVERY RUN MEETS
+ITS TARGET IN EVERY SLOT. THE ONE-SHOT MARKING COSTS 1.05 TO 1.86 TIMES THE
+SOLVE OF THE LOOP WITHOUT IT, FOR NO ACCURACY.**
+
+`gf1-jump` through `meq` (`tools/adaptive-session/reference.py run --served`),
+PlasmaSize 0.1, `Strategy = "doerfler"`, `Theta = 0.6`, five served lines at
+`ψ_N` 0, 1/4, 1/2, 3/4, 1 and 33 nodes each, OMP 8. Errors are slots.py's
+worst slot on its own scale, against the loop at Target 2.5e-5 (31,792
+elements); "inside" is `ψ_N` 1/4 to 3/4. `E_P` is the root mean square of
+`η_K/‖B‖_K` over the elements wholly inside the plasma and cut by no label;
+`η/‖B‖` is η over the field's norm on the whole mesh, the coils' field in
+it.
+
+**The interior's share against the truth inside** (meshes from M-683's loop,
+the stop on η/‖B‖, and the stop on `E_P`; `E_P` read on the final mesh):
+
+| mesh | elements | η/‖B‖ | `E_P` | worst inside | `E_P` over it |
+|---|---|---|---|---|---|
+| uniform, 100 mm | 1,163 | 2.2e-3 | 8.5e-3 | 7.5e-3 (against M-683's 12 cycles) | 1.1 |
+| stop on η/‖B‖, Target 1e-3 | 1,541 | 1.9e-4 | 3.3e-3 | **1.2e-3** | 2.7 |
+| stop on η/‖B‖, Target 1e-4 | 6,021 | 3.1e-5 | 2.4e-4 | 6.4e-5 | 3.8 |
+| M-683, Target 1e-3, 6 cycles | 3,002 | 1.9e-5 | 1.8e-4 | 1.0e-5 | 18 |
+| M-683, Target 1e-4, 8 cycles | 10,759 | 2.4e-6 | 1.4e-5 | 2.3e-6 | 6.2 |
+| stop on `E_P`, Target 1e-3 | 2,318 | | 2.9e-4 | 2.5e-5 | 12 |
+| the same, SessionMargin 1/4 | 3,341 | | 1.8e-4 | 1.0e-5 | 18 |
+| stop on `E_P`, Target 1e-4 | 9,260 | | 4.4e-5 | 5.4e-6 | 8.1 |
+
+η/‖B‖ over the truth inside reads 0.16 to 1.9: the stop on it at Target
+1e-3 serves `dR/dV` on `ψ_N` 1/4 at 1.2e-3. The largest `η_K/‖B‖_K` over the
+same elements reads 2.9e-2 on the 1,541-element mesh and 1.6e-4 on the
+10,759, 24 to 70 times the truth.
+
+**The loop stopping on `E_P`**, with and without the one-shot marking
+(`--no-one-shot`); the solve's seconds are the adaptive loop's, the output
+after it about 37 s on every row:
+
+| Target | one-shot | cycles | elements | solve s | peak GB | ψ_N 0 | ψ_N 1 | inside |
+|---|---|---|---|---|---|---|---|---|
+| 1e-3 | on | 5 | 2,318 | 11.0 | 3.0 | 2.8e-4 | 2.1e-4 | 2.5e-5 |
+| 1e-3 | off | 5 | 2,192 | 10.5 | 3.0 | 2.7e-4 | 2.0e-4 | 5.9e-5 |
+| 1e-4 | on | 7 | 9,260 | 67.8 | 3.9 | 1.0e-5 | 1.9e-5 | 5.4e-6 |
+| 1e-4 | off | 8 | 8,602 | 45.8 | 3.8 | 9.9e-6 | 2.7e-5 | 5.1e-6 |
+| 5e-5 | on | 8 | 16,849 | 138.8 | 4.7 | 4.0e-6 | 8.0e-6 | 4.2e-6 |
+| 5e-5 | off | 9 | 14,986 | 74.5 | 4.5 | 7.5e-6 | 1.2e-5 | 2.0e-6 |
+| 2.5e-5 | on | 9 | 31,792 | 390.9 | 7.5 | (the judge) | | |
+
+The one-shot passes refine the label lines to the aim before the second
+solve (1,992 elements at 5e-5), and Dörfler on η then takes five or six
+cycles at the full size; without them the label lines and the interior
+refine together and the large solves come last. The label term falls from
+3.2e-3 to 2.6e-5 in one shot at 5e-5, against the 2.5e-5 aim.
+
+**The judge.** The loop at 5e-5 sits within 8.0e-6 of the loop at 2.5e-5
+and within 1.0e-5 of M-683's 12-cycle run (45,953 elements), which sit
+within 5.1e-6 of each other. The graded references of AS-0 converge on
+them at the label lines as `h`: at `ψ_N` 1, 3.9e-4, 2.8e-4 and 1.3e-4 off
+the 2.5e-5 run at 50, 25 and 12.5 mm, and `2 g_{12.5} − g_{25}` 6.7e-5;
+inside, 1.1e-5 at 12.5 mm and 2.0e-5 extrapolated.
+
+**What this does not cover.** An independent judge at 1e-5: the 4 mm and
+2 mm graded rungs. `k = 2`, and every case but `gf1-jump`: `E_P` is
+measured, not derived, to bound the slots inside. `LabelRate` off its
+default.

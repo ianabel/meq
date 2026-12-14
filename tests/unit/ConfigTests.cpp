@@ -5774,6 +5774,39 @@ BOOST_AUTO_TEST_CASE( adaptivity_keys_are_refused_at_their_own_key )
 	BOOST_TEST( refusedKey( adaptive + "SessionMargin = 1\n" ).empty() );
 	BOOST_TEST( parse( adaptive ).getAdaptivity().sessionMargin == meq::AdaptivityConfig::defaultSessionMargin );
 	BOOST_TEST( parse( adaptive + "SessionMargin = 0.25\n" ).getAdaptivity().sessionMargin == 0.25 );
+	// LabelRate, p: positive and finite, its default the label term's own
+	// form (Config.hpp), read off it.
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = 0.0\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = -1.0\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( refusedKey( adaptive + "LabelRate = inf\n" ) == "adaptivity.LabelRate" );
+	BOOST_TEST( parse( adaptive ).getAdaptivity().labelRate == meq::AdaptivityConfig::defaultLabelRate );
+	BOOST_TEST( parse( adaptive + "LabelRate = 2\n" ).getAdaptivity().labelRate == 2.0 );
+}
+
+/// WHAT THE ADAPTIVE LOOP STOPS ON is read off which keys the file gives
+/// (ADAPTIVE-SESSION-PLAN.md section 1): TargetError when given, whatever
+/// [accuracy] says; [accuracy] Target when it is given and TargetError is
+/// not; TargetError's default when neither is.
+BOOST_AUTO_TEST_CASE( the_adaptive_stop_follows_the_keys_given )
+{
+	std::string const adaptive = minimal() + "\n[adaptivity]\nEnabled = true\n";
+	std::string const target = "\n[accuracy]\nTarget = 1.0e-4\n";
+	{
+		Configuration const c = parse( adaptive );
+		BOOST_TEST( !c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( !c.getAccuracy().targetGiven );
+	}
+	{
+		Configuration const c = parse( adaptive + target );
+		BOOST_TEST( !c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( c.getAccuracy().targetGiven );
+		BOOST_TEST( c.getAccuracy().target == 1.0e-4 );
+	}
+	{
+		Configuration const c = parse( adaptive + "TargetError = 1.0e-5\n" + target );
+		BOOST_TEST( c.getAdaptivity().targetErrorGiven );
+		BOOST_TEST( c.getAccuracy().targetGiven );
+	}
 }
 
 /// [conductors]: what is read only of subtracted conductors is refused on

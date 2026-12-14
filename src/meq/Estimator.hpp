@@ -344,6 +344,20 @@ namespace meq
 			double labelEstimate() const;
 
 			/**
+			 * THE FIELD'S OWN NORM, in eta's: || B ||_{L2( Omega_h )}, B the
+			 * poloidal field q_h rotated (meq::poloidalField()) plus, under the
+			 * conductor split, the conductors' field, the total a served slot
+			 * reads, on eta_2's rule: the scale eta is read against in
+			 * [accuracy] Target's units (ADAPTIVE-SESSION-PLAN.md AS-2). The
+			 * sum is over elements in order, so the bits do not change with
+			 * the thread count.
+			 */
+			double fieldNorm() const;
+			/// fieldNorm()'s squares per element: || B ||_K^2, so that eta_K
+			/// over its root is the element's relative error.
+			mfem::Vector const &localFieldSquares() const;
+
+			/**
 			 * COUPLE eta TO THE EXTERIOR, so that the marking can see the one
 			 * error the five terms structurally cannot.
 			 *
@@ -397,6 +411,8 @@ namespace meq
 			mutable std::array<mfem::Vector, termCount> squares;
 			mutable std::array<double, termCount> sums;
 			mutable mfem::Vector label;
+			mutable mfem::Vector fieldSquares;
+			mutable double fieldSum = 0.0;
 			double labelConstant = defaultLabelConstant;
 	};
 
@@ -557,6 +573,12 @@ namespace meq
 
 			/// Steps 3 to 5. @a marked indexes elements of computational().
 			void refine( mfem::Array<int> const &marked );
+
+			/// The background mesh refine() refines, for a caller tracing
+			/// computational() elements through a refinement: its
+			/// GetRefinementTransforms() after refine(), and
+			/// computational()'s GetParentElementIDMap() into it.
+			mfem::Mesh const &background() const;
 
 			/// Steps 4 and 5 with step 3's second half left out: refine only the
 			/// background elements that carry the marked elements of T_h. This is

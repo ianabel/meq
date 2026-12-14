@@ -2731,14 +2731,24 @@ previous cycle.
        :doc:`adaptivity`.
    * - ``TargetError``
      - ``1.0e-6``
-     - Absolute, in the estimator's own norm.
+     - Absolute, in the estimator's own norm. Given, the loop stops on it;
+       absent, with ``[accuracy] Target`` given, the loop stops on an
+       estimate in ``Target``'s units instead (:ref:`adaptivity-to-target`).
    * - ``SessionMargin``
      - ``0.5``
      - In :math:`(0, 1]`. Beside a box whose :math:`F` jumps at a label, every
        element the label cuts whose label term exceeds ``SessionMargin``
        times ``[accuracy] Target`` is refined as well as Dörfler's set
-       (:ref:`adaptivity-label-term`). The term falls about twofold per
-       bisection, so the default leaves one bisection's room under the target.
+       (:ref:`adaptivity-label-term`), and a loop stopping on ``Target``
+       stops at this share of it. The term falls about twofold per
+       refinement, so the default leaves one refinement's room under the
+       target.
+   * - ``LabelRate``
+     - ``1``
+     - Positive. The power of :math:`h` the label term falls as, by which a
+       loop stopping on ``Target`` predicts how often to refine an element a
+       label cuts before its next solve (:ref:`adaptivity-to-target`). The
+       default is the term's own form.
 
 .. _configuration-accuracy:
 
