@@ -31231,3 +31231,135 @@ RSS 3.1 GB.
 Not covered: the fixed-`τ` cases (their misses matched the session `τ`'s to
 seven digits at the merge gate); the runner's mesh; whether MaNTA's Newton
 notices the kink (TODO).
+
+### M-674
+
+*Findings against the session contract at the 65 by 65 band: open.*
+
+**THE BAND'S κ BY THE SESSION CONTRACT'S PROCEDURE, ON GF1 AT THE BAND'S
+CAP OF 65 BY 65 NODES: THE PROCEDURE'S PREMISE FAILS. FOUR WARM STARTS OF
+THE SAME TABLES LEAVE TRACES 3e-12 TO 5e-12 APART, ABOUT 3e4 u AGAINST THE
+CONTRACT'S C = 32, AND THE SERVED dV′/dx 3e-9 TO 1.3e-8 APART. RELATIVE TO
+THE TRACE, κ IS 0.5 TO 0.6 FOR THE TANGENT'S VALUE SLOTS AND 200 TO 400 FOR
+ITS x-DERIVATIVE SLOTS. `aStateServesOneBandWhateverTheRoute`'s 1.9e-10 TO
+2.3e-10 IS ABOVE EVERY BOUND THESE GIVE.**
+
+`ContentResponse`'s `theBandsAmplifierAcrossWarmStarts`, run by name: GF1
+at `k = 3`, the band at 65 by 65 nodes, the base tables solved and then
+solved again warm from four neighbours (the contents' direction at ±1e-3,
+±2e-3); each answer's served slots and its tangent along the contents'
+direction; each slot's largest gap over the six pairs, relative to the
+slot's largest entry; the trace `ψ̂`'s gap the same way. OMP 8, double,
+`fix/band-path` and `fix/content-ladder` merged. The value slots and the
+x-derivative slots (`responseSlots()`' names ending `/dx`) apart:
+
+| band | trace | served, value | served, x-derivative | tangent, value | tangent, x-derivative |
+|---|---|---|---|---|---|
+| Newton–Krylov (default) | 4.6e-12 | 3.0e-13 (`V′`) | **1.3e-8** (`dV′/dx`) | 2.5e-12 (`L_upper`) | 9.6e-10 (`dL_half/dx`) |
+| dense (`MirrorBandNewtonKrylov = false`) | 3.1e-12 | 3.3e-13 (`φ_j`) | **3.0e-9** (`dV′/dx`) | 2.0e-12 (`L_upper`) | 1.2e-9 (`dL_half/dx`) |
+
+The contract (`SessionContract.hpp`) bounds a quantity's gap between two
+solves of the same tables by `C κ u`, `κ` its amplification of the trace's
+gap, with the trace's own gap at most `C u = 3.6e-15`. Here the trace's
+gap is 28,000 u (dense) to 41,500 u (Newton–Krylov): the warm starts are not
+round-off apart, so the procedure does not isolate a round-off amplifier,
+and what separates the traces is not measured. Relative to the trace's gap,
+`κ` reads:
+
+| band | served, value | served, x-derivative | tangent, value | tangent, x-derivative |
+|---|---|---|---|---|
+| Newton–Krylov | 0.065 | 2841 | 0.54 | 207 |
+| dense | 0.10 | 951 | 0.64 | 401 |
+
+**The route test against it.** `aStateServesOneBandWhateverTheRoute`
+compares a state's tangent with the tangent of the same state after an
+exact restart; the states agree to the bit (asserted), so only the two
+factorisations of one linearisation differ. By default, the worst slot reads
+1.87e-10 (`dV′/dx`) in one take and 2.29e-10 (`dL_half/dx`) in another, its
+value slots at most 4.9e-13 (`ω`); the reproducible routes are equal to the
+bit. With the first tangent also factorised at the answer (a probe that
+clears `factorsAtAnswer` on every band, not kept), it reads 1.71e-10
+(`dV′/dx`): the dense Newton's last LU is not what separates them. Against
+`C κ u` with the tangent's x-derivative `κ` above, 7.4e-13 (Newton–Krylov)
+or 1.4e-12 (dense), the gap is 130 to 310 times over; against the test's
+`κ = 600`, 2.13e-12, 90 to 110 times. The value slots meet 2.13e-12.
+
+Not covered: what separates two warm starts' traces; why the served
+`dV′/dx` is 3e-9 to 1.3e-8 apart across them, against the 1e-13 a step of
+1e-8 in MaNTA's difference wants (the contract's 2.1e-12 at `κ = 600`);
+any other band count or degree.
+
+### M-675
+
+*A deliberate red: the bound, not the code, pending a decision.*
+
+**E′ AND E′ᵀ ARE ONE OPERATOR: `MirrorFamilyTangent`'s ADJOINT PAIR MISSES
+ITS `4096 ε` BOUND BY THE
+BAND LU'S ROUND-OFF, A COIN TOSS ON THE THREAD COUNT, AND MEETS IT TO
+`12 ε` OF THE SUMS' SIZE ONCE BOTH BAND SOLVES ARE REFINED ON ONE `J`.**
+
+The pair, the last assertion of
+`theFamilysTangentIsTheFrozenStatesCentralDifference` (run here as a case of
+its own on the same fixture), takes `⟨ b̄, E′ d ⟩` and `⟨ E′ᵀ b̄, d ⟩` at the frozen mirror
+state (`k = 2`, PlasmaSize 0.1, the band at its cap, 65 by 65 nodes, 8450
+unknowns) and asserts `|left − right| ≤ 4096 ε × size`, `size` the larger
+side's sum of `|terms|` (3.2354, the bound 2.94e-12). One binary, main
+`6044b2a`, the only change the OpenMP thread count:
+
+| `OMP_NUM_THREADS` | `left − right` | over `ε × size` | |
+|---|---|---|---|
+| 4 | 1.12e-13 | 156 | pass |
+| 6 | 6.13e-12 | 8530 | red |
+| 8, 12 | 4.22e-12 | 5880 | red |
+
+`fix/band-path` and `fix/content-ladder` merged read 4.22e-12 at 8 to the
+bit, as main does; the merge gate's run of main's source, under ctest's
+threads, passed. The band's tangent and its transpose are taken on the same
+kept factors (`solveJacobian()`, `solveJacobianTransposed()`, one
+`BandDenseSolver`), the level columns and each line's map are shared, and
+a probe that refines both band solves three times on `J` at the answer,
+its residual summed in `long double` (not kept), takes the gap at 8 threads
+from 4.22e-12 to **8.5e-15**, 12 `ε × size`. The refinement's first
+correction is 6e-13 of the forward solve's `|x|` and 1.5e-12 of the
+transposed solve's: the LU's forward error, which the `4096 ε × size` bound
+does not carry. **No defect is found in the code**; the bound omits the
+band Jacobian's conditioning.
+
+Not covered: any other state or band count; what bound the case should
+carry (a decision, not taken here).
+
+### M-676
+
+*A deliberate red, not explained: open.*
+
+**`MirrorFamilyTangent`'s E′ AGAINST THE FROZEN-STATE DIFFERENCE: SETTING
+ASIDE THE LINE NODES WHOSE STENCIL CROSSES AN ELEMENT FACE DOES NOT REACH
+THE `2e-9` BOUND. AT `s = 64` THE OUTER LINES MISS BY RICHARDSON'S
+TRUNCATION, 4.5e-8 OF `L_lower`'s SCALE ON LINE 63 WITH NO NODE CROSSING,
+AND BELOW `s = 32` THE DIFFERENCE'S ROUND-OFF RISES PAST THE BOUND.**
+
+`theFamilysTangentIsTheFrozenStatesCentralDifference`, the session mirror
+(`k = 2`, PlasmaSize 0.1, 65 lines of 129 nodes, the band at its cap of 65
+by 65 nodes, which warns that `dV′/dψ` on line 0 still moves 1.15e-2 of its
+largest on the last rung), `fix/band-path` with the set-aside of M-673's
+rule (a node whose `±2s` segment strictly crosses a mesh edge sets aside its
+own `R_j`, `Z_j`, `B_j` and every slot of its line). Richardson at `s` and
+`2s`, each kind's worst over what is not set aside, of its scale:
+
+| `s` | crossing nodes / lines | `L_lower` | `L_upper` | `V′` | `dR_mid/dψ` | `R_j` | `Z_j` |
+|---|---|---|---|---|---|---|---|
+| 64 | 29 / 25 of 65 | **4.5e-8** (line 63) | 4.2e-8 (63) | 8.8e-10 | 1.5e-8 | 3.9e-8 (63) | 1.9e-8 (63) |
+| 32 | 15 / 14 | 2.6e-9 | 2.1e-9 | 1.4e-9 | 4.0e-9 (line 55) | 1.9e-11 | 1.2e-9 |
+| 16 | 10 / 10 | 4.6e-9 | 4.4e-9 | 3.2e-9 | 1.5e-8 (line 64) | 3.8e-11 | 2.0e-9 |
+| 8 | 6 / 6 | 6.9e-9 | 8.8e-9 | 5.8e-10 | 3.5e-10 | 9.6e-11 | 3.9e-9 |
+
+From 64 to 32 `L_lower`'s miss falls 17-fold, Richardson's `s⁴`; below, it
+grows as the step shrinks, as the served values' last bits over the step
+would. No step puts every kind under `2e-9`, and at
+`s = 64` a quarter of the lines would be set aside. Where the face-crossing
+nodes sit does not decide the worst: line 63 holds none. M-593 read `V′`
+5.1e-10 and each `L` 4.0e-10 at `s = 64`, with 1089 `B_j` entries against
+8385 here; why the outer lines' map is curved enough to miss at that step
+is not measured.
+
+Not covered: a larger direction; the band below its cap.
