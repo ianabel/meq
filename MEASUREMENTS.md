@@ -31406,8 +31406,7 @@ steps in `[32, 64]` with smaller weights, such as a least-squares fit.
 
 ### M-677
 
-*A red classified: round-off, not a missing term. The bound is left alone,
-pending a decision.*
+*A red classified: round-off, not a missing term; the guard is now derived.*
 
 **PythonResponse's T_e MISS IN `L_par` IS THE SERVED LENGTHS' ROUND-OFF
 OVER THE STEP: ACROSS `eps` FROM 0.002 TO 0.032 THE RICHARDSON MISS FALLS
@@ -31448,11 +31447,14 @@ quartic's residual there is 2.3e-13 of the value at `e = −0.004` and at
 most 5e-14 elsewhere: one rung off, the face crossing's kink (M-673), not
 round-off. At the test's 0.008 it passes.
 
-What would fix the red is a decision, not taken here. The guard could be
-derived from the served values' noise through Richardson's weights,
-`1.5/eps` times the session contract's value-slot noise
-(`SessionContract.hpp`). That noise bounds `L`'s 21 `ε` with room to
-spare.
+**The guard is now derived** (decided 2026-12-14): `1.5/eps` times the
+session contract's value-slot noise `C κ u` with `κ` the band's (32 × 600
+× u = 2.13e-12), read from `SessionContract.hpp` by `harness.py`'s
+`session_noise_bound()`, times the slot's largest served value. The case
+passes: `L_par_upper`'s 9.35e-13 sits against a guard of 6.0e-10 (1643 s,
+5.9 GB). That guard is 2.1e-3 of `L`'s `G′dT` scale, so it no longer tests
+`L` against the target. The contract's `κ` for the band (M-674) is about
+30 times what `L`'s measured 21 `ε` needs.
 
 Not covered: the other directions' cases; the probe's band at counts below
 65 by 65; why `L`'s noise is 20 `ε` rather than a few.

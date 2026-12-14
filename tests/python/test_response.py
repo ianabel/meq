@@ -22,12 +22,15 @@ import meq
 import numpy
 import pytest
 
-from harness import fresh
+from harness import fresh, session_contract, session_noise_bound
 
 PROBE = os.environ["MEQ_RESPONSE_PROBE"]
 
 # MEQ's accuracy target, [accuracy] Target's default (src/meq/Accuracy.hpp).
 TARGET = meq.DEFAULT_ACCURACY_TARGET
+# The sizes of Richardson's weights on four values at +-2 eps and +-eps, times
+# eps: 4/3 of 2/(2 eps) and 1/3 of 2/(4 eps).
+RICHARDSON_WEIGHTS = 1.5
 
 
 def parse(path):
@@ -239,9 +242,14 @@ def test_the_electron_temperature_against_the_resolves(probed):
         richardson = (4.0 * (a1 - b1) / (2.0 * eps) - (a2 - b2) / (4.0 * eps)) / 3.0
         scale = numpy.max(numpy.abs(exact[name]))
         miss = numpy.max(numpy.abs(richardson - exact[name]))
-        # ContentResponse's round-off guard: a served slot's last bits over
-        # the difference's step, where a slot barely moves (M-597).
-        guard = 16.0 * numpy.finfo(float).eps * max(numpy.max(numpy.abs(served[k][name])) for k in range(4)) / eps
+        # THE ROUND-OFF GUARD, from the session contract (SessionContract.hpp):
+        # each served value may move by C kappa u of the slot's largest
+        # between solves of one state, kappa the band's, the largest the
+        # contract measures; Richardson's weights on the four values sum to
+        # 1.5/eps in size. 16 eps of the values was half what the served
+        # lengths carry, 21 eps (MEASUREMENTS.md M-677).
+        guard = (RICHARDSON_WEIGHTS / eps * session_noise_bound(session_contract("bandAmplification"))
+                 * max(numpy.max(numpy.abs(served[k][name])) for k in range(4)))
         worst = numpy.unravel_index(numpy.argmax(numpy.abs(richardson - exact[name])), numpy.shape(exact[name]))
         where = "" if name == "labels" else f" on the line at psi_N {inputs['lines'][worst[0]]:.4g}"
         print(f"  G' dT_e {name}: {miss / scale:.3e} of its scale {scale:.3e}{where}, round-off guard {guard:.3e}")
