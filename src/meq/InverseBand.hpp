@@ -364,7 +364,7 @@ namespace meq
 		/// Newton stops on a step whose largest coordinate change, relative
 		/// to the band's extent max( |R|, |Z| ), is at most this. Derived:
 		/// a thousandth of the accuracyTarget, so that the iteration is never what limits
-		/// X, or 64 epsilon where the working or the data's precision is
+		/// X, or bandRoundOffSteps epsilon where the working or the data's precision is
 		/// coarser than that -- a step that small is the data's round-off.
 		double stepTolerance = 0.0;
 
@@ -439,6 +439,13 @@ namespace meq
 	/// The accuracy MEQ asks of a final quantity by default, in both builds:
 	/// InverseBandOptions::accuracyTarget's default.
 	inline constexpr double bandAccuracyTarget = defaultAccuracyTarget;
+
+	/// THE BAND'S ROUND-OFF STEP, in epsilons of the extent: a Newton step
+	/// no larger is the data's round-off, the floor under the step
+	/// tolerance (InverseBandOptions::stepTolerance) and where a
+	/// Newton-Krylov solve stops. Two solves of one state end within it of
+	/// each other: the nodes' floor the session contract carries.
+	inline constexpr double bandRoundOffSteps = 64.0;
 
 	/// The Newton step the band stops on for an accuracy target, before the
 	/// precisions' floor (InverseBandOptions::stepTolerance): a thousandth of
@@ -517,6 +524,22 @@ namespace meq
 		/// answer, without moving it.
 		mutable std::shared_ptr<BandDenseSolver const> lastFactors;
 		mutable std::vector<double> lastRowScales;
+		/// The infinity norm of the matrix the kept factors factor: J with
+		/// its rows equilibrated, so each row's largest entry is one.
+		mutable double lastScaledNorm = 0.0;
+		/**
+		 * THE KEPT FACTORS' CONDITION NUMBER, ESTIMATED: kappa_inf( J_s ) =
+		 * || J_s ||_inf || J_s^-1 ||_inf, J_s the row-equilibrated J they
+		 * factor, the inverse's norm by Hager's estimator (Higham, "Accuracy
+		 * and Stability of Numerical Algorithms", Algorithm 15.4, LAPACK's
+		 * dlacn2 less its sign-cycle test) run on the factors' own solves, with
+		 * Higham's alternating vector as a second lower bound. A lower bound on
+		 * the true kappa, almost always within a factor of three of it. What a
+		 * solve on these factors may lose to round-off: its forward error is
+		 * about kappa eps of its answer. Costs at most five pairs of solves.
+		 * @throws std::logic_error where no double-precision factors are kept.
+		 */
+		double conditionEstimate() const;
 		/// False where lastFactors are another state's (Newton-Krylov,
 		/// InverseBandOptions::krylovPreconditioner): solveJacobian() and
 		/// its transpose then refuse, and applyKeptFactors() serves a

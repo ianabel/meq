@@ -1554,6 +1554,7 @@ namespace meq
 
 	std::vector<double> const &InverseBandFamilyTangent::readRadius() const { return impl->readRadius; }
 	std::vector<double> const &InverseBandFamilyTangent::readZ() const { return impl->readZ; }
+	InverseBandSolution const &InverseBandFamilyTangent::band() const { return *impl->band; }
 
 	std::vector<BandLineSlots> InverseBandFamilyTangent::apply( BandDataDirection const &data,
 	                                                            std::vector<double> const &dBR,

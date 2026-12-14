@@ -834,7 +834,7 @@ namespace meq
 			if ( tolerance == 0.0 )
 				tolerance = std::max( bandStepToleranceFor( options.accuracyTarget > 0.0 ? options.accuracyTarget
 				                                                                     : bandAccuracyTarget ),
-				                      64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+				                      bandRoundOffSteps*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 				                                     options.dataEpsilon ) );
 			int const maxIterations = options.maxIterations > 0 ? options.maxIterations : 30;
 			int const maxHalvings = options.maxHalvings > 0 ? options.maxHalvings : 30;
@@ -869,11 +869,15 @@ namespace meq
 			}();
 			std::shared_ptr<BandDenseSolver const> preconditioner;
 			std::vector<double> preconditionerScales;
+			double preconditionerNorm = 0.0;
 			if ( krylov )
 			{
 				preconditioner = options.krylovPreconditioner->lastFactors;
 				preconditionerScales = options.krylovPreconditioner->lastRowScales;
+				preconditionerNorm = options.krylovPreconditioner->lastScaledNorm;
 			}
+			// The infinity norm of the last matrix factored, its rows scaled.
+			double scaledNorm = 0.0;
 			bool lastStepDense = !krylov;
 			// The cap's two prices, the preconditioner's as measured, each
 			// replaced as this solve measures its own.
@@ -889,12 +893,12 @@ namespace meq
 			 * on a step below the tolerance, and being quadratic its answer is
 			 * then at round-off of the extent. A Newton-Krylov step contracts
 			 * only by GMRES's tolerance, so a Krylov step that meets the
-			 * tolerance goes on until a step is at round-off (64 eps of the
+			 * tolerance goes on until a step is at round-off (bandRoundOffSteps eps of the
 			 * extent, or the data's) or stops contracting by half, which is
 			 * round-off reached, within a few more steps: the two paths then
 			 * end at one answer to round-off, not to the tolerance.
 			 */
-			double const roundOffStep = 64.0*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
+			double const roundOffStep = bandRoundOffSteps*std::max( static_cast<double>( std::numeric_limits<T>::epsilon() ),
 			                                           options.dataEpsilon );
 			int const extraKrylovSteps = 4;
 			int krylovPastTolerance = 0;
@@ -948,9 +952,10 @@ namespace meq
 				// length's square per sigma, flux, length), so each is scaled
 				// by its largest entry before the factorisation, and the
 				// residual reported is the scaled one.
+				double rowSumNorm = 0.0;
 #ifdef _OPENMP
 				#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
-				        reduction( max : residualNorm )
+				        reduction( max : residualNorm, rowSumNorm )
 #endif
 				for ( std::size_t row = 0; row < size; ++row )
 				{
@@ -960,14 +965,20 @@ namespace meq
 						scale = std::max( scale, std::abs( r[ col ] ) );
 					if ( !( scale > T( 0 ) ) )
 						scale = T( 1 );
+					double rowSum = 0.0;
 					for ( std::size_t col = 0; col < size; ++col )
+					{
 						r[ col ] /= scale;
+						rowSum += std::abs( static_cast<double>( r[ col ] ) );
+					}
+					rowSumNorm = std::max( rowSumNorm, rowSum );
 					scales[ row ] = scale;
 					step[ row ] = -residual[ row ]/scale;
 					residualNorm = std::max( residualNorm, std::abs( static_cast<double>( step[ row ] ) ) );
 				}
 				timings.equilibration += secondsSince( equilibrate );
 				timings.equilibrationCpu += cpuNow() - equilibrateCpu;
+				scaledNorm = rowSumNorm;
 				Clock::time_point const factorStart = Clock::now();
 				double const factorStartCpu = cpuNow();
 				if constexpr ( std::is_same_v<T, double> )
@@ -999,6 +1010,7 @@ namespace meq
 					{
 						preconditioner = given;
 						preconditionerScales.assign( scales.begin(), scales.end() );
+						preconditionerNorm = scaledNorm;
 					}
 				lastStepDense = true;
 				}
@@ -1075,12 +1087,14 @@ namespace meq
 				{
 					out.lastFactors = preconditioner;
 					out.lastRowScales = preconditionerScales;
+					out.lastScaledNorm = preconditionerNorm;
 					out.factorsAtAnswer = lastStepDense;
 				}
 				else
 				{
 					out.lastFactors = given;
 					out.lastRowScales.assign( scales.begin(), scales.end() );
+					out.lastScaledNorm = scaledNorm;
 				}
 			}
 
@@ -1286,8 +1300,10 @@ namespace meq
 		evaluate( problem, psiAxis, sigmaAxis, solution.sigmaAxis.periodic, solution.radius, solution.z, residual,
 		          &jacobian, threads );
 		std::vector<double> scales( size );
+		double rowSumNorm = 0.0;
 #ifdef _OPENMP
-		#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) )
+		#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+		        reduction( max : rowSumNorm )
 #endif
 		for ( std::size_t row = 0; row < size; ++row )
 		{
@@ -1297,8 +1313,13 @@ namespace meq
 				scale = std::max( scale, std::abs( r[ col ] ) );
 			if ( !( scale > 0.0 ) )
 				scale = 1.0;
+			double rowSum = 0.0;
 			for ( std::size_t col = 0; col < size; ++col )
+			{
 				r[ col ] /= scale;
+				rowSum += std::abs( r[ col ] );
+			}
+			rowSumNorm = std::max( rowSumNorm, rowSum );
 			scales[ row ] = scale;
 		}
 		std::shared_ptr<BandDenseSolver> factors = options.denseSolver
@@ -1307,8 +1328,57 @@ namespace meq
 		factors->factor( size, std::move( jacobian ) );
 		solution.lastFactors = std::move( factors );
 		solution.lastRowScales = std::move( scales );
+		solution.lastScaledNorm = rowSumNorm;
 		solution.factorsAtAnswer = true;
 		solution.factorSeconds = secondsSince( started );
+	}
+
+	double InverseBandSolution::conditionEstimate() const
+	{
+		if ( !lastFactors || lastRowScales.empty() )
+			throw std::logic_error( "meq::InverseBandSolution::conditionEstimate: no double-precision factors kept" );
+		// || J_s^-1 ||_inf = || C ||_1, C = J_s^-T: C x is the transposed
+		// solve and C^T x the plain one, both on the kept factors.
+		std::size_t const n = lastRowScales.size();
+		auto oneNorm = []( std::vector<double> const &v )
+		{
+			double sum = 0.0;
+			for ( double const e : v )
+				sum += std::abs( e );
+			return sum;
+		};
+		std::vector<double> x( n, 1.0/static_cast<double>( n ) ), y( n ), z( n );
+		double estimate = 0.0;
+		std::size_t previous = n;
+		for ( int iteration = 0; iteration < 5; ++iteration )
+		{
+			y = x;
+			lastFactors->solveTransposed( y.data() );
+			estimate = std::max( estimate, oneNorm( y ) );
+			for ( std::size_t i = 0; i < n; ++i )
+				z[ i ] = y[ i ] >= 0.0 ? 1.0 : -1.0;
+			lastFactors->solve( z.data() );
+			std::size_t largest = 0;
+			double zx = 0.0;
+			for ( std::size_t i = 0; i < n; ++i )
+			{
+				zx += z[ i ]*x[ i ];
+				if ( std::abs( z[ i ] ) > std::abs( z[ largest ] ) )
+					largest = i;
+			}
+			if ( iteration > 0 && ( std::abs( z[ largest ] ) <= zx || largest == previous ) )
+				break;
+			previous = largest;
+			std::fill( x.begin(), x.end(), 0.0 );
+			x[ largest ] = 1.0;
+		}
+		// Higham's alternating vector, the estimator's second lower bound.
+		for ( std::size_t i = 0; i < n; ++i )
+			x[ i ] = ( i % 2 == 0 ? 1.0 : -1.0 )
+			         *( 1.0 + static_cast<double>( i )/static_cast<double>( n > 1 ? n - 1 : 1 ) );
+		lastFactors->solveTransposed( x.data() );
+		estimate = std::max( estimate, 2.0*oneNorm( x )/( 3.0*static_cast<double>( n ) ) );
+		return lastScaledNorm*estimate;
 	}
 
 	void InverseBandSolution::applyKeptFactors( std::vector<double> &rhs ) const

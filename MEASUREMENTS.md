@@ -31291,8 +31291,6 @@ any other band count or degree.
 
 ### M-675
 
-*A deliberate red: the bound, not the code, pending a decision.*
-
 **E′ AND E′ᵀ ARE ONE OPERATOR: `MirrorFamilyTangent`'s ADJOINT PAIR MISSES
 ITS `4096 ε` BOUND BY THE
 BAND LU'S ROUND-OFF, A COIN TOSS ON THE THREAD COUNT, AND MEETS IT TO
@@ -31325,8 +31323,27 @@ transposed solve's: the LU's forward error, which the `4096 ε × size` bound
 does not carry. **No defect is found in the code**; the bound omits the
 band Jacobian's conditioning.
 
-Not covered: any other state or band count; what bound the case should
-carry (a decision, not taken here).
+**The bound is now condition-aware** (the user's decision, 2026-12-14):
+`3 κ_est ε × size`, `κ_est` the band LU's own 1-norm condition estimate of
+the equilibrated Jacobian (`InverseBandSolution::conditionEstimate()`,
+Hager's estimator with Higham's alternating vector), computed by the code
+at the frozen state. Each side carries one solve on the kept factors, off
+by up to `κ u` of its sum's size, so the pair is off by up to `κ ε`. Hager's
+estimate is a lower bound and can read up to about three times low:
+`C = 3`. `theConditionEstimateReadsAKnownKappa` pins the estimator against
+a closed form, `κ∞ = (2+d)²/d`. It reads 404.00999999999959 against 404.01
+at `d = 1e-2` and 3.99999967e10 against 4.0e10 at `d = 1e-10`.
+At 8 threads, on the binary of `tmp/both` `0cdfde9` with the estimate:
+
+| `κ_est` | `left − right` | bound | |
+|---|---|---|---|
+| 8.28e4 | 4.22e-12 | 1.78e-10 | pass, 0.024 of it |
+
+The run took 4970 s and 4.9 GB.
+
+Not covered: the thread counts 4, 6 and 12 under the new bound (6's
+6.13e-12 is 0.034 of it); any other state or band count; how tight Hager's
+estimate is on the band's own matrix (its exact `κ` is not computed).
 
 ### M-676
 
@@ -31363,3 +31380,61 @@ nodes sit does not decide the worst: line 63 holds none. M-593 read `V′`
 is not measured.
 
 Not covered: a larger direction; the band below its cap.
+
+### M-678
+
+*Findings on what separates two warm starts' served slots: open.*
+
+**WARM STARTS OF THE SAME TABLES SERVE `dV′/dx` 1.4e-8 TO 1.6e-8 APART
+BECAUSE OF THE BAND'S OWN ROUND-OFF, NOT THE GS STATE'S GAP. WITH THE STATE
+HELD BIT-EQUAL AND ONLY THE BAND SOLVED AGAIN FROM ANOTHER START, THE BAND'S
+NODES MOVE 3e-15 TO 5e-15 OF THE EXTENT (30 TO 40 u), AS WHITE NOISE. THE
+SERVED x-DERIVATIVES DIFFERENTIATE THE NODES IN `ψ` ON 65 CGL NODES, ONCE
+FOR `dR_mid/dx` AND TWICE FOR `dV′/dx`, AND THAT DIFFERENTIATION IS THE
+AMPLIFIER. THE NODES ALREADY SIT AT THEIR FLOOR: NO STOP RULE OR POLISH
+REACHES THE 1e-13 THAT MaNTA'S STEP OF 1e-8 WANTS.**
+
+`ContentResponse`'s `whereWarmStartsComeApart` (run by name): GF1 at
+`k = 3` with the band at 65 by 65, takes made as M-674's (base tables warm
+from four neighbours at ±1e-3 and ±2e-3 along the contents' direction).
+Newton–Krylov band, OMP 8, double, `fix/band-path` `a025121` merged with
+`fix/content-ladder` `c50aa47`. Each entry is the largest gap over the
+pairs, relative to the quantity's largest entry (the band's nodes `X`
+relative to the extent):
+
+| | `q` | `ψ` | trace | labels | `X` | `R_mid` | `V′` | `φ_j` | `dR_mid/dx` | `dφ_j/dx` | `dL_half/dx` | `dV′/dx` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| four warm starts | 3.8e-13 | 4.8e-12 | 4.6e-12 | 1.6e-15 | 5.2e-15 | 6.3e-16 | 3.5e-13 | 2.4e-13 | 1.0e-12 | 1.9e-12 | 1.2e-9 | **1.6e-8** |
+| take 0's state, the band again from each take's band | 0 | 0 | 0 | 0 | 4.7e-15 | 1.1e-15 | 2.5e-13 | 3.8e-15 | 1.8e-12 | 8.5e-13 | 1.7e-9 | **1.4e-8** |
+
+The second row holds the GS state to the bit (an exact restart from a copy
+of take 0's snapshot without its band) and solves only the band, by
+Newton–Krylov from each take's live band: it reproduces the first row's
+band-read slots, so the trace's 4.6e-12 (4e4 u) does not reach the band.
+It does reach the content line's `φ_j`, 2.4e-13 against 3.8e-15. Four more
+band solves at an unchanged state (each take's state again, its
+fingerprint cleared), each one Newton–Krylov step from the last state's
+band, move `X` by 3.8e-15, 4.0e-15, 4.2e-15 and 4.7e-15 and
+`dV′/dx` by 1.4e-8, 4.5e-9, 3.2e-9 and 3.4e-9: a step from an answer moves
+it by as much as the takes differ.
+
+**The noise is white.** Take 0's nodes against take 1's at the one state:
+the difference's largest Chebyshev coefficient along `ψ` is 6.4e-16 of the
+extent in the lower half of the degrees and 5.1e-16 in the upper; over the
+four takes, 5.9e-16 and 6.8e-16. An unconverged stop leaves a smooth
+difference, its weight in the low degrees. Through the band's own `ψ`
+differentiation matrix the 3.1e-15 difference becomes 7.3e-11 in `X_ψ` and
+2.7e-6 in `X_ψψ` (per unit of `ψ`, which spans about 0.06 Wb/rad). Read
+off the slots: `R_mid`, read from `X`, 1.1e-15; `dR_mid/dx` and `V′`, one
+`ψ`-derivative of `X`, 1.8e-12 and 2.5e-13; `dV′/dx`, two (`X_ψψ`,
+`InverseBandFamily.cpp`'s `read()`), 1.4e-8.
+
+What a fix within the format can reach, NOT MEASURED: nodes rounded from an
+exact answer still carry half an ulp each, white, so `dV′/dx` would carry
+about 1.4e-8 × 0.5/36, 2e-10, two thousand times the 1e-13.
+
+Not covered: why the Newton–Krylov band's `dV′/dx` gap is 4 times the
+dense band's (M-674, 3.0e-9); whether the GS state's 4e4 u gap is its stop
+or its floor (a resolve from each take with its fingerprint cleared starts
+at 1.8e-16, under the request, and in double takes no step, M-484); any
+other count or degree.

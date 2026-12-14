@@ -11,8 +11,9 @@
  * part moves -- the HDG state, both labels and the midplane gauge's knots.
  *
  * WHAT THIS DOES NOT COVER: the state's own response to the tables (MC-5's
- * retained tangent), which the composed row G' dp adds; and E'^T beyond the
- * data level (D7).
+ * retained tangent), which the composed row G' dp adds; E'^T beyond the
+ * data level (D7); and the tangent at a node whose stencil crosses an
+ * element face, and on its line, which is one-sided by design (M-673).
  */
 
 #define BOOST_TEST_MODULE MirrorFamilyTangent
@@ -23,6 +24,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -90,28 +92,50 @@ namespace
 	}
 }
 
+namespace
+{
+	/// The frozen state and a real direction from it: the difference of two
+	/// solved states, the second at one table scaled by 1 + 1e-3, so that
+	/// every part moves -- the HDG state, both labels and the gauge's knots.
+	struct Frozen
+	{
+		std::unique_ptr<meq::Run> base;
+		meq::Run::MirrorState state, direction;
+	};
+
+	Frozen frozen()
+	{
+		Frozen out;
+		std::string const text = mirrorText( 2, true );
+		out.base = solvedMirror( mirrorOptions( text ) );
+		std::string const slot = mirrorSlots().front();
+		std::unique_ptr<meq::Run> const moved =
+			solvedMirror( mirrorOptions( text, { { slot, mirrorTable( slot, 1.0 + 1.0e-3 ) } } ) );
+		out.state = out.base->mirrorState();
+		out.direction = moved->mirrorState();
+		meq::Run::MirrorState &direction = out.direction;
+		BOOST_TEST_REQUIRE( direction.state.size() == out.state.state.size() );
+		BOOST_TEST_REQUIRE( direction.gaugeCrossings.size() == out.state.gaugeCrossings.size() );
+		for ( std::size_t i = 0; i < direction.state.size(); ++i )
+			direction.state[ i ] -= out.state.state[ i ];
+		direction.psiInner -= out.state.psiInner;
+		direction.psiBoundary -= out.state.psiBoundary;
+		for ( std::size_t k = 0; k < direction.gaugeCrossings.size(); ++k )
+			direction.gaugeCrossings[ k ] -= out.state.gaugeCrossings[ k ];
+		BOOST_TEST_MESSAGE( "the direction: d psi_inner " << direction.psiInner << ", d psi_bnd "
+		                    << direction.psiBoundary << ", " << direction.gaugeCrossings.size() << " gauge knots" );
+		return out;
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 {
-	std::string const text = mirrorText( 2, true );
-	std::unique_ptr<meq::Run> const base = solvedMirror( mirrorOptions( text ) );
-	std::string const slot = mirrorSlots().front();
-	std::unique_ptr<meq::Run> const moved =
-		solvedMirror( mirrorOptions( text, { { slot, mirrorTable( slot, 1.0 + 1.0e-3 ) } } ) );
+	Frozen const setup = frozen();
+	meq::Run *const base = setup.base.get();
+	meq::Run::MirrorState const &state = setup.state;
+	meq::Run::MirrorState const &direction = setup.direction;
 
-	meq::Run::MirrorState const state = base->mirrorState();
-	meq::Run::MirrorState direction = moved->mirrorState();
-	BOOST_TEST_REQUIRE( direction.state.size() == state.state.size() );
-	BOOST_TEST_REQUIRE( direction.gaugeCrossings.size() == state.gaugeCrossings.size() );
-	for ( std::size_t i = 0; i < direction.state.size(); ++i )
-		direction.state[ i ] -= state.state[ i ];
-	direction.psiInner -= state.psiInner;
-	direction.psiBoundary -= state.psiBoundary;
-	for ( std::size_t k = 0; k < direction.gaugeCrossings.size(); ++k )
-		direction.gaugeCrossings[ k ] -= state.gaugeCrossings[ k ];
-	BOOST_TEST_MESSAGE( "the direction: d psi_inner " << direction.psiInner << ", d psi_bnd "
-	                    << direction.psiBoundary << ", " << direction.gaugeCrossings.size() << " gauge knots" );
-
-	meq::InverseBandFamilyTangent const &tangent = base->mirrorFamilyTangent();
+	meq::InverseBandFamilyTangent const &tangent = setup.base->mirrorFamilyTangent();
 	meq::Run::MirrorDataDirection const data = base->mirrorDataDirection( direction );
 	std::vector<std::vector<double>> const exact = kindsOf( tangent.apply( data.data, data.bR, data.bZ ) );
 
@@ -130,12 +154,18 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	}
 
 	/*
-	 * Central differences at 2s and s along the direction, and Richardson.
-	 * The direction is small -- a table moved by 1e-3 moves the lines by about
-	 * 4e-7 m -- and the difference's round-off goes as 1/s (MEASURED: at
-	 * s = 0.5 and 1, V' 7.0e-8 and 6.4e-9 of its scale), so the state is moved
-	 * along it by s = 64, the lines by about 3e-5 m: the frozen-state map is
-	 * defined at any state. B IS q~'s, CONTINUOUS ACROSS ELEMENT FACES. Read
+	 * Central differences at several steps s along the direction, and
+	 * Richardson's extrapolation of them to s = 0 in s^2. The direction is
+	 * small -- a table moved by 1e-3 moves the lines by about 4e-7 m -- and
+	 * the difference's round-off goes as 1/s (MEASURED: at s = 0.5 and 1, V'
+	 * 7.0e-8 and 6.4e-9 of its scale), so the state is moved along it by s
+	 * from 32 to 64, the lines by up to about 3e-5 m: the frozen-state map is
+	 * defined at any state. FOUR STEPS EVENLY SPACED IN [ 32, 64 ], which
+	 * remove the s^2, s^4 and s^6 terms: two, at 64 and 128, left the outer
+	 * lines Richardson's s^4 truncation, and two below 32 the difference's
+	 * round-off (MEASUREMENTS.md M-676). The four weights' sizes sum to about
+	 * 17 against the two-step rule's 1.7, so the round-off of each central
+	 * difference counts that much more. B IS q~'s, CONTINUOUS ACROSS ELEMENT FACES. Read
 	 * from q_h it was not: at s = 64 B_j's difference was 7.5e-2 of its scale,
 	 * at no rate, a read point crossing a face (MEASURED, 2026-11-25). From q~
 	 * it is 5.3e-4 there (MEASURED, 2026-11-26): no jump, but q~'s gradient
@@ -144,21 +174,47 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	 * B_j is held to the bound at s = 0.5, where no node crosses, and its
 	 * kinks are measured below.
 	 */
-	// Which line nodes cross an element face over the widest stencil, +-2s:
-	// where E' is one-sided (MEASUREMENTS.md M-673).
+	/*
+	 * A LINE NODE WHOSE STENCIL CROSSES AN ELEMENT FACE IS SET ASIDE, as in
+	 * MirrorTableResponse (MEASUREMENTS.md M-673): the band reads psi~ and
+	 * q~, continuous across faces with gradients that jump there, so a node
+	 * whose stencil, out to the widest step, crosses a face moves with a kink, and E' -- the
+	 * element's own derivative -- is one-sided there. Its own slots R_j, Z_j
+	 * and B_j are not compared, nor its line's slots, which integrate along
+	 * the line through it. Each is named. A missing term shows at every node
+	 * and on every line, so at most a hundredth of the nodes and a tenth of
+	 * the lines may be set aside.
+	 */
 	std::vector<std::array<double, 4>> const edges = meshEdges();
 	std::size_t const nodesPerLine = exact[ 6 ].size()/exact[ 0 ].size();
-	auto richardson = [ & ]( double step )
+	std::size_t const lineCount = exact[ 0 ].size();
+	std::vector<std::vector<double>> const atState = kindsOf( *base->snapshot()->mirror );
+	auto richardson = [ & ]( std::vector<double> const &steps )
 	{
+		// The steps widest first; each central difference's weight in the
+		// extrapolation to zero in s^2.
+		std::vector<double> weight( steps.size(), 1.0 );
+		double weightSize = 0.0;
+		for ( std::size_t i = 0; i < steps.size(); ++i )
+		{
+			for ( std::size_t j = 0; j < steps.size(); ++j )
+				if ( j != i )
+					weight[ i ] *= steps[ j ]*steps[ j ]/( steps[ j ]*steps[ j ] - steps[ i ]*steps[ i ] );
+			weightSize += std::abs( weight[ i ] );
+		}
+		std::ostringstream named;
+		for ( double const s : steps )
+			named << ( named.tellp() > 0 ? ", " : "" ) << s;
+		std::string const step = "s = " + named.str();
 		std::vector<std::vector<std::vector<double>>> central;
 		std::vector<bool> crosses( exact[ 6 ].size(), false );
-		for ( double s : { 2.0*step, step } )
+		for ( double const s : steps )
 		{
 			std::vector<std::vector<double>> const plus =
 				kindsOf( base->mirrorFamilyOfState( along( state, direction, s ) ) );
 			std::vector<std::vector<double>> const minus =
 				kindsOf( base->mirrorFamilyOfState( along( state, direction, -s ) ) );
-			if ( s == 2.0*step )
+			if ( s == steps.front() )
 				for ( std::size_t m = 0; m < crosses.size(); ++m )
 					crosses[ m ] = crossesAnEdge( edges, plus[ 6 ][ m ], plus[ 7 ][ m ], minus[ 6 ][ m ], minus[ 7 ][ m ] );
 			std::vector<std::vector<double>> difference( plus.size() );
@@ -167,45 +223,66 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 					difference[ k ].push_back( ( plus[ k ][ m ] - minus[ k ][ m ] )/( 2.0*s ) );
 			central.push_back( difference );
 		}
+		std::vector<bool> lineCrosses( lineCount, false );
+		std::size_t crossingNodes = 0;
+		for ( std::size_t m = 0; m < crosses.size(); ++m )
+			if ( crosses[ m ] )
+			{
+				++crossingNodes;
+				lineCrosses[ m/nodesPerLine ] = true;
+				BOOST_TEST_MESSAGE( step << ": line " << m/nodesPerLine << " node " << m%nodesPerLine
+				                    << " at ( " << atState[ 6 ][ m ] << ", " << atState[ 7 ][ m ]
+				                    << " ) crosses an element face over the widest step, and is set aside with its line" );
+			}
+		std::size_t const crossingLines = static_cast<std::size_t>(
+			std::count( lineCrosses.begin(), lineCrosses.end(), true ) );
+		BOOST_TEST_MESSAGE( step << ": " << crossingNodes << " of " << crosses.size() << " nodes, on "
+		                    << crossingLines << " of " << lineCount << " lines, set aside; the weights' sizes sum to "
+		                    << weightSize );
+		BOOST_TEST( crossingNodes*100 <= crosses.size(), step << ": " << crossingNodes << " of "
+		            << crosses.size() << " nodes cross a face: too many to set aside as the field's kinks" );
+		BOOST_TEST( crossingLines*10 <= lineCount, step << ": " << crossingLines << " of " << lineCount
+		            << " lines hold a node that crosses a face: too many to set aside" );
+		auto setAside = [ & ]( std::size_t k, std::size_t m )
+		{
+			return k >= 6 ? bool( crosses[ m ] ) : bool( lineCrosses[ m ] );
+		};
 		std::vector<double> errors( exact.size() );
 		for ( std::size_t k = 0; k < exact.size(); ++k )
 		{
-			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0;
+			double scale = 0.0, coarse = 0.0, fine = 0.0, extrapolated = 0.0, asideWorst = 0.0;
 			std::size_t worstEntry = 0;
 			for ( std::size_t m = 0; m < exact[ k ].size(); ++m )
 			{
-				double const r = ( 4.0*central[ 1 ][ k ][ m ] - central[ 0 ][ k ][ m ] )/3.0;
+				double r = 0.0;
+				for ( std::size_t i = 0; i < steps.size(); ++i )
+					r += weight[ i ]*central[ i ][ k ][ m ];
 				scale = std::max( scale, std::abs( exact[ k ][ m ] ) );
+				if ( setAside( k, m ) )
+				{
+					asideWorst = std::max( asideWorst, std::abs( r - exact[ k ][ m ] ) );
+					continue;
+				}
 				coarse = std::max( coarse, std::abs( central[ 0 ][ k ][ m ] - exact[ k ][ m ] ) );
-				fine = std::max( fine, std::abs( central[ 1 ][ k ][ m ] - exact[ k ][ m ] ) );
+				fine = std::max( fine, std::abs( central.back()[ k ][ m ] - exact[ k ][ m ] ) );
 				if ( std::abs( r - exact[ k ][ m ] ) > extrapolated )
 				{
 					extrapolated = std::abs( r - exact[ k ][ m ] );
 					worstEntry = m;
 				}
 			}
-			// The worst entry's stencil: a node's own crossing, or for a
-			// line's slot, how many of its line's nodes cross.
-			std::size_t crossing = 0;
-			if ( k >= 6 )
-				crossing = crosses[ worstEntry ] ? 1 : 0;
-			else
-				for ( std::size_t j = 0; j < nodesPerLine; ++j )
-					crossing += crosses[ worstEntry*nodesPerLine + j ] ? 1 : 0;
-			BOOST_TEST_MESSAGE( "s = " << step << ", " << kindName[ k ] << ": scale " << scale << "; central at 2s "
-			                    << coarse/scale << ", at s " << fine/scale << ", Richardson " << extrapolated/scale
-			                    << "; worst at entry " << worstEntry << " (line "
-			                    << ( k >= 6 ? worstEntry/nodesPerLine : worstEntry ) << "), "
-			                    << ( k >= 6 ? ( crossing ? "its stencil crosses a face"
-			                                             : "its stencil crosses no face" )
-			                                : std::to_string( crossing ) + " of its line's nodes cross a face" ) );
+			BOOST_TEST_MESSAGE( step << ", " << kindName[ k ] << ": scale " << scale << "; central at the widest "
+			                    << coarse/scale << ", at the narrowest " << fine/scale << ", Richardson " << extrapolated/scale
+			                    << " at entry " << worstEntry << " (line "
+			                    << ( k >= 6 ? worstEntry/nodesPerLine : worstEntry ) << "); set aside, "
+			                    << asideWorst/scale );
 			BOOST_TEST( scale > 0.0 );
 			errors[ k ] = extrapolated/scale;
 		}
 		return errors;
 	};
-	std::vector<double> const large = richardson( 64.0 );
-	std::vector<double> const small = richardson( 0.5 );
+	std::vector<double> const large = richardson( { 64.0, 160.0/3.0, 128.0/3.0, 32.0 } );
+	std::vector<double> const small = richardson( { 1.0, 0.5 } );
 	double worst = 0.0;
 	std::size_t worstKind = 0;
 	for ( std::size_t k = 0; k < exact.size(); ++k )
@@ -299,15 +376,26 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 		}
 	}
 	BOOST_TEST_MESSAGE( "worst " << worst << ", " << kindName[ worstKind ] );
-	// Red with the band at its cap: at s = 64 the outer lines miss by
-	// Richardson's truncation, and below s = 32 the difference's round-off
-	// rises past the bound (MEASUREMENTS.md M-676).
 	BOOST_TEST( worst <= 4.0*meq::bandStepToleranceFor( meq::bandAccuracyTarget ) );
+}
 
-	// E'^T at the data level: < bar, E' d > = < E'^T bar, d >. E' and E'^T
-	// are one operator, and the pair misses the bound at some thread counts
-	// by the band LU's forward error, which 4096 eps of the sums' size does
-	// not carry (MEASUREMENTS.md M-675).
+/*
+ * E'^T AT THE DATA LEVEL: < bar, E' d > = < E'^T bar, d > for the frozen
+ * state's direction and a fixed bar, to the band LU's round-off
+ * (MEASUREMENTS.md M-675). THE BOUND, C kappa eps size: each side carries
+ * one solve on the kept factors, E' a plain one and E'^T a transposed one,
+ * and a backward-stable LU's answer is off by up to kappa u of itself in
+ * norm, u = eps/2 -- so each side by up to kappa u of its sum's size, and
+ * the pair by kappa eps. kappa is the factors' own condition number,
+ * estimated by the code (InverseBandSolution::conditionEstimate(), Hager's
+ * estimator), which reads low by up to a factor of about three: C = 3. The
+ * sums' own round-off, n u of their size, is far below it.
+ */
+BOOST_AUTO_TEST_CASE( theFamilysTangentAndItsTransposeArePaired )
+{
+	Frozen const setup = frozen();
+	meq::InverseBandFamilyTangent const &tangent = setup.base->mirrorFamilyTangent();
+	meq::Run::MirrorDataDirection const data = setup.base->mirrorDataDirection( setup.direction );
 	std::vector<meq::BandLineSlots> bar = tangent.apply( data.data, data.bR, data.bZ );
 	double phase = 0.0;
 	auto next = [ &phase ]() { return std::cos( phase += 0.37 ); };
@@ -375,6 +463,9 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheFrozenStatesCentralDifference )
 	for ( std::size_t p = 0; p < data.bR.size(); ++p )
 		transposedSize += std::abs( bRBar[ p ]*data.bR[ p ] ) + std::abs( bZBar[ p ]*data.bZ[ p ] );
 	size = std::max( size, transposedSize );
-	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size );
-	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
+	double const kappa = tangent.band().conditionEstimate();
+	double const adjointBound = 3.0*kappa*std::numeric_limits<double>::epsilon()*size;
+	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right << ", the sums' size " << size
+	                    << ", the band LU's condition estimate " << kappa << ", the bound " << adjointBound );
+	BOOST_TEST( std::abs( left - right ) <= adjointBound );
 }
