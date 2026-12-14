@@ -215,6 +215,44 @@ Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
        under a perturbation of the level set by one ulp, would say.
 
 ================================================================================
+MirrorFamilyTangent's difference is round-off-bound
+Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
+================================================================================
+
+  theFamilysTangentIsTheFrozenStatesCentralDifference holds E' against
+  Richardson's extrapolation of the frozen-state family's central
+  differences to 4 bandStepToleranceFor( bandAccuracyTarget ) = 2e-9 of each
+  kind's scale. No rule over steps in [32, 64] reaches it. Four steps at 64,
+  160/3, 128/3 and 32 remove s^4 but their weights' sizes sum to 15.1. Each
+  kind's ROUND-OFF FLOOR follows from its noise per unit step, sigma, read
+  off the s = 1 and s = 0.5 central differences (M-676's four-step run,
+  where truncation is negligible). The floor is sigma times sum |w_i|/s_i: 0.370
+  for the four steps, 0.0469 for two at 32 and 64. Of each kind's scale:
+
+    kind          floor, 4 steps   measured, 4 steps   floor, 2 steps (32, 64)
+    R_mid         9.7e-10          5.5e-10             1.2e-10
+    dR_mid/dpsi   3.3e-8           4.4e-8              4.2e-9
+    B_mid         7.6e-12          5.4e-12             9.6e-13
+    V'            1.3e-8           3.7e-9              1.6e-9
+    L_lower       2.6e-8           1.2e-8              3.3e-9
+    L_upper       1.9e-8           1.5e-8              2.4e-9
+    R_j           1.7e-10          9.5e-11             2.2e-11
+    Z_j           1.2e-8           5.3e-9              1.5e-9
+    B_j           1.8e-10          6.6e-11             2.2e-11
+
+  The misses are round-off, not a missing term: each is at its floor, or
+  for dR_mid/dpsi 1.3 times it, within the estimate. dR_mid/dpsi, the L
+  halves and Z_j have floors above 2e-9 under either rule. dR_mid/dpsi is
+  D_psi X itself, so by the session contract its floor carries the band's
+  D_psi amplification, 2.27e4 at 65 by 65 (SessionContract.hpp). The
+  face-crossing set-aside's precondition, at most a tenth of the lines,
+  fails too: 14 of 65 lines cross a face over +-64.
+  OPEN: a bound derived from the contract per kind. That needs each kind's
+  served value scale, which the case does not print. Or a direction large
+  enough that the steps' round-off falls below 2e-9 before the outer lines'
+  truncation rises.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.
@@ -278,7 +316,9 @@ section, non-blocking in CI.
   OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged, all ten go red with
   CI's digits. So each is a claim that holds on one mesh and not on another
   equally valid one:
-    * MirrorFamilyTangent: the failing kind is B_j at s = 0.5 -- central
+    * MirrorFamilyTangent (now red here as well, round-off-bound, and
+      listed in known-red's main section; see "MirrorFamilyTangent's
+      difference is round-off-bound"): the failing kind is B_j at s = 0.5 -- central
       difference 5.0e-10 at s and 1.2e-04 at 2s, Richardson 4.0e-05. B_j
       kinks where its node crosses a face, and the case holds B_j at
       s = 0.5 because no node crosses within |t| <= 2s = 1; on v3's mesh one
