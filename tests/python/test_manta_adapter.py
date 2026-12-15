@@ -1249,7 +1249,7 @@ def run_sequence(coupling, states, points, weights, restart=None):
     adapted = coupling.adapt(stronger, 1.0)
     again = coupling.solve(scaled(states, STRONGER), points, weights, adapted)
     if restart is not None:
-        coupling.write_restart(str(restart))
+        coupling.write_restart(again, str(restart))
     return first, stronger, adapted, again
 
 
@@ -1261,7 +1261,7 @@ def adapting(adaptive_dir):
     whole = adaptive_whole()
     states = table_state(whole)
     coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
-    restart = adaptive_dir / "manta-restart.meq.nc"
+    restart = adaptive_dir / "manta.restart.meq.nc"
     answers = run_sequence(coupling, states, points, weights, restart)
     yield coupling, states, points, weights, answers, restart, whole
 
@@ -1301,6 +1301,8 @@ def test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refus
     dp = direction_of(coupling, points)(scaled(states, STRONGER))
     with pytest.raises(meq.ConfigError, match="generation"):
         adapter.response(coupling, stronger, scaled(states, STRONGER), dp, points, weights, points)
+    with pytest.raises(meq.ConfigError, match="generation"):
+        coupling.write_restart(stronger, str(restart.parent / "stale.restart.meq.nc"))
     assert coupling.session.snapshot().sequence == again.snapshot.sequence, "a refused response moved the session"
 
 
@@ -1359,17 +1361,23 @@ def test_a_restart_on_the_default_band_route_serves_the_session_s_band(adaptive_
     session's to the bit; the same file with the band hidden re-solves it
     and is not, which is what shows this case can fail. The restart's state
     is the file's, taken in no Newton step, so PARDISO's bits from run to
-    run do not enter and the reproducible mode is off. No adaptivity: the
-    band's route alone."""
+    run do not enter and the reproducible mode is off. The answer written is
+    not the last the session held: a later Solve comes between, as MaNTA's
+    output time comes after a residual point. No adaptivity: the band's
+    route alone."""
     points, weights = nodes_and_weights()
     whole = {**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(SMALL), "TraceSolverReproducible": 0}}
     states = table_state(whole)
     coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
     first = coupling.solve(states, points, weights)
     stronger = coupling.solve(scaled(states, STRONGER), points, weights, first)
-    restart = adaptive_dir / "default-route.meq.nc"
-    coupling.write_restart(str(restart))
-    hidden = adaptive_dir / "default-route-hidden.meq.nc"
+    # Written after the session has solved elsewhere, as at MaNTA's output
+    # time: the answer is held again (write_restart()) and its own band
+    # written, not the last state's.
+    coupling.solve(scaled(states, 1.5), points, weights, stronger)
+    restart = adaptive_dir / "default-route.restart.meq.nc"
+    coupling.write_restart(stronger, str(restart))
+    hidden = adaptive_dir / "default-route-hidden.restart.meq.nc"
     shutil.copy(restart, hidden)
     hid = subprocess.run([sys.executable, "-c", HIDE_THE_BAND, str(hidden)], capture_output=True, text=True)
 

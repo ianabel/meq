@@ -762,9 +762,13 @@ stage is MaNTA's own inputs (`continue_to()`, M-604). Under MEQ's
 `Solve` returns, and otherwise only at MaNTA's `Adapt`, at a safe point
 (`MirrorCoupling.adapt()`: the answer itself where nothing moved, a new one
 in the next mesh generation where the mesh did, a response at an older
-generation's refused, each call in `adapts`); the model's `WriteRestart`
-writes MEQ's `.nc` beside MaNTA's restart file, and `[MEQEquilibrium]
-RestartFile` opens the session from it at MaNTA's state on the adapted mesh,
+generation's refused, each call in `adapts`); the model's
+`WriteRestart( equilibrium, path )` writes MEQ's `.nc` at that equilibrium's
+state, held again where the session has solved elsewhere since (an older
+generation's refused by name), beside each of MaNTA's restart files as
+`<base>.restart.meq.nc`. On a restart the mirror-physics driver, not MaNTA,
+sets `[MEQEquilibrium] RestartFile`, which opens the session from it at MaNTA's
+state on the adapted mesh,
 the exact restart, with no continuation (`ADAPTIVE-SESSION-PLAN.md` AS-4;
 MaNTA's half requested in `MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in

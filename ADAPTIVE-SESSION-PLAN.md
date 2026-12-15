@@ -438,8 +438,10 @@ The exact restart takes a box's labels and the midplane gauge's knots
 
 **Built, the adapter:** `MirrorCoupling.adapt()` and the model's `Adapt`;
 `continue_to()` adapting at MaNTA's state before the first answer; `reset()`
-back to the opening mesh; the model's `WriteRestart` and `[MEQEquilibrium]
-RestartFile`, opening the session from the `.nc` at MaNTA's state
+back to the opening mesh; the model's `WriteRestart( equilibrium, path )`, the `.nc` at that
+equilibrium's state as `<base>.restart.meq.nc`, and `[MEQEquilibrium]
+RestartFile`, set by the mirror-physics driver, opening the session from it at
+MaNTA's state
 (`RunOptions::opening`, `content_unknowns` in the `.nc`), the band the state
 served coming back with it (`inverse_band_*`), so the lines are the file's to
 the bit on the default Newton-Krylov route too. MaNTA's half is

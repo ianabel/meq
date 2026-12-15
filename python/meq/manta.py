@@ -51,7 +51,7 @@ import tomllib
 
 import numpy
 
-from ._meq import DEFAULT_ACCURACY_TARGET, BandTable, Session, SolveError, Table, content_moments
+from ._meq import DEFAULT_ACCURACY_TARGET, BandTable, ConfigError, Session, SolveError, Table, content_moments
 
 #: The coupled run's degree (D8), the adapter's default and not meq's.
 DEGREE_DEFAULT = 3
@@ -256,7 +256,9 @@ class MirrorCoupling:
       Where it acts MEQ takes the fixed source rule in place of the box's
       exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
     * ``RestartFile`` -- the .nc the model wrote beside MaNTA's restart file
-      (write_restart()), read relative to ``BaseDirectory``: on a restart the
+      (WriteRestart(), ``<base>.restart.meq.nc``), read relative to
+      ``BaseDirectory``. The mirror-physics driver sets it on a restart, not
+      MaNTA: on a restart the
       first Solve opens the session from it at MaNTA's state, on the mesh it
       was solved on -- the adapted one, after an adapt -- which at the
       file's own inputs is the exact restart in no Newton step, and with no
@@ -266,7 +268,9 @@ class MirrorCoupling:
     Under MEQ's ``[adaptivity]`` the session adapts its mesh only when asked,
     at a safe point (adapt(), MaNTA's ``Adapt``), and once before the first
     Solve returns (continue_to()); ``adapts`` records each, and reset()
-    returns to the opening mesh.
+    returns to the opening mesh. ``Adapt`` hands back the very answer it was
+    given where nothing moved; MaNTA's C++ Adapt returns a unique_ptr, null
+    for unchanged, and MaNTA's trampoline maps the one to the other.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -699,12 +703,29 @@ class MirrorCoupling:
             return answer
         return Answer(self, session.snapshot(), answer.species, answer.momentum)
 
-    def write_restart(self, path):
-        """MEQ's .nc for the state the session holds, at ``path`` (``.nc``
-        added where it is missing): what MaNTA writes beside each restart
-        file and hands back as ``RestartFile``."""
+    def write_restart(self, answer, path):
+        """MEQ's .nc for ``answer``'s state, at ``path`` (``.nc`` added where
+        it is missing): what MaNTA's WriteRestart writes beside each restart
+        file, as ``<base>.restart.meq.nc``. ``answer`` need not be the last
+        one solved -- at an output time it is MaNTA's outputEquilibriumCache's,
+        and the last Solve may have been at a residual point -- so the session
+        holds it first where it has solved elsewhere since (Session.hold():
+        no Newton step), and is left holding it, as a response leaves it.
+        An answer of an older mesh generation is refused by name
+        (meq.ConfigError): its state is numbered by a mesh the session no
+        longer holds. The file holds the state, its band and the adapted
+        mesh it was solved on."""
+        session = self.session
+        held = session.snapshot()
+        if answer.snapshot.generation != held.generation:
+            raise ConfigError(f"meq.manta: write_restart() was handed an answer of mesh generation "
+                                  f"{answer.snapshot.generation}, and the session is on generation "
+                                  f"{held.generation}: its state is numbered by a mesh the session no longer "
+                                  f"holds, so it cannot be written; write the answer the adapt returned")
+        if held.sequence != answer.snapshot.sequence:
+            session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
         stem = path[:-3] if path.endswith(".nc") else path
-        self.session.write_restart(stem)
+        session.write_restart(stem)
         return stem + ".nc"
 
     # ---- the geometry ----------------------------------------------------
@@ -896,8 +917,8 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
         def Adapt(self, equilibrium, states, points, weights, t):
             return coupling.adapt(equilibrium, t)
 
-        def WriteRestart(self, path):
-            return coupling.write_restart(path)
+        def WriteRestart(self, equilibrium, path):
+            return coupling.write_restart(equilibrium, path)
 
         def resetForRun(self):
             coupling.reset()
