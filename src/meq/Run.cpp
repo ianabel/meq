@@ -1699,6 +1699,12 @@ struct meq::Run::Impl
 	/// The last band any state solved, kept across resolves as a start
 	/// ([output] MirrorBandWarmStart): never served, only started from.
 	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
+	/// THE BAND A RESTART FILE'S STATE SERVED (writeInverseBand()), read by
+	/// setUp()'s exact route and served by the first bandFamily() while the
+	/// state is still the file's -- no Newton step taken and no resolve or
+	/// adapt since -- as a snapshot's band is (resolve()); dropped
+	/// otherwise. Without its problem and ends, which bandFamily() poses.
+	std::shared_ptr<meq::Run::InverseBandResult const> fileBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
 	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
 	                                std::size_t lineNodes = 0 );
@@ -2596,6 +2602,7 @@ std::string meq::Run::Impl::adaptRefusal() const
  */
 meq::Run::AdaptReport meq::Run::Impl::adaptSession()
 {
+	fileBand.reset();   // the file's state's only
 	meq::Run::AdaptReport report;
 	report.target = servedStop() ? config->getAccuracy().target : adapt.targetError;
 	report.aim = stopAim();
@@ -2669,6 +2676,8 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
                              bool adapting )
 {
+	// A restart file's band answers the file's state only (fileBand).
+	fileBand.reset();
 	// THE STATE TO START FROM, captured before anything is taken aside: the
 	// caller's snapshot, or the one this run holds.
 	std::shared_ptr<meq::EquilibriumSnapshot const> const start
@@ -5165,6 +5174,12 @@ double meq::Run::Impl::followingTheta() const
 	return meq::DiscretisationConfig::defaultTauFollowsReaction;
 }
 
+namespace
+{
+	meq::Run::InverseBandResult readInverseBand( meq::StoredEquilibrium const &file,
+	                                             meq::MirrorDecisions &decisions );
+}
+
 int meq::Run::Impl::setUp()
 {
 	// ---- set the run up ------------------------------------------------
@@ -6623,6 +6638,25 @@ int meq::Run::Impl::setUp()
 							if ( contentSystem
 							     && storedGuess->contentUnknowns().size() == contentSystem->size() )
 								fresh->setContentUnknowns( storedGuess->contentUnknowns() );
+
+							// AND THE BAND THE FILE'S STATE SERVED, with the
+							// decisions it was solved at where this run has
+							// none of its own: served again while the state is
+							// the file's (fileBand), so the lines are the
+							// file's to the bit.
+							fileBand.reset();
+							if ( unchanged && config->getSource().supportIsBox()
+							     && storedGuess->hasInverseBand() )
+							{
+								meq::MirrorDecisions decided;
+								fileBand = std::make_shared<meq::Run::InverseBandResult const>(
+									readInverseBand( *storedGuess, decided ) );
+								if ( !mirrorDecisions.complete() && decided.complete() )
+								{
+									decided.outputLines = std::move( mirrorDecisions.outputLines );
+									mirrorDecisions = std::move( decided );
+								}
+							}
 
 							// THE PROFILE SCALE IS THE FILE'S TOO, through
 							// profileScaleSeed, set where the file was read. The
@@ -12193,6 +12227,22 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		       || ( sigmaNodes != 0 && sigmaNodes != solution.sigmaAxis.size()/domains )
 		       || ( sigmaDomains != 0 && sigmaDomains != domains );
 	};
+	// THE RESTART FILE'S BAND, while the state is the file's: served, and
+	// the next band starts from it (fileBand), posed on this run's solver
+	// and source at its own edge, smoothness and rays' bracket.
+	if ( fileBand )
+	{
+		if ( !solvedBand && solver->newtonIterations() == 0 )
+		{
+			auto installed = std::make_shared<meq::Run::InverseBandResult>( *fileBand );
+			meq::BandWarmStartOptions rays = installed->rays;
+			installed->problem = std::make_shared<meq::InverseBandProblem const>(
+				bandProblem( installed->bandEdge, installed->ends.smooth, installed->ends, rays ) );
+			solvedBand = installed;
+			lastBand = solvedBand;
+		}
+		fileBand.reset();
+	}
 	if ( !solvedBand || differs( solvedBand->solution ) )
 	{
 		meq::Run::InverseBandRequest request;
@@ -12565,6 +12615,207 @@ meq::Run::ContentMomentReading meq::Run::contentMomentsOn( std::optional<Content
 	out.points = points.size();
 	out.moments = solver.contentMomentsOn( points, false );
 	return out;
+}
+
+namespace
+{
+	/*
+	 * THE BAND A BOX'S STATE SERVED, IN THE .nc BESIDE THE STATE: what an
+	 * exact restart from the file serves again, as one from a snapshot does
+	 * (Impl::resolve()), so that its lines are the session's to the bit
+	 * whichever route ([output] MirrorBandNewtonKrylov) solved the band.
+	 * Every field of meq::Run::InverseBandResult but its LU, its problem,
+	 * its ends and its timings: the problem and ends are posed again on the
+	 * restarted run's own solver (bandProblem()), and the LU is refactorised
+	 * at the answer on demand, as a snapshot's is. With the decisions the
+	 * band was solved at, so that the restarted session freezes the same
+	 * ones and serves this band rather than re-solving it. Variables and
+	 * attributes are all inverse_band_*; the integers are stored as doubles,
+	 * exactly.
+	 */
+	void writeInverseBand( meq::NetCDFWriter &writer, meq::Run::InverseBandResult const &band,
+	                       meq::MirrorDecisions const &decisions )
+	{
+		meq::InverseBandSolution const &s = band.solution;
+		std::string const p = "inverse_band_";
+		auto counts = []( std::vector<std::size_t> const &values )
+		{
+			return std::vector<double>( values.begin(), values.end() );
+		};
+		auto axis = [ & ]( std::string const &name, meq::BandAxis const &a )
+		{
+			writer.vector( p + name, p + name + "_nodes", a.nodes,
+			               "the band's " + name + " nodes", "" );
+			writer.vector( p + name + "_derivative_entry", p + name + "_derivative", a.derivative,
+			               "the band's differentiation matrix in " + name + ", row by row", "" );
+			writer.attribute( p + name + "_periodic", a.periodic ? 1.0 : 0.0 );
+			if ( !a.interfaces.empty() )
+				writer.vector( p + name + "_interface", p + name + "_interfaces", counts( a.interfaces ),
+				               "the first node of each of the band's " + name + " domains after the first", "" );
+		};
+		axis( "psi", s.psiAxis );
+		axis( "sigma", s.sigmaAxis );
+		writer.vector( p + "node", p + "radius", s.radius, "the band's nodes' R, psi-major", "m" );
+		writer.vector( p + "node", p + "z", s.z, "the band's nodes' z, psi-major", "m" );
+		writer.vector( p + "node", p + "jacobian", s.jacobian, "the band's D at its nodes", "" );
+		if ( band.fluxGap.size() == s.radius.size() && band.normalGap.size() == s.radius.size() )
+		{
+			writer.vector( p + "node", p + "flux_gap", band.fluxGap,
+			               "psi~ at each node less its line's psi", "Wb/rad" );
+			writer.vector( p + "node", p + "normal_gap", band.normalGap,
+			               "the flux gap over | grad psi~ |", "m" );
+		}
+		writer.vector( p + "psi", p + "length", s.length, "L( psi ) at each psi node", "" );
+		if ( !s.steps.empty() )
+		{
+			std::vector<double> residual, step, damping;
+			for ( meq::InverseBandStep const &one : s.steps )
+			{
+				residual.push_back( one.residual );
+				step.push_back( one.step );
+				damping.push_back( one.damping );
+			}
+			writer.vector( p + "step", p + "step_residual", residual, "each Newton step's residual", "" );
+			writer.vector( p + "step", p + "step_size", step, "each Newton step's size", "" );
+			writer.vector( p + "step", p + "step_damping", damping, "each Newton step's damping", "" );
+		}
+		if ( !s.rungs.empty() )
+		{
+			std::vector<double> psiNodes, sigmaNodes, psiTail, sigmaTail, gap, delivered, steps;
+			for ( meq::InverseBandRung const &rung : s.rungs )
+			{
+				psiNodes.push_back( static_cast<double>( rung.psiNodes ) );
+				sigmaNodes.push_back( static_cast<double>( rung.sigmaNodes ) );
+				psiTail.push_back( rung.psiTail );
+				sigmaTail.push_back( rung.sigmaTail );
+				gap.push_back( rung.gap );
+				delivered.push_back( rung.deliveredChange );
+				steps.push_back( static_cast<double>( rung.newtonSteps ) );
+			}
+			writer.vector( p + "rung", p + "rung_psi_nodes", psiNodes, "each rung's psi nodes", "" );
+			writer.vector( p + "rung", p + "rung_sigma_nodes", sigmaNodes, "each rung's sigma nodes a domain", "" );
+			writer.vector( p + "rung", p + "rung_psi_tail", psiTail, "each rung's psi tail", "" );
+			writer.vector( p + "rung", p + "rung_sigma_tail", sigmaTail, "each rung's sigma tail", "" );
+			writer.vector( p + "rung", p + "rung_gap", gap, "each rung's worst contour gap", "" );
+			writer.vector( p + "rung", p + "rung_delivered_change", delivered,
+			               "each rung's delivered change", "" );
+			writer.vector( p + "rung", p + "rung_newton_steps", steps, "each rung's Newton steps", "" );
+		}
+		writer.attribute( p + "psi_inner", band.psiInner );
+		writer.attribute( p + "psi_boundary", band.psiBoundary );
+		writer.attribute( p + "edge", band.bandEdge );
+		writer.attribute( p + "inner_volume_offset", band.innerVolumeOffset );
+		writer.attribute( p + "smooth_ends", band.ends.smooth ? 1.0 : 0.0 );
+		writer.attribute( p + "rays_radius_low", band.rays.radiusLow );
+		writer.attribute( p + "rays_radius_high", band.rays.radiusHigh );
+		writer.attribute( p + "ray_samples", static_cast<double>( band.rays.raySamples ) );
+		writer.attribute( p + "extent", s.extent );
+		writer.attribute( p + "unmet_delivered_change", s.unmetDeliveredChange );
+		writer.attribute( p + "delivered_tolerance", s.deliveredTolerance );
+		writer.attribute( p + "unmet_group", static_cast<double>( s.unmetGroup ) );
+		writer.attribute( p + "unmet_entry", static_cast<double>( s.unmetEntry ) );
+		writer.attribute( p + "unmet_group_size", static_cast<double>( s.unmetGroupSize ) );
+		writer.attribute( p + "krylov_refactorisations", static_cast<double>( s.krylovRefactorisations ) );
+		writer.attribute( p + "krylov_iterations", static_cast<double>( s.krylovIterations ) );
+		if ( decisions.complete() )
+		{
+			writer.vector( p + "decision_line", p + "decision_lines", decisions.lines,
+			               "psi_N of each line the session decided", "" );
+			writer.attribute( p + "decision_nodes", static_cast<double>( decisions.nodes ) );
+			writer.attribute( p + "decision_psi_nodes", static_cast<double>( decisions.bandPsiNodes ) );
+			writer.attribute( p + "decision_sigma_nodes", static_cast<double>( decisions.bandSigmaNodes ) );
+			writer.attribute( p + "decision_sigma_domains", static_cast<double>( decisions.bandSigmaDomains ) );
+		}
+	}
+
+	/// writeInverseBand()'s band read back, without its problem, ends and
+	/// LU (Impl::installFileBand() poses them), and its decisions where the
+	/// file has them.
+	meq::Run::InverseBandResult readInverseBand( meq::StoredEquilibrium const &file,
+	                                             meq::MirrorDecisions &decisions )
+	{
+		std::string const p = "inverse_band_";
+		auto column = [ & ]( std::string const &name ) { return file.inverseBandColumn( p + name ); };
+		auto number = [ & ]( std::string const &name ) { return file.inverseBandAttribute( p + name ); };
+		auto whole = [ & ]( std::string const &name ) { return static_cast<std::size_t>( number( name ) ); };
+		auto counts = [ & ]( std::string const &name )
+		{
+			std::vector<double> const values = column( name );
+			std::vector<std::size_t> out;
+			for ( double v : values )
+				out.push_back( static_cast<std::size_t>( v ) );
+			return out;
+		};
+		auto axis = [ & ]( std::string const &name, meq::BandAxis &a )
+		{
+			a.nodes = column( name + "_nodes" );
+			a.derivative = column( name + "_derivative" );
+			a.periodic = number( name + "_periodic" ) != 0.0;
+			a.interfaces = counts( name + "_interfaces" );
+		};
+		meq::Run::InverseBandResult band;
+		meq::InverseBandSolution &s = band.solution;
+		axis( "psi", s.psiAxis );
+		axis( "sigma", s.sigmaAxis );
+		s.radius = column( "radius" );
+		s.z = column( "z" );
+		s.jacobian = column( "jacobian" );
+		s.length = column( "length" );
+		band.fluxGap = column( "flux_gap" );
+		band.normalGap = column( "normal_gap" );
+		{
+			std::vector<double> const residual = column( "step_residual" ), step = column( "step_size" ),
+			                          damping = column( "step_damping" );
+			for ( std::size_t i = 0; i < residual.size(); ++i )
+				s.steps.push_back( meq::InverseBandStep{ residual[ i ], step[ i ], damping[ i ] } );
+		}
+		{
+			std::vector<double> const psiNodes = column( "rung_psi_nodes" ), sigmaNodes = column( "rung_sigma_nodes" ),
+			                          psiTail = column( "rung_psi_tail" ), sigmaTail = column( "rung_sigma_tail" ),
+			                          gap = column( "rung_gap" ), delivered = column( "rung_delivered_change" ),
+			                          steps = column( "rung_newton_steps" );
+			for ( std::size_t i = 0; i < psiNodes.size(); ++i )
+			{
+				meq::InverseBandRung rung;
+				rung.psiNodes = static_cast<std::size_t>( psiNodes[ i ] );
+				rung.sigmaNodes = static_cast<std::size_t>( sigmaNodes[ i ] );
+				rung.psiTail = psiTail[ i ];
+				rung.sigmaTail = sigmaTail[ i ];
+				rung.gap = gap[ i ];
+				rung.deliveredChange = delivered[ i ];
+				rung.newtonSteps = static_cast<std::size_t>( steps[ i ] );
+				s.rungs.push_back( rung );
+			}
+		}
+		band.psiInner = number( "psi_inner" );
+		band.psiBoundary = number( "psi_boundary" );
+		band.bandEdge = number( "edge" );
+		band.innerVolumeOffset = number( "inner_volume_offset" );
+		band.ends.smooth = number( "smooth_ends" ) != 0.0;
+		band.rays.radiusLow = number( "rays_radius_low" );
+		band.rays.radiusHigh = number( "rays_radius_high" );
+		band.rays.raySamples = whole( "ray_samples" );
+		s.extent = number( "extent" );
+		s.unmetDeliveredChange = number( "unmet_delivered_change" );
+		s.deliveredTolerance = number( "delivered_tolerance" );
+		s.unmetGroup = whole( "unmet_group" );
+		s.unmetEntry = whole( "unmet_entry" );
+		s.unmetGroupSize = whole( "unmet_group_size" );
+		s.krylovRefactorisations = whole( "krylov_refactorisations" );
+		s.krylovIterations = whole( "krylov_iterations" );
+		// As a snapshot's band: no LU, refactorised at the answer on demand.
+		s.factorsAtAnswer = false;
+		decisions = meq::MirrorDecisions{};
+		if ( !column( "decision_lines" ).empty() )
+		{
+			decisions.lines = column( "decision_lines" );
+			decisions.nodes = whole( "decision_nodes" );
+			decisions.bandPsiNodes = whole( "decision_psi_nodes" );
+			decisions.bandSigmaNodes = whole( "decision_sigma_nodes" );
+			decisions.bandSigmaDomains = whole( "decision_sigma_domains" );
+		}
+		return band;
+	}
 }
 
 int meq::Run::Impl::write()
@@ -13719,6 +13970,12 @@ int meq::Run::Impl::write()
 				               "N_s and omega at the content knots, values and psi_N-slopes, "
 				               "as its content system lays them out: border unknowns of its Newton",
 				               "" );
+
+			// AND THE BAND A BOX'S STATE SERVED, where it served one
+			// (writeInverseBand()).
+			if ( solvedBand && solvedBand->psiInner == solver->psiAxis()
+			     && solvedBand->psiBoundary == solver->psiBoundary() )
+				writeInverseBand( writer, *solvedBand, mirrorDecisions );
 
 			// AND THE CURVE THE VTK IS BENT ONTO, so meq-convert bends it
 			// without the configuration.

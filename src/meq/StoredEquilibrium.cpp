@@ -210,6 +210,14 @@ namespace meq
 		trace = column( file, "trace_coefficients" );
 		gaugeCrossings = column( file, "midplane_gauge_crossings" );
 		contentState = column( file, "content_unknowns" );
+		// THE BAND A BOX'S STATE SERVED, every inverse_band_* variable and
+		// attribute as written (meq::Run's writeInverseBand()).
+		for ( auto const &entry : file.getVars() )
+			if ( entry.first.rfind( "inverse_band_", 0 ) == 0 )
+				bandColumns[ entry.first ] = column( file, entry.first );
+		for ( auto const &entry : file.getAtts() )
+			if ( entry.first.rfind( "inverse_band_", 0 ) == 0 )
+				bandAttributes[ entry.first ] = doubleAttribute( file, entry.first, path );
 		if ( !file.getAtt( "exterior_modes" ).isNull() )
 		{
 			int const modes = integerAttribute( file, "exterior_modes", path );

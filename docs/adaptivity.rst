@@ -433,11 +433,10 @@ fitted path it is refused.
 domain from the file's background, so its first solve is on the mesh the
 file was solved on and takes the file's whole state: at the file's inputs it
 is the answer in no Newton step, a fresh session in generation 0 on the
-adapted mesh. A box's band is re-solved there from the rays, while the
-session it continues started its band from its last band
-(``MirrorBandNewtonKrylov``). The geometry read off it is therefore the
-session's to the band's step tolerance, and equal to the bit with that option
-off. A later ``adapt()`` starts from the configuration's own opening
+adapted mesh. A box's band comes back with the state: the run serves the
+band the file's state served, at the lines and counts it was solved at, so
+the geometry is the file's to the bit whichever route solved that band. A
+later ``adapt()`` starts from the configuration's own opening
 mesh, as in any session. A file from another ``[mesh]`` is a guess
 interpolated onto the opening mesh. A re-solve (``meq.Equilibrium.solve()``
 again, ``meq::RunOptions::restartFrom``) of an adaptive configuration resumes

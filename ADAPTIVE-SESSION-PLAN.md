@@ -440,12 +440,15 @@ The exact restart takes a box's labels and the midplane gauge's knots
 `continue_to()` adapting at MaNTA's state before the first answer; `reset()`
 back to the opening mesh; the model's `WriteRestart` and `[MEQEquilibrium]
 RestartFile`, opening the session from the `.nc` at MaNTA's state
-(`RunOptions::opening`, `content_unknowns` in the `.nc`). MaNTA's half is
+(`RunOptions::opening`, `content_unknowns` in the `.nc`), the band the state
+served coming back with it (`inverse_band_*`), so the lines are the file's to
+the bit on the default Newton-Krylov route too. MaNTA's half is
 `MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`. In `PythonMantaAdapter`:
 `test_the_first_solve_adapts_before_it_returns`,
 `test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused`,
 `test_an_adapt_at_or_below_the_target_returns_its_answer`,
 `test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step`,
+`test_a_restart_on_the_default_band_route_serves_the_session_s_band`,
 `test_a_reset_run_repeats_its_adapts_to_the_bit`, and
 `test_manta_adapts_and_restarts_through_the_model`, red until MaNTA's half. `RunSession`'s `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` and
 `PythonResolve`'s `test_an_adaptive_configuration_resolves_on_its_adapted_mesh`.

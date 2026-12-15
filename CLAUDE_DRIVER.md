@@ -187,7 +187,14 @@ needs the rest of the border as well: on the exact route a box's labels start
 at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
 their points (`labelsFromFile`), and the midplane gauge's knots at the file's
 `midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot. A content-driven
-session's unknowns are `content_unknowns`, restored the same way. **A session
+session's unknowns are `content_unknowns`, restored the same way. A box's band
+is `inverse_band_*` (`writeInverseBand()`, written where the state served one),
+with the session's frozen `MirrorDecisions`: the exact route holds it as
+`fileBand`, and the first `bandFamily()` serves it while the state is still the
+file's (no Newton step, no resolve or adapt since), as `resolve()` serves a
+snapshot's band, so the lines are the file's to the bit under Newton-Krylov
+too; `test_a_restart_on_the_default_band_route_serves_the_session_s_band`
+holds it, with the band hidden as its control. **A session
 opens at given inputs** (`RunOptions::opening`, the module's `Session(...,
 restart_from=, species=, angular_momentum=)`) only beside `restartFrom`:
 `configure()` takes them as `resolve()` does (`bandContent()`,

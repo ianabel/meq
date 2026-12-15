@@ -26,7 +26,9 @@
  * Needs MFEM and netcdf-cxx4; without the second the constructor throws.
  */
 
+#include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -116,6 +118,24 @@ namespace meq
 			/// A content-driven session's unknowns, `content_unknowns`, empty
 			/// without them: setContentUnknowns()'s argument.
 			std::vector<double> const &contentUnknowns() const { return contentState; }
+			/// THE BAND A BOX'S STATE SERVED, where the file carries one: its
+			/// `inverse_band_*` variables (empty where absent) and attributes
+			/// (@throws std::runtime_error where absent), as meq::Run writes
+			/// and reads them back for an exact restart.
+			bool hasInverseBand() const { return bandColumns.count( "inverse_band_radius" ) != 0; }
+			std::vector<double> const &inverseBandColumn( std::string const &name ) const
+			{
+				static std::vector<double> const none;
+				auto const found = bandColumns.find( name );
+				return found != bandColumns.end() ? found->second : none;
+			}
+			double inverseBandAttribute( std::string const &name ) const
+			{
+				auto const found = bandAttributes.find( name );
+				if ( found == bandAttributes.end() )
+					throw std::runtime_error( "the stored band has no " + name + " attribute" );
+				return found->second;
+			}
 
 			/**
 			 * THE BORDER'S OTHER UNKNOWNS, AS THE RUN SOLVED THEM: what the
@@ -189,6 +209,8 @@ namespace meq
 			bool total = true;
 			bool anisotropicRun = false;
 			std::vector<double> trace, exterior, gaugeCrossings, contentState;
+			std::map<std::string, std::vector<double>> bandColumns;
+			std::map<std::string, double> bandAttributes;
 			bool xPointGiven = false, scaleGiven = false, boundaryGiven = false;
 			bool axisPointGiven = false;
 			double axisPointRadius = 0.0, axisPointHeight = 0.0;

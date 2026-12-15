@@ -460,6 +460,12 @@ of the same answer:
        :math:`N_s` and :math:`\omega` at the content knots, values and
        slopes: border unknowns of its Newton, which an exact restart takes
        with the iterate
+   * - ``inverse_band_*``
+     - beside a box support, the band the state's open field lines were read
+       off, where the run read them: its nodes' :math:`R` and :math:`z`, its
+       axes, its Newton history and labels, and the lines and counts the
+       session decided. An exact restart serves this band again rather than
+       solving one, so its lines are the file's to the bit
    * - ``psistar_coefficients(psistar_dof)``, ``psistar_collection``
      - the post-processed :math:`\psi^\star` and its space, which is what the
        grid above samples and what the VTK draws

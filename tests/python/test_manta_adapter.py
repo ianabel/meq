@@ -55,6 +55,8 @@ import math
 import os
 import pathlib
 import shutil
+import subprocess
+import sys
 import tomllib
 
 import meq
@@ -1168,18 +1170,9 @@ STRONGER = 2.0
 
 def adaptive_whole(target=ADAPT_TARGET, cycles=ADAPT_CYCLES, **table):
     """The whole config on the fixture with [adaptivity] at ``target`` and
-    ``cycles``, and ``table`` over [MEQEquilibrium].
-
-    The band's Newton-Krylov start is off: with it, a session's band solve
-    starts from its last band and a reopened one's from rays, so the
-    restart's geometry was 1.18e-10 of a slot's largest from the session's
-    (dphi_j_dx worst, 10 of 353 slots equal) on states equal to the bit;
-    with it off, all 353 slots are equal."""
+    ``cycles``, and ``table`` over [MEQEquilibrium]."""
     path = SMALL.parent / f"adaptive-{cycles}-{target:.3e}.toml"
-    text = SMALL.read_text()
-    assert text.count("\n[output]\n") == 1
-    text = text.replace("\n[output]\n", "\n[output]\nMirrorBandNewtonKrylov = false\n")
-    path.write_text(text + "\n[adaptivity]\nEnabled = true\n"
+    path.write_text(SMALL.read_text() + "\n[adaptivity]\nEnabled = true\n"
                     f"MaxIterations = {cycles}\nStrategy = \"doerfler\"\nTheta = 0.6\nTargetError = {target:.6e}\n")
     return {**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(path), **table}}
 
@@ -1326,8 +1319,9 @@ def test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step(a
     """MaNTA's restart (section 2.4): a coupling given the .nc written beside
     the restart file as RestartFile opens its session from it at MaNTA's
     restart state -- the state the file was written at -- on the adapted
-    mesh, the file's state and geometry to the bit, in no Newton step and
-    with no continuation, a fresh session's generation 0."""
+    mesh, the file's state and geometry to the bit (the band it served comes
+    back with it), in no Newton step and with no continuation, a fresh
+    session's generation 0."""
     coupling, states, points, weights, answers, restart, whole = adapting
     again = answers[-1]
     resumed = adapter.coupling_from({**whole, "MEQEquilibrium": {**whole["MEQEquilibrium"],
@@ -1340,9 +1334,69 @@ def test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step(a
     assert answer.snapshot.input_fingerprint == again.snapshot.input_fingerprint
     assert answer.snapshot.newton_iterations == 0
     assert numpy.array_equal(answer.snapshot.state, again.snapshot.state)
-    # Bit-equal with the band's Newton-Krylov start off (adaptive_whole).
-    assert numpy.array_equal(answer.geometry(points), again.geometry(points)), \
-        "the restart's geometry is not the session's"
+    # The band the state served comes back with it (inverse_band_* in the
+    # .nc). Under the fixture's reproducible mode every band is also the
+    # dense Newton's from the rays; the default route's is the next case's.
+    ours, theirs = answer.geometry(points), again.geometry(points)
+    rows = numpy.max(numpy.abs(ours - theirs), axis=1)
+    print(f"\n  slots equal to the bit: {int(numpy.sum(rows == 0.0))} of {rows.size}")
+    assert numpy.array_equal(ours, theirs), "the restart's geometry is not the session's: the band was re-solved"
+
+
+HIDE_THE_BAND = """
+import sys, netCDF4
+with netCDF4.Dataset(sys.argv[1], "a") as file:
+    file.renameVariable("inverse_band_radius", "hidden_band_radius")
+"""
+
+
+def test_a_restart_on_the_default_band_route_serves_the_session_s_band(adaptive_dir):
+    """THE BAND COMES BACK WITH THE .nc. Outside the reproducible mode a
+    session's band is solved by Newton-Krylov from its last one ([output]
+    MirrorBandNewtonKrylov, the default), which a band re-solved from the
+    rays meets only to round-off. A restart from MEQ's .nc serves the band
+    the file's state served (inverse_band_*), so its lines are the
+    session's to the bit; the same file with the band hidden re-solves it
+    and is not, which is what shows this case can fail. The restart's state
+    is the file's, taken in no Newton step, so PARDISO's bits from run to
+    run do not enter and the reproducible mode is off. No adaptivity: the
+    band's route alone."""
+    points, weights = nodes_and_weights()
+    whole = {**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(SMALL), "TraceSolverReproducible": 0}}
+    states = table_state(whole)
+    coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
+    first = coupling.solve(states, points, weights)
+    stronger = coupling.solve(scaled(states, STRONGER), points, weights, first)
+    restart = adaptive_dir / "default-route.meq.nc"
+    coupling.write_restart(str(restart))
+    hidden = adaptive_dir / "default-route-hidden.meq.nc"
+    shutil.copy(restart, hidden)
+    hid = subprocess.run([sys.executable, "-c", HIDE_THE_BAND, str(hidden)], capture_output=True, text=True)
+
+    def reopened(path):
+        resumed = adapter.coupling_from({**whole, "MEQEquilibrium": {**whole["MEQEquilibrium"],
+                                                                    "RestartFile": str(path)}},
+                                        faces(), mesh_ready=True)
+        answer = resumed.solve(scaled(states, STRONGER), points, weights)
+        assert answer.snapshot.newton_iterations == 0
+        assert numpy.array_equal(answer.snapshot.state, stronger.snapshot.state)
+        ours, theirs = answer.geometry(points), stronger.geometry(points)
+        scale = numpy.maximum(numpy.max(numpy.abs(theirs), axis=1, keepdims=True), numpy.finfo(float).tiny)
+        rows = numpy.max(numpy.abs(ours - theirs) / scale, axis=1)
+        return ours, theirs, rows
+
+    ours, theirs, rows = reopened(restart)
+    print(f"\n  with the band: {int(numpy.sum(rows == 0.0))} of {rows.size} slots equal, "
+          f"worst {numpy.max(rows):.3e} of a slot's largest")
+    assert numpy.array_equal(ours, theirs), "the restart's geometry is not the session's: the band was re-solved"
+    if hid.returncode != 0:
+        print(f"  the control is not run: netCDF4 could not hide the band ({hid.stderr.strip()[-200:]})")
+        return
+    ours, theirs, rows = reopened(hidden)
+    print(f"  with it hidden: {int(numpy.sum(rows == 0.0))} of {rows.size} slots equal, "
+          f"worst {numpy.max(rows):.3e} of a slot's largest")
+    assert not numpy.array_equal(ours, theirs), \
+        "the re-solved band is the session's to the bit: this case no longer shows that the .nc carries it"
 
 
 def test_a_reset_run_repeats_its_adapts_to_the_bit(adapting):
