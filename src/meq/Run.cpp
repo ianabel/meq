@@ -1730,6 +1730,11 @@ struct meq::Run::Impl
 	std::string const version;
 	std::string deviceName;
 	bool deviceGiven = false;
+	/// The cut elements the estimates' label terms were read on, by the cut
+	/// rule's device route and by the host loop (ADAPTIVE-SESSION-PLAN.md
+	/// AS-5), summed over the run's estimates.
+	long labelDeviceCut = 0;
+	long labelHostCut = 0;
 	bool meshReady = false;
 	bool wantProfile = false;
 	bool wantTraceSolverStats = false;
@@ -4434,6 +4439,26 @@ int meq::Run::Impl::configure()
 			}
 		}
 
+		// THE LABEL TERMS OF A BOX'S ADAPTIVE LOOP UNDER A DEVICE ARE THE CUT
+		// RULE'S (ADAPTIVE-SESSION-PLAN.md AS-5): L1 and L2 are read on the
+		// cut elements' rules, on the device for an mhd box. A source with no
+		// device form runs there only with CutRule = false, where no element
+		// is certified cut and both terms would be zero without a word, so
+		// the loop would refine as if the labels carried no error.
+		if ( namedDevice && config->getAdaptivity().enabled && config->getSource().supportIsBox()
+		     && config->getSource().type != meq::SourceType::MHD )
+		{
+			std::fprintf( stderr,
+				"MEQ: [adaptivity] beside a box is not run under --device for this\n"
+				"     source: its label terms (L1, the label jump indicator, and L2,\n"
+				"     eta_1 on the cut elements) are read on the exact cut rule,\n"
+				"     which this source has no device form for\n"
+				"     (meq::makePlasmaSourceView()), and with CutRule = false they\n"
+				"     would be zero. Run the adaptive loop on the host, or with an\n"
+				"     mhd source (ADAPTIVE-SESSION-PLAN.md AS-5).\n" );
+			return ConfigurationError;
+		}
+
 		// EVERY ANISOTROPY IS REFUSED UNDER A DEVICE (DEVICE-PLAN.md section
 		// 10, M-470): its flux mass is a host coefficient or a flux law whose
 		// residual and gradient run in MFEM's host element loop. Refused here,
@@ -6974,6 +6999,8 @@ meq::Run::Impl::StateEstimate meq::Run::Impl::estimateState( meq::GradShafranovS
 	out.label = estimator.labelIndicator();
 	out.labelEstimate = estimator.labelEstimate();
 	out.fieldNorm = estimator.fieldNorm();
+	labelDeviceCut += estimator.deviceCutElements();
+	labelHostCut += estimator.hostCutElements();
 	{
 		mfem::Vector const &field = estimator.localFieldSquares();
 		std::vector<double> const fraction =
@@ -10209,6 +10236,9 @@ int meq::Run::Impl::solve()
 				                                                 : "  P->N" )
 				                          : "" );
 			}
+			if ( deviceGiven && labelDeviceCut + labelHostCut > 0 )
+				std::printf( "  label terms on the cut rule: %ld cut elements on the device route, %ld in the "
+				             "host loop\n", labelDeviceCut, labelHostCut );
 			std::fflush( stdout );
 		}
 

@@ -58,6 +58,17 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   policy's stiffness). The operator's Jacobian integrand reads the
   linearisation's `θ` there too, zero under Picard, as
   `SourceIntegrator::AssembleElementGrad()` does.
+* **The residual estimator's label terms run on the cut route**
+  (`ADAPTIVE-SESSION-PLAN.md` AS-5): `GradShafranovSolver::cutEstimatorTerms()`
+  locates the route at the solved potential and one thread per element K3
+  built sums L2's share of `η₁` over the inside and outside rules and L1's
+  ratio over the surface rule, in the host loop's point order, `B` carrying
+  the conductors' field (`meq::DeviceConductorField`). The elements K3
+  overflows and the host-classified ones stay in `ResidualEstimator`'s host
+  loop, counted, and the driver prints the split after an adaptive device
+  run. Against the host loop on one state the kernel's terms agree to
+  round-off, element by element (CutRouteParity). A box's adaptive loop
+  with a source of no device form is refused under a named Device.
 * **`setAnisotropy()` is refused under any Device**, every kind of `Δ`
   (→ **[M-470](MEASUREMENTS.md#m-470)**). A `Δ` of position puts a host
   coefficient in the flux mass's weight, which upstream's batched element mass
@@ -303,6 +314,13 @@ are these:
 * **`meq::DeviceConstants`** holds the per-mesh constants.
 * **`meq::DeviceCutRoute`** (`CutRoute.{hpp,cpp}`, its arithmetic in
   `CutKernels.hpp`) is the exact cut rule under a Device, below.
+* **`meq::DeviceConductorField`** (`DeviceConductors.{hpp,cpp}`) is the
+  conductors' poloidal field at a point no cache holds: the filaments' and
+  rectangles' `grad ψ` in `meq::ConductorField`'s order, Carlson's `R_F`
+  and `R_D` transcribed from Boost's AGM branches rather than called, since
+  nvcc compiles Boost.Math without exceptions and the template would be
+  instantiated two ways. It reproduces Boost and the host field to the bit,
+  on the host and on the card (`DeviceConductorsTests`).
 * **`Crossings`** and **`StageChecksum`** are the two instruments above, and
   neither is part of the solve.
 
@@ -526,6 +544,21 @@ agrees to 6.94e-15 — because a device `Read()` only adds `VALID_DEVICE` and
 never clears `VALID_HOST`, no kernel writes `Ct_data`, and only the debug
 backend protects the page. *An argument that a defect COULD corrupt something is
 not a measurement that it does.*
+
+### A solved field read by a host consumer after the solve → [M-686](MEASUREMENTS.md#m-686)
+
+A solve under a Device leaves `q_h`, `ψ_h`, `ψ̂` and `ψ*` valid on the
+device, and a consumer that reads them on the host after it must take
+`HostRead()` first. `meq::ResidualEstimator::compute()` read all four
+through `GetValue()`, `GetVectorValue()` and `operator()` without it: `debug`
+aborted in its element loop at the first estimate of an adaptive run, and
+`cuda` printed the host's cycle table, its host copies current there by
+accident. `compute()` takes `HostRead()` of each before its loops, **and after
+the cut route's kernels have read them**: with the `HostRead()` placed before
+`cutEstimatorTerms()`, `debug` faulted in the same loop on CutRouteParity's
+`j = 0` box, and placed after it the case passes. A host consumer of the
+solved fields takes `HostRead()` after the last device access, not once at
+its top.
 
 ### Pure waste: device-aware zeroing of host scratch → [M-200](MEASUREMENTS.md#m-200)
 

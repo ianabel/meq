@@ -1321,6 +1321,14 @@ namespace meq
 		dPsiDz = scale*gradZ;
 	}
 
+	void coilQuadratureRule( int order, std::vector<double> &abscissa, std::vector<double> &weight )
+	{
+		requireOrder( order, "meq::coilQuadratureRule" );
+		GaussRule const &rule = gaussRule( order );
+		abscissa = rule.abscissa;
+		weight = rule.weight;
+	}
+
 	void coilFlux( Coil const &coil, double radius, double z,
 	               double &qR, double &qZ, int order, double mu0 )
 	{

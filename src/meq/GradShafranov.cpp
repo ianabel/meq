@@ -6569,6 +6569,26 @@ namespace
 		return physics;
 	}
 
+	bool GradShafranovSolver::cutEstimatorTerms( mfem::GridFunction const &psi, mfem::GridFunction const &flux,
+	                                             std::vector< int > &elements, std::vector< double > &divergence,
+	                                             std::vector< double > &worst ) const
+	{
+		elements.clear();
+		divergence.clear();
+		worst.clear();
+		if ( !cutRouteReady() || !locateCut( potentialGf, 0 ) )
+			return false;
+		ConductorFieldView view{};
+		ConductorFieldView const *conductors = nullptr;
+		if ( ConductorField const *const field = conductorField() )
+		{
+			cutConductors.build( *field );
+			view = cutConductors.view();
+			conductors = &view;
+		}
+		return cutRoute.estimate( cutPhysics( false, 1.0 ), psi, flux, conductors, elements, divergence, worst );
+	}
+
 	void GradShafranovSolver::hostCutBorder( CutQuantity quantity, int element, mfem::Vector const &elfun, double scale,
 	                                         mfem::Vector &out ) const
 	{

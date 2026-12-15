@@ -352,6 +352,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
+	src/meq/DeviceConductors.cpp
 	src/meq/DeviceQuadrature.cpp
 	src/meq/DeviceQuadratureDevice.cpp
 	src/meq/DeviceRows.cpp
@@ -418,6 +419,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/AxisSearch.cpp
 	src/meq/AxisSearchDevice.cpp
 	src/meq/DeviceBasis.cpp
+	src/meq/DeviceConductors.cpp
 	src/meq/DeviceQuadrature.cpp
 	src/meq/DeviceQuadratureDevice.cpp
 	src/meq/DeviceRows.cpp

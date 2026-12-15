@@ -55,6 +55,7 @@ set(MEQ_UNIT_TESTS
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests
+	DeviceConductorsTests
 	DeviceQuadratureTests
 	DeviceRowsTests
 	DualTests
@@ -522,6 +523,22 @@ if(TARGET CutRouteTests)
 			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
 	endforeach()
 	unset(_cut_devices)
+endif()
+
+# THE CONDUCTORS' FIELD ON THE DEVICE: DeviceConductorsTests' kernel case
+# under a Device, against meq::ConductorField on the host. The plain test
+# holds the transcription to Boost and to the host field to the bit.
+if(TARGET DeviceConductorsTests)
+	set(_conductor_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _conductor_devices cuda)
+	endif()
+	foreach(_device IN LISTS _conductor_devices)
+		add_test(NAME DeviceConductorsTests_${_device} COMMAND DeviceConductorsTests)
+		set_tests_properties(DeviceConductorsTests_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_conductor_devices)
 endif()
 
 # The `debug` arm takes the j = 0 box alone beside the hook case: under it the

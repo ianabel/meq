@@ -25595,8 +25595,11 @@ the hook's residual the serial element loop's to 17.3 `ε` (`cuda`) and 5.8
 M-514's reasons, the residual's round-off.
 
 **What this does not cover.** The X-point's patch's elements are the host's
-(`certifySplit()`, `certifyPolar()`), on the transport form. A double CUDA
-build, where the construction in double is the working one, has not run.
+(`certifySplit()`, `certifyPolar()`), on the transport form. In a double
+CUDA build, where the construction in double is the working one, the
+transport form's box at `k = 3` misses `psi_ax`'s column and corner at 69.20
+`ε`, `cuda` and `debug` alike, against the case's 64 (`TODO`, *the transport
+form's `psi_ax` column in double*); every other piece is within it.
 
 **Setup.** Branch `device-fallback` at `138ed7f` plus this change, MFEM
 `meq-integration` `964b9394c4`, `builds/replies-single` (CUDA, single) and
@@ -32191,3 +32194,27 @@ it.
 **What this does not cover.** Where that gap comes from. `k = 2`, and
 every case but `gf1-jump`: `E_P` is measured, not derived, to bound the
 slots inside. `LabelRate` off its default.
+
+### M-686
+
+**THE RESIDUAL ESTIMATOR READ THE SOLVED FIELDS' HOST COPIES UNDER A
+DEVICE: `--device debug` ABORTED IN `ResidualEstimator::compute()` AT THE
+FIRST ESTIMATE, AND `--device cuda` PRINTED THE HOST'S CYCLE TABLE. WITH
+`HostRead()` ON EACH FIELD FIRST, `debug` PRINTS IT TOO.**
+
+The CE-6 mhd box of `DeviceParity` (`examples/mirror-rotating.toml`, its
+`[source]` the mhd source on the limited tokamak's tables scaled by 0.1, a
+box, `AxialEdge` 1.5), PlasmaSize 0.1, `k = 2`, `[adaptivity]` Dörfler at
+0.6, three cycles, `[accuracy] Target` 1e-4; OMP 8, through `meq
+--mesh-ready` on a CUDA build (`install-cuda`, Release, sm_75).
+
+| arm | exit | cycles (elements: η, label) |
+|---|---|---|
+| host | 0 | 1163: 6.3240e-02, 2.8472e-02; 1536: 2.1458e-02, 1.4123e-02; 2390: 7.6086e-03, 7.0332e-03 |
+| `cuda` | 0 | the host's, every printed digit |
+| `debug`, before | 134, "An illegal memory access was made!" in `compute()`'s element loop | none |
+| `debug`, `HostRead()` first | 0, 16 min 25 s, 924 MB | the host's, every printed digit |
+
+**What this does not cover.** Whether `cuda`'s host copies were stale on
+any state: it matched to every printed digit, which says they were current
+here, not that they must be.

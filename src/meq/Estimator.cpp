@@ -237,6 +237,24 @@ namespace meq
 		return label.Size() > 0 ? label.Max() : 0.0;
 	}
 
+	void ResidualEstimator::setDeviceCutTerms( bool on )
+	{
+		deviceCutTerms = on;
+		sequence = -1;
+	}
+
+	int ResidualEstimator::deviceCutElements() const
+	{
+		compute();
+		return deviceCutCount;
+	}
+
+	int ResidualEstimator::hostCutElements() const
+	{
+		compute();
+		return hostCutCount;
+	}
+
 	void ResidualEstimator::compute() const
 	{
 		// psi* is the whole reason this class needs the solver rather than a bag
@@ -306,10 +324,42 @@ namespace meq
 		 */
 		bool const threaded = hostLoopsAreSafe() && source != nullptr;
 
+		/*
+		 * THE CUT ELEMENTS' L2 AND L1 ON THE DEVICE where the cut rule's
+		 * device route is in force (ADAPTIVE-SESSION-PLAN.md AS-5): the route
+		 * located at the solved potential, each built element's terms by one
+		 * thread in the host's point order. The elements it does not serve --
+		 * K3's overflow, the host-classified -- take the loop below.
+		 */
+		auto const *confined = dynamic_cast< NormalisedSource const * >( source );
+		bool const cutEdge = confined != nullptr && confined->admitsCutEdge();
+		std::vector< int > servedAt( static_cast< std::size_t >( numElements ), -1 );
+		std::vector< int > servedElements;
+		std::vector< double > servedDivergence;
+		std::vector< double > servedWorst;
+		if ( cutEdge && deviceCutTerms
+		     && solver->cutEstimatorTerms( psiGf, fluxGf, servedElements, servedDivergence, servedWorst ) )
+			for ( std::size_t i = 0; i < servedElements.size(); ++i )
+				servedAt[ static_cast< std::size_t >( servedElements[ i ] ) ] = static_cast< int >( i );
+		deviceCutCount = static_cast< int >( servedElements.size() );
+		int hostCuts = 0;
+
+		/*
+		 * THE FIELDS ON THE HOST before the host loops read them, and after
+		 * the device route has: under a Device the solve leaves them valid on
+		 * the device, and these loops read their host copies (GetValue(),
+		 * GetVectorValue(), operator()), which `debug` protects and `cuda`
+		 * would read stale.
+		 */
+		fluxGf.HostRead();
+		traceGf.HostRead();
+		psiGf.HostRead();
+		solver->potential().HostRead();
+
 		// ---------------------------------------------------------------------
 		// The element terms, eta_1 and eta_2.
 		// ---------------------------------------------------------------------
-		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) )
+		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) reduction( + : hostCuts ) )
 		for ( int e = 0; e < numElements; ++e )
 		{
 			mfem::Vector point;
@@ -333,12 +383,18 @@ namespace meq
 			 * blind. The plasma is the residual's -- the cut of psi_h -- and F
 			 * reads the potential in use at the rule's points, inside ungated
 			 * and outside what survives there (EDGE-NEWTON-PLAN.md section 5.1).
-			 * TODO(CE-6): K3; the cut path is host-only until then.
+			 * Under a Device the cut route serves the elements K3 built
+			 * (above); these are the host's and the route's remainder.
 			 */
 			bool cutDone = false;
-			if ( source != nullptr )
+			if ( int const served = servedAt[ static_cast< std::size_t >( e ) ]; served >= 0 )
 			{
-				auto const *confined = dynamic_cast< NormalisedSource const * >( source );
+				divergenceTerm = servedDivergence[ static_cast< std::size_t >( served ) ];
+				label( e ) = labelConstant*hK*servedWorst[ static_cast< std::size_t >( served ) ]/labelDegree;
+				cutDone = true;
+			}
+			else if ( source != nullptr )
+			{
 				mfem::Array< int > dofs;
 				mfem::DofTransformation dofTransformation;
 				solver->potentialSpace().GetElementVDofs( e, dofs, dofTransformation );
@@ -347,8 +403,9 @@ namespace meq
 				for ( int j = 0; j < dofs.Size(); ++j )
 					elfun( j ) = solved( dofs[ j ] );
 				CutQuadrature< mfem::real_t > cut;
-				if ( confined != nullptr && confined->admitsCutEdge() && solver->cutRuleAt( e, elfun, cut ) )
+				if ( cutEdge && solver->cutRuleAt( e, elfun, cut ) )
 				{
+					++hostCuts;
 					// The potential in use plus, under the conductor split, the
 					// cut rule's I_r psi_c at the point (zero without it), as the
 					// fixed rule adds psi_c below.
@@ -460,6 +517,7 @@ namespace meq
 			squares[ static_cast<int>( Term::Constitutive ) ]( e ) = constitutiveTerm;
 			fieldSquares( e ) = fieldTerm;
 		}
+		hostCutCount = hostCuts;
 
 		// ---------------------------------------------------------------------
 		// The edge terms, eta_3 to eta_5.

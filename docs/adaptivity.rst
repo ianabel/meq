@@ -255,6 +255,10 @@ cycles. The cycle table prints its largest value (``label``) and the
 elements it added (``by label``), and the ``.nc`` records both and the last
 cycle's term per element (:doc:`output`).
 
+Under ``--device`` the term, and :math:`\eta` on the cut elements, are
+computed on the device for an ``"mhd"`` source, and the run prints how many
+cut elements the device read and how many the host loop took beside it.
+
 The constant :math:`c` was measured on a closed form, where the term bounds
 the error; how closely it bounds the field on your own case is worth reading
 off the ``.nc`` against a finer run.

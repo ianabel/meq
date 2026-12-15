@@ -5100,6 +5100,24 @@ namespace meq
 			int cutDeviceLargestPoints() const;
 			/// The route itself, for CutRouteTests and the parity cases.
 			DeviceCutRoute const &cutDeviceRoute() const;
+
+			/**
+			 * THE RESIDUAL ESTIMATOR'S CUT TERMS ON THE DEVICE
+			 * (ADAPTIVE-SESSION-PLAN.md AS-5): the route located at the
+			 * solved potential, then on every cut element whose rule K3
+			 * built, L2's `sum w |det J| ( F/R + div q_h )^2` over the inside
+			 * and outside rules and L1's `max |[F]|/( R |B| )` over the
+			 * surface rule (meq::CutEstimatorInputs), of the potential in use
+			 * @a psi (psi* or psi_h) and the flux @a flux, B carrying the
+			 * conductors' field under the split. The served elements in
+			 * @a elements, their terms beside them; every other element is
+			 * the caller's host loop's (K3's overflow, the host-classified).
+			 * False, nothing served, where the cut rule's device route is not
+			 * in force or cannot take @a psi's degree.
+			 */
+			bool cutEstimatorTerms( mfem::GridFunction const &psi, mfem::GridFunction const &flux,
+			                        std::vector< int > &elements, std::vector< double > &divergence,
+			                        std::vector< double > &worst ) const;
 			/// Every cut element's terms from the host's own element assembly,
 			/// through the same hook (DeviceCutRoute::setHostTerms()): the
 			/// instrument that separates upstream's hook from K3 and K4.
@@ -10168,6 +10186,8 @@ namespace meq
 			 * which the const border assemblies fill.
 			 */
 			mutable DeviceCutRoute cutRoute;
+			/// The conductors' field for cutEstimatorTerms(), uploaded per call.
+			mutable DeviceConductorField cutConductors;
 			mutable SolverSourceHooks sourceHooks{ *this };
 			mutable mfem::Vector cutRows;
 			mutable mfem::Vector cutTotals;

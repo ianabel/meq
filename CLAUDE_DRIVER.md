@@ -703,6 +703,11 @@ never switched off by the device, since that would part a device run from the
 host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
 device run on the cut rule prints the route's host share — K3's overflow and
 the X-point's patch — beside the Newton count.
+**`[adaptivity]` beside a box is refused under a named `--device` for a
+source with no device form** (AS-5): its label terms L1 and L2 are read on
+the cut rule, which that source runs without there, where both would be zero.
+An adaptive device run prints how many cut elements the estimates read on
+the device route and how many in the host loop.
 
 **`[discretisation] LabelReading` IS ONE TOO.** `"potential"`, the
 default, reads each label at a point as `ψ_h` there; `"post-processed"`

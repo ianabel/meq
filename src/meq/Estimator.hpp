@@ -344,6 +344,21 @@ namespace meq
 			double labelEstimate() const;
 
 			/**
+			 * THE CUT ELEMENTS' TERMS UNDER A DEVICE (ADAPTIVE-SESSION-PLAN.md
+			 * AS-5): with the cut rule's device route in force, L2's share of
+			 * eta_1 and L1 on every cut element whose rule K3 built come from
+			 * GradShafranovSolver::cutEstimatorTerms(), and the rest from the
+			 * host loop as without a Device. On by default; off, every cut
+			 * element takes the host loop, the instrument the parity cases
+			 * compare the kernel against on one state.
+			 */
+			void setDeviceCutTerms( bool on );
+			/// The cut elements the last estimate's device route served, and
+			/// those the host loop took on the cut rule.
+			int deviceCutElements() const;
+			int hostCutElements() const;
+
+			/**
 			 * THE FIELD'S OWN NORM, in eta's: || B ||_{L2( Omega_h )}, B the
 			 * poloidal field q_h rotated (meq::poloidalField()) plus, under the
 			 * conductor split, the conductors' field, the total a served slot
@@ -414,6 +429,9 @@ namespace meq
 			mutable mfem::Vector fieldSquares;
 			mutable double fieldSum = 0.0;
 			double labelConstant = defaultLabelConstant;
+			bool deviceCutTerms = true;
+			mutable int deviceCutCount = 0;
+			mutable int hostCutCount = 0;
 	};
 
 	/**

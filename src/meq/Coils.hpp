@@ -668,6 +668,12 @@ namespace meq
 	                   double &psiRZZ, double &psiZZZ, int order = defaultCoilQuadratureOrder,
 	                   double mu0 = vacuumPermeability );
 
+	/// The Gauss-Legendre rule on [ -1, 1 ] a rectangle's cross-section is
+	/// integrated with at @a order (meq::coilGradPsi()), into @a abscissa and
+	/// @a weight: what meq::DeviceConductorField uploads.
+	/// @throws std::invalid_argument for an order coilGradPsi() refuses.
+	void coilQuadratureRule( int order, std::vector<double> &abscissa, std::vector<double> &weight );
+
 	/// The HDG flux q = ( 1/R ) grad_bar( psi ) of one rectangular coil.
 	/// NaN on the axis in both components, for the reason filamentFlux() gives.
 	void coilFlux( Coil const &coil, double radius, double z,

@@ -487,8 +487,53 @@ MaNTA's convergence (§7, R2).
 in a `*Device.cpp`; a rotating source refuses them by name; the session
 keeps its Device refusal.
 
-**Tests (red before):** a `DeviceParity` arm in which the driver's adaptive
-`jump`-class mhd box matches the host's cycle table to its printed digits.
+- **The estimator's host reads first.** Under a Device the solve leaves
+  `q_h`, `ψ_h`, `ψ̂` and `ψ*` valid on the device, and `ResidualEstimator`'s
+  host loops read their host copies: `debug` aborts there, inside
+  `compute()`, and `cuda` reads copies that happen to be current (its cycle
+  table matches the host's). `compute()` takes `HostRead()` of each first.
+- **L1 and L2 on the cut elements, one kernel.** `meq::DeviceCutRoute`
+  locates the solved state (K1 to K3) and a new kernel reads each listed
+  element's rule: L2's `Σ w |det J| ( F/R + div q_h )²` over the inside and
+  outside points, `ψ*` (degree `k + 1`) plus `I_r ψ_c` at each, and L1's
+  `max |[F]|/( R |B| )` over the surface points, `B` from `q_h` plus the
+  conductors' field. The elements K3 overflows and the host-classified ones
+  keep the host path (`cutRuleAt()`), counted.
+- **The conductors' field at L1's points.** CS-C's cache holds `ψ_c` at the
+  potential dofs and the fixed rules' points and `q_c` at the flux nodes;
+  the cut rule's surface points move with the state and are none of them.
+  So the filaments' field is evaluated on the device: Carlson's `R_F` and
+  `R_D` (`R_F( 0, k'², 1 )`, `R_D( 0, k'², 1 )`), unit-tested against
+  Boost's `ellint_rf`/`ellint_rd` over the coils' arguments, near-singular
+  ones included. A rectangle out of the mesh (`Model = "subtracted"`) is
+  the same kernel summed over its Gauss panels, split at the field point as
+  `crossSectionGradient()` splits them, the rule's abscissae uploaded;
+  meshed coils need nothing.
+- **Parallel width.**
+
+  | loop | unit | count | cost per unit | memory |
+  |---|---|---|---|---|
+  | L1 and L2 | a cut element, one thread | `≈ 2L/h_L`: 10² to 10⁴ | its rule's points: `O( ( k + 2 )² )` inside and outside, `O( k + 2 )` on the surface; per point `ψ*` and `q_h` by the triangle basis and `F` by the source view | two doubles per element |
+  | the conductors' field | a surface point, inside its element's thread | `( k + 2 )` per cut element | one `R_F` and one `R_D` per filament (20 on the shipped mirror), per Gauss point of a rectangle's up to four panels | the coil list and the Gauss table, uploaded once per mesh |
+
+  The element's sums run in the host's point order in one thread, so its
+  L2 reads the host's to round-off and L1, a maximum, is order-free.
+
+**Tests (red before):**
+- `DeviceParity`'s `theAdaptiveLabelTermsOnTheDeviceAreTheHosts`: the
+  driver's adaptive `jump`-class mhd box (the CE-6 box, two cycles) prints
+  the host's cycle table to every digit under `debug` and `cuda`, and the
+  driver's count says the device route read the cut elements. Before, `debug`
+  aborted in the estimator (M-686).
+- `CutRouteParity`'s `theEstimatorsCutTermsAreTheHostLoopsElementByElement`:
+  on one solved state of the `j = 0` box under the split, L1 and L2 per cut
+  element from the kernel against the host loop, to 1e-10.
+- `DeviceConductorsTests`: Carlson's integrals against Boost and the
+  conductors' field against `meq::ConductorField`, to the bit on the host,
+  through the kernel under `debug` and `cuda`.
+- `DriverAcceptance`'s
+  `theDriverRefusesAnAdaptiveBoxWhoseLabelTermsHaveNoDeviceRoute`, paired
+  with the same file without `[adaptivity]` and under `--device cpu`.
 
 ## 7. Risks
 

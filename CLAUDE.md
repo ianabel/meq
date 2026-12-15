@@ -752,7 +752,8 @@ src/meq/     the library: Run (one run of meq, which every front end
              INVERSE-EQUILIBRIUM-PLAN.md);
              ConductorStore (psi_c on
              disk, MFEM-free, a CACHE at the solver's own points -- CS-C);
-             DeviceBasis, AxisSearch, ResidentIterate (device routes);
+             DeviceBasis, AxisSearch, ResidentIterate, DeviceConductors
+             (device routes);
              Crossings, StageChecksum (device instruments, not part of the
              solve). See CLAUDE_DEVICE.md for the device files. Dual
              (forward-mode derivatives along W directions, host and device,

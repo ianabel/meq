@@ -1396,6 +1396,25 @@ Raised 2026-11-18.
     box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
     last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12
     at 0.02 and 0.05 converge quadratically. A crawl is a defect report.
+  - THE j = 0 BOX UNDER THE SPLIT STALLS: the same box at psi_b = 0.02 with
+    two filament rings outside it (1.1, 0.9) at 6e4 A and (0.8, -0.85) at
+    -4e4 A, the datum on the physical flux zero, so the physical problem is
+    the converging one's: under cuda the residual holds 8.2e-7 flat for its
+    last 8 steps, at a quarter of those currents 1.1e-6 to 3.4e-6, and at a
+    sixteenth it converges quadratically to 1.2e-16
+    (CutRouteParity's theEstimatorsCutTermsAreTheHostLoopsElementByElement,
+    which starts its sweep at the sixteenth). The host is not measured, so
+    whether the split or the device moves it is open.
+  - THE TRANSPORT FORM'S psi_ax COLUMN IN DOUBLE misses the host by 69.20
+    eps of the element's largest entry against the case's 64 (CutRouteTests'
+    theCutSourceIsTheIntegratorsOnEveryCutElement, transport form, box,
+    k = 3: psi_ax's column and corner; the jacobian 37.07, the current row
+    35.72, psi_bnd's 19.01). The same digits under cuda and debug, on main's
+    double CUDA build (ad31843) and on feature/adaptive-session's, so the
+    kernel is deterministic and the gap is to the host's reference; the own
+    derivative, the default, passes. Single's worst for this column was 27.5
+    (M-576). Not yet measured: which element and which term carry it, and
+    whether the host's transport form or K4's is the less accurate.
   - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
     host and card agree on Newton steps (23) and differ in psi_bnd's seventh
     digit, the host's own element terms through the hook as much as K4's
