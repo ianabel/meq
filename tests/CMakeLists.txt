@@ -152,6 +152,14 @@ foreach(_test IN LISTS MEQ_UNIT_TESTS)
 	endif()
 endforeach()
 
+# InverseBandFamilyTests' disabled study printEdgeDerivativeConvergence takes
+# the band's threaded LAPACK LU (meq::lapackDenseSolver()) where meq_core has
+# it: src/meq/InverseBandField.cpp needs MFEM, so CI's MFEM-free half builds the
+# test without it and the study runs on the default LU there.
+if(MFEM_FOUND AND TARGET InverseBandFamilyTests)
+	target_compile_definitions(InverseBandFamilyTests PRIVATE MEQ_TEST_HAVE_LAPACK_LU)
+endif()
+
 # ---------------------------------------------------------------------------
 # convergence -- a measured rate, not a tolerance
 # ---------------------------------------------------------------------------

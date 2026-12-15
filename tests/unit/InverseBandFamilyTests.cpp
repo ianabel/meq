@@ -23,6 +23,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #include <functional>
 #include <limits>
 #include <vector>
@@ -30,6 +34,9 @@
 #include "meq/Accuracy.hpp"
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
+#ifdef MEQ_TEST_HAVE_LAPACK_LU
+#include "meq/InverseBandField.hpp"
+#endif
 
 #include "analytic/CircleBand.hpp"
 
@@ -1364,5 +1371,205 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
 		// evaluation: round-off over the inputs' count.
 		BOOST_TEST( worstR <= 1.0e3*std::numeric_limits<double>::epsilon()*scaleR );
 		BOOST_TEST( worstPrime <= 1.0e3*std::numeric_limits<double>::epsilon()*scalePrime );
+	}
+}
+
+/*
+ * STUDY (disabled; MEASUREMENTS.md M-692): WHERE THE EDGE LINES' dV'/dpsi
+ * LOSES ITS SPECTRAL RATE. The circle band at psi counts 9 to 129, sigma 33 a
+ * domain on two domains, its lines at the band's edges and its middle,
+ * dV'/dpsi against the closed form (V' differenced at 1e-3 in psi, fourth
+ * order), driven four ways, one change each from the first:
+ *   exact     the circle's own flux and source;
+ *   kinked    the flux plus delta ( |sin( pi R/h )| + |sin( pi Z/h )| ),
+ *             h = 0.05: a gradient jump of 2 pi delta/h across every grid
+ *             line, psi~'s face kinks, one of them on the midplane;
+ *   smooth    the source plus c p'( u ), p = sin( 3 u ), u the label
+ *             psi_N: a source that moves with psi, smooth;
+ *   table K   the same p' read off p's Hermite cubic on K knots in u, with
+ *             p's exact slopes, as a profile table is: F_psi jumps at
+ *             every knot. K = 1024 is the shipped tables' count.
+ * The last three are not the closed form's problem; each is read against
+ * its own next count, and the tables against the smooth arm's finest.
+ * MEQ_STUDY_MAX_PSI caps the counts (129 by default); MEQ_STUDY_ARMS keeps
+ * the arms whose first word it names; MEQ_STUDY_DUMP names a directory for
+ * each solve's nodes. The band's LU is LAPACK's, threaded, where meq_core has
+ * it (MEQ_TEST_HAVE_LAPACK_LU: InverseBandField.cpp needs MFEM); in CI's
+ * MFEM-free half it is the default, serial, and psi 129 alone takes more
+ * than fifteen minutes.
+ */
+BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disabled() )
+{
+	CircleBand const band;
+	double const psiA = band.psiOf( band.innerRadius ), psiB = band.psiOf( band.outerRadius );
+	std::vector<double> const labels = { bandEdge, 0.5, 1.0 - bandEdge };
+	auto vPrimeAt = [ & ]( double psi ) { return exactLine( band, std::sqrt( 2.0*psi ) ).vPrime; };
+	auto exactSlope = [ & ]( double psi )
+	{
+		double const d = 1.0e-3;
+		return ( 8.0*( vPrimeAt( psi + d ) - vPrimeAt( psi - d ) ) - ( vPrimeAt( psi + 2.0*d ) - vPrimeAt( psi - 2.0*d ) ) )
+		       /( 12.0*d );
+	};
+	std::vector<double> exact;
+	for ( double label : labels )
+		exact.push_back( exactSlope( innerLabel + label*( outerLabel - innerLabel ) ) );
+	std::size_t maxPsi = 129;
+	if ( char const *cap = std::getenv( "MEQ_STUDY_MAX_PSI" ) )
+		maxPsi = static_cast<std::size_t>( std::atoi( cap ) );
+
+	struct Arm
+	{
+		char const *name;
+		double delta;   // the flux's kinks
+		double c;       // the source's p'
+		int knots;      // 0: p' exact; otherwise p's Hermite cubic on these knots
+	};
+	double const c = 0.1;
+	std::vector<Arm> arms = { Arm{ "exact", 0.0, 0.0, 0 }, Arm{ "kinked 1e-9", 1.0e-9, 0.0, 0 },
+	                          Arm{ "kinked 1e-7", 1.0e-7, 0.0, 0 }, Arm{ "smooth", 0.0, c, 0 },
+	                          Arm{ "table 1024", 0.0, c, 1024 }, Arm{ "table 64", 0.0, c, 64 } };
+	if ( char const *only = std::getenv( "MEQ_STUDY_ARMS" ) )
+	{
+		std::vector<Arm> kept;
+		for ( Arm const &arm : arms )
+		{
+			// By the arm's first word.
+			std::string const name( arm.name );
+			if ( std::strstr( only, name.substr( 0, name.find( ' ' ) ).c_str() ) != nullptr )
+				kept.push_back( arm );
+		}
+		arms = kept;
+	}
+	char const *dumps = std::getenv( "MEQ_STUDY_DUMP" );
+	for ( Arm const &arm : arms )
+	{
+		meq::InverseBandProblem problem = band.problem();
+		double const h = 0.05, pi = 3.14159265358979323846;
+		if ( arm.delta > 0.0 )
+		{
+			auto const smooth = problem.flux;
+			double const delta = arm.delta;
+			problem.flux = [ smooth, delta, h, pi ]( std::vector<double> const &radius, std::vector<double> const &z,
+			                                         std::vector<double> &psi, std::vector<double> &dR,
+			                                         std::vector<double> &dZ )
+			{
+				smooth( radius, z, psi, dR, dZ );
+				for ( std::size_t m = 0; m < radius.size(); ++m )
+				{
+					double const sr = std::sin( pi*radius[ m ]/h ), sz = std::sin( pi*z[ m ]/h );
+					psi[ m ] += delta*( std::abs( sr ) + std::abs( sz ) );
+					dR[ m ] += delta*( sr < 0.0 ? -1.0 : 1.0 )*std::cos( pi*radius[ m ]/h )*pi/h;
+					dZ[ m ] += delta*( sz < 0.0 ? -1.0 : 1.0 )*std::cos( pi*z[ m ]/h )*pi/h;
+				}
+			};
+		}
+		if ( arm.c != 0.0 )
+		{
+			auto const smooth = problem.source;
+			auto const smoothSlope = problem.sourcePsiSlope;
+			double const span = outerLabel - innerLabel, scale = arm.c;
+			int const knots = arm.knots;
+			// p' and p'' at psi: exact, or off p's Hermite cubic on the knots.
+			auto profile = [ span, scale, knots ]( double psi, double &value, double &slope )
+			{
+				double const u = ( psi - innerLabel )/span;
+				if ( knots == 0 )
+				{
+					value = scale*3.0*std::cos( 3.0*u );
+					slope = -scale*9.0*std::sin( 3.0*u )/span;
+					return;
+				}
+				double const w = 1.0/knots;
+				double const k = std::min( std::max( std::floor( u/w ), 0.0 ), knots - 1.0 );
+				double const a = k*w, t = ( u - a )/w;
+				double const f0 = std::sin( 3.0*a ), f1 = std::sin( 3.0*( a + w ) );
+				double const d0 = 3.0*std::cos( 3.0*a )*w, d1 = 3.0*std::cos( 3.0*( a + w ) )*w;
+				// The cubic's first and second derivatives in t.
+				double const dt = 6.0*t*( 1.0 - t )*( f1 - f0 ) + d0*( 1.0 - 4.0*t + 3.0*t*t ) + d1*( 3.0*t*t - 2.0*t );
+				double const ddt = ( 6.0 - 12.0*t )*( f1 - f0 ) + d0*( 6.0*t - 4.0 ) + d1*( 6.0*t - 2.0 );
+				value = scale*dt/w;
+				slope = scale*ddt/( w*w*span );
+			};
+			problem.source = [ smooth, profile ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+			                                      std::vector<double> const &radius, std::vector<double> const &z,
+			                                      std::vector<double> &value, std::vector<double> &dFdR,
+			                                      std::vector<double> &dFdZ )
+			{
+				smooth( psi, sigma, radius, z, value, dFdR, dFdZ );
+				for ( std::size_t m = 0; m < psi.size(); ++m )
+				{
+					double v, s;
+					profile( psi[ m ], v, s );
+					value[ m ] += v;
+				}
+			};
+			problem.sourcePsiSlope = [ smoothSlope, profile ]( std::vector<double> const &psi,
+			                                                  std::vector<double> const &sigma,
+			                                                  std::vector<double> const &radius,
+			                                                  std::vector<double> const &z, std::vector<double> &dFdPsi )
+			{
+				smoothSlope( psi, sigma, radius, z, dFdPsi );
+				for ( std::size_t m = 0; m < psi.size(); ++m )
+				{
+					double v, s;
+					profile( psi[ m ], v, s );
+					dFdPsi[ m ] += s;
+				}
+			};
+		}
+		std::vector<double> last;
+		for ( std::size_t np = 9; np <= maxPsi; np = 2*np - 1 )
+		{
+			meq::InverseBandOptions options;
+			options.psiNodes = np;
+			options.sigmaNodes = 33;
+			options.sigmaDomains = 2;
+#ifdef MEQ_TEST_HAVE_LAPACK_LU
+			options.denseSolver = meq::lapackDenseSolver;   // threaded, as the run's
+#endif
+			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
+			meq::BandFamilyOptions family;
+			family.labels = labels;
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
+			                                                         0.0, endsOf( band ), family );
+			std::vector<double> now;
+			std::printf( "%-12s psi %3zu:", arm.name, np );
+			for ( std::size_t l = 0; l < labels.size(); ++l )
+			{
+				double const v = lines.lines[ l ].vPrimePrime;
+				now.push_back( v );
+				std::printf( "  psi_N %.2f: dV'/dpsi %.12e, against the closed form %+.2e, the last count %+.2e", labels[ l ],
+				             v, ( v - exact[ l ] )/std::abs( exact[ l ] ),
+				             last.empty() ? 0.0 : ( v - last[ l ] )/std::abs( exact[ l ] ) );
+			}
+			// The gap: every node's distance from the flux's contour of its level, over the extent.
+			std::vector<double> psi, dR, dZ;
+			problem.flux( solution.radius, solution.z, psi, dR, dZ );
+			std::size_t const ns = solution.sigmaAxis.size();
+			double gap = 0.0;
+			for ( std::size_t m = 0; m < psi.size(); ++m )
+				gap = std::max( gap, std::abs( psi[ m ] - solution.psiAxis.nodes[ m/ns ] )/std::hypot( dR[ m ], dZ[ m ] ) );
+			std::printf( "; gap %.2e, Newton %zu\n", gap/solution.extent, solution.steps.size() );
+			if ( dumps != nullptr )
+			{
+				std::string name = std::string( dumps ) + "/" + arm.name + "-" + std::to_string( np ) + ".txt";
+				for ( char &ch : name )
+					if ( ch == ' ' )
+						ch = '_';
+				if ( FILE *out = std::fopen( name.c_str(), "w" ) )
+				{
+					std::fprintf( out, "%zu %zu\n", solution.psiAxis.size(), ns );
+					for ( double x : solution.psiAxis.nodes )
+						std::fprintf( out, "%.17e\n", x );
+					for ( double x : solution.sigmaAxis.nodes )
+						std::fprintf( out, "%.17e\n", x );
+					for ( std::size_t m = 0; m < solution.radius.size(); ++m )
+						std::fprintf( out, "%.17e %.17e\n", solution.radius[ m ], solution.z[ m ] );
+					std::fclose( out );
+				}
+			}
+			std::fflush( stdout );
+			last = now;
+		}
 	}
 }
