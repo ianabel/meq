@@ -209,6 +209,7 @@ namespace meq
 
 		trace = column( file, "trace_coefficients" );
 		gaugeCrossings = column( file, "midplane_gauge_crossings" );
+		contentState = column( file, "content_unknowns" );
 		if ( !file.getAtt( "exterior_modes" ).isNull() )
 		{
 			int const modes = integerAttribute( file, "exterior_modes", path );

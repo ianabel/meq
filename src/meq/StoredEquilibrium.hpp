@@ -113,6 +113,9 @@ namespace meq
 			/// `midplane_gauge_crossings`, empty without the bordered gauge:
 			/// setMidplaneGaugeCrossingsInitial()'s argument.
 			std::vector<double> const &midplaneGaugeCrossings() const { return gaugeCrossings; }
+			/// A content-driven session's unknowns, `content_unknowns`, empty
+			/// without them: setContentUnknowns()'s argument.
+			std::vector<double> const &contentUnknowns() const { return contentState; }
 
 			/**
 			 * THE BORDER'S OTHER UNKNOWNS, AS THE RUN SOLVED THEM: what the
@@ -185,7 +188,7 @@ namespace meq
 			std::unique_ptr<BoundaryShape> curve;
 			bool total = true;
 			bool anisotropicRun = false;
-			std::vector<double> trace, exterior, gaugeCrossings;
+			std::vector<double> trace, exterior, gaugeCrossings, contentState;
 			bool xPointGiven = false, scaleGiven = false, boundaryGiven = false;
 			bool axisPointGiven = false;
 			double axisPointRadius = 0.0, axisPointHeight = 0.0;

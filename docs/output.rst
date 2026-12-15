@@ -455,6 +455,11 @@ of the same answer:
      - under the bordered midplane gauge, the crossings :math:`R_0` at its
        knots as the solve left them: border unknowns of its Newton, which an
        exact restart takes with the iterate
+   * - ``content_unknowns(content_unknown)``
+     - a content-driven session's unknowns, each ion's midplane density
+       :math:`N_s` and :math:`\omega` at the content knots, values and
+       slopes: border unknowns of its Newton, which an exact restart takes
+       with the iterate
    * - ``psistar_coefficients(psistar_dof)``, ``psistar_collection``
      - the post-processed :math:`\psi^\star` and its space, which is what the
        grid above samples and what the VTK draws

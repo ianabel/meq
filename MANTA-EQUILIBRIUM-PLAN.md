@@ -731,7 +731,16 @@ reach only by crawling halved -- its resolve stops at its first step damped
 below 1/64 (`Session.resolve`'s `stall_limit`), not at its answer -- down to
 `[MEQEquilibrium] ContinuationMinimumStep`
 (2⁻⁶), below which the solve is refused naming where it stopped; the last
-stage is MaNTA's own inputs (`continue_to()`, M-604). The step limited in the
+stage is MaNTA's own inputs (`continue_to()`, M-604). Under MEQ's
+`[adaptivity]` the session adapts once at MaNTA's state before the first
+`Solve` returns, and otherwise only at MaNTA's `Adapt`, at a safe point
+(`MirrorCoupling.adapt()`: the answer itself where nothing moved, a new one
+in the next mesh generation where the mesh did, a response at an older
+generation's refused, each call in `adapts`); the model's `WriteRestart`
+writes MEQ's `.nc` beside MaNTA's restart file, and `[MEQEquilibrium]
+RestartFile` opens the session from it at MaNTA's state on the adapted mesh,
+the exact restart, with no continuation (`ADAPTIVE-SESSION-PLAN.md` AS-4;
+MaNTA's half requested in `MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
 (`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is

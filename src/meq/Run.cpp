@@ -1255,6 +1255,7 @@ struct meq::Run::Impl
 		  profiles( options.profiles ),
 		  bandProfiles( options.bandProfiles ),
 		  restartFrom( options.restartFrom ),
+		  opening( options.opening ),
 		  heldCrossing( options.heldCrossing ),
 		  version( options.version ),
 		  deviceName( options.deviceName ),
@@ -1294,6 +1295,10 @@ struct meq::Run::Impl
 
 	// ---- the session: Run::resolve() and Run::snapshot() ----------------
 	void buildSources();
+	/// The contents and angular momentum @a input states into
+	/// contentsInForce and angularMomentumInForce, or nothing where it
+	/// states none; throws std::invalid_argument on a partial statement.
+	void takeContents( meq::SessionInput const &input );
 	/// Route A's content source beside [source.extension], acting at the
 	/// labels @a acts, where the tables' F jumps (definition's comment).
 	std::shared_ptr<meq::ContentSource> extendContentSource( std::vector<meq::ContentSpecies> content,
@@ -1548,6 +1553,8 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::ContentSystem const> contentSystem;
 	std::vector<double> contentUnknownsWarm;
 	std::string const restartFrom;
+	/// RunOptions::opening, as the caller gave it.
+	meq::SessionInput const opening;
 	std::vector<meq::Knot> const heldCrossing;
 
 	/// heldCrossing as the profile the factories compose with, or null.
@@ -2602,6 +2609,34 @@ meq::Run::AdaptReport meq::Run::Impl::adaptSession()
 	return report;
 }
 
+/*
+ * MC-7: THE CONTENTS AND phi IN FORCE, from an input: whether a session is
+ * content-driven is fixed for it (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9),
+ * so an input that states no content keeps the ones in force, and one that
+ * states them states every species' and the angular momentum with them.
+ */
+void meq::Run::Impl::takeContents( meq::SessionInput const &input )
+{
+	if ( input.species.empty() && input.angularMomentum.x.empty() )
+		return;
+	meq::BandProfiles given;
+	for ( auto const &entry : input.species )
+		for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
+			if ( !m.content.x.empty() )
+				given[ entry.first ] = m.content;
+	if ( given.empty() && input.angularMomentum.x.empty() )
+		return;
+	if ( given.empty() || input.angularMomentum.x.empty() )
+		throw std::invalid_argument( "a content-driven session states every ion's content and the "
+		                             "angular momentum together: omega is MEQ's, from the angular "
+		                             "momentum (MANTA-EQUILIBRIUM-PLAN.md section 8.5)" );
+	if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
+		throw std::invalid_argument( "a content-driven session states every ion's content at every "
+		                             "resolve that states one" );
+	contentsInForce = given;
+	angularMomentumInForce = input.angularMomentum;
+}
+
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
                              std::shared_ptr<meq::EquilibriumSnapshot const> const &warm,
                              bool adapting )
@@ -2687,26 +2722,7 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		 */
 		contentsInForce = transaction.saved.contentsInForce;
 		angularMomentumInForce = transaction.saved.angularMomentumInForce;
-		if ( !input.species.empty() || !input.angularMomentum.x.empty() )
-		{
-			meq::BandProfiles given;
-			for ( auto const &entry : input.species )
-				for ( meq::AnalyticMaxwellian const &m : entry.second.maxwellians )
-					if ( !m.content.x.empty() )
-						given[ entry.first ] = m.content;
-			if ( !given.empty() || !input.angularMomentum.x.empty() )
-			{
-				if ( given.empty() || input.angularMomentum.x.empty() )
-					throw std::invalid_argument( "a content-driven session states every ion's content and the "
-					                             "angular momentum together: omega is MEQ's, from the angular "
-					                             "momentum (MANTA-EQUILIBRIUM-PLAN.md section 8.5)" );
-				if ( !contentsInForce.empty() && given.size() != contentsInForce.size() )
-					throw std::invalid_argument( "a content-driven session states every ion's content at every "
-					                             "resolve that states one" );
-				contentsInForce = given;
-				angularMomentumInForce = input.angularMomentum;
-			}
-		}
+		takeContents( input );
 		// The warm unknowns: the start's, where it is a content state of this
 		// session's system.
 		contentUnknownsWarm = start->contentUnknowns;
@@ -4191,9 +4207,48 @@ int meq::Run::Impl::configure()
 		// THE BAND TABLES, on the whole plasma, before anything reads the
 		// profiles -- the fingerprint included, which then covers what the
 		// source reads.
-		bandTablesInto( *config, bandProfiles, profiles, bandSummary );
 		bandsInForce = bandProfiles;
-		if ( !bandProfiles.empty() )
+
+		/*
+		 * THE INPUTS A SESSION OPENS AT (RunOptions::opening), taken as
+		 * resolve() takes them -- a species' Maxwellian into its band
+		 * slots, each replacing the table of its slot, and the contents and
+		 * angular momentum into force -- so that a session reopened from the
+		 * .nc a transport code's state was solved at is that state's exact
+		 * restart, its fingerprint the file's (ADAPTIVE-SESSION-PLAN.md
+		 * section 2.4). Only beside a restart file: a cold content-driven
+		 * first solve is the transport code's continuation's to make.
+		 */
+		if ( !opening.species.empty() || !opening.angularMomentum.x.empty()
+		     || !opening.profiles.empty() || !opening.bandProfiles.empty() )
+		{
+			if ( restartFrom.empty() )
+				throw std::invalid_argument(
+					"a session opens at given inputs (RunOptions::opening) only from a restart file "
+					"(RunOptions::restartFrom): a cold content-driven first solve is a transport code's "
+					"continuation from the configuration's tables (meq.manta's continue_to())" );
+			std::string refusal;
+			meq::SessionInput const taken = bandContent( opening, refusal );
+			if ( !refusal.empty() )
+				throw std::invalid_argument( "the opening inputs: " + refusal );
+			for ( auto const &entry : taken.bandProfiles )
+				if ( taken.profiles.count( entry.first ) != 0 || bandProfiles.count( entry.first ) != 0 )
+					throw std::invalid_argument( "the slot \"" + entry.first + "\" is given both as a table "
+					                             "and as a band table: give one" );
+			for ( auto const &entry : taken.profiles )
+			{
+				bandsInForce.erase( entry.first );
+				profiles[ entry.first ] = entry.second;
+			}
+			for ( auto const &entry : taken.bandProfiles )
+			{
+				profiles.erase( entry.first );
+				bandsInForce[ entry.first ] = entry.second;
+			}
+			takeContents( taken );
+		}
+		bandTablesInto( *config, bandsInForce, profiles, bandSummary );
+		if ( !bandsInForce.empty() )
 			std::printf( "     band tables on psi_N in [ 0, 1 ], label to label: %s\n", bandSummary.c_str() );
 
 		// THE INPUTS' FINGERPRINT, for the .nc and for a restart to compare.
@@ -4205,7 +4260,8 @@ int meq::Run::Impl::configure()
 				? std::filesystem::path( argument ).parent_path()
 				: std::filesystem::path( baseDirectory );
 			inputDocumentText = documentFingerprintText( document, base );
-			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing );
+			inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
+			                                angularMomentumInForce );
 		}
 
 		// THE FORMATS BESIDE THE .nc: the file's keys or the command line's,
@@ -6510,6 +6566,9 @@ int meq::Run::Impl::setUp()
 							}
 							fresh->setMidplaneGaugeCrossingsInitial(
 								storedGuess->midplaneGaugeCrossings() );
+							if ( contentSystem
+							     && storedGuess->contentUnknowns().size() == contentSystem->size() )
+								fresh->setContentUnknowns( storedGuess->contentUnknowns() );
 
 							// THE PROFILE SCALE IS THE FILE'S TOO, through
 							// profileScaleSeed, set where the file was read. The
@@ -13564,6 +13623,16 @@ int meq::Run::Impl::write()
 				               "the midplane gauge's crossings R_0 at its knots, as the "
 				               "solve left them: border unknowns of its Newton",
 				               "m" );
+
+			// AND A CONTENT-DRIVEN SESSION'S UNKNOWNS, each ion's N_s and omega
+			// at the content knots, values and slopes, as the content system
+			// lays them out: border unknowns of the same Newton too.
+			if ( contentSystem && solver->contentState().unknowns.size() == contentSystem->size() )
+				writer.vector( "content_unknown", "content_unknowns", solver->contentState().unknowns,
+				               "a content-driven session's unknowns, each ion's midplane density "
+				               "N_s and omega at the content knots, values and psi_N-slopes, "
+				               "as its content system lays them out: border unknowns of its Newton",
+				               "" );
 
 			// AND THE CURVE THE VTK IS BENT ONTO, so meq-convert bends it
 			// without the configuration.

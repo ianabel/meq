@@ -255,6 +255,18 @@ class MirrorCoupling:
       (Snapshot.content_beyond_labels). MEQ's TOML's, else off, by default.
       Where it acts MEQ takes the fixed source rule in place of the box's
       exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
+    * ``RestartFile`` -- the .nc the model wrote beside MaNTA's restart file
+      (write_restart()), read relative to ``BaseDirectory``: on a restart the
+      first Solve opens the session from it at MaNTA's state, on the mesh it
+      was solved on -- the adapted one, after an adapt -- which at the
+      file's own inputs is the exact restart in no Newton step, and with no
+      continuation (ADAPTIVE-SESSION-PLAN.md section 2.4). Absent, the first
+      Solve continues from the tables.
+
+    Under MEQ's ``[adaptivity]`` the session adapts its mesh only when asked,
+    at a safe point (adapt(), MaNTA's ``Adapt``), and once before the first
+    Solve returns (continue_to()); ``adapts`` records each, and reset()
+    returns to the opening mesh.
 
     MaNTA's scheme and degree are MaNTA's own keys, read from its
     [configuration] (coupling_from()) and handed here: ``superconvergent``
@@ -330,6 +342,10 @@ class MirrorCoupling:
         self.content_scale = float(get("ContentScale", 1.0))
         self.energy_scale = float(get("EnergyScale", 1.0))
         self.momentum_scale = float(get("MomentumScale", 1.0))
+        restart = get("RestartFile")
+        self.restart_file = None if restart is None else os.path.join(base, str(restart))
+        self.adaptive = bool(self.meq_config.get("adaptivity", {}).get("Enabled", False))
+        self.adapts = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
@@ -487,14 +503,16 @@ class MirrorCoupling:
         return degree
 
     def reset(self):
-        """Forget the run: the session, its frozen lines and the star nodes
-        placed at them. MaNTA's resetForRun(), so that a solver reused for a
-        second run starts from the cold state a fresh one does and repeats
-        its first run to the bit."""
+        """Forget the run: the session, its frozen lines, the star nodes
+        placed at them and the adapts recorded. MaNTA's resetForRun(), so
+        that a solver reused for a second run starts from the cold state a
+        fresh one does, on the opening mesh, and repeats its first run to the
+        bit, adapts included."""
         self.session = None
         self.lines_x = None
         self.output_x = None
         self.star = numpy.empty(0)
+        self.adapts = []
 
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
@@ -517,10 +535,12 @@ class MirrorCoupling:
         near = numpy.abs(grid[:, None] - numpy.asarray(lines)[None, :]).min(axis=1)
         return grid[near > LINE_TOLERANCE]
 
-    def open(self, points):
+    def open(self, points, restart_from="", species=None, momentum=None):
         """The session, at the first solve: its lines (lines_for()) and the
         output points that are none of them (output_points_for()) frozen for
-        the run, the latter for their values only."""
+        the run, the latter for their values only; from ``restart_from``, a
+        .nc write_restart() wrote, at the inputs ``species`` and ``momentum``
+        (Session's restart_from, species and angular_momentum)."""
         lines = self.lines_for(points)
         self.lines_x = lines
         self.output_x = self.output_points_for(lines)
@@ -543,14 +563,18 @@ class MirrorCoupling:
                                                                   scale * rows[:, 2], abscissa="Psi")
         self.session = Session.from_dict(config, base_dir=self.base_dir, name=self.config["Config"],
                                          mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi),
-                                         output_lines=list(self.psi_n(self.output_x)))
+                                         output_lines=list(self.psi_n(self.output_x)),
+                                         restart_from=restart_from, species=species, angular_momentum=momentum)
 
     def solve(self, states, points, weights, warm=None):
         """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
         the first, by continuation from the session's opening state
-        (continue_to())."""
+        (continue_to()), or on a restart opened from ``RestartFile`` at
+        MaNTA's state."""
         species, momentum = self.inputs(states, points, weights)
-        if self.session is None:
+        if self.session is None and self.restart_file is not None:
+            self.open(points, self.restart_file, species, momentum)
+        elif self.session is None:
             self.open(points)
             self.continue_to(states, points, weights)
         else:
@@ -599,7 +623,9 @@ class MirrorCoupling:
         state far from them can overflow the Boltzmann exponents near a
         label, where the line search crawls (MEASUREMENTS.md M-604).
         ``stages`` records each stage reached, ( lambda, Newton steps ), and
-        each refused, ( lambda, why )."""
+        each refused, ( lambda, why ). Under MEQ's [adaptivity] the session
+        then adapts at MaNTA's state (adapt()), before the first answer is
+        returned, and ``stages`` ends ( "adapt", its outcome )."""
         held = self.session.snapshot()
         opening, start = held, None
         target = numpy.asarray(states["Variable"], dtype=float)
@@ -636,6 +662,50 @@ class MirrorCoupling:
                                  f"MaNTA's inputs stopped at lambda = {reached}: the stage to lambda = {to} {why}, and "
                                  f"a smaller step is below [MEQEquilibrium] ContinuationMinimumStep = "
                                  f"{self.minimum_step}")
+        # AND THE MESH TO THE TARGET AT MaNTA'S STATE before the first answer
+        # is returned: the opening mesh is the configuration's, sized for its
+        # tables, and the first Solve is a safe point.
+        if self.adaptive:
+            self.stages.append(("adapt", self._adapt(None)["outcome"]))
+
+    # ---- the mesh --------------------------------------------------------
+    def _adapt(self, t):
+        """Session.adapt() at the held state, recorded in ``adapts``."""
+        report = self.session.adapt()
+        self.adapts.append({"time": t, "outcome": report["outcome"], "generation": report["generation"],
+                            "estimate_before": report["estimate_before"],
+                            "estimate_after": report["estimate_after"], "reason": report["reason"]})
+        return report
+
+    def adapt(self, answer, t=None):
+        """MaNTA's ``Adapt``, at a safe point (ADAPTIVE-SESSION-PLAN.md
+        section 2.1): the session's estimate of ``answer``'s state against
+        MEQ's target, and above it the same equilibrium on a new mesh. Holds
+        ``answer`` first where the session has solved elsewhere since. The
+        answer returned is ``answer`` itself where nothing moved -- at or
+        below the target, or an adapt that failed, which leaves the session
+        as it was -- and otherwise a new Answer at the same inputs, in the
+        next mesh generation: every answer, Jacobian or response of an older
+        generation is then stale, and a response at one is refused by name.
+        ``adapts`` records each call, with ``t``."""
+        if not self.adaptive:
+            raise ValueError("meq.manta: the session adapts only under MEQ's [adaptivity]; its configuration "
+                             "has none")
+        session = self.session
+        if session.snapshot().sequence != answer.snapshot.sequence:
+            session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+        report = self._adapt(t)
+        if report["outcome"] != "adapted":
+            return answer
+        return Answer(self, session.snapshot(), answer.species, answer.momentum)
+
+    def write_restart(self, path):
+        """MEQ's .nc for the state the session holds, at ``path`` (``.nc``
+        added where it is missing): what MaNTA writes beside each restart
+        file and hands back as ``RestartFile``."""
+        stem = path[:-3] if path.endswith(".nc") else path
+        self.session.write_restart(stem)
+        return stem + ".nc"
 
     # ---- the geometry ----------------------------------------------------
     def slot_names(self):
@@ -822,6 +892,12 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
 
         def applyResponse(self, equilibrium, states, dp, input_points, weights, t, geometry_points):
             return response(coupling, equilibrium, states, dp, input_points, weights, geometry_points)
+
+        def Adapt(self, equilibrium, states, points, weights, t):
+            return coupling.adapt(equilibrium, t)
+
+        def WriteRestart(self, path):
+            return coupling.write_restart(path)
 
         def resetForRun(self):
             coupling.reset()

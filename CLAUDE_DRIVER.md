@@ -186,7 +186,14 @@ cannot resume so — the fitted path, a file from another
 needs the rest of the border as well: on the exact route a box's labels start
 at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
 their points (`labelsFromFile`), and the midplane gauge's knots at the file's
-`midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot.
+`midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot. A content-driven
+session's unknowns are `content_unknowns`, restored the same way. **A session
+opens at given inputs** (`RunOptions::opening`, the module's `Session(...,
+restart_from=, species=, angular_momentum=)`) only beside `restartFrom`:
+`configure()` takes them as `resolve()` does (`bandContent()`,
+`takeContents()`) before the fingerprint, so a transport code's restart state
+reopened from the `.nc` written at it is the exact restart, where a cold
+content-driven first solve is `meq.manta`'s continuation's.
 
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read

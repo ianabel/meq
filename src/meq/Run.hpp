@@ -88,12 +88,22 @@ namespace meq
 
 		/// A .nc a previous run of this configuration wrote, to start from in
 		/// place of the configuration's [initialguess]: on the same mesh that
-		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels
-		/// and exterior coefficients, which is how a front end re-solves warm
-		/// (PYTHON-PLAN.md, PY-3). A configuration with [adaptivity] is
-		/// refused beside it: its mesh would be rebuilt from the file and
-		/// re-adapted, not the one the state was solved on.
+		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels,
+		/// gauge knots, content unknowns and exterior coefficients, which is
+		/// how a front end re-solves warm (PYTHON-PLAN.md, PY-3). Under
+		/// [adaptivity] the run resumes on the file's mesh, cut from the
+		/// refined background the file carries, and solves once there; a file
+		/// without one (the fitted path) is refused beside it.
 		std::string restartFrom;
+
+		/// The inputs a session OPENS at, beside restartFrom only: a
+		/// content-driven session's contents, angular momentum and species
+		/// tables, taken as resolve() takes them, so that the first solve is
+		/// at a transport code's state and, from the .nc it wrote there, the
+		/// exact restart -- no Newton step at a matching fingerprint
+		/// (ADAPTIVE-SESSION-PLAN.md section 2.4). A cold content-driven
+		/// first solve is the transport code's continuation's, and refused.
+		SessionInput opening;
 
 		/// R_0( Psi ), the midplane crossing an `RMidplane` table is mapped
 		/// through, HELD for the whole solve: a front end hands in the last

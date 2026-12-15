@@ -578,6 +578,15 @@ namespace
 				return code == meq::Solved;
 			}
 
+			/// Run::writeRestart(): `<stem>.nc` for the held state.
+			bool writeRestart( std::string const &stem )
+			{
+				flushPython();
+				int const code = run->writeRestart( stem );
+				raiseFor( code, "write_restart" );
+				return code == meq::Solved;
+			}
+
 			/// MaNTA's tier-1 response, G' dp, for each direction: the run's
 			/// own call, its refusals as meq.ConfigError.
 			std::vector<meq::Run::Response> applyResponse( std::vector<meq::Run::InputDirection> const &directions )
@@ -1185,8 +1194,9 @@ class Lines(dict):
 		      "Solve, and refine if the configuration asks. Raises "
 		      "meq.SolveError where meq exits 2. AGAIN after set_profile(): a "
 		      "warm re-solve, restarted exactly from the last state on the same "
-		      "mesh; one that fails leaves the Equilibrium as it was. A "
-		      "configuration with [adaptivity] solves once." )
+		      "mesh; one that fails leaves the Equilibrium as it was. Under "
+		      "[adaptivity] on the curved path the re-solve is on the mesh the "
+		      "loop reached, solved once there; on the fitted path it is refused." )
 		.def( "write", &Equilibrium::write,
 		      "Write what [output] and the options ask for. False where an "
 		      "inverse solve met its targets only at a best fit (meq's exit "
@@ -1201,6 +1211,12 @@ class Lines(dict):
 		      "The mesh generation it was solved on (Session.adapt()): its state is "
 		      "numbered by that mesh, so a session of a later generation refuses it." )
 		.def_property_readonly( "newton_iterations", []( Snapshot const &s ) { return s.held->newtonIterations; } )
+		.def_property_readonly( "mesh", []( Snapshot const &s ) -> py::object
+		      {
+		          return s.held->mesh ? py::cast( *s.held->mesh ) : py::none();
+		      },
+		      "The mesh its state is numbered by, as MFEM's text: its generation's, "
+		      "shared by every snapshot of that generation." )
 		.def_property_readonly( "psi_inner", []( Snapshot const &s ) -> py::object
 		      {
 		          return s.held->hasPsiInner ? py::cast( s.held->psiInner ) : py::none();
@@ -1447,10 +1463,14 @@ class Lines(dict):
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
 		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile,
-		                    py::object const &outputLines, std::optional<int> reproducible )
+		                    py::object const &outputLines, std::optional<int> reproducible,
+		                    std::string const &restartFrom, py::object const &species,
+		                    py::object const &angularMomentum )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = path;
+		          options.restartFrom = restartFrom;
+		          options.opening = sessionInput( py::dict(), species, angularMomentum );
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
 		          if ( !outputLines.is_none() )
@@ -1465,6 +1485,8 @@ class Lines(dict):
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
 		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
 		      py::arg( "output_lines" ) = py::none(), py::arg( "trace_solver_reproducible" ) = py::none(),
+		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(),
 		      "Read a configuration, set the run up and solve it, as "
 		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
 		      "Equilibrium's: `profile` prints the bordered Newton's step table "
@@ -1477,16 +1499,24 @@ class Lines(dict):
 		      "of lines read for their values only (a transport code's output "
 		      "points), at every state beside mirror_lines and never among a "
 		      "response's (Snapshot.lines( output = True )). `trace_solver_reproducible` as "
-		      "Equilibrium's. Raises meq.ConfigError where "
+		      "Equilibrium's. `restart_from`: a .nc this configuration's run or "
+		      "session wrote (write_restart()), to open from -- on its mesh, the "
+		      "adapted one an adaptive file carries, the exact restart; and "
+		      "`species` and `angular_momentum`, beside it only, the inputs to open "
+		      "at, as resolve() takes them, so that at the file's own inputs the "
+		      "session opens in no Newton step. Raises meq.ConfigError where "
 		      "meq exits 1 and meq.SolveError where it exits 2." )
 		.def_static( "from_dict",
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
 		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
-		          bool profile, py::object const &outputLines, std::optional<int> reproducible )
+		          bool profile, py::object const &outputLines, std::optional<int> reproducible,
+		          std::string const &restartFrom, py::object const &species, py::object const &angularMomentum )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = name;
+		          options.restartFrom = restartFrom;
+		          options.opening = sessionInput( py::dict(), species, angularMomentum );
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
@@ -1504,8 +1534,11 @@ class Lines(dict):
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
 		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      py::arg( "trace_solver_reproducible" ) = py::none(),
+		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(),
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict; "
-		      "`trace_solver_reproducible` as Equilibrium's." )
+		      "`trace_solver_reproducible`, `restart_from`, `species` and "
+		      "`angular_momentum` as Session's." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
 		                     py::object const &angularMomentum, py::object const &warm, int stallLimit )
 		      {
@@ -1603,6 +1636,10 @@ class Lines(dict):
 		      "The held state's R_0 at each knot (Snapshot.midplane_gauge_crossings)." )
 		.def( "write", &Session::write,
 		      "Write what [output] asks for, for the state the session holds." )
+		.def( "write_restart", &Session::writeRestart, py::arg( "stem" ),
+		      "Write `<stem>.nc` for the state the session holds, whatever [output] "
+		      "says: the restart Session( restart_from = ... ) opens from, on the "
+		      "session's mesh, with every unknown of its iterate." )
 		.def( "apply_response", []( Session &self, py::object const &directions, bool transpose ) -> py::object
 		      {
 		          if ( transpose )
