@@ -52,6 +52,20 @@ namespace meq
 			/// The text it was read from, byte for byte what `<stem>.mesh` holds.
 			std::string const &meshText() const { return text; }
 
+			/**
+			 * THE BACKGROUND THE MESH WAS CUT FROM, on the curved adaptive
+			 * path: the [mesh] box as the adaptive loop or a session's adapt
+			 * refined it, as MFEM's text (`background_mesh`), and the digest
+			 * of the opening background it refines (`opening_mesh_digest`).
+			 * A restart whose own opening background has that digest rebuilds
+			 * its domain from this one, which cuts to meshText()'s mesh, and so
+			 * resumes on the adapted mesh (ADAPTIVE-SESSION-PLAN.md section
+			 * 2.4). Empty on every other path.
+			 */
+			bool hasBackground() const { return !backgroundText.empty(); }
+			std::string const &backgroundMeshText() const { return backgroundText; }
+			std::string const &openingMeshDigest() const { return openingDigest; }
+
 			/// psi_h in P_k: the restart field, and `<stem>_psi.gf`.
 			mfem::GridFunction const &potential() const { return *potentialField; }
 			/// q, vdim 2: `<stem>_grad_psi.gf`.
@@ -94,6 +108,11 @@ namespace meq
 			/// The exterior coupling's coefficients, `exterior_a2` ... in order,
 			/// empty without one: setInitialState()'s second argument.
 			std::vector<double> const &exteriorCoefficients() const { return exterior; }
+
+			/// The midplane gauge's crossings R_0 at its knots,
+			/// `midplane_gauge_crossings`, empty without the bordered gauge:
+			/// setMidplaneGaugeCrossingsInitial()'s argument.
+			std::vector<double> const &midplaneGaugeCrossings() const { return gaugeCrossings; }
 
 			/**
 			 * THE BORDER'S OTHER UNKNOWNS, AS THE RUN SOLVED THEM: what the
@@ -151,6 +170,7 @@ namespace meq
 		private:
 			std::string text;
 			std::unique_ptr<mfem::Mesh> meshPointer;
+			std::string backgroundText, openingDigest;
 
 			std::unique_ptr<mfem::FiniteElementCollection> potentialCollection;
 			std::unique_ptr<mfem::FiniteElementCollection> fluxCollection;
@@ -165,7 +185,7 @@ namespace meq
 			std::unique_ptr<BoundaryShape> curve;
 			bool total = true;
 			bool anisotropicRun = false;
-			std::vector<double> trace, exterior;
+			std::vector<double> trace, exterior, gaugeCrossings;
 			bool xPointGiven = false, scaleGiven = false, boundaryGiven = false;
 			bool axisPointGiven = false;
 			double axisPointRadius = 0.0, axisPointHeight = 0.0;

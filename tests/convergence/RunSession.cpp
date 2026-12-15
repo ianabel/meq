@@ -1905,9 +1905,77 @@ BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone )
 }
 
 /*
+ * A RESOLVE AFTER AN ADAPT IS A FRESH SESSION ON THAT MESH, to the bit
+ * (ADAPTIVE-SESSION-PLAN.md section 2.4). The adapted session's .nc reopens
+ * a session on the mesh it was adapted to: the restart rebuilds the domain
+ * from the file's refined background, takes the whole iterate and, at the
+ * file's inputs, no Newton step, so the reopened session holds the adapted
+ * one's state byte for byte, in its own generation 0. From there the two
+ * resolve the same step to the same bits; and each adapts from the
+ * configuration's opening mesh, not the file's, to the same mesh.
+ */
+BOOST_AUTO_TEST_CASE( aResolveAfterAnAdaptIsAFreshSessionOnThatMesh )
+{
+	auto run = adaptiveMirror();
+	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( ( run->adapt().outcome == Outcome::Adapted ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const adapted = run->snapshot();
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapted" ) ) == meq::Solved );
+
+	meq::RunOptions options = reproducible( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ), stronger() ) );
+	options.restartFrom = stem( "adapted" ) + ".nc";
+	auto reopened = solvedMirror( options );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = reopened->snapshot();
+	BOOST_TEST( first->generation == 0u, "a restarted run is a fresh session" );
+	BOOST_TEST_REQUIRE( ( first->mesh && adapted->mesh ) );
+	BOOST_TEST_REQUIRE( *first->mesh == *adapted->mesh, "the restart did not reopen on the adapted mesh" );
+	BOOST_TEST( first->inputFingerprint == adapted->inputFingerprint );
+	BOOST_TEST( first->newtonIterations == 0, "the restart at the file's inputs took "
+	            << first->newtonIterations << " Newton steps" );
+	BOOST_TEST_REQUIRE( sameBits( first->state, adapted->state ), "the restart's state is not the file's" );
+	// And the border's unknowns beside the state.
+	auto same = []( double a, double b ) { return std::memcmp( &a, &b, sizeof( double ) ) == 0; };
+	BOOST_TEST( same( first->psiAxis, adapted->psiAxis ), first->psiAxis << " against " << adapted->psiAxis );
+	BOOST_TEST( same( first->psiBoundary, adapted->psiBoundary ),
+	            first->psiBoundary << " against " << adapted->psiBoundary );
+	BOOST_TEST( same( first->psiInner, adapted->psiInner ), first->psiInner << " against " << adapted->psiInner );
+	BOOST_TEST( same( first->profileScale, adapted->profileScale ) );
+	BOOST_TEST( sameBits( first->exteriorCoefficients, adapted->exteriorCoefficients ) );
+	BOOST_TEST( sameBits( first->midplaneGaugeKnots, adapted->midplaneGaugeKnots ) );
+	BOOST_TEST( sameBits( first->midplaneGaugeCrossings, adapted->midplaneGaugeCrossings ) );
+	BOOST_TEST( ( same( first->axisR, adapted->axisR ) && same( first->axisZ, adapted->axisZ ) ) );
+
+	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( reopened->resolve( changed() ) == meq::Solved );
+	BOOST_TEST( reopened->snapshot()->newtonIterations == run->snapshot()->newtonIterations );
+	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ),
+	            "a resolve after the adapt is not the fresh session's" );
+
+	// Each adapts from the configuration's opening mesh, at a density the
+	// adapted mesh no longer meets.
+	meq::ProfileTables const strongest =
+		{ { "species.electron.Density", mirrorTable( "species.electron.Density", 2.0*strongerFactor ) } };
+	BOOST_TEST_REQUIRE( run->resolve( strongest ) == meq::Solved );
+	BOOST_TEST_REQUIRE( reopened->resolve( strongest ) == meq::Solved );
+	meq::Run::AdaptReport const again = run->adapt();
+	meq::Run::AdaptReport const reopenedAgain = reopened->adapt();
+	std::printf( "\n  after the restart, an adapt at %.2g x the density: eta %.4e -> %.4e, %d -> %d elements\n",
+	             2.0*strongerFactor, reopenedAgain.estimateBefore, reopenedAgain.estimateAfter,
+	             reopenedAgain.elementsBefore, reopenedAgain.elementsAfter );
+	BOOST_TEST_REQUIRE( ( again.outcome == Outcome::Adapted && reopenedAgain.outcome == Outcome::Adapted ),
+	                    "eta " << again.estimateBefore << " and " << reopenedAgain.estimateBefore
+	                    << " against " << adaptTarget );
+	BOOST_TEST( reopened->generation() == 1u );
+	BOOST_TEST( *reopened->snapshot()->mesh == *run->snapshot()->mesh,
+	            "the reopened session did not adapt from the opening mesh" );
+	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ) );
+}
+
+/*
  * WHAT CANNOT ADAPT IS REFUSED BY NAME, the run untouched: a configuration
  * with no [adaptivity], and an adaptive run on the fitted path, which
- * refines its mesh in place and holds no opening mesh.
+ * refines its mesh in place and holds no opening mesh -- and so writes no
+ * refined background, and a re-solve from its file is refused.
  */
 BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
 {
@@ -1930,6 +1998,13 @@ BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
 	meq::Run::AdaptReport const onFitted = fitted->adapt();
 	BOOST_TEST( ( onFitted.outcome == Outcome::Refused ) );
 	BOOST_TEST( onFitted.reason.find( "fitted path" ) != std::string::npos, onFitted.reason );
+
+	// Nor can it resume on its adapted mesh: its file carries no refined
+	// background, so a re-solve from it is refused rather than adapted again.
+	BOOST_TEST_REQUIRE( fitted->writeRestart( stem( "fitted-adaptive" ) ) == meq::Solved );
+	options.restartFrom = stem( "fitted-adaptive" ) + ".nc";
+	auto refitted = std::make_unique<meq::Run>( options );
+	BOOST_TEST( refitted->prepare() == meq::ConfigurationError );
 
 	auto unsolved = std::make_unique<meq::Run>( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ) ) );
 	BOOST_TEST_REQUIRE( unsolved->prepare() == meq::Solved );

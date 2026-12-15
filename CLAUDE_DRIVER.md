@@ -169,6 +169,25 @@ mesh's. Refused by name: no `[adaptivity]`, the fitted path (it refines its
 mesh in place and holds no opening mesh), and whatever `resolve()` refuses.
 `RunSession`'s mirror suite and `PythonSession` are the tests.
 
+**A restart resumes on the adapted mesh** (§2.4, AS-4). On the curved
+adaptive path the `.nc` carries `background_mesh`, `domain->background()` as
+MFEM's text, and `opening_mesh_digest`, the digest of `meshText( background )`
+(`Impl::openingMeshDigest`). `setUp()`, reading a stored `.nc` with a
+background whose digest is its own opening one, replaces the domain with one
+cut from the file's background, so cycle 1's mesh prints as the file's and the
+exact restart takes the whole iterate, at a matching fingerprint in no step;
+`background` stays the configuration's, which `openingDomain()` reads, and the
+run's generation is 0. A re-solve (`RunOptions::restartFrom`) that resumes
+so solves once (`remesh` false, as a resolve), where a run naming the file in
+its own `[initialguess]` goes on with its loop; one under `[adaptivity]` that
+cannot resume so — the fitted path, a file from another
+`[mesh]` — is refused in `setUp()`. `RunSession`'s
+`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` holds it to the bit, which
+needs the rest of the border as well: on the exact route a box's labels start
+at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
+their points (`labelsFromFile`), and the midplane gauge's knots at the file's
+`midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot.
+
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
 at their points, and its open field lines are read off the band

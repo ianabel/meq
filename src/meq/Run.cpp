@@ -1789,6 +1789,11 @@ struct meq::Run::Impl
 	TS traceSolver = TS::UMFPack;
 	bool onCuda = false;
 	mfem::Mesh background;
+	/// The digest of the opening background's text, meshText( background ),
+	/// on the curved adaptive path and empty elsewhere: what the .nc's
+	/// `opening_mesh_digest` records, and what a restart compares before it
+	/// rebuilds its domain from the file's refined background.
+	std::string openingMeshDigest;
 	std::unique_ptr<meq::BoundaryShape> shape;
 	std::unique_ptr<meq::ExteriorDtN> exterior;
 	meq::LevelSet levelSet;
@@ -4136,16 +4141,9 @@ int meq::Run::Impl::configure()
 				: baseDirectory;
 			config = std::make_unique<meq::Configuration>(
 				meq::Configuration::fromDocument( document, argument, directory ) );
-			if ( config->getAdaptivity().enabled )
-			{
-				std::fprintf( stderr,
-					"MEQ: a re-solve of a configuration with [adaptivity] is refused:\n"
-					"     its mesh would be rebuilt from the file and adapted again,\n"
-					"     not the mesh the previous state was solved on, so the restart\n"
-					"     would not be exact. Solve it once, or take [adaptivity] out\n"
-					"     and name the mesh it reached.\n" );
-				return ConfigurationError;
-			}
+			// Under [adaptivity] the re-solve resumes on the file's mesh
+			// only where setUp() can rebuild its domain from the file's
+			// refined background, and is refused there otherwise.
 		}
 
 		// [source.extension]'s inner width, a fraction of the room the
@@ -5195,6 +5193,7 @@ int meq::Run::Impl::setUp()
 	try
 	{
 		background = buildMesh( config->getMesh() );
+		openingMeshDigest.clear();
 
 		/*
 		 * A COIL OUTSIDE THE MESH CONTRIBUTES EXACTLY NOTHING, SILENTLY.
@@ -5366,6 +5365,9 @@ int meq::Run::Impl::setUp()
 					// point; see the marking in buildSubdomain().
 					domain = std::make_unique<meq::AdaptiveDomain>( background, levelSet.value,
 					                                                1, true );
+					Digest opening;
+					opening.add( meq::meshText( background ) );
+					openingMeshDigest = opening.hex();
 				}
 				catch ( std::exception const &error )
 				{
@@ -5581,6 +5583,64 @@ int meq::Run::Impl::setUp()
 					std::printf( "MEQ: warm start from %s: %s on its own %d elements\n",
 					             config->getInitialGuess().file.c_str(),
 					             stored.content().c_str(), guessMesh->GetNE() );
+
+					/*
+					 * A RESTART RESUMES ON THE ADAPTED MESH
+					 * (ADAPTIVE-SESSION-PLAN.md section 2.4, the user's
+					 * decision): a file from the curved adaptive path carries
+					 * the background its mesh was cut from, refined, and this
+					 * run's domain is rebuilt from it, so the first cycle
+					 * solves on the file's mesh and the restart below takes
+					 * the whole iterate -- with no Newton step at the file's
+					 * inputs. Only where the file's background refines this
+					 * run's own opening one, which its digest says; any other
+					 * file is a guess interpolated onto this run's opening
+					 * mesh. The configuration's background stays
+					 * the opening mesh an adapt starts from (openingDomain()).
+					 */
+					bool resumed = false;
+					if ( domain && stored.hasBackground() )
+					{
+						if ( stored.openingMeshDigest() == openingMeshDigest )
+						{
+							resumed = true;
+							std::istringstream backgroundStream( stored.backgroundMeshText() );
+							mfem::Mesh const refined( backgroundStream, 1, 0, false );
+							domain = std::make_unique<meq::AdaptiveDomain>( refined, levelSet.value,
+							                                                1, true );
+							std::printf( "     the domain is cut from its refined background, "
+							             "%d elements, as the file's was\n",
+							             domain->numComputational() );
+						}
+						else
+							std::printf( "     its background refines another opening mesh than "
+							             "this run's [mesh], so the guess is interpolated onto "
+							             "this run's\n" );
+					}
+
+					// A RE-SOLVE (RunOptions::restartFrom) IS EXACT OR REFUSED:
+					// under [adaptivity] that is the resumption above, and any
+					// other file would be interpolated onto the opening mesh and
+					// adapted again, not resolved on the mesh its state was
+					// solved on.
+					// AND IT SOLVES ONCE, ON THAT MESH, as a session's resolve
+					// does (section 2.1: a resolve never remeshes): the loop
+					// does not go on from the file's mesh, which would make
+					// a re-solve of unchanged tables a refinement and not
+					// the answer. A run given the file in its own
+					// [initialguess] is a run, and its loop goes on to its
+					// target. adapt() refines, from the opening mesh.
+					if ( !restartFrom.empty() && resumed )
+						remesh = false;
+					if ( !restartFrom.empty() && adapt.enabled && !resumed )
+						throw std::runtime_error(
+							"a re-solve of a configuration with [adaptivity] is refused:\n"
+							"     " + config->getInitialGuess().file + "\n"
+							"     carries no refined background of this run's [mesh] to\n"
+							"     resume on (only the curved adaptive path writes one), so its\n"
+							"     mesh would be rebuilt and adapted again and the restart would\n"
+							"     not be exact. Solve it once, or take [adaptivity] out and\n"
+							"     name the mesh it reached." );
 					if ( !conductorField && !stored.holdsTotal() )
 						std::printf(
 							"MEQ: WARNING: that file holds a REMAINDER, psi - psi_c, and\n"
@@ -6284,6 +6344,9 @@ int meq::Run::Impl::setUp()
 		if ( std::optional<int> const order = sourceOrderInForce() )
 			fresh->setSourceQuadratureOrder( *order );
 
+		// Whether the exact restart below started a box's labels at the
+		// file's, so the rule that reads them off the starting state does not.
+		bool labelsFromFile = false;
 		if ( sessionWarm && firstCycle )
 		{
 			seedFromSession( *fresh );
@@ -6433,6 +6496,21 @@ int meq::Run::Impl::setUp()
 							if ( storedGuess->hasPsiBoundary() )
 								fresh->setBoundaryFluxInitial( storedGuess->psiBoundary() );
 
+							// AND A BOX'S LABELS AND THE MIDPLANE GAUGE'S KNOTS AT
+							// THE FILE'S, EXACTLY, as a session's resolve takes
+							// them from its snapshot (seedFromSession()): border
+							// unknowns of the same Newton, and re-read off the
+							// state at their points they are the file's only to
+							// round-off. psi_inner is the file's psi_axis.
+							if ( normalised && config->getSource().supportIsBox()
+							     && storedGuess->hasPsiAxis() && storedGuess->hasPsiBoundary() )
+							{
+								fresh->setAxisFluxInitial( storedGuess->psiAxis() );
+								labelsFromFile = true;
+							}
+							fresh->setMidplaneGaugeCrossingsInitial(
+								storedGuess->midplaneGaugeCrossings() );
+
 							// THE PROFILE SCALE IS THE FILE'S TOO, through
 							// profileScaleSeed, set where the file was read. The
 							// answer's iterate at another scale is not the
@@ -6548,7 +6626,7 @@ int meq::Run::Impl::setUp()
 		// A SESSION'S RESOLVE STARTS BOTH LABELS AT ITS WARM SNAPSHOT'S,
 		// seedFromSession() above, and not at the state's flux re-read here.
 		if ( bordered && normalised && config->getSource().supportIsBox()
-		     && !( sessionWarm && firstCycle ) )
+		     && !( sessionWarm && firstCycle ) && !labelsFromFile )
 		{
 			fresh->prepare();
 			meq::LimiterConfig const &outer = config->getBoundary().limiter;
@@ -13431,6 +13509,23 @@ int meq::Run::Impl::write()
 			             "the mesh the solve ran on, in MFEM's mesh format: "
 			             "write it to a .mesh file to read it with MFEM or GLVis" );
 
+			// AND ON THE CURVED ADAPTIVE PATH, THE BACKGROUND IT WAS CUT FROM,
+			// refined as the loop or an adapt left it, with the digest of the
+			// opening background it was refined from: a restart from this file
+			// rebuilds its domain from that background, so it solves on the
+			// mesh above and takes the whole iterate, and keeps its own
+			// configuration's background for later adapts
+			// (ADAPTIVE-SESSION-PLAN.md section 2.4). The digest is what says
+			// the file's background is a refinement of the restart's own.
+			if ( domain && !openingMeshDigest.empty() )
+			{
+				writer.text( "background_mesh", meq::meshText( domain->background() ),
+				             "the background mesh the solve's mesh is cut from, in "
+				             "MFEM's mesh format: the [mesh] box as the adaptive "
+				             "loop refined it" );
+				writer.attribute( "opening_mesh_digest", openingMeshDigest );
+			}
+
 			mfem::GridFunction const &starField = solver->postProcessedPotential();
 			starField.HostRead();
 			std::vector<double> const starCoefficients(
@@ -13459,6 +13554,16 @@ int meq::Run::Impl::write()
 			               "Wb/rad" );
 			writer.attribute( "trace_collection",
 			                  std::string( traceField.FESpace()->FEColl()->Name() ) );
+
+			// AND THE MIDPLANE GAUGE'S KNOTS, R_0 at each, border unknowns of
+			// the same Newton: the rest of the iterate, which an exact restart
+			// takes verbatim (setMidplaneGaugeCrossingsInitial()).
+			if ( !solver->midplaneGaugeCrossings().empty() )
+				writer.vector( "midplane_gauge_knot", "midplane_gauge_crossings",
+				               solver->midplaneGaugeCrossings(),
+				               "the midplane gauge's crossings R_0 at its knots, as the "
+				               "solve left them: border unknowns of its Newton",
+				               "m" );
 
 			// AND THE CURVE THE VTK IS BENT ONTO, so meq-convert bends it
 			// without the configuration.

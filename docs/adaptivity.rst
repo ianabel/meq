@@ -388,6 +388,8 @@ work substantially while leaving the answer unmoved, and the test suite asserts
 both halves of that. See :ref:`running-warm-start` for the trap that comes with
 it.
 
+.. _adaptivity-session:
+
 Adapting inside a session
 -------------------------
 
@@ -423,3 +425,19 @@ generations, being at the session's frozen decisions. ``adapt()`` needs
 ``[adaptivity]`` and the curved path (``[boundary.shape]`` or
 ``[boundary.exterior]``), whose background mesh is never refined; on the
 fitted path it is refused.
+
+**A restart resumes on the adapted mesh.** On the curved adaptive path the
+``.nc`` carries the background its mesh was cut from, refined
+(``background_mesh``), and a digest of the ``[mesh]`` it refines. A run whose
+``[initialguess] File`` is that ``.nc``, with the same ``[mesh]``, cuts its
+domain from the file's background, so its first solve is on the mesh the
+file was solved on and takes the file's whole state: at the file's inputs it
+is the answer in no Newton step, a fresh session in generation 0 on the
+adapted mesh. A later ``adapt()`` starts from the configuration's own opening
+mesh, as in any session. A file from another ``[mesh]`` is a guess
+interpolated onto the opening mesh. A re-solve (``meq.Equilibrium.solve()``
+again, ``meq::RunOptions::restartFrom``) of an adaptive configuration resumes
+in the same way and, as a session's resolve, solves once on that mesh without
+refining; a run given the file in its own ``[initialguess]`` goes on with its
+loop to its target. On the fitted path, whose file carries no background, a
+re-solve is refused.

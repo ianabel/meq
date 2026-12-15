@@ -451,6 +451,10 @@ of the same answer:
      - the solved trace :math:`\hat\psi` on the mesh faces. With the two above
        it is the solver's whole iterate, which is what a restart on the same
        mesh starts from
+   * - ``midplane_gauge_crossings(midplane_gauge_knot)``
+     - under the bordered midplane gauge, the crossings :math:`R_0` at its
+       knots as the solve left them: border unknowns of its Newton, which an
+       exact restart takes with the iterate
    * - ``psistar_coefficients(psistar_dof)``, ``psistar_collection``
      - the post-processed :math:`\psi^\star` and its space, which is what the
        grid above samples and what the VTK draws
@@ -459,6 +463,13 @@ of the same answer:
        write it to a file and MFEM or GLVis reads it as a ``.mesh``. It is
        byte for byte the ``<stem>.mesh`` the run writes under ``--gf``, and
        the element index of every ``element_*`` variable below is its
+   * - ``background_mesh``, ``opening_mesh_digest``
+     - on the curved adaptive path only: the background mesh ``mesh`` is cut
+       from, in MFEM's format, as the adaptive loop or a session's adapt
+       refined it, and a digest of the unrefined ``[mesh]`` background it
+       refines. A restart whose own ``[mesh]`` has that digest cuts its domain
+       from this background and so resumes on ``mesh`` itself
+       (:ref:`adaptivity-session`)
    * - ``shape_major_radius``, ``shape_centre_height``, ``shape_minor_radius``,
        ``shape_elongation``, ``shape_cosines``, ``shape_sines``
      - the ``[boundary.shape]`` curve, as MXH coefficients, when the run had

@@ -6,7 +6,8 @@ an unchanged re-solve is the answer in no Newton step; a changed profile
 re-solves warm to the cold solve of the same profiles, in fewer steps; a
 re-solve that fails leaves the Equilibrium as it was; profiles set before the
 first solve are the constructor's; and a configuration with [adaptivity]
-solves once. In this process, which imports meq first (meq/__init__.py).
+re-solves on the mesh its loop reached. In this process, which imports meq
+first (meq/__init__.py).
 """
 
 import os
@@ -143,15 +144,23 @@ def test_profiles_set_before_the_first_solve_are_the_constructors():
     compare(given, set_after, CASE)
 
 
-def test_an_adaptive_configuration_solves_once():
-    """miller-adaptive's mesh is the adaptive loop's, not its file's, so a
-    re-solve could not restart on it: refused, and the Equilibrium still
-    holds and writes its one solve."""
-    toml = str(EXAMPLES / "miller-adaptive.toml")
-    with inside(fresh("adaptive")) as where:
-        eq = meq.Equilibrium(toml)
+def test_an_adaptive_configuration_resolves_on_its_adapted_mesh():
+    """miller-adaptive's mesh is the adaptive loop's, and its .nc carries the
+    background the loop refined: a re-solve rebuilds its domain from that and
+    resumes on the adapted mesh, so the unchanged re-solve is the answer in no
+    Newton step, on the same mesh, every coefficient the same bits."""
+    first, again = fresh("adaptive/first"), fresh("adaptive/again")
+    eq = meq.Equilibrium(str(EXAMPLES / "miller-adaptive.toml"))
+    with inside(first):
         eq.solve()
-        with pytest.raises(meq.ConfigError):
-            eq.solve()
-        assert eq.write() is True
-        assert list(where.glob("*.nc"))
+        eq.write()
+    with inside(again):
+        eq.solve()
+        eq.write()
+    with netCDF4.Dataset(first / "miller-adaptive.nc") as a, \
+            netCDF4.Dataset(again / "miller-adaptive.nc") as b:
+        assert "background_mesh" in a.variables
+        assert b.getncattr("newton_iterations") == 0
+        assert b["mesh"][...] == a["mesh"][...], "the re-solve is not on the adapted mesh"
+        for name in ("psi_coefficients", "flux_coefficients", "trace_coefficients"):
+            assert numpy.array_equal(a[name][...], b[name][...]), name

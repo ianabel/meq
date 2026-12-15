@@ -398,10 +398,11 @@ in `PythonResolve`, on `rotating-normalised` with `Omega` as the slot:
   afterwards;
 * **profiles set before the first solve are the constructor's**, to the bit,
   the prepared run being prepared again, cold;
-* **a configuration with `[adaptivity]` solves once**, and its second solve is
-  a `ConfigError`: its mesh is the adaptive loop's, a re-solve would rebuild it
-  from the file and adapt again, and the restart would not be exact. Freezing
-  the adapted mesh, by writing it and naming it, is what lifts that.
+* **a configuration with `[adaptivity]` re-solves on the mesh its loop
+  reached**: on the curved path the `.nc` carries the refined background
+  (`background_mesh`), the re-solve rebuilds its domain from it and restarts
+  exactly, in no Newton step when unchanged. On the fitted path, whose file
+  carries none, the second solve is a `ConfigError`.
 
 With the restart mutated out, three of the five fail. A re-solve pays a
 whole setup -- the mesh, the conductors' `ψ_c` unless `[conductors]

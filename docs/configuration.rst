@@ -1152,7 +1152,10 @@ vacuum's on a cold start — and neither is a key. :math:`\psi_{\mathrm{bnd}}`
 would otherwise start at zero, where the first span would come out positive and
 put the box around the axis; :math:`\psi_{\mathrm{inner}}` is set by where the
 electrode is, so a free starting value could only select a branch, and
-``[source] PsiAxis`` is refused beside the box. Both midplane gauges are
+``[source] PsiAxis`` is refused beside the box. An exact restart from a
+``.nc`` (the same mesh and degree) starts both at the file's values instead,
+and the midplane gauge's crossings at the file's
+``midplane_gauge_crossings``, with the rest of its state. Both midplane gauges are
 accepted under adaptivity and ``--device`` and are not yet measured there.
 
 .. _configuration-band-edge:

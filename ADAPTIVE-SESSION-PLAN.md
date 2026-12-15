@@ -426,6 +426,17 @@ an adapt at OMP 8, with no leg serial unless §5 names it.
 
 ### AS-4: the hand-off to MaNTA
 
+**Built, the restart:** on the curved adaptive path the `.nc` carries
+`background_mesh` (the refined background) and `opening_mesh_digest`; a run
+whose `[initialguess] File` is such a file, with the same `[mesh]`, cuts its
+domain from the file's background, takes the whole iterate and, at the
+file's inputs, no Newton step, in generation 0, and adapts later from its own
+opening mesh. A re-solve (`RunOptions::restartFrom`) resumes so and solves
+once, without refining, as a resolve; one that cannot resume so is refused.
+The exact restart takes a box's labels and the midplane gauge's knots
+(`midplane_gauge_crossings`) from the file, exactly. `RunSession`'s `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` and
+`PythonResolve`'s `test_an_adaptive_configuration_resolves_on_its_adapted_mesh`.
+
 **Build, MEQ's half:** `MirrorCoupling.adapt()` and `Adapt` on
 `meq.manta.model()`'s `EquilibriumModel`; `continue_to()` adapting before it
 returns the first answer; `reset()` restoring the opening mesh.
