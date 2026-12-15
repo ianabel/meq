@@ -30850,10 +30850,27 @@ last dense step's seconds over the last Krylov step's seconds an
 iteration, carried with the factors from band to band), seeded with
 ceil( N/170 ), these 65 × 65 numbers, before both are measured
 (`InverseBandTests`' `theKrylovCapFollowsTheMeasuredPrices`). No served band reached the cap: on the first Solve's
-continuation and three warm Solves the most a band took was 6 steps and 34
-iterations (the first Solve's stage to λ = 1), at 25 and at 65, and 0
-refactorisations. Off the default, `MirrorBandKrylovIterations = 6` at 65 ×
-65 (`PROXY_WARM = 1`, one run, load about 15): the continuation's bands
+continuation and three warm Solves the most a band took was 8 steps and 43
+iterations at 25 and 9 and 47 at 65 (the first Solve's stage to λ = 1), and 0
+refactorisations (713231f, the after arm, one run alone at each count).
+
+**Step counts at 713231f, and the content Jacobian's strip geometry.** MEQ's
+Newton takes what it took in the table's runs, at 25 and at 65: on the
+first Solve's continuation the stage to λ = 1 refused (the bordered Newton
+stops moving, M-604's crawl), then 11 steps to λ = ½ and 6 to 1; each warm
+Solve 3. Each warm Solve's band takes 5 Newton-Krylov steps and 30 or 31
+iterations at both counts, the continuation's bands 5 and 8 (9 at 65); the
+two steps past the table's 3 are the stop going on from the tolerance to
+round-off (`bandRoundOffSteps`), read from the stop rule and not measured
+apart. With the strip rule's geometry left out of `dμ/dx` (the content-ladder
+merge's `src` changes reverted, all else 713231f), every one of these counts
+is the same at both node counts: the derivative the merge added changes no
+step count on this proxy. Unpaired, at the gate's load: a warm Newton step
+3.86 s without it and 4.73 s with it at 25, 5.30 and 5.77 s at 65.
+
+Off the default, `MirrorBandKrylovIterations = 6` at 65 ×
+65 (`PROXY_WARM = 1`, one run, load about 15, under the stop at the
+tolerance): the continuation's bands
 are unchanged (1, 3 and 6 steps, 1, 9 and 34 iterations, none over 6 a
 step), and warm Solve 1's band refactorises once, 3 steps, 10 iterations
 and one LU, 28.5 s against 12.7 to 13.4 s for its 21 iterations under the
