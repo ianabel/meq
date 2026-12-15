@@ -31712,3 +31712,106 @@ So:
   (no flux surfaces are traced); where in the element the rule's error
   arises (the kinks at the zeros are the expected place, not measured
   here); and any integrator whose rule MFEM chooses rather than MEQ.
+
+### M-690
+
+**THE BAND AT ITS 65 x 65 CAP ON EVERY ADAPTED MIRROR: THREE CAUSES, NONE THE
+MESH'S SIZE ON `psi_N = 0`. (A) THE THROAT POLYGON'S VERTEX AT `R = 0.1` LIES
+INSIDE THE ENDS' RANGE AND MAKES EVERY PSI DERIVATIVE ALGEBRAIC; (B) THE EDGE
+NODE ON THE SIGMA INTERFACE ADMITS A TURN OF THE EDGE AT `sigma = 0`, AND
+`X_psipsi` THERE GROWS WITH THE PSI COUNT; (C) WITH BOTH REMOVED, THE EDGE
+LINES' `dV'/dpsi` STILL CONVERGES SLOWLY IN PSI AND THE INTERIOR LINES' MOVES
+1.5e-4 IN SIGMA. NOT THE NEWTON STOP, NOT GF1'S DENSITY TAPER, NOT THE
+MIDPLANE GAUGE'S KNOTS.**
+
+The case: slot 2's `runs/adaptive-session/gf1-jump/k3-h0.1-a14-T0.001-served-i`
+(MB-1's `gf1-jump`, `k = 3`, adapted, `Target = 1e-3`, so the delivered
+tolerance is 1e-4 of each group's largest), rerun with `--mesh-ready` on its
+own `run.toml` and `mesh.msh`. Probes, not committed: fixed counts
+(`MEQ_PROBE_BAND_COUNTS`), the band's nodes dumped, the polygon's vertices in
+`( 0.03, 0.17 )` dropped (`MEQ_PROBE_DROP_VERTICES`), the edge's interface
+node made C^1 (`MEQ_PROBE_EDGE_C1`), the band edge moved
+(`MEQ_PROBE_BAND_EDGE`). Sigma is 33 a domain, two domains, unless stated.
+The changes are of each group's largest over the five lines `psi_N = 0,
+1/4, 1/2, 3/4, 1`.
+
+**The warning's correlation with the mesh is the build's.** The graded runs
+that did not warn (`k3-h0.0125-L0.008`, `L0.016`, `L0.03`, 2026-12-08) were
+built before the delivered stop's warning (cfa06a5, 2026-12-09). `L0.008`
+rerun today caps too: psi 33 to 65 moves `dV'/dpsi` at line 0 by 7.6e-3. The
+element sizes along line 0 measured from the run's own mesh are 0.025 to
+0.118 (a14), 0.0062 to 0.0107 (L0.008) and 0.0016 to 0.0028 (L0.002, which
+warns in slot 2's run); the ratio 1.9 to 7.8 against at most 1.36 was not
+reproduced. The a14 ladder is the same to its printed digits on a 45173
+element rerun as on slot 2's 2318.
+
+**The ladder** (`MEQ_PROBE_BAND`, polygon ends): psi tail 1.02e-4, 1.23e-6,
+2.05e-8, 2.02e-8, 2.86e-9 at 9, 17, 33, 33, 65; the last psi rung moves line
+0's `dV'/dpsi` by 4.99e-3, the last sigma rung (65 x 65) by 2.96e-4. Spline
+ends (`smoothEnds`): psi tail 9.2e-11 at 65, the same rung moves it by
+6.3e-3. The column-by-column psi tail is largest at `sigma = -+1` (5.7e-9)
+and falls to 2e-10 at the midplane.
+
+**Fixed counts**, `dV'/dpsi`, `R_mid'` and `dL/dpsi` at lines 0 to 4:
+
+| variant | quantity | psi 33 to 65 | psi 65 to 129 |
+|---|---|---|---|
+| shipped | `dV'/dpsi` | 5.0e-3, 1.8e-4, 3.1e-5, 4.5e-5, 5.2e-4 | 4.9e-3, 2.6e-5, 1.2e-5, 4.4e-5, 8.3e-3 |
+| shipped | `R_mid'` | 2.2e-6, 4.7e-6, 7.5e-7, 5.6e-7, 3.3e-6 | 2.3e-5, 6.6e-7, 1.1e-8, 3.9e-8, 1.3e-5 |
+| shipped | `dL/dpsi` | 1.5e-4, 4.2e-5, 2.0e-4, 2.9e-5, 8.4e-5 | 6.0e-5, 3.7e-5, 8.1e-5, 1.4e-5, 3.6e-5 |
+| vertex dropped | `dV'/dpsi` | 6.3e-3, 1.5e-4, 1.7e-5, 2.0e-5, 1.9e-3 | 1.9e-3, 8.0e-5, 5.2e-7, 2.2e-6, 1.6e-3 |
+| vertex dropped | `dL/dpsi` | 1.4e-5, 2.1e-5, 5.2e-6, 3.1e-6, 9.0e-7 | 1.2e-6, 3.3e-6, 1.9e-8, 2.1e-7, 7.8e-7 |
+| dropped, edge C^1 | `dV'/dpsi` | 6.4e-3, 1.5e-4, 1.7e-5, 2.0e-5, 1.8e-3 | 8.8e-4, 8.0e-5, 5.2e-7, 2.2e-6, 4.2e-4 |
+| dropped, edge C^1 | `R_mid'` | 8.1e-6, 4.7e-6, 7.5e-7, 5.6e-7, 9.7e-8 | 1.1e-6, 6.6e-7, 1.2e-8, 3.9e-8, 4.9e-8 |
+
+Sigma 33 to 65 at psi 65, `dV'/dpsi`: shipped 4.3e-5, 1.1e-4, 1.5e-4,
+1.2e-5, 1.5e-4; dropped and C^1 2.5e-5, 1.1e-4, 1.5e-4, 1.2e-5, 1.1e-5.
+`dL/dpsi` moves 2.7e-5 to 6.4e-5 in sigma in both.
+
+**(A) The vertex.** The throat polygons' vertices are every 0.1 m in `R`;
+the ends' `R` runs from 0.0417 (line 0) to 0.160 (line 4), so the vertex at
+`R = 0.1` lies between lines 0 and 1, where the end's slope goes from
+5.24e-4 to 1.53e-3. At 129 x 33 `Z( psi, -+1 )`'s psi coefficients fall as
+about `n^-2` (1.5e-8 at `n` near 40 to 2.2e-9 near 120) in every sigma
+column. With the vertex dropped (the end straight from `R = 0` to 0.2), they
+fall to 1e-14 by 128 and `dL/dpsi` converges at every line (table). This is
+INVERSE-EQUILIBRIUM-PLAN.md section 5's "a vertex where the lines meet the
+ends", which waits on the user.
+
+**(B) The edge's interface node.** `NodeKind::EdgeInterfaceRight` puts the
+edge's node at `sigma = 0` on the contour with `| X_sigma |` continuous, so the
+two domains' edge polynomials may meet at an angle; every other row of the
+interface is C^1. The angle measured from the dump is 1.88e-6 rad on line 0
+and 1.00e-6 on line 4 at sigma 33, the same at psi 65 and 129 and in every
+variant, and 1.9e-7 and 1.2e-7 at sigma 65: it is the sigma interpolant's
+endpoint-slope error of the contour, not a kink of `psi_h`. Away from the
+interface the rows are C^1 (turn under 1.2e-13 rad). Psi 65 to 129, the
+edges' `X_psipsi` at `sigma = 0` moves by 3.0e-2 (line 0) and 0.83 (line 4)
+of its largest along the edge, against 1.8e-4 and 2.9e-3 at the next column;
+the same to two digits with the vertex dropped, the taper removed and 128
+gauge knots. Reading `dV'/dpsi` from the dump under the family's rule
+(matching the served value to 5 digits), the two interface nodes carry
+-2.2e-3 (line 0) and -2.5e-2 (line 4) of its own value of the 65-to-129
+change with the vertex dropped. Making the node C^1 (`X_sigma` continuous,
+off the contour) takes their share to -1.3e-5 and 3.6e-5 and `R_mid'` at the
+edges converges (table).
+
+**(C) What is left** with both removed: the edges' `dV'/dpsi` falls 7x and
+4x a psi doubling (6.4e-3 to 8.8e-4 on line 0), still above 1e-4 at 129, and
+the interior lines' moves 1.1e-4 to 1.5e-4 in sigma, the same in every
+variant (M-580's sigma floor, the edges' face kinks, which falls with the
+HDG mesh). Neither meets the delivered stop at the 65 cap.
+
+**Ruled out.** The Newton stop: at `BandStepTolerance = 1e-13` the solve
+takes one more step (3.2e-15 of the extent) and line 0's `dV'/dpsi` moves
+1.7e-7 of itself. GF1's density taper (`n/t`, the smoothstep divided out,
+`bandcap/notaper`): the interface's `X_psipsi` change unchanged (3.1e-2,
+0.84). `MidplaneGaugeKnots = 128`: unchanged (3.0e-2, 0.83). The band edge at
+`psi_N = 0.08` (off the labels): the edges' `dV'/dpsi` moves 1.3e-3 then
+1.03e-2, growing (B is there too).
+
+What these runs do not cover: one case, one mesh, `k = 3`, one target; no
+reference answer, so the changes are the ladder's, not errors against a
+closed form; psi 257 was not run (the dense LU at 257 x 66 nodes reached 13
+GB); sigma above 65; whether C^1 at the edge's interface costs the gap or
+the band's tests; a fix for (A), which is the user's.
