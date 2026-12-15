@@ -22,6 +22,11 @@
  * table state, under the host's following tau (theta = 10, the file setting
  * no Tau).
  *
+ * theBandsAmplifierAcrossWarmStarts measures the session contract's kappa for
+ * the band at its counts; run by name, it asserts nothing (M-674).
+ * whereWarmStartsComeApart separates the GS state's gap from the band's
+ * own; run by name, it asserts nothing (M-678).
+ *
  * WHAT THIS DOES NOT COVER: the transpose
  * (deferred, section 4.4); single precision.
  *
@@ -41,6 +46,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,6 +58,7 @@
 #include "meq/Run.hpp"
 
 #include "SessionCases.hpp"
+#include "SessionContract.hpp"
 
 namespace
 {
@@ -679,5 +686,482 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 	std::fclose( f );
 }
 
+namespace
+{
+	/// The lines of two families, to the bit: every node, the field, and
+	/// the volumes.
+	void sameLines( meq::MirrorGeometry const &a, meq::MirrorGeometry const &b )
+	{
+		BOOST_TEST_REQUIRE( a.lines.size() == b.lines.size() );
+		for ( std::size_t i = 0; i < a.lines.size(); ++i )
+		{
+			BOOST_TEST_CONTEXT( "line " << i )
+			{
+				BOOST_TEST( a.lines[ i ].radius == b.lines[ i ].radius, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].z == b.lines[ i ].z, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].field == b.lines[ i ].field, boost::test_tools::per_element() );
+				BOOST_TEST( a.lines[ i ].vPrime == b.lines[ i ].vPrime );
+			}
+		}
+	}
+}
 
+namespace
+{
+	/*
+	 * EACH SLOT'S BOUND BETWEEN TWO FACTORISATIONS OF ONE LINEARISATION, from
+	 * the session contract (SessionContract.hpp): the value slots C kappa eps
+	 * with kappa the band's; an across-line derivative slot that floor of
+	 * what it differentiates -- the tangent's nodes, or its content
+	 * profile's entries, which repeat as its value slots do -- times the
+	 * amplification of the differentiation it applies, computed at @a state
+	 * from its band and its profiles' knots. The amplification's scales are
+	 * the served state's for the band (the tangent's nodes are not served)
+	 * and @a tangent's own for the profiles: a tangent's profile can be
+	 * nearly flat where the state's is steep, and its slope's noise is then
+	 * the larger part of the slope. The band-read slots' bounds are worst
+	 * cases and sit 1e-9 to 2e-6 above their gaps (MEASUREMENTS.md M-678).
+	 */
+	std::vector<double> routeBounds( meq::EquilibriumSnapshot const &state, Inputs const &inputs,
+	                                 std::vector<std::vector<double>> const &tangent )
+	{
+		namespace contract = meq::test::session;
+		double const floor = contract::noiseBound( contract::bandAmplification );
+		std::vector<double> bound( slotCount, floor );
+		auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( state.band );
+		BOOST_TEST_REQUIRE( band != nullptr );
+		using contract::AcrossLines;
+		double const psi = contract::acrossLineAmplification( band->solution, AcrossLines::Psi );
+		double const psiPsi = contract::acrossLineAmplification( band->solution, AcrossLines::PsiPsi );
+		double const sigmaPsi = contract::acrossLineAmplification( band->solution, AcrossLines::SigmaPsi );
+		bound[ 3 ] = floor*psi;                    // dR_mid/dx
+		bound[ 21 ] = floor*psiPsi;                // dV'/dx
+		for ( std::size_t k : { 22, 23, 24, 25, 26 } )
+			bound[ k ] = floor*sigmaPsi;           // dL_half/dx, and the nodes' slots through s's motion
+		auto largest = []( std::vector<double> const &v )
+		{
+			double m = 0.0;
+			for ( double const x : v )
+				m = std::max( m, std::abs( x ) );
+			return m;
+		};
+		// The profiles' knots: every table's, together -- the finest gap any
+		// of them can have, so the largest amplification.
+		std::vector<double> knots = inputs.momentum.x;
+		for ( auto const &named : inputs.content )
+			knots.insert( knots.end(), named.second.x.begin(), named.second.x.end() );
+		std::sort( knots.begin(), knots.end() );
+		knots.erase( std::unique( knots.begin(), knots.end() ), knots.end() );
+		// The profiles are in x = 1 - psi_N, the knots' coordinate, and the
+		// slots' slopes d/dx of them (Run.cpp's content lines: dPsi/dx = -1).
+		bound[ 15 ] = floor*contract::profileSlopeAmplification( knots, largest( tangent[ 14 ] ),
+		                                                          largest( tangent[ 15 ] ) );
+		bound[ 18 ] = floor*contract::profileSlopeAmplification( knots, largest( tangent[ 17 ] ),
+		                                                          largest( tangent[ 18 ] ) );
+		BOOST_TEST_MESSAGE( "the amplifications: D_psi " << psi << ", D_psi^2 " << psiPsi << ", D_sigma D_psi "
+		                    << sigmaPsi << "; d omega/dx's " << bound[ 15 ]/floor << ", dn-hat/dx's "
+		                    << bound[ 18 ]/floor << "; the value slots' floor " << floor );
+		return bound;
+	}
+}
 
+/*
+ * ONE STATE, ONE BAND, WHATEVER THE ROUTE TO IT. A state is solved and its
+ * tangent taken (applyResponse()), a neighbouring state solved after it, and
+ * the first state again, warm from its snapshot: the exact restart, no
+ * Newton step. Its lines are the first time's to the bit
+ *  (A) since the snapshot carries its band and the restart serves it again,
+ *      by default and under TraceSolverReproducible, and
+ *  (B) under TraceSolverReproducible with the band taken away from the
+ *      snapshot, since every band is then the dense Newton's from the rays.
+ * The snapshot holds no LU, so the restart's tangent refactorises at the
+ * answer. Under the reproducible mode every tangent does, and it is the
+ * first time's to the bit.
+ *
+ * BY DEFAULT the two tangents are two factorisations of one linearisation,
+ * PARDISO's sums following its threads: the session contract's case of two
+ * solves of the same tables (SessionContract.hpp). Its value slots are held
+ * to C kappa eps with kappa the band's, the largest the contract measures,
+ * since the response's geometric slots are read through the band's map;
+ * its across-line derivative slots to that floor times the amplification
+ * of the differentiation each applies, computed from the band and the
+ * content's knots (routeBounds()). Each is relative to the slot's largest
+ * entry. It does not cover a first band whose kept LU is the dense Newton's
+ * last iterate's rather than the answer's (a Newton-Krylov band whose last
+ * step refactorised): that tangent differs from the answer's by the band's
+ * last step through the tangent's conditioning, which the contract does not
+ * bound. Where a bound fails, that is a finding, not a bound to raise
+ * (MEASUREMENTS.md M-674, M-678).
+ */
+BOOST_AUTO_TEST_CASE( aStateServesOneBandWhateverTheRoute )
+{
+	namespace contract = meq::test::session;
+	enum class Route { carried, carriedReproducible, rebuiltReproducible };
+	for ( Route const route : { Route::carried, Route::carriedReproducible, Route::rebuiltReproducible } )
+	{
+		bool const reproducibleMode = route != Route::carried;
+		BOOST_TEST_CONTEXT( ( route == Route::carried               ? "(A) by default"
+		                      : route == Route::carriedReproducible ? "(A) reproducible"
+		                                                            : "(B) reproducible, the band not carried" ) )
+		{
+			meq::RunOptions const options = reproducibleMode ? reproducible( gf1Options( 3 ) ) : gf1Options( 3 );
+			std::unique_ptr<meq::Run> const run = solvedMirror( options );
+			Inputs const base = inputsOf( *run->snapshot() );
+			BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+			BOOST_TEST_REQUIRE( there->mirror );
+			std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+			std::vector<std::vector<double>> const tangent
+				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
+
+			// What the snapshot holds of its band, against the LU it leaves.
+			if ( auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( there->band ) )
+			{
+				std::size_t const unknowns = 2*band->solution.radius.size();
+				BOOST_TEST( !band->solution.lastFactors );
+				BOOST_TEST_MESSAGE( "the band's unknowns " << unknowns << ": its nodes "
+				                    << 8*unknowns << " B, the LU left out " << 8*unknowns*unknowns << " B" );
+			}
+			else
+				BOOST_TEST( false, "the snapshot carries its band" );
+
+			// A neighbour, its band solved from this one's.
+			Inputs const away = directions.front().moved( base, 1.0e-3 );
+			BOOST_TEST_REQUIRE( run->resolve( away.session(), there ) == meq::Solved );
+			BOOST_TEST_REQUIRE( run->snapshot()->mirror );
+			run->applyResponse( { directions.front().direction } );
+
+			// Back, by the exact restart.
+			std::shared_ptr<meq::EquilibriumSnapshot const> from = there;
+			if ( route == Route::rebuiltReproducible )
+			{
+				auto bare = std::make_shared<meq::EquilibriumSnapshot>( *there );
+				bare->band.reset();
+				from = bare;
+			}
+			BOOST_TEST_REQUIRE( run->resolve( base.session(), from ) == meq::Solved );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const back = run->snapshot();
+			BOOST_TEST_REQUIRE( back->mirror );
+			BOOST_TEST( back->state == there->state, boost::test_tools::per_element() );
+			sameLines( *there->mirror, *back->mirror );
+
+			std::vector<std::vector<double>> const again
+				= responseSlots( run->applyResponse( { directions.front().direction } ).front() );
+			BOOST_TEST_REQUIRE( again.size() == tangent.size() );
+			std::vector<double> const bound = routeBounds( *there, base, tangent );
+			double worst = 0.0;
+			std::size_t worstSlot = 0;
+			std::ostringstream bySlot;
+			for ( std::size_t k = 0; k < tangent.size(); ++k )
+			{
+				BOOST_TEST_REQUIRE( again[ k ].size() == tangent[ k ].size() );
+				double scale = 0.0, difference = 0.0;
+				for ( std::size_t j = 0; j < tangent[ k ].size(); ++j )
+				{
+					scale = std::max( scale, std::abs( tangent[ k ][ j ] ) );
+					difference = std::max( difference, std::abs( again[ k ][ j ] - tangent[ k ][ j ] ) );
+				}
+				if ( scale > 0.0 )
+				{
+					bySlot << " " << k << ":" << difference/scale << "/" << bound[ k ];
+					if ( difference/scale/bound[ k ] > worst )
+					{
+						worst = difference/scale/bound[ k ];
+						worstSlot = k;
+					}
+				}
+				if ( reproducibleMode )
+					BOOST_TEST( again[ k ] == tangent[ k ], boost::test_tools::per_element() );
+			}
+			BOOST_TEST_MESSAGE( "the restart's tangent against the first: at most " << worst << " of its bound, slot "
+			                    << worstSlot << " (responseSlots()' order); by slot, relative/bound" << bySlot.str() );
+			if ( !reproducibleMode )
+				BOOST_TEST( worst <= 1.0, "slot " << slotName[ worstSlot ] << " moves " << worst << " of its bound" );
+		}
+	}
+}
+
+/*
+ * THE BAND'S AMPLIFIER kappa, BY THE SESSION CONTRACT'S PROCEDURE
+ * (SessionContract.hpp): the same tables solved from several warm starts,
+ * each answer's served slots and its tangent along the contents' direction
+ * read, and each slot's largest gap between two takes, relative to the
+ * slot's largest entry, over the trace's own gap. Run by name; it asserts
+ * nothing and prints the value slots and the x-derivative slots apart
+ * (MEASUREMENTS.md M-674).
+ */
+BOOST_AUTO_TEST_CASE( theBandsAmplifierAcrossWarmStarts, *boost::unit_test::disabled() )
+{
+	namespace contract = meq::test::session;
+	std::unique_ptr<meq::Run> const run = solvedMirror( gf1Options( 3 ) );
+	Inputs const base = inputsOf( *run->snapshot() );
+	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+	BOOST_TEST_REQUIRE( there->mirror );
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+	Kind const &kind = directions.front();
+	struct Take
+	{
+		std::vector<double> trace;
+		std::vector<std::vector<double>> served, tangent;
+	};
+	std::vector<Take> takes;
+	for ( double const e : { 1.0e-3, -1.0e-3, 2.0e-3, -2.0e-3 } )
+	{
+		BOOST_TEST_REQUIRE( run->resolve( kind.moved( base, e ).session(), there ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const near = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), near ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const back = run->snapshot();
+		BOOST_TEST_REQUIRE( back->mirror );
+		Take take;
+		take.trace.assign( back->state.begin() + static_cast<std::ptrdiff_t>( back->potentialEnd ), back->state.end() );
+		take.served = servedSlots( *back );
+		take.tangent = responseSlots( run->applyResponse( { kind.direction } ).front() );
+		takes.push_back( std::move( take ) );
+	}
+	auto gap = []( std::vector<double> const &a, std::vector<double> const &b )
+	{
+		double scale = 0.0, apart = 0.0;
+		for ( std::size_t j = 0; j < a.size(); ++j )
+		{
+			scale = std::max( scale, std::abs( a[ j ] ) );
+			apart = std::max( apart, std::abs( a[ j ] - b[ j ] ) );
+		}
+		return scale > 0.0 ? apart/scale : 0.0;
+	};
+	double trace = 0.0;
+	std::vector<double> served( slotCount, 0.0 ), tangent( slotCount, 0.0 );
+	for ( std::size_t i = 0; i < takes.size(); ++i )
+		for ( std::size_t j = i + 1; j < takes.size(); ++j )
+		{
+			trace = std::max( trace, gap( takes[ i ].trace, takes[ j ].trace ) );
+			for ( std::size_t k = 0; k < slotCount; ++k )
+			{
+				served[ k ] = std::max( served[ k ], gap( takes[ i ].served[ k ], takes[ j ].served[ k ] ) );
+				tangent[ k ] = std::max( tangent[ k ], gap( takes[ i ].tangent[ k ], takes[ j ].tangent[ k ] ) );
+			}
+		}
+	double const u = contract::unitRoundoff();
+	BOOST_TEST_MESSAGE( "the trace's gap over " << takes.size() << " warm starts: " << trace << " ("
+	                    << trace/u << " u; the contract's C is " << contract::noiseConstant << ")" );
+	double value[ 2 ] = { 0.0, 0.0 }, derivative[ 2 ] = { 0.0, 0.0 };
+	std::size_t valueSlot[ 2 ] = { 0, 0 }, derivativeSlot[ 2 ] = { 0, 0 };
+	for ( std::size_t k = 0; k < slotCount; ++k )
+	{
+		bool const isDerivative = std::string( slotName[ k ] ).find( "/dx" ) != std::string::npos;
+		BOOST_TEST_MESSAGE( "slot " << k << " (" << slotName[ k ] << ( isDerivative ? ", x-derivative" : ", value" )
+		                    << "): served " << served[ k ] << " (kappa " << served[ k ]/trace << "), tangent "
+		                    << tangent[ k ] << " (kappa " << tangent[ k ]/trace << ")" );
+		for ( int which = 0; which < 2; ++which )
+		{
+			double const g = which == 0 ? served[ k ] : tangent[ k ];
+			if ( isDerivative && g > derivative[ which ] )
+			{
+				derivative[ which ] = g;
+				derivativeSlot[ which ] = k;
+			}
+			if ( !isDerivative && g > value[ which ] )
+			{
+				value[ which ] = g;
+				valueSlot[ which ] = k;
+			}
+		}
+	}
+	for ( int which = 0; which < 2; ++which )
+		BOOST_TEST_MESSAGE( ( which == 0 ? "served" : "tangent" ) << ": the value slots' largest gap " << value[ which ]
+		                    << " (" << slotName[ valueSlot[ which ] ] << "), kappa " << value[ which ]/trace
+		                    << ", C kappa u with the trace's gap at C u: " << value[ which ]/( contract::noiseConstant*u )
+		                    << " as kappa; the x-derivative slots' " << derivative[ which ] << " ("
+		                    << slotName[ derivativeSlot[ which ] ] << "), kappa " << derivative[ which ]/trace << ", "
+		                    << derivative[ which ]/( contract::noiseConstant*u ) << " as kappa" );
+}
+
+/*
+ * WHERE TWO WARM STARTS OF THE SAME TABLES COME APART (MEASUREMENTS.md
+ * M-678): the GS state's blocks and labels, the band's nodes, the served
+ * values and the served x-derivatives, and the nodes' difference's shape in
+ * psi. (1) the four takes as theBandsAmplifierAcrossWarmStarts takes them;
+ * (2) the band alone: take 0's state restored exactly from a copy of its
+ * snapshot without its band, the band solved again warm from each take's
+ * live band; (3) each take's state again with its fingerprint cleared: in
+ * double a start under the request takes no Newton step (M-484), so its rows
+ * measure band solves at an unchanged state. Run by name; it asserts
+ * nothing.
+ */
+namespace
+{
+	struct ProbeRecord
+	{
+		std::vector<double> q, psi, trace, labels, radius, z;
+		double extent = 0.0;
+		std::vector<std::vector<double>> served;
+		meq::BandAxis psiAxis;
+		std::size_t sigmaCount = 0;
+	};
+
+	ProbeRecord probeRecordOf( meq::EquilibriumSnapshot const &s )
+	{
+		ProbeRecord p;
+		auto const b = s.state.begin();
+		p.q.assign( b, b + static_cast<std::ptrdiff_t>( s.fluxEnd ) );
+		p.psi.assign( b + static_cast<std::ptrdiff_t>( s.fluxEnd ), b + static_cast<std::ptrdiff_t>( s.potentialEnd ) );
+		p.trace.assign( b + static_cast<std::ptrdiff_t>( s.potentialEnd ), s.state.end() );
+		p.labels = { s.psiInner, s.psiBoundary };
+		p.labels.insert( p.labels.end(), s.midplaneGaugeCrossings.begin(), s.midplaneGaugeCrossings.end() );
+		auto const band = std::static_pointer_cast<meq::Run::InverseBandResult const>( s.band );
+		BOOST_TEST_REQUIRE( band != nullptr );
+		p.radius = band->solution.radius;
+		p.z = band->solution.z;
+		p.extent = band->solution.extent;
+		p.psiAxis = band->solution.psiAxis;
+		p.sigmaCount = band->solution.sigmaAxis.size();
+		p.served = servedSlots( s );
+		return p;
+	}
+
+	double probeGap( std::vector<double> const &a, std::vector<double> const &b, double scale = 0.0 )
+	{
+		double largest = 0.0, apart = 0.0;
+		for ( std::size_t j = 0; j < a.size(); ++j )
+		{
+			largest = std::max( largest, std::abs( a[ j ] ) );
+			apart = std::max( apart, std::abs( a[ j ] - b[ j ] ) );
+		}
+		double const over = scale > 0.0 ? scale : largest;
+		return over > 0.0 ? apart/over : 0.0;
+	}
+
+	/// delta X along psi at every sigma column: its max, and the max of its
+	/// first and second psi-derivatives by the band's own matrix, and the
+	/// share of its Chebyshev coefficients' max in the upper half of degrees.
+	void probeShape( char const *what, ProbeRecord const &a, ProbeRecord const &b )
+	{
+		std::size_t const np = a.psiAxis.size(), ns = a.sigmaCount;
+		double d0 = 0.0, d1 = 0.0, d2 = 0.0, lowMax = 0.0, highMax = 0.0;
+		for ( int which = 0; which < 2; ++which )
+		{
+			std::vector<double> const &x = which == 0 ? a.radius : a.z;
+			std::vector<double> const &y = which == 0 ? b.radius : b.z;
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				std::vector<double> col( np ), c1( np, 0.0 ), c2( np, 0.0 );
+				for ( std::size_t i = 0; i < np; ++i )
+					col[ i ] = ( x[ i*ns + j ] - y[ i*ns + j ] )/a.extent;
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t k = 0; k < np; ++k )
+						c1[ i ] += a.psiAxis.derivative[ i*np + k ]*col[ k ];
+				for ( std::size_t i = 0; i < np; ++i )
+					for ( std::size_t k = 0; k < np; ++k )
+						c2[ i ] += a.psiAxis.derivative[ i*np + k ]*c1[ k ];
+				for ( std::size_t i = 0; i < np; ++i )
+				{
+					d0 = std::max( d0, std::abs( col[ i ] ) );
+					d1 = std::max( d1, std::abs( c1[ i ] ) );
+					d2 = std::max( d2, std::abs( c2[ i ] ) );
+				}
+				std::vector<double> const coefficients = meq::chebyshevCoefficients( col );
+				for ( std::size_t k = 0; k < coefficients.size(); ++k )
+					( 2*k < coefficients.size() ? lowMax : highMax )
+						= std::max( 2*k < coefficients.size() ? lowMax : highMax, std::abs( coefficients[ k ] ) );
+			}
+		}
+		std::printf( "PROBE678 %s: dX/extent %.3e, its psi-derivative %.3e, second %.3e; Chebyshev max low half %.3e, "
+		             "high half %.3e\n", what, d0, d1, d2, lowMax, highMax );
+	}
+
+	void probeCompare( char const *what, std::vector<ProbeRecord> const &r )
+	{
+		double q = 0, psi = 0, trace = 0, labels = 0, x = 0;
+		std::vector<double> slot( slotCount, 0.0 );
+		for ( std::size_t i = 0; i < r.size(); ++i )
+			for ( std::size_t j = i + 1; j < r.size(); ++j )
+			{
+				q = std::max( q, probeGap( r[ i ].q, r[ j ].q ) );
+				psi = std::max( psi, probeGap( r[ i ].psi, r[ j ].psi ) );
+				trace = std::max( trace, probeGap( r[ i ].trace, r[ j ].trace ) );
+				labels = std::max( labels, probeGap( r[ i ].labels, r[ j ].labels ) );
+				x = std::max( { x, probeGap( r[ i ].radius, r[ j ].radius, r[ i ].extent ),
+				                probeGap( r[ i ].z, r[ j ].z, r[ i ].extent ) } );
+				for ( std::size_t k = 0; k < slotCount; ++k )
+					slot[ k ] = std::max( slot[ k ], probeGap( r[ i ].served[ k ], r[ j ].served[ k ] ) );
+			}
+		std::printf( "PROBE678 %s: q %.3e psi %.3e trace %.3e labels %.3e band X %.3e | R_mid %.3e dR_mid/dx %.3e V' %.3e "
+		             "dV'/dx %.3e L_lower %.3e dL_half/dx %.3e R_j %.3e dR_j/dx %.3e B_j %.3e phi_j %.3e dphi_j/dx %.3e\n",
+		             what, q, psi, trace, labels, x, slot[ 2 ], slot[ 3 ], slot[ 5 ], slot[ 21 ], slot[ 6 ], slot[ 22 ],
+		             slot[ 10 ], slot[ 23 ], slot[ 12 ], slot[ 16 ], slot[ 25 ] );
+		if ( r.size() >= 2 )
+			probeShape( what, r[ 0 ], r[ 1 ] );
+	}
+}
+
+BOOST_AUTO_TEST_CASE( whereWarmStartsComeApart, *boost::unit_test::disabled() )
+{
+	meq::RunOptions options = gf1Options( 3 );
+	if ( std::getenv( "MEQ_PROBE_DENSE_BAND" ) )
+		options.configText.insert( options.configText.find( "\n[output]\n" ) + 10, "MirrorBandNewtonKrylov = false\n" );
+	std::unique_ptr<meq::Run> const run = solvedMirror( options );
+	Inputs const base = inputsOf( *run->snapshot() );
+	BOOST_TEST_REQUIRE( run->resolve( base.session() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = run->snapshot();
+	std::vector<Kind> const directions = kinds( base, ionEntries( *run ) );
+	Kind const &kind = directions.front();
+	std::vector<std::shared_ptr<meq::EquilibriumSnapshot const>> backs;
+	std::vector<ProbeRecord> takes, bandAlone;
+	for ( double const e : { 1.0e-3, -1.0e-3, 2.0e-3, -2.0e-3 } )
+	{
+		std::printf( "PROBE678 take e = %g\n", e );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( kind.moved( base, e ).session(), there ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const near = run->snapshot();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), near ) == meq::Solved );
+		backs.push_back( run->snapshot() );
+		takes.push_back( probeRecordOf( *backs.back() ) );
+		// (2) take 0's state held, its band solved warm from this take's
+		// live band (its factors kept: the Newton-Krylov route's start).
+		// The exact restart (its fingerprint kept: no Newton step) from a
+		// copy without its band, so the band is solved again.
+		auto held = std::make_shared<meq::EquilibriumSnapshot>( *backs.front() );
+		held->band.reset();
+		std::printf( "PROBE678 band alone from take %zu\n", backs.size() - 1 );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), held ) == meq::Solved );
+		bandAlone.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const one{ bandAlone.back(), takes.front() };
+		probeCompare( "band at take 0's state from this take's band, against take 0's", one );
+	}
+	probeCompare( "(1) four takes", takes );
+	probeCompare( "(2) band alone, take 0's state", bandAlone );
+	// (3) each take's state with its fingerprint cleared.
+	std::vector<ProbeRecord> stepped;
+	for ( std::size_t i = 0; i < backs.size(); ++i )
+	{
+		auto start = std::make_shared<meq::EquilibriumSnapshot>( *backs[ i ] );
+		start->band.reset();
+		start->inputFingerprint.clear();
+		std::printf( "PROBE678 one more GS step from take %zu\n", i );
+		std::fflush( stdout );
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
+		stepped.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const pair{ stepped.back(), takes[ i ] };
+		probeCompare( "the extra step's size (stepped against its take)", pair );
+	}
+	probeCompare( "(3) four takes, each one GS step on", stepped );
+	// (3b) and a second step.
+	std::vector<ProbeRecord> stepped2;
+	std::shared_ptr<meq::EquilibriumSnapshot const> last;
+	for ( std::size_t i = 0; i < backs.size(); ++i )
+	{
+		auto start = std::make_shared<meq::EquilibriumSnapshot>( *backs[ i ] );
+		start->band.reset();
+		start->inputFingerprint.clear();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), start ) == meq::Solved );
+		auto again = std::make_shared<meq::EquilibriumSnapshot>( *run->snapshot() );
+		again->band.reset();
+		again->inputFingerprint.clear();
+		BOOST_TEST_REQUIRE( run->resolve( base.session(), again ) == meq::Solved );
+		stepped2.push_back( probeRecordOf( *run->snapshot() ) );
+		std::vector<ProbeRecord> const pair{ stepped2.back(), stepped[ i ] };
+		probeCompare( "the second step's size", pair );
+	}
+	probeCompare( "(3b) four takes, each two GS steps on", stepped2 );
+}

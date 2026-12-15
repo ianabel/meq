@@ -3865,11 +3865,13 @@ namespace meq
 			 * stopped mattering (LabelReading::PostProcessed). Consumed by
 			 * the next solve, as the state is. A start under the round-off gate
 			 * then takes no step and reproduces the state to the bit. Without
-			 * it a whole-iterate start is taken to answer CHANGED inputs, and
-			 * one under the gate takes its first step and keeps it, so a change
-			 * of any size registers in single as in double (MEASUREMENTS.md
-			 * M-480). A start above the gate is solved as any other, so a state
-			 * that is not the answer is not taken for one.
+			 * it a whole-iterate start is taken to answer CHANGED inputs: where
+			 * the gate lies above the request, as in single, one under the gate
+			 * takes its first step and keeps it, so a change of any size
+			 * registers (MEASUREMENTS.md M-480). In double the gate is the
+			 * request, and a start under it has met the request and takes no
+			 * step either way (M-484). A start above the gate is solved as any
+			 * other, so a state that is not the answer is not taken for one.
 			 */
 			void setInitialStateExact();
 
@@ -5888,6 +5890,12 @@ namespace meq
 			 * enforced because a quadrilateral mesh has different rules, and
 			 * theLossIsTheRulesBlindnessAndNotItsResolution pins the boundary so
 			 * a change upstream fails loudly.
+			 *
+			 * The rule taken is at meq::sourceRuleOrder() of 2k + OrderW +
+			 * extraOrder: the least order at least that whose rule has no point
+			 * on an element's boundary, since the integrand's f/R is undefined
+			 * on the axis (order 16's triangle rule is the one replaced, by
+			 * 17's; MEASUREMENTS.md M-680).
 			 */
 			void setSourceQuadratureOrder( int extraOrder );
 
@@ -10535,7 +10543,9 @@ namespace meq
 			/// until each part holds at most one of the fit's knots, a part
 			/// with none on the moments' base rule and a part with one on
 			/// meq::CutRule's on that knot's level set; with @a motion, the
-			/// cut parts' motion too. A part wholly off the band is dropped,
+			/// cut parts' motion too, and the parts' own where they follow
+			/// the state and the labels (a strip's corners, and every part
+			/// cut from a strip). A part wholly off the band is dropped,
 			/// or with @a wholeSupport off the support's range, so that the
 			/// points also tile the plasma the label extension puts past the
 			/// labels. Host only, threaded over elements.

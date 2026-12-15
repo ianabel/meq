@@ -58,6 +58,32 @@ The contract that matters most for this plan (brief §3.2):
   gives is correspondingly cruder. **The analytic response,
   `applyResponse` and `applyResponseTranspose` (tier 1, §3), has no step and
   holds in either format**; it is the route being built.
+* **The across-line derivative slots repeat only to a coarser floor**
+  (`SessionContract.hpp`). The value slots repeat across warm starts to
+  `C κ ε`. The slots that differentiate across lines — `dR_mid/dx`,
+  `dV′/dx`, each half's `dL/dx`, `dR_j/dx`, `dB_j/dx`, route A's `dφ_j/dx`
+  and `dn_j/dx`, and `dΩ/dx`, `dn̂/dx` off the content's profiles — repeat
+  only to the floor of what they differentiate times the differentiation's
+  amplification. That floor is the band's nodes' (`bandRoundOffSteps` ε of
+  the extent, white node to node). The amplification is `‖D_ψ‖`, `‖D_ψ²‖` or
+  `‖D_σ‖‖D_ψ‖` on the band's CGL nodes, or a Hermite slope's on the profile's
+  knots. At GF1's 65 × 65 band nodes, `dV′/dx` moves 1.4e-8 between warm
+  starts (M-678), far above what a difference at `1e-8` can carry. **A
+  Jacobian of these slots is the response, never a difference of two
+  solves.** MEQ's adapter makes it so: its `EquilibriumModel.applyResponse`
+  is the session's `apply_response`, so MaNTA never differences MEQ's
+  slots. At tier 0 (`FieldCoupling = "consistent"`) MaNTA calls no response,
+  and the floor reaches only the residual's values between states.
+* **The response is the exact derivative of the discrete answer, except at
+  a face crossing.** A slot read through `q̃`'s gradient (`B_j`, `dB_j/dx`,
+  `B_mid`, and route A's node readings, which take `B`) is C⁰ in the
+  inputs where a line node crosses an element face: `q̃` is continuous
+  there and its gradient is not. The response is the derivative on the
+  node's own element's side. The jump in `∂B/∂n` across a face is a
+  median 1.9e-3 and at worst 5.3e-2 of the largest `∂B/∂n` on the session
+  mirror at PlasmaSize 0.1, falling ninefold per halving of `h`. A node
+  1e-6 m across a face read 6.8e-5 of `B_j`'s scale against `G′dT`
+  (M-673). That kink is not noise, and no format bounds it.
 * MaNTA's defaults already difference `Solve` for both the response and its
   assembled transpose. **Tier 1 runs with no MEQ derivatives at all** once tier 0
   is smooth; MEQ's own response is the speed-up: on MaNTA's native model it cuts

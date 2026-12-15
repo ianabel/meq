@@ -926,8 +926,9 @@ namespace meq
 		/// `QuadratureExtraOrder`: where the extension acts the source rule
 		/// is the fixed rule (the exact cut rule cuts at the labels, and F is
 		/// continuous there with its kinks at the zeros), of order 2k plus
-		/// this. The solver's own 4 by default; no derivation is claimed
-		/// for it yet (SMOOTH-LABEL-EXTENSION-PLAN.md SL-2). Non-negative;
+		/// this. The solver's own 4 by default: the rule's share of the field
+		/// falls with h and not steadily with this order, and no order to 25
+		/// meets [accuracy] Target on gf1-jump (MEASUREMENTS.md M-680). Non-negative;
 		/// MFEM's triangle rules are exact and positive to order 25 only,
 		/// so 2k plus it is held to 25 (Run).
 		int quadratureExtraOrder = 4;

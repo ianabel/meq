@@ -1668,6 +1668,34 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::Run::InverseBandResult const> familyTangentBand;
 	/// The band at its derived counts, solved once per state (bandFamily()).
 	std::shared_ptr<meq::Run::InverseBandResult const> solvedBand;
+	/// A copy of @a band without its LU, which a tangent refactorises at
+	/// the answer on demand (meq::refactorInverseBand()), and without its
+	/// problem: what a snapshot holds. The LU is the band's unknowns
+	/// squared (2.3 GB at 65 by 65) and a session may hold several
+	/// snapshots; the problem's callbacks read the solver and the source
+	/// the band was solved on (bandProblem()), which the session reuses or
+	/// frees once another state is solved, and a snapshot outlives them.
+	/// Null for null.
+	static std::shared_ptr<meq::Run::InverseBandResult const>
+	bandWithoutFactors( std::shared_ptr<meq::Run::InverseBandResult const> const &band )
+	{
+		if ( !band )
+			return nullptr;
+		auto out = std::make_shared<meq::Run::InverseBandResult>( *band );
+		out->solution.lastFactors.reset();
+		out->solution.lastRowScales.clear();
+		out->solution.factorsAtAnswer = false;
+		out->problem.reset();
+		return out;
+	}
+	/// @a band, solved on another solver at this state's bits, installed as
+	/// this state's: a copy whose problem is posed again on this run's
+	/// solver and source (bandProblem() at the band's own edge, ends and
+	/// rays' bracket), so that a tangent or a refactorisation reads the
+	/// state's own field and source and not the solver it was solved on,
+	/// which the session reuses or frees. Its LU, if it kept one, is shared.
+	std::shared_ptr<meq::Run::InverseBandResult const>
+	bandOnThisSolver( std::shared_ptr<meq::Run::InverseBandResult const> const &band );
 	/// The last band any state solved, kept across resolves as a start
 	/// ([output] MirrorBandWarmStart): never served, only started from.
 	std::shared_ptr<meq::Run::InverseBandResult const> lastBand;
@@ -2856,7 +2884,32 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		                  && before.midplaneGaugeCrossings() == solver->midplaneGaugeCrossings()
 		                  && before.exteriorCoefficients() == solver->exteriorCoefficients();
 		if ( same )
-			solvedBand = transaction.saved.solvedBand;
+			solvedBand = bandOnThisSolver( transaction.saved.solvedBand );
+	}
+	// THE EXACT RESTART FROM A SNAPSHOT keeps that snapshot's band, by the
+	// same test against the snapshot's own state: what was solved between
+	// the snapshot and this resolve leaves no trace in its lines.
+	if ( !solvedBand && start && start->band && solver->newtonIterations() == 0
+	     && start->inputFingerprint == inputDigest )
+	{
+		mfem::Vector const &b = solver->state();
+		bool const same = static_cast<std::size_t>( b.Size() ) == start->state.size()
+		                  && std::equal( b.HostRead(), b.HostRead() + b.Size(), start->state.begin() )
+		                  && ( start->hasPsiInner ? start->psiInner == solver->psiAxis()
+		                                          : start->psiAxis == solver->psiAxis() )
+		                  && start->psiBoundary == solver->psiBoundary()
+		                  && start->midplaneGaugeCrossings == solver->midplaneGaugeCrossings()
+		                  && start->exteriorCoefficients == solver->exteriorCoefficients();
+		if ( same )
+		{
+			// And the next band starts from it, as it would have had this
+			// state never been left.
+			// A copy, so that a tangent's refactorisation lands in this
+			// run's band and not in the snapshot's, posed on this solver.
+			solvedBand = bandOnThisSolver(
+				std::static_pointer_cast<meq::Run::InverseBandResult const>( start->band ) );
+			lastBand = solvedBand;
+		}
 	}
 
 	// The state this resolve replaced: its solver is the next spare, with the
@@ -3108,6 +3161,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				? impl->writtenMirror
 				: std::make_shared<meq::MirrorGeometry const>( impl->bandMirror() );
 			taken->mirrorDecisions = impl->mirrorDecisions;
+			taken->band = impl->bandWithoutFactors( impl->solvedBand );
 			// THE VALUES-ONLY LINES, off the same band at the same frozen
 			// counts: read, never differentiated.
 			if ( !impl->mirrorDecisions.outputLines.empty() )
@@ -10592,10 +10646,18 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 	if ( !mirrorDecisions.complete() )
 	{
 		// THE FIRST STATE'S COUNTS ARE THE LADDER'S, and the band served is
-		// the one solved AT them, as every later state's is: a band is a
-		// function of the state and the decisions, not of whether its counts
-		// were derived on the way (the two Newton paths end a few round-offs
-		// apart, so the ladder's own answer is not served).
+		// the one solved AT them, as every later state's is, not the ladder's
+		// own answer (the two Newton paths end a few round-offs apart).
+		//
+		// WHAT A BAND IS A FUNCTION OF. Exactly, of the state and the
+		// decisions, under an exact restart (the band comes back with its
+		// snapshot, Impl::resolve()) and under [solver]
+		// TraceSolverReproducible (every band the dense Newton's from the
+		// rays, bandFamily()). Otherwise to round-off of the band's stop:
+		// Newton-Krylov starts from, and is preconditioned by, the last
+		// state's band, and it stops where the dense Newton does, at
+		// round-off of the extent (solveInverseBand()), so the lines carry
+		// a history dependence at that level and no more.
 		std::vector<double> outputLines = std::move( mirrorDecisions.outputLines );
 		mirrorDecisions = family.decisions();
 		mirrorDecisions.outputLines = std::move( outputLines );
@@ -11684,6 +11746,19 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 	return problem;
 }
 
+std::shared_ptr<meq::Run::InverseBandResult const>
+meq::Run::Impl::bandOnThisSolver( std::shared_ptr<meq::Run::InverseBandResult const> const &band )
+{
+	if ( !band )
+		return nullptr;
+	auto out = std::make_shared<meq::Run::InverseBandResult>( *band );
+	meq::BandEnds ends = out->ends;
+	meq::BandWarmStartOptions rays = out->rays;
+	out->problem = std::make_shared<meq::InverseBandProblem const>(
+		bandProblem( out->bandEdge, out->ends.smooth, ends, rays ) );
+	return out;
+}
+
 meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRequest const &request )
 {
 	meq::Run::InverseBandResult out;
@@ -12135,9 +12210,14 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 		double const bandStart = elapsedSince( started );
 		double const bandStartCpu = cpuNow();
 		std::shared_ptr<meq::Run::InverseBandResult const> solved;
-		bool const krylov = config->getOutput().mirrorBandNewtonKrylov;
-		if ( ( config->getOutput().mirrorBandWarmStart || krylov ) && psiNodes != 0 && sigmaNodes != 0 && lastBand
-		     && !differs( lastBand->solution ) )
+		// UNDER THE REPRODUCIBLE MODE every band is the dense Newton's from
+		// the rays, a function of its state alone: two routes to one state
+		// serve the same lines to the bit ([solver] TraceSolverReproducible,
+		// the switch a bit-for-bit comparison of two solves turns on).
+		bool const reproducible = solver->traceSolverReproducible() > 0;
+		bool const krylov = config->getOutput().mirrorBandNewtonKrylov && !reproducible;
+		if ( ( ( config->getOutput().mirrorBandWarmStart && !reproducible ) || krylov ) && psiNodes != 0
+		     && sigmaNodes != 0 && lastBand && !differs( lastBand->solution ) )
 		{
 			meq::Run::InverseBandRequest warm = request;
 			warm.startRadius = lastBand->solution.radius;
@@ -12161,6 +12241,12 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			}
 		}
 		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		// UNDER THE REPRODUCIBLE MODE A TANGENT FACTORS AT THE ANSWER: the
+		// dense Newton's last LU is the iterate's before it, and a band that
+		// came back without its LU (an exact restart) is refactorised at the
+		// answer, so both routes take the same one.
+		if ( reproducible )
+			solvedBand->solution.factorsAtAnswer = false;
 		if ( std::getenv( "MEQ_PROBE_CHORD" ) && lastBand && !differs( lastBand->solution ) ) // PROBE
 		{
 			meq::AccuracyConfig const &accuracy = config->getAccuracy();

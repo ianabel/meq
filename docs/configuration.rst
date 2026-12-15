@@ -1059,9 +1059,13 @@ says what it changes.
    * - ``QuadratureExtraOrder``
      - 4
      - Where the extension acts the source is integrated on the fixed rule,
-       of order :math:`2k` plus this. Not derived: measure it on your case.
-       :math:`2k` plus it is at most 25, the highest order of MFEM's
-       triangle rules that are exact with positive weights.
+       of order :math:`2k` plus this. Measured, the rule's error across the
+       extension's kinks falls with the element size and not steadily with
+       this order, so the default is the cheapest order measured and the
+       accuracy near the extension's zeros is a matter of resolution there;
+       measure it on your case. :math:`2k` plus it is at most 25, the
+       highest order of MFEM's triangle rules that are exact with positive
+       weights.
    * - ``MinimumWidth``
      - none (off)
      - Opt-in, with no default. Given, a density falling past a label more
@@ -1507,7 +1511,11 @@ since that is an ellipse.
        the thread count. The factorisation stays threaded. Measure what it
        costs your case with ``--profile``, whose ``trace backsolve`` leg is
        the one that grows. PARDISO only, and
-       only PARDISO: MKL's other work in the run is not covered.
+       only PARDISO: MKL's other work in the run is not covered. Beside a
+       box it also solves every mirror band by the dense Newton from the
+       rays (``[output] MirrorBandNewtonKrylov`` and ``MirrorBandWarmStart``
+       are set aside), so that a state's lines do not depend on the states
+       solved before it.
    * - ``TraceSolverThreads``
      - ``"openmp"``
      - MKL's threads for PARDISO's own calls — the trace factorisation and its
@@ -2565,8 +2573,13 @@ limiter; ``examples/limited-tokamak.toml`` and
        directional derivative preconditioned by the last band's LU, so a
        warm Solve's band factors nothing. A Newton step whose GMRES misses
        ``MirrorBandKrylovIterations`` refactorises there, and its LU
-       preconditions the steps after it. The answer is the same discrete
-       band as the dense Newton's to its step tolerance. A tangent asked of
+       preconditions the steps after it. It stops where the dense Newton
+       does, at round-off of the band's extent, so its answer is the dense
+       Newton's to round-off: the lines depend on the states solved before
+       at that level. An exact restart serves its snapshot's band again,
+       and under ``[solver] TraceSolverReproducible`` every band is the
+       dense Newton's from the rays, so two routes to one state then serve
+       the same lines to the bit. A tangent asked of
        the band (a session's ``apply_response()``) refactorises at its
        answer first, one dense LU. ``false`` solves every band by the dense
        Newton from the rays.

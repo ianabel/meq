@@ -1,4 +1,5 @@
 #include "ResidentIterate.hpp"
+#include "SourceRule.hpp"
 
 #include "Crossings.hpp"
 
@@ -48,7 +49,7 @@ namespace meq
 		// The rule the host loops take from sourceRule(), and therefore the one
 		// meq::SourceIntegrator assembles on: the derivative of the assembled
 		// residual has to be taken on the points it was assembled on.
-		int const order = 2*first->GetOrder() + scratch.OrderW() + extraOrder;
+		int const order = sourceRuleOrder( first->GetGeomType(), 2*first->GetOrder() + scratch.OrderW() + extraOrder );
 		mfem::IntegrationRule const &rule =
 			mfem::IntRules.Get( first->GetGeomType(), order );
 		quadPoints = rule.GetNPoints();
@@ -177,7 +178,8 @@ namespace meq
 					return false;
 
 				meshIn->GetElementTransformation( e, &scratch );
-				if ( 2*first->GetOrder() + scratch.OrderW() + extraOrder != order )
+				if ( sourceRuleOrder( first->GetGeomType(), 2*first->GetOrder() + scratch.OrderW() + extraOrder )
+				     != order )
 					return false;
 
 				potential.GetElementDofs( e, local, doftrans );
