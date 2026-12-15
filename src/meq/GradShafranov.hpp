@@ -8084,7 +8084,7 @@ namespace meq
 				double maxAngle = 0.0;
 				double meanAngle = 0.0;
 				/// The same over the points the plasma crosses, 0 < Psi <= 1:
-				/// where the end's fit to the field matters.
+				/// where the field's crossing of the end matters.
 				double maxAnglePlasma = 0.0;
 				double meanAnglePlasma = 0.0;
 				int plasmaPoints = 0;

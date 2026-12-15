@@ -38,7 +38,7 @@ reconstructing an equilibrium from measurements.
   inverse solve; they come from the HDG solve. So ψ_N is a fixed affine map of ψ,
   and no flux normalisation is solved for.
 - **σ ∈ [−1, 1] is each line's normalised total arc length.** σ = ±1 are the
-  line's two ends, at the throat polygons. The condition is
+  line's two ends, at the throats. The condition is
   `R_σ² + Z_σ² = (L(ψ)/2)²`, i.e. `∂_σ(R_σ² + Z_σ²) = 0` in the interior.
 - **MaNTA's s (DM6)** is the arc length from Z = 0, normalised per half. Because
   arc length is uniform in σ, s is piecewise linear in σ on each half: s = 0 at
@@ -75,9 +75,9 @@ split. Its gradient is ψ̃'s own, not q̃, so the boundary rows' Jacobian is
 exact.
 - **ψ = ψ_a and ψ = ψ_b:** the node lies on the band-edge contour,
   `ψ̃(X) + ψ_c(X) = ψ_{a,b}`, and the arc-length condition holds along the edge.
-- **σ = ±1:** the node lies on the throat's end curve z = g(R) (the
-  field-fitted polygon, CE-8, or the plane |z| = AxialEdge), and on its flux
-  surface. The corners take the ends' two conditions.
+- **σ = ±1:** the node lies on the throat's end curve z = g(R) (a box's
+  end, the plane |z| = AxialEdge; the band takes any polygon or spline end,
+  `meq::polygonEnd()`, `meq::splineEnd()`), and on its flux surface. The corners take the ends' two conditions.
 
 The boundary flux enters only on the boundary: four curves, no interior
 reading. The interior is smooth by construction, so no kink of q_h or q̃ reaches
@@ -289,21 +289,22 @@ have settled the method.
 
 ## 5. Open questions, each with the measurement that settles it
 
-- **The throat's corners** stay (the user's decision): with the polygon ends,
-  the ψ counts converge to 5e-8 to 1.5e-7 m and no further, under the 5e-7
-  target and falling as the mesh refines its polygon. The measured alternative
-  is the natural cubic spline through the same vertices (`meq::splineEnd()`,
-  `Run::InverseBandRequest::smoothEnds`): ψ geometric to 9e-10 m at 25 nodes, the
-  gap to ψ̃ unmoved (M-580). It is revisited only if a slot misses 5e-7.
-  Where a vertex sits where the lines meet the ends (a test's bent polygon,
-  M-585), a line read between ψ nodes misses its end by 2.8e-5 m, and V′ and
-  dR/dV part from their differences by 1e-4, the same at every h. This waits on
-  the user. The spline has its own floor, two orders milder: its third
-  derivative jumps at its vertices. With bent spline ends, V′ against the
-  difference of V stops at 1.7e-6, once V's caps are taken on the spline
-  (`BandEnds::smooth`, M-589).
-- **ψ is smooth enough for Chebyshev** in the band: geometric in the interior,
-  the corners the only floor (M-580). Elements in ψ are not needed.
+- **The throat's ends are the planes** (the user's decision, M-691): a box's
+  ends are |z| = AxialEdge, meshed to the arc, so the band's lines meet no
+  vertex. On the shipped mirrors and the adapted gf1-jump case the ψ tails
+  fall to 1e-10 to 1e-13 and the end columns are spectral to 1e-12. A vertex
+  where the lines meet an end holds the ψ counts at 5e-8 to 1.5e-7 m and puts
+  the delivered stop at its cap (M-580, M-690); with bent ends, a line read
+  between ψ nodes misses its end by 2.8e-5 m (M-585), and the natural cubic
+  spline through the vertices (`meq::splineEnd()`, `BandEnds::smooth`) is
+  geometric to 9e-10 m but its third derivative jumps at its vertices (M-589).
+- **Where the edge lines' dV′/dψ stops converging** (M-692): with the plane
+  ends and the C¹ edge-interface node, the remaining refinement change on
+  gf1's edge lines follows the density tables' taper knees, not the band.
+  Whether ψ goes to elements or the tables to a smoother taper waits on the
+  user.
+- **ψ is smooth enough for Chebyshev** in the band: geometric in the interior
+  (M-580). The data's own kinks are the open floor (M-692).
 - **Where the band meets the cut rule.** In the band the inverse solve is
   independent of the cut rule. The labels stay HDG's.
 - **A device route.** The band is a small dense problem on the host: its LU is

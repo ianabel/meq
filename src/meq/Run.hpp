@@ -388,9 +388,6 @@ namespace meq
 				/// The rays' R bracket. Zeros are derived: up to the outer
 				/// label's midplane crossing, down to a thousandth of it.
 				BandWarmStartOptions warmStart;
-				/// The ends as the natural cubic spline through the polygon's
-				/// vertices, not the polygon: a study of the corners' cost.
-				bool smoothEnds = false;
 				/// A start at the options' nodes, psi-major, in place of the
 				/// rays': a session's previous X. Empty: the rays'.
 				std::vector<double> startRadius, startZ;

@@ -356,10 +356,10 @@ namespace
 		meq::Anisotropy const *anisotropy = nullptr;
 		/// The exact cut rule at both labels (EDGE-NEWTON-PLAN.md CE-8).
 		bool cutRule = false;
-		/// The box's ends fitted to the field (PlasmaMesh::fittedEnds) and
+		/// The box's ends meshed (PlasmaMesh::meshedEnds) and
 		/// read by element: the elements beyond excluded, the source's
 		/// pointwise axial test off. Its own mesh stem.
-		bool fittedEnds = false;
+		bool meshedEnds = false;
 	};
 
 	/// Everything one plasma solve aliases, kept alive with it.
@@ -436,8 +436,8 @@ namespace
 			PlasmaMesh plasma;
 			plasma.axialEdge = p.axialEdge;
 			plasma.aligned = o.aligned;
-			plasma.fittedEnds = o.fittedEnds;
-			run->domain = buildDomain( o.level, o.fittedEnds ? o.stem + "Fitted" : o.aligned ? o.stem : o.stem + "Cut",
+			plasma.meshedEnds = o.meshedEnds;
+			run->domain = buildDomain( o.level, o.meshedEnds ? o.stem + "Ends" : o.aligned ? o.stem : o.stem + "Cut",
 			                           plasma );
 		}
 
@@ -486,7 +486,7 @@ namespace
 				meq::RotatingSource::Closure::Automatic,
 				o.holdCrossing ? meq::RotatingSource::Gauge::FixedCurve : profiles.gauge );
 		run->source->setPlasmaSupportShape( meq::PlasmaSupportShape::Box, p.axialEdge );
-		if ( o.fittedEnds )
+		if ( o.meshedEnds )
 			run->source->setAxialBoundByElement( true );
 		if ( o.gaugeCurve )
 			run->source->unnormalised().setMidplaneCrossing( o.gaugeCurve );
@@ -533,13 +533,13 @@ namespace
 			solver.setBorderColumn( meq::GradShafranovSolver::BorderColumn::Differenced );
 			solver.setDifferencedColumnSteps( o.differencedStepScale, o.differencedStepScale );
 		}
-		if ( o.fittedEnds )
+		if ( o.meshedEnds )
 		{
 			mfem::Array< int > beyond;
 			beyond.Append( meq::beyondThroatAttribute );
 			solver.setPlasmaExclusion( beyond );
 			BOOST_TEST_REQUIRE( solver.excludedElementCount() > 0,
-				"the mesh carries no element beyond the box's fitted ends" );
+				"the mesh carries no element beyond the box's meshed ends" );
 		}
 		if ( o.cutRule )
 			solver.setCutPlasmaEdge( true );
@@ -2547,7 +2547,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 		BOOST_TEST_REQUIRE( status == 0, command );
 		BOOST_TEST( ( says( command, "--throat-polygon 0 -1.5 " ) && says( command, "--throat-polygon 0 1.5 " )
 		              && !says( command, "--align-plasma" ) ),
-			"the box's ends are not meshed fitted to the field: the mesh would cut elements across "
+			"the box's ends are not meshed: the mesh would cut elements across "
 			"|z| = AxialEdge, where the source jumps, and cost the order" );
 		BOOST_TEST( says( command, "--plasma 0 -1.5 0.75 3 " ) );
 		BOOST_TEST( says( command, "--rho 3.4 " ) );
@@ -2601,9 +2601,9 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.coldStart = true;
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
-	// As the driver runs a box: its ends fitted to the field and read by
+	// As the driver runs a box: its ends meshed and read by
 	// element, on the exact cut rule ([discretisation] CutRule's default).
-	o.fittedEnds = true;
+	o.meshedEnds = true;
 	o.cutRule = true;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
@@ -3706,7 +3706,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorOnTheCardIsTheHosts )
  * comparison: [discretisation] CutRule = true on an mhd box, whose source has
  * a device form, so the card takes meq::DeviceCutRoute -- both labels' K1, the
  * per-label edges in K4, the doubly cut element asked of the device, the
- * fitted throat by element tag -- where the host takes the integrator's
+ * meshed throat by element tag -- where the host takes the integrator's
  * element loop (EDGE-NEWTON-PLAN.md CE-6). The driver prints the route's host
  * share, which is asserted zero here: no K3 overflow and no X-point patch on
  * a mirror, and no order ladder to climb (runMhdMirror() names it off).
@@ -4449,10 +4449,10 @@ namespace
 		Options o;
 		o.order = 2;
 		o.level = 0;
-		// As the driver runs a box: its ends fitted to the field and read by
+		// As the driver runs a box: its ends meshed and read by
 		// element, on the exact cut rule.
 		o.cutRule = true;
-		o.fittedEnds = true;
+		o.meshedEnds = true;
 		o.relativeTolerance = 1.0e-13;
 		o.absoluteTolerance = 1.0e-15;
 		o.tauFollowsReaction = theta;
@@ -4705,7 +4705,7 @@ BOOST_AUTO_TEST_CASE( theCostOfTheGaugeKnotsInALinearisation, *boost::unit_test:
 		o.order = 2;
 		o.level = 0;
 		o.cutRule = true;
-		o.fittedEnds = true;
+		o.meshedEnds = true;
 		if ( midplane )
 			o.profiles = &midplaneProfiles;
 		std::unique_ptr<MirrorRun> const run = runMirror( o );
@@ -5571,7 +5571,7 @@ BOOST_AUTO_TEST_CASE( theCrossingColumnsReadTheCutRule )
 	o.profiles = &geq;
 	o.gaugeKnots = 16;
 	o.cutRule = true;
-	o.fittedEnds = true;
+	o.meshedEnds = true;
 	std::unique_ptr<MirrorRun> const run = runMirror( o );
 	printMerits( "the bordered gauge on the cut rule", *run );
 	BOOST_TEST_REQUIRE( run->converged, run->failure );
@@ -5623,79 +5623,6 @@ BOOST_AUTO_TEST_CASE( theCrossingColumnsReadTheCutRule )
 		BOOST_TEST( worstColumn < 1.0e-6 );
 	else
 		std::printf( "    *** SKIPPED: under this build's floor. M-272\n" );
-}
-
-/*
- * 1c. THE BOX'S ENDS FITTED TO THE FIELD (EDGE-NEWTON-PLAN.md section 1.9,
- * assumption 2): each end a polygon on the field-perpendicular line through
- * the throat, from the axis to the arc, and read by element. Against the
- * plane |z| = z_edge aligned over the plasma's box, on the fixed rule, at
- * levels 0 and 1, k = 3: the angle between B and the ends' normal, on the
- * vacuum and on the solved state; the throat's source ratio; and the labels,
- * which the two ends must carry to one equilibrium: the ends' move falls from
- * level 0 to level 1, and at level 1 it is inside the plane mesh's own move
- * from level 0 to level 1 -- the end region carries negligible source by
- * assumption 3.
- *
- * WHAT IT DOES NOT ASSERT: that the move at level 0 is inside that. It is
- * not: psi_bnd's 6.1e-06 there is the fitted level-0 mesh's own move to
- * level 1, against the plane mesh's 2.4e-07, so the fitted level-0 mesh is
- * the less accurate at the limiter. Re-meshed, the shipped mirror's psi_bnd
- * scatters by as much on either end (M-490).
- */
-BOOST_AUTO_TEST_CASE( theFittedEndsMoveTheAnswerWithinItsDiscretisation )
-{
-	double labels[ 2 ][ 2 ][ 2 ] = {};  // [ fitted ][ level ][ inner, outer ]
-	for ( int level : { 0, 1 } )
-		for ( bool fitted : { false, true } )
-		{
-			Options o;
-			o.level = level;
-			o.order = 3;
-			o.stem = borderStem;
-			o.fittedEnds = fitted;
-			std::unique_ptr<MirrorRun> const run = runMirror( o );
-			BOOST_TEST_REQUIRE( run->converged, run->failure );
-			meq::GradShafranovSolver &solver = *run->solver;
-			labels[ fitted ][ level ][ 0 ] = solver.psiAxis();
-			labels[ fitted ][ level ][ 1 ] = solver.psiBoundary();
-			mfem::GridFunction zeroPsi( &solver.potentialSpace() ), zeroFlux( &solver.fluxSpace() );
-			zeroPsi = 0.0;
-			zeroFlux = 0.0;
-			meq::GradShafranovSolver::ThroatSourceCheck const vacuum = solver.checkThroatSource( zeroPsi, zeroFlux, 1.0 );
-			meq::GradShafranovSolver::ThroatSourceCheck const solved = solver.checkThroatSource( 1.0 );
-			std::printf( "    level %d, %s ends: %d faces; B against the normal, vacuum max %.4f mean %.4f deg, "
-			             "solved max %.4f mean %.4f deg, where the plasma crosses max %.4f mean %.4f deg (vacuum "
-			             "%.4f, %.4f); throat ratio %.3e at ( %.4f, %.4f ); psi_inner %.12e, psi_bnd %.12e, %d steps\n",
-			             level, fitted ? "fitted" : "plane ", solved.faces, vacuum.maxAngle, vacuum.meanAngle,
-			             solved.maxAngle, solved.meanAngle, solved.maxAnglePlasma, solved.meanAnglePlasma,
-			             vacuum.maxAnglePlasma, vacuum.meanAnglePlasma, solved.ratio, solved.radius, solved.z,
-			             solver.psiAxis(), solver.psiBoundary(), stepsOf( *run ) );
-			if ( fitted && level == 0 )
-			{
-				std::printf( "      per face (R, z, deg), solved:" );
-				for ( auto const &face : solved.faceAngles )
-					std::printf( " (%.3f, %.4f, %.3f)", face.radius, face.z, face.angle );
-				std::printf( "\n" );
-			}
-			std::fflush( stdout );
-			BOOST_TEST( solved.applies );
-		}
-	for ( int label : { 0, 1 } )
-	{
-		char const *const name = label == 0 ? "psi_inner" : "psi_bnd";
-		double const coarse = std::abs( labels[ 1 ][ 0 ][ label ] - labels[ 0 ][ 0 ][ label ] );
-		double const fine = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 0 ][ 1 ][ label ] );
-		double const plane = std::abs( labels[ 0 ][ 1 ][ label ] - labels[ 0 ][ 0 ][ label ] );
-		double const fitted = std::abs( labels[ 1 ][ 1 ][ label ] - labels[ 1 ][ 0 ][ label ] );
-		std::printf( "    %s: the ends move it %.3e at level 0 and %.3e at level 1; level 0 to 1 moves it %.3e "
-		             "on the plane, %.3e fitted\n", name, coarse, fine, plane, fitted );
-		BOOST_TEST( fine < coarse, name << ": the ends' move does not fall under refinement, " << coarse
-		            << " at level 0 and " << fine << " at level 1" );
-		BOOST_TEST( fine < plane, name << " at level 1: the fitted ends move it " << fine
-		            << ", more than the plane mesh's refinement moves it, " << plane );
-	}
-	std::fflush( stdout );
 }
 
 /*
@@ -5874,7 +5801,7 @@ namespace
 		b.profiles = &three;
 		b.gaugeKnots = borderKnots;
 		b.cutRule = cutRule;
-		b.fittedEnds = cutRule;
+		b.meshedEnds = cutRule;
 		std::printf( "\n  THREE SPECIES AT M = 6, %.1e, level 0, k = 2, midplane gauge, from the vacuum, on the %s rule\n",
 		             peak, cutRule ? "cut" : "fixed" );
 
@@ -6068,7 +5995,7 @@ BOOST_AUTO_TEST_CASE( theReconstructionsTangentCarriesTheFollowingTauOnTheCutRul
 	o.profiles = &three;
 	o.gaugeKnots = borderKnots;
 	o.cutRule = true;
-	o.fittedEnds = true;
+	o.meshedEnds = true;
 	o.tauFollowsReaction = 10.0;
 	std::unique_ptr<MirrorRun> const run = runMirror( o );
 	BOOST_TEST_REQUIRE( run->converged, run->failure );
@@ -6159,7 +6086,7 @@ namespace
 		b.profiles = &three;
 		b.gaugeKnots = borderKnots;
 		b.cutRule = cutRule;
-		b.fittedEnds = cutRule;
+		b.meshedEnds = cutRule;
 		b.tauFollowsReaction = theta;
 		std::unique_ptr<MirrorRun> const run = runMirror( b );
 		BOOST_TEST_REQUIRE( run->converged, run->failure );
@@ -7320,7 +7247,7 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 		o.coldStart = true;
 		o.neutraliseDeuterium = true;
 		o.axisGuess = filamentsAtAxis;
-		o.fittedEnds = true;
+		o.meshedEnds = true;
 		o.cutRule = true;
 		o.anisotropy = delta;
 		return o;

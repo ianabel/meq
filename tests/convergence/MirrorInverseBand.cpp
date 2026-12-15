@@ -81,16 +81,12 @@ namespace
 		std::string text = meq::test::shippedConfig( c.config );
 		std::string const stem = std::string( c.name ) + ( size.empty() ? "" : "-" + size )
 		                         + ( k > 0 ? "-k" + std::to_string( k ) : "" )
-		                         + ( std::getenv( "MEQ_INVERSE_BAND_TABLES" ) ? "-tables" : "" )
-		                         + ( std::getenv( "MEQ_INVERSE_BAND_PLANES" ) ? "-planes" : "" );
+		                         + ( std::getenv( "MEQ_INVERSE_BAND_TABLES" ) ? "-tables" : "" );
 		replaceOnce( text, "File = \"" + std::string( c.mesh ) + "\"", "File = \"" + stem + ".msh\"" );
 		replaceOnce( text, "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
 		replaceOnce( text, "\nPrefix = \"" + std::string( c.prefix ) + "\"\n", "\nPrefix = \"" + stem + "\"\n" );
 		if ( !size.empty() )
 			replaceOnce( text, c.size, "PlasmaSize = " + size );
-		// Planar ends in place of the field-fitted polygons: no corners.
-		if ( std::getenv( "MEQ_INVERSE_BAND_PLANES" ) )
-			replaceOnce( text, "AlignPlasma = true", "AlignPlasma = false" );
 		// A study's own tables in place of the shipped ones.
 		if ( char const *tables = std::getenv( "MEQ_INVERSE_BAND_TABLES" ) )
 		{
@@ -106,7 +102,8 @@ namespace
 		}
 		std::string const config = std::string( scratch ) + "/" + stem + ".toml";
 		std::ofstream( config ) << text;
-		if ( !std::filesystem::exists( stem + ".msh" ) )
+		// meq-run, every time: its stamp keeps a current mesh and remakes one
+		// the configuration's mesh command no longer describes.
 		{
 			int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
 			                                  + config + " > " + scratch + "/" + stem + "-mesh.log 2>&1" ).c_str() );
@@ -134,7 +131,6 @@ namespace
 		request.options.psiNodes = psiNodes;
 		request.options.sigmaNodes = sigmaNodes;
 		request.options.sigmaDomains = sigmaDomains;
-		request.smoothEnds = std::getenv( "MEQ_INVERSE_BAND_SMOOTH_ENDS" ) != nullptr;
 		return run.inverseBand( request );
 	}
 

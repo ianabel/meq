@@ -590,7 +590,7 @@ namespace meq
 		/// The volume between the axis, a line and the box's ends: by Green,
 		/// pi oint R^2 dz round that region -- the line's pi int R^2 dz,
 		/// panelled on its own trace, and each end's from the axis to the
-		/// line's end on the fit (End::cap(); zero on a plane). On fitted
+		/// line's end on the fit (End::cap(); zero on a plane). On bent
 		/// ends the caps are what make dV/dpsi = V' = 2 pi int dl/B hold.
 		double endCaps( Traced const &line, End const &lower, End const &upper )
 		{

@@ -1138,7 +1138,7 @@ in two parts:
 arc length on `[ −1, 1 ]`, `0` the midplane (`Z = 0`), `±1` the line's ends,
 each half normalised independently: the coordinate of DM4's nodes, at which
 route A's outputs are returned. `( ψ_N, s )`'s domain does not move on GF1's
-fitted ends and is single-valued where `B/B_mid` folds near a throat
+meshed ends and is single-valued where `B/B_mid` folds near a throat
 (M-446). Under route A no `φ( ψ_N, s )` is handed to MEQ, so `s` is read
 only at the served lines' nodes, after the solve and in the response
 through `E′`; it is no Newton coupling.

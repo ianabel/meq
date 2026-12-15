@@ -22888,6 +22888,10 @@ INSIDE WHAT RE-MESHING MOVES THEM, AND ONE REFINEMENT DOWN THE TWO ENDS
 AGREE, BUT AT THE SHIPPED SIZE THE FITTED MESH'S `ψ_bnd` IS THE LESS
 ACCURATE.** Worktree `ce8`, double.
 
+**Superseded by M-691: a box's ends are the planes, meshed to the arc.** The
+field-fitted polygons, `meq::throatPolygon()` and `ThroatPolygonTests`' fit
+are retired; what follows is their record.
+
 The polygon (`ThroatPolygonTests`): on the midplane of two equal coils the
 end is `z = 0` to the bit, 42 vertices out to the arc at 2.0. On a bent end
 (one coil's midplane, a weaker coil off it, followed to `R = 0.4`), 11
@@ -31740,8 +31744,9 @@ INSIDE THE ENDS' RANGE AND MAKES EVERY PSI DERIVATIVE ALGEBRAIC; (B) THE EDGE
 NODE ON THE SIGMA INTERFACE ADMITS A TURN OF THE EDGE AT `sigma = 0`, AND
 `X_psipsi` THERE GROWS WITH THE PSI COUNT; (C) WITH BOTH REMOVED, THE EDGE
 LINES' `dV'/dpsi` STILL CONVERGES SLOWLY IN PSI AND THE INTERIOR LINES' MOVES
-1.5e-4 IN SIGMA. NOT THE NEWTON STOP, NOT GF1'S DENSITY TAPER, NOT THE
-MIDPLANE GAUGE'S KNOTS.**
+1.5e-4 IN SIGMA. NOT THE NEWTON STOP, NOT THE MIDPLANE GAUGE'S KNOTS; GF1'S
+DENSITY TAPER DOES NOT MOVE (B), AND WITH (A) AND (B) REMOVED IT CARRIES MOST
+OF (C) (M-692).**
 
 The case: slot 2's `runs/adaptive-session/gf1-jump/k3-h0.1-a14-T0.001-served-i`
 (MB-1's `gf1-jump`, `k = 3`, adapted, `Target = 1e-3`, so the delivered
@@ -31795,7 +31800,7 @@ about `n^-2` (1.5e-8 at `n` near 40 to 2.2e-9 near 120) in every sigma
 column. With the vertex dropped (the end straight from `R = 0` to 0.2), they
 fall to 1e-14 by 128 and `dL/dpsi` converges at every line (table). This is
 INVERSE-EQUILIBRIUM-PLAN.md section 5's "a vertex where the lines meet the
-ends", which waits on the user.
+ends". The user's fix is the plane ends (M-691).
 
 **(B) The edge's interface node.** Held on the contour with only `| X_sigma |`
 continuous (713231f's `NodeKind::EdgeInterfaceRight`), the edge's node at
@@ -31831,13 +31836,179 @@ HDG mesh). Neither meets the delivered stop at the 65 cap.
 
 **Ruled out.** The Newton stop: at `BandStepTolerance = 1e-13` the solve
 takes one more step (3.2e-15 of the extent) and line 0's `dV'/dpsi` moves
-1.7e-7 of itself. GF1's density taper (`n/t`, the smoothstep divided out,
-`bandcap/notaper`): the interface's `X_psipsi` change unchanged (3.1e-2,
-0.84). `MidplaneGaugeKnots = 128`: unchanged (3.0e-2, 0.83). The band edge at
+1.7e-7 of itself. GF1's density taper as a cause of (B) (`n/t`, the
+smoothstep divided out, `bandcap/notaper`, the vertex and the edge's
+interface node as shipped): the interface's `X_psipsi` change unchanged
+(3.1e-2, 0.84). With (A) and (B) removed the taper is (C)'s main remainder
+on line 0 (M-692). `MidplaneGaugeKnots = 128`: unchanged (3.0e-2, 0.83). The band edge at
 `psi_N = 0.08` (off the labels): the edges' `dV'/dpsi` moves 1.3e-3 then
 1.03e-2, growing (B is there too).
 
 What these runs do not cover: one case, one mesh, `k = 3`, one target; no
 reference answer, so the changes are the ladder's, not errors against a
 closed form; psi 257 was not run (the dense LU at 257 x 66 nodes reached 13
-GB); sigma above 65; a fix for (A), which is the user's.
+GB); sigma above 65. (A)'s fix, the plane ends, is M-691.
+
+### M-691
+
+**A MIRROR BOX'S ENDS ARE THE PLANES `|z| = AxialEdge`, MESHED FROM THE AXIS
+THROUGH `PlasmaRMax` TO THE ARC (THE USER'S DECISION, "PLANE IF IT WORKS,
+ELSE SPLINE"). AGAINST THE FIELD-FITTED POLYGONS: THE BAND'S PSI TAILS FALL
+FROM 1e-8 TO 1e-10..1e-13 AND ITS END COLUMNS ARE SPECTRAL; `ψ_bnd`'S
+REFINEMENT MOVE IS 4.3e-5 AGAINST 6.4e-4 ON THE ROTATING MIRROR; THE FIELD
+CROSSES THE PLANES WITHIN 0.11° WHERE THE PLASMA DOES, AND NO THROAT WARNS.
+THE TWO CRITERIA THAT COMPARE THE SHAPES ARE RED, AT THE SIZE OF THE MOVE OF
+THE PLASMA'S OWN END.** Worktree `wt-points` at fe3a8d2 (the C^1 edge node,
+M-690 (B)), double, `meq-run` per case with `[output] FluxSurfaces`, the plane
+by a probe in `throatPolygonsOf()`: the polygon `( 0, z )`, `( PlasmaRMax, z )`,
+`( arc, z )`. The plain `--align-plasma` rectangle is no alternative: it ends
+at `PlasmaRMax`, and 34 elements beyond it straddle `|z| = 1.5`, which the cut
+rule refuses.
+
+The cases: `examples/mirror-rotating.toml` and `mirror-three-species.toml` at
+`PlasmaSize` 0.1 and 0.05 (the "refinement" columns; each size its own mesh,
+so the move includes re-meshing), and M-690's adapted gf1-jump case at 12 and
+14 adaptive cycles (a12, a14), each at `[accuracy] Target` 1e-3 and 1e-4.
+Relative label moves; a slot's difference is its largest `|difference|` over
+lines and nodes, over its largest `|value|`.
+
+**Labels, relative** (the same at both targets):
+
+| case | label | shapes, coarse | shapes, fine | refinement, fitted | refinement, plane |
+|---|---|---|---|---|---|
+| rotating | `ψ_inner` | 1.3e-5 | 8.6e-6 | 7.6e-6 | 3.0e-5 |
+| rotating | `ψ_bnd` | 6.8e-4 | 3.4e-6 | 6.4e-4 | 4.3e-5 |
+| three-species | `ψ_inner` | 9.3e-6 | 5.9e-7 | 1.3e-5 | 3.0e-6 |
+| three-species | `ψ_bnd` | 1.1e-4 | 7.7e-7 | 9.4e-5 | 1.5e-5 |
+| gf1-jump a12/a14 | `ψ_inner` | 1.9e-6 | 1.7e-6 | 2.5e-8 | 2.3e-7 |
+| gf1-jump a12/a14 | `ψ_bnd` | 4.0e-8 | 1.8e-7 | 1.1e-8 | 1.5e-7 |
+
+**Served slots, the shapes against each other**, the largest three:
+
+| case | size | slots |
+|---|---|---|
+| rotating | 0.1 | mirror ratios 2.2e-3, `B_midplane` 2.2e-3, `dR_dV` 1.5e-3 |
+| rotating | 0.05 | mirror ratios 6.4e-4, `B_midplane` 6.3e-4, `dR_dV` 3.3e-4; `L_parallel`, `Z` 1.1e-4 |
+| three-species | 0.1 | `B_midplane`, mirror ratios 2.1e-4, `V` 1.6e-4 |
+| three-species | 0.05 | `Z`, `L_parallel` 1.1e-4, `B` 9.7e-5 |
+| gf1-jump | a12, a14 | `Z` 9.6e-5, `L_parallel` 9.5e-5, `B` 8.1e-5 |
+
+The same slots under refinement: rotating `B_midplane` and the mirror ratios
+move 1.3e-3 (fitted) and 2.4e-3 (plane) from 0.1 to 0.05; three-species
+2.2e-4 and 1.2e-4; gf1-jump a12 to a14 1.2e-5 and 1.6e-5, `dR_dV` 1.1e-5 and
+2.9e-5.
+
+**The band and the throat** (`ψ` tail at the last two psi rungs; the
+delivered stop's cap and the quantity that held it):
+
+| case | ends | elements | `ψ` tail | cap | throat ratio | crossing, max / mean |
+|---|---|---|---|---|---|---|
+| rotating 0.1 | fitted | 1163 | 7e-9, 7e-9 | `dz/dpsi` 1.3e-2 | 7.58e-2 | 0.028° / 0.017° |
+| rotating 0.1 | plane | 1160 | 6e-11, 5e-11 | `dz/dpsi` 1.9e-3 | 6.12e-2 | 0.087° / 0.061° |
+| rotating 0.05 | fitted | 3295 | 4e-9, 4e-9 | `dz/dpsi` 6.2e-3 | 8.04e-2 | 0.019° / 0.009° |
+| rotating 0.05 | plane | 3288 | 8e-12, 7e-12 | `dV'/dpsi` line 64 2.5e-4 | 8.06e-2 | 0.093° / 0.064° |
+| three-species 0.1 | fitted | 1163 | 5e-9, 5e-9 | `dV'/dpsi` line 64 1.3e-2 | 2.41e-4 | 0.025° / 0.016° |
+| three-species 0.1 | plane | 1160 | 3e-13, 3e-13 | `dL_lower/dpsi` line 64 2.2e-4 | 4.34e-4 | 0.106° / 0.071° |
+| three-species 0.05 | fitted | 3295 | 4e-9, 4e-9 | `dz/dpsi` 4.5e-3 | 3.07e-4 | 0.013° / 0.009° |
+| three-species 0.05 | plane | 3288 | 3e-13 | none at 1e-3; `dL_lower/dpsi` line 64 6.3e-5 at 1e-4 | 3.07e-4 | 0.098° / 0.067° |
+| gf1-jump a12 | fitted | 21531 | 3e-9, 3e-9 | `dV'/dpsi` line 0 5.1e-3 | 6.47e-3 | 0.031° / 0.013° |
+| gf1-jump a12 | plane | 18182 | 9e-11, 9e-11 | `dV'/dpsi` line 0 6.4e-3 | 6.48e-3 | 0.084° / 0.055° |
+| gf1-jump a14 | fitted | 45173 | 3e-9, 3e-9 | `dV'/dpsi` line 0 5.1e-3 | 6.44e-3 | 0.031° / 0.013° |
+| gf1-jump a14 | plane | 39099 | 9e-11, 9e-11 | `dV'/dpsi` line 0 6.4e-3 | 6.40e-3 | 0.084° / 0.054° |
+
+On the plane the end columns' psi spectra fall to 1e-12; on the fitted
+polygons they are algebraic (M-690 (A)). No run's throat warning fires
+(`ThroatWarningRatio` 0.1). The gf1-jump runs warn, in both shapes alike,
+that `F` at the outer label is 3.8e-2 of its peak. Peaks 0.9 to 7.75 GB
+(gf1-jump a14 fitted at 1e-4); 6 to 340 s a run.
+
+**The criteria as set: (1) and (2) are red, and they do not count against
+the plane.** (1) asked that the labels move less between the shapes than
+under one refinement: red on the rotating mirror at 0.1 (`ψ_bnd` 6.8e-4
+against the plane's 4.3e-5) and on gf1-jump (`ψ_inner` 1.7e-6 against 2.3e-7
+and 2.5e-8; `ψ_bnd` 1.8e-7 against 1.5e-7 at a14). (2) asked that every slot
+agree between the shapes within the target: red at 1e-4 on both shipped
+mirrors at both sizes (`L_parallel`, `Z` 1.1e-4; at 0.1 and on the rotating
+mirror at 0.05 `B_midplane` and the mirror ratios 2.1e-4 to 2.2e-3), and at
+1e-3 on the rotating mirror at 0.1. Both compare two different supports: the
+fitted end lies 1.5e-5 to 1.7e-4 m from the plane where the band meets it on
+the shipped mirrors, and 2.2e-5 to 1.44e-4 m on gf1-jump. `L_parallel` and
+`Z` differ by that move, because that is where the lines end; the labels
+answer to a plasma that is longer or shorter by it. These measure a modelling
+choice, not a discretisation error. And the shipped meshes are fixed: their
+`PlasmaSize` sets `h`, and without `[adaptivity]` the target does not refine
+it, so neither shape meets 1e-4 on them -- the refinement moves of
+`B_midplane` (1.3e-3 and 2.4e-3 on the rotating mirror) exceed the shapes'
+difference. Where accuracy is measurable the plane is better: `ψ_bnd`'s
+refinement move (4.3e-5 against 6.4e-4 rotating, 1.5e-5 against 9.4e-5
+three-species), the band's spectra, and a throat no warning reads. (3) and
+(4) pass: no cap is A's (what caps is the edge lines' psi derivatives, M-692,
+or sigma on the rotating mirror at 0.1), and the field crosses the planes at
+0.084° to 0.106° at most where the plasma does.
+
+What this does not cover: `k` as shipped (2 on the examples, 3 on
+gf1-jump); one realisation of each mesh, so re-meshing scatter and
+refinement are not separated; no reference answer, so every column is a
+difference, not an error; the plane runs on a probe, whose polygon the landed
+`meq::throatPlane()` makes, with the band's and the family's ends on that
+polygon where the landed driver gives them the bare planes (the same heights
+and slopes); the device route.
+
+### M-692
+
+**THE EDGE LINES' `dV'/dpsi` AFTER THE PLANE ENDS AND THE C^1 EDGE NODE: ON
+GF1-JUMP THE DENSITY TABLES' TAPER KNEES CARRY MOST OF WHAT IS LEFT; ON THE
+CIRCLE THE BAND CONVERGES SPECTRALLY ON SMOOTH DATA AND DOES NOT CONVERGE ON
+KINKED FLUX DATA.** Worktree `wt-points` at fe3a8d2, double.
+
+**gf1-jump, a14, plane ends** (M-691's case at `Target = 1e-3`): psi 33 to
+65 moves line 0's `dV'/dpsi` by 6.38e-3 of itself; with the density tables'
+taper divided out (`n/t`) by 3.79e-4, and the sigma rung (65 x 65) by
+2.96e-4. The `n` tables' slope has an algebraic psi spectrum: Chebyshev
+coefficients 5e-3 at `n` 16 to 31 and 2e-4 at 48 to 63; `T` and `omega` fall
+to 1e-10, the untapered `n` to 1e-7. The taper's knees sit at `psi_N` 0.024
+and 0.976, where the tables' Hermite cubics' second derivative jumps by 0.13
+of the largest first derivative.
+
+**The circle** (`InverseBandFamilyTests`'
+`printEdgeDerivativeConvergence`, disabled; `tests/analytic/CircleBand.hpp`):
+sigma 33 a domain on two, `dV'/dpsi` on the lines at `psi_N` 0.1, 0.5 and 0.9,
+against the closed form (V' differenced at 1e-3, fourth order) and against
+the last psi count. One change per arm from `exact`:
+
+| arm | psi 65: closed form, 0.1 / 0.5 / 0.9 | psi 129: closed form | psi 65 to 129, 0.1 / 0.5 / 0.9 |
+|---|---|---|---|
+| exact | -3.9e-7 / -6.6e-10 / 1.4e-9 | -3.9e-7 / -6.6e-10 / 5.2e-8 | -1.7e-9 / 8.6e-12 / 5.1e-8 |
+| flux kinked, `delta` 1e-9 | 1.9e-6 / 3.3e-7 / -2.7e-5 | 7.3e-6 / 3.9e-7 / -6.2e-5 | 5.4e-6 / 5.7e-8 / -3.5e-5 |
+| flux kinked, `delta` 1e-7 | 2.3e-4 / 3.3e-5 / -2.7e-3 | 7.7e-4 / 3.9e-5 / -6.2e-3 | 5.4e-4 / 5.7e-6 / -3.5e-3 |
+| source smooth | -- | -- | -4.4e-8 / -2.2e-11 / -7.3e-6 |
+| source, Hermite table, 1024 knots | -- | -- | -4.5e-8 / -2.0e-11 / -7.3e-6 |
+| source, Hermite table, 64 knots | -- | -- | -1.6e-6 / 1.1e-8 / -4.1e-6 |
+
+The kinked flux is the circle's plus `delta ( |sin( pi R/h )| + |sin( pi Z/h
+)| )`, `h = 0.05`: a gradient jump across every grid line, as `psi~`'s face
+kinks are. On the lines at 0.1 and 0.9 its change does not fall from 65 to
+129 at either amplitude (33 to 65: 3.9e-6 and 4.0e-5 at 1e-9), and it scales
+with `delta`; on the middle line it falls (6.5e-7 to 5.7e-8). The source arms add `c p'( psi_N )`, `p = sin( 3 psi_N )`,
+`c = 0.1`, to the circle's source with the circle's flux kept: a problem with
+no closed form whose flux and source disagree, so they carry corner layers at
+the ends (the 0.9 line moves 3.5e-3 from 33 to 65) that 129 resolves (7.3e-6),
+and they are read only against their own counts. The 1024-knot table is the
+smooth source to 1e-9 on line 0.1 and 4e-8 on line 0.9 at 129; the 64-knot
+table differs by 2e-6.
+
+The exact arm's line 0.1 stays 3.9e-7 from the closed form at 65 and 129;
+its cause was not measured (sigma was not refined). Line 0.9's 5.2e-8 at 129,
+against 1.4e-9 at 65, is of the order `N^4 epsilon` amplifies a second
+derivative's round-off to at 129 (6e-8); that was not measured separately.
+
+**A one-dimensional estimate** (`c1/` scratch, not committed): on data with
+a gradient jump every 0.05, Chebyshev's endpoint second derivative changes by
+more at each doubling (3e-5 to 1e-3 at `delta = 1e-9`); degree-6 elements'
+change falls once the edge element is smaller than the kink spacing (3e-8 at
+64 elements). A banded LU at 65 x 66 nodes is about 30x cheaper than the dense
+one (1.5e10 against 4.2e11 flops).
+
+What this does not cover: which of the taper, `psi~`'s face kinks or sigma
+limits gf1-jump once the taper is smooth; a smoother taper or elements in psi
+(the user's decision); `k` other than 3; the circle at sigma above 33.

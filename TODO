@@ -933,7 +933,7 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
   labels' edge terms and border edge parts, the doubly cut element named and,
   under [adaptivity], refined and the cycle solved again, the box's ends
-  fitted to the field and read by element, the mirror family's lines ending
+  the planes meshed to the arc and read by element (M-691), the lines ending
   on them, the throat's source ratio and the field's angle to the ends
   reported, the rotating source on the cut rule in either gauge, and the
   driver running the cut rule beside a box by default ([discretisation]
@@ -1016,8 +1016,10 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     kernels.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
-    fine, once we have some actual runs we can tighten it"); the shipped
-    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
+    fine, once we have some actual runs we can tighten it"); the rotating
+    mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 on its plane ends
+    (M-691), geq's shape cases 0.052 to 0.082 on the retired fitted ends
+    (M-490).
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.
@@ -1110,7 +1112,7 @@ coupled run is in double, and the build slots are two.
 
 ================================================================================
 NEXT, NOT STARTED: the throat's B from the support side, q~ two-valued on the
-box's fitted end faces
+box's meshed end faces
 Raised 2026-11-26 by the user, on manta/shape-derivative.
 ================================================================================
 
@@ -1121,7 +1123,7 @@ Raised 2026-11-26 by the user, on manta/shape-derivative.
   ONE maximum there, not several. Reading q_h from inside (the earlier route)
   puts q_h's element jumps beside the throat and risks several maxima: not
   that.
-  THE IMPLEMENTATION. q~ two-valued on the box's fitted end faces: each
+  THE IMPLEMENTATION. q~ two-valued on the box's meshed end faces: each
   side's end-face edge moments from its own q* (not the mean of the two), so
   q~ stays continuous everywhere inside the support. ContinuousInterpolant
   (src/meq/ContinuousField.hpp/.cpp) and GradShafranovSolver's

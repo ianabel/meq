@@ -255,12 +255,9 @@ with every printed number looking exactly as it should.
        **Beside a mirror's** ``[source] SupportShape = "box"`` it is
        **required**, ``PlasmaZMin`` and ``PlasmaZMax`` must be exactly
        ``-AxialEdge`` and ``AxialEdge``, and it aligns the support's **ends**
-       instead of the rectangle: each end is a polygon of straight element
-       faces on the **field-perpendicular line** through the throat
-       :math:`(0, \pm` ``AxialEdge`` :math:`)`, from the axis out to the arc,
-       along the ``[[coils]]``' vacuum field, so that the field crosses the end
-       as nearly normally as straight faces allow. Its vertices sit on that
-       line, one per element of the local size, more where it bends; the
+       instead of the rectangle: each end is the plane
+       :math:`z = \pm` ``AxialEdge`` as element faces from the axis through
+       ``PlasmaRMax`` out to the arc, so no element straddles it anywhere; the
        vacuum beyond the ends is element attribute 40, and the plasma's source
        is kept off it by element. The rectangle remains the refined region.
    * - ``AlignConductors``
@@ -299,7 +296,7 @@ with every printed number looking exactly as it should.
 
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
-``AlignPlasma`` meshes the support's ends fitted to the field. **Its
+``AlignPlasma`` meshes the support's ends to the arc. **Its
 ``PlasmaSize`` and ``PolynomialDegree`` are the cheapest that put the labels
 within 5e-7**: at ``k = 2`` and 0.02 both sit within 3e-7 of a refined
 reference, in about forty seconds on four threads, where 0.1 is 2e-5 and
@@ -1108,10 +1105,10 @@ where current still flows at the throat it is a jump in :math:`F`. Every mirror
 run reports the current density on the cutoff beside the peak (``axial
 cutoff``, and ``axial_cutoff_relative`` in the ``.nc``); no threshold is
 calibrated to refuse on. With ``[mesh.generate]`` the cutoff is aligned to,
-by ``AlignPlasma``: each end is a polygon of element faces on the
-field-perpendicular line through the throat, out to the arc, so the field
-crosses it nearly normally, and the run reports the angle between the field and
-the ends' normal beside the throat's source ratio.
+by ``AlignPlasma``: each end is the plane :math:`|z| =` ``AxialEdge`` as
+element faces out to the arc, and the run reports the angle between the field
+and the ends' normal beside the throat's source ratio (on the shipped mirrors
+about 0.1° where the plasma crosses).
 
 **The exterior must carry no current.** ``[boundary.exterior]`` represents
 everything beyond :math:`\Gamma` by current-free modes, so a free-boundary

@@ -660,8 +660,9 @@ is a jump in :math:`F`. So the run reports the current density it cuts through
 beside the peak (``axial cutoff`` on the console, ``axial_cutoff_relative`` in
 the ``.nc``), and ``[mesh.generate] AlignPlasma`` meshes the cutoff as element
 faces, since a jump across a line that cuts elements costs the order: each end
-a polygon on the field-perpendicular line through the throat, so the field
-crosses it as nearly normally as straight faces allow. It also prints
+the plane :math:`|z| = z_{\mathrm{edge}}` from the axis to the mesh's arc,
+which the field crosses within about 0.1° of its normal where the plasma does
+on the shipped mirrors. It also prints
 :math:`\mu_0 a |j_\phi| / B` on the cutoff's faces, with
 :math:`a = |B|/|\nabla B|`: the plasma current there against the field's own
 scale. The box's edges end on the cutoff as if :math:`\nabla \times B

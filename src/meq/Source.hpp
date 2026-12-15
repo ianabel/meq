@@ -618,14 +618,14 @@ namespace meq
 			}
 
 			/**
-			 * A BOX WHOSE ENDS ARE THE MESH'S, NOT THE PLANE `|z| = z_edge`
-			 * (EDGE-NEWTON-PLAN.md section 1.9, assumption 2). The generator
-			 * fits each end to the field (meq::throatPolygon()) and tags the
-			 * elements beyond it, and the solver keeps the source off them by
-			 * element (GradShafranovSolver::setPlasmaExclusion()); this switches
-			 * the pointwise `|z| <= z_edge` test off, so the two cannot
-			 * disagree on a point of an element the polygon's faces bound.
-			 * `z_edge` stays the throat on the axis, where both ends start.
+			 * A BOX WHOSE ENDS ARE THE MESH'S, NOT THE POINTWISE TEST
+			 * `|z| <= z_edge` (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
+			 * The generator meshes each end, the plane `|z| = z_edge` from the
+			 * axis to the arc (meq::throatPlane()), and tags the elements beyond
+			 * it, and the solver keeps the source off them by element
+			 * (GradShafranovSolver::setPlasmaExclusion()); this switches the
+			 * pointwise test off, so the two cannot disagree on a point of an
+			 * element the end's faces bound.
 			 * Off by default. Virtual for the reason setPlasmaSupport() is.
 			 */
 			virtual void setAxialBoundByElement( bool byElement )

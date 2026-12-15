@@ -16,7 +16,7 @@ Anything read along a field line from q̃ inherits that.
 - **The throat.** σ_max, the root of ∂_σ|B| = 0, has a derivative
   −δ(∂_σ|B|)/∂²_σ|B| that needs ∂²_σ|B|. A C⁰ q̃ gives ∂_σ|B| a jump and
   ∂²_σ|B| a delta wherever the maximum sits on a face.
-- **The fitted end faces.** q̃ averages the two sides there, which costs the
+- **The meshed end faces.** q̃ averages the two sides there, which costs the
   throat B its rate (2.45 against 3.94 read from the support side).
 
 A q that is C¹ or smoother, read on the support's side, removes all three for
@@ -36,7 +36,7 @@ better there too.
   derivative's rate one lower.
 - **Smoothness:**
   - at least C¹ on every read point;
-  - one-sided at the box's fitted end faces: support-side data only, which
+  - one-sided at the box's meshed end faces: support-side data only, which
     subsumes `draft/throat-two-valued`'s purpose for these reads;
   - the throat a smooth single maximum (the user's rule).
 - **Linearity in the state:** a fixed linear map from (ψ*, q*, ψ̂) for a fixed
@@ -80,7 +80,7 @@ At the line reads alone (a few thousand points per family), it's negligible.
 - It parallelises perfectly: one independent small solve per point, batched
   on the device.
 - One-sided reads come for free, by choosing the samples: support-side
-  elements only at a fitted end face.
+  elements only at a meshed end face.
 
 **B, Argyris, if a global C¹ field is ever wanted** (the tracer over the
 whole plasma, say), where per-point solves at every quadrature point of every
@@ -94,7 +94,7 @@ element would dominate. It is entity-parallel like q̃.
    no literals.
 2. **The weight function:** a smooth compact kernel (Wendland C⁴, say) of
    radius ρ. Smoothness of the read field is the kernel's.
-3. **Near Γ_h, the axis and the fitted ends:** one-sided samples, with a check
+3. **Near Γ_h, the axis and the meshed ends:** one-sided samples, with a check
    that the local least-squares matrix's conditioning stays bounded (a
    derived threshold that refuses by name).
 4. **Derivative for E′:** δq_MLS(x) = W(x) δq*, plus ∇q_MLS(x)·δx for a moving

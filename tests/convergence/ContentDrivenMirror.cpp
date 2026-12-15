@@ -301,8 +301,8 @@ namespace
 		PlasmaMesh plasma;
 		plasma.axialEdge = p.axialEdge;
 		plasma.aligned = !setup.cutRule;
-		plasma.fittedEnds = setup.cutRule;
-		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Fitted" : std::string( stem ), plasma );
+		plasma.meshedEnds = setup.cutRule;
+		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Ends" : std::string( stem ), plasma );
 		out->vacuum = solveSubtracted( *out->domain, order, defaultModes, out->filaments );
 		mfem::GridFunction const &vacuumPsi = out->vacuum->solver->potential();
 		std::vector<double> const radius{ p.axisPointR, p.boundaryPointR };
@@ -575,7 +575,7 @@ BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
 
 BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
 {
-	// The cut rule with fitted ends and the host's following tau at its
+	// The cut rule with meshed ends and the host's following tau at its
 	// default margin, theta = 10: what a session on a box solves with.
 	Construction const c = construct( true, 10.0 );
 	Setup driven;

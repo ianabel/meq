@@ -467,7 +467,7 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 	 * A BOX ON THE EXACT CUT RULE, WHICH NO TOKAMAK REACHES: both of a box's
 	 * labels cut elements, each an edge with its own jump and its own border
 	 * parts, the doubly cut element asked for at every residual, and the
-	 * throat's fitted ends read by element tag (meq::beyondThroatAttribute())
+	 * throat's meshed ends read by element tag (meq::beyondThroatAttribute())
 	 * -- meq::DeviceCutRoute's two-label K1 and per-label K4
 	 * (EDGE-NEWTON-PLAN.md CE-6). The shipped mirror's source is rotating,
 	 * which has no device form and is refused there, so its [source] becomes

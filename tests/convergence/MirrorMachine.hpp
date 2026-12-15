@@ -259,12 +259,11 @@ namespace mirror
 		/// --align-coil, which is [mesh.generate] AlignConductors: their edges
 		/// on element faces, no attribute, no grading.
 		bool alignConductors = false;
-		/// The box's ends fitted to the field instead of the plane: each a
-		/// polygon on the field-perpendicular line through the throat, along
-		/// geq's filaments, from the axis to the arc (meq::throatPolygon(), as
-		/// the driver's generator makes them), the vacuum beyond tagged
+		/// The box's ends meshed: each the plane z = -+axialEdge from the axis
+		/// through the plasma box's outer radius to the arc (meq::throatPlane(),
+		/// as the driver's generator makes them), the vacuum beyond tagged
 		/// meq::beyondThroatAttribute. Replaces `aligned`'s rectangle.
-		bool fittedEnds = false;
+		bool meshedEnds = false;
 	};
 
 	/**
@@ -311,7 +310,7 @@ namespace mirror
 			std::snprintf( geometry, sizeof geometry,
 				"--plasma 0.0 %.17g 0.75 %.17g%s%s", -plasma.axialEdge,
 				2.0*plasma.axialEdge,
-				plasma.aligned && !plasma.fittedEnds ? " --align-plasma" : "", packs );
+				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "", packs );
 		}
 		else
 			std::snprintf( geometry, sizeof geometry,
@@ -321,19 +320,11 @@ namespace mirror
 				m.innerRadius, -m.centreZ - 0.5*m.length, width, m.length,
 				m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
 		std::string ends;
-		if ( plasma.fittedEnds )
+		if ( plasma.meshedEnds )
 		{
-			meq::ConductorField const field = geqFilaments();
-			double const edge = plasma.axialEdge;
-			auto size = [ edge ]( double radius, double z )
+			for ( double start : { -plasma.axialEdge, plasma.axialEdge } )
 			{
-				return radius <= 0.75 && std::abs( z ) <= edge ? 0.1 : 0.4;
-			};
-			for ( double start : { -edge, edge } )
-			{
-				meq::ThroatPolygonOptions followed;
-				followed.followTo = 0.75;
-				meq::ThroatPolygon const polygon = meq::throatPolygon( field, start, meshRadius, size, followed );
+				meq::ThroatPolygon const polygon = meq::throatPlane( start, 0.75, meshRadius );
 				ends += " --throat-polygon";
 				char vertex[ 96 ];
 				for ( std::size_t i = 0; i < polygon.radius.size(); ++i )
@@ -383,7 +374,7 @@ namespace mirror
 	 * extra refinement, and a six-h transfer path -- src/meq/Run.cpp's
 	 * buildSubdomain() and backgroundCellSize() for a [mesh] File. The driver
 	 * also puts the background's material attributes back after the cut; here
-	 * only the vacuum beyond a box's fitted ends is, which is the one the
+	 * only the vacuum beyond a box's meshed ends is, which is the one the
 	 * solve reads.
 	 *
 	 * @param path        a half-disc .msh reaching R = 0.
@@ -407,9 +398,9 @@ namespace mirror
 			*d->background, semicircle, meq::markingOffset( 1.0, 1.5 ), marker,
 			1 ) > 0, "the subdomain inside Gamma is empty" );
 		int const parentBoundaryMax = d->background->bdr_attributes.Max();
-		// THE VACUUM BEYOND A BOX'S FITTED ENDS, kept through the cut as the
+		// THE VACUUM BEYOND A BOX'S MESHED ENDS, kept through the cut as the
 		// driver keeps every material attribute: what the solver excludes the
-		// box's source from (PlasmaMesh::fittedEnds).
+		// box's source from (PlasmaMesh::meshedEnds).
 		std::vector<char> beyond( static_cast<std::size_t>( d->background->GetNE() ), 0 );
 		for ( int e = 0; e < d->background->GetNE(); ++e )
 			beyond[ static_cast<std::size_t>( e ) ]
