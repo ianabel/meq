@@ -1017,9 +1017,8 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
     fine, once we have some actual runs we can tighten it"); the rotating
-    mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 on its plane ends
-    (M-691), geq's shape cases 0.052 to 0.082 on the retired fitted ends
-    (M-490).
+    mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 (M-691); geq's
+    shape cases are not measured on the plane ends.
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.
