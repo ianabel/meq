@@ -425,7 +425,7 @@ Raised 2026-12-08, on feature/mirror-band-whole-plasma (MB-0); open.
 
   RunSession's theDeliveredContentsConvergeToTheContentsAskedFor is red on
   it. The shipped mirror's outer label line misses the content asked for
-  by 1.28e-4 at k = 3, PlasmaSize 0.1, and by 3.20e-4 at 0.05: it grows as
+  by 1.2776e-4 at k = 3, PlasmaSize 0.1, and by 3.2888e-4 at 0.05: it grows as
   h halves, where at k = 2 it falls, 8.17e-4 to 3.95e-4. Its fit error is
   below that already at 9 knots (1.16e-4, 1.28e-4 and 1.33e-4 at 9, 17
   and 33 knots, k = 3, PlasmaSize 0.1), while the inner label falls with
