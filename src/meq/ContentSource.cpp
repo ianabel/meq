@@ -571,6 +571,14 @@ namespace meq
 			if ( s != electronIndex )
 				ionIndices.push_back( s );
 		rhs.assign( size(), 0.0 );
+		// The inner label's not-a-knot tie (innerSlopeTie()): s_0 less its
+		// value from v_0, v_1, s_1, v_2, s_2.
+		std::vector<double> const &x = basisValue.knots();
+		if ( x.size() >= 3 )
+		{
+			double const h0 = x[ 1 ] - x[ 0 ], h1 = x[ 2 ] - x[ 1 ], r = h0/h1;
+			tieWeights = { 3.0/h0, 1.0, -3.0/h0 + 3.0*r/h1, 2.0*r + 2.0, -3.0*r/h1, r };
+		}
 
 		// Q_mn = int_0^1 q f_m f_n dPsi, of degree 10 on each of the fit's
 		// intervals: ten Gauss points are exact. Banded, and inverted once
@@ -747,6 +755,9 @@ namespace meq
 				}
 		}
 		rhs = std::move( out );
+		for ( std::size_t i = 0; i < rhs.size(); ++i )
+			if ( tiedRow( i ) )
+				rhs[ i ] = 0.0;
 		if ( probeLRows() ) // PROBE
 		{
 			probeL = probeHermite( angularMomentum );
@@ -987,8 +998,54 @@ namespace meq
 				}
 			}
 		}
+		out.moments = out.residual;
 		for ( std::size_t i = 0; i < ( probe ? omegaRow : total ); ++i ) // PROBE: omega's rows carry L_h
 			out.residual[ i ] -= rhs[ i ];
+
+		// The tie rows replace l_1's moment in every block (innerSlopeTie()).
+		if ( tieWeights.empty() )
+			return;
+		for ( std::size_t b = 0; b < blocks(); ++b )
+		{
+			std::size_t const row = b*k + 1;
+			double tie = 0.0;
+			for ( std::size_t e = 0; e < tieWeights.size(); ++e )
+				tie += tieWeights[ e ]*unknowns[ b*k + e ];
+			out.residual[ row ] = tie;
+			if ( !derivatives )
+				continue;
+			std::fill_n( out.dUnknowns.begin() + static_cast<std::ptrdiff_t>( row*total ), total, 0.0 );
+			for ( std::size_t e = 0; e < tieWeights.size(); ++e )
+				out.dUnknowns[ row*total + b*k + e ] = tieWeights[ e ];
+			std::fill_n( out.dMoments.begin() + static_cast<std::ptrdiff_t>( row*width ), width, 0.0 );
+		}
+	}
+
+	void ContentSystem::tie( std::vector<double> &unknowns ) const
+	{
+		if ( unknowns.size() != size() )
+			throw std::invalid_argument( "meq::ContentSystem::tie: size() unknowns" );
+		if ( tieWeights.empty() )
+			return;
+		std::size_t const k = blockSize();
+		for ( std::size_t b = 0; b < blocks(); ++b )
+		{
+			double rest = 0.0;
+			for ( std::size_t e = 0; e < tieWeights.size(); ++e )
+				if ( e != 1 )
+					rest += tieWeights[ e ]*unknowns[ b*k + e ];
+			unknowns[ b*k + 1 ] = -rest;
+		}
+	}
+
+	double ContentSystem::tieScale( std::size_t block, std::vector<double> const &unknowns ) const
+	{
+		std::size_t const k = blockSize();
+		double largest = 0.0;
+		for ( std::size_t i = 0; i < k; i += 2 )
+			largest = std::max( largest, std::abs( unknowns[ block*k + i ] ) );
+		std::vector<double> const &x = basisValue.knots();
+		return largest > 0.0 ? largest/( x[ 1 ] - x[ 0 ] ) : 1.0;
 	}
 
 	// ------------------------------------------------------------------

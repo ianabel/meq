@@ -32012,3 +32012,134 @@ one (1.5e10 against 4.2e11 flops).
 What this does not cover: which of the taper, `psi~`'s face kinks or sigma
 limits gf1-jump once the taper is smooth; a smoother taper or elements in psi
 (the user's decision); `k` other than 3; the circle at sigma above 33.
+
+### M-693
+
+**THE INNER LABEL'S END SLOPES TIED (NOT-A-KNOT): MaNTA'S FIRST GF1 SOLVE
+REACHES ITS INPUTS ON 8, 16, 24 AND 32 CELLS. THE NULL WAS THE CONTENT ROWS'
+OWN, AT KNOT 0. DELIVERED CONTENTS AND L DO NOT CONVERGE CLEANLY UNDER h OR
+k, AND THE INNER LABEL'S L STAYS NEAR 1.8e-3 OF ITS SCALE WITH OR WITHOUT THE
+TIE, AND AT FIXED KNOTS THE FIRST INTERVAL'S DELIVERED CONTENT STOPS FALLING
+WITH h.** Worktree `wt-points`, branch `fix/band-cap-inner-label` (on c8ee2f5),
+double, OMP 8. Each run is `tools/manta-proxy/proxy.py`'s first Solve
+(`PROXY_WARM=0`): `tests/data/mirror-manta-gf1.toml` and MaNTA's 8-cell
+initial state (`manta-gf1-initial.dat`) at the new cells' nodes. MEQ is at
+`k = 3`, on a 25 x 25 band (`MirrorBandPsiNodes`, `MirrorBandSigmaNodes`),
+unless a row says otherwise.
+
+**The null, before the tie.** The rows `A` and their Schur complement `S = A
+- B J^-1 C` are dumped at every step of the 16-cell stall (86 steps, ending at
+lambda 0.234375). Each column is scaled four ways: (a) every column by its
+block's largest value entry; (b) value and slope columns by their own
+largest; (c) slope columns by the largest value over the knot spacing; (d)
+rows and columns equilibrated. Rows are max-scaled after (a) to (c). The
+least singular vector at the last step (block 0 is N_D, block 1 is omega):
+
+| scaling | sigma_min/sigma_max of S | of A | next of S | least vector of S |
+|---|---|---|---|---|
+| (a) | 5.0e-8 | 8.3e-9 | 1.6e-4 | omega s_0 0.97, N_D s_0 0.23 |
+| (b) | 6.8e-7 | 1.1e-7 | 1.8e-3 | N_D s_0 0.87, omega s_0 0.46 |
+| (c) | 7.7e-7 | 1.3e-7 | 2.5e-3 | omega s_0 0.95, N_D s_0 0.23 |
+| (d) | 4.5e-6 | 6.8e-7 | 1.6e-2 | N_D s_0 0.68, N_D v_0 0.67, omega s_0 0.22 |
+
+At the first step the same direction is already least, at 4.6e-5 to 9.3e-3.
+In every scaling it is knot 0's (the inner label's), 2 to 4 decades below
+the next. `A` alone is as singular as `S`, so the null belongs to the rows
+and does not come in through the field. At the stall the slopes have run
+away: N_D's s_0 is -1.04e20 m^-3 against s_1 = 1.8e19 and v_0 = 3.7e18;
+omega's s_0 is -2.9e8 against s_1 = -1.5e7 and v_0 = 1.0e7.
+
+**The tie** (`ContentSystem::innerSlopeTie()`). In every block, knot 0's
+slope row is the not-a-knot condition at knot 1, exact for a cubic, in
+place of `l_1`'s moment. The value rows stay, so each block's total is held.
+
+| cells | stages (lambda, Newton steps) | first Solve | peak |
+|---|---|---|---|
+| 8 | 1.0 refused, 0.5 in 11, 1.0 in 6 | 68.6 s | 1.5 GB |
+| 16 | 1.0 refused, 0.5 in 9, 1.0 in 6 | 59.2 s | 1.9 GB |
+| 24 | 1.0 refused, 0.5 in 10, 1.0 in 6 | 84.6 s | 2.3 GB |
+| 32 | 1.0 and 0.5 refused, 0.25 in 8, 0.75 in 5, 1.0 in 5 | 167.5 s | 2.9 GB |
+
+Without the tie, 8 and 16 cells stop at lambda 0.109 and 0.234375 (M-604;
+16 cells: 318 s to the refusal). Every refused stage is the continuation's
+own halving. Its trial steps take deuterium's density negative near the
+inner label (psi_N 0 on 16 cells, 0.05 to 0.06 on 8) and are refused as
+steps, so no accepted state has a negative density. Damping in the stages
+that converge:
+
+- 16 cells: stage 0.5 takes two steps at 1/2, then full steps; stage 1.0
+  takes full steps.
+- 8 cells: stage 0.5 is damped to 1/2, 1/2, 1/16, 1/4, 1, 1/2, then full
+  steps; its refused stage 1.0 ends at a crawl (3.9e-3).
+
+Every converged stage ends quadratically. `PythonMantaAdapterGF1`'s two cases
+pass on the default band (113 s at 3.6 GB, 107 s at 4.0 GB).
+
+**Delivered against requested**, on the session's lines. The request is the
+8-cell cubic itself. Each miss is the largest `|delivered - requested|` over
+the lines, relative to the request's largest:
+
+| run | N_D, worst (x) | N_D, x >= 0.1 | L, worst (x) | L, x >= 0.1 |
+|---|---|---|---|---|
+| 8 cells | 6.67e-2 (0) | 3.26e-3 | 2.31e-3 (0.005) | 1.47e-3 |
+| 16 cells | 2.79e-2 (0) | 4.00e-4 | 1.87e-3 (0.002) | 3.17e-4 |
+| 24 cells | 1.34e-3 (0.013) | 4.73e-4 | 1.65e-3 (0) | 5.43e-4 |
+| 32 cells | 8.32e-3 (0) | 1.02e-3 | 1.91e-3 (0) | 1.15e-3 |
+| 16 cells, `k = 2` | 8.40e-3 (0) | 2.57e-3 | 2.73e-3 (0.373) | 2.73e-3 |
+| 16 cells, `k = 4` | 2.24e-2 (0) | 6.66e-4 | 8.55e-4 (0.002) | 4.62e-4 |
+| 16 cells, 49 x 49 band | 2.79e-2 (0) | 3.71e-4 | 1.87e-3 (0.002) | 3.56e-4 |
+| 24 cells, untied | 3.86e-3 (0) | 3.48e-4 | 1.89e-3 (0) | 4.13e-4 |
+
+These are reds against the acceptance ("delivered V'<n_s> and L converging
+under h and k"):
+- Away from the label, the misses fall from 8 to 16 cells and then grow.
+  At 32 cells N_D and L both miss by about 1e-3 at x 0.34 to 0.35.
+- The inner label's N_D falls with h but changes sign from 16 to 32 cells.
+- L at the inner label holds at 1.6e-3 to 1.9e-3 for every cell count, tied
+  or not.
+- Under MEQ's `k` neither quantity falls monotonically.
+
+The 49 x 49 band moves nothing, so the band's resolution is not the floor.
+The 24-cell pair is one change apart: the tie cuts the inner label's N_D
+tenfold at its first line and raises the bulk misses by about 35%, and the
+stages and step counts are identical.
+
+**The tie's cost at fixed knots** (`RunSession`'s
+`mirror/theDeliveredContentsConvergeToTheContentsAskedFor`, red with the
+tie). The case asks for a content that the untied Hermite space holds. The
+largest gap on the lines inside the first knot interval (`0 < psi_N < h_0`),
+against those beyond it, at 17 knots:
+
+| k, PlasmaSize | first interval, tied | beyond, tied | first interval, untied | beyond, untied |
+|---|---|---|---|---|
+| 2, 0.1 | 9.02e-4 | 1.77e-3 | 5.45e-4 | 1.45e-3 |
+| 2, 0.05 | 7.29e-4 | 3.44e-4 | 8.15e-5 | 1.64e-4 |
+| 3, 0.1 | 7.03e-4 | 2.32e-4 | 1.20e-4 | 6.72e-4 |
+| 3, 0.05 | 7.29e-4 | 6.76e-5 | 8.44e-5 | 7.12e-5 |
+
+The untied columns come from an earlier full-suite log on another branch
+(`mergegate3`), not from a one-change control. Beyond the first interval the
+tied gaps fall with `h` and with `k`. Inside it they stay near 7e-4 under `h`
+and fall with the knots: the line at `psi_N` 0.0528 reads 7.0e-3, 7.0e-4 and
+2.3e-5 at 9, 17 and 33 knots (at 33 knots it lies in the second interval).
+The case asserts that the inside lines fall with `h`, so the tie turns it red.
+
+**The response.** `Run::applyResponse()`'s content inputs first moved the
+tied rows by MaNTA's moment direction. That put `G' dp` 1.7e-6 to 4.4e-6 off
+the solves differenced at line 0, against bounds near 5e-7
+(`test_the_response_is_the_solves_differenced`). With the tied rows held, as
+the resolve holds them, the case passes (335 s, 5.1 GB).
+
+What this does not cover:
+- an untied run of `theDeliveredContentsConvergeToTheContentsAskedFor` on
+  this branch;
+- what sets the delivered floor away from the label, and the L floor at it:
+  the field's mesh (`PlasmaSize` fixed), the fit of `W`, and the request's
+  own kinks at the 8-cell faces were not separated;
+- the untied solve at 32 cells, and on the default band below 24 cells;
+- a tie at the outer label, or a Galerkin-projected tie (`C^T r`) in place
+  of a replaced row;
+- the `long` adapter cases beyond GF1's, and `PythonMantaAdapter`'s
+  `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
+  more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
+  at about 1520 s) and was not finished.

@@ -4043,7 +4043,7 @@ namespace meq
 
 			/// The unknowns where the last residual evaluation left them, the
 			/// electrons' moments there (their content, an output), and each
-			/// block's rows relative to its max |b|.
+			/// block's rows relative to its max |b| (a tie row to its tieScale()).
 			struct ContentState
 			{
 				std::vector<double> unknowns;

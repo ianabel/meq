@@ -407,7 +407,38 @@ namespace meq
 			void setMoments( std::vector<std::vector<double>> contents, std::vector<double> angularMomentum,
 			                 std::vector<std::string> const &names = {} );
 			/// The rows' right-hand side, size(): the ions' then omega's.
+			/// A tied row's (innerSlopeTie()) is zero.
 			std::vector<double> const &rightHandSide() const { return rhs; }
+
+			/**
+			 * THE INNER LABEL'S END SLOPES ARE TIED (TODO, M-604; the
+			 * user's pick, 2026-12-10): in every block, ions' and omega's,
+			 * knot 0's slope is not a free unknown. Its row, the moment of
+			 * l_1, is replaced by the not-a-knot condition at knot 1 -- the
+			 * cubic's second derivative continuous there, so the first two
+			 * intervals are one cubic:
+			 *   s_0 = -3( v_0 - v_1 )/h_0 + 3 h_0 ( v_2 - v_1 )/h_1^2
+			 *         - h_0 ( 2 s_1 + s_2 )/h_1 - 2 s_1,
+			 * h_i the psi_N knot intervals; exact for a cubic. Why: the
+			 * moments' weight q vanishes like Psi^2 at the label, so l_1's
+			 * moment barely sees s_0, and the rows' Schur complement is
+			 * singular along it (M-693). Every value row stays, so each
+			 * block's total, Sum_i b_{2i}, is held exactly. With two knots
+			 * there is nothing interior to tie to and no row is tied.
+			 *
+			 * The tie as weights on the block's entries 0 to 5 (v_0, s_0,
+			 * v_1, s_1, v_2, s_2): the row reads Sum_e w_e u_e = 0, w_1 = 1.
+			 * Empty with two knots.
+			 */
+			std::vector<double> const &innerSlopeTie() const { return tieWeights; }
+			/// @a unknowns (size()) put on every tie: each tied slope set
+			/// from its tie's other entries.
+			void tie( std::vector<double> &unknowns ) const;
+			/// Whether row @a row (of size()) is a tie's.
+			bool tiedRow( std::size_t row ) const { return !tieWeights.empty() && row%blockSize() == 1; }
+			/// A tie row's natural scale at @a unknowns: the block's largest
+			/// value entry over h_0, a slope's; 1 where the values are zero.
+			double tieScale( std::size_t block, std::vector<double> const &unknowns ) const;
 
 			/// The ions' N_s( Psi ) and omega( Psi ) from the unknowns.
 			std::shared_ptr<SplineProfile const> prefactor( std::size_t block, std::vector<double> const &unknowns ) const;
@@ -431,6 +462,10 @@ namespace meq
 			{
 				/// The rows less their right-hand side, size().
 				std::vector<double> residual;
+				/// Every basis function's moment the rows read, size(): the
+				/// rows before their right-hand side, a tied row's (l_1's)
+				/// included, which the residual replaces by its tie.
+				std::vector<double> moments;
 				/// The electrons' moments int_band l_j N_e W_e dPsi, blockSize():
 				/// their content, an output.
 				std::vector<double> electronMoments;
@@ -469,6 +504,7 @@ namespace meq
 			std::vector<std::size_t> ionIndices;
 			ContentBasis fitBasisValue;
 			std::vector<double> rhs;
+			std::vector<double> tieWeights;
 			/// The band's 1-D rule: each point's Psi, weight, basis entries and
 			/// values, and a_m = Sum_n ( Q^-1 )_nm f_n there.
 			struct BandPoint

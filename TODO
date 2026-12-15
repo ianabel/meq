@@ -4227,26 +4227,31 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   adapter's continuation takes one stage on it. The same holds for M-661's
   first Solve.
 
-  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
-  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
-  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
-  Jacobian is exact (an FD J.d along each step misses like t) and the
-  residual smooth; the iterate settles where ||r|| has a non-zero floor and
-  the content rows' Schur complement is singular, its least singular vector
-  omega's (and N_D's) Hermite slope at the inner label's knot, while every
-  knot-0 value and weight holds steady. The strip rule's geometry in
-  d mu/dx changes none of this: with and without it (713231f against the
-  content-ladder merge's src changes reverted, 16 cells, 25 x 25 band) the
-  continuation stops at lambda 0.234375 after the same steps, their sizes
-  alike to 3 or 4 digits, and the FD misses alike (M-668 has the warm
-  counts, also unchanged). Holding the knot-0 slopes reaches
-  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
-  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
-  label's end slopes to the interior knots, after a column-scaled SVD
-  confirms the direction, with delivered V'<n_s> and L converging under h
-  and k; the test then asserts lambda = 1, no crawling stage and nothing
-  negative accepted, a refused trial stage halved by the continuation being
-  allowed.
+  THE FIRST SOLVE ON 8 TO 32 CELLS reaches MaNTA's inputs
+  (PythonMantaAdapterGF1, 8 and 16 cells) with the inner label's end slopes
+  tied (ContentSystem::innerSlopeTie(), not-a-knot at knot 1, in place of
+  l_1's moment row in every block, M-693). Without the tie the rows'
+  Schur complement and the rows themselves are singular along knot 0's
+  slopes, and the continuation stops at lambda 0.109 (8 cells) and 0.234
+  (16). Its whole-way stage is still refused on every cell count: its trial
+  steps take deuterium's density negative near the inner label, which the
+  step limit above is owed for.
+
+  OPEN (M-693): the delivered contents and L against the request do not
+  converge cleanly under h or MEQ's k. Away from the label they fall from 8
+  to 16 cells and grow at 32 (1e-3 at x 0.34); L at the inner label stays
+  at 1.6e-3 to 1.9e-3 of its scale on every count, tied or not; the band's
+  resolution is not the floor. The field's mesh, W's fit and the request's
+  kinks at the 8-cell faces are to be separated.
+
+  OPEN, THE TIE'S COST (M-693): at fixed knots the delivered content in the
+  first knot interval is the tied space's projection error, about 7e-4 at
+  17 knots, and does not fall with the field's h (untied it does, to 8e-5).
+  It falls with the knots. RunSession's
+  theDeliveredContentsConvergeToTheContentsAskedFor asserts h-convergence
+  on every inside line and is red with the tie. Whether that case should
+  read the first interval with the knots, as it reads the inner label's
+  line, or the tie should change, waits on the user.
 
 
 ================================================================================

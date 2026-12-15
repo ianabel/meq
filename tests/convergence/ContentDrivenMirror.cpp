@@ -427,6 +427,10 @@ namespace
 		}
 		std::vector<double> const w = entriesOf( *meqtest::geq::omegaFrom( problem() ) );
 		c.heldUnknowns.insert( c.heldUnknowns.end(), w.begin(), w.end() );
+		// In the rows' space: the inner label's slopes on their ties
+		// (ContentSystem::innerSlopeTie()), so the held state is one the
+		// content solve can reproduce.
+		zero->tie( c.heldUnknowns );
 		Setup held;
 		held.system = zero;
 		held.solveContent = false;
@@ -445,9 +449,9 @@ namespace
 		solver.setContentSystem( nullptr );
 		std::size_t const k = zero->blockSize();
 		for ( std::size_t b = 0; b < zero->ions().size(); ++b )
-			c.contents.emplace_back( e.residual.begin() + static_cast<long>( b*k ),
-			                         e.residual.begin() + static_cast<long>( ( b + 1 )*k ) );
-		c.angularMomentum.assign( e.residual.begin() + static_cast<long>( zero->omegaBlock()*k ), e.residual.end() );
+			c.contents.emplace_back( e.moments.begin() + static_cast<long>( b*k ),
+			                         e.moments.begin() + static_cast<long>( ( b + 1 )*k ) );
+		c.angularMomentum.assign( e.moments.begin() + static_cast<long>( zero->omegaBlock()*k ), e.moments.end() );
 		auto answered = systemFor();
 		answered->setMoments( c.contents, c.angularMomentum );
 		c.system = answered;

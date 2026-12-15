@@ -460,7 +460,8 @@ namespace
 	}
 
 	/// Each ion row's relative miss of int l_j W dPsi, by basis entry, at
-	/// N = 1, omega = 0, every species' moments W's.
+	/// N = 1, omega = 0, every species' moments W's; zero for a tied row,
+	/// which is no moment (ContentSystem::innerSlopeTie()).
 	std::vector<double> fitRowMisses( std::size_t intervals, int refinement,
 	                                  std::function<double( double )> const &weight )
 	{
@@ -490,6 +491,8 @@ namespace
 		std::vector<double> miss( k );
 		for ( std::size_t j = 0; j < k; ++j )
 		{
+			if ( system.tiedRow( j ) )
+				continue;
 			double const exact = fine( [ & ]( double psi )
 			{
 				std::vector<std::size_t> index;
@@ -620,6 +623,86 @@ BOOST_AUTO_TEST_CASE( theRowsDerivativesMeetTheirLadders )
 			return o.electronMoments[ row ];
 		}, 1.0, "d( electron moments )/d( moments )" );
 	}
+}
+
+/*
+ * THE INNER LABEL'S END SLOPES ARE TIED (ContentSystem::innerSlopeTie()):
+ * the tie row of each block vanishes on every cubic, on knots of unequal
+ * spacing, and on no Hermite data that is not one cubic over the first two
+ * intervals; its right-hand side is zero; with two knots nothing is tied.
+ */
+BOOST_AUTO_TEST_CASE( theInnerLabelsEndSlopeIsTiedNotAKnot )
+{
+	std::vector<double> const knots{ 0.0, 0.13, 0.4, 0.7, 1.0 };
+	meq::ContentSystem system( meq::ContentBasis( knots ), { electronMass, deuteronMass }, { -1.0, 1.0 } );
+	std::size_t const n = system.blockSize();
+	std::vector<double> const &w = system.innerSlopeTie();
+	BOOST_TEST_REQUIRE( w.size() == 6u );
+	BOOST_TEST( w[ 1 ] == 1.0 );
+	auto tieOf = [ & ]( std::function<double( double )> const &f, std::function<double( double )> const &df )
+	{
+		double tie = 0.0, scale = 0.0;
+		for ( std::size_t e = 0; e < 6; ++e )
+		{
+			double const x = knots[ e/2 ];
+			double const term = w[ e ]*( e%2 == 0 ? f( x ) : df( x ) );
+			tie += term;
+			scale = std::max( scale, std::abs( term ) );
+		}
+		return std::abs( tie )/scale;
+	};
+	BOOST_TEST( tieOf( []( double ) { return 1.0; }, []( double ) { return 0.0; } ) < 1e-14 );
+	BOOST_TEST( tieOf( []( double x ) { return 2.0 - x; }, []( double ) { return -1.0; } ) < 1e-14 );
+	BOOST_TEST( tieOf( []( double x ) { return 0.5 + 3.0*x*x; }, []( double x ) { return 6.0*x; } ) < 1e-14 );
+	BOOST_TEST( tieOf( []( double x ) { return 1.0 + x - 4.0*x*x*x; }, []( double x ) { return 1.0 - 12.0*x*x; } )
+	            < 1e-14 );
+	// A quartic is not one cubic: the tie reads it.
+	BOOST_TEST( tieOf( []( double x ) { return x*x*x*x; }, []( double x ) { return 4.0*x*x*x; } ) > 1e-3 );
+
+	// The rows: the tie's residual and its derivatives, every block.
+	meq::BandProfile content;
+	content.x = knots;
+	for ( double x : knots )
+	{
+		content.value.push_back( 1.0 + x );
+		content.derivative.push_back( 1.0 );
+	}
+	meq::BandProfile const stated = system.basis().momentsOf( content );
+	std::vector<double> b;
+	for ( std::size_t i = 0; i < knots.size(); ++i )
+	{
+		b.push_back( stated.value[ i ] );
+		b.push_back( stated.derivative[ i ] );
+	}
+	system.setMoments( { b }, b );
+	for ( std::size_t i = 0; i < system.size(); ++i )
+		BOOST_TEST( system.tiedRow( i ) == ( i%n == 1 ), "row " << i );
+	for ( std::size_t block = 0; block < system.blocks(); ++block )
+		BOOST_TEST( system.rightHandSide()[ block*n + 1 ] == 0.0 );
+	std::vector<double> u( system.size() ), moments( system.moments(), 0.5 );
+	for ( std::size_t i = 0; i < u.size(); ++i )
+		u[ i ] = 1.0 + 0.3*std::sin( 1.7*double( i ) );
+	meq::ContentSystem::Evaluation e;
+	system.evaluate( moments, u, e );
+	for ( std::size_t block = 0; block < system.blocks(); ++block )
+	{
+		std::size_t const row = block*n + 1;
+		double tie = 0.0;
+		for ( std::size_t i = 0; i < 6; ++i )
+			tie += w[ i ]*u[ block*n + i ];
+		BOOST_TEST( e.residual[ row ] == tie );
+		for ( std::size_t i = 0; i < system.size(); ++i )
+		{
+			bool const inTie = i >= block*n && i < block*n + 6;
+			BOOST_TEST( e.dUnknowns[ row*system.size() + i ] == ( inTie ? w[ i - block*n ] : 0.0 ) );
+		}
+		for ( std::size_t m = 0; m < system.moments(); ++m )
+			BOOST_TEST( e.dMoments[ row*system.moments() + m ] == 0.0 );
+	}
+
+	meq::ContentSystem const two( meq::ContentBasis( { 0.0, 1.0 } ), { electronMass, deuteronMass }, { -1.0, 1.0 } );
+	BOOST_TEST( two.innerSlopeTie().empty() );
+	BOOST_TEST( !two.tiedRow( 1 ) );
 }
 
 /*

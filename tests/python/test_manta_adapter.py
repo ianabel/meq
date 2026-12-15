@@ -835,14 +835,16 @@ def manta_gf1_initial_on(cells):
 @pytest.mark.parametrize("cells", [8, 16])
 def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
     """MaNTA's first Solve on its GF1 from its initial state, on the file's
-    8 cells and on 16 (17 faces, where the continuation stopped at lambda =
-    0.234 for a step below ContinuationMinimumStep): it reaches MaNTA's
-    inputs with no stage refused and none crawling, and resolved again
-    there it does not move. FAILS while route A's content rows leave the
-    inner label's end-knot slopes (omega's and the ions') near-null: the
-    Schur complement's least singular value, that direction, falls from
-    3e-5 to 1e-6 .. 8e-9 of its largest along every stage that crawls
-    (MEASUREMENTS.md M-604)."""
+    8 cells and on 16: it reaches MaNTA's inputs, lambda = 1, and resolved
+    again there it does not move. A stage the bordered Newton refuses (a
+    trial step that would take a density negative, or a crawl) is allowed
+    only as the continuation's own: the next stage half as far from the last
+    stage reached. Every stage it accepts is one with no crawl, and every
+    density it delivers is positive. Route A's content rows hold this with
+    the inner label's end slopes tied (meq::ContentSystem::innerSlopeTie(),
+    MEASUREMENTS.md M-693); without the tie the rows' Schur complement is
+    singular along those slopes and the continuation stops at lambda 0.109
+    (8 cells) and 0.234 (16 cells) (M-604)."""
     points, weights, states = manta_gf1_initial_on(cells)
     mesh = fresh("manta-gf1/mesh")
     assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
@@ -857,10 +859,18 @@ def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
                                          numpy.linspace(0.0, 1.0, cells + 1), mesh_ready=True)
         answer = coupling.solve(states, points, weights)
         print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
-        refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
-        assert not refused, f"stages refused or stopped at a crawl: {refused}"
+        reached = 0.0
+        for at, (target, outcome) in enumerate(coupling.stages):
+            if isinstance(outcome, int):
+                reached = target
+                continue
+            assert at + 1 < len(coupling.stages), f"the continuation ends on a refused stage: {coupling.stages}"
+            assert coupling.stages[at + 1][0] == reached + 0.5 * (target - reached), \
+                f"a refused stage not halved: {coupling.stages}"
         assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
         assert answer.snapshot.longest_crawl == 0
+        for name, delivered in answer.snapshot.delivered_contents.items():
+            assert numpy.all(numpy.asarray(delivered) > 0.0), f"{name}'s delivered content is not positive"
         # Its inputs are MaNTA's own: resolved at them again from the answer,
         # the state moves by the Newton's own tolerance, in at most one step.
         coupling.session.resolve(species=answer.species, angular_momentum=answer.momentum)
