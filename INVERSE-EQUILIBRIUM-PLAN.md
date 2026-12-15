@@ -91,8 +91,9 @@ a slot.
   a periodic one drops the ends' rows (§4).
 - **σ is two Chebyshev domains, split at the midplane σ = 0** (the user's
   decision; `InverseBandOptions::sigmaDomains`, derived 2), patched C¹: each
-  interface is a pair of nodes whose rows are X and X_σ continuous, or on an edge
-  the flux and |X_σ| continuous. CGL's clustering then sits at the midplane, where
+  interface is a pair of nodes whose rows are X and X_σ continuous, on an edge as
+  inside, so the edge's node there sits off the contour by the σ interpolant's
+  error (→ **[M-690](MEASUREMENTS.md#m-690)**). CGL's clustering then sits at the midplane, where
   a rotating mirror's current bends every line, as well as at the throats: GF1's
   current bends its lines within a few centimetres of z = 0, which one domain does
   not resolve (Newton does not converge at 33 nodes or fewer, and 65 leave

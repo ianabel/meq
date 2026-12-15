@@ -25790,9 +25790,11 @@ reaches 17 before its tail is read, then one direction a rung, the larger
 tail's, until each tail is below 5e-9, or the gap has held within a quarter
 from the last rung and a direction's tail is below a tenth of it. On GF1 at
 `alpha = 102/1024` the first rung's Newton does not converge from the rays
-(its first step 0.42 of the extent: nine nodes a half hold no discrete
-solution near the start), and the ladder refines that rung and solves at 17 x
-2 x 33 (`gf1sBandSolvesWhereItsFirstRungCannot`).
+on one sigma domain from five nodes, nor at 9, 17 or 33 (one domain does not
+follow the midplane current's bend, M-580); the ladder refines both
+directions after each and solves at 65 x 65
+(`gf1sBandSolvesWhereItsFirstRungCannot`). On two domains every first rung
+from three nodes solves (M-690).
 
 ### M-582
 
@@ -31795,10 +31797,10 @@ fall to 1e-14 by 128 and `dL/dpsi` converges at every line (table). This is
 INVERSE-EQUILIBRIUM-PLAN.md section 5's "a vertex where the lines meet the
 ends", which waits on the user.
 
-**(B) The edge's interface node.** `NodeKind::EdgeInterfaceRight` puts the
-edge's node at `sigma = 0` on the contour with `| X_sigma |` continuous, so the
-two domains' edge polynomials may meet at an angle; every other row of the
-interface is C^1. The angle measured from the dump is 1.88e-6 rad on line 0
+**(B) The edge's interface node.** Held on the contour with only `| X_sigma |`
+continuous (713231f's `NodeKind::EdgeInterfaceRight`), the edge's node at
+`sigma = 0` lets the two domains' edge polynomials meet at an angle; every
+other row of the interface is C^1. The angle measured from the dump is 1.88e-6 rad on line 0
 and 1.00e-6 on line 4 at sigma 33, the same at psi 65 and 129 and in every
 variant, and 1.9e-7 and 1.2e-7 at sigma 65: it is the sigma interpolant's
 endpoint-slope error of the contour, not a kink of `psi_h`. Away from the
@@ -31811,7 +31813,15 @@ gauge knots. Reading `dV'/dpsi` from the dump under the family's rule
 -2.2e-3 (line 0) and -2.5e-2 (line 4) of its own value of the 65-to-129
 change with the vertex dropped. Making the node C^1 (`X_sigma` continuous,
 off the contour) takes their share to -1.3e-5 and 3.6e-5 and `R_mid'` at the
-edges converges (table).
+edges converges (table). The band builds it so: the edge's interface node is
+`InterfaceRight` like every other. Off the contour it sits 1.9e-9 m from it on
+the shipped mirror at 17 x 2 x 17 (every node's worst 3.9e-7 m, interior) and
+1.4e-5 m on GF1 at 17 x 2 x 33 (every node's 9.7e-4 m), the
+`MirrorInverseBand` report's; the shipped mirror's ladder moves in its fourth
+digit at most. C^1 there also solves every first rung GF1 was posed to fail on
+two domains (from three nodes, at `alpha` from 0 to 0.3), so
+`gf1sBandSolvesWhereItsFirstRungCannot` poses it on one domain from five,
+which fails at 5, 9, 17 and 33 and solves at 65.
 
 **(C) What is left** with both removed: the edges' `dV'/dpsi` falls 7x and
 4x a psi doubling (6.4e-3 to 8.8e-4 on line 0), still above 1e-4 at 129, and
@@ -31830,5 +31840,4 @@ takes one more step (3.2e-15 of the extent) and line 0's `dV'/dpsi` moves
 What these runs do not cover: one case, one mesh, `k = 3`, one target; no
 reference answer, so the changes are the ladder's, not errors against a
 closed form; psi 257 was not run (the dense LU at 257 x 66 nodes reached 13
-GB); sigma above 65; whether C^1 at the edge's interface costs the gap or
-the band's tests; a fix for (A), which is the user's.
+GB); sigma above 65; a fix for (A), which is the user's.
