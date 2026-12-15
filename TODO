@@ -4233,7 +4233,12 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   residual smooth; the iterate settles where ||r|| has a non-zero floor and
   the content rows' Schur complement is singular, its least singular vector
   omega's (and N_D's) Hermite slope at the inner label's knot, while every
-  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
+  knot-0 value and weight holds steady. The strip rule's geometry in
+  d mu/dx changes none of this: with and without it (713231f against the
+  content-ladder merge's src changes reverted, 16 cells, 25 x 25 band) the
+  continuation stops at lambda 0.234375 after the same steps, their sizes
+  alike to 3 or 4 digits, and the FD misses alike (M-668 has the warm
+  counts, also unchanged). Holding the knot-0 slopes reaches
   lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
   the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
   label's end slopes to the interior knots, after a column-scaled SVD
