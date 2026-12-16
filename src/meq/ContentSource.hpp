@@ -457,6 +457,15 @@ namespace meq
 			void requirePositiveDensities( std::vector<double> const &unknowns,
 			                               std::vector<std::string> const &names = {} ) const;
 
+			/**
+			 * PROBE (MEQ_PROBE_WFIT, M-693's floors): the fits W_t and V_t of
+			 * every species at @a psiNormalised, the moments' own coordinate,
+			 * from @a momentValues (moments() long), into @a w and @a v
+			 * (speciesCount() each): what evaluate() reads at a band point. // PROBE
+			 */
+			void fittedWeights( std::vector<double> const &momentValues, double psiNormalised,
+			                    std::vector<double> &w, std::vector<double> &v ) const;
+
 			/// The rows at @a moments (moments() long) and @a unknowns (size()).
 			struct Evaluation
 			{
@@ -515,6 +524,8 @@ namespace meq
 				std::vector<double> fit;
 			};
 			std::vector<BandPoint> points;
+			/// ( Q^-1 )_nm at n*count + m, for fittedWeights(). // PROBE
+			std::vector<double> fitInverse;
 			// PROBE (MEQ_PROBE_L_ROWS): L_h's coefficients, the scale S, the
 			// last evaluation's lambda at each band point.
 			std::vector<double> probeL;

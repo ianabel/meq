@@ -2074,6 +2074,36 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 	} );
 	for ( std::size_t s = 0; s < species; ++s )
 		snapshot.deliveredContents[ named[ s ].name ] = std::move( contents[ s ] );
+	if ( char const *probePath = std::getenv( "MEQ_PROBE_WFIT" ); probePath && content ) // PROBE
+	{
+		// PROBE (M-693's floors): each line's x, its Psi in the moments'
+		// coordinate, every species' delivered content and its fits W_t and
+		// V_t there, at the solved state. Rewritten at every delivery: the
+		// last is the answer's.
+		meq::ContentSystem const &system = *solver->contentSystem();
+		std::vector<double> const momentValues = solver->assembleContentMoments( solver->state(), false );
+		double const probeAxis = content->normalisation(), probeBoundary = content->boundaryNormalisation();
+		if ( FILE *out = std::fopen( probePath, "w" ) )
+		{
+			std::fprintf( out, "# fit refinement %zu fit knots; masses", system.fitBasis().knots().size() );
+			for ( std::size_t s = 0; s < species; ++s )
+				std::fprintf( out, " %s %.17g", named[ s ].name.c_str(), speciesData[ s ].mass );
+			std::fprintf( out, "\n# x Psi then per species: delivered W_fit V_fit\n" );
+			std::vector<double> w, v;
+			for ( std::size_t l = 0; l < count; ++l )
+			{
+				meq::MirrorFieldLine const &line = family.lines[ l ];
+				double const psiNormalised = ( line.psi - probeBoundary )/( probeAxis - probeBoundary );
+				system.fittedWeights( momentValues, psiNormalised, w, v );
+				std::fprintf( out, "%.17g %.17g", line.normalisedFlux, psiNormalised );
+				for ( std::size_t s = 0; s < species; ++s )
+					std::fprintf( out, " %.17g %.17g %.17g", snapshot.deliveredContents[ named[ s ].name ][ l ], w[ s ],
+					              v[ s ] );
+				std::fprintf( out, "\n" );
+			}
+			std::fclose( out );
+		}
+	}
 	snapshot.deliveredAngularMomentum = std::move( momentum );
 	if ( content == nullptr )
 		return;
@@ -3010,8 +3040,12 @@ void meq::Run::Impl::buildSources()
 			auto source = std::make_shared<meq::ContentSource>( content, psiAxisGuess, rotating->unnormalised().mu0(),
 			                                                    rotating->unnormalised().closure() );
 			std::vector<double> const knots = contentsInForce.begin()->second.x;
+			// PROBE: MEQ_PROBE_FIT_REFINEMENT, the fit's parts a knot interval (M-693's floors).
+			int const fitRefinement = std::getenv( "MEQ_PROBE_FIT_REFINEMENT" ) // PROBE
+			                          ? std::atoi( std::getenv( "MEQ_PROBE_FIT_REFINEMENT" ) )
+			                          : meq::contentFitRefinementDefault;
 			auto system = std::make_shared<meq::ContentSystem>(
-				meq::ContentBasis( knots ), masses, charges );
+				meq::ContentBasis( knots ), masses, charges, fitRefinement );
 			auto momentsOf = []( meq::BandProfile const &b, std::string const &what )
 			{
 				b.check( "meq::Run: a content's moments" );

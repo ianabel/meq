@@ -608,6 +608,7 @@ namespace meq
 		for ( std::size_t m = 0; m < count; ++m )
 			qInverse[ m*count + m ] = 1.0;
 		denseSolveColumns( std::move( q ), count, qInverse );
+		fitInverse = qInverse; // PROBE
 
 		// THE BAND'S RULE, on each of the fit's intervals, which nest in the
 		// basis's: l_j omega N_t f_n is of degree 12 there, so seven Gauss
@@ -634,6 +635,29 @@ namespace meq
 				points.push_back( std::move( point ) );
 			}
 		}
+	}
+
+	void ContentSystem::fittedWeights( std::vector<double> const &momentValues, double psiNormalised,
+	                                   std::vector<double> &w, std::vector<double> &v ) const // PROBE
+	{
+		std::size_t const count = momentCount(), species = speciesCount();
+		if ( momentValues.size() != moments() )
+			throw std::invalid_argument( "meq::ContentSystem::fittedWeights: moments() moments" );
+		std::vector<std::size_t> index;
+		std::vector<double> value, slope;
+		fitBasisValue.basisAt( psiNormalised, index, value, slope );
+		w.assign( species, 0.0 );
+		v.assign( species, 0.0 );
+		for ( std::size_t a = 0; a < index.size(); ++a )
+			for ( std::size_t m = 0; m < count; ++m )
+			{
+				double const am = fitInverse[ index[ a ]*count + m ]*value[ a ];
+				for ( std::size_t t = 0; t < species; ++t )
+				{
+					w[ t ] += am*momentValues[ ( 2*t )*count + m ];
+					v[ t ] += am*momentValues[ ( 2*t + 1 )*count + m ];
+				}
+			}
 	}
 
 	void ContentSystem::momentWeightsAt( double psiNormalised, double *value, double *slope ) const
