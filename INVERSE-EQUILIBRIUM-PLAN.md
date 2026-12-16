@@ -147,6 +147,85 @@ a slot.
   every thread count (→ **[M-667](MEASUREMENTS.md#m-667)**,
   **[M-668](MEASUREMENTS.md#m-668)**).
 
+### Elements in ψ: the prototype (the user, 2026-12-16)
+The user's choice: hp elements in ψ inside the band, σ kept Chebyshev, built
+beside the Chebyshev ψ axis and selectable (`InverseBandOptions::psiBasis`,
+`[output] MirrorBandPsiBasis`), Chebyshev the default until the measurements
+below decide. The reason is M-692: Chebyshev in ψ converges spectrally on
+smooth data and does not converge on kinked data (the edge lines' dV′/dψ on the
+circle with ψ̃-like face kinks, and gf1-jump's density taper), and its dense LU
+grows as (N_ψ N_σ)³.
+- **The elements.** The ψ axis is a `BandAxis` of E domains, each p + 1 CGL
+  nodes (`psiNodes` is then the nodes per element, as `sigmaNodes` is per σ
+  domain). p is the ladder's, from `startNodes`; it is tested off the default.
+  An interface is a pair of lines at one ψ, each its own element's, so the ψ
+  derivative matrix is block-diagonal.
+- **Element edges on the data's kinks.** The problem names them
+  (`InverseBandProblem::psiKinks`, a ψ and the size of the kink): the labels,
+  where F jumps, and the knots of the band tables. A label lies on the band's
+  edge on a mirror (the band is the whole plasma), so it is an edge already. A
+  table knot is an element edge where the table's second derivative jumps by
+  more than `kinkThreshold` of its largest slope over the band; derived: the
+  accuracy target. A Hermite table's knots are each a jump in F′, so X_ψψψ
+  jumps there. gf1-jump's 1025-knot tables give 25 such knots at each end, in
+  the taper (relative jumps 1e-3 to 0.13; the rest are below 1e-4); the
+  shipped mirrors' tables give none (below 1e-5), so their band starts as one
+  element; a MaNTA session's face-knot table gives every face.
+- **The interface rows.** X is C¹ in ψ across a kink of F: ψ is C¹ in (R, Z)
+  and the jump is in ψ_nn alone, so the lines' curvature, and with it the
+  tangential slip of X_ψ, are continuous; X_ψψ is what jumps. So, as at σ's
+  interface: the right line's nodes are the left line's (X continuous), and
+  the left line's interior nodes carry X_ψ continuous, each side by its own
+  element. The left line keeps its own rows where it has them: on an end, the
+  end's two conditions; on σ's interface, σ's two rows. There X_ψ's
+  continuity is not imposed, as X_σ's is not at the edges' σ interface.
+- **The Jacobian is stored by line windows.** Each row holds the columns of
+  the lines its node couples to: its element's, and on an interface's left
+  line both elements'. One ψ domain is the dense matrix, entry for entry, so
+  Chebyshev's path and its LU are unchanged.
+- **The LU: static condensation over the elements, threaded.** Each element's
+  interior lines (all but its interface lines) are eliminated by a dense LU
+  with partial pivoting; the interface lines' Schur complement is
+  block-tridiagonal, one interface line (2 N_σ unknowns) a block once the
+  right line is substituted by the left, and is factored by a block LU, each
+  diagonal block pivoted. The solve, the transposed solve (the adjoint) and
+  the kept factors serve the Newton, Newton–Krylov and the tangents as the
+  dense LU does (`BandDenseSolver`).
+  **Parallel width:** the unit is one element's condensation: a dense LU of
+  m = 2 N_σ (p − 1) unknowns, its coupling solves (4 N_σ right-hand sides) and
+  its Schur products, (2/3) m³ + 8 N_σ m² + 32 N_σ² m flops and
+  m² + 12 N_σ m doubles. There are E units, independent, each on one thread
+  with sequential BLAS, summed in element order: the same bits at every thread
+  count. What stays serial is the interface chain, E − 1 blocks of 2 N_σ at
+  about 5 (2 N_σ)³ flops each. At N_σ = 66 (33 a σ domain) and p = 8:
+  m = 924, 1.1e9 flops and 13 MB a unit; E = 51 (gf1-jump's taper) is 5.6e10
+  flops over 51 units and 5e8 serial, the line-window Jacobian 0.7 GB; the
+  dense LU at 65 × 66 nodes is 4.2e11 flops on 0.6 GB, at 129 × 66 3.3e12 on
+  2.3 GB. Per unit the cost is fixed by p and N_σ, so the work is linear in E.
+- **The ladder in ψ: two directions, h and p.** With the delivered stop
+  (`InverseBandOptions::delivered`), ψ is two directions beside σ: **p**, every
+  element's nodes n → 2n − 1 (nested), and **h**, each edge element halved,
+  a geometric grading toward the band's edges (`psiEdgeSplits`, the ratio
+  `psiEdgeRatio`, derived 1/2, capped at `maxEdgeSplits`, derived log₂ of
+  `maxNodes − 1`). Each rung's delivered change is charged to the direction
+  that rung refined, and the unresolved direction with the larger change is
+  refined next, as the two directions are today. The tails' stop (no
+  delivered) refines p alone, on the largest element's tail.
+- **Not in the prototype:** a session freezing an element axis (the frozen
+  counts are Chebyshev's; a session refuses elements by name); single
+  precision (deferred by the user); p per element.
+
+**The measurements that decide** (MEASUREMENTS, before any default changes):
+on gf1-jump a14 (MB-1's `k3-h0.1-a14`, `--mesh-ready`), both shipped mirrors
+(`examples/mirror-rotating.toml`, `examples/mirror-three-species.toml`) and
+the circle study (`printEdgeDerivativeConvergence`, the exact, kinked-flux
+and table arms), Chebyshev in ψ against elements: the delivered groups' error
+(against the closed form on the circle, against the finest rung elsewhere)
+against seconds and peak memory, at `[accuracy] Target` 1e-3 and 1e-4. And
+whether the delivered stop closes, below its cap, at the data's own error: the
+rung where the change stops falling as the band refines, ψ̃'s gap to its
+contours (the ladder's `gap`) beside it.
+
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
   in R and Z, and F's R-slope exact (`fInsidePlasmaSlopes`). No outer
@@ -301,8 +380,8 @@ have settled the method.
 - **Where the edge lines' dV′/dψ stops converging** (M-692): with the plane
   ends and the C¹ edge-interface node, the remaining refinement change on
   gf1's edge lines follows the density tables' taper knees, not the band.
-  Whether ψ goes to elements or the tables to a smoother taper waits on the
-  user.
+  Elements in ψ are being prototyped against it (*Elements in ψ: the
+  prototype*, §2).
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior
   (M-580). The data's own kinks are the open floor (M-692).
 - **Where the band meets the cut rule.** In the band the inverse solve is
