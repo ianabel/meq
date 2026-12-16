@@ -265,20 +265,21 @@ namespace
 			word( "--plasma-size" ); number( g.plasmaSize );
 			// THE BOX AS GEOMETRY: its edges become element faces, which is
 			// what keeps a mirror's axial cutoff from capping the order.
-			// Beside a box support the ends are instead fitted to the
-			// conductors' field, below, and the rectangle is the size field's
-			// alone.
-			if ( g.alignPlasma && !meq::boxEndsFitted( config ) )
+			// Beside a box support the ends are instead the planes, meshed
+			// from the axis to the arc, below, and the rectangle is the size
+			// field's alone.
+			if ( g.alignPlasma && !meq::boxEndsMeshed( config ) )
 				word( "--align-plasma" );
 		}
 		/*
-		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD (EDGE-NEWTON-PLAN.md section
-		 * 1.9, assumption 2): each end a polygon on the field-perpendicular
-		 * line through the throat, from the axis to the arc, every vertex as
-		 * computed (meq::throatPolygonsOf()), so the mesh is stamped with the
-		 * geometry and remade when a coil or the throat moves.
+		 * A MIRROR BOX'S ENDS, MESHED (EDGE-NEWTON-PLAN.md section 1.9,
+		 * assumption 2): each end the plane |z| = AxialEdge as a polygon from
+		 * the axis through PlasmaRMax to the arc (meq::throatPolygonsOf()), so
+		 * that no element straddles an end anywhere, the vacuum beyond tagged
+		 * for the solver, and the mesh is stamped with the geometry and remade
+		 * when the throat or the box moves.
 		 */
-		if ( meq::boxEndsFitted( config ) )
+		if ( meq::boxEndsMeshed( config ) )
 			for ( meq::ThroatPolygon const &polygon : meq::throatPolygonsOf( config ) )
 			{
 				word( "--throat-polygon" );

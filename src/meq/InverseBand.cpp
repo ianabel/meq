@@ -61,8 +61,14 @@ namespace meq
 			Edge,
 			End,
 			InterfaceLeft,       ///< X continuous across the interface
-			InterfaceRight,      ///< X_sigma continuous across it
-			EdgeInterfaceRight   ///< on an edge: its flux, and | X_sigma | continuous
+			/// X_sigma continuous across it, on an edge as inside: the edge's
+			/// two polynomials meet C^1, so its node there is off the contour
+			/// by the sigma interpolant's own error. Held on the contour with
+			/// only | X_sigma | continuous, they would meet at that error's
+			/// angle (1.9e-6 rad at 33 nodes a domain), a corner the psi
+			/// polynomial cannot hold: the edge's X_psipsi there grows with
+			/// the psi count (MEASUREMENTS.md M-690).
+			InterfaceRight
 		};
 
 		NodeKind kindOf( std::size_t i, std::size_t j, std::size_t np, std::size_t ns, bool periodic,
@@ -76,7 +82,7 @@ namespace meq
 				if ( j == left )
 					return NodeKind::InterfaceLeft;
 				if ( j == left + 1 )
-					return edge ? NodeKind::EdgeInterfaceRight : NodeKind::InterfaceRight;
+					return NodeKind::InterfaceRight;
 			}
 			if ( edge )
 				return NodeKind::Edge;
@@ -254,7 +260,7 @@ namespace meq
 						slot[ i*ns + j ] = interior.size();
 						interior.push_back( i*ns + j );
 					}
-					else if ( kind == NodeKind::Edge || kind == NodeKind::End || kind == NodeKind::EdgeInterfaceRight )
+					else if ( kind == NodeKind::Edge || kind == NodeKind::End )
 					{
 						slot[ i*ns + j ] = onFlux.size();
 						onFlux.push_back( i*ns + j );
@@ -462,25 +468,6 @@ namespace meq
 								addLocal( *jacobian, node, i, j, T( -1 ), cr, psiAxis, sigmaAxis );
 								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), cz, psiAxis, sigmaAxis );
 								addLocal( *jacobian, n + node, i, j, T( -1 ), cz, psiAxis, sigmaAxis );
-							}
-							break;
-						}
-						case NodeKind::EdgeInterfaceRight:
-						{
-							// On the edge's contour, and the arc length's speed continuous.
-							residual[ node ] = T( psi[ fluxIndex ] - level );
-							residual[ n + node ] = q[ node - 1 ] - q[ node ];
-							if ( jacobian )
-							{
-								entry( node, node ) = T( psiR[ fluxIndex ] );
-								entry( node, n + node ) = T( psiZ[ fluxIndex ] );
-								Local<T> left, right;
-								left.rs = T( 2 )*rs[ node - 1 ];
-								left.zs = T( 2 )*zs[ node - 1 ];
-								right.rs = T( 2 )*rs[ node ];
-								right.zs = T( 2 )*zs[ node ];
-								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), left, psiAxis, sigmaAxis );
-								addLocal( *jacobian, n + node, i, j, T( -1 ), right, psiAxis, sigmaAxis );
 							}
 							break;
 						}
@@ -1434,7 +1421,6 @@ namespace meq
 					switch ( kindOf( i, j, np, ns, solution.sigmaAxis.periodic, solution.sigmaAxis.interfaces ) )
 					{
 						case NodeKind::Edge:
-						case NodeKind::EdgeInterfaceRight:
 							fluxNodes.push_back( node );
 							fluxRows.push_back( node );
 							break;

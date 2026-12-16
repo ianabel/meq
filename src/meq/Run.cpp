@@ -1613,11 +1613,9 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::MirrorGeometry const> writtenMirror;
 	meq::Run::InverseBandResult inverseBand( meq::Run::InverseBandRequest const &request );
 	meq::BandFlux bandFlux();
-	meq::InverseBandProblem bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
-	                                     meq::BandWarmStartOptions &rays );
-	meq::InverseBandProblem bandProblemOf( double alpha, bool smoothEnds, meq::BandEnds &ends,
-	                                       meq::BandWarmStartOptions &rays, double psiInner, double psiBoundary,
-	                                       meq::BandFlux flux );
+	meq::InverseBandProblem bandProblem( double alpha, meq::BandEnds &ends, meq::BandWarmStartOptions &rays );
+	meq::InverseBandProblem bandProblemOf( double alpha, meq::BandEnds &ends, meq::BandWarmStartOptions &rays,
+	                                       double psiInner, double psiBoundary, meq::BandFlux flux );
 	/// B at points as the family reads it: @a poloidal sampled by the
 	/// write phase's rule (the Taylor step past Gamma_h where there is one),
 	/// the conductors' B added where @a withConductors.
@@ -3737,11 +3735,11 @@ void meq::Run::Impl::buildSources()
 			normalised->setPlasmaSupportShape(
 				supportShapeOf( config->getSource().supportShape ),
 				config->getSource().axialEdge );
-			// A BOX WHOSE ENDS THE GENERATOR FITTED TO THE FIELD is bounded
-			// axially by element, the elements beyond its ends excluded on
-			// the solver below, and not by the plane |z| = AxialEdge
+			// A BOX WHOSE ENDS THE GENERATOR MESHED is bounded axially by
+			// element, the elements beyond its ends excluded on the solver
+			// below, and not by the pointwise test |z| <= AxialEdge
 			// (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
-			if ( meq::boxEndsFitted( *config ) )
+			if ( meq::boxEndsMeshed( *config ) )
 				normalised->setAxialBoundByElement( true );
 			// THE SMOOTH EXTENSION'S RANGE, which the factory set on the
 			// plasma source: onto the handle too, for the reason the shape is
@@ -6320,13 +6318,13 @@ int meq::Run::Impl::setUp()
 		}
 
 		/*
-		 * A MIRROR BOX'S ENDS, FITTED TO THE FIELD: the generator tagged the
+		 * A MIRROR BOX'S ENDS, MESHED: the generator tagged the
 		 * vacuum beyond them meq::beyondThroatAttribute, and the source's
 		 * axial bound is those elements (setAxialBoundByElement() above). A
 		 * mesh without the tag is not the one [mesh.generate] describes, and
 		 * the box would have no axial end: refused.
 		 */
-		if ( meq::boxEndsFitted( *config ) )
+		if ( meq::boxEndsMeshed( *config ) )
 		{
 			mfem::Array< int > beyond;
 			beyond.Append( meq::beyondThroatAttribute );
@@ -6341,7 +6339,7 @@ int meq::Run::Impl::setUp()
 					"     Nothing has been written.\n", meq::beyondThroatAttribute );
 				throw RunExit{ ConfigurationError };
 			}
-			std::printf( "MEQ: the box's ends are the mesh's, fitted to the field: %d of %d elements "
+			std::printf( "MEQ: the box's ends are the mesh's, the planes |z| = AxialEdge: %d of %d elements "
 			             "lie beyond them\n", fresh->excludedElementCount(), mesh.GetNE() );
 		}
 
@@ -11106,7 +11104,7 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 	meq::BandWarmStartOptions rays;
 	rays.radiusHigh = 1.0;   // unused: the Newton starts from the base's answer
 	meq::InverseBandProblem const problem =
-		m.bandProblemOf( base.bandEdge, false, ends, rays, state.psiInner, state.psiBoundary,
+		m.bandProblemOf( base.bandEdge, ends, rays, state.psiInner, state.psiBoundary,
 		                 meq::inverseBandFlux( *continuous.potential, solver.conductorField() ) );
 	meq::InverseBandOptions requested;
 	requested.psiNodes = base.solution.psiAxis.size();
@@ -11703,18 +11701,18 @@ meq::BandFlux meq::Run::Impl::bandFlux()
 /*
  * THE BAND'S PROBLEM on psi_N in [ alpha, 1 - alpha ] of the solved labels:
  * its flux bandFlux()'s, F the solve's own scaledFInsidePlasma() with its
- * exact slopes, its ends the box's (the polygons where they are fitted to
- * the field, the planes |z| = AxialEdge otherwise), and the rays' bracket.
+ * exact slopes, its ends the box's planes |z| = AxialEdge (meshed or not,
+ * the ends are those planes: meq::throatPlane()), and the rays' bracket.
  */
-meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, bool smoothEnds, meq::BandEnds &ends,
+meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, meq::BandEnds &ends,
                                                      meq::BandWarmStartOptions &rays )
 {
-	return bandProblemOf( alpha, smoothEnds, ends, rays, solver->psiAxis(), solver->psiBoundary(), bandFlux() );
+	return bandProblemOf( alpha, ends, rays, solver->psiAxis(), solver->psiBoundary(), bandFlux() );
 }
 
 /// bandProblem() at labels and a boundary flux given: another state's, for
 /// mirrorFamilyOfState().
-meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smoothEnds, meq::BandEnds &ends,
+meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEnds &ends,
                                                        meq::BandWarmStartOptions &rays, double psiInner,
                                                        double psiBoundary, meq::BandFlux flux )
 {
@@ -11764,26 +11762,13 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, bool smooth
 		};
 	}
 	double const axialEdge = config->getSource().axialEdge;
-	if ( meq::boxEndsFitted( *config ) )
-	{
-		std::vector<meq::ThroatPolygon> const polygons = meq::throatPolygonsOf( *config );
-		ends.lowerRadius = polygons[ 0 ].radius;
-		ends.lowerZ = polygons[ 0 ].z;
-		ends.upperRadius = polygons[ 1 ].radius;
-		ends.upperZ = polygons[ 1 ].z;
-	}
-	else
-	{
-		ends.lowerRadius = { 0.0 };
-		ends.lowerZ = { -axialEdge };
-		ends.upperRadius = { 0.0 };
-		ends.upperZ = { axialEdge };
-	}
-	ends.smooth = smoothEnds;
-	problem.lowerEnd = smoothEnds ? meq::splineEnd( ends.lowerRadius, ends.lowerZ )
-	                              : meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
-	problem.upperEnd = smoothEnds ? meq::splineEnd( ends.upperRadius, ends.upperZ )
-	                              : meq::polygonEnd( ends.upperRadius, ends.upperZ );
+	ends.lowerRadius = { 0.0 };
+	ends.lowerZ = { -axialEdge };
+	ends.upperRadius = { 0.0 };
+	ends.upperZ = { axialEdge };
+	ends.smooth = false;
+	problem.lowerEnd = meq::polygonEnd( ends.lowerRadius, ends.lowerZ );
+	problem.upperEnd = meq::polygonEnd( ends.upperRadius, ends.upperZ );
 	if ( rays.radiusHigh == 0.0 )
 	{
 		/*
@@ -11819,7 +11804,7 @@ meq::Run::Impl::bandOnThisSolver( std::shared_ptr<meq::Run::InverseBandResult co
 	meq::BandEnds ends = out->ends;
 	meq::BandWarmStartOptions rays = out->rays;
 	out->problem = std::make_shared<meq::InverseBandProblem const>(
-		bandProblem( out->bandEdge, out->ends.smooth, ends, rays ) );
+		bandProblem( out->bandEdge, ends, rays ) );
 	return out;
 }
 
@@ -11832,7 +11817,7 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 	meq::BandWarmStartOptions rays = request.warmStart;
 	auto const setup = std::chrono::steady_clock::now();
 	double const setupCpu = cpuNow();
-	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, request.smoothEnds, out.ends, rays );
+	meq::InverseBandProblem const problem = bandProblem( out.bandEdge, out.ends, rays );
 	out.rays = rays;
 	out.setupSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - setup ).count();
 	out.setupCpuSeconds = cpuNow() - setupCpu;
@@ -12593,15 +12578,8 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
-	// THE ENDS THE SOLVE HAS: a box's ends fitted to the field are the
-	// polygons its mesh carries and its source is bounded by, so the lines
-	// end on them, not on the planes |z| = AxialEdge.
-	if ( meq::boxEndsFitted( *config ) )
-	{
-		std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( *config );
-		options.lowerEnd = meq::MirrorEnd{ ends[ 0 ].radius, ends[ 0 ].z };
-		options.upperEnd = meq::MirrorEnd{ ends[ 1 ].radius, ends[ 1 ].z };
-	}
+	// THE ENDS THE SOLVE HAS are the planes |z| = AxialEdge, meshed or not
+	// (meq::throatPlane()): options' lowerEnd and upperEnd stay empty.
 
 	meq::MirrorField const field = [ this ]( std::vector<double> const &radius,
 	                                         std::vector<double> const &z,

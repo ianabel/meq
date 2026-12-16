@@ -120,17 +120,15 @@ inside a coil would be told a coil by its centre of mass — and under
 `--symmetric` it is geometry, so it must be symmetric about `z = 0`. Each is
 refused rather than resolved.
 
-## `--throat-polygon`, a mirror box's end fitted to the field
+## `--throat-polygon`, a mirror box's end
 
 `--throat-polygon R0 Z0 R1 Z1 ...`, at most twice, one per end, makes the end
-of a mirror's box a polygon of element faces rather than the plane
-`|z| = z_edge`, so the field crosses it as nearly normally as straight faces
-allow (`EDGE-NEWTON-PLAN.md` §1.9, assumption 2). The vertices are
-`meq::throatPolygon()`'s: on the field-perpendicular line through the throat
-`( 0, ±z_edge )`, followed across the box's radial reach and straight beyond
-it, a vertex per element of the local size and more where the line turns.
-`meq --mesh-command` emits one per end when `AlignPlasma` is set beside a
-box, and then no `--align-plasma`.
+of a mirror's box a polygon of element faces from the axis to the arc
+(`EDGE-NEWTON-PLAN.md` §1.9, assumption 2), so that no element straddles it
+beyond the plasma box either. `meq --mesh-command` emits one per end when
+`AlignPlasma` is set beside a box, and then no `--align-plasma`: the plane
+`|z| = z_edge` as `( 0, ±z_edge )`, `( PlasmaRMax, ±z_edge )` and the arc
+(`meq::throatPlane()`).
 
 The first vertex must be on the axis, `R` must increase along it, and the
 last must lie on the arc, where it is snapped to the arc's radius: **the arc

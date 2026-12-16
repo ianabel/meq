@@ -273,6 +273,10 @@ namespace meq
 		 * at a plasma edge does (M-262). The line is prescribed, so the mesh is
 		 * aligned to it, as it is to a conductor. The `[source]` parse checks
 		 * that the box this aligns IS the cutoff, whenever both are in the file.
+		 * Beside a box support the ends are meshed instead as the planes
+		 * `|z| = AxialEdge` from the axis through `PlasmaRMax` to the arc
+		 * (meq::throatPolygonsOf()), so no element straddles them beyond the
+		 * box either, and the rectangle is the size field's alone.
 		 *
 		 * Requires the `Plasma*` box, and under `Symmetric` a box symmetric
 		 * about `z = 0`: aligned, the box is geometry and not a size field.

@@ -74,7 +74,7 @@ namespace meq
 
 	/// A box's end as a polygon in ( R, z ), R increasing from the axis: the
 	/// end is z = g( R ), linear between vertices and held level beyond the
-	/// last (meq::ThroatPolygon's vertices, as the mesh's ends are).
+	/// last (meq::ThroatPolygon's convention).
 	struct MirrorEnd
 	{
 		std::vector<double> radius;
@@ -87,12 +87,10 @@ namespace meq
 		/// The throat, |z| = axialEdge. Required, positive.
 		double axialEdge = 0.0;
 
-		/// THE ENDS THE LINES RUN BETWEEN. Empty: the planes z = -+axialEdge.
-		/// Given: the box's ends fitted to the field, the polygons the mesh
-		/// carries as element faces and the solve bounds its source by
-		/// (meq::throatPolygonsOf()), each starting on the axis at
-		/// z = -+axialEdge. A line is clipped onto its end, and each throat
-		/// node is pinned to its end in dR/dV.
+		/// THE ENDS THE LINES RUN BETWEEN. Empty: the planes z = -+axialEdge,
+		/// a box's ends (meq::throatPlane()). Given: polygons, each starting
+		/// on the axis at z = -+axialEdge. A line is clipped onto its end,
+		/// and each throat node is pinned to its end in dR/dV.
 		std::optional<MirrorEnd> lowerEnd;
 		std::optional<MirrorEnd> upperEnd;
 

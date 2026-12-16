@@ -6490,11 +6490,11 @@ namespace
 		labels.box = sourceIntegrator->boxSupport() ? 1 : 0;
 		/*
 		 * A BOX'S THROAT (EDGE-NEWTON-PLAN.md section 1.9): ends the generator
-		 * fitted to the field are the element mask's -- the elements beyond
-		 * them carry beyondThroatAttribute() and setPlasmaExclusion() keeps
-		 * them out of the fill, so the component flags already say so -- and
-		 * ends that are planes are SourceIntegrator::throatMembership(),
-		 * uploaded once per mesh.
+		 * meshed are the element mask's -- the elements beyond them carry
+		 * beyondThroatAttribute() and setPlasmaExclusion() keeps them out of
+		 * the fill, so the component flags already say so -- and ends read
+		 * pointwise are SourceIntegrator::throatMembership(), uploaded once
+		 * per mesh.
 		 */
 		patch.clear();
 		membership = nullptr;

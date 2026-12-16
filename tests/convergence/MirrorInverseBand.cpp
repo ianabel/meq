@@ -81,16 +81,12 @@ namespace
 		std::string text = meq::test::shippedConfig( c.config );
 		std::string const stem = std::string( c.name ) + ( size.empty() ? "" : "-" + size )
 		                         + ( k > 0 ? "-k" + std::to_string( k ) : "" )
-		                         + ( std::getenv( "MEQ_INVERSE_BAND_TABLES" ) ? "-tables" : "" )
-		                         + ( std::getenv( "MEQ_INVERSE_BAND_PLANES" ) ? "-planes" : "" );
+		                         + ( std::getenv( "MEQ_INVERSE_BAND_TABLES" ) ? "-tables" : "" );
 		replaceOnce( text, "File = \"" + std::string( c.mesh ) + "\"", "File = \"" + stem + ".msh\"" );
 		replaceOnce( text, "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
 		replaceOnce( text, "\nPrefix = \"" + std::string( c.prefix ) + "\"\n", "\nPrefix = \"" + stem + "\"\n" );
 		if ( !size.empty() )
 			replaceOnce( text, c.size, "PlasmaSize = " + size );
-		// Planar ends in place of the field-fitted polygons: no corners.
-		if ( std::getenv( "MEQ_INVERSE_BAND_PLANES" ) )
-			replaceOnce( text, "AlignPlasma = true", "AlignPlasma = false" );
 		// A study's own tables in place of the shipped ones.
 		if ( char const *tables = std::getenv( "MEQ_INVERSE_BAND_TABLES" ) )
 		{
@@ -106,7 +102,8 @@ namespace
 		}
 		std::string const config = std::string( scratch ) + "/" + stem + ".toml";
 		std::ofstream( config ) << text;
-		if ( !std::filesystem::exists( stem + ".msh" ) )
+		// meq-run, every time: its stamp keeps a current mesh and remakes one
+		// the configuration's mesh command no longer describes.
 		{
 			int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
 			                                  + config + " > " + scratch + "/" + stem + "-mesh.log 2>&1" ).c_str() );
@@ -134,7 +131,6 @@ namespace
 		request.options.psiNodes = psiNodes;
 		request.options.sigmaNodes = sigmaNodes;
 		request.options.sigmaDomains = sigmaDomains;
-		request.smoothEnds = std::getenv( "MEQ_INVERSE_BAND_SMOOTH_ENDS" ) != nullptr;
 		return run.inverseBand( request );
 	}
 
@@ -202,6 +198,13 @@ namespace
 					gapInterior = std::max( gapInterior, g );
 			}
 		std::printf( "  distance from psi~'s contours: interior %.3e m, every node %.3e m\n", gapInterior, gapAll );
+		// The edges' interface nodes, X_sigma continuous and so off the
+		// contour by the sigma interpolant's error (M-690).
+		double gapInterface = 0.0;
+		for ( std::size_t left : s.sigmaAxis.interfaces )
+			for ( std::size_t i : { std::size_t( 0 ), np - 1 } )
+				gapInterface = std::max( gapInterface, std::abs( b.normalGap[ i*ns + left + 1 ] ) );
+		std::printf( "  the edges' interface nodes: %.3e m from the contour\n", gapInterface );
 		std::printf( "  L(psi) from %.6f to %.6f m\n", s.length.front(), s.length.back() );
 		if ( !b.startRadius.empty() )
 		{
@@ -551,31 +554,38 @@ BOOST_AUTO_TEST_CASE( gf1sBandSolvesOnTheDefaultSigmaAxis )
 
 /*
  * A FIRST RUNG THAT CANNOT HOLD THE ANSWER IS REFINED (MEASUREMENTS.md M-581),
- * posed so that it fails by construction in both builds: GF1 at alpha =
- * 102/1024 with the ladder started at three nodes a direction, a quadratic
- * in sigma on each half that cannot follow its lines. The first rung is
- * recorded as failed (infinite tails) and the next, five a direction,
- * solves from the rays. Where the ladder then stops is not this case's: from
- * three, the tails are read from five on, pre-asymptotic, and it stops at
- * 9 x 2 x 9 on a stall with a gap of 1.2e-2 (TODO). The default start's
- * accuracy is gf1sBandSolvesOnTheDefaultSigmaAxis's.
+ * posed so that it fails by construction: GF1 at alpha = 102/1024 on ONE
+ * sigma domain, the ladder started at five nodes a direction, a quartic in
+ * sigma over the whole line that cannot follow the midplane current's bend
+ * (gf1sBandSolvesOnTheDefaultSigmaAxis's reason for the split). Each
+ * failed rung is recorded (infinite tails) and the next refines both
+ * directions, n -> 2 n - 1, from the rays, until one solves: 65 a
+ * direction. On two domains every start from three solves its first rung,
+ * the edge's two sigma polynomials meeting C^1 (M-690), so the split cannot
+ * pose the failure.
  */
 BOOST_AUTO_TEST_CASE( gf1sBandSolvesWhereItsFirstRungCannot )
 {
 	meq::Run::InverseBandRequest request;
 	request.bandEdge = 102.0/1024.0;
-	request.options.startNodes = 3;
+	request.options.startNodes = 5;
+	request.options.sigmaDomains = 1;
 	meq::Run::InverseBandResult const b = gf1Run().inverseBand( request );
 	for ( meq::InverseBandRung const &rung : b.solution.rungs )
-		BOOST_TEST_MESSAGE( "rung " << rung.psiNodes << " x 2 x " << rung.sigmaNodes << ": tails " << rung.psiTail
+		BOOST_TEST_MESSAGE( "rung " << rung.psiNodes << " x " << rung.sigmaNodes << ": tails " << rung.psiTail
 		                    << ", " << rung.sigmaTail << ", gap " << rung.gap << ", " << rung.newtonSteps << " steps" );
 	BOOST_TEST_REQUIRE( b.solution.rungs.size() >= 2u );
-	BOOST_TEST( std::isinf( b.solution.rungs[ 0 ].psiTail ) );
-	BOOST_TEST( b.solution.rungs[ 0 ].sigmaNodes == 3u );
-	BOOST_TEST( b.solution.rungs[ 1 ].psiNodes == 5u );
-	BOOST_TEST( b.solution.rungs[ 1 ].sigmaNodes == 5u );
-	BOOST_TEST( std::isfinite( b.solution.rungs[ 1 ].psiTail ) );
-	BOOST_TEST( std::isfinite( b.solution.rungs.back().gap ) );
+	std::vector<meq::InverseBandRung> const &rungs = b.solution.rungs;
+	BOOST_TEST( std::isinf( rungs[ 0 ].psiTail ) );
+	BOOST_TEST( rungs[ 0 ].psiNodes == 5u );
+	BOOST_TEST( rungs[ 0 ].sigmaNodes == 5u );
+	for ( std::size_t k = 0; k + 1 < rungs.size() && std::isinf( rungs[ k ].psiTail ); ++k )
+	{
+		BOOST_TEST( rungs[ k + 1 ].psiNodes == 2*rungs[ k ].psiNodes - 1 );
+		BOOST_TEST( rungs[ k + 1 ].sigmaNodes == 2*rungs[ k ].sigmaNodes - 1 );
+	}
+	BOOST_TEST( std::isfinite( rungs.back().psiTail ) );
+	BOOST_TEST( std::isfinite( rungs.back().gap ) );
 }
 
 extern "C"
@@ -1285,3 +1295,4 @@ BOOST_AUTO_TEST_CASE( printGf1AtAlpha, *boost::unit_test::disabled() )
 		}
 	}
 }
+

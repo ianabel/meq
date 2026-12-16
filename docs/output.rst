@@ -1014,9 +1014,9 @@ A mirror's open field lines
 A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
 magnetic axis: every level of :math:`\psi` between the inner label and
 :math:`\psi_{\mathrm{bnd}}` is a field line running from one end of the box to
-the other: the plane :math:`z = \mp\text{AxialEdge}`, or, with ``[mesh.generate]
-AlignPlasma``, the polygon each end is fitted to the field as, the boundary the
-mesh and the solve have. There ``FluxSurfaces`` writes those
+the other: the planes :math:`z = \mp\text{AxialEdge}`, which with
+``[mesh.generate] AlignPlasma`` are element faces, the boundary the mesh and
+the solve have. There ``FluxSurfaces`` writes those
 lines on the whole plasma, :math:`\psi_N \in [0, 1]`, :math:`\psi_N = 0` at the
 inner label and 1 at the outer, into the group ``mirror`` of
 ``<stem>_surfaces.nc``; the root group carries the run's provenance.

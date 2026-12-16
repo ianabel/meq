@@ -674,10 +674,9 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     (R, z) vertices from the axis to the arc, fragmented in as straight edges
     so that the box's ends are element faces; the vacuum beyond them, away
     from z = 0, takes attribute 40.  `meq --mesh-command` emits them from
-    meq::throatPolygon(), the field-perpendicular line of the conductors'
-    vacuum field through the throat, so the field crosses the ends as nearly
-    normally as straight faces allow.  The ends are interior edges: no 1-D
-    group, for the module docstring's reason.
+    meq::throatPlane(): the planes |z| = z_edge from the axis through the
+    plasma box's outer radius to the arc.  The ends are interior edges: no
+    1-D group, for the module docstring's reason.
 
     `label_lines` is a list of polylines, each a list of (R, z), graded
     toward to `label_size` within `label_width`, the size then growing by
@@ -1372,8 +1371,8 @@ def main():
                         "axis (R = 0 exactly) to the arc, R increasing: "
                         "fragmented in as straight element faces, the vacuum "
                         "beyond it taking attribute 40.  meq --mesh-command "
-                        "emits two, fitted to the conductors' field "
-                        "(meq::throatPolygon())")
+                        "emits two, the planes |z| = z_edge "
+                        "(meq::throatPlane())")
     p.add_argument("--align-coil", type=float, nargs=4, action="append",
                    metavar=("RMIN", "ZMIN", "WIDTH", "HEIGHT"), default=None,
                    help="a conductor rectangle fragmented in as GEOMETRY ONLY, "

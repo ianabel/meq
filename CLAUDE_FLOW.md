@@ -219,17 +219,18 @@ with its own `[F]` and border edge part, `ψ_inner`'s in the axis slot; an
 element both labels cut stops the solve by name
 (`meq::DoublyCutElementsError`), and under `[adaptivity]` the loop refines it
 and solves the cycle again (the driver's exit 2 without). The box's ends are
-meshed fitted to the field: `meq --mesh-command` emits each end as a polygon
-on the field-perpendicular line through the throat (`meq::throatPolygon()`,
-halfdisc.py's `--throat-polygon`), the vacuum beyond them is element
-attribute 40, and the run keeps the source off it by element
+the planes `|z| = AxialEdge`, meshed: `meq --mesh-command` emits each end as
+a polygon from the axis through `PlasmaRMax` to the arc
+(`meq::throatPlane()`, halfdisc.py's `--throat-polygon`), the vacuum beyond
+them is element attribute 40, and the run keeps the source off it by element
 (`setPlasmaExclusion()`, `NormalisedSource::setAxialBoundByElement()`). A
-mesh whose ends are the plane is refused if any element straddles it.
+mesh whose ends are the plane over the plasma box alone is refused if any
+element straddles it.
 `NormalisedRotatingSource` admits the cut rule in either gauge, and the
 midplane gauge's knot columns read it
 (→ [M-472](MEASUREMENTS.md#m-472) to [M-476](MEASUREMENTS.md#m-476),
-[M-490](MEASUREMENTS.md#m-490)). Under `--device` the cut rule is
-`meq::DeviceCutRoute`'s for an mhd box, both labels and the fitted throat
+[M-691](MEASUREMENTS.md#m-691)). Under `--device` the cut rule is
+`meq::DeviceCutRoute`'s for an mhd box, both labels and the meshed throat
 included (CE-6); a rotating mirror, whose source has no device form, is
 refused there by name and runs with `CutRule = false`. Every box run
 prints the throat's `μ₀ a |j_φ|/B` and the field's angle to the ends, and

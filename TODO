@@ -934,7 +934,7 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
   labels' edge terms and border edge parts, the doubly cut element named and,
   under [adaptivity], refined and the cycle solved again, the box's ends
-  fitted to the field and read by element, the mirror family's lines ending
+  the planes meshed to the arc and read by element (M-691), the lines ending
   on them, the throat's source ratio and the field's angle to the ends
   reported, the rotating source on the cut rule in either gauge, and the
   driver running the cut rule beside a box by default ([discretisation]
@@ -1017,8 +1017,9 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     kernels.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
-    fine, once we have some actual runs we can tighten it"); the shipped
-    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
+    fine, once we have some actual runs we can tighten it"); the rotating
+    mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 (M-691); geq's
+    shape cases are not measured on the plane ends.
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.
@@ -1111,7 +1112,7 @@ coupled run is in double, and the build slots are two.
 
 ================================================================================
 NEXT, NOT STARTED: the throat's B from the support side, q~ two-valued on the
-box's fitted end faces
+box's meshed end faces
 Raised 2026-11-26 by the user, on manta/shape-derivative.
 ================================================================================
 
@@ -1122,7 +1123,7 @@ Raised 2026-11-26 by the user, on manta/shape-derivative.
   ONE maximum there, not several. Reading q_h from inside (the earlier route)
   puts q_h's element jumps beside the throat and risks several maxima: not
   that.
-  THE IMPLEMENTATION. q~ two-valued on the box's fitted end faces: each
+  THE IMPLEMENTATION. q~ two-valued on the box's meshed end faces: each
   side's end-face edge moments from its own q* (not the mean of the two), so
   q~ stays continuous everywhere inside the support. ContinuousInterpolant
   (src/meq/ContinuousField.hpp/.cpp) and GradShafranovSolver's
@@ -4246,21 +4247,23 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   adapter's continuation takes one stage on it. The same holds for M-661's
   first Solve.
 
-  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
-  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
-  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
-  Jacobian is exact (an FD J.d along each step misses like t) and the
-  residual smooth; the iterate settles where ||r|| has a non-zero floor and
-  the content rows' Schur complement is singular, its least singular vector
-  omega's (and N_D's) Hermite slope at the inner label's knot, while every
-  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
-  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
-  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
-  label's end slopes to the interior knots, after a column-scaled SVD
-  confirms the direction, with delivered V'<n_s> and L converging under h
-  and k; the test then asserts lambda = 1, no crawling stage and nothing
-  negative accepted, a refused trial stage halved by the continuation being
-  allowed.
+  THE FIRST SOLVE ON 8 TO 32 CELLS reaches MaNTA's inputs
+  (PythonMantaAdapterGF1, 8 and 16 cells) with the inner label's end slopes
+  tied (ContentSystem::innerSlopeTie(), not-a-knot at knot 1, in place of
+  l_1's moment row in every block, M-693). Without the tie the rows'
+  Schur complement and the rows themselves are singular along knot 0's
+  slopes, and the continuation stops at lambda 0.109 (8 cells) and 0.234
+  (16). Its whole-way stage is still refused on every cell count: its trial
+  steps take deuterium's density negative near the inner label, which the
+  step limit above is owed for.
+
+  OPEN (M-693): the delivered contents and L against the request do not
+  converge cleanly under h or MEQ's k. Away from the label, on the default
+  65 x 65 band, they fall from 8 to 16 cells and then hold near 4e-4; L at
+  the inner label stays at 1.6e-3 to 1.9e-3 of its scale on every count,
+  tied or not. The band moves the delivered contents by up to 1e-3 of the
+  request (25 x 25 against 65 x 65). The field's mesh, W's fit, the band
+  and the request's kinks at the 8-cell faces are to be separated.
 
 
 ================================================================================

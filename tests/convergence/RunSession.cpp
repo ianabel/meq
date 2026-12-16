@@ -902,14 +902,19 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
  *  - the deuterons' density at the nodes is N_D e^A with A from the
  *    tables' T, omega and phi written out, against the snapshot's own;
  *  - the gap from the content asked for converges where each error does
- *    (MEASUREMENTS.md M-635): on the lines inside the band, the
- *    projection's, with h and k -- smaller at PlasmaSize 0.05 than at 0.1
- *    at each k, and smaller at k = 3 than at k = 2 at each size; on the
- *    inner label's line, whose content is the fit's end value read
- *    through q ~ Psi^2, the fit's, with the knots -- smaller at each
- *    doubling of the knots, 9, 17 and 33, at k = 3, PlasmaSize 0.1; on
- *    the outer label's, whose fit error is below the mesh's from 9 knots
- *    on, with h at each k.
+ *    (MEASUREMENTS.md M-635, M-693): on the lines inside the band beyond
+ *    the first knot interval of 17 knots, the projection's, with h and k
+ *    -- smaller at PlasmaSize 0.05 than at 0.1 at each k, and smaller at
+ *    k = 3 than at k = 2 at each size; on the lines in that interval,
+ *    where the inner label's slopes are tied not-a-knot
+ *    (ContentSystem::innerSlopeTie()) and the tied space does not hold
+ *    the request, the tie's, with the knots; on the inner label's line,
+ *    whose content is the fit's end value read through q ~ Psi^2, the
+ *    fit's, with the knots. Both with the knots means smaller at each
+ *    doubling, 9, 17 and 33, at k = 3, PlasmaSize 0.1. The request is
+ *    the table's Hermite cubic at the knots, so it refines with them. On
+ *    the outer label's line, whose fit error is below the mesh's from 9
+ *    knots on, with h at each k.
  */
 BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 {
@@ -917,8 +922,11 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 	// Each line's gap, the asked content at @a knots knots.
 	struct Gaps
 	{
-		double inside = 0.0, inner = 0.0, outer = 0.0;
+		double inside = 0.0, first = 0.0, inner = 0.0, outer = 0.0;
 	};
+	// The first knot interval at the 17 knots the h and k ladders ask at;
+	// its lines are the same lines at every knot count.
+	double const firstEdge = mirrorBand( "species.electron.Density", 1.0, 17 ).x[ 1 ];
 	auto gapsAt = [ & ]( int k, double size, int knots )
 	{
 		// T_D as the session holds it: routeAInput()'s band, the Hermite
@@ -980,14 +988,17 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 				gaps.inner = d;
 			else if ( x == 1.0 )
 				gaps.outer = d;
+			else if ( x < firstEdge )
+				gaps.first = std::max( gaps.first, d );
 			else
 				gaps.inside = std::max( gaps.inside, d );
 			std::printf( "    psi_N %.4f: deuterons %+.3e, omega %.4e, phi at the throats %.4e V\n", x, signedGap,
 			             out.omega, out.phi.back() );
 		}
-		std::printf( "    inside %.3e, inner label %.3e, outer label %.3e; electrons against deuterons %.3e; the "
-		             "densities against N e^A written out %.3e; e phi/T_D at s = 0 %.3e\n", gaps.inside, gaps.inner,
-		             gaps.outer, worstNeutral, worstDensity, worstGauge );
+		std::printf( "    inside %.3e (psi_N < %.4f: %.3e), inner label %.3e, outer label %.3e; electrons against "
+		             "deuterons %.3e; the densities against N e^A written out %.3e; e phi/T_D at s = 0 %.3e\n",
+		             gaps.inside, firstEdge, gaps.first, gaps.inner, gaps.outer, worstNeutral, worstDensity,
+		             worstGauge );
 		BOOST_TEST( worstNeutral <= meq::quasineutralityRootTolerance,
 			"the electrons' delivered content is not the deuterons': " << worstNeutral );
 		BOOST_TEST( worstDensity <= meq::defaultAccuracyTarget,
@@ -995,7 +1006,8 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		return gaps;
 	};
 
-	// The lines inside the band: with h and with k.
+	// The lines inside the band beyond the first knot interval: with h and
+	// with k.
 	std::vector<double> const sizes{ 0.1, 0.05 };
 	std::vector<int> const degrees{ 2, 3 };
 	std::map<std::pair<int, double>, Gaps> gap;
@@ -1006,8 +1018,8 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 		for ( double size : sizes )
 		{
 			Gaps const &g = gap[ std::make_pair( k, size ) ];
-			std::printf( "  k = %d, PlasmaSize %.3g: inside %.3e, labels %.3e and %.3e\n", k, size, g.inside, g.inner,
-			             g.outer );
+			std::printf( "  k = %d, PlasmaSize %.3g: inside %.3e, first interval %.3e, labels %.3e and %.3e\n", k,
+			             size, g.inside, g.first, g.inner, g.outer );
 		}
 	for ( int k : degrees )
 	{
@@ -1024,19 +1036,24 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
 			"moments' own rule is what lets it" );
 	}
 
-	// The label lines: with the knots, at k = 3 on the coarser mesh.
+	// The first interval's lines and the inner label's: with the knots, at
+	// k = 3 on the coarser mesh.
 	std::map<int, Gaps> byKnots;
 	byKnots[ 17 ] = gap[ std::make_pair( 3, 0.1 ) ];
 	for ( int knots : { 9, 33 } )
 		byKnots[ knots ] = gapsAt( 3, 0.1, knots );
 	for ( auto const &[ knots, g ] : byKnots )
-		std::printf( "  %d knots: labels %.3e and %.3e, inside %.3e\n", knots, g.inner, g.outer, g.inside );
+		std::printf( "  %d knots: labels %.3e and %.3e, first interval %.3e, inside %.3e\n", knots, g.inner, g.outer,
+		             g.first, g.inside );
 	for ( int knots : { 9, 17 } )
 	{
 		Gaps const &coarse = byKnots[ knots ], &fine = byKnots[ 2*knots - 1 ];
 		BOOST_TEST( fine.inner < coarse.inner, "the inner label misses its content by " << fine.inner << " at "
 			<< 2*knots - 1 << " knots and " << coarse.inner << " at " << knots << "; the fit's end value falls "
 			"with the knots" );
+		BOOST_TEST( fine.first < coarse.first, "the lines at psi_N < " << firstEdge << " miss their contents by "
+			<< fine.first << " at " << 2*knots - 1 << " knots and " << coarse.first << " at " << knots << "; the "
+			"not-a-knot tie's error falls with the knots" );
 	}
 	// The outer label's fit error is below its mesh's already at 9 knots
 	// (the ladder above, printed), so it is the mesh's it must lose: with h

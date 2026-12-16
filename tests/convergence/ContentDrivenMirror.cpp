@@ -301,8 +301,8 @@ namespace
 		PlasmaMesh plasma;
 		plasma.axialEdge = p.axialEdge;
 		plasma.aligned = !setup.cutRule;
-		plasma.fittedEnds = setup.cutRule;
-		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Fitted" : std::string( stem ), plasma );
+		plasma.meshedEnds = setup.cutRule;
+		out->domain = buildDomain( 0, setup.cutRule ? std::string( stem ) + "Ends" : std::string( stem ), plasma );
 		out->vacuum = solveSubtracted( *out->domain, order, defaultModes, out->filaments );
 		mfem::GridFunction const &vacuumPsi = out->vacuum->solver->potential();
 		std::vector<double> const radius{ p.axisPointR, p.boundaryPointR };
@@ -427,6 +427,10 @@ namespace
 		}
 		std::vector<double> const w = entriesOf( *meqtest::geq::omegaFrom( problem() ) );
 		c.heldUnknowns.insert( c.heldUnknowns.end(), w.begin(), w.end() );
+		// In the rows' space: the inner label's slopes on their ties
+		// (ContentSystem::innerSlopeTie()), so the held state is one the
+		// content solve can reproduce.
+		zero->tie( c.heldUnknowns );
 		Setup held;
 		held.system = zero;
 		held.solveContent = false;
@@ -445,9 +449,9 @@ namespace
 		solver.setContentSystem( nullptr );
 		std::size_t const k = zero->blockSize();
 		for ( std::size_t b = 0; b < zero->ions().size(); ++b )
-			c.contents.emplace_back( e.residual.begin() + static_cast<long>( b*k ),
-			                         e.residual.begin() + static_cast<long>( ( b + 1 )*k ) );
-		c.angularMomentum.assign( e.residual.begin() + static_cast<long>( zero->omegaBlock()*k ), e.residual.end() );
+			c.contents.emplace_back( e.moments.begin() + static_cast<long>( b*k ),
+			                         e.moments.begin() + static_cast<long>( ( b + 1 )*k ) );
+		c.angularMomentum.assign( e.moments.begin() + static_cast<long>( zero->omegaBlock()*k ), e.moments.end() );
 		auto answered = systemFor();
 		answered->setMoments( c.contents, c.angularMomentum );
 		c.system = answered;
@@ -575,7 +579,7 @@ BOOST_AUTO_TEST_CASE( theContentsAreReproducedOnTheCutRule )
 
 BOOST_AUTO_TEST_CASE( theContentsAreReproducedAsTheDriverRunsABox )
 {
-	// The cut rule with fitted ends and the host's following tau at its
+	// The cut rule with meshed ends and the host's following tau at its
 	// default margin, theta = 10: what a session on a box solves with.
 	Construction const c = construct( true, 10.0 );
 	Setup driven;

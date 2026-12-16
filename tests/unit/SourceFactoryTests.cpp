@@ -1421,21 +1421,15 @@ BOOST_AUTO_TEST_CASE( the_free_circuits_are_the_free_coils_then_the_free_circuit
 }
 
 /*
- * A MIRROR'S BOX ENDS, FITTED TO THE FIELD (throatPolygonsOf()), on the
- * suite's mirror, tests/data/mirror-rotating.toml: two equal coil packs at
- * z = -1.5 and +1.5, AxialEdge = 1.5, the plasma box out to PlasmaRMax = 0.75
- * and the generator's arc at Radius = 3.4. What a caller relies on:
+ * A MIRROR'S BOX ENDS, MESHED (throatPolygonsOf()), on the suite's mirror,
+ * tests/data/mirror-rotating.toml: AxialEdge = 1.5, the plasma box out to
+ * PlasmaRMax = 0.75 and the generator's arc at Radius = 3.4. What a caller
+ * relies on:
  *
- *   * the lower end first, each starting at its throat ( 0, -+AxialEdge )
- *     exactly and ending on the arc;
- *   * each followed along the field to the plasma box's outer radius and
- *     straight beyond it, unless the caller says how far;
- *   * the upper end the lower reflected, the coils being an equal pair about
- *     z = 0. Each end's vertices lie on its curve and a face is off the curve
- *     by at most its length times the face angle, so the reflection agrees
- *     to the largest mesh size times the face angle;
- *   * the geometry the same whether the conductors are meshed or subtracted as
- *     rectangles: meshed conductors are evaluated as their rectangles.
+ *   * the lower end first, each the plane z = -+AxialEdge from ( 0, -+1.5 )
+ *     through ( PlasmaRMax, -+1.5 ) to the arc, every vertex exact;
+ *   * the ends read the box and the generator alone, not the conductors: the
+ *     configuration without its [[coils]] has the same ends to the bit.
  */
 namespace
 {
@@ -1444,94 +1438,47 @@ namespace
 		return meq::test::shippedConfig( "tests/data/mirror-rotating.toml" );
 	}
 
-	/// @a text with every occurrence of @a from replaced by @a to; there must
-	/// be @a count of them, so an edit that misses fails here and not later.
-	std::string replaced( std::string text, std::string const &from, std::string const &to, int count = 1 )
-	{
-		int seen = 0;
-		for ( std::size_t at = text.find( from ); at != std::string::npos; at = text.find( from, at + to.size() ) )
-		{
-			text.replace( at, from.size(), to );
-			++seen;
-		}
-		BOOST_TEST_REQUIRE( seen == count, "'" << from << "' occurs " << seen << " times, not " << count );
-		return text;
-	}
-
 	meq::Configuration mirrorConfiguration( std::string const &text )
 	{
 		return meq::Configuration::fromString( text, "<mirror-rotating>" );
 	}
 }
 
-BOOST_AUTO_TEST_CASE( a_mirrors_box_ends_start_at_its_throats_and_end_on_the_arc )
+BOOST_AUTO_TEST_CASE( a_mirrors_box_ends_are_its_planes_from_the_axis_to_the_arc )
 {
-	double const edge = 1.5, arc = 3.4, plasmaRMax = 0.75, size = 0.4;
+	double const edge = 1.5, arc = 3.4, plasmaRMax = 0.75;
 	meq::Configuration const config = mirrorConfiguration( mirrorText() );
-	BOOST_TEST_REQUIRE( meq::boxEndsFitted( config ) );
+	BOOST_TEST_REQUIRE( meq::boxEndsMeshed( config ) );
 
 	std::vector<meq::ThroatPolygon> const ends = meq::throatPolygonsOf( config );
 	BOOST_TEST_REQUIRE( ends.size() == 2u );
-	// An end that stops short of the arc, or overshoots it, is off by a
-	// step, O( size ); MEQ's accuracy target, 5e-7 of the arc, is far below
-	// that and far above the projection's round-off.
-	double const onArc = 5.0e-7*arc;
 	for ( std::size_t side = 0; side < 2; ++side )
 	{
-		meq::ThroatPolygon const &end = ends[ side ];
-		BOOST_TEST_REQUIRE( end.radius.size() >= 3u );
-		BOOST_TEST( end.radius.front() == 0.0 );
-		BOOST_TEST( end.z.front() == ( side == 0 ? -edge : edge ) );
-		BOOST_TEST( std::fabs( std::hypot( end.radius.back(), end.z.back() ) - arc ) <= onArc );
-		// Followed to the plasma box's outer radius, then one straight face.
-		BOOST_TEST( end.followedTo + 2 == end.radius.size() );
-		BOOST_TEST( end.radius[ end.followedTo ] >= plasmaRMax );
-		BOOST_TEST( end.radius[ end.followedTo - 1 ] < plasmaRMax );
+		double const z = side == 0 ? -edge : edge;
+		BOOST_TEST( ( ends[ side ].radius == std::vector<double>{ 0.0, plasmaRMax, std::sqrt( arc*arc - edge*edge ) } ),
+		            boost::test_tools::per_element() );
+		BOOST_TEST( ( ends[ side ].z == std::vector<double>{ z, z, z } ), boost::test_tools::per_element() );
 	}
 
-	double worst = 0.0;
-	for ( std::size_t i = 0; i < ends[ 1 ].radius.size(); ++i )
-		worst = std::max( worst, std::fabs( meq::aboveThroatPolygon( ends[ 0 ], ends[ 1 ].radius[ i ],
-		                                                             -ends[ 1 ].z[ i ] ) ) );
-	double const faceAngle = std::max( ends[ 0 ].faceAngle, ends[ 1 ].faceAngle );
-	BOOST_TEST_MESSAGE( "  the upper end reflected is off the lower by " << worst << " against "
-	                    << size*faceAngle );
-	BOOST_TEST( worst <= size*faceAngle );
-
-	// A reach the caller gives is the one followed.
-	meq::ThroatPolygonOptions shorter;
-	shorter.followTo = 0.5;
-	std::vector<meq::ThroatPolygon> const shortReach = meq::throatPolygonsOf( config, shorter );
-	BOOST_TEST_REQUIRE( shortReach.size() == 2u );
-	for ( meq::ThroatPolygon const &end : shortReach )
+	// Without its conductors: the same ends.
+	std::string text = mirrorText();
+	std::size_t const from = text.find( "\n[conductors]\n" );
+	std::size_t const to = text.find( "\n[output]\n" );
+	BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
+	text.erase( from, to - from );
+	meq::Configuration const bare = mirrorConfiguration( text );
+	BOOST_TEST_REQUIRE( bare.getCoils().coils.empty() );
+	BOOST_TEST_REQUIRE( meq::boxEndsMeshed( bare ) );
+	std::vector<meq::ThroatPolygon> const bareEnds = meq::throatPolygonsOf( bare );
+	BOOST_TEST_REQUIRE( bareEnds.size() == 2u );
+	for ( std::size_t side = 0; side < 2; ++side )
 	{
-		BOOST_TEST( end.radius[ end.followedTo ] >= 0.5 );
-		BOOST_TEST( end.radius[ end.followedTo - 1 ] < 0.5 );
+		BOOST_TEST( bareEnds[ side ].radius == ends[ side ].radius, boost::test_tools::per_element() );
+		BOOST_TEST( bareEnds[ side ].z == ends[ side ].z, boost::test_tools::per_element() );
 	}
 }
 
-BOOST_AUTO_TEST_CASE( meshed_conductors_fit_the_ends_as_their_rectangles )
-{
-	std::string const rectangles = replaced( mirrorText(), "FilamentsR = 1\nFilamentsZ = 10\n", "", 2 );
-	auto const ends = [ & ]( std::string const &model )
-	{
-		return meq::throatPolygonsOf( mirrorConfiguration(
-			replaced( rectangles, "Model = \"filament\"", "Model = \"" + model + "\"" ) ) );
-	};
-	std::vector<meq::ThroatPolygon> const meshed = ends( "meshed" );
-	std::vector<meq::ThroatPolygon> const subtracted = ends( "subtracted" );
-	// The same Coil rectangles into the same ConductorField either way, so the
-	// same arithmetic, and the ends agree to the bit.
-	BOOST_TEST_REQUIRE( meshed.size() == 2u );
-	BOOST_TEST_REQUIRE( subtracted.size() == 2u );
-	for ( std::size_t side = 0; side < 2; ++side )
-	{
-		BOOST_TEST( meshed[ side ].radius == subtracted[ side ].radius, boost::test_tools::per_element() );
-		BOOST_TEST( meshed[ side ].z == subtracted[ side ].z, boost::test_tools::per_element() );
-	}
-}
-
-BOOST_AUTO_TEST_CASE( box_ends_are_refused_where_there_is_nothing_to_fit )
+BOOST_AUTO_TEST_CASE( box_ends_are_refused_where_nothing_meshes_them )
 {
 	auto const message = []( meq::Configuration const &config )
 	{
@@ -1546,25 +1493,14 @@ BOOST_AUTO_TEST_CASE( box_ends_are_refused_where_there_is_nothing_to_fit )
 		return std::string( "<not refused>" );
 	};
 
-	// A box on a rectangle mesh: no generator, so no ends to fit.
+	// A box on a rectangle mesh: no generator, so no ends to mesh.
 	meq::Configuration const rectangle = configure( boxFixture );
 	BOOST_TEST( rectangle.getSource().supportIsBox() );
-	BOOST_TEST( !meq::boxEndsFitted( rectangle ) );
-	BOOST_TEST( message( rectangle ).find( "not fitted" ) != std::string::npos, message( rectangle ) );
+	BOOST_TEST( !meq::boxEndsMeshed( rectangle ) );
+	BOOST_TEST( message( rectangle ).find( "not meshed" ) != std::string::npos, message( rectangle ) );
 
 	// Not a box at all.
-	BOOST_TEST( !meq::boxEndsFitted( configure( fluxFixture ) ) );
-
-	// A fitted box with no conductors: no field to fit them to.
-	std::string text = mirrorText();
-	std::size_t const from = text.find( "\n[conductors]\n" );
-	std::size_t const to = text.find( "\n[output]\n" );
-	BOOST_TEST_REQUIRE( ( from != std::string::npos && to != std::string::npos && from < to ) );
-	text.erase( from, to - from );
-	meq::Configuration const bare = mirrorConfiguration( text );
-	BOOST_TEST_REQUIRE( bare.getCoils().coils.empty() );
-	BOOST_TEST( meq::boxEndsFitted( bare ) );
-	BOOST_TEST( message( bare ).find( "[[coils]]" ) != std::string::npos, message( bare ) );
+	BOOST_TEST( !meq::boxEndsMeshed( configure( fluxFixture ) ) );
 }
 
 BOOST_AUTO_TEST_SUITE_END()
