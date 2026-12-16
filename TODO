@@ -4237,7 +4237,7 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   steps take deuterium's density negative near the inner label, which the
   step limit above is owed for.
 
-  OPEN, AWAITING THE USER'S DECISION (M-695): the delivered V'<n_s> and L
+  OPEN, FIX DECIDED (the user, 2026-12-16; M-695): the delivered V'<n_s> and L
   do not converge under the knots at a fixed field, because the rows and
   the delivery read two weights. The rows' W_t and V_t are fits to volume
   moments of the HDG field; a line's delivered V'<n_s> and L are the band's
@@ -4247,7 +4247,7 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   2.1e-4 at PlasmaSize 0.035), and at the inner label the volume moments'
   W on the first two knot intervals, -8.3e-3 of N_D on 32 cells. Neither the
   fit's space, the moments' order nor the lines' quadrature moves either.
-  PROPOSED FIX: the rows read W_t and V_t from the band's lines -- at the
+  THE FIX: the rows read W_t and V_t from the band's lines -- at the
   rows' Gauss points in Psi, each the line integral of e^{A_t} dl/B (and
   of e^{A_t} R^2 dl/B) that the delivery takes -- so that rows and
   delivery read one geometry and the delivered contents converge with the
@@ -4257,9 +4257,9 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   smooth request) and 2.1e-3 at the inner label on 32, the tie's own
   projection. It replaces section 8.5.3's volume moments, so the rows' A, B
   and C need the band's derivatives in place of the moments' state
-  covectors: the user's decision. The alternative, a PlasmaSize derived
-  from [accuracy] Target, reaches about 7e-5 at 0.02 on 32 cells at the
-  measured order 2 and leaves the inner label's gap.
+  covectors. The user chose it (2026-12-16) over a PlasmaSize
+  derived from [accuracy] Target, which reaches about 7e-5 at 0.02 on 32 cells at the
+  measured order 2 and leaves the inner label's gap. Next: build it.
   A request that does not refine with the cells adds a projection floor of
   its own: MaNTA's 8-cell state jumps by 1e-4 to 2.6e-4 of scale at its
   faces, which no C^1 Hermite space holds (1.3e-4 to 1.6e-4 away from the
