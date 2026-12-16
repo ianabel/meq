@@ -1,0 +1,24 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.185556e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 673 of 5948 elements lie beyond them
+MEQ: psi_inner starts at 5.637801e-03, the starting state's flux at the electrode ( 0.1, 0 );
+     psi_bnd starts at 6.610117e-02, the starting state's flux at the outer label ( 0.35, 0 )
+DIAG step 7 merit 1.977426e-03
+DIAG 1/sigma_min 1.4702e+04 border share 8.602e-06
+DIAG  elem  share      R        z       peak_c     mean_c(pt) cbar_K       E_K     lambda_K  (peak+E)/l (cbar+E)/l fl/bd/fo tau_min tau_max  S_least  S_neg  read
+DIAG   605  0.0168   0.2947   0.0473  5.3982e+03  3.6311e+03  3.6279e+03  0.0000e+00  3.6279e+04    0.1488    0.1000  0/ 0/ 9 5.947e+01 5.947e+01  8.877e-03   0 cbar
+DIAG  1713  0.0167   0.2747  -0.0547  3.9533e+03  2.2107e+03  2.2136e+03  0.0000e+00  2.2136e+04    0.1786    0.1000  0/ 0/ 9 3.992e+01 3.992e+01  6.239e-03   0 cbar
+DIAG   651  0.0154   0.2888   0.0323  7.5782e+03  5.4897e+03  5.5034e+03  0.0000e+00  5.5034e+04    0.1377    0.1000  0/ 0/ 9 8.278e+01 8.278e+01  1.073e-02   0 cbar
+DIAG   610  0.0153   0.2834   0.0662  2.5492e+03  1.8605e+03  1.8578e+03  0.0000e+00  1.8578e+04    0.1372    0.1000  0/ 0/ 9 3.062e+01 3.062e+01  4.440e-03   0 cbar
+DIAG  4540  0.0148   0.2737  -0.0337  9.8919e+03  4.7529e+03  4.7585e+03  0.0000e+00  4.7585e+04    0.2079    0.1000  0/ 0/ 9 8.392e+01 8.392e+01  1.259e-02   0 cbar
+DIAG  1737  0.0148   0.2923  -0.0648  3.9505e+03  2.0034e+03  2.0036e+03  0.0000e+00  2.0036e+04    0.1972    0.1000  0/ 0/ 9 3.629e+01 3.629e+01  6.068e-03   0 cbar

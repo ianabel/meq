@@ -1,0 +1,26 @@
+{
+ "midplane-th10-s40": {
+  "code": 0,
+  "newton": 5
+ },
+ "midplane-th10-s80": {
+  "code": 0,
+  "newton": 7
+ },
+ "midplane-th10-s160": {
+  "code": 2,
+  "newton": null
+ },
+ "midplane-th10-s320": {
+  "code": 2,
+  "newton": null
+ },
+ "midplane-th4-s80": {
+  "code": 0,
+  "newton": 7
+ },
+ "midplane-th4-s160": {
+  "code": 0,
+  "newton": 20
+ }
+}

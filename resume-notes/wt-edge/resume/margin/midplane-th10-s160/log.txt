@@ -1,0 +1,58 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.185556e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 673 of 5948 elements lie beyond them
+MEQ: psi_inner starts at 5.637801e-03, the starting state's flux at the electrode ( 0.1, 0 );
+     psi_bnd starts at 6.610117e-02, the starting state's flux at the outer label ( 0.35, 0 )
+
+   it            ||r||    ||r||/||r_0||    order
+    0     1.872288e+00     1.000000e+00        -
+    1     4.307621e-02     2.300726e-02        -
+    2     3.940064e-02     2.104412e-02    0.024
+    3     2.868928e-02     1.532312e-02    3.557
+    4     2.415937e-02     1.290366e-02    0.542
+    5     2.142493e-02     1.144318e-02    0.699
+    6     1.310687e-02     7.000459e-03    4.091
+    7     1.977426e-03     1.056155e-03    3.849
+    8     1.834877e-03     9.800188e-04    0.040
+    9     1.833929e-03     9.795127e-04    0.007
+   10     1.823864e-03     9.741366e-04    10.654
+   11     1.797697e-03     9.601610e-04    2.626
+   12     1.770178e-03     9.454627e-04    1.068
+   13     1.743220e-03     9.310644e-04    0.995
+   14     1.716128e-03     9.165945e-04    1.021
+   15     1.688841e-03     9.020202e-04    1.023
+   16     1.662557e-03     8.879816e-04    0.979
+   17     1.638608e-03     8.751903e-04    0.925
+   18     1.619666e-03     8.650733e-04    0.801
+   19     1.614766e-03     8.624560e-04    0.261
+   20     1.607773e-03     8.587210e-04    1.432
+   21     1.601443e-03     8.553402e-04    0.909
+   22     1.596305e-03     8.525963e-04    0.814
+   23     1.591284e-03     8.499142e-04    0.981
+   24     1.583556e-03     8.457868e-04    1.545
+   25     1.572531e-03     8.398983e-04    1.435
+   26     1.569363e-03     8.382061e-04    0.289
+   27     1.567726e-03     8.373319e-04    0.517
+   28     1.566272e-03     8.365550e-04    0.890
+   29     1.565140e-03     8.359505e-04    0.779
+   30     1.564432e-03     8.355727e-04    0.625
+
+MEQ: the bordered Newton did not converge: meq::GradShafranovSolver::solve: the non-linear iteration did not converge
+     The bordered Picard-then-Newton retry is not run beside
+     [source] SupportShape = "box": on a mirror it reaches a
+     different equilibrium from half the starts that reach it, so
+     this failure is reported as it is. The levers are an
+     [initialguess] nearer the answer, since both labels start at
+     its flux at [boundary.electrode] and [boundary.limiter], and
+     RESOLUTION.
+     residuals: 1.872e+00 4.308e-02 3.940e-02 2.869e-02 2.416e-02 2.142e-02 ... 1.568e-03 1.566e-03 1.565e-03 1.564e-03

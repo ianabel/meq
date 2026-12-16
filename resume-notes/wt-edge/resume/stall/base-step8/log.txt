@@ -1,0 +1,24 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.185556e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 673 of 5948 elements lie beyond them
+MEQ: psi_inner starts at 5.637801e-03, the starting state's flux at the electrode ( 0.1, 0 );
+     psi_bnd starts at 6.610117e-02, the starting state's flux at the outer label ( 0.35, 0 )
+DIAG step 8 merit 6.212902e-04
+DIAG 1/sigma_min 2.0785e+03 border share 9.957e-01
+DIAG  elem  share      R        z       peak_c     mean_c(pt) cbar_K       E_K     lambda_K  (peak+E)/l (cbar+E)/l fl/bd/fo tau_min tau_max  S_least  S_neg  read
+DIAG  5413  0.0183   2.6852   0.1460  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.9804e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.589e-02   0 base
+DIAG   363  0.0174   2.6479  -0.3124  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.4119e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.748e-02   0 base
+DIAG  5148  0.0170   2.5165  -0.1646  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  7.3789e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.618e-02   0 base
+DIAG  5119  0.0168   2.5353   0.0329  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.7402e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.786e-02   0 base
+DIAG  4940  0.0083   2.3343  -0.2586  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  8.8512e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.466e-02   0 base
+DIAG  5597  0.0083   2.6765   0.3523  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  7.7260e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.467e-02   0 base

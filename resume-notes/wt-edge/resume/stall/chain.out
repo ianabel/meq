@@ -1,0 +1,33 @@
+gate: open at 17:34:57 (2 other job(s) running)
+exit 0
+gate: open at 17:37:36 (2 other job(s) running)
+exit 0
+base-step7 exit 0 128 s
+base-step8 exit 0 44 s
+base-step9 exit 0 32 s
+edge-step7 exit 0 282 s
+edge-step8 exit 0 269 s
+edge-step9 exit 0 257 s
+edge-step15 exit 0 244 s
+edge-step30 exit 0 789 s
+gate: open at 19:11:11 (2 other job(s) running)
+exit 0
+gate: open at 19:19:06 (2 other job(s) running)
+exit 0
+edge-jac15 exit 2 188 s
+base-jac8 exit 2 158 s
+gate: open at 19:47:27 (2 other job(s) running, low priority)
+exit 0
+edge-jac15 exit 0 282 s
+gate: open at 19:55:43 (2 other job(s) running, low priority)
+exit 0
+gate: open at 19:59:22 (2 other job(s) running, low priority)
+exit 0
+edge-jac15 exit 0 273 s
+base-jac8 exit 0 75 s
+gate: open at 20:36:06 (2 other job(s) running, low priority)
+exit 0
+gate: open at 20:38:23 (1 other job(s) running, low priority)
+exit 0
+scan-edge15 exit 0 599 s
+scan-base8 exit 0 166 s

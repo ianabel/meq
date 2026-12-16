@@ -1,0 +1,69 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.185556e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 673 of 5948 elements lie beyond them
+MEQ: psi_inner starts at 5.637801e-03, the starting state's flux at the electrode ( 0.1, 0 );
+     psi_bnd starts at 6.610117e-02, the starting state's flux at the outer label ( 0.35, 0 )
+DIAG step 8 merit 6.212902e-04
+DIAG 1/sigma_min 2.0785e+03 border share 9.957e-01
+DIAG  elem  share      R        z       peak_c     mean_c(pt) cbar_K       E_K     lambda_K  (peak+E)/l (cbar+E)/l fl/bd/fo tau_min tau_max  S_least  S_neg  read
+DIAG  5413  0.0183   2.6852   0.1460  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.9804e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.589e-02   0 base
+DIAG   363  0.0174   2.6479  -0.3124  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.4119e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.748e-02   0 base
+DIAG  5148  0.0170   2.5165  -0.1646  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  7.3789e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.618e-02   0 base
+DIAG  5119  0.0168   2.5353   0.0329  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  6.7402e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.786e-02   0 base
+DIAG  4940  0.0083   2.3343  -0.2586  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  8.8512e+01    0.0000    0.0000  9/ 0/ 0 1.000e+300 0.000e+00  1.466e-02   0 base
+DIAG  5597  0.0083   2.6765   0.3523  0.0000e+00  0.0000e+00  0.0000e+00  0.0000e+00  7.7260e+01    0.0000    0.0000  6/ 0/ 0 1.000e+300 0.000e+00  1.467e-02   0 base
+DIAGJ random direction       h 1.0e-03 | flux 9.161e-16 of 2.424e-01 | potential 1.038e-03 of 1.783e-01 | trace 8.161e-04 of 2.202e-01 | all 7.638e-04
+DIAGJ random direction       h 1.0e-04 | flux 7.243e-15 of 2.424e-01 | potential 1.038e-05 of 1.783e-01 | trace 7.725e-06 of 2.202e-01 | all 7.637e-06
+DIAGJ random direction       h 1.0e-05 | flux 6.784e-14 of 2.424e-01 | potential 3.260e-07 of 1.783e-01 | trace 3.839e-07 of 2.202e-01 | all 3.488e-07
+DIAGJ random direction       h 1.0e-06 | flux 5.852e-13 of 2.424e-01 | potential 1.017e-09 of 1.783e-01 | trace 7.966e-10 of 2.202e-01 | all 7.480e-10
+DIAGJ random direction       h 1.0e-07 | flux 5.993e-12 of 2.424e-01 | potential 7.397e-10 of 1.783e-01 | trace 1.033e-09 of 2.202e-01 | all 9.385e-10
+DIAGJ volume (tau frozen)    h 1.0e-03 | flux 9.161e-16 of 2.424e-01 | potential 6.904e-01 of 1.783e-01 | trace 9.254e-01 of 2.202e-01 | all 8.408e-01
+DIAGJ face part              h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 1.032e+00 of 1.192e-01 | trace 1.003e+00 of 2.030e-01 | all 1.003e+00
+DIAGJ volume (tau frozen)    h 1.0e-04 | flux 7.243e-15 of 2.424e-01 | potential 6.905e-01 of 1.783e-01 | trace 9.254e-01 of 2.202e-01 | all 8.408e-01
+DIAGJ face part              h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 1.032e+00 of 1.192e-01 | trace 1.004e+00 of 2.030e-01 | all 1.004e+00
+DIAGJ volume (tau frozen)    h 1.0e-05 | flux 6.784e-14 of 2.424e-01 | potential 6.905e-01 of 1.783e-01 | trace 9.254e-01 of 2.202e-01 | all 8.408e-01
+DIAGJ face part              h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 1.032e+00 of 1.192e-01 | trace 1.004e+00 of 2.030e-01 | all 1.004e+00
+DIAGJ volume (tau frozen)    h 1.0e-06 | flux 5.852e-13 of 2.424e-01 | potential 6.905e-01 of 1.783e-01 | trace 9.254e-01 of 2.202e-01 | all 8.408e-01
+DIAGJ face part              h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 1.032e+00 of 1.192e-01 | trace 1.004e+00 of 2.030e-01 | all 1.004e+00
+DIAGJ volume (tau frozen)    h 1.0e-07 | flux 5.993e-12 of 2.424e-01 | potential 6.905e-01 of 1.783e-01 | trace 9.254e-01 of 2.202e-01 | all 8.408e-01
+DIAGJ face part              h 1.0e-07 | flux 0.000e+00 of 0.000e+00 | potential 1.032e+00 of 1.192e-01 | trace 1.004e+00 of 2.030e-01 | all 1.004e+00
+DIAGJ psi_inner column       h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 1.630e-03 of 2.835e+00 | trace 2.112e-02 of 1.347e-01 | all 1.630e-03
+DIAGJ psi_inner column       h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 4.520e-05 of 2.835e+00 | trace 9.520e-04 of 1.347e-01 | all 4.522e-05
+DIAGJ psi_inner column       h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 4.235e-05 of 2.835e+00 | trace 4.405e-05 of 1.347e-01 | all 4.235e-05
+DIAGJ psi_inner column       h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 1.619e-09 of 2.835e+00 | trace 3.469e-09 of 1.347e-01 | all 1.619e-09
+DIAGJ psi_bnd column         h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 2.248e-04 of 9.798e-01 | trace 2.870e-03 of 4.886e-02 | all 2.248e-04
+DIAGJ psi_bnd column         h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 1.457e-04 of 9.798e-01 | trace 2.922e-03 of 4.886e-02 | all 1.457e-04
+DIAGJ psi_bnd column         h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 2.173e-06 of 9.798e-01 | trace 6.339e-05 of 4.886e-02 | all 3.161e-06
+DIAGJ psi_bnd column         h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 2.102e-10 of 9.798e-01 | trace 2.648e-09 of 4.886e-02 | all 2.102e-10
+DIAGJ gauge knot 0           h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 2.905e-04 of 8.715e-06 | trace 3.273e-06 of 2.180e-05 | all 1.162e-04
+DIAGJ gauge knot 0           h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 1.844e-06 of 8.715e-06 | trace 3.294e-08 of 2.180e-05 | all 7.374e-07
+DIAGJ gauge knot 0           h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 1.279e-07 of 8.715e-06 | trace 3.185e-08 of 2.180e-05 | all 5.112e-08
+DIAGJ gauge knot 0           h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 9.371e-07 of 8.715e-06 | trace 3.175e-07 of 2.180e-05 | all 3.747e-07
+DIAGJ gauge knot 8           h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 1.367e-02 of 1.254e-01 | trace 1.160e-02 of 7.364e-02 | all 1.367e-02
+DIAGJ gauge knot 8           h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 1.362e-04 of 1.254e-01 | trace 1.752e-05 of 7.364e-02 | all 1.362e-04
+DIAGJ gauge knot 8           h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 1.362e-06 of 1.254e-01 | trace 1.751e-07 of 7.364e-02 | all 1.362e-06
+DIAGJ gauge knot 8           h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 1.362e-08 of 1.254e-01 | trace 1.747e-09 of 7.364e-02 | all 1.362e-08
+DIAGJ gauge knot 16          h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 4.564e-02 of 3.544e-01 | trace 1.699e-01 of 1.607e-01 | all 7.706e-02
+DIAGJ gauge knot 16          h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 7.965e-04 of 3.544e-01 | trace 1.757e-03 of 1.607e-01 | all 7.969e-04
+DIAGJ gauge knot 16          h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 7.274e-08 of 3.544e-01 | trace 9.539e-08 of 1.607e-01 | all 7.274e-08
+DIAGJ gauge knot 16          h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 7.045e-10 of 3.544e-01 | trace 9.443e-10 of 1.607e-01 | all 7.045e-10
+DIAGJ gauge knot 24          h 1.0e-03 | flux 0.000e+00 of 0.000e+00 | potential 2.686e-03 of 5.144e-01 | trace 1.336e-02 of 4.011e-02 | all 2.686e-03
+DIAGJ gauge knot 24          h 1.0e-04 | flux 0.000e+00 of 0.000e+00 | potential 2.685e-05 of 5.144e-01 | trace 4.353e-05 of 4.011e-02 | all 2.685e-05
+DIAGJ gauge knot 24          h 1.0e-05 | flux 0.000e+00 of 0.000e+00 | potential 2.685e-07 of 5.144e-01 | trace 4.353e-07 of 4.011e-02 | all 2.685e-07
+DIAGJ gauge knot 24          h 1.0e-06 | flux 0.000e+00 of 0.000e+00 | potential 2.693e-09 of 5.144e-01 | trace 4.291e-09 of 4.011e-02 | all 2.693e-09
+DIAGN step 8: J dx + C ds against -R; nModes 32 nGauge 32 fold 0 content 0 deltaS 4.350e-05 deltaB 4.527e-04 |y| 1.466e+00
+DIAGN flux      |R| max 6.088e-17 l2 1.832e-16 | miss max 6.685e-20 l2 9.341e-19 | relative max 1.098e-03 l2 5.098e-03
+DIAGN potential |R| max 2.068e-04 l2 6.170e-04 | miss max 1.984e-17 l2 1.570e-16 | relative max 9.596e-14 l2 2.545e-13
+DIAGN trace     |R| max 1.892e-05 l2 4.486e-05 | miss max 1.190e-16 l2 2.922e-16 | relative max 6.290e-12 l2 6.515e-12
+DIAGN border rows B dx + D ds: -4.743e-19 -7.047e-18 1.016e-20 2.668e-20 1.793e-21 1.069e-20 6.220e-22 -2.814e-20 -2.610e-22 -1.341e-20 2.658e-20 9.292e-21 1.621e-22 -2.738e-21 -9.188e-23 -5.207e-21 6.573e-21 -1.948e-21 3.822e-21 7.350e-21 2.638e-21 4.312e-21 -2.597e-21 -7.230e-21 2.977e-22 -2.234e-22 -1.798e-21 1.785e-21 -4.688e-22 1.385e-21 1.521e-21 2.088e-22 -5.047e-22 1.130e-21 -3.648e-11 7.867e-11 1.493e-10 9.697e-11 -2.058e-10 5.043e-09 -3.520e-09 -2.202e-09 1.418e-09 5.344e-09 8.487e-09 1.028e-08 1.044e-08 8.877e-09 7.560e-09 2.065e-08 3.668e-09 -2.031e-08 -9.481e-08 -3.914e-07 -1.156e-06 -2.157e-06 -3.947e-06 -2.802e-06 4.719e-07 2.205e-06 2.103e-06 9.597e-07 3.333e-07 9.190e-08 2.088e-08 7.297e-11
+DIAGN loop's border residual: axis 7.863e-18 boundary 6.290e-17 exterior 4.608e-19

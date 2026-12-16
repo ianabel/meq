@@ -1,0 +1,5 @@
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/EdgeShareTau.dir/convergence/EdgeShareTau.cpp.o
+[100%] Linking CXX executable EdgeShareTau
+[100%] Built target EdgeShareTau

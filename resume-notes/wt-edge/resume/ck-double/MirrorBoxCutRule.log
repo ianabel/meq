@@ -1,0 +1,376 @@
+Running 16 test cases...
+  j = 0: c = 3.379097e+02, T = 6.750000e-02, |Delta* psi + F| <= 7.257e-10 of max |F| 5.367e+00
+  j = 1: c = 2.659592e+05, T = 6.750000e-02, |Delta* psi + F| <= 1.846e-08 of max |F| 5.367e+00
+  sigma +1, k = 1, psi_bnd: 64 cut elements, worst 7.841e-10; outer label's edge off 3.241e+00, inner's off 7.841e-10 (0 doubly cut); the difference's remainder 7.378e-10, the bound 1.476e-09
+  sigma +1, k = 1, psi_inner: 34 cut elements, worst 2.429e-11; outer label's edge off 2.429e-11, inner's off 9.877e-01 (0 doubly cut); the difference's remainder 3.709e-11, the bound 7.418e-11
+  sigma +1, k = 2, psi_bnd: 64 cut elements, worst 4.982e-09; outer label's edge off 2.270e+00, inner's off 4.982e-09 (0 doubly cut); the difference's remainder 4.670e-09, the bound 9.339e-09
+  sigma +1, k = 2, psi_inner: 34 cut elements, worst 2.396e-11; outer label's edge off 2.396e-11, inner's off 8.920e-01 (0 doubly cut); the difference's remainder 3.810e-11, the bound 7.620e-11
+  sigma +1, k = 3, psi_bnd: 64 cut elements, worst 7.634e-06; outer label's edge off 1.021e+00, inner's off 7.634e-06 (0 doubly cut); the difference's remainder 9.478e-06, the bound 1.896e-05
+  sigma +1, k = 3, psi_inner: 34 cut elements, worst 4.191e-06; outer label's edge off 4.191e-06, inner's off 7.008e-01 (0 doubly cut); the difference's remainder 5.418e-06, the bound 1.084e-05
+  sigma -1, k = 1, psi_bnd: 64 cut elements, worst 7.841e-10; outer label's edge off 3.241e+00, inner's off 7.841e-10 (0 doubly cut); the difference's remainder 7.378e-10, the bound 1.476e-09
+  sigma -1, k = 1, psi_inner: 34 cut elements, worst 2.429e-11; outer label's edge off 2.429e-11, inner's off 9.877e-01 (0 doubly cut); the difference's remainder 3.709e-11, the bound 7.418e-11
+  sigma -1, k = 2, psi_bnd: 64 cut elements, worst 4.982e-09; outer label's edge off 2.270e+00, inner's off 4.982e-09 (0 doubly cut); the difference's remainder 4.670e-09, the bound 9.339e-09
+  sigma -1, k = 2, psi_inner: 34 cut elements, worst 2.396e-11; outer label's edge off 2.396e-11, inner's off 8.920e-01 (0 doubly cut); the difference's remainder 3.810e-11, the bound 7.620e-11
+  sigma -1, k = 3, psi_bnd: 64 cut elements, worst 7.634e-06; outer label's edge off 1.021e+00, inner's off 7.634e-06 (0 doubly cut); the difference's remainder 9.478e-06, the bound 1.896e-05
+  sigma -1, k = 3, psi_inner: 34 cut elements, worst 4.191e-06; outer label's edge off 4.191e-06, inner's off 7.008e-01 (0 doubly cut); the difference's remainder 5.418e-06, the bound 1.084e-05
+  sigma +1, k = 1: miss 1.017e-05 against 1e-03; outer label's edge off 1.503e-01, inner's 5.298e-02 (150 and 53 times the bound); 0 elements change their rule within the step, 0 their class
+  sigma +1, k = 2: miss 2.072e-05 against 1e-03; outer label's edge off 1.970e-01, inner's 5.738e-02 (197 and 57 times the bound); 4 elements change their rule within the step, 0 their class
+  sigma +1, k = 3: miss 2.295e-05 against 1e-03; outer label's edge off 1.938e-01, inner's 6.559e-02 (194 and 66 times the bound); 12 elements change their rule within the step, 0 their class
+  sigma -1, k = 1: miss 1.009e-05 against 1e-03; outer label's edge off 1.499e-01, inner's 5.239e-02 (150 and 52 times the bound); 0 elements change their rule within the step, 0 their class
+  sigma -1, k = 2: miss 2.869e-05 against 1e-03; outer label's edge off 1.974e-01, inner's 5.674e-02 (197 and 57 times the bound); 3 elements change their rule within the step, 0 their class
+  sigma -1, k = 3: miss 3.478e-05 against 1e-03; outer label's edge off 1.953e-01, inner's 6.431e-02 (195 and 64 times the bound); 17 elements change their rule within the step, 0 their class
+  sigma +1, k = 1, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 1.437e-05 (outer off 1.437e-05, inner off 9.259e-01)
+    psi_bnd column   5.796e-05 (outer off 9.821e-01, inner off 5.796e-05)
+    current column 1.536e-13
+    current row over every dof 7.918e-07 (outer off 7.571e-04, inner off 1.626e-02)
+    current row over psi_bnd's cut elements 1.880e-06 (outer off 1.374e+00, inner off 1.880e-06)
+    current row over psi_inner's cut elements 1.627e-06 (outer off 1.627e-06, inner off 7.678e-01)
+    corner psi_inner 3.778051e-02, 4.219e-08 of its interior part 8.948588e-01 (outer off 4.219e-08, inner off 9.578e-01)
+    corner psi_bnd 5.150127e-02, 5.905e-08 of its interior part 3.564899e+00 (outer off 1.014e+00, inner off 5.905e-08)
+    0 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 1.437e-05 against 1e-03; own edge off 9.259e-01 (926 times the bound), the other label's off 1.437e-05
+    psi_bnd's column: miss 5.796e-05 against 1e-03; own edge off 9.821e-01 (982 times the bound), the other label's off 5.796e-05
+    the current row on psi_bnd's cut elements: miss 1.880e-06 against 1e-03; own edge off 1.374e+00 (1374 times the bound), the other label's off 1.880e-06
+    the current row on psi_inner's cut elements: miss 1.627e-06 against 1e-03; own edge off 7.678e-01 (768 times the bound), the other label's off 1.627e-06
+    the psi_inner corner: miss 4.219e-08 against 1e-03; own edge off 9.578e-01 (958 times the bound), the other label's off 4.219e-08
+    the psi_bnd corner: miss 5.905e-08 against 1e-03; own edge off 1.014e+00 (1014 times the bound), the other label's off 5.905e-08
+  sigma +1, k = 2, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 1 changes
+    psi_inner column 2.761e-05 (outer off 2.761e-05, inner off 9.616e-01)
+    psi_bnd column   2.527e-04 (outer off 9.972e-01, inner off 2.527e-04)
+    current column 1.609e-13
+    current row over every dof 1.166e-08 (outer off 2.859e-03, inner off 4.087e-03)
+    current row over psi_bnd's cut elements 2.521e-07 (outer off 7.599e-01, inner off 2.521e-07)
+    current row over psi_inner's cut elements 7.941e-07 (outer off 7.941e-07, inner off 5.331e-01)
+    corner psi_inner 2.686510e-02, 9.083e-08 of its interior part 9.029914e-01 (outer off 9.083e-08, inner off 9.702e-01)
+    corner psi_bnd 4.063992e-02, 4.027e-07 of its interior part 3.553663e+00 (outer off 1.011e+00, inner off 4.027e-07)
+    1 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 2.761e-05 against 1e-03; own edge off 9.616e-01 (962 times the bound), the other label's off 2.761e-05
+    psi_bnd's column: miss 2.527e-04 against 1e-03; own edge off 9.972e-01 (997 times the bound), the other label's off 2.527e-04
+    the current row on psi_bnd's cut elements: miss 2.521e-07 against 1e-03; own edge off 7.599e-01 (760 times the bound), the other label's off 2.521e-07
+    the current row on psi_inner's cut elements: miss 7.941e-07 against 1e-03; own edge off 5.331e-01 (533 times the bound), the other label's off 7.941e-07
+    the psi_inner corner: miss 9.083e-08 against 1e-03; own edge off 9.702e-01 (970 times the bound), the other label's off 9.083e-08
+    the psi_bnd corner: miss 4.027e-07 against 1e-03; own edge off 1.011e+00 (1011 times the bound), the other label's off 4.027e-07
+  sigma +1, k = 3, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 3.945e-05 (outer off 3.945e-05, inner off 1.066e+00)
+    psi_bnd column   3.043e-04 (outer off 1.059e+00, inner off 3.043e-04)
+    current column 1.737e-13
+    current row over every dof 7.947e-08 (outer off 9.493e-03, inner off 8.311e-03)
+    current row over psi_bnd's cut elements 6.394e-07 (outer off 5.157e-01, inner off 6.394e-07)
+    current row over psi_inner's cut elements 2.734e-07 (outer off 2.734e-07, inner off 3.856e-01)
+    corner psi_inner 3.210934e-02, 1.278e-07 of its interior part 9.043329e-01 (outer off 1.278e-07, inner off 9.645e-01)
+    corner psi_bnd 3.433685e-02, 3.777e-06 of its interior part 3.551113e+00 (outer off 1.010e+00, inner off 3.777e-06)
+    0 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 3.945e-05 against 1e-03; own edge off 1.066e+00 (1066 times the bound), the other label's off 3.945e-05
+    psi_bnd's column: miss 3.043e-04 against 1e-03; own edge off 1.059e+00 (1059 times the bound), the other label's off 3.043e-04
+    the current row on psi_bnd's cut elements: miss 6.394e-07 against 1e-03; own edge off 5.157e-01 (516 times the bound), the other label's off 6.394e-07
+    the current row on psi_inner's cut elements: miss 2.734e-07 against 1e-03; own edge off 3.856e-01 (386 times the bound), the other label's off 2.734e-07
+    the psi_inner corner: miss 1.278e-07 against 1e-03; own edge off 9.645e-01 (964 times the bound), the other label's off 1.278e-07
+    the psi_bnd corner: miss 3.777e-06 against 1e-03; own edge off 1.010e+00 (1010 times the bound), the other label's off 3.777e-06
+  sigma -1, k = 1, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 1.449e-05 (outer off 1.449e-05, inner off 9.180e-01)
+    psi_bnd column   5.387e-05 (outer off 9.828e-01, inner off 5.387e-05)
+    current column 1.419e-13
+    current row over every dof 7.471e-07 (outer off 2.306e-04, inner off 1.609e-02)
+    current row over psi_bnd's cut elements 1.920e-06 (outer off 1.374e+00, inner off 1.920e-06)
+    current row over psi_inner's cut elements 1.609e-06 (outer off 1.609e-06, inner off 7.691e-01)
+    corner psi_inner 4.351829e-02, 5.295e-08 of its interior part 8.954666e-01 (outer off 5.295e-08, inner off 9.514e-01)
+    corner psi_bnd 5.634201e-02, 8.261e-08 of its interior part 3.562901e+00 (outer off 1.016e+00, inner off 8.261e-08)
+    0 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 1.449e-05 against 1e-03; own edge off 9.180e-01 (918 times the bound), the other label's off 1.449e-05
+    psi_bnd's column: miss 5.387e-05 against 1e-03; own edge off 9.828e-01 (983 times the bound), the other label's off 5.387e-05
+    the current row on psi_bnd's cut elements: miss 1.920e-06 against 1e-03; own edge off 1.374e+00 (1374 times the bound), the other label's off 1.920e-06
+    the current row on psi_inner's cut elements: miss 1.609e-06 against 1e-03; own edge off 7.691e-01 (769 times the bound), the other label's off 1.609e-06
+    the psi_inner corner: miss 5.295e-08 against 1e-03; own edge off 9.514e-01 (951 times the bound), the other label's off 5.295e-08
+    the psi_bnd corner: miss 8.261e-08 against 1e-03; own edge off 1.016e+00 (1016 times the bound), the other label's off 8.261e-08
+  sigma -1, k = 2, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 4 changes
+    psi_inner column 2.661e-05 (outer off 2.661e-05, inner off 9.588e-01)
+    psi_bnd column   2.992e-04 (outer off 9.947e-01, inner off 2.992e-04)
+    current column 1.601e-13
+    current row over every dof 2.881e-07 (outer off 2.552e-03, inner off 3.963e-03)
+    current row over psi_bnd's cut elements 8.870e-07 (outer off 7.582e-01, inner off 8.870e-07)
+    current row over psi_inner's cut elements 6.489e-07 (outer off 6.489e-07, inner off 5.336e-01)
+    corner psi_inner 2.860572e-02, 1.039e-07 of its interior part 9.030474e-01 (outer off 1.039e-07, inner off 9.683e-01)
+    corner psi_bnd 2.754302e-02, 7.702e-07 of its interior part 3.556760e+00 (outer off 1.008e+00, inner off 7.702e-07)
+    4 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 2.661e-05 against 1e-03; own edge off 9.588e-01 (959 times the bound), the other label's off 2.661e-05
+    psi_bnd's column: miss 2.992e-04 against 1e-03; own edge off 9.947e-01 (995 times the bound), the other label's off 2.992e-04
+    the current row on psi_bnd's cut elements: miss 8.870e-07 against 1e-03; own edge off 7.582e-01 (758 times the bound), the other label's off 8.870e-07
+    the current row on psi_inner's cut elements: miss 6.489e-07 against 1e-03; own edge off 5.336e-01 (534 times the bound), the other label's off 6.489e-07
+    the psi_inner corner: miss 1.039e-07 against 1e-03; own edge off 9.683e-01 (968 times the bound), the other label's off 1.039e-07
+    the psi_bnd corner: miss 7.702e-07 against 1e-03; own edge off 1.008e+00 (1008 times the bound), the other label's off 7.702e-07
+  sigma -1, k = 3, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 2 changes
+    psi_inner column 3.896e-05 (outer off 3.896e-05, inner off 1.063e+00)
+    psi_bnd column   4.053e-04 (outer off 1.063e+00, inner off 4.053e-04)
+    current column 1.423e-13
+    current row over every dof 3.574e-07 (outer off 8.914e-03, inner off 8.164e-03)
+    current row over psi_bnd's cut elements 7.438e-07 (outer off 5.168e-01, inner off 7.438e-07)
+    current row over psi_inner's cut elements 3.392e-07 (outer off 3.392e-07, inner off 3.881e-01)
+    corner psi_inner 2.904659e-02, 6.665e-08 of its interior part 9.043034e-01 (outer off 6.665e-08, inner off 9.679e-01)
+    corner psi_bnd 5.024348e-02, 4.334e-06 of its interior part 3.554795e+00 (outer off 1.014e+00, inner off 4.334e-06)
+    2 elements change their rule within the steps, 0 their class
+    psi_inner's column: miss 3.896e-05 against 1e-03; own edge off 1.063e+00 (1063 times the bound), the other label's off 3.896e-05
+    psi_bnd's column: miss 4.053e-04 against 1e-03; own edge off 1.063e+00 (1063 times the bound), the other label's off 4.053e-04
+    the current row on psi_bnd's cut elements: miss 7.438e-07 against 1e-03; own edge off 5.168e-01 (517 times the bound), the other label's off 7.438e-07
+    the current row on psi_inner's cut elements: miss 3.392e-07 against 1e-03; own edge off 3.881e-01 (388 times the bound), the other label's off 3.392e-07
+    the psi_inner corner: miss 6.665e-08 against 1e-03; own edge off 9.679e-01 (968 times the bound), the other label's off 6.665e-08
+    the psi_bnd corner: miss 4.334e-06 against 1e-03; own edge off 1.014e+00 (1014 times the bound), the other label's off 4.334e-06
+    the instrument against the residual's own sums on the cut elements: the rows 1.481e-15, the current 1.170e-15
+    per cut element, host: the residual 2.385e-03 s, the gradient on the rule's own derivative 7.505e-03 s, on the transport form 2.174e-03 s
+  sigma +1, k = 2, n = 16, j = 0, the rule's orders derived
+    psi_inner's column on the cut elements             own derivative 3.833e-09, transport form 1.906e-08, the ladder's spread 5.962e-08, the working precision's 1.250e-12, on 98 of 98
+    the psi_inner corner                               own derivative 6.747e-10, transport form 3.907e-09, the ladder's spread 1.075e-08, the working precision's 1.261e-12, on 98 of 98
+    psi_bnd's column on the cut elements               own derivative 2.733e-08, transport form 5.680e-08, the ladder's spread 4.356e-07, the working precision's 6.600e-13, on 98 of 98
+    the psi_bnd corner                                 own derivative 2.118e-08, transport form 3.076e-08, the ladder's spread 3.375e-07, the working precision's 5.786e-13, on 98 of 98
+    the current row on psi_bnd's cut elements          own derivative 2.977e-09, transport form 1.424e-08, the ladder's spread 4.740e-08, the working precision's 1.288e-12, on 64 of 64
+    the current row on psi_inner's cut elements        own derivative 1.505e-10, transport form 4.095e-09, the ladder's spread 2.257e-09, the working precision's 2.541e-12, on 34 of 34
+    J^Gamma on psi_bnd's cut elements                  own derivative 5.163e-09, transport form 1.209e-07, the ladder's spread 8.222e-08, the working precision's 1.302e-12, on 192 of 192
+    the product's edge term on psi_bnd's               own derivative 5.163e-09, transport form nan, the ladder's spread 8.222e-08, the working precision's 1.302e-12, on 192 of 192
+    J^Gamma on psi_inner's cut elements                own derivative 2.914e-09, transport form 1.260e-07, the ladder's spread 3.562e-08, the working precision's 2.983e-12, on 102 of 102
+    the product's edge term on psi_inner's             own derivative 2.914e-09, transport form nan, the ladder's spread 3.562e-08, the working precision's 2.983e-12, on 102 of 102
+    the instrument against the residual's own sums on the cut elements: the rows 1.548e-15, the current 1.013e-15
+    per cut element, host: the residual 2.088e-03 s, the gradient on the rule's own derivative 7.123e-03 s, on the transport form 1.995e-03 s
+  sigma -1, k = 2, n = 16, j = 0, the rule's orders derived
+    psi_inner's column on the cut elements             own derivative 3.690e-09, transport form 1.461e-08, the ladder's spread 5.801e-08, the working precision's 1.224e-12, on 98 of 98
+    the psi_inner corner                               own derivative 6.456e-10, transport form 3.011e-09, the ladder's spread 1.018e-08, the working precision's 1.253e-12, on 98 of 98
+    psi_bnd's column on the cut elements               own derivative 3.235e-08, transport form 1.326e-07, the ladder's spread 5.153e-07, the working precision's 6.602e-13, on 98 of 98
+    the psi_bnd corner                                 own derivative 2.276e-08, transport form 5.662e-08, the ladder's spread 3.627e-07, the working precision's 5.785e-13, on 98 of 98
+    the current row on psi_bnd's cut elements          own derivative 3.193e-09, transport form 3.551e-08, the ladder's spread 5.088e-08, the working precision's 1.286e-12, on 64 of 64
+    the current row on psi_inner's cut elements        own derivative 1.499e-10, transport form 3.127e-09, the ladder's spread 2.125e-09, the working precision's 2.486e-12, on 34 of 34
+    J^Gamma on psi_bnd's cut elements                  own derivative 6.118e-09, transport form 1.692e-07, the ladder's spread 9.816e-08, the working precision's 1.304e-12, on 192 of 192
+    the product's edge term on psi_bnd's               own derivative 6.118e-09, transport form nan, the ladder's spread 9.816e-08, the working precision's 1.304e-12, on 192 of 192
+    J^Gamma on psi_inner's cut elements                own derivative 2.657e-09, transport form 9.061e-08, the ladder's spread 3.237e-08, the working precision's 2.903e-12, on 102 of 102
+    the product's edge term on psi_inner's             own derivative 2.657e-09, transport form nan, the ladder's spread 3.237e-08, the working precision's 2.903e-12, on 102 of 102
+    the instrument against the residual's own sums on the cut elements: the rows 2.267e-16, the current 5.995e-16
+    per cut element, host: the residual 2.827e-05 s, the gradient on the rule's own derivative 9.266e-05 s, on the transport form 3.149e-05 s
+  sigma +1, k = 2, n = 16, j = 0, the rule's orders 2
+    psi_inner's column on the cut elements             own derivative 3.615e-09, transport form 1.561e-02, the ladder's spread 5.770e-08, the working precision's 1.155e-14, on 98 of 98
+    the psi_inner corner                               own derivative 7.104e-10, transport form 5.578e-03, the ladder's spread 1.124e-08, the working precision's 1.155e-14, on 98 of 98
+    psi_bnd's column on the cut elements               own derivative 2.629e-08, transport form 5.164e-03, the ladder's spread 4.191e-07, the working precision's 1.155e-14, on 98 of 98
+    the psi_bnd corner                                 own derivative 2.137e-08, transport form 1.055e-03, the ladder's spread 3.406e-07, the working precision's 1.155e-14, on 98 of 98
+    the current row on psi_bnd's cut elements          own derivative 3.002e-09, transport form 8.869e-04, the ladder's spread 4.779e-08, the working precision's 2.414e-14, on 64 of 64
+    the current row on psi_inner's cut elements        own derivative 1.388e-10, transport form 6.159e-03, the ladder's spread 2.198e-09, the working precision's 2.263e-14, on 34 of 34
+    J^Gamma on psi_bnd's cut elements                  own derivative 5.084e-09, transport form 1.515e-02, the ladder's spread 8.122e-08, the working precision's 2.310e-14, on 192 of 192
+    the product's edge term on psi_bnd's               own derivative 5.084e-09, transport form nan, the ladder's spread 8.122e-08, the working precision's 2.310e-14, on 192 of 192
+    J^Gamma on psi_inner's cut elements                own derivative 1.991e-09, transport form 3.871e-02, the ladder's spread 3.188e-08, the working precision's 2.674e-14, on 102 of 102
+    the product's edge term on psi_inner's             own derivative 1.991e-09, transport form nan, the ladder's spread 3.188e-08, the working precision's 2.674e-14, on 102 of 102
+    the instrument against the residual's own sums on the cut elements: the rows 2.402e-16, the current 6.775e-16
+    per cut element, host: the residual 2.991e-05 s, the gradient on the rule's own derivative 9.360e-05 s, on the transport form 3.272e-05 s
+  sigma -1, k = 2, n = 16, j = 0, the rule's orders 2
+    psi_inner's column on the cut elements             own derivative 3.465e-09, transport form 1.347e-02, the ladder's spread 5.535e-08, the working precision's 1.155e-14, on 98 of 98
+    the psi_inner corner                               own derivative 6.773e-10, transport form 4.651e-03, the ladder's spread 1.072e-08, the working precision's 1.155e-14, on 98 of 98
+    psi_bnd's column on the cut elements               own derivative 2.899e-08, transport form 7.165e-03, the ladder's spread 4.620e-07, the working precision's 1.155e-14, on 98 of 98
+    the psi_bnd corner                                 own derivative 2.338e-08, transport form 1.448e-03, the ladder's spread 3.727e-07, the working precision's 1.155e-14, on 98 of 98
+    the current row on psi_bnd's cut elements          own derivative 3.280e-09, transport form 1.216e-03, the ladder's spread 5.229e-08, the working precision's 2.409e-14, on 64 of 64
+    the current row on psi_inner's cut elements        own derivative 1.370e-10, transport form 5.138e-03, the ladder's spread 2.114e-09, the working precision's 2.266e-14, on 34 of 34
+    J^Gamma on psi_bnd's cut elements                  own derivative 6.115e-09, transport form 1.506e-02, the ladder's spread 9.737e-08, the working precision's 2.313e-14, on 192 of 192
+    the product's edge term on psi_bnd's               own derivative 6.115e-09, transport form nan, the ladder's spread 9.737e-08, the working precision's 2.313e-14, on 192 of 192
+    J^Gamma on psi_inner's cut elements                own derivative 1.838e-09, transport form 3.684e-02, the ladder's spread 2.926e-08, the working precision's 2.675e-14, on 102 of 102
+    the product's edge term on psi_inner's             own derivative 1.838e-09, transport form nan, the ladder's spread 2.926e-08, the working precision's 2.675e-14, on 102 of 102
+  sigma +1, k = 1, n = 16, throat 0.375: 3072 face points, 629 admitted, 246 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma +1, k = 1, n = 16, throat 0.250: 3072 face points, 565 admitted, 210 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 20 by the throat, 0 by psi_c
+  sigma +1, k = 1, n = 16, throat 0.375, the conductor split: 3072 face points, 629 admitted, 246 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 1.645e-15 of T; the fixed rule's reading differs at 0 by the throat, 3 by psi_c
+  sigma +1, k = 2, n = 16, throat 0.375: 4608 face points, 946 admitted, 261 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma +1, k = 2, n = 16, throat 0.250: 4608 face points, 843 admitted, 198 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 31 by the throat, 0 by psi_c
+  sigma +1, k = 2, n = 16, throat 0.375, the conductor split: 4608 face points, 945 admitted, 261 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 1.645e-15 of T; the fixed rule's reading differs at 0 by the throat, 5 by psi_c
+  sigma +1, k = 3, n = 16, throat 0.375: 6144 face points, 1277 admitted, 228 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma +1, k = 3, n = 16, throat 0.250: 6144 face points, 1132 admitted, 180 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 43 by the throat, 0 by psi_c
+  sigma +1, k = 3, n = 16, throat 0.375, the conductor split: 6144 face points, 1275 admitted, 216 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 2.467e-15 of T; the fixed rule's reading differs at 0 by the throat, 4 by psi_c
+  sigma -1, k = 1, n = 16, throat 0.375: 3072 face points, 630 admitted, 240 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma -1, k = 1, n = 16, throat 0.250: 3072 face points, 566 admitted, 204 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 20 by the throat, 0 by psi_c
+  sigma -1, k = 1, n = 16, throat 0.375, the conductor split: 3072 face points, 630 admitted, 240 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 8.224e-16 of T; the fixed rule's reading differs at 0 by the throat, 2 by psi_c
+  sigma -1, k = 2, n = 16, throat 0.375: 4608 face points, 945 admitted, 252 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma -1, k = 2, n = 16, throat 0.250: 4608 face points, 843 admitted, 189 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 31 by the throat, 0 by psi_c
+  sigma -1, k = 2, n = 16, throat 0.375, the conductor split: 4608 face points, 950 admitted, 270 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 1.645e-15 of T; the fixed rule's reading differs at 0 by the throat, 6 by psi_c
+  sigma -1, k = 3, n = 16, throat 0.375: 6144 face points, 1279 admitted, 228 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 0 by the throat, 0 by psi_c
+  sigma -1, k = 3, n = 16, throat 0.250: 6144 face points, 1134 admitted, 180 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 0.000e+00 of T; the fixed rule's reading differs at 43 by the throat, 0 by psi_c
+  sigma -1, k = 3, n = 16, throat 0.375, the conductor split: 6144 face points, 1278 admitted, 240 following, 0 doubly cut elements; 0 against the certificate, 0 read outside it; total against the level set 3.290e-15 of T; the fixed rule's reading differs at 0 by the throat, 3 by psi_c
+  sigma 1, k = 1: phase 0.4: 270 of 3072 face points following; miss 1.224e-06 against 1e-03; 0 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma 1, k = 2: phase 0.4: 243 of 4608 face points following; miss 1.481e-06 against 1e-03; 1 elements change their rule within the step, 0 their class; 0 face points their admission, 45 their branch
+  sigma 1, k = 3: phase 0.4: 240 of 6144 face points following; miss 5.058e-07 against 1e-03; 14 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 1: phase 0.4: 270 of 3072 face points following; miss 1.210e-06 against 1e-03; 0 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 2: phase 0.4: 252 of 4608 face points following; miss 1.554e-06 against 1e-03; 5 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 3: phase 0.4: 240 of 6144 face points following; miss 5.035e-07 against 1e-03; 22 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma 1, k = 1, the conductor split: phase 0.4: 270 of 3072 face points following; miss 1.224e-06 against 1e-03; 0 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma 1, k = 2, the conductor split: phase 0.4: 243 of 4608 face points following; miss 1.481e-06 against 1e-03; 1 elements change their rule within the step, 0 their class; 0 face points their admission, 45 their branch
+  sigma 1, k = 3, the conductor split: phase 0.4: 240 of 6144 face points following; miss 5.058e-07 against 1e-03; 14 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 1, the conductor split: phase 0.4: 270 of 3072 face points following; miss 1.209e-06 against 1e-03; 0 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 2, the conductor split: phase 0.4: 252 of 4608 face points following; miss 1.554e-06 against 1e-03; 5 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  sigma -1, k = 3, the conductor split: phase 0.4: 240 of 6144 face points following; miss 5.035e-07 against 1e-03; 22 elements change their rule within the step, 0 their class; 0 face points their admission, 0 their branch
+  theta 10.0: 270 of 3072 face points following, 0 change their admission and 0 their branch within the labels' steps, 0 their branch within the scale's; the columns' face parts psi_inner 1.685e-01, psi_bnd 2.768e-01, current 2.885e-01
+  sigma +1, k = 1, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 5.925e-06 (outer off 5.925e-06, inner off 1.183e-04)
+    psi_bnd column   4.791e-06 (outer off 2.663e-03, inner off 4.791e-06)
+    current column 4.623e-13
+    current row over every dof 3.442e-08 (outer off 8.745e-06, inner off 1.408e-07)
+    current row over psi_bnd's cut elements 1.699e-06 (outer off 1.600e-04, inner off 1.699e-06)
+    current row over psi_inner's cut elements 1.467e-05 (outer off 1.467e-05, inner off 8.818e-06)
+    corner psi_inner -6.795544e-04, 1.355e-04 of its interior part 6.743109e-04 (outer off 1.355e-04, inner off 7.641e-03)
+    corner psi_bnd 6.597462e-03, 4.042e-06 of its interior part 6.278799e-03 (outer off 5.075e-02, inner off 4.042e-06)
+    sigma 1, k = 1: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 4.623e-13 against 1e-03; its face part 2.885e-01
+    psi_inner's column: miss 5.925e-06 against 1e-03; its face part 1.685e-01
+    psi_bnd's column: miss 4.791e-06 against 1e-03; its face part 2.768e-01
+    the current row along every dof: miss 3.442e-08 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 1.699e-06 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 1.467e-05 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 1.355e-04 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 4.042e-06 against 1e-03; its face part -1.000e+00
+  theta 10.0: 243 of 4608 face points following, 0 change their admission and 27 their branch within the labels' steps, 9 their branch within the scale's; the columns' face parts psi_inner 2.640e-03, psi_bnd 4.815e-03, current 6.661e-03
+  sigma +1, k = 2, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 4.769e-06 (outer off 4.769e-06, inner off 4.769e-06)
+    psi_bnd column   5.006e-06 (outer off 5.006e-06, inner off 5.006e-06)
+    current column 4.677e-08
+    current row over every dof 1.911e-08 (outer off 1.911e-08, inner off 1.911e-08)
+    current row over psi_bnd's cut elements 2.520e-07 (outer off 2.520e-07, inner off 2.520e-07)
+    current row over psi_inner's cut elements 4.237e-06 (outer off 4.237e-06, inner off 4.237e-06)
+    corner psi_inner 3.427097e-02, 1.635e-06 of its interior part 3.427097e-02 (outer off 1.635e-06, inner off 1.635e-06)
+    corner psi_bnd 3.656930e-02, 1.665e-07 of its interior part 3.656930e-02 (outer off 1.665e-07, inner off 1.665e-07)
+    sigma 1, k = 2: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 4.677e-08 against 1e-03; its face part 6.661e-03
+    psi_inner's column: miss 4.769e-06 against 1e-03; its face part 2.640e-03
+    psi_bnd's column: miss 5.006e-06 against 1e-03; its face part 4.815e-03
+    the current row along every dof: miss 1.911e-08 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 2.520e-07 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 4.237e-06 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 1.635e-06 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 1.665e-07 against 1e-03; its face part -1.000e+00
+  theta 10.0: 240 of 6144 face points following, 0 change their admission and 0 their branch within the labels' steps, 0 their branch within the scale's; the columns' face parts psi_inner 9.902e-04, psi_bnd 1.811e-03, current 2.674e-03
+  sigma +1, k = 3, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 1 changes
+    psi_inner column 5.460e-06 (outer off 5.460e-06, inner off 5.460e-06)
+    psi_bnd column   5.722e-06 (outer off 5.722e-06, inner off 5.722e-06)
+    current column 4.501e-13
+    current row over every dof 4.698e-10 (outer off 4.698e-10, inner off 4.698e-10)
+    current row over psi_bnd's cut elements 1.200e-07 (outer off 1.200e-07, inner off 1.200e-07)
+    current row over psi_inner's cut elements 2.068e-06 (outer off 2.068e-06, inner off 2.068e-06)
+    corner psi_inner 4.074259e-02, 2.184e-06 of its interior part 4.074259e-02 (outer off 2.184e-06, inner off 2.184e-06)
+    corner psi_bnd 4.454048e-02, 2.548e-06 of its interior part 4.454048e-02 (outer off 2.548e-06, inner off 2.548e-06)
+    sigma 1, k = 3: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 4.501e-13 against 1e-03; its face part 2.674e-03
+    psi_inner's column: miss 5.460e-06 against 1e-03; its face part 9.902e-04
+../../wt-edge/tests/convergence/MirrorBoxCutRule.cpp(2326): [1;31;49merror: in "theFollowingTausBorderColumnsAreTheBorderedResidualsDerivatives": sigma 1, k = 3: psi_inner's column's face part, 0.00099021142482227497, less its miss is within the bound: a column without it would pass[0;39;49m
+    psi_bnd's column: miss 5.722e-06 against 1e-03; its face part 1.811e-03
+    the current row along every dof: miss 4.698e-10 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 1.200e-07 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 2.068e-06 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 2.184e-06 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 2.548e-06 against 1e-03; its face part -1.000e+00
+  theta 10.0: 270 of 3072 face points following, 0 change their admission and 0 their branch within the labels' steps, 0 their branch within the scale's; the columns' face parts psi_inner 1.651e-01, psi_bnd 2.714e-01, current 2.897e-01
+  sigma -1, k = 1, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 0 changes
+    psi_inner column 5.987e-06 (outer off 5.987e-06, inner off 1.194e-04)
+    psi_bnd column   4.720e-06 (outer off 2.689e-03, inner off 4.720e-06)
+    current column 8.642e-06
+    current row over every dof 3.302e-08 (outer off 8.667e-06, inner off 1.381e-07)
+    current row over psi_bnd's cut elements 1.659e-06 (outer off 1.592e-04, inner off 1.659e-06)
+    current row over psi_inner's cut elements 1.479e-05 (outer off 1.479e-05, inner off 8.841e-06)
+    corner psi_inner 1.917535e-04, 6.186e-04 of its interior part 1.970860e-04 (outer off 6.186e-04, inner off 2.644e-02)
+    corner psi_bnd 6.303870e-03, 2.087e-06 of its interior part 5.986387e-03 (outer off 5.304e-02, inner off 2.087e-06)
+    sigma -1, k = 1: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 8.642e-06 against 1e-03; its face part 2.897e-01
+    psi_inner's column: miss 5.987e-06 against 1e-03; its face part 1.651e-01
+    psi_bnd's column: miss 4.720e-06 against 1e-03; its face part 2.714e-01
+    the current row along every dof: miss 3.302e-08 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 1.659e-06 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 1.479e-05 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 6.186e-04 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 2.087e-06 against 1e-03; its face part -1.000e+00
+  theta 10.0: 252 of 4608 face points following, 0 change their admission and 0 their branch within the labels' steps, 0 their branch within the scale's; the columns' face parts psi_inner 2.584e-03, psi_bnd 4.751e-03, current 6.370e-03
+  sigma -1, k = 2, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 2 changes
+    psi_inner column 4.742e-06 (outer off 4.742e-06, inner off 4.742e-06)
+    psi_bnd column   4.753e-06 (outer off 4.753e-06, inner off 4.753e-06)
+    current column 5.113e-13
+    current row over every dof 1.992e-08 (outer off 1.992e-08, inner off 1.992e-08)
+    current row over psi_bnd's cut elements 2.847e-07 (outer off 2.847e-07, inner off 2.847e-07)
+    current row over psi_inner's cut elements 4.245e-06 (outer off 4.245e-06, inner off 4.245e-06)
+    corner psi_inner 3.508523e-02, 1.714e-06 of its interior part 3.508523e-02 (outer off 1.714e-06, inner off 1.714e-06)
+    corner psi_bnd 3.966295e-02, 3.283e-06 of its interior part 3.966295e-02 (outer off 3.283e-06, inner off 3.283e-06)
+    sigma -1, k = 2: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 5.113e-13 against 1e-03; its face part 6.370e-03
+    psi_inner's column: miss 4.742e-06 against 1e-03; its face part 2.584e-03
+    psi_bnd's column: miss 4.753e-06 against 1e-03; its face part 4.751e-03
+    the current row along every dof: miss 1.992e-08 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 2.847e-07 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 4.245e-06 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 1.714e-06 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 3.283e-06 against 1e-03; its face part -1.000e+00
+  theta 10.0: 240 of 6144 face points following, 0 change their admission and 0 their branch within the labels' steps, 0 their branch within the scale's; the columns' face parts psi_inner 9.591e-04, psi_bnd 1.739e-03, current 2.640e-03
+  sigma -1, k = 3, n = 16: 64 elements cut at psi_bnd, 34 at psi_inner, 3 changes
+    psi_inner column 5.456e-06 (outer off 5.456e-06, inner off 5.456e-06)
+    psi_bnd column   5.735e-06 (outer off 5.735e-06, inner off 5.735e-06)
+    current column 4.846e-13
+    current row over every dof 9.325e-11 (outer off 9.325e-11, inner off 9.325e-11)
+    current row over psi_bnd's cut elements 1.172e-07 (outer off 1.172e-07, inner off 1.172e-07)
+    current row over psi_inner's cut elements 2.070e-06 (outer off 2.070e-06, inner off 2.070e-06)
+    corner psi_inner 4.239122e-02, 1.746e-06 of its interior part 4.239122e-02 (outer off 1.746e-06, inner off 1.746e-06)
+    corner psi_bnd 4.988833e-02, 1.461e-06 of its interior part 4.988833e-02 (outer off 1.461e-06, inner off 1.461e-06)
+    sigma -1, k = 3: the labels' pieces at phase 0.4, the current column at phase 0.4
+    the current column: miss 4.846e-13 against 1e-03; its face part 2.640e-03
+    psi_inner's column: miss 5.456e-06 against 1e-03; its face part 9.591e-04
+../../wt-edge/tests/convergence/MirrorBoxCutRule.cpp(2326): [1;31;49merror: in "theFollowingTausBorderColumnsAreTheBorderedResidualsDerivatives": sigma -1, k = 3: psi_inner's column's face part, 0.00095912134690892797, less its miss is within the bound: a column without it would pass[0;39;49m
+    psi_bnd's column: miss 5.735e-06 against 1e-03; its face part 1.739e-03
+    the current row along every dof: miss 9.325e-11 against 1e-03; its face part -1.000e+00
+    the current row on psi_bnd's cut elements: miss 1.172e-07 against 1e-03; its face part -1.000e+00
+    the current row on psi_inner's cut elements: miss 2.070e-06 against 1e-03; its face part -1.000e+00
+    the psi_inner corner: miss 1.746e-06 against 1e-03; its face part -1.000e+00
+    the psi_bnd corner: miss 1.461e-06 against 1e-03; its face part -1.000e+00
+  the labels' pieces checked on 6 of 6 cases, the current column on 6
+  sigma +1, k = 1, the root: converged, psi_inner 6.756474765e-02, psi_bnd -7.243996731e-04, 4 steps
+    sigma +1, k = 1, both edges: e_1 1.413e-05 1.608e-06 5.819e-07; e_1/e_0 2.955e-03 1.009e-03 6.083e-04; e_1/e_0^2 6.177e-01 6.326e-01 6.359e-01; orders 1.98 1.99; label rows after the step <= 3.35e-19
+    sigma +1, k = 1, outer off : e_1 5.951e-05 1.934e-05 1.158e-05; e_1/e_0 1.244e-02 1.213e-02 1.210e-02; e_1/e_0^2 2.601e+00 7.609e+00 1.265e+01; orders 1.02 1.00; label rows after the step <= 1.95e-18
+    sigma +1, k = 1, inner off : e_1 1.950e-05 4.788e-06 2.772e-06; e_1/e_0 4.076e-03 3.003e-03 2.898e-03; e_1/e_0^2 8.521e-01 1.884e+00 3.029e+00; orders 1.28 1.07; label rows after the step <= 1.71e-18
+  sigma +1, k = 2, the root: converged, psi_inner 6.740748533e-02, psi_bnd -4.652713754e-04, 4 steps
+    sigma +1, k = 2, both edges: e_1 1.465e-05 1.628e-06 5.863e-07; e_1/e_0 3.847e-03 1.282e-03 7.699e-04; e_1/e_0^2 1.010e+00 1.010e+00 1.011e+00; orders 2.00 2.00; label rows after the step <= 6.35e-18
+    sigma +1, k = 2, outer off : e_1 7.164e-05 2.359e-05 1.415e-05; e_1/e_0 1.882e-02 1.859e-02 1.859e-02; e_1/e_0^2 4.942e+00 1.465e+01 2.441e+01; orders 1.01 1.00; label rows after the step <= 2.15e-19
+    sigma +1, k = 2, inner off : e_1 2.169e-05 5.559e-06 3.241e-06; e_1/e_0 5.696e-03 4.380e-03 4.256e-03; e_1/e_0^2 1.496e+00 3.451e+00 5.589e+00; orders 1.24 1.06; label rows after the step <= 1.74e-18
+  sigma +1, k = 3, the root: converged, psi_inner 6.747822863e-02, psi_bnd 1.571167635e-05, 4 steps
+    sigma +1, k = 3, both edges: e_1 1.409e-05 1.572e-06 5.672e-07; e_1/e_0 3.932e-03 1.316e-03 7.914e-04; e_1/e_0^2 1.097e+00 1.101e+00 1.104e+00; orders 2.00 2.00; label rows after the step <= 4.22e-18
+    sigma +1, k = 3, outer off : e_1 6.102e-05 1.991e-05 1.193e-05; e_1/e_0 1.703e-02 1.667e-02 1.664e-02; e_1/e_0^2 4.751e+00 1.395e+01 2.322e+01; orders 1.02 1.00; label rows after the step <= 2.11e-18
+    sigma +1, k = 3, inner off : e_1 2.255e-05 6.073e-06 3.565e-06; e_1/e_0 6.292e-03 5.084e-03 4.974e-03; e_1/e_0^2 1.756e+00 4.256e+00 6.939e+00; orders 1.19 1.04; label rows after the step <= 1.56e-18
+  sigma -1, k = 1, the root: converged, psi_inner -6.756474765e-02, psi_bnd 7.243996731e-04, 4 steps
+    sigma -1, k = 1, both edges: e_1 1.547e-05 1.652e-06 5.913e-07; e_1/e_0 3.236e-03 1.036e-03 6.182e-04; e_1/e_0^2 6.768e-01 6.500e-01 6.464e-01; orders 2.04 2.01; label rows after the step <= 1.68e-19
+    sigma -1, k = 1, outer off : e_1 5.969e-05 1.933e-05 1.157e-05; e_1/e_0 1.248e-02 1.213e-02 1.210e-02; e_1/e_0^2 2.611e+00 7.608e+00 1.265e+01; orders 1.03 1.00; label rows after the step <= 1.96e-18
+    sigma -1, k = 1, inner off : e_1 2.071e-05 4.838e-06 2.787e-06; e_1/e_0 4.332e-03 3.035e-03 2.914e-03; e_1/e_0^2 9.059e-01 1.904e+00 3.047e+00; orders 1.32 1.08; label rows after the step <= 1.72e-18
+  sigma -1, k = 2, the root: converged, psi_inner -6.740748533e-02, psi_bnd 4.652713754e-04, 4 steps
+    sigma -1, k = 2, both edges: e_1 1.546e-05 1.634e-06 5.876e-07; e_1/e_0 4.059e-03 1.287e-03 7.717e-04; e_1/e_0^2 1.066e+00 1.014e+00 1.013e+00; orders 2.05 2.00; label rows after the step <= 2.12e-18
+    sigma -1, k = 2, outer off : e_1 7.268e-05 2.376e-05 1.421e-05; e_1/e_0 1.909e-02 1.872e-02 1.867e-02; e_1/e_0^2 5.013e+00 1.475e+01 2.451e+01; orders 1.02 1.01; label rows after the step <= 2.12e-18
+    sigma -1, k = 2, inner off : e_1 2.215e-05 5.548e-06 3.237e-06; e_1/e_0 5.819e-03 4.371e-03 4.250e-03; e_1/e_0^2 1.528e+00 3.444e+00 5.581e+00; orders 1.26 1.06; label rows after the step <= 1.74e-18
+  sigma -1, k = 3, the root: converged, psi_inner -6.747822863e-02, psi_bnd -1.571167635e-05, 4 steps
+    sigma -1, k = 3, both edges: e_1 1.454e-05 1.586e-06 5.704e-07; e_1/e_0 4.056e-03 1.328e-03 7.958e-04; e_1/e_0^2 1.132e+00 1.112e+00 1.110e+00; orders 2.02 2.00; label rows after the step <= 4.22e-18
+    sigma -1, k = 3, outer off : e_1 6.145e-05 1.995e-05 1.194e-05; e_1/e_0 1.715e-02 1.670e-02 1.666e-02; e_1/e_0^2 4.785e+00 1.398e+01 2.324e+01; orders 1.02 1.00; label rows after the step <= 4.21e-18
+    sigma -1, k = 3, inner off : e_1 2.282e-05 6.076e-06 3.565e-06; e_1/e_0 6.369e-03 5.086e-03 4.974e-03; e_1/e_0^2 1.777e+00 4.258e+00 6.940e+00; orders 1.20 1.04; label rows after the step <= 1.56e-18
+  k = 1: 4 and 4 steps, 398 rule motions and 796 rules handed on, 0 and 0 in the control
+  k = 2: 4 and 4 steps, 395 rule motions and 790 rules handed on, 0 and 0 in the control
+  j = 0, k = 1: psi_h errors 1.0419e-03 (4 steps) 2.9705e-04 (4 steps) 8.6209e-05 (4 steps) 2.6163e-05 (4 steps); rates 1.81 1.78 1.72; whole 1.77 against 1.5
+  j = 0, k = 2: psi_h errors 1.8465e-04 (4 steps) 5.8122e-05 (4 steps) 2.1156e-05 (4 steps) 7.3754e-06 (4 steps); rates 1.67 1.46 1.52; whole 1.55 against 1.5
+  j = 0, k = 3: psi_h errors 9.0684e-05 (4 steps) 3.2628e-05 (4 steps) 1.1239e-05 (4 steps) 3.9216e-06 (4 steps); rates 1.47 1.54 1.52; whole 1.51 against 1.5
+  n = 8: 10 elements both labels cut at the exact solution
+  round 0, 128 elements: stopped after 0 steps, 10 elements named
+  round 1, 200 elements: stopped after 0 steps, 17 elements named
+  round 2, 360 elements: converged in 6 steps, psi_h error 4.7871e-04, psi_inner -2.734516095e-02, psi_bnd 7.292290072e-04
+  exact, n =  8, k = 1: stops: stopped after 0 steps (2 named); damped through: failed in 8 steps, 58 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  exact, n =  8, k = 2: stops: stopped after 0 steps (2 named); damped through: failed in 7 steps, 49 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  exact, n =  8, k = 3: stops: stopped after 0 steps (2 named); damped through: failed in 7 steps, 46 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  exact, n = 16, k = 1: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  exact, n = 16, k = 2: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  exact, n = 16, k = 3: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  exact, n = 32, k = 1: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  exact, n = 32, k = 2: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  exact, n = 32, k = 3: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n =  8, k = 1: stops: stopped after 0 steps (2 named); damped through: failed in 9 steps, 67 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  cold , n =  8, k = 2: stops: stopped after 0 steps (2 named); damped through: failed in 6 steps, 39 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  cold , n =  8, k = 3: stops: stopped after 0 steps (2 named); damped through: failed in 7 steps, 47 evaluations met 2 doubly cut elements (meq::GradShafranovSolver::solve: no damping of the bordered Newton step gave a finite residual -- th)
+  cold , n = 16, k = 1: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n = 16, k = 2: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n = 16, k = 3: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n = 32, k = 1: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n = 32, k = 2: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  cold , n = 32, k = 3: stops: converged after 4 steps (0 named); damped through: converged in 4 steps, 0 evaluations met 0 doubly cut elements
+  n = 10, end 0.25: meq::GradShafranovSolver::setCutPlasmaEdge: the box's end |z| = 0.250000 is not mesh-aligned: 40 element(s) straddle it (40, 41, 42, 43, 44, 45, 46, 47, ...). The cut rule beside a box reads its ends by element membership; mesh them as faces ([mesh.generate] AlignPlasma, EDGE-NEWTON-PLAN.md section 1.9)
+  n = 10, end 0.45: meq::GradShafranovSolver::setCutPlasmaEdge: the box's end |z| = 0.450000 is not mesh-aligned: 40 element(s) straddle it (0, 1, 2, 3, 4, 5, 6, 7, ...). The cut rule beside a box reads its ends by element membership; mesh them as faces ([mesh.generate] AlignPlasma, EDGE-NEWTON-PLAN.md section 1.9)
+  nudged 6.2e-13: at the derived tolerance 1.0e-12 refused; at a hundred times it accepted
+  n = 16: 32 throat faces, 128 points; ratio 5.299243906e+00 at ( 1.1456, -0.2500 ), B 5.397067e-01, a 3.960599e+00, abs( F )/R 7.221224e-01; closed form there: ratio 5.304376555e+00, B 5.397067e-01, a 3.960599e+00; its largest on the faces 5.304376555e+00
+  n = 32: 64 throat faces, 256 points; ratio 5.823497738e+00 at ( 1.1541, -0.2500 ), B 5.409470e-01, a 3.306196e+00, abs( F )/R 9.528181e-01; closed form there: ratio 5.824037361e+00, B 5.409470e-01, a 3.306196e+00; its largest on the faces 5.824037361e+00
+  n = 64: 128 throat faces, 512 points; ratio 5.640253095e+00 at ( 1.1511, -0.2500 ), B 5.404799e-01, a 3.515943e+00, abs( F )/R 8.670344e-01; closed form there: ratio 5.640339470e+00, B 5.404799e-01, a 3.515943e+00; its largest on the faces 5.640339470e+00
+
+[1;31;49m*** 2 failures are detected in the test module "MirrorBoxCutRule"
+[0;39;49mexit 201 after 554 s

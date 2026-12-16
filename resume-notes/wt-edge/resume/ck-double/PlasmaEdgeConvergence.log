@@ -1,0 +1,659 @@
+Running 21 test cases...
+  j = 0   Delta* psi against -f: fixed 1.014e-08, moving 1.014e-09 (scale 1.761e+00)   inversion 3.25e-16   dFdPsi 5.299e-08 (scale 6.709e+01)
+  j = 1   Delta* psi against -f: fixed 1.014e-08, moving 1.014e-09 (scale 1.453e-01)   inversion 2.31e-16   dFdPsi 7.658e-08 (scale 1.019e+01)
+  j = 2   Delta* psi against -f: fixed 1.014e-08, moving 1.014e-09 (scale 1.066e-02)   inversion 2.33e-16   dFdPsi 8.838e-08 (scale 1.159e+00)
+  j = 3   Delta* psi against -f: fixed 1.014e-08, moving 1.014e-09 (scale 7.332e-04)   inversion 2.23e-16   dFdPsi 9.400e-08 (scale 1.066e-01)
+
+  best approximation, j = 0, cap m + 1/2 = 2.5
+    k     n    cut      P_k L2       P_k+1 L2     band k+1     interior k+1   control k+1
+    1     8     26   2.5404e-03   6.7365e-05   5.0381e-05   4.4718e-05   4.5139e-05
+    1    16     54   6.3663e-04   9.2737e-06   6.1142e-06   6.9727e-06   5.6456e-06
+    1    32    110   1.5920e-04   1.5548e-06   1.2320e-06   9.4835e-07   7.0580e-07
+        rates: P_k 1.998   P_k+1 2.719   band 2.677   interior 2.780   control 2.999   (cap 2.5)
+        interior on the last pair: 2.878 (sequence 2.780, k+2 = 3)
+    2     8     26   6.7365e-05   1.7753e-05   1.7533e-05   2.7827e-06   5.2498e-07
+    2    16     54   9.2737e-06   2.5548e-06   2.5448e-06   2.2567e-07   3.2812e-08
+    2    32    110   1.5548e-06   4.6352e-07   4.6327e-07   1.5284e-08   2.0508e-09
+        rates: P_k 2.719   P_k+1 2.630   band 2.621   interior 3.754   control 4.000   (cap 2.5)
+        interior on the last pair: 3.884 (sequence 3.754, k+2 = 4)
+    3     8     26   1.7753e-05   9.4380e-06   9.4380e-06   2.1456e-10   2.2783e-10
+    3    16     54   2.5548e-06   1.1970e-06   1.1970e-06   6.9976e-12   7.1974e-12
+    3    32    110   4.6352e-07   2.4645e-07   2.4645e-07   2.2230e-13   2.2555e-13
+        rates: P_k 2.630   P_k+1 2.630   band 2.630   interior 4.957   control 4.990   (cap 2.5)
+        interior on the last pair: 4.976 (sequence 4.957, k+2 = 5)
+
+  best approximation, j = 1, cap m + 1/2 = 3.5
+    k     n    cut      P_k L2       P_k+1 L2     band k+1     interior k+1   control k+1
+    1     8     26   2.5365e-03   4.5223e-05   1.9677e-05   4.0718e-05   4.5139e-05
+    1    16     54   6.3468e-04   5.6559e-06   1.7893e-06   5.3654e-06   5.6456e-06
+    1    32    110   1.5871e-04   7.0730e-07   1.6139e-07   6.8864e-07   7.0580e-07
+        rates: P_k 1.999   P_k+1 2.999   band 3.465   interior 2.943   control 2.999   (cap 3.5)
+        interior on the last pair: 2.962 (sequence 2.943, k+2 = 3)
+    2     8     26   4.5223e-05   7.1864e-07   5.4054e-07   4.7357e-07   5.2498e-07
+    2    16     54   5.6559e-06   6.3361e-08   4.2806e-08   4.6714e-08   3.2812e-08
+    2    32    110   7.0730e-07   5.1989e-09   3.8029e-09   3.5449e-09   2.0508e-09
+        rates: P_k 2.999   P_k+1 3.555   band 3.576   interior 3.531   control 4.000   (cap 3.5)
+        interior on the last pair: 3.720 (sequence 3.531, k+2 = 4)
+    3     8     26   7.1864e-07   2.2331e-07   2.1834e-07   4.6852e-08   2.2783e-10
+    3    16     54   6.3361e-08   1.4769e-08   1.4483e-08   2.8919e-09   7.1974e-12
+    3    32    110   5.1989e-09   1.2593e-09   1.2548e-09   1.0642e-10   2.2555e-13
+        rates: P_k 3.555   P_k+1 3.735   band 3.722   interior 4.391   control 4.990   (cap 3.5)
+        interior on the last pair: 4.764 (sequence 4.391, k+2 = 5)
+
+  best approximation, j = 2, cap m + 1/2 = 4.5
+    k     n    cut      P_k L2       P_k+1 L2     band k+1     interior k+1   control k+1
+    1     8     26   2.5364e-03   4.5139e-05   1.9544e-05   4.0689e-05   4.5139e-05
+    1    16     54   6.3468e-04   5.6457e-06   1.7603e-06   5.3642e-06   5.6456e-06
+    1    32    110   1.5871e-04   7.0581e-07   1.5693e-07   6.8814e-07   7.0580e-07
+        rates: P_k 1.999   P_k+1 2.999   band 3.480   interior 2.943   control 2.999   (cap 4.5)
+        interior on the last pair: 2.963 (sequence 2.943, k+2 = 3)
+    2     8     26   4.5139e-05   5.2456e-07   2.3872e-07   4.6709e-07   5.2498e-07
+    2    16     54   5.6457e-06   3.2945e-08   1.0376e-08   3.1269e-08   3.2812e-08
+    2    32    110   7.0581e-07   2.0597e-09   4.4468e-10   2.0111e-09   2.0508e-09
+        rates: P_k 2.999   P_k+1 3.996   band 4.534   interior 3.930   control 4.000   (cap 4.5)
+        interior on the last pair: 3.959 (sequence 3.930, k+2 = 4)
+    3     8     26   5.2456e-07   8.1635e-09   5.2003e-09   6.2928e-09   2.2783e-10
+    3    16     54   3.2945e-08   4.0350e-10   3.1905e-10   2.4703e-10   7.1974e-12
+    3    32    110   2.0597e-09   1.8110e-11   1.4462e-11   1.0900e-11   2.2555e-13
+        rates: P_k 3.996   P_k+1 4.408   band 4.245   interior 4.587   control 4.990   (cap 4.5)
+        interior on the last pair: 4.502 (sequence 4.587, k+2 = 5)
+
+  FB-S: A CROSSED PLASMA EDGE AGAINST A SMOOTH ONE
+    best approximation in P_k, cut is the only difference
+
+    j = 0 ( m = 2, cap m + 1/2 = 2.5 )
+      k       smooth     rate      crossed     rate   difference
+      1    2.709e-04    1.918    6.081e-03    1.988     +0.070
+      2    2.333e-05    2.484    8.069e-05    2.771     +0.287
+      3    7.583e-06    2.532    2.424e-05    2.513     -0.020
+
+    j = 1 ( m = 3, cap m + 1/2 = 3.5 )
+      k       smooth     rate      crossed     rate   difference
+      1    2.631e-04    1.877    6.463e-02    1.963     +0.086
+      2    9.032e-06    2.943    8.194e-04    2.977     +0.033
+      3    7.166e-07    3.388    7.113e-06    3.908     +0.520
+
+    j = 2 ( m = 4, cap m + 1/2 = 4.5 )
+      k       smooth     rate      crossed     rate   difference
+      1    2.813e-04    1.825    5.947e-01    1.924     +0.099
+      2    9.629e-06    2.995    1.082e-02    2.940     -0.055
+      3    3.254e-07    3.795    1.227e-04    3.960     +0.165
+
+  the solve, with MEQ's ordinary quadrature
+    j   k        psi_h    rate      q_h    rate     psi*    rate    k+2   min(k+1,j+1.5)
+    0   1   2.8777e-04  1.749   7.1279e-04  1.662   1.6254e-05  1.977     3    1.5
+    1   1   1.6672e-04  2.000   3.0835e-04  1.992   1.4781e-06  2.989     3    2.0
+    1   2   1.1954e-06  2.745   2.6584e-06  2.587   1.7814e-08  3.373     4    2.5
+    2   2   7.4698e-07  3.000   1.0182e-06  2.980   4.4166e-09  3.988     4    3.0
+    2   3   4.5384e-09  3.640   1.1987e-08  3.629   4.8819e-11  4.332     5    3.5
+    3   3   2.0858e-09  3.999   5.3428e-09  3.972   8.4752e-12  4.987     5    4.0
+
+  refining the RULE at fixed geometry, j = 1, k = 2
+    2k+extra     psi_h    rate        q_h    rate       psi*    rate
+     4 +  4   1.1954e-06  2.745   2.6584e-06  2.587   1.7814e-08  3.373
+     4 + 12   1.1914e-06  2.748   2.6286e-06  2.590   1.6151e-08  3.235
+     4 + 20   1.1899e-06  2.748   2.6253e-06  2.591   9.5311e-09  3.611
+     psi_h rate spread across the sweep: 0.0028
+
+
+MFEM Warning: Triangle integration rules are tabulated only to order 25; order 26 falls back to Grundmann-Moller, whose negative weights lose accuracy in double precision. See IntegrationRules::Get().
+ ... in function: mfem::IntegrationRule* mfem::IntegrationRules::TriangleIntegrationRule(int)
+ ... in file: /home/ian/projects/mfem/mfem-src-2d12/fem/intrules.cpp:1862
+
+
+
+MFEM Warning: Triangle integration rules are tabulated only to order 25; order 28 falls back to Grundmann-Moller, whose negative weights lose accuracy in double precision. See IntegrationRules::Get().
+ ... in function: mfem::IntegrationRule* mfem::IntegrationRules::TriangleIntegrationRule(int)
+ ... in file: /home/ian/projects/mfem/mfem-src-2d12/fem/intrules.cpp:1862
+
+
+
+MFEM Warning: Triangle integration rules are tabulated only to order 25; order 30 falls back to Grundmann-Moller, whose negative weights lose accuracy in double precision. See IntegrationRules::Get().
+ ... in function: mfem::IntegrationRule* mfem::IntegrationRules::TriangleIntegrationRule(int)
+ ... in file: /home/ian/projects/mfem/mfem-src-2d12/fem/intrules.cpp:1862
+
+     MFEM triangle rules: least weight is 0.000e+00 up to order 25 and -1.379e+02 above it
+
+  item 12.2: the support read off psi_h against the support cut at the EXACT edge
+    j   k     n     L2 psi_h moving      fixed-cut     ratio   |   L2 psi* moving      fixed-cut     ratio
+    1   1     8      2.534868e-03  2.668748e-03     0.950   |   5.035879e-05  9.311120e-05     0.541
+    1   1    16      6.354457e-04  6.671843e-04     0.952   |   6.830269e-06  1.173284e-05     0.582
+    1   1    32      1.588777e-04  1.667195e-04     0.953   |   8.872930e-07  1.478058e-06     0.600
+    1   2     8      6.434787e-05  5.375633e-05     1.197   |   1.575593e-06  1.912595e-06     0.824
+    1   2    16      9.239699e-06  7.939273e-06     1.164   |   1.480891e-07  1.567580e-07     0.945
+    1   2    32      1.336552e-06  1.195361e-06     1.118   |   1.645783e-08  1.781384e-08     0.924
+    1   3     8      9.858490e-06  9.524253e-06     1.035   |   1.215521e-06  1.197584e-06     1.015
+    1   3    16      1.554132e-06  1.551772e-06     1.002   |   2.236970e-07  2.049238e-07     1.092
+    1   3    32      2.605574e-07  2.600430e-07     1.002   |   5.995385e-08  5.627459e-08     1.065
+    2   1     8      2.530397e-03  2.667380e-03     0.949   |   5.339538e-05  9.282480e-05     0.575
+    2   1    16      6.342961e-04  6.664653e-04     0.952   |   6.882514e-06  1.172389e-05     0.587
+    2   1    32      1.586377e-04  1.665298e-04     0.953   |   8.762362e-07  1.472285e-06     0.595
+    2   2     8      6.027032e-05  4.778489e-05     1.261   |   5.636163e-07  1.111888e-06     0.507
+    2   2    16      7.642114e-06  5.975303e-06     1.279   |   3.508598e-08  7.035591e-08     0.499
+    2   2    32      9.586371e-07  7.469750e-07     1.283   |   2.175498e-09  4.416629e-09     0.493
+    2   3     8      2.103732e-06  7.053268e-07     2.983   |   2.334663e-08  1.981214e-08     1.178
+    2   3    16      1.393736e-07  5.726539e-08     2.434   |   7.883839e-10  6.919887e-10     1.139
+    2   3    32      9.191029e-09  4.538417e-09     2.025   |   5.042742e-11  4.881866e-11     1.033
+
+  worst moving/fixed ratio 2.983 in psi_h; worst growth of that ratio over a fourfold refinement 1.018 in psi_h, 1.121 in psi*
+
+  the edge read off psi itself
+    j   k      psi_h   rate     q_h   rate    psi*   rate  newton   |  fixed-cut rates
+    1   1   1.998   1.986   2.913      3   |   2.000   1.992
+    1   2   2.795   2.673   3.290      3   |   2.745   2.587
+    2   1   1.998   1.985   2.965      3   |   2.001   1.992
+    2   2   2.987   2.982   4.009      3   |   3.000   2.980
+    j = 0, moving edge, fixed rule, cold: failed in 30
+    j = 0, moving edge, fixed rule, from the exact solution: failed in 30
+[INFO][rank 0][KINSol][KINSOL] scsteptol = 3.66685286250102e-11, fnormtol = 1e-12
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 0
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 1
+[INFO][rank 0][KINFP][KINSOL] nni =    1, nfe =      1, fnorm = 1
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00614675997133644
+[INFO][rank 0][KINFP][KINSOL] nni =    2, nfe =      2, fnorm = 0.00614675997133644
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00218586124558082
+[INFO][rank 0][KINFP][KINSOL] nni =    3, nfe =      3, fnorm = 0.00218586124558082
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00131371050327745
+[INFO][rank 0][KINFP][KINSOL] nni =    4, nfe =      4, fnorm = 0.00131371050327745
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000748082795368398
+[INFO][rank 0][KINFP][KINSOL] nni =    5, nfe =      5, fnorm = 0.000748082795368398
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000882785733135653
+[INFO][rank 0][KINFP][KINSOL] nni =    6, nfe =      6, fnorm = 0.000882785733135653
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000837981525528379
+[INFO][rank 0][KINFP][KINSOL] nni =    7, nfe =      7, fnorm = 0.000837981525528379
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000605287704039068
+[INFO][rank 0][KINFP][KINSOL] nni =    8, nfe =      8, fnorm = 0.000605287704039068
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.0009165659267845
+[INFO][rank 0][KINFP][KINSOL] nni =    9, nfe =      9, fnorm = 0.0009165659267845
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00067044705549268
+[INFO][rank 0][KINFP][KINSOL] nni =   10, nfe =     10, fnorm = 0.00067044705549268
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000786895019208127
+[INFO][rank 0][KINFP][KINSOL] nni =   11, nfe =     11, fnorm = 0.000786895019208127
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000714906282729168
+[INFO][rank 0][KINFP][KINSOL] nni =   12, nfe =     12, fnorm = 0.000714906282729168
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000919470206777377
+[INFO][rank 0][KINFP][KINSOL] nni =   13, nfe =     13, fnorm = 0.000919470206777377
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000581471719944871
+[INFO][rank 0][KINFP][KINSOL] nni =   14, nfe =     14, fnorm = 0.000581471719944871
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000990579079899968
+[INFO][rank 0][KINFP][KINSOL] nni =   15, nfe =     15, fnorm = 0.000990579079899968
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000694610853992364
+[INFO][rank 0][KINFP][KINSOL] nni =   16, nfe =     16, fnorm = 0.000694610853992364
+[INFO][rank 0][AndersonAcc][KINSOL] [ERROR][rank 0][/home/ian/projects/sundials/src/src/kinsol/kinsol.c:555][KINSol] The maximum number of iterations was reached before convergence.
+current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000776605837865748
+[INFO][rank 0][KINFP][KINSOL] nni =   17, nfe =     17, fnorm = 0.000776605837865748
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000707677191441623
+[INFO][rank 0][KINFP][KINSOL] nni =   18, nfe =     18, fnorm = 0.000707677191441623
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000830504124175705
+[INFO][rank 0][KINFP][KINSOL] nni =   19, nfe =     19, fnorm = 0.000830504124175705
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00062649317413281
+[INFO][rank 0][KINFP][KINSOL] nni =   20, nfe =     20, fnorm = 0.00062649317413281
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000863480893449081
+[INFO][rank 0][KINFP][KINSOL] nni =   21, nfe =     21, fnorm = 0.000863480893449081
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000647974906319833
+[INFO][rank 0][KINFP][KINSOL] nni =   22, nfe =     22, fnorm = 0.000647974906319833
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000829445939420016
+[INFO][rank 0][KINFP][KINSOL] nni =   23, nfe =     23, fnorm = 0.000829445939420016
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000711587359875376
+[INFO][rank 0][KINFP][KINSOL] nni =   24, nfe =     24, fnorm = 0.000711587359875376
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000851229489560076
+[INFO][rank 0][KINFP][KINSOL] nni =   25, nfe =     25, fnorm = 0.000851229489560076
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.00063334587426803
+[INFO][rank 0][KINFP][KINSOL] nni =   26, nfe =     26, fnorm = 0.00063334587426803
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000945352831834811
+[INFO][rank 0][KINFP][KINSOL] nni =   27, nfe =     27, fnorm = 0.000945352831834811
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000670928512560055
+[INFO][rank 0][KINFP][KINSOL] nni =   28, nfe =     28, fnorm = 0.000670928512560055
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000794518437180504
+[INFO][rank 0][KINFP][KINSOL] nni =   29, nfe =     29, fnorm = 0.000794518437180504
+[INFO][rank 0][AndersonAcc][KINSOL] current_depth = 1
+[INFO][rank 0][KINFP][KINSOL] scaled f norm (for stopping) = 0.000708277258124925
+[INFO][rank 0][KINFP][KINSOL] nni =   30, nfe =     30, fnorm = 0.000708277258124925
+[INFO][rank 0][KINFP][KINSOL] Return value: -6 (KIN_MAXITER_REACHED)
+    j = 0, moving edge, fixed rule, under the bordered Picard: failed in 30
+    j = 0, moving edge, cut rule, cold: CONVERGED in 4
+    j = 0, moving edge, cut rule, from the exact solution: CONVERGED in 3
+    j = 0, moving edge, cut rule, under the bordered Picard: CONVERGED in 5
+
+  the cut rule at j = 0: Newton steps, cold / from the exact solution, against n
+    k           8         16         32         64
+    1      5 /  4     4 /  3     4 /  3     4 /  3
+    2      4 /  3     4 /  3     4 /  3     4 /  3
+    3      4 /  3     4 /  3     4 /  3     4 /  3
+    j = 1, k = 1, cold: 4 4 3 3
+    j = 1, k = 2, cold: 4 3 3 3
+    j = 1, k = 3, cold: 4 3 3 3
+    j = 2, k = 1, cold: 3 3 3 3
+    j = 2, k = 2, cold: 3 3 3 3
+    j = 2, k = 3, cold: 3 3 3 3
+    cut rule, j = 0, k = 1: e_1/e_0^2 6.843e-01 7.181e-01 7.065e-01 6.988e-01; orders 1.96 2.03 2.02
+    cut rule, j = 0, k = 2: e_1/e_0^2 1.270e+00 1.357e+00 1.355e+00 1.351e+00; orders 1.94 2.00 2.00
+    cut rule, j = 0, k = 3: e_1/e_0^2 1.117e+00 1.192e+00 1.166e+00 1.145e+00; orders 1.94 2.04 2.03
+    cut rule, j = 1, k = 1: e_1/e_0^2 7.275e-02 7.480e-02 7.395e-02 7.365e-02 7.355e-02; orders 1.95 2.02 2.01 2.00
+    fixed rule, j = 1, k = 1: e_1/e_0^2 7.494e-02 7.826e-02 7.609e-02 8.474e-02 1.295e-01; orders 1.92 2.04 1.73 1.39
+    cut rule, j = 1, k = 2: e_1/e_0^2 1.173e-01 1.208e-01 1.247e-01 1.247e-01 1.248e-01; orders 1.94 1.95 2.00 2.00
+    fixed rule, j = 1, k = 2: e_1/e_0^2 1.202e-01 1.255e-01 1.445e-01 1.412e-01 1.728e-01; orders 1.92 1.80 2.06 1.71
+    cut rule, j = 1, k = 3: e_1/e_0^2 8.074e-02 8.166e-02 8.262e-02 8.277e-02 8.292e-02; orders 1.98 1.98 2.00 2.00
+    fixed rule, j = 1, k = 3: e_1/e_0^2 8.253e-02 8.219e-02 8.874e-02 1.065e-01 1.230e-01; orders 2.01 1.89 1.55 1.79
+
+  the cut rule, the edge read off psi_h: rates n = 8 ... 64, the sequence and its worst pair
+    j   k     q_h  worst  target     psi*  worst  target
+    0   1   1.850  1.766    1.50    2.652  0.572    2.50
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(1844): [1;31;49merror: in "theCutRuleConvergesAtTheBestApproximationsRate": psi*'s worst pair reads 0.5722849877169589 for j = 0, k = 1, against min( k+2, j+2.5 ) = 2.5[0;39;49m
+    0   2   1.507  1.423    1.50    1.514 -0.021    2.50
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(1840): [1;31;49merror: in "theCutRuleConvergesAtTheBestApproximationsRate": psi* converged at 1.5135130871407234 for j = 0, k = 2, short of the best approximation's min( k+2, j+2.5 ) = 2.5 on the exact rule[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(1844): [1;31;49merror: in "theCutRuleConvergesAtTheBestApproximationsRate": psi*'s worst pair reads -0.020996048537866144 for j = 0, k = 2, against min( k+2, j+2.5 ) = 2.5[0;39;49m
+    0   3   1.517  1.382    1.50    2.150  2.041    2.50
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(1840): [1;31;49merror: in "theCutRuleConvergesAtTheBestApproximationsRate": psi* converged at 2.1500899057760865 for j = 0, k = 3, short of the best approximation's min( k+2, j+2.5 ) = 2.5 on the exact rule[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(1844): [1;31;49merror: in "theCutRuleConvergesAtTheBestApproximationsRate": psi*'s worst pair reads 2.0408402410249051 for j = 0, k = 3, against min( k+2, j+2.5 ) = 2.5[0;39;49m
+    1   1   1.989  1.982    2.00    2.950  2.891    3.00
+    1   2   2.611  2.488    2.50    3.492  3.452    3.50
+    1   3   2.544  2.371    2.50    3.554  3.361    3.50
+    2   1   1.989  1.980    2.00    2.972  2.956    3.00
+    2   2   2.988  2.973    3.00    4.008  4.006    4.00
+    2   3   3.790  3.677    3.50    4.601  4.456    4.50
+
+  psi_h on the cut rule: rates n = 8 ... 64
+    j   k   psi_h  worst  min( k+1, j+1.5 )
+    0   1   1.949  1.910    1.50
+    0   2   1.499  1.439    1.50
+    0   3   1.501  1.427    1.50
+    1   1   1.999  1.996    2.00
+    1   2   2.746  2.647    2.50
+    1   3   2.550  2.426    2.50
+    2   1   1.999  1.996    2.00
+    2   2   2.991  2.979    3.00
+    2   3   3.891  3.832    3.50
+
+  the exact solution's current prescribed on MovingPlasmaEdge: meq::GradShafranovSolver::solve: the prescribed plasma current mu0 I_p = 5.182e-17 is 1.342e-15 of the plasma term's absolute current 3.861e-02, at or below the floor 1.819e-12 (setPlasmaCurrentDeterminacy()): the plasma term cannot tell it from zero. F is linear in the scale, so the scale's column dI/dlambda = I/lambda vanishes at such a root and the bordered Newton cannot decide the scale. A source whose plasma term carries no net current -- a cancellation -- has no prescribed current to solve for; prescribe one it carries, or fix the scale
+    the carried fixture's target is 0.332 of its plasma term's absolute current: converged
+    cold, the support empty: meq::GradShafranovSolver::solve: the plasma current is prescribed and the plasma term is identically zero at the starting iterate (the support is empty there), so the current row and the scale's column are zero and the bordered Jacobian is singular in the scale. Start from a state whose support holds the plasma (setInitialGuess()), or let setBorderRegularisation() damp the scale's step
+
+  the cut rule at j = 0, the current prescribed: n = 8 ... 64 from the exact solution
+    k = 1   n   steps   scale - 1      psi_h       q_h        psi*   | the current route's psi*
+            8     4  -3.541e-02  2.579e-03  3.728e-03  7.917e-05  |  8.775e-05
+           16     3  -3.599e-03  6.576e-04  9.728e-04  1.069e-05  |  9.025e-06
+           32     3  -3.053e-03  1.688e-04  2.729e-04  5.558e-06  |  6.069e-06
+           64     3  +1.452e-04  4.494e-05  7.936e-05  4.090e-07  |  3.535e-07
+      rates: psi_h 1.948 (1.910), q_h 1.851 (1.782), psi* 2.532 (0.944) against min( k+2, j+2.5 ) = 2.5; the current route's psi* 2.652 (0.572)
+    k = 2   n   steps   scale - 1      psi_h       q_h        psi*   | the current route's psi*
+            8     3  -1.069e-03  1.564e-04  5.244e-04  7.307e-06  |  7.862e-06
+           16     3  +2.110e-04  5.772e-05  1.747e-04  1.226e-06  |  1.225e-06
+           32     3  +2.480e-05  1.953e-05  6.119e-05  3.263e-07  |  3.329e-07
+           64     3  -1.662e-04  6.929e-06  2.294e-05  2.983e-07  |  3.378e-07
+      rates: psi_h 1.499 (1.438), q_h 1.505 (1.415), psi* 1.538 (0.129) against min( k+2, j+2.5 ) = 2.5; the current route's psi* 1.514 (-0.021)
+    k = 3   n   steps   scale - 1      psi_h       q_h        psi*   | the current route's psi*
+            8     3  -4.039e-04  8.313e-05  3.234e-04  3.540e-06  |  3.571e-06
+           16     3  +7.398e-05  2.965e-05  1.022e-04  6.750e-07  |  7.001e-07
+           32     3  +6.884e-05  9.871e-06  3.595e-05  1.536e-07  |  1.701e-07
+           64     3  +1.633e-06  3.671e-06  1.379e-05  4.124e-08  |  4.084e-08
+      rates: psi_h 1.500 (1.427), q_h 1.517 (1.383), psi* 2.141 (1.897) against min( k+2, j+2.5 ) = 2.5; the current route's psi* 2.150 (2.041)
+
+  I_r psi_c against psi_c at the cut rule's points: largest error on three dyadic meshes
+    k = 1, r = 1 (derived): n = 8 1.894e-04 (26 cut, scale 4.105e-03) n = 16 4.087e-05 (54 cut, scale 2.945e-03) n = 32 1.072e-05 (110 cut, scale 2.950e-03); rate 2.071, worst pair 1.931, target 2
+    k = 2, r = 2 (derived): n = 8 1.289e-05 (26 cut, scale 4.265e-03) n = 16 1.297e-06 (54 cut, scale 2.982e-03) n = 32 1.720e-07 (110 cut, scale 2.982e-03); rate 3.114, worst pair 2.914, target 3
+    k = 2, r = 1: n = 8 2.370e-04 (26 cut, scale 4.265e-03) n = 16 4.940e-05 (54 cut, scale 2.982e-03) n = 32 1.200e-05 (110 cut, scale 2.982e-03); rate 2.152, worst pair 2.041, target 2
+    k = 3, r = 3 (derived): n = 4 4.065e-05 (14 cut, scale 7.729e-03) n = 8 9.580e-07 (26 cut, scale 4.265e-03) n = 16 5.139e-08 (54 cut, scale 2.982e-03); rate 4.814, worst pair 4.220, target 4
+    k = 3, r = 2: n = 8 1.289e-05 (26 cut, scale 4.265e-03) n = 16 1.297e-06 (54 cut, scale 2.982e-03) n = 32 1.722e-07 (110 cut, scale 2.982e-03); rate 3.113, worst pair 2.913, target 3
+
+  the conductor split on the cut rule: psi_h errors, n = 8 ... 64, cold
+    j = 0, k = 1, split / no split: 2.594e-03 (6) / 2.585e-03 6.600e-04 (6) / 6.578e-04 1.694e-04 (6) / 1.689e-04 4.506e-05 (6) / 4.494e-05
+      psi_h 1.949 (worst pair 1.911), target 1.50
+    j = 0, k = 2, split / no split: 1.565e-04 (6) / 1.565e-04 5.771e-05 (6) / 5.771e-05 1.952e-05 (6) / 1.952e-05 6.932e-06 (7) / 6.932e-06
+      psi_h 1.499 (worst pair 1.439), target 1.50
+    j = 0, k = 3, split / no split: 8.317e-05 (6) / 8.317e-05 2.965e-05 (6) / 2.965e-05 9.870e-06 (6) / 9.870e-06 3.671e-06 (7) / 3.671e-06
+      psi_h 1.501 (worst pair 1.427), target 1.50
+    j = 1, k = 1, split / no split: 2.544e-03 (4) / 2.535e-03 6.377e-04 (4) / 6.354e-04 1.594e-04 (4) / 1.589e-04 3.986e-05 (4) / 3.972e-05
+      psi_h 1.999 (worst pair 1.996), target 2.00
+      the fixed rule under the split: 2.544e-03 (4) 6.377e-04 (4) 1.594e-04 (4) 3.986e-05 (4)
+      fixed rule psi_h 1.999 (worst pair 1.996)
+      the cut rule's answer less the fixed rule's: 2.324e-06 4.313e-07 9.202e-08 1.413e-08; rate 2.454 against 2.00
+    j = 1, k = 2, split / no split: 6.424e-05 (4) / 6.420e-05 9.270e-06 (4) / 9.264e-06 1.333e-06 (4) / 1.332e-06 2.127e-07 (4) / 2.126e-07
+      psi_h 2.746 (worst pair 2.647), target 2.50
+      the fixed rule under the split: 6.439e-05 (4) 9.245e-06 (4) 1.337e-06 (4) 2.128e-07 (4)
+      fixed rule psi_h 2.747 (worst pair 2.651)
+      the cut rule's answer less the fixed rule's: 2.445e-06 3.199e-07 5.951e-08 1.083e-08; rate 2.606 against 2.50
+    j = 1, k = 3, split / no split: 9.630e-06 (4) / 9.627e-06 1.487e-06 (4) / 1.487e-06 2.577e-07 (4) / 2.577e-07 4.796e-08 (4) / 4.796e-08
+      psi_h 2.550 (worst pair 2.426), target 2.50
+      the fixed rule under the split: 9.866e-06 (4) 1.554e-06 (4) 2.606e-07 (4) 4.819e-08 (4)
+      fixed rule psi_h 2.559 (worst pair 2.435)
+      the cut rule's answer less the fixed rule's: 1.520e-06 2.755e-07 6.540e-08 7.312e-09; rate 2.567 against 2.50
+    the split, j = 0, k = 1: e_1/e_0^2 6.843e-01 7.185e-01 7.068e-01 6.991e-01; orders 1.96 2.03 2.02
+    the split, j = 0, k = 2: e_1/e_0^2 1.270e+00 1.357e+00 1.355e+00 1.351e+00; orders 1.94 2.00 2.00
+    the split, j = 0, k = 3: e_1/e_0^2 1.117e+00 1.192e+00 1.166e+00 1.145e+00; orders 1.94 2.04 2.03
+    the split, j = 1, k = 1: e_1/e_0^2 7.274e-02 7.480e-02 7.395e-02 7.365e-02 7.356e-02; orders 1.95 2.02 2.01 2.00
+    the split, j = 1, k = 2: e_1/e_0^2 1.173e-01 1.208e-01 1.247e-01 1.247e-01 1.248e-01; orders 1.94 1.95 2.00 2.00
+    the split, j = 1, k = 3: e_1/e_0^2 8.074e-02 8.166e-02 8.262e-02 8.277e-02 8.292e-02; orders 1.98 1.98 2.00 2.00
+
+  the consumers at j = 0 on the circle's own level set, k = 2: relative error from the closed form, cut rule (fixed rule)
+    n =  8: delivered current 7.43e-11 (8.26e-03); plasma area 7.29e-11 (8.18e-03); eta_1 3.80e-11 (4.18e-03)
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 8: the delivered current reads 7.4330794168176297e-11 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 8: the element regions' plasma area reads 7.2890074406895776e-11 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 8: the estimator's eta_1 reads 3.7969305756495695e-11 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+    n = 16: delivered current 1.12e-11 (2.94e-03); plasma area 1.11e-11 (2.94e-03); eta_1 5.63e-12 (1.47e-03)
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 16: the delivered current reads 1.1159385430176897e-11 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 16: the element regions' plasma area reads 1.1058586827266881e-11 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(2597): [1;31;49merror: in "everyPlasmaConsumerReadsTheCutRule": n = 16: the estimator's eta_1 reads 5.6331382159966647e-12 relative from its closed form on the cut rule: it does not integrate the plasma the residual does[0;39;49m
+
+  the policy hook at j = 0, k = 2, n = 16: steps Newton 4, bordered Picard 5, switching 6, blend 9; from Newton's answer 5.06e-14, 5.35e-14, 2.13e-14
+
+  a FITTED rectangle inside the plasma, j = 0, k = 2
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  4.931281e-06  8.387868e-06  2.881766e-08
+     16   512   0.01875  6.176976e-07  1.050708e-06  1.796156e-09    2.997  2.997  4.004
+     32  2048   0.00937  7.727757e-08  1.314583e-07  1.120867e-10    2.999  2.999  4.002
+    across the sequence: psi 2.998, q 2.998, psi* 4.003 (k+1 = 3, k+2 = 4)
+
+  a FITTED rectangle inside the plasma, j = 1, k = 2
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  6.385205e-07  1.141034e-06  4.182352e-09
+     16   512   0.01875  8.098419e-08  1.452126e-07  2.645111e-10    2.979  2.974  3.983
+     32  2048   0.00937  1.016252e-08  1.824824e-08  1.659936e-11    2.994  2.992  3.994
+    across the sequence: psi 2.987, q 2.983, psi* 3.989 (k+1 = 3, k+2 = 4)
+
+  a FITTED rectangle inside the plasma, j = 2, k = 2
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  3.678051e-07  4.563083e-07  2.404064e-09
+     16   512   0.01875  4.597727e-08  5.749690e-08  1.509773e-10    3.000  2.988  3.993
+     32  2048   0.00937  5.746920e-09  7.214742e-09  9.459542e-12    3.000  2.994  3.996
+    across the sequence: psi 3.000, q 2.991, psi* 3.995 (k+1 = 3, k+2 = 4)
+
+  a FITTED rectangle inside the plasma, j = 0, k = 3
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  4.566903e-08  7.903910e-08  1.685732e-10
+     16   512   0.01875  2.856819e-09  4.959328e-09  5.276028e-12    3.999  3.994  4.998
+     32  2048   0.00937  1.785739e-10  3.104636e-10  1.649746e-13    4.000  3.998  4.999
+    across the sequence: psi 3.999, q 3.996, psi* 4.998 (k+1 = 4, k+2 = 5)
+
+  a FITTED rectangle inside the plasma, j = 1, k = 3
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  3.275001e-08  6.481528e-08  1.821809e-10
+     16   512   0.01875  2.065191e-09  4.085646e-09  5.729860e-12    3.987  3.988  4.991
+     32  2048   0.00937  1.294080e-10  2.560143e-10  1.795437e-13    3.996  3.996  4.996
+    across the sequence: psi 3.992, q 3.992, psi* 4.993 (k+1 = 4, k+2 = 5)
+
+  a FITTED rectangle inside the plasma, j = 2, k = 3
+      n  elem         h       L2(psi)         L2(q)      L2(psi*)      psi      q   psi*
+      8   128   0.03750  3.227027e-09  6.723318e-09  1.859023e-11
+     16   512   0.01875  2.057832e-10  4.286217e-10  5.895888e-13    3.971  3.971  4.979
+     32  2048   0.00937  1.293329e-11  2.693818e-11  1.965509e-14    3.992  3.992  4.907
+    across the sequence: psi 3.981, q 3.982, psi* 4.943 (k+1 = 4, k+2 = 5)
+
+  PE-0: the plasma side alone, j = 0, k = 1 (the CUT mesh gives psi_h min( k+1, 1.5 ) and psi* 1.89)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.284307e-03      -  2.190942e-03      -  2.603736e-05      -
+       0.05000     108   1.023     0  3.428551e-04  1.905  5.906665e-04  1.891  3.483545e-06  2.902
+       0.02500     490   1.264     0  9.806065e-05  1.806  1.702922e-04  1.794  4.935722e-07  2.819
+       0.01250    2076   1.256     0  2.602405e-05  1.914  4.534080e-05  1.909  6.578001e-08  2.908
+      across the sequence: psi 1.875, q 1.865, psi* 2.876 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.780035e-03      -  3.079692e-03      -  1.767765e-04      -
+       0.05000     108   1.023     0  4.308796e-04  2.047  8.048911e-04  1.936  7.410951e-05  1.254
+       0.02500     490   1.264     0  1.126287e-04  1.936  2.417850e-04  1.735  1.416719e-05  2.387
+       0.01250    2076   1.256     0  2.798240e-05  2.009  5.252485e-05  2.203  1.977300e-06  2.841
+      across the sequence: psi 1.997, q 1.958, psi* 2.161 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  5.431946e-04      -  9.614706e-04      -  7.420071e-05      -
+       0.07071     296   0.447     0  2.187358e-04  1.312  3.959538e-04  1.280  1.493831e-05  2.312
+       0.03536     904   0.444     0  7.786701e-05  1.490  1.354417e-04  1.548  2.066443e-06  2.854
+       0.01768    2976   0.471     0  2.329050e-05  1.741  4.063015e-05  1.737  2.767054e-07  2.901
+      across the sequence: psi 1.515, q 1.522, psi* 2.689 (k+1 = 2, k+2 = 3)
+    psi* amplification, transferred/fitted, by mesh: 6.8 21.3 28.7 30.1
+
+  PE-0: the plasma side alone, j = 0, k = 2 (the CUT mesh gives psi_h min( k+1, 1.5 ) and psi* 1.95)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.144982e-04      -  1.970346e-04      -  1.765797e-06      -
+       0.05000     108   1.023     0  1.479250e-05  2.952  2.530593e-05  2.961  1.126674e-07  3.970
+       0.02500     490   1.264     0  2.012424e-06  2.878  3.437291e-06  2.880  7.538093e-09  3.902
+       0.01250    2076   1.256     0  2.614715e-07  2.944  4.462217e-07  2.945  4.859986e-10  3.955
+      across the sequence: psi 2.925, q 2.929, psi* 3.942 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.558718e-04      -  3.713321e-04      -  3.015782e-05      -
+       0.05000     108   1.023     0  1.880749e-05  3.051  5.638405e-05  2.719  6.825460e-06  2.144
+       0.02500     490   1.264     0  2.310824e-06  3.025  9.033735e-06  2.642  6.595094e-07  3.371
+       0.01250    2076   1.256     0  2.783325e-07  3.054  7.720406e-07  3.549  4.518167e-08  3.868
+      across the sequence: psi 3.043, q 2.970, psi* 3.128 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  4.694001e-05      -  9.231310e-05      -  6.869060e-06      -
+       0.07071     296   0.447     0  1.034798e-05  2.181  1.937477e-05  2.252  6.661824e-07  3.366
+       0.03536     904   0.444     0  1.693983e-06  2.611  2.946511e-06  2.717  4.564762e-08  3.867
+       0.01768    2976   0.471     0  2.411669e-07  2.812  4.154030e-07  2.826  2.996737e-09  3.929
+      across the sequence: psi 2.535, q 2.599, psi* 3.721 (k+1 = 3, k+2 = 4)
+    psi* amplification, transferred/fitted, by mesh: 17.1 60.6 87.5 93.0
+
+  PE-0: the plasma side alone, j = 0, k = 3 (the CUT mesh gives psi_h min( k+1, 1.5 ) and psi* 1.70)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  2.878909e-06      -  4.970234e-06      -  2.805665e-08      -
+       0.05000     108   1.023     0  1.857015e-07  3.954  3.231004e-07  3.943  9.002397e-10  4.962
+       0.02500     490   1.264     0  1.270452e-08  3.870  2.223608e-08  3.861  3.047635e-11  4.885
+       0.01250    2076   1.256     0  8.270989e-10  3.941  1.451937e-09  3.937  9.869358e-13  4.949
+      across the sequence: psi 3.922, q 3.914, psi* 4.932 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  3.959644e-06      -  2.129995e-05      -  1.325618e-06      -
+       0.05000     108   1.023     0  2.986924e-07  3.729  2.534871e-06  3.071  2.052718e-07  2.691
+       0.02500     490   1.264     0  1.832730e-08  4.027  2.147624e-07  3.561  1.193245e-08  4.105
+       0.01250    2076   1.256     0  9.686043e-10  4.242  8.633283e-09  4.637  4.317558e-10  4.789
+      across the sequence: psi 3.999, q 3.756, psi* 3.861 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  1.072372e-06      -  3.072719e-06      -  2.053705e-07      -
+       0.07071     296   0.447     0  1.252179e-07  3.098  3.027482e-07  3.343  1.219642e-08  4.074
+       0.03536     904   0.444     0  1.046867e-08  3.580  2.008042e-08  3.914  4.325056e-10  4.818
+       0.01768    2976   0.471     0  7.546557e-10  3.794  1.386058e-09  3.857  1.494642e-11  4.855
+      across the sequence: psi 3.491, q 3.705, psi* 4.582 (k+1 = 4, k+2 = 5)
+    psi* amplification, transferred/fitted, by mesh: 47.2 228.0 391.5 437.5
+
+  PE-0: the plasma side alone, j = 1, k = 1 (the CUT mesh gives psi_h min( k+1, 2.5 ) and psi* 3.00)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  6.780119e-04      -  1.000552e-03      -  1.435024e-05      -
+       0.05000     108   1.023     0  1.727919e-04  1.972  2.602134e-04  1.943  1.857091e-06  2.950
+       0.02500     490   1.264     0  4.611106e-05  1.906  6.988742e-05  1.897  2.400849e-07  2.951
+       0.01250    2076   1.256     0  1.187939e-05  1.957  1.806818e-05  1.952  3.154176e-08  2.928
+      across the sequence: psi 1.945, q 1.930, psi* 2.943 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  7.349816e-04      -  1.149927e-03      -  3.019819e-05      -
+       0.05000     108   1.023     0  1.793126e-04  2.035  2.921003e-04  1.977  7.387077e-06  2.031
+       0.02500     490   1.264     0  4.683136e-05  1.937  7.715622e-05  1.921  1.690958e-06  2.127
+       0.01250    2076   1.256     0  1.196028e-05  1.969  1.874438e-05  2.041  2.549309e-07  2.730
+      across the sequence: psi 1.980, q 1.980, psi* 2.296 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  3.370966e-04      -  5.291706e-04      -  1.010085e-05      -
+       0.07071     296   0.447     0  1.315745e-04  1.357  2.034474e-04  1.379  1.984397e-06  2.348
+       0.03536     904   0.444     0  4.067140e-05  1.694  6.236658e-05  1.706  2.768666e-07  2.841
+       0.01768    2976   0.471     0  1.120629e-05  1.860  1.713431e-05  1.864  3.880762e-08  2.835
+      across the sequence: psi 1.637, q 1.650, psi* 2.675 (k+1 = 2, k+2 = 3)
+    psi* amplification, transferred/fitted, by mesh: 2.1 4.0 7.0 8.1
+
+  PE-0: the plasma side alone, j = 1, k = 2 (the CUT mesh gives psi_h min( k+1, 2.5 ) and psi* 2.87)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.472413e-05      -  2.762806e-05      -  2.740432e-07      -
+       0.05000     108   1.023     0  2.171038e-06  2.762  4.131364e-06  2.741  1.989568e-08  3.784
+       0.02500     490   1.264     0  3.451494e-07  2.653  6.681767e-07  2.628  1.581200e-09  3.653
+       0.01250    2076   1.256     0  4.803113e-08  2.845  9.339589e-08  2.839  1.099021e-10  3.847
+      across the sequence: psi 2.753, q 2.736, psi* 3.761 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.923394e-05      -  5.457710e-05      -  5.759947e-06      -
+       0.05000     108   1.023     0  3.504038e-06  2.457  1.428301e-05  1.934  2.247431e-06  1.358
+       0.02500     490   1.264     0  4.954369e-07  2.822  3.112273e-06  2.198  2.783551e-07  3.013
+       0.01250    2076   1.256     0  5.754103e-08  3.106  2.778571e-07  3.486  2.174777e-08  3.678
+      across the sequence: psi 2.795, q 2.539, psi* 2.683 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  7.446777e-06      -  1.789583e-05      -  2.247850e-06      -
+       0.07071     296   0.447     0  1.320218e-06  2.496  3.693948e-06  2.276  2.803999e-07  3.003
+       0.03536     904   0.444     0  2.299114e-07  2.522  4.973920e-07  2.893  2.177101e-08  3.687
+       0.01768    2976   0.471     0  3.859764e-08  2.574  7.940160e-08  2.647  1.532686e-09  3.828
+      across the sequence: psi 2.531, q 2.605, psi* 3.506 (k+1 = 3, k+2 = 4)
+    psi* amplification, transferred/fitted, by mesh: 21.0 113.0 176.0 197.9
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(3639): [1;31;49merror: in "theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder": j = 1, k = 2: psi* converged at 3.7613230637867341 on the UNCUT plasma subdomain with the exact trace on its own boundary -- the premise with every other variable removed but the staircase shape of Gamma_{p,h}. k+2 = 4 is what PLASMA-EDGE-PLAN.md section 7 claims, and the fitted rectangle above reaches it on the same equilibrium at the same j. WHAT FIXES IT is a Gamma_{p,h} that is not a re-entrant corners, 225 and 270 degrees on this simplicial background and MEASUREMENTS.md M-84 for the distribution -- the companion mesh of GS-2 section 3.3, meq::AdaptiveDomain, is the lever this tree already has[0;39;49m
+
+  PE-0: the plasma side alone, j = 1, k = 3 (the CUT mesh gives psi_h min( k+1, 2.5 ) and psi* 2.68)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  2.197071e-06      -  4.373662e-06      -  3.226750e-08      -
+       0.05000     108   1.023     0  1.522774e-07  3.851  3.020194e-07  3.856  1.103050e-09  4.871
+       0.02500     490   1.264     0  1.128881e-08  3.754  2.235654e-08  3.756  4.018583e-11  4.779
+       0.01250    2076   1.256     0  7.600985e-10  3.893  1.503231e-09  3.895  1.342941e-12  4.903
+      across the sequence: psi 3.832, q 3.836, psi* 4.851 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  3.999069e-06      -  2.595661e-05      -  2.537192e-06      -
+       0.05000     108   1.023     0  4.639324e-07  3.108  3.015224e-06  3.106  4.217679e-07  2.589
+       0.02500     490   1.264     0  2.831678e-08  4.034  3.139297e-07  3.264  2.510312e-08  4.071
+       0.01250    2076   1.256     0  1.214828e-09  4.543  1.248041e-08  4.653  8.921723e-10  4.814
+      across the sequence: psi 3.895, q 3.674, psi* 3.825 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  5.351472e-07      -  3.064554e-06      -  4.216407e-07      -
+       0.07071     296   0.447     0  7.628206e-08  2.811  3.459433e-07  3.147  2.624614e-08  4.006
+       0.03536     904   0.444     0  8.052916e-09  3.244  2.010201e-08  4.105  8.925897e-10  4.878
+       0.01768    2976   0.471     0  6.482214e-10  3.635  1.441454e-09  3.802  3.127305e-11  4.835
+      across the sequence: psi 3.230, q 3.685, psi* 4.573 (k+1 = 4, k+2 = 5)
+    psi* amplification, transferred/fitted, by mesh: 78.6 382.4 624.7 664.3
+
+  PE-0: the plasma side alone, j = 2, k = 1 (the CUT mesh gives psi_h min( k+1, 3.5 ) and psi* 3.00)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  6.758280e-04      -  9.912371e-04      -  1.441742e-05      -
+       0.05000     108   1.023     0  1.720515e-04  1.974  2.575322e-04  1.944  1.864336e-06  2.951
+       0.02500     490   1.264     0  4.588119e-05  1.907  6.909741e-05  1.898  2.404334e-07  2.955
+       0.01250    2076   1.256     0  1.181349e-05  1.957  1.785280e-05  1.952  3.157001e-08  2.929
+      across the sequence: psi 1.946, q 1.932, psi* 2.945 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  7.248078e-04      -  1.136105e-03      -  2.986438e-05      -
+       0.05000     108   1.023     0  1.782005e-04  2.024  2.892832e-04  1.974  6.611284e-06  2.175
+       0.02500     490   1.264     0  4.667900e-05  1.933  7.612525e-05  1.926  1.334186e-06  2.309
+       0.01250    2076   1.256     0  1.191086e-05  1.970  1.846960e-05  2.043  1.701453e-07  2.971
+      across the sequence: psi 1.976, q 1.981, psi* 2.485 (k+1 = 2, k+2 = 3)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  3.368567e-04      -  5.316983e-04      -  9.921272e-06      -
+       0.07071     296   0.447     0  1.310608e-04  1.362  2.021124e-04  1.395  1.893283e-06  2.390
+       0.03536     904   0.444     0  4.048409e-05  1.695  6.173744e-05  1.711  2.647184e-07  2.838
+       0.01768    2976   0.471     0  1.115393e-05  1.860  1.695002e-05  1.865  3.706651e-08  2.836
+      across the sequence: psi 1.639, q 1.657, psi* 2.688 (k+1 = 2, k+2 = 3)
+    psi* amplification, transferred/fitted, by mesh: 2.1 3.5 5.5 5.4
+
+  PE-0: the plasma side alone, j = 2, k = 2 (the CUT mesh gives psi_h min( k+1, 3.5 ) and psi* 3.99)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  8.393627e-06      -  1.046816e-05      -  1.493406e-07      -
+       0.05000     108   1.023     0  1.069985e-06  2.972  1.351667e-06  2.953  9.557999e-09  3.966
+       0.02500     490   1.264     0  1.426243e-07  2.907  1.823445e-07  2.890  6.389391e-10  3.903
+       0.01250    2076   1.256     0  1.836874e-08  2.957  2.358269e-08  2.951  4.109989e-11  3.958
+      across the sequence: psi 2.945, q 2.931, psi* 3.942 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  9.076793e-06      -  1.295494e-05      -  6.332448e-07      -
+       0.05000     108   1.023     0  1.113978e-06  3.026  1.834165e-06  2.820  8.066865e-08  2.973
+       0.02500     490   1.264     0  1.450869e-07  2.941  2.318218e-07  2.984  3.927101e-09  4.360
+       0.01250    2076   1.256     0  1.852765e-08  2.969  2.641736e-08  3.133  6.841873e-10  2.521
+      across the sequence: psi 2.979, q 2.979, psi* 3.285 (k+1 = 3, k+2 = 4)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  3.734061e-06      -  4.852984e-06      -  9.689710e-08      -
+       0.07071     296   0.447     0  7.895339e-07  2.242  1.000263e-06  2.278  7.821460e-09  3.631
+       0.03536     904   0.444     0  1.244139e-07  2.666  1.585645e-07  2.657  8.735052e-10  3.163
+       0.01768    2976   0.471     0  1.724816e-08  2.851  2.211219e-08  2.842  7.237996e-11  3.593
+      across the sequence: psi 2.586, q 2.593, psi* 3.462 (k+1 = 3, k+2 = 4)
+    psi* amplification, transferred/fitted, by mesh: 4.2 8.4 6.1 16.6
+
+  PE-0: the plasma side alone, j = 2, k = 3 (the CUT mesh gives psi_h min( k+1, 3.5 ) and psi* 3.88)
+    lambda on Gamma_{p,h}, the premise on this geometry:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.498701e-07      -  3.544366e-07      -  2.614708e-09      -
+       0.05000     108   1.023     0  1.267863e-08  3.563  2.833992e-08  3.645  1.008122e-10  4.697
+       0.02500     490   1.264     0  1.159437e-09  3.451  2.530823e-09  3.485  4.462807e-12  4.498
+       0.01250    2076   1.256     0  8.672968e-11  3.741  1.875327e-10  3.754  1.684765e-13  4.727
+      across the sequence: psi 3.585, q 3.628, psi* 4.641 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred -- PE-0 as staged:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.797522e-07      -  1.481035e-06      -  6.644436e-08      -
+       0.05000     108   1.023     0  3.855396e-08  2.221  2.035537e-07  2.863  3.579028e-08  0.893
+       0.02500     490   1.264     0  3.833254e-09  3.330  3.982445e-08  2.354  3.569570e-09  3.326
+       0.01250    2076   1.256     0  2.007909e-10  4.255  2.206171e-09  4.174  1.745809e-10  4.354
+      across the sequence: psi 3.269, q 3.130, psi* 2.857 (k+1 = 4, k+2 = 5)
+    lambda on Gamma_p, transferred, ONE BAND REFINEMENT -- the geometry the method should use:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.14142      88   0.362     0  6.292235e-08      -  2.260150e-07      -  3.585424e-08      -
+       0.07071     296   0.447     0  9.851691e-09  2.675  4.394418e-08  2.363  3.550019e-09  3.336
+       0.03536     904   0.444     0  7.057315e-10  3.803  2.656961e-09  4.048  1.745929e-10  4.346
+       0.01768    2976   0.471     0  6.054458e-11  3.543  1.881425e-10  3.820  6.797452e-12  4.683
+      across the sequence: psi 3.340, q 3.410, psi* 4.122 (k+1 = 4, k+2 = 5)
+    psi* amplification, transferred/fitted, by mesh: 25.4 355.0 799.8 1036.2
+../../wt-edge/tests/convergence/PlasmaEdgeConvergence.cpp(3639): [1;31;49merror: in "theUncutPlasmaKeepsItsOrderAtEveryVanishingOrder": j = 2, k = 3: psi* converged at 4.6406049369702433 on the UNCUT plasma subdomain with the exact trace on its own boundary -- the premise with every other variable removed but the staircase shape of Gamma_{p,h}. k+2 = 5 is what PLASMA-EDGE-PLAN.md section 7 claims, and the fitted rectangle above reaches it on the same equilibrium at the same j. WHAT FIXES IT is a Gamma_{p,h} that is not a re-entrant corners, 225 and 270 degrees on this simplicial background and MEASUREMENTS.md M-84 for the distribution -- the companion mesh of GS-2 section 3.3, meq::AdaptiveDomain, is the lever this tree already has[0;39;49m
+
+  PE-0 summary: the rate against j, same equilibrium throughout
+          uncut, datum on Gamma_ph uncut, transferred      CUT (M-10)             
+     j     k = 1   k = 2   k = 3   k = 1   k = 2   k = 3   k = 1   k = 2   k = 3
+   psi*
+     0     2.876   3.942   4.932   2.161   3.128   3.861    1.89    1.95    1.70
+     1     2.943   3.761   4.851   2.296   2.683   3.825    3.00    2.87    2.68
+     2     2.945   3.942   4.641   2.485   3.285   2.857    3.00    3.99    3.88
+   psi_h
+     0     1.875   2.925   3.922   1.997   3.043   3.999    1.50    1.50    1.50
+     1     1.945   2.753   3.832   1.980   2.795   3.895    2.00    2.50    2.50
+     2     1.946   2.945   3.585   1.976   2.979   3.269    2.00    3.00    3.50
+     k = 1: spread over j -- psi* 0.069 on Gamma_{p,h} and 0.324 transferred, psi 0.071  (the cut mesh's psi* spread is 1.11)
+     k = 2: spread over j -- psi* 0.181 on Gamma_{p,h} and 0.602 transferred, psi 0.192  (the cut mesh's psi* spread is 2.04)
+     k = 3: spread over j -- psi* 0.291 on Gamma_{p,h} and 1.004 transferred, psi 0.337  (the cut mesh's psi* spread is 2.18)
+
+  PE-0's control, j = 0, k = 2
+    lambda transferred from Gamma_p:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  1.558718e-04      -  3.713321e-04      -  3.015782e-05      -
+       0.05000     108   1.023     0  1.880749e-05  3.051  5.638405e-05  2.719  6.825460e-06  2.144
+       0.02500     490   1.264     0  2.310824e-06  3.025  9.033735e-06  2.642  6.595094e-07  3.371
+       0.01250    2076   1.256     0  2.783325e-07  3.054  7.720406e-07  3.549  4.518167e-08  3.868
+    lambda DELETED, so psi = 0 is imposed on Gamma_p:
+             h    elem  dist/h  wide       L2(psi)   rate         L2(q)   rate      L2(psi*)   rate
+       0.10000      26   0.851     0  2.543324e-01      -  8.783900e-01      -  2.543322e-01      -
+       0.05000     108   1.023     0  2.601375e-01 -0.033  8.954068e-01 -0.028  2.601375e-01 -0.033
+       0.02500     490   1.264     0  2.804816e-01 -0.109  9.554256e-01 -0.094  2.804816e-01 -0.109
+       0.01250    2076   1.256     0  2.902807e-01 -0.050  9.841963e-01 -0.043  2.902807e-01 -0.050
+    psi across the sequence: transferred 3.043, zero datum -0.064; final L2 2.7833e-07 against 2.9028e-01
+
+[1;31;49m*** 13 failures are detected in the test module "PlasmaEdgeConvergence"
+[0;39;49mexit 201 after 243 s

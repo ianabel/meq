@@ -1,0 +1,19 @@
+gate: open at 16:32:40 (2 other job(s) running)
+exit 0
+EdgeShareTau [0;39;49mexit 0 after 467 s
+ReconstructionTangent [0;39;49mexit 201 after 15 s
+ContinuousReaction [0;39;49mexit 0 after 18 s
+MirrorBoxCutRule [0;39;49mexit 201 after 554 s
+CutRuleTests [0;39;49mexit 0 after 4 s
+CutSourceJacobian [0;39;49mexit 0 after 37 s
+ContentDrivenMirror [0;39;49mexit 0 after 106 s
+CutRouteTests [0;39;49mexit 0 after 7 s
+CutRouteParity [0;39;49mexit 0 after 0 s
+FollowingTauSeam [0;39;49mexit 0 after 1 s
+RotatingMirror [0;39;49mexit 201 after 1458 s
+PlasmaEdgeConvergence [0;39;49mexit 201 after 243 s
+FOLD debug [0;39;49mexit 0 after 1 s
+DI debug [0;39;49mexit 0 after 0 s
+FTS debug [0;39;49mexit 0 after 17 s
+CRP debug [0;39;49mexit 0 after 0 s
+CKDOUBLEDONE

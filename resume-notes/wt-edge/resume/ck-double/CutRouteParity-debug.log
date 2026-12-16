@@ -1,0 +1,10 @@
+Running 3 test cases...
+
+  theCutRuleSolvesAsOnTheHost: SKIPPED -- this build has no device kernels, and the cut rule is refused under a Device without them (CutSourceJacobian asserts the refusal)
+
+  theHookReproducesTheElementLoop: SKIPPED -- this build has no device kernels, and the cut rule is refused under a Device without them
+
+  theElementFoldReadsTheEdgeShareAsOnTheHost: SKIPPED -- this build has no device kernels
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 0 s

@@ -1,0 +1,279 @@
+diff --git a/src/meq/InverseBand.cpp b/src/meq/InverseBand.cpp
+index 565b4bb..613be8b 100644
+--- a/src/meq/InverseBand.cpp
++++ b/src/meq/InverseBand.cpp
+@@ -1335,6 +1335,25 @@ namespace meq
+ 			timings.unknowns = size;
+ 			std::size_t const threads = bandThreads( options );
+ 			BandJacobianLayout const layout = bandJacobianLayout( psiAxisIn, sigmaAxisIn.size() );
++			if ( char const *cap = std::getenv( "MEQ_PROBE_BAND_MEMORY_CAP" ) ) // PROBE: refuse a rung above it (GB)
++			{
++				double bytes = 8.0*static_cast<double>( layout.entries() );
++				if ( !layout.dense() )
++				{
++					std::size_t longest = 0, first = 0;
++					for ( std::size_t left : psiAxisIn.interfaces )
++					{
++						longest = std::max( longest, left + 1 - first );
++						first = left + 1;
++					}
++					longest = std::max( longest, psiAxisIn.size() - first );
++					double const m = 2.0*static_cast<double>( sigmaAxisIn.size() )*static_cast<double>( longest );
++					bytes = 2.0*bytes + static_cast<double>( threads )*m*m*8.0;
++				}
++				if ( bytes > 1.0e9*std::stod( cap ) )
++					throw std::runtime_error( "PROBE memory cap: the rung's band would take " + std::to_string( bytes/1.0e9 )
++					                          + " GB" );
++			}
+ 			if ( !std::is_same_v<T, double> && !layout.dense() )
+ 				throw std::invalid_argument( "meq::solveInverseBand: elements in psi are double precision only" );
+ 			// The LU: the elements' on an element axis; on one domain the
+@@ -2716,6 +2735,7 @@ namespace meq
+ 		};
+ 		InverseBandSolution solution;
+ 		InverseBandTimings spent;
++		double probeRungSeconds = 0.0; // PROBE
+ 		while ( true )
+ 		{
+ 			Clock::time_point const warm = Clock::now();
+@@ -2726,7 +2746,9 @@ namespace meq
+ 			spent.warmStartCpu += cpuNow() - warmCpu;
+ 			try
+ 			{
++				Clock::time_point const probeStart = Clock::now(); // PROBE
+ 				solution = solveInverseBand( problem, rung, radius, z );
++				probeRungSeconds = secondsSince( probeStart ); // PROBE
+ 				spent.add( solution.timings );
+ 				break;
+ 			}
+@@ -2823,6 +2845,23 @@ namespace meq
+ 						splitWhere = { worstGroup, worstEntry, worstSize };
+ 					}
+ 				}
++				if ( char const *dump = std::getenv( "MEQ_PROBE_BAND_DUMP" ) ) // PROBE: every rung's delivered groups
++				{
++					if ( FILE *f = std::fopen( dump, "a" ) )
++					{
++						std::fprintf( f, "RUNG %zu %zu %zu %zu %zu %.6e %.6e %.6e\n", here.psiNodes, here.psiElements,
++						              here.psiEdgeSplits, here.sigmaNodes, 2*solution.radius.size(), probeRungSeconds,
++						              solution.timings.factor, here.deliveredChange );
++						for ( std::size_t g = 0; g < now.size(); ++g )
++						{
++							std::fprintf( f, "GROUP %zu %zu", g, now[ g ].size() );
++							for ( double v : now[ g ] )
++								std::fprintf( f, " %.17e", v );
++							std::fprintf( f, "\n" );
++						}
++						std::fclose( f );
++					}
++				}
+ 				lastDelivered = std::move( now );
+ 			}
+ 			Clock::time_point const gapStart = Clock::now();
+@@ -2923,7 +2962,9 @@ namespace meq
+ 				}
+ 			try
+ 			{
++				Clock::time_point const probeStart = Clock::now(); // PROBE
+ 				InverseBandSolution refined = solveInverseBand( problem, next, radius, z );
++				probeRungSeconds = secondsSince( probeStart ); // PROBE
+ 				spent.add( refined.timings );
+ 				solution = std::move( refined );
+ 			}
+diff --git a/src/meq/Run.cpp b/src/meq/Run.cpp
+index ec42f97..4ef153b 100644
+--- a/src/meq/Run.cpp
++++ b/src/meq/Run.cpp
+@@ -53,6 +53,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <atomic>
++#include <thread> // PROBE
+ #include <cctype>
+ #include <cmath>
+ #include <cstdio>
+@@ -10887,8 +10888,21 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
+ 			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
+ 		if ( output.mirrorBandPsiElements )
+ 			requested.psiBasis = meq::BandPsiBasis::Elements;
++		auto probeCount = []( char const *name, std::size_t &into ) // PROBE: fixed counts for the measurements
++		{
++			if ( char const *v = std::getenv( name ) )
++				into = static_cast<std::size_t>( std::stoul( v ) );
++		};
++		probeCount( "MEQ_PROBE_BAND_SIGMA", requested.sigmaNodes ); // PROBE
++		probeCount( "MEQ_PROBE_BAND_PSI", requested.psiNodes ); // PROBE
++		probeCount( "MEQ_PROBE_BAND_SPLITS", requested.psiEdgeSplits ); // PROBE
++		probeCount( "MEQ_PROBE_BAND_MAXSPLITS", requested.maxEdgeSplits ); // PROBE
++		probeCount( "MEQ_PROBE_BAND_ELEMENTS", requested.psiElements ); // PROBE
++		if ( char const *v = std::getenv( "MEQ_PROBE_BAND_KINK" ) ) // PROBE
++			requested.kinkThreshold = std::stod( v );
+ 	}
+-	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 ) && request.startRadius.empty() )
++	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 || std::getenv( "MEQ_PROBE_BAND_EXTRA" ) )
++	     && request.startRadius.empty() )
+ 	{
+ 		/*
+ 		 * WHAT THE LINES DELIVER, ON EVERY RUNG: the family at the lines asked
+@@ -10974,6 +10988,161 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
+ 	}
+ 	out.solveSeconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - start ).count()
+ 	                   - out.warmSeconds;
++	// PROBE: further bands at this state, one after another, each its delivered groups dumped beside the served
++	// band's: MEQ_PROBE_BAND_EXTRA = "L,e;F,c,65,65,0,0;F,e,9,65,16,2" (L ladder, F fixed counts; basis c or e;
++	// psi nodes, sigma nodes, elements (0 derived), splits). Each arm's seconds and its resident growth.
++	static bool probeExtraDone = false;
++	if ( char const *extra = std::getenv( "MEQ_PROBE_BAND_EXTRA" ); extra && !probeExtraDone && request.startRadius.empty() )
++	{
++		probeExtraDone = true;
++		char const *dump = std::getenv( "MEQ_PROBE_BAND_DUMP" );
++		auto rss = []()
++		{
++			long pages = 0, resident = 0;
++			if ( FILE *f = std::fopen( "/proc/self/statm", "r" ) )
++			{
++				if ( std::fscanf( f, "%ld %ld", &pages, &resident ) != 2 )
++					resident = 0;
++				std::fclose( f );
++			}
++			return static_cast<double>( resident )*4096.0;
++		};
++		auto note = [ & ]( std::string const &line )
++		{
++			std::printf( "PROBE band extra: %s\n", line.c_str() );
++			std::fflush( stdout );
++			if ( dump )
++				if ( FILE *f = std::fopen( dump, "a" ) )
++				{
++					std::fprintf( f, "%s\n", line.c_str() );
++					std::fclose( f );
++				}
++		};
++		note( "SERVED " + std::to_string( out.solveSeconds ) );
++		// The last ladder's options and its last rung: P refines its sigma once, Q its psi nodes once.
++		meq::InverseBandOptions lastArm = options;
++		meq::InverseBandRung lastRung;
++		bool haveLast = !out.solution.rungs.empty();
++		if ( haveLast )
++			lastRung = out.solution.rungs.back();
++		std::string specs( extra );
++		std::size_t at = 0;
++		while ( at < specs.size() )
++		{
++			std::size_t const end = std::min( specs.find( ';', at ), specs.size() );
++			std::string const spec = specs.substr( at, end - at );
++			at = end + 1;
++			std::vector<std::string> f;
++			for ( std::size_t p = 0; p <= spec.size(); )
++			{
++				std::size_t const q = std::min( spec.find( ',', p ), spec.size() );
++				f.push_back( spec.substr( p, q - p ) );
++				p = q + 1;
++			}
++			meq::InverseBandOptions arm = options;
++			arm.psiBasis = f.size() > 1 && f[ 1 ] == "e" ? meq::BandPsiBasis::Elements : meq::BandPsiBasis::Chebyshev;
++			bool const ladder = f[ 0 ] == "L";
++			if ( ladder )
++			{
++				arm.psiNodes = arm.sigmaNodes = 0;
++				if ( f.size() > 2 )
++					arm.psiElements = std::stoul( f[ 2 ] );
++				if ( f.size() > 3 )
++					arm.startNodes = std::stoul( f[ 3 ] );
++			}
++			else if ( f[ 0 ] == "P" || f[ 0 ] == "Q" )
++			{
++				if ( !haveLast )
++				{
++					note( "ARM " + spec + " SKIPPED: no ladder before it" );
++					continue;
++				}
++				arm = lastArm;
++				arm.psiNodes = f[ 0 ] == "Q" ? 2*lastRung.psiNodes - 1 : lastRung.psiNodes;
++				arm.sigmaNodes = f[ 0 ] == "P" ? 2*lastRung.sigmaNodes - 1 : lastRung.sigmaNodes;
++				arm.psiEdgeSplits = lastRung.psiEdgeSplits;
++			}
++			else
++			{
++				arm.psiNodes = std::stoul( f.at( 2 ) );
++				arm.sigmaNodes = std::stoul( f.at( 3 ) );
++				arm.psiElements = std::stoul( f.at( 4 ) );
++				arm.psiEdgeSplits = std::stoul( f.at( 5 ) );
++			}
++			note( "ARM " + spec + ( f[ 0 ] == "P" || f[ 0 ] == "Q"
++			                        ? " at psi " + std::to_string( arm.psiNodes ) + " sigma " + std::to_string( arm.sigmaNodes )
++			                          + " splits " + std::to_string( arm.psiEdgeSplits )
++			                        : std::string() ) );
++			double const base = rss();
++			std::atomic<bool> running{ true };
++			std::atomic<double> peak{ base };
++			std::thread sampler( [ & ]
++			{
++				while ( running )
++				{
++					double const now = rss();
++					if ( now > peak )
++						peak = now;
++					std::this_thread::sleep_for( std::chrono::milliseconds( 20 ) );
++				}
++			} );
++			auto const armStart = std::chrono::steady_clock::now();
++			meq::InverseBandSolution solved;
++			try
++			{
++				if ( ladder )
++					solved = meq::solveInverseBand( problem, arm, rays );
++				else
++				{
++					std::vector<double> r0, z0;
++					meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, arm ),
++					                           meq::inverseBandSigmaAxis( arm ), rays, r0, z0 );
++					solved = meq::solveInverseBand( problem, arm, r0, z0 );
++				}
++			}
++			catch ( std::exception const &e )
++			{
++				running = false;
++				sampler.join();
++				note( std::string( "FAILED " ) + e.what() );
++				continue;
++			}
++			double const seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - armStart ).count();
++			running = false;
++			sampler.join();
++			if ( ladder && !solved.rungs.empty() )
++			{
++				lastArm = arm;
++				lastRung = solved.rungs.back();
++				haveLast = true;
++			}
++			if ( !ladder && dump && arm.delivered )
++			{
++				std::vector<std::vector<double>> const now = arm.delivered( solved );
++				if ( FILE *d = std::fopen( dump, "a" ) )
++				{
++					std::fprintf( d, "RUNG %zu %zu %zu %zu %zu %.6e %.6e %.6e\n", arm.psiNodes,
++					              solved.psiAxis.interfaces.size() + 1, arm.psiEdgeSplits, arm.sigmaNodes,
++					              2*solved.radius.size(), seconds, solved.timings.factor, 0.0 );
++					for ( std::size_t g = 0; g < now.size(); ++g )
++					{
++						std::fprintf( d, "GROUP %zu %zu", g, now[ g ].size() );
++						for ( double v : now[ g ] )
++							std::fprintf( d, " %.17e", v );
++						std::fprintf( d, "\n" );
++					}
++					std::fclose( d );
++				}
++			}
++			char line[ 512 ];
++			std::snprintf( line, sizeof line, "END %.3f s, resident growth %.3f GB, %zu psi nodes (%zu elements), "
++			               "%zu sigma, %zu Newton steps, %zu factorisations, unmet %.3e",
++			               seconds, ( peak - base )/1.0e9, solved.psiAxis.size(), solved.psiAxis.interfaces.size() + 1,
++			               solved.sigmaAxis.size(), solved.steps.size(), solved.timings.factorisations,
++			               solved.unmetDeliveredChange );
++			note( line );
++		}
++	}
+ 	/*
+ 	 * THE DELIVERED STOP UNMET: the ladder's cap (MirrorBandMaxNodes) ended
+ 	 * a direction whose delivered quantities still moved by more than the

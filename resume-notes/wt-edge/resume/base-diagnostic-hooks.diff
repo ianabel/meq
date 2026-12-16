@@ -1,0 +1,536 @@
+diff --git a/src/meq/GradShafranov.cpp b/src/meq/GradShafranov.cpp
+index 8e5fb1e..fec3de1 100644
+--- a/src/meq/GradShafranov.cpp
++++ b/src/meq/GradShafranov.cpp
+@@ -26262,6 +26262,297 @@ namespace
+ 			fieldHistory.push_back( fieldReference );
+ 			newtonIterationCount = iteration;
+ 
++			// TEMPORARY DIAGNOSTIC (stall study): REMOVE BEFORE COMMIT.
++			{
++				static int const diagStep = std::getenv( "MEQ_DIAG_STEP" ) ? std::atoi( std::getenv( "MEQ_DIAG_STEP" ) ) : -1;
++				if ( iteration == diagStep )
++				{
++					std::printf( "DIAG step %d merit %.6e\n", iteration, norm );
++					psiAxisValue = s;
++					psiBoundaryValue = sB;
++					if ( gaugeBordered )
++						midplaneGaugeCrossingValues = gaugeR;
++					linearise( unknown );
++					int const ps = blockOffsets[ 1 ], pn = blockOffsets[ 2 ] - blockOffsets[ 1 ];
++					mfem::Vector v( unknown.Size() ), dx;
++					std::vector<double> g( static_cast<std::size_t>( retained->borders ), 0.0 ), ds;
++					v = 0.0;
++					for ( int i = 0; i < pn; ++i )
++						v( ps + i ) = std::sin( 0.37*i + 0.1 );
++					if ( !g.empty() )
++						g[ 0 ] = 0.5;
++					double est = 0.0;
++					for ( int st = 0; st < 60; ++st )
++					{
++						double before = 0.0, after = 0.0;
++						for ( int i = 0; i < pn; ++i )
++							before += v( ps + i )*v( ps + i );
++						for ( double x : g )
++							before += x*x;
++						solveLinearised( v, g, dx, ds );
++						dx.HostRead();
++						v = 0.0;
++						for ( int i = 0; i < pn; ++i )
++						{
++							v( ps + i ) = dx( ps + i );
++							after += dx( ps + i )*dx( ps + i );
++						}
++						for ( std::size_t i = 0; i < ds.size(); ++i )
++						{
++							g[ i ] = ds[ i ];
++							after += ds[ i ]*ds[ i ];
++						}
++						est = std::sqrt( after/before );
++						v *= 1.0/std::sqrt( after );
++						for ( double &x : g )
++							x /= std::sqrt( after );
++					}
++					mfem::Mesh &mesh = *potentialFes->GetMesh();
++					int const ne = mesh.GetNE();
++					std::vector<double> share( static_cast<std::size_t>( ne ), 0.0 );
++					mfem::Array<int> dofs;
++					double total = 0.0;
++					for ( int e = 0; e < ne; ++e )
++					{
++						potentialFes->GetElementVDofs( e, dofs );
++						for ( int d : dofs )
++						{
++							double const x = v( ps + ( d >= 0 ? d : -1 - d ) );
++							share[ static_cast<std::size_t>( e ) ] += x*x;
++						}
++						total += share[ static_cast<std::size_t>( e ) ];
++					}
++					double borderSq = 0.0;
++					for ( double x : g )
++						borderSq += x*x;
++					std::vector<int> order( static_cast<std::size_t>( ne ) );
++					for ( int e = 0; e < ne; ++e )
++						order[ static_cast<std::size_t>( e ) ] = e;
++					int const top = std::min( 6, ne );
++					std::partial_sort( order.begin(), order.begin() + top, order.end(), [ & ]( int a, int b )
++						{ return share[ static_cast<std::size_t>( a ) ] > share[ static_cast<std::size_t>( b ) ]; } );
++					std::printf( "DIAG 1/sigma_min %.4e border share %.3e\n", est, borderSq );
++					std::vector<FaceReading> const reading = followingTauReading( unknown );
++					std::vector<int> picked( order.begin(), order.begin() + top );
++					std::vector<LocalSpectrum> const spectra = elementLocalSpectra( picked );
++					std::printf( "DIAG  elem  share      R        z       peak_c     mean_c(pt) cbar_K       E_K     lambda_K  "
++					             "(peak+E)/l (cbar+E)/l fl/bd/fo tau_min tau_max  S_least  S_neg  read\n" );
++					for ( int k = 0; k < top; ++k )
++					{
++						int const e = picked[ static_cast<std::size_t>( k ) ];
++						LocalisedElement const at = localisedElement( e, unknown, nullptr );
++						double const peak = at.reaction;
++						double meanC = 0.0;
++						{
++							mfem::IsoparametricTransformation tr;
++							mesh.GetElementTransformation( e, &tr );
++							mfem::IntegrationRule const &ir = mfem::IntRules.Get( tr.GetGeometryType(),
++								2*potentialFes->GetMaxElementOrder() + 2 );
++							mfem::GridFunction psiG( potentialFes.get(), unknown.GetData() + blockOffsets[ 1 ] );
++							mfem::Vector x( 2 );
++							double area = 0.0;
++							for ( int q = 0; q < ir.GetNPoints(); ++q )
++							{
++								tr.SetIntPoint( &ir.IntPoint( q ) );
++								tr.Transform( ir.IntPoint( q ), x );
++								double const w = ir.IntPoint( q ).weight*tr.Weight();
++								double const shift = conductorFieldSet ? conductorFieldSet->psi( x( 0 ), x( 1 ) ) : 0.0;
++								area += w;
++								meanC += w*sourceIntegrator->reactionAtTotal( e, x( 0 ), x( 1 ),
++									psiG.GetValue( tr, ir.IntPoint( q ) ) + shift, nullptr );
++							}
++							meanC /= area;
++						}
++						int fl = 0, bd = 0, fo = 0;
++						double tmin = 1e300, tmax = 0.0;
++						for ( FaceReading const &r : reading )
++							if ( r.element == e )
++							{
++								( r.following ? fo : fl ) += 1;
++							}
++						LocalSpectrum const &sp = spectra[ static_cast<std::size_t>( k ) ];
++						std::printf( "DIAG %5d %7.4f %8.4f %8.4f %11.4e %11.4e %11.4e %11.4e %11.4e %9.4f %9.4f %2d/%2d/%2d "
++						             "%9.3e %9.3e %10.3e %3d %s\n",
++						             e, total > 0.0 ? share[ static_cast<std::size_t>( e ) ]/total : 0.0, at.r, at.z,
++						             peak, meanC, 0.0, 0.0, at.lambda,
++						             at.lambda > 0.0 ? at.reaction/at.lambda : 0.0,
++						             0.0,
++						             fl, bd, fo, tmin, tmax, sp.schurLeast/sp.schurLargest, sp.schurNegative,
++						             "base" );
++					}
++					// TEMPORARY DIAGNOSTIC (Jacobian check): REMOVE BEFORE COMMIT.
++					if ( std::getenv( "MEQ_DIAG_JAC" ) )
++					{
++						int const n = unknown.Size();
++						mfem::Vector const x0( unknown );
++						x0.HostRead();
++						std::vector<char> ess( static_cast<std::size_t>( n ), 0 );
++						{
++							mfem::Array<int> const &e = essentialTraceDofs();
++							for ( int i = 0; i < e.Size(); ++i )
++								ess[ static_cast<std::size_t>( blockOffsets[ 2 ] + e[ i ] ) ] = 1;
++						}
++						mfem::Vector d( n );
++						{
++							unsigned long seed = 12345;
++							auto next = [ &seed ]()
++							{
++								seed = seed*6364136223846793005ul + 1442695040888963407ul;
++								return static_cast<double>( seed >> 11 )/static_cast<double>( 1ul << 53 )*2.0 - 1.0;
++							};
++							for ( int b = 0; b < 3; ++b )
++							{
++								double scale = 0.0;
++								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
++									scale = std::max( scale, std::abs( static_cast<double>( x0( i ) ) ) );
++								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
++									d( i ) = ess[ static_cast<std::size_t>( i ) ] ? 0.0 : next()*scale;
++							}
++						}
++						std::shared_ptr<CardinalSpline const> const basis = gaugeBordered
++							? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
++							: nullptr;
++						auto setLabels = [ & ]( double a, double b, std::vector<double> const *knots )
++						{
++							normalisedSource->setNormalisation( a, b );
++							if ( gaugeBordered )
++								normalisedSource->setMidplaneCrossing( crossingThroughKnots( basis, knots ? *knots : gaugeR ) );
++						};
++						auto R = [ & ]( mfem::Vector const &x, mfem::Vector &r )
++						{
++							evaluateResidual( x, r );
++							r.HostRead();
++						};
++						char const *names[ 3 ] = { "flux", "potential", "trace" };
++						auto blockNorm = [ & ]( mfem::Vector const &v, int b )
++						{
++							double out = 0.0;
++							for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
++								if ( !ess[ static_cast<std::size_t>( i ) ] )
++									out = std::max( out, std::abs( static_cast<double>( v( i ) ) ) );
++							return out;
++						};
++						auto report = [ & ]( char const *what, double h, mfem::Vector const &D, mfem::Vector const &J )
++						{
++							mfem::Vector diff( D );
++							diff -= J;
++							std::printf( "DIAGJ %-22s h %.1e", what, h );
++							double whole = 0.0, wholeMiss = 0.0;
++							for ( int b = 0; b < 3; ++b )
++							{
++								double const m = blockNorm( diff, b ), nn = blockNorm( J, b );
++								whole = std::max( whole, nn );
++								wholeMiss = std::max( wholeMiss, m );
++								std::printf( " | %s %.3e of %.3e", names[ b ], nn > 0.0 ? m/nn : 0.0, nn );
++							}
++							std::printf( " | all %.3e\n", whole > 0.0 ? wholeMiss/whole : 0.0 );
++						};
++						std::vector<double> const hs = { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 };
++						auto along = [ & ]( std::vector<mfem::Vector> &out )
++						{
++							out.clear();
++							for ( double h : hs )
++							{
++								mfem::Vector xp( x0 ), xm( x0 ), rp, rm;
++								xp.Add( h, d );
++								xm.Add( -h, d );
++								setLabels( s, sB, nullptr );
++								R( xp, rp );
++								R( xm, rm );
++								rp -= rm;
++								rp *= 1.0/( 2.0*h );
++								out.push_back( rp );
++							}
++						};
++						setLabels( s, sB, nullptr );
++						linearise( x0 );
++						LinearisedBorders const layout = linearisedLayout();
++						std::vector<double> none( static_cast<std::size_t>( layout.count ), 0.0 ), bordersOut;
++						mfem::Vector Jd;
++						applyLinearised( d, none, Jd, bordersOut );
++						Jd.HostRead();
++						std::vector<mfem::Vector> D;
++						along( D );
++						for ( std::size_t k = 0; k < hs.size(); ++k )
++							report( "random direction", hs[ k ], D[ k ], Jd );
++						// The face part, N'( x0 ) d (addReactionFaceExcess()), against
++						// live less frozen residuals; the volume part, J d less it,
++						// against the residual with tau frozen at x0.
++						if ( reactionStabilization )
++						{
++							mfem::Vector Jface( n );
++							Jface = 0.0;
++							addReactionFaceExcess( x0, &d, Jface );
++							zeroEssentialRows( Jface );
++							Jface.HostRead();
++							mfem::Vector Jvol( Jd );
++							Jvol -= Jface;
++							mfem::Vector psiOwned( x0.GetData() + blockOffsets[ 1 ], blockOffsets[ 2 ] - blockOffsets[ 1 ] );
++							mfem::Vector psiCopy( psiOwned );
++							mfem::GridFunction psi0( potentialFes.get(), psiCopy.GetData() );
++							freezeReactionStabilisation( &psi0 );
++							std::vector<mfem::Vector> DF;
++							along( DF );
++							freezeReactionStabilisation( nullptr );
++							for ( std::size_t k = 0; k < hs.size(); ++k )
++							{
++								report( "volume (tau frozen)", hs[ k ], DF[ k ], Jvol );
++								mfem::Vector Dface( D[ k ] );
++								Dface -= DF[ k ];
++								report( "face part", hs[ k ], Dface, Jface );
++							}
++						}
++						// The border columns.
++						mfem::Vector zero( n );
++						zero = 0.0;
++						double const span = std::abs( sB - s );
++						auto column = [ & ]( char const *what, int index, int kind, int knot )
++						{
++							if ( index < 0 )
++								return;
++							std::vector<double> unit( none );
++							unit[ static_cast<std::size_t>( index ) ] = 1.0;
++							mfem::Vector Jc;
++							setLabels( s, sB, nullptr );
++							linearise( x0 );
++							applyLinearised( zero, unit, Jc, bordersOut );
++							Jc.HostRead();
++							for ( double h0 : { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6 } )
++							{
++								double const h = h0*( kind == 2 ? 1.0 : span );
++								mfem::Vector rp, rm;
++								for ( int sign : { 1, -1 } )
++								{
++									double a = s, b = sB;
++									std::vector<double> knots( gaugeR.begin(), gaugeR.end() );
++									if ( kind == 0 )
++										a += sign*h;
++									else if ( kind == 1 )
++										b += sign*h;
++									else
++										knots[ static_cast<std::size_t>( knot ) ] += sign*h;
++									setLabels( a, b, &knots );
++									R( x0, sign > 0 ? rp : rm );
++								}
++								setLabels( s, sB, nullptr );
++								rp -= rm;
++								rp *= 1.0/( 2.0*h );
++								report( what, h0, rp, Jc );
++							}
++						};
++						column( "psi_inner column", layout.axis, 0, 0 );
++						column( "psi_bnd column", layout.boundary, 1, 0 );
++						for ( int k = 0; k < layout.gaugeKnots; k += std::max( 1, layout.gaugeKnots/4 ) )
++						{
++							char name[ 32 ];
++							std::snprintf( name, sizeof name, "gauge knot %d", k );
++							column( name, layout.firstGauge + k, 2, k );
++						}
++					}
++					std::fflush( stdout );
++				}
++			}
++
+ 			/*
+ 			 * THE SAME NUMBER, DECOMPOSED. `norm` above is the whole merit and
+ 			 * says nothing about which constraint carries it; these are the
+@@ -28691,6 +28982,233 @@ namespace
+ 				}
+ 			}
+ 
++			// TEMPORARY DIAGNOSTIC (Newton step against the linearisation): REMOVE BEFORE COMMIT.
++			if ( std::getenv( "MEQ_DIAG_JAC" ) && std::getenv( "MEQ_DIAG_STEP" )
++			     && iteration == std::atoi( std::getenv( "MEQ_DIAG_STEP" ) ) )
++			{
++				psiAxisValue = s;
++				psiBoundaryValue = sB;
++				if ( gaugeBordered )
++					midplaneGaugeCrossingValues = gaugeR;
++				if ( normalisedSource )
++					normalisedSource->setNormalisation( s, sB );
++				linearise( unknown );
++				LinearisedBorders const layout = linearisedLayout();
++				int const n = unknown.Size();
++				mfem::Vector dx( n );
++				dx = 0.0;
++				dx.Add( -1.0, y );
++				dx.Add( -deltaS, z );
++				std::vector<double> db( static_cast<std::size_t>( layout.count ), 0.0 );
++				if ( layout.axis >= 0 )
++					db[ static_cast<std::size_t>( layout.axis ) ] = deltaS;
++				if ( boundaryFluxIsUnknown )
++				{
++					dx.Add( -deltaB, zB );
++					if ( layout.boundary >= 0 )
++						db[ static_cast<std::size_t>( layout.boundary ) ] = deltaB;
++				}
++				for ( int mode = 0; mode < nModes; ++mode )
++				{
++					double const delta = step[ static_cast<std::size_t>( nBorders + mode ) ];
++					dx.Add( -delta, exteriorZ[ static_cast<std::size_t>( mode ) ] );
++					if ( layout.firstMode >= 0 )
++						db[ static_cast<std::size_t>( layout.firstMode + mode ) ] = delta;
++				}
++				for ( int k = 0; k < nGauge; ++k )
++				{
++					double const delta = step[ static_cast<std::size_t>( gaugeBase + k ) ];
++					dx.Add( -delta, gaugeZ[ static_cast<std::size_t>( k ) ] );
++					if ( layout.firstGauge >= 0 )
++						db[ static_cast<std::size_t>( layout.firstGauge + k ) ] = delta;
++				}
++				mfem::Vector predicted;
++				std::vector<double> rows;
++				applyLinearised( dx, db, predicted, rows );
++				predicted.HostRead();
++				mfem::Vector r( residual );
++				r.HostRead();
++				std::vector<char> ess( static_cast<std::size_t>( n ), 0 );
++				{
++					mfem::Array<int> const &e = essentialTraceDofs();
++					for ( int i = 0; i < e.Size(); ++i )
++						ess[ static_cast<std::size_t>( blockOffsets[ 2 ] + e[ i ] ) ] = 1;
++				}
++				std::printf( "DIAGN step %d: J dx + C ds against -R; nModes %d nGauge %d fold %d content %d "
++				             "deltaS %.3e deltaB %.3e |y| %.3e\n", iteration, nModes, nGauge, foldActive ? 1 : 0,
++				             contentSource() != nullptr ? 1 : 0, deltaS, deltaB, y.Norml2() );
++				char const *names[ 3 ] = { "flux", "potential", "trace" };
++				for ( int b = 0; b < 3; ++b )
++				{
++					double miss = 0.0, size = 0.0, missL2 = 0.0, sizeL2 = 0.0;
++					for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
++						if ( !ess[ static_cast<std::size_t>( i ) ] )
++						{
++							double const m = predicted( i ) + r( i );
++							miss = std::max( miss, std::abs( m ) );
++							size = std::max( size, std::abs( static_cast<double>( r( i ) ) ) );
++							missL2 += m*m;
++							sizeL2 += r( i )*r( i );
++						}
++					std::printf( "DIAGN %-9s |R| max %.3e l2 %.3e | miss max %.3e l2 %.3e | relative max %.3e l2 %.3e\n",
++					             names[ b ], size, std::sqrt( sizeL2 ), miss, std::sqrt( missL2 ),
++					             size > 0.0 ? miss/size : 0.0, sizeL2 > 0.0 ? std::sqrt( missL2/sizeL2 ) : 0.0 );
++				}
++				std::printf( "DIAGN border rows B dx + D ds:" );
++				for ( double v : rows )
++					std::printf( " %.3e", v );
++				std::printf( "\nDIAGN loop's border residual: axis %.3e boundary %.3e exterior %.3e\n",
++				             borderStepHistory.back().axis, borderStepHistory.back().boundary,
++				             borderStepHistory.back().exterior );
++				if ( std::getenv( "MEQ_DIAG_SCAN" ) )
++				// TEMPORARY DIAGNOSTIC (merit along the step): REMOVE BEFORE COMMIT.
++				{
++					std::printf( "DIAGN previous dampings:" );
++					for ( auto const &h : borderStepHistory )
++						std::printf( " %.4g", h.damping );
++					std::printf( "\n" );
++					std::vector<double> alphas;
++					for ( int i = 0; i <= 100; ++i )
++						alphas.push_back( std::pow( 10.0, -4.0 + 4.0*i/100.0 ) );
++					for ( int k = 0; k <= 12; ++k )
++						for ( int j = -10; j <= 10; ++j )
++							alphas.push_back( std::ldexp( 1.0, -k )*( 1.0 + j/20.0 ) );
++					alphas.push_back( 0.0 );
++					std::sort( alphas.begin(), alphas.end() );
++					alphas.erase( std::unique( alphas.begin(), alphas.end() ), alphas.end() );
++					while ( !alphas.empty() && alphas.back() > 1.0 )
++						alphas.pop_back();
++					std::vector<int> lastRegion, lastCut, lastLevel, lastSamples, lastSupport;
++					std::vector<double> lastReaction;
++					for ( double const a : alphas )
++					{
++						for ( int mode = 0; mode < nModes; ++mode )
++							exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
++								savedCoefficients[ static_cast<std::size_t>( mode ) ]
++								+ a*step[ static_cast<std::size_t>( nBorders + mode ) ];
++						if ( nModes > 0 )
++							moveExteriorLoad();
++						unknown = savedState;
++						unknown.Add( -a, y );
++						unknown.Add( -a*deltaS, z );
++						s = savedS + a*deltaS;
++						if ( boundaryFluxIsUnknown )
++						{
++							unknown.Add( -a*deltaB, zB );
++							sB = savedB + a*deltaB;
++						}
++						for ( int mode = 0; mode < nModes; ++mode )
++							unknown.Add( -a*step[ static_cast<std::size_t>( nBorders + mode ) ],
++							             exteriorZ[ static_cast<std::size_t>( mode ) ] );
++						applyGauge( a );
++						double merit = std::numeric_limits<double>::infinity(), field = merit;
++						double blocks[ 3 ] = { 0.0, 0.0, 0.0 };
++						std::string what;
++						try
++						{
++							peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
++							constraint = hasNormalisation ? s - peak : 0.0;
++							refreshLimiterContact( unknown );
++							refreshXPoint( unknown );
++							refreshXPointSplit();
++							constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
++							fieldResidual( unknown, s, residual );
++							transmissionAll( unknown, transmission );
++							targetsAll( unknown, targetValues );
++							if ( gaugeBordered )
++								gaugeAll( unknown, gaugeConstraint );
++							field = residual.Norml2();
++							merit = augmentedNorm( field, constraint, constraintB, 0.0, transmission, 0.0, 0.0 );
++							residual.HostRead();
++							for ( int b = 0; b < 3; ++b )
++							{
++								double sum = 0.0;
++								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
++									sum += residual( i )*residual( i );
++								blocks[ b ] = std::sqrt( sum );
++							}
++						}
++						catch ( std::exception const &e )
++						{
++							what = e.what();
++						}
++						double gaugeNorm = 0.0, transNorm = 0.0;
++						for ( double v : gaugeConstraint )
++							gaugeNorm += v*v;
++						for ( double v : transmission )
++							transNorm += v*v;
++						// What switches: each face point's region of the join, each
++						// element's class, cutting label, rule size and support.
++						std::vector<int> region, cut, level, samples, support;
++						std::vector<double> reaction;
++						int counts[ 3 ] = { 0, 0, 0 };
++						if ( what.empty() )
++						{
++							for ( FaceReading const &r : followingTauReading( unknown ) )
++							{
++								int const g = r.following ? 2 : 0;
++								region.push_back( g );
++								++counts[ g ];
++								// Base: the face point's gate, one "element" per point.
++								cut.push_back( r.admitted ? 1 : 0 );
++								level.push_back( 0 );
++								samples.push_back( 0 );
++								support.push_back( r.reaction != 0.0 ? 1 : 0 );
++								reaction.push_back( r.reaction );
++							}
++						}
++						std::printf( "DIAGS %.6e merit %.10e field %.10e flux %.4e pot %.10e trace %.10e cAx %.4e cBnd %.4e "
++						             "gauge %.4e modes %.4e faces %d/%d/%d %s\n",
++						             a, merit, field, blocks[ 0 ], blocks[ 1 ], blocks[ 2 ], constraint, constraintB,
++						             std::sqrt( gaugeNorm ), std::sqrt( transNorm ), counts[ 0 ], counts[ 1 ], counts[ 2 ],
++						             what.empty() ? "" : what.substr( 0, 120 ).c_str() );
++						if ( !lastRegion.empty() && region.size() == lastRegion.size() && cut.size() == lastCut.size() )
++						{
++							std::string sw;
++							char buf[ 160 ];
++							int shown = 0;
++							for ( std::size_t i = 0; i < region.size(); ++i )
++								if ( region[ i ] != lastRegion[ i ] && shown < 12 )
++								{
++									std::snprintf( buf, sizeof buf, " face[%zu]%d->%d", i, lastRegion[ i ], region[ i ] );
++									sw += buf;
++									++shown;
++								}
++							int faceSwitches = 0;
++							for ( std::size_t i = 0; i < region.size(); ++i )
++								faceSwitches += region[ i ] != lastRegion[ i ] ? 1 : 0;
++							int elementSwitches = 0;
++							for ( std::size_t e = 0; e < cut.size(); ++e )
++								if ( cut[ e ] != lastCut[ e ] || level[ e ] != lastLevel[ e ] || samples[ e ] != lastSamples[ e ]
++								     || support[ e ] != lastSupport[ e ] )
++								{
++									++elementSwitches;
++									if ( elementSwitches <= 12 )
++									{
++										std::snprintf( buf, sizeof buf, " el%zu[cut %d->%d lvl %d->%d n %d->%d sup %d->%d cbar %.3e->%.3e]",
++										               e, lastCut[ e ], cut[ e ], lastLevel[ e ], level[ e ], lastSamples[ e ],
++										               samples[ e ], lastSupport[ e ], support[ e ], lastReaction[ e ], reaction[ e ] );
++										sw += buf;
++									}
++								}
++							if ( faceSwitches + elementSwitches > 0 )
++								std::printf( "DIAGSW %.6e faces %d elements %d:%s\n", a, faceSwitches, elementSwitches, sw.c_str() );
++						}
++						if ( !region.empty() )
++						{
++							lastRegion = region;
++							lastCut = cut;
++							lastLevel = level;
++							lastSamples = samples;
++							lastSupport = support;
++							lastReaction = reaction;
++						}
++					}
++				}
++				std::fflush( stdout );
++				std::_Exit( 0 );
++			}
++
+ 			int gentleUsed = 0;
+ 			int const trialBudget = 12 + topologyRetryValue;
+ 			for ( int trial = 0; trial < trialBudget && !accepted; ++trial )

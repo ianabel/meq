@@ -1,0 +1,8 @@
+Running 2 test cases...
+
+  theCutRuleSolvesAsOnTheHost: the cpu arm is the reference, run as the child of a debug or cuda arm (MEQ_TEST_DEVICE)
+
+  theHookReproducesTheElementLoop: SKIPPED -- no Device; MEQ_TEST_DEVICE runs it
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 0 s

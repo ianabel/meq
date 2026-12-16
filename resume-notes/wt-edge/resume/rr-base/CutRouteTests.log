@@ -1,0 +1,14 @@
+Running 14 test cases...
+
+  the order ladder unset on the host: off
+
+  theKernelsCertifyAndBuildTheHostsRules: SKIPPED -- this build has no device kernels (MEQ's *Device.cpp files are host stubs without CUDA), so the kernel this case asserts cannot run. A CUDA build runs it under mfem::Device( "debug" ) and MEQ_TEST_DEVICE=cuda.
+
+  theKernelsCertifyBothOfABoxsLabels: SKIPPED -- this build has no device kernels (MEQ's *Device.cpp files are host stubs without CUDA), so the kernel this case asserts cannot run. A CUDA build runs it under mfem::Device( "debug" ) and MEQ_TEST_DEVICE=cuda.
+
+  theKernelsCountTheCrossingsAsTheHostDoes: SKIPPED -- this build has no device kernels (MEQ's *Device.cpp files are host stubs without CUDA), so the kernel this case asserts cannot run. A CUDA build runs it under mfem::Device( "debug" ) and MEQ_TEST_DEVICE=cuda.
+
+  theCutSourceIsTheIntegratorsOnEveryCutElement: SKIPPED -- this build has no device kernels (MEQ's *Device.cpp files are host stubs without CUDA), so the kernel this case asserts cannot run. A CUDA build runs it under mfem::Device( "debug" ) and MEQ_TEST_DEVICE=cuda.
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 5 s

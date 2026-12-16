@@ -1,0 +1,165 @@
+					// TEMPORARY DIAGNOSTIC (Jacobian check): REMOVE BEFORE COMMIT.
+					if ( std::getenv( "MEQ_DIAG_JAC" ) )
+					{
+						int const n = unknown.Size();
+						mfem::Vector const x0( unknown );
+						x0.HostRead();
+						std::vector<char> ess( static_cast<std::size_t>( n ), 0 );
+						{
+							mfem::Array<int> const &e = essentialTraceDofs();
+							for ( int i = 0; i < e.Size(); ++i )
+								ess[ static_cast<std::size_t>( blockOffsets[ 2 ] + e[ i ] ) ] = 1;
+						}
+						mfem::Vector d( n );
+						{
+							unsigned long seed = 12345;
+							auto next = [ &seed ]()
+							{
+								seed = seed*6364136223846793005ul + 1442695040888963407ul;
+								return static_cast<double>( seed >> 11 )/static_cast<double>( 1ul << 53 )*2.0 - 1.0;
+							};
+							for ( int b = 0; b < 3; ++b )
+							{
+								double scale = 0.0;
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									scale = std::max( scale, std::abs( static_cast<double>( x0( i ) ) ) );
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									d( i ) = ess[ static_cast<std::size_t>( i ) ] ? 0.0 : next()*scale;
+							}
+						}
+						std::shared_ptr<CardinalSpline const> const basis = gaugeBordered
+							? std::make_shared<CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( midplaneGaugeKnotCount ) )
+							: nullptr;
+						auto setLabels = [ & ]( double a, double b, std::vector<double> const *knots )
+						{
+							normalisedSource->setNormalisation( a, b );
+							if ( gaugeBordered )
+								normalisedSource->setMidplaneCrossing( crossingThroughKnots( basis, knots ? *knots : gaugeR ) );
+						};
+						auto R = [ & ]( mfem::Vector const &x, mfem::Vector &r )
+						{
+							evaluateResidual( x, r );
+							r.HostRead();
+						};
+						char const *names[ 3 ] = { "flux", "potential", "trace" };
+						auto blockNorm = [ & ]( mfem::Vector const &v, int b )
+						{
+							double out = 0.0;
+							for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+								if ( !ess[ static_cast<std::size_t>( i ) ] )
+									out = std::max( out, std::abs( static_cast<double>( v( i ) ) ) );
+							return out;
+						};
+						auto report = [ & ]( char const *what, double h, mfem::Vector const &D, mfem::Vector const &J )
+						{
+							mfem::Vector diff( D );
+							diff -= J;
+							std::printf( "DIAGJ %-22s h %.1e", what, h );
+							double whole = 0.0, wholeMiss = 0.0;
+							for ( int b = 0; b < 3; ++b )
+							{
+								double const m = blockNorm( diff, b ), nn = blockNorm( J, b );
+								whole = std::max( whole, nn );
+								wholeMiss = std::max( wholeMiss, m );
+								std::printf( " | %s %.3e of %.3e", names[ b ], nn > 0.0 ? m/nn : 0.0, nn );
+							}
+							std::printf( " | all %.3e\n", whole > 0.0 ? wholeMiss/whole : 0.0 );
+						};
+						std::vector<double> const hs = { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 1.0e-7 };
+						auto along = [ & ]( std::vector<mfem::Vector> &out )
+						{
+							out.clear();
+							for ( double h : hs )
+							{
+								mfem::Vector xp( x0 ), xm( x0 ), rp, rm;
+								xp.Add( h, d );
+								xm.Add( -h, d );
+								setLabels( s, sB, nullptr );
+								R( xp, rp );
+								R( xm, rm );
+								rp -= rm;
+								rp *= 1.0/( 2.0*h );
+								out.push_back( rp );
+							}
+						};
+						setLabels( s, sB, nullptr );
+						linearise( x0 );
+						LinearisedBorders const layout = linearisedLayout();
+						std::vector<double> none( static_cast<std::size_t>( layout.count ), 0.0 ), bordersOut;
+						mfem::Vector Jd, JdF;
+						applyLinearised( d, none, Jd, bordersOut );
+						Jd.HostRead();
+						std::vector<mfem::Vector> D, DF;
+						along( D );
+						for ( std::size_t k = 0; k < hs.size(); ++k )
+							report( "random direction", hs[ k ], D[ k ], Jd );
+						// The face part: tau frozen at x0 (the volume part) against live.
+						if ( reactionStabilization )
+						{
+							mfem::Vector psiCopy( x0.GetData() + blockOffsets[ 1 ], blockOffsets[ 2 ] - blockOffsets[ 1 ] );
+							mfem::Vector psiOwned( psiCopy );
+							mfem::GridFunction psi0( potentialFes.get(), psiOwned.GetData() );
+							freezeReactionStabilisation( &psi0 );
+							setLabels( s, sB, nullptr );
+							linearise( x0 );
+							applyLinearised( d, none, JdF, bordersOut );
+							JdF.HostRead();
+							along( DF );
+							freezeReactionStabilisation( nullptr );
+							mfem::Vector Jface( Jd );
+							Jface -= JdF;
+							for ( std::size_t k = 0; k < hs.size(); ++k )
+							{
+								report( "volume (tau frozen)", hs[ k ], DF[ k ], JdF );
+								mfem::Vector Dface( D[ k ] );
+								Dface -= DF[ k ];
+								report( "face part", hs[ k ], Dface, Jface );
+							}
+							setLabels( s, sB, nullptr );
+							linearise( x0 );
+						}
+						// The border columns.
+						mfem::Vector zero( n );
+						zero = 0.0;
+						double const span = std::abs( sB - s );
+						auto column = [ & ]( char const *what, int index, int kind, int knot )
+						{
+							if ( index < 0 )
+								return;
+							std::vector<double> unit( none );
+							unit[ static_cast<std::size_t>( index ) ] = 1.0;
+							mfem::Vector Jc;
+							applyLinearised( zero, unit, Jc, bordersOut );
+							Jc.HostRead();
+							for ( double h0 : { 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6 } )
+							{
+								double const h = h0*( kind == 2 ? 1.0 : span );
+								mfem::Vector rp, rm;
+								for ( int sign : { 1, -1 } )
+								{
+									double a = s, b = sB;
+									std::vector<double> knots( gaugeR.begin(), gaugeR.end() );
+									if ( kind == 0 )
+										a += sign*h;
+									else if ( kind == 1 )
+										b += sign*h;
+									else
+										knots[ static_cast<std::size_t>( knot ) ] += sign*h;
+									setLabels( a, b, &knots );
+									R( x0, sign > 0 ? rp : rm );
+								}
+								setLabels( s, sB, nullptr );
+								rp -= rm;
+								rp *= 1.0/( 2.0*h );
+								report( what, h0, rp, Jc );
+							}
+						};
+						column( "psi_inner column", layout.axis, 0, 0 );
+						column( "psi_bnd column", layout.boundary, 1, 0 );
+						for ( int k = 0; k < layout.gaugeKnots; k += std::max( 1, layout.gaugeKnots/4 ) )
+						{
+							char name[ 32 ];
+							std::snprintf( name, sizeof name, "gauge knot %d", k );
+							column( name, layout.firstGauge + k, 2, k );
+						}
+					}

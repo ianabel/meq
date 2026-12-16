@@ -1,0 +1,65 @@
+[100%] Built target meq_core_objects
+[100%] Linking CXX shared library libmeq_core_tests.so
+[100%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/EdgeShareTau.dir/convergence/EdgeShareTau.cpp.o
+[100%] Linking CXX executable EdgeShareTau
+[100%] Built target EdgeShareTau
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/ReconstructionTangent.dir/convergence/ReconstructionTangent.cpp.o
+[100%] Linking CXX executable ReconstructionTangent
+[100%] Built target ReconstructionTangent
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/ContinuousReaction.dir/convergence/ContinuousReaction.cpp.o
+[100%] Linking CXX executable ContinuousReaction
+[100%] Built target ContinuousReaction
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[ 95%] Building CXX object tests/CMakeFiles/MirrorBoxCutRule.dir/convergence/MirrorBoxCutRule.cpp.o
+[100%] Linking CXX executable MirrorBoxCutRule
+[100%] Built target MirrorBoxCutRule
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Linking CXX executable CutRuleTests
+[100%] Built target CutRuleTests
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/CutSourceJacobian.dir/convergence/CutSourceJacobian.cpp.o
+[100%] Linking CXX executable CutSourceJacobian
+[100%] Built target CutSourceJacobian
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/ContentDrivenMirror.dir/convergence/ContentDrivenMirror.cpp.o
+[100%] Linking CXX executable ContentDrivenMirror
+[100%] Built target ContentDrivenMirror
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[ 95%] Building CXX object tests/CMakeFiles/CutRouteTests.dir/unit/CutRouteTests.cpp.o
+[100%] Linking CXX executable CutRouteTests
+[100%] Built target CutRouteTests
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/CutRouteParity.dir/convergence/CutRouteParity.cpp.o
+[100%] Linking CXX executable CutRouteParity
+[100%] Built target CutRouteParity
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/FollowingTauSeam.dir/convergence/FollowingTauSeam.cpp.o
+[100%] Linking CXX executable FollowingTauSeam
+[100%] Built target FollowingTauSeam
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[ 95%] Building CXX object tests/CMakeFiles/RotatingMirror.dir/convergence/RotatingMirror.cpp.o
+[100%] Linking CXX executable RotatingMirror
+[100%] Built target RotatingMirror
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/PlasmaEdgeConvergence.dir/convergence/PlasmaEdgeConvergence.cpp.o
+[100%] Linking CXX executable PlasmaEdgeConvergence
+[100%] Built target PlasmaEdgeConvergence
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Building CXX object tests/CMakeFiles/DeviceIntegrals.dir/convergence/DeviceIntegrals.cpp.o
+[100%] Linking CXX executable DeviceIntegrals
+[100%] Built target DeviceIntegrals

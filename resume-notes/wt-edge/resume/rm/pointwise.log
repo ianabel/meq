@@ -1,0 +1,35 @@
+Running 2 test cases...
+
+  MR-5: meq --mesh-command /home/ian/projects/meq/worktrees/wt-edge/tests/data/mirror-rotating.toml
+    halfdisc --rho 3.4 --size 0.4 --plasma 0 -1.5 0.75 3 --plasma-size 0.1 --throat-polygon 0 -1.5 0.09999998629285803 -1.4999476413513748 0.19999986607351833 -1.4997948986037923 0.29999957451853126 -1.4995543665101856 0.39999909633055175 -1.4992455508146423 0.4999984716004886 -1.4988921979217085 0.5999977711248589 -1.4985179184984923 0.6999970532199854 -1.4981390012385452 0.7562464253604948 -1.4978775486355427 3.059554742170429 -1.4829446313542658 --throat-polygon 0 1.5 0.09999998629285803 1.4999476413513748 0.19999986607351833 1.4997948986037923 0.29999957451853126 1.4995543665101856 0.39999909633055175 1.4992455508146423 0.4999984716004886 1.4988921979217085 0.5999977711248589 1.4985179184984923 0.6999970532199854 1.4981390012385452 0.7562464253604948 1.4978775486355427 3.059554742170429 1.4829446313542658 -o mirror-rotating.msh --check
+      it          merit     order         |R|        axis    boundary    exterior  damping threw
+       0   6.245528e-01       nan   6.211e-01   0.000e+00   0.000e+00   6.599e-02   1.0000     0
+       1   9.701417e-06       nan   9.701e-06   0.000e+00   0.000e+00   1.512e-16   1.0000     0
+       2   2.145253e-11     1.176   2.145e-11   0.000e+00   0.000e+00   9.686e-18   1.0000     0
+       3   1.581335e-16     0.908   1.581e-16   2.936e-19   0.000e+00   7.407e-20   0.0000     0
+    psi_ax 5.548122209494e-03, field at ( 0.10, 0 ) 5.548122209494e-03, difference 8.674e-19
+    psi_bnd 6.525689638231e-02, field at ( 0.35, 0 ) 6.525689638231e-02, difference 0.000e+00
+    span -5.970877e-02; the plasma moved psi_ax by -8.967895e-05 and psi_bnd by -8.442765e-04 from the vacuum
+    peak |F|/R 1.047370e+00 at ( 0.2691, 0.0531 )
+    |F|/R / peak on the midplane:   delta      1e-05      1e-04      2e-03      4e-03      8e-03
+      inner, Psi = 1 - delta              3.557e-11  3.365e-09  1.329e-06  5.258e-06  2.059e-05   at Psi = 1: 0.000e+00
+      outer, Psi = delta                  8.671e-12  3.559e-11  6.169e-08  4.900e-07  3.862e-06
+      fitted power over d = 2e-3 .. 8e-3: inner 1.9771, outer 2.9840; within 1e-4 of either label at most 3.365e-09 of the peak
+    axial cutoff |z| = 1.50: 4.549013e-02 at ( 0.1330, 1.4999 ), 4.343e-02 of the peak, 128 samples
+    axis: Psi on R = 0 1.092920, inside the plasma 0, source vanishes there 1; support holds 1040 of 6978 nodes
+    exterior, total trace , N = 32: norm 1.0393e+00; energy tail past N': 4:9.13e-02 8:3.65e-03 16:8.44e-05 24:2.96e-06 28:1.31e-06 30:3.32e-07
+    truncation ratio, total trace 3.576e-07
+
+  MR-5: driver against library on 1163 elements: psi_h to 1.849e-06 over 6978 dofs ( max |psi_h| 1.238e-03, 1.493e-03 of it ); Newton 3 and 3 steps; driver wall 1.39 s, library solve 0.81 s
+    psi_inner printed 5.548121e-03, library 5.548122209494e-03
+../../wt-edge/tests/convergence/RotatingMirror.cpp(2649): [1;31;49merror: in "driver/theShippedMirrorSolvesThroughTheDriver": the driver's psi_h differs from the library's on geq's problem by 1.8488223805859794e-06, so the shipped file does not pose that problem[0;39;49m
+
+  AN-6f: [source.anisotropy] through the driver, delta0 = -0.3, z_cut = 1.2, 257 and 241 knots
+    Delta: tabulated against the closed form 1.074e-09, largest abs( Delta ) 3.000e-01 ( 3.58e-09 of it )
+    psi_h over 6978 dofs ( max abs 7.357e-03 ): driver - library on the same tables 1.286e-05 ( 1.75e-03 ); driver - library on the closed form 1.286e-05 ( 1.75e-03 ); driver - isotropic driver 6.280e-03 ( 8.54e-01 )
+    Newton: driver 3, library 3 steps; tabulation / Delta's effect 2.048e-03 against the tables' relative error in Delta 3.579e-09
+../../wt-edge/tests/convergence/RotatingMirror.cpp(7368): [1;31;49merror: in "driver/theAnisotropicMirrorThroughTheDriverIsTheLibrarys": the driver's psi_h differs from the library's on the same tables by 1.2857741606575428e-05, so [source.anisotropy] does not reach setAnisotropy() as the tables pose it[0;39;49m
+../../wt-edge/tests/convergence/RotatingMirror.cpp(7378): [1;31;49merror: in "driver/theAnisotropicMirrorThroughTheDriverIsTheLibrarys": the driver's tabulated Delta moves psi_h 1.2857741417751645e-05 from the closed form's, 0.0020475235221425313 of Delta's own effect, against the tables' relative error 3.57931108306297e-09[0;39;49m
+
+[1;31;49m*** 3 failures are detected in the test module "RotatingMirror"
+[0;39;49mexit 201 after 6 s

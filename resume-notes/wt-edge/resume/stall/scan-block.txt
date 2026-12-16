@@ -1,0 +1,146 @@
+				// TEMPORARY DIAGNOSTIC (merit along the step): REMOVE BEFORE COMMIT.
+				{
+					std::printf( "DIAGN previous dampings:" );
+					for ( auto const &h : borderStepHistory )
+						std::printf( " %.4g", h.damping );
+					std::printf( "\n" );
+					std::vector<double> alphas;
+					for ( int i = 0; i <= 100; ++i )
+						alphas.push_back( std::pow( 10.0, -4.0 + 4.0*i/100.0 ) );
+					for ( int k = 0; k <= 12; ++k )
+						for ( int j = -10; j <= 10; ++j )
+							alphas.push_back( std::ldexp( 1.0, -k )*( 1.0 + j/20.0 ) );
+					alphas.push_back( 0.0 );
+					std::sort( alphas.begin(), alphas.end() );
+					alphas.erase( std::unique( alphas.begin(), alphas.end() ), alphas.end() );
+					while ( !alphas.empty() && alphas.back() > 1.0 )
+						alphas.pop_back();
+					std::vector<int> lastRegion, lastCut, lastLevel, lastSamples, lastSupport;
+					std::vector<double> lastReaction;
+					for ( double const a : alphas )
+					{
+						for ( int mode = 0; mode < nModes; ++mode )
+							exteriorCoefficientValues[ static_cast<std::size_t>( mode ) ] =
+								savedCoefficients[ static_cast<std::size_t>( mode ) ]
+								+ a*step[ static_cast<std::size_t>( nBorders + mode ) ];
+						if ( nModes > 0 )
+							moveExteriorLoad();
+						unknown = savedState;
+						unknown.Add( -a, y );
+						unknown.Add( -a*deltaS, z );
+						s = savedS + a*deltaS;
+						if ( boundaryFluxIsUnknown )
+						{
+							unknown.Add( -a*deltaB, zB );
+							sB = savedB + a*deltaB;
+						}
+						for ( int mode = 0; mode < nModes; ++mode )
+							unknown.Add( -a*step[ static_cast<std::size_t>( nBorders + mode ) ],
+							             exteriorZ[ static_cast<std::size_t>( mode ) ] );
+						applyGauge( a );
+						double merit = std::numeric_limits<double>::infinity(), field = merit;
+						double blocks[ 3 ] = { 0.0, 0.0, 0.0 };
+						std::string what;
+						try
+						{
+							peak = hasNormalisation ? peakAt( unknown, s, &argElement, &argDof ) : 0.0;
+							constraint = hasNormalisation ? s - peak : 0.0;
+							refreshLimiterContact( unknown );
+							refreshXPoint( unknown );
+							refreshXPointSplit();
+							constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+							fieldResidual( unknown, s, residual );
+							transmissionAll( unknown, transmission );
+							targetsAll( unknown, targetValues );
+							if ( gaugeBordered )
+								gaugeAll( unknown, gaugeConstraint );
+							field = residual.Norml2();
+							merit = augmentedNorm( field, constraint, constraintB, 0.0, transmission, 0.0, 0.0 );
+							residual.HostRead();
+							for ( int b = 0; b < 3; ++b )
+							{
+								double sum = 0.0;
+								for ( int i = blockOffsets[ b ]; i < blockOffsets[ b + 1 ]; ++i )
+									sum += residual( i )*residual( i );
+								blocks[ b ] = std::sqrt( sum );
+							}
+						}
+						catch ( std::exception const &e )
+						{
+							what = e.what();
+						}
+						double gaugeNorm = 0.0, transNorm = 0.0;
+						for ( double v : gaugeConstraint )
+							gaugeNorm += v*v;
+						for ( double v : transmission )
+							transNorm += v*v;
+						// What switches: each face point's region of the join, each
+						// element's class, cutting label, rule size and support.
+						std::vector<int> region, cut, level, samples, support;
+						std::vector<double> reaction;
+						int counts[ 3 ] = { 0, 0, 0 };
+						if ( what.empty() )
+						{
+							for ( FaceReading const &r : followingTauReading( unknown ) )
+							{
+								int const g = !( r.weight > 0.0 ) ? 0 : r.weight < 1.0 ? 1 : 2;
+								region.push_back( g );
+								++counts[ g ];
+							}
+							for ( SourceIntegrator::EdgeShare const &sh : edgeShares( unknown, false ) )
+							{
+								cut.push_back( sh.cut ? 1 : 0 );
+								level.push_back( sh.levelSet );
+								samples.push_back( static_cast<int>( sh.samples.size() ) );
+								support.push_back( sh.reaction != 0.0 ? 1 : 0 );
+								reaction.push_back( sh.reaction );
+							}
+						}
+						std::printf( "DIAGS %.6e merit %.10e field %.10e flux %.4e pot %.10e trace %.10e cAx %.4e cBnd %.4e "
+						             "gauge %.4e modes %.4e faces %d/%d/%d %s\n",
+						             a, merit, field, blocks[ 0 ], blocks[ 1 ], blocks[ 2 ], constraint, constraintB,
+						             std::sqrt( gaugeNorm ), std::sqrt( transNorm ), counts[ 0 ], counts[ 1 ], counts[ 2 ],
+						             what.empty() ? "" : what.substr( 0, 120 ).c_str() );
+						if ( !lastRegion.empty() && region.size() == lastRegion.size() && cut.size() == lastCut.size() )
+						{
+							std::string sw;
+							char buf[ 160 ];
+							int shown = 0;
+							for ( std::size_t i = 0; i < region.size(); ++i )
+								if ( region[ i ] != lastRegion[ i ] && shown < 12 )
+								{
+									std::snprintf( buf, sizeof buf, " face[%zu]%d->%d", i, lastRegion[ i ], region[ i ] );
+									sw += buf;
+									++shown;
+								}
+							int faceSwitches = 0;
+							for ( std::size_t i = 0; i < region.size(); ++i )
+								faceSwitches += region[ i ] != lastRegion[ i ] ? 1 : 0;
+							int elementSwitches = 0;
+							for ( std::size_t e = 0; e < cut.size(); ++e )
+								if ( cut[ e ] != lastCut[ e ] || level[ e ] != lastLevel[ e ] || samples[ e ] != lastSamples[ e ]
+								     || support[ e ] != lastSupport[ e ] )
+								{
+									++elementSwitches;
+									if ( elementSwitches <= 12 )
+									{
+										std::snprintf( buf, sizeof buf, " el%zu[cut %d->%d lvl %d->%d n %d->%d sup %d->%d cbar %.3e->%.3e]",
+										               e, lastCut[ e ], cut[ e ], lastLevel[ e ], level[ e ], lastSamples[ e ],
+										               samples[ e ], lastSupport[ e ], support[ e ], lastReaction[ e ], reaction[ e ] );
+										sw += buf;
+									}
+								}
+							if ( faceSwitches + elementSwitches > 0 )
+								std::printf( "DIAGSW %.6e faces %d elements %d:%s\n", a, faceSwitches, elementSwitches, sw.c_str() );
+						}
+						if ( !region.empty() )
+						{
+							lastRegion = region;
+							lastCut = cut;
+							lastLevel = level;
+							lastSamples = samples;
+							lastSupport = support;
+							lastReaction = reaction;
+						}
+					}
+				}

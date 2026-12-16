@@ -1,0 +1,9 @@
+MEQ: the bordered Newton did not converge: meq::GradShafranovSolver::applyLinearised: no valid linearisation is held
+     The bordered Picard-then-Newton retry is not run beside
+     [source] SupportShape = "box": on a mirror it reaches a
+     different equilibrium from half the starts that reach it, so
+     this failure is reported as it is. The levers are an
+     [initialguess] nearer the answer, since both labels start at
+     its flux at [boundary.electrode] and [boundary.limiter], and
+     RESOLUTION.
+     residuals: 1.872e+00 4.303e-02 3.936e-02 2.867e-02 2.414e-02 2.138e-02 1.306e-02 1.925e-03 6.213e-04

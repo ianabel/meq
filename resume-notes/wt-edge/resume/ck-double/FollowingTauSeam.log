@@ -1,0 +1,12 @@
+Running 1 test case...
+
+  THE FOLLOWING TAU, the element loop against the seam, under no Device
+    element loop  newton  5  psi_ax 2.151911289e-01  seam 0  batched residual 0 gradient 0  device integrand 0
+    seam          newton  5  psi_ax 2.151911289e-01  seam 0  batched residual 0 gradient 0  device integrand 0
+    no follow     newton  5  psi_ax 2.152157179e-01  seam 0  batched residual 1 gradient 1  device integrand 0
+    |psi_h| relative: seam against loop 0.000e+00 (max 0.000e+00); following against not 2.152e-03
+    merits, loop: 7.904e-02 2.719e-02 1.761e-03 4.208e-05 1.486e-09 6.385e-16
+    merits, seam: 7.904e-02 2.719e-02 1.761e-03 4.208e-05 1.486e-09 6.385e-16
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 1 s

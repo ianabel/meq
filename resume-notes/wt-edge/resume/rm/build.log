@@ -1,0 +1,25 @@
+[  4%] Recording the commit meq is being built from
+[  4%] Built target meq_version_header
+[  4%] Building CXX object CMakeFiles/meq_core_objects.dir/src/meq/GradShafranov.cpp.o
+[100%] Built target meq_core_objects
+[100%] Linking CXX static library libmeq_core.a
+[100%] Built target meq_core
+[100%] Linking CXX executable meq
+[100%] Built target meq
+[ 95%] Built target meq_core_objects
+[ 95%] Linking CXX shared library libmeq_core_tests.so
+[ 95%] Built target meq_core_tests
+[100%] Linking CXX executable RotatingMirror
+[100%] Built target RotatingMirror
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Linking CXX executable ReconstructionTangent
+[100%] Built target ReconstructionTangent
+[ 95%] Built target meq_core_objects
+[ 95%] Built target meq_core_tests
+[100%] Linking CXX executable MirrorBoxCutRule
+[100%] Built target MirrorBoxCutRule
+[100%] Built target meq_core_objects
+[100%] Built target meq_core_tests
+[100%] Linking CXX executable EdgeShareTau
+[100%] Built target EdgeShareTau

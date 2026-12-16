@@ -1,0 +1,215 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.481946e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 511 of 3295 elements lie beyond them
+MEQ: psi_inner starts at 5.310014e-03, the starting state's flux at the electrode ( 0.086762, 0 );
+     psi_bnd starts at 6.321793e-02, the starting state's flux at the outer label ( 0.304366, 0 )
+MEQ: 20 subtracted conductors, total current +1.481946e+07 A
+MEQ: the HDG stabilisation is tau = 3/max( R, 0.1 m )
+MEQ: tau follows the reaction, max( tau_b, 10 |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi ), the host's default
+MEQ: the plasma support is the BOX 0 < Psi <= 1, abs( z ) <= 1.5, live within Newton
+MEQ: batched modes asked for: assembly no, local factorisation no, trace assembly yes
+MEQ:   and what MFEM would ALLOW: face assembly NO, local factorisation yes, local solve NO, trace assembly yes
+MEQ: converged in 3 Newton iterations on 3295 elements, degree 3
+     psi_inner = 5.283768e-03 Wb/rad, constraint psi_inner - psi_h( 0.086762, 0 ) = 0.000e+00
+     Gamma at rho = 3, 32 Gegenbauer modes: a2=2.0909e+00 a3=-4.8764e-08 a4=3.0167e+00 a5=2.3465e-08 a6=1.5055e+00 a7=5.4798e-08 a8=3.5279e-01 a9=2.0079e-07 a10=-8.3339e-02 a11=-1.0962e-07 a12=-1.3505e-01 a13=-2.9677e-07 a14=-7.4329e-02 a15=-1.7161e-07 a16=-2.0065e-02 a17=3.1288e-07 a18=3.6931e-03 a19=5.0046e-07 a20=7.4297e-03 a21=-1.3628e-07 a22=4.3247e-03 a23=-7.9201e-07 a24=1.2263e-03 a25=-1.0066e-06 a26=-2.0022e-04 a27=-1.3894e-07 a28=-4.4519e-04 a29=4.6136e-08 a30=-2.6517e-04 a31=1.8581e-08 a32=-7.6055e-05 a33=-2.9107e-07
+     the retained spectrum's tail is 3.564e-07 of its largest mode
+     psi_bnd = 6.296468e-02 Wb/rad at the limiter ( 0.304366, 0 ), the outer label, as prescribed
+     axial cutoff abs( z ) = 1.5: peak abs( F )/R 4.470965e-01 at ( 0.2266, -0.0379 ), 4.111555e-02 on the cutoff at ( 0.1250, -1.4999 ), 9.196e-02 of the peak, 260 samples
+     the plasma support holds 5178 of 32950 potential nodes
+     the throat's source: mu0 a abs( j_phi )/B 7.690e-02 at ( 0.0885, 1.5000 ) on 52 faces (B 4.9801e+00, a 1.0024e+01, abs( F )/R 3.8204e-02); B against the ends' normal: largest 47.8735 deg, mean 2.4339 deg, and where the plasma crosses 0.0144 and 0.0099 deg
+     source outside Gamma: fraction 0.000e+00 of int abs( F )/R, 0.000000e+00 outside and 2.679903e-02 inside (0 exterior cells, 0 on Gamma)
+     band edges psi_N = 0.03 and 0.97, against each peak on the solved midplane: n_electron 3.657e-02, 3.574e-02; n_deuterium 3.657e-02, 3.574e-02; abs( F )/R 7.694e-04, 9.894e-04
+MEQ: warning: at the band edges psi_N = 0.03 and 0.97 the profiles stand at up to
+     3.657e-02 of their peaks, above BandEdgeWarningRatio 8.000e-03: the extension
+     from the band to the labels carries that much of the plasma, and it
+     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further
+     towards the band's edges, or move [output] MirrorBandEdge in.
+
+   it            ||r||    ||r||/||r_0||    order
+    0     6.561733e-01     1.000000e+00        -
+    1     2.410827e-07     3.674070e-07        -
+    2     1.442855e-12     2.198893e-12    0.812
+    3     1.697331e-16     2.586712e-16        -
+
+     regions: 2579 vacuum, 320 plasma, 15 coil, 273 plasma_boundary, 108 conductor_boundary, 0 mixed; 0 faults
+replay: opened in 5.0 s; overrides {} alpha 0.030000000000016406
+replay: stage 1 lambda 0.0 -> 1.0 (8 s)
+MEQ: 1 element(s) are cut by both of the box's labels, which the cut rule refuses:
+     278
+     meq::GradShafranovSolver::solve: 1 element(s) are cut by both of the box's labels (278 at ( 0.0604, -0.3520 )), which the cut rule does not integrate; refine them (EDGE-NEWTON-PLAN.md section 1.9)
+     Refine there: [adaptivity] refines them and solves again (set
+     Enabled = true under [adaptivity]), or a smaller [mesh.generate]
+     PlasmaSize resolves the plasma there.
+MEQ: the box's ends are the mesh's, fitted to the field: 511 of 3295 elements lie beyond them
+
+   it            ||r||    ||r||/||r_0||    order
+    0     2.547193e-02     1.000000e+00        -
+    1     1.608904e-02     6.316382e-01        -
+    2     1.501785e-02     5.895843e-01    0.150
+    3     9.043024e-03     3.550192e-01    7.362
+    4     8.199969e-03     3.219218e-01    0.193
+    5     7.061929e-03     2.772436e-01    1.527
+    6     6.328086e-03     2.484337e-01    0.734
+
+replay: stage 1 FAILED 1.0: refused or stopped (meq: resolve() did not converge, or refused the answer it converged to (exit code 2); the reason is on stderr)
+replay: stage 2 lambda 0.0 -> 0.5 (51 s)
+MEQ: the box's ends are the mesh's, fitted to the field: 511 of 3295 elements lie beyond them
+MEQ: 20 subtracted conductors, total current +1.481946e+07 A
+MEQ: the HDG stabilisation is tau = 3/max( R, 0.1 m )
+MEQ: tau follows the reaction, max( tau_b, 10 |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi ), the host's default
+MEQ: the plasma support is the BOX 0 < Psi <= 1, abs( z ) <= 1.5, live within Newton
+MEQ: batched modes asked for: assembly no, local factorisation no, trace assembly yes
+MEQ:   and what MFEM would ALLOW: face assembly NO, local factorisation yes, local solve NO, trace assembly yes
+MEQ: converged in 13 Newton iterations on 3295 elements, degree 3
+     psi_inner = 5.108463e-03 Wb/rad, constraint psi_inner - psi_h( 0.086762, 0 ) = -8.674e-19
+     Gamma at rho = 3, 32 Gegenbauer modes: a2=2.0904e+00 a3=5.7934e-08 a4=3.0166e+00 a5=1.5077e-07 a6=1.5055e+00 a7=1.9605e-08 a8=3.5279e-01 a9=1.2930e-07 a10=-8.3340e-02 a11=-2.0357e-07 a12=-1.3505e-01 a13=-4.4255e-07 a14=-7.4329e-02 a15=-1.0980e-07 a16=-2.0065e-02 a17=4.3689e-07 a18=3.6929e-03 a19=6.1990e-07 a20=7.4299e-03 a21=-8.8872e-08 a22=4.3244e-03 a23=-5.2914e-07 a24=1.2263e-03 a25=-1.2903e-06 a26=-2.0025e-04 a27=2.5513e-07 a28=-4.4506e-04 a29=-2.9532e-07 a30=-2.6515e-04 a31=1.7499e-07 a32=-7.6064e-05 a33=-5.4932e-07
+     the retained spectrum's tail is 3.565e-07 of its largest mode
+     psi_bnd = 6.167829e-02 Wb/rad at the limiter ( 0.304366, 0 ), the outer label, as prescribed
+MEQ: warning: the bordered Newton converged LINEARLY at the end: 5 full steps
+     from residual 7 to 12 at 1.731e-02 a step, none faster than order 1.5, where a
+     quadratic tail from the same first step takes 3. Whole steps converging
+     linearly mean the Jacobian is not the residual's derivative there, or the
+     residual is not differentiable in the state; the answer stands, but the
+     run is a defect report.
+     axial cutoff abs( z ) = 1.5: peak abs( F )/R 1.620618e+00 at ( 0.2224, -0.0247 ), 1.697498e-01 on the cutoff at ( 0.1250, -1.4999 ), 1.047e-01 of the peak, 260 samples
+     the plasma support holds 5151 of 32950 potential nodes
+     the throat's source: mu0 a abs( j_phi )/B 2.305e-01 at ( 0.0750, -1.5000 ) on 52 faces (B 4.9723e+00, a 1.2601e+01, abs( F )/R 9.0944e-02); B against the ends' normal: largest 47.8363 deg, mean 2.4306 deg, and where the plasma crosses 0.0265 and 0.0131 deg
+MEQ: warning: the plasma current on the box's throat is 2.305e-01 of the field's own
+     scale, mu0 a abs( j_phi )/B, above ThroatWarningRatio 1.000e-01. The box's edges
+     end on the throat with no corner term, which assumes curl B ~ 0 there
+     (EDGE-NEWTON-PLAN.md section 1.9): move [source] AxialEdge out, or read
+     the answer near the throat with that in mind.
+     source outside Gamma: fraction 0.000e+00 of int abs( F )/R, 0.000000e+00 outside and 1.079316e-01 inside (0 exterior cells, 0 on Gamma)
+     band edges psi_N = 0.03 and 0.97, against each peak on the solved midplane: n_electron 1.004e-01, 1.037e-01; n_deuterium 1.004e-01, 1.037e-01; abs( F )/R 8.682e-01, 2.378e-01
+MEQ: warning: at the band edges psi_N = 0.03 and 0.97 the profiles stand at up to
+     8.682e-01 of their peaks, above BandEdgeWarningRatio 8.000e-03: the extension
+     from the band to the labels carries that much of the plasma, and it
+     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further
+     towards the band's edges, or move [output] MirrorBandEdge in.
+MEQ: warning: route A's midplane density of species "electron" goes NEGATIVE beyond the
+     inner band edge psi_N = 0.03, reaching -4.149716e+18 m^-3 between it and the label, from
+     the edge's value 2.705306e+18 m^-3 and slope 2.463058e+21 per unit psi_N:
+     w/v = 27.31 across the gap, against p + 1 = 5, the limit
+     at C^1 (p = 4, the edge order plus one).
+     Reported, not refused: the answer stands with that density beyond the band.
+     Let the content fall less steeply into the band edge, or raise [source]
+     BandEdgeOrder.
+MEQ: warning: route A's midplane density of species "deuterium" goes NEGATIVE beyond the
+     inner band edge psi_N = 0.03, reaching -4.149716e+18 m^-3 between it and the label, from
+     the edge's value 2.705306e+18 m^-3 and slope 2.463058e+21 per unit psi_N:
+     w/v = 27.31 across the gap, against p + 1 = 5, the limit
+     at C^1 (p = 4, the edge order plus one).
+     Reported, not refused: the answer stands with that density beyond the band.
+     Let the content fall less steeply into the band edge, or raise [source]
+     BandEdgeOrder.
+
+   it            ||r||    ||r||/||r_0||    order
+    0     9.141092e-03     1.000000e+00        -
+    1     4.084680e-03     4.468482e-01        -
+    2     3.528570e-03     3.860118e-01    0.182
+    3     2.224269e-03     2.433265e-01    3.153
+    4     1.421994e-03     1.555607e-01    0.969
+    5     1.191867e-03     1.303856e-01    0.395
+    6     7.645590e-04     8.363980e-02    2.515
+    7     3.100304e-05     3.391613e-03    7.219
+    8     4.687592e-07     5.128044e-05    1.308
+    9     7.764712e-09     8.494295e-07    0.978
+   10     1.233574e-10     1.349482e-08    1.010
+   11     2.479312e-12     2.712271e-10    0.943
+   12     4.825078e-14     5.278448e-12    1.008
+   13     9.630227e-16     1.053510e-13        -
+
+     regions: 2585 vacuum, 314 plasma, 15 coil, 273 plasma_boundary, 108 conductor_boundary, 0 mixed; 0 faults
+replay: stage 2 REACHED 0.5 in 13 steps
+replay stage 2: N_D inner edge v 2.705306e+18 w 7.389173e+19 w/v +27.3136
+replay stage 2: N_D outer edge v 2.816983e+18 w 6.541846e+18 w/v +2.3223
+replay stage 2: prefactor deuterium knots 99 psi [0.0000, 1.0000] max 2.708546e+19 min (dense) -4.149716e+18 at Psi 0.97703
+replay stage 2: density_sign_changes [{'species': 'electron', 'side': 'inner', 'minimum': -4.1497164814140375e+18, 'value': 2.705305995331304e+18, 'slope': 2.463057766536839e+21, 'slope_across': 7.389173299614558e+19, 'power': 4}, {'species': 'deuterium', 'side': 'inner', 'minimum': -4.1497164814140375e+18, 'value': 2.705305995331304e+18, 'slope': 2.463057766536839e+21, 'slope_across': 7.389173299614558e+19, 'power': 4}]
+replay: stage 3 lambda 0.5 -> 1.0 (113 s)
+MEQ: 20 subtracted conductors, total current +1.481946e+07 A
+MEQ: the HDG stabilisation is tau = 3/max( R, 0.1 m )
+MEQ: tau follows the reaction, max( tau_b, 10 |K|/( ( k + 1 )|dK| ) (1/R) dF/dpsi ), the host's default
+MEQ: the plasma support is the BOX 0 < Psi <= 1, abs( z ) <= 1.5, live within Newton
+MEQ: batched modes asked for: assembly no, local factorisation no, trace assembly yes
+MEQ:   and what MFEM would ALLOW: face assembly NO, local factorisation yes, local solve NO, trace assembly yes
+MEQ: converged in 18 Newton iterations on 3295 elements, degree 3
+     psi_inner = 4.777443e-03 Wb/rad, constraint psi_inner - psi_h( 0.086762, 0 ) = 0.000e+00
+     Gamma at rho = 3, 32 Gegenbauer modes: a2=2.0898e+00 a3=3.6740e-07 a4=3.0166e+00 a5=3.4384e-07 a6=1.5055e+00 a7=-2.9880e-08 a8=3.5278e-01 a9=6.2617e-09 a10=-8.3340e-02 a11=-2.9436e-07 a12=-1.3505e-01 a13=-6.5646e-07 a14=-7.4329e-02 a15=-4.4109e-08 a16=-2.0065e-02 a17=5.6474e-07 a18=3.6927e-03 a19=7.4174e-07 a20=7.4301e-03 a21=-6.4278e-08 a22=4.3240e-03 a23=-1.1638e-07 a24=1.2263e-03 a25=-1.7493e-06 a26=-2.0031e-04 a27=8.8240e-07 a28=-4.4489e-04 a29=-7.9688e-07 a30=-2.6515e-04 a31=4.6249e-07 a32=-7.6206e-05 a33=-9.3214e-07
+     the retained spectrum's tail is 3.573e-07 of its largest mode
+     psi_bnd = 5.953183e-02 Wb/rad at the limiter ( 0.304366, 0 ), the outer label, as prescribed
+MEQ: warning: the bordered Newton converged LINEARLY at the end: 12 full steps
+     from residual 5 to 17 at 2.382e-01 a step, none faster than order 1.5, where a
+     quadratic tail from the same first step takes 4. Whole steps converging
+     linearly mean the Jacobian is not the residual's derivative there, or the
+     residual is not differentiable in the state; the answer stands, but the
+     run is a defect report.
+     axial cutoff abs( z ) = 1.5: peak abs( F )/R 3.677077e+00 at ( 0.2166, 0.0331 ), 2.494314e-01 on the cutoff at ( 0.1250, -1.4999 ), 6.783e-02 of the peak, 260 samples
+     the plasma support holds 5133 of 32950 potential nodes
+     the throat's source: mu0 a abs( j_phi )/B 3.830e-01 at ( 0.0750, -1.5000 ) on 52 faces (B 4.9705e+00, a 1.3830e+01, abs( F )/R 1.3767e-01); B against the ends' normal: largest 47.7827 deg, mean 2.4260 deg, and where the plasma crosses 0.0368 and 0.0163 deg
+MEQ: warning: the plasma current on the box's throat is 3.830e-01 of the field's own
+     scale, mu0 a abs( j_phi )/B, above ThroatWarningRatio 1.000e-01. The box's edges
+     end on the throat with no corner term, which assumes curl B ~ 0 there
+     (EDGE-NEWTON-PLAN.md section 1.9): move [source] AxialEdge out, or read
+     the answer near the throat with that in mind.
+     source outside Gamma: fraction 0.000e+00 of int abs( F )/R, 0.000000e+00 outside and 2.084457e-01 inside (0 exterior cells, 0 on Gamma)
+     band edges psi_N = 0.03 and 0.97, against each peak on the solved midplane: n_electron 1.295e-01, 1.583e-01; n_deuterium 1.295e-01, 1.583e-01; abs( F )/R 1.000e+00, 2.649e-01
+MEQ: warning: at the band edges psi_N = 0.03 and 0.97 the profiles stand at up to
+     1.000e+00 of their peaks, above BandEdgeWarningRatio 8.000e-03: the extension
+     from the band to the labels carries that much of the plasma, and it
+     is an invention (PYTHON-PLAN.md PY-6). Let the profiles fall further
+     towards the band's edges, or move [output] MirrorBandEdge in.
+MEQ: warning: route A's midplane density of species "electron" goes NEGATIVE beyond the
+     inner band edge psi_N = 0.03, reaching -1.067473e+19 m^-3 between it and the label, from
+     the edge's value 3.936461e+18 m^-3 and slope 5.490729e+21 per unit psi_N:
+     w/v = 41.85 across the gap, against p + 1 = 5, the limit
+     at C^1 (p = 4, the edge order plus one).
+     Reported, not refused: the answer stands with that density beyond the band.
+     Let the content fall less steeply into the band edge, or raise [source]
+     BandEdgeOrder.
+MEQ: warning: route A's midplane density of species "deuterium" goes NEGATIVE beyond the
+     inner band edge psi_N = 0.03, reaching -1.067473e+19 m^-3 between it and the label, from
+     the edge's value 3.936461e+18 m^-3 and slope 5.490729e+21 per unit psi_N:
+     w/v = 41.85 across the gap, against p + 1 = 5, the limit
+     at C^1 (p = 4, the edge order plus one).
+     Reported, not refused: the answer stands with that density beyond the band.
+     Let the content fall less steeply into the band edge, or raise [source]
+     BandEdgeOrder.
+
+   it            ||r||    ||r||/||r_0||    order
+    0     1.018386e-02     1.000000e+00        -
+    1     2.203717e-03     2.163932e-01        -
+    2     1.528120e-04     1.500531e-02    1.743
+    3     1.624992e-05     1.595654e-03    0.840
+    4     5.592685e-06     5.491716e-04    0.476
+    5     9.932649e-07     9.753327e-05    1.620
+    6     2.564407e-07     2.518110e-05    0.784
+    7     5.971373e-08     5.863567e-06    1.076
+    8     1.420126e-08     1.394487e-06    0.986
+    9     3.359918e-09     3.299259e-07    1.004
+   10     7.959018e-10     7.815328e-08    0.999
+   11     1.884796e-10     1.850769e-08    1.000
+   12     4.463737e-11     4.383150e-09    1.000
+   13     1.057183e-11     1.038097e-09    1.000
+   14     2.504000e-12     2.458794e-10    1.000
+   15     5.926736e-13     5.819736e-11    1.000
+   16     1.401907e-13     1.376597e-11    1.000
+   17     3.310871e-14     3.251097e-12    1.001
+   18     7.733035e-15     7.593425e-13        -
+
+     regions: 2588 vacuum, 312 plasma, 15 coil, 272 plasma_boundary, 108 conductor_boundary, 0 mixed; 0 faults
+replay: stage 3 REACHED 1.0 in 18 steps
+replay stage 3: N_D inner edge v 3.936461e+18 w 1.647219e+20 w/v +41.8452
+replay stage 3: N_D outer edge v 4.871513e+18 w 1.443898e+19 w/v +2.9640
+replay stage 3: prefactor deuterium knots 99 psi [0.0000, 1.0000] max 3.040169e+19 min (dense) -1.067473e+19 at Psi 0.97663
+replay stage 3: density_sign_changes [{'species': 'electron', 'side': 'inner', 'minimum': -1.0674734507658699e+19, 'value': 3.936461040674164e+18, 'slope': 5.490729304887598e+21, 'slope_across': 1.64721879146718e+20, 'power': 4}, {'species': 'deuterium', 'side': 'inner', 'minimum': -1.0674734507658699e+19, 'value': 3.936461040674164e+18, 'slope': 5.490729304887598e+21, 'slope_across': 1.64721879146718e+20, 'power': 4}]
+replay: CONVERGED to lambda = 1; stages [(1.0, 'refused or stopped (meq: resolve() did not converge, or refused the answer it converged to (exit code 2); the reason is on stderr)'), (0.5, 13), (1.0, 18)]; 201 s

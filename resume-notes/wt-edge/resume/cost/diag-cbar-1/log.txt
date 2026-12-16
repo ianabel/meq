@@ -1,0 +1,114 @@
+MEQ: [conductors] Model = "filament": 2 conductors taken OUT of
+     the mesh and evaluated analytically as
+       point filaments at their centres,
+     carrying +1.185556e+07 A in total.  MEQ solves for the
+     REMAINDER psi_p = psi - psi_c; the conductors are not a
+     domain source on this run and the mesh need not resolve
+     them.
+     Each rectangle is DIVIDED: 2 blocks as 20 filaments,
+     by [conductors] FilamentSize and [[coils]] FilamentsR
+     / FilamentsZ.  This is a different conductor model
+     from one filament per block, not a finer one -- see
+     MEASUREMENTS.md M-166.
+MEQ: the box's ends are the mesh's, fitted to the field: 673 of 5948 elements lie beyond them
+MEQ: psi_inner starts at 5.637801e-03, the starting state's flux at the electrode ( 0.1, 0 );
+     psi_bnd starts at 6.610117e-02, the starting state's flux at the outer label ( 0.35, 0 )
+MEQ: 20 subtracted conductors, total current +1.185556e+07 A
+MEQ: the HDG stabilisation is tau = 3/max( R, 0.1 m )
+MEQ: tau follows the reaction, max( tau_b, 10 |K|/( ( k + 1 )|dK| ) ( cbar_K + E_K, the element's mean of (1/R) dF/dpsi over its plasma and the cut rule's edge share ) ), joined C^1 over 0.5 tau_b either side
+MEQ: the plasma support is the BOX 0 < Psi <= 1, abs( z ) <= 1.5, live within Newton
+MEQ: batched modes asked for: assembly no, local factorisation no, trace assembly yes
+MEQ:   and what MFEM would ALLOW: face assembly NO, local factorisation yes, local solve NO, trace assembly yes
+MEQ: converged in 5 Newton iterations on 5948 elements, degree 2
+     psi_inner = 4.373163e-03 Wb/rad, constraint psi_inner - psi_h( 0.1, 0 ) = 0.000e+00
+     Gamma at rho = 3, 32 Gegenbauer modes: a2=1.6712e+00 a3=-1.4168e-06 a4=2.4134e+00 a5=-9.3696e-07 a6=1.2044e+00 a7=-1.5453e-06 a8=2.8222e-01 a9=-5.8109e-07 a10=-6.6670e-02 a11=3.9665e-07 a12=-1.0805e-01 a13=-1.3594e-06 a14=-5.9461e-02 a15=4.2938e-08 a16=-1.6051e-02 a17=4.2540e-07 a18=2.9572e-03 a19=1.4633e-06 a20=5.9428e-03 a21=6.0741e-07 a22=3.4612e-03 a23=1.7241e-07 a24=9.8285e-04 a25=9.6084e-07 a26=-1.5772e-04 a27=7.2905e-07 a28=-3.5853e-04 a29=1.8849e-06 a30=-2.1001e-04 a31=-3.2333e-06 a32=-6.2162e-05 a33=-2.2731e-06
+     the retained spectrum's tail is 3.645e-07 of its largest mode
+     psi_bnd = 5.853906e-02 Wb/rad at the limiter ( 0.35, 0 ), the outer label, as prescribed
+     axial cutoff abs( z ) = 1.5: peak abs( F )/R 9.398032e+00 at ( 0.2630, 0.0008 ), 2.263358e-03 on the cutoff at ( 0.1166, 1.4999 ), 2.408e-04 of the peak, 264 samples
+     the plasma support holds 6610 of 35688 potential nodes
+     the throat's source: mu0 a abs( j_phi )/B 4.168e-03 at ( 0.1166, 1.4999 ) on 66 faces (B 3.9963e+00, a 7.3597e+00, abs( F )/R 2.2634e-03); B against the ends' normal: largest 50.0800 deg, mean 2.2113 deg, and where the plasma crosses 0.0111 and 0.0057 deg
+     source outside Gamma: fraction 0.000e+00 of int abs( F )/R, 0.000000e+00 outside and 1.486254e-01 inside (0 exterior cells, 0 on Gamma)
+     band edges psi_N = 0.08 and 0.92, against each peak on the solved midplane: n_electron 4.370e-02, 3.801e-03; n_deuterium 4.370e-02, 3.801e-03; n_carbon 4.370e-02, 3.799e-03; abs( F )/R 7.463e-03, 3.623e-03
+
+   it            ||r||    ||r||/||r_0||    order
+    0     7.584168e-01     1.000000e+00        -
+    1     7.149220e-03     9.426505e-03        -
+    2     7.883162e-04     1.039423e-03    0.473
+    3     7.788201e-06     1.026902e-05    2.094
+    4     1.846792e-09     2.435062e-09    1.808
+    5     7.570872e-16     9.982469e-16        -
+
+     regions: 4536 vacuum, 827 plasma, 38 coil, 398 plasma_boundary, 149 conductor_boundary, 0 mixed; 0 faults
+
+   it     ||r||    g*axis     g*bnd     g*Ip   g*ext    g*xpt    g*targ      damp  n   A       cos       ||y||        X-point
+    0  6.165e-01  0.00e+00  0.00e+00  0.00e+00  4.4e-01  0.0e+00  0.0e+00  1.00e+00  1  yes   0.00000   5.461e+01  (  0.0000,  0.0000 )
+    1  6.321e-03 -9.83e-18  1.57e-17  0.00e+00  1.4e-16  0.0e+00  0.0e+00  1.00e+00  1  yes   0.01478   5.093e+00  (  0.0000,  0.0000 )
+    2  3.890e-04  0.00e+00 -1.57e-17  0.00e+00  4.9e-20  0.0e+00  0.0e+00  1.00e+00  1  yes   0.38191   1.580e-01  (  0.0000,  0.0000 )
+    3  7.666e-06  1.97e-18 -1.57e-17  0.00e+00  3.9e-18  0.0e+00  0.0e+00  1.00e+00  1  yes   0.52547   3.311e-03  (  0.0000,  0.0000 )
+    4  1.078e-09 -1.97e-18  0.00e+00  0.00e+00  6.3e-17  0.0e+00  0.0e+00  1.00e+00  1  yes   0.25782   7.504e-07  (  0.0000,  0.0000 )
+    5  2.020e-16  0.00e+00  0.00e+00  0.00e+00  1.6e-17  0.0e+00  0.0e+00  0.00e+00  0   NO   0.01153   0.000e+00  (  0.0000,  0.0000 )
+
+MEQ: wall 45.076 s = setup 0.071 + solve 44.443 + output 0.562
+MEQ: wrote
+  the equilibrium and its restart:  ./midplane-th10-s40.nc
+    psi* and B on the (R, Z) grid, 12349/16641 nodes inside, with the
+    mesh and every coefficient of psi_h, q and psi*. meq-convert
+    makes the GLVis and ParaView files from it.
+MEQ: where the run went -- wall 45.076 s, cpu 335.800 s, 7.45 cores on average
+MEQ:                              wall s   share   cores      calls
+MEQ:   setup                       0.071    0.2%    4.23          1
+MEQ:   solve                      44.443   98.6%    7.48          1
+MEQ:   output                      0.562    1.2%    5.30          1
+MEQ:     of which postProcess      0.315    0.7%    7.76          1
+MEQ: the solve phase by leg, over 1 solve
+MEQ:   residual                   12.129   26.9%    7.60         13
+MEQ:   gradient                   12.381   27.5%    7.56          5
+MEQ:     of which ComputeH         0.410    0.9%       -          5
+MEQ:   trace factorisation         0.234    0.5%    6.28          5
+MEQ:   trace backsolve             0.258    0.6%    7.18        335
+MEQ:   NPC reduce+recover          0.588    1.3%    7.42          5
+MEQ:     of which reduce           0.252    0.6%       -          5
+MEQ:     of which recover          0.276    0.6%       -          5
+MEQ:     of which staging          0.057    0.1%       -          5
+MEQ:   plasma fill                 0.000    0.0%    0.69         13
+MEQ:   constraint location         0.001    0.0%   56.75        237
+MEQ:     of which axis             0.000    0.0%    1.01          7
+MEQ:       cold full sweep         0.000    0.0%       -          0
+MEQ:     of which X-point          0.000    0.0%    1.04          6
+MEQ:     of which limiter          0.000    0.0%       -          0
+MEQ:     of which I_p              0.000    0.0%       -          0
+MEQ:   border assembly            17.760   39.4%    7.57         22
+MEQ:     of which transmission     0.015    0.0%    6.73          1
+MEQ:   border dense solve          0.011    0.0%   10.63          5
+MEQ:   re-assembly                 0.016    0.0%    7.59          1
+MEQ:   other (remainder)           0.749    1.7%    2.75          0
+MEQ:   outside solve()             0.315    0.7%    6.76          1
+MEQ:     of which makeSolver       0.164    0.4%    7.61          1
+MEQ:       buildForms              0.117    0.3%    7.49          1
+MEQ:       tau's face cache        0.023    0.1%    6.12          1
+MEQ:       conductor cache         0.025    0.1%    7.60          1
+MEQ:       cut tables              0.023    0.1%    8.24          1
+MEQ:       EnableHybridization     0.012    0.0%    7.87          1
+MEQ:     of which support move     0.000    0.0%       -          1
+MEQ:     of which axis checks      0.021    0.0%    6.39          1
+MEQ:     of which driver prepare    0.000    0.0%       -          1
+MEQ:     of which sweep overhead    0.000    0.0%       -          0
+MEQ:   flux mass prefactored (PotNL) yes, condensation cache NO
+MEQ:   constraint block batched NO, reconstruction batched NO
+MEQ:   face weights on device NO, flux mass weights on device yes
+MEQ:   trace refinement 0 steps over 5 solve phases, at most 0 in one, cap 0; 0 pivots perturbed over 5 factorisations
+MEQ:   trace factors 2296548 nonzeros, 215 MFLOP to factorise; reproducible off; on 8 MKL threads (the OpenMP budget)
+MEQ:   element colours 4, the passes NPCReduce runs
+MEQ:   face quadrature table 1.72 MB: 53532 face points, 6 element and 1 trace shape tables
+MEQ:   batched nonlinear residual NO, gradient NO, explicit source rule yes, device integrand NO
+MEQ:   batched local solve (NPCReduce/NPCRecover) NO, whole NPC traversal NO
+MEQ:   axis and X-point field evaluations on device: 0 taken, 0 declined
+MEQ:   other iterate readers on device: 0 taken, 0 declined
+MEQ:   bordered row dots on device NO
+MEQ:   host reads of device-written state: 67804 reads, 0 transfers, 0 MB
+MEQ:     per Newton step: 13560.8 reads, 0.0 transfers
+MEQ:   device reads of host-written state: 0 reads, 0 uploads, 0 MB
+MEQ:   by residency phase (DEVICE-PLAN.md 3.3):
+MEQ:     A setup         0 down (0.0/step) 0 MB,      0 up 0 MB, of 11 + 0 funnels
+MEQ:     C solve         0 down (0.0/step) 0 MB,      0 up 0 MB, of 67789 + 0 funnels   <- the one to drive to zero
+MEQ:     D download      0 down (0.0/step) 0 MB,      0 up 0 MB, of 4 + 0 funnels

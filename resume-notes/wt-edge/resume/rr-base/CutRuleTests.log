@@ -1,0 +1,112 @@
+Running 44 test cases...
+  single cut               d area/d r^2 7.853981633909e-01, the arc over 2r 7.853981633974e-01, apart 8.33e-12
+  single cut               the motion against the rule's differences 8.327e-09, the ladder's spread 1.325e-07
+  single cut, off-centre   d area/d r^2 1.666497312773e+00, the arc over 2r 1.666497312775e+00, apart 7.16e-13
+  single cut, off-centre   the motion against the rule's differences 2.296e-09, the ladder's spread 3.657e-08
+  through a vertex         d area/d r^2 7.853981633994e-01, the arc over 2r 7.853981633974e-01, apart 2.52e-12
+  through a vertex         the construction changes its points within the ladder: not measured
+  tangent to an edge       d area/d r^2 3.141591697425e+00, the arc over 2r 3.141592653590e+00, apart 3.04e-07
+  tangent to an edge       the construction changes its points within the ladder: not measured
+  closed curve             d area/d r^2 3.141592653603e+00, the arc over 2r 3.141592653590e+00, apart 4.21e-12
+  closed curve             the construction changes its points within the ladder: not measured
+  pocket                   d area/d r^2 2.581989614657e-03, the arc over 2r 2.581989614597e-03, apart 2.31e-11
+  pocket                   the construction changes its points within the ladder: not measured
+  wide arc, from below     d area/d r^2 3.556227320929e-01, the arc over 2r 3.556227320929e-01, apart 1.60e-13
+  wide arc, from below     the motion against the rule's differences 1.042e-09, the ladder's spread 1.622e-08
+  wide arc, from the right d area/d r^2 3.607601930955e-01, the arc over 2r 3.607601930955e-01, apart 4.65e-14
+  wide arc, from the right the motion against the rule's differences 2.633e-10, the ladder's spread 4.236e-09
+  wide arc, from above     d area/d r^2 3.359755347309e-01, the arc over 2r 3.359755347313e-01, apart 1.01e-12
+  wide arc, from above     the motion against the rule's differences 2.306e-10, the ladder's spread 3.982e-09
+  tight arc                d area/d r^2 1.570796326787e+00, the arc over 2r 1.570796326795e+00, apart 4.95e-12
+  tight arc                the motion against the rule's differences 9.312e-07, the ladder's spread 1.484e-05
+  cubic                    the motion against the rule's differences 7.526e-09, the ladder's spread 1.199e-07
+  single cut               d area/d r^2 7.853997094554e-01, the arc over 2r 7.853981633974e-01, apart 1.97e-06
+  single cut               the construction changes its points within the ladder: not measured
+  single cut, off-centre   d area/d r^2 1.666507097342e+00, the arc over 2r 1.666497312775e+00, apart 5.87e-06
+  single cut, off-centre   the motion against the rule's differences 5.213e-05, the ladder's spread 7.881e-04
+  through a vertex         d area/d r^2 7.854161564240e-01, the arc over 2r 7.853981633974e-01, apart 2.29e-05
+  through a vertex         the construction changes its points within the ladder: not measured
+  tangent to an edge       d area/d r^2 3.118240089172e+00, the arc over 2r 3.141592653590e+00, apart 7.43e-03
+  tangent to an edge       the construction changes its points within the ladder: not measured
+  closed curve             d area/d r^2 3.141595733322e+00, the arc over 2r 3.141592653590e+00, apart 9.80e-07
+  closed curve             the construction changes its points within the ladder: not measured
+  pocket                   d area/d r^2 8.917680809952e-02, the arc over 2r 8.917709814679e-02, apart 3.25e-06
+  pocket                   the construction changes its points within the ladder: not measured
+  wide arc, from below     d area/d r^2 3.556224244446e-01, the arc over 2r 3.556227320929e-01, apart 8.65e-07
+  wide arc, from below     the motion against the rule's differences 2.337e-04, the ladder's spread 6.212e-04
+  wide arc, from the right d area/d r^2 3.607601050234e-01, the arc over 2r 3.607601930955e-01, apart 2.44e-07
+  wide arc, from the right the motion against the rule's differences 3.675e-05, the ladder's spread 4.991e-04
+  wide arc, from above     d area/d r^2 3.359754818117e-01, the arc over 2r 3.359755347313e-01, apart 1.58e-07
+  wide arc, from above     the motion against the rule's differences 3.468e-04, the ladder's spread 1.500e-03
+  tight arc                d area/d r^2 1.570797983938e+00, the arc over 2r 1.570796326795e+00, apart 1.05e-06
+  tight arc                the construction changes its points within the ladder: not measured
+  cubic                    the construction changes its points within the ladder: not measured
+  configuration            class       area err     arc err  evals subdiv  depth capped  volume   surf       us
+  one-signed inside        inside     5.551e-17   0.000e+00      0      0      0      0      64      0      0.5
+  one-signed outside       outside    0.000e+00   0.000e+00      0      0      0      0      64      0      0.4
+  single cut               cut        4.097e-14   6.717e-14   4186     25      6      0    7488    328    414.7
+  single cut, off-centre   cut        2.620e-14   7.128e-14   8300     47      6      0   14144    632    817.6
+  through a vertex         cut        1.593e-14   1.854e-14   3288     18      5      0    5504    248    267.2
+  tangent to an edge       cut        1.946e-14   4.781e-07  26421    364     24     14   93632   2960   2309.5
+  closed curve             cut        8.951e-16   2.309e-14  12953     84      9      0   23488    912    911.8
+  pocket                   cut        1.382e-18   3.588e-14    157      1      1      0     448     24     20.9
+  configuration            class       area err     arc err  evals subdiv  depth capped  volume   surf       us
+  one-signed inside        inside     2.256e-10   0.000e+00      0      0      0      0      64      0      0.6
+  one-signed outside       outside    0.000e+00   0.000e+00      0      0      0      0      64      0      0.4
+  single cut               cut        2.949e-08   1.917e-07    222      1      1      0     448     24     23.3
+  single cut, off-centre   cut        7.979e-08   1.208e-07    520      4      2      0    1408     72     67.1
+  through a vertex         cut        2.530e-06   1.411e-05    201      2      2      0     704     32     29.1
+  tangent to an edge       cut        4.015e-08   1.168e-02   4998     86      9     10   23232    832   1132.4
+  closed curve             cut        5.657e-09   1.315e-07   1075     20      6      0    4928    128    178.4
+  pocket                   cut        3.966e-10   1.872e-07    155      1      1      0     448     24     20.2
+  closed curve beside a cut: area 0.073364090997 against 0.073364095341, 100 subdivisions
+  closed curve beside a cut: area 0.073363798886 against 0.073364095341, 15 subdivisions
+  depth cap  8: 71 subdivisions, 214 leaves, 6 capped
+  depth cap 16: 119 subdivisions, 358 leaves, 6 capped
+  depth cap 24: 167 subdivisions, 502 leaves, 6 capped
+  depth cap  3: 9 subdivisions, 28 leaves, 4 capped
+  depth cap  6: 19 subdivisions, 58 leaves, 2 capped
+  depth cap  9: 25 subdivisions, 76 leaves, 2 capped
+  the point tangency caps 6 children against the bound 864
+  the point tangency caps 2 children against the bound 324
+  m = 2, R5 off, n =  8: area 5.727e-05, arc 2.414e-06 (relative), 34 cut
+  m = 2, R5 off, n = 16: area 4.320e-06, arc 1.766e-07 (relative), 62 cut
+  m = 2, R5 off, n = 32: area 2.124e-07, arc 1.289e-08 (relative), 130 cut
+  m = 2, halving 0: area order 3.73, arc order 3.77
+  m = 2, halving 1: area order 4.35, arc order 3.78
+  m = 4, R5 off, n =  8: area 9.048e-07, arc 4.182e-07 (relative), 34 cut
+  m = 4, R5 off, n = 16: area 2.061e-08, arc 1.002e-08 (relative), 62 cut
+  m = 4, R5 off, n = 32: area 1.823e-10, arc 9.072e-11 (relative), 130 cut
+  m = 4, halving 0: area order 5.46, arc order 5.38
+  m = 4, halving 1: area order 6.82, arc order 6.79
+  m = 6, R5 off, n =  8: area 3.080e-08, arc 1.529e-08 (relative), 34 cut
+  m = 6, R5 off, n = 16: area 2.370e-10, arc 1.184e-10 (relative), 62 cut
+  m = 6, R5 off, n = 32: area 3.638e-13, arc 1.807e-13 (relative), 130 cut
+  m = 6, halving 0: area order 7.02, arc order 7.01
+  shipped, n =  8: area 1.767e-15, arc 7.068e-16 (relative); 34 cut, 1016.5 points, 3.06 subdivisions, 50.4 us per cut element
+  shipped, n = 16: area 5.890e-16, arc 5.890e-16 (relative); 62 cut, 612.1 points, 1.63 subdivisions, 30.4 us per cut element
+  shipped, n = 32: area 3.927e-16, arc 4.712e-16 (relative); 130 cut, 314.6 points, 0.62 subdivisions, 15.8 us per cut element
+  shipped, n = 64: area 0.000e+00, arc 1.531e-15 (relative); 260 cut, 188.3 points, 0.19 subdivisions, 10.6 us per cut element
+  shipped, n =  8: area 3.181e-08, arc 1.336e-08 (relative); 34 cut, 128.0 points, 0.00 subdivisions, 6.4 us per cut element
+  shipped, n = 16: area 2.410e-09, arc 2.996e-08 (relative); 62 cut, 128.0 points, 0.00 subdivisions, 9.6 us per cut element
+  shipped, n = 32: area 4.691e-10, arc 2.615e-08 (relative); 130 cut, 128.0 points, 0.00 subdivisions, 7.6 us per cut element
+  shipped, n = 64: area 1.001e-10, arc 2.013e-08 (relative); 260 cut, 128.0 points, 0.00 subdivisions, 7.0 us per cut element
+  slide, 2^4 positions: largest step 6.423e-02
+  slide, 2^5 positions: largest step 3.235e-02
+  slide, 2^6 positions: largest step 1.619e-02
+  slide, 2^7 positions: largest step 8.097e-03
+  slide, 2^8 positions: largest step 4.049e-03
+  slide, 2^9 positions: largest step 2.025e-03
+  slide, 2^10 positions: largest step 1.012e-03
+  slide: worst area error over every position 4.974e-14
+  slide, 2^4 positions: largest step 6.423e-02
+  slide, 2^5 positions: largest step 3.235e-02
+  slide, 2^6 positions: largest step 1.619e-02
+  slide, 2^7 positions: largest step 8.097e-03
+  slide, 2^8 positions: largest step 4.049e-03
+  slide, 2^9 positions: largest step 2.025e-03
+  slide, 2^10 positions: largest step 1.012e-03
+  slide: worst area error over every position 1.012e-06
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 3 s

@@ -1,0 +1,18 @@
+Running 2 test cases...
+  the fixed rule: psi_ax 1.394606e-01, psi_bnd 0.000000e+00, 9 Newton iterations
+  the fixed rule: 4608 face points, 950 following; the point at R = 1.1500, z = -0.2165 on the knot psi_N = 0.8 (0.000e+00 off it in psi), candidate 1
+  the fixed rule: the residual's jump at the knot 4.337e-18, against 5.204e-17 (second differences 1.214e-17 and 1.214e-17, rounding 3.480e-18; |R| 1.632e-04)
+  the fixed rule: c's slope either side of the knot 1.475203e+03 and 3.265101e+02
+  the fixed rule: h = 1.743e-03, central difference 8.902401e+02, miss 1.062e+01
+  the fixed rule: h = 4.358e-04, central difference 8.981786e+02, miss 2.678e+00
+  the fixed rule: h = 1.090e-04, central difference 9.001854e+02, miss 6.709e-01
+  the cut rule: psi_ax 1.395754e-01, psi_bnd 0.000000e+00, 5 Newton iterations
+  the cut rule: 4608 face points, 1872 following; the point at R = 1.1500, z = -0.2165 on the knot psi_N = 0.8 (1.388e-17 off it in psi), candidate 1
+  the cut rule: the residual's jump at the knot 5.204e-18, against 2.417e-17 (second differences 6.722e-18 and 4.770e-18, rounding 1.188e-18; |R| 5.574e-05)
+  the cut rule: c's slope either side of the knot 1.471565e+03 and 3.257050e+02
+  the cut rule: h = 1.745e-03, central difference 8.880449e+02, miss 1.059e+01
+  the cut rule: h = 4.362e-04, central difference 8.959638e+02, miss 2.671e+00
+  the cut rule: h = 1.090e-04, central difference 8.979657e+02, miss 6.693e-01
+
+[1;32;49m*** No errors detected
+[0;39;49mexit 0 after 18 s
