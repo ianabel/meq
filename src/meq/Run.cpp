@@ -12252,7 +12252,7 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			auto installed = std::make_shared<meq::Run::InverseBandResult>( *fileBand );
 			meq::BandWarmStartOptions rays = installed->rays;
 			installed->problem = std::make_shared<meq::InverseBandProblem const>(
-				bandProblem( installed->bandEdge, installed->ends.smooth, installed->ends, rays ) );
+				bandProblem( installed->bandEdge, installed->ends, rays ) );
 			solvedBand = installed;
 			lastBand = solvedBand;
 		}
