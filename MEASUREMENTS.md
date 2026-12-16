@@ -32143,3 +32143,110 @@ What this does not cover:
   `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
   more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
   at about 1520 s) and was not finished.
+
+### M-695
+
+**THE DELIVERED FLOORS OF ROUTE A's FIRST GF1 SOLVE ARE THE ROWS' WEIGHT: THE
+VOLUME MOMENTS' W_t READ THE HDG FIELD AND THE DELIVERED V'<n_s> AND L READ
+THE BAND. AWAY FROM THE LABELS THE GAP IS THE FIELD'S DISCRETISATION ERROR,
+FALLING WITH ITS h AND ITS k; AT THE INNER LABEL IT IS THE VOLUME MOMENTS' W
+ON THE FIRST TWO KNOT INTERVALS. THE REQUEST'S JUMPS AT ITS 8-CELL FACES ADD A
+PROJECTION FLOOR NEAR 1.5e-4. NEITHER THE FIT'S SPACE, THE MOMENTS' ORDER NOR
+THE LINES' QUADRATURE MOVES ANY FLOOR.** Branch
+`fix/delivered-convergence-floors` on 8a10fe9, double, OMP 8, each run
+`tools/manta-proxy/proxy.py`'s first Solve (`PROXY_WARM=0`) as M-693's, at
+`k = 3` and `PlasmaSize` 0.05 unless a row says otherwise. The build repeats
+itself to the bit (16 cells twice). **M-693's table does not reproduce at
+8a10fe9**: its 16-cell run differs from this one by 2.9e-4 of the delivered
+content, and its 32-cell growth to 1.0e-3 away from the label reads 4.21e-4
+here.
+
+**The split.** The probe `MEQ_PROBE_WFIT` writes the rows' fits `W_fit` and
+`V_fit` on every served line. A line's delivered content is `D = n_hat
+W_line`, `W_line` the band's line integral of `e^{A}`, and the rows hold `n_hat
+W_fit` against the request in the Galerkin sense, so on every line
+
+    D - Ntilde = ( n_hat W_fit - Ntilde ) + n_hat ( W_line - W_fit ),
+
+the rows' projection and the weight; for L the weight is `I = Sum_t m_t N_t
+V_t`. The tied deuterium rows solved in 1-D on `W_fit` (a cubic on each knot
+interval through the lines, to 3e-15) give MEQ's `n_hat` to 1e-14 in the
+values and 8e-13 in the slopes. Misses relative to the request's largest:
+
+| cells | `N_D`, x >= 0.1: total / projection / weight | L, x >= 0.1: total / projection / weight | `N_D` at x = 0 |
+|---|---|---|---|
+| 8 | 2.68e-3 / 4.53e-3 / 1.85e-3 | 6.6e-4 / 6.2e-4 / 4.6e-4 | +6.67e-2 |
+| 16 | 4.11e-4 / 6.8e-4 / 3.2e-4 | 3.4e-4 / 2.6e-4 / 3.5e-4 | +2.79e-2 |
+| 24 | 4.42e-4 / 3.1e-4 / 4.4e-4 | 5.2e-4 / 1.7e-4 / 5.2e-4 | +3.9e-4 |
+| 32 | 4.21e-4 / 1.3e-4 / 4.2e-4 | 4.7e-4 / 1.6e-4 / 4.7e-4 | -8.29e-3 |
+
+**One change each from the 32-cell run:**
+
+| change | `N_D`, x >= 0.1: total / projection / weight | `N_D` at x = 0 | L, x >= 0.1 | delivered moved |
+|---|---|---|---|---|
+| none | 4.21e-4 / 1.3e-4 / 4.2e-4 | -8.29e-3 | 4.72e-4 | |
+| the fit's parts a knot interval 2 (`MEQ_PROBE_FIT_REFINEMENT`) | 4.18e-4 / 1.5e-4 / 4.7e-4 | -7.73e-3 | 4.68e-4 | |
+| `ContentMomentOrder` 8 for 6 | unchanged to three digits | unchanged | unchanged | 4.6e-8 |
+| 129 nodes a line for 65 | unchanged to three digits | unchanged | 4.71e-4 | 1.7e-5 |
+| the smooth request (`REQUEST=smooth`) | 3.36e-4 / 1.6e-5 / 3.4e-4 | -8.45e-3 | 3.68e-4 (projection 8.8e-6) | |
+| `k = 2` | 3.15e-3 / 1.2e-4 / 3.16e-3 | -1.29e-2 | 3.45e-3 | |
+| `k = 4` | 1.01e-4 / 1.6e-4 / 6.5e-5 | -4.96e-3 | 1.80e-4 | |
+
+The smooth request is the Chebyshev series of degree 15 through the same 32
+node values (to 1.2e-7 of each variable's scale), with no faces; the 8-cell
+cubic's own value jumps at its faces are 1e-4 to 2.6e-4 of scale and its
+slopes jump by up to 0.12 of scale a unit x, which no C^1 Hermite space holds.
+With the fit refined the fit's own error on the band's `W` falls from 1.0e-2
+to 1.4e-3 on the first two knot intervals and from 1.8e-5 to 1e-6 beyond
+x = 0.25, and the delivered misses stay.
+
+**The field's mesh against the cells** (x >= 0.25 away from the label):
+
+| `PlasmaSize` | cells | `N_D` x = 0 | `N_D` away | L x = 0 | L away | `N_D` weight away |
+|---|---|---|---|---|---|---|
+| 0.05 | 16 | +2.79e-2 | 3.15e-4 | +1.74e-3 | 3.35e-4 | 3.18e-4 |
+| 0.035 | 16 | +2.16e-2 | 1.76e-4 | +3.9e-4 | 2.13e-4 | 1.33e-4 |
+| 0.025 | 16 | +2.18e-2 | 2.61e-4 | +4.4e-4 | 3.03e-4 | 8.3e-5 |
+| 0.05 | 32 | -8.29e-3 | 4.21e-4 | -1.90e-3 | 4.72e-4 | 4.21e-4 |
+| 0.035 | 32 | +2.04e-3 | 2.01e-4 | -2.35e-4 | 1.96e-4 | 2.08e-4 |
+
+3288, 5937 and 10618 elements. The weight away from the label falls at
+orders 2.4 and 1.4 on 16 cells, to the 16 knots' own fit error near 1.2e-4,
+and by 2.0 on 32; at the coarse field it grows with the cells and at 0.035 it
+does not. At 16 cells the total away from the label is then the knots'
+projection. **The band is the converged side**: from 0.035 to 0.025 at 16
+cells `W_line` moves 2.0e-5 away from the label and `W_fit` 1.9e-4 (1.7e-3
+and 3.7e-3 on the label's side).
+
+**The inner label, by region** (the 1-D tied rows at 32 cells, `N_D`):
+
+| rows read | x = 0 | 0 < x < 0.1 | x >= 0.1 |
+|---|---|---|---|
+| `W_fit` (MEQ's rows) | -8.29e-3 | 7.25e-3 | 4.21e-4 |
+| `W_line` everywhere | +2.06e-3 | 1.28e-3 | 1.16e-4 |
+| `W_line` on the first two knot intervals only | +2.00e-3 | 1.23e-3 | 4.21e-4 |
+| `W_line` beyond them only | -8.22e-3 | 7.20e-3 | 1.30e-4 |
+
+The label's miss is the volume moments' `W` on the first two intervals, where
+`q` vanishes like `Psi^2` and divides their gap from the band. The field's `h`
+moves it, `k` and the fit's space do not. What remains with the band's
+weight is the tie's projection, which falls with the knots: the same 1-D rows
+on each run's `W_line` give 4.2e-2, 1.3e-2, 4.4e-3 and 2.1e-3 at x = 0 on 8,
+16, 24 and 32 cells, and away from the label, on the smooth request, 3.0e-3,
+2.9e-4, 6.9e-5 and 4.1e-5. That is the rows read off the band at each run's
+state, not a solve.
+
+What this does not cover:
+- which part of the volume moments near the inner label carries the gap (the
+  cut rule at the electrode-limited label and the box's meshed ends are not
+  separated);
+- `PlasmaSize` 0.025 at 32 cells (estimated near 7.6 GB), `k = 4` at other
+  cell counts, the outer label, and untied runs on this build;
+- the rows read from the band as a solve (`TODO`).
+
+**Reproduce.** `MEQ_PROBE_WFIT=<run>/wfit.txt PROXY_WARM=0 PROXY_CELLS=<n>
+python3 tools/manta-proxy/proxy.py <run>` (with `PLASMA_SIZE`,
+`PROXY_MEQ_K`, `MEQ_PROBE_FIT_REFINEMENT`, `PROXY_TABLE_EXTRA` or
+`REQUEST=smooth` for a row's change), then `tools/manta-proxy/split.py
+[--smooth] [--swap] <run>`. Peak 4.0 GB at 16 cells, 5.2 GB at 32, 6.6 GB
+at 32 with `k = 4`.

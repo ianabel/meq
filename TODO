@@ -4237,12 +4237,34 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   steps take deuterium's density negative near the inner label, which the
   step limit above is owed for.
 
-  OPEN (M-693): the delivered contents and L against the request do not
-  converge cleanly under h or MEQ's k. Away from the label they fall from 8
-  to 16 cells and grow at 32 (1e-3 at x 0.34); L at the inner label stays
-  at 1.6e-3 to 1.9e-3 of its scale on every count, tied or not; the band's
-  resolution is not the floor. The field's mesh, W's fit and the request's
-  kinks at the 8-cell faces are to be separated.
+  OPEN, AWAITING THE USER'S DECISION (M-695): the delivered V'<n_s> and L
+  do not converge under the knots at a fixed field, because the rows and
+  the delivery read two weights. The rows' W_t and V_t are fits to volume
+  moments of the HDG field; a line's delivered V'<n_s> and L are the band's
+  line integrals, which is also what MaNTA's slots read. Their gap is the HDG
+  field's discretisation error: about 4e-4 away from the labels at
+  PlasmaSize 0.05 and k = 3 on 32 cells (3.2e-3 at k = 2, 6.5e-5 at k = 4,
+  2.1e-4 at PlasmaSize 0.035), and at the inner label the volume moments'
+  W on the first two knot intervals, -8.3e-3 of N_D on 32 cells. Neither the
+  fit's space, the moments' order nor the lines' quadrature moves either.
+  PROPOSED FIX: the rows read W_t and V_t from the band's lines -- at the
+  rows' Gauss points in Psi, each the line integral of e^{A_t} dl/B (and
+  of e^{A_t} R^2 dl/B) that the delivery takes -- so that rows and
+  delivery read one geometry and the delivered contents converge with the
+  knots; the field's error then enters only through the labels and the
+  band's edges. Read off the band at each run's state, the rows give N_D
+  at x >= 0.1 of 3.0e-3, 2.9e-4, 6.9e-5 and 4.1e-5 on 8 to 32 cells (the
+  smooth request) and 2.1e-3 at the inner label on 32, the tie's own
+  projection. It replaces section 8.5.3's volume moments, so the rows' A, B
+  and C need the band's derivatives in place of the moments' state
+  covectors: the user's decision. The alternative, a PlasmaSize derived
+  from [accuracy] Target, reaches about 7e-5 at 0.02 on 32 cells at the
+  measured order 2 and leaves the inner label's gap.
+  A request that does not refine with the cells adds a projection floor of
+  its own: MaNTA's 8-cell state jumps by 1e-4 to 2.6e-4 of scale at its
+  faces, which no C^1 Hermite space holds (1.3e-4 to 1.6e-4 away from the
+  label on 32 cells; 1.6e-5 on a smooth request). A convergence case under
+  the knots asks for a request made at each cell count.
 
   OPEN, THE TIE'S COST (M-693): at fixed knots the delivered content in the
   first knot interval is the tied space's projection error, about 7e-4 at

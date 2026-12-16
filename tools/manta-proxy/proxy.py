@@ -23,6 +23,10 @@ warm Solves (10 by default; fewer drops the cold-path step); PROXY_BARRIER a
 path prefix that PROXY_BARRIER_PARTIES proxies (2 by default) share, each
 waiting at it for the others before every warm Solve, so that two arms of a
 timing comparison run their warm Solves at the same load.
+PROXY_TABLE_EXTRA "Key=value;..." further integer keys of [MEQEquilibrium]
+(ContentMomentOrder, MirrorNodeCount, ...); REQUEST=smooth asks for
+split.py's smooth stand-in of the initial state in place of its 8-cell
+cubic (MEASUREMENTS.md M-695).
 Each Solve's wall time and Newton steps (PROXY lines, and proxy.json), what
 it delivers (delivered.npz: the slots and the delivered contents, angular
 momentum and temperatures, by Solve, the lines' x and the content moments
@@ -92,6 +96,9 @@ table = {"Config": str(config), "Ions": ["deuterium"], "Electron": "electron", "
          "Contents": {"deuterium": 0}, "IonEnergy": 2, "ElectronEnergy": 3, "AngularMomentum": 1,
          "ContentScale": 4.2540824288100614e+19, "EnergyScale": 6815.791466549448,
          "MomentumScale": 0.0062272628562176245, "MirrorNodeCount": 65}
+for item in filter(None, os.environ.get("PROXY_TABLE_EXTRA", "").split(";")):
+    key, value = item.split("=")
+    table[key.strip()] = int(value)
 if os.environ.get("PROXY_MEQ_K"):
     # PROXY_MEQ_K: MEQ's own degree (the adapter's PolynomialDegree), 3 by default.
     table["PolynomialDegree"] = int(os.environ["PROXY_MEQ_K"])
@@ -129,6 +136,10 @@ variables = numpy.zeros((points.size, v8.shape[2]))
 for c in range(8):
     on = cell == c
     variables[on] = lagrange(x8[c], points[on]) @ v8[c]
+if os.environ.get("REQUEST") == "smooth":
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import split  # noqa: E402
+    variables = numpy.column_stack([split.smooth(points, j) for j in range(v8.shape[2])])
 g, gw = numpy.polynomial.legendre.leggauss(K + 2)
 g, gw = 0.5 * (g + 1.0), 0.5 * gw
 t = (points[:K + 1] - faces[0]) / (faces[1] - faces[0])

@@ -1317,7 +1317,14 @@ intervals (`meq::ContentSystem`). **The fit refines with the knots**, so a
 content asked for is met as they refine, at the labels as inside: `W` is a
 piecewise-smooth function of `Ψ`, its second derivative jumping wherever a
 table's or `ω`'s does, at the knots, and `q` leaves a global polynomial's end
-values unconstrained (→ **[M-635](MEASUREMENTS.md#m-635)**).
+values unconstrained (→ **[M-635](MEASUREMENTS.md#m-635)**). **The moments
+read the HDG field and a line's delivered content reads the band**, so each
+line's V′⟨n_s⟩ and `L` differ from the content asked for by the HDG field's
+error in `W` as well as by the projection's: about 4e-4 away from the labels
+on GF1 at `PlasmaSize` 0.05 and `k = 3`, falling with the field's `h` and
+`k` and not with the knots, and more on the inner label's first two
+intervals, where `q` divides it (→ **[M-695](MEASUREMENTS.md#m-695)**;
+reading `W_t` and `V_t` off the band's lines waits on the user, `TODO`).
 `e^{A_t}` reads the unknowns through `φ`, so **the rows are nonlinear in the
 unknowns**.
 
