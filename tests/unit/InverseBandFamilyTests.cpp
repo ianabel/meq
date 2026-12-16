@@ -1397,7 +1397,10 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
  * each solve's nodes. MEQ_STUDY_ELEMENTS = n solves on elements in psi
  * (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*), n nodes an element, the
  * elements 1, 2, 4, ... equal ones while their nodes, ( n - 1 )E + 1, are
- * within the cap; each line prints its solve's seconds. The band's LU is LAPACK's, threaded, where meq_core has
+ * within the cap; each line prints its solve's seconds. MEQ_STUDY_KINKS
+ * puts an element edge on each knot of the table arms (the problem's
+ * psiKinks), so their elements are at least the knots, and the elements'
+ * count that doubles is the equal ones beside them. The band's LU is LAPACK's, threaded, where meq_core has
  * it (MEQ_TEST_HAVE_LAPACK_LU: InverseBandField.cpp needs MFEM); in CI's
  * MFEM-free half it is the default, serial, and psi 129 alone takes more
  * than fifteen minutes.
@@ -1475,6 +1478,9 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 			auto const smoothSlope = problem.sourcePsiSlope;
 			double const span = outerLabel - innerLabel, scale = arm.c;
 			int const knots = arm.knots;
+			if ( knots > 0 && std::getenv( "MEQ_STUDY_KINKS" ) )
+				for ( int k = 1; k < knots; ++k )
+					problem.psiKinks.push_back( { innerLabel + span*k/knots, std::numeric_limits<double>::infinity() } );
 			// p' and p'' at psi: exact, or off p's Hermite cubic on the knots.
 			auto profile = [ span, scale, knots ]( double psi, double &value, double &slope )
 			{
@@ -1549,7 +1555,8 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
 			                                                         0.0, endsOf( band ), family );
 			std::vector<double> now;
-			std::printf( "%-12s psi %3zu (%zu elements, %.2f s):", arm.name, np, elementNodes > 0 ? elements : 0, solveSeconds );
+			std::printf( "%-12s psi %3zu (%zu elements, %.2f s):", arm.name, solution.psiAxis.size(),
+			             solution.psiAxis.interfaces.size() + 1, solveSeconds );
 			for ( std::size_t l = 0; l < labels.size(); ++l )
 			{
 				double const v = lines.lines[ l ].vPrimePrime;
