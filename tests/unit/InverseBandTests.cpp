@@ -1097,6 +1097,513 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 	                    << ", miss " << missOf( byTails ) );
 }
 
+/*
+ * ELEMENTS IN PSI (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi: the
+ * prototype*): an element axis on the closed form, each case against the
+ * same closed form as the Chebyshev axis's.
+ */
+namespace
+{
+	/// The circle's problem with kinks at @a fractions of the band, each of
+	/// infinite size: element edges whatever the threshold.
+	meq::InverseBandProblem kinkedAt( CircleBand const &band, std::vector<double> const &fractions )
+	{
+		meq::InverseBandProblem problem = band.problem();
+		for ( double t : fractions )
+			problem.psiKinks.push_back( { problem.psiInner + t*( problem.psiOuter - problem.psiInner ),
+			                              std::numeric_limits<double>::infinity() } );
+		return problem;
+	}
+
+	meq::InverseBandOptions elementOptions( std::size_t psiNodes, std::size_t sigmaNodes, std::size_t sigmaDomains = 1 )
+	{
+		meq::InverseBandOptions options;
+		options.psiBasis = meq::BandPsiBasis::Elements;
+		options.psiElements = 1;   // the kinks' edges alone
+		options.psiNodes = psiNodes;
+		options.sigmaNodes = sigmaNodes;
+		options.sigmaDomains = sigmaDomains;
+		return options;
+	}
+
+	meq::InverseBandSolution solveFromRays( meq::InverseBandProblem const &problem, meq::InverseBandOptions const &options )
+	{
+		std::vector<double> radius, z;
+		meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+		                           meq::inverseBandSigmaAxis( options ), rays(), radius, z );
+		return meq::solveInverseBand( problem, options, radius, z );
+	}
+}
+
+/*
+ * THE ELEMENTS' AXIS AND EDGES: each element differentiates every polynomial
+ * of its degree, the interfaces duplicated; a kink is an edge where its size
+ * passes the threshold (the accuracy target by default) and not on a band
+ * edge; the splits grade the two edge elements at the ratio's powers; a
+ * Hermite table's kink is its second derivative's jump over its largest
+ * slope, zero on a table that is one cubic.
+ */
+BOOST_AUTO_TEST_CASE( theElementsAxisAndEdgesFollowTheKinks )
+{
+	meq::BandAxis const axis = meq::chebyshevElementsAxis( { 0.2, 0.5, 1.1 }, 5 );
+	BOOST_TEST_REQUIRE( axis.size() == 10u );
+	BOOST_TEST_REQUIRE( axis.interfaces.size() == 1u );
+	BOOST_TEST( axis.interfaces[ 0 ] == 4u );
+	BOOST_TEST( axis.nodes[ 4 ] == 0.5 );
+	BOOST_TEST( axis.nodes[ 5 ] == 0.5 );
+	double worst = 0.0;
+	for ( std::size_t i = 0; i < axis.size(); ++i )
+	{
+		double d = 0.0;
+		for ( std::size_t k = 0; k < axis.size(); ++k )
+			d += axis.derivative[ i*axis.size() + k ]*std::pow( axis.nodes[ k ], 4 );
+		worst = std::max( worst, std::abs( d - 4.0*std::pow( axis.nodes[ i ], 3 ) ) );
+	}
+	BOOST_TEST( worst <= 1.0e-12 );
+	BOOST_CHECK_THROW( meq::chebyshevElementsAxis( { 0.0, 0.5, 0.4 }, 5 ), std::invalid_argument );
+
+	meq::InverseBandProblem problem;
+	problem.psiInner = 2.0;
+	problem.psiOuter = 1.0;   // descending
+	problem.psiKinks = { { 1.75, 1.0 }, { 1.5, 1.0e-6 }, { 2.0, 1.0 }, { 0.5, 1.0 } };
+	meq::InverseBandOptions options;
+	options.accuracyTarget = 1.0e-4;
+	options.psiElements = 1;
+	std::vector<double> edges = meq::inverseBandPsiEdges( problem, options );
+	BOOST_TEST( edges == ( std::vector<double>{ 2.0, 1.75, 1.0 } ), boost::test_tools::per_element() );
+	options.kinkThreshold = 1.0e-7;
+	edges = meq::inverseBandPsiEdges( problem, options );
+	BOOST_TEST( edges == ( std::vector<double>{ 2.0, 1.75, 1.5, 1.0 } ), boost::test_tools::per_element() );
+	options.kinkThreshold = 0.0;
+	options.psiEdgeSplits = 2;
+	options.psiEdgeRatio = 0.25;
+	edges = meq::inverseBandPsiEdges( problem, options );
+	// The inner element [ 2, 1.75 ] at 1/4 and 1/16, the outer [ 1.75, 1 ] likewise.
+	std::vector<double> const graded{ 2.0, 2.0 - 0.25/16.0, 2.0 - 0.25/4.0, 1.75, 1.0 + 0.75/4.0, 1.0 + 0.75/16.0, 1.0 };
+	BOOST_TEST_REQUIRE( edges.size() == graded.size() );
+	for ( std::size_t e = 0; e < edges.size(); ++e )
+		BOOST_TEST( std::abs( edges[ e ] - graded[ e ] ) <= 1.0e-15 );
+
+	// The equal elements: derived ( 65 - 1 )/( 9 - 1 ) = 8, and off the
+	// default 4, the edge at 1/4 dropped for the kink within 1/16 of it.
+	meq::InverseBandProblem unit;
+	unit.psiInner = 0.0;
+	unit.psiOuter = 1.0;
+	meq::InverseBandOptions equal;
+	edges = meq::inverseBandPsiEdges( unit, equal );
+	BOOST_TEST_REQUIRE( edges.size() == 9u );
+	for ( std::size_t e = 0; e < edges.size(); ++e )
+		BOOST_TEST( std::abs( edges[ e ] - double( e )/8.0 ) <= 1.0e-15 );
+	unit.psiKinks = { { 0.26, 1.0 } };
+	equal.psiElements = 4;
+	edges = meq::inverseBandPsiEdges( unit, equal );
+	BOOST_TEST( edges == ( std::vector<double>{ 0.0, 0.26, 0.5, 0.75, 1.0 } ), boost::test_tools::per_element() );
+
+	// f = x^2, plus c ( x - 1/2 )^2 past 1/2: f'' jumps by 2 c at 1/2.
+	double const c = 0.3;
+	std::vector<double> x{ 0.0, 0.25, 0.5, 0.75, 1.0 }, f, s;
+	for ( double a : x )
+	{
+		f.push_back( a*a + ( a > 0.5 ? c*( a - 0.5 )*( a - 0.5 ) : 0.0 ) );
+		s.push_back( 2.0*a + ( a > 0.5 ? 2.0*c*( a - 0.5 ) : 0.0 ) );
+	}
+	std::vector<meq::BandKink> const kinks = meq::hermiteTableKinks( x, f, s, 1.0, -2.0 );
+	BOOST_TEST_REQUIRE( kinks.size() == 3u );
+	double const steepest = 2.0 + 2.0*c*0.5;
+	BOOST_TEST( std::abs( kinks[ 1 ].size - 2.0*c/steepest ) <= 1.0e-12 );
+	BOOST_TEST( std::abs( kinks[ 1 ].psi - 0.0 ) <= 1.0e-15 );
+	BOOST_TEST( kinks[ 0 ].size <= 1.0e-12 );
+	BOOST_TEST( kinks[ 2 ].size <= 1.0e-12 );
+}
+
+/*
+ * THE ELEMENTS' JACOBIAN IS THE RESIDUAL'S CENTRAL DIFFERENCE, interface rows
+ * included, on two and three elements and one and two sigma domains; and the
+ * line-window layout holds every nonzero of the dense matrix, so a row of an
+ * element touches nothing outside its window.
+ */
+BOOST_AUTO_TEST_CASE( theElementsJacobianIsTheResidualsCentralDifference )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	double const a = problem.psiInner, b = problem.psiOuter;
+	for ( std::vector<double> const &edges : { std::vector<double>{ a, a + 0.4*( b - a ), b },
+	                                           std::vector<double>{ a, a + 0.3*( b - a ), a + 0.7*( b - a ), b } } )
+		for ( std::size_t domains : { 1u, 2u } )
+		{
+			meq::BandAxis const psiAxis = meq::chebyshevElementsAxis( edges, 4 );
+			meq::BandAxis const sigmaAxis = meq::chebyshevDomainsAxis( domains, 6, -1.0, 1.0 );
+			std::vector<double> radius, z;
+			band.exactAt( psiAxis, sigmaAxis, radius, z );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				radius[ m ] += 2.0e-3*std::sin( 3.0*double( m ) );
+				z[ m ] += 2.0e-3*std::cos( 5.0*double( m ) );
+			}
+			std::vector<double> residual, jacobian;
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+			std::size_t const size = residual.size(), n = size/2;
+			meq::BandJacobianLayout const layout = meq::bandJacobianLayout( psiAxis, sigmaAxis.size() );
+			BOOST_TEST( !layout.dense() );
+			std::size_t outside = 0;
+			for ( std::size_t row = 0; row < size; ++row )
+				for ( std::size_t col = 0; col < size; ++col )
+					if ( jacobian[ row*size + col ] != 0.0 && layout.at( row, col ) == layout.entries() )
+						++outside;
+			BOOST_TEST( outside == 0u );
+			std::vector<double> gaps;
+			for ( double const h : { 1.0e-4, 1.0e-5, 1.0e-6 } )
+			{
+				double worst = 0.0;
+				for ( std::size_t col = 0; col < size; ++col )
+				{
+					std::vector<double> rp = radius, zp = z, rm = radius, zm = z;
+					( col < n ? rp[ col ] : zp[ col - n ] ) += h;
+					( col < n ? rm[ col ] : zm[ col - n ] ) -= h;
+					std::vector<double> plus, minus;
+					meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rp, zp, plus );
+					meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rm, zm, minus );
+					for ( std::size_t row = 0; row < size; ++row )
+					{
+						double rowScale = 0.0;
+						for ( std::size_t c = 0; c < size; ++c )
+							rowScale = std::max( rowScale, std::abs( jacobian[ row*size + c ] ) );
+						double const difference = ( plus[ row ] - minus[ row ] )/( 2.0*h );
+						worst = std::max( worst, std::abs( difference - jacobian[ row*size + col ] )/rowScale );
+					}
+				}
+				BOOST_TEST_MESSAGE( edges.size() - 1 << " elements x " << domains << " domains, h = " << h
+				                    << ": worst entry against its central difference " << worst );
+				gaps.push_back( worst );
+			}
+			BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
+			BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
+			BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
+		}
+}
+
+/*
+ * THE ELEMENTS' LU IS THE DENSE LU: on the Jacobian off the answer, packed
+ * into its line windows, J x = J v and J^T x = J^T v give v back to the dense
+ * LU's own accuracy, on two and four elements, one and two sigma domains,
+ * and the same bits on one thread and three.
+ */
+BOOST_AUTO_TEST_CASE( theElementsLUSolvesAsTheDenseLUDoes )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = band.problem();
+	double const a = problem.psiInner, b = problem.psiOuter;
+	for ( std::size_t elements : { 2u, 4u } )
+		for ( std::size_t domains : { 1u, 2u } )
+		{
+			std::vector<double> edges;
+			for ( std::size_t e = 0; e <= elements; ++e )
+				edges.push_back( a + ( b - a )*double( e )/double( elements ) );
+			meq::BandAxis const psiAxis = meq::chebyshevElementsAxis( edges, 6 );
+			meq::BandAxis const sigmaAxis = meq::chebyshevDomainsAxis( domains, 9, -1.0, 1.0 );
+			std::vector<double> radius, z;
+			band.exactAt( psiAxis, sigmaAxis, radius, z );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+				radius[ m ] += 1.0e-3*std::sin( 3.0*double( m ) );
+			std::vector<double> residual, jacobian;
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+			std::size_t const size = residual.size();
+			meq::BandJacobianLayout const layout = meq::bandJacobianLayout( psiAxis, sigmaAxis.size() );
+			std::vector<double> v( size ), forward( size, 0.0 ), backward( size, 0.0 );
+			for ( std::size_t m = 0; m < size; ++m )
+				v[ m ] = std::sin( 0.37*double( m ) + 0.1 );
+			for ( std::size_t row = 0; row < size; ++row )
+				for ( std::size_t col = 0; col < size; ++col )
+				{
+					forward[ row ] += jacobian[ row*size + col ]*v[ col ];
+					backward[ col ] += jacobian[ row*size + col ]*v[ row ];
+				}
+			std::vector<std::vector<double>> answers;
+			for ( std::size_t threads : { 1u, 3u } )
+			{
+				meq::BandMatrix packed( layout.entries(), 0.0 );
+				for ( std::size_t row = 0; row < size; ++row )
+					for ( std::size_t col = 0; col < size; ++col )
+						if ( std::size_t const at = layout.at( row, col ); at < layout.entries() )
+							packed[ at ] = jacobian[ row*size + col ];
+				std::unique_ptr<meq::BandDenseSolver> lu = meq::elementsDenseSolver( psiAxis, layout, threads );
+				lu->factor( size, std::move( packed ) );
+				std::vector<double> x = forward, y = backward;
+				lu->solve( x.data() );
+				lu->solveTransposed( y.data() );
+				double worstX = 0.0, worstY = 0.0;
+				for ( std::size_t m = 0; m < size; ++m )
+				{
+					worstX = std::max( worstX, std::abs( x[ m ] - v[ m ] ) );
+					worstY = std::max( worstY, std::abs( y[ m ] - v[ m ] ) );
+				}
+				BOOST_TEST_MESSAGE( elements << " elements x " << domains << " domains, " << threads
+				                    << " threads: J^-1 J v - v " << worstX << ", J^-T J^T v - v " << worstY );
+				BOOST_TEST( worstX <= 1.0e-9 );
+				BOOST_TEST( worstY <= 1.0e-9 );
+				x.insert( x.end(), y.begin(), y.end() );
+				answers.push_back( x );
+			}
+			BOOST_TEST( answers[ 0 ] == answers[ 1 ], boost::test_tools::per_element() );
+		}
+	meq::BandAxis const one = meq::chebyshevAxis( 9, a, b );
+	BOOST_CHECK_THROW( meq::elementsDenseSolver( one, meq::bandJacobianLayout( one, 5 ), 1 ), std::invalid_argument );
+}
+
+/*
+ * THE VALUE ON ELEMENTS: the closed form to 1e-10 of the extent with edges
+ * inside the band, on one sigma domain and two, at an odd count and an even
+ * one; and on a split grading. Each element converges geometrically in its
+ * own count (p): an element is shorter than the band, so its rate per node is
+ * at least the one domain's, 20x per four nodes (M-579), so 4x per two.
+ */
+BOOST_AUTO_TEST_CASE( elementsMeetTheClosedForm )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = kinkedAt( band, { 0.35, 0.6 } );
+	for ( std::size_t domains : { 1u, 2u } )
+		for ( std::size_t nodes : { 21u, 22u } )
+		{
+			meq::InverseBandSolution const s = solveFromRays( problem, elementOptions( nodes, 17, domains ) );
+			BOOST_TEST_REQUIRE( s.psiAxis.interfaces.size() == 2u );
+			double const error = errorOf( band, s );
+			BOOST_TEST_MESSAGE( "3 elements of " << nodes << " x " << domains << " x 17: " << error << ", "
+			                    << s.steps.size() << " steps" );
+			BOOST_TEST( error <= 1.0e-10 );
+		}
+	{
+		meq::InverseBandOptions options = elementOptions( 11, 17 );
+		options.psiEdgeSplits = 3;
+		meq::InverseBandSolution const s = solveFromRays( problem, options );
+		BOOST_TEST_REQUIRE( s.psiAxis.interfaces.size() == 8u );
+		double const error = errorOf( band, s );
+		BOOST_TEST_MESSAGE( "9 graded elements of 11 x 17: " << error );
+		BOOST_TEST( error <= 1.0e-10 );
+	}
+	double previous = 0.0;
+	for ( std::size_t nodes : { 3u, 5u, 7u, 9u, 11u } )
+	{
+		double const error = errorOf( band, solveFromRays( problem, elementOptions( nodes, 25 ) ) );
+		BOOST_TEST_MESSAGE( "3 elements of " << nodes << " x 25: " << error );
+		if ( previous > 0.0 )
+			BOOST_TEST( error <= previous/4.0 );
+		previous = error;
+	}
+}
+
+/*
+ * THE ORDER IN h AT FIXED p, AGAINST THE CLOSED FORM: E equal elements of
+ * p + 1 nodes, E = 4 to 32. Patched C^1 collocation on CGL nodes converges at
+ * h^( 2 floor( p/2 ) ) at the nodes: p for an even p, p - 1 for an odd one,
+ * as the same patching does on u'' = f in one dimension (MEASUREMENTS); the
+ * order on the last doubling must reach it, less half, at p = 2 to 5. The
+ * rate is measured against the closed form, so it pins the value too.
+ */
+BOOST_AUTO_TEST_CASE( elementsConvergeInHAtTheirOrder )
+{
+	CircleBand const band;
+	for ( std::size_t nodes : { 3u, 4u, 5u, 6u } )
+	{
+		std::size_t const p = nodes - 1;
+		std::vector<double> errors;
+		for ( std::size_t elements : { 4u, 8u, 16u, 32u } )
+		{
+			std::vector<double> fractions;
+			for ( std::size_t e = 1; e < elements; ++e )
+				fractions.push_back( double( e )/double( elements ) );
+			meq::InverseBandSolution const s = solveFromRays( kinkedAt( band, fractions ), elementOptions( nodes, 25 ) );
+			errors.push_back( errorOf( band, s ) );
+			BOOST_TEST_MESSAGE( "p = " << p << ", " << elements << " elements: " << errors.back() );
+		}
+		double const order = std::log2( errors[ errors.size() - 2 ]/errors.back() );
+		BOOST_TEST_MESSAGE( "p = " << p << ": order " << order );
+		BOOST_TEST( order >= double( 2*( p/2 ) ) - 0.5 );
+	}
+}
+
+/*
+ * THE ELEMENTS' THREADS LEAVE THE ANSWER BIT FOR BIT: assembly and the
+ * elements' LU on one thread and on three.
+ */
+BOOST_AUTO_TEST_CASE( theElementsThreadsLeaveTheAnswerBitForBit )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = kinkedAt( band, { 0.2, 0.5, 0.8 } );
+	std::vector<std::vector<double>> answers;
+	for ( std::size_t threads : { 1u, 3u } )
+	{
+		meq::InverseBandOptions options = elementOptions( 7, 13, 2 );
+		options.threads = threads;
+		meq::InverseBandSolution const s = solveFromRays( problem, options );
+		answers.push_back( s.radius );
+		answers.back().insert( answers.back().end(), s.z.begin(), s.z.end() );
+	}
+	BOOST_TEST( answers[ 0 ] == answers[ 1 ], boost::test_tools::per_element() );
+}
+
+/*
+ * THE TANGENT ON ELEMENTS: the band's tangent (its kept factors, the
+ * elements' LU, and its transpose by the dot-product test) against the data's
+ * central difference, as on one domain. The kinks move with the levels, as a
+ * table's knots and the labels do (each a fixed fraction of the band), which
+ * is what the tangent's level columns take.
+ */
+BOOST_AUTO_TEST_CASE( theElementsTangentIsTheCentralDifference )
+{
+	CircleBand const band;
+	std::vector<double> const fractions{ 0.3, 0.65 };
+	auto withKinks = [ & ]( meq::InverseBandProblem problem )
+	{
+		problem.psiKinks.clear();
+		for ( double t : fractions )
+			problem.psiKinks.push_back( { problem.psiInner + t*( problem.psiOuter - problem.psiInner ),
+			                              std::numeric_limits<double>::infinity() } );
+		return problem;
+	};
+	meq::InverseBandProblem const problem = withKinks( psiDependent( band ) );
+	meq::InverseBandOptions const options = elementOptions( 9, 13, 2 );
+	meq::InverseBandSolution const s = solveFromRays( problem, options );
+	std::vector<double> dR, dZ;
+	meq::inverseBandTangent( problem, s, directionOf( s ), dR, dZ );
+	double worst = 0.0, scale = 0.0;
+	for ( double e : { 1.0e-3, 1.0e-4 } )
+	{
+		meq::InverseBandSolution const plus = meq::solveInverseBand( withKinks( moved( problem, e ) ), options, s.radius,
+		                                                             s.z );
+		meq::InverseBandSolution const minus = meq::solveInverseBand( withKinks( moved( problem, -e ) ), options,
+		                                                              s.radius, s.z );
+		worst = 0.0;
+		scale = 0.0;
+		for ( std::size_t m = 0; m < dR.size(); ++m )
+		{
+			double const fdR = ( plus.radius[ m ] - minus.radius[ m ] )/( 2.0*e );
+			double const fdZ = ( plus.z[ m ] - minus.z[ m ] )/( 2.0*e );
+			worst = std::max( worst, std::hypot( fdR - dR[ m ], fdZ - dZ[ m ] ) );
+			scale = std::max( scale, std::hypot( dR[ m ], dZ[ m ] ) );
+		}
+		BOOST_TEST_MESSAGE( "e = " << e << ": the elements' tangent against the difference " << worst/scale );
+	}
+	BOOST_TEST( scale > 0.0 );
+	BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
+	// The transpose: < J^-1 u, w > = < u, J^-T w >.
+	std::size_t const size = 2*s.radius.size();
+	std::vector<double> u( size ), w( size );
+	for ( std::size_t m = 0; m < size; ++m )
+	{
+		u[ m ] = std::sin( 0.41*double( m ) );
+		w[ m ] = std::cos( 0.23*double( m ) );
+	}
+	std::vector<double> ju = u, jw = w;
+	s.solveJacobian( ju );
+	s.solveJacobianTransposed( jw );
+	double left = 0.0, right = 0.0, size2 = 0.0;
+	for ( std::size_t m = 0; m < size; ++m )
+	{
+		left += ju[ m ]*w[ m ];
+		right += u[ m ]*jw[ m ];
+		size2 += std::abs( ju[ m ]*w[ m ] );
+	}
+	BOOST_TEST_MESSAGE( "dot-product test: " << std::abs( left - right )/size2 );
+	BOOST_TEST( std::abs( left - right ) <= 1.0e-10*size2 );
+}
+
+/*
+ * NEWTON-KRYLOV ON ELEMENTS: from a neighbour's kept elements' LU, the dense
+ * Newton's answer to the step tolerance, with no factorisation.
+ */
+BOOST_AUTO_TEST_CASE( elementsNewtonKrylovMeetsTheDenseAnswer )
+{
+	CircleBand const band;
+	meq::InverseBandProblem base = psiDependent( band );
+	base.psiKinks = kinkedAt( band, { 0.3, 0.65 } ).psiKinks;
+	meq::InverseBandOptions const dense = elementOptions( 9, 13, 2 );
+	auto const neighbour = std::make_shared<meq::InverseBandSolution const>( [ & ]
+	{
+		meq::InverseBandSolution priced = solveFromRays( base, dense );
+		priced.factorSeconds = 1.0e3;
+		priced.krylovIterationSeconds = 1.0e-9;
+		return priced;
+	}() );
+	meq::InverseBandProblem const problem = moved( base, 1.0e-2 );
+	meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, neighbour->radius, neighbour->z );
+	meq::InverseBandOptions krylov = dense;
+	krylov.krylovPreconditioner = neighbour;
+	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
+	double worst = 0.0;
+	for ( std::size_t m = 0; m < s.radius.size(); ++m )
+		worst = std::max( worst, std::hypot( s.radius[ m ] - reference.radius[ m ], s.z[ m ] - reference.z[ m ] ) );
+	worst /= s.extent;
+	BOOST_TEST_MESSAGE( "elements Newton-Krylov: " << s.krylovIterations << " GMRES iterations, " << worst
+	                    << " from the dense answer" );
+	BOOST_TEST( worst <= meq::bandStepToleranceFor( meq::defaultAccuracyTarget ) );
+	BOOST_TEST( s.timings.factorisations == 0u );
+	BOOST_TEST( s.krylovIterations > 0u );
+	meq::refactorInverseBand( problem, s, dense );
+	BOOST_TEST( s.factorsAtAnswer );
+}
+
+/*
+ * THE LADDER ON ELEMENTS, WITH THE DELIVERED STOP: psi refines by p and by
+ * h (the edge elements' splits), and the answer meets the target at the
+ * delivered samples; the rungs record their elements and splits, and an
+ * h rung is taken. Off the default ratio and start.
+ */
+BOOST_AUTO_TEST_CASE( theElementsLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = kinkedAt( band, { 0.5 } );
+	std::vector<std::pair<double, double>> samples;
+	for ( double t : { 0.0, 0.13, 0.5, 0.87, 1.0 } )
+		for ( double sigma : { -1.0, -0.4, 0.3, 1.0 } )
+			samples.push_back( { problem.psiInner + t*( problem.psiOuter - problem.psiInner ), sigma } );
+	auto delivered = [ & ]( meq::InverseBandSolution const &solution )
+	{
+		std::vector<std::vector<double>> groups( 2 );
+		for ( auto const &[ psi, sigma ] : samples )
+		{
+			double r = 0.0, z = 0.0;
+			solution.at( psi, sigma, r, z );
+			groups[ 0 ].push_back( r );
+			groups[ 1 ].push_back( z );
+		}
+		return groups;
+	};
+	for ( double target : { 1.0e-4, 1.0e-8 } )
+	{
+		meq::InverseBandOptions options;
+		options.psiBasis = meq::BandPsiBasis::Elements;
+		options.psiElements = 1;
+		options.sigmaDomains = 1;
+		options.accuracyTarget = target;
+		options.startNodes = 5;
+		options.psiEdgeRatio = 0.3;
+		options.delivered = delivered;
+		meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
+		double worst = 0.0, scale = 0.0;
+		for ( auto const &[ psi, sigma ] : samples )
+		{
+			double r = 0.0, z = 0.0, er = 0.0, ez = 0.0;
+			solution.at( psi, sigma, r, z );
+			band.exact( psi, sigma, er, ez );
+			worst = std::max( { worst, std::abs( r - er ), std::abs( z - ez ) } );
+			scale = std::max( scale, std::abs( er ) );
+		}
+		bool split = false;
+		for ( meq::InverseBandRung const &rung : solution.rungs )
+		{
+			BOOST_TEST_MESSAGE( "target " << target << ": rung " << rung.psiNodes << " a element, "
+			                    << rung.psiElements << " elements, " << rung.psiEdgeSplits << " splits, sigma "
+			                    << rung.sigmaNodes << ", change " << rung.deliveredChange );
+			split = split || rung.psiEdgeSplits > 0;
+			BOOST_TEST( rung.psiElements == 2u + 2u*rung.psiEdgeSplits );
+		}
+		BOOST_TEST_MESSAGE( "target " << target << ": miss " << worst/scale );
+		BOOST_TEST( worst/scale <= target );
+		BOOST_TEST( split );
+		BOOST_TEST( solution.unmetDeliveredChange == 0.0 );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( printConvergence, *boost::unit_test::disabled() )
 {
 	CircleBand const band;

@@ -10124,6 +10124,9 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 	meq::InverseBandProblem const problem =
 		m.bandProblemOf( base.bandEdge, ends, rays, state.psiInner, state.psiBoundary,
 		                 meq::inverseBandFlux( *continuous.potential, solver.conductorField() ) );
+	if ( !base.solution.psiAxis.interfaces.empty() )
+		throw std::runtime_error( "meq::Run::mirrorFamilyOfState(): elements in psi are a prototype, and a state's "
+		                          "band at the base's counts is Chebyshev's" );
 	meq::InverseBandOptions requested;
 	requested.psiNodes = base.solution.psiAxis.size();
 	requested.sigmaDomains = base.solution.sigmaAxis.interfaces.size() + 1;
@@ -10779,6 +10782,30 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 			}
 		};
 	}
+	// THE DATA'S KINKS (elements in psi): each table's knots, the profiles'
+	// argument Psi = ( psi - psi_bnd )/( psi_inner - psi_bnd ), and the two
+	// labels, where F jumps.
+	{
+		std::vector<meq::SplineProfile const *> tables;
+		normalised->profileTables( tables );
+		for ( meq::SplineProfile const *table : tables )
+		{
+			std::vector<double> abscissae, values, slopes;
+			for ( meq::Knot const &knot : table->knots() )
+			{
+				abscissae.push_back( knot.psi );
+				values.push_back( knot.value );
+				slopes.push_back( knot.derivative );
+			}
+			if ( abscissae.size() < 2 )
+				continue;
+			std::vector<meq::BandKink> const kinks =
+				meq::hermiteTableKinks( abscissae, values, slopes, psiBoundary, psiInner - psiBoundary );
+			problem.psiKinks.insert( problem.psiKinks.end(), kinks.begin(), kinks.end() );
+		}
+		for ( double label : { psiInner, psiBoundary } )
+			problem.psiKinks.push_back( { label, std::numeric_limits<double>::infinity() } );
+	}
 	double const axialEdge = config->getSource().axialEdge;
 	ends.lowerRadius = { 0.0 };
 	ends.lowerZ = { -axialEdge };
@@ -10858,6 +10885,8 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			requested.startNodes = static_cast<std::size_t>( output.mirrorBandStartNodes );
 		if ( requested.maxNodes == 0 )
 			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
+		if ( output.mirrorBandPsiElements )
+			requested.psiBasis = meq::BandPsiBasis::Elements;
 	}
 	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 ) && request.startRadius.empty() )
 	{
@@ -11253,6 +11282,10 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
                                                 std::size_t sigmaNodes, std::size_t sigmaDomains,
                                                 std::size_t lineNodes )
 {
+	if ( config->getOutput().mirrorBandPsiElements && psiNodes != 0 )
+		throw std::runtime_error( "meq::Run: elements in psi ([output] MirrorBandPsiBasis = \"elements\") are a "
+		                          "prototype, and a band at frozen counts -- a session's, or MirrorBandPsiNodes -- "
+		                          "is Chebyshev's (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*)" );
 	auto differs = [ & ]( meq::InverseBandSolution const &solution )
 	{
 		std::size_t const domains = solution.sigmaAxis.interfaces.size() + 1;

@@ -3183,7 +3183,7 @@ namespace meq
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
 			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
 			                            "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
-			                            "MirrorBandKrylovIterations" } );
+			                            "MirrorBandKrylovIterations", "MirrorBandPsiBasis" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3309,6 +3309,15 @@ namespace meq
 				output.getBooleanOr( "MirrorBandNewtonKrylov", outputOptions.mirrorBandNewtonKrylov );
 			outputOptions.mirrorBandKrylovIterations =
 				output.getIntegerOr( "MirrorBandKrylovIterations", outputOptions.mirrorBandKrylovIterations );
+			{
+				std::string const basis = output.getStringOr( "MirrorBandPsiBasis", "chebyshev" );
+				if ( basis == "elements" )
+					outputOptions.mirrorBandPsiElements = true;
+				else if ( basis != "chebyshev" )
+					output.fail( "MirrorBandPsiBasis", "must be \"chebyshev\", one domain over the band, or "
+					             "\"elements\", elements in psi on the data's kinks (INVERSE-EQUILIBRIUM-PLAN.md, "
+					             "*Elements in psi*)" );
+			}
 			if ( outputOptions.mirrorBandKrylovIterations < 0 )
 				output.fail( "MirrorBandKrylovIterations", "must be 0, which derives GMRES's cap from the band's "
 				             "size, or a positive count of GMRES iterations a band Newton step takes before it "
@@ -3365,7 +3374,7 @@ namespace meq
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
 				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
 				                          "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
-				                          "MirrorBandKrylovIterations" } )
+				                          "MirrorBandKrylovIterations", "MirrorBandPsiBasis" } )
 					if ( output.has( key ) )
 						output.fail( key, "configures a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );

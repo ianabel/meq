@@ -2586,6 +2586,16 @@ limiter; ``examples/limited-tokamak.toml`` and
        cheaper choice; before the first are measured, the band's unknowns
        over 170. Where the derived cap binds, the answer's last bits
        depend on the timings; a fixed value makes them repeat.
+   * - ``MirrorBandPsiBasis``
+     - ``"chebyshev"``
+     - A box's only: the band's basis in :math:`\psi`. ``"chebyshev"`` is one
+       Chebyshev domain over the band. ``"elements"`` is a prototype of
+       elements in :math:`\psi`: an element edge at each knot of a profile
+       table whose second derivative jumps by more than ``[accuracy]
+       Target`` of its largest slope, and the counts' ladder refining every
+       element's nodes (``MirrorBandStartNodes`` and ``MirrorBandMaxNodes``
+       per element) and splitting the elements at the band's two edges.
+       A MaNTA session refuses it.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is

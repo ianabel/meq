@@ -99,6 +99,16 @@ namespace meq
 	 */
 	BandAxis chebyshevAxis( std::size_t count, double first, double last );
 
+	/**
+	 * ELEMENTS: one domain of @a count CGL nodes between each pair of
+	 * consecutive @a edges, which run strictly monotone from the first to the
+	 * last (ascending or descending), interfaces duplicated, as
+	 * chebyshevDomainsAxis()'s.
+	 * @throws std::invalid_argument for fewer than two edges, edges not
+	 *         strictly monotone, or a count below 2.
+	 */
+	BandAxis chebyshevElementsAxis( std::vector<double> const &edges, std::size_t count );
+
 	/// @a domains equal domains of @a count CGL nodes each on [ @a first,
 	/// @a last ], interfaces duplicated: domains count nodes in all.
 	/// chebyshevAxis()'s for one domain.
@@ -268,6 +278,40 @@ namespace meq
 		Single
 	};
 
+	/// A KINK OF THE BAND'S DATA AT A FLUX: a label, where F jumps, or a
+	/// table's knot, where its second derivative does. @a size is the kink's
+	/// relative size, which InverseBandOptions::kinkThreshold reads (a
+	/// table's: hermiteTableKinks()); a label's is infinite.
+	struct BandKink
+	{
+		double psi = 0.0;
+		double size = 0.0;
+	};
+
+	/**
+	 * THE KINKS OF A HERMITE TABLE (meq::SplineProfile's knots): each
+	 * interior knot, at psi = @a offset + @a scale x where x is its own
+	 * abscissa, its size the jump of the table's second derivative there
+	 * times the table's span over its largest slope -- dimensionless, so
+	 * that one threshold serves every table. Each value is f, each slope f'
+	 * in x.
+	 * @throws std::invalid_argument for fewer than two knots, sizes that
+	 *         differ, or abscissae not strictly ascending.
+	 */
+	std::vector<BandKink> hermiteTableKinks( std::vector<double> const &abscissae, std::vector<double> const &values,
+	                                         std::vector<double> const &slopes, double offset, double scale );
+
+	/// The basis in psi (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*).
+	enum class BandPsiBasis
+	{
+		/// One Chebyshev domain over the band.
+		Chebyshev,
+		/// Elements, each a Chebyshev domain of InverseBandOptions::psiNodes,
+		/// their edges on the data's kinks and graded toward the band's
+		/// edges (meq::inverseBandPsiEdges()).
+		Elements
+	};
+
 	struct InverseBandProblem
 	{
 		/// The edges' flux values: psi_a at the inner edge, psi_b at the outer.
@@ -284,6 +328,14 @@ namespace meq
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
 		BandEnd upperEnd;
+
+		/// The data's kinks in psi, any order, inside the band or not: an
+		/// element axis (BandPsiBasis::Elements) puts an edge at each inside
+		/// the band whose size passes InverseBandOptions::kinkThreshold. The
+		/// tangent (inverseBandTangent()) takes the edges to move with the
+		/// levels, each a fixed fraction of the band, as the labels and a
+		/// table's knots in the normalised flux do.
+		std::vector<BandKink> psiKinks;
 	};
 
 	struct InverseBandSolution;
@@ -321,6 +373,34 @@ namespace meq
 		/// infinite tails); a later one that fails leaves the last answer.
 		std::size_t psiNodes = 0;
 		std::size_t sigmaNodes = 0;
+
+		/**
+		 * ELEMENTS IN PSI (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*).
+		 * Chebyshev's single domain by default. With Elements psiNodes is
+		 * each element's nodes, and the ladder refines psi two ways where it
+		 * reads the delivered quantities (delivered): p, every element's
+		 * nodes n -> 2 n - 1, and h, the edge elements split once more
+		 * (psiEdgeSplits). Double precision only.
+		 */
+		BandPsiBasis psiBasis = BandPsiBasis::Chebyshev;
+		/// The kinks an element edge sits on: those of size above this
+		/// (BandKink::size). Derived: the accuracyTarget.
+		double kinkThreshold = 0.0;
+		/// Equal elements the band starts from, before the kinks: an edge at
+		/// each k/psiElements of the band that no kink lies within a quarter
+		/// of that spacing of. Derived: ( maxNodes - 1 )/( startNodes - 1 ),
+		/// as many start-count elements as the cap's one domain spans, 8 at
+		/// the defaults.
+		std::size_t psiElements = 0;
+		/// Times each edge element is split toward the band's edge, at
+		/// psiEdgeRatio of its width: a geometric grading. Given with
+		/// psiNodes; with psiNodes derived, the ladder's, from 0.
+		std::size_t psiEdgeSplits = 0;
+		/// The grading's ratio, in ( 0, 1 ). Derived: 1/2.
+		double psiEdgeRatio = 0.0;
+		/// The ladder's most splits. Derived: log2( maxNodes - 1 ), the
+		/// doublings of the ladder's count, 6 at 65.
+		std::size_t maxEdgeSplits = 0;
 
 		/// The accuracy target the derived tolerances below follow
 		/// (`[accuracy] Target`, meq::defaultAccuracyTarget). Zero takes the
@@ -467,8 +547,10 @@ namespace meq
 	/// One rung of the counts' ladder.
 	struct InverseBandRung
 	{
-		std::size_t psiNodes = 0;
+		std::size_t psiNodes = 0;       ///< per element
 		std::size_t sigmaNodes = 0;     ///< per domain
+		std::size_t psiElements = 1;
+		std::size_t psiEdgeSplits = 0;
 		double psiTail = 0.0;
 		double sigmaTail = 0.0;
 		/// The worst node's distance from the boundary flux's contour of its
@@ -599,6 +681,60 @@ namespace meq
 
 	/// The axes a solve with @a options uses.
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options );
+
+	/**
+	 * THE ELEMENTS' EDGES IN PSI (BandPsiBasis::Elements), from the inner
+	 * edge to the outer: the band's two edges; each of the problem's kinks
+	 * strictly inside the band whose size is above the kinkThreshold; the
+	 * psiElements equal elements' edges that no such kink is near; and,
+	 * psiEdgeSplits times, an edge at psiEdgeRatio^s of the first and of the
+	 * last element's width from the band's edge, those two elements as the
+	 * kinks left them. One element where nothing splits the band.
+	 */
+	std::vector<double> inverseBandPsiEdges( InverseBandProblem const &problem, InverseBandOptions const &options );
+
+	/**
+	 * WHERE THE BAND'S NEWTON MATRIX HOLDS ITS ENTRIES: each row the columns
+	 * of a window of psi lines, both coordinates, row-major -- row r's entry
+	 * for unknown c ( c < n: R, else Z, node c mod n ) at rowOffset[ r ] +
+	 * ( c/n ) lineCount ns + ( line - lineFirst ) ns + j. A row's window is
+	 * its node's psi line's: its element's lines, and on an interface's left
+	 * line the next element's too, on its right line the left line too. One
+	 * psi domain holds every line in every window: the dense matrix, entry
+	 * for entry.
+	 */
+	struct BandJacobianLayout
+	{
+		std::size_t np = 0;
+		std::size_t ns = 0;
+		std::vector<std::size_t> lineFirst;
+		std::vector<std::size_t> lineCount;
+		std::vector<std::size_t> rowOffset;   ///< 2 np ns + 1 entries
+		std::size_t unknowns() const { return 2*np*ns; }
+		std::size_t entries() const { return rowOffset.empty() ? 0 : rowOffset.back(); }
+		bool dense() const;
+		/// Entry ( @a row, @a column )'s place, or entries() outside its window.
+		std::size_t at( std::size_t row, std::size_t column ) const;
+	};
+
+	/// @a psiAxis's layout with @a sigmaSize nodes a line (BandAxis::size());
+	/// with @a dense, every window the whole axis.
+	BandJacobianLayout bandJacobianLayout( BandAxis const &psiAxis, std::size_t sigmaSize, bool dense = false );
+
+	/**
+	 * THE ELEMENTS' LU (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*): a
+	 * matrix in @a layout, @a psiAxis's element structure, factored by
+	 * static condensation -- each element's interior lines by a dense LU,
+	 * the elements over @a threads threads, each on one, so the factors are
+	 * the same bits at every thread count; the interfaces' lines, each right
+	 * line substituted by its left through its continuity rows, by a block
+	 * LU of their block-tridiagonal Schur complement. factor()'s matrix must
+	 * hold X continuous on each interface's right line, the only entries of
+	 * those rows on the two lines' own unknowns (the band's rows do).
+	 * @throws std::invalid_argument for an axis of one domain.
+	 */
+	std::unique_ptr<BandDenseSolver> elementsDenseSolver( BandAxis const &psiAxis, BandJacobianLayout layout,
+	                                                      std::size_t threads );
 	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options );
 
 	/// The residual and its Jacobian at a state, for a test to check the

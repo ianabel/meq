@@ -3094,13 +3094,14 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	BOOST_TEST( !plain.getOutput().mirrorBandWarmStart );
 	BOOST_TEST( plain.getOutput().mirrorBandNewtonKrylov );
 	BOOST_TEST( plain.getOutput().mirrorBandKrylovIterations == 0 );
+	BOOST_TEST( !plain.getOutput().mirrorBandPsiElements );
 
 	for ( char const * key : { "MirrorLineCount = 7", "MirrorNodeCount = 9",
 	                           "MirrorBandEdge = 0.1", "MirrorStatusTolerance = 1.0e-4",
 	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33",
 	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65",
 	                           "MirrorBandWarmStart = true", "MirrorBandNewtonKrylov = false",
-	                           "MirrorBandKrylovIterations = 20" } )
+	                           "MirrorBandKrylovIterations = 20", "MirrorBandPsiBasis = \"elements\"" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -4977,6 +4978,10 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		  "MirrorBandKrylovIterations = 20\n", "" },
 		{ "MirrorBandKrylovIterations = -1", "\n[output]\nMirrorBandKrylovIterations = -1\n",
 		  "output.MirrorBandKrylovIterations" },
+		{ "MirrorBandPsiBasis = elements", "\n[output]\nMirrorBandPsiBasis = \"elements\"\n", "" },
+		{ "MirrorBandPsiBasis = chebyshev", "\n[output]\nMirrorBandPsiBasis = \"chebyshev\"\n", "" },
+		{ "MirrorBandPsiBasis = spline", "\n[output]\nMirrorBandPsiBasis = \"spline\"\n",
+		  "output.MirrorBandPsiBasis" },
 		{ "MirrorBandEdge = 0.08, retired", "\n[output]\nMirrorBandEdge = 0.08\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0, retired", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
@@ -4999,6 +5004,15 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 			BOOST_TEST( key == c.key, source.name << ", " << c.what << ": '" << key
 			            << "' where '" << c.key << "' was expected" );
 		}
+
+	// The basis the box's band takes in psi.
+	for ( NamedBuilder const & source : normalisedSources() )
+	{
+		BOOST_TEST( parse( source.build( boxScalars, electrodeTable + limiterTable
+			+ "\n[output]\nMirrorBandPsiBasis = \"elements\"\n" ) ).getOutput().mirrorBandPsiElements, source.name );
+		BOOST_TEST( !parse( source.build( boxScalars, electrodeTable + limiterTable
+			+ "\n[output]\nMirrorBandPsiBasis = \"chebyshev\"\n" ) ).getOutput().mirrorBandPsiElements, source.name );
+	}
 
 	// [inverse] has its own refusals at the same key behind this one -- no
 	// Free current here -- so the message is what says the box refused it.

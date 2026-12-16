@@ -2348,6 +2348,12 @@ namespace meq
 		// it refactorises; 0 derives meq::inverseBandKrylovCap() from the
 		// measured prices of a refactorisation and an iteration.
 		int mirrorBandKrylovIterations = 0;
+		// MirrorBandPsiBasis: "chebyshev", the default, one Chebyshev domain
+		// in psi over the band; "elements", elements in psi with edges on the
+		// data's kinks and the ladder refining them by p and h
+		// (meq::BandPsiBasis, INVERSE-EQUILIBRIUM-PLAN.md *Elements in psi*).
+		// A prototype: a session refuses it.
+		bool mirrorBandPsiElements = false;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

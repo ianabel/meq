@@ -68,12 +68,32 @@ namespace meq
 			/// angle (1.9e-6 rad at 33 nodes a domain), a corner the psi
 			/// polynomial cannot hold: the edge's X_psipsi there grows with
 			/// the psi count (MEASUREMENTS.md M-690).
-			InterfaceRight
+			InterfaceRight,
+			/*
+			 * AN INTERFACE IN PSI (elements, INVERSE-EQUILIBRIUM-PLAN.md): X is
+			 * C^1 in psi across a kink of F, X_psipsi what jumps. The right
+			 * line's nodes are the left line's (PsiPosition, on every node of
+			 * the line). The left line's carry the equilibrium's flux
+			 * continuous -- a = | X_sigma |^2/( R D ) with X shared, so D,
+			 * each side by its own element's row -- and the line's own arc
+			 * length (PsiSlope), except where they have rows of their own: an
+			 * end's two conditions, sigma's interface's two. The tangential
+			 * part of X_psi is left to the arc length, which holds on the
+			 * interface line as on every other: the flux's continuity is the
+			 * conservation form's own interface condition. (X_psi continuous
+			 * in full, in place of the line's arc length, gave the same
+			 * error to three digits on the closed form.)
+			 */
+			PsiSlope,
+			PsiPosition
 		};
 
 		NodeKind kindOf( std::size_t i, std::size_t j, std::size_t np, std::size_t ns, bool periodic,
-		                 std::vector<std::size_t> const &interfaces )
+		                 std::vector<std::size_t> const &interfaces, std::vector<std::size_t> const &psiInterfaces )
 		{
+			for ( std::size_t left : psiInterfaces )
+				if ( i == left + 1 )
+					return NodeKind::PsiPosition;
 			if ( !periodic && ( j == 0 || j + 1 == ns ) )
 				return NodeKind::End;
 			bool const edge = i == 0 || i + 1 == np;
@@ -84,6 +104,9 @@ namespace meq
 				if ( j == left + 1 )
 					return NodeKind::InterfaceRight;
 			}
+			for ( std::size_t left : psiInterfaces )
+				if ( i == left )
+					return NodeKind::PsiSlope;
 			if ( edge )
 				return NodeKind::Edge;
 			return NodeKind::Interior;
@@ -158,19 +181,23 @@ namespace meq
 			T rs = 0, zs = 0, rp = 0, zp = 0, r = 0, z = 0;
 		};
 
-		// The Jacobian is ROW-MAJOR, 2 N x 2 N: every write of a row lands in
-		// that row's own 2 N entries.
+		// The Jacobian is ROW-MAJOR in its layout (meq::BandJacobianLayout):
+		// every write of a row lands in that row's own window, its R columns
+		// then its Z columns. One psi domain: 2 N entries a row, the dense
+		// matrix's.
 		template <typename T, typename Matrix>
-		void addLocal( Matrix &jacobian, std::size_t row, std::size_t a, std::size_t b, T w,
-		               Local<T> const &c, WorkingAxis<T> const &psiAxis,
+		void addLocal( Matrix &jacobian, BandJacobianLayout const &layout, std::size_t row, std::size_t a,
+		               std::size_t b, T w, Local<T> const &c, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis )
 		{
 			std::size_t const np = psiAxis.size();
 			std::size_t const ns = sigmaAxis.size();
 			std::size_t const n = np*ns;
+			std::size_t const line = ( row % n )/ns;
+			std::size_t const first = layout.lineFirst[ line ];
+			T *const r = jacobian.data() + layout.rowOffset[ row ] - first*ns;
+			T *const zRow = r + layout.lineCount[ line ]*ns;
 			std::size_t const node = a*ns + b;
-			T *const r = jacobian.data() + row*2*n;
-			T *const zRow = r + n;
 			r[ node ] += w*c.r;
 			zRow[ node ] += w*c.z;
 			if ( c.rs != T( 0 ) || c.zs != T( 0 ) )
@@ -203,9 +230,11 @@ namespace meq
 		void evaluate( InverseBandProblem const &problem, WorkingAxis<T> const &psiAxis,
 		               WorkingAxis<T> const &sigmaAxis, bool periodic,
 		               std::vector<T> const &radius, std::vector<T> const &z,
-		               std::vector<T> &residual, Matrix *jacobian, std::size_t threads,
-		               InverseBandTimings *timings = nullptr )
+		               std::vector<T> &residual, Matrix *jacobian, BandJacobianLayout const *layout,
+		               std::size_t threads, InverseBandTimings *timings = nullptr )
 		{
+			if ( jacobian && !layout )
+				throw std::logic_error( "meq::solveInverseBand: a Jacobian asked for without its layout" );
 			std::size_t const np = psiAxis.size();
 			std::size_t const ns = sigmaAxis.size();
 			std::size_t const n = np*ns;
@@ -219,7 +248,7 @@ namespace meq
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
 					T sumRp = 0, sumZp = 0, sumRs = 0, sumZs = 0;
-					for ( std::size_t k = 0; k < np; ++k )
+					for ( std::size_t k = psiAxis.first[ i ]; k < psiAxis.last[ i ]; ++k )
 					{
 						T const d = psiAxis.derivative[ i*np + k ];
 						sumRp += d*radius[ k*ns + j ];
@@ -254,7 +283,7 @@ namespace meq
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
-					NodeKind const kind = kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces );
+					NodeKind const kind = kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces, psiAxis.interfaces );
 					if ( kind == NodeKind::Interior )
 					{
 						slot[ i*ns + j ] = interior.size();
@@ -322,10 +351,10 @@ namespace meq
 			// Each row is zeroed by the thread that assembles it, below: a
 			// band matrix's resize leaves its entries unset (BandAlignedAllocator).
 			if ( jacobian )
-				jacobian->resize( 4*n*n );
+				jacobian->resize( layout->entries() );
 			auto entry = [ & ]( std::size_t row, std::size_t col ) -> T &
 			{
-				return ( *jacobian )[ row*2*n + col ];
+				return ( *jacobian )[ layout->at( row, col ) ];
 			};
 
 			// The arc length's condition, wherever a node's second equation is it.
@@ -343,7 +372,7 @@ namespace meq
 					Local<T> c;
 					c.rs = T( 2 )*rs[ i*ns + l ];
 					c.zs = T( 2 )*zs[ i*ns + l ];
-					addLocal( *jacobian, row, i, l, sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
+					addLocal( *jacobian, *layout, row, i, l, sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
 				}
 			};
 
@@ -354,7 +383,7 @@ namespace meq
 				std::size_t const row = i*ns + j;
 				std::size_t const node = row;
 				T divergence = 0;
-				for ( std::size_t k = 0; k < np; ++k )
+				for ( std::size_t k = psiAxis.first[ i ]; k < psiAxis.last[ i ]; ++k )
 					divergence += psiAxis.derivative[ i*np + k ]*a[ k*ns + j ];
 				for ( std::size_t l = sigmaAxis.first[ j ]; l < sigmaAxis.last[ j ]; ++l )
 					divergence -= sigmaAxis.derivative[ j*ns + l ]*b[ i*ns + l ];
@@ -364,8 +393,8 @@ namespace meq
 				residual[ row ] = g*divergence + T( value[ sourceIndex ] );
 				if ( jacobian )
 				{
-					// d( psi-flux ) along the node's psi line.
-					for ( std::size_t k = 0; k < np; ++k )
+					// d( psi-flux ) along the node's psi line, its element.
+					for ( std::size_t k = psiAxis.first[ i ]; k < psiAxis.last[ i ]; ++k )
 					{
 						std::size_t const m = k*ns + j;
 						T const rdm = radius[ m ]*jac[ m ];
@@ -375,7 +404,7 @@ namespace meq
 						c.rp = -a[ m ]*zs[ m ]/jac[ m ];
 						c.zp = a[ m ]*rs[ m ]/jac[ m ];
 						c.r = -a[ m ]/radius[ m ];
-						addLocal( *jacobian, row, k, j, g*psiAxis.derivative[ i*np + k ], c, psiAxis, sigmaAxis );
+						addLocal( *jacobian, *layout, row, k, j, g*psiAxis.derivative[ i*np + k ], c, psiAxis, sigmaAxis );
 					}
 					// -d( sigma-flux ) along its sigma line.
 					for ( std::size_t l = sigmaAxis.first[ j ]; l < sigmaAxis.last[ j ]; ++l )
@@ -388,7 +417,8 @@ namespace meq
 						c.rp = rs[ m ]/rdm - b[ m ]*zs[ m ]/jac[ m ];
 						c.zp = zs[ m ]/rdm + b[ m ]*rs[ m ]/jac[ m ];
 						c.r = -b[ m ]/radius[ m ];
-						addLocal( *jacobian, row, i, l, -g*sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
+						addLocal( *jacobian, *layout, row, i, l, -g*sigmaAxis.derivative[ j*ns + l ], c, psiAxis,
+						          sigmaAxis );
 					}
 					// The prefactor R/D, and F's own slopes.
 					T const e = -divergence*r/( d*d );
@@ -399,7 +429,7 @@ namespace meq
 					c.zp = -e*rs[ node ];
 					c.r = divergence/d + T( dFdR[ sourceIndex ] );
 					c.z = T( dFdZ[ sourceIndex ] );
-					addLocal( *jacobian, row, i, j, T( 1 ), c, psiAxis, sigmaAxis );
+					addLocal( *jacobian, *layout, row, i, j, T( 1 ), c, psiAxis, sigmaAxis );
 				}
 			};
 
@@ -408,7 +438,7 @@ namespace meq
 			std::vector<double> endHeight( n, 0.0 ), endSlope( n, 0.0 );
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t j = 0; j < ns; ++j )
-					if ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces ) == NodeKind::End )
+					if ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces, psiAxis.interfaces ) == NodeKind::End )
 					{
 						BandEnd const &end = ( j == 0 ) ? problem.lowerEnd : problem.upperEnd;
 						end( static_cast<double>( radius[ i*ns + j ] ), endHeight[ i*ns + j ], endSlope[ i*ns + j ] );
@@ -433,12 +463,12 @@ namespace meq
 					std::size_t const node = i*ns + j;
 					std::size_t const fluxIndex = slot[ node ];
 					if ( jacobian )
-					{
-						std::fill_n( jacobian->begin() + static_cast<std::ptrdiff_t>( node*2*n ), 2*n, T( 0 ) );
-						std::fill_n( jacobian->begin() + static_cast<std::ptrdiff_t>( ( n + node )*2*n ), 2*n, T( 0 ) );
-					}
+						for ( std::size_t row : { node, n + node } )
+							std::fill( jacobian->begin() + static_cast<std::ptrdiff_t>( layout->rowOffset[ row ] ),
+							           jacobian->begin() + static_cast<std::ptrdiff_t>( layout->rowOffset[ row + 1 ] ),
+							           T( 0 ) );
 					double const level = psiAxis.nodes[ i ];
-					switch ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces ) )
+					switch ( kindOf( i, j, np, ns, periodic, sigmaAxis.interfaces, psiAxis.interfaces ) )
 					{
 						case NodeKind::InterfaceLeft:
 						{
@@ -464,11 +494,46 @@ namespace meq
 								Local<T> cr, cz;
 								cr.rs = T( 1 );
 								cz.zs = T( 1 );
-								addLocal( *jacobian, node, i, j - 1, T( 1 ), cr, psiAxis, sigmaAxis );
-								addLocal( *jacobian, node, i, j, T( -1 ), cr, psiAxis, sigmaAxis );
-								addLocal( *jacobian, n + node, i, j - 1, T( 1 ), cz, psiAxis, sigmaAxis );
-								addLocal( *jacobian, n + node, i, j, T( -1 ), cz, psiAxis, sigmaAxis );
+								addLocal( *jacobian, *layout, node, i, j - 1, T( 1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, *layout, node, i, j, T( -1 ), cr, psiAxis, sigmaAxis );
+								addLocal( *jacobian, *layout, n + node, i, j - 1, T( 1 ), cz, psiAxis, sigmaAxis );
+								addLocal( *jacobian, *layout, n + node, i, j, T( -1 ), cz, psiAxis, sigmaAxis );
 							}
+							break;
+						}
+						case NodeKind::PsiPosition:
+						{
+							// X continuous: this node and the left line's.
+							residual[ node ] = radius[ node ] - radius[ node - ns ];
+							residual[ n + node ] = z[ node ] - z[ node - ns ];
+							if ( jacobian )
+							{
+								entry( node, node ) = T( 1 );
+								entry( node, node - ns ) = T( -1 );
+								entry( n + node, n + node ) = T( 1 );
+								entry( n + node, n + node - ns ) = T( -1 );
+							}
+							break;
+						}
+						case NodeKind::PsiSlope:
+						{
+							// D continuous, each side by its own element's
+							// psi row and its own line's sigma row; the line's
+							// arc length.
+							residual[ node ] = jac[ node ] - jac[ node + ns ];
+							if ( jacobian )
+								for ( std::size_t side = 0; side < 2; ++side )
+								{
+									std::size_t const m = node + side*ns;
+									Local<T> c;
+									c.rp = zs[ m ];
+									c.zs = rp[ m ];
+									c.rs = -zp[ m ];
+									c.zp = -rs[ m ];
+									addLocal( *jacobian, *layout, node, i + side, j, side == 0 ? T( 1 ) : T( -1 ), c,
+									          psiAxis, sigmaAxis );
+								}
+							angleRow( i, j );
 							break;
 						}
 						case NodeKind::Interior:
@@ -625,6 +690,436 @@ namespace meq
 		};
 
 		/*
+		 * THE ELEMENTS' LU BY STATIC CONDENSATION (meq::elementsDenseSolver(),
+		 * INVERSE-EQUILIBRIUM-PLAN.md *Elements in psi*). The lines split three
+		 * ways: each interface's left line L_k (Gamma), its right line R_k, and
+		 * the rest, each element's interior I_e (its edge line included on the
+		 * band's two edge elements). J in those blocks, rows as columns:
+		 *
+		 *     [ A    B_L  B_R ]   I rows
+		 *     [ C    D_L  D_R ]   L rows
+		 *     [ 0    P_L  P_R ]   R rows: X_R - X_L = b, P diagonal
+		 *
+		 * R's rows give x_R = alpha x_L + beta b_R (alpha = -P_L/P_R, beta =
+		 * 1/P_R), so R's columns fold into L's: B' = B_L + B_R alpha, D' =
+		 * D_L + D_R alpha, the right-hand side less B_R beta b_R and D_R beta
+		 * b_R. What is left is [ A B'; C D' ] with A block-diagonal over the
+		 * elements: each element's A_e is factored, W_e = A_e^-1 B'_e and
+		 * C_e W_e formed, on its own thread; the Schur complement S = D' -
+		 * sum_e C_e W_e, summed in element order, is block-tridiagonal over
+		 * the interfaces (an element touches the two either side of it), 2 N_sigma
+		 * a block, and is factored S = Lower Upper, each diagonal block by a
+		 * pivoted LU. The transpose is the same blocks transposed.
+		 */
+		class ElementsSolver final : public BandDenseSolver
+		{
+			public:
+				ElementsSolver( BandAxis const &psiAxis, BandJacobianLayout layoutIn, std::size_t threadsIn )
+					: layout( std::move( layoutIn ) ), threads( std::max<std::size_t>( threadsIn, 1 ) )
+				{
+					np = layout.np;
+					ns = layout.ns;
+					n = np*ns;
+					g = 2*ns;
+					if ( psiAxis.interfaces.empty() || psiAxis.size() != np )
+						throw std::invalid_argument( "meq::elementsDenseSolver: an axis of two elements or more, "
+						                             "the layout's" );
+					std::size_t first = 0;
+					for ( std::size_t left : psiAxis.interfaces )
+					{
+						starts.push_back( first );
+						stops.push_back( left );
+						first = left + 1;
+					}
+					starts.push_back( first );
+					stops.push_back( np - 1 );
+					std::size_t const count = starts.size();
+					elements.resize( count );
+					for ( std::size_t e = 0; e < count; ++e )
+					{
+						Element &element = elements[ e ];
+						std::size_t const lo = e == 0 ? 0 : starts[ e ] + 1;
+						std::size_t const hi = e + 1 == count ? np - 1 : stops[ e ] - 1;
+						if ( hi < lo || hi + 1 == lo )
+							throw std::invalid_argument( "meq::elementsDenseSolver: each element needs a line of "
+							                             "its own: three nodes or more" );
+						for ( std::size_t line = lo; line <= hi; ++line )
+							for ( std::size_t c = 0; c < 2; ++c )
+								for ( std::size_t j = 0; j < ns; ++j )
+									element.unknowns.push_back( c*n + line*ns + j );
+						if ( e > 0 )
+							element.neighbours.push_back( e - 1 );
+						if ( e + 1 < count )
+							element.neighbours.push_back( e );
+					}
+				}
+
+				void factor( std::size_t size, BandMatrix &&matrix ) override
+				{
+					stored = std::move( matrix );
+					if ( size != 2*n || stored.size() != layout.entries() )
+						throw std::invalid_argument( "meq::elementsDenseSolver: the matrix is not the layout's" );
+					std::size_t const interfaces = elements.size() - 1;
+					alpha.assign( interfaces, Vector::Zero( static_cast<Eigen::Index>( g ) ) );
+					beta = alpha;
+					for ( std::size_t k = 0; k < interfaces; ++k )
+						for ( std::size_t a = 0; a < g; ++a )
+						{
+							std::size_t const right = column( starts[ k + 1 ], a ), left = column( stops[ k ], a );
+							double const pR = entry( right, right ), pL = entry( right, left );
+							if ( pR == 0.0 )
+								throw std::runtime_error( "meq::elementsDenseSolver: an interface's right line "
+								                          "does not hold its own position" );
+							alpha[ k ]( static_cast<Eigen::Index>( a ) ) = -pL/pR;
+							beta[ k ]( static_cast<Eigen::Index>( a ) ) = 1.0/pR;
+						}
+					// D' and the L rows' folds.
+					Index const gi = static_cast<Index>( g );
+					diagonal.assign( interfaces, Dense::Zero( gi, gi ) );
+					lower = diagonal;
+					upper = diagonal;
+					foldRight.assign( interfaces, Dense::Zero( gi, gi ) );
+					foldLower = foldRight;
+					for ( std::size_t k = 0; k < interfaces; ++k )
+						for ( std::size_t a = 0; a < g; ++a )
+						{
+							std::size_t const row = column( stops[ k ], a );
+							for ( std::size_t b = 0; b < g; ++b )
+							{
+								Index const ai = static_cast<Index>( a ), bi = static_cast<Index>( b );
+								double const onRight = entry( row, column( starts[ k + 1 ], b ) );
+								diagonal[ k ]( ai, bi ) = entry( row, column( stops[ k ], b ) ) + alpha[ k ]( bi )*onRight;
+								foldRight[ k ]( ai, bi ) = onRight*beta[ k ]( bi );
+								if ( k > 0 )
+								{
+									double const onLower = entry( row, column( starts[ k ], b ) );
+									lower[ k ]( ai, bi ) = alpha[ k - 1 ]( bi )*onLower;
+									foldLower[ k ]( ai, bi ) = onLower*beta[ k - 1 ]( bi );
+								}
+								if ( k + 1 < interfaces )
+									upper[ k ]( ai, bi ) = entry( row, column( stops[ k + 1 ], b ) );
+							}
+						}
+					// Each element's condensation, on its own thread.
+					std::vector<Dense> products( elements.size() );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( static_cast<int>( threads ) )
+#endif
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+						condense( e, products[ e ] );
+					// The Schur complement, in element order: the same bits at
+					// every thread count.
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						std::vector<std::size_t> const &near = elements[ e ].neighbours;
+						for ( std::size_t p = 0; p < near.size(); ++p )
+							for ( std::size_t q = 0; q < near.size(); ++q )
+								block( near[ p ], near[ q ] ) -= products[ e ].block( static_cast<Index>( p*g ),
+								                                                      static_cast<Index>( q*g ), gi, gi );
+					}
+					// S = Lower Upper over the interfaces.
+					pivots.assign( interfaces, Eigen::PartialPivLU<Dense>() );
+					across.assign( interfaces, Dense() );
+					Dense delta = diagonal[ 0 ];
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						pivots[ k ].compute( delta );
+						if ( k + 1 < interfaces )
+						{
+							across[ k ] = pivots[ k ].solve( upper[ k ] );
+							delta = diagonal[ k + 1 ] - lower[ k + 1 ]*across[ k ];
+						}
+					}
+					diagonal.clear();
+					upper.clear();
+				}
+
+				void solve( double *rhs ) const override
+				{
+					std::size_t const interfaces = elements.size() - 1;
+					std::vector<Vector> right( interfaces ), gamma( interfaces );
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						right[ k ] = gather( rhs, starts[ k + 1 ] );
+						gamma[ k ] = gather( rhs, stops[ k ] ) - foldRight[ k ]*right[ k ];
+						if ( k > 0 )
+							gamma[ k ] -= foldLower[ k ]*right[ k - 1 ];
+					}
+					std::vector<Vector> inner( elements.size() );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( static_cast<int>( threads ) )
+#endif
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						Element const &element = elements[ e ];
+						Vector f = gatherUnknowns( rhs, element.unknowns );
+						if ( e > 0 )
+							f -= element.fold*right[ e - 1 ];
+						inner[ e ] = element.lu.solve( f );
+					}
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						Vector const c = elements[ e ].c*inner[ e ];
+						for ( std::size_t p = 0; p < elements[ e ].neighbours.size(); ++p )
+							gamma[ elements[ e ].neighbours[ p ] ] -= c.segment( static_cast<Index>( p*g ), static_cast<Index>( g ) );
+					}
+					// S z = gamma.
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						if ( k > 0 )
+							gamma[ k ] -= lower[ k ]*gamma[ k - 1 ];
+						gamma[ k ] = pivots[ k ].solve( gamma[ k ] );
+					}
+					for ( std::size_t k = interfaces - 1; k-- > 0; )
+						gamma[ k ] -= across[ k ]*gamma[ k + 1 ];
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( static_cast<int>( threads ) )
+#endif
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						Element const &element = elements[ e ];
+						Vector x = inner[ e ];
+						for ( std::size_t p = 0; p < element.neighbours.size(); ++p )
+							x -= element.w.middleCols( static_cast<Index>( p*g ), static_cast<Index>( g ) )
+							     *gamma[ element.neighbours[ p ] ];
+						scatterUnknowns( x, element.unknowns, rhs );
+					}
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						scatter( gamma[ k ], stops[ k ], rhs );
+						Vector const x = alpha[ k ].cwiseProduct( gamma[ k ] ) + beta[ k ].cwiseProduct( right[ k ] );
+						scatter( x, starts[ k + 1 ], rhs );
+					}
+				}
+
+				void solveTransposed( double *rhs ) const override
+				{
+					std::size_t const interfaces = elements.size() - 1;
+					std::vector<Vector> right( interfaces ), gamma( interfaces );
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						right[ k ] = gather( rhs, starts[ k + 1 ] );
+						gamma[ k ] = gather( rhs, stops[ k ] ) + alpha[ k ].cwiseProduct( right[ k ] );
+					}
+					std::vector<Vector> own( elements.size() ), pushed( elements.size() );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( static_cast<int>( threads ) )
+#endif
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						own[ e ] = gatherUnknowns( rhs, elements[ e ].unknowns );
+						pushed[ e ] = elements[ e ].w.transpose()*own[ e ];
+					}
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+						for ( std::size_t p = 0; p < elements[ e ].neighbours.size(); ++p )
+							gamma[ elements[ e ].neighbours[ p ] ] -=
+								pushed[ e ].segment( static_cast<Index>( p*g ), static_cast<Index>( g ) );
+					// S^T z = gamma: Upper^T, then Lower^T.
+					for ( std::size_t k = 1; k < interfaces; ++k )
+						gamma[ k ] -= across[ k - 1 ].transpose()*gamma[ k - 1 ];
+					for ( std::size_t k = interfaces; k-- > 0; )
+					{
+						if ( k + 1 < interfaces )
+							gamma[ k ] -= lower[ k + 1 ].transpose()*gamma[ k + 1 ];
+						gamma[ k ] = pivots[ k ].transpose().solve( gamma[ k ] );
+					}
+					std::vector<Vector> inner( elements.size() );
+#ifdef _OPENMP
+					#pragma omp parallel for schedule( dynamic, 1 ) num_threads( static_cast<int>( threads ) )
+#endif
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+					{
+						Element const &element = elements[ e ];
+						Vector f = own[ e ];
+						for ( std::size_t p = 0; p < element.neighbours.size(); ++p )
+							f -= element.c.middleRows( static_cast<Index>( p*g ), static_cast<Index>( g ) ).transpose()
+							     *gamma[ element.neighbours[ p ] ];
+						inner[ e ] = element.lu.transpose().solve( f );
+					}
+					// x_R = beta b_R - ( J's R columns, beta-scaled )^T x.
+					for ( std::size_t k = 0; k < interfaces; ++k )
+					{
+						Vector x = beta[ k ].cwiseProduct( right[ k ] ) - elements[ k + 1 ].fold.transpose()*inner[ k + 1 ]
+						           - foldRight[ k ].transpose()*gamma[ k ];
+						if ( k + 1 < interfaces )
+							x -= foldLower[ k + 1 ].transpose()*gamma[ k + 1 ];
+						scatter( x, starts[ k + 1 ], rhs );
+						scatter( gamma[ k ], stops[ k ], rhs );
+					}
+					for ( std::size_t e = 0; e < elements.size(); ++e )
+						scatterUnknowns( inner[ e ], elements[ e ].unknowns, rhs );
+				}
+
+				BandMatrix release() override
+				{
+					return std::move( stored );
+				}
+
+			private:
+				using Dense = Eigen::MatrixXd;
+				using Vector = Eigen::VectorXd;
+				using Index = Eigen::Index;
+
+				struct Element
+				{
+					/// Its interior lines' unknowns, line by line, R then Z.
+					std::vector<std::size_t> unknowns;
+					/// The interfaces either side, ascending: e - 1, e.
+					std::vector<std::size_t> neighbours;
+					Eigen::PartialPivLU<Dense> lu;
+					Dense w;      ///< A_e^-1 B'_e, the neighbours' blocks side by side
+					Dense c;      ///< C_e, the neighbours' L rows stacked
+					Dense fold;   ///< B_R beta: its rows on the lower interface's right line
+				};
+
+				/// Unknown @a a ( c ns + j ) of psi line @a line.
+				std::size_t column( std::size_t line, std::size_t a ) const
+				{
+					return ( a/ns )*n + line*ns + a % ns;
+				}
+
+				double entry( std::size_t row, std::size_t col ) const
+				{
+					std::size_t const at = layout.at( row, col );
+					return at < stored.size() ? stored[ at ] : 0.0;
+				}
+
+				Dense &block( std::size_t k, std::size_t l )
+				{
+					if ( k == l )
+						return diagonal[ k ];
+					return l < k ? lower[ k ] : upper[ k ];
+				}
+
+				void condense( std::size_t e, Dense &product )
+				{
+					Element &element = elements[ e ];
+					std::vector<std::size_t> const &own = element.unknowns;
+					Index const m = static_cast<Index>( own.size() ), gi = static_cast<Index>( g );
+					Index const side = static_cast<Index>( element.neighbours.size() )*gi;
+					Dense a( m, m ), b = Dense::Zero( m, side );
+					element.c = Dense::Zero( side, m );
+					element.fold = Dense::Zero( m, gi );
+					for ( Index r = 0; r < m; ++r )
+						for ( Index s = 0; s < m; ++s )
+							a( r, s ) = entry( own[ static_cast<std::size_t>( r ) ], own[ static_cast<std::size_t>( s ) ] );
+					for ( std::size_t p = 0; p < element.neighbours.size(); ++p )
+					{
+						std::size_t const k = element.neighbours[ p ];
+						Index const offset = static_cast<Index>( p )*gi;
+						for ( Index r = 0; r < m; ++r )
+							for ( Index s = 0; s < gi; ++s )
+							{
+								std::size_t const row = own[ static_cast<std::size_t>( r ) ];
+								if ( k + 1 == e )
+								{
+									// The lower interface, through this element's first line.
+									double const onRight = entry( row, column( starts[ e ], static_cast<std::size_t>( s ) ) );
+									b( r, offset + s ) = onRight*alpha[ k ]( s );
+									element.fold( r, s ) = onRight*beta[ k ]( s );
+								}
+								else
+									b( r, offset + s ) = entry( row, column( stops[ e ], static_cast<std::size_t>( s ) ) );
+							}
+						for ( Index r = 0; r < gi; ++r )
+						{
+							std::size_t const row = column( stops[ k ], static_cast<std::size_t>( r ) );
+							for ( Index s = 0; s < m; ++s )
+								element.c( offset + r, s ) = entry( row, own[ static_cast<std::size_t>( s ) ] );
+						}
+					}
+					element.lu.compute( a );
+					element.w = element.lu.solve( b );
+					product = element.c*element.w;
+				}
+
+				Vector gather( double const *x, std::size_t line ) const
+				{
+					Vector out( static_cast<Index>( g ) );
+					for ( std::size_t a = 0; a < g; ++a )
+						out( static_cast<Index>( a ) ) = x[ column( line, a ) ];
+					return out;
+				}
+
+				void scatter( Vector const &v, std::size_t line, double *x ) const
+				{
+					for ( std::size_t a = 0; a < g; ++a )
+						x[ column( line, a ) ] = v( static_cast<Index>( a ) );
+				}
+
+				static Vector gatherUnknowns( double const *x, std::vector<std::size_t> const &which )
+				{
+					Vector out( static_cast<Index>( which.size() ) );
+					for ( std::size_t i = 0; i < which.size(); ++i )
+						out( static_cast<Index>( i ) ) = x[ which[ i ] ];
+					return out;
+				}
+
+				static void scatterUnknowns( Vector const &v, std::vector<std::size_t> const &which, double *x )
+				{
+					for ( std::size_t i = 0; i < which.size(); ++i )
+						x[ which[ i ] ] = v( static_cast<Index>( i ) );
+				}
+
+				BandJacobianLayout layout;
+				std::size_t threads = 1;
+				std::size_t np = 0, ns = 0, n = 0, g = 0;
+				std::vector<std::size_t> starts, stops;
+				std::vector<Element> elements;
+				BandMatrix stored;
+				std::vector<Vector> alpha, beta;
+				std::vector<Dense> diagonal, lower, upper, foldRight, foldLower, across;
+				std::vector<Eigen::PartialPivLU<Dense>> pivots;
+		};
+
+		/// The LU a Newton step factors with: the elements' on an element
+		/// axis, the caller's dense solver or Eigen's on one domain.
+		std::shared_ptr<BandDenseSolver> bandSolverFor( BandAxis const &psiAxis, BandJacobianLayout const &layout,
+		                                                InverseBandOptions const &options, std::size_t threads )
+		{
+			if ( !layout.dense() )
+				return std::shared_ptr<BandDenseSolver>( elementsDenseSolver( psiAxis, layout, threads ) );
+			return options.denseSolver ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
+			                           : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+		}
+
+		/// Each row of @a jacobian ( @a layout's ) divided by its largest
+		/// entry, the scale kept in @a scales; returns the largest row sum
+		/// after, the scaled matrix's infinity norm.
+		template <typename T>
+		double equilibrateRows( BandMatrixOf<T> &jacobian, BandJacobianLayout const &layout, std::vector<T> &scales,
+		                        std::size_t threads )
+		{
+			std::size_t const size = layout.unknowns();
+			double rowSumNorm = 0.0;
+#ifdef _OPENMP
+			#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
+			        reduction( max : rowSumNorm )
+#else
+			static_cast<void>( threads );
+#endif
+			for ( std::size_t row = 0; row < size; ++row )
+			{
+				T *const r = jacobian.data() + layout.rowOffset[ row ];
+				std::size_t const width = layout.rowOffset[ row + 1 ] - layout.rowOffset[ row ];
+				T scale = 0;
+				for ( std::size_t col = 0; col < width; ++col )
+					scale = std::max( scale, std::abs( r[ col ] ) );
+				if ( !( scale > T( 0 ) ) )
+					scale = T( 1 );
+				double rowSum = 0.0;
+				for ( std::size_t col = 0; col < width; ++col )
+				{
+					r[ col ] /= scale;
+					rowSum += std::abs( static_cast<double>( r[ col ] ) );
+				}
+				rowSumNorm = std::max( rowSumNorm, rowSum );
+				scales[ row ] = scale;
+			}
+			return rowSumNorm;
+		}
+
+		/*
 		 * ONE NEWTON-KRYLOV STEP (InverseBandOptions::krylovPreconditioner):
 		 * J( X ) d = -r( X ) by GMRES without restart, right-preconditioned
 		 * by @a kept's LU, J v a forward difference of the residual at a
@@ -649,7 +1144,7 @@ namespace meq
 				using Matrix = BandMatrixOf<double>;
 				std::size_t const n = radius.size(), size = 2*n;
 				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, static_cast<Matrix *>( nullptr ),
-				          threads, &timings );
+				          nullptr, threads, &timings );
 				double extent = 0.0;
 				for ( std::size_t m = 0; m < n; ++m )
 					extent = std::max( { extent, std::abs( radius[ m ] ), std::abs( z[ m ] ) } );
@@ -733,7 +1228,7 @@ namespace meq
 						zp[ i ] = z[ i ] + eps*w[ n + i ];
 					}
 					evaluate( problem, psiAxis, sigmaAxis, periodic, rp, zp, plus, static_cast<Matrix *>( nullptr ),
-					          threads, &timings );
+					          nullptr, threads, &timings );
 					Clock::time_point const basisStart = Clock::now();
 					double const basisStartCpu = cpuNow();
 					for ( std::size_t i = 0; i < size; ++i )
@@ -839,12 +1334,15 @@ namespace meq
 			InverseBandTimings &timings = out.timings;
 			timings.unknowns = size;
 			std::size_t const threads = bandThreads( options );
-			// The LU: the caller's for double, where it gives one, Eigen's otherwise.
+			BandJacobianLayout const layout = bandJacobianLayout( psiAxisIn, sigmaAxisIn.size() );
+			if ( !std::is_same_v<T, double> && !layout.dense() )
+				throw std::invalid_argument( "meq::solveInverseBand: elements in psi are double precision only" );
+			// The LU: the elements' on an element axis; on one domain the
+			// caller's for double, where it gives one, Eigen's otherwise.
 			std::shared_ptr<BandDenseSolver> given;
 			EigenLU<T> own;
 			if constexpr ( std::is_same_v<T, double> )
-				given = options.denseSolver ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
-				                            : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+				given = bandSolverFor( psiAxisIn, layout, options, threads );
 			// NEWTON-KRYLOV on another state's LU, where one is given, and on
 			// this solve's own once a step has refactorised.
 			bool const krylov = [ & ]
@@ -931,7 +1429,8 @@ namespace meq
 					else
 						jacobian = own.release();
 				}
-				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, &jacobian, threads, &timings );
+				evaluate( problem, psiAxis, sigmaAxis, periodic, radius, z, residual, &jacobian, &layout, threads,
+				          &timings );
 				Clock::time_point const equilibrate = Clock::now();
 				double const equilibrateCpu = cpuNow();
 
@@ -939,28 +1438,10 @@ namespace meq
 				// length's square per sigma, flux, length), so each is scaled
 				// by its largest entry before the factorisation, and the
 				// residual reported is the scaled one.
-				double rowSumNorm = 0.0;
-#ifdef _OPENMP
-				#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
-				        reduction( max : residualNorm, rowSumNorm )
-#endif
+				double const rowSumNorm = equilibrateRows( jacobian, layout, scales, threads );
 				for ( std::size_t row = 0; row < size; ++row )
 				{
-					T *const r = jacobian.data() + row*size;
-					T scale = 0;
-					for ( std::size_t col = 0; col < size; ++col )
-						scale = std::max( scale, std::abs( r[ col ] ) );
-					if ( !( scale > T( 0 ) ) )
-						scale = T( 1 );
-					double rowSum = 0.0;
-					for ( std::size_t col = 0; col < size; ++col )
-					{
-						r[ col ] /= scale;
-						rowSum += std::abs( static_cast<double>( r[ col ] ) );
-					}
-					rowSumNorm = std::max( rowSumNorm, rowSum );
-					scales[ row ] = scale;
-					step[ row ] = -residual[ row ]/scale;
+					step[ row ] = -residual[ row ]/scales[ row ];
 					residualNorm = std::max( residualNorm, std::abs( static_cast<double>( step[ row ] ) ) );
 				}
 				timings.equilibration += secondsSince( equilibrate );
@@ -973,8 +1454,7 @@ namespace meq
 					// A fresh solver each step, so that the last one's factors
 					// can be handed out with the answer and never overwritten.
 					if ( iteration > 0 )
-						given = options.denseSolver ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
-						                            : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+						given = bandSolverFor( psiAxisIn, layout, options, threads );
 					given->factor( size, std::move( jacobian ) );
 				}
 				else
@@ -1222,6 +1702,12 @@ namespace meq
 		return std::make_unique<EigenDenseSolver>();
 	}
 
+	std::unique_ptr<BandDenseSolver> elementsDenseSolver( BandAxis const &psiAxis, BandJacobianLayout layout,
+	                                                      std::size_t threads )
+	{
+		return std::make_unique<ElementsSolver>( psiAxis, std::move( layout ), threads );
+	}
+
 	void InverseBandTimings::add( InverseBandTimings const &other )
 	{
 		warmStart += other.warmStart;
@@ -1284,34 +1770,12 @@ namespace meq
 		Clock::time_point const started = Clock::now();
 		// The old factors go first: one LU held at a time.
 		solution.lastFactors.reset();
+		BandJacobianLayout const layout = bandJacobianLayout( solution.psiAxis, solution.sigmaAxis.size() );
 		evaluate( problem, psiAxis, sigmaAxis, solution.sigmaAxis.periodic, solution.radius, solution.z, residual,
-		          &jacobian, threads );
+		          &jacobian, &layout, threads );
 		std::vector<double> scales( size );
-		double rowSumNorm = 0.0;
-#ifdef _OPENMP
-		#pragma omp parallel for schedule( static ) num_threads( static_cast<int>( threads ) ) \
-		        reduction( max : rowSumNorm )
-#endif
-		for ( std::size_t row = 0; row < size; ++row )
-		{
-			double *const r = jacobian.data() + row*size;
-			double scale = 0.0;
-			for ( std::size_t col = 0; col < size; ++col )
-				scale = std::max( scale, std::abs( r[ col ] ) );
-			if ( !( scale > 0.0 ) )
-				scale = 1.0;
-			double rowSum = 0.0;
-			for ( std::size_t col = 0; col < size; ++col )
-			{
-				r[ col ] /= scale;
-				rowSum += std::abs( r[ col ] );
-			}
-			rowSumNorm = std::max( rowSumNorm, rowSum );
-			scales[ row ] = scale;
-		}
-		std::shared_ptr<BandDenseSolver> factors = options.denseSolver
-		                                             ? std::shared_ptr<BandDenseSolver>( options.denseSolver( threads ) )
-		                                             : std::shared_ptr<BandDenseSolver>( eigenDenseSolver() );
+		double const rowSumNorm = equilibrateRows( jacobian, layout, scales, threads );
+		std::shared_ptr<BandDenseSolver> factors = bandSolverFor( solution.psiAxis, layout, options, threads );
 		factors->factor( size, std::move( jacobian ) );
 		solution.lastFactors = std::move( factors );
 		solution.lastRowScales = std::move( scales );
@@ -1418,7 +1882,8 @@ namespace meq
 				for ( std::size_t j = 0; j < ns; ++j )
 				{
 					std::size_t const node = i*ns + j;
-					switch ( kindOf( i, j, np, ns, solution.sigmaAxis.periodic, solution.sigmaAxis.interfaces ) )
+					switch ( kindOf( i, j, np, ns, solution.sigmaAxis.periodic, solution.sigmaAxis.interfaces,
+					                 solution.psiAxis.interfaces ) )
 					{
 						case NodeKind::Edge:
 							fluxNodes.push_back( node );
@@ -1756,9 +2221,195 @@ namespace meq
 		return out;
 	}
 
+	BandAxis chebyshevElementsAxis( std::vector<double> const &edges, std::size_t count )
+	{
+		if ( edges.size() < 2 || count < 2 )
+			throw std::invalid_argument( "meq::chebyshevElementsAxis: at least two edges and two nodes an element" );
+		bool const ascending = edges.back() > edges.front();
+		for ( std::size_t e = 1; e < edges.size(); ++e )
+			if ( !( ascending ? edges[ e ] > edges[ e - 1 ] : edges[ e ] < edges[ e - 1 ] ) )
+				throw std::invalid_argument( "meq::chebyshevElementsAxis: the edges must be strictly monotone" );
+		std::size_t const elements = edges.size() - 1;
+		if ( elements == 1 )
+			return chebyshevAxis( count, edges.front(), edges.back() );
+		BandAxis axis;
+		std::size_t const total = elements*count;
+		axis.derivative.assign( total*total, 0.0 );
+		for ( std::size_t e = 0; e < elements; ++e )
+		{
+			BandAxis const block = chebyshevAxis( count, edges[ e ], edges[ e + 1 ] );
+			std::size_t const offset = e*count;
+			axis.nodes.insert( axis.nodes.end(), block.nodes.begin(), block.nodes.end() );
+			for ( std::size_t i = 0; i < count; ++i )
+				for ( std::size_t j = 0; j < count; ++j )
+					axis.derivative[ ( offset + i )*total + offset + j ] = block.derivative[ i*count + j ];
+			if ( e + 1 < elements )
+				axis.interfaces.push_back( offset + count - 1 );
+		}
+		return axis;
+	}
+
+	std::vector<BandKink> hermiteTableKinks( std::vector<double> const &abscissae, std::vector<double> const &values,
+	                                         std::vector<double> const &slopes, double offset, double scale )
+	{
+		std::size_t const count = abscissae.size();
+		if ( count < 2 || values.size() != count || slopes.size() != count )
+			throw std::invalid_argument( "meq::hermiteTableKinks: two knots or more, a value and a slope each" );
+		for ( std::size_t k = 1; k < count; ++k )
+			if ( !( abscissae[ k ] > abscissae[ k - 1 ] ) )
+				throw std::invalid_argument( "meq::hermiteTableKinks: the abscissae must ascend strictly" );
+		double steepest = 0.0;
+		for ( double slope : slopes )
+			steepest = std::max( steepest, std::abs( slope ) );
+		double const span = abscissae.back() - abscissae.front();
+		std::vector<BandKink> out;
+		for ( std::size_t k = 1; k + 1 < count; ++k )
+		{
+			// The cubics' second derivatives at the knot: the left piece's at
+			// its right end, the right piece's at its left end.
+			double const hl = abscissae[ k ] - abscissae[ k - 1 ], hr = abscissae[ k + 1 ] - abscissae[ k ];
+			double const left = -6.0*( values[ k ] - values[ k - 1 ] )/( hl*hl )
+			                    + ( 2.0*slopes[ k - 1 ] + 4.0*slopes[ k ] )/hl;
+			double const right = 6.0*( values[ k + 1 ] - values[ k ] )/( hr*hr )
+			                     - ( 4.0*slopes[ k ] + 2.0*slopes[ k + 1 ] )/hr;
+			double const jump = std::abs( right - left )*span;
+			BandKink kink;
+			kink.psi = offset + scale*abscissae[ k ];
+			kink.size = steepest > 0.0 ? jump/steepest : ( jump > 0.0 ? std::numeric_limits<double>::infinity() : 0.0 );
+			out.push_back( kink );
+		}
+		return out;
+	}
+
+	std::vector<double> inverseBandPsiEdges( InverseBandProblem const &problem, InverseBandOptions const &options )
+	{
+		double const threshold = options.kinkThreshold > 0.0
+			? options.kinkThreshold : ( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
+		double const ratio = options.psiEdgeRatio > 0.0 ? options.psiEdgeRatio : 0.5;
+		if ( !( ratio < 1.0 ) )
+			throw std::invalid_argument( "meq::inverseBandPsiEdges: the edge ratio must lie in ( 0, 1 )" );
+		// In t = ( psi - psi_a )/( psi_b - psi_a ), the band [ 0, 1 ].
+		double const width = problem.psiOuter - problem.psiInner;
+		// Two edges closer than this are one: a kink on a label or on another.
+		double const merge = 1.0e-9;
+		std::vector<double> t{ 0.0, 1.0 };
+		for ( BandKink const &kink : problem.psiKinks )
+		{
+			double const at = ( kink.psi - problem.psiInner )/width;
+			if ( kink.size > threshold && at > merge && at < 1.0 - merge )
+				t.push_back( at );
+		}
+		std::size_t const start = options.startNodes > 0 ? options.startNodes : inverseBandStartNodes;
+		std::size_t const cap = options.maxNodes > 0 ? options.maxNodes : inverseBandMaxNodes;
+		std::size_t const equal = options.psiElements > 0
+			? options.psiElements : std::max<std::size_t>( 1, ( cap - 1 )/std::max<std::size_t>( start - 1, 1 ) );
+		std::size_t const kinks = t.size();
+		for ( std::size_t e = 1; e < equal; ++e )
+		{
+			double const at = static_cast<double>( e )/static_cast<double>( equal );
+			bool near = false;
+			for ( std::size_t k = 2; k < kinks; ++k )
+				near = near || std::abs( t[ k ] - at ) < 0.25/static_cast<double>( equal );
+			if ( !near )
+				t.push_back( at );
+		}
+		std::sort( t.begin(), t.end() );
+		std::vector<double> kept;
+		for ( double at : t )
+			if ( kept.empty() || at - kept.back() > merge )
+				kept.push_back( at );
+		kept.back() = 1.0;
+		// The grading, from the two edge elements as the kinks left them.
+		double const inner = kept[ 1 ], outer = 1.0 - kept[ kept.size() - 2 ];
+		double factor = 1.0;
+		for ( std::size_t s = 0; s < options.psiEdgeSplits; ++s )
+		{
+			factor *= ratio;
+			kept.push_back( factor*inner );
+			kept.push_back( 1.0 - factor*outer );
+		}
+		std::sort( kept.begin(), kept.end() );
+		std::vector<double> edges;
+		double last = -1.0;
+		for ( double at : kept )
+			if ( edges.empty() || at - last > merge )
+			{
+				edges.push_back( problem.psiInner + at*width );
+				last = at;
+			}
+		edges.front() = problem.psiInner;
+		edges.back() = problem.psiOuter;
+		return edges;
+	}
+
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options )
 	{
+		if ( options.psiBasis == BandPsiBasis::Elements )
+			return chebyshevElementsAxis( inverseBandPsiEdges( problem, options ), options.psiNodes );
 		return chebyshevAxis( options.psiNodes, problem.psiInner, problem.psiOuter );
+	}
+
+	bool BandJacobianLayout::dense() const
+	{
+		for ( std::size_t i = 0; i < np; ++i )
+			if ( lineFirst[ i ] != 0 || lineCount[ i ] != np )
+				return false;
+		return true;
+	}
+
+	std::size_t BandJacobianLayout::at( std::size_t row, std::size_t column ) const
+	{
+		std::size_t const n = np*ns;
+		std::size_t const line = ( row % n )/ns;
+		std::size_t const node = column % n, which = column/n, other = node/ns;
+		if ( other < lineFirst[ line ] || other >= lineFirst[ line ] + lineCount[ line ] )
+			return entries();
+		return rowOffset[ row ] + which*lineCount[ line ]*ns + ( other - lineFirst[ line ] )*ns + node % ns;
+	}
+
+	BandJacobianLayout bandJacobianLayout( BandAxis const &psiAxis, std::size_t sigmaSize, bool dense )
+	{
+		BandJacobianLayout out;
+		std::size_t const np = psiAxis.size();
+		out.np = np;
+		out.ns = sigmaSize;
+		out.lineFirst.assign( np, 0 );
+		out.lineCount.assign( np, np );
+		if ( !dense && !psiAxis.interfaces.empty() )
+		{
+			// Each line's element, [ first, last ].
+			std::vector<std::size_t> first( np ), last( np );
+			std::size_t start = 0;
+			std::vector<std::size_t> ends = psiAxis.interfaces;
+			ends.push_back( np - 1 );
+			for ( std::size_t end : ends )
+			{
+				for ( std::size_t i = start; i <= end; ++i )
+				{
+					first[ i ] = start;
+					last[ i ] = end;
+				}
+				start = end + 1;
+			}
+			for ( std::size_t i = 0; i < np; ++i )
+			{
+				std::size_t lo = first[ i ], hi = last[ i ];
+				for ( std::size_t left : psiAxis.interfaces )
+				{
+					if ( i == left )
+						hi = last[ left + 1 ];
+					if ( i == left + 1 )
+						lo = left;
+				}
+				out.lineFirst[ i ] = lo;
+				out.lineCount[ i ] = hi - lo + 1;
+			}
+		}
+		std::size_t const n = np*sigmaSize;
+		out.rowOffset.assign( 2*n + 1, 0 );
+		for ( std::size_t row = 0; row < 2*n; ++row )
+			out.rowOffset[ row + 1 ] = out.rowOffset[ row ] + 2*out.lineCount[ ( row % n )/sigmaSize ]*sigmaSize;
+		return out;
 	}
 
 	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options )
@@ -1864,7 +2515,11 @@ namespace meq
 	{
 		WorkingAxis<double> const p = working<double>( psiAxis );
 		WorkingAxis<double> const s = working<double>( sigmaAxis );
-		evaluate( problem, p, s, sigmaAxis.periodic, radius, z, residual, jacobian, bandThreads( InverseBandOptions() ) );
+		// The dense matrix this returns: every window the whole axis, so an
+		// entry outside a row's element is the zero it is assembled as.
+		BandJacobianLayout const layout = bandJacobianLayout( psiAxis, sigmaAxis.size(), true );
+		evaluate( problem, p, s, sigmaAxis.periodic, radius, z, residual, jacobian, jacobian ? &layout : nullptr,
+		          bandThreads( InverseBandOptions() ) );
 	}
 
 	namespace
@@ -1944,16 +2599,25 @@ namespace meq
 
 	void bandTails( InverseBandSolution const &solution, double &psiTail, double &sigmaTail )
 	{
-		std::size_t const np = solution.psiAxis.size();
 		std::size_t const ns = solution.sigmaAxis.size();
-		std::vector<std::size_t> starts{ 0 };
-		for ( std::size_t left : solution.sigmaAxis.interfaces )
-			starts.push_back( left + 1 );
-		starts.push_back( ns );
+		auto startsOf = []( std::vector<std::size_t> const &interfaces, std::size_t size )
+		{
+			std::vector<std::size_t> starts{ 0 };
+			for ( std::size_t left : interfaces )
+				starts.push_back( left + 1 );
+			starts.push_back( size );
+			return starts;
+		};
+		std::vector<std::size_t> const starts = startsOf( solution.sigmaAxis.interfaces, ns );
+		// Each psi element and sigma domain its own block: the largest tail
+		// of any.
+		std::vector<std::size_t> const elementStarts = startsOf( solution.psiAxis.interfaces, solution.psiAxis.size() );
 		psiTail = 0.0;
 		sigmaTail = 0.0;
+		for ( std::size_t e = 0; e + 1 < elementStarts.size(); ++e )
 		for ( std::size_t d = 0; d + 1 < starts.size(); ++d )
 		{
+			std::size_t const np = elementStarts[ e + 1 ] - elementStarts[ e ];
 			std::size_t const width = starts[ d + 1 ] - starts[ d ];
 			for ( int which = 0; which < 2; ++which )
 			{
@@ -1961,7 +2625,7 @@ namespace meq
 				std::vector<double> block( np*width );
 				for ( std::size_t i = 0; i < np; ++i )
 					for ( std::size_t j = 0; j < width; ++j )
-						block[ i*width + j ] = all[ i*ns + starts[ d ] + j ];
+						block[ i*width + j ] = all[ ( elementStarts[ e ] + i )*ns + starts[ d ] + j ];
 				std::vector<double> inPsi, inSigma;
 				chebyshevDecay( chebyshevCoefficients2D( block, np, width ), np, width, inPsi, inSigma );
 				std::size_t const topPsi = std::max<std::size_t>( 2, np/4 );
@@ -2003,9 +2667,18 @@ namespace meq
 		};
 		bool const freePsi = options.psiNodes == 0;
 		bool const freeSigma = options.sigmaNodes == 0;
+		// ELEMENTS IN PSI: h, the edge elements' splits, is a direction of
+		// its own beside p where the ladder reads the delivered quantities.
+		bool const freeSplits = freePsi && options.psiBasis == BandPsiBasis::Elements
+		                        && static_cast<bool>( options.delivered );
+		std::size_t const maxSplits = options.maxEdgeSplits > 0
+			? options.maxEdgeSplits
+			: static_cast<std::size_t>( std::floor( std::log2( static_cast<double>( cap - 1 ) ) ) );
 		InverseBandOptions rung = options;
 		rung.psiNodes = freePsi ? start : options.psiNodes;
 		rung.sigmaNodes = freeSigma ? start : options.sigmaNodes;
+		if ( freeSplits )
+			rung.psiEdgeSplits = 0;
 
 		std::vector<InverseBandRung> ladder;
 		std::vector<double> radius, z;
@@ -2037,6 +2710,7 @@ namespace meq
 			InverseBandRung rung;
 			rung.psiNodes = counts.psiNodes;
 			rung.sigmaNodes = counts.sigmaNodes;
+			rung.psiEdgeSplits = counts.psiBasis == BandPsiBasis::Elements ? counts.psiEdgeSplits : 0;
 			rung.psiTail = rung.sigmaTail = rung.gap = std::numeric_limits<double>::infinity();
 			ladder.push_back( rung );
 		};
@@ -2071,13 +2745,13 @@ namespace meq
 		bool const delivering = static_cast<bool>( options.delivered );
 		double const deliveredTolerance = ( options.deliveredShare > 0.0 ? options.deliveredShare : 0.1 )
 		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
-		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange;
+		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange, splitChange = psiChange;
 		std::vector<std::vector<double>> lastDelivered;
 		// Each direction's last change's group and entry, for the record
 		// when the cap stops it unmet.
 		std::size_t worstGroup = 0, worstEntry = 0;
 		std::size_t worstSize = 0;
-		std::array<std::size_t, 3> psiWhere{}, sigmaWhere{};
+		std::array<std::size_t, 3> psiWhere{}, sigmaWhere{}, splitWhere{};
 		auto changeOf = [ & ]( std::vector<std::vector<double>> const &now )
 		{
 			if ( now.size() != lastDelivered.size() )
@@ -2118,6 +2792,8 @@ namespace meq
 			InverseBandRung here;
 			here.psiNodes = rung.psiNodes;
 			here.sigmaNodes = rung.sigmaNodes;
+			here.psiElements = solution.psiAxis.interfaces.size() + 1;
+			here.psiEdgeSplits = rung.psiBasis == BandPsiBasis::Elements ? rung.psiEdgeSplits : 0;
 			here.newtonSteps = solution.steps.size();
 			bandTails( solution, here.psiTail, here.sigmaTail );
 			if ( delivering )
@@ -2127,8 +2803,9 @@ namespace meq
 				{
 					InverseBandRung const &last = ladder.back();
 					if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE
-						std::printf( "PROBE band rung %zu x %zu against %zu x %zu\n", here.psiNodes, here.sigmaNodes,
-						             last.psiNodes, last.sigmaNodes );
+						std::printf( "PROBE band rung %zu (%zu elements, %zu splits) x %zu against %zu (%zu, %zu) x %zu\n",
+						             here.psiNodes, here.psiElements, here.psiEdgeSplits, here.sigmaNodes, last.psiNodes,
+						             last.psiElements, last.psiEdgeSplits, last.sigmaNodes );
 					here.deliveredChange = changeOf( now );
 					if ( here.psiNodes != last.psiNodes )
 					{
@@ -2139,6 +2816,11 @@ namespace meq
 					{
 						sigmaChange = here.deliveredChange;
 						sigmaWhere = { worstGroup, worstEntry, worstSize };
+					}
+					if ( here.psiEdgeSplits != last.psiEdgeSplits )
+					{
+						splitChange = here.deliveredChange;
+						splitWhere = { worstGroup, worstEntry, worstSize };
 					}
 				}
 				lastDelivered = std::move( now );
@@ -2174,6 +2856,9 @@ namespace meq
 			std::size_t const second = std::min( 2*start - 1, cap );
 			bool refinePsi = freePsi && rung.psiNodes < second;
 			bool refineSigma = freeSigma && rung.sigmaNodes < second;
+			bool const early = refinePsi || refineSigma;
+			bool refineSplits = !early && freeSplits && splitChange > deliveredTolerance
+			                    && rung.psiEdgeSplits < maxSplits;
 			if ( delivering )
 			{
 				// Every free direction reaches its second rung, as above; then
@@ -2202,13 +2887,25 @@ namespace meq
 				else
 					refinePsi = false;
 			}
-			if ( !refinePsi && !refineSigma )
+			// The splits against whichever of the two is left: the larger
+			// change, an unmeasured one infinite.
+			if ( refineSplits && ( refinePsi || refineSigma ) )
+			{
+				double const other = refinePsi ? psiChange : sigmaChange;
+				if ( splitChange >= other )
+					refinePsi = refineSigma = false;
+				else
+					refineSplits = false;
+			}
+			if ( !refinePsi && !refineSigma && !refineSplits )
 				break;
 			InverseBandOptions next = rung;
 			if ( refinePsi )
 				next.psiNodes = 2*rung.psiNodes - 1;
 			if ( refineSigma )
 				next.sigmaNodes = 2*rung.sigmaNodes - 1;
+			if ( refineSplits )
+				++next.psiEdgeSplits;
 			BandAxis const psiAxis = inverseBandPsiAxis( problem, next );
 			BandAxis const sigmaAxis = inverseBandSigmaAxis( next );
 			radius.assign( psiAxis.size()*sigmaAxis.size(), 0.0 );
@@ -2241,10 +2938,10 @@ namespace meq
 		if ( std::getenv( "MEQ_PROBE_BAND" ) ) // PROBE: the ladder's rungs
 		{
 			for ( InverseBandRung const &r : ladder )
-				std::printf( "PROBE band rung psi %zu sigma %zu: psiTail %.3e sigmaTail %.3e gap %.3e delivered %.3e "
-				             "(tolerance %.3e, delivered %.3e)\n",
-				             r.psiNodes, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap, r.deliveredChange, tolerance,
-				             delivering ? deliveredTolerance : 0.0 );
+				std::printf( "PROBE band rung psi %zu (%zu elements, %zu splits) sigma %zu: psiTail %.3e sigmaTail %.3e "
+				             "gap %.3e delivered %.3e (tolerance %.3e, delivered %.3e)\n",
+				             r.psiNodes, r.psiElements, r.psiEdgeSplits, r.sigmaNodes, r.psiTail, r.sigmaTail, r.gap,
+				             r.deliveredChange, tolerance, delivering ? deliveredTolerance : 0.0 );
 			std::fflush( stdout );
 		}
 		// A free direction the cap (or a failed rung) stopped with its last
@@ -2252,7 +2949,15 @@ namespace meq
 		if ( delivering )
 		{
 			solution.deliveredTolerance = deliveredTolerance;
-			if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
+			if ( freeSplits && splitChange > deliveredTolerance && splitChange >= ( freeSigma ? sigmaChange : 0.0 )
+			     && splitChange >= psiChange )
+			{
+				solution.unmetDeliveredChange = splitChange;
+				solution.unmetGroup = splitWhere[ 0 ];
+				solution.unmetEntry = splitWhere[ 1 ];
+				solution.unmetGroupSize = splitWhere[ 2 ];
+			}
+			else if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
 			{
 				solution.unmetDeliveredChange = psiChange;
 				solution.unmetGroup = psiWhere[ 0 ];
@@ -2297,6 +3002,8 @@ namespace meq
 		InverseBandRung only;
 		only.psiNodes = options.psiNodes;
 		only.sigmaNodes = options.sigmaNodes;
+		only.psiElements = psiAxis.interfaces.size() + 1;
+		only.psiEdgeSplits = options.psiBasis == BandPsiBasis::Elements ? options.psiEdgeSplits : 0;
 		only.newtonSteps = out.steps.size();
 		bandTails( out, only.psiTail, only.sigmaTail );
 		out.rungs.push_back( only );

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1393,7 +1394,10 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
  * its own next count, and the tables against the smooth arm's finest.
  * MEQ_STUDY_MAX_PSI caps the counts (129 by default); MEQ_STUDY_ARMS keeps
  * the arms whose first word it names; MEQ_STUDY_DUMP names a directory for
- * each solve's nodes. The band's LU is LAPACK's, threaded, where meq_core has
+ * each solve's nodes. MEQ_STUDY_ELEMENTS = n solves on elements in psi
+ * (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*), n nodes an element, the
+ * elements 1, 2, 4, ... equal ones while their nodes, ( n - 1 )E + 1, are
+ * within the cap; each line prints its solve's seconds. The band's LU is LAPACK's, threaded, where meq_core has
  * it (MEQ_TEST_HAVE_LAPACK_LU: InverseBandField.cpp needs MFEM); in CI's
  * MFEM-free half it is the default, serial, and psi 129 alone takes more
  * than fifteen minutes.
@@ -1441,6 +1445,8 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 		arms = kept;
 	}
 	char const *dumps = std::getenv( "MEQ_STUDY_DUMP" );
+	std::size_t const elementNodes =
+		std::getenv( "MEQ_STUDY_ELEMENTS" ) ? static_cast<std::size_t>( std::atoi( std::getenv( "MEQ_STUDY_ELEMENTS" ) ) ) : 0;
 	for ( Arm const &arm : arms )
 	{
 		meq::InverseBandProblem problem = band.problem();
@@ -1518,22 +1524,32 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 			};
 		}
 		std::vector<double> last;
-		for ( std::size_t np = 9; np <= maxPsi; np = 2*np - 1 )
+		std::size_t elements = 1;
+		for ( std::size_t np = elementNodes > 0 ? elementNodes : 9; np <= maxPsi;
+		      np = elementNodes > 0 ? ( elementNodes - 1 )*( elements *= 2 ) + 1 : 2*np - 1 )
 		{
 			meq::InverseBandOptions options;
-			options.psiNodes = np;
+			options.psiNodes = elementNodes > 0 ? elementNodes : np;
+			if ( elementNodes > 0 )
+			{
+				options.psiBasis = meq::BandPsiBasis::Elements;
+				options.psiElements = elements;
+			}
 			options.sigmaNodes = 33;
 			options.sigmaDomains = 2;
 #ifdef MEQ_TEST_HAVE_LAPACK_LU
 			options.denseSolver = meq::lapackDenseSolver;   // threaded, as the run's
 #endif
+			auto const solveStart = std::chrono::steady_clock::now();
 			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, options, rays() );
+			double const solveSeconds =
+				std::chrono::duration<double>( std::chrono::steady_clock::now() - solveStart ).count();
 			meq::BandFamilyOptions family;
 			family.labels = labels;
 			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4,
 			                                                         0.0, endsOf( band ), family );
 			std::vector<double> now;
-			std::printf( "%-12s psi %3zu:", arm.name, np );
+			std::printf( "%-12s psi %3zu (%zu elements, %.2f s):", arm.name, np, elementNodes > 0 ? elements : 0, solveSeconds );
 			for ( std::size_t l = 0; l < labels.size(); ++l )
 			{
 				double const v = lines.lines[ l ].vPrimePrime;

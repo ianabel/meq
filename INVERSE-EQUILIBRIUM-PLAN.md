@@ -159,7 +159,14 @@ grows as (N_ψ N_σ)³.
   nodes (`psiNodes` is then the nodes per element, as `sigmaNodes` is per σ
   domain). p is the ladder's, from `startNodes`; it is tested off the default.
   An interface is a pair of lines at one ψ, each its own element's, so the ψ
-  derivative matrix is block-diagonal.
+  derivative matrix is block-diagonal. Collocation patched C¹ at the
+  interfaces converges as h^(2⌊p/2⌋), not h^(p+1) (a 1-D check, and the closed
+  form's h study in `InverseBandTests`: orders 2.0, 2.2, 4.0, 4.3 at
+  p = 2, 3, 4, 5), so p is even: the default start, 9 nodes, and n → 2n − 1
+  keep it so. The band starts from `psiElements` equal elements, derived
+  (`maxNodes` − 1)/(`startNodes` − 1), 8 at the defaults: as many start-count
+  elements as the cap's one domain spans; an equal edge within a quarter
+  spacing of a kink's is dropped.
 - **Element edges on the data's kinks.** The problem names them
   (`InverseBandProblem::psiKinks`, a ψ and the size of the kink): the labels,
   where F jumps, and the knots of the band tables. A label lies on the band's
@@ -179,6 +186,11 @@ grows as (N_ψ N_σ)³.
   element. The left line keeps its own rows where it has them: on an end, the
   end's two conditions; on σ's interface, σ's two rows. There X_ψ's
   continuity is not imposed, as X_σ's is not at the edges' σ interface.
+  Of X_ψ's two components, the rows impose the one the equation is in
+  conservation form for: D = R_ψ Z_σ − R_σ Z_ψ continuous (the flux through
+  the line, |X_σ|²/(R D), with X_σ already continuous), beside the line's own
+  arc-length row; X_ψ continuous in full in place of the arc length gave the
+  same error to three digits on the closed form.
 - **The Jacobian is stored by line windows.** Each row holds the columns of
   the lines its node couples to: its element's, and on an interface's left
   line both elements'. One ψ domain is the dense matrix, entry for entry, so
@@ -211,6 +223,10 @@ grows as (N_ψ N_σ)³.
   that rung refined, and the unresolved direction with the larger change is
   refined next, as the two directions are today. The tails' stop (no
   delivered) refines p alone, on the largest element's tail.
+- **The tangent holds the edges as fractions of the band.** A kink is a
+  profile's knot in the profiles' argument Ψ, so it moves with the levels:
+  the tangent to a change of the levels keeps each edge's place in the band,
+  and its finite-difference check moves the kinks with the levels.
 - **Not in the prototype:** a session freezing an element axis (the frozen
   counts are Chebyshev's; a session refuses elements by name); single
   precision (deferred by the user); p per element.
