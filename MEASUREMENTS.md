@@ -32143,3 +32143,158 @@ What this does not cover:
   `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
   more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
   at about 1520 s) and was not finished.
+
+### M-694
+
+**ELEMENTS IN ψ INSIDE THE BAND (THE PROTOTYPE) AGAINST CHEBYSHEV IN ψ. ON THE
+KINKED DATA THE ELEMENTS RESOLVE WHAT CHEBYSHEV CANNOT: GF1-JUMP'S EDGE LINES'
+dV'/dψ AGREE BETWEEN ELEMENT COUNTS TO 1e-5 WHERE CHEBYSHEV AT ITS CAP IS
+1e-3 AWAY, AND ON THE CIRCLE'S FLUX-KINKED ARM THEY ARE 10 TO 100 TIMES CLOSER. ON
+SMOOTH DATA CHEBYSHEV IS CHEAPER FOR THE SAME ERROR. THE ELEMENTS' LADDER IS
+MEMORY-BOUND: IT REFINES p ON EVERY ELEMENT, AND ON GF1-JUMP (~50 KINK EDGES)
+IT STOPS AT 17 NODES AN ELEMENT AND σ 17 WITH THE CHANGE AT 0.3 TO 0.8. THE
+DELIVERED STOP CLOSES AT THE DATA'S OWN ERROR NOWHERE AT 1e-4: σ, WHICH BOTH
+BASES SHARE, CONVERGES ALGEBRAICALLY IN dL/dψ AND dz/dψ, AND AT 1e-3 IT STOPS
+ON A σ CHANGE 2 TO 3 TIMES SMALLER THAN σ'S ERROR. A LINE ON AN ELEMENT
+INTERFACE READ ITS DERIVATIVES OFF WHICHEVER SIDE ROUND-OFF CHOSE; THE LEFT
+SIDE IS 10 TO 300 TIMES THE POORER, AND THE RIGHT IS NOW READ.** Worktree
+`wt-points`, branch `feat/band-psi-elements` at 962adee plus the interface
+reading below, double, OMP 8, MKL 1, every run under the 8 GB watchdog.
+
+The cases: gf1-jump `a14` (M-691's, `k = 3`, `meq --mesh-ready`, five lines
+at ψ_N 0, 0.25, 0.5, 0.75, 1); both shipped mirrors at `PlasmaSize` 0.05 with
+`FluxSurfaces` (65 lines, the cap's count); each at `[accuracy] Target` 1e-3
+and 1e-4 (delivered share 1e-4 and 1e-5). Beside each served band, further
+bands of the same HDG state by a probe (fixed counts, or the elements'
+ladder), each refused above a memory cap (5 GB on the mirrors, 3 GB on a14,
+whose base at the band is ~4.4 GB). The two targets' HDG states agree to
+2e-9 in the delivered groups, so one target's fixed bands serve as the
+other's. "n × E" is nodes an element by elements; "σ S" is σ nodes a domain,
+two domains. A difference is the delivered change's measure, the largest over
+the 19 groups of max |x − y| over the group's largest |x|.
+
+**Costs** (seconds of the band solve, wall, at load 9 to 14; resident growth
+of the solve, or the run's peak):
+
+| case | band | seconds | memory |
+|---|---|---|---|
+| mirrors | Chebyshev ladder to 65 × σ33 (1e-3) | 3.0 to 4.2 | J 0.6 GB |
+| mirrors | Chebyshev ladder to 65 × σ65 (1e-4) | 17 to 33 | J 2.3 GB |
+| mirrors | elements ladder, 1 equal element | 10 to 16 | 2.5 GB |
+| mirrors | elements ladder, 2 equal elements | 12 to 20 | 3.9 GB |
+| mirrors | elements ladder, 8 (derived) | 13 to 26 | 4.7 GB |
+| mirrors | fixed elements 9 × 8, σ33 / σ65 / σ129 | 1.1 / 4.5 / 24 | 0.15 / 0.73 / 3.8 GB |
+| mirrors | fixed elements 17 × 8, σ33 | 4.9 to 5.1 | 0.77 GB |
+| mirrors | fixed Chebyshev 65 × σ65; 33 × σ129 | 44 to 67; 42 to 68 | 2.3 GB each |
+| a14 | Chebyshev ladder to 65 × σ65 (both targets) | 31, 33 | run peak 6.6, 7.4 GB |
+| a14 | fixed elements 5 × (7 + 50 kinks), σ33 | 11 | 0.67 GB |
+| a14 | fixed elements 9 × (7 + 50), σ33 | 36 | 2.2 GB |
+| a14 | fixed elements 5 × 80 (32 equal), σ65 | 47 | 2.5 GB |
+| a14 | elements ladders (1, 8 equal from 5 nodes; defaults) | 8.5, 10, 20 | 0.6, 0.7, 1.4 GB |
+
+On the mirrors every elements ladder reached 33 nodes an element: the
+ladder's p direction refines every element's nodes together, its first rung
+charges the joint ψ-and-σ change to ψ, and it refines p before σ on that tie.
+An element of 33 nodes at σ33 is a dense block of 4092 interior unknowns, so
+the unit's cost (an LU of `2 N_σ (n − 2)` unknowns) grows as n³. At 9 or 17
+nodes the fixed elements bands cost what the Chebyshev ladder does.
+
+**ψ's error at σ33, the mirrors**, against the elements bands that agree with
+each other (33 × 4, 33 × 6, 33 × 10 and 17 × 8: to 6e-8 to 9e-7 on
+three-species, 3e-6 to 6e-6 on rotating):
+
+| band | three-species | rotating |
+|---|---|---|
+| Chebyshev 33 | 4.4e-5 | 2.5e-4 |
+| Chebyshev 65 | 5.5e-6 | 3.7e-6 to 4.5e-6 |
+| elements 9 × 8 (72 lines) | 3.0e-2 | 1.9e-2 |
+| elements 9 × 7 | 5.2e-2 | 3.4e-2 |
+| elements 17 × 8 (136 lines) | 7e-7 | 3e-6 to 6e-6 |
+
+Every worst entry is dV'/dψ at an edge line. On the rotating mirror at 1e-3
+the Chebyshev ladder stops at its cap with ψ's change 2.5e-4 (33 to 65), while
+65 is within 4.5e-6 of the elements; the elements' ladders at 2 and 8 equal
+elements meet the stop, their h steps' changes 3.6e-6 and 2e-7.
+
+**σ's error, the mirrors**, at ψ fixed (elements 9 × 8; ψ's error is common to
+the three): σ33 to 65, 65 to 129, 33 to 129 are 6.2e-5, 1.8e-5, 8.0e-5 on
+three-species (dL_lower/dψ) and 1.9e-4, 8.5e-5, 1.5e-4 on rotating (dL_lower/dψ,
+dz/dψ). Chebyshev 65 × σ33 against 65 × σ65: 6.3e-5 and 1.9e-4. So σ converges
+at about 3.4 a doubling on three-species (σ33's error ~9e-5) and not
+monotonically on rotating. The ladders' σ change at their stop, 17 to 33, is
+4.4e-5 and 5.4e-5: at 1e-3 both bases stop at σ33 with σ's error 2 to 3 times
+that. At 1e-4 the Chebyshev ladder ends at its cap, 65 × σ65, on σ (6.3e-5,
+three-species) or ψ (2.5e-4, rotating); every elements ladder is refused at
+σ65 by the 5 GB cap, unmet.
+
+**a14**, σ33, dV'/dψ by line (ψ_N 0, 0.25, 0.5, 0.75, 1):
+
+| bands | line 0 | 0.25 | 0.5 | 0.75 | 1 |
+|---|---|---|---|---|---|
+| Chebyshev 65 against elements 9 × (7 + 50) | 1e-3 | 5e-6 | 7e-6 | 8e-7 | 5e-4 |
+| elements 9 × (7 + 50) against 5 × (31 + 50) | 1e-5 | 2e-4 | 3e-5 | 1e-6 | 1e-6 |
+| elements 9 × (7 + 50) against 9 × (8 + 50) | 8e-8 | 1e-4 | 1e-5 | 2e-6 | 3e-7 |
+| elements 5 × (31 + 50) against 5 × (32 + 50) | 4e-7 | 4e-4 | 6e-5 | 3e-6 | 1e-7 |
+
+The edge lines sit in the density tables' taper, where the kinks are (the 50
+knots above the threshold lie in ψ_N [0.001, 0.025] and [0.975, 0.999]); there
+the elements agree with each other to 1e-5 and 1e-6 and Chebyshev at its cap
+is 1e-3 and 5e-4 from them. On the interior lines Chebyshev 65 and the 9-node
+elements agree to 7e-6. With 8 or 32 equal elements, ψ_N 0.25 and 0.5 lie on
+element interfaces, and there the bands differ by 1e-4 to 4e-4 where those
+whose edges miss the lines (7, 31) agree with Chebyshev; reading the right
+element there (below) changes none of these numbers, so the penalty for a
+line on an interface on a14 is measured and not explained. σ: 5 × 80 (32 equal)
+at σ33 against σ65 is 3.0e-4 (dz/dψ), as Chebyshev 65 × σ33 against σ65. No
+band here is within 1e-4 of another in every group. The Chebyshev ladder ends
+at its cap at both targets, unmet on line 0's dV'/dψ (6.4e-3, 33 to 65); the
+elements' ladders end at the 3 GB cap at 17 nodes and σ17 (unmet 0.32 to
+0.80).
+
+**The circle** (`printEdgeDerivativeConvergence`, σ 33 a domain, lines at ψ_N
+0.1, 0.5, 0.9; seconds of each solve, LAPACK's LU for Chebyshev):
+
+| arm | Chebyshev 33 / 65 / 129 lines | elements 9 × 8 / 9 × 16 | elements 17 × 4 / 17 × 8 |
+|---|---|---|---|
+| exact, against the closed form | 1.4e-6 / 3.9e-7 / 3.9e-7 (1.5, 9.6, 70 s) | 2.8e-4 / 9.2e-6 (0.9, 1.9 s) | 2.7e-7 / 3.9e-7 (3.6, 4.6 s) |
+| kinked 1e-9, closed form | 6.6e-5 / 2.7e-5 / 6.2e-5 | 2.7e-4 / 9.7e-6 | 1.3e-6 / 3.2e-6 |
+| kinked 1e-7, closed form | 6.5e-3 / 2.7e-3 / 6.2e-3 | 8.5e-5 / 5.0e-5 | 1.3e-4 / 2.8e-4 |
+| smooth, change from the last count | 4.0e-3 / 3.5e-3 / 7.3e-6 | 5.3e-3 / 4.3e-3 | 4.2e-3 / 2.9e-3 |
+
+The floor 3.9e-7 is σ33's (ψ_N 0.1). The flux-kinked arms are not converged
+by either basis; the elements are 10 to 100 times closer at 1e-7. On the
+smooth arm (a source in ψ) the equal elements barely converge on the edge
+line ψ_N 0.9 (5.3e-3 to 4.3e-3) where Chebyshev, its nodes clustered at the
+edge, reaches 7.3e-6 at 129: equal elements leave the edge layer to the
+ladder's edge splits, which this study does not take. The 64-knot table with
+an edge on every knot (52 elements in the band): at 9 nodes (468 lines,
+6.7 s) the edge line's dV'/dψ is 5e-6 from Chebyshev 129's, at 5 nodes (260
+lines, 2.0 s) 1.8e-3; without the knots as edges, 17 × 8 is 4e-4 and 9 × 16
+2.4e-3 away.
+
+**A line on an element interface** (`printInterfaceReading`, the circle's
+closed form, the line on the first interface): dV'/dψ read off the left
+element (the last line, which carries the interface's rows, D continuous and
+its arc length, and no equation) and off the right element (the first line,
+X the left's), against the element's middle:
+
+| n × E | left | right | middle |
+|---|---|---|---|
+| 5 × 2 | -1.5 | 1.2e-1 | 1.2e-1 |
+| 5 × 8 | -1.3e-1 | 1.6e-2 | 7.0e-3 |
+| 9 × 4 | -1.1e-2 | 1.7e-4 | 3.8e-4 |
+| 9 × 8 | -5.4e-4 | 8.9e-6 | 1.4e-5 |
+| 17 × 4 | -1.9e-6 | 2.2e-9 | 9.4e-9 |
+
+The mean of the two halves the left's error. A line on an interface now reads
+the right element's derivatives whichever side of the node round-off puts it
+(`acrossLines()` in `InverseBandFamily.cpp`;
+`aLineOnAnElementInterfaceReadsTheRightElement`).
+
+What this does not cover: a reference within 1e-5 in every group on a14
+(none fits under 8 GB: elements at 9 nodes and σ65 there are ~4.7 GB over a
+4.4 GB base); σ beyond 129 on the mirrors; the elements' ladder with p per
+element or σ before p on the first tie; the interface rows' alternatives
+(the equation on the left line); the shipped meshes at `PlasmaSize` 0.02;
+`k` other than as shipped; timings at a quiet load; the device route (the
+elements' solver is host-only).

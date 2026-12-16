@@ -1315,6 +1315,68 @@ BOOST_AUTO_TEST_CASE( theLinesDerivativesAreTheServedValuesDifferenced )
 }
 
 /*
+ * A LINE ON AN ELEMENT INTERFACE IN PSI READS THE RIGHT ELEMENT
+ * (BandPsiBasis::Elements): the elements share X there and each has its own
+ * X_psi, and the left element's last line, which carries the interface's rows
+ * and no equation, has the poorer derivatives (printInterfaceReading). On the
+ * circle at 5 nodes an element, where the two sides differ, what is linear in
+ * X_psi -- dR_mid/dpsi, and dR/dpsi and dz/dpsi at the line's nodes -- on the
+ * interface against the line 1e-9 of the band inside the right element, and
+ * on a line 1e-15 of the band below the interface, where round-off would put
+ * it, the same: the step's own change, 1e-9 of the band times the second
+ * derivative, and round-off.
+ */
+BOOST_AUTO_TEST_CASE( aLineOnAnElementInterfaceReadsTheRightElement )
+{
+	CircleBand const band;
+	meq::InverseBandOptions options;
+	options.psiBasis = meq::BandPsiBasis::Elements;
+	options.psiNodes = 5;
+	options.psiElements = 3;
+	options.sigmaNodes = 17;
+	meq::InverseBandSolution const s = meq::solveInverseBand( band.problem(), options, rays() );
+	BOOST_TEST_REQUIRE( s.psiAxis.interfaces.size() == 2u );
+	double const width = s.psiAxis.nodes.back() - s.psiAxis.nodes.front();
+	double const span = outerLabel - innerLabel;
+	double const on = s.psiAxis.nodes[ s.psiAxis.interfaces[ 0 ] ];
+	double const step = 1.0e-9*width;
+	meq::BandFamilyOptions family;
+	family.labels = { ( on - step - innerLabel )/span, ( on - 1.0e-15*width - innerLabel )/span, ( on - innerLabel )/span,
+	                  ( on + step - innerLabel )/span };
+	meq::MirrorGeometry const lines = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+	                                                         endsOf( band ), family );
+	BOOST_TEST_REQUIRE( lines.lines.size() == 4u );
+	double const eps = std::numeric_limits<double>::epsilon();
+	auto rightSide = [ & ]( std::vector<double> const &below, std::vector<double> const &hair,
+	                        std::vector<double> const &at, std::vector<double> const &above, char const *what )
+	{
+		BOOST_TEST_REQUIRE( below.size() == at.size() );
+		BOOST_TEST_REQUIRE( above.size() == at.size() );
+		double scale = 0.0, apart = 0.0, miss = 0.0, hairMiss = 0.0;
+		for ( std::size_t k = 0; k < at.size(); ++k )
+		{
+			scale = std::max( scale, std::abs( at[ k ] ) );
+			apart = std::max( apart, std::abs( above[ k ] - below[ k ] ) );
+			miss = std::max( miss, std::abs( at[ k ] - above[ k ] ) );
+			hairMiss = std::max( hairMiss, std::abs( hair[ k ] - at[ k ] ) );
+		}
+		BOOST_TEST_MESSAGE( what << ": the sides " << apart/scale << " apart, the interface " << miss/scale
+		                         << " from the right's, the line below it by round-off " << hairMiss/scale );
+		// The sides differ by more than the step moves them: the case tests
+		// something.
+		BOOST_TEST_REQUIRE( apart > 1.0e-6*scale, what );
+		BOOST_TEST( miss <= 1.0e-6*scale + 1.0e3*eps*scale, what );
+		BOOST_TEST( hairMiss <= 1.0e3*eps*scale, what );
+	};
+	meq::MirrorFieldLine const &below = lines.lines[ 0 ], &hair = lines.lines[ 1 ], &at = lines.lines[ 2 ],
+	                           &above = lines.lines[ 3 ];
+	rightSide( { below.rMidplanePrime }, { hair.rMidplanePrime }, { at.rMidplanePrime }, { above.rMidplanePrime },
+	           "dR_mid/dpsi" );
+	rightSide( below.radiusPrime, hair.radiusPrime, at.radiusPrime, above.radiusPrime, "dR/dpsi" );
+	rightSide( below.zPrime, hair.zPrime, at.zPrime, above.zPrime, "dz/dpsi" );
+}
+
+/*
  * R_mid AND dR_mid/dpsi ARE THE MIDPLANE NODE'S (MEASUREMENTS.md M-611): the
  * node at s = 0 sits at sigma_0, so R_mid is its R_j and dR_mid/dpsi its
  * radiusPrime, both off the band's map, to the bit, from a field or off the
@@ -1397,14 +1459,56 @@ BOOST_AUTO_TEST_CASE( theMidplaneIsTheMidplaneNode )
  * each solve's nodes. MEQ_STUDY_ELEMENTS = n solves on elements in psi
  * (INVERSE-EQUILIBRIUM-PLAN.md, *Elements in psi*), n nodes an element, the
  * elements 1, 2, 4, ... equal ones while their nodes, ( n - 1 )E + 1, are
- * within the cap; each line prints its solve's seconds. MEQ_STUDY_KINKS
- * puts an element edge on each knot of the table arms (the problem's
- * psiKinks), so their elements are at least the knots, and the elements'
- * count that doubles is the equal ones beside them. The band's LU is LAPACK's, threaded, where meq_core has
+ * within the cap; each line prints its solve's seconds. MEQ_STUDY_KINKS = K
+ * puts an element edge on each knot of the table arms of K knots or fewer
+ * (the problem's psiKinks), so their elements are at least the knots, and
+ * the elements' count that doubles is the equal ones beside them. The band's LU is LAPACK's, threaded, where meq_core has
  * it (MEQ_TEST_HAVE_LAPACK_LU: InverseBandField.cpp needs MFEM); in CI's
  * MFEM-free half it is the default, serial, and psi 129 alone takes more
  * than fifteen minutes.
  */
+/*
+ * STUDY (disabled): dV'/dpsi AND dR_mid/dpsi ON A LINE AT AN ELEMENT
+ * INTERFACE IN PSI against the closed form, on the circle, n nodes an element
+ * and E equal elements, the line at the first interface; MEQ_PROBE_ACROSS
+ * (left, right; unset, the mean) chooses the side read there. Beside it the
+ * same at the middle of the first element. (M-694: the left side 10 to 300
+ * times the right's, which is the middle's.)
+ */
+BOOST_AUTO_TEST_CASE( printInterfaceReading, *boost::unit_test::disabled() )
+{
+	CircleBand const band;
+	double const span = outerLabel - innerLabel;
+	auto vPrimeAt = [ & ]( double psi ) { return exactLine( band, std::sqrt( 2.0*psi ) ).vPrime; };
+	auto exactSlope = [ & ]( double psi )
+	{
+		double const d = 1.0e-3;
+		return ( 8.0*( vPrimeAt( psi + d ) - vPrimeAt( psi - d ) ) - ( vPrimeAt( psi + 2.0*d ) - vPrimeAt( psi - 2.0*d ) ) )
+		       /( 12.0*d );
+	};
+	for ( std::size_t nodes : { 5u, 9u, 17u } )
+		for ( std::size_t elements : { 2u, 4u, 8u } )
+		{
+			meq::InverseBandOptions options;
+			options.psiBasis = meq::BandPsiBasis::Elements;
+			options.psiNodes = nodes;
+			options.psiElements = elements;
+			options.sigmaNodes = 33;
+			options.sigmaDomains = 2;
+			meq::InverseBandSolution const s = meq::solveInverseBand( band.problem(), options, rays() );
+			double const on = s.psiAxis.nodes[ s.psiAxis.interfaces[ 0 ] ];
+			double const mid = 0.5*( s.psiAxis.nodes.front() + on );
+			meq::BandFamilyOptions family;
+			family.labels = { ( mid - innerLabel )/span, ( on - innerLabel )/span };
+			meq::MirrorGeometry const lines = meq::inverseBandFamily( s, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+			                                                         endsOf( band ), family );
+			double const exactOn = exactSlope( on ), exactMid = exactSlope( mid );
+			std::printf( "n %2zu E %zu: dV'/dpsi on the interface %+.3e, mid-element %+.3e (relative)\n", nodes, elements,
+			             ( lines.lines[ 1 ].vPrimePrime - exactOn )/std::abs( exactOn ),
+			             ( lines.lines[ 0 ].vPrimePrime - exactMid )/std::abs( exactMid ) );
+		}
+}
+
 BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disabled() )
 {
 	CircleBand const band;
@@ -1478,7 +1582,7 @@ BOOST_AUTO_TEST_CASE( printEdgeDerivativeConvergence, *boost::unit_test::disable
 			auto const smoothSlope = problem.sourcePsiSlope;
 			double const span = outerLabel - innerLabel, scale = arm.c;
 			int const knots = arm.knots;
-			if ( knots > 0 && std::getenv( "MEQ_STUDY_KINKS" ) )
+			if ( knots > 0 && std::getenv( "MEQ_STUDY_KINKS" ) && knots <= std::atoi( std::getenv( "MEQ_STUDY_KINKS" ) ) )
 				for ( int k = 1; k < knots; ++k )
 					problem.psiKinks.push_back( { innerLabel + span*k/knots, std::numeric_limits<double>::infinity() } );
 			// p' and p'' at psi: exact, or off p's Hermite cubic on the knots.

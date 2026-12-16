@@ -4,6 +4,7 @@
 #include <array>
 #include <exception>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -14,6 +15,37 @@ namespace meq
 	namespace
 	{
 		constexpr double pi = 3.14159265358979323846;
+
+		/*
+		 * A VALUE ACROSS THE LINES AT psi: the axis's interpolant, except on
+		 * an element interface in psi (BandPsiBasis::Elements), where the
+		 * two elements' lines share X but each has its own X_psi and
+		 * X_psi-psi: there the right element's, whatever side of the node
+		 * round-off puts psi. The left element's last line carries the
+		 * interface's rows (D continuous, its arc length) and no equation,
+		 * and its derivatives there are the poorer: on the circle's closed
+		 * form, dV'/dpsi on the interface is 1.5, 1.1e-2 and 1.9e-6 off read
+		 * from the left at 5 x 2, 9 x 4 and 17 x 4 nodes x elements, 0.12,
+		 * 1.7e-4 and 2.2e-9 from the right, as in the element's middle
+		 * (M-694; InverseBandFamilyTests printInterfaceReading).
+		 */
+		double acrossLines( BandAxis const &axis, std::vector<double> const &values, double psi )
+		{
+			double const width = axis.nodes.back() - axis.nodes.front();
+			for ( std::size_t left : axis.interfaces )
+				if ( std::abs( psi - axis.nodes[ left ] ) <= 64.0*std::numeric_limits<double>::epsilon()*std::abs( width ) )
+				{
+					if ( char const *side = std::getenv( "MEQ_PROBE_ACROSS" ) ) // PROBE: left, right or mean
+					{
+						if ( side[ 0 ] == 'l' )
+							return values[ left ];
+						if ( side[ 0 ] == 'm' )
+							return 0.5*( values[ left ] + values[ left + 1 ] );
+					}
+					return values[ left + 1 ];
+				}
+			return chebyshevInterpolate( axis, values, psi );
+		}
 
 		/// The band's nodal arrays and their first derivatives, psi-major.
 		struct BandData
@@ -99,7 +131,7 @@ namespace meq
 				std::vector<double> c( np );
 				for ( std::size_t i = 0; i < np; ++i )
 					c[ i ] = all[ i*ns + j ];
-				return chebyshevInterpolate( data.band.psiAxis, c, psi );
+				return acrossLines( data.band.psiAxis, c, psi );
 			};
 			for ( std::vector<double> *v : { &line.r, &line.z, &line.rp, &line.zp, &line.rs, &line.zs, &line.rss,
 			                                 &line.zss, &line.rpp, &line.zpp, &line.rps, &line.zps } )
@@ -1455,7 +1487,7 @@ namespace meq
 			{
 				std::vector<double> unit( np, 0.0 );
 				unit[ k ] = 1.0;
-				map.across[ k ] = chebyshevInterpolate( band.psiAxis, unit, familyLine.psi );
+				map.across[ k ] = acrossLines( band.psiAxis, unit, familyLine.psi );
 			}
 			for ( std::size_t i = 0; i < np; ++i )
 				for ( std::size_t k = 0; k < np; ++k )

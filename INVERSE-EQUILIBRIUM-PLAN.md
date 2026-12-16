@@ -190,7 +190,10 @@ grows as (N_ψ N_σ)³.
   conservation form for: D = R_ψ Z_σ − R_σ Z_ψ continuous (the flux through
   the line, |X_σ|²/(R D), with X_σ already continuous), beside the line's own
   arc-length row; X_ψ continuous in full in place of the arc length gave the
-  same error to three digits on the closed form.
+  same error to three digits on the closed form. The left line carries no
+  equation, and its element's derivatives there are the poorer (10 to 300
+  times on the closed form, M-694), so a line read on an interface takes the
+  right element's.
 - **The Jacobian is stored by line windows.** Each row holds the columns of
   the lines its node couples to: its element's, and on an interface's left
   line both elements'. One ψ domain is the dense matrix, entry for entry, so
@@ -227,6 +230,20 @@ grows as (N_ψ N_σ)³.
   profile's knot in the profiles' argument Ψ, so it moves with the levels:
   the tangent to a change of the levels keeps each edge's place in the band,
   and its finite-difference check moves the kinks with the levels.
+- **What the measurements say (M-694).** On kinked data the elements
+  resolve what Chebyshev cannot (gf1-jump's edge lines' dV′/dψ: elements
+  agree to 1e-5, Chebyshev at its cap 1e-3 away); on smooth data Chebyshev is
+  cheaper for the same error, and equal elements leave the band's edge layer
+  to the edge splits. The ladder as built is memory-bound: its p direction
+  refines every element's nodes together (33 nodes an element on the shipped
+  mirrors, 4.7 GB), and on gf1-jump's ~50 kink edges it stops at 17 nodes and
+  σ17. At 1e-4 neither basis closes the delivered stop at the data's own
+  error: σ, which both share, converges algebraically in dL/dψ and dz/dψ
+  (σ33's error ~9e-5 and 1.5e-4 on the shipped mirrors), and its 17-to-33
+  change understates it 2 to 3 times. Open: p per element, σ before p on the
+  ladder's first tie, the equation on the interface's left line, and the
+  penalty for a line on an interface on gf1-jump (1e-4 at 9 nodes, not
+  explained).
 - **Not in the prototype:** a session freezing an element axis (the frozen
   counts are Chebyshev's; a session refuses elements by name); single
   precision (deferred by the user); p per element.
