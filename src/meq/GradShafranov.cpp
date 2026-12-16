@@ -590,6 +590,11 @@ namespace
 		(void)refinementCap;
 		(void)reproducible;
 		(void)threads;
+		// DIAGNOSTIC, NOT TO BE COMMITTED.
+		if ( char const *e = std::getenv( "MEQ_DIAG_REPRODUCIBLE" ) )
+			reproducible = std::atoi( e );
+		if ( char const *e = std::getenv( "MEQ_DIAG_TRACE_THREADS" ) )
+			threads = std::atoi( e );
 		switch ( choice )
 		{
 			case GradShafranovSolver::TraceSolver::UMFPack:
