@@ -32017,15 +32017,18 @@ limits gf1-jump once the taper is smooth; a smoother taper or elements in psi
 
 **THE INNER LABEL'S END SLOPES TIED (NOT-A-KNOT): MaNTA'S FIRST GF1 SOLVE
 REACHES ITS INPUTS ON 8, 16, 24 AND 32 CELLS. THE NULL WAS THE CONTENT ROWS'
-OWN, AT KNOT 0. DELIVERED CONTENTS AND L DO NOT CONVERGE CLEANLY UNDER h OR
-k, AND THE INNER LABEL'S L STAYS NEAR 1.8e-3 OF ITS SCALE WITH OR WITHOUT THE
-TIE, AND AT FIXED KNOTS THE FIRST INTERVAL'S DELIVERED CONTENT STOPS FALLING
-WITH h.** Worktree `wt-points`, branch `fix/band-cap-inner-label` (on c8ee2f5),
-double, OMP 8. Each run is `tools/manta-proxy/proxy.py`'s first Solve
-(`PROXY_WARM=0`): `tests/data/mirror-manta-gf1.toml` and MaNTA's 8-cell
-initial state (`manta-gf1-initial.dat`) at the new cells' nodes. MEQ is at
-`k = 3`, on a 25 x 25 band (`MirrorBandPsiNodes`, `MirrorBandSigmaNodes`),
-unless a row says otherwise.
+OWN, AT KNOT 0. AWAY FROM THE LABEL THE DELIVERED CONTENTS AND L HOLD AT A
+4e-4 FLOOR FROM 16 CELLS ON; THE INNER LABEL'S L STAYS NEAR 1.8e-3 OF ITS
+SCALE WITH OR WITHOUT THE TIE; AT FIXED KNOTS THE FIRST INTERVAL'S DELIVERED
+CONTENT STOPS FALLING WITH h AND FALLS WITH THE KNOTS.** Worktree
+`wt-points`, branch `fix/band-cap-inner-label` at 8a10fe9, double, OMP 8.
+Each run is `tools/manta-proxy/proxy.py`'s first Solve (`PROXY_WARM=0`):
+`tests/data/mirror-manta-gf1.toml` and MaNTA's 8-cell initial state
+(`manta-gf1-initial.dat`) at the new cells' nodes. MEQ is at `k = 3`. The
+band is the proxy's default, 65 x 65, or 25 x 25 (`MirrorBandPsiNodes`,
+`MirrorBandSigmaNodes`) where a table or row says so. The 8- and 16-cell
+first Solves on the 25 x 25 band deliver the same bits at 8a10fe9 as the
+runs quoted here.
 
 **The null, before the tie.** The rows `A` and their Schur complement `S = A
 - B J^-1 C` are dumped at every step of the 16-cell stall (86 steps, ending at
@@ -32044,7 +32047,7 @@ least singular vector at the last step (block 0 is N_D, block 1 is omega):
 
 At the first step the same direction is already least, at 4.6e-5 to 9.3e-3.
 In every scaling it is knot 0's (the inner label's), 2 to 4 decades below
-the next. `A` alone is as singular as `S`, so the null belongs to the rows
+the next. These dumps are on the 25 x 25 band. `A` alone is as singular as `S`, so the null belongs to the rows
 and does not come in through the field. At the stall the slopes have run
 away: N_D's s_0 is -1.04e20 m^-3 against s_1 = 1.8e19 and v_0 = 3.7e18;
 omega's s_0 is -2.9e8 against s_1 = -1.5e7 and v_0 = 1.0e7.
@@ -32053,12 +32056,14 @@ omega's s_0 is -2.9e8 against s_1 = -1.5e7 and v_0 = 1.0e7.
 slope row is the not-a-knot condition at knot 1, exact for a cubic, in
 place of `l_1`'s moment. The value rows stay, so each block's total is held.
 
-| cells | stages (lambda, Newton steps) | first Solve | peak |
-|---|---|---|---|
-| 8 | 1.0 refused, 0.5 in 11, 1.0 in 6 | 68.6 s | 1.5 GB |
-| 16 | 1.0 refused, 0.5 in 9, 1.0 in 6 | 59.2 s | 1.9 GB |
-| 24 | 1.0 refused, 0.5 in 10, 1.0 in 6 | 84.6 s | 2.3 GB |
-| 32 | 1.0 and 0.5 refused, 0.25 in 8, 0.75 in 5, 1.0 in 5 | 167.5 s | 2.9 GB |
+The stages are the same on both bands:
+
+| cells | stages (lambda, Newton steps) | first Solve, 65 x 65 | peak | first Solve, 25 x 25 | peak |
+|---|---|---|---|---|---|
+| 8 | 1.0 refused, 0.5 in 11, 1.0 in 6 | 111.4 s | 3.7 GB | 68.6 s | 1.5 GB |
+| 16 | 1.0 refused, 0.5 in 9, 1.0 in 6 | 103.1 s | 4.0 GB | 59.2 s | 1.9 GB |
+| 24 | 1.0 refused, 0.5 in 10, 1.0 in 6 | 131.4 s | 4.5 GB | 84.6 s | 2.3 GB |
+| 32 | 1.0 and 0.5 refused, 0.25 in 8, 0.75 in 5, 1.0 in 5 | 219.2 s | 5.3 GB | 167.5 s | 2.9 GB |
 
 Without the tie, 8 and 16 cells stop at lambda 0.109 and 0.234375 (M-604;
 16 cells: 318 s to the refusal). Every refused stage is the continuation's
@@ -32079,34 +32084,45 @@ pass on the default band (113 s at 3.6 GB, 107 s at 4.0 GB).
 8-cell cubic itself. Each miss is the largest `|delivered - requested|` over
 the lines, relative to the request's largest:
 
-| run | N_D, worst (x) | N_D, x >= 0.1 | L, worst (x) | L, x >= 0.1 |
-|---|---|---|---|---|
-| 8 cells | 6.67e-2 (0) | 3.26e-3 | 2.31e-3 (0.005) | 1.47e-3 |
-| 16 cells | 2.79e-2 (0) | 4.00e-4 | 1.87e-3 (0.002) | 3.17e-4 |
-| 24 cells | 1.34e-3 (0.013) | 4.73e-4 | 1.65e-3 (0) | 5.43e-4 |
-| 32 cells | 8.32e-3 (0) | 1.02e-3 | 1.91e-3 (0) | 1.15e-3 |
-| 16 cells, `k = 2` | 8.40e-3 (0) | 2.57e-3 | 2.73e-3 (0.373) | 2.73e-3 |
-| 16 cells, `k = 4` | 2.24e-2 (0) | 6.66e-4 | 8.55e-4 (0.002) | 4.62e-4 |
-| 16 cells, 49 x 49 band | 2.79e-2 (0) | 3.71e-4 | 1.87e-3 (0.002) | 3.56e-4 |
-| 24 cells, untied | 3.86e-3 (0) | 3.48e-4 | 1.89e-3 (0) | 4.13e-4 |
+| run | band | N_D, worst (x) | N_D, x >= 0.1 | L, worst (x) | L, x >= 0.1 |
+|---|---|---|---|---|---|
+| 8 cells | 65 x 65 | 6.67e-2 (0) | 2.68e-3 | 2.29e-3 (0.005) | 6.64e-4 |
+| 16 cells | 65 x 65 | 2.79e-2 (0) | 4.11e-4 | 1.87e-3 (0.002) | 3.35e-4 |
+| 24 cells | 65 x 65 | 1.32e-3 (0.013) | 4.42e-4 | 1.65e-3 (0) | 5.21e-4 |
+| 32 cells | 65 x 65 | 8.29e-3 (0) | 4.21e-4 | 1.90e-3 (0) | 4.72e-4 |
+| 8 cells | 25 x 25 | 6.67e-2 (0) | 3.26e-3 | 2.31e-3 (0.005) | 1.47e-3 |
+| 16 cells | 25 x 25 | 2.79e-2 (0) | 4.00e-4 | 1.87e-3 (0.002) | 3.17e-4 |
+| 24 cells | 25 x 25 | 1.34e-3 (0.013) | 4.73e-4 | 1.65e-3 (0) | 5.43e-4 |
+| 32 cells | 25 x 25 | 8.32e-3 (0) | 1.02e-3 | 1.91e-3 (0) | 1.15e-3 |
+| 16 cells, `k = 2` | 25 x 25 | 8.40e-3 (0) | 2.57e-3 | 2.73e-3 (0.373) | 2.73e-3 |
+| 16 cells, `k = 4` | 25 x 25 | 2.24e-2 (0) | 6.66e-4 | 8.55e-4 (0.002) | 4.62e-4 |
+| 16 cells | 49 x 49 | 2.79e-2 (0) | 3.71e-4 | 1.87e-3 (0.002) | 3.56e-4 |
+| 24 cells, untied | 25 x 25 | 3.86e-3 (0) | 3.48e-4 | 1.89e-3 (0) | 4.13e-4 |
 
 These are reds against the acceptance ("delivered V'<n_s> and L converging
 under h and k"):
-- Away from the label, the misses fall from 8 to 16 cells and then grow.
-  At 32 cells N_D and L both miss by about 1e-3 at x 0.34 to 0.35.
-- The inner label's N_D falls with h but changes sign from 16 to 32 cells.
+- Away from the label, on the default band, the misses fall from 8 to 16
+  cells and then hold: N_D at 4.1e-4 to 4.4e-4, L at 3.4e-4 to 5.2e-4.
+- The inner label's N_D falls with h but changes sign from 24 to 32 cells
+  (+3.9e-4, then -8.3e-3).
 - L at the inner label holds at 1.6e-3 to 1.9e-3 for every cell count, tied
   or not.
-- Under MEQ's `k` neither quantity falls monotonically.
+- Under MEQ's `k` at 16 cells (25 x 25) neither quantity falls
+  monotonically.
 
-The 49 x 49 band moves nothing, so the band's resolution is not the floor.
-The 24-cell pair is one change apart: the tie cuts the inner label's N_D
-tenfold at its first line and raises the bulk misses by about 35%, and the
-stages and step counts are identical.
+The band moves the delivered contents. Against the default band, the
+25 x 25 band's N_D differs by up to 9.6e-4, 2.9e-4 and 8.5e-4 of the
+request's largest at 8, 16 and 32 cells, at x 0.27 to 0.34; its 32-cell
+misses of 1.0e-3 and 1.15e-3 away from the label are 4.2e-4 and 4.7e-4 on
+the default band. At 16 cells the 49 x 49 band's N_D is 1.3e-4 from the
+25 x 25 band's and 1.6e-4 from the default band's, so the three bands do
+not order by node count there. The 24-cell pair is one change apart, on
+the 25 x 25 band: the tie cuts the inner label's N_D tenfold at its first
+line and raises the bulk misses by about 35%, and the stages and step
+counts are identical.
 
 **The tie's cost at fixed knots** (`RunSession`'s
-`mirror/theDeliveredContentsConvergeToTheContentsAskedFor`, red with the
-tie). The case asks for a content that the untied Hermite space holds. The
+`mirror/theDeliveredContentsConvergeToTheContentsAskedFor`). The case asks for a content that the untied Hermite space holds. The
 largest gap on the lines inside the first knot interval (`0 < psi_N < h_0`),
 against those beyond it, at 17 knots:
 
@@ -32122,7 +32138,10 @@ The untied columns come from an earlier full-suite log on another branch
 tied gaps fall with `h` and with `k`. Inside it they stay near 7e-4 under `h`
 and fall with the knots: the line at `psi_N` 0.0528 reads 7.0e-3, 7.0e-4 and
 2.3e-5 at 9, 17 and 33 knots (at 33 knots it lies in the second interval).
-The case asserts that the inside lines fall with `h`, so the tie turns it red.
+The case reads the lines in the first interval of 17 knots with the knots,
+and those beyond it with `h` and `k`, and passes (300 s, 4.1 GB). Beyond it
+the 33-knot run reads 2.6e-4 against 17 knots' 2.3e-4 at `PlasmaSize` 0.1;
+the case does not read that gap with the knots.
 
 **The response.** `Run::applyResponse()`'s content inputs first moved the
 tied rows by MaNTA's moment direction. That put `G' dp` 1.7e-6 to 4.4e-6 off
@@ -32134,8 +32153,10 @@ What this does not cover:
 - an untied run of `theDeliveredContentsConvergeToTheContentsAskedFor` on
   this branch;
 - what sets the delivered floor away from the label, and the L floor at it:
-  the field's mesh (`PlasmaSize` fixed), the fit of `W`, and the request's
-  own kinks at the 8-cell faces were not separated;
+  the field's mesh (`PlasmaSize` fixed), the fit of `W`, the band, and the
+  request's own kinks at the 8-cell faces were not separated;
+- the untied 24-cell control on the default band, and `k = 2` and `k = 4`
+  at 16 cells on it;
 - the untied solve at 32 cells, and on the default band below 24 cells;
 - a tie at the outer label, or a Galerkin-projected tie (`C^T r`) in place
   of a replaced row;
