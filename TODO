@@ -7,6 +7,84 @@ is known and the open questions are named.
 
 
 ================================================================================
+The paper (../paper, sections of 2026-12-05) promises what the code lacks
+Raised 2026-12-11 from an audit of every capability claim against main
+(read-only). Each item is either built or the paper's text narrowed.
+================================================================================
+
+  NOT BUILT, PAPER DESCRIBES IT AS PRESENT OR AS THE METHOD:
+  - The inverse band for a tokamak (inverse.tex, section 9). InverseBand is
+    mirror-box only: no Fourier/periodic theta basis (BandAxis::periodic is
+    set nowhere), AngleCondition has only ArcLength (no straight-field-line
+    D ~ G(psi) R^l), no tokamak route through Config, the driver or Python
+    (Run::InverseBandRequest is gated by supportIsBox()). Also absent: the
+    warm start by rays from the located axis, the inner region from the
+    axis expansion, the traced outer region, and the band-minus-direct
+    difference reported as an error measure. INVERSE-EQUILIBRIUM-PLAN.md
+    section 4. The paper's own author note asks: build it on the shipped
+    tokamak cases, or present the section as the method being adopted.
+  - The exact cut rule beside a tokamak / free boundary (freeboundary.tex,
+    "not yet the default"). Worse than the text: Config.cpp refuses
+    CutRule = true beside a one-sided support until EDGE-NEWTON-PLAN.md
+    CE-5; it is the default only beside a box.
+  - Parse-time refusals naming the key (implementation.tex). None of the
+    three examples is one: a source not vanishing on the axis is a driver
+    check after the solve, naming no key; Omega_h reaching the background
+    box is accepted unless it touches every side (AdaptiveDomain; also
+    claimed in discretization.tex 3.1); a free boundary whose profiles do
+    not vanish at the edge is not checked (docs/configuration.rst says
+    nothing can).
+  - Output outside Gamma "evaluated from the exterior expansion"
+    (implementation.tex): grid nodes outside the domain are NaN with
+    inside = 0; the coefficients are only .nc attributes. The band's
+    extrapolated flag is implemented.
+  - ECOM and NICE drivers: results.tex compares against both, but
+    source/ has no ECOM driver and only HOW_TO_DRIVE_NICE.md. The data
+    availability statement names only CHEASE and freegs4e.
+
+  TEXT TO NARROW OR CORRECT:
+  - implementation.tex's three kept-failing tests: PlasmaEdgeConvergence
+    and XPointBorder are in tests/known-red.txt; the internal-layer one
+    (PedestalConvergence, internalLayerSelfConverges) is an ordinary test
+    meant to pass, and the TODO records its k = 3 cold solve wandering,
+    not a k = 2 coarse failure.
+  - Truncation monitor: ExteriorDtN::truncationRatio is the larger of the
+    last two |a_n| sqrt(chi_n) over the largest amplitude, always the last
+    two modes; the paper says the ratio of the last two, even modes only
+    when up-down symmetric.
+  - "A single-precision build exists": MEQ has no option (precision comes
+    from the MFEM install), and single is deferred (2026-12-08).
+  - results.tex says six fixed-boundary cases; examples/ ships ten (and its
+    author note: rerun on the new set).
+  - Rectangular coils' psi_c is Gauss-panel quadrature, not closed form;
+    profile tables require the derivative column (no slope estimation);
+    the turning-point warning is a printed message.
+  - Anisotropy caveats are still accurate: tokamak is library-only (Config
+    requires SupportShape = "box"), tau(1-Delta) has no config key, and
+    I_p, the estimator and flux-surface quantities are refused.
+
+  NOT CHECKED: that iterates may pass Delta = 1, that phi_0 is never
+  cached, and thread determinism of assembly.
+
+================================================================================
+RunSession's 40x-density resolve crawls, then converges (DEFECT, open)
+Raised 2026-12-11, from CI's RunSession red (fix/ci-failed-resolve-step).
+================================================================================
+
+  mirror/aFailedResolveLeavesTheRunAsItWas, k = 3, the fixed rule: since
+  e51276d (the reaction-following tau reads each table's continuous
+  curvature) the resolve at 40 times the electron density, meant to fail,
+  converges: the residual sits at 0.79 to 0.18 of its first value for 12
+  steps, then falls quadratically to 6.5e-14 by step 18 (locally; 12 steps
+  on the runner). At 85fc108 the same request fails. The test now asks
+  400x, which stalls at 0.79 to 0.97 for 30 steps (b00bdd8; main's 0187d1b
+  sets the same value). Open: why a 40x resolve crawls for 12 steps under
+  the new tau -- whether the state it reaches is a real equilibrium of the
+  request, and what the crawl is (globalisation, a fold, the tau's own
+  curvature term). Reproduce: build RunSession alone, run that case at
+  factor 40, OMP 8, MKL 1, at 85fc108 (fails) and e51276d (crawls, solves).
+
+================================================================================
 A served line node's B is C^0 in the tables where it crosses an element face
 Raised 2026-12-10, from MirrorTableResponse's Omega B_j (MEASUREMENTS.md M-673).
 The user accepts the kink for now: revisit only if MaNTA's Newton is seen to
