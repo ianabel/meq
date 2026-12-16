@@ -244,6 +244,10 @@ grows as (N_ψ N_σ)³.
   ladder's first tie, the equation on the interface's left line, and the
   penalty for a line on an interface on gf1-jump (1e-4 at 9 nodes, not
   explained).
+  **Next (the user, 2026-12-16): σ's algebraic rate first.** It caps both
+  bases, so measure why σ converges algebraically in dL/dψ and dz/dψ (the
+  throat or the ends, presumably) and fix that; elements in ψ stay on this
+  branch, selectable, Chebyshev the default, until it is done.
 - **Not in the prototype:** a session freezing an element axis (the frozen
   counts are Chebyshev's; a session refuses elements by name); single
   precision (deferred by the user); p per element.
