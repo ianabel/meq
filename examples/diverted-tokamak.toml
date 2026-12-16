@@ -17,7 +17,7 @@
 #       --coil 0.95 -1.15 0.10 0.10 --coil 0.95 1.05 0.10 0.10 \
 #       --coil 1.70 -0.65 0.10 0.10 --coil 1.70 0.55 0.10 0.10 \
 #       --coil-size 0.04 --plasma 0.75 -0.80 1.20 1.80 --plasma-size 0.07 \
-#       --check -o examples/diverted-tokamak.msh
+#       --gamma 2.4 0 --check -o examples/diverted-tokamak.msh
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
@@ -52,7 +52,7 @@
 
 [mesh]
 # The gmsh half-disc: rho = 2.6, reaching R = 0 EXACTLY, with the four
-# conductors meshed to rather than cut.  2870 elements, 1475 nodes.
+# conductors meshed to rather than cut.  2982 elements, 1532 nodes.
 File = "diverted-tokamak.msh"
 
 [discretisation]

@@ -903,11 +903,11 @@ FREE-boundary problem: same four coils, same profile shape, same prescribed
 it is driven from `examples/` rather than from here — but the reference, the
 profile conversion and the initial guess are all this directory's.
 
-| | freegs4e, 129² | MEQ, `k = 3`, 1601 elements | apart |
+| | freegs4e, 129² | MEQ, `k = 3`, 1905 elements | apart |
 |---|---|---|---|
-| `ψ_ax` | 9.483141e-02 | **9.484400e-02** | **1.33e-04** |
-| `ψ_bnd` | 2.781829e-02 | **2.782291e-02** | **1.66e-04** |
-| profile amplitude | 1, by construction | **1.001239** | 1.24e-03 |
+| `ψ_ax` | 9.483141e-02 | **9.482521e-02** | **6.5e-05** |
+| `ψ_bnd` | 2.781829e-02 | **2.782144e-02** | **1.1e-04** |
+| profile amplitude | 1, by construction | **1.000356** | 3.6e-04 |
 | `I_p` | 3.0e+05 A | 3.000000e+05 A | it is the constraint |
 
 ### The conductors
@@ -977,14 +977,18 @@ MEQ pins `ψ_bnd` at the limiter point itself: `GradShafranovSolver::LimiterCons
 evaluates `ψ_h` AT the point. Pinning at the nearest potential dof is an `O( h )`
 error at every degree, so a requested point is never snapped; see `CLAUDE_FB.md`,
 *FB-6 is beaten*. Uniform refinement of the shipped `.msh`,
-`RefinementLevels = 0, 1, 2`:
+`RefinementLevels = 0, 1, 2`, twenty modes (MEASUREMENTS.md M-767):
 
-| elements | 1601 | 6527 | 26375 | order | limit | vs the reference |
-|---|---|---|---|---|---|---|
-| `ψ_ax` | 9.484400e-02 | 9.482652e-02 | 9.482423e-02 | **2.93** | 9.482388e-02 | **7.9e-05** |
+| elements | 1905 | 7789 | 31459 | vs the reference, finest |
+|---|---|---|---|---|
+| `ψ_ax` | 9.482521e-02 | 9.482832e-02 | 9.482819e-02 | **3.4e-05** |
+| `ψ_bnd` | 2.782144e-02 | 2.782470e-02 | 2.782470e-02 | **2.3e-04** |
 
-The regression ships the coarse mesh: it is on the same branch at a fraction of
-the cost and is within 1.4e-04 of that limit.
+The differences change sign in `ψ_ax` (+3.1e-06, then −1.3e-07), so no order is
+read off them; the finest two agree to 1.3e-06 in `ψ_ax` and 1.8e-07 in
+`ψ_bnd`. The regression ships the coarse mesh: it is on the same branch at a
+fraction of the cost and within 3.1e-05 of the finest in `ψ_ax` and 1.2e-04 in
+`ψ_bnd`.
 
 **WHY THE LIMITER IS PRESCRIBED AS A POINT AND NOT AS A CURVE.**
 `FreeGSProfileMixin.attach_limiter` builds the innermost layer of grid CELLS
@@ -1034,7 +1038,7 @@ limit, so what is left is the reference's grid error rather than MEQ's.
 the baseline table puts it 2.0% in `ψ_ax` and 6.3% in `ψ_bnd` from its own
 Richardson limit. That is not a reason to compare against the limit instead —
 the limit is a number neither code computed — but it is a reason not to read the
-1.33e-04 above as a statement about either code's discretisation.
+6.5e-05 above as a statement about either code's discretisation.
 
 ### Regenerating the fixture
 
@@ -1056,26 +1060,24 @@ $B/venv/bin/python $B/mkexactguess.py $R/H_limited_circular.npz \
         $S/examples/limited-tokamak-guess.mesh \
         $S/examples/limited-tokamak-guess.gf 2.60 32
 
-# 4. the mesh -- BUT SEE BELOW BEFORE REGENERATING IT
+# 4. the mesh
 python3 $S/tools/mesh/halfdisc.py --rho 2.6 --size 0.30 --coil-size 0.05 \
         --coil 1.70  0.85 0.10 0.10  --coil 1.70 -0.95 0.10 0.10 \
         --coil 0.50  1.05 0.10 0.10  --coil 0.50 -1.15 0.10 0.10 \
-        --plasma 0.60 -0.45 0.85 0.90 --plasma-size 0.09 --check \
+        --plasma 0.60 -0.45 0.85 0.90 --plasma-size 0.09 --gamma 2.4 0 --check \
         -o $S/examples/limited-tokamak.msh
 ```
 
-**THE SHIPPED `.msh` IS THE FIXTURE AND THAT COMMAND DOES NOT REPRODUCE IT.**
-The four conductors and `--rho` are read straight off the file and are certain;
-the three SIZE arguments are recovered from its element edges and are not, so
-the command writes a different triangulation. MEQ's own mesh scatter at this
-resolution is 1.5–2% in `ψ_ax`, so a regenerated mesh lands on the same branch
-at a different discretisation error, and `theDriverSolvesALimitedTokamak` gates
-`ψ_ax` at 1e-02.
-
-**Regenerating the mesh is therefore a re-measurement and not a rebuild.** If it
-has to happen, run the fine mesh too to separate scatter from a real change, and
-move the gate to what the new fixture measures rather than relaxing it to
-whatever passes.
+**THE SHIPPED `.msh` IS THE FIXTURE, AND THAT COMMAND WRITES IT BYTE FOR BYTE
+UNDER gmsh 4.14.0.** `--gamma 2.4 0` is `[boundary.exterior]`'s semicircle: the
+strip between each coil and it is sized from their gap (`--gap-ratio`, default
+0.15, M-763), which is what holds the vacuum field on the plasma's disc to
+2.9e-06 at k = 3 (M-764). Another gmsh can triangulate the same command
+differently, and a different triangulation lands at a different discretisation
+error, so regenerating the mesh under another gmsh is a re-measurement and not
+a rebuild: run the fine mesh too to separate the triangulation from a real
+change, and move the gate to what the new fixture measures rather than relaxing
+it to whatever passes.
 
 **THE GUESS IS PART OF THE PROBLEM STATEMENT, NOT AN OPTIMISATION.** A cold bump
 start of `examples/free-boundary-halfdisc.toml`'s kind wanders for 200 iterations
@@ -1120,10 +1122,10 @@ One key changed, same mesh and same guess:
 
 | | `ψ_ax` | from the reference |
 |---|---|---|
-| `k = 2` | 9.349647e-02 | 1.4e-02 |
-| **`k = 3`** | **9.484400e-02** | **1.33e-04** |
+| `k = 2` | 9.467126e-02 | 1.7e-03 |
+| **`k = 3`** | **9.482521e-02** | **6.5e-05** |
 
-`p`-refinement is worth about **100×** in `ψ_ax`. That is the same shape as the
+`p`-refinement is worth about **26×** in `ψ_ax`. That is the same shape as the
 fixed-boundary finding above — *`k = 2, refine = 1` does not converge on MAST or
 DIII-D while `k = 3` does on the same mesh* — and it is why the regression runs
 degree 2 as a control rather than merely running degree 3. At degree 2 the run
@@ -1149,11 +1151,16 @@ MEQ finds the null as three rows of a bordered Newton on a triangulation;
 freegs4e finds it by a critical-point search on a finite-difference field. They
 share the equation and no code.
 
-| | freegs4e, 129² | MEQ, `k = 2`, 2642 el | apart |
+| | freegs4e, 129² | MEQ, `k = 2`, 2677 el | apart |
 |---|---|---|---|
-| X-point | ( 1.093144118, −0.603965084 ) | **( 1.093103369, −0.603529197 )** | **4.4e-04 m** |
-| `ψ_ax` | 8.271751445e-02 | **8.266003630e-02** | **6.9e-04** |
-| `ψ_bnd` | 3.240412551e-02 | **3.237931762e-02** | **7.7e-04** |
+| X-point | ( 1.093144118, −0.603965084 ) | **( 1.092717891, −0.603311762 )** | **7.8e-04 m** |
+| `ψ_ax` | 8.271751445e-02 | **8.258148317e-02** | **1.6e-03** |
+| `ψ_bnd` | 3.240412551e-02 | **3.233255425e-02** | **2.2e-03** |
+
+MEQ's own answer, refined to 43831 elements at `k = 3`, is 8.6e-05 below
+this one in `ψ_ax` and **1.7e-03 below freegs4e's** in both `ψ_ax` and `ψ_bnd`,
+the X-point 6.9e-04 m from freegs4e's (MEASUREMENTS.md M-767): the gap is the
+reference's 129² and its spline fit of the tables, not MEQ's mesh.
 | `I_p` | 2.0e+05 A | 2.0e+05 A | the constraint, 8.9e-13 |
 | profile amplitude | 1, by construction | 9.985753e-01 | 1.4e-03 |
 

@@ -307,9 +307,9 @@ closer than that is measuring the reference rather than MEQ. All three
 quantities above are inside it.
 
 **MEQ converges in its own mesh on this case.** Uniform refinement of the
-shipped mesh at :math:`k = 3` gives :math:`\psi_{\mathrm{ax}}` = 9.484400e-02,
-9.482652e-02, 9.482423e-02 on 1601, 6527 and 26,375 elements — order **2.93**,
-with the finest 3.2e-05 from the extrapolated limit. (Those are against the
+shipped mesh at :math:`k = 3` gives :math:`\psi_{\mathrm{ax}}` = 9.482521e-02,
+9.482832e-02, 9.482819e-02 on 1905, 7789 and 31,459 elements, the finest two
+1.3e-06 apart. (Those are against the
 :math:`129^2` reference's coil currents, which the shipped file carries.)
 
 **The profile scale is predicted, not fitted.** ``freegs4e`` rescales both

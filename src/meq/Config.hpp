@@ -230,6 +230,23 @@ namespace meq
 		/// sizes.
 		double transition = 0.0;
 
+		/**
+		 * `GapRatio` -- THE STRIP BETWEEN A MESHED CONDUCTOR AND GAMMA, sized
+		 * to this fraction of the conductor's gap to Gamma and graded out of
+		 * it (`tools/mesh/halfdisc.py --gap-ratio`). Gamma hands the
+		 * conductor's vacuum field to the exterior expansion, and that field
+		 * varies there on the gap; an unresolved strip puts an error into the
+		 * plasma that raising the degree barely moves (MEASUREMENTS.md M-760,
+		 * M-763). The driver passes `[boundary.exterior] Radius` and `CentreZ`
+		 * as the generator's `--gamma`, so the gap is measured to the surface
+		 * the run couples on.
+		 *
+		 * Negative (the default) leaves the generator's own measured default;
+		 * zero switches the strip off. Refused under a subtracting
+		 * `[conductors] Model`, which meshes no conductor to size beside.
+		 */
+		double gapRatio = -1.0;
+
 		/// `Check` -- re-read the written file and assert MEQ's preconditions
 		/// on it: that `R` reaches 0 EXACTLY, that Gamma and the axis are the
 		/// outer boundary and nothing else, and that each coil attribute covers
@@ -248,7 +265,7 @@ namespace meq
 		 * reflection, so it needs a mesh whose dofs are mirror-paired, and
 		 * gmsh's triangulation of a symmetric geometry is NOT symmetric --
 		 * it picks a diagonal and it picks freely. Measured on MAST-U's
-		 * committed mesh, 3588 of 4735 vertices have no partner.
+		 * committed mesh, 3890 of 5065 vertices have no partner within 1e-9 m.
 		 *
 		 * The generator REFUSES this on a geometry that is not itself
 		 * mirror-symmetric -- an unpaired conductor, a limiter off the

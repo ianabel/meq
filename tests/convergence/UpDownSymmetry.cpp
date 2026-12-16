@@ -33,7 +33,7 @@
  * is that refusal.
  *
  * **AND THAT REFUSAL IS NOT HYPOTHETICAL: IT IS WHAT MAST-U MEETS.** Measured
- * on `examples/mastu-nke.msh`, **3624 of 4735 vertices have no mirror partner**
+ * on `examples/mastu-nke.msh`, **3890 of 5065 vertices have no mirror partner within 1e-9 m**
  * -- while the machine's own [[coils]] are mirror-paired to the last digit, one
  * pair excepted whose currents are equal and opposite at 1.9e-04 A against a
  * total of 2.3e+06 A. The GEOMETRY is symmetric and gmsh's triangulation of it

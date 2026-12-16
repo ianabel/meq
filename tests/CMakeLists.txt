@@ -1064,6 +1064,13 @@ else()
 	message(STATUS "meq: GeqSourceComparison not registered")
 endif()
 
+# HalfdiscStrip: tools/mesh/halfdisc.py's --gap-ratio, the strip between a
+# conductor and Gamma sized from the gap, at two ratios off the default, the
+# no-op ratio byte for byte, --gamma inside the disc, the refusals and
+# --symmetric. Plain python3 with gmsh, as every test that meshes needs.
+add_test(NAME HalfdiscStrip
+	COMMAND python3 "${CMAKE_SOURCE_DIR}/tests/mesh/halfdisc_strip.py")
+
 # VacuumMirror is MR-3: geq's mirror coils, no plasma, the
 # half-disc from tools/mesh/halfdisc.py and the exterior coupling live, against
 # meq::coilPsi() at a rate and against geq's own vacuum field.
@@ -1566,8 +1573,8 @@ endforeach()
 # the test's largest case, by /usr/bin/time -v on the binary run alone.
 # CutBorderJacobian: theDivertedMachineAtJZeroConvergesUnderRefinement's
 # 172583-element level, 6.5 GB (M-683). LimitedMachineAtJZero:
-# theLimitedMachineAtJZeroConvergesUnderRefinement's 105924-element level,
-# 3.8 GB (M-750).
+# theLimitedMachineAtJZeroConvergesUnderRefinement's 126466-element level,
+# 5.4 GB (M-764).
 set(MEQ_HEAVY_TESTS
 	CutBorderJacobian LimitedMachineAtJZero)
 foreach(_test IN LISTS MEQ_HEAVY_TESTS)

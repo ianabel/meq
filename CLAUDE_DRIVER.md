@@ -72,8 +72,9 @@ as the elements inside `[boundary.exterior] Radius`, so the arc gmsh draws is
 the background's outer edge and Gamma is the smaller semicircle within it.
 `examples/diverted-tokamak-generated.toml` is the worked example and
 `theDriverMeshesTheMachineItSolves` is the acceptance; it reaches the committed
-mesh's answer to **1.6e-06 m in the X-point and 3.1e-06 in `psi_ax`**, on a mesh
-gmsh rebuilt from the TOML at 2854 elements against the committed 2870.
+mesh's answer to **8.8e-09 m in the X-point and 1.1e-08 in `psi_ax`**: under
+gmsh 4.14.0 the TOML rebuilds the committed mesh's 2982 elements, differing only
+in the last bit of the coil corners.
 
 **THE FORMATS BESIDE THE `.nc` ARE OFF BY DEFAULT BECAUSE THEY ARE VIEWS OF
 IT, AND THEY ARE MOST OF THE OUTPUT STAGE.** On `fixed-f-diiid` the bend onto

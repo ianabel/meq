@@ -256,6 +256,11 @@ BEYOND_THROAT_ATTRIBUTE = 40
 GAMMA_ATTRIBUTE = 1
 AXIS_ATTRIBUTE = 2
 
+# THE STRIP BETWEEN A CONDUCTOR AND GAMMA: the element size there is at most
+# this fraction of the conductor's gap to Gamma (`_strip_size`).  MEASURED, not
+# chosen: MEASUREMENTS.md M-763.
+GAP_RATIO = 0.15
+
 
 def _polygon_height(polygon, R):
     """An end polygon's z at R, linear between its vertices and held level
@@ -588,7 +593,8 @@ def _reflect_msh(path, attributes, tolerance):
 def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
           coil_size=None, transition=None, limiter=None, vessel=None,
           symmetric=False, partner=None, align_plasma=False,
-          align_coils=None, throat_polygons=None):
+          align_coils=None, throat_polygons=None, gamma=None, gamma_z=0.0,
+          gap_ratio=GAP_RATIO):
     """A half-disc of radius `rho` about the origin, R >= 0, with `coils` a list
     of (Rmin, zmin, width, height) rectangles fragmented into it.
 
@@ -657,6 +663,12 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     vacuum field through the throat, so the field crosses the ends as nearly
     normally as straight faces allow.  The ends are interior edges: no 1-D
     group, for the module docstring's reason.
+
+    `gamma` and `gamma_z` are the coupling surface's radius and centre, which
+    default to the disc's own arc: a run whose `[boundary.exterior] Radius`
+    is inside `rho` couples on that smaller semicircle, and the strip below is
+    measured to it.  `gap_ratio` sizes the strip between each `coils`
+    conductor and Gamma (`_strip_size`); zero leaves it to the background.
 
     Returns a dict of counts, which `main` prints and `--check` re-derives from
     the written file rather than trusting.
@@ -899,6 +911,11 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
         # ---- the size field ----
         _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
                             transition)
+        strip = _strip_size(coils, rho if gamma is None else gamma, gamma_z,
+                            gap_ratio)
+        if strip is not None:
+            gmsh.model.mesh.setSizeCallback(
+                lambda dim, tag, x, y, z, lc: min(lc, strip(x, y)))
 
         gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
         gmsh.model.mesh.generate(2)
@@ -955,12 +972,10 @@ def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
     encloses; meshing the whole disc at the plasma's resolution would spend most
     of the elements on vacuum that carries no source.
 
-    THE EXCEPTION IS THE BAND BETWEEN A CONDUCTOR AND GAMMA, which no field
-    here refines.  The vacuum field there varies on the conductor's distance to
-    Gamma.  On examples/limited-tokamak.msh, with P1U and P1L 0.37 m inside
-    Gamma and the band's elements 0.2 m to 0.27 m across, the band's error
-    reaches the plasma at about 1e-6, barely falls with the degree, and goes
-    when the band alone is refined (MEASUREMENTS.md M-760).
+    THE EXCEPTION IS THE STRIP BETWEEN A CONDUCTOR AND GAMMA, which these
+    boxes do not size and `_strip_size` does: the vacuum field there varies on
+    the conductor's distance to Gamma, not on the background's scale
+    (MEASUREMENTS.md M-760, M-763).
 
     Boxes rather than a distance field, because both regions ARE boxes and a
     Box field is exact on them -- `Thickness` gives the graded transition
@@ -1005,6 +1020,60 @@ def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
     gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
     gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 0)
+
+
+def _gap(rectangle, gamma, gamma_z):
+    """The distance from a conductor rectangle to Gamma, a semicircle of radius
+    `gamma` about ( 0, `gamma_z` ): Gamma less the rectangle's farthest corner,
+    since the farthest point of a rectangle from a centre is a corner."""
+    R, z, w, h = rectangle
+    return gamma - max(math.hypot(r, s - gamma_z)
+                       for r in (R, R + w) for s in (z, z + h))
+
+
+def _strip_size(coils, gamma, gamma_z, ratio):
+    """THE ELEMENT SIZE THE STRIP BETWEEN A CONDUCTOR AND GAMMA NEEDS, as a
+    function of ( R, z ), or None when there is nothing to size.
+
+        h( x ) = ratio * min_i ( dist( x, conductor i ) + dist( x, Gamma ) )
+
+    A conductor's vacuum field varies on its distance from the point looked
+    at, and Gamma is where that field is handed to the exterior expansion, so
+    the elements at Gamma must resolve a variation on the scale of the
+    conductor's GAP to it.  The sum is that gap, exactly, everywhere on the
+    straight segment from the conductor's farthest corner to Gamma, and grows
+    away from it: along Gamma as the distance to the conductor, inward as the
+    distance to Gamma.  So the strip is sized to `ratio` times the gap, the
+    size grades continuously out of it, and wherever the result is coarser
+    than the background's the background wins -- a conductor far from Gamma
+    changes nothing, with no threshold to say what "near" means.
+
+    MEASURED ON examples/limited-tokamak.toml, where P1U and P1L stand 0.365 m
+    inside Gamma at 2.4 in a 0.3 m background: the band's error reached the
+    plasma at about 1e-6 at every degree from 3 to 5, and bisecting the band
+    alone removed it (MEASUREMENTS.md M-760, M-761).  The default ratio is
+    measured in M-763.
+
+    ONLY THE MESHED CONDUCTORS, `--coil`.  A conductor the solve subtracts
+    (`--align-coil`, or none at all under a filament model) has its field
+    evaluated analytically, so the strip beside it carries nothing to resolve.
+    """
+    if not ratio or not coils:
+        return None
+    gaps = [_gap(rectangle, gamma, gamma_z) for rectangle in coils]
+    if min(gaps) <= 0.0:
+        raise ValueError(
+            "a conductor reaches Gamma at radius %g: no strip lies between "
+            "them to size, and the exterior expansion needs every current "
+            "inside Gamma" % gamma)
+
+    def size(R, z):
+        to_gamma = abs(gamma - math.hypot(R, z - gamma_z))
+        nearest = min(math.hypot(max(cR - R, 0.0, R - (cR + cw)),
+                                 max(cz - z, 0.0, z - (cz + ch)))
+                      for (cR, cz, cw, ch) in coils)
+        return ratio*(nearest + to_gamma)
+    return size
 
 
 def check(path, rho, coils):
@@ -1340,6 +1409,17 @@ def main():
                         "it is the same argument as aligning to a conductor -- "
                         "and it is what lets the contact be FOUND on the curve "
                         "rather than prescribed as a point")
+    p.add_argument("--gamma", type=float, nargs=2, default=None,
+                   metavar=("RADIUS", "CENTRE_Z"),
+                   help="the coupling surface, when it is a semicircle inside "
+                        "the disc rather than its arc ([boundary.exterior] "
+                        "Radius and CentreZ); defaults to --rho about z = 0. "
+                        "Only --gap-ratio reads it")
+    p.add_argument("--gap-ratio", type=float, default=GAP_RATIO,
+                   help="the element size in the strip between each --coil "
+                        "and Gamma, as a fraction of the conductor's gap to "
+                        "Gamma, graded out of it (default %g, measured; 0 "
+                        "leaves the strip to the background)" % GAP_RATIO)
     p.add_argument("--transition", type=float, default=None,
                    help="width of the graded transition out of a refined "
                         "region, metres; defaults to four background sizes")
@@ -1598,10 +1678,24 @@ def main():
                   % (len(coils), sum(1 for i, j in enumerate(partner)
                                      if i == j), worst))
 
+    if a.gap_ratio < 0.0 or not math.isfinite(a.gap_ratio):
+        p.error("--gap-ratio %g: a size is a non-negative fraction of the gap"
+                % a.gap_ratio)
+    gamma, gamma_z = a.gamma if a.gamma is not None else (a.rho, 0.0)
+    if not 0.0 < gamma <= a.rho:
+        p.error("--gamma %g: the coupling surface is inside the disc, "
+                "0 < RADIUS <= --rho %g" % (gamma, a.rho))
+    for (R, z, w, h) in coils:
+        if _gap((R, z, w, h), gamma, gamma_z) <= 0.0:
+            p.error("the coil at ( %g, %g ) reaches Gamma at radius %g about "
+                    "z = %g; every current must be inside it"
+                    % (R, z, gamma, gamma_z))
+
     transition = a.transition if a.transition is not None else 4.0 * a.size
     rep = build(a.rho, coils, a.size, a.out, a.order, a.plasma, a.plasma_size,
                 a.coil_size, transition, a.limiter, vessel, a.symmetric,
-                partner, a.align_plasma, align_coils, throat_polygons)
+                partner, a.align_plasma, align_coils, throat_polygons,
+                gamma, gamma_z, a.gap_ratio)
     print("  %s: %d elements, %d nodes, %d surfaces (%d coil, %d limiter, "
           "%d outside the vessel), %d arc curves, %d axis curves"
           % (a.out, rep["elements"], rep["nodes"], rep["surfaces"],

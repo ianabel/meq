@@ -3922,6 +3922,42 @@ BOOST_AUTO_TEST_CASE( coil_size_is_refused_beside_a_subtracting_conductor_model 
 		parse( base + tail + "\n[conductors]\nModel = \"subtracted\"\n" ) );
 }
 
+// [mesh.generate] GapRatio -- THE STRIP BETWEEN A MESHED CONDUCTOR AND GAMMA.
+//
+// Absent is the generator's measured default (no --gap-ratio emitted), zero
+// switches the strip off, a negative or non-finite fraction is refused, and
+// so is the key under a subtracting model, which meshes no conductor whose
+// strip it could size: CoilSize's reason.
+BOOST_AUTO_TEST_CASE( the_gap_ratio_sizes_the_strip_beside_a_meshed_conductor_only )
+{
+	std::string const base =
+		"[mesh]\n"
+		"File = \"m.msh\"\n"
+		"\n[mesh.generate]\n"
+		"Tool = \"halfdisc\"\nRadius = 2.6\nSize = 0.18\n";
+
+	std::string const tail =
+		"\n[discretisation]\nPolynomialDegree = 2\n"
+		"\n[source]\nType = \"soloviev\"\nA = -0.52\n"
+		"\n[[coils]]\n"
+		"CentreR = 2.10\nCentreZ = 0.60\n"
+		"HalfWidth = 0.05\nHalfHeight = 0.05\nCurrent = 1.5e5\n";
+
+	BOOST_TEST( parse( base + tail ).getMesh().generate.gapRatio < 0.0 );
+	BOOST_TEST( parse( base + "GapRatio = 0.3\n" + tail ).getMesh().generate.gapRatio == 0.3 );
+	BOOST_TEST( parse( base + "GapRatio = 0\n" + tail ).getMesh().generate.gapRatio == 0.0 );
+
+	auto const refusedAs = []( std::string const & text )
+	{
+		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
+			[]( ConfigError const & e ) { return e.getKey() == "mesh.generate.GapRatio"; } );
+	};
+	refusedAs( base + "GapRatio = -0.1\n" + tail );
+	refusedAs( base + "GapRatio = nan\n" + tail );
+	refusedAs( base + "GapRatio = 0.15\n" + tail + "\n[conductors]\nModel = \"subtracted\"\n" );
+	refusedAs( base + "GapRatio = 0.15\n" + tail + "\n[conductors]\nModel = \"filament\"\n" );
+}
+
 // [mesh.generate] AlignConductors -- THE RECTANGLES AS GEOMETRY ONLY, UNDER A
 // SUBTRACTING MODEL AND ONLY THERE.
 //

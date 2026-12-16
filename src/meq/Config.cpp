@@ -1904,7 +1904,7 @@ namespace meq
 				generate.rejectUnknownKeys( { "Tool", "Radius", "Size", "Order", "CoilSize",
 				                              "PlasmaRMin", "PlasmaRMax", "PlasmaZMin", "PlasmaZMax",
 				                              "PlasmaSize", "LimiterR", "LimiterZ", "LimiterRadius",
-				                              "Vessel", "Transition", "Check",
+				                              "Vessel", "Transition", "GapRatio", "Check",
 				                              "Symmetric", "AlignPlasma", "AlignConductors" } );
 
 				MeshGeneratorConfig & g = meshOptions.generate;
@@ -1937,6 +1937,7 @@ namespace meq
 					g.order = generate.getIntegerOr( "Order", 1 );
 					g.coilSize = generate.getFloatOr( "CoilSize", 0.0 );
 					g.transition = generate.getFloatOr( "Transition", 0.0 );
+					g.gapRatio = generate.getFloatOr( "GapRatio", -1.0 );
 					g.check = generate.getBooleanOr( "Check", true );
 					g.symmetric = generate.getBooleanOr( "Symmetric", false );
 					g.alignPlasma = generate.getBooleanOr( "AlignPlasma", false );
@@ -1974,6 +1975,11 @@ namespace meq
 					// to align when this passes.
 					if ( g.alignConductors && !conductorOptions.subtracts() )
 						generate.fail( "AlignConductors", "aligns the mesh to the [[coils]] rectangles under a subtracting [conductors] Model, and Model = \"meshed\" already fragments every one of them in as a --coil with its own attribute. Remove the key, or set Model = \"subtracted\" or \"filament\"" );
+					if ( generate.has( "GapRatio" ) && !( g.gapRatio >= 0.0 && std::isfinite( g.gapRatio ) ) )
+						generate.fail( "GapRatio", "the strip beside a conductor is sized to this fraction of its gap to Gamma, so it must be a finite fraction >= 0; zero leaves the strip to the background Size, and omitting the key takes the generator's measured default" );
+					// GAPRATIO SIZES THE STRIP BESIDE A --coil, CoilSize's reason.
+					if ( generate.has( "GapRatio" ) && conductorOptions.subtracts() )
+						generate.fail( "GapRatio", "[conductors] Model takes the conductors OUT of the mesh, and their field is evaluated analytically, so there is no meshed conductor whose strip to Gamma this could size. Remove the key, or set Model = \"meshed\"" );
 					if ( g.transition < 0.0 )
 						generate.fail( "Transition", "the graded transition's width must not be negative; omit it for four background sizes" );
 

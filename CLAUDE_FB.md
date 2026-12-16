@@ -66,9 +66,9 @@ LIMITER CONTACT** — `k = 3`, **26375 elements**, ten modes, 24 Newton steps:
 both flux values **inside** the 7.92e-04 the reference itself sits from its own
 Richardson limit, and MEQ converged in its own mesh to **3.2e-05**. The scale is
 a third quantity predicted from the reference's own metadata rather than fitted.
-**And on the SHIPPED 129²-consistent fixture** — `k = 3`, **1601 elements**, ten
-modes, 12 Newton steps — `ψ_ax = 9.484400e-02` against 9.483141e-02, **1.33e-04**,
-falling to **7.9e-05** at MEQ's own limit under refinement at order **2.93**.
+**And on the SHIPPED 129²-consistent fixture** — `k = 3`, **1905 elements** inside
+`Γ`, twenty modes, 8 Newton steps — `ψ_ax = 9.482521e-02` against 9.483141e-02,
+**6.5e-05**, and `ψ_bnd` **1.1e-04** (MEASUREMENTS.md M-767).
 
 Free boundary by a Dirichlet-to-Neumann map against free boundary by von Hagenow
 Green's functions; HDG Newton against finite-difference Picard; C++ against
@@ -994,9 +994,8 @@ defect* names. One variable changed is the control.
 
 **THE LOCATED AXIS MAKES THE SPIKE BRANCH UNREACHABLE, NOT MERELY REPORTABLE.**
 **A single spiking dof is not a zero of `q_h`.** At `PolynomialDegree = 2` on
-1601 elements, everything else held, the limited tokamak takes **8 Newton steps
-to `ψ_ax = 9.349647e-02`**, the physical branch, 1.4% from the reference, which
-is about what a degree costs; under the nodal maximum the same run reports
+the shipped mesh, everything else held, the limited tokamak takes **8 Newton steps
+to `ψ_ax = 9.467126e-02`**, the physical branch, 1.7e-03 from the reference; under the nodal maximum the same run reports
 `ψ_ax = 2.73e+00`, a single spiking nodal value. The degree is not load
 bearing.
 
@@ -1606,7 +1605,7 @@ comparison. Here nothing is handed over — MEQ solves for the null as three row
 of its Newton, from a seed 7.07e-02 m away, and freegs4e finds it by a
 critical-point search — so the agreement in its POSITION is a result.
 
-→ **[M-87](MEASUREMENTS.md#m-87)** — X-point 4.4e-04 m · `ψ_ax` 6.9e-04 · `ψ_bnd` 7.7e-04 · the field by region
+→ **[M-87](MEASUREMENTS.md#m-87)** — the field by region; on the shipped mesh now X-point 7.8e-04 m · `ψ_ax` 1.6e-03 · `ψ_bnd` 2.2e-03, and MEQ's refined answer is 1.7e-03 from freegs4e's ([M-767](MEASUREMENTS.md#m-767))
 
 **THE FIELD COMPARISON'S WORST NODES ARE THE CONDUCTOR MODEL AND NOTHING ELSE.** Over every
 comparable node the relative `L∞` is **2.973e-01**, which read alone would be a
@@ -3250,7 +3249,7 @@ when the search looks for them.
 **IT IS A DOF-FOR-DOF AVERAGE, SO IT NEEDS A MIRROR-SYMMETRIC MESH, AND AN
 ORDINARY ONE IS NOT.** `setUpDownSymmetry()` REFUSES such a mesh by name rather
 than projecting onto something that is not a reflection. On MAST-U's committed
-mesh 3624 of 4735 vertices have no mirror partner — and **the machine is not the
+mesh 3890 of 5065 vertices have no mirror partner within 1e-9 m — and **the machine is not the
 problem**: its 23 conductors are mirror-paired to the last digit, one pair
 excepted whose currents are equal and opposite at 8e-11 of the total. **gmsh's
 triangulation of a symmetric geometry is not symmetric**; it picks a diagonal

@@ -50,7 +50,16 @@ namespace
 {
 	/// The instruments' band refinement: MEQ_REFINE_BEYOND, the radius beyond
 	/// which the background's elements are bisected, MEQ_REFINE_BEYOND_TIMES
-	/// (default 1) how often. Unset, the uniform mesh.
+	/// (default 1) how often, MEQ_REFINE_DEGREES "from;to" the window in
+	/// |elevation| (default the whole band). Unset, the uniform mesh.
+	/// The machine's file: MEQ_LIMITED_FILE, a configuration built the same
+	/// way on another mesh, in place of examples/limited-tokamak.toml.
+	std::string limitedFile()
+	{
+		char const *file = std::getenv( "MEQ_LIMITED_FILE" );
+		return file ? std::string( file ) : meqtest::limitedMachineFile;
+	}
+
 	meqtest::BandRefinement bandFromEnvironment()
 	{
 		meqtest::BandRefinement band;
@@ -59,6 +68,12 @@ namespace
 			band.radius = std::atof( radius );
 			band.times = std::getenv( "MEQ_REFINE_BEYOND_TIMES" ) ? std::atoi( std::getenv( "MEQ_REFINE_BEYOND_TIMES" ) )
 			                                                       : 1;
+			if ( char const *window = std::getenv( "MEQ_REFINE_DEGREES" ) )
+			{
+				std::stringstream list( window );
+				char separator = 0;
+				list >> band.fromDegrees >> separator >> band.toDegrees;
+			}
 		}
 		return band;
 	}
@@ -75,7 +90,7 @@ namespace
 	std::unique_ptr< meqtest::Machine > limitedMachine( int refinements, double pedestal, int degree )
 	{
 		auto m = std::make_unique< meqtest::Machine >(
-			meqtest::buildMachine( refinements, meqtest::limitedMachineFile, bandFromEnvironment() ) );
+			meqtest::buildMachine( refinements, limitedFile(), bandFromEnvironment() ) );
 		meqtest::completeMachine( *m, pedestal, degree );
 		m->solver->setBoundaryFluxPoint( m->limiterR, m->limiterZ );
 		meq::CutPlasmaEdge cut;
@@ -327,66 +342,78 @@ namespace
 	}
 }
 
+namespace
+{
+	/// The assertions of the two cases below, at @a degree on @a finest + 1
+	/// levels: every stage and level converges with no crawl and its merit
+	/// falling at every step, every warm level within @a stepBound steps,
+	/// and the finest pair of neighbouring levels' differences in psi_ax,
+	/// psi_b and the scale at an order of at least the fixed-mesh target
+	/// min( k+1, j+1.5 ) less the suite's pair slack, 0.30, so 1.2, on the
+	/// finest pair only.
+	void assertTheLimitedLadders( int degree, int finest, std::size_t stepBound )
+	{
+		int const j = 0;
+		double const pairSlack = 0.30;
+		double const floorOrder = std::min( degree + 1.0, j + 1.5 ) - pairSlack;
+		for ( Ladder const &ladder : ladders( degree, { 0.02, 0.03 }, finest, 0.01 ) )
+		{
+			auto const check = [ & ]( Level const &l, bool warmLevel )
+			{
+				BOOST_TEST( l.converged, "pedestal " << ladder.pedestal << ", " << l.elements << " elements: " << l.failure );
+				BOOST_TEST( l.longestCrawl == 0, "pedestal " << ladder.pedestal << ", " << l.elements
+				            << " elements: the solve crawled " << l.longestCrawl << " steps" );
+				BOOST_TEST( l.meritFalls, "pedestal " << ladder.pedestal << ", " << l.elements
+				            << " elements: a step raised the merit" );
+				if ( warmLevel )
+					BOOST_TEST( l.steps <= stepBound, "pedestal " << ladder.pedestal << ", " << l.elements << " elements: "
+					            << l.steps << " steps, above " << stepBound );
+			};
+			for ( Level const &l : ladder.stages )
+				check( l, false );
+			for ( std::size_t i = 1; i < ladder.levels.size(); ++i )
+				check( ladder.levels[ i ], true );
+			BOOST_TEST_REQUIRE( ladder.levels.size() == static_cast< std::size_t >( finest ) + 1,
+			                    "pedestal " << ladder.pedestal << ": the ladder stopped at "
+			                    << ladder.levels.back().elements << " elements: " << ladder.levels.back().failure );
+			char const *names[ 3 ] = { "psi_ax", "psi_b", "the scale" };
+			for ( int q = 0; q < 3; ++q )
+			{
+				BOOST_TEST_REQUIRE( !ladder.orders[ q ].empty() );
+				BOOST_TEST( ladder.orders[ q ].back() >= floorOrder, "the limited machine at j = 0, k = " << degree
+				            << ", pedestal " << ladder.pedestal << ": " << names[ q ] << "'s finest pair converges at "
+				            << ladder.orders[ q ].back() << ", short of " << floorOrder << " (min( k+1, j+1.5 ) less the "
+				            "pair slack " << pairSlack << "). A requested mode must converge with h" );
+			}
+		}
+	}
+}
+
 /// A REQUESTED MODE MUST CONVERGE: THE LIMITED MACHINE AT j = 0 ON THE CUT
 /// RULE UNDER REFINEMENT, k = 2, at pedestals 0.02 and 0.03, the diverted
 /// machine's (CutBorderJacobian's theDivertedMachineAtJZeroConvergesUnderRefinement,
-/// M-683) on a machine with no X-point. The ladder above, to 105924 elements
-/// (peak 3.8 GB). Asserted: every stage and level converges with no crawl
-/// and its merit falling at every step, every warm level within a bounded
-/// step count, and the finest pair of neighbouring levels' differences in
-/// psi_ax, psi_b and the scale at an order of at least the fixed-mesh target
-/// min( k+1, j+1.5 ) less the suite's pair slack, 0.30, so 1.2, on the
-/// finest pair only. Measured 1.95 to 4.61 (M-750); psi_ax's and the
-/// scale's differences change sign from one pair to the next, so the ladder
-/// is not yet in its asymptotic range and the orders above the target are
-/// not a rate. Not asserted, and open (TODO, *The limited machine at j = 0*):
-/// k = 3, where psi_b's differences grow on the third level at j = 0 and at
-/// j >= 1 alike (M-751). The cause is the shipped mesh's exterior band
-/// beside P1U and P1L, and bisecting the band alone removes it (M-760,
-/// M-761). The band's resolution is a design decision. With the band
-/// bisected (MEQ_REFINE_BEYOND=2.1 on the instrument), this ladder's psi_b
-/// pair at 0.03 reads 0.95, below the floor; on the shipped mesh it reads
-/// 3.31.
+/// M-683) on a machine with no X-point. The ladder above, four levels to
+/// 126466 elements. Asserted as assertTheLimitedLadders() says, warm levels
+/// within 8 steps. Measured on the shipped mesh, whose strip between P1U/P1L
+/// and Gamma the generator sizes from the gap, at 20 modes: 3.61, 1.59, 3.50
+/// (0.02) and 5.43, 2.90, 5.04 (0.03) in psi_ax, psi_b and the scale, warm
+/// levels in 4 to 6 steps (M-764). psi_b's finest difference at j = 0 grows
+/// in proportion to the pedestal, the jump in F at the edge, which passes
+/// through the limiter point, with a constant that depends on the
+/// triangulation: on another mesh of the same sizes the k = 3 pair at 0.03
+/// reads 1.09 (M-765, TODO, *The limited machine at j = 0*).
 BOOST_AUTO_TEST_CASE( theLimitedMachineAtJZeroConvergesUnderRefinement )
 {
-	int const j = 0;
-	int const degree = 2;
-	double const pairSlack = 0.30;
-	double const floorOrder = std::min( degree + 1.0, j + 1.5 ) - pairSlack;
-	// 105924 elements, the finest level within 8 GB at k = 2 (3.8 GB).
-	int const finest = 3;
-	// A warm level from its neighbour's answer; measured 4 or 5 (M-750).
-	std::size_t const stepBound = 8;
-	for ( Ladder const &ladder : ladders( degree, { 0.02, 0.03 }, finest, 0.01 ) )
-	{
-		auto const check = [ & ]( Level const &l, bool warmLevel )
-		{
-			BOOST_TEST( l.converged, "pedestal " << ladder.pedestal << ", " << l.elements << " elements: " << l.failure );
-			BOOST_TEST( l.longestCrawl == 0, "pedestal " << ladder.pedestal << ", " << l.elements
-			            << " elements: the solve crawled " << l.longestCrawl << " steps" );
-			BOOST_TEST( l.meritFalls, "pedestal " << ladder.pedestal << ", " << l.elements
-			            << " elements: a step raised the merit" );
-			if ( warmLevel )
-				BOOST_TEST( l.steps <= stepBound, "pedestal " << ladder.pedestal << ", " << l.elements << " elements: "
-				            << l.steps << " steps, above " << stepBound );
-		};
-		for ( Level const &l : ladder.stages )
-			check( l, false );
-		for ( std::size_t i = 1; i < ladder.levels.size(); ++i )
-			check( ladder.levels[ i ], true );
-		BOOST_TEST_REQUIRE( ladder.levels.size() == static_cast< std::size_t >( finest ) + 1,
-		                    "pedestal " << ladder.pedestal << ": the ladder stopped at "
-		                    << ladder.levels.back().elements << " elements: " << ladder.levels.back().failure );
-		char const *names[ 3 ] = { "psi_ax", "psi_b", "the scale" };
-		for ( int q = 0; q < 3; ++q )
-		{
-			BOOST_TEST_REQUIRE( !ladder.orders[ q ].empty() );
-			BOOST_TEST( ladder.orders[ q ].back() >= floorOrder, "the limited machine at j = 0, k = " << degree
-			            << ", pedestal " << ladder.pedestal << ": " << names[ q ] << "'s finest pair converges at "
-			            << ladder.orders[ q ].back() << ", short of " << floorOrder << " (min( k+1, j+1.5 ) less the "
-			            "pair slack " << pairSlack << "). A requested mode must converge with h" );
-		}
-	}
+	assertTheLimitedLadders( 2, 3, 8 );
+}
+
+/// The same at k = 3, three levels to 31459 elements: 5.41, 5.46, 5.63
+/// (0.02) and 6.13, 4.08, 6.77 (0.03), warm levels in 3 to 5 steps (M-764).
+/// The shipped mesh before the strip was sized read psi_b's finest pair at
+/// -1.60 and -1.62, the strip's error on its second level (M-751, M-760).
+BOOST_AUTO_TEST_CASE( theLimitedMachineAtJZeroConvergesUnderRefinementAtK3 )
+{
+	assertTheLimitedLadders( 3, 2, 8 );
 }
 
 /// THE LIMITED MACHINE AT j = 0 UNDER REFINEMENT: an instrument, run by name,
@@ -415,7 +442,9 @@ BOOST_AUTO_TEST_CASE( theLimitedMachineUnderRefinementAtJZero, * boost::unit_tes
 /// file's), MEQ_EXTENSION_ORDER and MEQ_TRANSMISSION_ORDER (the solver's
 /// defaults), MEQ_VACUUM_COILS (the file's coils kept, by index: "0;1" the
 /// pair nearest Gamma, "2;3" the other), MEQ_REFINE_BEYOND (the band,
-/// bandFromEnvironment()).
+/// bandFromEnvironment()), MEQ_LIMITED_FILE (another machine's file, built the
+/// same way) and MEQ_VACUUM_DISC ("R0;Z0;a", the disc read, whose centre then
+/// stands for the axis, and for the limiter point where the file has none).
 BOOST_AUTO_TEST_CASE( theLimitedMachinesVacuumUnderRefinement, * boost::unit_test::disabled() )
 {
 	struct MeshedCoilSource : public meq::Source
@@ -439,7 +468,7 @@ BOOST_AUTO_TEST_CASE( theLimitedMachinesVacuumUnderRefinement, * boost::unit_tes
 		std::printf( "\n  the limited machine's vacuum at k = %d\n", degree );
 		for ( int refinements = 0; refinements <= finest; ++refinements )
 		{
-			meqtest::Machine m = meqtest::buildMachine( refinements, meqtest::limitedMachineFile,
+			meqtest::Machine m = meqtest::buildMachine( refinements, limitedFile(),
 			                                            bandFromEnvironment() );
 			meq::SourceConfig const &sourceConfig = m.config->getSource();
 			auto coils = meq::makeCoilSet( m.config->getCoils(), sourceConfig.permeability(), m.file );
@@ -471,17 +500,20 @@ BOOST_AUTO_TEST_CASE( theLimitedMachinesVacuumUnderRefinement, * boost::unit_tes
 			// psi* - psi at a set of points, located in one pass:
 			// mfem::Mesh::FindPoints is O( elements x points ).
 			std::vector< double > radii, heights;
+			std::vector< double > const circle = listFromEnvironment( "MEQ_VACUUM_DISC", "1;0;0.35" );
+			BOOST_TEST_REQUIRE( circle.size() == 3u, "MEQ_VACUUM_DISC is \"R0;Z0;a\"" );
+			bool const ownDisc = std::getenv( "MEQ_VACUUM_DISC" ) != nullptr;
 			meq::LimiterConfig const &limiter = m.config->getBoundary().limiter;
-			radii.push_back( limiter.radius );
-			heights.push_back( limiter.z );
-			radii.push_back( 1.0557 );
-			heights.push_back( 0.0 );
+			radii.push_back( limiter.given ? limiter.radius : circle[ 0 ] );
+			heights.push_back( limiter.given ? limiter.z : circle[ 1 ] );
+			radii.push_back( ownDisc ? circle[ 0 ] : 1.0557 );
+			heights.push_back( ownDisc ? circle[ 1 ] : 0.0 );
 			for ( int i = 1; i <= 7; ++i )
 				for ( int j = 0; j < 24; ++j )
 				{
-					double const rho = 0.35*i/7.0, angle = 2.0*M_PI*( j + 0.5 )/24.0;
-					radii.push_back( 1.0 + rho*std::cos( angle ) );
-					heights.push_back( rho*std::sin( angle ) );
+					double const rho = circle[ 2 ]*i/7.0, angle = 2.0*M_PI*( j + 0.5 )/24.0;
+					radii.push_back( circle[ 0 ] + rho*std::cos( angle ) );
+					heights.push_back( circle[ 1 ] + rho*std::sin( angle ) );
 				}
 			mfem::DenseMatrix points( 2, static_cast< int >( radii.size() ) );
 			for ( std::size_t i = 0; i < radii.size(); ++i )

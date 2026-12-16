@@ -31449,8 +31449,8 @@ band's, under-resolved beside P1U and P1L ([M-760](#m-760),
 ### M-760
 
 **THE LIMITED MACHINE'S VACUUM: THE ERROR IN THE PLASMA'S DISC IS THE BAND
-BETWEEN P1U/P1L AND `Γ`. ON THE SHIPPED MESH IT IS ABOUT 1e-06 AT EVERY
-DEGREE FROM 3 TO 5. BISECTING THE BAND ALONE MAKES A LEVEL READ AS THE
+ALONG `Γ`, CARRYING P1U/P1L's FIELD ([M-763](#m-763)). ON THE 1775-TRIANGLE
+MESH OF 5a73eb6 IT IS ABOUT 1e-06 AT EVERY DEGREE FROM 3 TO 5. BISECTING THE BAND ALONE MAKES A LEVEL READ AS THE
 NEXT UNIFORM LEVEL, TO THREE FIGURES.**
 `LimitedMachineAtJZero`'s `theLimitedMachinesVacuumUnderRefinement`,
 double, OMP 8, run by name, on `fix/limited-k3-psib-floor` over 5a73eb6.
@@ -31461,8 +31461,8 @@ limiter point ( 1.3375, 0 ), at the located axis's point ( 1.0557, 0 ), and
 the largest over a polar grid on the plasma's disc (R₀ = 1, a = 0.35,
 168 points). 40 modes. "Band" is `MEQ_REFINE_BEYOND=2.1`: every background
 element whose centre is beyond ρ = 2.1 is bisected once after the uniform
-refinements. That is +715 elements on the shipped mesh, and none in the
-coils or the plasma. In the shipped mesh P1U and P1L reach ρ = 2.04, 0.36 m
+refinements. That is +715 elements on that mesh, and none in the
+coils or the plasma. P1U and P1L reach ρ = 2.04, 0.36 m
 inside `Γ` at 2.4. The band's elements are 0.2 to 0.27 m across. The distance
 `d` from `Γ_h` to `Γ` is at most 1.07, 1.23 and 1.04 times the face's
 element size on levels 0 to 2 (median 0.72 to 0.64).
@@ -31501,7 +31501,7 @@ element size on levels 0 to 2 (median 0.72 to 0.64).
   transmission order 80 (−1.572e-06); 20 modes (−1.763e-06); 100 modes
   (−1.740e-06).
 - **Peak and cost.** Peak 2.2 GB for k = 3 to level 2 at 40 modes. At the
-  file's 10 modes, k = 3, uniform, the limiter reads +7.72e-06, +1.31e-06
+  10 modes, k = 3, uniform, the limiter reads +7.72e-06, +1.31e-06
   and +1.99e-06 on levels 0 to 2, against −9.6e-08 at 40 modes on level 2.
   That floor is the truncation's ([M-762](#m-762)).
 
@@ -31523,7 +31523,7 @@ LAST DIFFERENCE FALLS FROM −1.82e-06 TO −1.45e-08 (ORDER 7.16), AND AT k = 2
 THE j = 2 CONTROL'S FINEST PAIR CLEARS 3. THE j = 0 LADDERS DO NOT CLEAN UP
 WITH IT: AT PEDESTAL 0.03 `ψ_b`'s FINEST PAIR READS 0.95 AT k = 2 AND 0.69 AT
 k = 3.** M-750's instrument, unchanged but for `MEQ_REFINE_BEYOND=2.1`
-([M-760](#m-760)'s band, bisected once on every level), the file's 10
+([M-760](#m-760)'s band, bisected once on every level), 10
 modes, the cut rule, labels from `ψ_h`. Every solve converges with its merit
 falling and no crawl, warm levels in 3 to 5 steps. "Before" is M-750 (k = 2)
 and M-751 (k = 3).
@@ -31549,7 +31549,7 @@ and M-751 (k = 3).
   3.0e-08, 8.3e-08 and 3.0e-06 from k = 4, level 2, uniform
   (2.782163050e-02, 9.482394330e-02, 1.000426598). They are 1.25e-07,
   1.29e-07 and 3.4e-06 from k = 5, level 1, uniform (2.782178551e-02,
-  9.482415526e-02, 1.000433023). All are at the file's 10 modes. Uniform
+  9.482415526e-02, 1.000433023). All are at 10 modes. Uniform
   k = 3, level 2 lies within 2.9e-08 of the second reference in `ψ_b`. Its
   last difference, −1.82e-06, is therefore level 1's error. Level 1's error
   is the band's: the band-refined level 1 already sits 4.5e-09 from k = 4,
@@ -31560,7 +31560,7 @@ and M-751 (k = 3).
 - **At k = 2 the j = 2 control's finest pair reads 4.92, 3.42 and 4.99**,
   against 2.31, 2.80 and 3.11 before. `ψ_ax`'s and the scale's differences
   still change sign from pair to pair.
-- **At j = 0 the band was hiding a red.** At pedestal 0.03 `ψ_b`'s finest
+- **At j = 0 this mesh reads low.** At pedestal 0.03 `ψ_b`'s finest
   pair falls from 3.31 to 0.95 at k = 2, below
   `theLimitedMachineAtJZeroConvergesUnderRefinement`'s floor of 1.2, and it
   reads 0.69 at k = 3. At 0.02 the pair reads 2.47 and 1.75. At 0.03 and
@@ -31568,9 +31568,9 @@ and M-751 (k = 3).
   on levels 0 to 2. At k = 3 with the band it reads −4.49e-06, +1.82e-06
   and −1.16e-06 at 0.03, against +1.14e-06, −6.75e-07 and −1.5e-09 at
   pedestal 0. At k = 2, 0.03, on four levels it reads +4.15e-05,
-  +1.64e-06, +2.50e-06 and −4.54e-06. The limiter point lies on the plasma edge, so at j = 0
-  `ψ`'s second derivative jumps there. Whether that is what holds `ψ_b` is
-  not measured.
+  +1.64e-06, +2.50e-06 and −4.54e-06. The pair's shortfall belongs to this
+  triangulation and grows linearly with the pedestal, the jump in `ψ''` at
+  the edge through the limiter point ([M-765](#m-765)).
 - **Cost.** At k = 3, pedestal 0, three levels, back to back on one
   machine: 19.7 s and 2.77 GB with the band against 16.4 s and 2.07 GB
   uniform (1.20× and 1.34×). Level by level that is 1.41× to 1.45× the
@@ -31585,7 +31585,7 @@ MEQ_REFINEMENTS=3` for k = 2.
 
 ### M-762
 
-**THE FILE'S 10 MODES PUT `ψ_b` 3.1e-06 AND `ψ_ax` 4.3e-06 FROM THE
+**10 MODES PUT `ψ_b` 3.1e-06 AND `ψ_ax` 4.3e-06 FROM THE
 CONVERGED EXPANSION AT k = 3, LEVEL 2; 20 MODES ARE WITHIN 2e-09 OF 40.
 READING THE LABELS FROM `ψ*` CHANGES LEVEL 2 BY 3e-08 AND DOES NOT CLEAN
 THE LADDER.** M-750's instrument at k = 3, pedestal 0, uniform, with
@@ -31612,3 +31612,341 @@ THE LADDER.** M-750's instrument at k = 3, pedestal 0, uniform, with
 **Reproduce.** `MEQ_DEGREES=3 MEQ_PEDESTALS=0 MEQ_REFINEMENTS=2
 MEQ_EXTERIOR_MODES=40 [MEQ_LABEL_POST=1] MEQ_DIAGNOSE=1
 ./LimitedMachineAtJZero --run_test=theLimitedMachineUnderRefinementAtJZero`.
+
+### M-763
+
+**THE STRIP RULE'S DEFAULT: AN ELEMENT SIZE OF 0.15 TIMES THE DISTANCE TO
+THE NEAREST CONDUCTOR PLUS THE DISTANCE TO `Γ` IS THE LARGEST RATIO AT WHICH
+THE LIMITED MACHINE'S VACUUM ERROR FALLS WITH THE DEGREE ON EVERY
+TRIANGULATION TRIED. THE TRIANGULATION SCATTER, UP TO 14x WITHOUT THE RULE,
+IS 3.6x WITH IT AT k = 3, FOR +15% ELEMENTS. THE ERROR IS SPREAD ALONG THE
+BAND: BISECTING PART OF IT LEAVES OR RAISES IT.**
+`LimitedMachineAtJZero`'s `theLimitedMachinesVacuumUnderRefinement`
+([M-760](#m-760)'s instrument), double, OMP 8, 40 modes, level 0, on
+`fix/limited-k3-psib-floor`. The meshes come from `tools/mesh/halfdisc.py`
+with `examples/limited-tokamak.toml`'s geometry (its recorded command,
+`--gamma 2.4 0`). Each mesh is regenerated at the background `--size`
+shown and at `--gap-ratio` r. The rule is
+`h( x ) = r ( dist( x, conductor ) + dist( x, Γ ) )`, the minimum over the
+`--coil` conductors, with the background used wherever it is finer
+(`halfdisc._strip_size`). The column is the largest `|ψ* − ψ|` on the
+plasma's disc.
+
+**Where the error lives.** On the 1775-triangle mesh of [M-760](#m-760), the
+band beyond ρ = 2.1 is bisected only inside a window of |elevation| about
+the centre. P1U/P1L sit at 27°. Disc maximum at k = 3 and k = 5:
+
+| bisected | elements | k = 3 | k = 5 |
+|---|---|---|---|
+| none | 1601 | 3.81e-06 | 2.01e-06 |
+| the whole band | 2316 | 1.22e-06 | 7.76e-08 |
+| 0° to 15° | 1711 | 1.37e-05 | 2.53e-06 |
+| 15° to 40° | 2015 | 7.38e-06 | 1.18e-06 |
+| 20° to 35° | 1929 | 1.33e-05 | 6.17e-07 |
+| 40° to 90° | 1838 | 1.43e-05 | 2.46e-06 |
+| 0° to 40° | 2099 | 2.78e-06 | 3.09e-07 |
+
+On that mesh the coils' own `CoilSize` grading (`Transition` = 4 × 0.3 m)
+already makes the strip straight between P1 and `Γ` 0.13 to 0.17 m, 0.36
+to 0.47 of the gap. The error comes from the band all along `Γ` wherever
+P1's field varies on less than a few elements. Its constant depends on
+where a refinement stops: a window's edge raises it above the unrefined
+mesh's at k = 3. The rule therefore grades the band by the distance to the
+conductor, with no window.
+
+**The ratio, against the triangulation.** Background 0.28 to 0.32 m; disc
+maximum on level 0; the geometric mean of the five meshes and the spread
+(largest over smallest):
+
+| r | elements | k = 3 | k = 4 | k = 5 |
+|---|---|---|---|---|
+| 0 | 1630–1677 | 3.08e-05 (14x) | 1.59e-05 (3.0x) | 3.22e-06 (2.7x) |
+| 0.25 | 1659–1679 | 1.05e-05 (20x) | 2.92e-06 (17x) | 7.73e-07 (12x) |
+| 0.2 | 1698–1724 | 7.11e-06 (6.2x) | 1.34e-06 (6.4x) | 2.18e-07 (7.5x) |
+| 0.15 | 1905–1927 | 1.56e-06 (3.6x) | 3.22e-07 (2.8x) | 2.18e-08 (16x) |
+
+At 0.3 and 0.4 the rule asks for almost nothing the coil grading does not
+already give: 1807 triangles, as at r = 0, placed slightly differently. At r = 0.1, one mesh (0.30 m):
+2923 elements, 1.88e-07, 2.10e-08 and 2.14e-09.
+
+- **Only from 0.15 does the error fall with the degree on every mesh.**
+  At 0.2 and above, k = 4 is worse than k = 3 on one mesh (2.34e-06 against
+  2.08e-06 at 0.28 m) and the spread is 6x or more at every k. At 0.15
+  every k = 5 is below 1e-7 (the 16x spread is 6.0e-09 to 9.6e-08).
+- **Level 1, one mesh (0.30 m),** k = 3, 4, 5: 6.76e-07, 2.46e-07,
+  4.07e-08 at r = 0; 6.52e-08, 8.36e-09, 2.87e-10 at 0.15; 8.12e-09,
+  8.37e-11, 3.19e-11 at 0.1.
+- **Cost.** +15% elements at 0.15 and +75% at 0.1, against r = 0's mesh.
+  Bisecting the band beyond 2.1 is +45%.
+
+`GAP_RATIO = 0.15` in `halfdisc.py` is the default, `[mesh.generate]
+GapRatio` the key, and `HalfdiscStrip` tests the field at 0.3 and 0.15.
+
+Not measured: a ratio derived from the degree or from `[accuracy]
+Target`. The sweep is one machine and one conductor gap; F shaped is the
+second ([M-766](#m-766)).
+
+**Reproduce.** `python3 tools/mesh/halfdisc.py --rho 2.6 --size S
+--coil-size 0.05 --coil 1.70 0.85 0.10 0.10 --coil 1.70 -0.95 0.10 0.10
+--coil 0.50 1.05 0.10 0.10 --coil 0.50 -1.15 0.10 0.10 --plasma 0.60 -0.45
+0.85 0.90 --plasma-size 0.09 --gamma 2.4 0 --gap-ratio r -o m.msh`, then a
+copy of the toml naming it as `MEQ_LIMITED_FILE`, with `MEQ_DEGREES="3;4;5"
+MEQ_REFINEMENTS=0 MEQ_EXTERIOR_MODES=40`. The windows are
+`MEQ_REFINE_BEYOND=2.1 MEQ_REFINE_DEGREES="a;b"`.
+
+### M-764
+
+**THE LIMITED MACHINE ON ITS REGENERATED MESH, STRIP SIZED, 20 MODES: THE
+k = 3 LADDERS CONVERGE AT 4.08 TO 8.41, AND k = 2 AT j = 0 AT 1.59 TO 5.43.
+k = 2 AT j = 2 READS 1.27 IN ψ_ax AGAINST 3, PRE-ASYMPTOTIC.**
+`examples/limited-tokamak.msh` is now `halfdisc.py`'s recorded command with
+`--gamma 2.4 0` at the default ratio: 2242 triangles, 1905 inside `Γ`.
+`examples/limited-tokamak.toml` sets `Modes = 20`. Double, OMP 8, cut rule,
+labels from `ψ_h`; every solve converges with no crawl.
+
+**Vacuum** ([M-760](#m-760)'s instrument, 20 modes), limiter / axis / disc
+maximum:
+
+| k | level 0 (1905) | level 1 (7789) | level 2 (31459) |
+|---|---|---|---|
+| 3 | +2.65e-06 / +1.69e-06 / 2.86e-06 | −3.51e-08 / −2.17e-08 / 3.99e-08 | −3.52e-09 / −2.01e-09 / 3.55e-09 |
+| 4 | −3.63e-07 / −2.23e-07 / 3.73e-07 | +6.97e-09 / +4.49e-09 / 7.65e-09 | — |
+| 5 | +3.06e-08 / +1.78e-08 / 3.23e-08 | −1.03e-09 / −4.67e-10 / 1.01e-09 | — |
+
+`ψ_h`'s L2 error over the whole mesh stays at 4.0e-05 to 5.2e-05 at every
+level and degree at 20 modes (4.6e-07 at 40, [M-760](#m-760)). The
+truncation's error stays at `Γ`, and on the disc it is below 4e-09.
+
+**Plasma** (M-750's instrument), differences and finest-pair orders:
+
+| k | pedestal | target | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|---|
+| 3 | 0 | 3.5 | +2.405e-05, −1.946e-07 (6.95) | +3.634e-06, −1.066e-08 (8.41) | +1.110e-03, −1.098e-05 (6.66) |
+| 3 | 0.02 | 1.5 | −1.388e-05, −3.259e-07 (5.41) | +3.141e-06, −7.156e-08 (5.46) | −5.749e-04, −1.160e-05 (5.63) |
+| 3 | 0.03 | 1.5 | −2.521e-05, −3.603e-07 (6.13) | +2.556e-06, −1.512e-07 (4.08) | −1.072e-03, −9.791e-06 (6.77) |
+| 2 | 0 | 3 | +1.911e-03, +1.534e-05, −6.369e-06 (6.96, **1.27**) | +7.803e-05, +1.200e-06, +2.124e-07 (6.02, 2.50) | +8.236e-02, +7.381e-04, −2.729e-04 (6.80, **1.44**) |
+| 2 | 0.02 | 1.5 | +1.464e-03, −6.140e-05, −5.020e-06 (4.58, 3.61) | +1.351e-04, −1.133e-06, +3.769e-07 (6.90, 1.59) | +6.278e-02, −2.682e-03, −2.373e-04 (4.55, 3.50) |
+| 2 | 0.03 | 1.5 | +1.214e-03, −9.398e-05, −2.173e-06 (3.69, 5.43) | +1.458e-04, −4.531e-06, +6.063e-07 (5.01, 2.90) | +5.188e-02, −4.095e-03, −1.242e-04 (3.66, 5.04) |
+
+- **Steps.** Warm levels take 3 to 5 steps at k = 3 and 4 to 6 at k = 2.
+  The three k = 3 ladders take 56 s and 2.8 GB; the k = 2 ladders, to
+  126466 elements, take 127 s and 5.4 GB.
+- **k = 2 at j = 2 is not asymptotic.** On level 0 the scale is 8% from
+  level 1's, and `ψ_ax`'s and the scale's differences change sign, so
+  1.27 and 1.44 against the target 3 are not a rate. Not asserted.
+  M-750's j = 2 ladder on the 1775-triangle mesh read 2.31 and 3.11.
+- **Asserted.** `theLimitedMachineAtJZeroConvergesUnderRefinement` (k = 2)
+  and `theLimitedMachineAtJZeroConvergesUnderRefinementAtK3` (k = 3) assert
+  the 0.02 and 0.03 ladders' finest pairs at 1.2, warm levels within 8
+  steps.
+
+**Reproduce.** `MEQ_DEGREES=3 MEQ_PEDESTALS="0;0.02;0.03"
+MEQ_REFINEMENTS=2 ./LimitedMachineAtJZero
+--run_test=theLimitedMachineUnderRefinementAtJZero`; `MEQ_DEGREES=2
+MEQ_REFINEMENTS=3` for k = 2.
+
+### M-765
+
+**THE j = 0 ψ_b PAIR AT PEDESTAL 0.03 IS THE TRIANGULATION'S, NOT THE MODE
+COUNT'S. ψ_b's FINEST DIFFERENCE GROWS LINEARLY WITH THE PEDESTAL, I.E. WITH
+THE JUMP IN F, HENCE IN ψ'', AT THE EDGE THROUGH THE LIMITER POINT; ITS
+CONSTANT DEPENDS ON THE MESH.**
+M-750's instrument at k = 3, three levels, changing one thing per row
+against [M-761](#m-761)'s 0.69. "Old, band" is the 1775-triangle mesh with
+the band beyond ρ = 2.1 bisected (`MEQ_REFINE_BEYOND=2.1`); "new" is
+[M-764](#m-764)'s mesh. Finest-pair orders at 0.03:
+
+| mesh | modes | `ψ_ax` | `ψ_b` | scale |
+|---|---|---|---|---|
+| old, band ([M-761](#m-761)) | 10 | 1.77 | 0.69 | 2.78 |
+| old, band | 20 | 1.83 | 1.09 | 2.79 |
+| new | 10 | 5.68 | 2.79 | 6.27 |
+| new | 20 | 6.13 | 4.08 | 6.77 |
+
+`ψ_b`'s last difference by pedestal (level 1 to 2):
+
+| mesh, modes | 0 | 0.01 | 0.02 | 0.03 | 0.04 |
+|---|---|---|---|---|---|
+| old, band, 20 | −6.76e-08 | −3.237e-07 | −5.333e-07 | −9.056e-07 | −1.089e-06 |
+| new, 20 | −1.066e-08 | — | −7.156e-08 | −1.512e-07 | — |
+
+- **The growth is linear in the pedestal.** On the old mesh, less
+  pedestal 0's, the last difference is 2.56e-07, 4.66e-07, 8.38e-07 and
+  1.02e-06 at 0.01 to 0.04: 2.3e-07 to 2.8e-07 per 0.01. The pedestal is
+  the jump in `F`, so in `ψ''`, at the plasma edge. At j = 0 that edge passes
+  through the limiter point, where `ψ_b` is read and bordered.
+- **The whole ladder carries it.** `ψ_ax` and the scale degrade with
+  `ψ_b`: at 0.04 on the old mesh their pairs read −0.46 and 1.22, and
+  `ψ_b` −0.36.
+- **The read difference at the point.** On the new mesh `ψ* − ψ_h` at the
+  limiter point on level 2 is −5.7e-08 at pedestal 0, −1.4e-07 at 0.02 and
+  −1.9e-07 at 0.03.
+
+Not measured: whether a mesh vertex at the limiter point, or a contact
+located on a limiter the mesh is fitted to (`LocatedContact`, M-164),
+takes the constant out. Both are a change to how the limited machine is
+posed and meshed.
+
+**Reproduce.** M-764's line with `MEQ_EXTERIOR_MODES=10`, or with
+`MEQ_LIMITED_FILE` naming a copy of the toml on the 1775-triangle mesh and
+`MEQ_REFINE_BEYOND=2.1`; `MEQ_PEDESTALS="0.01;0.04"` for the scaling.
+
+### M-766
+
+**F SHAPED's k = 3 ERRATIC IS THE SAME BAND: ON ITS WORST TRIANGULATION THE
+VACUUM ERROR ON THE PLASMA'S DISC IS 1.4e-05 AT k = 3, AND BISECTING THE BAND
+TAKES IT TO 2.3e-07. THE STRIP RULE AT ITS DEFAULT 0.15 LOWERS F's ERROR
+2.7x AT k = 3 AND 10x AT k = 5, BUT LEAVES THAT MESH AT 1.4e-05; AT 0.1 IT
+READS 1.3e-07.**
+[M-760](#m-760)'s instrument on `examples/machine-f-diiid-shaped.toml`'s
+geometry: its 18 meshed coils as the only source, `Γ` at 3.4 in the 3.7
+disc, 40 modes, the disc R₀ = 1.7, Z₀ = 0, a = 0.55
+(`MEQ_VACUUM_DISC`), level 0. The meshes are `meq --mesh-command`'s with
+every size scaled by s, at `--gap-ratio` r. F6A is 0.695 m inside `Γ` and
+the background is 0.259 m, so size/gap is 0.37. Disc maximum at k = 3,
+4, 5:
+
+| s | r = 0 | elements | r = 0.15 | elements |
+|---|---|---|---|---|
+| 1.0 | 1.35e-05, 1.27e-05, 6.33e-06 | 4848 | 2.41e-06, 1.36e-06, 7.16e-08 | 4984 |
+| 0.95 | 1.05e-05, 7.38e-06, 1.66e-06 | 5101 | 4.65e-06, 1.07e-06, 2.96e-07 | 5258 |
+| 1.05 | 1.77e-05, 2.61e-07, 9.53e-07 | 4643 | 1.40e-05, 2.29e-06, 2.31e-07 | 4784 |
+| 0.5 | 6.40e-06, 2.07e-06, 6.30e-07 | 11233 | 1.98e-06, 2.42e-07, 3.20e-08 | 11255 |
+
+- **Without the rule the error does not follow the degree.** At s = 1.0
+  it is 1.35e-05 to 6.3e-06 from k = 3 to 5, and at s = 1.05 k = 4 is
+  below k = 5. With it, the error falls with the degree on every mesh.
+  Geometric means over the four meshes: k = 3 1.13e-05 to 4.2e-06; k = 5
+  1.6e-06 to 1.6e-07.
+- **s = 1.05, k = 3, the worst mesh at the default:**
+
+  | | elements | disc max |
+  |---|---|---|
+  | r = 0.15 | 4784 | 1.40e-05 |
+  | r = 0.15, band beyond ρ = 3.1 bisected | 5977 | 2.33e-07 |
+  | r = 0.1 | 5544 | 1.28e-07 |
+  | r = 0.15, level 1 | 19310 | 2.22e-07 |
+
+  The error is in the band, and 0.15 does not size it finely enough on this
+  triangulation.
+- **Cost of r = 0.1:** +19% elements on F against r = 0, and +75% on the
+  limited machine ([M-763](#m-763)).
+
+Not measured: F's inverse race at either ratio (the k = 3 self-error in the
+coil currents, 3.7e-05 at h0.5); a ratio between 0.1 and 0.15. Whether the
+default moves to 0.1 is a cost decision.
+
+**Reproduce.** `meq --mesh-command examples/machine-f-diiid-shaped.toml`,
+sizes scaled, with `--gap-ratio r`; a copy of the toml naming the mesh,
+without `[mesh.generate]`, as `MEQ_LIMITED_FILE`, with
+`MEQ_VACUUM_DISC="1.7;0;0.55" MEQ_DEGREES="3;4;5" MEQ_REFINEMENTS=0
+MEQ_EXTERIOR_MODES=40`.
+
+### M-767
+
+**WHAT THE STRIP RULE'S MESHES MOVED. FB-6 TIGHTENS: MEQ's ψ_ax IS 6.5e-05
+FROM freegs4e ON THE SHIPPED LIMITED MESH (WAS 1.33e-04) AND ψ_bnd 1.1e-04
+(WAS 1.66e-04). THE DIVERTED CASE'S AGREEMENT WITH freegs4e WIDENS FROM 7e-04
+TO 1.6e-03 BECAUSE MEQ's COARSE ANSWER GOT BETTER: REFINED, MEQ IS 1.7e-03
+FROM freegs4e. THREE COLD STARTS NOW LAND ON THE WRONG SIDE OF A
+TRIANGULATION-SENSITIVE BASIN, AND ONE OF THEM, D, EXITS 2.**
+The tree of [M-763](#m-763) to [M-766](#m-766): `GapRatio` 0.15 by default,
+`examples/limited-tokamak.msh`, `diverted-tokamak.msh` and `mastu-nke.msh`
+regenerated, `limited-tokamak.toml` at 20 modes. Double, 8 threads, MKL 1.
+
+**Which meshes change.** Regenerated and committed: `limited-tokamak.msh`
+1775 → 2242 triangles (1905 inside `Γ`), `diverted-tokamak.msh` 2870 → 2982,
+`mastu-nke.msh` 9361 → 10013. Every `[mesh.generate]` tokamak with meshed
+coils changes when it next meshes (machines A to G; their background is
+0.36–0.38 of the coil gap). Unchanged: `limiter-halfdisc.msh` (no coils), every
+mirror and every filament or subtracted variant (no meshed conductor). Under
+gmsh 4.14.0, `tools/freegs4e-benchmark/README.md`'s command writes the
+limited mesh byte for byte, and `[mesh.generate]` writes the diverted one to
+the last bit of the coil corners. MAST-U's mesh has 3890 of 5065 vertices with
+no mirror partner within 1e-9 m.
+
+**FB-6, MEQ's side** (`theDriverSolvesALimitedTokamak`, k = 3, 20 modes):
+
+| | freegs4e, 129² | MEQ | apart |
+|---|---|---|---|
+| ψ_ax | 9.483141e-02 | 9.482521e-02 | 6.5e-05 |
+| ψ_bnd | 2.781829e-02 | 2.782144e-02 | 1.1e-04 |
+| profile scale | 1 | 1.000356 | 3.6e-04 |
+| Newton steps | | 8 | |
+
+Degree 2 on the same mesh: 9.467126e-02, 1.69e-03 (25.8× worse than degree 3
+in ψ_ax, 9.6× in ψ_bnd), field peak 9.2e-04 from ψ_ax. Uniform refinement at
+k = 3: ψ_ax 9.482521e-02, 9.482832e-02, 9.482819e-02 and ψ_bnd 2.782144e-02,
+2.782470e-02, 2.782470e-02 on 1905, 7789 and 31459 elements. ψ_ax's
+differences change sign, so no order is read; the finest two agree to 1.3e-06
+and 1.8e-07, and the finest is 3.4e-05 from freegs4e in ψ_ax and 2.3e-04 in
+ψ_bnd. Both moved toward the record, so freegs4e was not rerun.
+
+**The diverted machine** (`diverted-tokamak-xpoint.toml`, against MEQ's own
+answer refined to 43831 elements at k = 3, ψ_ax 8.257437e-02):
+
+| | elements | ψ_ax | ψ_bnd | X-point |
+|---|---|---|---|---|
+| old mesh, k = 2 | 2642 | +1.05e-03 | +9.9e-04 | 5.1e-04 m |
+| new mesh, k = 2 | 2677 | +8.6e-05 | −4.7e-04 | 2.6e-04 m |
+| old mesh, level 1, k = 3 | 10701 | −2.1e-06 | +1.2e-06 | 3.3e-06 m |
+| new mesh, level 1, k = 3 | 10882 | +4.3e-06 | +1.0e-05 | 3.7e-06 m |
+| freegs4e, 129² | | +1.73e-03 | +1.74e-03 | 6.9e-04 m |
+
+So `theDriverSolvesADivertedTokamak`'s gap to freegs4e is 1.6e-03 in ψ_ax,
+2.2e-03 in ψ_bnd and 7.8e-04 m in the X-point, inside its 1e-2 floor (the
+reference solved a spline fit of the tables). The old mesh's 7e-04 was MEQ's
+own 1e-03 partly cancelling the reference's offset.
+
+**Cold starts.** Each row changes only `GapRatio`; "stall" is the first
+bordered Newton stopping, "rung" the retry.
+
+| machine | 0 | 0.1 | 0.15 | 0.2 | 0.3 |
+|---|---|---|---|---|---|
+| A, testtokamak | converges | stall, rung closes | stall, rung closes | converges | = 0 |
+| D, tcv-shaped | stall, rung closes | stall, rung closes | stall, **rung fails, exit 2** | **rung fails, exit 2** | = 0 |
+
+(0.3 writes the 0 mesh on both.) The rung fails after 200 Picard iterations
+when the X-point relocation cap rejects every damping. On limited-tokamak with
+both tables doubled, cold, the Newton reaches ψ_ax = 9.48e-02 at profile scale
+0.50 on 11 of 12 triangulations: sizes 0.28 to 0.32 at ratios 0 and 0.15, and
+ratios 0.1 and 0.2. On the shipped one it converges in 10 steps to
+ψ_ax = −1.139650e-01 at scale −0.632, peaked at P1U with no interior
+extremum. The driver warns and exits 0, because the annulus retry is asked
+only where the X-point is an unknown. The failures do not follow resolution:
+D fails at 0.15 and 0.2 and closes at 0.1 (6366 elements against 5473), and A
+stalls at 0.1 and 0.15 and converges at 0.2. On the diverted file the new
+mesh's first attempt also needs the rung (the old one's did not), and it
+converges to the answer above. Two runs on the OLD diverted mesh fail the
+same way under refinement: level 1 k = 2 crawls 197 steps in the rung, and
+level 2 k = 3 exits 2.
+
+**Filament variants** (subtracted conductors, so no strip; 1823 and 1853
+elements). ψ_ax from 10 to 20 modes moves 4.3e-05 (filament) and 8.7e-05
+(filament-curve); from 20 to 40 it moves 8.7e-06 and 5.4e-05. Both stay at 10
+modes, which is converged to the 1e-4 a production run asks for; the
+curve's 20 → 40 step not falling is unexplained.
+
+**Tests re-measured.** `theDriverSolvesALimitedTokamak` (numbers above),
+`theDriverSolvesADivertedTokamak` (numbers above; scale 0.9969, 3 sweeps, the
+X-point 91× closer than its seed), `theDriverMeshesTheMachineItSolves` (the
+generated mesh against the committed: 8.8e-09 m, 1.1e-08 in ψ_ax, 2.9e-08 in
+ψ_bnd). `LimitedMachineAtJZero`: both asserted cases pass, peak 5.4 GB
+(k = 2, 126466 elements, 67 s) and 2.8 GB (k = 3, 36 s).
+`machine-f-diiid-inverse.toml`'s targets are the forward answer's separatrix,
+so they belong to a mesh: on F's GapRatio-0 mesh (5054 elements) the shipped
+targets are met to 1.5e-10 and exit 0; on the new 5328-element mesh they reach
+9.3e-05 and exit 4. Rewritten from `theInverseSolveRecoversAKnownCurrentSet`'s
+forward solve on the new mesh, `InverseSolve` passes (and leaves
+`tests/known-red.txt`). XPointOuter, PlasmaConnectivity, ConductorSubtraction,
+UpDownSymmetry, FreeBoundaryCoupling, BorderAssembly, CutRouteParity,
+DeviceParity (cpu arm), CoilsTests, ConductorFieldTests, DeviceBasisTests and
+ResidentIterateTests pass unchanged.
+
+Not measured: the inverse race on the regenerated machine meshes
+([M-343](#m-343), [M-344](#m-344)); freegs4e on either case.
+
+**Reproduce.** `DriverAcceptance`; the cold-start table with
+`[mesh.generate] GapRatio` set in copies of `machine-a-testtokamak.toml` and
+`machine-d-tcv-shaped.toml`, run through `meq-run`; the doubled tables are
+`theProfileScaleCrossesEachAdaptiveCycle`'s, without `[adaptivity]`.

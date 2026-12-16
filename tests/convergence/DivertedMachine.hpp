@@ -158,6 +158,10 @@ namespace meqtest
 	{
 		double radius = 0.0;
 		int times = 0;
+		/// The window in |elevation| about the centre, degrees from the
+		/// midplane, both signs alike: the whole band by default.
+		double fromDegrees = 0.0;
+		double toDegrees = 90.0;
 	};
 
 	/// The machine of machineFile: the gmsh half-disc with its conductors
@@ -202,7 +206,10 @@ namespace meqtest
 			for ( int e = 0; e < m.background->GetNE(); ++e )
 			{
 				m.background->GetElementCenter( e, centre );
-				if ( std::hypot( centre( 0 ), centre( 1 ) - centreZ ) > band.radius )
+				double const elevation = std::abs( std::atan2( centre( 1 ) - centreZ, centre( 0 ) ) )
+				                         *180.0/M_PI;
+				if ( std::hypot( centre( 0 ), centre( 1 ) - centreZ ) > band.radius
+				     && elevation >= band.fromDegrees && elevation < band.toDegrees )
 					marked.Append( e );
 			}
 			m.background->GeneralRefinement( marked, 0 );

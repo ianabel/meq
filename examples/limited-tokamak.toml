@@ -6,9 +6,9 @@
 # semicircle in the vacuum at rho = 2.4, and what closes the problem outside it
 # is meq::ExteriorDtN.  The plasma boundary is not prescribed either -- psi_bnd
 # is the flux at a limiter contact, psi_ax is the flux on the magnetic axis, the
-# profile amplitude is set by the plasma current asked for, and the ten
+# profile amplitude is set by the plasma current asked for, and the twenty
 # Gegenbauer coefficients of the exterior expansion are solved for beside them.
-# THIRTEEN SCALARS AND THE FIELD, ALL UNKNOWNS OF ONE BORDERED NEWTON.
+# TWENTY-THREE SCALARS AND THE FIELD, ALL UNKNOWNS OF ONE BORDERED NEWTON.
 #
 # WHY THIS CASE AND NOT A DIVERTED ONE.  meq::NormalisedSource::insidePlasma is
 # a POINTWISE test on the value, ( psi - psi_bnd )*span > 0, with no
@@ -32,8 +32,8 @@
 # answer does not move over a sixteenfold change in the guess's own resolution.
 #
 # THE DEGREE IS NOT LOAD BEARING.  At PolynomialDegree = 2 on this mesh and
-# this guess the run converges in 8 Newton steps to psi_ax = 9.349647e-02,
-# the physical branch, 1.4% from the reference -- about what a degree costs.
+# this guess the run converges in 8 Newton steps to psi_ax = 9.467126e-02,
+# the physical branch, 1.7e-03 from the reference against degree 3's 6.5e-05.
 # A single spiking nodal value cannot be reported as the axis, because psi_ax
 # is the flux at the LOCATED magnetic axis (AxisConstraint::LocatedAxis), and
 # a spiking dof is not a zero of q_h.
@@ -149,17 +149,17 @@ Z = 0.0
 
 # rho = 2.4 is inside the background mesh's 2.6, so Gamma_h is a staircase of
 # element faces strictly inside Gamma and the transfer has a band to cross.
-# Modes = 10 is converged to 0.02% in psi_ax (4 costs 2.4%, 6 costs 0.3%), not
-# to 1e-6: at k = 3 it is 3.1e-6 out in psi_b and 4.3e-6 in psi_ax on the
-# second refinement, and 20 modes are within 2e-9 of 40 (MEASUREMENTS.md M-762).
-# The band between P1U/P1L and Gamma is this mesh's coarsest resolved region;
-# at 1e-6 it limits psi_b at every degree (M-760).  THE PRINTED COEFFICIENTS ARE NOT A DECAY TEST -- a_n carries
+# Modes = 20: at k = 3, 10 modes are 3.1e-6 out in psi_b and 4.3e-6 in psi_ax
+# on the second refinement, and 20 are within 2e-9 of 40 (MEASUREMENTS.md
+# M-762).  The mesh sizes the strip between P1U/P1L and Gamma from their gap
+# (tools/mesh/halfdisc.py --gap-ratio, M-763).  THE PRINTED COEFFICIENTS ARE
+# NOT A DECAY TEST -- a_n carries
 # its own mode's normalisation through ExteriorDtN::mass( n ), so a2 = -2.1e-01
 # beside a6 = +2.5e-01 looks like no decay and is not.  Sweep Modes instead.
 [boundary.exterior]
 Radius = 2.40
 CentreZ = 0.0
-Modes = 10
+Modes = 20
 
 [initialguess]
 Type = "gridfunction"

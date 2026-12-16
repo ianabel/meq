@@ -226,6 +226,19 @@ with every printed number looking exactly as it should.
    * - ``Transition``
      - *four background sizes*
      - Width of the graded transition out of a refined region, metres.
+   * - ``GapRatio``
+     - *the generator's,* ``GAP_RATIO``
+     - **The strip between each meshed conductor and** :math:`\Gamma`: the
+       element size there is at most this fraction of the conductor's gap to
+       :math:`\Gamma`, graded out of it, and the background wins wherever it
+       is finer. :math:`\Gamma` is ``[boundary.exterior] Radius`` and
+       ``CentreZ``, which the driver passes to the generator as ``--gamma``.
+       The exterior expansion is handed the conductor's vacuum field at
+       :math:`\Gamma`, where it varies on the gap, and an unresolved strip
+       puts an error into the plasma that raising the degree barely moves
+       (MEASUREMENTS.md M-760, M-763). ``0`` leaves the strip to the
+       background. Refused under a subtracting ``[conductors] Model``, whose
+       conductors' field is analytic.
    * - ``Check``
      - ``true``
      - Re-read the written file and assert MEQ's preconditions on it: that

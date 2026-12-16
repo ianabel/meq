@@ -1221,8 +1221,38 @@ section 9.
     above (the fold half is M-441's item under *The bordered cut rule*).
 
 ================================================================================
+Cold starts on a knife edge
+Raised 2026-12-13 (MEASUREMENTS.md M-767). Beside MEQ's retry ladder.
+================================================================================
+
+  The strip rule (tools/mesh/halfdisc.py --gap-ratio, default 0.15, M-763)
+  changed every generated tokamak mesh, and three cold starts in
+  DriverAcceptance now land on the wrong side of a triangulation-sensitive
+  basin. Each was swept over GapRatio as the one change:
+  - D (tcv-shaped): the first attempt stalls at every ratio; the retry rung
+    closes at 0, 0.1 and 0.3 and fails at 0.15 and 0.2 (200 Picard
+    iterations, then the X-point relocation cap rejects every damping), so
+    the shipped default exits 2. theRetryRungClosesAStalledFirstAttempt.
+  - A (testtokamak): the first attempt stalls at 0.1 and 0.15 and
+    converges at 0 and 0.2; the rung closes it in each case.
+    theColdStartFindsTheAxisWithoutTheRetryRung.
+  - limited-tokamak on tables twice the shipped amplitude: on 1 of 12
+    triangulations, the shipped one, the cold Newton converges to an
+    axis-less branch peaked at P1U with profile scale -0.63, and the driver
+    exits 0 with a warning: the annulus trigger retries only where the
+    X-point is an unknown. theProfileScaleCrossesEachAdaptiveCycle.
+  Not a fix to the mesh: on these machines the cold basin moves with the
+  triangulation. Options are the user's: the annulus trigger extended to a
+  limited run, a more robust cold start, or the rung's Picard stage reworked.
+  Also seen: limited-tokamak meshed at Size 0.31 without the rule takes
+  205 Newton steps cold on the shipped tables, a crawl; diverted-tokamak's
+  first attempt needs the rung on the new mesh, and on the old mesh refined
+  once (k = 2) the rung crawls 197 steps, refined twice (k = 3) it exits 2.
+
+
+================================================================================
 The limited machine at j = 0 under refinement (EDGE-NEWTON-PLAN.md CE-7)
-Raised 2026-12-11 (MEASUREMENTS.md M-750, M-751, M-760 to M-762). Beside
+Raised 2026-12-11 (MEASUREMENTS.md M-750, M-751, M-760 to M-765). Beside
 SECOND: the same study on a machine with no X-point.
 ================================================================================
 
@@ -1230,52 +1260,32 @@ SECOND: the same study on a machine with no X-point.
   started. examples/limited-tokamak.toml (FB-6's limited circular machine)
   with a pedestal on each profile, psi_b at the file's limiter point, on the
   cut rule through the library (the driver refuses CutRule = true for a
-  tokamak until CE-5): LimitedMachineAtJZero.
-  - k = 2 HOLDS j = 0's ORDER WITHOUT AN X-POINT (M-750). At pedestals 0.02
-    and 0.03 every level to 105924 elements converges in 4 or 5 warm steps,
-    no crawl, no linear tail; the finest pair reads 1.95, 2.95, 2.52 (0.02)
-    and 4.00, 3.31, 4.61 (0.03) in psi_ax, psi_b and the scale, against
-    1.5. theLimitedMachineAtJZeroConvergesUnderRefinement asserts it at 1.2.
-    Where the diverted machine at 0.02 has a last pair that does not fall,
-    this one falls (SECOND). The ladder is not asymptotic: psi_ax's and the
-    scale's differences change sign between pairs. At j = 2 its finest pair
-    reads 2.31 and 2.80 in psi_ax and psi_b against 3. That shortfall is the
-    exterior band's (below): with the band bisected the pair reads 4.92,
-    3.42 and 4.99 (M-761).
-  - FOUND, FIX AWAITING A DECISION: THE k = 3 psi_b FLOOR IS THE EXTERIOR
-    BAND BESIDE P1U AND P1L (M-760, M-761). The shipped mesh's elements
-    between those coils (rho 1.97 to 2.04) and Gamma (2.4) are 0.2 to 0.27 m
-    across. In the coils' own vacuum field the error this band carries into
-    the plasma's disc is about 1e-06 on levels 0 and 1, and barely changes
-    from k = 3 to 5. Bisecting only the elements beyond rho = 2.1 makes each
-    level read as the next uniform level. With it, the k = 3, j = 2 ladder's
-    psi_b differences are -2.08e-06 and -1.45e-08 (order 7.16), and level 2
-    is 3e-08 from k = 4, level 2. Not the label read, the cut rule, the axis,
-    the quadrature or the mode count. The cost, k = 3, three levels: 1.41x
-    to 1.45x the elements, 1.20x the wall time, 1.34x the peak. The options
-    for the user:
-    (a) a band size field in tools/mesh/halfdisc.py and [mesh.generate], and
-        a regenerated limited-tokamak.msh, which re-measures FB-6 and every
-        number on that mesh;
-    (b) the test fixture bisects the band (BandRefinement in
-        DivertedMachine.hpp, MEQ_REFINE_BEYOND in the instrument), which
-        exposes the red below;
-    (c) a library rule that refines Gamma_h's band beside a conductor near
-        Gamma, sized from the conductor's distance to Gamma (a new default).
-    Not asserted at k = 3 until one is chosen.
-  - OPEN, EXPOSED BY THE BAND: AT j = 0 psi_b's FINEST PAIR AT PEDESTAL
-    0.03 READS 0.95 AT k = 2 AND 0.69 AT k = 3 (M-761), and 2.47 and 1.75 at
-    0.02. The differences are about 1e-06. k = 2 at 0.03 falls below the
-    asserted floor 1.2 once the band is bisected. The uniform mesh's band
-    error hid it. psi* - psi_h at the limiter point does not fall at 0.03
-    (k = 3: -4.5e-06, +1.8e-06, -1.2e-06; at pedestal 0, -1.5e-09 on
-    level 2). The limiter point lies on the plasma edge, where psi'' jumps
-    at j = 0, but what holds psi_b is not measured.
-  - OPEN: Modes = 10 in limited-tokamak.toml is 3.1e-06 out in psi_b and
-    4.3e-06 in psi_ax at k = 3, level 2. 20 modes are within 2e-09 of 40
-    (M-762). The truncation depends on the mesh (1.2e-05, 3.7e-06, 3.1e-06
-    on levels 0 to 2), so it does not cancel in a ladder. It matters
-    against freegs4e at CE-7's floor, not for MEQ's own order.
+  tokamak until CE-5): LimitedMachineAtJZero. The mesh sizes the strip
+  between each meshed conductor and Gamma from its gap
+  (tools/mesh/halfdisc.py --gap-ratio, default 0.15, M-763), and the file
+  runs 20 exterior modes.
+  - k = 2 AND k = 3 HOLD j = 0's ORDER WITHOUT AN X-POINT (M-764). At
+    pedestals 0.02 and 0.03 the finest pair reads 3.61, 1.59, 3.50 and
+    5.43, 2.90, 5.04 at k = 2 (four levels to 126466 elements), and 5.41,
+    5.46, 5.63 and 6.13, 4.08, 6.77 at k = 3 (three levels), in psi_ax,
+    psi_b and the scale, against 1.5. Every level converges in 3 to 6 warm
+    steps with no crawl. theLimitedMachineAtJZeroConvergesUnderRefinement
+    and ...AtK3 assert both at 1.2.
+  - OPEN: psi_b's FINEST DIFFERENCE AT j = 0 GROWS LINEARLY WITH THE
+    PEDESTAL (M-765), i.e. with the jump in F, hence in psi'', at the edge.
+    At j = 0 that edge passes through the limiter point, where psi_b is
+    read and bordered. Its constant depends on the triangulation. On the
+    1775-triangle mesh with the band bisected, the k = 3 pair at 0.03 reads
+    1.09 at 20 modes; on the shipped mesh it reads 4.08. So the asserted
+    pairs stand on this triangulation's constant. The fixes are a change to
+    how the limited machine is posed and meshed, and are the user's to
+    choose: a mesh vertex at the limiter point, or the contact located on a
+    limiter the mesh is fitted to (LocatedContact, M-164). Neither is
+    measured.
+  - OPEN: AT k = 2 AND j = 2 THE LADDER IS NOT ASYMPTOTIC (M-764). The
+    finest pair reads 1.27, 2.50, 1.44 against 3. The scale on level 0 is 8%
+    from level 1's, and psi_ax's and the scale's differences change sign
+    between pairs. Not asserted. A fifth level is above 8 GB.
   - NOT COVERED: psi_b from a located contact (LocatedContact,
     examples/limiter-halfdisc.toml) rather than a point; the freegs4e
     comparison at j = 0, CE-7's acceptance.

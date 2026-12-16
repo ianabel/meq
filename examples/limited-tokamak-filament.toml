@@ -183,8 +183,9 @@ Z = -0.300
 
 # rho = 2.40 is inside the background mesh's 2.6, so Gamma_h is a staircase of
 # element faces strictly inside Gamma and the transfer has a band to cross.
-# Modes = 10 is converged on this machine: 4 costs 2.4%, 6 costs 0.3%, and
-# 10 -> 14 moves psi_ax by 0.02%.
+# Modes = 10 is converged on this machine to the 1e-4 a production run asks
+# for: 4 costs 2.4%, 6 costs 0.3%, 10 -> 20 moves psi_ax by 4.3e-05 and
+# 20 -> 40 by 8.7e-06 (MEASUREMENTS.md M-767).
 [boundary.exterior]
 Radius = 2.40
 CentreZ = 0.0

@@ -447,7 +447,7 @@ cached on the pins; MEQ in double on top, then **`ctest -LE long`** on every
 push and PR and the whole suite on pushes to `main`, nightly and on demand.
 **`long` is a measured label** (`tests/CMakeLists.txt`, ≥ 60 s in a whole
 suite run), and **the heavy tests run alone**: `MEQ_HEAVY_TESTS`
-(`CutBorderJacobian` at 6.5 GB, `LimitedMachineAtJZero` at 3.8 GB, each
+(`CutBorderJacobian` at 6.5 GB, `LimitedMachineAtJZero` at 5.4 GB, each
 its largest case's measured peak) are `RUN_SERIAL`, so `ctest -j` runs
 nothing beside them. **`tests/known-red.txt` lists double's reds** (those above, and
 `MirrorGeometry`'s throat rate, `TODO`), and in a labelled section the

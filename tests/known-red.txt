@@ -33,10 +33,9 @@ PythonMantaAdapterGF1   # MaNTA's first GF1 Solve stalls at lambda 0.109 (8 cell
 # ci-excluded.txt, since other cases of theirs read geq's answers.
 
 MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: 4.03e-05 against 2.0e-09
-InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
 PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
-DriverAcceptance        # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung; theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
+DriverAcceptance        # cold starts that the strip rule's meshes (GapRatio 0.15, M-767) put on the wrong side of a knife edge: theRetryRungClosesAStalledFirstAttempt, tcv-shaped's retry rung fails too and the run exits 2 (it closes at GapRatio 0, 0.1, 0.3 and fails at 0.15, 0.2); theColdStartFindsTheAxisWithoutTheRetryRung, machine A's first attempt stalls and needs the rung (at 0.1 and 0.15, not at 0 or 0.2); theProfileScaleCrossesEachAdaptiveCycle, limited-tokamak on doubled tables converges cold to an axis-less branch at P1U (scale -0.63) and exits 0, on 1 of 12 triangulations, and a limited run with no axis is not retried (TODO, Cold starts on a knife edge); theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
 MirrorTableResponse     # the table response against its difference: worst 3.9e-04 (cut rule) and 4.2e-04 (fixed rule) against 5e-7
 ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge; theStepsPiecesMeetTheirLadders (and the extension's two arms): the strip rule's parts move with the state and the labels, and the step's derivative does not move them (TODO, The strip rule's geometry is not differentiated)
 RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08

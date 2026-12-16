@@ -519,7 +519,9 @@ an elongated plasma does not force a large mesh — **except between a conductor
 and** :math:`\Gamma`. There the field varies on the conductor's distance to
 :math:`\Gamma`, and a band whose elements do not resolve that distance carries
 an error into the plasma that raising the degree barely reduces and refining the
-band removes. Measure it on your own case by refining the band alone.
+band removes. ``[mesh.generate] GapRatio`` sizes that strip to a fraction of the
+conductor's gap to :math:`\Gamma` on every generated mesh; on a mesh made
+elsewhere, measure it by refining the band alone.
 
 **Read the spectrum in energy, not in raw coefficients.** :math:`a_n` carries
 the mode's own normalisation, :math:`h_n \sim n^{-3}`, so raw coefficients of a

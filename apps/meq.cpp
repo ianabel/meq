@@ -323,6 +323,22 @@ namespace
 				number( 2.0 * coil.halfWidth );
 				number( 2.0 * coil.halfHeight );
 			}
+			// THE STRIP BETWEEN EACH --coil AND GAMMA is sized from the gap
+			// to the surface the run COUPLES on, which is [boundary.exterior]
+			// Radius inside the disc, not the disc's arc ([mesh.generate]
+			// GapRatio). Only beside a --coil: the generator reads --gamma for
+			// nothing else.
+			meq::ExteriorConfig const &exterior = config.getBoundary().exterior;
+			if ( exterior.given && !config.getCoils().coils.empty() )
+			{
+				word( "--gamma" );
+				number( exterior.radius );
+				number( exterior.centreZ );
+			}
+			if ( g.gapRatio >= 0.0 )
+			{
+				word( "--gap-ratio" ); number( g.gapRatio );
+			}
 		}
 		// [mesh.generate] AlignConductors: under a split, the same rectangles
 		// as GEOMETRY ONLY -- fragmented in so their edges are element faces,
