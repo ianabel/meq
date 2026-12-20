@@ -2602,9 +2602,11 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
 	// As the driver runs a box: its ends meshed and read by
-	// element, on the exact cut rule ([discretisation] CutRule's default).
+	// element, on the exact cut rule ([discretisation] CutRule's default),
+	// and tau following the reaction at the host's default theta.
 	o.meshedEnds = true;
 	o.cutRule = true;
+	o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
 	BOOST_TEST_REQUIRE( library->converged, library->failure );
@@ -7250,6 +7252,10 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 		o.meshedEnds = true;
 		o.cutRule = true;
 		o.anisotropy = delta;
+		// The driver's tau on the host: following the reaction at its default
+		// theta, which raises tau where the anisotropic solve's reaction would
+		// fold an element (two at the limiter on the plane ends' mesh).
+		o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 		return o;
 	};
 	std::unique_ptr<MirrorRun> const library = runMirror( libraryOptions( &tabulated ) );
