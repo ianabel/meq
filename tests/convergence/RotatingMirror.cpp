@@ -3069,8 +3069,14 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	}
 
 	// 2. The same tables on the vacuum's curve: another plasma, and quadratic.
+	// THE ROUND TRIP, parts 2 and 3, IS POSED AT 64 KNOTS. At the default 32
+	// the crossing's element-scale roughness, sampled at the knots, sets the
+	// round trip's error, and it moves with the mesh realisation: the
+	// control's ratio reads 2824 to 25800 over five meshes of either end
+	// shape. At 64 it reads 11441, and 13466 at 128 (MEASUREMENTS.md M-770).
+	std::string const roundTripKnots = "\nMidplaneGaugeKnots = 64";
 	MidplaneColumns const vacuum = runThreeSpecies( "three-vacuum",
-		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" } } );
+		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" + roundTripKnots } } );
 	BOOST_TEST_REQUIRE( vacuum.run.status == 0, vacuum.run.log );
 	std::printf( "    vacuum-midplane gauge: %d Newton steps\n", vacuum.newtonIterations );
 	BOOST_TEST( vacuum.newtonIterations <= 4 );
@@ -3086,7 +3092,8 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	// 3. Its relabelled columns as tables, in the midplane gauge: the same plasma.
 	std::string const electron = writeDensityTable( vacuum, "electron", "three-relabelled-n-electron.dat" );
 	std::string const carbon = writeDensityTable( vacuum, "carbon", "three-relabelled-n-carbon.dat" );
-	MidplaneColumns const again = runThreeSpecies( "three-relabelled", {},
+	MidplaneColumns const again = runThreeSpecies( "three-relabelled",
+		{ { "Gauge = ", "Gauge = \"midplane\"" + roundTripKnots } },
 		{ { "mirror-three-species-n-electron.dat", electron }, { "mirror-three-species-n-carbon.dat", carbon } } );
 	BOOST_TEST_REQUIRE( again.run.status == 0, again.run.log );
 	// psi*, the field the run reports, and psi_h beside it, dof for dof on the

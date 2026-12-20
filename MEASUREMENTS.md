@@ -32246,3 +32246,45 @@ upper end's plane and reflects it.
 
 What this does not cover: one realisation of each asymmetric rung; the outer
 label (not asserted, its extension under `h/2` on no rung); `k = 3` only.
+
+### M-770
+
+**THE MIDPLANE GAUGE'S ROUND TRIP AT 32 KNOTS IS SET BY THE CROSSING'S
+ELEMENT-SCALE ROUGHNESS SAMPLED AT THE KNOTS, AND MOVES WITH THE MESH
+REALISATION ON EITHER END SHAPE; AT 64 KNOTS THE CONTROL'S RATIO CLEARS 10^4
+ON THE PLANE ENDS.** `RotatingMirror`'s
+`driver/theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain`, reproduced by
+`meq-run` on `tests/data/mirror-three-species.toml` (`k = 2`): the
+vacuum-midplane gauge's true-midplane densities posed again in the midplane
+gauge, `ψ*` dof for dof against the vacuum run (the round trip), and the
+shipped tables' plasma against it (the other plasma, 3.9e-02 to 4.1e-02 on
+every row), relative to the largest `ψ*`. Branch `fix/band-cap-inner-label`
+(the plane ends, M-691) against `main` at 713231f8 (the fitted ends), double:
+
+| ends | PlasmaSize | knots | round trip | other / round trip |
+|---|---|---|---|---|
+| plane | 0.1 | 32 | 1.057e-05 | 3861 |
+| plane | 0.1 | 64 | 3.565e-06 | 11441 |
+| plane | 0.1 | 128 | 3.029e-06 | 13466 |
+| plane | 0.1, `Symmetric = true` | 32 | 1.376e-05 | 3040 |
+| plane | 0.095 | 32 | 2.450e-06 | 16035 |
+| plane | 0.098 | 32 | 3.548e-06 | 11514 |
+| plane | 0.102 | 32 | 3.820e-06 | 10636 |
+| fitted | 0.1 | 32 | 1.538e-06 | 25798 |
+| fitted | 0.1 | 64 | 1.754e-06 | 22625 |
+| fitted | 0.1 | 128 | 7.228e-07 | 54899 |
+| fitted | 0.095 | 32 | 4.507e-06 | 9198 |
+| fitted | 0.098 | 32 | 1.988e-06 | 20439 |
+| fitted | 0.102 | 32 | 1.439e-05 | 2824 |
+
+The crossing's slope `dR_0/dΨ` departs from a smooth fit by element-scale
+noise of 4e-05 to 1.4e-04 (the largest residual from a degree-16 Chebyshev
+fit over the 1025 knots), different on every mesh; the symmetric mesh does not
+remove it, so it is not the triangulation's odd part (M-769). At 32 knots the
+case's control reads under 10^4 on two of four fitted meshes and one of four
+plane meshes; posed at 64 the round trip falls threefold on the plane's
+shipped mesh. The case poses parts 2 and 3 at 64 knots; part 1 reads the
+shipped run's gap at the default 32.
+
+What this does not cover: one run per mesh; 64 knots on the realisations
+other than PlasmaSize 0.1.
