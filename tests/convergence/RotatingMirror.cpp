@@ -2602,9 +2602,11 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorSolvesThroughTheDriver )
 	o.neutraliseDeuterium = true;
 	o.axisGuess = filamentsAtAxis;
 	// As the driver runs a box: its ends meshed and read by
-	// element, on the exact cut rule ([discretisation] CutRule's default).
+	// element, on the exact cut rule ([discretisation] CutRule's default),
+	// and tau following the reaction at the host's default theta.
 	o.meshedEnds = true;
 	o.cutRule = true;
+	o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 	std::unique_ptr<MirrorRun> const library = runMirror( o );
 	printHistory( *library );
 	BOOST_TEST_REQUIRE( library->converged, library->failure );
@@ -3067,8 +3069,14 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	}
 
 	// 2. The same tables on the vacuum's curve: another plasma, and quadratic.
+	// THE ROUND TRIP, parts 2 and 3, IS POSED AT 64 KNOTS. At the default 32
+	// the crossing's element-scale roughness, sampled at the knots, sets the
+	// round trip's error, and it moves with the mesh realisation: the
+	// control's ratio reads 2824 to 25800 over five meshes of either end
+	// shape. At 64 it reads 11441, and 13466 at 128 (MEASUREMENTS.md M-770).
+	std::string const roundTripKnots = "\nMidplaneGaugeKnots = 64";
 	MidplaneColumns const vacuum = runThreeSpecies( "three-vacuum",
-		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" } } );
+		{ { "Gauge = ", "Gauge = \"vacuum-midplane\"" + roundTripKnots } } );
 	BOOST_TEST_REQUIRE( vacuum.run.status == 0, vacuum.run.log );
 	std::printf( "    vacuum-midplane gauge: %d Newton steps\n", vacuum.newtonIterations );
 	BOOST_TEST( vacuum.newtonIterations <= 4 );
@@ -3084,7 +3092,8 @@ BOOST_AUTO_TEST_CASE( theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain )
 	// 3. Its relabelled columns as tables, in the midplane gauge: the same plasma.
 	std::string const electron = writeDensityTable( vacuum, "electron", "three-relabelled-n-electron.dat" );
 	std::string const carbon = writeDensityTable( vacuum, "carbon", "three-relabelled-n-carbon.dat" );
-	MidplaneColumns const again = runThreeSpecies( "three-relabelled", {},
+	MidplaneColumns const again = runThreeSpecies( "three-relabelled",
+		{ { "Gauge = ", "Gauge = \"midplane\"" + roundTripKnots } },
 		{ { "mirror-three-species-n-electron.dat", electron }, { "mirror-three-species-n-carbon.dat", carbon } } );
 	BOOST_TEST_REQUIRE( again.run.status == 0, again.run.log );
 	// psi*, the field the run reports, and psi_h beside it, dof for dof on the
@@ -3184,10 +3193,15 @@ BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
 	std::fflush( stdout );
 	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
 	BOOST_TEST( says( refined.log, "converged in " ) );
-	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
-	// (M-494); a mesh twice as coarse, refined only where both labels met,
-	// is held to five times that.
-	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	// The suite's mirror (k = 2, PlasmaSize 0.1) holds psi_inner 3.6e-05
+	// from its limit, converging at order k + 1 under the size (M-768). A
+	// mesh twice as coarse sits about 2^(k+1) times as far, so one halving
+	// moves the answer 2^(k+1) - 1 times the suite's error; the cycle,
+	// refined only where both labels met, is held to twice that.
+	int const degree = 2;
+	double const suitesError = 3.6e-5;
+	double const halving = 2.0*( std::pow( 2.0, degree + 1 ) - 1.0 )*suitesError;
+	BOOST_TEST( std::abs( inner - shipped ) < halving*std::abs( shipped ),
 	            "psi_inner " << inner << " against the shipped " << shipped );
 }
 
@@ -7250,6 +7264,10 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 		o.meshedEnds = true;
 		o.cutRule = true;
 		o.anisotropy = delta;
+		// The driver's tau on the host: following the reaction at its default
+		// theta, which raises tau where the anisotropic solve's reaction would
+		// fold an element (two at the limiter on the plane ends' mesh).
+		o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
 		return o;
 	};
 	std::unique_ptr<MirrorRun> const library = runMirror( libraryOptions( &tabulated ) );

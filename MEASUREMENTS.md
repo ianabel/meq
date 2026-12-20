@@ -23125,6 +23125,10 @@ start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
 PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
 take are the cut rule's depth, 24 in double.
 
+**Superseded by M-768 on the plane ends (M-691)**, where the cycle lands
+2.5e-04 from the shipped answer, the size halving's move at order 2.6. The
+above is the fitted ends' record.
+
 ### M-496
 
 **THE j = 0 BOX'S CRAWL ON THE CUT RULE IS THE BORDERED LOOP'S ARMIJO TEST ON
@@ -32669,6 +32673,126 @@ What this does not cover:
   `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
   more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
   at about 1520 s) and was not finished.
+
+### M-768
+
+**THE ROTATING MIRROR'S `ψ_inner` ON THE PLANE ENDS CONVERGES AT ORDER 2.6
+UNDER `PlasmaSize` AT `k = 2`, AND THE ADAPTIVE CYCLE AT PlasmaSize 0.2 LANDS
+2.5e-04 FROM THE SHIPPED 0.1: WHAT A SIZE HALVING MOVES AN ANSWER OF THAT
+ORDER, NOT A DEFECT.** Branch `fix/band-cap-inner-label` at 4308dbe5 (the
+plane ends, M-691) against `main` at 713231f8 (the fitted ends), double,
+`tests/data/mirror-rotating.toml` through `meq-run`, varied in `PlasmaSize`
+only. The 0.2 row is `RotatingMirror`'s
+`adaptive/theAdaptiveLoopRefinesWhatBothLabelsCut`: one cycle refining the
+elements both labels cut. `ψ_inner` is the `.nc`'s `psi_axis`, relative to
+the plane's Richardson limit from 0.1, 0.05 and 0.025, 5.5482447e-03, and to
+M-494's fitted `k = 3`, 0.025 reference, 5.548241741714e-03:
+
+| PlasmaSize | elements, plane | `ψ_inner`, plane | to its limit | to M-494 | `ψ_inner`, fitted | to M-494 |
+|---|---|---|---|---|---|---|
+| 0.2, one adaptive cycle | 492 | 5.549414284e-03 | +2.11e-04 | +2.11e-04 | 5.548176968e-03 | −1.17e-05 |
+| 0.1 (the suite's) | 1160 | 5.548047559e-03 | −3.55e-05 | −3.50e-05 | 5.548122209e-03 | −2.15e-05 |
+| 0.05 | 3288 | 5.548211667e-03 | −5.96e-06 | −5.42e-06 | 5.548164197e-03 | −1.40e-05 |
+| 0.025 | 10618 | 5.548239183e-03 | −1.00e-06 | −4.61e-07 | 5.548238803e-03 | −5.30e-07 |
+
+On the plane the moves are 2.96e-05 and 4.96e-06, a ratio of 5.96 and an
+order of 2.58 against `k + 1 = 3`. On the fitted ends they are 7.6e-06 and
+1.3e-05, not yet monotone: M-494's pre-asymptotic sequence, reproduced to its
+digits. The two shapes meet at 0.025 within 7e-08.
+
+**The adaptive case's bound.** The case holds the 0.2 cycle within twice what
+one size halving moves an order-`k + 1` answer from the suite's mesh,
+`2 ( 2^(k+1) − 1 )` times the suite's own error, 3.6e-05 on the plane:
+5.0e-04 of `ψ_inner`. The plane's cycle reads 2.46e-04, its error 5.9 times
+the suite's where a uniform halving at order 3 gives 8: it refines only the
+elements both labels cut. The fitted cycle reads 9.9e-06, closer to the limit
+than its own finer mesh, which is the fitted sequence's pre-asymptotic
+scatter.
+
+What this does not cover: one mesh realisation per size (M-490's scatter is
+in every row); `k = 2` only; the 0.025 row's error is where the Richardson
+limit is itself least certain.
+
+### M-769
+
+**GF1-JUMP'S INNER LABEL ON THE PLANE ENDS CONVERGES AT THE EXTENSION'S RATE IN
+THE FIELD'S PART EVEN IN `z`; WHAT FELL SHORT WAS THE PART ODD IN `z`, THE
+ASYMMETRIC TRIANGULATION'S ERROR, WHICH SCATTERS FROM ONE MESH REALISATION TO
+THE NEXT ON EITHER END SHAPE. ON MESHES THAT ARE THEIR OWN IMAGE THE RATIOS
+ARE 5.82 AND 4.23.** `MirrorLabelExtension`'s
+`theInnerLabelConvergesAtTheExtensionsRate`, `k = 3`, PlasmaSize 0.1 to
+0.0125, double: branch `fix/band-cap-inner-label` (the plane ends, M-691)
+against `main` at 713231f8 (the fitted ends). Each rung's field on the case's
+lattice split into its part even in `z` (`B_R` odd, `B_Z` even) and its part
+odd in `z`; GF1 is up-down symmetric, so the odd part of the exact field is
+zero. The case's measure, the successive differences' largest in the strip
+`|Psi − 1| < 0.002` against the strip's largest `|B|`:
+
+| ends, mesh | part | differences | ratios |
+|---|---|---|---|
+| plane, asymmetric | whole | 1.58e-04, 2.89e-05, 1.03e-05 | 5.45, 2.82 |
+| plane, asymmetric | even | 8.13e-05, 1.27e-05, 2.42e-06 | 6.37, 5.26 |
+| plane, asymmetric | odd | 1.06e-04, 2.30e-05, 8.63e-06 | 4.60, 2.67 |
+| fitted, asymmetric | whole | 2.68e-04, 4.16e-05, 4.40e-06 | 6.43, 9.46 |
+| fitted, asymmetric | even | 2.53e-04, 1.08e-05, 3.20e-06 | 23.5, 3.37 |
+| fitted, asymmetric | odd | 9.61e-05, 3.30e-05, 2.05e-06 | 2.91, 16.1 |
+| plane, `Symmetric = true` | whole | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 |
+
+The odd part falls short of 3 on both end shapes, at the second ratio on the
+plane and at the first on the fitted ends, where the whole hides it. Each
+rung's own asymmetry, the largest `|ψ(R, z) − ψ(R, −z)|`, is 6.0e-05,
+5.5e-06, 3.2e-06 and 1.0e-07 on the plane meshes and 3.6e-05, 1.4e-05,
+6.4e-07 and 1.1e-07 on the fitted ones: which rung carries the most is the
+realisation's. The plane meshes are the better triangulations (least angle in
+the box 35.8° to 42.8° on every rung, against slivers of 0.1° and 7.8° at the
+fitted box's corner), so the shortfall is not their quality. The symmetric
+meshes are `[mesh.generate] Symmetric = true`, which beside a box meshes the
+upper end's plane and reflects it.
+
+What this does not cover: one realisation of each asymmetric rung; the outer
+label (not asserted, its extension under `h/2` on no rung); `k = 3` only.
+
+### M-770
+
+**THE MIDPLANE GAUGE'S ROUND TRIP AT 32 KNOTS IS SET BY THE CROSSING'S
+ELEMENT-SCALE ROUGHNESS SAMPLED AT THE KNOTS, AND MOVES WITH THE MESH
+REALISATION ON EITHER END SHAPE; AT 64 KNOTS THE CONTROL'S RATIO CLEARS 10^4
+ON THE PLANE ENDS.** `RotatingMirror`'s
+`driver/theNcCarriesTheTrueMidplaneAndItPosesThePlasmaAgain`, reproduced by
+`meq-run` on `tests/data/mirror-three-species.toml` (`k = 2`): the
+vacuum-midplane gauge's true-midplane densities posed again in the midplane
+gauge, `ψ*` dof for dof against the vacuum run (the round trip), and the
+shipped tables' plasma against it (the other plasma, 3.9e-02 to 4.1e-02 on
+every row), relative to the largest `ψ*`. Branch `fix/band-cap-inner-label`
+(the plane ends, M-691) against `main` at 713231f8 (the fitted ends), double:
+
+| ends | PlasmaSize | knots | round trip | other / round trip |
+|---|---|---|---|---|
+| plane | 0.1 | 32 | 1.057e-05 | 3861 |
+| plane | 0.1 | 64 | 3.565e-06 | 11441 |
+| plane | 0.1 | 128 | 3.029e-06 | 13466 |
+| plane | 0.1, `Symmetric = true` | 32 | 1.376e-05 | 3040 |
+| plane | 0.095 | 32 | 2.450e-06 | 16035 |
+| plane | 0.098 | 32 | 3.548e-06 | 11514 |
+| plane | 0.102 | 32 | 3.820e-06 | 10636 |
+| fitted | 0.1 | 32 | 1.538e-06 | 25798 |
+| fitted | 0.1 | 64 | 1.754e-06 | 22625 |
+| fitted | 0.1 | 128 | 7.228e-07 | 54899 |
+| fitted | 0.095 | 32 | 4.507e-06 | 9198 |
+| fitted | 0.098 | 32 | 1.988e-06 | 20439 |
+| fitted | 0.102 | 32 | 1.439e-05 | 2824 |
+
+The crossing's slope `dR_0/dΨ` departs from a smooth fit by element-scale
+noise of 4e-05 to 1.4e-04 (the largest residual from a degree-16 Chebyshev
+fit over the 1025 knots), different on every mesh; the symmetric mesh does not
+remove it, so it is not the triangulation's odd part (M-769). At 32 knots the
+case's control reads under 10^4 on two of four fitted meshes and one of four
+plane meshes; posed at 64 the round trip falls threefold on the plane's
+shipped mesh. The case poses parts 2 and 3 at 64 knots; part 1 reads the
+shipped run's gap at the default 32.
+
+What this does not cover: one run per mesh; 64 knots on the realisations
+other than PlasmaSize 0.1.
 
 ### M-771
 

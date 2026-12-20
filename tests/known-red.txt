@@ -15,7 +15,7 @@ PlasmaEdgeConvergence   # the staircase plasma edge, and the cut rule's psi* sho
 AnisotropicMirror       # Delta(Psi) crawls towards the firehose limit (M-351; TODO, Anisotropic pressure)
 XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history alternating odd and even (M-410; TODO, Bordered solves that CRAWL)
 CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
-MirrorGeometry          # the shipped mirror's throat B on the whole band converges at 2.45 under h at k = 2 against 2.7 (TODO, A mirror's band from label to label)
+MirrorGeometry          # the shipped mirror's family under h and k on the plane ends: R_max at k = 2 reads 8.3e-8 from the finest at level 1 and 6.5e-8 at level 2, so its rate reads 0.34 and k = 3 at level 1 (1.7e-7) is no closer -- a near-cancellation at level 1, 43x under the fitted ends', undecided without a third level (TODO, A mirror's band from label to label)
 MirrorInverseBand       # IE-1 on the whole band: the nodes 3.9e-7 m from psi~'s contours against 3e-7 (M-580; TODO, A mirror's band from label to label)
 AdaptiveTarget          # aSessionAdaptsAtItsTargetAndMeetsIt: the session's resolve reaches a second equilibrium on the plane ends, 0.29 off the cold judge in dR_dV (M-771; TODO, gf1-jump on the plane ends has two equilibria)
 MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: the difference's round-off, dR_mid/dpsi 4.4e-8 against 2e-9 over four steps in [32, 64]; 14 of 65 lines cross a face (M-676; TODO, MirrorFamilyTangent's difference is round-off-bound)

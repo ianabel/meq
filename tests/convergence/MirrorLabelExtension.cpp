@@ -24,6 +24,13 @@
 // resolution, for adaptivity there (TODO, Adaptivity at a mirror's labels).
 // The table handed in, below, runs at the default.
 //
+// THE RUNGS' MESHES ARE THEIR OWN MIRROR IMAGES, [mesh.generate] Symmetric =
+// true. GF1 is up-down symmetric, so the field's part odd in z is the
+// triangulation's error alone, and an asymmetric triangulation converges it
+// unevenly from one mesh realisation to the next: on the plane ends the
+// inner label's even part reads 6.4 and then 5.3, its odd part 4.6 and then
+// 2.7 (MEASUREMENTS.md M-769). A symmetric mesh has no odd part to scatter.
+//
 // THE MEASURE needs no reference: the four rungs' B at fixed points in a
 // strip of the finest rung's Psi, the three successive differences' largest
 // against the strip's largest |B|, and their two ratios, 4 at rate 2, BOTH
@@ -110,6 +117,8 @@ namespace
 		char size[ 64 ];
 		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", plasmaSize );
 		replace( "PlasmaSize = 0.1\n", size );
+		// Each rung's mesh its own mirror image (MEASUREMENTS.md M-769).
+		replace( "AlignPlasma = true\n", "AlignPlasma = true\nSymmetric = true\n" );
 		replace( "\nPolynomialDegree = 2\n", "\nPolynomialDegree = " + std::to_string( degree ) + "\nCutRule = "
 		                                         + ( arm == Arm::CutRule ? "true" : "false" ) + "\n" );
 		replace( "\nDirectory = \".\"\n", "\nDirectory = \"" + std::string( scratch ) + "\"\n" );
@@ -153,7 +162,9 @@ namespace
 	}
 
 	/// The run's options at @a plasmaSize as @a arm has it, its mesh made
-	/// if it is not there yet.
+	/// by meq-run every time: its stamp keeps a current mesh and remakes one
+	/// the configuration's mesh command no longer describes, which a file's
+	/// existence cannot say.
 	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag,
 	                             std::optional<double> innerWidthFraction )
 	{
@@ -161,13 +172,10 @@ namespace
 		std::string const text = configText( plasmaSize, mesh, arm, innerWidthFraction );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
-		if ( !std::filesystem::exists( mesh ) )
-		{
-			int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
-			                                  + config + " > " + scratch + "/" + tag + "-mesh.log 2>&1" ).c_str() );
-			BOOST_TEST_REQUIRE( status == 0, "meq-run did not make " << mesh << "; see " << scratch << "/" << tag
-			                                 << "-mesh.log" );
-		}
+		int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
+		                                  + config + " > " + scratch + "/" + tag + "-mesh.log 2>&1" ).c_str() );
+		BOOST_TEST_REQUIRE( status == 0, "meq-run did not make " << mesh << "; see " << scratch << "/" << tag
+		                                 << "-mesh.log" );
 		meq::RunOptions options;
 		options.configPath = config;
 		options.configText = text;
