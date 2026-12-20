@@ -3186,10 +3186,15 @@ BOOST_AUTO_TEST_CASE( theAdaptiveLoopRefinesWhatBothLabelsCut )
 	std::fflush( stdout );
 	BOOST_TEST( rounds >= 1, "the adaptive run did not meet a doubly cut element, so nothing is tested" );
 	BOOST_TEST( says( refined.log, "converged in " ) );
-	// The shipped mirror's own psi_inner is 2.2e-05 of the converged one
-	// (M-494); a mesh twice as coarse, refined only where both labels met,
-	// is held to five times that.
-	BOOST_TEST( std::abs( inner - shipped ) < 1.0e-4*std::abs( shipped ),
+	// The suite's mirror (k = 2, PlasmaSize 0.1) holds psi_inner 3.6e-05
+	// from its limit, converging at order k + 1 under the size (M-768). A
+	// mesh twice as coarse sits about 2^(k+1) times as far, so one halving
+	// moves the answer 2^(k+1) - 1 times the suite's error; the cycle,
+	// refined only where both labels met, is held to twice that.
+	int const degree = 2;
+	double const suitesError = 3.6e-5;
+	double const halving = 2.0*( std::pow( 2.0, degree + 1 ) - 1.0 )*suitesError;
+	BOOST_TEST( std::abs( inner - shipped ) < halving*std::abs( shipped ),
 	            "psi_inner " << inner << " against the shipped " << shipped );
 }
 

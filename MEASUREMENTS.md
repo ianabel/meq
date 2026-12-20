@@ -23125,6 +23125,10 @@ start, converged, `ψ_inner` 5.548172e-03 against the shipped 5.548122e-03 at
 PlasmaSize 0.1 and the converged 5.548242e-03 (M-494). The rounds a cycle may
 take are the cut rule's depth, 24 in double.
 
+**Superseded by M-768 on the plane ends (M-691)**, where the cycle lands
+2.5e-04 from the shipped answer, the size halving's move at order 2.6. The
+above is the fitted ends' record.
+
 ### M-496
 
 **THE j = 0 BOX'S CRAWL ON THE CUT RULE IS THE BORDERED LOOP'S ARMIJO TEST ON
@@ -32164,3 +32168,42 @@ What this does not cover:
   `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
   more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
   at about 1520 s) and was not finished.
+
+### M-768
+
+**THE ROTATING MIRROR'S `ψ_inner` ON THE PLANE ENDS CONVERGES AT ORDER 2.6
+UNDER `PlasmaSize` AT `k = 2`, AND THE ADAPTIVE CYCLE AT PlasmaSize 0.2 LANDS
+2.5e-04 FROM THE SHIPPED 0.1: WHAT A SIZE HALVING MOVES AN ANSWER OF THAT
+ORDER, NOT A DEFECT.** Branch `fix/band-cap-inner-label` at 4308dbe5 (the
+plane ends, M-691) against `main` at 713231f8 (the fitted ends), double,
+`tests/data/mirror-rotating.toml` through `meq-run`, varied in `PlasmaSize`
+only. The 0.2 row is `RotatingMirror`'s
+`adaptive/theAdaptiveLoopRefinesWhatBothLabelsCut`: one cycle refining the
+elements both labels cut. `ψ_inner` is the `.nc`'s `psi_axis`, relative to
+the plane's Richardson limit from 0.1, 0.05 and 0.025, 5.5482447e-03, and to
+M-494's fitted `k = 3`, 0.025 reference, 5.548241741714e-03:
+
+| PlasmaSize | elements, plane | `ψ_inner`, plane | to its limit | to M-494 | `ψ_inner`, fitted | to M-494 |
+|---|---|---|---|---|---|---|
+| 0.2, one adaptive cycle | 492 | 5.549414284e-03 | +2.11e-04 | +2.11e-04 | 5.548176968e-03 | −1.17e-05 |
+| 0.1 (the suite's) | 1160 | 5.548047559e-03 | −3.55e-05 | −3.50e-05 | 5.548122209e-03 | −2.15e-05 |
+| 0.05 | 3288 | 5.548211667e-03 | −5.96e-06 | −5.42e-06 | 5.548164197e-03 | −1.40e-05 |
+| 0.025 | 10618 | 5.548239183e-03 | −1.00e-06 | −4.61e-07 | 5.548238803e-03 | −5.30e-07 |
+
+On the plane the moves are 2.96e-05 and 4.96e-06, a ratio of 5.96 and an
+order of 2.58 against `k + 1 = 3`. On the fitted ends they are 7.6e-06 and
+1.3e-05, not yet monotone: M-494's pre-asymptotic sequence, reproduced to its
+digits. The two shapes meet at 0.025 within 7e-08.
+
+**The adaptive case's bound.** The case holds the 0.2 cycle within twice what
+one size halving moves an order-`k + 1` answer from the suite's mesh,
+`2 ( 2^(k+1) − 1 )` times the suite's own error, 3.6e-05 on the plane:
+5.0e-04 of `ψ_inner`. The plane's cycle reads 2.46e-04, its error 5.9 times
+the suite's where a uniform halving at order 3 gives 8: it refines only the
+elements both labels cut. The fitted cycle reads 9.9e-06, closer to the limit
+than its own finer mesh, which is the fitted sequence's pre-asymptotic
+scatter.
+
+What this does not cover: one mesh realisation per size (M-490's scatter is
+in every row); `k = 2` only; the 0.025 row's error is where the Richardson
+limit is itself least certain.
