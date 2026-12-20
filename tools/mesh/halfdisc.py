@@ -183,7 +183,9 @@ say so.
 AND THE REFUSALS ARE ABOUT THE GEOMETRY AND NOT ABOUT THE SIZE FIELD, which is
 the one line here worth drawing carefully.  An unpaired conductor, a limiter
 circle off the midplane and a vessel outline that is not its own mirror are
-REFUSED -- reflecting any of them makes a mesh of a different machine.  An
+REFUSED -- reflecting any of them makes a mesh of a different machine -- and
+so are a mirror box's two --throat-polygon ends unless each is the other's
+image; when they are, the upper one is built and the lower is its reflection.  An
 asymmetric `--plasma` box is reported instead: it says where elements are
 small rather than where anything IS, and the half that is meshed gets exactly
 the refinement that was asked for.
@@ -655,7 +657,10 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     from z = 0, takes attribute 40.  `meq --mesh-command` emits them from
     meq::throatPlane(): the planes |z| = z_edge from the axis through the
     plasma box's outer radius to the arc.  The ends are interior edges: no
-    1-D group, for the module docstring's reason.
+    1-D group, for the module docstring's reason.  Under `symmetric` they
+    must be each other's reflection (`main` refuses otherwise) and only the
+    end in z > 0 is built: the other, and the vacuum beyond it at attribute
+    40, are the reflection's.
 
     Returns a dict of counts, which `main` prints and `--check` re-derives from
     the written file rather than trusting.
@@ -743,7 +748,12 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
                      for i in range(len(points))]
             tags.append(occ.addPlaneSurface([occ.addCurveLoop(lines)]))
         ends = []
-        for polygon in (throat_polygons or []):
+        # Under --symmetric only the end above the midplane is built; `main`
+        # has checked that the other is its reflection.
+        built_ends = ([polygon for polygon in (throat_polygons or [])
+                       if min(z for _, z in polygon) > 0.0]
+                      if symmetric else (throat_polygons or []))
+        for polygon in built_ends:
             # THE END AS STRAIGHT EDGES BETWEEN ITS VERTICES, its first on the
             # axis and its last on the arc, so fragment splits both there and
             # moves neither.
@@ -817,9 +827,9 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
         # upper end above it, the lower below.  A conductor keeps its own
         # attribute, as beyond the vessel.
         beyond_throat = []
-        if throat_polygons:
-            upper = max(throat_polygons, key=lambda polygon: polygon[0][1])
-            lower = min(throat_polygons, key=lambda polygon: polygon[0][1])
+        if built_ends:
+            upper = max(built_ends, key=lambda polygon: polygon[0][1])
+            lower = min(built_ends, key=lambda polygon: polygon[0][1])
             for _, tag in surfaces:
                 if (owner[tag] is not None or tag in inside_limiter
                         or tag in outside_vessel):
@@ -1459,8 +1469,23 @@ def main():
         p.error("--throat-polygon is the box's ends, and --align-plasma's "
                 "rectangle would put a second edge beside each; give one")
     if throat_polygons and a.symmetric:
-        p.error("--throat-polygon beside --symmetric is not built: the ends "
-                "would have to be each other's reflection")
+        # A MIRROR BOX'S ENDS ARE GEOMETRY, so under --symmetric they are
+        # refused as a conductor is unless they pair: two ends, each the
+        # other's image under z -> -z vertex for vertex. Only the upper one
+        # is built; the lower arrives as its reflection, attribute 40 and all.
+        tolerance = SYMMETRY_TOLERANCE*max(a.rho, 1.0)
+        if len(throat_polygons) != 2:
+            p.error("--symmetric needs a box's two ends, each the other's "
+                    "reflection about z = 0; %d --throat-polygon were given"
+                    % len(throat_polygons))
+        upper, lower = sorted(throat_polygons, key=lambda polygon: -polygon[0][1])
+        if (len(upper) != len(lower) or min(z for _, z in upper) <= 0.0
+                or any(abs(Ru - Rl) > tolerance or abs(zu + zl) > tolerance
+                       for (Ru, zu), (Rl, zl) in zip(upper, lower))):
+            p.error("--throat-polygon's two ends are not each other's image "
+                    "under z -> -z within %g m, so --symmetric would mesh one "
+                    "end and report its reflection as the other end of a box "
+                    "nobody described" % tolerance)
 
     # THE CONDUCTOR ATTRIBUTES RUN 10, 11, ... AND THE OTHER TWO ARE FIXED
     # NUMBERS IN THAT RANGE, so enough conductors collide with them.  The

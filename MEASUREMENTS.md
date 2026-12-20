@@ -32207,3 +32207,42 @@ scatter.
 What this does not cover: one mesh realisation per size (M-490's scatter is
 in every row); `k = 2` only; the 0.025 row's error is where the Richardson
 limit is itself least certain.
+
+### M-769
+
+**GF1-JUMP'S INNER LABEL ON THE PLANE ENDS CONVERGES AT THE EXTENSION'S RATE IN
+THE FIELD'S PART EVEN IN `z`; WHAT FELL SHORT WAS THE PART ODD IN `z`, THE
+ASYMMETRIC TRIANGULATION'S ERROR, WHICH SCATTERS FROM ONE MESH REALISATION TO
+THE NEXT ON EITHER END SHAPE. ON MESHES THAT ARE THEIR OWN IMAGE THE RATIOS
+ARE 5.82 AND 4.23.** `MirrorLabelExtension`'s
+`theInnerLabelConvergesAtTheExtensionsRate`, `k = 3`, PlasmaSize 0.1 to
+0.0125, double: branch `fix/band-cap-inner-label` (the plane ends, M-691)
+against `main` at 713231f8 (the fitted ends). Each rung's field on the case's
+lattice split into its part even in `z` (`B_R` odd, `B_Z` even) and its part
+odd in `z`; GF1 is up-down symmetric, so the odd part of the exact field is
+zero. The case's measure, the successive differences' largest in the strip
+`|Psi − 1| < 0.002` against the strip's largest `|B|`:
+
+| ends, mesh | part | differences | ratios |
+|---|---|---|---|
+| plane, asymmetric | whole | 1.58e-04, 2.89e-05, 1.03e-05 | 5.45, 2.82 |
+| plane, asymmetric | even | 8.13e-05, 1.27e-05, 2.42e-06 | 6.37, 5.26 |
+| plane, asymmetric | odd | 1.06e-04, 2.30e-05, 8.63e-06 | 4.60, 2.67 |
+| fitted, asymmetric | whole | 2.68e-04, 4.16e-05, 4.40e-06 | 6.43, 9.46 |
+| fitted, asymmetric | even | 2.53e-04, 1.08e-05, 3.20e-06 | 23.5, 3.37 |
+| fitted, asymmetric | odd | 9.61e-05, 3.30e-05, 2.05e-06 | 2.91, 16.1 |
+| plane, `Symmetric = true` | whole | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 |
+
+The odd part falls short of 3 on both end shapes, at the second ratio on the
+plane and at the first on the fitted ends, where the whole hides it. Each
+rung's own asymmetry, the largest `|ψ(R, z) − ψ(R, −z)|`, is 6.0e-05,
+5.5e-06, 3.2e-06 and 1.0e-07 on the plane meshes and 3.6e-05, 1.4e-05,
+6.4e-07 and 1.1e-07 on the fitted ones: which rung carries the most is the
+realisation's. The plane meshes are the better triangulations (least angle in
+the box 35.8° to 42.8° on every rung, against slivers of 0.1° and 7.8° at the
+fitted box's corner), so the shortfall is not their quality. The symmetric
+meshes are `[mesh.generate] Symmetric = true`, which beside a box meshes the
+upper end's plane and reflects it.
+
+What this does not cover: one realisation of each asymmetric rung; the outer
+label (not asserted, its extension under `h/2` on no rung); `k = 3` only.

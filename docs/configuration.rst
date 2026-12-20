@@ -245,7 +245,14 @@ with every printed number looking exactly as it should.
        than reflecting your machine into a different one. ``Plasma*`` is the
        exception and may be asymmetric: it is a size field, not geometry, so
        the meshed half is refined as asked and the other half gets the
-       reflection.
+       reflection. **Beside a mirror's** ``SupportShape = "box"`` it is how to
+       pose an up-down symmetric mirror on a mesh that is too: the box's two
+       ends, the planes :math:`z = \pm` ``AxialEdge``, are each other's image,
+       so the end above the midplane is meshed and the one below is its
+       reflection, with the vacuum beyond it. On an asymmetric triangulation
+       the field's part odd in :math:`z` is the mesh's error alone, and it
+       converges unevenly from one mesh to the next; a symmetric mesh has
+       none. The coils must pair about :math:`z = 0`, as for any machine.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges

@@ -5999,6 +5999,52 @@ BOOST_AUTO_TEST_CASE( theSymmetricMeshOfMastKeepsItsVacuum )
 }
 
 /*
+ * A MIRROR POSED UP-DOWN SYMMETRIC IS MESHED SO: [mesh.generate] Symmetric =
+ * true beside a box support meshes z >= 0 with the upper end's plane and
+ * reflects it, the lower end and the vacuum beyond it (attribute 40) the
+ * reflection's. The generator's own --check and symmetry check are the
+ * assertion, as for MAST above: every node paired, every element imaged, and
+ * attribute 40 its own image. MEASUREMENTS.md M-769 says why a mirror wants it.
+ */
+BOOST_AUTO_TEST_CASE( aSymmetricMirrorIsMeshedAsItsOwnImage )
+{
+	std::string const config = "mirror-rotating-symmetric.toml";
+	std::string const mesh = "mirror-rotating-symmetric.msh";
+
+	std::string text = shippedConfig( "examples/mirror-rotating.toml" );
+	std::string const file = "File = \"mirror-rotating.msh\"";
+	std::size_t const at = text.find( file );
+	BOOST_TEST_REQUIRE( at != std::string::npos,
+	                    "examples/mirror-rotating.toml no longer names its mesh as this case expects" );
+	text.replace( at, file.size(), "File = \"" + mesh + "\"" );
+	std::string const table = "[mesh.generate]\n";
+	std::size_t const generate = text.find( table );
+	BOOST_TEST_REQUIRE( generate != std::string::npos );
+	text.insert( generate + table.size(), "Symmetric = true\n" );
+	{
+		std::ofstream out( config );
+		out << text;
+	}
+	std::remove( mesh.c_str() );
+
+	int status = -1;
+	std::string const log = captureStdout(
+		std::string( wrapper() ) + " --remesh --mesh-only " + config + " 2>&1", &status );
+	BOOST_TEST( status == 0, "the symmetric mirror's mesh was not made; its report was:\n" << log );
+	BOOST_TEST( log.find( "FAIL" ) == std::string::npos, log );
+	BOOST_TEST( log.find( "reflected about z = 0" ) != std::string::npos,
+	            "the generator did not reflect the mirror's mesh:\n" << log );
+	BOOST_TEST( log.find( "(0 unpaired" ) != std::string::npos,
+	            "the symmetric mirror's nodes are not all paired about z = 0:\n" << log );
+	BOOST_TEST( log.find( "2D 40 -> 40" ) != std::string::npos,
+	            "the vacuum beyond the ends is not its own image, attribute 40 to 40:\n" << log );
+
+	std::remove( config.c_str() );
+	std::remove( mesh.c_str() );
+	std::remove( ( mesh + ".meq-mesh" ).c_str() );
+}
+
+/*
  * ER-1: THE `.nc` SAYS WHAT EACH ELEMENT IS MADE OF, ON A WIRED MACHINE AND ON
  * A MIRROR. The limited tokamak's read-back is in
  * theDriverSolvesALimitedTokamak, beside the run it reads.
