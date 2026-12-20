@@ -839,8 +839,8 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(InversionScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(InversionScaling PRIVATE ${MEQ_TEST_CORE})
 
-	find_package(Eigen3 3.3 QUIET NO_MODULE)
-	if(TARGET Eigen3::Eigen)
+	find_package(Eigen3 QUIET NO_MODULE)
+	if(TARGET Eigen3::Eigen AND NOT Eigen3_VERSION VERSION_LESS 3.3)
 		target_link_libraries(InversionScaling PRIVATE Eigen3::Eigen)
 		target_compile_definitions(InversionScaling PRIVATE MEQ_HAVE_EIGEN)
 		message(STATUS "meq: Eigen ${Eigen3_VERSION} found, InversionScaling will price the least-squares solve against it")

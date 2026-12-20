@@ -579,7 +579,13 @@ find_package(Boost CONFIG REQUIRED)
 # what lets CI build and test it without the MFEM branch it cannot obtain.
 # INSTALL.md and the install chapter of docs/ both enumerate dependencies and
 # say so, and ci.yml installs libeigen3-dev.
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+# Asked for with no version and checked after: Eigen 3.4's version file is
+# SameMajorVersion and refuses any range reaching past 3.x, and Eigen 5's refuses
+# a bare 3.3, so no one request accepts both.
+find_package(Eigen3 REQUIRED NO_MODULE)
+if(Eigen3_VERSION VERSION_LESS 3.3)
+	message(FATAL_ERROR "meq: Eigen ${Eigen3_VERSION} found; 3.3 or newer is needed (3.4 and 5 are both built against)")
+endif()
 
 # The port is being done file by file, so a source in the list above may not
 # have been written yet. Configure with what is there and say what is missing,

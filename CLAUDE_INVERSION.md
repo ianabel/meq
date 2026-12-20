@@ -1244,8 +1244,8 @@ difference, as a unit test.
 
 ### Eigen in `SurfaceFit`
 
-`SurfaceFit.cpp` uses `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3 3.3
-REQUIRED NO_MODULE)`, **REQUIRED rather than optional-with-fallback**, because a
+`SurfaceFit.cpp` uses `Eigen::JacobiSVD` at both call sites. `find_package(Eigen3
+REQUIRED NO_MODULE)` with no version, then 3.3 or newer checked by hand — Eigen 3.4's version file refuses a range reaching past 3.x and Eigen 5's refuses a bare `3.3`, and both are built against — **REQUIRED rather than optional-with-fallback**, because a
 second numerical path is a maintenance burden; `PRIVATE` to `meq_core` with the include confined to the `.cpp`, so
 `SurfaceFit` stays MFEM-free *and* Eigen-free to its consumers.
 
