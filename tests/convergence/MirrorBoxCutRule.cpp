@@ -1965,7 +1965,7 @@ namespace
 BOOST_AUTO_TEST_CASE( everyEdgePartIsTheCutRulesOwnDerivative )
 {
 	// What the claim needs: a Jacobian that keeps Newton converging to a
-	// 5e-7 answer, in both builds (CLAUDE.md, single precision).
+	// 5e-7 answer, in both builds (CLAUDE_DEVICE.md, The reds in single).
 	double const claim = 5.0e-7;
 	for ( int ruleOrder : { 0, 2 } )
 		for ( double sigma : { 1.0, -1.0 } )

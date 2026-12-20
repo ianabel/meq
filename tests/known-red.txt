@@ -8,7 +8,7 @@
 # green is reported as such and should be removed. tools/ci/ctest-regex.sh
 # turns this file into a ctest regex.
 #
-# The cases and their measurements are in CLAUDE.md (Commands, "The reds are")
+# The cases and their measurements are in CLAUDE.md (Commands)
 # and TODO.
 
 PlasmaEdgeConvergence   # the staircase plasma edge, and the cut rule's psi* short of j+2.5 at j = 0 (M-434, M-441)

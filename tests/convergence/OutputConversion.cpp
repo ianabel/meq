@@ -178,7 +178,7 @@ namespace
 	/// Whether the driver under test is a single-precision build, from its own
 	/// --version. A re-solve from another start lands within the format's
 	/// floor of the first, and in single that floor is measured and not
-	/// assumed to be double's (CLAUDE.md, the single-precision traps).
+	/// assumed to be double's (CLAUDE_DEVICE.md, The reds in single).
 	bool singlePrecision()
 	{
 		std::string const scratch = "output-conversion-version.txt";

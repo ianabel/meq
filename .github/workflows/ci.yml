@@ -55,7 +55,7 @@ name: CI
 # (MFEM_PRECISION=single, no SuiteSparse and no gslib, which have no
 # single-precision build, and SUNDIALS built in single), a second MEQ build
 # with MEQ_PYTHON=OFF, and its own known-red list, since the single build's
-# reds are not double's (CLAUDE.md, Commands).
+# reds are not double's (CLAUDE_DEVICE.md, The reds in single).
 #
 # What no job here runs: the CUDA device arms (no GPU; their `debug` arms run
 # the host fallbacks, as on any CPU build), the performance harness, which is

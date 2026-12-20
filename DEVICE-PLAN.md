@@ -586,7 +586,7 @@ turns either into a fault.
 ## 7. Single precision, and why it is LAST
 
 **Single precision is built and runs at parity with double**, its reds beyond
-double's being `CLAUDE.md`'s single list, and its accuracy is qualified **per
+double's being `CLAUDE_DEVICE.md`'s, *The reds in single*, and its accuracy is qualified **per
 problem** (§7.5).
 
 **It is last because the double build is the instrument.** Every residency item
