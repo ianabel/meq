@@ -21,7 +21,7 @@ cold solve's equilibrium or say that it did not.
 | 2 | the density, on the vacuum-midplane gauge's curve | the posed problem's own fold, mesh-converged near 4.16e19 | none needed: past it there is no equilibrium on any mesh | understood (M-291, M-294) |
 | 3 | the gauge | the problem statement: one set of tables is two plasmas, one per gauge | `Gauge` is a key the user sets; the `.nc` carries the true-midplane densities | understood (M-278, M-282, M-770) |
 | 4 | z → −z | symmetry breaking: a long continuation jump near either fold can land on an up-down asymmetric branch | creep in small steps when locating a ceiling; `[mesh.generate] Symmetric` meshes a symmetric mirror as its own image | no measurement of the asymmetric branch itself (`CLAUDE_FLOW.md`) |
-| 5 | the densities, on the plane ends (gf1-jump) | two equilibria at the same inputs on one mesh, 11% apart in R_mid: the cold solve and a continuation from half the densities | nothing: a session serves whichever it reached | **open** (M-771) |
+| 5 | the served band, not the field | the band's own equations have more than one solution: Newton-Krylov from an earlier state's band converges to one 3.1 cm off `ψ̃`'s contours | nothing: the band is served at any distance from its field | **open, a defect** (M-771) |
 | 6 | the route to the answer | two NPC routes reach discrete solutions 1% apart in `max ψ_h` on an under-resolved mesh | `Globalisation` is not exposed | understood for the fixed boundary (M-26); not measured on a mirror |
 | 7 | the throat | a field value two-valued, not two equilibria: `q̃` across the box's fitted ends | none; the plane ends move the end off the throat | draft only (`draft/throat-two-valued`, unbuilt) |
 
@@ -32,9 +32,11 @@ cold solve's equilibrium or say that it did not.
   in `δ₀` reaches 0.99; what crawls is the Armijo search (M-351).
 - **The element-local fold (1) is not the plasma's.** It scales with `τ`
   and moves with the mesh; the posed problem's (2) does neither.
-- **A resolve at unchanged inputs does not move.** On the mesh where (5)
-  shows, the cold answer resolved from itself stays to every printed digit
-  (M-771), so the resolve poses the same problem as the cold solve.
+- **gf1-jump on the plane ends has one equilibrium at its densities.** A
+  session's field after its resolve, the cold solve's and a fine loop
+  started from the session's answer agree to 1e-6 in their midplane
+  crossings; what differed was the band read off the field (entry 5,
+  M-771).
 
 ## The entries
 
@@ -65,7 +67,7 @@ largest `ψ*` apart on the three-species mirror (M-770). This is a choice in
 the problem statement, not a non-uniqueness of the solution, but the
 midplane gauge is a fixed point: the crossing it reads depends on the
 solution it produces. Whether that closure can have more than one solution
-is not measured, and it is the first candidate for entry 5.
+is not measured.
 
 ### 4. Up-down symmetry breaking
 
@@ -79,17 +81,23 @@ symmetric mesh is the instrument for telling a broken symmetry from a
 mesh's asymmetry. `[solver] UpDownSymmetry`, which would impose the
 symmetry, is refused beside a box.
 
-### 5. Two equilibria at gf1-jump's densities on the plane ends
+### 5. The served band's own solutions
 
-`AdaptiveTarget`'s session (M-771): on one mesh, the cold solve at the
-case's densities gives R_mid 0.2215 at `ψ_N = 0.25`; resolving to 0.5 and
-back to 1 gives 0.1969, and opening at 0.25 or 0.4 and resolving to 1 gives
-0.1969 too. Both report Solved, and the labels' `Ψ` agree to 1e-7. The
-fitted ends' session from 0.4 lands on 0.2215. So:
+A box mirror's open field lines are served off an inverse band: a
+field-aligned inverse equilibrium solved by its own Newton on the run's
+source, between the labels (`INVERSE-EQUILIBRIUM-PLAN.md`). Its equations
+can have more than one solution, and only one lies on the field. With
+`[output] MirrorBandNewtonKrylov` on, its default, each band starts from
+the last one solved. In `AdaptiveTarget`'s session (M-771) that start
+converges, to a residual of 2e-15, to a band whose nodes are 3.1 cm off
+`ψ̃`'s contours: R_mid 0.1969 at `ψ_N = 0.25` where the field's own crossing
+is 0.2215. The field is the cold solve's. With the key off the band is
+solved from the rays and sits on the field, and the case passes. So:
 
-- the branch the continuation reaches is not the cold solve's;
-- the densities path decides which one a session serves;
-- it is not known whether 0.1969 exists in the continuous problem.
+- the warm-started band answers to the band's equations and not to the
+  field, and nothing checks the distance before serving it;
+- a key documented as changing only the steps changes the served lines,
+  which a performance key must not do (`CLAUDE.md`, *Status*).
 
 ### 6. The route
 
@@ -108,27 +116,20 @@ remains is to be checked rather than assumed.
 
 ## Open, in order
 
-1. **Is entry 5's second equilibrium real?** The judge's adaptive loop
-   started from the session's answer falls to the cold solve's equilibrium
-   (M-771), so `AdaptiveTarget`'s session fails its accuracy assertion
-   against that warm judge as well as its identity assertion against the
-   cold one. That loop opens on a mesh coarser than the session's, so it
-   does not yet say whether the second equilibrium is lost there or under
-   refinement: warm-start the session's own adapted mesh and refine it
-   uniformly, keeping the second answer at every level or losing it at one.
-   If it is lost under refinement it is a discretisation artefact that the
-   estimator does not see, and the session's claim to meet its Target is
-   false there.
-2. **Does it show on the fitted ends along the same path?** Open at 0.25
-   and resolve to 1 on the fitted ends. If it does, the plane ends are not
-   the cause.
-3. **Map the branch diagram for gf1-jump** in the densities factor, by
-   arclength continuation from both answers, on a symmetric mesh so that a
-   symmetry break shows as itself.
-4. **Decide what a session does when its continuation leaves the cold
-   solve's branch.** Refusing, as the driver refuses past the element fold,
-   is the likely answer; detecting it without a cold solve each time is the
-   problem.
+1. **Refuse a band that is off its field.** The band records each node's
+   distance from `ψ̃`'s contours (`inverse_band_normal_gap`). A warm-started
+   band past a bound is solved again from the rays; a band from the rays
+   past it is refused. The bound is to be measured against a cold band's
+   gap at the shipped cases' resolutions.
+2. **Find which start reaches the wrong band.** The session's first band
+   is the opening solve's, at 0.25 of the densities on another mesh;
+   whether a single run's Newton-Krylov band (one state from the last
+   adaptive cycle's) can land so is not measured.
+3. **Map the band's solutions for gf1-jump** in the densities factor, so
+   that the bound in 1 is set from where the second one lies.
+4. **Decide what a session does when a field continuation leaves the cold
+   solve's branch.** Not seen on a mirror yet; refusing, as the driver
+   refuses past the element fold, is the likely answer.
 5. **Measure entry 6 on a mirror.**
 
 ## A tokamak, for contrast

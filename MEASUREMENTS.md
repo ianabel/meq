@@ -32816,46 +32816,36 @@ On the fitted ends the session opened at 0.4 read 4.33e-4, 6.67e-4 at 0.64 and
 `aSessionAdaptsAtItsTargetAndMeetsIt`, opens at 0.25 and holds the hysteresis
 at 0.5, E 6.95e-4, mid-way between the aim and Target.
 
-**THERE THE SESSION ADAPTS AND MEETS ITS AIM, AND SERVES ANOTHER EQUILIBRIUM
-THAN THE JUDGE'S: ON THE PLANE ENDS gf1-jump HAS TWO DISCRETE SOLUTIONS AT
-ITS OWN DENSITIES ON ONE MESH, AND A RESOLVE FROM HALF THEM REACHES THE OTHER
-ONE.** E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles; the worst
-served slot is dR_dV on psi_N 0.5, 0.292 of its line's largest off the judge,
-and R on psi_N 0.25 is 0.11 off -- the line values Psi agree to 1e-7, so the
-labels are the judge's and the surfaces between them are not. R_mid on
-psi_N 0.25, 0.5, 0.75 through one session, by a disabled diagnostic case run
-by name (not committed):
+**THERE THE SESSION ADAPTS AND MEETS ITS AIM, AND ITS SERVED LINES ARE OFF
+ITS OWN FIELD: THE BAND, WARM-STARTED BY NEWTON-KRYLOV FROM AN EARLIER STATE'S
+BAND, CONVERGES TO A SOLUTION OF THE BAND'S EQUATIONS 3.1 cm FROM psi~'s
+CONTOURS.** E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles. With
+`[output] MirrorBandNewtonKrylov` at its default, true, the worst served slot
+is dR_dV on psi_N 0.5, 0.292 of its line's largest off the judge. The field
+is the judge's: the solved midplane crossings in the session's .nc, the
+judge's and a judge warm-started from the session (the loop at Target 5e-5,
+`[initialguess]` the session's .nc, an exact restart on its 2112 elements and
+one Newton step, then refined to 14785) agree to 1e-6. The session's band,
+from the same .nc, does not lie on it: its Newton converged (residual 2e-15
+in 4 steps) to nodes up to 5.4e-3 Wb/rad (`inverse_band_flux_gap`), 3.1e-2 m
+(`inverse_band_normal_gap`) off psi~'s contours, in a psi range of 4.8e-2.
+R_mid on psi_N 0.25, 0.5, 0.75:
 
-| path | R_mid at psi_N 0.25 | 0.5 | 0.75 |
+| | 0.25 | 0.5 | 0.75 |
 |---|---|---|---|
-| opened at 1, the loop from cold (the judge's equilibrium) | 0.221487 | 0.285619 | 0.321234 |
-| then resolved at 1 from itself | 0.221487 | 0.285619 | 0.321234 |
-| then resolved at 0.5 | 0.208009 | 0.273137 | 0.315418 |
-| then resolved at 1 again, same mesh | 0.196947 | 0.262553 | 0.311158 |
-| opened at 0.25 | 0.200372 | 0.264482 | 0.311056 |
-| opened at 0.25, resolved at 0.5 | 0.205118 | 0.270313 | 0.314190 |
-| opened at 0.25, resolved at 1, adapted | 0.196947 | 0.262553 | 0.311158 |
-| opened at 0.4, resolved at 1 (unadapted) | 0.196950 | 0.262556 | 0.311160 |
-| fitted ends (`feature/adaptive-session`), the session from 0.4 | 0.221488 | 0.285619 | 0.321234 |
+| the session's field (its .nc's midplane crossings) | 0.221488 | 0.285619 | 0.321234 |
+| the cold judge's field | 0.221487 | 0.285619 | 0.321234 |
+| the session's band, Newton-Krylov (served) | 0.196947 | 0.262553 | 0.311158 |
+| the session's band, `MirrorBandNewtonKrylov = false` (served) | 0.221487 | | |
 
-Every solve reports Solved. A resolve at unchanged inputs stays where it is,
-so the resolve poses the same problem; at the case's densities on one mesh
-the cold solve and the continuation through 0.5 are two equilibria 11% apart
-in R_mid. The fitted ends' session from 0.4 lands on the cold solve's. The
-session factor of 0.4 hid this: there the adapt did not run, and the
-resolved answer it would have served is the second equilibrium too.
+With `MirrorBandNewtonKrylov = false` the case passes whole: the session's
+worst served slot is 2.44e-4, dR_dV on psi_N 0, against the cold judge and
+against the warm one. A session opened at 0.4 and resolved to 1 without an
+adapt serves 0.196950 on psi_N 0.25, the same wrong band; a cold open at 1
+serves 0.221487. A band solved from the rays sits on the field.
 
-**The judge's loop started from the session's answer falls to the cold
-solve's.** `aSessionAdaptsAtItsTargetAndMeetsIt`'s warm judge -- the loop at
-Target 5e-5 at the case's densities, `[initialguess]` from the session's .nc,
-carried onto the configuration's opening mesh and through every cycle --
-stops on its target in 6 cycles on 14785 elements at R_mid 0.221487 on
-psi_N 0.25, the cold judge's to six digits; the session's is 0.196947. The
-session is 0.292 off it in dR_dV on psi_N 0.5, as off the cold judge.
-
-What this does not cover: whether the second equilibrium is lost on the
-opening mesh, which is coarser than the session's, or under refinement --
-the warm start onto the session's own adapted mesh, refined from there, is
-what separates them; whether it is an artefact of the plane ends' vacuum
-beyond the throat; the fitted ends along the same continuation path from
-0.25.
+What this does not cover: which earlier band the Newton-Krylov start is (the
+opening solve's, at 0.25 of the densities, is the first a session solves);
+whether a Newton-Krylov band on a single run, not a session, can land so;
+the served values of the intermediate states of a session (resolved to 0.5),
+which went through the same start.

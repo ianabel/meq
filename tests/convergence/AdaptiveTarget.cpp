@@ -285,8 +285,8 @@ namespace
 
 	using Outcome = meq::Run::AdaptReport::Outcome;
 
-	/// R_mid on psi_N 1/4: which of M-771's two equilibria a run is on.
-	double branchOf( Answer const &a )
+	/// R_mid on psi_N 1/4, served: where M-771's off-field band shows.
+	double servedMidplaneRadius( Answer const &a )
 	{
 		return column( a.served.lines, "R_mid" )[ 1 ];
 	}
@@ -375,21 +375,18 @@ BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
  * only 8.94e-4 at the case's own, under Target, and nothing adapts
  * (MEASUREMENTS.md M-771).
  *
- * TWO JUDGES. On the plane ends gf1-jump has two discrete equilibria at the
- * session's inputs (M-771; TODO, gf1-jump on the plane ends has two
- * equilibria): the cold judge lands on one and a session's resolve on the
- * other. So the session is judged twice.
- *   - ITS ACCURACY, against the warm judge: the judge's own loop at its
- *     Target from the session's answer ([initialguess] from the session's
- *     .nc, carried onto the opening mesh and through every cycle). That
- *     asserts what Target promises, that the slots are within Target of the
- *     equilibrium the session reports.
- *   - ITS IDENTITY, against the cold judge: that the session reports the
- *     equilibrium a cold solve of the same inputs finds. Red until M-771's
- *     second equilibrium is settled; a pass on the first and a fail here is
- *     the branch, not the accuracy.
- * The three R_mid on psi_N 1/4 are printed, to say which branch the warm
- * judge holds (MIRROR-BRANCHES-PLAN.md, Open, item 1).
+ * TWO JUDGES.
+ *   - THE WARM JUDGE, the judge's own loop at its Target from the session's
+ *     answer ([initialguess] from the session's .nc: an exact restart on the
+ *     session's mesh, refined from there): the slots are within Target of
+ *     the equilibrium the session holds, wherever its state came from.
+ *   - THE COLD JUDGE: and that equilibrium is the one a cold solve of the
+ *     same inputs finds.
+ * R_mid on psi_N 1/4 of all three is printed. On the plane ends the
+ * session's served band, Newton-Krylov from an earlier state's band, lies
+ * 3.1 cm off its own field, and both assertions are red; with [output]
+ * MirrorBandNewtonKrylov = false both pass (MEASUREMENTS.md M-771; TODO, A
+ * warm-started band is served however far it lies from its field).
  */
 BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 {
@@ -442,8 +439,8 @@ BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 	                           + "/session.nc\"\n" );
 	std::printf( "  the warm judge at Target %g: %d elements, %d cycles, stopped on %s\n"
 	             "  R_mid on psi_N 0.25: session %.6f, warm judge %.6f, cold judge %.6f\n",
-	             judgeTarget, warm.elements, warm.cycles, warm.stop.c_str(), branchOf( adapted ), branchOf( warm ),
-	             branchOf( judge ) );
+	             judgeTarget, warm.elements, warm.cycles, warm.stop.c_str(), servedMidplaneRadius( adapted ), servedMidplaneRadius( warm ),
+	             servedMidplaneRadius( judge ) );
 	BOOST_TEST( warm.stop == "target" );
 	BOOST_TEST( warm.cycles < cycleCap, "the warm judge ran out of cycles above its target" );
 
@@ -451,12 +448,13 @@ BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 	std::printf( "  its worst served slot against the warm judge: %.2e %s on psi_N %g\n", accuracy.error,
 	             accuracy.slot.c_str(), accuracy.psiN );
 	BOOST_TEST( accuracy.error <= target, accuracy.slot << " on psi_N " << accuracy.psiN << " is " << accuracy.error
-	            << " off the warm judge, above Target " << target );
+	            << " off the warm judge, above Target " << target
+	            << ": the session's served lines are not its own field's (M-771)" );
 
 	Worst const w = worst( adapted, judge );
 	std::printf( "  its worst served slot against the cold judge: %.2e %s on psi_N %g\n", w.error, w.slot.c_str(),
 	             w.psiN );
 	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error << " off the cold judge, "
-	            "above Target " << target << ": the session is on the other of gf1-jump's two equilibria on the "
-	            "plane ends (MEASUREMENTS.md M-771; TODO, gf1-jump on the plane ends has two equilibria)" );
+	            "above Target " << target << ": a served band off its field, if the warm judge is off too (MEASUREMENTS.md "
+	            "M-771; TODO, A warm-started band is served however far it lies from its field)" );
 }

@@ -7,23 +7,26 @@ is known and the open questions are named.
 
 
 ================================================================================
-gf1-jump on the plane ends has two equilibria at its own densities
+A warm-started band is served however far it lies from its field
 Raised 2026-12-20, from AdaptiveTarget's session case (MEASUREMENTS.md M-771).
 ================================================================================
 
-On one mesh, the cold solve at gf1-jump's densities and a resolve to them
-from half the densities converge to two equilibria whose R_mid on psi_N 0.25
-differ by 11%, both reported Solved, the labels' Psi agreeing to 1e-7. A
-session's adapt (AS-3) then serves the continuation's, which the judge, a
-cold loop, does not, so `aSessionAdaptsAtItsTargetAndMeetsIt` is red. The
-fitted ends' session lands on the cold solve's. The judge's loop started
-from the session's answer lands on the cold solve's too (M-771), so the
-session's slots meet Target against neither judge. Open: which the continuous
-problem has (a fold in the densities, as M-294's, or an artefact of the
-vacuum beyond the plane ends' throat); whether the fitted ends show it along
-the same path from 0.25; and what a session does when its continuation
-leaves the branch a cold solve reaches -- refusing, as the reactive ladder
-does past the element fold, is the likely answer.
+With `[output] MirrorBandNewtonKrylov` at its default, true, a state's band
+starts from the last band solved. In AdaptiveTarget's session, gf1-jump on
+the plane ends, that start converges (residual 2e-15) to a solution of the
+band's equations whose nodes are up to 3.1 cm off psi~'s contours; the
+served R_mid on psi_N 0.25 is 0.1969 where the field's own crossing is
+0.2215, and dR_dV on psi_N 0.5 is 0.29 off the judge. The field is the
+judge's to 1e-6. With the key off the case passes, its worst slot 2.44e-4.
+So the key changes the served lines, which its documentation says it does
+not, and `aSessionAdaptsAtItsTargetAndMeetsIt` is red.
+
+The fix: refuse a band off its field. Solve a warm-started band again from
+the rays when its normal gap (`inverse_band_normal_gap`) passes a bound, and
+refuse a band from the rays past it, the bound measured against cold bands'
+gaps on the shipped cases. Open: which earlier band the session's start is
+(the opening solve's, at 0.25 of the densities, is its first); whether a
+single run's Newton-Krylov band can land so; MIRROR-BRANCHES-PLAN.md entry 5.
 
 ================================================================================
 Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
