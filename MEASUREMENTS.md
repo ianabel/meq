@@ -32669,3 +32669,58 @@ What this does not cover:
   `test_an_output_time_solve_leaves_the_next_step_unchanged`, which needs
   more than 8 GB alone (9.8 GB without the tie, 8.6 GB with it, both killed
   at about 1520 s) and was not finished.
+
+### M-771
+
+**ON THE PLANE ENDS A SESSION OPENED AT 0.4 TIMES gf1-jump's DENSITIES MEETS
+Target 1e-3 AT THE CASE'S OWN, SO ITS ADAPT CHANGES NOTHING; OPENED AT 0.25
+IT CROSSES TARGET THERE, AND 0.5 SITS BETWEEN THE AIM AND TARGET.**
+`AdaptiveTarget`'s `probeTheSessionsFactor`, run by name, branch
+`merge/gate-1216` (the plane ends, M-691, with the adaptive session), double:
+a session opened at the densities times `f`, the loop stopping on Target
+1e-3 (aim 5e-4), then resolved on its own mesh at each factor up to 1.
+
+| opened at `f` | E opened | E resolved | E at 1 |
+|---|---|---|---|
+| 0.25 | 3.50e-4 on 1612 elements | 4.37e-4 at 0.31, 5.58e-4 at 0.40, 6.95e-4 at 0.50 | 1.36e-3, adapted |
+| 0.40 | 3.82e-4 on 1928 elements | 4.53e-4 at 0.50, 5.38e-4 at 0.64, 6.19e-4 at 0.80 | 8.94e-4, unchanged |
+| 0.50 | 4.19e-4 on 2006 elements | 4.70e-4 at 0.62, 6.04e-4 at 0.80 | 8.96e-4, unchanged |
+| 0.70 | 4.82e-4 on 2042 elements | 5.97e-4 at 0.88 | 7.04e-4, unchanged |
+
+On the fitted ends the session opened at 0.4 read 4.33e-4, 6.67e-4 at 0.64 and
+1.32e-3 at 1: the plane's opening mesh is the more accurate. The case,
+`aSessionAdaptsAtItsTargetAndMeetsIt`, opens at 0.25 and holds the hysteresis
+at 0.5, E 6.95e-4, mid-way between the aim and Target.
+
+**THERE THE SESSION ADAPTS AND MEETS ITS AIM, AND SERVES ANOTHER EQUILIBRIUM
+THAN THE JUDGE'S: ON THE PLANE ENDS gf1-jump HAS TWO DISCRETE SOLUTIONS AT
+ITS OWN DENSITIES ON ONE MESH, AND A RESOLVE FROM HALF THEM REACHES THE OTHER
+ONE.** E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles; the worst
+served slot is dR_dV on psi_N 0.5, 0.292 of its line's largest off the judge,
+and R on psi_N 0.25 is 0.11 off -- the line values Psi agree to 1e-7, so the
+labels are the judge's and the surfaces between them are not. R_mid on
+psi_N 0.25, 0.5, 0.75 through one session, by a disabled diagnostic case run
+by name (not committed):
+
+| path | R_mid at psi_N 0.25 | 0.5 | 0.75 |
+|---|---|---|---|
+| opened at 1, the loop from cold (the judge's equilibrium) | 0.221487 | 0.285619 | 0.321234 |
+| then resolved at 1 from itself | 0.221487 | 0.285619 | 0.321234 |
+| then resolved at 0.5 | 0.208009 | 0.273137 | 0.315418 |
+| then resolved at 1 again, same mesh | 0.196947 | 0.262553 | 0.311158 |
+| opened at 0.25 | 0.200372 | 0.264482 | 0.311056 |
+| opened at 0.25, resolved at 0.5 | 0.205118 | 0.270313 | 0.314190 |
+| opened at 0.25, resolved at 1, adapted | 0.196947 | 0.262553 | 0.311158 |
+| opened at 0.4, resolved at 1 (unadapted) | 0.196950 | 0.262556 | 0.311160 |
+| fitted ends (`feature/adaptive-session`), the session from 0.4 | 0.221488 | 0.285619 | 0.321234 |
+
+Every solve reports Solved. A resolve at unchanged inputs stays where it is,
+so the resolve poses the same problem; at the case's densities on one mesh
+the cold solve and the continuation through 0.5 are two equilibria 11% apart
+in R_mid. The fitted ends' session from 0.4 lands on the cold solve's. The
+session factor of 0.4 hid this: there the adapt did not run, and the
+resolved answer it would have served is the second equilibrium too.
+
+What this does not cover: which of the two the continuous problem has, or
+whether the second is an artefact of the plane ends' vacuum beyond the throat;
+the fitted ends along the same continuation path from 0.25.

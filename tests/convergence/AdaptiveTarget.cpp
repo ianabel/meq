@@ -159,7 +159,9 @@ namespace
 		std::string const text = configText( target, margin );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
-		if ( !std::filesystem::exists( mesh ) )
+		// meq-run, every time: its stamp keeps a current mesh and remakes one
+		// the configuration's mesh command no longer describes, which a file's
+		// existence cannot say.
 		{
 			int const status = std::system( ( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " --mesh-only "
 			                                  + config + " > " + scratch + "/" + tag + "-mesh.log 2>&1" ).c_str() );
@@ -354,14 +356,17 @@ BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
  *     opening mesh to SessionMargin x Target, the next generation at the same
  *     inputs, and every served slot meets Target against the judge, which
  *     solved those inputs on its own.
- * probeTheSessionsFactor measures both factors: E 4.33e-4 on the opened
- * mesh, 6.67e-4 at 0.64 and 1.32e-3 at the case's own.
+ * probeTheSessionsFactor measures both factors on the plane ends (M-691):
+ * opened at 0.25, E 3.50e-4 on the opened mesh, 6.95e-4 at 0.5 and 1.36e-3
+ * at the case's own. Opened at 0.4 the mesh is good enough that E reaches
+ * only 8.94e-4 at the case's own, under Target, and nothing adapts
+ * (MEASUREMENTS.md M-771).
  */
 BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 {
 	double const target = 1.0e-3;
-	double const sessionFactor = 0.4;
-	double const hysteresisFactor = 0.64;
+	double const sessionFactor = 0.25;
+	double const hysteresisFactor = 0.5;
 	double const aim = 0.5*target;
 	Answer const &judge = theJudge();
 

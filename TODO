@@ -7,6 +7,23 @@ is known and the open questions are named.
 
 
 ================================================================================
+gf1-jump on the plane ends has two equilibria at its own densities
+Raised 2026-12-20, from AdaptiveTarget's session case (MEASUREMENTS.md M-771).
+================================================================================
+
+On one mesh, the cold solve at gf1-jump's densities and a resolve to them
+from half the densities converge to two equilibria whose R_mid on psi_N 0.25
+differ by 11%, both reported Solved, the labels' Psi agreeing to 1e-7. A
+session's adapt (AS-3) then serves the continuation's, which the judge, a
+cold loop, does not, so `aSessionAdaptsAtItsTargetAndMeetsIt` is red. The
+fitted ends' session lands on the cold solve's. Open: which the continuous
+problem has (a fold in the densities, as M-294's, or an artefact of the
+vacuum beyond the plane ends' throat); whether the fitted ends show it along
+the same path from 0.25; and what a session does when its continuation
+leaves the branch a cold solve reaches -- refusing, as the reactive ladder
+does past the element fold, is the likely answer.
+
+================================================================================
 Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
 Raised 2026-12-10, from the QuadratureExtraOrder study (MEASUREMENTS.md M-680).
 ================================================================================
