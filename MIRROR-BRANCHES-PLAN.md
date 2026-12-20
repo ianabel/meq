@@ -108,12 +108,17 @@ remains is to be checked rather than assumed.
 
 ## Open, in order
 
-1. **Is entry 5's second equilibrium real?** Warm-start a fine mesh from
-   each of the two answers and see whether each stays (a branch of the
-   continuous problem) or falls to the other (a discretisation artefact).
-   The same warm-started fine solve is the reference `AdaptiveTarget`'s
-   session needs for its accuracy claim; whether the session served the
-   cold solve's equilibrium stays a separate, red assertion.
+1. **Is entry 5's second equilibrium real?** The judge's adaptive loop
+   started from the session's answer falls to the cold solve's equilibrium
+   (M-771), so `AdaptiveTarget`'s session fails its accuracy assertion
+   against that warm judge as well as its identity assertion against the
+   cold one. That loop opens on a mesh coarser than the session's, so it
+   does not yet say whether the second equilibrium is lost there or under
+   refinement: warm-start the session's own adapted mesh and refine it
+   uniformly, keeping the second answer at every level or losing it at one.
+   If it is lost under refinement it is a discretisation artefact that the
+   estimator does not see, and the session's claim to meet its Target is
+   false there.
 2. **Does it show on the fitted ends along the same path?** Open at 0.25
    and resolve to 1 on the fitted ends. If it does, the plane ends are not
    the cause.

@@ -88,8 +88,9 @@ namespace
 
 	/// gf1-jump at degree 3, PlasmaSize 0.1, the loop stopping on Target
 	/// @a target at SessionMargin @a margin (0: its default), the served
-	/// lines MB-1's.
-	std::string configText( double target, double margin )
+	/// lines MB-1's, and @a extra appended (a table of its own, such as
+	/// [initialguess]).
+	std::string configText( double target, double margin, std::string const &extra = {} )
 	{
 		std::string text = meq::test::gf1jump::configText( scratch, writer );
 		replace( text, "File = \"mirror-gf1.msh\"", "File = \"" + std::string( mesh ) + "\"" );
@@ -107,7 +108,7 @@ namespace
 			text += block;
 		}
 		std::snprintf( block, sizeof block, "\n[accuracy]\nTarget = %.17g\n", target );
-		return text + block;
+		return text + block + extra;
 	}
 
 	/// One run: its mesh's size, how it stopped, and its served slots.
@@ -151,12 +152,13 @@ namespace
 	}
 
 	/// gf1-jump solved, the loop stopping on Target @a target at margin
-	/// @a margin, the densities @a profiles if given; @a tag names its files.
+	/// @a margin, the densities @a profiles if given, @a extra appended to
+	/// the configuration; @a tag names its files.
 	std::unique_ptr<meq::Run> open( std::string const &tag, double target, double margin,
-	                                meq::ProfileTables const &profiles = {} )
+	                                meq::ProfileTables const &profiles = {}, std::string const &extra = {} )
 	{
 		std::filesystem::create_directories( scratch );
-		std::string const text = configText( target, margin );
+		std::string const text = configText( target, margin, extra );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
 		// meq-run, every time: its stamp keeps a current mesh and remakes one
@@ -180,11 +182,16 @@ namespace
 		return run;
 	}
 
-	Answer solve( double target, double margin = 0.0 )
+	/// One run of the loop, as open(); @a name, if given, names its files in
+	/// place of the target and margin.
+	Answer solve( double target, double margin = 0.0, std::string const &name = {},
+	              meq::ProfileTables const &profiles = {}, std::string const &extra = {} )
 	{
 		char tag[ 96 ];
 		std::snprintf( tag, sizeof tag, "gf1-jump-k%d-T%g-m%g", degree, target, margin );
-		std::unique_ptr<meq::Run> const opened = open( tag, target, margin );
+		if ( !name.empty() )
+			std::snprintf( tag, sizeof tag, "%s", name.c_str() );
+		std::unique_ptr<meq::Run> const opened = open( tag, target, margin, profiles, extra );
 		meq::Run &run = *opened;
 		std::string const stem = std::string( scratch ) + "/" + tag;
 		BOOST_TEST_REQUIRE( run.writeRestart( stem ) == 0, tag << " did not write" );
@@ -277,6 +284,12 @@ namespace
 	}
 
 	using Outcome = meq::Run::AdaptReport::Outcome;
+
+	/// R_mid on psi_N 1/4: which of M-771's two equilibria a run is on.
+	double branchOf( Answer const &a )
+	{
+		return column( a.served.lines, "R_mid" )[ 1 ];
+	}
 }
 
 /*
@@ -361,6 +374,22 @@ BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
  * at the case's own. Opened at 0.4 the mesh is good enough that E reaches
  * only 8.94e-4 at the case's own, under Target, and nothing adapts
  * (MEASUREMENTS.md M-771).
+ *
+ * TWO JUDGES. On the plane ends gf1-jump has two discrete equilibria at the
+ * session's inputs (M-771; TODO, gf1-jump on the plane ends has two
+ * equilibria): the cold judge lands on one and a session's resolve on the
+ * other. So the session is judged twice.
+ *   - ITS ACCURACY, against the warm judge: the judge's own loop at its
+ *     Target from the session's answer ([initialguess] from the session's
+ *     .nc, carried onto the opening mesh and through every cycle). That
+ *     asserts what Target promises, that the slots are within Target of the
+ *     equilibrium the session reports.
+ *   - ITS IDENTITY, against the cold judge: that the session reports the
+ *     equilibrium a cold solve of the same inputs finds. Red until M-771's
+ *     second equilibrium is settled; a pass on the first and a fail here is
+ *     the branch, not the accuracy.
+ * The three R_mid on psi_N 1/4 are printed, to say which branch the warm
+ * judge holds (MIRROR-BRANCHES-PLAN.md, Open, item 1).
  */
 BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 {
@@ -403,9 +432,31 @@ BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 
 	Answer adapted;
 	adapted.served = run->mirrorSurfacesAt( lines, "psi_n", std::string( scratch ) + "/session_surfaces.nc" );
+	BOOST_TEST_REQUIRE( run->writeRestart( std::string( scratch ) + "/session" ) == 0, "the session did not write" );
+
+	// The warm judge: the judge's loop from the session's answer. The run
+	// is handed its configuration as text with no baseDirectory, so the
+	// path is the working directory's, as the mesh's is.
+	Answer const warm = solve( judgeTarget, 0.0, "warm-judge", densities( 1.0 ),
+	                           "\n[initialguess]\nType = \"gridfunction\"\nFile = \"" + std::string( scratch )
+	                           + "/session.nc\"\n" );
+	std::printf( "  the warm judge at Target %g: %d elements, %d cycles, stopped on %s\n"
+	             "  R_mid on psi_N 0.25: session %.6f, warm judge %.6f, cold judge %.6f\n",
+	             judgeTarget, warm.elements, warm.cycles, warm.stop.c_str(), branchOf( adapted ), branchOf( warm ),
+	             branchOf( judge ) );
+	BOOST_TEST( warm.stop == "target" );
+	BOOST_TEST( warm.cycles < cycleCap, "the warm judge ran out of cycles above its target" );
+
+	Worst const accuracy = worst( adapted, warm );
+	std::printf( "  its worst served slot against the warm judge: %.2e %s on psi_N %g\n", accuracy.error,
+	             accuracy.slot.c_str(), accuracy.psiN );
+	BOOST_TEST( accuracy.error <= target, accuracy.slot << " on psi_N " << accuracy.psiN << " is " << accuracy.error
+	            << " off the warm judge, above Target " << target );
+
 	Worst const w = worst( adapted, judge );
-	std::printf( "  its worst served slot against the judge: %.2e %s on psi_N %g\n", w.error, w.slot.c_str(),
+	std::printf( "  its worst served slot against the cold judge: %.2e %s on psi_N %g\n", w.error, w.slot.c_str(),
 	             w.psiN );
-	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error
-	            << " off the judge, above Target " << target );
+	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error << " off the cold judge, "
+	            "above Target " << target << ": the session is on the other of gf1-jump's two equilibria on the "
+	            "plane ends (MEASUREMENTS.md M-771; TODO, gf1-jump on the plane ends has two equilibria)" );
 }

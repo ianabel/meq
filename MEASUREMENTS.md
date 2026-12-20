@@ -32845,6 +32845,17 @@ in R_mid. The fitted ends' session from 0.4 lands on the cold solve's. The
 session factor of 0.4 hid this: there the adapt did not run, and the
 resolved answer it would have served is the second equilibrium too.
 
-What this does not cover: which of the two the continuous problem has, or
-whether the second is an artefact of the plane ends' vacuum beyond the throat;
-the fitted ends along the same continuation path from 0.25.
+**The judge's loop started from the session's answer falls to the cold
+solve's.** `aSessionAdaptsAtItsTargetAndMeetsIt`'s warm judge -- the loop at
+Target 5e-5 at the case's densities, `[initialguess]` from the session's .nc,
+carried onto the configuration's opening mesh and through every cycle --
+stops on its target in 6 cycles on 14785 elements at R_mid 0.221487 on
+psi_N 0.25, the cold judge's to six digits; the session's is 0.196947. The
+session is 0.292 off it in dR_dV on psi_N 0.5, as off the cold judge.
+
+What this does not cover: whether the second equilibrium is lost on the
+opening mesh, which is coarser than the session's, or under refinement --
+the warm start onto the session's own adapted mesh, refined from there, is
+what separates them; whether it is an artefact of the plane ends' vacuum
+beyond the throat; the fitted ends along the same continuation path from
+0.25.

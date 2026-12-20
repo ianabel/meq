@@ -16,7 +16,9 @@ from half the densities converge to two equilibria whose R_mid on psi_N 0.25
 differ by 11%, both reported Solved, the labels' Psi agreeing to 1e-7. A
 session's adapt (AS-3) then serves the continuation's, which the judge, a
 cold loop, does not, so `aSessionAdaptsAtItsTargetAndMeetsIt` is red. The
-fitted ends' session lands on the cold solve's. Open: which the continuous
+fitted ends' session lands on the cold solve's. The judge's loop started
+from the session's answer lands on the cold solve's too (M-771), so the
+session's slots meet Target against neither judge. Open: which the continuous
 problem has (a fold in the densities, as M-294's, or an artefact of the
 vacuum beyond the plane ends' throat); whether the fitted ends show it along
 the same path from 0.25; and what a session does when its continuation
