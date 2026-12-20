@@ -13,6 +13,62 @@ candidate left is a continuous source as a rung reached only on failure.
 the fix and without it: the inverse best fit's stationarity stop (`TODO`, the
 single-precision round's item 3), not a branch question.
 
+## Memory: a graded mirror's cut elements cost 17 regular ones
+
+A run must fit in 8 GB; going over is the user's decision. GF1 with F jumping
+at both labels (AS-0's `gf1-jump`, k = 3, graded toward the labels by
+`tools/adaptive-session/reference.py`) breaks that rule because of three
+structures. Peak resident set, sampled every 0.5 s, with each phase named by
+gdb stacks at every 0.5 GB step and attributed by massif on the 4,504-element
+rung:
+
+| label size | elements | cut by the labels | solve peak | output peak | wall |
+|---|---|---|---|---|---|
+| 30 mm | 4,504 | 438 | 1.07 GB | 3.54 GB | 191 s |
+| 16 mm | 12,979 | 864 | 2.53 GB | 4.70 GB | 205 s |
+| 8 mm | 42,554 | 1,649 | 6.52 GB | 7.47 GB | 232 s |
+| 2 mm | 92,366 | 6,570 | stopped at 19.2 GB (by the coordinator) | — | — |
+
+The three solve peaks fit 1.575 MB a cut element plus 93 KB an element, with
+a constant of −0.04 GB. That fit predicts 18.6 GB for the 2 mm run.
+
+* **The cut rule's per-element cache, about 1.58 MB a cut element.**
+  `SourceIntegrator::sharedRules` (`GradShafranov.hpp:2094`) keeps each cut
+  element's last rule, its motion included. `builtRule()` fills it at
+  `GradShafranov.cpp:1790` (`slot->rule = out`), and
+  `shareResidualMotion()` (`GradShafranov.cpp:3300`) sizes it for the whole
+  solve. Each cut element has about 5,960 inside and outside points
+  (`cutGaussPoints()` through the order-m maps). Each point carries
+  3 × 10 motion doubles. Massif at the peak: 633 MB of motion and 63 MB of
+  points, 57 % of the heap, 1.59 MB a cut element. Grading toward the labels
+  multiplies exactly this count, so at 2 mm it is about 10 GB of the 19. The
+  motion is 91 % of the cache. Caching a rule without its motion would keep
+  the reuse and drop that 91 %. The cost is rebuilding the motion where the
+  gradient and the rows ask for it, which is not yet measured. It is the
+  control `CutPlasmaEdge::shareRuleMotion` (C++ only), a trade of time for
+  memory, and the user decides it.
+* **The band's dense Jacobian, 2.13 GiB, whatever the mesh.**
+  `evaluate()` sizes it 4n² at `InverseBand.cpp:316`, n = 65 × 130 nodes at
+  the ladder's cap (`InverseBand.cpp:1580`). The LU (`InverseBandField.cpp:79`)
+  factors it in place and keeps it as `lastFactors`. The 33-node rung's
+  0.55 GiB stays alive while the 65-node rung allocates its own, because the
+  ladder keeps the last rung that solved in case the next one fails. On the
+  8 mm rung the band takes 217 s of the 310 s wall time. It reaches the cap
+  on every graded rung here; MB-1's uniform h = 0.00625 stopped at 33.
+* **The bordered Newton's columns, about 38 KB an element.** Every step
+  holds 67 columns at the full state's length, n = 36 per element
+  (12.3 MB each at 42,554 elements). They are 32 exterior modes, kept in
+  `exteriorColumnCache`; 32 gauge knots (`assembleGaugeColumns()`,
+  `GradShafranov.cpp:18451`); the residual and the normalisation column; and
+  the solve of each one (`exteriorZ`, `gaugeZ`, `y`, `z`). `ArrayMult` stages
+  three more trace-length vectors for each column. An exterior column is
+  nonzero only beside Γ. The Schur complement needs B Z, not Z, so a final
+  solve could replace storing it.
+
+What is in scale: MFEM's element blocks (about 27 KB an element at k = 3);
+PARDISO's factor (255,924 equations, 36.4M nonzeros in L + U); the face
+quadrature table (14 MB).
+
 ## The timing runs owed
 
 None. The inverse race's MEQ arms on F, C and D shaped are

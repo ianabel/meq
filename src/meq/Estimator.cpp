@@ -1,5 +1,7 @@
 #include "Estimator.hpp"
+#include "ConductorField.hpp"
 #include "Sampler.hpp"
+#include "Threading.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -202,6 +204,57 @@ namespace meq
 		return squares[ static_cast<int>( term ) ];
 	}
 
+	void ResidualEstimator::setLabelConstant( double constantIn )
+	{
+		if ( !( constantIn > 0.0 ) )
+			throw std::invalid_argument( "meq::ResidualEstimator::setLabelConstant: the constant must be positive" );
+		if ( constantIn != labelConstant )
+			Reset();
+		labelConstant = constantIn;
+	}
+
+	mfem::Vector const &ResidualEstimator::labelIndicator() const
+	{
+		compute();
+		return label;
+	}
+
+	double ResidualEstimator::fieldNorm() const
+	{
+		compute();
+		return std::sqrt( fieldSum );
+	}
+
+	mfem::Vector const &ResidualEstimator::localFieldSquares() const
+	{
+		compute();
+		return fieldSquares;
+	}
+
+	double ResidualEstimator::labelEstimate() const
+	{
+		compute();
+		return label.Size() > 0 ? label.Max() : 0.0;
+	}
+
+	void ResidualEstimator::setDeviceCutTerms( bool on )
+	{
+		deviceCutTerms = on;
+		sequence = -1;
+	}
+
+	int ResidualEstimator::deviceCutElements() const
+	{
+		compute();
+		return deviceCutCount;
+	}
+
+	int ResidualEstimator::hostCutElements() const
+	{
+		compute();
+		return hostCutCount;
+	}
+
 	void ResidualEstimator::compute() const
 	{
 		// psi* is the whole reason this class needs the solver rather than a bag
@@ -241,6 +294,13 @@ namespace meq
 		}
 		errors.SetSize( numElements );
 		errors = 0.0;
+		label.SetSize( numElements );
+		label = 0.0;
+		fieldSquares.SetSize( numElements );
+		fieldSquares = 0.0;
+		ConductorField const *conductors = solver->conductorField();
+		// k, psi_h's degree: the label term's 1/k (labelIndicator()).
+		double const labelDegree = solver->potentialSpace().GetMaxElementOrder();
 
 		// Twice the degree of the potential in use, plus room for the fact that
 		// neither 1/R nor F is a polynomial. Whichever potential is selected, the
@@ -250,22 +310,71 @@ namespace meq
 		int const psiOrder = psiGf.FESpace()->GetMaxElementOrder();
 		int const quadratureOrder = 2*psiOrder + extraQuadratureOrder;
 
-		mfem::Vector point;
-		mfem::Vector fluxValue;
-		mfem::Vector gradient;
+		/*
+		 * THREADED, AND THE SAME BITS AT EVERY THREAD COUNT. Each element's
+		 * terms are its own sums, written to its own entry; each face's are
+		 * computed into its own record and scattered onto its two elements
+		 * afterwards, in face order, as the serial loop added them. So nothing
+		 * is reduced across threads. Every thread takes its own element and
+		 * face transformations (the mesh's are shared scratch), its own dof
+		 * transformation, and its own scratch, declared in the loop bodies.
+		 * Serial where the loops cannot thread: under a Device
+		 * (meq::hostLoopsAreSafe()), and on the constructor's mfem::Coefficient
+		 * route, whose Eval() nothing here can know to be reentrant.
+		 */
+		bool const threaded = hostLoopsAreSafe() && source != nullptr;
+
+		/*
+		 * THE CUT ELEMENTS' L2 AND L1 ON THE DEVICE where the cut rule's
+		 * device route is in force (ADAPTIVE-SESSION-PLAN.md AS-5): the route
+		 * located at the solved potential, each built element's terms by one
+		 * thread in the host's point order. The elements it does not serve --
+		 * K3's overflow, the host-classified -- take the loop below.
+		 */
+		auto const *confined = dynamic_cast< NormalisedSource const * >( source );
+		bool const cutEdge = confined != nullptr && confined->admitsCutEdge();
+		std::vector< int > servedAt( static_cast< std::size_t >( numElements ), -1 );
+		std::vector< int > servedElements;
+		std::vector< double > servedDivergence;
+		std::vector< double > servedWorst;
+		if ( cutEdge && deviceCutTerms
+		     && solver->cutEstimatorTerms( psiGf, fluxGf, servedElements, servedDivergence, servedWorst ) )
+			for ( std::size_t i = 0; i < servedElements.size(); ++i )
+				servedAt[ static_cast< std::size_t >( servedElements[ i ] ) ] = static_cast< int >( i );
+		deviceCutCount = static_cast< int >( servedElements.size() );
+		int hostCuts = 0;
+
+		/*
+		 * THE FIELDS ON THE HOST before the host loops read them, and after
+		 * the device route has: under a Device the solve leaves them valid on
+		 * the device, and these loops read their host copies (GetValue(),
+		 * GetVectorValue(), operator()), which `debug` protects and `cuda`
+		 * would read stale.
+		 */
+		fluxGf.HostRead();
+		traceGf.HostRead();
+		psiGf.HostRead();
+		solver->potential().HostRead();
 
 		// ---------------------------------------------------------------------
 		// The element terms, eta_1 and eta_2.
 		// ---------------------------------------------------------------------
+		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) reduction( + : hostCuts ) )
 		for ( int e = 0; e < numElements; ++e )
 		{
-			mfem::ElementTransformation *tr = mesh.GetElementTransformation( e );
+			mfem::Vector point;
+			mfem::Vector fluxValue;
+			mfem::Vector gradient;
+			mfem::IsoparametricTransformation elementTransformation;
+			mesh.GetElementTransformation( e, &elementTransformation );
+			mfem::ElementTransformation *tr = &elementTransformation;
 			double const hK = elementDiameter( mesh, e );
 			mfem::IntegrationRule const &ir =
 				mfem::IntRules.Get( mesh.GetElementGeometry( e ), quadratureOrder );
 
 			double divergenceTerm = 0.0;
 			double constitutiveTerm = 0.0;
+			double fieldTerm = 0.0;
 
 			/*
 			 * ETA_1 ON THE RESIDUAL'S OWN RULE where the solver's cut rule
@@ -274,21 +383,29 @@ namespace meq
 			 * blind. The plasma is the residual's -- the cut of psi_h -- and F
 			 * reads the potential in use at the rule's points, inside ungated
 			 * and outside what survives there (EDGE-NEWTON-PLAN.md section 5.1).
-			 * TODO(CE-6): K3; the cut path is host-only until then.
+			 * Under a Device the cut route serves the elements K3 built
+			 * (above); these are the host's and the route's remainder.
 			 */
 			bool cutDone = false;
-			if ( source != nullptr )
+			if ( int const served = servedAt[ static_cast< std::size_t >( e ) ]; served >= 0 )
 			{
-				auto const *confined = dynamic_cast< NormalisedSource const * >( source );
+				divergenceTerm = servedDivergence[ static_cast< std::size_t >( served ) ];
+				label( e ) = labelConstant*hK*servedWorst[ static_cast< std::size_t >( served ) ]/labelDegree;
+				cutDone = true;
+			}
+			else if ( source != nullptr )
+			{
 				mfem::Array< int > dofs;
-				solver->potentialSpace().GetElementVDofs( e, dofs );
+				mfem::DofTransformation dofTransformation;
+				solver->potentialSpace().GetElementVDofs( e, dofs, dofTransformation );
 				mfem::Vector elfun( dofs.Size() );
 				mfem::GridFunction const &solved = solver->potential();
 				for ( int j = 0; j < dofs.Size(); ++j )
 					elfun( j ) = solved( dofs[ j ] );
 				CutQuadrature< mfem::real_t > cut;
-				if ( confined != nullptr && confined->admitsCutEdge() && solver->cutRuleAt( e, elfun, cut ) )
+				if ( cutEdge && solver->cutRuleAt( e, elfun, cut ) )
 				{
+					++hostCuts;
 					// The potential in use plus, under the conductor split, the
 					// cut rule's I_r psi_c at the point (zero without it), as the
 					// fixed rule adds psi_c below.
@@ -312,6 +429,39 @@ namespace meq
 							double const residual = f/radius + fluxGf.GetDivergence( *tr );
 							divergenceTerm += p.weight*tr->Weight()*residual*residual;
 						}
+					/*
+					 * L1 ON THE SAME RULE: the label's jump at each surface
+					 * point, over R and the local field (labelIndicator()).
+					 * B_R = -q_z, B_z = q_R (meq::poloidalField()), plus the
+					 * conductors' field under the split, since the served B is
+					 * the total's.
+					 */
+					double worst = 0.0;
+					for ( auto const &s : cut.surface )
+					{
+						at.Set2( s.x, s.y );
+						tr->SetIntPoint( &at );
+						tr->Transform( at, point );
+						double const radius = point( 0 );
+						double const z = point( 1 );
+						double const jump = cut.levelSet == 1 ? confined->innerEdgeJump( radius, z )
+						                                      : confined->edgeJump( radius, z );
+						fluxGf.GetVectorValue( e, at, fluxValue );
+						double fieldR = -fluxValue( 1 );
+						double fieldZ = fluxValue( 0 );
+						if ( conductors != nullptr )
+						{
+							double conductorR = 0.0;
+							double conductorZ = 0.0;
+							conductors->poloidalField( radius, z, conductorR, conductorZ );
+							fieldR += conductorR;
+							fieldZ += conductorZ;
+						}
+						double const field = std::hypot( fieldR, fieldZ );
+						if ( field > 0.0 && radius > 0.0 )
+							worst = std::max( worst, std::abs( jump )/( radius*field ) );
+					}
+					label( e ) = labelConstant*hK*worst/labelDegree;
 					cutDone = true;
 				}
 			}
@@ -342,6 +492,21 @@ namespace meq
 				// term that differentiates the potential, and the term the paper
 				// says loses an order if the potential is psi_h.
 				fluxGf.GetVectorValue( e, ip, fluxValue );
+				// |B|^2 for fieldNorm(): |q_h|^2 is |B_p|^2, plus the
+				// conductors' field under the split, the total the slots read.
+				{
+					double fieldR = -fluxValue( 1 );
+					double fieldZ = fluxValue( 0 );
+					if ( conductors != nullptr )
+					{
+						double conductorR = 0.0;
+						double conductorZ = 0.0;
+						conductors->poloidalField( radius, z, conductorR, conductorZ );
+						fieldR += conductorR;
+						fieldZ += conductorZ;
+					}
+					fieldTerm += weight*( fieldR*fieldR + fieldZ*fieldZ );
+				}
 				psiGf.GetGradient( *tr, gradient );
 				gradient /= radius;
 				fluxValue -= gradient;
@@ -350,7 +515,9 @@ namespace meq
 
 			squares[ static_cast<int>( Term::Divergence ) ]( e ) = hK*hK*divergenceTerm;
 			squares[ static_cast<int>( Term::Constitutive ) ]( e ) = constitutiveTerm;
+			fieldSquares( e ) = fieldTerm;
 		}
+		hostCutCount = hostCuts;
 
 		// ---------------------------------------------------------------------
 		// The edge terms, eta_3 to eta_5.
@@ -365,26 +532,60 @@ namespace meq
 		// interior edge: psi* has a different trace from each side, and it is
 		// exactly that difference from psihat_h that the term measures.
 		// ---------------------------------------------------------------------
-		mfem::Array<int> traceVdofs;
-		mfem::Vector traceLocal;
-		mfem::Vector traceShape;
-		mfem::Vector normal( dim );
-		mfem::Vector fluxOne;
-		mfem::Vector fluxTwo;
-		mfem::DenseMatrix faceMass;
-		mfem::Vector faceLoad;
-		mfem::Vector datumLoad;
-		mfem::Vector datumCoefficients;
-		mfem::Array<int> const faceToBdr = mesh.GetFaceToBdrElMap();
-		mfem::Vector projected;
-		mfem::Vector residualCoefficients;
-		mfem::Vector massTimesResidual;
-
-		for ( int f = 0; f < mesh.GetNumFaces(); ++f )
+		/// One face's terms, before they are scattered onto its elements.
+		struct FaceTerms
 		{
-			mfem::FaceElementTransformations *ftr = mesh.GetFaceElementTransformations( f );
-			if ( !ftr )
-				continue;
+			int elements[ 2 ] = { -1, -1 };
+			bool interior = false;
+			bool counted = false;
+			double he = 0.0;
+			double fluxJump = 0.0;
+			double potentialJump = 0.0;
+			double trace[ 2 ] = { 0.0, 0.0 };
+		};
+		int const numFaces = mesh.GetNumFaces();
+		std::vector<FaceTerms> faces( static_cast<std::size_t>( numFaces ) );
+		mfem::Array<int> const faceToBdr = mesh.GetFaceToBdrElMap();
+
+		/*
+		 * A FACE ON THE TRANSFERRED BOUNDARY WITH A DATUM READS phi_h THROUGH
+		 * mfem::PathLiftCoefficient, whose Eval() keeps mutable scratch and is
+		 * not reentrant: those faces, Gamma_h's alone, O( 1/h ) of O( 1/h^2 ),
+		 * are computed after the threaded pass, on one thread, in face order.
+		 */
+		auto readsDatum = [ & ]( int f )
+		{
+			if ( !transferredDatumCoefficient || transferredBoundary.Size() == 0 )
+				return false;
+			int const bdrElement = faceToBdr[ f ];
+			if ( bdrElement < 0 )
+				return false;
+			int const attribute = mesh.GetBdrAttribute( bdrElement );
+			return attribute >= 1 && attribute <= transferredBoundary.Size()
+			       && transferredBoundary[ attribute - 1 ];
+		};
+
+		auto faceTerms = [ & ]( int f )
+		{
+			mfem::Array<int> traceVdofs;
+			mfem::Vector traceLocal;
+			mfem::Vector traceShape;
+			mfem::Vector normal( dim );
+			mfem::Vector fluxOne;
+			mfem::Vector fluxTwo;
+			mfem::DenseMatrix faceMass;
+			mfem::Vector faceLoad;
+			mfem::Vector datumLoad;
+			mfem::Vector datumCoefficients;
+			mfem::Vector projected;
+			mfem::Vector residualCoefficients;
+			mfem::Vector massTimesResidual;
+
+			mfem::FaceElementTransformations faceTransformation;
+			mfem::IsoparametricTransformation elementOneTransformation, elementTwoTransformation;
+			mesh.GetFaceElementTransformations( f, faceTransformation, elementOneTransformation,
+			                                    elementTwoTransformation );
+			mfem::FaceElementTransformations *ftr = &faceTransformation;
 
 			int const elementOne = ftr->Elem1No;
 			int const elementTwo = ftr->Elem2No;
@@ -560,27 +761,50 @@ namespace meq
 				projectedMismatch[ side ] = residualCoefficients*massTimesResidual;
 			}
 
-			if ( !transferred || useDatum )
-			{
-				for ( int side = 0; side < sides; ++side )
-				{
-					double const chosen = ( comparisonChoice == TraceComparison::Projected )
-						? projectedMismatch[ side ] : mismatch[ side ];
-					squares[ static_cast<int>( Term::TraceMismatch ) ]( element[ side ] )
-						+= chosen/he;
-				}
-			}
 
-			if ( interior )
+			FaceTerms &out = faces[ static_cast<std::size_t>( f ) ];
+			out.elements[ 0 ] = elementOne;
+			out.elements[ 1 ] = elementTwo;
+			out.interior = interior;
+			out.counted = !transferred || useDatum;
+			out.he = he;
+			out.fluxJump = fluxJump;
+			out.potentialJump = potentialJump;
+			for ( int side = 0; side < sides; ++side )
+				out.trace[ side ] = ( comparisonChoice == TraceComparison::Projected )
+					? projectedMismatch[ side ] : mismatch[ side ];
+		};
+
+		MEQ_OMP( parallel for schedule( dynamic, 64 ) if ( threaded ) )
+		for ( int f = 0; f < numFaces; ++f )
+			if ( !readsDatum( f ) )
+				faceTerms( f );
+		for ( int f = 0; f < numFaces; ++f )
+			if ( readsDatum( f ) )
+				faceTerms( f );
+
+		// The scatter, in face order: the serial loop's additions, in its order.
+		for ( int f = 0; f < numFaces; ++f )
+		{
+			FaceTerms const &face = faces[ static_cast<std::size_t>( f ) ];
+			int const elementOne = face.elements[ 0 ];
+			int const elementTwo = face.elements[ 1 ];
+			if ( face.counted )
+			{
+				for ( int side = 0; side < ( face.interior ? 2 : 1 ); ++side )
+					squares[ static_cast<int>( Term::TraceMismatch ) ]( face.elements[ side ] )
+						+= face.trace[ side ]/face.he;
+			}
+			if ( face.interior )
 			{
 				squares[ static_cast<int>( Term::FluxJump ) ]( elementOne )
-					+= 0.5*he*fluxJump;
+					+= 0.5*face.he*face.fluxJump;
 				squares[ static_cast<int>( Term::FluxJump ) ]( elementTwo )
-					+= 0.5*he*fluxJump;
+					+= 0.5*face.he*face.fluxJump;
 				squares[ static_cast<int>( Term::PotentialJump ) ]( elementOne )
-					+= 0.5*potentialJump/he;
+					+= 0.5*face.potentialJump/face.he;
 				squares[ static_cast<int>( Term::PotentialJump ) ]( elementTwo )
-					+= 0.5*potentialJump/he;
+					+= 0.5*face.potentialJump/face.he;
 			}
 		}
 
@@ -605,6 +829,7 @@ namespace meq
 			squares[ static_cast<int>( Term::Transmission ) ] = transmission;
 		}
 
+		fieldSum = fieldSquares.Sum();
 		for ( int t = 0; t < termCount; ++t )
 		{
 			sums[ t ] = squares[ t ].Sum();
@@ -882,6 +1107,11 @@ namespace meq
 	void AdaptiveDomain::refine( mfem::Array<int> const &marked )
 	{
 		refineBackground( marked, true );
+	}
+
+	mfem::Mesh const &AdaptiveDomain::background() const
+	{
+		return backgroundMesh;
 	}
 
 	void AdaptiveDomain::refineWithoutCompanion( mfem::Array<int> const &marked )

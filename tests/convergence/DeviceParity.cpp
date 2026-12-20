@@ -126,7 +126,16 @@ namespace
 		/// at all: the library refuses it, by design, on a build whose
 		/// *Device.cpp files are host stubs. Skipped loudly there.
 		bool needsKernels = false;
+		/// A second case on one shipped file names itself here: the copy,
+		/// its logs and the per-process cache are keyed on the stem and this.
+		char const *variant = nullptr;
 	};
+
+	/// The stem plus the variant: what a case's files are named by.
+	std::string caseKey( Case const &which )
+	{
+		return std::string( which.stem ) + ( which.variant != nullptr ? "-" + std::string( which.variant ) : "" );
+	}
 
 	/// The file to hand the driver: the shipped one, or a copy in the scratch
 	/// directory with `which.strip`'s line removed and, where the file
@@ -147,11 +156,11 @@ namespace
 			return shipped;
 
 		static std::map<std::string, std::string> prepared;
-		auto const found = prepared.find( which.stem );
+		auto const found = prepared.find( caseKey( which ) );
 		if ( found != prepared.end() )
 			return found->second;
 
-		std::string const copy = std::string( scratch() ) + "/" + which.stem
+		std::string const copy = std::string( scratch() ) + "/" + caseKey( which )
 		                         + ( which.edits.empty() && which.tables.empty()
 		                                 ? std::string() : std::string( "-edited" ) )
 		                         + ".toml";
@@ -243,7 +252,7 @@ namespace
 				                          + slurp( meshLog ) );
 		}
 
-		prepared.emplace( which.stem, copy );
+		prepared.emplace( caseKey( which ), copy );
 		return copy;
 	}
 
@@ -269,6 +278,13 @@ namespace
 		std::string outer;
 		/// The family's surface count, empty where no family was written.
 		std::string surfaces;
+		/// The adaptive loop's cycle table as printed, its header included,
+		/// empty where there is no loop.
+		std::string cycles;
+		/// The cut elements whose label terms the cut rule's device route
+		/// read, summed over the estimates, empty where the driver printed no
+		/// count (ADAPTIVE-SESSION-PLAN.md AS-5).
+		std::string labelOnDevice;
 
 		/// Whether MFEM printed its own device configuration naming this
 		/// backend. **A build carrying CUDA on a machine with no card does not
@@ -344,7 +360,7 @@ namespace
 	Run solve( Case const &which, char const *device, bool forced = false )
 	{
 		std::string const log = std::string( scratch() ) + "/"
-		                        + which.stem + "-" + device
+		                        + caseKey( which ) + "-" + device
 		                        + ( forced ? "-forced" : "" ) + ".log";
 		/*
 		 * `OMP_NUM_THREADS=1` ON BOTH ARMS, AND IT IS NOT A CONVENIENCE.
@@ -382,6 +398,16 @@ namespace
 		if ( !outerIterations.empty() )
 			run.outer = outerIterations + "/" + countBefore( text, " equilibria solved" );
 		run.surfaces = familyLine( text );
+		std::size_t const loop = text.find( "  the adaptive loop: " );
+		if ( loop != std::string::npos )
+		{
+			std::size_t end = text.find( "\n\n", loop );
+			std::size_t const route = text.find( "  label terms on the cut rule: ", loop );
+			if ( route != std::string::npos && route < end )
+				end = route;
+			run.cycles = text.substr( loop, end == std::string::npos ? std::string::npos : end - loop );
+		}
+		run.labelOnDevice = after( text, "label terms on the cut rule: " );
 		run.configured =
 			text.find( std::string( "Device configuration: " ) + device )
 			!= std::string::npos;
@@ -467,7 +493,7 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 	 * A BOX ON THE EXACT CUT RULE, WHICH NO TOKAMAK REACHES: both of a box's
 	 * labels cut elements, each an edge with its own jump and its own border
 	 * parts, the doubly cut element asked for at every residual, and the
-	 * throat's fitted ends read by element tag (meq::beyondThroatAttribute())
+	 * throat's meshed ends read by element tag (meq::beyondThroatAttribute())
 	 * -- meq::DeviceCutRoute's two-label K1 and per-label K4
 	 * (EDGE-NEWTON-PLAN.md CE-6). The shipped mirror's source is rotating,
 	 * which has no device form and is refused there, so its [source] becomes
@@ -781,5 +807,77 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		            std::string( which.stem ) + ": the q-driven outer loop took "
 		                + forced.outer + " with the device routes forced against "
 		                + host.outer + " on the host" );
+	}
+}
+
+/*
+ * THE ADAPTIVE LOOP'S LABEL TERMS ON THE DEVICE (ADAPTIVE-SESSION-PLAN.md
+ * AS-5): the driver's adaptive jump-class mhd box -- DeviceParity's CE-6 box,
+ * F jumping at the inner label -- prints the host's cycle table to every
+ * digit, the estimate's L1 and L2 on the cut elements read by the cut rule's
+ * device route. The cpu arm is the host loop (the route needs a Device that
+ * allows device memory) and the reference; debug and cuda must say the route
+ * served the cut elements. Two cycles: two estimates and the marking between
+ * them. Before AS-5 the debug arm aborted in the estimator (M-686).
+ */
+BOOST_AUTO_TEST_CASE( theAdaptiveLabelTermsOnTheDeviceAreTheHosts )
+{
+	std::system( ( "mkdir -p " + std::string( scratch() ) ).c_str() );
+	if ( !meq::deviceKernelsBuilt() )
+	{
+		std::printf( "\n  theAdaptiveLabelTermsOnTheDeviceAreTheHosts: SKIPPED -- this build has no device kernels, "
+		             "and the cut rule is refused under a Device without them\n" );
+		return;
+	}
+	Case adaptive
+		{ "mirror-rotating", true,
+		  "a box on the exact cut rule, adaptive on its labels -- AS-5's case", true,
+		  { { "PlasmaSize", "PlasmaSize = 0.1" } },
+		  { { "[source]",
+		      "[source]\nType = \"mhd\"\nPPrimeFile = \""
+		          + meq::test::sourcePath( "examples/limited-tokamak-pprime.dat" ) + "\"\nGGPrimeFile = \""
+		          + meq::test::sourcePath( "examples/limited-tokamak-ggprime.dat" ) + "\"\nNormalised = true\n"
+		          "PPrimeScale = 0.1\nGGPrimeScale = 0.1\nConfineToPlasma = true\nSupportShape = \"box\"\n"
+		          "AxialEdge = 1.5\n\n[adaptivity]\nEnabled = true\nMaxIterations = 2\nStrategy = \"doerfler\"\n"
+		          "Theta = 0.6\n\n[accuracy]\nTarget = 1e-4\n" },
+		    { "[[source.species]]", "" } },
+		  true, "adaptive" };
+
+	Run const host = solve( adaptive, "cpu" );
+	Run const debug = solve( adaptive, "debug" );
+	Run const card = cudaIsBuilt() ? solve( adaptive, "cuda" ) : Run{};
+	std::printf( "\n  THE ADAPTIVE LOOP'S LABEL TERMS ON THE DEVICE: the CE-6 mhd box, two cycles\n" );
+	std::printf( "    %-8s %6s %8s  %s\n", "device", "exit", "s", "label terms on the device route" );
+	for ( auto const &pair : { std::make_pair( "cpu", &host ), std::make_pair( "debug", &debug ),
+	                           std::make_pair( "cuda", &card ) } )
+	{
+		if ( std::string( pair.first ) == "cuda" && !card.configured )
+		{
+			std::printf( "    %-8s %s\n", "cuda",
+			             cudaIsBuilt() ? "SKIPPED -- built with CUDA, no device configured"
+			                           : "SKIPPED -- this build has no CUDA" );
+			continue;
+		}
+		std::printf( "    %-8s %6d %8.1f  %s\n", pair.first, pair.second->status, pair.second->seconds,
+		             pair.second->labelOnDevice.empty() ? "-" : pair.second->labelOnDevice.c_str() );
+	}
+	std::printf( "%s\n", host.cycles.c_str() );
+
+	BOOST_TEST_REQUIRE( host.status == 0, "the adaptive mhd box does not run on the host" );
+	BOOST_TEST_REQUIRE( !host.cycles.empty(), "the host printed no cycle table" );
+	for ( auto const &pair : { std::make_pair( "debug", &debug ), std::make_pair( "cuda", &card ) } )
+	{
+		if ( std::string( pair.first ) == "cuda" && !card.configured )
+			continue;
+		Run const &device = *pair.second;
+		BOOST_TEST( device.status == 0, std::string( "--device " ) + pair.first + " exits "
+		                                    + std::to_string( device.status ) + "; the host 0" );
+		BOOST_TEST( device.cycles == host.cycles,
+		            std::string( "--device " ) + pair.first + "'s cycle table is not the host's:\n" + device.cycles
+		                + "\nagainst\n" + host.cycles );
+		BOOST_TEST( ( !device.labelOnDevice.empty() && std::stol( device.labelOnDevice ) > 0 ),
+		            std::string( "--device " ) + pair.first
+		                + ": the cut rule's device route read no cut element's label terms ('"
+		                + device.labelOnDevice + "'), so the table above is the host loop's under a Device" );
 	}
 }

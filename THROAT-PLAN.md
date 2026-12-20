@@ -12,7 +12,7 @@ branches, DM4 and DM6).
 MaNTA's per-half coordinate s is 0 at the midplane and ±1 at the throats.
 The throat is the line's maximum of |B| on each side of the midplane, the
 mirror point that sets the loss boundary. Today a served line ends where the
-inverse band ends: at the box's fitted end face on each half
+inverse band ends: at the box's meshed end face on each half
 (`BandEnds`). That face lies near the B peak, but not at it. When the peak
 lies short of the face, or beyond it, `MirrorMaximumOffThroat` is set and the
 line still ends at the face.
@@ -39,7 +39,7 @@ inside the band. Each line:
 1. **Find σ_max on each half**, the root of ∂_σ|B| = 0 along the line, with
    ∂²_σ|B| < 0 there. The map X(σ) is the band's Chebyshev series. |B| is
    read from q̃ at the line's points: the support side's q̃ wherever a point
-   lies on a fitted end face (`draft/throat-two-valued`). The tolerance
+   lies on a meshed end face (`draft/throat-two-valued`). The tolerance
    follows `[accuracy] Target`.
 2. **Resample on [σ₀, σ_max]**: the session's CGL nodes in s, by evaluating
    the series. That is cheap and exact, and needs nothing beyond the band.
@@ -50,7 +50,7 @@ inside the band. Each line:
 
 ## A maximum beyond the box: extend, and flag it
 
-The plasma support ends at the box's fitted end faces. Beyond them the mesh
+The plasma support ends at the box's meshed end faces. Beyond them the mesh
 continues, in vacuum, out to the semicircular boundary Γ (the region where
 F = 0). There ψ_h, q̃ and ψ_c exist, and the field lines continue. When B is
 still rising at the end face, the line's maximum lies in that region.
@@ -127,7 +127,7 @@ and δσ_max into every resampled slot.
 
 | stage | what | acceptance |
 |---|---|---|
-| TH-0 | land `draft/throat-two-valued` (q̃ two-valued on the fitted end faces) | B_throats back to its support-side rate; one smooth maximum per half (dB/ds → 0 at the maximum under refinement, exactly one local maximum next to it) |
+| TH-0 | land `draft/throat-two-valued` (q̃ two-valued on the meshed end faces) | B_throats back to its support-side rate; one smooth maximum per half (dB/ds → 0 at the maximum under refinement, exactly one local maximum next to it) |
 | TH-1 | σ_max and the affine rescale inside the band; the slots recomputed | circle closed form with a prescribed B profile: σ_max and every slot to the band's truncation; on the shipped mirror, every line's served end is its B maximum to the accuracy target; MaNTA's s = ±1 at the maximum |
 | TH-2 | σ_max's tangent in E′ | `MirrorFamilyTangent` with the rescale, against Richardson differences, at the existing bound; the refusal where ∂²_σ\|B\| ≥ 0 |
 | TH-3 | the extended σ domain beyond the box end, the flag, and the bogus-solve flag | a fixture whose B peak lies beyond the box: the extended line ends at its maximum; the flag is set with its distance; the extended band's convergence in its σ count; with the box remeshed to the throats, the flag clears and the lines agree with the extended ones to the discretisation. A fixture whose Γ lies inside the throats: the run is flagged bogus, the driver exits non-zero, and Python raises |

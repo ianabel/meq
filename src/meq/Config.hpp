@@ -273,6 +273,10 @@ namespace meq
 		 * at a plasma edge does (M-262). The line is prescribed, so the mesh is
 		 * aligned to it, as it is to a conductor. The `[source]` parse checks
 		 * that the box this aligns IS the cutoff, whenever both are in the file.
+		 * Beside a box support the ends are meshed instead as the planes
+		 * `|z| = AxialEdge` from the axis through `PlasmaRMax` to the arc
+		 * (meq::throatPolygonsOf()), so no element straddles them beyond the
+		 * box either, and the rectangle is the size field's alone.
 		 *
 		 * Requires the `Plasma*` box, and under `Symmetric` a box symmetric
 		 * about `z = 0`: aligned, the box is geometry and not a size field.
@@ -2150,6 +2154,41 @@ namespace meq
 		// Stop once the estimate falls below this. Absolute, in the estimator's
 		// own norm.
 		double targetError = 1.0e-6;
+		/// Whether the file gives TargetError. Without it and with
+		/// [accuracy] Target, the loop stops on the served-slot estimate in
+		/// Target's units (servesTarget()).
+		bool targetErrorGiven = false;
+		/**
+		 * rho, ADAPTIVE-SESSION-PLAN.md section 2.1: the label term
+		 * (meq::ResidualEstimator::labelIndicator()) marks every element whose
+		 * e_K exceeds rho [accuracy] Target, and an adapt that moves the mesh
+		 * aims at rho Target. In ( 0, 1 ]. The default, 1/2, is about one
+		 * halving of h on the label strip, whose error falls 1.4 to 3.2 times
+		 * a halving (MEASUREMENTS.md M-636).
+		 */
+		double sessionMargin = defaultSessionMargin;
+		static constexpr double defaultSessionMargin = 0.5;
+		/**
+		 * [adaptivity] OneShot, ADAPTIVE-SESSION-PLAN.md section 3.3: with
+		 * the loop stopping on [accuracy] Target, an element the label term
+		 * marks is refined along the label, before the next solve, until the
+		 * prediction below meets rho Target. Off by default, the user's
+		 * decision: on gf1-jump it costs 1.05 to 1.86 times the loop's solve
+		 * time for no accuracy, the interior setting the cycle count
+		 * (MEASUREMENTS.md M-685).
+		 */
+		bool oneShot = false;
+		/**
+		 * p, ADAPTIVE-SESSION-PLAN.md section 3.3: the one-shot marking
+		 * predicts the label term of an element a label still cuts after
+		 * refinement as e_K ( h / h_K )^p, and refines it again while that
+		 * exceeds rho [accuracy] Target, before the next solve. Positive. The
+		 * default, 1, is the term's own form: e_K is linear in h_K
+		 * (meq::ResidualEstimator::labelIndicator()), and it halves on every
+		 * cycle it marks (MEASUREMENTS.md M-683).
+		 */
+		double labelRate = defaultLabelRate;
+		static constexpr double defaultLabelRate = 1.0;
 	};
 
 	/**
@@ -2178,6 +2217,8 @@ namespace meq
 	struct AccuracyConfig
 	{
 		double target = defaultAccuracyTarget;
+		/// Whether the file gives Target.
+		bool targetGiven = false;
 		std::optional< double > bandTailTolerance;
 		std::optional< double > bandStepTolerance;
 		std::optional< double > qSolveTolerance;

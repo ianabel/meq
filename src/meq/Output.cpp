@@ -33,7 +33,7 @@ namespace meq
 #endif
 	}
 
-	std::string meshText( mfem::Mesh &mesh )
+	std::string meshText( mfem::Mesh const &mesh )
 	{
 		// Precision 17 for writeMfem()'s reason, below: the vertices are read
 		// back for an exact restart.

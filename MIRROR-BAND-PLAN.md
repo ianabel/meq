@@ -6,8 +6,9 @@ plasma, `ψ_N ∈ [0, 1]`, from `ψ_inner` (the limiting electrode's field line,
 `[boundary.electrode]`) to `ψ_bnd` (the limiter's, `[boundary.limiter]`).
 Wherever the transport code's boundary values are not zero, F, the densities
 and the pressure JUMP at the labels: F is the profiles' inside the plasma and
-zero outside. MEQ grades its mesh toward the labels, so that the jump costs
-as little as it can. Tokamaks are out of scope.
+zero outside. MEQ's adaptive loop refines its mesh at the labels, inside a
+MaNTA session, so that the jump costs as little as it can
+(ADAPTIVE-SESSION-PLAN.md). Tokamaks are out of scope.
 
 What the source computes at a label: `F = R² ∂p/∂ψ|_R + …` read from the
 tables inside the support and zero outside, so a label where a table's SLOPE
@@ -45,7 +46,7 @@ use**, so it is removed whole.
 |---|---|---|
 | MB-0 | the extension removed; band tables on `[0, 1]`; a density never negative or zero, at a table and at every content iterate | **built**, branch `feature/mirror-band-whole-plasma` |
 | MB-1 | what the jump costs: error against elements, dofs and wall time at `k = 2, 3`, in `ψ`, the labels and the served slots | **measured** (below) |
-| MB-2 | grading the mesh toward the labels | **planned**: a priori grading toward the label lines recommended on MB-1's evidence |
+| MB-2 | the label lines' accuracy, by the adaptive loop | **the adaptive loop's** (ADAPTIVE-SESSION-PLAN.md AS-0 to AS-2, in progress): it meets `gf1-jump`'s and `jump`'s cases, `k = 2` and 3, the served slots against AS-0's graded reference |
 | MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **planned**, with what MB-0 already measured |
 
 ### MB-0: built
@@ -165,7 +166,7 @@ reference's `B` and `dR/dV` at the END lines are not known to 1e-5**: two
 independent discretisations at 37,756 elements and the reference at
 141,771 differ there by 4.6e-5 to 1.5e-4, while the same slots inside agree
 to 3e-6. Their 1e-4 costs below are therefore not measured; their 1e-3
-costs are. MB-2's graded reference is what closes this.
+costs are. AS-0's graded reference (ADAPTIVE-SESSION-PLAN.md) is what closes this.
 
 **What each target costs, uniform PlasmaSize** (elements to reach it,
 log-log interpolated between rungs; "1st": the first rung, 1,163
@@ -229,7 +230,7 @@ the label lines at `k = 2` falls 5.0e-4 → 3.3e-4 from PlasmaSize 0.05 to
 0.025 against it (5.5e-4 → 3.5e-4 against the reference), a halving
 resolved to about 20% since the two references sit 4.6e-5 apart there.
 The LAST halving's ratio is not resolved by either. The jump's cost is
-local to the label lines, which is what MB-2 grades for. The fits `e = c( h^p − h_ref^p )` to the `gf1-jump`
+local to the label lines, which is where MB-2's adaptive loop refines. The fits `e = c( h^p − h_ref^p )` to the `gf1-jump`
 end slots give `p` 0.7 to 0.75 for `B` and `h ≈ 3` to 5 mm for 1e-4 (an
 extrapolation, three points each, a rough guide only).
 
@@ -240,47 +241,31 @@ the shipped mirror. On `gf1-jump` it costs 3k to 6k at `k = 3` everywhere
 but at the end lines, whose `B` and `dR/dV` the uniform ladder does not
 bring to 1e-4 by 37,756 elements.
 
-### MB-2: grading toward the labels
+### MB-2: the label lines by the adaptive loop
 
-**The options.**
+**The decision** (the user). Accuracy at a mirror's label lines comes from
+MEQ's adaptive loop, run inside a MaNTA session at its safe points
+(ADAPTIVE-SESSION-PLAN.md). A free-boundary solve moves the label lines
+away from the vacuum's as `β` changes: within 1.5 mm on the shipped mirror
+(`control`, `jump`, `k = 3`, PlasmaSize 0.00625, against the vacuum level
+line through the same label point from the run's own filaments) and up to
+**32 mm** on `gf1-jump` (`z = −0.46`). So no grading fixed before the
+session follows them, and the mesh is not fitted to them either.
 
-| | what | measured on MB-1's runs | for a MaNTA session |
-|---|---|---|---|
-| A, a priori | `halfdisc.py` grades toward the label lines: a gmsh `Distance` field from points on the two label lines and a `Threshold` to a label size within a band of width `w`, joined to the plasma and coil `Box` fields by their `Min` (`_install_size_field()`), so nothing else about the mesh moves. The lines are the vacuum's (MEQ's filaments, exact to round-off, MB-3c's table) or a first solve's (`_surfaces.nc`, `psi_n` 0 and 1) | the solved label lines lie within 1.5 mm of the vacuum's on the shipped mirror (`control`, `jump`, at `k = 3`, PlasmaSize 0.00625, the vacuum level line through the same label point from the run's own filaments) and up to **32 mm** on `gf1-jump` (`z = −0.46`): the vacuum lines serve the shipped mirror at any `w` of a few mm; GF1 grades from its own first solve, or a band 3 cm wide | the mesh is made once, before the session; `w` has to cover the label lines' excursion over the session, which the first solve and the session's own range of `β` bound |
-| B, a posteriori | the driver's adaptive loop (`[adaptivity]`, Dörfler, the residual estimator), as it ships | `gf1-jump`, `k = 2`, from PlasmaSize 0.1, θ 0.5: at 3,152 elements (8 cycles) against the uniform 3,295 its errors are 11× smaller in the labels, 8× in `ψ`, 5× in `R`, 6× in `B`, 4× in `dR/dV`. **It does not refine at the labels**: its median element size is 15 to 23 mm at every `ψ_N` in `[0, 1]` and 93 mm past `ψ_N = 2`, so it wins by leaving the vacuum coarse, and its worst slot is still `B_midplane` on the inner label (3.5e-4). **At `k = 3` it stops in `FieldTransfer`** on its first hand-off (the runs asking 2, 4 and 6 cycles all exit 1 there): `TODO`, *Adaptive GF1 stops in the warm transfer*, the same node at `( 0.001071, 2.833959 )` | only before the session: MaNTA's mesh is fixed through it |
-| C, both | B started from A's mesh | not measured | as A |
+**MB-2's cases.** `gf1-jump` and `jump`, at `k = 2` and 3: every served
+slot, the label lines included, against AS-0's reference, at the
+production targets 1e-3 and 1e-4, with the cost (elements, trace dofs,
+wall time, resident set) against AS-0's graded reference and MB-1's
+uniform ladder. ADAPTIVE-SESSION-PLAN.md AS-1 and AS-2 are the stages that
+meet them.
 
-**Recommendation: A, with B as its instrument.** MB-1's evidence is that
-the cost above the interior's is LOCAL to the label lines: with the jump
-the end slots fall by 1.6 to 3.5 a halving of `h` whatever `k`, where
-without it they fall by 5 to 11 and the inside is unchanged (MB-1, *Does
-the jump decide it*), so what buys them back is a small `h` within a band
-around each line, and a uniform or a plasma-wide refinement pays for that `h`
-everywhere. The estimator does not find the labels on its own (its
-placement above), and cannot run where MaNTA runs. A's elements, at a
-label size `h_L` over a band of width `w` on two lines of length `L ≈ 3 m`,
-number about `2 L w/( 0.43 h_L² )` beside the interior's: for the end slots'
-1e-4 on `gf1-jump` that is `h_L` 3 to 5 mm (the fits in MB-1), about 1e4
-elements at `w = 2 cm`, against more than the 37,756 of the finest uniform
-rung, which does not reach it. **That estimate is MB-2's to measure, not a
-result.**
+**Grading is an instrument.** `halfdisc.py --label-lines` grades toward
+given lines (a gmsh `Distance` field from points on them and a `Threshold`
+to a label size within a band of width `w`, joined to the plasma and coil
+`Box` fields by their `Min` in `_install_size_field()`). AS-0 uses it for
+the reference, independent of the estimator it judges.
 
-**MB-2's acceptance.** On `gf1-jump` and `jump`, `k = 2` and 3, A, B (at
-`k = 2` until the transfer defect is fixed) and C, each as a ladder: the
-elements, trace dofs and solve time to reach 1e-3 and 1e-4 in every group
-of MB-1's table, the end slots included, against MB-1's uniform ladder,
-measured against a reference whose own error is below 1e-5 in EVERY slot
-— which MB-1's uniform ladder cannot give for `B` and `dR/dV` at the ends
-(MB-1, *The reference*), and A's graded ladder at `k = 3` should, checked against a `k = 4`
-graded run and the `R_mid` pin. The label size and `w` are parameters with
-derived defaults (from `[accuracy] Target` and the line spacing), tested off
-default; no literal sizes.
-
-**Parallel width.** Meshing: gmsh's 2-D mesher over `Mesh.MaxNumThreads2D`;
-the size field is one nearest-point query per mesher point against a few
-thousand label points (gmsh's `Distance` field, an ANN tree), once per
-mesh. The solve's width is unchanged: the unit is still an element. A
-first solve for GF1's lines is one more solve, at the base mesh.
+**Parallel width.** The adaptive loop's: ADAPTIVE-SESSION-PLAN.md §5.
 
 ### MB-3: MEQ's geometry on the whole band
 
@@ -319,12 +304,13 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
   F does. Measured: where F is continuous at the labels the ends converge
   with the inside, no slower (MB-1's `control` and `gf1`, *ends* against
   *inside*); where it jumps, the ends' `B` and `dR/dV` converge more slowly
-  than the inside (MB-1, *Does the jump decide it*): MB-2's to buy back.
+  than the inside (MB-1, *Does the jump decide it*): MB-2's adaptive loop
+  buys it back.
   It is the solve's own field (MB-3a, `MEASUREMENTS.md` M-636): `ψ_h` at
   the labels converges as inside, its gradient read straight from the
   solve converges 1.4 to 3.2 a halving at and within a few mm of the
   labels at `k = 3`, `k = 4` does not recover it, and the served `B`
-  tracks it. Grading the mesh there is the user's decision.
+  tracks it. The adaptive loop refines there (MB-2).
 * **The band's own expansion converges more slowly once it reaches the
   labels.** `MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours`
   (IE-1's acceptance, M-580, measured on `[0.08, 0.92]`) is RED on the whole
@@ -391,5 +377,5 @@ wants MaNTA's initial state on the whole band in place of
 |---|---|---|---|
 | MB-0 | `BandTableTests` (new), `ContentSourceTests`, `RotatingSourceTests`, `ConfigTests`, `ContentDrivenMirror`, `RunSession`, `ContentResponse`, `SessionSmoothness`, `MirrorGeometry`, `MirrorInverseBand`, `GF1Mirror` (from `BandEdgeSweep`), `PythonBandTable`, `PythonSession`, `PythonResults`, `PythonMantaAdapter` | `configuration.rst` (*A mirror's band: the whole plasma*), `output.rst` | the two route-A sign entries closed; `TAU_K`'s note |
 | MB-1 | none: a measurement, `tools/mirror-band/mb1.py` | `MEASUREMENTS.md` (the tables below, once accepted) | — |
-| MB-2 | `ConfigTests` (the grading keys: refused where meaningless, defaults derived from `[accuracy] Target`, run off default); a convergence case on `gf1-jump` whose end slots reach 1e-4 on the graded ladder at fewer elements than the uniform one, against a graded `k = 3` reference checked by `k = 4` and the `R_mid` pin; `RotatingMirror` on the shipped example graded; `PythonSession`'s label-line red re-read on the graded mesh | `configuration.rst` (`[mesh.generate]`), `running.rst` | — |
+| MB-2 | ADAPTIVE-SESSION-PLAN.md's: `EstimatorTests`, `AdaptiveLabelLines`, `AdaptiveTarget` | `adaptivity.rst`, `configuration.rst` (`[adaptivity]`, `[accuracy]`) | — |
 | MB-3 | `MirrorInverseBand` (IE-1 on `[0, 1]`, red now); `MirrorGeometry`'s `theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin on the label lines (`B_throats` red now), with a `jump` twin and the `R_mid` pin; `PythonResults` (`band_edge` gone); `PythonSession` (`eq.surfaces()` at a label by `R_midplane` within rounding, as MB-3c decides) | `output.rst` (*A mirror's open field lines*), `surface_geometry.rst` | — |

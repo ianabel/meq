@@ -320,6 +320,15 @@ the exact cut rule under ``--device``, on a source with no device form
    other would no longer reproduce the host. Set ``CutRule = false`` to run
    such a case on the device.
 
+an adaptive box under ``--device``, on a source with no device form
+   Beside a box support the adaptive loop's label term, and the part of
+   :math:`\eta` on the elements a label cuts, are read on the exact cut
+   rule (:ref:`adaptivity-label-term`), which on the device needs an
+   ``"mhd"`` source. A rotating mirror runs there only with ``CutRule =
+   false``, where both would be zero and the loop would refine as if the
+   labels carried no error, so ``[adaptivity]`` beside it is refused under a
+   named device. Run the adaptive loop on the host.
+
 a source that does not vanish on the symmetry axis
    :math:`F/R` is :math:`\mu_0 j_\phi`, so a domain reaching :math:`R = 0`
    needs :math:`F(0, z) = 0` or the toroidal current density is infinite there.

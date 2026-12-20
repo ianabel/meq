@@ -3552,7 +3552,8 @@ namespace meq
 		{
 			Table adaptivity( document, "adaptivity", sourceName, false );
 			adaptivity.rejectUnknownKeys( { "Enabled", "MaxIterations", "Strategy",
-			                                "Theta", "TargetError" } );
+			                                "Theta", "TargetError", "SessionMargin", "LabelRate",
+			                                "OneShot" } );
 
 			adaptivityOptions.enabled =
 				adaptivity.getBooleanOr( "Enabled", adaptivityOptions.enabled );
@@ -3562,6 +3563,13 @@ namespace meq
 				adaptivity.getFloatOr( "Theta", adaptivityOptions.theta );
 			adaptivityOptions.targetError =
 				adaptivity.getFloatOr( "TargetError", adaptivityOptions.targetError );
+			adaptivityOptions.targetErrorGiven = adaptivity.has( "TargetError" );
+			adaptivityOptions.oneShot =
+				adaptivity.getBooleanOr( "OneShot", adaptivityOptions.oneShot );
+			adaptivityOptions.labelRate =
+				adaptivity.getFloatOr( "LabelRate", adaptivityOptions.labelRate );
+			adaptivityOptions.sessionMargin =
+				adaptivity.getFloatOr( "SessionMargin", adaptivityOptions.sessionMargin );
 
 			std::string const strategy = adaptivity.getStringOr( "Strategy", "doerfler" );
 			if ( strategy == "doerfler" )
@@ -3578,6 +3586,13 @@ namespace meq
 				                 "estimated error the marked elements must carry" );
 			if ( !( adaptivityOptions.targetError > 0.0 ) )
 				adaptivity.fail( "TargetError", "must be positive" );
+			if ( !( adaptivityOptions.sessionMargin > 0.0 ) || adaptivityOptions.sessionMargin > 1.0 )
+				adaptivity.fail( "SessionMargin", "must be in ( 0, 1 ]: the label term marks an element whose "
+				                 "estimate exceeds this share of [accuracy] Target" );
+			if ( !( adaptivityOptions.labelRate > 0.0 ) || !std::isfinite( adaptivityOptions.labelRate ) )
+				adaptivity.fail( "LabelRate", "must be finite and positive: it is the power of h the label "
+				                 "term falls as, by which the one-shot marking predicts how often to refine "
+				                 "an element a label cuts" );
 			// The residual estimator's terms are the isotropic operator's
 			// (meq::ResidualEstimator refuses an anisotropy).
 			if ( adaptivityOptions.enabled && sourceOptions.anisotropy.given )
@@ -3605,6 +3620,7 @@ namespace meq
 				accuracy.fail( "BandEdgeTolerance", "is not a key: a mirror's band is the whole plasma, so nothing "
 				               "is tabulated beyond it to a tolerance (MIRROR-BAND-PLAN.md MB-0). Delete the key" );
 			accuracyOptions.target = accuracy.getFloatOr( "Target", accuracyOptions.target );
+			accuracyOptions.targetGiven = accuracy.has( "Target" );
 			if ( !( accuracyOptions.target > 0.0 && accuracyOptions.target < 1.0 ) )
 				accuracy.fail( "Target", "must be in ( 0, 1 ): it is the relative accuracy asked of a "
 				               "final quantity, 5e-7 by default, and the tolerances that follow it are "

@@ -68,8 +68,7 @@ namespace meq
 	 * THE ROOM PAST THE INNER LABEL, Psi_ax,vac - 1 = psi_inner/( psi_bnd -
 	 * psi_inner ), psi the [[coils]]' vacuum field at the two label points
 	 * ([boundary.electrode] and [boundary.limiter]) and zero on R = 0: the
-	 * filaments under "filament", the rectangles otherwise, as the box's
-	 * ends are fitted. Read before the solve, so the inner width
+	 * filaments under "filament", the rectangles otherwise. Read before the solve, so the inner width
 	 * (Configuration::setInnerExtensionRoom()) is the same for every start.
 	 * @throws ConfigError for a configuration without [[coils]].
 	 */
@@ -188,29 +187,23 @@ namespace meq
 		                    std::string const &configFileName = std::string() );
 
 	/**
-	 * WHETHER A CONFIGURATION'S BOX ENDS ARE FITTED TO THE FIELD: a box
-	 * support (`[source] SupportShape = "box"`) meshed by `[mesh.generate]`
-	 * with `AlignPlasma`. Then the generator meshes each end as
-	 * throatPolygonsOf()'s polygon and tags the vacuum beyond it
+	 * WHETHER A CONFIGURATION'S BOX ENDS ARE MESHED: a box support
+	 * (`[source] SupportShape = "box"`) meshed by `[mesh.generate]` with
+	 * `AlignPlasma` and the plasma box given. Then the generator meshes each
+	 * end as throatPolygonsOf()'s polygon and tags the vacuum beyond it
 	 * meq::beyondThroatAttribute, and the driver keeps the source off those
 	 * elements (EDGE-NEWTON-PLAN.md section 1.9, assumption 2).
 	 */
-	bool boxEndsFitted( Configuration const &config );
+	bool boxEndsMeshed( Configuration const &config );
 
 	/**
-	 * THE BOX'S TWO END POLYGONS, lower then upper: meq::throatPolygon() from
-	 * ( 0, -AxialEdge ) and ( 0, AxialEdge ) to `[mesh.generate] Radius`,
-	 * along the `[[coils]]`' vacuum field in the configured conductor model
-	 * (the filaments under "filament", the rectangles otherwise), at the
-	 * generator's own sizes: PlasmaSize inside the plasma box, Size beyond.
-	 * The field is followed out to `PlasmaRMax`, unless @a options says
-	 * otherwise, and the end runs straight from there to the arc.
-	 * @throws ConfigError as makeConductorField() does, and
-	 *         std::invalid_argument where boxEndsFitted() is false or the
-	 *         configuration has no conductors to fit to.
+	 * THE BOX'S TWO END POLYGONS, lower then upper: meq::throatPlane() at
+	 * z = -AxialEdge and AxialEdge, through `[mesh.generate] PlasmaRMax` to
+	 * the arc of `Radius`.
+	 * @throws std::invalid_argument where boxEndsMeshed() is false, or as
+	 *         throatPlane() does.
 	 */
-	std::vector< ThroatPolygon > throatPolygonsOf( Configuration const &config,
-	                                               ThroatPolygonOptions const &options = {} );
+	std::vector< ThroatPolygon > throatPolygonsOf( Configuration const &config );
 }
 
 #endif // MEQ_SOURCEFACTORY_HPP

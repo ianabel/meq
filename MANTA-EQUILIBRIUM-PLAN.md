@@ -757,7 +757,20 @@ reach only by crawling halved -- its resolve stops at its first step damped
 below 1/64 (`Session.resolve`'s `stall_limit`), not at its answer -- down to
 `[MEQEquilibrium] ContinuationMinimumStep`
 (2⁻⁶), below which the solve is refused naming where it stopped; the last
-stage is MaNTA's own inputs (`continue_to()`, M-604). The step limited in the
+stage is MaNTA's own inputs (`continue_to()`, M-604). Under MEQ's
+`[adaptivity]` the session adapts once at MaNTA's state before the first
+`Solve` returns, and otherwise only at MaNTA's `Adapt`, at a safe point
+(`MirrorCoupling.adapt()`: the answer itself where nothing moved, a new one
+in the next mesh generation where the mesh did, a response at an older
+generation's refused, each call in `adapts`); the model's
+`WriteRestart( equilibrium, path )` writes MEQ's `.nc` at that equilibrium's
+state, held again where the session has solved elsewhere since (an older
+generation's refused by name), beside each of MaNTA's restart files as
+`<base>.restart.meq.nc`. On a restart the mirror-physics driver, not MaNTA,
+sets `[MEQEquilibrium] RestartFile`, which opens the session from it at MaNTA's
+state on the adapted mesh,
+the exact restart, with no continuation (`ADAPTIVE-SESSION-PLAN.md` AS-4;
+MaNTA's half requested in `MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
 (`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
@@ -1138,7 +1151,7 @@ in two parts:
 arc length on `[ −1, 1 ]`, `0` the midplane (`Z = 0`), `±1` the line's ends,
 each half normalised independently: the coordinate of DM4's nodes, at which
 route A's outputs are returned. `( ψ_N, s )`'s domain does not move on GF1's
-fitted ends and is single-valued where `B/B_mid` folds near a throat
+meshed ends and is single-valued where `B/B_mid` folds near a throat
 (M-446). Under route A no `φ( ψ_N, s )` is handed to MEQ, so `s` is read
 only at the served lines' nodes, after the solve and in the response
 through `E′`; it is no Newton coupling.
@@ -1277,14 +1290,29 @@ slope function). `meq.content_moments()` computes them for a profile, which
 MEQ's tests and MaNTA's checks use.
 
 The unknowns are each ion's `n̂_s` and `ω` on the same basis. **The rows hold
-MaNTA's moments exactly on its own domain, the whole plasma** (the user's
+MaNTA's moments exactly on its own domain, the whole plasma**, all but one a
+block (below) (the user's
 readings of 2026-11-29 and 2026-12-07):
 
     ion s, row j:   ∫_band l_j n̂_s W_s dΨ − b_sj = 0,
     ω, row j:       ∫_band l_j ω Σ_t m_t n̂_t V_t dΨ − bL_j = 0,
 
 `W_t dΨ = ∫_shell e^{A_t} dV` and `V_t dΨ = ∫_shell e^{A_t} R² dV` for every
-species `t`, electrons included. **There is nothing beyond the band**: it
+species `t`, electrons included.
+
+**The inner label's end slope is tied, not solved for**
+(`ContentSystem::innerSlopeTie()`, the user's pick of 2026-12-10): in every
+block, ions' and `ω`'s, knot 0's slope row `j = 1` is replaced by the
+not-a-knot condition at knot 1, the second derivative continuous there, so
+the first two intervals are one cubic. The moments' weight `q` vanishes like
+`Ψ²` at the label, so `l_1`'s moment barely sees that slope, and with it
+solved for the rows' Schur complement is singular along it and MaNTA's first
+GF1 Solve stalls (→ **[M-604](MEASUREMENTS.md#m-604)**,
+**[M-693](MEASUREMENTS.md#m-693)**). Every value row stays, so each block's
+total `Σ_i b_{2i}` is held exactly; `l_1`'s moment is not, and is
+`Evaluation::moments`' to read. With two knots nothing is tied.
+
+**There is nothing beyond the band**: it
 reaches both labels, and `n̂_s` is positive on all of it, a Newton trial
 whose density reaches zero there refused as a step
 (`ContentSystem::requirePositiveDensities()`, §8.5.10).

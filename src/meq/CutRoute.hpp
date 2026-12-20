@@ -4,6 +4,7 @@
 #include "CutKernels.hpp"
 #include "CutRule.hpp"
 #include "DeviceBasis.hpp"
+#include "DeviceConductors.hpp"
 #include "SourceView.hpp"
 
 #include "mfem.hpp"
@@ -462,6 +463,48 @@ namespace meq
 	using CutHostTerm = std::function< void( int element, mfem::Vector const &elfun, mfem::Vector &out ) >;
 
 	/**
+	 * THE RESIDUAL ESTIMATOR'S CUT TERMS AT ONE ELEMENT'S RULE
+	 * (ADAPTIVE-SESSION-PLAN.md AS-5): what meq::ResidualEstimator::compute()
+	 * reads on a cut element, from the fields the estimate is of. Plain data;
+	 * pointers are device pointers. No default member initialisers.
+	 *
+	 *   * L2's sum, `sum w |det J| ( F/R + div q_h )^2` over the inside rule
+	 *     and then the outside rule, F read at the potential in use plus
+	 *     I_r psi_c: inside sourceFInside() and the coils', outside the
+	 *     coils' alone (fInsidePlasma(), fOutsidePlasma());
+	 *   * L1's ratio, `max |[F]|/( R |B| )` over the surface rule, [F] at the
+	 *     cutting label (sourceEdgeJump()), B from q_h plus the conductors'
+	 *     field (deviceConductorPoloidalField()).
+	 */
+	struct CutEstimatorInputs
+	{
+		CutSourcePhysics physics;
+		TriangleBasisView potentialBasis;  ///< psi_h's, which I_r psi_c is written in
+		TriangleBasisView psiBasis;        ///< the potential in use's (psi* or psi_h)
+		TriangleBasisView fluxBasis;       ///< q_h's scalar element
+		AffineTriangle const *maps;
+		int const *psiDofs;                ///< e*psiBasis.dofs + j
+		mfem::real_t const *psi;
+		int const *fluxDofs;               ///< e*2*fluxBasis.dofs + c*fluxBasis.dofs + j
+		mfem::real_t const *flux;
+		mfem::real_t const *interpolant;   ///< I_r psi_c's e*nd + j, or null
+		SourceReal const *labels;          ///< per element: the cutting label's flux
+		ConductorFieldView conductors;
+		int hasConductors;
+	};
+
+	/**
+	 * THE ESTIMATOR'S TERMS ON EVERY ELEMENT K3 BUILT, one thread per
+	 * element summing its points in the host's order: @a divergence and
+	 * @a worst per built element, @a served non-zero where the device's rule
+	 * stands (not overflowed). False without device kernels.
+	 */
+	bool cutEstimatorKernel( CutEstimatorInputs const &inputs, mfem::Array< int > const &list,
+	                         mfem::Array< CutElementRecord > const &records, mfem::Array< int > const &pointOffsets,
+	                         int built, mfem::Vector const *x, mfem::Vector const *y, mfem::Vector const *w,
+	                         mfem::Vector &divergence, mfem::Vector &worst, mfem::Array< int > &served );
+
+	/**
 	 * The route: phase B once per space and rule, locate() once per state,
 	 * integrate() once per term. Every buffer it hands out is left
 	 * DEVICE-VALID. A host build has no kernels, so prepare() refuses and the
@@ -580,6 +623,24 @@ namespace meq
 			                CutHostTerm const &host );
 
 			/**
+			 * THE RESIDUAL ESTIMATOR'S CUT TERMS at the state the route was
+			 * last located at (ADAPTIVE-SESSION-PLAN.md AS-5): on every
+			 * element whose rule K3 built, L2's sum and L1's ratio
+			 * (CutEstimatorInputs) of the potential in use @a psi and the
+			 * flux @a flux, with @a conductors' field where non-null. The
+			 * served elements, ascending in the route's order, in
+			 * @a elements, their terms beside them; an element K3
+			 * overflowed, or the host classified, is not served and stays
+			 * the caller's. False, nothing served, without device kernels or
+			 * on a space the device basis does not take (a triangle degree
+			 * above triangleBasisMaxDegree).
+			 */
+			bool estimate( CutSourcePhysics const &physics, mfem::GridFunction const &psi,
+			               mfem::GridFunction const &flux, ConductorFieldView const *conductors,
+			               std::vector< int > &elements, std::vector< double > &divergence,
+			               std::vector< double > &worst );
+
+			/**
 			 * The rule K3 built for listed device element @a index, its points
 			 * in build()'s order, brought to the host: CutRouteTests' parity
 			 * instrument against meq::CutRule::build(). Not for production.
@@ -661,6 +722,15 @@ namespace meq
 			mfem::Array< int > certificateDoubly;
 			mfem::Array< int > certificateMultiArc;
 			mfem::Array< int > certificateCrossingOverflow;
+
+			// estimate()'s own, per call.
+			DeviceTriangleBasis estimatePsiBasis;
+			DeviceTriangleBasis estimateFluxBasis;
+			mfem::Array< int > estimatePsiDofs;
+			mfem::Array< int > estimateFluxDofs;
+			mfem::Vector estimateDivergence;
+			mfem::Vector estimateWorst;
+			mfem::Array< int > estimateServed;
 
 			// Per locate().
 			mfem::Array< int > candidates;

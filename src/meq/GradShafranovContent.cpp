@@ -1668,10 +1668,10 @@ namespace meq
 			std::vector<double> a( k*k ), rhs( k );
 			for ( std::size_t i = 0; i < k; ++i )
 			{
-				// PROBE (MEQ_PROBE_L_ROWS): omega's rows carry L_h, not b; at
-				// u_omega = 0 the block's rows are -( its right-hand side ).
-				rhs[ i ] = ContentSystem::probeLRows() && block == system.omegaBlock()
-				           ? -e.residual[ block*k + i ] : system.rightHandSide()[ block*k + i ];
+				// Each block's rows are linear in its own unknowns, so at
+				// zero they are -( the right-hand side ): the moments', a
+				// tie's zero, and omega's L_h under MEQ_PROBE_L_ROWS.
+				rhs[ i ] = -e.residual[ block*k + i ];
 				for ( std::size_t j = 0; j < k; ++j )
 					a[ i*k + j ] = e.dUnknowns[ ( block*k + i )*total + block*k + j ];
 			}
@@ -1717,13 +1717,17 @@ namespace meq
 			double largest = 0.0, miss = 0.0;
 			for ( std::size_t i = 0; i < k; ++i )
 				largest = std::max( largest, std::abs( system.rightHandSide()[ b*k + i ] ) );
+			// A tie row (ContentSystem::innerSlopeTie()) reads a slope, on
+			// its own scale.
+			double const tieScale = system.tiedRow( b*k + 1 ) ? system.tieScale( b, contentEntries ) : 1.0;
 			for ( std::size_t i = 0; i < k; ++i )
 			{
 				double const r = e.residual[ b*k + i ];
-				contentConstraintValue[ b*k + i ] = largest > 0.0 ? r/largest : r;
-				miss = std::max( miss, std::abs( r ) );
+				double const scale = system.tiedRow( b*k + i ) ? tieScale : largest;
+				contentConstraintValue[ b*k + i ] = scale > 0.0 ? r/scale : r;
+				miss = std::max( miss, std::abs( contentConstraintValue[ b*k + i ] ) );
 			}
-			contentStateValue.relativeMiss[ b ] = largest > 0.0 ? miss/largest : miss;
+			contentStateValue.relativeMiss[ b ] = miss;
 		}
 		++contentStateValue.refreshes;
 		contentStateValue.refreshSeconds +=
@@ -2644,8 +2648,11 @@ namespace meq
 				if ( direction.contents[ b ].size() != blockSize )
 					throw std::invalid_argument( "meq::GradShafranovSolver: a content direction is one moment a "
 					                             "basis function" );
+				// A tied row's right-hand side is zero (innerSlopeTie()):
+				// MaNTA's moments do not move it.
 				for ( std::size_t i = 0; i < blockSize; ++i )
-					dRows[ b*blockSize + i ] -= direction.contents[ b ][ i ];
+					if ( !system.tiedRow( b*blockSize + i ) )
+						dRows[ b*blockSize + i ] -= direction.contents[ b ][ i ];
 			}
 		}
 		if ( !direction.angularMomentum.empty() )
@@ -2655,7 +2662,8 @@ namespace meq
 				                             "moment a basis function" );
 			std::vector<double> const moved = system.angularMomentumRows( direction.angularMomentum ); // PROBE
 			for ( std::size_t i = 0; i < blockSize; ++i )
-				dRows[ system.omegaBlock()*blockSize + i ] += moved[ i ];
+				if ( !system.tiedRow( system.omegaBlock()*blockSize + i ) )
+					dRows[ system.omegaBlock()*blockSize + i ] += moved[ i ];
 		}
 
 		std::vector<double> const dMu = contentTableMoments( state, direction );

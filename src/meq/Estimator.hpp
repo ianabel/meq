@@ -300,6 +300,79 @@ namespace meq
 			mfem::Vector const &localSquares( Term term ) const;
 
 			/**
+			 * THE LABEL TERM, L1 (ADAPTIVE-SESSION-PLAN.md section 3.2): per
+			 * element, where the solver's cut rule certifies the element cut
+			 * by a label and F jumps there,
+			 *
+			 *     e_K = c h_K max_x |[F]( x )| / ( k R( x ) |B( x )| )
+			 *
+			 * over the cut rule's surface points x, [F] the jump across the
+			 * label that cuts the element (NormalisedSource::edgeJump() at
+			 * psi_bnd, innerEdgeJump() at a box's psi_inner) and B the
+			 * poloidal field there, q_h's plus the conductors'. Zero on every
+			 * other element. It is the leading term of q_h's pointwise error
+			 * relative to the local field in an element a label cuts: psi is
+			 * C^1 across the label and grad q jumps by [F/R] across it, which
+			 * no polynomial on the element follows (MEASUREMENTS.md M-636), so
+			 * a served slot on a label line carries it. The 1/k is the best
+			 * uniform approximation's of a kink by degree-k polynomials
+			 * (Bernstein: E_k( |x| ) ~ 0.28/k on [ -1, 1 ]), k psi_h's degree.
+			 * Dimensionless, in the served slots' units, and KEPT APART FROM
+			 * eta: the two are never summed (section 3.2, The composition).
+			 * c is MEASURED, not derived (setLabelConstant()): the largest
+			 * effectivity on MirrorBoxCutRule's closed form,
+			 * theLabelJumpIndicatorReadsAClosedForm, so that e_K bounds the
+			 * true error there and reads in [accuracy] Target's units.
+			 *
+			 * Zero where F is continuous across the labels (j >= 1), and on a
+			 * source that does not admit the cut edge or a run off the cut
+			 * rule, where no element is certified cut.
+			 */
+			mfem::Vector const &labelIndicator() const;
+
+			/// c in labelIndicator(): the label term's constant.
+			/// defaultLabelConstant is the largest true-over-estimated ratio
+			/// h_K |[F]|/( k R |B| ) reads on the closed form at k = 1, 2, 3
+			/// and n = 16 to 64 (0.116 to 0.149, MEASUREMENTS.md M-681),
+			/// raised to the next hundredth past it, so that the term bounds
+			/// the closed form's error off a knife edge.
+			void setLabelConstant( double constantIn );
+			static constexpr double defaultLabelConstant = 0.16;
+
+			/// The largest labelIndicator() over the mesh: L1's estimate of the
+			/// label slots' relative error.
+			double labelEstimate() const;
+
+			/**
+			 * THE CUT ELEMENTS' TERMS UNDER A DEVICE (ADAPTIVE-SESSION-PLAN.md
+			 * AS-5): with the cut rule's device route in force, L2's share of
+			 * eta_1 and L1 on every cut element whose rule K3 built come from
+			 * GradShafranovSolver::cutEstimatorTerms(), and the rest from the
+			 * host loop as without a Device. On by default; off, every cut
+			 * element takes the host loop, the instrument the parity cases
+			 * compare the kernel against on one state.
+			 */
+			void setDeviceCutTerms( bool on );
+			/// The cut elements the last estimate's device route served, and
+			/// those the host loop took on the cut rule.
+			int deviceCutElements() const;
+			int hostCutElements() const;
+
+			/**
+			 * THE FIELD'S OWN NORM, in eta's: || B ||_{L2( Omega_h )}, B the
+			 * poloidal field q_h rotated (meq::poloidalField()) plus, under the
+			 * conductor split, the conductors' field, the total a served slot
+			 * reads, on eta_2's rule: the scale eta is read against in
+			 * [accuracy] Target's units (ADAPTIVE-SESSION-PLAN.md AS-2). The
+			 * sum is over elements in order, so the bits do not change with
+			 * the thread count.
+			 */
+			double fieldNorm() const;
+			/// fieldNorm()'s squares per element: || B ||_K^2, so that eta_K
+			/// over its root is the element's relative error.
+			mfem::Vector const &localFieldSquares() const;
+
+			/**
 			 * COUPLE eta TO THE EXTERIOR, so that the marking can see the one
 			 * error the five terms structurally cannot.
 			 *
@@ -352,6 +425,13 @@ namespace meq
 			mutable mfem::Vector errors;
 			mutable std::array<mfem::Vector, termCount> squares;
 			mutable std::array<double, termCount> sums;
+			mutable mfem::Vector label;
+			mutable mfem::Vector fieldSquares;
+			mutable double fieldSum = 0.0;
+			double labelConstant = defaultLabelConstant;
+			bool deviceCutTerms = true;
+			mutable int deviceCutCount = 0;
+			mutable int hostCutCount = 0;
 	};
 
 	/**
@@ -511,6 +591,12 @@ namespace meq
 
 			/// Steps 3 to 5. @a marked indexes elements of computational().
 			void refine( mfem::Array<int> const &marked );
+
+			/// The background mesh refine() refines, for a caller tracing
+			/// computational() elements through a refinement: its
+			/// GetRefinementTransforms() after refine(), and
+			/// computational()'s GetParentElementIDMap() into it.
+			mfem::Mesh const &background() const;
 
 			/// Steps 4 and 5 with step 3's second half left out: refine only the
 			/// background elements that carry the marked elements of T_h. This is

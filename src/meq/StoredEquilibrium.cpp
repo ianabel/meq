@@ -164,6 +164,19 @@ namespace meq
 		}
 		if ( !file.getAtt( "input_fingerprint" ).isNull() )
 			fingerprint = textAttribute( file, "input_fingerprint", path );
+		{
+			// The curved adaptive path's refined background and the digest of
+			// the opening one it refines, both or neither.
+			netCDF::NcVar const backgroundVar = file.getVar( "background_mesh" );
+			if ( !backgroundVar.isNull() )
+			{
+				char *pointer = nullptr;
+				backgroundVar.getVar( &pointer );
+				backgroundText = pointer ? pointer : "";
+				nc_free_string( 1, &pointer );
+				openingDigest = textAttribute( file, "opening_mesh_digest", path );
+			}
+		}
 		boundaryGiven = !file.getAtt( "psi_boundary" ).isNull();
 		if ( boundaryGiven )
 			boundary = doubleAttribute( file, "psi_boundary", path );
@@ -195,6 +208,16 @@ namespace meq
 		}
 
 		trace = column( file, "trace_coefficients" );
+		gaugeCrossings = column( file, "midplane_gauge_crossings" );
+		contentState = column( file, "content_unknowns" );
+		// THE BAND A BOX'S STATE SERVED, every inverse_band_* variable and
+		// attribute as written (meq::Run's writeInverseBand()).
+		for ( auto const &entry : file.getVars() )
+			if ( entry.first.rfind( "inverse_band_", 0 ) == 0 )
+				bandColumns[ entry.first ] = column( file, entry.first );
+		for ( auto const &entry : file.getAtts() )
+			if ( entry.first.rfind( "inverse_band_", 0 ) == 0 )
+				bandAttributes[ entry.first ] = doubleAttribute( file, entry.first, path );
 		if ( !file.getAtt( "exterior_modes" ).isNull() )
 		{
 			int const modes = integerAttribute( file, "exterior_modes", path );

@@ -34,6 +34,15 @@ W_s = ( 3/2 ) T_s N_s from the files' temperatures. Asserted:
   reference n_j/n_hat = exp A at every node to round-off;
 - where `manta` imports (MaNTA's python on the path), the model registers
   with MaNTA and answers through its EquilibriumModel base.
+- under MEQ's [adaptivity] (AS-4): the first Solve adapts before it
+  returns; Adapt above the target is the same inputs on a new mesh, the
+  same Solve after it takes no Newton step, and a response at the
+  pre-adapt answer is refused by name; at or below it Adapt returns its
+  answer; a restart from MEQ's .nc written beside MaNTA's restart file
+  reopens on the adapted mesh at MaNTA's state in no Newton step; a reset
+  run repeats its adapts to the bit; and, where `manta` imports, MaNTA's
+  EquilibriumModel has Adapt and WriteRestart, red until MaNTA's half
+  (MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md).
 Marked `long` and run as its own test (PythonMantaAdapterGF1): MaNTA's first
 GF1 Solve from its initial state (mirror-manta-gf1.toml,
 manta-gf1-initial.dat) is reached by continuation from the tables, the whole
@@ -46,6 +55,8 @@ import math
 import os
 import pathlib
 import shutil
+import subprocess
+import sys
 import tomllib
 
 import meq
@@ -835,14 +846,16 @@ def manta_gf1_initial_on(cells):
 @pytest.mark.parametrize("cells", [8, 16])
 def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
     """MaNTA's first Solve on its GF1 from its initial state, on the file's
-    8 cells and on 16 (17 faces, where the continuation stopped at lambda =
-    0.234 for a step below ContinuationMinimumStep): it reaches MaNTA's
-    inputs with no stage refused and none crawling, and resolved again
-    there it does not move. FAILS while route A's content rows leave the
-    inner label's end-knot slopes (omega's and the ions') near-null: the
-    Schur complement's least singular value, that direction, falls from
-    3e-5 to 1e-6 .. 8e-9 of its largest along every stage that crawls
-    (MEASUREMENTS.md M-604)."""
+    8 cells and on 16: it reaches MaNTA's inputs, lambda = 1, and resolved
+    again there it does not move. A stage the bordered Newton refuses (a
+    trial step that would take a density negative, or a crawl) is allowed
+    only as the continuation's own: the next stage half as far from the last
+    stage reached. Every stage it accepts is one with no crawl, and every
+    density it delivers is positive. Route A's content rows hold this with
+    the inner label's end slopes tied (meq::ContentSystem::innerSlopeTie(),
+    MEASUREMENTS.md M-693); without the tie the rows' Schur complement is
+    singular along those slopes and the continuation stops at lambda 0.109
+    (8 cells) and 0.234 (16 cells) (M-604)."""
     points, weights, states = manta_gf1_initial_on(cells)
     mesh = fresh("manta-gf1/mesh")
     assert run_binary(MANTA_GF1, mesh, wrapper=True) == 0
@@ -857,10 +870,18 @@ def test_manta_s_first_gf1_solve_continues_from_the_tables(cells):
                                          numpy.linspace(0.0, 1.0, cells + 1), mesh_ready=True)
         answer = coupling.solve(states, points, weights)
         print(f"  the continuation's stages, ( lambda, Newton steps or why ): {coupling.stages}")
-        refused = [stage for stage in coupling.stages if not isinstance(stage[1], int)]
-        assert not refused, f"stages refused or stopped at a crawl: {refused}"
+        reached = 0.0
+        for at, (target, outcome) in enumerate(coupling.stages):
+            if isinstance(outcome, int):
+                reached = target
+                continue
+            assert at + 1 < len(coupling.stages), f"the continuation ends on a refused stage: {coupling.stages}"
+            assert coupling.stages[at + 1][0] == reached + 0.5 * (target - reached), \
+                f"a refused stage not halved: {coupling.stages}"
         assert coupling.stages[-1][0] == 1.0 and isinstance(coupling.stages[-1][1], int)
         assert answer.snapshot.longest_crawl == 0
+        for name, delivered in answer.snapshot.delivered_contents.items():
+            assert numpy.all(numpy.asarray(delivered) > 0.0), f"{name}'s delivered content is not positive"
         # Its inputs are MaNTA's own: resolved at them again from the answer,
         # the state moves by the Newton's own tolerance, in at most one step.
         coupling.session.resolve(species=answer.species, angular_momentum=answer.momentum)
@@ -1136,3 +1157,295 @@ def test_the_content_moment_order_is_six_unless_configured(tmp_path):
     both = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), "ContentMomentOrder": 9}},
                                  faces())
     assert both.meq_config["discretisation"]["ContentMomentOrder"] == 9
+
+
+# ===========================================================================
+# THE SESSION ADAPTS ITS MESH (AS-4, ADAPTIVE-SESSION-PLAN.md sections 2.1 to
+# 2.4): the fixture under MEQ's [adaptivity], its estimate eta against
+# TargetError, the session's mesh moving only at a safe point -- the first
+# Solve's end and Adapt -- and a restart resuming on the adapted mesh.
+# ===========================================================================
+
+#: The loop's TargetError and the content factor that takes eta on the mesh
+#: the first Solve holds back above it. test_probe_the_adaptive_estimates
+#: measures both: at the table state eta is 3.67e-3, 1.32e-3 and 7.07e-4 on
+#: the meshes one, two and three cycles leave, so the opening solve stops on
+#: its second cycle and the first Solve's adapt meets the target unchanged;
+#: on that mesh the contents at 1.5, 2 and 3 times read 1.96e-3, 2.60e-3
+#: and 3.85e-3, so at STRONGER an Adapt moves the mesh.
+ADAPT_TARGET = 2.0e-3
+ADAPT_CYCLES = 4
+STRONGER = 2.0
+
+
+def adaptive_whole(target=ADAPT_TARGET, cycles=ADAPT_CYCLES, **table):
+    """The whole config on the fixture with [adaptivity] at ``target`` and
+    ``cycles``, and ``table`` over [MEQEquilibrium]."""
+    path = SMALL.parent / f"adaptive-{cycles}-{target:.3e}.toml"
+    path.write_text(SMALL.read_text() + "\n[adaptivity]\nEnabled = true\n"
+                    f"MaxIterations = {cycles}\nStrategy = \"doerfler\"\nTheta = 0.6\nTargetError = {target:.6e}\n")
+    return {**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(path), **table}}
+
+
+@pytest.fixture(scope="module")
+def adaptive_dir():
+    """A run directory beside the fixture's mesh; each case chdirs in."""
+    mesh = fresh("manta/adaptive-mesh")
+    assert run_binary(SMALL, mesh, wrapper=True) == 0
+    here = fresh("manta/adaptive-run")
+    for one in mesh.iterdir():
+        if one.suffix in (".msh", ".meq-mesh"):
+            shutil.copy(one, here / one.name)
+    old = os.getcwd()
+    os.chdir(here)
+    try:
+        yield here
+    finally:
+        os.chdir(old)
+
+
+def table_state(whole):
+    """MaNTA's state at the fixture's tables, as the module fixture makes it,
+    on a coupling of ``whole`` opened for it and then reset."""
+    coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
+    points, weights = nodes_and_weights()
+    coupling.open(points)
+    table = coupling.session.snapshot()
+    index = coupling.line_index(points)
+    nd = numpy.asarray(table.delivered_contents[ION])[index]
+    momentum = numpy.asarray(table.delivered_angular_momentum)[index]
+    psi = coupling.psi_n(points)
+    ti, te = file_temperature(ION, psi), file_temperature("electron", psi)
+    coupling.reset()
+    return {"Variable": numpy.column_stack([nd, 1.5 * ti * nd, 1.5 * te * nd, momentum]),
+            "Scalars": numpy.zeros(0)}
+
+
+def scaled(states, factor):
+    """MaNTA's state with every content and energy content times ``factor``
+    (the temperatures kept) and L with them."""
+    return {"Variable": factor * numpy.asarray(states["Variable"]), "Scalars": numpy.zeros(0)}
+
+
+@pytest.mark.skipif(not os.environ.get("MEQ_PROBE_ADAPT"), reason="a probe: MEQ_PROBE_ADAPT=1 runs it")
+def test_probe_the_adaptive_estimates(adaptive_dir):
+    """THE PROBE BEHIND ADAPT_TARGET AND STRONGER: eta at MaNTA's table state
+    on the mesh the opening solve's loop leaves after each count of cycles,
+    and on the once-refined mesh at each content factor. Printed."""
+    points, weights = nodes_and_weights()
+    states = table_state(adaptive_whole(1e-14, 2))
+    for cycles in (1, 2, 3):
+        coupling = adapter.coupling_from(adaptive_whole(1e-14, cycles), faces(), mesh_ready=True)
+        coupling.solve(states, points, weights)
+        first = coupling.adapts[0]
+        print(f"\n  {cycles} cycle(s): eta {first['estimate_before']:.4e} at the table state")
+    coupling = adapter.coupling_from(adaptive_whole(1e-14, 2), faces(), mesh_ready=True)
+    coupling.solve(states, points, weights)
+    for factor in (1.0, 1.5, 2.0, 3.0):
+        got = coupling.solve(scaled(states, factor), points, weights)
+        report = coupling.session.adapt()
+        print(f"  contents x {factor}: eta {report['estimate_before']:.4e}, "
+              f"{got.snapshot.newton_iterations} Newton steps")
+
+
+def run_sequence(coupling, states, points, weights, restart=None):
+    """MaNTA's driven sequence on an adaptive coupling: the first Solve at
+    ``states`` (it adapts before it returns), a Solve at the contents
+    STRONGER times, Adapt there, and the same Solve again warm from the
+    adapted answer; with ``restart``, MEQ's .nc written there after it
+    (WriteRestart). The answers in order."""
+    first = coupling.solve(states, points, weights)
+    stronger = coupling.solve(scaled(states, STRONGER), points, weights, first)
+    adapted = coupling.adapt(stronger, 1.0)
+    again = coupling.solve(scaled(states, STRONGER), points, weights, adapted)
+    if restart is not None:
+        coupling.write_restart(again, str(restart))
+    return first, stronger, adapted, again
+
+
+@pytest.fixture(scope="module")
+def adapting(adaptive_dir):
+    """The adaptive coupling after run_sequence(), MEQ's .nc written beside
+    an imagined MaNTA restart file at its end."""
+    points, weights = nodes_and_weights()
+    whole = adaptive_whole()
+    states = table_state(whole)
+    coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
+    restart = adaptive_dir / "manta.restart.meq.nc"
+    answers = run_sequence(coupling, states, points, weights, restart)
+    yield coupling, states, points, weights, answers, restart, whole
+
+
+def test_the_first_solve_adapts_before_it_returns(adapting):
+    """continue_to() ends with an adapt at MaNTA's state, so the first answer
+    meets MEQ's target: recorded in ``stages`` and ``adapts``, the answer on
+    the generation it left."""
+    coupling, states, points, weights, answers, restart, whole = adapting
+    first = answers[0]
+    record = coupling.adapts[0]
+    assert record["time"] is None
+    assert record["outcome"] in ("unchanged", "adapted"), record["reason"]
+    met = record["estimate_after"] if record["outcome"] == "adapted" else record["estimate_before"]
+    print(f"\n  the first Solve's adapt: {record['outcome']}, eta {record['estimate_before']:.4e} -> {met:.4e}")
+    assert met <= ADAPT_TARGET
+    assert first.snapshot.generation == record["generation"]
+
+
+def test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused(adapting):
+    """Adapt above the target: a new Answer at the same inputs in the next
+    generation, on another mesh; the same Solve warm from it takes no Newton
+    step; and a response at the pre-adapt answer is refused by name, as a
+    MaNTA holding a stale Jacobian would ask for it."""
+    coupling, states, points, weights, answers, restart, whole = adapting
+    first, stronger, adapted, again = answers
+    record = coupling.adapts[-1]
+    print(f"\n  Adapt at t = 1: eta {record['estimate_before']:.4e} -> {record['estimate_after']:.4e}")
+    assert record["outcome"] == "adapted", record["reason"]
+    assert record["time"] == 1.0
+    assert adapted is not stronger
+    assert adapted.snapshot.generation == stronger.snapshot.generation + 1
+    assert adapted.snapshot.mesh != stronger.snapshot.mesh
+    assert adapted.snapshot.input_fingerprint == stronger.snapshot.input_fingerprint
+    assert again.snapshot.newton_iterations == 0
+    assert numpy.array_equal(again.snapshot.state, adapted.snapshot.state)
+    dp = direction_of(coupling, points)(scaled(states, STRONGER))
+    with pytest.raises(meq.ConfigError, match="generation"):
+        adapter.response(coupling, stronger, scaled(states, STRONGER), dp, points, weights, points)
+    with pytest.raises(meq.ConfigError, match="generation"):
+        coupling.write_restart(stronger, str(restart.parent / "stale.restart.meq.nc"))
+    assert coupling.session.snapshot().sequence == again.snapshot.sequence, "a refused response moved the session"
+
+
+def test_an_adapt_at_or_below_the_target_returns_its_answer(adapting):
+    """Adapt where the estimate meets the target returns the very answer it
+    was handed, and the session does not move."""
+    coupling, states, points, weights, answers, restart, whole = adapting
+    again = answers[-1]
+    held = coupling.session.snapshot().sequence
+    assert coupling.adapt(again, 2.0) is again
+    assert coupling.adapts[-1]["outcome"] == "unchanged"
+    assert coupling.session.snapshot().sequence == held
+
+
+def test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step(adapting):
+    """MaNTA's restart (section 2.4): a coupling given the .nc written beside
+    the restart file as RestartFile opens its session from it at MaNTA's
+    restart state -- the state the file was written at -- on the adapted
+    mesh, the file's state and geometry to the bit (the band it served comes
+    back with it), in no Newton step and with no continuation, a fresh
+    session's generation 0."""
+    coupling, states, points, weights, answers, restart, whole = adapting
+    again = answers[-1]
+    resumed = adapter.coupling_from({**whole, "MEQEquilibrium": {**whole["MEQEquilibrium"],
+                                                                "RestartFile": str(restart)}},
+                                    faces(), mesh_ready=True)
+    answer = resumed.solve(scaled(states, STRONGER), points, weights)
+    assert resumed.stages == [], "the restart continued from the tables"
+    assert answer.snapshot.mesh == again.snapshot.mesh, "the restart is not on the adapted mesh"
+    assert answer.snapshot.generation == 0
+    assert answer.snapshot.input_fingerprint == again.snapshot.input_fingerprint
+    assert answer.snapshot.newton_iterations == 0
+    assert numpy.array_equal(answer.snapshot.state, again.snapshot.state)
+    # The band the state served comes back with it (inverse_band_* in the
+    # .nc). Under the fixture's reproducible mode every band is also the
+    # dense Newton's from the rays; the default route's is the next case's.
+    ours, theirs = answer.geometry(points), again.geometry(points)
+    rows = numpy.max(numpy.abs(ours - theirs), axis=1)
+    print(f"\n  slots equal to the bit: {int(numpy.sum(rows == 0.0))} of {rows.size}")
+    assert numpy.array_equal(ours, theirs), "the restart's geometry is not the session's: the band was re-solved"
+
+
+HIDE_THE_BAND = """
+import sys, netCDF4
+with netCDF4.Dataset(sys.argv[1], "a") as file:
+    file.renameVariable("inverse_band_radius", "hidden_band_radius")
+"""
+
+
+def test_a_restart_on_the_default_band_route_serves_the_session_s_band(adaptive_dir):
+    """THE BAND COMES BACK WITH THE .nc. Outside the reproducible mode a
+    session's band is solved by Newton-Krylov from its last one ([output]
+    MirrorBandNewtonKrylov, the default), which a band re-solved from the
+    rays meets only to round-off. A restart from MEQ's .nc serves the band
+    the file's state served (inverse_band_*), so its lines are the
+    session's to the bit; the same file with the band hidden re-solves it
+    and is not, which is what shows this case can fail. The restart's state
+    is the file's, taken in no Newton step, so PARDISO's bits from run to
+    run do not enter and the reproducible mode is off. The answer written is
+    not the last the session held: a later Solve comes between, as MaNTA's
+    output time comes after a residual point. No adaptivity: the band's
+    route alone."""
+    points, weights = nodes_and_weights()
+    whole = {**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(SMALL), "TraceSolverReproducible": 0}}
+    states = table_state(whole)
+    coupling = adapter.coupling_from(whole, faces(), mesh_ready=True)
+    first = coupling.solve(states, points, weights)
+    stronger = coupling.solve(scaled(states, STRONGER), points, weights, first)
+    # Written after the session has solved elsewhere, as at MaNTA's output
+    # time: the answer is held again (write_restart()) and its own band
+    # written, not the last state's.
+    coupling.solve(scaled(states, 1.5), points, weights, stronger)
+    restart = adaptive_dir / "default-route.restart.meq.nc"
+    coupling.write_restart(stronger, str(restart))
+    hidden = adaptive_dir / "default-route-hidden.restart.meq.nc"
+    shutil.copy(restart, hidden)
+    hid = subprocess.run([sys.executable, "-c", HIDE_THE_BAND, str(hidden)], capture_output=True, text=True)
+
+    def reopened(path):
+        resumed = adapter.coupling_from({**whole, "MEQEquilibrium": {**whole["MEQEquilibrium"],
+                                                                    "RestartFile": str(path)}},
+                                        faces(), mesh_ready=True)
+        answer = resumed.solve(scaled(states, STRONGER), points, weights)
+        assert answer.snapshot.newton_iterations == 0
+        assert numpy.array_equal(answer.snapshot.state, stronger.snapshot.state)
+        ours, theirs = answer.geometry(points), stronger.geometry(points)
+        scale = numpy.maximum(numpy.max(numpy.abs(theirs), axis=1, keepdims=True), numpy.finfo(float).tiny)
+        rows = numpy.max(numpy.abs(ours - theirs) / scale, axis=1)
+        return ours, theirs, rows
+
+    ours, theirs, rows = reopened(restart)
+    print(f"\n  with the band: {int(numpy.sum(rows == 0.0))} of {rows.size} slots equal, "
+          f"worst {numpy.max(rows):.3e} of a slot's largest")
+    assert numpy.array_equal(ours, theirs), "the restart's geometry is not the session's: the band was re-solved"
+    if hid.returncode != 0:
+        print(f"  the control is not run: netCDF4 could not hide the band ({hid.stderr.strip()[-200:]})")
+        return
+    ours, theirs, rows = reopened(hidden)
+    print(f"  with it hidden: {int(numpy.sum(rows == 0.0))} of {rows.size} slots equal, "
+          f"worst {numpy.max(rows):.3e} of a slot's largest")
+    assert not numpy.array_equal(ours, theirs), \
+        "the re-solved band is the session's to the bit: this case no longer shows that the .nc carries it"
+
+
+def test_a_reset_run_repeats_its_adapts_to_the_bit(adapting):
+    """MaNTA's resetForRun() on an adaptive coupling: the next run opens on
+    the opening mesh and repeats the first, adapts included, to the bit
+    (TraceSolverReproducible)."""
+    coupling, states, points, weights, answers, restart, whole = adapting
+    before = [dict(one) for one in coupling.adapts[:2]]
+    coupling.reset()
+    assert coupling.adapts == []
+    repeated = run_sequence(coupling, states, points, weights)
+    for a, b in zip(answers, repeated):
+        assert a.snapshot.generation == b.snapshot.generation
+        assert a.snapshot.mesh == b.snapshot.mesh
+        assert numpy.array_equal(a.snapshot.state, b.snapshot.state)
+        assert numpy.array_equal(a.slots, b.slots)
+    assert coupling.adapts == before
+
+
+@pytest.mark.skipif(not _manta_with_models(),
+                    reason="no manta with EquilibriumModel imports here: MaNTA's build/release/python is not on "
+                           "the path")
+def test_manta_adapts_and_restarts_through_the_model():
+    """MaNTA's half (MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md): Adapt on
+    its EquilibriumModel, optional, and the model's WriteRestart called
+    beside each restart file, its path handed back as [MEQEquilibrium]
+    RestartFile. Red until MaNTA has them."""
+    import manta
+
+    assert "Adapt" in vars(manta.EquilibriumModel), (
+        "MaNTA's EquilibriumModel has no Adapt: MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md, item 5")
+    assert "WriteRestart" in vars(manta.EquilibriumModel), (
+        "MaNTA's EquilibriumModel has no WriteRestart to call beside its restart files: "
+        "MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md, item 4")

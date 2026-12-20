@@ -12,6 +12,12 @@
 //     the route (meq::DeviceCutRoute), and K3's overflow, printed, must be
 //     zero on every one; the order ladder's climbs, which the host builds
 //     (CutPlasmaEdge::orderLadder), are printed apart.
+//   * theEstimatorsCutTermsAreTheHostLoopsElementByElement: the residual
+//     estimator's label terms on the cut elements (ADAPTIVE-SESSION-PLAN.md
+//     AS-5), L2's share of eta_1 and L1, from the route's kernel and from the
+//     host loop on ONE solved state, element by element: the j = 0 box under
+//     the conductor split, two filament rings outside it, so that I_r psi_c
+//     shifts the level set and the rings' field enters L1's |B|.
 //   * theHookReproducesTheElementLoop: upstream's additive element-local term
 //     on a mixed cut/uncut list. The residual of the Newton operator through
 //     the batched route and the hook, with the cut terms from K4 and from the
@@ -40,6 +46,9 @@
 
 #include "ConvergenceHarness.hpp"
 #include "DivertedMachine.hpp"
+#include "meq/Coils.hpp"
+#include "meq/ConductorField.hpp"
+#include "meq/Estimator.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/Source.hpp"
@@ -436,4 +445,127 @@ BOOST_AUTO_TEST_CASE( theHookReproducesTheElementLoop )
 	BOOST_TEST( lines[ 0 ] == lines[ 1 ], "K4's blocks and the host's give different solves" );
 	BOOST_TEST( lines[ 0 ] == lines[ 2 ], "the batched route and the element loop give different solves" );
 	std::fflush( stdout );
+}
+
+// THE ESTIMATOR'S CUT TERMS FROM THE KERNEL ARE THE HOST LOOP'S, ELEMENT BY
+// ELEMENT, ON ONE STATE (ADAPTIVE-SESSION-PLAN.md AS-5).
+BOOST_AUTO_TEST_CASE( theEstimatorsCutTermsAreTheHostLoopsElementByElement )
+{
+	if ( !onDevice() )
+	{
+		std::printf( "\n  theEstimatorsCutTermsAreTheHostLoopsElementByElement: SKIPPED -- no Device; "
+		             "MEQ_TEST_DEVICE runs it\n" );
+		return;
+	}
+	if ( !meq::deviceKernelsBuilt() )
+	{
+		std::printf( "\n  theEstimatorsCutTermsAreTheHostLoopsElementByElement: SKIPPED -- this build has no device "
+		             "kernels, and the cut rule is refused under a Device without them\n" );
+		return;
+	}
+	/*
+	 * Two rings outside the box [ 0.5, 1.5 ] x [ -0.5, 0.5 ]: with the datum
+	 * on the PHYSICAL flux zero, the physical problem is the j = 0 case's
+	 * own, and the solved field is psi_p = psi - psi_c, psi_c about 0.1
+	 * across the box against psi_ax = 0.3.
+	 */
+	/*
+	 * THE j = 0 BOX IS A KNIFE EDGE (M-512), and the split moves its discrete
+	 * problem: the level set reads I_r psi_c. Under cuda the solve stalls at
+	 * 6e4 and 4e4 A and at a quarter of that (TODO, *The j = 0 box under the
+	 * split stalls*) and converges at a sixteenth. So the sweep starts there,
+	 * and the first scale that solves is the state; one must. The rings' B
+	 * against q_h's on the cut elements is measured below: a wrong conductor
+	 * term must move L1 by far more than the gap asserted.
+	 */
+	std::unique_ptr< meq::ConductorField > rings;
+	std::unique_ptr< JumpCase > solved;
+	for ( double scale = 1.0/16.0; scale >= 1.0/256.0 && !solved; scale /= 4.0 )
+	{
+		auto field = std::make_unique< meq::ConductorField >();
+		field->add( meq::CurrentFilament( 1.1, 0.9, 6.0e4*scale ) );
+		field->add( meq::CurrentFilament( 0.8, -0.85, -4.0e4*scale ) );
+		auto c = std::make_unique< JumpCase >();
+		c->solver->setConductorField( *field );
+		std::string const failure = solveOf( *c->solver );
+		std::printf( "  the rings at %.4g of full current: %s; residuals%s\n", scale,
+		             failure.empty() ? "converged" : "did not solve", historyOf( *c->solver ).c_str() );
+		if ( failure.empty() )
+		{
+			rings = std::move( field );
+			solved = std::move( c );
+		}
+	}
+	BOOST_TEST_REQUIRE( solved != nullptr, "the j = 0 case under the split solves at no ring current swept" );
+	JumpCase &c = *solved;
+	c.solver->postProcess();
+
+	meq::ResidualEstimator estimator( *c.solver, *c.source );
+	using Term = meq::ResidualEstimator::Term;
+	mfem::Vector const deviceLabel( estimator.labelIndicator() );
+	mfem::Vector const deviceDivergence( estimator.localSquares( Term::Divergence ) );
+	int const served = estimator.deviceCutElements();
+	int const deviceHost = estimator.hostCutElements();
+	estimator.setDeviceCutTerms( false );
+	mfem::Vector const hostLabel( estimator.labelIndicator() );
+	mfem::Vector const hostDivergence( estimator.localSquares( Term::Divergence ) );
+	int const hostCut = estimator.hostCutElements();
+	BOOST_TEST_REQUIRE( estimator.deviceCutElements() == 0 );
+
+	// The rings' share of |B| on the cut elements, at their centroids.
+	double ringShare = 0.0;
+	{
+		mfem::GridFunction const &flux = c.solver->flux();
+		flux.HostRead();
+		mfem::IntegrationPoint centroid;
+		centroid.Set2( 1.0/3.0, 1.0/3.0 );
+		for ( int e = 0; e < c.mesh.GetNE(); ++e )
+		{
+			if ( !( hostLabel( e ) > 0.0 ) )
+				continue;
+			mfem::Vector at;
+			mfem::IsoparametricTransformation transformation;
+			c.mesh.GetElementTransformation( e, &transformation );
+			transformation.Transform( centroid, at );
+			mfem::Vector q;
+			flux.GetVectorValue( e, centroid, q );
+			double ringR = 0.0;
+			double ringZ = 0.0;
+			rings->poloidalField( at( 0 ), at( 1 ), ringR, ringZ );
+			ringShare = std::max( ringShare, std::hypot( ringR, ringZ )/std::hypot( q( 0 ), q( 1 ) ) );
+		}
+	}
+
+	double worstLabel = 0.0;
+	double worstDivergence = 0.0;
+	double largestLabel = 0.0;
+	for ( int e = 0; e < c.mesh.GetNE(); ++e )
+	{
+		largestLabel = std::max( largestLabel, hostLabel( e ) );
+		if ( hostLabel( e ) > 0.0 )
+			worstLabel = std::max( worstLabel, std::abs( deviceLabel( e ) - hostLabel( e ) )/hostLabel( e ) );
+		else
+			BOOST_CHECK_EQUAL( deviceLabel( e ), 0.0 );
+		if ( hostDivergence( e ) > 0.0 )
+			worstDivergence = std::max( worstDivergence,
+			                            std::abs( deviceDivergence( e ) - hostDivergence( e ) )/hostDivergence( e ) );
+	}
+	std::printf( "\n  THE ESTIMATOR'S CUT TERMS, KERNEL AGAINST HOST LOOP, ONE STATE: the j = 0 box under the "
+	             "split, %d elements\n"
+	             "    cut elements: %d served by the device and %d by the host loop beside them; %d by the host "
+	             "loop alone\n"
+	             "    largest L1 %.4e; worst relative gap, L1 %.3e, eta_1^2 %.3e; the rings' |B| up to %.3e of "
+	             "q_h's\n",
+	             c.mesh.GetNE(), served, deviceHost, hostCut, largestLabel, worstLabel, worstDivergence, ringShare );
+	// Every cut element is read, by the device or beside it, and the device
+	// reads most of them.
+	BOOST_CHECK_EQUAL( served + deviceHost, hostCut );
+	BOOST_CHECK_GT( served, 0 );
+	BOOST_CHECK_GT( largestLabel, 0.0 );
+	// The monomial change of basis against MFEM's CalcShape: ten digits,
+	// where the cycle table prints five.
+	BOOST_CHECK_LE( worstLabel, 1e-10 );
+	BOOST_CHECK_LE( worstDivergence, 1e-10 );
+	// And the conductors' term is large enough to be seen by that bound.
+	BOOST_CHECK_GE( ringShare, 1e-6 );
 }

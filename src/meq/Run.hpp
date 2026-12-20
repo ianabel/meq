@@ -17,6 +17,7 @@
  * have.
  */
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -87,12 +88,22 @@ namespace meq
 
 		/// A .nc a previous run of this configuration wrote, to start from in
 		/// place of the configuration's [initialguess]: on the same mesh that
-		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels
-		/// and exterior coefficients, which is how a front end re-solves warm
-		/// (PYTHON-PLAN.md, PY-3). A configuration with [adaptivity] is
-		/// refused beside it: its mesh would be rebuilt from the file and
-		/// re-adapted, not the one the state was solved on.
+		/// is the exact restart, the whole iterate ( q, psi, psihat ), labels,
+		/// gauge knots, content unknowns and exterior coefficients, which is
+		/// how a front end re-solves warm (PYTHON-PLAN.md, PY-3). Under
+		/// [adaptivity] the run resumes on the file's mesh, cut from the
+		/// refined background the file carries, and solves once there; a file
+		/// without one (the fitted path) is refused beside it.
 		std::string restartFrom;
+
+		/// The inputs a session OPENS at, beside restartFrom only: a
+		/// content-driven session's contents, angular momentum and species
+		/// tables, taken as resolve() takes them, so that the first solve is
+		/// at a transport code's state and, from the .nc it wrote there, the
+		/// exact restart -- no Newton step at a matching fingerprint
+		/// (ADAPTIVE-SESSION-PLAN.md section 2.4). A cold content-driven
+		/// first solve is the transport code's continuation's, and refused.
+		SessionInput opening;
 
 		/// R_0( Psi ), the midplane crossing an `RMidplane` table is mapped
 		/// through, HELD for the whole solve: a front end hands in the last
@@ -325,19 +336,95 @@ namespace meq
 			 * at the limiter, are border unknowns of the one bordered Newton,
 			 * started at the warm snapshot's; the coils are held.
 			 *
+			 * A RESOLVE NEVER REMESHES: under [adaptivity] it solves once, on
+			 * the mesh the run holds, and only adapt() moves the mesh.
+			 *
 			 * REFUSED, as ConfigurationError with the run untouched, where a
-			 * re-solve cannot restart on the state it holds: [adaptivity],
-			 * whose mesh is the loop's; an R_midplane table, mapped through a
+			 * re-solve cannot restart on the state it holds: an R_midplane table, mapped through a
 			 * crossing held for one solve and iterated across solves (PY-2b);
 			 * [inverse], whose coil set is shared state; and an mfem::Device,
 			 * since a session is MaNTA's and MaNTA is double and host (the
 			 * plan's D5).
 			 *
 			 * @throws std::logic_error before a successful solve.
-			 * @throws std::invalid_argument for a snapshot of another run.
+			 * @throws std::invalid_argument for a snapshot of another run, or
+			 *         of another mesh generation of this one (adapt()).
 			 */
 			int resolve( SessionInput const &input,
 			             std::shared_ptr<EquilibriumSnapshot const> const &warm = nullptr );
+
+			/**
+			 * MEQ ADAPTS ITS MESH, AT A SAFE POINT A TRANSPORT CODE CHOOSES
+			 * (ADAPTIVE-SESSION-PLAN.md section 2): a state it has accepted,
+			 * where no answer evaluated before the call is still in use. The
+			 * estimate E of the state the run holds is read first. At or below
+			 * the target the run is returned UNCHANGED: one estimate, no solve,
+			 * the mesh, the answer and every bit as they were. Above it, the
+			 * run's [adaptivity] loop runs again FROM THE OPENING MESH, its
+			 * first cycle warm from the held answer, to the target: the answer
+			 * at the SAME INPUTS on the new mesh, in the next mesh generation.
+			 * The mesh is so a function of the accepted state, and refinement a
+			 * label line leaves behind as it moves does not accumulate.
+			 *
+			 * E AND THE TARGET ARE THE LOOP'S OWN. With [accuracy] Target and
+			 * no [adaptivity] TargetError, E is the served slots' estimate in
+			 * Target's units, max( the interior term, the label term )
+			 * (docs/adaptivity.rst, Adapting to [accuracy] Target): the run
+			 * is unchanged while E is at or below Target, and an adapt runs
+			 * the loop to SessionMargin x Target, so a state that drifts
+			 * slowly does not adapt at every safe point (section 2.1's
+			 * hysteresis). With TargetError, E is eta and both are TargetError.
+			 *
+			 * TRANSACTIONAL, mesh included: an adapt whose solve fails, or whose
+			 * E does not reach the target within MaxIterations, leaves the run
+			 * byte for byte as it was, on the old mesh, and says why (Failed).
+			 * One that succeeds drops the spare solver, the old mesh's.
+			 *
+			 * A SNAPSHOT IS OF ONE GENERATION: its state is numbered by that
+			 * generation's mesh, so resolve() and a hold refuse one of another
+			 * generation by name. The lines a transport code reads keep their
+			 * meaning: meq::MirrorDecisions is the run's, frozen across
+			 * generations.
+			 *
+			 * REFUSED (Refused, the run untouched) where the configuration has
+			 * no [adaptivity], on the fitted path, whose mesh refines in place
+			 * and has no opening mesh held, and wherever resolve() is refused
+			 * but for [adaptivity] itself: an R_midplane table, [inverse] and
+			 * an mfem::Device (the session is MaNTA's, double and host, D5).
+			 *
+			 * @throws std::logic_error before a successful solve.
+			 */
+			struct AdaptReport
+			{
+				enum class Outcome
+				{
+					Unchanged,  ///< E at or below the target: nothing moved
+					Adapted,    ///< a new mesh, the next generation, the same inputs
+					Failed,     ///< the attempt failed and was undone: the run is as it was
+					Refused     ///< this run cannot adapt; nothing was attempted
+				};
+				Outcome outcome = Outcome::Unchanged;
+				std::string reason;
+				/// E of the held state, against the target, and of the answer
+				/// the run holds after, against the aim: Target and
+				/// SessionMargin x Target, or TargetError for both.
+				double estimateBefore = -1.0;
+				double estimateAfter = -1.0;
+				double target = 0.0;
+				double aim = 0.0;
+				/// The loop's cycles, the opening mesh's solve the first: zero
+				/// when nothing was solved.
+				int cycles = 0;
+				int elementsBefore = 0;
+				int elementsAfter = 0;
+				/// The generation the run holds after the call.
+				std::uint64_t generation = 0;
+			};
+			AdaptReport adapt();
+
+			/// THE MESH GENERATION the run holds: zero for the first solve's
+			/// mesh, one more for each adapt that changed it.
+			std::uint64_t generation() const;
 
 			/**
 			 * DROP THE SPARE SOLVER: the last state's solver, which the next
@@ -388,9 +475,6 @@ namespace meq
 				/// The rays' R bracket. Zeros are derived: up to the outer
 				/// label's midplane crossing, down to a thousandth of it.
 				BandWarmStartOptions warmStart;
-				/// The ends as the natural cubic spline through the polygon's
-				/// vertices, not the polygon: a study of the corners' cost.
-				bool smoothEnds = false;
 				/// A start at the options' nodes, psi-major, in place of the
 				/// rays': a session's previous X. Empty: the rays'.
 				std::vector<double> startRadius, startZ;

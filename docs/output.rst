@@ -451,6 +451,21 @@ of the same answer:
      - the solved trace :math:`\hat\psi` on the mesh faces. With the two above
        it is the solver's whole iterate, which is what a restart on the same
        mesh starts from
+   * - ``midplane_gauge_crossings(midplane_gauge_knot)``
+     - under the bordered midplane gauge, the crossings :math:`R_0` at its
+       knots as the solve left them: border unknowns of its Newton, which an
+       exact restart takes with the iterate
+   * - ``content_unknowns(content_unknown)``
+     - a content-driven session's unknowns, each ion's midplane density
+       :math:`N_s` and :math:`\omega` at the content knots, values and
+       slopes: border unknowns of its Newton, which an exact restart takes
+       with the iterate
+   * - ``inverse_band_*``
+     - beside a box support, the band the state's open field lines were read
+       off, where the run read them: its nodes' :math:`R` and :math:`z`, its
+       axes, its Newton history and labels, and the lines and counts the
+       session decided. An exact restart serves this band again rather than
+       solving one, so its lines are the file's to the bit
    * - ``psistar_coefficients(psistar_dof)``, ``psistar_collection``
      - the post-processed :math:`\psi^\star` and its space, which is what the
        grid above samples and what the VTK draws
@@ -459,6 +474,13 @@ of the same answer:
        write it to a file and MFEM or GLVis reads it as a ``.mesh``. It is
        byte for byte the ``<stem>.mesh`` the run writes under ``--gf``, and
        the element index of every ``element_*`` variable below is its
+   * - ``background_mesh``, ``opening_mesh_digest``
+     - on the curved adaptive path only: the background mesh ``mesh`` is cut
+       from, in MFEM's format, as the adaptive loop or a session's adapt
+       refined it, and a digest of the unrefined ``[mesh]`` background it
+       refines. A restart whose own ``[mesh]`` has that digest cuts its domain
+       from this background and so resumes on ``mesh`` itself
+       (:ref:`adaptivity-session`)
    * - ``shape_major_radius``, ``shape_centre_height``, ``shape_minor_radius``,
        ``shape_elongation``, ``shape_cosines``, ``shape_sines``
      - the ``[boundary.shape]`` curve, as MXH coefficients, when the run had
@@ -557,6 +579,15 @@ to find where each element starts. Beside them, one value per element:
      - 1 where ``[source] ExcludeAttributes`` names the element's attribute
    * - ``element_attribute(element)``
      - the element's attribute in the ``.mesh``
+   * - ``element_label_estimate(element)``
+     - an adaptive run's label term on its last cycle (:ref:`adaptivity-label-term`):
+       nonzero only in the elements a label cuts where :math:`F` jumps.
+       Beside it, the global attributes ``adaptive_label_estimate``, its
+       largest, ``adaptive_interior_estimate``, the interior's share of the
+       estimate a loop stopping on ``Target`` reads, ``adaptive_stop``, ``target`` where the loop stopped on
+       ``[accuracy] Target`` and ``target_error`` where on ``TargetError``
+       (:ref:`adaptivity-to-target`), ``adaptive_session_margin`` and
+       ``adaptive_label_rate``
 
 **The material table**, on the dimension ``material``. Row 0 is vacuum, row 1
 plasma, and the coils follow in ``[[coils]]`` order. A column that does not
@@ -983,9 +1014,9 @@ A mirror's open field lines
 A box mirror (``[source] SupportShape = "box"``) has no closed surface and no
 magnetic axis: every level of :math:`\psi` between the inner label and
 :math:`\psi_{\mathrm{bnd}}` is a field line running from one end of the box to
-the other: the plane :math:`z = \mp\text{AxialEdge}`, or, with ``[mesh.generate]
-AlignPlasma``, the polygon each end is fitted to the field as, the boundary the
-mesh and the solve have. There ``FluxSurfaces`` writes those
+the other: the planes :math:`z = \mp\text{AxialEdge}`, which with
+``[mesh.generate] AlignPlasma`` are element faces, the boundary the mesh and
+the solve have. There ``FluxSurfaces`` writes those
 lines on the whole plasma, :math:`\psi_N \in [0, 1]`, :math:`\psi_N = 0` at the
 inner label and 1 at the outer, into the group ``mirror`` of
 ``<stem>_surfaces.nc``; the root group carries the run's provenance.

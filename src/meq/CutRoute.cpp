@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 /*
  * THE HOST HALF OF THE CUT RULE'S DEVICE ROUTE: phase B's tables, the order
@@ -787,6 +788,101 @@ namespace meq
 			hostTerms.Read();
 			if ( !cutAddSlotsKernel( hostTerms, hostSlots, width, termWidth, out, block ? nullptr : totalsOut ) )
 				return false;
+		}
+		return true;
+	}
+
+	bool DeviceCutRoute::estimate( CutSourcePhysics const &physics, mfem::GridFunction const &psi,
+	                               mfem::GridFunction const &flux, ConductorFieldView const *conductors,
+	                               std::vector< int > &elementsOut, std::vector< double > &divergenceOut,
+	                               std::vector< double > &worstOut )
+	{
+		elementsOut.clear();
+		divergenceOut.clear();
+		worstOut.clear();
+		if ( !ready || hostTermsOnly )
+			return false;
+		mfem::FiniteElementSpace const &psiSpace = *psi.FESpace();
+		mfem::FiniteElementSpace const &fluxSpace = *flux.FESpace();
+		if ( psiSpace.GetNE() != elementCount || fluxSpace.GetNE() != elementCount || psiSpace.GetVDim() != 1
+		     || fluxSpace.GetVDim() != 2 )
+			return false;
+		if ( !estimatePsiBasis.build( psiSpace ) || !estimateFluxBasis.build( fluxSpace ) )
+			return false;
+		if ( built <= 0 )
+			return true;
+
+		/*
+		 * EACH ELEMENT'S DOFS, as GetElementVDofs() lists them: the flux's
+		 * two components one after the other. L2 dofs carry no sign. Once per
+		 * call: the estimate is once per cycle, and these are O( N ).
+		 */
+		int const psiDofs = estimatePsiBasis.view().dofs;
+		int const fluxDofs = estimateFluxBasis.view().dofs;
+		estimatePsiDofs.SetSize( elementCount*psiDofs );
+		estimateFluxDofs.SetSize( elementCount*2*fluxDofs );
+		{
+			int *const psiOut = estimatePsiDofs.HostWrite();
+			int *const fluxOut = estimateFluxDofs.HostWrite();
+			mfem::Array< int > vdofs;
+			for ( int e = 0; e < elementCount; ++e )
+			{
+				psiSpace.GetElementVDofs( e, vdofs );
+				if ( vdofs.Size() != psiDofs )
+					return false;
+				for ( int j = 0; j < psiDofs; ++j )
+					psiOut[ e*psiDofs + j ] = vdofs[ j ];
+				fluxSpace.GetElementVDofs( e, vdofs );
+				if ( vdofs.Size() != 2*fluxDofs )
+					return false;
+				for ( int j = 0; j < 2*fluxDofs; ++j )
+					fluxOut[ e*2*fluxDofs + j ] = vdofs[ j ];
+			}
+		}
+
+		CutEstimatorInputs inputs{};
+		inputs.physics = physics;
+		inputs.potentialBasis = basis.view();
+		inputs.psiBasis = estimatePsiBasis.view();
+		inputs.fluxBasis = estimateFluxBasis.view();
+		inputs.maps = maps.Read();
+		inputs.psiDofs = estimatePsiDofs.Read();
+		inputs.psi = psi.Read();
+		inputs.fluxDofs = estimateFluxDofs.Read();
+		inputs.flux = flux.Read();
+		inputs.interpolant = hasInterpolant ? interpolantData.Read() : nullptr;
+		inputs.labels = labels.Read();
+		inputs.hasConductors = conductors != nullptr ? 1 : 0;
+		if ( conductors != nullptr )
+			inputs.conductors = *conductors;
+
+		estimateDivergence.SetSize( built );
+		estimateDivergence.UseDevice( true );
+		estimateWorst.SetSize( built );
+		estimateWorst.UseDevice( true );
+		estimateServed.SetSize( built );
+		if ( !cutEstimatorKernel( inputs, list, records, pointOffsets, built, pointX, pointY, pointW,
+		                          estimateDivergence, estimateWorst, estimateServed ) )
+			return false;
+
+		countedHostRead( list, __LINE__ );
+		int const *const listHost = list.HostRead();
+		int const *const servedHost = estimateServed.HostRead();
+		mfem::real_t const *const divergenceHost = estimateDivergence.HostRead();
+		mfem::real_t const *const worstHost = estimateWorst.HostRead();
+		for ( int k = 0; k < built; ++k )
+		{
+			if ( servedHost[ k ] < 0 )
+				throw std::invalid_argument(
+					"meq::DeviceCutRoute::estimate: a surface point of element " + std::to_string( listHost[ k ] )
+					+ "'s cut rule lies ON a conductor filament, where the field is genuinely infinite (the host's "
+					  "meq::filamentGradPsi() refuses the same point)" );
+			if ( servedHost[ k ] != 0 )
+			{
+				elementsOut.push_back( listHost[ k ] );
+				divergenceOut.push_back( static_cast< double >( divergenceHost[ k ] ) );
+				worstOut.push_back( static_cast< double >( worstHost[ k ] ) );
+			}
 		}
 		return true;
 	}

@@ -56,6 +56,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mfem.hpp"
@@ -65,6 +66,7 @@
 #include "analytic/TwoLabelEdge.hpp"
 #include "meq/ConductorField.hpp"
 #include "meq/CutRule.hpp"
+#include "meq/Estimator.hpp"
 #include "meq/GradShafranov.hpp"
 #include "meq/Profiles.hpp"
 #include "meq/RotatingSource.hpp"
@@ -3120,5 +3122,148 @@ BOOST_AUTO_TEST_CASE( theRotatingSourceAdmitsTheCutRuleInEitherGauge )
 	}
 }
 
+namespace
+{
+	/// The label term's effectivity band, true over estimated, over k = 1, 2, 3
+	/// and n = 16 to 64 at j = 0, with the default constant: MEASURED at
+	/// 0.116/0.16 to 0.149/0.16, 0.73 to 0.93 (M-681). Asserted below 1, so
+	/// the term bounds the true error, and above 0.68, 0.05 under the least.
+	std::pair< double, double > const labelEffectivityBand{ 0.68, 1.0 };
 
+	/// One solve's label term against the true error it estimates.
+	struct LabelReading
+	{
+		bool converged = false;
+		std::string failure;
+		double estimate = 0.0;      ///< the largest e_K, ResidualEstimator::labelEstimate()
+		double error = 0.0;         ///< the largest |q_h - q|/|q| on the exact labels
+		int cutElements = 0;        ///< elements carrying a nonzero e_K
+		double largestOff = 0.0;    ///< the largest e_K on an element the cut rule does not certify cut
+	};
 
+	/**
+	 * THE BOX SOLVED COLD ON THE CUT RULE, THEN READ TWICE: the label term
+	 * over the mesh, and q_h against the exact flux at 720 points on each
+	 * exact label circle, relative to |q| there -- B's own scale, since the
+	 * fixture has no conductors and B = |q|. That is the served slot's error
+	 * at a label (B_midplane on its own value) on a closed form.
+	 */
+	LabelReading readLabelTerm( mfem::Mesh &mesh, int k, int j, double sigma )
+	{
+		TwoLabelEdge const eq = fixtureOf( j );
+		BoxEdgeSource source( eq, sigma, throat );
+		mfem::FunctionCoefficient exact( [ &eq, sigma ]( mfem::Vector const &x )
+		{
+			return sigma*eq.psi( x( 0 ), x( 1 ) );
+		} );
+		mfem::FunctionCoefficient vacuum( [ &eq, sigma ]( mfem::Vector const &x )
+		{
+			return sigma*eq.levelSet( x( 0 ), x( 1 ) );
+		} );
+		meq::GradShafranovSolver solver( mesh, k );
+		solver.setSource( source, sigma*eq.levelSet( electrodeR( eq ), electrodeZ( eq ) ) );
+		solver.setAxisFluxPoint( electrodeR( eq ), electrodeZ( eq ) );
+		solver.setBoundaryFluxPoint( limiterR( eq ), limiterZ( eq ) );
+		solver.setBoundaryFluxInitial( sigma*eq.levelSet( limiterR( eq ), limiterZ( eq ) ) );
+		solver.setBoundaryData( exact );
+		solver.setInitialGuess( vacuum );
+		meq::CutPlasmaEdge on;
+		on.enabled = true;
+		solver.setCutPlasmaEdge( on );
+		solver.setNewtonControl( 1.0e-12, 1.0e-14, 60 );
+		LabelReading out;
+		try
+		{
+			solver.solve();
+			out.converged = true;
+		}
+		catch ( std::exception const &failed )
+		{
+			out.failure = failed.what();
+			return out;
+		}
+		solver.postProcess();
+		meq::ResidualEstimator estimator( solver, source );
+		mfem::Vector const &label = estimator.labelIndicator();
+		out.estimate = estimator.labelEstimate();
+		for ( int e = 0; e < label.Size(); ++e )
+			if ( label( e ) > 0.0 )
+				++out.cutElements;
+
+		int const samples = 720;
+		mfem::DenseMatrix points( 2, 2*samples );
+		for ( int side = 0; side < 2; ++side )
+			for ( int i = 0; i < samples; ++i )
+			{
+				double const radius = side == 0 ? eq.outer() : eq.inner();
+				double const angle = 2.0*M_PI*( i + 0.5 )/samples;
+				points( 0, side*samples + i ) = eq.centre( 0 ) + radius*std::cos( angle );
+				points( 1, side*samples + i ) = eq.centre( 1 ) + radius*std::sin( angle );
+			}
+		mfem::Array< int > elements;
+		mfem::Array< mfem::IntegrationPoint > at;
+		mesh.FindPoints( points, elements, at, false );
+		mfem::Vector qh;
+		for ( int p = 0; p < points.Width(); ++p )
+		{
+			if ( elements[ p ] < 0 )
+				continue;
+			double qR = 0.0, qZ = 0.0;
+			eq.flux( points( 0, p ), points( 1, p ), qR, qZ );
+			solver.flux().GetVectorValue( elements[ p ], at[ p ], qh );
+			// The fixture's flux is psi's, and the solved field sigma psi's.
+			double const dR = qh( 0 ) - sigma*qR, dZ = qh( 1 ) - sigma*qZ;
+			out.error = std::max( out.error, std::hypot( dR, dZ )/std::hypot( qR, qZ ) );
+		}
+		return out;
+	}
+}
+
+/// THE LABEL TERM, L1, ON A CLOSED FORM (ADAPTIVE-SESSION-PLAN.md AS-1):
+/// on the bordered box at j = 0, k = 1, 2, 3, n = 16 to 64, the largest
+/// e_K = h_K |[F]|/( R |B| ) against the largest true error of q_h, relative
+/// to |q|, on the exact label circles. The true error falls as h, whatever
+/// k (MEASUREMENTS.md M-636's mechanism), and the effectivity, true over
+/// estimated, stays in one band at every k and n: the band below. And at
+/// j = 1, where F is continuous across both labels, the term is zero on
+/// every element.
+BOOST_AUTO_TEST_CASE( theLabelJumpIndicatorReadsAClosedForm )
+{
+	double const sigma = -1.0;
+	double lowest = std::numeric_limits< double >::infinity(), highest = 0.0;
+	for ( int k : { 1, 2, 3 } )
+	{
+		std::vector< double > errors;
+		for ( int n : { 16, 32, 64 } )
+		{
+			mfem::Mesh mesh = meq::tests::makeMesh( box, n );
+			LabelReading const r = readLabelTerm( mesh, k, 0, sigma );
+			BOOST_TEST_REQUIRE( r.converged, "k = " << k << ", n = " << n << ": the box did not solve: " << r.failure );
+			double const effectivity = r.error/r.estimate;
+			std::printf( "  j = 0, k = %d, n = %3d: %4d cut elements, estimate %.3e, true %.3e, effectivity %.3f\n",
+			             k, n, r.cutElements, r.estimate, r.error, effectivity );
+			std::fflush( stdout );
+			BOOST_TEST( r.cutElements > 0 );
+			errors.push_back( r.error );
+			lowest = std::min( lowest, effectivity );
+			highest = std::max( highest, effectivity );
+		}
+		double const rate = std::log2( errors.front()/errors.back() )/2.0;
+		std::printf( "  k = %d: the true error's rate %.2f\n", k, rate );
+		BOOST_TEST( rate > 0.7, "k = " << k << ": the label's error falls at " << rate << ", not as h" );
+		BOOST_TEST( rate < 1.5, "k = " << k << ": the label's error falls at " << rate
+		            << ", faster than h: the term's premise (an O( h ) kink no k follows) does not hold here" );
+	}
+	std::printf( "  effectivity over every k and n: %.3f to %.3f\n", lowest, highest );
+	BOOST_TEST( lowest > labelEffectivityBand.first );
+	BOOST_TEST( highest < labelEffectivityBand.second );
+
+	for ( int k : { 1, 2, 3 } )
+	{
+		mfem::Mesh mesh = meq::tests::makeMesh( box, 32 );
+		LabelReading const r = readLabelTerm( mesh, k, 1, sigma );
+		BOOST_TEST_REQUIRE( r.converged, "j = 1, k = " << k << ": the box did not solve: " << r.failure );
+		BOOST_TEST( r.estimate == 0.0, "j = 1, k = " << k << ": F is continuous at both labels and the label "
+		            "term reads " << r.estimate << " on " << r.cutElements << " elements" );
+	}
+}

@@ -866,6 +866,167 @@ namespace meq
 		return true;
 	}
 
+	bool cutEstimatorKernel( CutEstimatorInputs const &inputs, mfem::Array< int > const &list,
+	                         mfem::Array< CutElementRecord > const &records, mfem::Array< int > const &pointOffsets,
+	                         int built, mfem::Vector const *x, mfem::Vector const *y, mfem::Vector const *w,
+	                         mfem::Vector &divergence, mfem::Vector &worst, mfem::Array< int > &served )
+	{
+		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) || built <= 0 )
+			return false;
+		CutEstimatorInputs const in = inputs;
+		auto const *element = list.Read();
+		auto const *record = records.Read();
+		auto const *offsets = pointOffsets.Read();
+		int const inside = static_cast< int >( CutRuleSide::Inside );
+		int const outside = static_cast< int >( CutRuleSide::Outside );
+		int const surface = static_cast< int >( CutRuleSide::Surface );
+		mfem::real_t const *const xi0 = x[ inside ].Read(), *const xi1 = x[ outside ].Read(),
+		                   *const xi2 = x[ surface ].Read();
+		mfem::real_t const *const eta0 = y[ inside ].Read(), *const eta1 = y[ outside ].Read(),
+		                   *const eta2 = y[ surface ].Read();
+		mfem::real_t const *const w0 = w[ inside ].Read(), *const w1 = w[ outside ].Read();
+		auto *divergenceOut = divergence.Write();
+		auto *worstOut = worst.Write();
+		auto *servedOut = served.Write();
+		/*
+		 * ONE THREAD PER ELEMENT, its points in the host's order -- the inside
+		 * rule, then the outside rule, then the surface rule, each in build()'s
+		 * order -- and its sum a plain running sum, as
+		 * ResidualEstimator::compute()'s is. The expressions are the host's,
+		 * term for term; the bases are the monomial change of basis, so a
+		 * point's value agrees with MFEM's CalcShape() to round-off, not to
+		 * the bit.
+		 */
+		mfem::forall( built, [ = ] MFEM_HOST_DEVICE ( int k )
+		{
+			divergenceOut[ k ] = 0;
+			worstOut[ k ] = 0;
+			servedOut[ k ] = 0;
+			if ( record[ k ].overflow != 0 )
+				return;
+			int const e = element[ k ];
+			AffineTriangle const map = in.maps[ e ];
+			mfem::real_t const weightScale = map.determinant < 0 ? -map.determinant : map.determinant;
+			int const np = in.psiBasis.dofs;
+			int const nf = in.fluxBasis.dofs;
+			int const nd = in.potentialBasis.dofs;
+			CutSourcePhysics const &f = in.physics;
+
+			mfem::real_t phi[ triangleBasisMaxDofs ];
+			mfem::real_t dxi[ triangleBasisMaxDofs ];
+			mfem::real_t deta[ triangleBasisMaxDofs ];
+			double sum = 0.0;
+			for ( int side = 0; side < 2; ++side )
+			{
+				int const s = side == 0 ? inside : outside;
+				mfem::real_t const *const xs = side == 0 ? xi0 : xi1;
+				mfem::real_t const *const ys = side == 0 ? eta0 : eta1;
+				mfem::real_t const *const ws = side == 0 ? w0 : w1;
+				for ( int q = offsets[ s*( built + 1 ) + k ]; q < offsets[ s*( built + 1 ) + k + 1 ]; ++q )
+				{
+					mfem::real_t radius = 0;
+					mfem::real_t z = 0;
+					affineTransform( map, xs[ q ], ys[ q ], radius, z );
+					// The potential in use, plus I_r psi_c in psi_h's basis.
+					cutShapes( in.psiBasis, xs[ q ], ys[ q ], phi );
+					double psi = 0.0;
+					for ( int j = 0; j < np; ++j )
+						psi += in.psi[ in.psiDofs[ e*np + j ] ]*phi[ j ];
+					if ( in.interpolant )
+					{
+						cutShapes( in.potentialBasis, xs[ q ], ys[ q ], phi );
+						double shift = 0.0;
+						for ( int j = 0; j < nd; ++j )
+							shift += phi[ j ]*in.interpolant[ e*nd + j ];
+						psi = psi + shift;
+					}
+					SourceReal const coil = coilF( f.coils, f.coilCount, f.permeability, radius, z );
+					double const source = s == inside ? sourceFInside( f.source, f.knots, radius, z, psi ) + coil
+					                                  : coil;
+					// div q_h: each component's physical derivative.
+					cutShapeGradients( in.fluxBasis, xs[ q ], ys[ q ], phi, dxi, deta );
+					double dqRdR = 0.0;
+					double dqZdZ = 0.0;
+					for ( int j = 0; j < nf; ++j )
+					{
+						double const qR = in.flux[ in.fluxDofs[ e*2*nf + j ] ];
+						double const qZ = in.flux[ in.fluxDofs[ e*2*nf + nf + j ] ];
+						dqRdR += qR*( dxi[ j ]*map.inverseJacobian[ 0 ] + deta[ j ]*map.inverseJacobian[ 2 ] );
+						dqZdZ += qZ*( dxi[ j ]*map.inverseJacobian[ 1 ] + deta[ j ]*map.inverseJacobian[ 3 ] );
+					}
+					double const residual = source/radius + ( dqRdR + dqZdZ );
+					sum += ws[ q ]*weightScale*residual*residual;
+				}
+			}
+
+			double largest = 0.0;
+			bool onFilament = false;
+			for ( int q = offsets[ surface*( built + 1 ) + k ]; q < offsets[ surface*( built + 1 ) + k + 1 ]; ++q )
+			{
+				mfem::real_t radius = 0;
+				mfem::real_t z = 0;
+				affineTransform( map, xi2[ q ], eta2[ q ], radius, z );
+				double const jump = sourceEdgeJump( f.source, f.knots, radius, z, in.labels[ e ] );
+				cutShapes( in.fluxBasis, xi2[ q ], eta2[ q ], phi );
+				double qR = 0.0;
+				double qZ = 0.0;
+				for ( int j = 0; j < nf; ++j )
+				{
+					qR += in.flux[ in.fluxDofs[ e*2*nf + j ] ]*phi[ j ];
+					qZ += in.flux[ in.fluxDofs[ e*2*nf + nf + j ] ]*phi[ j ];
+				}
+				double fieldR = -qZ;
+				double fieldZ = qR;
+				if ( !( radius > 0 ) )
+					continue;
+				if ( in.hasConductors )
+				{
+					double conductorR = 0.0;
+					double conductorZ = 0.0;
+					if ( !deviceConductorPoloidalField( in.conductors, radius, z, conductorR, conductorZ ) )
+						onFilament = true;
+					fieldR += conductorR;
+					fieldZ += conductorZ;
+				}
+				double const field = hypot( fieldR, fieldZ );
+				// std::max( largest, ratio ): the first unless the second is greater.
+				if ( field > 0.0 )
+				{
+					double const ratio = fabs( jump )/( radius*field );
+					if ( largest < ratio )
+						largest = ratio;
+				}
+			}
+			divergenceOut[ k ] = static_cast< mfem::real_t >( sum );
+			worstOut[ k ] = static_cast< mfem::real_t >( largest );
+			// -1: a surface point on a filament, where the host's field throws.
+			servedOut[ k ] = onFilament ? -1 : 1;
+		} );
+		return true;
+	}
+
+	bool conductorFieldKernel( ConductorFieldView const &view, mfem::Vector const &radius, mfem::Vector const &z,
+	                           mfem::Vector &bR, mfem::Vector &bZ )
+	{
+		if ( !mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			return false;
+		ConductorFieldView const v = view;
+		int const count = radius.Size();
+		auto const *r = radius.Read();
+		auto const *h = z.Read();
+		auto *outR = bR.Write();
+		auto *outZ = bZ.Write();
+		mfem::forall( count, [ = ] MFEM_HOST_DEVICE ( int i )
+		{
+			double fieldR = 0.0;
+			double fieldZ = 0.0;
+			deviceConductorPoloidalField( v, r[ i ], h[ i ], fieldR, fieldZ );
+			outR[ i ] = static_cast< mfem::real_t >( fieldR );
+			outZ[ i ] = static_cast< mfem::real_t >( fieldZ );
+		} );
+		return true;
+	}
+
 #else
 
 	bool cutClassifyKernel( CutTables< mfem::real_t > const &, mfem::Vector const &, mfem::Array< int > const &,
@@ -957,6 +1118,20 @@ namespace meq
 
 	bool cutGatherDofsKernel( mfem::Array< int > const &, mfem::Array< int > const &, int, mfem::Vector const &, int,
 	                          mfem::Vector & )
+	{
+		return false;
+	}
+
+	bool cutEstimatorKernel( CutEstimatorInputs const &, mfem::Array< int > const &,
+	                         mfem::Array< CutElementRecord > const &, mfem::Array< int > const &, int,
+	                         mfem::Vector const *, mfem::Vector const *, mfem::Vector const *, mfem::Vector &,
+	                         mfem::Vector &, mfem::Array< int > & )
+	{
+		return false;
+	}
+
+	bool conductorFieldKernel( ConductorFieldView const &, mfem::Vector const &, mfem::Vector const &,
+	                           mfem::Vector &, mfem::Vector & )
 	{
 		return false;
 	}

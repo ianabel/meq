@@ -6490,11 +6490,11 @@ namespace
 		labels.box = sourceIntegrator->boxSupport() ? 1 : 0;
 		/*
 		 * A BOX'S THROAT (EDGE-NEWTON-PLAN.md section 1.9): ends the generator
-		 * fitted to the field are the element mask's -- the elements beyond
-		 * them carry beyondThroatAttribute() and setPlasmaExclusion() keeps
-		 * them out of the fill, so the component flags already say so -- and
-		 * ends that are planes are SourceIntegrator::throatMembership(),
-		 * uploaded once per mesh.
+		 * meshed are the element mask's -- the elements beyond them carry
+		 * beyondThroatAttribute() and setPlasmaExclusion() keeps them out of
+		 * the fill, so the component flags already say so -- and ends read
+		 * pointwise are SourceIntegrator::throatMembership(), uploaded once
+		 * per mesh.
 		 */
 		patch.clear();
 		membership = nullptr;
@@ -6567,6 +6567,26 @@ namespace
 		physics.innerWeight = static_cast< mfem::real_t >( cutPlasmaEdgeChoice.innerLabelEdgeWeight );
 		physics.ownDerivative = cutPlasmaEdgeChoice.ownDerivative ? 1 : 0;
 		return physics;
+	}
+
+	bool GradShafranovSolver::cutEstimatorTerms( mfem::GridFunction const &psi, mfem::GridFunction const &flux,
+	                                             std::vector< int > &elements, std::vector< double > &divergence,
+	                                             std::vector< double > &worst ) const
+	{
+		elements.clear();
+		divergence.clear();
+		worst.clear();
+		if ( !cutRouteReady() || !locateCut( potentialGf, 0 ) )
+			return false;
+		ConductorFieldView view{};
+		ConductorFieldView const *conductors = nullptr;
+		if ( ConductorField const *const field = conductorField() )
+		{
+			cutConductors.build( *field );
+			view = cutConductors.view();
+			conductors = &view;
+		}
+		return cutRoute.estimate( cutPhysics( false, 1.0 ), psi, flux, conductors, elements, divergence, worst );
 	}
 
 	void GradShafranovSolver::hostCutBorder( CutQuantity quantity, int element, mfem::Vector const &elfun, double scale,

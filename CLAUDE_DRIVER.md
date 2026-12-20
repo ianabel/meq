@@ -138,9 +138,69 @@ file byte for byte as it was — a member added to `Impl` that `solve()`
 assigns belongs in `SolvedState`, or that test is what fails. **The
 snapshot carries the inputs' fingerprint**, so a resolve at the inputs it
 answers takes no step and any other takes its first (M-480's rule, as the
-`.nc` restart reads it). Refused with the run untouched: `[adaptivity]`, an
+`.nc` restart reads it). Refused with the run untouched: an
 `R_midplane` table (a crossing held for one solve and iterated across
 solves), `[inverse]`, a Device (→ **[M-SESSION-3](MEASUREMENTS.md#m-session-3)**).
+
+**A resolve never remeshes**: under `[adaptivity]` it solves once on the mesh
+the run holds (`Impl::remesh` false, no estimate). **`Run::adapt()` moves the
+mesh** (`meq.Session.adapt()`, `ADAPTIVE-SESSION-PLAN.md` §2, AS-3): the loop's
+own estimate of the held state (`estimateState()`) against its target — with
+`[accuracy] Target` and no `TargetError`, the served slots' `E` against
+`Target`, the loop then run to `SessionMargin × Target`, so a state between
+the two keeps its mesh (§2.1's hysteresis, `AdaptiveTarget`); with
+`TargetError`, η against it for both. At or below the target, *unchanged* —
+no solve, every bit as it was; above it, the loop runs again **from the
+opening mesh**, an `AdaptiveDomain` cut again from the
+background the curved path never refines, its first cycle warm from the held
+answer as any later cycle is from the one before (`keepPreviousAnswer()`,
+`Impl::adaptWarm`), at the same inputs. The answer is the next **mesh
+generation**: the snapshot carries `generation` and the generation's mesh as
+MFEM's text, shared by its snapshots, and `resolve()` and a hold refuse a
+snapshot of another generation by name, so within a generation the input
+fingerprint decides as before and across one nothing is warm-started on the
+wrong numbering. **An adapt is resolve()'s transaction with the mesh taken
+aside too** — `HeldMesh` (the domain, its paths and `Γ_h` marker, `solveMesh`,
+the `previous*` warm start, the generation), declared before `SolvedState` so it
+outlives the solver built on it — and an adapt whose solve fails, or whose
+estimate does not reach the aim within `MaxIterations`, is undone byte for byte
+(*failed*, with its reason). A successful one drops the spare solver, the old
+mesh's. Refused by name: no `[adaptivity]`, the fitted path (it refines its
+mesh in place and holds no opening mesh), and whatever `resolve()` refuses.
+`RunSession`'s mirror suite and `PythonSession` are the tests.
+
+**A restart resumes on the adapted mesh** (§2.4, AS-4). On the curved
+adaptive path the `.nc` carries `background_mesh`, `domain->background()` as
+MFEM's text, and `opening_mesh_digest`, the digest of `meshText( background )`
+(`Impl::openingMeshDigest`). `setUp()`, reading a stored `.nc` with a
+background whose digest is its own opening one, replaces the domain with one
+cut from the file's background, so cycle 1's mesh prints as the file's and the
+exact restart takes the whole iterate, at a matching fingerprint in no step;
+`background` stays the configuration's, which `openingDomain()` reads, and the
+run's generation is 0. A re-solve (`RunOptions::restartFrom`) that resumes
+so solves once (`remesh` false, as a resolve), where a run naming the file in
+its own `[initialguess]` goes on with its loop; one under `[adaptivity]` that
+cannot resume so — the fitted path, a file from another
+`[mesh]` — is refused in `setUp()`. `RunSession`'s
+`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` holds it to the bit, which
+needs the rest of the border as well: on the exact route a box's labels start
+at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
+their points (`labelsFromFile`), and the midplane gauge's knots at the file's
+`midplane_gauge_crossings`, as `seedFromSession()` takes them from a snapshot. A content-driven
+session's unknowns are `content_unknowns`, restored the same way. A box's band
+is `inverse_band_*` (`writeInverseBand()`, written where the state served one),
+with the session's frozen `MirrorDecisions`: the exact route holds it as
+`fileBand`, and the first `bandFamily()` serves it while the state is still the
+file's (no Newton step, no resolve or adapt since), as `resolve()` serves a
+snapshot's band, so the lines are the file's to the bit under Newton-Krylov
+too; `test_a_restart_on_the_default_band_route_serves_the_session_s_band`
+holds it, with the band hidden as its control. **A session
+opens at given inputs** (`RunOptions::opening`, the module's `Session(...,
+restart_from=, species=, angular_momentum=)`) only beside `restartFrom`:
+`configure()` takes them as `resolve()` does (`bandContent()`,
+`takeContents()`) before the fingerprint, so a transport code's restart state
+reopened from the `.nc` written at it is the exact restart, where a cold
+content-driven first solve is `meq.manta`'s continuation's.
 
 **A box mirror resolves** with both labels border unknowns of the one Newton,
 started at the snapshot's `ψ_inner` and `ψ_bnd` exactly rather than re-read
@@ -369,6 +429,47 @@ that η came down, and that assumption P.1 survived the graded `Γ_h`.
 trace less `ψ_c`. Either one left physical puts η orders wrong on the mirror;
 `RotatingMirrorAdaptive` holds the effectivity index in `( 5, 40 )` there
 → **[M-279](MEASUREMENTS.md#m-279)**.
+
+**BESIDE A BOX WHOSE F JUMPS AT A LABEL, η IS NOT WHAT REFINES THE LABEL
+LINES; THE LABEL TERM IS.** `q_h` there carries an `O( h_K )` error in every
+element a label cuts, at every degree, which Dörfler on η passes by
+(→ **[M-641](MEASUREMENTS.md#m-641)**). `meq::ResidualEstimator::
+labelIndicator()` reads `e_K = c h_K max |[F]|/( k R |B| )` over the cut
+rule's surface points of each element a label cuts, in the threaded element
+loop, zero where F is continuous; `c` = 0.16 bounds the error on a closed
+form (→ **[M-681](MEASUREMENTS.md#m-681)**). The loop unions every cut
+element with `e_K > SessionMargin × [accuracy] Target` into Dörfler's set:
+the two are in different norms and never summed, as η₆'s pass is unioned
+above. The term halves on every cycle it marks; on gf1-jump the loop meets
+1e-3 at 3,002 elements and 1e-4 at 10,759 at `k = 3` against its own finer
+run, where uniform `k = 3` does not meet 1e-4 by 37,756
+(→ **[M-683](MEASUREMENTS.md#m-683)**). Against the served field it reads
+true over estimated 0.08 to 1.12 at the midplane label points past the
+opening mesh, where the error away from the labels can lead
+(→ **[M-684](MEASUREMENTS.md#m-684)**, `AdaptiveLabelLines`). The cycle table prints the term and what it added
+(`label`, `by label`); the `.nc` carries `adaptive_label_estimate` and the
+last cycle's `element_label_estimate`.
+
+**WITH `[accuracy] Target` AND NO `TargetError`, THE LOOP STOPS ON THE
+SERVED SLOTS' ESTIMATE IN TARGET'S UNITS** (`Run::Impl::servedStop()`,
+ADAPTIVE-SESSION-PLAN.md AS-2): `E = max( E_P, max_K e_K ) ≤ SessionMargin
+× Target`, `E_P` the root mean square of `η_K/‖B‖_K` over the elements
+wholly inside the plasma and cut by no label (`StateEstimate::interior`),
+and Dörfler on η marks only while `E_P` is above the aim. `E_P` sits
+above the served slots inside on every gf1-jump mesh measured, where η over
+the field's norm on the whole mesh, the coils' field in it, sat up to six
+times below them (→ **[M-685](MEASUREMENTS.md#m-685)**). Under
+`[adaptivity] OneShot`, off by default since it costs 1.05 to 1.86 times
+the loop's solve for no accuracy (M-685), the label term marks in one shot
+(`refineAlongLabels()`): further passes before the next
+solve over every element the label still cuts, read off the solved field's
+cut-rule polynomial through the refinement embeddings, on the fitted mesh
+or the `AdaptiveDomain`'s background, while `e_K (h/h_K)^LabelRate` is
+above the aim. With `TargetError` given the loop stops on `η ≤ TargetError`.
+**Every adapted
+mirror mesh so far stops the band at its node cap**, with or without the
+label term marking, a label line's `dV′/dψ` still moving 5e-3 to 1.6e-2
+(M-683): open, with the band.
 
 **The driver's non-linear path is a reactive ladder**: Newton, and on *observed*
 failure `PicardThenNewton`, rebuilding the solver because a caught
@@ -602,6 +703,11 @@ never switched off by the device, since that would part a device run from the
 host's answer; a rotating mirror runs on the GPU with `CutRule = false`. A
 device run on the cut rule prints the route's host share — K3's overflow and
 the X-point's patch — beside the Newton count.
+**`[adaptivity]` beside a box is refused under a named `--device` for a
+source with no device form** (AS-5): its label terms L1 and L2 are read on
+the cut rule, which that source runs without there, where both would be zero.
+An adaptive device run prints how many cut elements the estimates read on
+the device route and how many in the host loop.
 
 **`[discretisation] LabelReading` IS ONE TOO.** `"potential"`, the
 default, reads each label at a point as `ψ_h` there; `"post-processed"`

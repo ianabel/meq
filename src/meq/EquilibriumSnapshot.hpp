@@ -48,6 +48,19 @@ namespace meq
 		/// keyed on ( session, sequence ).
 		std::uint64_t sequence = 0;
 
+		/// THE MESH GENERATION it was solved on (meq::Run::adapt()): zero
+		/// for the run's first mesh, one more for each adapt that changed
+		/// it. Its state is numbered by that generation's mesh, so a
+		/// resolve or a hold of another generation is refused by name, and
+		/// within one generation the input fingerprint decides as it always
+		/// has.
+		std::uint64_t generation = 0;
+
+		/// THAT GENERATION'S MESH, as MFEM's own text, as the .nc carries
+		/// it: shared by every snapshot of the generation, so holding many
+		/// costs one copy.
+		std::shared_ptr<std::string const> mesh;
+
 		/// The profile tables it was solved at, beside the configuration's
 		/// files: meq::RunOptions::profiles and every resolve() since.
 		ProfileTables profiles;

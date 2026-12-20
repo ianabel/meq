@@ -11,9 +11,11 @@ Adaptivity
    TargetError = 1.0e-8
 
 One turn of the loop is **solve → post-process → estimate → mark → refine**. It
-stops when the estimated error falls below ``TargetError``, when
-``MaxIterations`` solves have been done, or when marking selects nothing — and
-it says which.
+stops when the estimated error falls below its aim, when ``MaxIterations``
+solves have been done, or when marking selects nothing — and it says which.
+The aim is ``TargetError`` when the file gives it, and ``SessionMargin``
+times ``[accuracy] Target`` when the file gives ``Target`` and no
+``TargetError`` (:ref:`adaptivity-to-target`).
 
 .. note::
 
@@ -220,6 +222,104 @@ means it.
    separately for anyone assembling their own criterion, because the squares are
    the additive quantity.
 
+.. _adaptivity-label-term:
+
+The label term, where :math:`F` jumps at a mirror's label
+---------------------------------------------------------
+
+Beside a box support :math:`F` may jump at a label — a density or a
+temperature that stands sloped at :math:`\psi_N = 0` or 1. :math:`\psi` is
+then :math:`C^1` across the label and its gradient kinks, so :math:`q_h`, and
+the field :math:`B` read from it, carries an error of the size of the elements
+the label cuts, whatever the polynomial degree. :math:`\eta` is an energy
+norm and Dörfler marking on it does not refine those elements, so the open
+field lines' quantities on the label lines stop improving while
+:math:`\eta` falls.
+
+The **label term** reads that error where it is, in the units the served
+quantities are judged in:
+
+.. math::
+
+   e_K = c\,\frac{h_K}{k}\,\max_{x \in \text{label} \cap K}
+         \frac{|[F](x)|}{R(x)\,|B(x)|},
+
+on every element :math:`K` a label cuts, :math:`[F]` the jump across it,
+:math:`k` the degree. It is zero where :math:`F` is continuous, and it is on
+in every adaptive run beside a box: on a case whose :math:`F` is continuous
+at its labels it refines nothing Dörfler's marking would not. Every such
+element with :math:`e_K` above ``SessionMargin`` times ``[accuracy] Target``
+is refined beside Dörfler's set; the two are never summed. The term halves
+with each bisection, so the loop drives it under its threshold within a few
+cycles. The cycle table prints its largest value (``label``) and the
+elements it added (``by label``), and the ``.nc`` records both and the last
+cycle's term per element (:doc:`output`).
+
+Under ``--device`` the term, and :math:`\eta` on the cut elements, are
+computed on the device for an ``"mhd"`` source, and the run prints how many
+cut elements the device read and how many the host loop took beside it.
+
+The constant :math:`c` was measured on a closed form, where the term bounds
+the error; how closely it bounds the field on your own case is worth reading
+off the ``.nc`` against a finer run.
+
+.. _adaptivity-to-target:
+
+Adapting to ``[accuracy] Target``
+---------------------------------
+
+.. code-block:: toml
+
+   [accuracy]
+   Target = 1.0e-4
+
+   [adaptivity]
+   Enabled = true
+   MaxIterations = 12
+
+With ``[accuracy] Target`` and no ``TargetError``, the loop stops on an
+estimate in ``Target``'s units, the relative accuracy asked of every
+quantity the run serves:
+
+.. math::
+
+   E = \max\left( \Big( \frac{1}{N_P} \sum_{K \in P}
+         \frac{\eta_K^2}{\|B\|_K^2} \Big)^{1/2},\ \max_K e_K \right),
+
+:math:`P` the :math:`N_P` elements wholly inside the plasma and cut by no
+label, :math:`\|B\|_K` the field's own norm on :math:`K` on the
+estimator's rule, the conductors' field included: the root mean square of
+each element's relative error over the plasma, beside the label term's
+largest. Each is a relative error, as every served quantity is judged on its
+own scale, and the two are compared, never summed. Without a plasma element,
+the first is :math:`\eta/\|B\|` over the mesh. The loop stops once
+:math:`E` is at or below ``SessionMargin`` times ``Target``, the aim a
+session's adapt takes too. Dörfler's marking on :math:`\eta` runs only while
+the first is above that aim, so a mesh whose interior already meets it is
+refined at the labels alone. A looser ``Target`` stops on a coarser mesh.
+
+**The label term can mark in one shot**, with ``[adaptivity] OneShot =
+true``; it is off by default. Its :math:`e_K` is linear in :math:`h_K`, so
+an element marked far above the aim needs several refinements, not one.
+In one shot the loop refines it, then refines again, before the next
+solve, every element of it that the label still cuts, while
+:math:`e_K (h/h_K)^p` stays above the aim: which elements the label cuts is
+read off the solved field, and :math:`p` is ``[adaptivity] LabelRate``, 1
+by default, the term's own form. The depth stays within the refinements
+``MaxIterations`` leaves, and the next solve checks :math:`E`. Where the
+domain is cut from a background mesh (a curved :math:`\Gamma`), the passes
+refine the background mesh. It is off by default because where the
+interior sets how many cycles the loop takes, refining the label lines
+first makes every later solve a large one: on the mirror it was measured on,
+it cost more solve time than it saved, at the same accuracy. Measure it on
+your own case before turning it on.
+
+The cycle table prints the first term (``interior``) and the elements the
+one-shot passes refined (``one-shot``, zero unless ``OneShot`` is on). How far :math:`E` sits from your
+quantities' true error is worth measuring against a finer run on your own
+case: the interior term is a mean over the plasma, and was measured to
+bound the served quantities inside on one mirror, not derived to.
+
 .. _adaptivity-companion:
 
 The companion mesh, and why the curved path needs one
@@ -291,3 +391,60 @@ cannot demonstrate it. For a genuinely nonlinear source it cuts the total Newton
 work substantially while leaving the answer unmoved, and the test suite asserts
 both halves of that. See :ref:`running-warm-start` for the trap that comes with
 it.
+
+.. _adaptivity-session:
+
+Adapting inside a session
+-------------------------
+
+A session (``meq.Session`` in Python, ``meq::Run::resolve()`` in C++) solves
+again in memory as a transport code changes its tables. **A resolve never
+remeshes**: with ``[adaptivity]`` it solves once, on the mesh the session
+holds. The mesh moves only when the caller asks, at a point where no answer
+computed before the call is still in use — ``meq.Session.adapt()``
+(``meq::Run::adapt()``):
+
+* it estimates the state the session holds, and at or below the target
+  returns ``"unchanged"``: nothing is solved and nothing moves. With
+  ``[accuracy] Target`` and no ``TargetError`` the estimate is :math:`E`
+  (:ref:`adaptivity-to-target`) and the target is ``Target``; with
+  ``TargetError`` it is :math:`\eta` and the target ``TargetError``;
+* above it, the adaptive loop runs again **from the opening mesh**, its first
+  cycle warm from the held answer, at the same tables, to the aim — ``SessionMargin``
+  times ``Target``, or ``TargetError`` — and returns
+  ``"adapted"``: the same equilibrium on a new mesh, in the next **mesh
+  generation**. Rebuilding from the opening mesh makes the mesh a function of
+  the state alone, and refinement left behind by a moving feature does not
+  accumulate. Adapting to ``SessionMargin`` times ``Target`` and not to
+  ``Target`` itself leaves room: a state that drifts slowly keeps its mesh
+  until its estimate passes ``Target``;
+* an adapt that fails — a solve that does not converge, or a loop that does
+  not reach its aim within ``MaxIterations`` — leaves the session
+  exactly as it was and returns ``"failed"`` with its reason.
+
+A snapshot belongs to one generation: its state is numbered by that mesh, so
+``resolve(warm=...)`` and ``hold()`` refuse a snapshot of an older one. The
+open field lines a mirror session serves keep their meaning across
+generations, being at the session's frozen decisions. ``adapt()`` needs
+``[adaptivity]`` and the curved path (``[boundary.shape]`` or
+``[boundary.exterior]``), whose background mesh is never refined; on the
+fitted path it is refused.
+
+**A restart resumes on the adapted mesh.** On the curved adaptive path the
+``.nc`` carries the background its mesh was cut from, refined
+(``background_mesh``), and a digest of the ``[mesh]`` it refines. A run whose
+``[initialguess] File`` is that ``.nc``, with the same ``[mesh]``, cuts its
+domain from the file's background, so its first solve is on the mesh the
+file was solved on and takes the file's whole state: at the file's inputs it
+is the answer in no Newton step, a fresh session in generation 0 on the
+adapted mesh. A box's band comes back with the state: the run serves the
+band the file's state served, at the lines and counts it was solved at, so
+the geometry is the file's to the bit whichever route solved that band. A
+later ``adapt()`` starts from the configuration's own opening
+mesh, as in any session. A file from another ``[mesh]`` is a guess
+interpolated onto the opening mesh. A re-solve (``meq.Equilibrium.solve()``
+again, ``meq::RunOptions::restartFrom``) of an adaptive configuration resumes
+in the same way and, as a session's resolve, solves once on that mesh without
+refining; a run given the file in its own ``[initialguess]`` goes on with its
+loop to its target. On the fitted path, whose file carries no background, a
+re-solve is refused.

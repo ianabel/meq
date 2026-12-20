@@ -7,6 +7,23 @@ is known and the open questions are named.
 
 
 ================================================================================
+gf1-jump on the plane ends has two equilibria at its own densities
+Raised 2026-12-20, from AdaptiveTarget's session case (MEASUREMENTS.md M-771).
+================================================================================
+
+On one mesh, the cold solve at gf1-jump's densities and a resolve to them
+from half the densities converge to two equilibria whose R_mid on psi_N 0.25
+differ by 11%, both reported Solved, the labels' Psi agreeing to 1e-7. A
+session's adapt (AS-3) then serves the continuation's, which the judge, a
+cold loop, does not, so `aSessionAdaptsAtItsTargetAndMeetsIt` is red. The
+fitted ends' session lands on the cold solve's. Open: which the continuous
+problem has (a fold in the densities, as M-294's, or an artefact of the
+vacuum beyond the plane ends' throat); whether the fitted ends show it along
+the same path from 0.25; and what a session does when its continuation
+leaves the branch a cold solve reaches -- refusing, as the reactive ladder
+does past the element fold, is the likely answer.
+
+================================================================================
 Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
 Raised 2026-12-10, from the QuadratureExtraOrder study (MEASUREMENTS.md M-680).
 ================================================================================
@@ -399,9 +416,10 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   field's at every rung. The band's reading of its ends adds nothing larger.
   At 1e-4 the labels cost no more than the inside (k = 3, PlasmaSize
   0.025); at 5e-7 they are two orders off where the inside is met.
-  WHAT IS OPEN: whether to grade the mesh at the labels, or fit it to them
-  (the user's decision: F's jump puts an O(h) gradient error in the labels'
-  cut elements that no k removes); the shipped mirror's IE-1 and B_throats
+  The adaptive loop refines the labels' cut elements, inside a MaNTA
+  session (the user's decision; MIRROR-BAND-PLAN.md MB-2,
+  ADAPTIVE-SESSION-PLAN.md): F's jump puts an O(h) gradient error there
+  that no k removes. WHAT IS OPEN: the shipped mirror's IE-1 and B_throats
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
   THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
@@ -424,7 +442,7 @@ Raised 2026-12-08, on feature/mirror-band-whole-plasma (MB-0); open.
 
   RunSession's theDeliveredContentsConvergeToTheContentsAskedFor is red on
   it. The shipped mirror's outer label line misses the content asked for
-  by 1.28e-4 at k = 3, PlasmaSize 0.1, and by 3.20e-4 at 0.05: it grows as
+  by 1.2776e-4 at k = 3, PlasmaSize 0.1, and by 3.2888e-4 at 0.05: it grows as
   h halves, where at k = 2 it falls, 8.17e-4 to 3.95e-4. Its fit error is
   below that already at 9 knots (1.16e-4, 1.28e-4 and 1.33e-4 at 9, 17
   and 33 knots, k = 3, PlasmaSize 0.1), while the inner label falls with
@@ -933,7 +951,7 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
   BUILT AND MEASURED (section 1.9, M-472 to M-476, M-490 to M-495): both
   labels' edge terms and border edge parts, the doubly cut element named and,
   under [adaptivity], refined and the cycle solved again, the box's ends
-  fitted to the field and read by element, the mirror family's lines ending
+  the planes meshed to the arc and read by element (M-691), the lines ending
   on them, the throat's source ratio and the field's angle to the ends
   reported, the rotating source on the cut rule in either gauge, and the
   driver running the cut rule beside a box by default ([discretisation]
@@ -947,12 +965,12 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     adaptive k = 4 takes nine times uniform k = 4 at PlasmaSize 0.05 to reach
     the labels' 5e-7. So the shipped mirrors are uniform at their cheapest
     5e-7 resolution (k = 2 at PlasmaSize 0.02; three species k = 2 at 0.035,
-    M-498). On GF1 (PlasmaSize 0.1, k = 2 and 3, six cycles) the estimator
-    refines the band's interior (median element 100 mm to 27-50 mm) and not
-    the label lines (median 100 mm on psi_N = 0, 83-91 mm on psi_N = 1), and
-    psi_inner sits at 5e-5 to 6e-5 of the width for four k = 3 cycles while
-    eta falls 9-fold (M-641). The candidate fix
-    is a goal-oriented, dual-weighted residual estimator for the label
+    M-498). Where F JUMPS at a label (gf1-jump) the label term refines the
+    label lines and the field there follows it (ResidualEstimator::
+    labelIndicator(), M-681, M-683, M-684, AdaptiveLabelLines); it is zero
+    where F is continuous, so this item's open half is the shipped mirrors',
+    whose label error under eta is M-497's. The candidate fix there is a
+    goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
   - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
     unfixed; HELD by the user's status review). GF1, k = 3, midplane gauge,
@@ -1016,8 +1034,9 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     kernels.
   - TIGHTEN [source] ThroatWarningRatio FROM REAL MIRROR RUNS. Its default,
     0.1, is the user's chosen modelling tolerance, not derived ("0.1 is
-    fine, once we have some actual runs we can tighten it"); the shipped
-    mirror reads 0.076, geq's shape cases 0.052 to 0.082 (M-490).
+    fine, once we have some actual runs we can tighten it"); the rotating
+    mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 (M-691); geq's
+    shape cases are not measured on the plane ends.
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
     against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
     each code's front end, at the floor M-342's tapered race reaches.
@@ -1110,7 +1129,7 @@ coupled run is in double, and the build slots are two.
 
 ================================================================================
 NEXT, NOT STARTED: the throat's B from the support side, q~ two-valued on the
-box's fitted end faces
+box's meshed end faces
 Raised 2026-11-26 by the user, on manta/shape-derivative.
 ================================================================================
 
@@ -1121,7 +1140,7 @@ Raised 2026-11-26 by the user, on manta/shape-derivative.
   ONE maximum there, not several. Reading q_h from inside (the earlier route)
   puts q_h's element jumps beside the throat and risks several maxima: not
   that.
-  THE IMPLEMENTATION. q~ two-valued on the box's fitted end faces: each
+  THE IMPLEMENTATION. q~ two-valued on the box's meshed end faces: each
   side's end-face edge moments from its own q* (not the mean of the two), so
   q~ stays continuous everywhere inside the support. ContinuousInterpolant
   (src/meq/ContinuousField.hpp/.cpp) and GradShafranovSolver's
@@ -1395,6 +1414,25 @@ Raised 2026-11-18.
     box at n = 16 with psi_b = 0.05, 0.10, 0.15 holds a flat residual for its
     last 8 of 40 steps, in double with no Device; n = 16 at 0.02 and n = 12
     at 0.02 and 0.05 converge quadratically. A crawl is a defect report.
+  - THE j = 0 BOX UNDER THE SPLIT STALLS: the same box at psi_b = 0.02 with
+    two filament rings outside it (1.1, 0.9) at 6e4 A and (0.8, -0.85) at
+    -4e4 A, the datum on the physical flux zero, so the physical problem is
+    the converging one's: under cuda the residual holds 8.2e-7 flat for its
+    last 8 steps, at a quarter of those currents 1.1e-6 to 3.4e-6, and at a
+    sixteenth it converges quadratically to 1.2e-16
+    (CutRouteParity's theEstimatorsCutTermsAreTheHostLoopsElementByElement,
+    which starts its sweep at the sixteenth). The host is not measured, so
+    whether the split or the device moves it is open.
+  - THE TRANSPORT FORM'S psi_ax COLUMN IN DOUBLE misses the host by 69.20
+    eps of the element's largest entry against the case's 64 (CutRouteTests'
+    theCutSourceIsTheIntegratorsOnEveryCutElement, transport form, box,
+    k = 3: psi_ax's column and corner; the jacobian 37.07, the current row
+    35.72, psi_bnd's 19.01). The same digits under cuda and debug, on main's
+    double CUDA build (ad31843) and on feature/adaptive-session's, so the
+    kernel is deterministic and the gap is to the host's reference; the own
+    derivative, the default, passes. Single's worst for this column was 27.5
+    (M-576). Not yet measured: which element and which term carry it, and
+    whether the host's transport form or K4's is the less accurate.
   - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
     host and card agree on Newton steps (23) and differ in psi_bnd's seventh
     digit, the host's own element terms through the hook as much as K4's
@@ -3662,7 +3700,7 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
     MB-0), so the coupled run's F jumps at the labels, j = 0, and c steps
     there: MB-1 measured what that costs (the slots on the label lines
     fall by 1.6 to 3.5 a halving of h whatever k, MIRROR-BAND-PLAN.md
-    MB-1), and MB-2 grades the mesh for it. REVISIT ONLY ONCE THE SOURCES
+    MB-1), and MB-2's adaptive loop refines the labels for it. REVISIT ONLY ONCE THE SOURCES
     GIVE c's DERIVATIVES DIRECTLY (the user, 2026-11-26): d2F/dpsi2 and the
     R and z slopes of dF/dpsi from the source rather than differenced at
     each cut-rule point, which is where the cut rule's border assembly
@@ -4226,21 +4264,23 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   adapter's continuation takes one stage on it. The same holds for M-661's
   first Solve.
 
-  THE FIRST SOLVE'S STALL ON 8 AND 16 CELLS (PythonMantaAdapterGF1's
-  test_manta_s_first_gf1_solve_continues_from_the_tables, red): the
-  continuation stops at lambda 0.109 (8 cells) and 0.234 (16 cells). The
-  Jacobian is exact (an FD J.d along each step misses like t) and the
-  residual smooth; the iterate settles where ||r|| has a non-zero floor and
-  the content rows' Schur complement is singular, its least singular vector
-  omega's (and N_D's) Hermite slope at the inner label's knot, while every
-  knot-0 value and weight holds steady. Holding the knot-0 slopes reaches
-  lambda = 1; carrying omega's rows as a projection of L_h/lambda sharpens
-  the null instead. NEXT (the user's pick, 2026-12-10): tie the inner
-  label's end slopes to the interior knots, after a column-scaled SVD
-  confirms the direction, with delivered V'<n_s> and L converging under h
-  and k; the test then asserts lambda = 1, no crawling stage and nothing
-  negative accepted, a refused trial stage halved by the continuation being
-  allowed.
+  THE FIRST SOLVE ON 8 TO 32 CELLS reaches MaNTA's inputs
+  (PythonMantaAdapterGF1, 8 and 16 cells) with the inner label's end slopes
+  tied (ContentSystem::innerSlopeTie(), not-a-knot at knot 1, in place of
+  l_1's moment row in every block, M-693). Without the tie the rows'
+  Schur complement and the rows themselves are singular along knot 0's
+  slopes, and the continuation stops at lambda 0.109 (8 cells) and 0.234
+  (16). Its whole-way stage is still refused on every cell count: its trial
+  steps take deuterium's density negative near the inner label, which the
+  step limit above is owed for.
+
+  OPEN (M-693): the delivered contents and L against the request do not
+  converge cleanly under h or MEQ's k. Away from the label, on the default
+  65 x 65 band, they fall from 8 to 16 cells and then hold near 4e-4; L at
+  the inner label stays at 1.6e-3 to 1.9e-3 of its scale on every count,
+  tied or not. The band moves the delivered contents by up to 1e-3 of the
+  request (25 x 25 against 65 x 65). The field's mesh, W's fit, the band
+  and the request's kinks at the 8-cell faces are to be separated.
 
 
 ================================================================================

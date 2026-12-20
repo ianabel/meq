@@ -62,7 +62,7 @@ namespace meq
 	 * `meq-convert` writes from the `.nc` is the `.mesh` the run would have
 	 * written -- by construction, not by a comparison that might drift.
 	 */
-	std::string meshText( mfem::Mesh &mesh );
+	std::string meshText( mfem::Mesh const &mesh );
 
 	/// @param stem       the path stem: "<stem>.mesh", "<stem>_psi.gf" and
 	///                   "<stem>_grad_psi.gf" are written.

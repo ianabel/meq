@@ -245,7 +245,14 @@ with every printed number looking exactly as it should.
        than reflecting your machine into a different one. ``Plasma*`` is the
        exception and may be asymmetric: it is a size field, not geometry, so
        the meshed half is refined as asked and the other half gets the
-       reflection.
+       reflection. **Beside a mirror's** ``SupportShape = "box"`` it is how to
+       pose an up-down symmetric mirror on a mesh that is too: the box's two
+       ends, the planes :math:`z = \pm` ``AxialEdge``, are each other's image,
+       so the end above the midplane is meshed and the one below is its
+       reflection, with the vacuum beyond it. On an asymmetric triangulation
+       the field's part odd in :math:`z` is the mesh's error alone, and it
+       converges unevenly from one mesh to the next; a symmetric mesh has
+       none. The coils must pair about :math:`z = 0`, as for any machine.
    * - ``AlignPlasma``
      - ``false``
      - **Fragment the** ``Plasma*`` **box into the geometry**, so its four edges
@@ -255,12 +262,9 @@ with every printed number looking exactly as it should.
        **Beside a mirror's** ``[source] SupportShape = "box"`` it is
        **required**, ``PlasmaZMin`` and ``PlasmaZMax`` must be exactly
        ``-AxialEdge`` and ``AxialEdge``, and it aligns the support's **ends**
-       instead of the rectangle: each end is a polygon of straight element
-       faces on the **field-perpendicular line** through the throat
-       :math:`(0, \pm` ``AxialEdge`` :math:`)`, from the axis out to the arc,
-       along the ``[[coils]]``' vacuum field, so that the field crosses the end
-       as nearly normally as straight faces allow. Its vertices sit on that
-       line, one per element of the local size, more where it bends; the
+       instead of the rectangle: each end is the plane
+       :math:`z = \pm` ``AxialEdge`` as element faces from the axis through
+       ``PlasmaRMax`` out to the arc, so no element straddles it anywhere; the
        vacuum beyond the ends is element attribute 40, and the plasma's source
        is kept off it by element. The rectangle remains the refined region.
    * - ``AlignConductors``
@@ -299,7 +303,7 @@ with every printed number looking exactly as it should.
 
 ``examples/diverted-tokamak-generated.toml`` is the worked example for a
 tokamak, and ``examples/mirror-rotating.toml`` for a mirror, whose
-``AlignPlasma`` meshes the support's ends fitted to the field. **Its
+``AlignPlasma`` meshes the support's ends to the arc. **Its
 ``PlasmaSize`` and ``PolynomialDegree`` are the cheapest that put the labels
 within 5e-7**: at ``k = 2`` and 0.02 both sit within 3e-7 of a refined
 reference, in about forty seconds on four threads, where 0.1 is 2e-5 and
@@ -1108,10 +1112,10 @@ where current still flows at the throat it is a jump in :math:`F`. Every mirror
 run reports the current density on the cutoff beside the peak (``axial
 cutoff``, and ``axial_cutoff_relative`` in the ``.nc``); no threshold is
 calibrated to refuse on. With ``[mesh.generate]`` the cutoff is aligned to,
-by ``AlignPlasma``: each end is a polygon of element faces on the
-field-perpendicular line through the throat, out to the arc, so the field
-crosses it nearly normally, and the run reports the angle between the field and
-the ends' normal beside the throat's source ratio.
+by ``AlignPlasma``: each end is the plane :math:`|z| =` ``AxialEdge`` as
+element faces out to the arc, and the run reports the angle between the field
+and the ends' normal beside the throat's source ratio (on the shipped mirrors
+about 0.1° where the plasma crosses).
 
 **The exterior must carry no current.** ``[boundary.exterior]`` represents
 everything beyond :math:`\Gamma` by current-free modes, so a free-boundary
@@ -1156,7 +1160,10 @@ vacuum's on a cold start — and neither is a key. :math:`\psi_{\mathrm{bnd}}`
 would otherwise start at zero, where the first span would come out positive and
 put the box around the axis; :math:`\psi_{\mathrm{inner}}` is set by where the
 electrode is, so a free starting value could only select a branch, and
-``[source] PsiAxis`` is refused beside the box. Both midplane gauges are
+``[source] PsiAxis`` is refused beside the box. An exact restart from a
+``.nc`` (the same mesh and degree) starts both at the file's values instead,
+and the midplane gauge's crossings at the file's
+``midplane_gauge_crossings``, with the rest of its state. Both midplane gauges are
 accepted under adaptivity and ``--device`` and are not yet measured there.
 
 .. _configuration-band-edge:
@@ -2744,7 +2751,30 @@ previous cycle.
        :doc:`adaptivity`.
    * - ``TargetError``
      - ``1.0e-6``
-     - Absolute, in the estimator's own norm.
+     - Absolute, in the estimator's own norm. Given, the loop stops on it;
+       absent, with ``[accuracy] Target`` given, the loop stops on an
+       estimate in ``Target``'s units instead (:ref:`adaptivity-to-target`).
+   * - ``SessionMargin``
+     - ``0.5``
+     - In :math:`(0, 1]`. Beside a box whose :math:`F` jumps at a label, every
+       element the label cuts whose label term exceeds ``SessionMargin``
+       times ``[accuracy] Target`` is refined as well as Dörfler's set
+       (:ref:`adaptivity-label-term`), and a loop stopping on ``Target``
+       stops at this share of it. The term falls about twofold per
+       refinement, so the default leaves one refinement's room under the
+       target.
+   * - ``OneShot``
+     - ``false``
+     - Boolean. In a loop stopping on ``Target``, refine an element the
+       label term marks along the label as often as ``LabelRate`` predicts,
+       before the next solve, rather than once a cycle
+       (:ref:`adaptivity-to-target`). Off by default: measured, it cost
+       more solve time than it saved.
+   * - ``LabelRate``
+     - ``1``
+     - Positive. The power of :math:`h` the label term falls as, by which
+       ``OneShot`` predicts how often to refine an element a label cuts
+       before its next solve. The default is the term's own form.
 
 .. _configuration-accuracy:
 

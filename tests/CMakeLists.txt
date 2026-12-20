@@ -55,6 +55,7 @@ set(MEQ_UNIT_TESTS
 	OutputTests
 	AxisSearchTests
 	DeviceBasisTests
+	DeviceConductorsTests
 	DeviceQuadratureTests
 	DeviceRowsTests
 	DualTests
@@ -151,6 +152,14 @@ foreach(_test IN LISTS MEQ_UNIT_TESTS)
 			ENVIRONMENT "MKL_NUM_THREADS=1")
 	endif()
 endforeach()
+
+# InverseBandFamilyTests' disabled study printEdgeDerivativeConvergence takes
+# the band's threaded LAPACK LU (meq::lapackDenseSolver()) where meq_core has
+# it: src/meq/InverseBandField.cpp needs MFEM, so CI's MFEM-free half builds the
+# test without it and the study runs on the default LU there.
+if(MFEM_FOUND AND TARGET InverseBandFamilyTests)
+	target_compile_definitions(InverseBandFamilyTests PRIVATE MEQ_TEST_HAVE_LAPACK_LU)
+endif()
 
 # ---------------------------------------------------------------------------
 # convergence -- a measured rate, not a tolerance
@@ -524,6 +533,22 @@ if(TARGET CutRouteTests)
 	unset(_cut_devices)
 endif()
 
+# THE CONDUCTORS' FIELD ON THE DEVICE: DeviceConductorsTests' kernel case
+# under a Device, against meq::ConductorField on the host. The plain test
+# holds the transcription to Boost and to the host field to the bit.
+if(TARGET DeviceConductorsTests)
+	set(_conductor_devices debug)
+	if(MFEM_USE_CUDA)
+		list(APPEND _conductor_devices cuda)
+	endif()
+	foreach(_device IN LISTS _conductor_devices)
+		add_test(NAME DeviceConductorsTests_${_device} COMMAND DeviceConductorsTests)
+		set_tests_properties(DeviceConductorsTests_${_device} PROPERTIES
+			ENVIRONMENT "MKL_NUM_THREADS=1;MEQ_TEST_DEVICE=${_device}")
+	endforeach()
+	unset(_conductor_devices)
+endif()
+
 # The `debug` arm takes the j = 0 box alone beside the hook case: under it the
 # shipped machine's limited solve took 4234 s, K3 following the limiter's
 # tangency on one host core at every evaluation (MEASUREMENTS.md M-513). The
@@ -814,8 +839,8 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_include_directories(InversionScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(InversionScaling PRIVATE ${MEQ_TEST_CORE})
 
-	find_package(Eigen3 3.3 QUIET NO_MODULE)
-	if(TARGET Eigen3::Eigen)
+	find_package(Eigen3 QUIET NO_MODULE)
+	if(TARGET Eigen3::Eigen AND NOT Eigen3_VERSION VERSION_LESS 3.3)
 		target_link_libraries(InversionScaling PRIVATE Eigen3::Eigen)
 		target_compile_definitions(InversionScaling PRIVATE MEQ_HAVE_EIGEN)
 		message(STATUS "meq: Eigen ${Eigen3_VERSION} found, InversionScaling will price the least-squares solve against it")
@@ -1145,6 +1170,40 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
 	add_test(NAME MirrorLabelExtension COMMAND MirrorLabelExtension)
 	set_tests_properties(MirrorLabelExtension PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
+# AdaptiveLabelLines: ADAPTIVE-SESSION-PLAN.md AS-1, the adaptive loop's label
+# term on gf1-jump through meq::Run, on meq-run's meshes.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/AdaptiveLabelLines.cpp")
+	add_executable(AdaptiveLabelLines "convergence/AdaptiveLabelLines.cpp")
+	target_include_directories(AdaptiveLabelLines PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(AdaptiveLabelLines PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(AdaptiveLabelLines PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME AdaptiveLabelLines COMMAND AdaptiveLabelLines)
+	set_tests_properties(AdaptiveLabelLines PROPERTIES
+		ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
+
+# AdaptiveTarget: ADAPTIVE-SESSION-PLAN.md AS-2, the adaptive loop stopping on
+# [accuracy] Target on gf1-jump through meq::Run, its served slots judged.
+if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/AdaptiveTarget.cpp")
+	add_executable(AdaptiveTarget "convergence/AdaptiveTarget.cpp")
+	target_include_directories(AdaptiveTarget PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(AdaptiveTarget PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(AdaptiveTarget PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
+	add_test(NAME AdaptiveTarget COMMAND AdaptiveTarget)
+	set_tests_properties(AdaptiveTarget PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
@@ -1538,7 +1597,7 @@ endif()
 # fast until a run says otherwise. A name not registered in this build is
 # skipped.
 set(MEQ_LONG_TESTS
-	AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
+	AdaptiveLabelLines AdaptiveTarget AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
 	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
 	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence
