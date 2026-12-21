@@ -17,7 +17,6 @@ XPointBorder            # theXPointBorderClosesOnTheSaddle, a bootstrap history 
 CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
 MirrorGeometry          # the shipped mirror's family under h and k on the plane ends: R_max at k = 2 reads 8.3e-8 from the finest at level 1 and 6.5e-8 at level 2, so its rate reads 0.34 and k = 3 at level 1 (1.7e-7) is no closer -- a near-cancellation at level 1, 43x under the fitted ends', undecided without a third level (TODO, A mirror's band from label to label)
 MirrorInverseBand       # IE-1 on the whole band: the nodes 3.9e-7 m from psi~'s contours against 3e-7 (M-580; TODO, A mirror's band from label to label)
-AdaptiveTarget          # aSessionAdaptsAtItsTargetAndMeetsIt: the session's Newton-Krylov band converges 3.1 cm off its field, served 0.29 off both judges in dR_dV; green with MirrorBandNewtonKrylov = false (M-771; TODO, A warm-started band is served however far it lies from its field)
 MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: the difference's round-off, dR_mid/dpsi 1.2e-8 against 2e-9; on the plane ends 35 of 65 lines cross a face over s in [32, 64] and 17 over [0.5, 1], too many to set aside (M-676; TODO, MirrorFamilyTangent's difference is round-off-bound)
 
 # ------------------------------------------------------------------------------

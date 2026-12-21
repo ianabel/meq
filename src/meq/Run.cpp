@@ -12223,6 +12223,46 @@ namespace
 	}
 }
 
+namespace
+{
+	/// A band's distance from its field: its worst node's distance from psi~'s
+	/// contour of its own level (InverseBandResult::normalGap), over the band's
+	/// radial extent. Zero to the field's discretisation error for a band on
+	/// the field.
+	double bandOffField( meq::Run::InverseBandResult const &band )
+	{
+		double gap = 0.0;
+		for ( double g : band.normalGap )
+			gap = std::max( gap, std::fabs( g ) );
+		auto const [ low, high ] = std::minmax_element( band.solution.radius.begin(), band.solution.radius.end() );
+		double const extent = low != band.solution.radius.end() ? *high - *low : 0.0;
+		return extent > 0.0 ? gap/extent : std::numeric_limits<double>::infinity();
+	}
+
+	/*
+	 * A BAND IS SERVED ONLY ON ITS FIELD. The band's equations read psi~ on
+	 * the band's four sides and nowhere inside, and they can have more than
+	 * one solution: on gf1-jump's plane ends a Newton-Krylov band started
+	 * from the band at half the densities converges, resolved and to a
+	 * residual of 2e-15, to one 0.10 of its extent off psi~'s contours,
+	 * against 2e-7 for the band from the rays (MEASUREMENTS.md M-771).
+	 *
+	 * bandOffFieldRetry: a warm-started band farther off than this, and
+	 * than bandOffFieldGrowth times the band it started from, is solved again
+	 * from the rays. Bands from the rays on the shipped mirrors and gf1-jump
+	 * read 1.4e-7 to 6.3e-6, and 3.4e-4 and 2.1e-3 on gf1-jump's unadapted
+	 * k = 3 and k = 2 meshes (M-772), so a retry costs one dense band where
+	 * the field is coarse, and is never wrong.
+	 *
+	 * bandOffFieldRefusal: a band farther off than this is refused, however it
+	 * was reached: a hundredth of its width is no field's discretisation
+	 * error that any served line could meet a target through.
+	 */
+	constexpr double bandOffFieldRetry = 1.0e-4;
+	constexpr double bandOffFieldGrowth = 16.0;
+	constexpr double bandOffFieldRefusal = 1.0e-2;
+}
+
 /*
  * THE FAMILY OFF THE BAND at @a labels (psi_N, ascending; empty: the file's
  * MirrorLineCount evenly spaced): the band solved once per state and kept --
@@ -12305,7 +12345,32 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 					std::printf( "PROBE band warm start refused: %s\n", failure.what() );
 			}
 		}
+		// A WARM BAND OFF ITS FIELD is solved again from the rays (above).
+		if ( solved )
+		{
+			double const off = bandOffField( *solved );
+			double const was = bandOffField( *lastBand );
+			if ( off > bandOffFieldRetry && off > bandOffFieldGrowth*was )
+			{
+				std::fflush( stdout );
+				std::fprintf( stderr,
+				              "MEQ: the band started from the last state's lies %.3e of its extent off psi~'s "
+				              "contours,\n     where that band lay %.3e: solved again from the rays "
+				              "(MEASUREMENTS.md M-771)\n", off, was );
+				solved.reset();
+			}
+		}
 		solvedBand = solved ? solved : std::make_shared<meq::Run::InverseBandResult const>( inverseBand( request ) );
+		if ( double const off = bandOffField( *solvedBand ); !( off <= bandOffFieldRefusal ) )
+		{
+			solvedBand.reset();
+			char line[ 320 ];
+			std::snprintf( line, sizeof line,
+			               "meq::Run: the band lies %.3e of its extent off psi~'s contours, above %.0e: it solves "
+			               "the band's equations and is not the field's band, so its lines are not served "
+			               "(MEASUREMENTS.md M-771)", off, bandOffFieldRefusal );
+			throw std::runtime_error( line );
+		}
 		// UNDER THE REPRODUCIBLE MODE A TANGENT FACTORS AT THE ANSWER: the
 		// dense Newton's last LU is the iterate's before it, and a band that
 		// came back without its LU (an exact restart) is refactorised at the

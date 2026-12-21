@@ -2567,9 +2567,11 @@ limiter; ``examples/limited-tokamak.toml`` and
    * - ``MirrorBandWarmStart``
      - ``false``
      - A box's only, at fixed band counts: a state's band starts its Newton
-       from the last state's band rather than from the rays. The answer is
-       the same discrete band to its step tolerance; only the steps to it
-       differ. Measure it before relying on a saving.
+       from the last state's band rather than from the rays. The band's
+       equations can have more than one solution, and a start from another
+       state can reach one that is not the field's; a warm band that lies
+       off its field (below) is solved again from the rays. Measure it
+       before relying on a saving.
    * - ``MirrorBandNewtonKrylov``
      - ``true``
      - A box's only, at fixed band counts: a state's band is solved from the
@@ -2578,9 +2580,16 @@ limiter; ``examples/limited-tokamak.toml`` and
        warm Solve's band factors nothing. A Newton step whose GMRES misses
        ``MirrorBandKrylovIterations`` refactorises there, and its LU
        preconditions the steps after it. It stops where the dense Newton
-       does, at round-off of the band's extent, so its answer is the dense
-       Newton's to round-off: the lines depend on the states solved before
-       at that level. An exact restart serves its snapshot's band again,
+       does, at round-off of the band's extent. The band's equations read
+       the field on the band's sides alone and can have more than one
+       solution, so a start from another state can converge to one off the
+       field: **a warm band whose nodes lie farther from the field's contours
+       than 1e-4 of its extent, and 16 times farther than the
+       band it started from, is solved again from the rays**. A warm band
+       that stays is the dense Newton's to round-off: the lines depend on
+       the states solved before at that level. **A band farther off than 1e-2 of
+       its extent is refused, however it was reached**: it is not the
+       field's band. An exact restart serves its snapshot's band again,
        and under ``[solver] TraceSolverReproducible`` every band is the
        dense Newton's from the rays, so two routes to one state then serve
        the same lines to the bit. A tangent asked of

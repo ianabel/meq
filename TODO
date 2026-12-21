@@ -7,28 +7,6 @@ is known and the open questions are named.
 
 
 ================================================================================
-A warm-started band is served however far it lies from its field
-Raised 2026-12-20, from AdaptiveTarget's session case (MEASUREMENTS.md M-771).
-================================================================================
-
-With `[output] MirrorBandNewtonKrylov` at its default, true, a state's band
-starts from the last band solved. In AdaptiveTarget's session, gf1-jump on
-the plane ends, that start converges (residual 2e-15) to a solution of the
-band's equations whose nodes are up to 3.1 cm off psi~'s contours; the
-served R_mid on psi_N 0.25 is 0.1969 where the field's own crossing is
-0.2215, and dR_dV on psi_N 0.5 is 0.29 off the judge. The field is the
-judge's to 1e-6. With the key off the case passes, its worst slot 2.44e-4.
-So the key changes the served lines, which its documentation says it does
-not, and `aSessionAdaptsAtItsTargetAndMeetsIt` is red.
-
-The fix: refuse a band off its field. Solve a warm-started band again from
-the rays when its normal gap (`inverse_band_normal_gap`) passes a bound, and
-refuse a band from the rays past it, the bound measured against cold bands'
-gaps on the shipped cases. Open: which earlier band the session's start is
-(the opening solve's, at 0.25 of the densities, is its first); whether a
-single run's Newton-Krylov band can land so; MIRROR-BRANCHES-PLAN.md entry 5.
-
-================================================================================
 Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
 Raised 2026-12-10, from the QuadratureExtraOrder study (MEASUREMENTS.md M-680).
 ================================================================================

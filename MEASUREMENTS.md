@@ -32816,36 +32816,68 @@ On the fitted ends the session opened at 0.4 read 4.33e-4, 6.67e-4 at 0.64 and
 `aSessionAdaptsAtItsTargetAndMeetsIt`, opens at 0.25 and holds the hysteresis
 at 0.5, E 6.95e-4, mid-way between the aim and Target.
 
-**THERE THE SESSION ADAPTS AND MEETS ITS AIM, AND ITS SERVED LINES ARE OFF
-ITS OWN FIELD: THE BAND, WARM-STARTED BY NEWTON-KRYLOV FROM AN EARLIER STATE'S
-BAND, CONVERGES TO A SOLUTION OF THE BAND'S EQUATIONS 3.1 cm FROM psi~'s
-CONTOURS.** E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles. With
-`[output] MirrorBandNewtonKrylov` at its default, true, the worst served slot
-is dR_dV on psi_N 0.5, 0.292 of its line's largest off the judge. The field
-is the judge's: the solved midplane crossings in the session's .nc, the
-judge's and a judge warm-started from the session (the loop at Target 5e-5,
-`[initialguess]` the session's .nc, an exact restart on its 2112 elements and
-one Newton step, then refined to 14785) agree to 1e-6. The session's band,
-from the same .nc, does not lie on it: its Newton converged (residual 2e-15
-in 4 steps) to nodes up to 5.4e-3 Wb/rad (`inverse_band_flux_gap`), 3.1e-2 m
-(`inverse_band_normal_gap`) off psi~'s contours, in a psi range of 4.8e-2.
-R_mid on psi_N 0.25, 0.5, 0.75:
+**THERE THE SESSION ADAPTS, MEETS ITS AIM, AND MEETS Target AGAINST THE
+JUDGE ONLY BECAUSE A BAND OFF ITS FIELD IS SOLVED AGAIN FROM THE RAYS.**
+E 1.357e-3 to 4.527e-4 on 1612 to 2112 elements in 5 cycles; the worst served
+slot is 2.44e-4, dR_dV on psi_N 0, against the cold judge and against a judge
+warm-started from the session's .nc (an exact restart on its 2112 elements,
+then refined to 14785), and R_mid on psi_N 0.25 is 0.221487 in all three.
 
-| | 0.25 | 0.5 | 0.75 |
+The band's equations read psi~ on the band's four sides and nowhere inside,
+and they have more than one solution. Each band of the session, with
+`MEQ_PROBE_BAND`:
+
+| state | band's start | Newton steps | off psi~'s contours, of its extent |
 |---|---|---|---|
-| the session's field (its .nc's midplane crossings) | 0.221488 | 0.285619 | 0.321234 |
-| the cold judge's field | 0.221487 | 0.285619 | 0.321234 |
-| the session's band, Newton-Krylov (served) | 0.196947 | 0.262553 | 0.311158 |
-| the session's band, `MirrorBandNewtonKrylov = false` (served) | 0.221487 | | |
+| opened at 0.25 | the rays (the counts' ladder) | 1 | 6.34e-6 |
+| the same state again | Newton-Krylov from it | 3 | 6.34e-6 |
+| resolved to 0.5 | Newton-Krylov from 0.25's | 9 (86 GMRES iterations) | **1.005e-1** |
+| adapted at 1 | Newton-Krylov from 0.5's | 4 | **1.006e-1** |
 
-With `MirrorBandNewtonKrylov = false` the case passes whole: the session's
-worst served slot is 2.44e-4, dR_dV on psi_N 0, against the cold judge and
-against the warm one. A session opened at 0.4 and resolved to 1 without an
-adapt serves 0.196950 on psi_N 0.25, the same wrong band; a cold open at 1
-serves 0.221487. A band solved from the rays sits on the field.
+The band at 0.5 converges in full steps to a residual of 2e-15 with
+spectral tails 3e-11 in psi and 3e-9 in sigma: a resolved solution of the
+band's discrete equations, nodes up to 3.1e-2 m off psi~'s contours, that
+is not the field's band. The field is the judge's (the solved midplane
+crossings of the session, the cold judge and the warm judge agree to 1e-6).
+Served, it puts R_mid on psi_N 0.25 at 0.196947, 0.25 of the band's
+psi range below the field's, and dR_dV on psi_N 0.5 is 0.292 off the judge;
+with `[output] MirrorBandNewtonKrylov = false`, or with the band at 0.5
+retried from the rays, the session serves the field's band. E is the same
+either way.
 
-What this does not cover: which earlier band the Newton-Krylov start is (the
-opening solve's, at 0.25 of the densities, is the first a session solves);
-whether a Newton-Krylov band on a single run, not a session, can land so;
-the served values of the intermediate states of a session (resolved to 0.5),
-which went through the same start.
+What `meq::Run` does (`bandOffField()`, `Run.cpp`): a warm band farther than
+1e-4 of its extent off psi~'s contours, and 16 times farther than the band
+it started from, is solved again from the rays; a band farther than 1e-2 is
+refused. The bounds are M-772's.
+
+What this does not cover: whether the band's second solution has a
+counterpart in the continuous band problem, which is posed on the field's
+contours as its sides and would carry a jump in the normal derivative there;
+whether a single run's Newton-Krylov band, one adaptive cycle's state from
+the next, can land so.
+
+### M-772
+
+**A BAND FROM THE RAYS LIES WITHIN 2.1e-3 OF ITS EXTENT OF psi~'s CONTOURS
+ON EVERY MIRROR MEASURED, AND THE OFF-FIELD BAND OF M-771 AT 0.10.** The
+band's worst node's distance from psi~'s contour of its level, over the
+band's radial extent, branch `fix/band-off-field` before its bounds, double,
+from `MEQ_PROBE_BAND_GAP`:
+
+| case | mesh | band's start | off psi~'s contours, of its extent |
+|---|---|---|---|
+| `examples/mirror-rotating.toml`, FluxSurfaces | its own | the rays | 8.23e-7 |
+| `examples/mirror-three-species.toml`, FluxSurfaces | its own | the rays | 3.82e-7 |
+| gf1-jump, k = 3, the loop at Target 1e-3 | adapted | the rays | 2.04e-6 |
+| gf1-jump, k = 3 | PlasmaSize 0.1, unadapted | the rays | 3.35e-4 |
+| gf1-jump, k = 2 | PlasmaSize 0.1, unadapted | the rays | 2.06e-3 |
+| gf1-jump, k = 3, the judge (Target 5e-5) | adapted | the rays | 1.40e-7 |
+| gf1-jump, k = 3, the warm judge | adapted | the rays | 1.96e-7 |
+| `AdaptiveTarget`'s session at 0.5 | 1612 elements | Newton-Krylov from 0.25's | 1.005e-1 |
+
+gf1-jump at k = 1 is refused by the cut rule on that mesh (an element cut by
+both labels). The bounds `meq::Run` takes: a warm band is retried above
+1e-4 of its extent, so the coarse fields' bands from the rays (3.4e-4,
+2.1e-3) would cost one dense band each if a warm start reached them, and
+refused above 1e-2, five times the coarsest band measured and a tenth of
+the off-field one.

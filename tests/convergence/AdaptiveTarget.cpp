@@ -382,11 +382,11 @@ BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
  *     the equilibrium the session holds, wherever its state came from.
  *   - THE COLD JUDGE: and that equilibrium is the one a cold solve of the
  *     same inputs finds.
- * R_mid on psi_N 1/4 of all three is printed. On the plane ends the
- * session's served band, Newton-Krylov from an earlier state's band, lies
- * 3.1 cm off its own field, and both assertions are red; with [output]
- * MirrorBandNewtonKrylov = false both pass (MEASUREMENTS.md M-771; TODO, A
- * warm-started band is served however far it lies from its field).
+ * R_mid on psi_N 1/4 of all three is printed. Here the session's band at
+ * half the densities, Newton-Krylov from the opening band, converges 0.10
+ * of its extent off its own field and is solved again from the rays
+ * (meq::Run's band-off-field check); without that check both assertions
+ * fail, by 0.29 in dR_dV (MEASUREMENTS.md M-771).
  */
 BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 {
@@ -456,5 +456,5 @@ BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 	             w.psiN );
 	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error << " off the cold judge, "
 	            "above Target " << target << ": a served band off its field, if the warm judge is off too (MEASUREMENTS.md "
-	            "M-771; TODO, A warm-started band is served however far it lies from its field)" );
+	            "M-771)" );
 }

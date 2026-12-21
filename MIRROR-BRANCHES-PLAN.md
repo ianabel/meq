@@ -21,7 +21,7 @@ cold solve's equilibrium or say that it did not.
 | 2 | the density, on the vacuum-midplane gauge's curve | the posed problem's own fold, mesh-converged near 4.16e19 | none needed: past it there is no equilibrium on any mesh | understood (M-291, M-294) |
 | 3 | the gauge | the problem statement: one set of tables is two plasmas, one per gauge | `Gauge` is a key the user sets; the `.nc` carries the true-midplane densities | understood (M-278, M-282, M-770) |
 | 4 | z → −z | symmetry breaking: a long continuation jump near either fold can land on an up-down asymmetric branch | creep in small steps when locating a ceiling; `[mesh.generate] Symmetric` meshes a symmetric mirror as its own image | no measurement of the asymmetric branch itself (`CLAUDE_FLOW.md`) |
-| 5 | the served band, not the field | the band's own equations have more than one solution: Newton-Krylov from an earlier state's band converges to one 3.1 cm off `ψ̃`'s contours | nothing: the band is served at any distance from its field | **open, a defect** (M-771) |
+| 5 | the served band, not the field | the band's own equations have more than one solution: Newton-Krylov from an earlier state's band converges to one 3.1 cm off `ψ̃`'s contours | a warm band off its field is solved again from the rays; a band past 1e-2 of its extent is refused | understood (M-771, M-772) |
 | 6 | the route to the answer | two NPC routes reach discrete solutions 1% apart in `max ψ_h` on an under-resolved mesh | `Globalisation` is not exposed | understood for the fixed boundary (M-26); not measured on a mirror |
 | 7 | the throat | a field value two-valued, not two equilibria: `q̃` across the box's fitted ends | none; the plane ends move the end off the throat | draft only (`draft/throat-two-valued`, unbuilt) |
 
@@ -86,18 +86,18 @@ symmetry, is refused beside a box.
 A box mirror's open field lines are served off an inverse band: a
 field-aligned inverse equilibrium solved by its own Newton on the run's
 source, between the labels (`INVERSE-EQUILIBRIUM-PLAN.md`). Its equations
-can have more than one solution, and only one lies on the field. With
-`[output] MirrorBandNewtonKrylov` on, its default, each band starts from
-the last one solved. In `AdaptiveTarget`'s session (M-771) that start
-converges, to a residual of 2e-15, to a band whose nodes are 3.1 cm off
-`ψ̃`'s contours: R_mid 0.1969 at `ψ_N = 0.25` where the field's own crossing
-is 0.2215. The field is the cold solve's. With the key off the band is
-solved from the rays and sits on the field, and the case passes. So:
+read `ψ̃` on the band's four sides and nowhere inside, and they can have
+more than one solution, of which one lies on the field. In
+`AdaptiveTarget`'s session (M-771) the band at half gf1-jump's densities,
+Newton-Krylov from the band at a quarter, converges in full steps to a
+resolved solution 0.10 of its extent off `ψ̃`'s contours; served, it put
+R_mid 0.1969 at `ψ_N = 0.25` where the field's crossing is 0.2215, and a
+continuation of it served the same at the case's own densities.
 
-- the warm-started band answers to the band's equations and not to the
-  field, and nothing checks the distance before serving it;
-- a key documented as changing only the steps changes the served lines,
-  which a performance key must not do (`CLAUDE.md`, *Status*).
+`meq::Run` measures every band's distance from its field (`bandOffField()`).
+A warm band past 1e-4 of its extent, and 16 times the band it started from,
+is solved again from the rays; any band past 1e-2 is refused. Bands from
+the rays read 1.4e-7 to 2.1e-3 on the mirrors measured (M-772).
 
 ### 6. The route
 
@@ -116,21 +116,17 @@ remains is to be checked rather than assumed.
 
 ## Open, in order
 
-1. **Refuse a band that is off its field.** The band records each node's
-   distance from `ψ̃`'s contours (`inverse_band_normal_gap`). A warm-started
-   band past a bound is solved again from the rays; a band from the rays
-   past it is refused. The bound is to be measured against a cold band's
-   gap at the shipped cases' resolutions.
-2. **Find which start reaches the wrong band.** The session's first band
-   is the opening solve's, at 0.25 of the densities on another mesh;
-   whether a single run's Newton-Krylov band (one state from the last
-   adaptive cycle's) can land so is not measured.
-3. **Map the band's solutions for gf1-jump** in the densities factor, so
-   that the bound in 1 is set from where the second one lies.
-4. **Decide what a session does when a field continuation leaves the cold
+1. **Is the band's second solution one of the continuous band problem?**
+   Posed on the field's contours as its sides, a second solution carries a
+   jump in `∂ψ/∂n` across them, so it is no equilibrium of the whole
+   domain. Whether it survives the band's refinement, and where in the
+   densities it appears, says how close a warm start may come to it.
+2. **Can a single run's Newton-Krylov band land off its field**, one
+   adaptive cycle's state from the next? Not seen; the check covers it.
+3. **Decide what a session does when a field continuation leaves the cold
    solve's branch.** Not seen on a mirror yet; refusing, as the driver
    refuses past the element fold, is the likely answer.
-5. **Measure entry 6 on a mirror.**
+4. **Measure entry 6 on a mirror.**
 
 ## A tokamak, for contrast
 
