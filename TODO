@@ -2506,8 +2506,8 @@ Raised 2026-08-25.
   Delta: a position Delta's flux-mass weight is a host coefficient, and a
   flux law is FullNL, whose residual and gradient run in MFEM's host element
   loop.
-  The port waits on two upstream seams (mfem-hdg-dev's
-  HDG-FLUX-LAW-DEVICE-FROM-MEQ.md) and on Delta as device data: the
+  Upstream's seams are built and installed (DEVICE-PLAN.md section 10):
+  the port waits on MEQ's half, Delta as device data first: the
   library's one Delta model is meq::SeparableAnisotropy (AN-6f), two
   Hermite tables a device view could carry; every other Delta is a host
   callable. Under --device
@@ -2606,13 +2606,11 @@ Raised 2026-08-25. See MANTA-COUPLING.md, which is the specification.
 
   BLOCKED ON THE MaNTA SIDE, so do not plan around them:
 
-    - nScalars > 0 alongside a field model is refused today. A total-current
-      constraint or a plasma-current control loop would need that unblocked.
     - DegreeAdaptation with a field model is refused.
     - An objective reading geometry directly loses its dG/dpsi term in the
       adjoint.
 
-  AND FOUR QUESTIONS THAT NOTE LEAVES OPEN, two of which are ours to answer:
+  AND THREE QUESTIONS THAT NOTE LEAVES OPEN, two of which are ours to answer:
 
     - Who owns the p(psi) mapping, the MaNTA physics case or the MEQ field
       model? This decides which side owns which half of the A_2 chain rule.
@@ -2620,8 +2618,8 @@ Raised 2026-08-25. See MANTA-COUPLING.md, which is the specification.
     - Should Geometry gain a batched form? Ours to ask for; the note suspects
       the pointwise-only signature is an oversight rather than a decision, and
       it is the hook that will hurt.
-    - Whether the error test needs to exclude the field block, and whether
-      nScalars needs unblocking first, are MaNTA-side.
+    - Whether the error test needs to exclude the field block is
+      MaNTA-side.
 
 
 ================================================================================

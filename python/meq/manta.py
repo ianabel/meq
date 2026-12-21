@@ -899,9 +899,18 @@ def model(config, grid, mesh_ready=False, table="MEQEquilibrium"):
     coupling = coupling_from(config, faces, mesh_ready, table)
 
     class MirrorEquilibrium(manta.EquilibriumModel):
+        # MaNTA calls WriteRestart only on a model that declares it writes
+        # one, and names the file <base>.restart.<name lowercased>.nc, so
+        # "MEQ" is what [MEQEquilibrium] RestartFile's <base>.restart.meq.nc
+        # expects. The spec passed below is what MaNTA reads: its base class
+        # reads the class attributes only when it builds the spec itself.
+        name = "MEQ"
+        writes_restart = True
+
         def __init__(self):
             spec = manta.EquilibriumSpec(geometry=[manta.GeometrySlot(name) for name in coupling.slot_names()],
-                                         label="x", name="MEQ", response=manta.EquilibriumResponse.Model)
+                                         label="x", name=self.name, response=manta.EquilibriumResponse.Model,
+                                         writesRestart=self.writes_restart)
             super().__init__(spec)
             self.coupling = coupling
 

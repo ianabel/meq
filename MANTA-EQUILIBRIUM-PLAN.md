@@ -770,12 +770,11 @@ generation's refused by name), beside each of MaNTA's restart files as
 sets `[MEQEquilibrium] RestartFile`, which opens the session from it at MaNTA's
 state on the adapted mesh,
 the exact restart, with no continuation (`ADAPTIVE-SESSION-PLAN.md` AS-4;
-MaNTA's half requested in `MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`). The step limited in the
+MaNTA's half built on its main from `960d615`). The step limited in the
 potential inside the one Newton loop is the fix owed (TODO). MaNTA's half, the mirror case reading the slots, is requested in
 `MANTA-MIRROR-COUPLING-REQUESTS.md`: the case is mirror-physics' `mirror_plasma`
-(`~/projects/manta/mirror-physics`, Python only), and MaNTA's prerequisite is
-`fix/scalars-with-geometry`, under which `SystemSolver::checkGeometrySource`
-admits a model beside the case's scalars, whose geometry is read at the
+(`~/projects/manta/mirror-physics`, Python only). MaNTA's main admits an
+equilibrium model beside the case's scalars, whose geometry is read at the
 `k + 1` basis nodes under `Superconvergent` — points the adapter serves.
 
 ### 4.8 `manta/content-solve` — the equilibrium that reproduces MaNTA's contents

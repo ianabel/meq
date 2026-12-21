@@ -78,7 +78,8 @@ is, with no history. What was decided against is `CLAUDE_DECLINED.md`.
   `--device`, `cpu` included, at configuration (exit 1), before the library
   would refuse it; `AnisotropicConvergence`'s `debug` and `cuda` arms assert
   the library's refusal.
-  `DEVICE-PLAN.md` §10 has the port, blocked on two upstream seams.
+  `DEVICE-PLAN.md` §10 has the port: upstream's seams are built and
+  installed, and MEQ's half is open.
 * **Residency is built and gated on the data.** The iterate's readers, the axis
   search and the bordered columns have device routes that open by themselves
   once their input is device-valid. Over a `machine-f-diiid` run the bus carries

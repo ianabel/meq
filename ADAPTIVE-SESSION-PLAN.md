@@ -444,22 +444,40 @@ RestartFile`, set by the mirror-physics driver, opening the session from it at
 MaNTA's state
 (`RunOptions::opening`, `content_unknowns` in the `.nc`), the band the state
 served coming back with it (`inverse_band_*`), so the lines are the file's to
-the bit on the default Newton-Krylov route too. MaNTA's half is
-`MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md`. In `PythonMantaAdapter`:
+the bit on the default Newton-Krylov route too. The model's spec declares
+`writesRestart`, without which MaNTA never calls `WriteRestart`, and is
+named `MEQ`, which MaNTA lowercases into the file's name. In `PythonMantaAdapter`:
 `test_the_first_solve_adapts_before_it_returns`,
 `test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused`,
 `test_an_adapt_at_or_below_the_target_returns_its_answer`,
 `test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step`,
 `test_a_restart_on_the_default_band_route_serves_the_session_s_band`,
 `test_a_reset_run_repeats_its_adapts_to_the_bit`, and
-`test_manta_adapts_and_restarts_through_the_model`, red until MaNTA's half. `RunSession`'s `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` and
+`test_manta_adapts_and_restarts_through_the_model`, the last only where
+MaNTA's module is on the path (`MEQ_MANTA_PYTHONPATH`). `RunSession`'s `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` and
 `PythonResolve`'s `test_an_adaptive_configuration_resolves_on_its_adapted_mesh`.
 
-**Build, MEQ's half:** `MirrorCoupling.adapt()` and `Adapt` on
-`meq.manta.model()`'s `EquilibriumModel`; `continue_to()` adapting before it
-returns the first answer; `reset()` restoring the opening mesh.
-
-**Filed:** §2.3's requests, in `~/projects/manta`, with its session pinged.
+**MaNTA's half is built**: MaNTA's main from `960d615` (PR #117).
+`Adapt` and `WriteRestart` are optional virtuals on `EquilibriumModel`,
+offered only under MaNTA's `[configuration] AdaptEquilibrium = true`, which
+is refused with no equilibrium model or beside a `FieldModel`. As built:
+- **Only at a safe point**: an accepted step at an output time, and the
+  start of a resumed steady slice.
+- **An answer returned unchanged, or `None`, moves nothing**; a changed
+  one is adopted at the same state, and the output cache, tier 1's reduced
+  blocks, both `PhysicsDerivatives` records and the adjoint's blocks and
+  cache are dropped. The solve cache is replaced, not dropped.
+- **No Jacobian needs forcing out of the way.** SUNDIALS' Newton sets up
+  its linear solver at the start of every nonlinear solve, so every steady
+  slice begins with a fresh Jacobian; a time march calls `IDAReInit`, and
+  IDA then builds one on its next step.
+- **A throw out of `Adapt` ends a time march without `finishRun()`**: no
+  restart file, no diagnostics. `MirrorCoupling.adapt()` raises only on a
+  configuration with no `[adaptivity]`; an adapt that fails numerically is
+  `Run::adapt()`'s `Failed`, the session as it was, and returns `answer`.
+- **The adapts are logged and counted, not written to MaNTA's netCDF**
+  (§2.3's item 3 waits on MaNTA's output rework); `coupling.adapts` is the
+  record.
 
 **Tests (red before):** in `PythonMantaAdapter`, a driven sequence (solve,
 adapt, solve, then a response on the pre-adapt answer, refused); a second
@@ -470,13 +488,23 @@ at the file's inputs in no Newton step (M-484); and, in `RunSession`,
 `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh`, to the bit: a session
 reopened on the adapted mesh, which the restart is the route to.
 
-**Acceptance, coupled** (once MaNTA's half lands). A GF1 transient at
+**Acceptance, coupled.** A GF1 transient at
 `Target` 1e-4, adapting at output times:
 - it reaches a steady state within `Target` of the same run on its final
   mesh held fixed;
 - reported: the number of adapts; IDA's steps, error-test failures and
   Jacobian builds after each `IDAReInit`, against a no-adapt run on a fixed
   fine mesh; and the equilibrium-solve counts.
+
+What MaNTA reports of these: the adapts, as `Equilibrium mesh adapts : N`
+in its run summary; the steps per mesh generation, by differencing the
+cumulative `Writing output at t ( N timesteps )` lines, since each adapt
+follows its output line; the equilibrium-solve counts from a Python driver
+(`getEquilibriumSolves()`, `getOutputEquilibriumSolves()`,
+`getEquilibriumAdapts()`), not printed. **Error-test failures are not
+reported at all** (MaNTA never calls `IDAGetNumErrTestFails`), and the
+Jacobian builds only as run totals: both are requests to MaNTA before this
+acceptance can be read.
 
 That report is the measurement of whether repeated remeshing perturbs
 MaNTA's convergence (§7, R2).

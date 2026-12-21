@@ -72,7 +72,7 @@ software and part bandwidth.
 * **The hardware's**: whether FP32 pays on a resident solve (§7.6), and
   upstream's crossover on MEQ's triangles (§6). The kit has no single arm.
 * **The anisotropy on the device** (§10): refused under any Device, and
-  blocked on two upstream seams before MEQ's half can start.
+  upstream's seams built and installed; MEQ's half not started.
 * **`TauFollowsReaction` on the device** (§8) and **the accuracy pieces still on
   the host** (§9).
 
@@ -867,14 +867,40 @@ per-point host loop inside the solve, which the refusal exists to prevent:
   caller-integrand and condensation route declines, and the batched
   `Reconstruct()` evaluates the frozen law per point on the host.
 
-**What it needs, upstream** (`../../mfem-hdg-dev/doc/HDG-FLUX-LAW-DEVICE-FROM-MEQ.md`):
+**Upstream's three seams are built** (`../../mfem-hdg-dev/doc/HDG-FLUX-LAW-DEVICE-FROM-MEQ.md`,
+`meq-integration` from `c9b561fdc1`; `install-nocuda` carries all three):
 
-1. a pointwise flux-mass weight the batched element mass reads on the device
-   (a `QuadratureFunctionCoefficient` on the integrator's rule);
-2. `FullNL` with the flux law as a caller device callable in
-   `NonlinearResidualBatched()`'s Prepare/Finish shape, and the element-local
-   Newton batched across elements;
-3. the reconstruction's frozen law through the same seam.
+1. **A pointwise flux-mass weight read on the device.**
+   `HDGElementMassOnDevice()` takes a scalar `QuadratureFunctionCoefficient`,
+   alone or as a factor of a `ProductCoefficient`, on a `QuadratureSpace` of
+   the flux space's mesh with one geometry, **at the integrator's own rule**
+   (`mass->SetIntRule( &qs.GetIntRule( 0 ) )`). The values are read, never
+   evaluated, so filled on the device the mass stays there. A position `Δ`
+   is `ProductCoefficient( GridFunctionCoefficient( R ),
+   QuadratureFunctionCoefficient( w ) )`, `w = 1/(1 − Δ)` filled by MEQ. At
+   another rule it is weighed on the host; the face routes
+   (`HDGCoefficientOnDevice()`) refuse a quadrature function, having no
+   values at face points, but take a `ProductCoefficient` of what they take.
+2. **`FullNL` with the flux law as a caller device callable**:
+   `NPCFluxLawResidual( b, x, x_tr, r, r_tr, law, f[, tau] )` and
+   `NPCFluxLawGradient( x, x_tr, law, g[, tau] )`, `law( HDGFluxPoint, F,
+   dFdp, dFdu )` at the `MixedConductionNLFIntegrator`'s own rule
+   (`2k + OrderW` unless set), `dFdu` column-major. It applies where
+   `CanBatchFluxLaw()` holds: one such integrator on an L2 flux of
+   `vdim = dim`, one equation, the potential side as the caller-integrand
+   route's; elsewhere both calls are `NPCResidual()`/`NPCGradient()`, so the
+   callable must be the integrator's host law to the bit. No element-local
+   Newton (MEQ runs none), and **no condensation cache**: `A` moves with the
+   state.
+3. **The reconstruction's frozen law**: `Reconstruct( ..., law )` and
+   `ReconstructFluxAndPot( ..., law )`, `law( e, q, x, p, K, g )` giving `K`
+   and `g` at zero flux at `p_h`, at the flux mass's rule on the **enriched**
+   flux space (`2(k+1) + OrderW`). It returns whether the law was evaluated:
+   only on the batched route, so the per-element routes
+   (`ReconstructElements()`, `BuildReconstructionOperator()`, `Serial`,
+   `Threaded`) keep the host law. **`Δ(B)` reads a solved flux, so its law
+   keys that read on `( e, q )` or evaluates it at `x`** — which is also
+   the fix for the solved-flux read below.
 
 **What it needs, MEQ's half**, once those land:
 

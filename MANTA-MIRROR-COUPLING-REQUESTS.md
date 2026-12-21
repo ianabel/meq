@@ -10,12 +10,11 @@ mirror case is mirror-physics' `mirror_plasma`** (`~/projects/manta/mirror-physi
 a Python case with no C++ counterpart; `src/python-physics/mirror-plasma` is a
 frozen copy and is not the one to change.
 
-**MaNTA's prerequisite is `fix/scalars-with-geometry`**:
-`SystemSolver::checkGeometrySource` refuses an equilibrium model beside a
-case with scalars (`nScalars > 0`), which the mirror case has; the branch
-lifts that, and reads the scalars' geometry at the `k + 1` basis nodes too
-under `Superconvergent`. MEQ serves its geometry at the faces and at the basis
-nodes of the first solve (section 2), which covers those points.
+MaNTA's main admits an equilibrium model beside a case with scalars
+(`nScalars > 0`), which the mirror case has, and reads the scalars' geometry
+at the `k + 1` basis nodes under `Superconvergent`. MEQ serves its geometry
+at the faces and at the basis nodes of the first solve (section 2), which
+covers those points.
 
 What MEQ asks of the mirror case:
 
@@ -159,8 +158,10 @@ mode).
 
 ## 6. Where to run it
 
-MaNTA's module is `build/release/python` at e279d76; the `manta` in
-`src/.venv`'s site-packages is stale and predates `EquilibriumModel`. MEQ's
-module is built for the same Python (3.14) and imports beside it, MEQ first;
-MEQ's `PythonMantaAdapter` registers the model against that build when
-`MEQ_MANTA_PYTHONPATH` names it.
+MaNTA's module must be built from its main at `960d615` or later (which
+carries `Adapt`, `WriteRestart` and `writesRestart`) for the Python MEQ's
+module is built for, 3.14: the two import into one interpreter, MEQ first.
+The `manta` in `src/.venv`'s site-packages is stale and predates
+`EquilibriumModel`. MEQ's `PythonMantaAdapter` registers the model against
+that build when `MEQ_MANTA_PYTHONPATH` names its `python/` directory, and
+skips its MaNTA cases loudly otherwise.

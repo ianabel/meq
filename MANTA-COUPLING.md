@@ -475,12 +475,6 @@ directions are built.
 
 Honest list, so none of these arrive as surprises:
 
-* **`nScalars > 0` alongside a field model is refused** at `setFieldModel`. The
-  reason is a branch disagreement rather than a missing feature (one
-  `dSources_dScalars` path builds a `State` with no geometry rows), so it is
-  fixable, but it is refused today. If MEQ coupling needs global scalars — a
-  total current constraint, a plasma current control loop — this needs doing
-  first.
 * **A field model cannot be written in Python.** `FieldModel` has no pybind11
   class, and `FieldModel` is a `ProblemSelection` key, so a coupled run is a
   config-file run. Not a problem for MEQ, which is C++.
@@ -586,13 +580,11 @@ Things this note could not settle, listed so they are not lost:
 3. **Who owns the $p(\psi)$ mapping** — the MaNTA physics case or the MEQ field
    model? This determines which side owns which half of the $A_2$ chain rule
    (§7).
-4. **Does `nScalars > 0` need unblocking first?** A current constraint or a
-   control loop would need it (§11).
-5. **The distribution function's form** (§3, *The distribution function MEQ
+4. **The distribution function's form** (§3, *The distribution function MEQ
    receives*): $f_s(\psi, E, \mu)$ or $f_s(P_\phi, E, \mu)$? On what
    $(E, \mu)$ grid? Does MaNTA pass $\partial f_s/\partial\psi$, or surfaces
    dense enough to difference? Which species are kinetic?
-6. **Tier 1 with a distribution function.** MEQ's response becomes one to
+5. **Tier 1 with a distribution function.** MEQ's response becomes one to
    $f_s$, chained through the Fokker–Planck solver's own response to
    $(n_s, U_s)$. MEQ would owe $\partial R/\partial f_s$ as a linear
    functional. Whether MaNTA's side owns the chain through the Fokker–Planck

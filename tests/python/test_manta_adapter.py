@@ -41,8 +41,8 @@ W_s = ( 3/2 ) T_s N_s from the files' temperatures. Asserted:
   answer; a restart from MEQ's .nc written beside MaNTA's restart file
   reopens on the adapted mesh at MaNTA's state in no Newton step; a reset
   run repeats its adapts to the bit; and, where `manta` imports, MaNTA's
-  EquilibriumModel has Adapt and WriteRestart, red until MaNTA's half
-  (MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md).
+  EquilibriumModel has Adapt and WriteRestart (MaNTA's PR #117), and the
+  model's spec asks MaNTA to call WriteRestart.
 Marked `long` and run as its own test (PythonMantaAdapterGF1): MaNTA's first
 GF1 Solve from its initial state (mirror-manta-gf1.toml,
 manta-gf1-initial.dat) is reached by continuation from the tables, the whole
@@ -637,6 +637,10 @@ def test_the_model_registers_with_manta(coupled):
     assert numpy.array_equal(adapter.star_points(faces(), TRANSPORT_DEGREE), theirs)
     made = adapter.model(WHOLE, manta.Grid(list(faces())), mesh_ready=True)
     assert isinstance(made, manta.EquilibriumModel)
+    # MaNTA calls WriteRestart only where the spec it reads says so, and
+    # names the file from the spec's name: <base>.restart.meq.nc.
+    assert made.spec.writesRestart, "MaNTA would never call the model's WriteRestart"
+    assert made.spec.name.lower() == "meq"
     manta.registerEquilibriumModel("MEQ", lambda config, grid: adapter.model(config, grid, mesh_ready=True))
     equilibrium = made.Solve(states, points, weights, 0.0, None)
     assert numpy.array_equal(made.Geometry(equilibrium, points), answer.geometry(points))
@@ -1441,7 +1445,7 @@ def test_manta_adapts_and_restarts_through_the_model():
     """MaNTA's half (MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md): Adapt on
     its EquilibriumModel, optional, and the model's WriteRestart called
     beside each restart file, its path handed back as [MEQEquilibrium]
-    RestartFile. Red until MaNTA has them."""
+    RestartFile (MaNTA's PR #117, on its main from 960d615)."""
     import manta
 
     assert "Adapt" in vars(manta.EquilibriumModel), (
