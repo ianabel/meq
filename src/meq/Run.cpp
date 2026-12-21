@@ -1780,6 +1780,11 @@ struct meq::Run::Impl
 	double driverPrepareCpuSeconds = 0.0;
 	double sweepOverheadSeconds = 0.0;
 	double sweepOverheadCpuSeconds = 0.0;
+	/// Run::snapshot()'s taking of the state: its capture, the lines off
+	/// the band (so bandSolve, bandRead and post's share are inside it),
+	/// the contents delivered and the gauge's crossings.
+	double snapshotSeconds = 0.0;
+	double snapshotCpuSeconds = 0.0;
 	std::unique_ptr<meq::Configuration> config;
 	std::shared_ptr<meq::Source const> source;
 	std::shared_ptr<meq::NormalisedSource> normalised;
@@ -2010,7 +2015,7 @@ namespace
 			         &impl.bandReadSeconds, &impl.bandReadCpuSeconds, &impl.bandTangentSeconds,
 			         &impl.bandTangentCpuSeconds, &impl.driverPrepareSeconds,
 			         &impl.driverPrepareCpuSeconds, &impl.sweepOverheadSeconds,
-			         &impl.sweepOverheadCpuSeconds };
+			         &impl.sweepOverheadCpuSeconds, &impl.snapshotSeconds, &impl.snapshotCpuSeconds };
 		}
 
 		/// Swap every member with the run's: from a default SolvedState that
@@ -3145,6 +3150,40 @@ std::uint64_t meq::Run::generation() const
 	return impl->generation;
 }
 
+meq::Run::StateTimings meq::Run::stateTimings() const
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::stateTimings(): there is no solved state" );
+	Impl const &m = *impl;
+	StateTimings out;
+	out.solve = { m.solveSeconds, m.solveCpuSeconds };
+	out.support = { m.supportSeconds, m.supportCpuSeconds };
+	out.build = { m.buildSeconds, m.buildCpuSeconds };
+	out.check = { m.checkSeconds, m.checkCpuSeconds };
+	out.post = { m.postSeconds, m.postCpuSeconds };
+	out.estimate = { m.estimateSeconds, m.estimateCpuSeconds };
+	out.bandSolve = { m.bandSolveSeconds, m.bandSolveCpuSeconds };
+	out.bandRead = { m.bandReadSeconds, m.bandReadCpuSeconds };
+	out.bandTangent = { m.bandTangentSeconds, m.bandTangentCpuSeconds };
+	out.snapshot = { m.snapshotSeconds, m.snapshotCpuSeconds };
+	if ( m.solver )
+	{
+		out.newtonIterations = m.solver->newtonIterations();
+		meq::GradShafranovSolver::StepProfile const &p = m.solver->stepProfile();
+		out.newtonTotal = { p.totalSeconds, p.totalCpuSeconds };
+		out.residual = { p.residualSeconds, p.residualCpuSeconds };
+		out.gradient = { p.gradientSeconds, p.gradientCpuSeconds };
+		out.traceFactor = { p.traceFactorSeconds, p.traceFactorCpuSeconds };
+		out.traceSolve = { p.traceSolveSeconds, p.traceSolveCpuSeconds };
+		out.npcTraversal = { p.npcTraversalSeconds, p.npcTraversalCpuSeconds };
+		out.constraint = { p.constraintSeconds, p.constraintCpuSeconds };
+		out.borderAssembly = { p.borderAssemblySeconds, p.borderAssemblyCpuSeconds };
+		out.borderSolve = { p.borderSolveSeconds, p.borderSolveCpuSeconds };
+		out.prepare = { p.prepareSeconds, p.prepareCpuSeconds };
+	}
+	return out;
+}
+
 meq::FluxFamilyOptions meq::Run::Impl::outputFamilyOptions() const
 {
 	meq::OutputConfig const &output = config->getOutput();
@@ -3162,6 +3201,8 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 		throw std::logic_error( "meq::Run::snapshot(): there is no solved state" );
 	if ( !impl->currentSnapshot )
 	{
+		auto const snapshotStarted = std::chrono::steady_clock::now();
+		double const snapshotStartedCpu = cpuNow();
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
 		if ( impl->config->getSource().supportIsBox() )
 		{
@@ -3192,6 +3233,9 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 				impl->extractFamily( impl->outputFamilyOptions() ) );
 		}
 		impl->currentSnapshot = taken;
+		impl->snapshotSeconds
+			+= std::chrono::duration<double>( std::chrono::steady_clock::now() - snapshotStarted ).count();
+		impl->snapshotCpuSeconds += cpuNow() - snapshotStartedCpu;
 	}
 	return impl->currentSnapshot;
 }

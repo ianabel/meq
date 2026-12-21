@@ -216,6 +216,37 @@ def coupled():
         os.chdir(old)
 
 
+def test_each_solve_is_timed_by_leg(coupled):
+    """The timing instruments: the coupling keeps one record per call MaNTA
+    makes, a solve's Python legs adding to no more than its wall time, and
+    MEQ's legs of the state it holds (Session.timings()), each a wall and a
+    CPU second, nested as documented: the Newton inside the solve, the band
+    inside the snapshot. The snapshot is taken once per state, so a second
+    read of it costs no extraction."""
+    coupling, states, points, weights, answer, here = coupled
+    solves = [r for r in coupling.timings if r["call"] == "solve"]
+    assert solves, "the fixture's solve was not recorded"
+    record = solves[0]  # the fixture's own, which `answer` is
+    python = sum(record[name] for name in ("inputs", "resolve", "snapshot", "answer"))
+    assert 0.0 < python <= record["total"]
+    legs = record["meq"]
+    assert legs["newton_iterations"] == answer.snapshot.newton_iterations
+    for name, value in legs.items():
+        if name != "newton_iterations":
+            wall, cpu = value
+            assert wall >= 0.0 and cpu >= 0.0, name
+    assert legs["solve"][0] > 0.0 and legs["snapshot"][0] > 0.0
+    assert legs["newton_total"][0] <= legs["solve"][0]
+    assert legs["band_solve"][0] + legs["band_read"][0] <= legs["snapshot"][0]
+    before = coupling.session.timings()["snapshot"]
+    coupling.session.snapshot()
+    assert coupling.session.timings()["snapshot"] == before
+    line = adapter.timing_line(record)
+    assert line.startswith("meq.manta solve") and "Newton" in line
+    summary = coupling.timing_summary()
+    assert summary[("solve", record["kind"])]["count"] == len([r for r in solves if r["kind"] == record["kind"]])
+
+
 def test_the_basis_is_meqs():
     """The moments of a Hermite content per unit psi_n, read through MaNTA's
     quadrature of its content per unit x, are meq.content_moments' to

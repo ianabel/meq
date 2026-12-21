@@ -47,6 +47,8 @@ wherever MaNTA's boundary values are not zero.
 import copy
 import math
 import os
+import sys
+import time
 import tomllib
 
 import numpy
@@ -255,6 +257,10 @@ class MirrorCoupling:
       (Snapshot.content_beyond_labels). MEQ's TOML's, else off, by default.
       Where it acts MEQ takes the fixed source rule in place of the box's
       exact cut rule, and refuses a ``CutRule = true`` its TOML writes.
+    * ``ReportTimings`` -- print one line per call MaNTA makes (Solve,
+      applyResponse, Adapt, WriteRestart) to stderr with its wall time and
+      MEQ's legs (``timings``, timing_line()); off by default. The record is
+      kept either way.
     * ``RestartFile`` -- the .nc the model wrote beside MaNTA's restart file
       (WriteRestart(), ``<base>.restart.meq.nc``), read relative to
       ``BaseDirectory``. The mirror-physics driver sets it on a restart, not
@@ -350,6 +356,9 @@ class MirrorCoupling:
         self.restart_file = None if restart is None else os.path.join(base, str(restart))
         self.adaptive = bool(self.meq_config.get("adaptivity", {}).get("Enabled", False))
         self.adapts = []
+        self.report_timings = bool(get("ReportTimings", False))
+        self.timings = []
+        self.stage_timings = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
@@ -517,6 +526,7 @@ class MirrorCoupling:
         self.output_x = None
         self.star = numpy.empty(0)
         self.adapts = []
+        self.timings = []
 
     def lines_for(self, points):
         """The lines frozen at the first solve: the faces, the basis nodes it
@@ -575,16 +585,81 @@ class MirrorCoupling:
         the first, by continuation from the session's opening state
         (continue_to()), or on a restart opened from ``RestartFile`` at
         MaNTA's state."""
+        record = {"call": "solve", "kind": "resolve"}
+        started = time.perf_counter()
         species, momentum = self.inputs(states, points, weights)
-        if self.session is None and self.restart_file is not None:
-            self.open(points, self.restart_file, species, momentum)
-        elif self.session is None:
-            self.open(points)
-            self.continue_to(states, points, weights)
-        else:
-            self.session.resolve(species=species, angular_momentum=momentum,
-                                 warm=None if warm is None else warm.snapshot)
-        return Answer(self, self.session.snapshot(), species, momentum)
+        record["inputs"] = time.perf_counter() - started
+        mark = time.perf_counter()
+        try:
+            if self.session is None and self.restart_file is not None:
+                record["kind"] = "restart"
+                self.open(points, self.restart_file, species, momentum)
+            elif self.session is None:
+                record["kind"] = "first"
+                self.open(points)
+                record["open"] = time.perf_counter() - mark
+                self.continue_to(states, points, weights)
+                record["stages"] = self.stage_timings
+            else:
+                self.session.resolve(species=species, angular_momentum=momentum,
+                                     warm=None if warm is None else warm.snapshot)
+        except Exception:
+            # A failed solve costs MaNTA a cut step: kept, with no MEQ legs,
+            # since the session holds the state it held before.
+            record["kind"] += " failed"
+            record["resolve"] = time.perf_counter() - mark
+            record["total"] = time.perf_counter() - started
+            record["stages"] = getattr(self, "stage_timings", None) if record["kind"].startswith("first") else None
+            self.timings.append(record)
+            if self.report_timings:
+                print(timing_line(record), file=sys.stderr, flush=True)
+            raise
+        record["resolve"] = time.perf_counter() - mark
+        mark = time.perf_counter()
+        snapshot = self.session.snapshot()
+        record["snapshot"] = time.perf_counter() - mark
+        mark = time.perf_counter()
+        answer = Answer(self, snapshot, species, momentum)
+        record["answer"] = time.perf_counter() - mark
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        return answer
+
+    # ---- the timing instruments ------------------------------------------
+    def _record(self, record):
+        """Keep one call's timing record in ``timings``, with MEQ's legs for
+        the state the session holds after it (Session.timings()), and print
+        it under ``ReportTimings``."""
+        if self.session is not None:
+            try:
+                record["meq"] = self.session.timings()
+            except Exception:  # no solved state: a refused first solve
+                record["meq"] = None
+        self.timings.append(record)
+        if self.report_timings:
+            print(timing_line(record), file=sys.stderr, flush=True)
+
+    def timing_summary(self):
+        """The record added up by call and kind: {(call, kind): {"count",
+        "total", and each Python leg's and MEQ leg's wall seconds summed}}.
+        MEQ's legs are the held state's after each call, so a response or a
+        write_restart, which solve nothing, repeat the last solve's: only
+        the solves' MEQ legs are summed."""
+        out = {}
+        for record in self.timings:
+            key = (record["call"], record.get("kind", ""))
+            entry = out.setdefault(key, {"count": 0})
+            entry["count"] += 1
+            for name, value in record.items():
+                if isinstance(value, float):
+                    entry[name] = entry.get(name, 0.0) + value
+            if record["call"] == "solve" and record.get("meq"):
+                for name, value in record["meq"].items():
+                    if isinstance(value, tuple):
+                        entry["meq." + name] = entry.get("meq." + name, 0.0) + value[0]
+                    else:
+                        entry["meq." + name] = entry.get("meq." + name, 0) + value
+        return out
 
     def opening_variables(self, snapshot, points, states):
         """The state ``snapshot`` holds in MaNTA's variables at ``points``:
@@ -634,6 +709,7 @@ class MirrorCoupling:
         opening, start = held, None
         target = numpy.asarray(states["Variable"], dtype=float)
         self.stages = []
+        self.stage_timings = []
         # The crawls a stage may take: none. Its resolve stops at one more.
         accepted = 0
         reached, step = 0.0, 1.0
@@ -644,14 +720,23 @@ class MirrorCoupling:
             moved = states if to == 1.0 else {"Variable": (1.0 - to) * start + to * target}
             species, momentum = self.inputs(moved, points, weights)
             why = None
+            stage = {"lambda": to}
+            mark = time.perf_counter()
             try:
                 self.session.resolve(species=species, angular_momentum=momentum, warm=held,
                                      stall_limit=accepted + 1)
+                stage["resolve"] = time.perf_counter() - mark
+                mark = time.perf_counter()
                 got = self.session.snapshot()
+                stage["snapshot"] = time.perf_counter() - mark
+                stage["meq"] = self.session.timings()
                 if got.longest_crawl > accepted:
                     why = f"crawled ({got.longest_crawl} steps damped below 1/64)"
             except SolveError as failure:
+                stage["resolve"] = time.perf_counter() - mark
                 why = f"refused or stopped at a crawl ({str(failure).splitlines()[0]})"
+            stage["outcome"] = "reached" if why is None else "refused"
+            self.stage_timings.append(stage)
             if why is None:
                 held, reached = got, to
                 self.stages.append((to, got.newton_iterations))
@@ -696,12 +781,23 @@ class MirrorCoupling:
             raise ValueError("meq.manta: the session adapts only under MEQ's [adaptivity]; its configuration "
                              "has none")
         session = self.session
+        started = time.perf_counter()
+        record = {"call": "adapt"}
         if session.snapshot().sequence != answer.snapshot.sequence:
             session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+            record["hold"] = time.perf_counter() - started
+        mark = time.perf_counter()
         report = self._adapt(t)
+        record["adapt"] = time.perf_counter() - mark
+        record["kind"] = report["outcome"]
         if report["outcome"] != "adapted":
+            record["total"] = time.perf_counter() - started
+            self._record(record)
             return answer
-        return Answer(self, session.snapshot(), answer.species, answer.momentum)
+        adapted = Answer(self, session.snapshot(), answer.species, answer.momentum)
+        record["total"] = time.perf_counter() - started
+        self._record(record)
+        return adapted
 
     def write_restart(self, answer, path):
         """MEQ's .nc for ``answer``'s state, at ``path`` (``.nc`` added where
@@ -722,10 +818,17 @@ class MirrorCoupling:
                                   f"{answer.snapshot.generation}, and the session is on generation "
                                   f"{held.generation}: its state is numbered by a mesh the session no longer "
                                   f"holds, so it cannot be written; write the answer the adapt returned")
+        started = time.perf_counter()
+        record = {"call": "write_restart"}
         if held.sequence != answer.snapshot.sequence:
             session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+            record["hold"] = time.perf_counter() - started
         stem = path[:-3] if path.endswith(".nc") else path
+        mark = time.perf_counter()
         session.write_restart(stem)
+        record["write"] = time.perf_counter() - mark
+        record["total"] = time.perf_counter() - started
+        self._record(record)
         return stem + ".nc"
 
     # ---- the geometry ----------------------------------------------------
@@ -852,11 +955,46 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     So the response at ``answer`` is the same bits whatever was solved
     between."""
     session = coupling.session
+    started = time.perf_counter()
+    record = {"call": "response"}
     if session.snapshot().sequence != answer.snapshot.sequence:
         session.hold(answer.snapshot, species=answer.species, angular_momentum=answer.momentum)
+        record["hold"] = time.perf_counter() - started
+    mark = time.perf_counter()
     direction = coupling.direction(states, dp, points, weights)
+    record["direction"] = time.perf_counter() - mark
+    mark = time.perf_counter()
     table = coupling.table(session.apply_response(direction))
+    record["apply"] = time.perf_counter() - mark
+    record["total"] = time.perf_counter() - started
+    coupling._record(record)
     return table[:, coupling.line_index(geometry_points)]
+
+
+#: MEQ's legs timing_line() prints, in order: the resolve's solve and its
+#: Newton, then the snapshot and the band inside it.
+TIMING_LINE_LEGS = ("solve", "newton_total", "snapshot", "band_solve", "band_read", "post")
+
+
+def timing_line(record):
+    """One call's record (MirrorCoupling.timings) as one line: the call, its
+    wall time and Python legs, then MEQ's Newton steps and legs as wall
+    seconds with busy cores, cpu/wall, in brackets."""
+    words = [f"meq.manta {record['call']}"]
+    if record.get("kind"):
+        words.append(f"({record['kind']})")
+    words.append(f"{record.get('total', 0.0):.2f} s:")
+    words += [f"{name} {value:.2f}" for name, value in record.items()
+              if isinstance(value, float) and name != "total"]
+    if record.get("stages"):
+        words.append(f"stages {len(record['stages'])}")
+    meq = record.get("meq")
+    if meq and record["call"] == "solve":
+        words.append(f"| MEQ: {meq['newton_iterations']} Newton,")
+        for name in TIMING_LINE_LEGS:
+            wall, cpu = meq[name]
+            words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")
+    return " ".join(words)
 
 
 def coupling_from(config, faces, mesh_ready=False, table="MEQEquilibrium"):

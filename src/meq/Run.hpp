@@ -427,6 +427,34 @@ namespace meq
 			std::uint64_t generation() const;
 
 			/**
+			 * WHERE THE HELD STATE'S TIME WENT: the legs of the solve or
+			 * resolve that made it, and of its snapshot once taken, each as
+			 * wall and process-CPU seconds (CPU over wall is a leg's busy
+			 * cores). A resolve starts every leg at zero, and a failed one
+			 * leaves the held state's as they were, so they are the held
+			 * state's alone. The band's legs and `post` accrue whenever the
+			 * state's lines are read, which snapshot() does: so `snapshot`
+			 * CONTAINS `post`, `bandSolve` and `bandRead`, and `newtonTotal`
+			 * and its legs are inside `solve`. Timings, not answers: on a
+			 * contended machine they are not a measurement.
+			 */
+			struct StateTimings
+			{
+				struct Clock
+				{
+					double wall = 0.0;
+					double cpu = 0.0;
+				};
+				int newtonIterations = 0;
+				Clock solve, support, build, check, post, estimate;
+				Clock bandSolve, bandRead, bandTangent, snapshot;
+				/// GradShafranovSolver::stepProfile() of the state's solve.
+				Clock newtonTotal, residual, gradient, traceFactor, traceSolve, npcTraversal, constraint,
+				      borderAssembly, borderSolve, prepare;
+			};
+			StateTimings stateTimings() const;
+
+			/**
 			 * DROP THE SPARE SOLVER: the last state's solver, which the next
 			 * resolve reuses as its first rather than build one. The next
 			 * resolve builds a fresh solver, as the first after solve() does.

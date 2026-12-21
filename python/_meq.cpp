@@ -558,6 +558,11 @@ namespace
 				return run->generation();
 			}
 
+			meq::Run::StateTimings stateTimings() const
+			{
+				return run->stateTimings();
+			}
+
 			std::shared_ptr<meq::EquilibriumSnapshot const> snapshot()
 			{
 				try
@@ -1615,6 +1620,43 @@ class Lines(dict):
 		.def_property_readonly( "generation", &Session::generation,
 		      "The mesh generation the session holds: 0 for its first mesh, one more "
 		      "for each adapt that changed it." )
+		.def( "timings", []( Session const &self )
+		      {
+		          meq::Run::StateTimings const t = self.stateTimings();
+		          py::dict out;
+		          auto const leg = [ &out ]( char const *name, meq::Run::StateTimings::Clock const &c )
+		          {
+		              out[ name ] = py::make_tuple( c.wall, c.cpu );
+		          };
+		          out[ "newton_iterations" ] = t.newtonIterations;
+		          leg( "solve", t.solve );
+		          leg( "support", t.support );
+		          leg( "build", t.build );
+		          leg( "check", t.check );
+		          leg( "post", t.post );
+		          leg( "estimate", t.estimate );
+		          leg( "band_solve", t.bandSolve );
+		          leg( "band_read", t.bandRead );
+		          leg( "band_tangent", t.bandTangent );
+		          leg( "snapshot", t.snapshot );
+		          leg( "newton_total", t.newtonTotal );
+		          leg( "residual", t.residual );
+		          leg( "gradient", t.gradient );
+		          leg( "trace_factor", t.traceFactor );
+		          leg( "trace_solve", t.traceSolve );
+		          leg( "npc_traversal", t.npcTraversal );
+		          leg( "constraint", t.constraint );
+		          leg( "border_assembly", t.borderAssembly );
+		          leg( "border_solve", t.borderSolve );
+		          leg( "prepare", t.prepare );
+		          return out;
+		      },
+		      "Where the held state's time went (meq::Run::stateTimings()): "
+		      "{leg: (wall, cpu)} in seconds, cpu the process's CPU seconds, so "
+		      "cpu/wall is the leg's busy cores, and newton_iterations. 'snapshot' "
+		      "contains 'post', 'band_solve' and 'band_read'; 'solve' contains "
+		      "'newton_total', which contains the Newton's legs. A resolve starts "
+		      "them at zero. Timings, not answers." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "
 		      "fresh one; the answer is the same either way." )
