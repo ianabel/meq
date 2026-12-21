@@ -426,6 +426,12 @@ set(MEQ_CONVERGENCE_TESTS
 # than linking the library, so it needs the app to have been built and needs the
 # path to it, and it must not be registered when MEQ_BUILD_APP is OFF.
 
+# RunSession's cases labelled `long` in the source (boost::unit_test::label)
+# run as RunSessionLong, below, and the rest as RunSession: the session's
+# contract on a 768-element rotating source, seconds in all, stays in the
+# fast tier.
+set(MEQ_TEST_ARGS_RunSession "--run_test=!@long")
+
 foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	set(_test_source "${CMAKE_CURRENT_SOURCE_DIR}/convergence/${_test}.cpp")
 
@@ -449,7 +455,7 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 			${MEQ_TEST_CORE}
 			Boost::unit_test_framework)
 
-		add_test(NAME ${_test} COMMAND ${_test})
+		add_test(NAME ${_test} COMMAND ${_test} ${MEQ_TEST_ARGS_${_test}})
 
 		# Not optional, and least optional here of anywhere in the tree: the
 		# hybridized trace system is solved by UMFPACK, whose BLAS-3 calls MKL
@@ -472,6 +478,16 @@ foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent Mirro
 		add_dependencies(${_session} meq)
 	endif()
 endforeach()
+
+# RunSession's slow cases, labelled `long` in the source: the mirror suite and
+# the label extension's cases, each 50 s to 2,000 s (MEASUREMENTS.md M-773).
+# Selecting a suite by label enables its disabled cases, so the mirror suite's
+# two probes, timings run by name, are filtered out again by name.
+if(TARGET RunSession)
+	add_test(NAME RunSessionLong COMMAND RunSession --run_test=@long
+	         "--run_test=!mirror/probeTheAdaptiveMirrorsEstimates,profileOneContentDrivenGF1Solve")
+	set_tests_properties(RunSessionLong PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endif()
 
 # SafetyFactorScale reads its Jacobians' singular values with Eigen, which
 # meq_core requires anyway.
@@ -1605,7 +1621,7 @@ set(MEQ_LONG_TESTS
 	PythonMantaAdapter PythonMantaAdapterGF1 PythonResponse QDrivenConsistency
 	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder
 	RotatingMirrorMidplane RotatingMirrorResolution RotatingMirrorVacuumGauge
-	RunSession
+	RunSessionLong
 	SafetyFactorShapeDevice_debug SessionSmoothness SurfaceFitConvergence
 	TangentConvergenceDevice_debug VacuumMirror)
 foreach(_test IN LISTS MEQ_LONG_TESTS)

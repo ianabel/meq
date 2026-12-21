@@ -32881,3 +32881,55 @@ both labels). The bounds `meq::Run` takes: a warm band is retried above
 2.1e-3) would cost one dense band each if a warm start reached them, and
 refused above 1e-2, five times the coarsest band measured and a tenth of
 the off-field one.
+
+### M-773
+
+**RunSession'S CASES BY WALL TIME: EIGHT ON THE ROTATING SOURCE TAKE 5.6 s
+TOGETHER, AND THE MIRROR SUITE AND THE LABEL EXTENSION'S THREE TAKE 53 s TO
+2,054 s EACH.** Boost's `testing time` per case
+(`BOOST_TEST_LOG_LEVEL=test_suite`), double, `MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=4`, 16 cores. The mirror suite ran beside two other ctests
+at four threads each, so its times are high by up to the load; the rest ran
+alone. The `long` label is drawn at 60 s (`tests/CMakeLists.txt`): the
+cases labelled `long` in the source run as `RunSessionLong`, the rest as
+`RunSession`.
+
+| case | s |
+|---|---|
+| mirror/theSnapshotIsTheSameBitsAtEveryThreadCount | 2053.9 |
+| mirror/theCostOfAWarmResolveAgainstTheFileRestart | 1963.1 |
+| mirror/aResolveThroughTheSpareIsAFreshOnesToTheBit | 1086.7 |
+| mirror/aChangedTableResolvesWarmToTheColdSolve | 960.1 |
+| mirror/theDeliveredContentsConvergeToTheContentsAskedFor | 922.4 |
+| mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute | 909.0 |
+| mirror/aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps | 732.4 |
+| mirror/aFailedResolveLeavesTheRunAsItWas | 549.7 |
+| mirror/aHoldReinstatesItsSnapshotToTheBit | 447.8 |
+| mirror/aResolveAfterAnAdaptIsAFreshSessionOnThatMesh | 422.6 |
+| mirror/theEstimateIsTheSameBitsAtEveryThreadCount | 407.5 |
+| mirror/anUnchangedResolveIsTheAnswerInNoNewtonStep | 399.8 |
+| mirror/theAdaptedMeshIsAFunctionOfTheStateAlone | 393.5 |
+| mirror/anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs | 199.6 |
+| mirror/theServedLinesKeepTheirMeaning | 196.9 |
+| mirror/aFailedAdaptLeavesTheSessionAsItWas | 192.6 |
+| mirror/anAdaptiveSessionResolvesOnTheMeshItHolds | 189.6 |
+| whereTheExtensionActsTheFixedRuleIsTaken | 185.0 |
+| mirror/aContentDrivenSessionResolves | 172.5 |
+| mirror/aContentDrivenGF1ResolvesAtDegreeThree | 160.6 |
+| mirror/theCostOfReadingTheLines | 146.2 |
+| mirror/aContentDrivenSessionResolvesUnderAFixedTau | 145.3 |
+| mirror/whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried | 127.9 |
+| mirror/anAdaptBelowTargetChangesNothing | 121.2 |
+| mirror/theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels | 114.8 |
+| theInnerWidthIsTheFractionOfTheVacuumsRoom | 107.5 |
+| mirror/theMomentRuleFollowsTheTarget | 106.0 |
+| mirror/theMomentRuleKeysReplaceTheDerivedRule | 103.0 |
+| aContentSessionBesideTheLabelExtensionResolvesWarm | 67.3 |
+| mirror/whatCannotAdaptIsRefusedByName | 52.8 |
+| the eight rotating-source cases, together | 5.6 |
+
+`whatCannotAdaptIsRefusedByName` is under the line and stays in the suite
+that is labelled whole. The two probes the suite holds, `disabled()` and run
+by name (`probeTheAdaptiveMirrorsEstimates` 695 s,
+`profileOneContentDrivenGF1Solve` 252 s), are filtered out of
+`RunSessionLong` by name, since selecting a suite by label enables them.

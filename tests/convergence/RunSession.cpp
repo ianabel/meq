@@ -419,7 +419,7 @@ BOOST_AUTO_TEST_CASE( theCostOfAResolveAgainstTheFileRestart )
 
 #ifdef MEQ_RUN_PATH
 
-BOOST_AUTO_TEST_SUITE( mirror )
+BOOST_AUTO_TEST_SUITE( mirror, *boost::unit_test::label( "long" ) )
 
 namespace
 {
@@ -2085,7 +2085,7 @@ BOOST_AUTO_TEST_SUITE_END()
  * elliptic integrals in scipy): 0.09324324790070505. At the default third
  * and off it, at a half; the outer label keeps Width.
  */
-BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom )
+BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom, *boost::unit_test::label( "long" ) )
 {
 	namespace session = meq::test::session;
 	double const room = 0.09324324790070505;
@@ -2113,7 +2113,7 @@ BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom )
  * extension acts at neither label -- the fixed radius, every table flat
  * there, F exactly zero -- the cut rule stays.
  */
-BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken )
+BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken, *boost::unit_test::label( "long" ) )
 {
 	namespace session = meq::test::session;
 	std::string const extension = "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
@@ -2167,7 +2167,7 @@ BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken )
  * gauge's knots over it are the inputs' alone, the same from every start
  * and on the session's reused solver.
  */
-BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionResolvesWarm )
+BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionResolvesWarm, *boost::unit_test::label( "long" ) )
 {
 	namespace session = meq::test::session;
 	std::string const text = session::mirrorText( 2, false )
