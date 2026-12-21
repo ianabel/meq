@@ -974,6 +974,9 @@ def test_a_refused_stage_is_never_retried_at_once():
     tried = []
 
     class Stingy:
+        def timings(self):
+            return {}
+
         def snapshot(self):
             return type("Held", (), {"longest_crawl": 0, "newton_iterations": 2})()
 
