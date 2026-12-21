@@ -32891,8 +32891,19 @@ TOGETHER, AND THE MIRROR SUITE AND THE LABEL EXTENSION'S THREE TAKE 53 s TO
 `OMP_NUM_THREADS=4`, 16 cores. The mirror suite ran beside two other ctests
 at four threads each, so its times are high by up to the load; the rest ran
 alone. The `long` label is drawn at 60 s (`tests/CMakeLists.txt`): the
-cases labelled `long` in the source run as `RunSessionLong`, the rest as
-`RunSession`.
+cases labelled `long` in the source run as seven ctests by a second label,
+and the rest as `RunSession`:
+
+| ctest | label | cases | s |
+|---|---|---|---|
+| `RunSessionThreads` | `threads` | 1 | 2054 |
+| `RunSessionCost` | `cost` | 2 | 2109 |
+| `RunSessionAdapt` | `adapt` | 9 | 2179 |
+| `RunSessionContent` | `content` | 7 | 2519 |
+| `RunSessionSpare` | `spare` | 2 | 1535 |
+| `RunSessionExtension` | `extension` | 3 | 360 |
+| `RunSessionLong` | `long`, none of the above | 6 | 2885 |
+
 
 | case | s |
 |---|---|

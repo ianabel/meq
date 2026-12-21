@@ -602,7 +602,7 @@ BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
  * prepared from the configuration and restarted from the file. Printed, not
  * asserted (MEASUREMENTS.md reads ratios).
  */
-BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart )
+BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart, *boost::unit_test::label( "cost" ) )
 {
 	using Clock = std::chrono::steady_clock;
 	auto seconds = []( Clock::time_point from )
@@ -647,7 +647,7 @@ BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart )
  * snapshot(), which solves the band and reads the lines off it, timed.
  * Printed, not asserted.
  */
-BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines )
+BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines, *boost::unit_test::label( "cost" ) )
 {
 	using Clock = std::chrono::steady_clock;
 	int const takes = 3;
@@ -718,7 +718,7 @@ BOOST_AUTO_TEST_CASE( whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried
  * profiles handed in as band tables; what MEQ's source does not read yet is
  * refused by name with the run untouched.
  */
-BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute )
+BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, *boost::unit_test::label( "content" ) )
 {
 	std::string const text = mirrorText( 2, false );
 	meq::BandProfile const faster = mirrorBand( "Omega", 1.01 );
@@ -873,13 +873,13 @@ namespace
 }
 
 /// Under the host's following tau, as a session runs by default.
-BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves )
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolves, *boost::unit_test::label( "content" ) )
 {
 	contentDrivenSessionResolves( false );
 }
 
 /// And under the mirror's own fixed tau, written.
-BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
+BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau, *boost::unit_test::label( "content" ) )
 {
 	contentDrivenSessionResolves( true );
 }
@@ -916,7 +916,7 @@ BOOST_AUTO_TEST_CASE( aContentDrivenSessionResolvesUnderAFixedTau )
  *    the outer label's line, whose fit error is below the mesh's from 9
  *    knots on, with h at each k.
  */
-BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
+BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor, *boost::unit_test::label( "content" ) )
 {
 	double const mass = 3.3435837768e-27;
 	// Each line's gap, the asked content at @a knots knots.
@@ -1079,7 +1079,7 @@ BOOST_AUTO_TEST_CASE( theDeliveredContentsConvergeToTheContentsAskedFor )
  * tighter, the chord at the derived order misses the share: the control,
  * and what the interface order's floor of 2 is for.
  */
-BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
+BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget, *boost::unit_test::label( "content" ) )
 {
 	std::size_t loosePoints = 0;
 	for ( double target : { 1.0e-3, 1.0e-7 } )
@@ -1139,7 +1139,7 @@ BOOST_AUTO_TEST_CASE( theMomentRuleFollowsTheTarget )
  * points and the same bits as that rule given by hand and not order 8's;
  * given order 5, m = 3 and the quadtree, on that rule.
  */
-BOOST_AUTO_TEST_CASE( theMomentRuleKeysReplaceTheDerivedRule )
+BOOST_AUTO_TEST_CASE( theMomentRuleKeysReplaceTheDerivedRule, *boost::unit_test::label( "content" ) )
 {
 	BOOST_TEST_REQUIRE( meq::contentMomentOrderFor( meq::defaultAccuracyTarget ) == 8 );
 	BOOST_TEST_REQUIRE( meq::contentMomentInterfaceOrderFor( meq::defaultAccuracyTarget ) == 2 );
@@ -1420,7 +1420,7 @@ BOOST_AUTO_TEST_CASE( profileOneContentDrivenGF1Solve, *boost::unit_test::disabl
 	}
 }
 
-BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
+BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree, *boost::unit_test::label( "content" ) )
 {
 	auto run = solvedMirror( gf1Options( 3 ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
@@ -1481,7 +1481,7 @@ BOOST_AUTO_TEST_CASE( aContentDrivenGF1ResolvesAtDegreeThree )
  * state is one state. The state first, then every array the snapshot
  * carries: the band's lines, route A's content lines, the delivered contents.
  */
-BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount )
+BOOST_AUTO_TEST_CASE( theSnapshotIsTheSameBitsAtEveryThreadCount, *boost::unit_test::label( "threads" ) )
 {
 	auto take = []( int threads )
 	{
@@ -1593,7 +1593,7 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit )
+BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit, *boost::unit_test::label( "spare" ) )
 {
 	auto history = []()
 	{
@@ -1622,7 +1622,7 @@ BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit )
  * bit; the next resolve takes a sequence no state has had. A hold at other
  * inputs, or with no snapshot named, is refused with the run untouched.
  */
-BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit )
+BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit, *boost::unit_test::label( "spare" ) )
 {
 	auto run = solvedMirror( reproducibleGf1() );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
@@ -1743,7 +1743,7 @@ BOOST_AUTO_TEST_CASE( probeTheAdaptiveMirrorsEstimates, *boost::unit_test::disab
  * A RESOLVE NEVER REMESHES, under [adaptivity] too: it solves once, on the
  * mesh the run holds, in the generation it holds.
  */
-BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesOnTheMeshItHolds )
+BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesOnTheMeshItHolds, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
@@ -1761,7 +1761,7 @@ BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesOnTheMeshItHolds )
  * AT OR BELOW THE TARGET AN ADAPT CHANGES NOTHING: no solve, the same
  * generation, the same snapshot, every byte of the dataset.
  */
-BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing )
+BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
@@ -1788,7 +1788,7 @@ BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing )
  * and a snapshot of the older generation is refused by name, by resolve()
  * and by a hold, with the run untouched.
  */
-BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs )
+BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
@@ -1841,7 +1841,7 @@ BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs )
  * generation, the snapshot and every byte of dataset() -- and the session
  * resolves after it.
  */
-BOOST_AUTO_TEST_CASE( aFailedAdaptLeavesTheSessionAsItWas )
+BOOST_AUTO_TEST_CASE( aFailedAdaptLeavesTheSessionAsItWas, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror( 1.0e-14, 2 );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
@@ -1868,7 +1868,7 @@ BOOST_AUTO_TEST_CASE( aFailedAdaptLeavesTheSessionAsItWas )
  * same decisions, the same psi_N and node counts, and each line's values
  * those of the same inputs on another mesh.
  */
-BOOST_AUTO_TEST_CASE( theServedLinesKeepTheirMeaning )
+BOOST_AUTO_TEST_CASE( theServedLinesKeepTheirMeaning, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
@@ -1905,7 +1905,7 @@ BOOST_AUTO_TEST_CASE( theServedLinesKeepTheirMeaning )
  * another that went there, on, and was held back at the same state to the
  * bit, adapt to the same mesh, the same answer.
  */
-BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone )
+BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone, *boost::unit_test::label( "adapt" ) )
 {
 	auto direct = adaptiveMirror();
 	BOOST_TEST_REQUIRE( direct->resolve( stronger() ) == meq::Solved );
@@ -1939,7 +1939,7 @@ BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone )
  * resolve the same step to the same bits; and each adapts from the
  * configuration's opening mesh, not the file's, to the same mesh.
  */
-BOOST_AUTO_TEST_CASE( aResolveAfterAnAdaptIsAFreshSessionOnThatMesh )
+BOOST_AUTO_TEST_CASE( aResolveAfterAnAdaptIsAFreshSessionOnThatMesh, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
@@ -2002,7 +2002,7 @@ BOOST_AUTO_TEST_CASE( aResolveAfterAnAdaptIsAFreshSessionOnThatMesh )
  * refines its mesh in place and holds no opening mesh -- and so writes no
  * refined background, and a re-solve from its file is refused.
  */
-BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
+BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName, *boost::unit_test::label( "adapt" ) )
 {
 	auto fixed = solvedMirror( mirrorOptions( mirrorText( 2, true ) ) );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = fixed->snapshot();
@@ -2043,7 +2043,7 @@ BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName )
  * state; and the mesh an adapt marks from it, from two sessions at the same
  * state, one adapting at each count.
  */
-BOOST_AUTO_TEST_CASE( theEstimateIsTheSameBitsAtEveryThreadCount )
+BOOST_AUTO_TEST_CASE( theEstimateIsTheSameBitsAtEveryThreadCount, *boost::unit_test::label( "adapt" ) )
 {
 	int const threads = omp_get_max_threads();
 	auto run = adaptiveMirror();
@@ -2085,7 +2085,7 @@ BOOST_AUTO_TEST_SUITE_END()
  * elliptic integrals in scipy): 0.09324324790070505. At the default third
  * and off it, at a half; the outer label keeps Width.
  */
-BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom, *boost::unit_test::label( "long" ) )
+BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom, *boost::unit_test::label( "long" ) *boost::unit_test::label( "extension" ) )
 {
 	namespace session = meq::test::session;
 	double const room = 0.09324324790070505;
@@ -2113,7 +2113,7 @@ BOOST_AUTO_TEST_CASE( theInnerWidthIsTheFractionOfTheVacuumsRoom, *boost::unit_t
  * extension acts at neither label -- the fixed radius, every table flat
  * there, F exactly zero -- the cut rule stays.
  */
-BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken, *boost::unit_test::label( "long" ) )
+BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken, *boost::unit_test::label( "long" ) *boost::unit_test::label( "extension" ) )
 {
 	namespace session = meq::test::session;
 	std::string const extension = "\n[source.extension]\nType = \"smooth\"\nWidth = 0.05\n";
@@ -2167,7 +2167,7 @@ BOOST_AUTO_TEST_CASE( whereTheExtensionActsTheFixedRuleIsTaken, *boost::unit_tes
  * gauge's knots over it are the inputs' alone, the same from every start
  * and on the session's reused solver.
  */
-BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionResolvesWarm, *boost::unit_test::label( "long" ) )
+BOOST_AUTO_TEST_CASE( aContentSessionBesideTheLabelExtensionResolvesWarm, *boost::unit_test::label( "long" ) *boost::unit_test::label( "extension" ) )
 {
 	namespace session = meq::test::session;
 	std::string const text = session::mirrorText( 2, false )
