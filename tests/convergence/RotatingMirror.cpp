@@ -139,8 +139,8 @@ namespace
 		                : meqtest::geq::inputDirectory( "rotating" );
 	}
 
-	/// geq's answer -- the psi files and solution.txt, untracked, in the runs
-	/// directory -- or the same override as rotatingDirectory().
+	/// geq's answer -- the psi files and solution.txt, tracked beside the
+	/// problem -- or the same override as rotatingDirectory().
 	std::string rotatingAnswerDirectory()
 	{
 		char const *override = std::getenv( "MEQ_GEQ_ROTATING_REFERENCE" );
@@ -1088,7 +1088,7 @@ namespace
 			[]( double x ) { return std::isfinite( x ); } ) );
 	}
 
-	/// One of geq's untracked psi files, R z psi on geqNodes() in order, from
+	/// One of geq's psi files, R z psi on geqNodes() in order, from
 	/// @a directory: the rotating case's answer unless another case's is named.
 	std::vector<double> readGeqPsi( std::string const &name,
 	                                std::string const &directory = rotatingAnswerDirectory() )
@@ -5330,7 +5330,7 @@ namespace
 	int const borderKnots = 32;
 
 	/// geq's two-species plasma posed in the midplane gauge, M-278 section 4:
-	/// export_rotating.py's nmid_*.dat, untracked, beside geq's answer.
+	/// export_rotating.py's nmid_*.dat, beside geq's answer.
 	MirrorProfiles geqMidplaneProfiles()
 	{
 		std::string const directory = rotatingAnswerDirectory();
@@ -6897,7 +6897,7 @@ namespace
 		                : meqtest::geq::inputDirectory( "anisotropic" );
 	}
 
-	/// geq's anisotropic answer, untracked, or the same override.
+	/// geq's anisotropic answer, tracked, or the same override.
 	std::string anisotropicAnswerDirectory()
 	{
 		char const *override = std::getenv( "MEQ_GEQ_ANISOTROPIC_REFERENCE" );

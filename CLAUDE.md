@@ -352,7 +352,7 @@ turns one green removes it in the same commit. **MEQ's host C++ is built
 so CI's is: the bit-for-bit tests need every product rounded on both sides of
 a MEQ-to-MFEM comparison (`FaceQuadratureTableTests`), and the image's `g++`
 targets FMA by default. `tests/ci-excluded.txt` names
-the tests a runner cannot feed (geq's regenerated answers). Single precision
+the tests a runner cannot feed, none at present: geq's answers are tracked. Single precision
 and the `cuda` arms are not run in CI.
 **Every local tree has MFEM, so nothing local compiles that half as CI does**:
 `MfemFreeIncludes` preprocesses each of its files with its own compile command

@@ -1,6 +1,6 @@
 case anisotropic
-geq_commit c86ced9f9aa7902bc44048c4b5d3d79a665abad7 clean
-freegs4e_commit 4555a49a1df75fa89118777862ed1b3acbf5a2b3 clean
+geq_commit a2d1eeec454ef71218263115de52db2700ce6ff2 clean
+freegs4e_commit cf2b7a3e739a25df3331c5945b0ba36e82e472e0 clean
 # The problem is reference/rotating/'s -- meta.txt, the tables and
 # filaments.dat -- with the anisotropy below. Delta is in geq's
 # psi_n = 1 - Psi; g is symmetric, so it reads the same in MEQ's Psi.

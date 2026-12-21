@@ -1,0 +1,40 @@
+# geq's converged anisotropic states for meta.txt's problem. An
+# OUTPUT of export_anisotropic.py, beside psi_*.dat; not tracked.
+labels_divergence_-0.3_129 5.63468546873652307e-03 5.90501011033744347e-02 iterations 15 relchange 1.151e-09
+labels_divergence_-0.3_257 5.63445351227637864e-03 5.90487957591904755e-02 iterations 15 relchange 1.416e-09
+labels_divergence_-0.3_513 5.63440627912730960e-03 5.90486407537701985e-02 iterations 32 relchange 1.947e-09
+labels_historical_-0.3_129 5.63459447034693126e-03 5.90498076196238966e-02 iterations 13 relchange 1.559e-09
+labels_historical_-0.3_257 5.63443008331365996e-03 5.90487192664874913e-02 iterations 13 relchange 1.602e-09
+labels_historical_-0.3_513 5.63440038617920181e-03 5.90486214797469045e-02 iterations 26 relchange 1.920e-09
+labels_divergence_-0.1_129 5.57982388485256300e-03 6.30641345972131340e-02 iterations 8 relchange 1.300e-09
+labels_divergence_-0.1_257 5.57973023979266031e-03 6.30633621597559563e-02 iterations 8 relchange 1.448e-09
+labels_divergence_-0.1_513 5.57971689304585967e-03 6.30632760242770679e-02 iterations 12 relchange 1.976e-09
+labels_historical_-0.1_129 5.57985132840201417e-03 6.30645005875182657e-02 iterations 10 relchange 4.167e-10
+labels_historical_-0.1_257 5.57973708875615995e-03 6.30634539836450458e-02 iterations 10 relchange 1.085e-09
+labels_historical_-0.1_513 5.57971860263522645e-03 6.30632989788580817e-02 iterations 14 relchange 1.938e-09
+labels_isotropic_513 5.54824160773361406e-03 6.52988319045403054e-02
+zero_historical_129 0.000e+00
+zero_divergence_129 0.000e+00
+zero_M-261_129 0.000e+00
+zero_historical_257 0.000e+00
+zero_divergence_257 0.000e+00
+zero_M-261_257 0.000e+00
+zero_M-261_513 0.000e+00
+selfconv_divergence_-0.3_129 6.425e-06 +2.792e-07 +1.460e-06
+selfconv_divergence_-0.3_257 1.237e-06 +4.723e-08 +1.550e-07
+selfconv_historical_-0.3_129 6.557e-06 +1.941e-07 +1.186e-06
+selfconv_historical_-0.3_257 1.215e-06 +2.970e-08 +9.779e-08
+selfconv_divergence_-0.1_129 2.704e-06 +1.070e-07 +8.586e-07
+selfconv_divergence_-0.1_257 4.490e-07 +1.335e-08 +8.614e-08
+selfconv_historical_-0.1_129 3.058e-06 +1.327e-07 +1.202e-06
+selfconv_historical_-0.1_257 5.294e-07 +1.849e-08 +1.550e-07
+forms_-0.3_129 1.062e-06 -9.100e-08 -2.935e-07
+forms_-0.3_257 2.684e-07 -2.343e-08 -7.649e-08
+forms_-0.3_513 6.727e-08 -5.893e-09 -1.927e-08
+forms_-0.1_129 5.380e-07 +2.744e-08 +3.660e-07
+forms_-0.1_257 1.348e-07 +6.849e-09 +9.182e-08
+forms_-0.1_513 3.371e-08 +1.710e-09 +2.295e-08
+signal_divergence_-0.3 6.324e-03 +8.616e-05 -6.250e-03
+signal_historical_-0.3 6.324e-03 +8.616e-05 -6.250e-03
+signal_divergence_-0.1 2.266e-03 +3.148e-05 -2.236e-03
+signal_historical_-0.1 2.266e-03 +3.148e-05 -2.236e-03

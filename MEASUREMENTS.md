@@ -4987,12 +4987,15 @@ and shares an author and a reading of the paper with MEQ; this one does not.
 
 #### 2. The agreement
 
+Against the tracked reference, `tools/geq-benchmark/reference/{two,three}`,
+exported at geq `a2d1eee` and freegs4e `cf2b7a3`.
+
 | | geq's `phi_0` as it ships | `phi_0` tightened | sharpened by |
 |---|---|---|---|
-| two (M = 6.0), relative L2 | 1.324229e-03 | **4.445418e-07** | 2979x |
-| two, worst point | 1.087805e-02 | 9.950587e-07 | |
-| three (M = 0.76), relative L2 | 6.338398e-06 | **6.169679e-09** | 1027x |
-| three, worst point | 3.906299e-05 | 4.283585e-08 | |
+| two (M = 6.0), relative L2 | 1.324231e-03 | **4.445419e-07** | 2979x |
+| two, worst point | 1.087981e-02 | 9.950591e-07 | |
+| three (M = 0.76), relative L2 | 6.338561e-06 | **6.169738e-09** | 1027x |
+| three, worst point | 3.906715e-05 | 4.286106e-08 | |
 
 **geq's OWN `phi_0` RESIDUAL IS 600x LARGER AT M = 6**, which is the reference
 getting harder rather than MEQ getting worse: a stiffer quasineutrality problem
@@ -5016,9 +5019,9 @@ nothing of MEQ's anywhere in the calculation:
 
 | | geq against itself | MEQ against geq |
 |---|---|---|
-| two, M = 6.0 | **1.324204e-03** | 1.324229e-03 |
+| two, M = 6.0 | **1.324206e-03** | 1.324231e-03 |
 | two, M = 0.76 | **2.223068e-06** | 2.223054e-06 |
-| three, M = 0.76 | **6.338347e-06** | 6.338332e-06 |
+| three, M = 0.76 | **6.338510e-06** | 6.338561e-06 |
 
 **Four to six significant figures**, at both Mach numbers. The residual is
 entirely the reference's.
@@ -5030,8 +5033,8 @@ What is left is the interchange tables, and it converges away:
 | knots | 129 | 257 | 513 | 1025 | 2049 | 4097 |
 |---|---|---|---|---|---|---|
 | two, M = 0.76 | 1.110419e-06 | 1.918259e-07 | 2.838872e-08 | 5.978682e-09 | 1.454653e-09 | 3.463697e-10 |
-| three, M = 0.76 | 1.136474e-06 | 1.968826e-07 | 2.920257e-08 | 6.169679e-09 | 1.509666e-09 | 3.664358e-10 |
-| **two, M = 6.0** | | | 2.843700e-05 | 3.393558e-06 | 4.445418e-07 | 5.593192e-08 |
+| three, M = 0.76 | 1.136474e-06 | 1.968826e-07 | 2.920257e-08 | 6.169738e-09 | 1.509666e-09 | 3.664358e-10 |
+| **two, M = 6.0** | | | 2.843700e-05 | 3.393558e-06 | 4.445419e-07 | 5.593192e-08 |
 
 About **4x** a doubling at `M = 0.76` and a clean **8x — third order —** at
 `M = 6`, where the density table spans 22 orders and the interpolant has to work
@@ -9717,7 +9720,7 @@ in `ExteriorDtN::symbol()` × 1.05 (18 failures across the three cases).
 
 **MR-4a: THE ROTATING MIRROR'S REFERENCE IS A geq THE SHIPPED TOOLS DO NOT
 PRODUCE, AND EACH DEPARTURE IS MEASURED.** `tools/geq-benchmark/export_rotating.py`,
-geq `73b9a72`, freegs4e `9a1ee0c`. Two species (e, D), geq-Mach 1.997 at the
+geq `a2d1eee`, freegs4e `cf2b7a3`, the tracked reference. Two species (e, D), geq-Mach 1.997 at the
 profiles' peak `ψ_n = 3/7`, `R = 0.2396` (M-167's Mach 3.088). Every profile is
 `f_edge + ( f_peak − f_edge )·C ψ_n³( 1 − ψ_n )⁴`: `T_e` 1280 → 128 eV, `T_D`
 1530 → 153 eV, `N_e = N_D` 5e18 → 5e17 (a physical midplane peak near 4.4e19),
@@ -9757,7 +9760,7 @@ neutral to 4e-15); a pointwise Newton on the spline densities closes it to
 1.7e-15 rms. Tightened only at convergence, the fixed point is the untightened
 problem's: 7.0e-05 max at 129², 2000× the floor.
 
-**Runtime**: direct 5.0 s at 129², 41 s at 257², 569 s at 513²; Picard ends at
+**Runtime**: direct 9.6 s at 129², 63 s at 257², 523 s at 513², under load; Picard ends at
 1.85e-09. Tables: 2049 knots, Hermite values within 1.5e-11, slopes within
 2.6e-09 of their largest; `R_ref = 0.213` m minimises `max | ln( n_s/n_s0 ) |` at
 ±1.16.
@@ -9820,21 +9823,22 @@ on element faces:
 
 **MR-4d: MEQ AGREES WITH geq TO geq'S OWN RESOLUTION, AND THE DIFFERENCE FALLS
 AS geq REFINES, AT geq'S RATE.** MEQ's level 2, `k = 4` `ψ*` against geq's
-direct solves on 4221 nodes of its 65 × 65 grid:
+direct solves on 4221 nodes of its 65 × 65 grid (`RotatingMirrorResolution`, main
+at `f85a6fea`, against the tracked reference at geq `a2d1eee`, freegs4e `cf2b7a3`):
 
 | | 129 | 257 | 513 |
 |---|---|---|---|
-| max | 1.554e-07 | 4.819e-08 | 1.353e-08 |
-| rms | 5.38e-09 | 1.72e-09 | 5.38e-10 |
+| max | 1.554e-07 | 4.820e-08 | 1.354e-08 |
+| rms | 5.39e-09 | 1.70e-09 | 4.77e-10 |
 
-Rates 1.69 and 1.83 in max, 1.64 and 1.68 in rms, against geq's own 1.63 and
-1.60. At 513 the difference is 0.39 (max) and 0.44 (rms) of geq's own
+Rates 1.69 and 1.83 in max, 1.66 and 1.84 in rms, against geq's own 1.63 and
+1.60. At 513 the difference is 0.39 (max) and 0.39 (rms) of geq's own
 257-against-513 difference; a reference converging at 1.6 against an exact
-answer predicts 0.49. MEQ's own bounded error, 3.5e-09 max and 2.0e-10 rms, is
+answer predicts 0.49. MEQ's own bounded error, 2.1e-09 max and 1.2e-10 rms, is
 below that, so the residual is geq's. `ψ*` at the two points against geq's
-labels: 5.7e-11 at the axis point and 7.8e-10 at the boundary point, at all
-three resolutions. MEQ's `ψ_h` against 513 reads 1.9e-06 max, which is why the
-comparison is made in `ψ*`.
+labels: 1.3e-11 at the axis point and 1.6e-10 at the boundary point, at worst over
+the three resolutions. MEQ's `ψ_h` against 513 reads 9.3e-08 max, seven times the
+`ψ*` difference, which is why the comparison is made in `ψ*`.
 
 **The control**: MEQ against the offset Hagenow form at 257² reads 8.055e-06 max and
 3.197e-06 rms — geq's own offset-Hagenow-minus-direct to four figures, 167× the direct
@@ -10286,9 +10290,9 @@ case catches.
 geq's IN THE MIDPLANE GAUGE TO M-263's RESOLUTION, AND THREE SPECIES AT `M = 6`.**
 `docs/rotation.rst`, *The midplane gauge*; `RotatingMirrorMidplane` is the acceptance and
 `RotatingSourceTests`' `midplane_gauge` suite the pointwise half. MEQ at this
-branch, `meq-integration` as installed, double, host; geq `73b9a72` and freegs4e
-`9a1ee0c`, both clean, the reference regenerated bit-identical to the one M-263
-read, with `nmid_*.dat` added beside it.
+branch, `meq-integration` as installed, double, host; geq `a2d1eee` and freegs4e
+`cf2b7a3`, both clean: the tracked reference M-263 reads, with `nmid_*.dat`
+beside it. Sections 3 to 5 are `RotatingMirrorMidplane` on main at `f85a6fea`.
 
 #### 1. The new Jacobian terms, pointwise
 
@@ -10336,16 +10340,14 @@ and solved again at `k = 3`:
 
 | level | elements | fixed radius, steps | midplane, steps | midplane − fixed, `ψ*` max / rms | fixed − best, `ψ*` max / rms |
 |---|---|---|---|---|---|
-| 0 | 1175 | 3 | 6 | 4.54e-07 / 1.47e-07 | 1.49e-05 / 2.28e-06 |
-| 1 | 4795 | 3 | 6 | 2.07e-08 / 6.69e-09 | 6.74e-07 / 4.93e-08 |
-| 2 | 19276 | 3 | 6 | 3.08e-10 / 1.02e-10 | 7.24e-09 / 5.73e-10 |
+| 0 | 1175 | 3 | 3 | 4.20e-08 / 1.12e-08 | 5.68e-06 / 3.06e-07 |
+| 1 | 4795 | 3 | 3 | 3.55e-09 / 1.11e-09 | 2.22e-07 / 1.04e-08 |
+| 2 | 19276 | 3 | 3 | 5.27e-11 / 8.50e-12 | 5.15e-09 / 2.56e-10 |
 
-The gauges' difference falls at **4.46 then 6.07** (max), 25× to 30× under the
-fixed-radius answer's own error at every level; labels agree to 3e-11 and 3e-10
-at level 2. **Newton is linear under the midplane gauge**: 9.56e-05, 1.92e-06,
-3.29e-08, 5.35e-10, 8.64e-12, 1.39e-13 at level 0, about 50–60× a step, where the
-fixed radius is quadratic in 3. The table's own dependence on the field is what
-the frozen Jacobian leaves out. No iterate held its table.
+The gauges' difference falls at **3.56 then 6.07** (max), 63× to 135× under the
+fixed-radius answer's own error at every level; labels agree to 2.3e-12 and
+8.0e-12 at level 2. Newton is quadratic in both gauges: 5.48e-01, 7.02e-06,
+5.84e-10, 2.47e-16 at level 0 under the midplane gauge, on M-281's exact Jacobian.
 
 #### 4. geq's mirror in the midplane gauge
 
@@ -10354,20 +10356,20 @@ crossing on geq's 513² direct state, slope along the crossing; Hermite error
 9.5e-12 / 1.0e-08 at 2049 knots, neutrality 6.9e-16. **Not near-identity**:
 `max |ln( n_mid/N_s )|` = 2.368 against 1.167 for the fixed-radius tables, since
 geq's `N_s` are zero-potential densities. geq's table against MEQ's own transfer
-of the same plasma: 5.9e-07 in the log. MEQ at level 2, `k = 4`, `ψ*`, geq's four
+of the same plasma: 7.3e-08 in the log. MEQ at level 2, `k = 4`, `ψ*`, geq's four
 corners out:
 
 | | max | rms |
 |---|---|---|
-| MEQ midplane − geq 129 | 1.554e-07 | 5.385e-09 |
-| MEQ midplane − geq 257 | 4.819e-08 | 1.707e-09 |
-| MEQ midplane − geq 513 | 1.353e-08 | 4.873e-10 |
+| MEQ midplane − geq 129 | 1.554e-07 | 5.393e-09 |
+| MEQ midplane − geq 257 | 4.820e-08 | 1.704e-09 |
+| MEQ midplane − geq 513 | 1.354e-08 | 4.762e-10 |
 | geq 257 − geq 513 | 3.466e-08 | 1.229e-09 |
-| MEQ midplane − MEQ fixed radius | 4.617e-10 | 1.508e-10 |
+| MEQ midplane − MEQ fixed radius | 7.842e-11 | 2.370e-11 |
 
-Rates **1.689 then 1.832** (max) and 1.658 then 1.808 (rms) against geq's own
-1.629 and 1.598; at 513 **0.391** (max) and 0.396 (rms) of geq's own 257 − 513,
-where M-263 has the fixed-radius gauge at 0.44. Newton: 6 steps, linear.
+Rates **1.689 then 1.832** (max) and 1.662 then 1.840 (rms) against geq's own
+1.629 and 1.598; at 513 **0.391** (max) and 0.387 (rms) of geq's own 257 − 513,
+where M-263 has the fixed-radius gauge at 0.39. Newton: 3 steps, quadratic.
 
 #### 5. Three species at `M = 6`, which the fixed radius cannot carry
 
@@ -10381,13 +10383,13 @@ so it is the density that must. `k = 3`:
 
 | level | steps | merit history |
 |---|---|---|
-| 0 | 7 | 5.45e-01 3.20e-05 1.30e-06 5.34e-08 2.19e-09 9.00e-11 3.69e-12 1.52e-13 |
-| 1 | 7 | 3.92e-01 1.65e-05 6.51e-07 2.60e-08 1.04e-09 4.16e-11 1.66e-12 6.65e-14 |
-| 2 | 7 | 2.82e-01 8.29e-06 3.30e-07 1.33e-08 5.33e-10 2.14e-11 8.61e-13 3.46e-14 |
+| 0 | 3 | 5.45e-01 3.75e-07 1.92e-11 1.75e-16 |
+| 1 | 3 | 3.92e-01 1.97e-07 1.03e-11 1.18e-16 |
+| 2 | 3 | 2.82e-01 9.92e-08 5.21e-12 8.78e-17 |
 
-**Self-convergence**: `ψ*` level 0 − 1 is 5.69e-07 max, 4.40e-08 rms; level
-1 − 2 is 1.11e-08 and 1.12e-09 — **5.68** and **5.29**. `ψ_ax` 5.5910079e-03,
-5.5914920e-03, 5.5915409e-03. M-167's `M` on the solved state at `ψ_n = 0.5`:
+**Self-convergence**: `ψ*` level 0 − 1 is 3.40e-07 max, 1.54e-08 rms; level
+1 − 2 is 8.24e-09 and 4.64e-10 — **5.37** and **5.05**. `ψ_ax` 5.5915160e-03,
+5.5915402e-03, 5.5915417e-03. M-167's `M` on the solved state at `ψ_n = 0.5`:
 **6.49**. **The `n_s0` range**: every `n_s0` is its density at the crossing to
 **4.5e-14** in the log; the same solved plasma's fixed-radius tables at the best
 single `R_ref = 0.3095` m:
@@ -10663,7 +10665,7 @@ The midplane suite's profiles (M-278 §5) read on `R_0vac`: `F` at a label
 | 2e19 | 2 | 3 | 2.83e-01 2.04e-05 1.90e-08 1.45e-14 | 2.51e-03 m |
 | 5e19 | 0, 1, 2 | — | stall at 6.9e-03 and 2.0e-03; level 2 diverges | |
 
-The midplane gauge at 5e18 takes 7 linear steps (M-278 §5), and at 2e19 on level
+Without its border unknowns the midplane gauge at 5e18 takes 7 linear steps, and at 2e19 on level
 1 converges in **14**. At 5e18 `ψ*` level 0 − 1 is 7.41e-07 max, 8.92e-08 rms, and
 1 − 2 is 5.24e-08 and 1.22e-08. **The range**, the transfer exponent to the solved
 crossing `max |m_s ω²( R_0vac² − R_0² )/2T_s|` (`φ₀` aside), against the same

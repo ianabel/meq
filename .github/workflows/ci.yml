@@ -39,9 +39,8 @@ name: CI
 #                           step, which reports and does not block; the
 #                           blocking step runs everything else. Removing a
 #                           name is how a fix is recorded.
-#   tests/ci-excluded.txt   not run at all: they read what a runner cannot have
-#                           (geq's answers, regenerated from ../geq and
-#                           ../freegs4e and never committed).
+#   tests/ci-excluded.txt   not run at all: they read what a runner cannot
+#                           have. None at present: geq's answers are tracked.
 #
 # THE IMAGE IS x86-64-v3. ubuntu-26.04 installs the amd64v3 builds of the
 # distribution's packages, and its g++ defaults to -march=x86-64-v3, so it has

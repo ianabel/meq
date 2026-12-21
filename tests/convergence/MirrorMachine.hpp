@@ -111,7 +111,7 @@ namespace mirror
 		                : meqtest::geq::inputDirectory( "vacuum" );
 	}
 
-	/// geq's answer -- points.dat, untracked, in the runs directory -- or the
+	/// geq's answer -- points.dat, tracked beside the problem -- or the
 	/// same override as referenceDirectory().
 	inline std::string answerDirectory()
 	{

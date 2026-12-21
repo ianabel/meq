@@ -64,8 +64,8 @@ written beside geq's answer rather than with the tracked problem.
 
 geq's ANSWER, psi_direct_<n>.dat, psi_hagenow_<n>.dat (the 1 cm-offset control;
 the name is the one MEQ's test reads) and solution.txt, goes to
---out, default runs/geq-benchmark/reference/rotating/, the path the C++ tests
-read. THE PROBLEM, meta.txt, filaments.dat and the tables, goes to --tables,
+--out, default runs/geq-benchmark/reference/rotating/ (the C++ tests read the
+tracked tools/geq-benchmark/reference/rotating/, which --out there refreshes). THE PROBLEM, meta.txt, filaments.dat and the tables, goes to --tables,
 default the same directory, and is reported against the tracked
 tools/geq-benchmark/reference/rotating/, which
 `--tables tools/geq-benchmark/reference/rotating` refreshes.
@@ -919,7 +919,7 @@ def main(argv=None):
     # --- the midplane gauge's tables, on geq's finest crossings -------------
     # Under the midplane gauge n_s0 is the density where each surface crosses
     # z = 0. On geq's held N_s that needs geq's solved R_0( psi ), so these are
-    # made from geq's answer and go beside it, untracked.
+    # made from geq's answer and go beside it.
     mk, merr = midplane_tables(eqf, pa, pb, omega_peak, knots)
     print("\nthe midplane gauge's tables, on geq's " f"{finest}^2 crossings:")
     midplane_from = {}
@@ -1049,8 +1049,8 @@ def main(argv=None):
                      f" temperature T_{name}.dat density n_{name}.dat\n")
 
     # WHAT geq SOLVED, apart from what it was given. meta.txt and the tables are
-    # the problem; this file and psi_*.dat are geq's answer to it, regenerated
-    # by a run into runs/ and never committed.
+    # the problem; this file and psi_*.dat are geq's answer to it, tracked beside it
+    # and refreshed by --out tools/geq-benchmark/reference/rotating.
     with open(os.path.join(out, "solution.txt"), "w") as fh:
         fh.write("# geq's converged state for meta.txt's problem. An OUTPUT of\n")
         fh.write("# export_rotating.py, beside psi_*.dat; not tracked.\n")

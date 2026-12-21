@@ -36,13 +36,14 @@ namespace meqtest
 namespace geq
 {
 	/**
-	 * WHAT IS TRACKED IS WHAT MEQ IS GIVEN, AND WHAT IS NOT IS geq'S ANSWER.
-	 * meta.txt, filaments.dat and the tables are committed, under the source
-	 * tree's tools/geq-benchmark/reference/<case>; the point sets, the psi files
-	 * and solution.txt are a geq run's output, written by the export into the
-	 * runs directory's geq-benchmark/reference/<case> under the SAME names, so
-	 * a fresh clone has none of them and a reader of one must say how to make
-	 * it rather than fail to open a file.
+	 * A CASE'S PROBLEM AND geq'S ANSWER TO IT ARE BOTH TRACKED, together, under
+	 * the source tree's tools/geq-benchmark/reference/<case>: meta.txt,
+	 * filaments.dat and the tables are what MEQ is given, and the point sets,
+	 * the psi files, the nmid tables and solution.txt are a geq run's output,
+	 * pinned at the geq and freegs4e commits tools/geq-benchmark/README.md
+	 * names for each case. So every test that reads them runs on a clone with
+	 * neither code beside it. Comparing against a newer geq is an export into
+	 * the runs directory (the scripts' default --out) and an override.
 	 *
 	 * Each consumer's override environment variable names ONE directory that
 	 * holds a whole export, inputs and answer together, and replaces both.
@@ -52,15 +53,17 @@ namespace geq
 		return meq::test::sourcePath( "tools/geq-benchmark/reference/" + caseName );
 	}
 
-	/// Where the export writes a case's answer. See inputDirectory().
+	/// Where a case's pinned answer is: beside its problem. See inputDirectory().
 	inline std::string answerDirectory( std::string const &caseName )
 	{
-		return meq::test::runsPath( "geq-benchmark/reference/" + caseName );
+		return inputDirectory( caseName );
 	}
 
 	/**
 	 * THE COMMAND THAT REGENERATES A CASE'S OUTPUT, by the case's directory
-	 * name, as tools/geq-benchmark/README.md gives it, and where it lands.
+	 * name, as tools/geq-benchmark/README.md gives it. A tracked answer is
+	 * re-pinned by writing it back with --out; this is only reached when a
+	 * checkout has lost one, or an override names a directory without it.
 	 */
 	inline std::string regenerationCommand( std::string directory )
 	{
@@ -68,9 +71,10 @@ namespace geq
 			directory.pop_back();
 		std::string const name = directory.substr( directory.find_last_of( '/' ) + 1 );
 		std::string const run = "( cd " + meq::test::sourcePath( "" )
-		                      + " && PYTHONPATH=../../geq/src tools/freegs4e-benchmark/venv/bin/python "
+		                      + " && PYTHONPATH=../../freegs4e:../../geq/src tools/freegs4e-benchmark/venv/bin/python "
 		                        "tools/geq-benchmark/";
-		std::string const lands = " ), which writes geq's answer into " + answerDirectory( name );
+		std::string const lands = " --out " + directory + " ), at the geq and freegs4e commits "
+		                         "tools/geq-benchmark/README.md names for the case";
 		if ( name == "two" )
 			return run + "export_mirror.py --case two --knots 2049 --omega-axis 4.758e6" + lands;
 		if ( name == "three" )
@@ -85,7 +89,7 @@ namespace geq
 	}
 
 	/**
-	 * Opens one of a case's OUTPUT files -- geq's answer, untracked -- from
+	 * Opens one of a case's OUTPUT files -- geq's answer, tracked -- from
 	 * @a directory, which is answerDirectory() unless an override names one.
 	 *
 	 * @throws std::runtime_error naming the file and the command that
@@ -97,9 +101,9 @@ namespace geq
 			+ ( !directory.empty() && directory.back() == '/' ? "" : "/" ) + name;
 		std::ifstream in( path );
 		if ( !in )
-			throw std::runtime_error( "cannot open " + path + ". It is geq's ANSWER, an "
-				"untracked output of the export rather than part of the committed "
-				"reference, so a fresh clone does not have it. Regenerate it with: "
+			throw std::runtime_error( "cannot open " + path + ". It is geq's ANSWER, "
+				"tracked beside the problem it answers; restore it from git, or "
+				"regenerate it with: "
 				+ regenerationCommand( directory ) );
 		return in;
 	}

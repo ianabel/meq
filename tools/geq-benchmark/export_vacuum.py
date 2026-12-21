@@ -40,8 +40,9 @@ USAGE, from source/
     tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/export_vacuum.py
 
 Written: points.dat (R z psi on every --stride'th node of geq's grid), geq's
-ANSWER, to --out, default runs/geq-benchmark/reference/vacuum/, the path the
-C++ tests read; and meta.txt (the machine, as geq computed it), THE PROBLEM, to
+ANSWER, to --out, default runs/geq-benchmark/reference/vacuum/ (the C++ tests
+read the tracked tools/geq-benchmark/reference/vacuum/, which --out there
+refreshes); and meta.txt (the machine, as geq computed it), THE PROBLEM, to
 --tables, default the same directory, reported against the tracked
 tools/geq-benchmark/reference/vacuum/meta.txt.
 """

@@ -261,8 +261,8 @@ double, against the published MFEM snapshot at the commit pinned in
 building MFEM for MEQ from public sources). Every push and pull request runs the
 fast tier, `ctest -LE long`; pushes to `main` and a nightly run take the full
 suite. `tests/known-red.txt` lists the tests that are red because of a known
-defect, which CI reports without blocking on, and `tests/ci-excluded.txt` the
-few that read geq's regenerated answers, which a runner cannot have. Single
+defect, which CI reports without blocking on, and `tests/ci-excluded.txt` any
+that read what a runner cannot have (none at present). Single
 precision and the CUDA device arms are tested only by a local build.
 
 ## Where the MFEM build lives
