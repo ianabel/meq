@@ -162,6 +162,11 @@ MaNTA's module must be built from its main at `960d615` or later (which
 carries `Adapt`, `WriteRestart` and `writesRestart`) for the Python MEQ's
 module is built for, 3.14: the two import into one interpreter, MEQ first.
 The `manta` in `src/.venv`'s site-packages is stale and predates
-`EquilibriumModel`. MEQ's `PythonMantaAdapter` registers the model against
+`EquilibriumModel`. Here that build is `~/projects/manta/src/build/release`,
+configured with `-DPython3_EXECUTABLE=/usr/bin/python3.14` (MaNTA's
+`MANTA_VENV_PYTHON` names only the venv's interpreter; pybind11 builds
+against `Python3_EXECUTABLE`, which otherwise resolves to the repository's
+3.13 `.venv`) and `-DSUNDIALS_DIR=../../sundials/install/lib/cmake/sundials`
+(MaNTA's `CMakeUserPresets.json` is not tracked). MEQ's `PythonMantaAdapter` registers the model against
 that build when `MEQ_MANTA_PYTHONPATH` names its `python/` directory, and
 skips its MaNTA cases loudly otherwise.

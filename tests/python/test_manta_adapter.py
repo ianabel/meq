@@ -1448,8 +1448,10 @@ def test_manta_adapts_and_restarts_through_the_model():
     RestartFile (MaNTA's PR #117, on its main from 960d615)."""
     import manta
 
-    assert "Adapt" in vars(manta.EquilibriumModel), (
+    # hasattr, not vars(): pybind11's trampoline hooks live on the bound
+    # base class, which vars() of the Python subclass does not reach.
+    assert hasattr(manta.EquilibriumModel, "Adapt"), (
         "MaNTA's EquilibriumModel has no Adapt: MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md, item 5")
-    assert "WriteRestart" in vars(manta.EquilibriumModel), (
+    assert hasattr(manta.EquilibriumModel, "WriteRestart"), (
         "MaNTA's EquilibriumModel has no WriteRestart to call beside its restart files: "
         "MANTA-ADAPTIVE-SESSION-REQUESTS-FROM-MEQ.md, item 4")
