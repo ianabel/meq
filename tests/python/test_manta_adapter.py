@@ -50,6 +50,7 @@ way in one stage stopped at its first crawl.
 In this process, which imports meq first (meq/__init__.py).
 """
 
+import copy
 import json
 import importlib.util
 import math
@@ -407,6 +408,28 @@ def test_the_adapter_is_a_fresh_session(coupled):
     theirs = fresh_coupling.session.snapshot()
     print(f"  {answer.snapshot.newton_iterations} Newton steps from the table state")
     assert numpy.array_equal(answer.snapshot.state, theirs.state)
+
+
+def test_meq_s_configuration_inline_is_its_toml_s(coupled):
+    """[MEQEquilibrium] Config as the table itself, MEQ's tables beneath it,
+    so that one TOML drives MaNTA and MEQ: read relative to BaseDirectory,
+    the same session as the path to MEQ's TOML, its first answer the same
+    state to the bit; and neither the caller's table nor anything else is
+    edited by the coupling. A Config that is neither is refused by name."""
+    coupling, states, points, weights, answer, here = coupled
+    with open(SMALL, "rb") as f:
+        inline = tomllib.load(f)
+    held = copy.deepcopy(inline)
+    table = dict(CONFIG, Config=inline, BaseDirectory=str(pathlib.Path(SMALL).parent))
+    whole = dict(WHOLE, MEQEquilibrium=table)
+    other = adapter.coupling_from(whole, faces(), mesh_ready=True)
+    assert other.meq_config is not inline
+    again = other.solve(states, points, weights)
+    assert inline == held, "the coupling edited the table it was handed"
+    assert numpy.array_equal(again.snapshot.state, answer.snapshot.state)
+    assert numpy.array_equal(again.geometry(points), answer.geometry(points))
+    with pytest.raises(ValueError, match="a path to its TOML or the table itself"):
+        adapter.MirrorCoupling(dict(CONFIG, Config=3), faces())
 
 
 def test_the_geometry_is_the_lines(coupled):

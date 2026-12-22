@@ -223,8 +223,13 @@ class MirrorCoupling:
 
     ``config``: the coupling's own table, MaNTA's ``[MEQEquilibrium]``:
 
-    * ``Config`` -- MEQ's TOML (a path, read relative to ``BaseDirectory``)
-      for a box mirror with a rotating source, its species named;
+    * ``Config`` -- MEQ's configuration for a box mirror with a rotating
+      source, its species named: either a path to MEQ's TOML, read relative
+      to ``BaseDirectory``, whose own relative paths are read relative to
+      it; or the configuration itself as a table, ``[MEQEquilibrium.Config]``
+      with MEQ's tables beneath it, so that one TOML drives MaNTA and MEQ
+      and nothing passes between them on disk; its relative paths are then
+      read relative to ``BaseDirectory``;
     * ``Ions`` -- the ion species' names, as MEQ's configuration names them;
       ``Electron`` the electrons';
     * ``Contents`` -- {ion: column}, ``IonEnergy`` and ``ElectronEnergy``,
@@ -312,12 +317,23 @@ class MirrorCoupling:
                 raise ValueError(f"meq.manta: [MEQEquilibrium] {key} is MaNTA's own key, read from its "
                                  "[configuration]: delete it from [MEQEquilibrium]")
         get = lambda key, default=None: _get(config, key, default)  # noqa: E731
-        self.config = {"Config": get("Config")}
+        given = get("Config")
         base = get("BaseDirectory", ".")
-        path = os.path.join(base, self.config["Config"])
-        with open(path, "rb") as f:
-            self.meq_config = tomllib.load(f)
-        self.base_dir = os.path.dirname(os.path.abspath(path))
+        if isinstance(given, dict):
+            # MEQ's configuration inline, as MaNTA hands a table: a copy, so
+            # that what follows edits this coupling's and not the caller's.
+            self.config = {"Config": "[MEQEquilibrium] Config"}
+            self.meq_config = copy.deepcopy(given)
+            self.base_dir = os.path.abspath(base)
+        elif isinstance(given, (str, os.PathLike)):
+            self.config = {"Config": str(given)}
+            path = os.path.join(base, self.config["Config"])
+            with open(path, "rb") as f:
+                self.meq_config = tomllib.load(f)
+            self.base_dir = os.path.dirname(os.path.abspath(path))
+        else:
+            raise ValueError("meq.manta: [MEQEquilibrium] Config is MEQ's configuration, a path to its TOML "
+                             f"or the table itself, not {type(given).__name__}")
         output = self.meq_config.setdefault("output", {})
         if get("MirrorBandEdge", output.get("MirrorBandEdge")) is not None:
             raise ValueError("meq.manta: MirrorBandEdge is not a key: the band is the whole plasma, x = psi_n "
