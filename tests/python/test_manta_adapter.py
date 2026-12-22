@@ -253,8 +253,19 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
         f"{other:.3f} s of a {legs['newton_total'][0]:.3f} s Newton is in no leg: name it in Run::StateTimings"
     if legs["newton_iterations"] > 0:
         assert legs["residual"][0] > 0.0 and legs["gradient"][0] > 0.0 and legs["trace_solve"][0] > 0.0
+    assert legs["content_steps_prepared"] > 0 and legs["content_refreshes"] > 0, \
+        "the fixture is content-driven"
+    parts = sum(legs[name][0] for name in adapter.CONTENT_STEP_PARTS)
+    print(f"  content_step {legs['content_step'][0]:.3f} s: parts {parts:.3f} s")
+    assert 0.0 < parts <= legs["content_step"][0] * (1.0 + 1e-6) + 1e-3, \
+        "content_step's parts are inside it"
+    # Its set-up is the rest, small: a larger rest is a part not clocked.
+    assert parts >= 0.9 * legs["content_step"][0], \
+        f"{legs['content_step'][0] - parts:.3f} s of content_step is in no part"
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
+    for name in adapter.CONTENT_STEP_PARTS:
+        assert f" {name} " in line, name
     for name in adapter.NEWTON_LEGS + ("newton_other",):
         assert f" {name} " in line, name
     held, coupling.timings_file = coupling.timings_file, str(tmp_path / "timings.jsonl")

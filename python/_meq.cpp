@@ -1653,6 +1653,13 @@ class Lines(dict):
 		          leg( "content_step", t.contentStep );
 		          leg( "content_refresh", t.contentRefresh );
 		          leg( "content_elimination", t.contentElimination );
+		          leg( "content_columns", t.contentStepParts[ 0 ] );
+		          leg( "content_face_columns", t.contentStepParts[ 1 ] );
+		          leg( "content_moment_rows", t.contentStepParts[ 2 ] );
+		          leg( "content_point_sums", t.contentStepParts[ 3 ] );
+		          leg( "content_rows_lu", t.contentStepParts[ 4 ] );
+		          out[ "content_steps_prepared" ] = t.contentStepsPrepared;
+		          out[ "content_refreshes" ] = t.contentRefreshes;
 		          return out;
 		      },
 		      "Where the held state's time went (meq::Run::stateTimings()): "
@@ -1663,7 +1670,10 @@ class Lines(dict):
 		      "gradient, trace_factor, trace_solve, npc_traversal, constraint, "
 		      "border_assembly, border_solve, prepare, component (the plasma fill) and "
 		      "Route A's content_step, content_refresh and content_elimination, whose "
-		      "content_step cpu is its parts'. A resolve starts "
+		      "content_step cpu is its parts'. content_step's parts, inside it and "
+		      "tiling it but for its set-up: content_columns, content_face_columns, "
+		      "content_moment_rows, content_point_sums and content_rows_lu; with "
+		      "content_steps_prepared and content_refreshes, counts. A resolve starts "
 		      "them at zero. Timings, not answers." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "

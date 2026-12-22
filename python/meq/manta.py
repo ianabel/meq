@@ -999,6 +999,14 @@ NEWTON_LEGS = ("residual", "gradient", "trace_factor", "trace_solve", "npc_trave
                "content_step", "content_refresh", "content_elimination")
 
 
+#: content_step's parts, inside it (so not among NEWTON_LEGS) and tiling it
+#: but for its set-up: the columns C, their face terms under a following
+#: tau, the moments' rows, the moments' point sums, and the rows through the
+#: moments with their LU.
+CONTENT_STEP_PARTS = ("content_columns", "content_face_columns", "content_moment_rows",
+                      "content_point_sums", "content_rows_lu")
+
+
 def newton_other(meq):
     """newton_total less NEWTON_LEGS: the Newton's time no leg names, as
     (wall, cpu). Each leg is clocked on its own, so a small negative wall is
@@ -1029,9 +1037,14 @@ def timing_line(record):
         legs.append(("|", None))
         legs += [(name, meq[name]) for name in NEWTON_LEGS]
         legs.append(("newton_other", newton_other(meq)))
+        if meq.get("content_steps_prepared"):
+            legs.append(("| content_step's", None))
+            legs += [(name, meq[name]) for name in CONTENT_STEP_PARTS]
         for name, clock in legs:
             if clock is None:
-                words.append(f"{name} Newton's:")
+                words.append(f"{name} Newton's:" if name == "|" else
+                             f"{name} ({meq['content_steps_prepared']} prepared, "
+                             f"{meq['content_refreshes']} refreshes):")
                 continue
             wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")

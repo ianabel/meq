@@ -3190,6 +3190,10 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentStep = { c.stepSeconds, stepCpu };
 			out.contentRefresh = { c.refreshSeconds, c.refreshCpuSeconds };
 			out.contentElimination = { c.eliminationSeconds, c.eliminationCpuSeconds };
+			for ( std::size_t i = 0; i < out.contentStepParts.size(); ++i )
+				out.contentStepParts[ i ] = { c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ] };
+			out.contentStepsPrepared = c.stepsPrepared;
+			out.contentRefreshes = c.refreshes;
 		}
 	}
 	return out;

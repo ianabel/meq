@@ -17,6 +17,7 @@
  * have.
  */
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -456,6 +457,14 @@ namespace meq
 				/// steps' preparation (its CPU the sum of its parts'), the
 				/// refreshes and the elimination. Zero without content rows.
 				Clock contentStep, contentRefresh, contentElimination;
+				/// contentStep's parts, which tile it but for its set-up:
+				/// the columns C, their face terms under a following tau,
+				/// the moments' rows, the moments' point sums, and the rows
+				/// through the moments with their LU. With the steps
+				/// prepared and the refreshes made, the counts the legs are
+				/// spent over.
+				std::array<Clock, 5> contentStepParts{};
+				int contentStepsPrepared = 0, contentRefreshes = 0;
 			};
 			StateTimings stateTimings() const;
 
