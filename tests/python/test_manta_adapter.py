@@ -277,6 +277,10 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
     assert "coil gradient" in line
+    laid = legs["content_motion_build_points"]
+    print(f"  {laid} points over {legs['content_motion_builds']} builds with the motion, "
+          f"{legs['content_point_build_points']} over {legs['content_point_builds']} without")
+    assert laid > 0 and legs["content_point_build_points"] > 0
     for name in ("content_point_build", "content_motion_build", "content_row_scatter"):
         assert f" {name} " in line, name
     for name in adapter.CONTENT_STEP_PARTS:

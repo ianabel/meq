@@ -3200,6 +3200,8 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentMotionBuilds = c.motionBuilds;
 			out.contentConductorGradientThreadSeconds = c.conductorGradientThreadSeconds;
 			out.contentConductorGradientCalls = c.conductorGradientCalls;
+			out.contentPointBuildPoints = c.pointBuildPoints;
+			out.contentMotionBuildPoints = c.motionBuildPoints;
 		}
 	}
 	return out;

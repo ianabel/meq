@@ -476,6 +476,9 @@ namespace meq
 				/// cpu, not its wall) and calls.
 				double contentConductorGradientThreadSeconds = 0.0;
 				long contentConductorGradientCalls = 0;
+				/// The points the builds without and with the motion laid,
+				/// summed over the builds.
+				long contentPointBuildPoints = 0, contentMotionBuildPoints = 0;
 			};
 			StateTimings stateTimings() const;
 

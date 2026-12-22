@@ -536,6 +536,7 @@ namespace meq
 		struct BuildClock
 		{
 			ContentState &state;
+			std::vector<PlasmaPoint> const &laid;
 			bool moving;
 			std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 			double startedCpu = processCpuSeconds();
@@ -546,17 +547,19 @@ namespace meq
 				if ( moving )
 				{
 					++state.motionBuilds;
+					state.motionBuildPoints += static_cast<long>( laid.size() );
 					state.motionBuildSeconds += wall;
 					state.motionBuildCpuSeconds += cpu;
 				}
 				else
 				{
 					++state.pointBuilds;
+					state.pointBuildPoints += static_cast<long>( laid.size() );
 					state.pointBuildSeconds += wall;
 					state.pointBuildCpuSeconds += cpu;
 				}
 			}
-		} const buildClock{ contentStateValue, motion != nullptr };
+		} const buildClock{ contentStateValue, out, motion != nullptr };
 		// The rule [accuracy] Target asks (contentMomentOrderFor(),
 		// contentMomentInterfaceOrderFor()): strips between the knots, each
 		// knot on a curved interface, unless one is given.

@@ -1061,7 +1061,9 @@ def timing_line(record):
                 continue
             if clock == "points":
                 words.append(f"| points ({meq['content_point_builds']} without the motion, "
-                             f"{meq['content_motion_builds']} with):")
+                             f"{meq['content_point_build_points']} points; "
+                             f"{meq['content_motion_builds']} with, "
+                             f"{meq['content_motion_build_points']} points):")
                 continue
             wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")

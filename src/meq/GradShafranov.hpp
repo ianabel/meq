@@ -4088,6 +4088,9 @@ namespace meq
 				/// motionBuildCpuSeconds rather than its wall, and calls.
 				double conductorGradientThreadSeconds = 0.0;
 				long conductorGradientCalls = 0;
+				/// The points those builds laid, summed over the builds.
+				long pointBuildPoints = 0;
+				long motionBuildPoints = 0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -10787,6 +10790,13 @@ namespace meq
 			/// The last step contentStepAt() made, which it serves again at the
 			/// same point.
 			std::shared_ptr<ContentStep const> lastContentStep;
+			// PROBE: CONTENT-CHORD-PLAN.md's CC-0, MEQ_PROBE_CONTENT_CHORD: the
+			// content step held across the bordered Newton's steps, and its
+			// uses. Static so that a session's resolves share it whichever of
+			// its solvers takes the resolve; a probe, and solves do not run
+			// concurrently.
+			static std::shared_ptr<ContentStep const> probeChordStep; // PROBE
+			static int probeChordUses; // PROBE
 
 			/// MomentReuse's: the open scopes, and the last state's points and
 			/// moments with the key they were built at.

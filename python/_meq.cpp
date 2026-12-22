@@ -1666,6 +1666,8 @@ class Lines(dict):
 		          out[ "content_motion_builds" ] = t.contentMotionBuilds;
 		          out[ "content_conductor_gradient_thread_seconds" ] = t.contentConductorGradientThreadSeconds;
 		          out[ "content_conductor_gradient_calls" ] = t.contentConductorGradientCalls;
+		          out[ "content_point_build_points" ] = t.contentPointBuildPoints;
+		          out[ "content_motion_build_points" ] = t.contentMotionBuildPoints;
 		          return out;
 		      },
 		      "Where the held state's time went (meq::Run::stateTimings()): "
@@ -1686,7 +1688,8 @@ class Lines(dict):
 		      "by content_point_builds and content_motion_builds; inside the latter, "
 		      "the coil field's gradient as content_conductor_gradient_thread_seconds "
 		      "(summed over threads: compare content_motion_build's cpu) and "
-		      "content_conductor_gradient_calls. A resolve starts "
+		      "content_conductor_gradient_calls; the points the builds laid, summed, as "
+		      "content_point_build_points and content_motion_build_points. A resolve starts "
 		      "them at zero. Timings, not answers." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "
