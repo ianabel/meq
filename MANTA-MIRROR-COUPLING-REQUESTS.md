@@ -46,7 +46,8 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `ContentScale`, `EnergyScale`, `MomentumScale` | the case's units into SI (1 by default) |
 | `MirrorNodeCount` | the nodes per line, odd, fixed for the run |
 | `PolynomialDegree` | MEQ's degree (3, D8); the band is the whole plasma, `x = ψ_N`, and `MirrorBandEdge` is refused |
-| `ReportTimings` | one line per call to stderr: its wall time, the adapter's legs and MEQ's (Newton steps, the solve and its Newton, the snapshot and the band inside it, with busy cores); off by default, and the record (`model.coupling.timings`, `timing_summary()`) is kept either way |
+| `ReportTimings` | one line per call to stderr: its wall time, the adapter's legs and MEQ's (Newton steps, the solve and its Newton, the snapshot and the band inside it, then the Newton's own legs and `newton_other`, what none names, with busy cores); off by default, and the record (`model.coupling.timings`, `timing_summary()`) is kept either way |
+| `TimingsFile` | each call's record appended as one JSON line (MEQ's legs as `[wall, cpu]`), for reading a run's timings without parsing stderr; relative to the working directory; none by default |
 | `TraceSolverReproducible` | MEQ's `[solver]` key for the session: PARDISO's reproducible mode at a fixed `N`, the same bits at every thread count and from run to run (off unless MEQ's TOML sets it) |
 
 **From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`

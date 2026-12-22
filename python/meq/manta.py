@@ -45,6 +45,7 @@ wherever MaNTA's boundary values are not zero.
 """
 
 import copy
+import json
 import math
 import os
 import sys
@@ -261,6 +262,9 @@ class MirrorCoupling:
       applyResponse, Adapt, WriteRestart) to stderr with its wall time and
       MEQ's legs (``timings``, timing_line()); off by default. The record is
       kept either way.
+    * ``TimingsFile`` -- append each call's record to this file as one JSON
+      line, as it is kept (``timings``; MEQ's legs as [wall, cpu]); none by
+      default. A path the run writes, so relative to the working directory.
     * ``RestartFile`` -- the .nc the model wrote beside MaNTA's restart file
       (WriteRestart(), ``<base>.restart.meq.nc``), read relative to
       ``BaseDirectory``. The mirror-physics driver sets it on a restart, not
@@ -357,6 +361,8 @@ class MirrorCoupling:
         self.adaptive = bool(self.meq_config.get("adaptivity", {}).get("Enabled", False))
         self.adapts = []
         self.report_timings = bool(get("ReportTimings", False))
+        timings_file = get("TimingsFile")
+        self.timings_file = None if timings_file is None else str(timings_file)
         self.timings = []
         self.stage_timings = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
@@ -610,9 +616,7 @@ class MirrorCoupling:
             record["resolve"] = time.perf_counter() - mark
             record["total"] = time.perf_counter() - started
             record["stages"] = getattr(self, "stage_timings", None) if record["kind"].startswith("first") else None
-            self.timings.append(record)
-            if self.report_timings:
-                print(timing_line(record), file=sys.stderr, flush=True)
+            self._report(record)
             raise
         record["resolve"] = time.perf_counter() - mark
         mark = time.perf_counter()
@@ -635,9 +639,17 @@ class MirrorCoupling:
                 record["meq"] = self.session.timings()
             except Exception:  # no solved state: a refused first solve
                 record["meq"] = None
+        self._report(record)
+
+    def _report(self, record):
+        """Keep the record, print it under ``ReportTimings`` and append it to
+        ``TimingsFile``."""
         self.timings.append(record)
         if self.report_timings:
             print(timing_line(record), file=sys.stderr, flush=True)
+        if self.timings_file is not None:
+            with open(self.timings_file, "a") as out:
+                out.write(json.dumps(record, default=float) + "\n")
 
     def timing_summary(self):
         """The record added up by call and kind: {(call, kind): {"count",

@@ -50,6 +50,7 @@ way in one stage stopped at its first crawl.
 In this process, which imports meq first (meq/__init__.py).
 """
 
+import json
 import importlib.util
 import math
 import os
@@ -216,7 +217,7 @@ def coupled():
         os.chdir(old)
 
 
-def test_each_solve_is_timed_by_leg(coupled):
+def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     """The timing instruments: the coupling keeps one record per call MaNTA
     makes, a solve's Python legs adding to no more than its wall time, and
     MEQ's legs of the state it holds (Session.timings()), each a wall and a
@@ -246,12 +247,27 @@ def test_each_solve_is_timed_by_leg(coupled):
     print(f"  Newton {legs['newton_total'][0]:.3f} s: legs {named:.3f} s, unnamed {other:.3f} s")
     assert named <= legs["newton_total"][0] * (1.0 + 1e-6) + 1e-3, \
         "the Newton's legs are disjoint and inside newton_total"
+    # Measured 0.05 of 2.08 s on this fixture; a remainder past a tenth is a
+    # leg the Newton has and Session.timings() does not name.
+    assert other <= 0.1 * legs["newton_total"][0], \
+        f"{other:.3f} s of a {legs['newton_total'][0]:.3f} s Newton is in no leg: name it in Run::StateTimings"
     if legs["newton_iterations"] > 0:
         assert legs["residual"][0] > 0.0 and legs["gradient"][0] > 0.0 and legs["trace_solve"][0] > 0.0
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
     for name in adapter.NEWTON_LEGS + ("newton_other",):
         assert f" {name} " in line, name
+    held, coupling.timings_file = coupling.timings_file, str(tmp_path / "timings.jsonl")
+    try:
+        coupling._report(record)
+        coupling._report(record)
+    finally:
+        coupling.timings_file = held
+        del coupling.timings[-2:]
+    lines = (tmp_path / "timings.jsonl").read_text().splitlines()
+    assert len(lines) == 2, "TimingsFile appends one line a record"
+    back = json.loads(lines[0])
+    assert back["total"] == record["total"] and back["meq"]["newton_total"] == list(legs["newton_total"])
     summary = coupling.timing_summary()
     assert summary[("solve", record["kind"])]["count"] == len([r for r in solves if r["kind"] == record["kind"]])
 
