@@ -241,8 +241,17 @@ def test_each_solve_is_timed_by_leg(coupled):
     before = coupling.session.timings()["snapshot"]
     coupling.session.snapshot()
     assert coupling.session.timings()["snapshot"] == before
+    named = sum(legs[name][0] for name in adapter.NEWTON_LEGS)
+    other = adapter.newton_other(legs)[0]
+    print(f"  Newton {legs['newton_total'][0]:.3f} s: legs {named:.3f} s, unnamed {other:.3f} s")
+    assert named <= legs["newton_total"][0] * (1.0 + 1e-6) + 1e-3, \
+        "the Newton's legs are disjoint and inside newton_total"
+    if legs["newton_iterations"] > 0:
+        assert legs["residual"][0] > 0.0 and legs["gradient"][0] > 0.0 and legs["trace_solve"][0] > 0.0
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
+    for name in adapter.NEWTON_LEGS + ("newton_other",):
+        assert f" {name} " in line, name
     summary = coupling.timing_summary()
     assert summary[("solve", record["kind"])]["count"] == len([r for r in solves if r["kind"] == record["kind"]])
 

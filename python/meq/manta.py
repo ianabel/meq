@@ -975,6 +975,26 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
 #: Newton, then the snapshot and the band inside it.
 TIMING_LINE_LEGS = ("solve", "newton_total", "snapshot", "band_solve", "band_read", "post")
 
+#: The Newton's own legs, disjoint, which together with newton_other close
+#: newton_total (GradShafranovSolver::StepProfile): the residual and the
+#: Jacobian, the trace factorisation and its solves, the element loops
+#: around those solves, locating what the borders constrain, building the
+#: border's rows and columns and eliminating them, and the re-assembly the
+#: exterior datum forces.
+NEWTON_LEGS = ("residual", "gradient", "trace_factor", "trace_solve", "npc_traversal",
+               "constraint", "border_assembly", "border_solve", "prepare")
+
+
+def newton_other(meq):
+    """newton_total less NEWTON_LEGS: the Newton's time no leg names, as
+    (wall, cpu). Each leg is clocked on its own, so a small negative wall is
+    clock skew and is reported as it is."""
+    wall, cpu = meq["newton_total"]
+    for name in NEWTON_LEGS:
+        wall -= meq[name][0]
+        cpu -= meq[name][1]
+    return wall, cpu
+
 
 def timing_line(record):
     """One call's record (MirrorCoupling.timings) as one line: the call, its
@@ -991,8 +1011,15 @@ def timing_line(record):
     meq = record.get("meq")
     if meq and record["call"] == "solve":
         words.append(f"| MEQ: {meq['newton_iterations']} Newton,")
-        for name in TIMING_LINE_LEGS:
-            wall, cpu = meq[name]
+        legs = [(name, meq[name]) for name in TIMING_LINE_LEGS]
+        legs.append(("|", None))
+        legs += [(name, meq[name]) for name in NEWTON_LEGS]
+        legs.append(("newton_other", newton_other(meq)))
+        for name, clock in legs:
+            if clock is None:
+                words.append(f"{name} Newton's:")
+                continue
+            wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")
     return " ".join(words)
 
