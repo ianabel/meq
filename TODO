@@ -7,6 +7,41 @@ is known and the open questions are named.
 
 
 ================================================================================
+In-process meshing for the coupled run: [mesh.generate] without a subprocess
+Raised 2026-12-22, from the one-TOML coupling (meq.manta's inline Config).
+================================================================================
+
+  WHAT IS ESTABLISHED. A coupled run through MaNTA is in process from its
+  first Solve: meq.manta's model, every Solve, Adapt, WriteRestart and
+  response are pybind11 calls into meq::Run, and [MEQEquilibrium] Config can
+  carry MEQ's configuration inline, so one TOML drives both. The one shell
+  hop and disk round trip left is the mesh: a configuration with
+  [mesh.generate] needs it made first, and mirror-physics'
+  tools/gf1_meq_steady.py runs `meq-run --mesh-only` through subprocess
+  before MaNTA starts (meq-run asks `meq --mesh-command` for the generator's
+  argument list, since meq links MFEM and not gmsh). GF1's generator is
+  Tool = "halfdisc", tools/mesh/halfdisc.py, whose build() (line ~610) drives
+  gmsh's Python API and writes a .msh; it is written to run as a command
+  (argparse). gmsh's Python API is installed here (4.15.2). It runs once per
+  geometry, not per Solve, so this is about the interface and not the cost.
+
+  What would close it: meq.manta's open(), where mesh_ready is false and the
+  configuration has [mesh.generate], builds the mesh in process -- the
+  generator's build() called with the table's parameters, gmsh's model
+  handed to MFEM in memory rather than through a .msh (or, as a first step,
+  a .msh in a temporary directory, which still removes the subprocess) --
+  and Session.from_dict() takes the mesh. Open questions: whether gmsh's
+  in-memory model can reach MFEM without the file (MFEM reads gmsh's
+  format from a stream, so an in-memory .msh string may do); one reader of
+  the schema, since meq --mesh-command is today the only place that turns
+  [mesh.generate] into the generator's arguments, so the Python path should
+  ask the same code (a binding of it) rather than parse the table again;
+  and gmsh's OpenMP and signal handling inside MaNTA's process, which a
+  subprocess isolates today. The acceptance: a session opened with the mesh
+  built in process serves the same state to the bit as one opened on
+  meq-run's .msh.
+
+================================================================================
 Rules MFEM chooses can still put a point on the axis, where 1/R is undefined
 Raised 2026-12-10, from the QuadratureExtraOrder study (MEASUREMENTS.md M-680).
 ================================================================================
