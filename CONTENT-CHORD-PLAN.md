@@ -89,9 +89,9 @@ already show, under 3.5% of a step on GF1.
 
 | stage | | acceptance |
 |---|---|---|
-| CC-0 | **Measure before building.** A probe, built: `MEQ_PROBE_CONTENT_CHORD=<θ>,<K>,<across>` (`across = 1` lets a solve's first step take the step an earlier solve held; one `PROBE content-chord` line a step), holds the step in the bordered loop under the rules above and prints each step's contraction and rebuilds. Run it on `PythonMantaAdapter`'s coupled fixture and on GF1 through mirror-physics. | Per step on GF1: the contraction with a held step against an exact one; prepares per Newton step; Newton steps per solve; MEQ's call time; MaNTA's \|F\| at each of the 11 slices against the 2026-12-21 A/B |
-| CC-1 | The held step as `GradShafranovSolver` state, its own slot beside `lastContentStep`, cleared where `retained` is retired and on an adapt. The rebuild rule as above. A switch on the solver, `setContentChord( θ, K )`, off by default. | A unit case: held and exact steps converge to the same answer within the target on the coupled fixture, and a tangent at the answer is the exact step's to the bit |
-| CC-2 | Through `meq.Session` and `meq.manta` as a `[MEQEquilibrium]` key. **The user decides** whether it is also a TOML key, since CLAUDE.md allows two performance keys and no more. | GF1 cold A/B through mirror-physics: \|F\| at every slice to 3 digits, MEQ call time reported, `content_steps_prepared` per Newton step reported |
+| CC-0 | **Measured.** A probe held the step under the rules above on cold GF1 at θ = 0.1, K = 4, across solves (since replaced by CC-1). MaNTA's \|F\| matched the run without it at every slice to four figures and converged at slice 10. Newton steps 208 → 251, content steps prepared 208 → 70, content step 637 s → 227 s, Newton time −21.5%, wall −14.1%. 181 of 251 steps took the held step; held steps contracted by 0 to 0.094. A quarter of holds reached K = 4. The content refresh, 298 s, is now the largest content leg | — |
+| CC-1 | **Built.** `GradShafranovSolver::setContentChord( θ, uses )` and `adoptContentChord()`. The held step has its own slot beside `lastContentStep`, so a tangent never reads it. `meq::Run::setContentChord()` puts the rule on every solver, and a resolve's first solver adopts the step the last solver held (`cacheDonor`, null across an adapt). The `content_steps_held` count is in `Session.timings()`. Off by default | `test_the_held_content_step_reaches_the_exact_steps_answer`: two resolves, the second's steps all held; every slot within 1.4e-10 of its scale of the exact steps' answer |
+| CC-2 | **Built in `meq.manta`**: `[MEQEquilibrium] ContentChordTheta` and `ContentChordUses` (4 where not given), through `Session.set_content_chord()`. No TOML key: the user decides whether one is wanted. Open: the GF1 A/B through mirror-physics, and a larger `ContentChordUses` | GF1 cold A/B through mirror-physics: \|F\| at every slice to 3 digits, MEQ call time reported, `content_steps_prepared` and `content_steps_held` per Newton step reported |
 | CC-3 | The default, if CC-2 pays. | The suite green as before; `MEASUREMENTS.md` gets the A/B table |
 
 ## What decides it
@@ -109,7 +109,7 @@ time.
 
 ## Open
 
-* **`θ` and `K`**, from CC-0.
+* **`K`**: a quarter of CC-0's holds reached 4, so a larger cap is the next measurement.
 * **Holding across resolves.** Whether the held step stays good from one of
   MaNTA's calls to the next, which is the larger saving, or only within one
   solve. CC-0 measures both.
