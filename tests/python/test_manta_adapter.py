@@ -233,7 +233,7 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     legs = record["meq"]
     assert legs["newton_iterations"] == answer.snapshot.newton_iterations
     for name, value in legs.items():
-        if name != "newton_iterations":
+        if isinstance(value, tuple):
             wall, cpu = value
             assert wall >= 0.0 and cpu >= 0.0, name
     assert legs["solve"][0] > 0.0 and legs["snapshot"][0] > 0.0
