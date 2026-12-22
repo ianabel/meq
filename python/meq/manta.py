@@ -1045,11 +1045,19 @@ def timing_line(record):
             legs += [("content_point_build", meq["content_point_build"]),
                      ("content_motion_build", moving),
                      ("content_row_scatter", (rows[0] - moving[0], rows[1] - moving[1]))]
+            legs.append(("|", "gradient"))
         for name, clock in legs:
             if clock is None:
                 words.append(f"{name} Newton's:" if name == "|" else
                              f"{name} ({meq['content_steps_prepared']} prepared, "
                              f"{meq['content_refreshes']} refreshes):")
+                continue
+            if clock == "gradient":
+                spent = meq["content_conductor_gradient_thread_seconds"]
+                cpu = meq["content_motion_build"][1]
+                words.append(f"| coil gradient {spent:.2f} thread-s over "
+                             f"{meq['content_conductor_gradient_calls']} calls, "
+                             f"{spent / cpu if cpu > 0.0 else 0.0:.1%} of the motion build's cpu")
                 continue
             if clock == "points":
                 words.append(f"| points ({meq['content_point_builds']} without the motion, "

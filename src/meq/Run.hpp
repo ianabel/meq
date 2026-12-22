@@ -471,6 +471,11 @@ namespace meq
 				/// contentStepParts[ 2 ], whose rest is the rows' scatter).
 				Clock contentPointBuild, contentMotionBuild;
 				int contentPointBuilds = 0, contentMotionBuilds = 0;
+				/// The coil field's gradient inside the motion builds:
+				/// seconds summed over threads (against contentMotionBuild's
+				/// cpu, not its wall) and calls.
+				double contentConductorGradientThreadSeconds = 0.0;
+				long contentConductorGradientCalls = 0;
 			};
 			StateTimings stateTimings() const;
 

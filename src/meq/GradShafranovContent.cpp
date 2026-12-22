@@ -681,6 +681,19 @@ namespace meq
 		                                                                : 0 );
 		// PROBE: each element's crossings at depth 0, its whole and cut parts,
 		// their points, and its deepest part (MEQ_PROBE_PARTS).
+		// THE COIL FIELD'S GRADIENT, CLOCKED: the motion reads it at every
+		// moving point, uncached where psi_c is held, so its thread-seconds
+		// and calls are kept per element and summed in element order below.
+		std::vector<std::array<double, 2>> gradientCost( conductorFieldSet ? static_cast<std::size_t>( elementTotal )
+		                                                                   : 0 );
+		auto conductorGradient = [ & ]( int element, double radius, double z, double &gR, double &gZ )
+		{
+			auto const started = std::chrono::steady_clock::now();
+			conductorFieldSet->gradPsi( radius, z, gR, gZ );
+			std::array<double, 2> &cost = gradientCost[ static_cast<std::size_t>( element ) ];
+			cost[ 0 ] += std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+			cost[ 1 ] += 1.0;
+		};
 		bool const probeParts = std::getenv( "MEQ_PROBE_PARTS" ) != nullptr; // PROBE
 		std::vector<std::array<long, 6>> partStats( probeParts ? static_cast<std::size_t>( elementTotal ) : 0 ); // PROBE
 		MEQ_OMP_ELEMENT_LOOP
@@ -811,7 +824,7 @@ namespace meq
 						tr.Transform( ip, at );
 						mfem::DenseMatrix const &jacobian = tr.Jacobian();
 						double gR = 0.0, gZ = 0.0;
-						conductorFieldSet->gradPsi( at( 0 ), at( 1 ), gR, gZ );
+						conductorGradient( e, at( 0 ), at( 1 ), gR, gZ );
 						gx += gR*jacobian( 0, 0 ) + gZ*jacobian( 1, 0 );
 						gy += gR*jacobian( 0, 1 ) + gZ*jacobian( 1, 1 );
 					}
@@ -892,7 +905,7 @@ namespace meq
 						if ( conductorFieldSet )
 						{
 							double gR = 0.0, gZ = 0.0;
-							conductorFieldSet->gradPsi( at.radius, at.z, gR, gZ );
+							conductorGradient( e, at.radius, at.z, gR, gZ );
 							psiX += gR*jacobian( 0, 0 ) + gZ*jacobian( 1, 0 );
 							psiY += gR*jacobian( 0, 1 ) + gZ*jacobian( 1, 1 );
 						}
@@ -993,7 +1006,7 @@ namespace meq
 							if ( conductorFieldSet )
 							{
 								double gR = 0.0, gZ = 0.0;
-								conductorFieldSet->gradPsi( radius, z, gR, gZ );
+								conductorGradient( e, radius, z, gR, gZ );
 								psiX += gR*jacobian( 0, 0 ) + gZ*jacobian( 1, 0 );
 								psiY += gR*jacobian( 0, 1 ) + gZ*jacobian( 1, 1 );
 							}
@@ -1471,6 +1484,11 @@ namespace meq
 		{
 			conductorPointStats.hits += count[ 0 ];
 			conductorPointStats.misses += count[ 1 ];
+		}
+		for ( std::array<double, 2> const &cost : motion ? gradientCost : std::vector<std::array<double, 2>>{} )
+		{
+			contentStateValue.conductorGradientThreadSeconds += cost[ 0 ];
+			contentStateValue.conductorGradientCalls += static_cast<long>( cost[ 1 ] );
 		}
 		if ( probeParts ) // PROBE: units, by the crossings an element holds
 		{

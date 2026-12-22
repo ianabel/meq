@@ -270,8 +270,13 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     print(f"  moment rows {legs['content_moment_rows'][0]:.3f} s: points with the motion "
           f"{legs['content_motion_build'][0]:.3f} s over {legs['content_motion_builds']}; without it "
           f"{legs['content_point_build'][0]:.3f} s over {legs['content_point_builds']}")
+    spent = legs["content_conductor_gradient_thread_seconds"]
+    print(f"  coil gradient {spent:.3f} thread-s over {legs['content_conductor_gradient_calls']} calls "
+          f"against the motion build's {legs['content_motion_build'][1]:.3f} cpu-s")
+    assert spent >= 0.0 and legs["content_conductor_gradient_calls"] >= 0
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
+    assert "coil gradient" in line
     for name in ("content_point_build", "content_motion_build", "content_row_scatter"):
         assert f" {name} " in line, name
     for name in adapter.CONTENT_STEP_PARTS:

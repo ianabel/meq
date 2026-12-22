@@ -3198,6 +3198,8 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentMotionBuild = { c.motionBuildSeconds, c.motionBuildCpuSeconds };
 			out.contentPointBuilds = c.pointBuilds;
 			out.contentMotionBuilds = c.motionBuilds;
+			out.contentConductorGradientThreadSeconds = c.conductorGradientThreadSeconds;
+			out.contentConductorGradientCalls = c.conductorGradientCalls;
 		}
 	}
 	return out;

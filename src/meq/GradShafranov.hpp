@@ -4083,6 +4083,11 @@ namespace meq
 				int motionBuilds = 0;
 				double motionBuildSeconds = 0.0;
 				double motionBuildCpuSeconds = 0.0;
+				/// The coil field's gradient inside the builds with the
+				/// motion: seconds summed over threads, comparable with
+				/// motionBuildCpuSeconds rather than its wall, and calls.
+				double conductorGradientThreadSeconds = 0.0;
+				long conductorGradientCalls = 0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
