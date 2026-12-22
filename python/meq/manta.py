@@ -1040,11 +1040,20 @@ def timing_line(record):
         if meq.get("content_steps_prepared"):
             legs.append(("| content_step's", None))
             legs += [(name, meq[name]) for name in CONTENT_STEP_PARTS]
+            rows, moving = meq["content_moment_rows"], meq["content_motion_build"]
+            legs.append(("|", "points"))
+            legs += [("content_point_build", meq["content_point_build"]),
+                     ("content_motion_build", moving),
+                     ("content_row_scatter", (rows[0] - moving[0], rows[1] - moving[1]))]
         for name, clock in legs:
             if clock is None:
                 words.append(f"{name} Newton's:" if name == "|" else
                              f"{name} ({meq['content_steps_prepared']} prepared, "
                              f"{meq['content_refreshes']} refreshes):")
+                continue
+            if clock == "points":
+                words.append(f"| points ({meq['content_point_builds']} without the motion, "
+                             f"{meq['content_motion_builds']} with):")
                 continue
             wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")

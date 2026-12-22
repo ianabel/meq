@@ -531,6 +531,32 @@ namespace meq
 	void GradShafranovSolver::momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 	                                        MomentMotion *motion, MomentRule const *rule, bool wholeSupport ) const
 	{
+		// Every call builds (MomentReuse serves above this), clocked by
+		// whether it carries the motion; on every exit, a throw's included.
+		struct BuildClock
+		{
+			ContentState &state;
+			bool moving;
+			std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+			double startedCpu = processCpuSeconds();
+			~BuildClock()
+			{
+				double const wall = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+				double const cpu = processCpuSeconds() - startedCpu;
+				if ( moving )
+				{
+					++state.motionBuilds;
+					state.motionBuildSeconds += wall;
+					state.motionBuildCpuSeconds += cpu;
+				}
+				else
+				{
+					++state.pointBuilds;
+					state.pointBuildSeconds += wall;
+					state.pointBuildCpuSeconds += cpu;
+				}
+			}
+		} const buildClock{ contentStateValue, motion != nullptr };
 		// The rule [accuracy] Target asks (contentMomentOrderFor(),
 		// contentMomentInterfaceOrderFor()): strips between the knots, each
 		// knot on a curved interface, unless one is given.

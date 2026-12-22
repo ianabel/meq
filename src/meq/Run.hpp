@@ -465,6 +465,12 @@ namespace meq
 				/// spent over.
 				std::array<Clock, 5> contentStepParts{};
 				int contentStepsPrepared = 0, contentRefreshes = 0;
+				/// Locating the moments' points, the cut's included: the
+				/// builds without the motion (a refresh's the cache did not
+				/// serve) and with it (each step's moment rows, inside
+				/// contentStepParts[ 2 ], whose rest is the rows' scatter).
+				Clock contentPointBuild, contentMotionBuild;
+				int contentPointBuilds = 0, contentMotionBuilds = 0;
 			};
 			StateTimings stateTimings() const;
 

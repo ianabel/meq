@@ -1660,6 +1660,10 @@ class Lines(dict):
 		          leg( "content_rows_lu", t.contentStepParts[ 4 ] );
 		          out[ "content_steps_prepared" ] = t.contentStepsPrepared;
 		          out[ "content_refreshes" ] = t.contentRefreshes;
+		          leg( "content_point_build", t.contentPointBuild );
+		          leg( "content_motion_build", t.contentMotionBuild );
+		          out[ "content_point_builds" ] = t.contentPointBuilds;
+		          out[ "content_motion_builds" ] = t.contentMotionBuilds;
 		          return out;
 		      },
 		      "Where the held state's time went (meq::Run::stateTimings()): "
@@ -1673,7 +1677,11 @@ class Lines(dict):
 		      "content_step cpu is its parts'. content_step's parts, inside it and "
 		      "tiling it but for its set-up: content_columns, content_face_columns, "
 		      "content_moment_rows, content_point_sums and content_rows_lu; with "
-		      "content_steps_prepared and content_refreshes, counts. A resolve starts "
+		      "content_steps_prepared and content_refreshes, counts. Locating the "
+		      "moments' points: content_point_build, the builds without the motion "
+		      "(refreshes the cache did not serve), and content_motion_build, with it "
+		      "(inside content_moment_rows, whose rest is the rows' scatter), counted "
+		      "by content_point_builds and content_motion_builds. A resolve starts "
 		      "them at zero. Timings, not answers." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "

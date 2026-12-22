@@ -4073,6 +4073,16 @@ namespace meq
 				/// (factorBorderedStep(), correctBordered()).
 				double eliminationSeconds = 0.0;
 				double eliminationCpuSeconds = 0.0;
+				/// momentPoints()' builds, wall and CPU, without the motion
+				/// (a refresh's, where MomentReuse did not serve it) and with
+				/// it (prepareContentStep()'s rows): what locating the points
+				/// costs against what the motion adds.
+				int pointBuilds = 0;
+				double pointBuildSeconds = 0.0;
+				double pointBuildCpuSeconds = 0.0;
+				int motionBuilds = 0;
+				double motionBuildSeconds = 0.0;
+				double motionBuildCpuSeconds = 0.0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -10764,7 +10774,9 @@ namespace meq
 				bool &held;
 				bool saved;
 			};
-			ContentState contentStateValue;
+			/// Mutable for momentPoints()' clocks alone (ContentState's
+			/// pointBuilds and motionBuilds), which a const read takes.
+			mutable ContentState contentStateValue;
 			/// The unknowns in force, ContentSystem::size().
 			std::vector<double> contentEntries;
 			/// The last step contentStepAt() made, which it serves again at the

@@ -3194,6 +3194,10 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 				out.contentStepParts[ i ] = { c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ] };
 			out.contentStepsPrepared = c.stepsPrepared;
 			out.contentRefreshes = c.refreshes;
+			out.contentPointBuild = { c.pointBuildSeconds, c.pointBuildCpuSeconds };
+			out.contentMotionBuild = { c.motionBuildSeconds, c.motionBuildCpuSeconds };
+			out.contentPointBuilds = c.pointBuilds;
+			out.contentMotionBuilds = c.motionBuilds;
 		}
 	}
 	return out;

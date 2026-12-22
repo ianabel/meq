@@ -262,8 +262,18 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     # Its set-up is the rest, small: a larger rest is a part not clocked.
     assert parts >= 0.9 * legs["content_step"][0], \
         f"{legs['content_step'][0] - parts:.3f} s of content_step is in no part"
+    # One build with the motion a step, inside its moment rows; and the
+    # refreshes the cache did not serve built theirs without it.
+    assert legs["content_motion_builds"] == legs["content_steps_prepared"]
+    assert 0.0 < legs["content_motion_build"][0] <= legs["content_moment_rows"][0] * (1.0 + 1e-6) + 1e-3
+    assert 0 < legs["content_point_builds"] <= legs["content_refreshes"]
+    print(f"  moment rows {legs['content_moment_rows'][0]:.3f} s: points with the motion "
+          f"{legs['content_motion_build'][0]:.3f} s over {legs['content_motion_builds']}; without it "
+          f"{legs['content_point_build'][0]:.3f} s over {legs['content_point_builds']}")
     line = adapter.timing_line(record)
     assert line.startswith("meq.manta solve") and "Newton" in line
+    for name in ("content_point_build", "content_motion_build", "content_row_scatter"):
+        assert f" {name} " in line, name
     for name in adapter.CONTENT_STEP_PARTS:
         assert f" {name} " in line, name
     for name in adapter.NEWTON_LEGS + ("newton_other",):
