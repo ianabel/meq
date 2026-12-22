@@ -1920,8 +1920,17 @@ struct meq::Run::Impl
 	                                                      bool firstCycle,
 	                                                      bool bordered = true )
 	{
-		return makeSolverBody( mesh, firstCycle, bordered );
+		std::unique_ptr<meq::GradShafranovSolver> made = makeSolverBody( mesh, firstCycle, bordered );
+		// The held content step: the rule on every solver, and a resolve's
+		// first solver starting from the step the last one held, on its mesh
+		// (cacheDonor is null across an adapt).
+		made->setContentChord( contentChordTheta, contentChordUses );
+		made->adoptContentChord( firstCycle && sessionWarm ? cacheDonor : nullptr );
+		return made;
 	}
+	/// Run::setContentChord()'s rule.
+	double contentChordTheta = 0.0;
+	int contentChordUses = 0;
 };
 
 namespace
@@ -3082,6 +3091,12 @@ namespace
 	}
 }
 
+void meq::Run::setContentChord( double theta, int uses )
+{
+	impl->contentChordTheta = theta;
+	impl->contentChordUses = uses;
+}
+
 void meq::Run::releaseSpareSolver()
 {
 	impl->spareSolver.reset();
@@ -3193,6 +3208,7 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			for ( std::size_t i = 0; i < out.contentStepParts.size(); ++i )
 				out.contentStepParts[ i ] = { c.stepPartSeconds[ i ], c.stepPartCpuSeconds[ i ] };
 			out.contentStepsPrepared = c.stepsPrepared;
+			out.contentStepsHeld = c.stepsHeld;
 			out.contentRefreshes = c.refreshes;
 			out.contentPointBuild = { c.pointBuildSeconds, c.pointBuildCpuSeconds };
 			out.contentMotionBuild = { c.motionBuildSeconds, c.motionBuildCpuSeconds };

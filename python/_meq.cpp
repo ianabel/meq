@@ -542,6 +542,11 @@ namespace
 				run->releaseSpareSolver();
 			}
 
+			void setContentChord( double theta, int uses )
+			{
+				run->setContentChord( theta, uses );
+			}
+
 			/// Run::adapt(), a refusal as meq.ConfigError: a failed adapt is
 			/// not raised, since the session continues on the mesh it held.
 			meq::Run::AdaptReport adapt()
@@ -1660,6 +1665,7 @@ class Lines(dict):
 		          leg( "content_rows_lu", t.contentStepParts[ 4 ] );
 		          out[ "content_steps_prepared" ] = t.contentStepsPrepared;
 		          out[ "content_refreshes" ] = t.contentRefreshes;
+		          out[ "content_steps_held" ] = t.contentStepsHeld;
 		          leg( "content_point_build", t.contentPointBuild );
 		          leg( "content_motion_build", t.contentMotionBuild );
 		          out[ "content_point_builds" ] = t.contentPointBuilds;
@@ -1691,6 +1697,13 @@ class Lines(dict):
 		      "content_conductor_gradient_calls; the points the builds laid, summed, as "
 		      "content_point_build_points and content_motion_build_points. A resolve starts "
 		      "them at zero. Timings, not answers." )
+		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),
+		      "Hold the content step across Newton steps from the next solve on "
+		      "(CONTENT-CHORD-PLAN.md): taken while the last step contracted the "
+		      "residual by theta or better, for at most uses steps, and carried "
+		      "from one resolve to the next; J, the residual and the stopping test "
+		      "are exact, so the answer is the test's either way. theta <= 0 or "
+		      "uses < 2 turns it off, the default." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "
 		      "fresh one; the answer is the same either way." )

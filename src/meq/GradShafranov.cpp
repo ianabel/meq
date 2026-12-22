@@ -20330,8 +20330,19 @@ namespace
 	 * (GradShafranovContent.cpp): here, where the held linearisation's type is
 	 * complete.
 	 */
-	std::shared_ptr<GradShafranovSolver::ContentStep const> GradShafranovSolver::probeChordStep; // PROBE
-	int GradShafranovSolver::probeChordUses = 0; // PROBE
+	void GradShafranovSolver::setContentChord( double theta, int uses )
+	{
+		contentChordThetaValue = theta;
+		contentChordUsesValue = uses;
+		heldContentStep.reset();
+		heldContentStepUses = 0;
+	}
+
+	void GradShafranovSolver::adoptContentChord( GradShafranovSolver const *donor )
+	{
+		heldContentStep = donor ? donor->heldContentStep : nullptr;
+		heldContentStepUses = donor ? donor->heldContentStepUses : 0;
+	}
 
 	std::shared_ptr<GradShafranovSolver::ContentStep const> GradShafranovSolver::contentStepAt(
 		mfem::Vector const &state )
@@ -27133,48 +27144,39 @@ namespace
 				if ( normalisedSource )
 					normalisedSource->setNormalisation( s, sB );
 				/*
-				 * PROBE: CONTENT-CHORD-PLAN.md's CC-0. MEQ_PROBE_CONTENT_CHORD
-				 * = "theta,K,across": the step's C, B, the moments'
-				 * derivatives and A's LU held from an earlier iterate, for at
-				 * most K uses, while the last step contracted the residual by
-				 * theta or better; across = 1 lets a solve's first step take
-				 * the step an earlier solve held. J, J^-1 C, the Schur
-				 * complement and the residual stay exact. Off, the step is
-				 * prepared at every iterate, as built.
+				 * THE HELD STEP (setContentChord(), CONTENT-CHORD-PLAN.md): taken
+				 * while it fits this solve's layout, has uses left and the last
+				 * step contracted the residual by theta or better; a solve's
+				 * first step takes a step adopted from the session's last solve
+				 * (adoptContentChord()). Otherwise prepared here, and held.
 				 */
-				bool reusedStep = false; // PROBE
-				char const *const chordProbe = std::getenv( "MEQ_PROBE_CONTENT_CHORD" ); // PROBE
-				double chordTheta = 0.0, chordContraction = 0.0; // PROBE
-				int chordCap = 0, chordAcross = 0; // PROBE
-				if ( chordProbe ) // PROBE
+				bool const chord = contentChordThetaValue > 0.0 && contentChordUsesValue >= 2;
+				std::size_t const length = newtonResidualHistory.size();
+				double const contraction = length >= 2 ? newtonResidualHistory[ length - 1 ]
+				                                           /newtonResidualHistory[ length - 2 ]
+				                                       : 0.0;
+				ContentStep const *const heldStep = heldContentStep.get();
+				bool const takeHeld = chord && heldStep && heldStep->at.Size() == unknown.Size()
+				                      && heldStep->unknowns.size() == contentEntries.size()
+				                      && heldStep->size == contentSystemValue->size()
+				                      && heldStep->crossings.size() == gaugeR.size()
+				                      && heldContentStepUses < contentChordUsesValue
+				                      && contraction <= contentChordThetaValue;
+				if ( takeHeld )
 				{
-					std::sscanf( chordProbe, "%lf,%d,%d", &chordTheta, &chordCap, &chordAcross );
-					std::size_t const length = newtonResidualHistory.size();
-					chordContraction = length >= 2 ? newtonResidualHistory[ length - 1 ]/newtonResidualHistory[ length - 2 ]
-					                               : 0.0;
-					ContentStep const *const heldStep = probeChordStep.get();
-					bool const fits = heldStep && heldStep->at.Size() == unknown.Size()
-					                  && heldStep->unknowns.size() == contentEntries.size()
-					                  && ( iteration > 0 || chordAcross != 0 );
-					if ( fits && probeChordUses < chordCap && chordContraction <= chordTheta )
-					{
-						contentStep = *heldStep;
-						++probeChordUses;
-						reusedStep = true;
-					}
+					contentStep = *heldStep;
+					++heldContentStepUses;
+					++contentStateValue.stepsHeld;
 				}
-				if ( !reusedStep )
+				else
 				{
 					prepareContentStep( unknown, gaugeBordered ? gaugeBasis.get() : nullptr, gaugeR, contentStep );
-					if ( chordProbe ) // PROBE
+					if ( chord )
 					{
-						probeChordStep = std::make_shared<ContentStep const>( contentStep );
-						probeChordUses = 1;
+						heldContentStep = std::make_shared<ContentStep const>( contentStep );
+						heldContentStepUses = 1;
 					}
 				}
-				if ( chordProbe ) // PROBE
-					std::printf( "PROBE content-chord: iteration %d, norm %.3e, contraction %.3e, %s, uses %d\n",
-					             iteration, norm, chordContraction, reusedStep ? "held" : "prepared", probeChordUses );
 				for ( std::size_t k = 0; k < contentStep.size; ++k )
 					queue( contentStep.columns[ k ], contentStep.solved[ k ] );
 			}

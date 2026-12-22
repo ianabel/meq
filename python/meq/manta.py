@@ -237,6 +237,13 @@ class MirrorCoupling:
     * ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
+    * ``ContentChordTheta``, ``ContentChordUses`` -- hold the content step
+      across MEQ's Newton steps and from one Solve to the next
+      (Session.set_content_chord(), CONTENT-CHORD-PLAN.md): taken while the
+      last step contracted the residual by the theta given or better, for at
+      most ``ContentChordUses`` steps (CONTENT_CHORD_USES_DEFAULT, 4). The
+      residual and the stopping test stay exact, so the answer is the
+      test's either way. Off unless ``ContentChordTheta`` is given;
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
     * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
@@ -366,6 +373,9 @@ class MirrorCoupling:
         self.timings = []
         self.stage_timings = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
+        theta = get("ContentChordTheta")
+        self.content_chord = None if theta is None else (float(theta), int(get("ContentChordUses",
+                                                                                CONTENT_CHORD_USES_DEFAULT)))
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
                              "continuation's smallest step is in ( 0, 1 ]")
@@ -585,6 +595,8 @@ class MirrorCoupling:
                                          mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi),
                                          output_lines=list(self.psi_n(self.output_x)),
                                          restart_from=restart_from, species=species, angular_momentum=momentum)
+        if self.content_chord is not None:
+            self.session.set_content_chord(*self.content_chord)
 
     def solve(self, states, points, weights, warm=None):
         """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
@@ -981,6 +993,11 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     record["total"] = time.perf_counter() - started
     coupling._record(record)
     return table[:, coupling.line_index(geometry_points)]
+
+
+#: ContentChordUses where only ContentChordTheta is given: the cap CC-0 ran
+#: GF1 at (CONTENT-CHORD-PLAN.md).
+CONTENT_CHORD_USES_DEFAULT = 4
 
 
 #: MEQ's legs timing_line() prints, in order: the resolve's solve and its

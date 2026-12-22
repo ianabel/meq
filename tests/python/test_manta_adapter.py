@@ -680,6 +680,54 @@ def test_the_response_is_the_solves_differenced(coupled):
     assert not over, "G' dp is not the solves differenced: " + "; ".join(over)
 
 
+def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
+    """Session.set_content_chord() (CONTENT-CHORD-PLAN.md CC-1): two
+    resolves along dp from the fixture's answer, with the content step
+    prepared at every Newton step and then held across steps and from the
+    first resolve to the second. The held run takes the held step at some
+    steps, the second resolve's first among them (carried from the first's
+    solver), and every slot it serves is the exact run's to MEQ's accuracy
+    target of the slot's scale: the residual and the stopping test are
+    exact, so the two paths end inside one tolerance."""
+    coupling, states, points, weights, answer, here = coupled
+    dp = direction_of(coupling, points)(states)
+
+    def run(theta, uses):
+        coupling.session.set_content_chord(theta, uses)
+        served = []
+        for e in (1.0e-3, 2.0e-3):
+            moved = {"Variable": states["Variable"] + e * dp["Variable"]}
+            got = coupling.solve(moved, points, weights, answer)
+            served.append((got.geometry(points), coupling.session.timings()))
+        return served
+
+    try:
+        exact = run(0.0, 0)
+        held = run(0.1, 4)
+    finally:
+        coupling.session.set_content_chord(0.0, 0)
+        coupling.solve(states, points, weights, answer)
+    for (_, legs) in exact:
+        assert legs["content_steps_held"] == 0
+        assert legs["content_steps_prepared"] == legs["newton_iterations"]
+    for k, (_, legs) in enumerate(held):
+        print(f"  resolve {k}: {legs['newton_iterations']} Newton steps, {legs['content_steps_prepared']} "
+              f"prepared, {legs['content_steps_held']} held (exact: {exact[k][1]['newton_iterations']} steps)")
+        assert legs["content_steps_prepared"] + legs["content_steps_held"] == legs["newton_iterations"]
+    assert held[1][1]["content_steps_held"] > 0, "the second resolve took no held step"
+    worst = []
+    for (a, _), (b, _) in zip(exact, held):
+        for k, name in enumerate(coupling.slot_names()):
+            scale = numpy.max(numpy.abs(a[k]))
+            if scale == 0.0:
+                continue
+            worst.append((numpy.max(numpy.abs(a[k] - b[k])) / scale, name))
+    worst.sort(reverse=True)
+    print("  held against exact, the slots furthest apart (of each slot's scale):",
+          ", ".join(f"{n} {r:.1e}" for r, n in worst[:6]))
+    assert worst[0][0] <= TARGET, f"{worst[0][1]} is {worst[0][0]:.2e} of its scale from the exact steps' answer"
+
+
 def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
     """MaNTA's resetForRun(): a solver reused for a second run starts cold, as
     a fresh one does. After reset() the coupling opens a new session at the

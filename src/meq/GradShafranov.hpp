@@ -4041,6 +4041,26 @@ namespace meq
 			/// them; empty: the seed, the rows at e^A = 1 solved block by block.
 			void setContentUnknowns( std::vector<double> unknowns );
 
+			/**
+			 * THE CONTENT STEP HELD ACROSS NEWTON STEPS (CONTENT-CHORD-PLAN.md):
+			 * the bordered Newton takes the content border's C, B, the
+			 * moments' derivatives and A's LU from an earlier iterate while
+			 * the last step contracted the residual by @a theta or better,
+			 * for at most @a uses steps, and prepares them afresh otherwise.
+			 * J, J^-1 C, the Schur complement and the residual are exact at
+			 * every step, so the answer is the stopping test's, and a tangent
+			 * (contentStepAt()) never reads the held step. Off where @a theta
+			 * is not positive or @a uses is below 2, the default. Setting it
+			 * lets go of any held step.
+			 */
+			void setContentChord( double theta, int uses );
+			double contentChordTheta() const { return contentChordThetaValue; }
+			int contentChordUses() const { return contentChordUsesValue; }
+			/// The step @a donor holds, and its uses, for this solver's first
+			/// step: a session's resolve after @a donor's solve, on its mesh.
+			/// Null lets go of any held step.
+			void adoptContentChord( GradShafranovSolver const *donor );
+
 			/// The unknowns where the last residual evaluation left them, the
 			/// electrons' moments there (their content, an output), and each
 			/// block's rows relative to its max |b| (a tie row to its tieScale()).
@@ -4058,6 +4078,8 @@ namespace meq
 				/// under a following tau, the moments' rows, the moments'
 				/// point sums, and the rows through the moments.
 				int stepsPrepared = 0;
+				/// Newton steps that took the held step (setContentChord()).
+				int stepsHeld = 0;
 				double stepSeconds = 0.0;
 				std::array<double, 5> stepPartSeconds{};
 				/// The same parts' process CPU seconds: CPU over wall is the
@@ -10790,13 +10812,12 @@ namespace meq
 			/// The last step contentStepAt() made, which it serves again at the
 			/// same point.
 			std::shared_ptr<ContentStep const> lastContentStep;
-			// PROBE: CONTENT-CHORD-PLAN.md's CC-0, MEQ_PROBE_CONTENT_CHORD: the
-			// content step held across the bordered Newton's steps, and its
-			// uses. Static so that a session's resolves share it whichever of
-			// its solvers takes the resolve; a probe, and solves do not run
-			// concurrently.
-			static std::shared_ptr<ContentStep const> probeChordStep; // PROBE
-			static int probeChordUses; // PROBE
+			/// setContentChord()'s rule, and the step it holds with its uses
+			/// so far (CONTENT-CHORD-PLAN.md).
+			double contentChordThetaValue = 0.0;
+			int contentChordUsesValue = 0;
+			std::shared_ptr<ContentStep const> heldContentStep;
+			int heldContentStepUses = 0;
 
 			/// MomentReuse's: the open scopes, and the last state's points and
 			/// moments with the key they were built at.

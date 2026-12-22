@@ -465,6 +465,9 @@ namespace meq
 				/// spent over.
 				std::array<Clock, 5> contentStepParts{};
 				int contentStepsPrepared = 0, contentRefreshes = 0;
+				/// Newton steps that took the held content step instead
+				/// (setContentChord()).
+				int contentStepsHeld = 0;
 				/// Locating the moments' points, the cut's included: the
 				/// builds without the motion (a refresh's the cache did not
 				/// serve) and with it (each step's moment rows, inside
@@ -490,6 +493,17 @@ namespace meq
 			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesToTheBit).
 			 */
 			void releaseSpareSolver();
+
+			/**
+			 * THE CONTENT STEP HELD ACROSS NEWTON STEPS, for this session's
+			 * solves from the next on (GradShafranovSolver::setContentChord(),
+			 * CONTENT-CHORD-PLAN.md): each solver takes @a theta and @a uses,
+			 * and a resolve's solver starts from the step the session's last
+			 * solver held. The answer is the stopping test's either way. Off
+			 * by default; a @a theta that is not positive or @a uses below 2
+			 * turns it off.
+			 */
+			void setContentChord( double theta, int uses );
 
 			/**
 			 * THE SOLVED STATE AS A VALUE: meq::EquilibriumSnapshot, with its
