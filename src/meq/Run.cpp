@@ -3180,6 +3180,17 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 		out.borderAssembly = { p.borderAssemblySeconds, p.borderAssemblyCpuSeconds };
 		out.borderSolve = { p.borderSolveSeconds, p.borderSolveCpuSeconds };
 		out.prepare = { p.prepareSeconds, p.prepareCpuSeconds };
+		out.component = { p.componentSeconds, p.componentCpuSeconds };
+		if ( m.solver->contentSource() != nullptr )
+		{
+			meq::GradShafranovSolver::ContentState const &c = m.solver->contentState();
+			double stepCpu = 0.0;
+			for ( double const part : c.stepPartCpuSeconds )
+				stepCpu += part;
+			out.contentStep = { c.stepSeconds, stepCpu };
+			out.contentRefresh = { c.refreshSeconds, c.refreshCpuSeconds };
+			out.contentElimination = { c.eliminationSeconds, c.eliminationCpuSeconds };
+		}
 	}
 	return out;
 }

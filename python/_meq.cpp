@@ -1649,13 +1649,21 @@ class Lines(dict):
 		          leg( "border_assembly", t.borderAssembly );
 		          leg( "border_solve", t.borderSolve );
 		          leg( "prepare", t.prepare );
+		          leg( "component", t.component );
+		          leg( "content_step", t.contentStep );
+		          leg( "content_refresh", t.contentRefresh );
+		          leg( "content_elimination", t.contentElimination );
 		          return out;
 		      },
 		      "Where the held state's time went (meq::Run::stateTimings()): "
 		      "{leg: (wall, cpu)} in seconds, cpu the process's CPU seconds, so "
 		      "cpu/wall is the leg's busy cores, and newton_iterations. 'snapshot' "
 		      "contains 'post', 'band_solve' and 'band_read'; 'solve' contains "
-		      "'newton_total', which contains the Newton's legs. A resolve starts "
+		      "'newton_total', which contains the Newton's legs, disjoint: residual, "
+		      "gradient, trace_factor, trace_solve, npc_traversal, constraint, "
+		      "border_assembly, border_solve, prepare, component (the plasma fill) and "
+		      "Route A's content_step, content_refresh and content_elimination, whose "
+		      "content_step cpu is its parts'. A resolve starts "
 		      "them at zero. Timings, not answers." )
 		.def( "release_spare_solver", &Session::releaseSpareSolver,
 		      "Drop the spare solver the next resolve would reuse, so it builds a "

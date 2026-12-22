@@ -980,9 +980,11 @@ TIMING_LINE_LEGS = ("solve", "newton_total", "snapshot", "band_solve", "band_rea
 #: Jacobian, the trace factorisation and its solves, the element loops
 #: around those solves, locating what the borders constrain, building the
 #: border's rows and columns and eliminating them, and the re-assembly the
-#: exterior datum forces.
+#: exterior datum forces, the plasma fill, and Route A's content rows: the
+#: steps' preparation, the moments' refreshes and their elimination.
 NEWTON_LEGS = ("residual", "gradient", "trace_factor", "trace_solve", "npc_traversal",
-               "constraint", "border_assembly", "border_solve", "prepare")
+               "constraint", "border_assembly", "border_solve", "prepare", "component",
+               "content_step", "content_refresh", "content_elimination")
 
 
 def newton_other(meq):

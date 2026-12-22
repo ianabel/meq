@@ -450,7 +450,12 @@ namespace meq
 				Clock bandSolve, bandRead, bandTangent, snapshot;
 				/// GradShafranovSolver::stepProfile() of the state's solve.
 				Clock newtonTotal, residual, gradient, traceFactor, traceSolve, npcTraversal, constraint,
-				      borderAssembly, borderSolve, prepare;
+				      borderAssembly, borderSolve, prepare, component;
+				/// GradShafranovSolver::contentState() of the state's solve,
+				/// Route A's content rows, in none of the legs above: the
+				/// steps' preparation (its CPU the sum of its parts'), the
+				/// refreshes and the elimination. Zero without content rows.
+				Clock contentStep, contentRefresh, contentElimination;
 			};
 			StateTimings stateTimings() const;
 
