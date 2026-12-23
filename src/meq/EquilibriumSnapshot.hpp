@@ -276,6 +276,15 @@ namespace meq
 		/// the solver and source it was solved on, which the session frees:
 		/// the restart poses it again on its own. Null off a box.
 		std::shared_ptr<void const> band;
+		/**
+		 * THE CONTENT STEP HELD AT THIS STATE (CONTENT-CHORD-PLAN.md), opaque,
+		 * and its uses: a resolve warm from this snapshot starts from this
+		 * step, whatever the session solved since, so the path from here is
+		 * the same bits with or without solves between. Null where none is
+		 * held.
+		 */
+		std::shared_ptr<void const> contentChordStep;
+		int contentChordUses = 0;
 	};
 }
 

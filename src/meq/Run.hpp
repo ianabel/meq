@@ -482,6 +482,10 @@ namespace meq
 				/// The points the builds without and with the motion laid,
 				/// summed over the builds.
 				long contentPointBuildPoints = 0, contentMotionBuildPoints = 0;
+				/// Of those, the points laid at the label order, and the
+				/// last build's base order and order next to the labels.
+				long contentPointBuildLabelPoints = 0, contentMotionBuildLabelPoints = 0;
+				int contentMomentOrder = 0, contentMomentLabelOrder = 0;
 			};
 			StateTimings stateTimings() const;
 

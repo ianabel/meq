@@ -4056,10 +4056,15 @@ namespace meq
 			void setContentChord( double theta, int uses );
 			double contentChordTheta() const { return contentChordThetaValue; }
 			int contentChordUses() const { return contentChordUsesValue; }
-			/// The step @a donor holds, and its uses, for this solver's first
-			/// step: a session's resolve after @a donor's solve, on its mesh.
-			/// Null lets go of any held step.
-			void adoptContentChord( GradShafranovSolver const *donor );
+			/// The step held now and its uses, opaque: what a snapshot keeps
+			/// so that a resolve warm from it starts from the same held step
+			/// (adoptContentChord()). Null where none is held.
+			std::shared_ptr<void const> heldContentChordStep() const { return heldContentStep; }
+			int heldContentChordUses() const { return heldContentStepUses; }
+			/// @a step (heldContentChordStep()'s, of a solver on this mesh) and
+			/// its @a uses for this solver's first step. Null lets go of any
+			/// held step.
+			void adoptContentChord( std::shared_ptr<void const> step, int uses );
 
 			/// The unknowns where the last residual evaluation left them, the
 			/// electrons' moments there (their content, an output), and each
@@ -4113,6 +4118,14 @@ namespace meq
 				/// The points those builds laid, summed over the builds.
 				long pointBuildPoints = 0;
 				long motionBuildPoints = 0;
+				/// Of those, the points laid at the label order (parts in the
+				/// band's first or last knot interval, MomentRule::labelOrder).
+				long pointBuildLabelPoints = 0;
+				long motionBuildLabelPoints = 0;
+				/// The last build's base order and its order next to the
+				/// labels (equal where nothing is raised there).
+				int momentOrder = 0;
+				int momentLabelOrder = 0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -10615,6 +10628,10 @@ namespace meq
 			struct MomentRule
 			{
 				int order = 0;
+				/// The base order, at least, on a part reaching into the fit's
+				/// first or last knot interval (contentMomentLabelOrder); 0:
+				/// the base order there too.
+				int labelOrder = 0;
 				int knotsPerPart = 1;
 				bool cut = true;
 				int cutDepth = 0;

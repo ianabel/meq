@@ -116,6 +116,18 @@ namespace meq
 	inline constexpr double contentInterfaceFactor = 1.8e-3;
 	/// MFEM's last tabulated triangle rule.
 	inline constexpr int contentMomentRuleCap = 25;
+	/**
+	 * THE BASE ORDER NEXT TO THE LABELS, at least: every part whose Psi range
+	 * reaches into the fit's first or last knot interval takes this order
+	 * where the base order is lower. The weight q ~ Psi^2 ( 1 - Psi )^2
+	 * leaves the fit's end values weakly held, so a label's knot carries the
+	 * rows' error far above the lines inside: on GF1 (65 knots, k = 3) at a
+	 * fixed MaNTA state, base order 3 everywhere moves omega on the line
+	 * next to the electrode by 5.7e-4 of itself against order 8, and by 4e-7
+	 * at the median line; order 6 moves it 2.0e-6. The label intervals are
+	 * two of the band's, so the rule's cost barely moves.
+	 */
+	inline constexpr int contentMomentLabelOrder = 6;
 
 	/// The moments' base order at @a target. @throws std::invalid_argument
 	/// unless target is in ( 0, 1 ).

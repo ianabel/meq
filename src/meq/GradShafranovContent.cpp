@@ -466,6 +466,7 @@ namespace meq
 	{
 		MomentRule rule;
 		rule.order = contentMomentOrderFor( target );
+		rule.labelOrder = contentMomentLabelOrder;
 		rule.interfaceOrder = contentMomentInterfaceOrderFor( target );
 		rule.bisect = true;
 		rule.strips = 1;
@@ -605,6 +606,18 @@ namespace meq
 		std::vector<double> knots( system.fitBasis().knots().rbegin(), system.fitBasis().knots().rend() );
 		for ( double &knot : knots )
 			knot = 1.0 - knot;
+		// The band's first and last knot intervals in Psi (the face knots',
+		// not the fit's finer ones): a part reaching below the first's top
+		// or above the last's bottom is next to a label.
+		std::array<double, 2> labelBand = { 0.0, 1.0 };
+		{
+			std::vector<double> const &band = system.basis().knots();
+			if ( band.size() >= 3 )
+			{
+				double const a = 1.0 - band[ 1 ], b = 1.0 - band[ band.size() - 2 ];
+				labelBand = { std::min( a, b ), std::max( a, b ) };
+			}
+		}
 		double narrowest = 1.0;
 		for ( std::size_t i = 1; i < knots.size(); ++i )
 			narrowest = std::min( narrowest, knots[ i ] - knots[ i - 1 ] );
@@ -615,26 +628,41 @@ namespace meq
 		int const degree = potentialFes->GetMaxElementOrder();
 		// The base rule's order on a part, the rule's or the target's.
 		int const baseOrder = choice.order > 0 ? choice.order : contentMomentOrderFor( target );
+		// The base order on a part next to a label (MomentRule::labelOrder).
+		int const labelOrder = std::max( baseOrder, choice.labelOrder );
+		contentStateValue.momentOrder = baseOrder;
+		contentStateValue.momentLabelOrder = labelOrder;
 		// The cut parts' rule on a level set of Psi_h's degree on a triangle
 		// of the element (k, or 2k on a quadrilateral's half): an order-m
 		// interface (zero in a given rule: the chord), R5 off unless a
 		// tolerance is given, its pieces at the base rule's order,
 		// meq::cutGaussPoints( order, m ) a direction; the guards' other
 		// tolerances and the depth are CutRuleOptions::defaults()'.
-		auto cutRuleFor = [ & ]( int levelDegree )
+		auto cutRuleFor = [ & ]( int levelDegree, int order )
 		{
 			CutRuleOptions<double> options = CutRuleOptions<double>::defaults();
 			int const m = choice.interfaceOrder > 0 ? std::max( 1, std::min( choice.interfaceOrder, 16 ) ) : 1;
 			options.interfaceOrder = m;
-			options.gaussPoints = cutGaussPoints( baseOrder, m );
+			options.gaussPoints = cutGaussPoints( order, m );
 			options.interfaceTolerance = choice.interfaceTolerance > 0.0
 			                             ? choice.interfaceTolerance : std::numeric_limits<double>::infinity();
 			return CutRule<double>( levelDegree, options );
 		};
-		CutRule<double> const triangleCut = cutRuleFor( degree );
+		CutRule<double> const triangleCut = cutRuleFor( degree, baseOrder );
 		std::unique_ptr<CutRule<double> const> squareCut;
 		if ( mesh.HasGeometry( mfem::Geometry::SQUARE ) )
-			squareCut = std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree ) );
+			squareCut = std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree, baseOrder ) );
+		// The same at labelOrder, for the parts next to a label: the lattice
+		// and its Bernstein map are the degree's, so the inverse below serves
+		// both.
+		bool const labelRule = labelOrder != baseOrder;
+		std::unique_ptr<CutRule<double> const> triangleLabelCut, squareLabelCut;
+		if ( labelRule )
+		{
+			triangleLabelCut = std::make_unique<CutRule<double> const>( cutRuleFor( degree, labelOrder ) );
+			if ( squareCut )
+				squareLabelCut = std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree, labelOrder ) );
+		}
 		// B^-1, lattice values to Bernstein coefficients, as a matrix: the
 		// motion's chain to the lattice values is its transpose.
 		auto inverseOf = [ & ]( CutRule<double> const &cut )
@@ -662,6 +690,8 @@ namespace meq
 		};
 		std::vector<std::vector<LabelPart>> labelParts( motion ? static_cast<std::size_t>( elementTotal ) : 0 );
 		std::vector<std::vector<PlasmaPoint>> perElement( static_cast<std::size_t>( elementTotal ) );
+		// Each element's points laid at the label order.
+		std::vector<long> labelPointCount( static_cast<std::size_t>( elementTotal ), 0 );
 		std::exception_ptr failure;
 		++momentPointBuildCount;
 		// PSI_C HELD FOR THE SESSION (conductorPointCacheStats()): cleared
@@ -713,6 +743,7 @@ namespace meq
 					throw std::logic_error( "meq::GradShafranovSolver: the content moments' rule is built on "
 					                        "triangles and quadrilaterals" );
 				CutRule<double> const &cut = triangle ? triangleCut : *squareCut;
+				CutRule<double> const &labelCut = !labelRule ? cut : triangle ? *triangleLabelCut : *squareLabelCut;
 				std::vector<double> const &inverse = triangle ? triangleInverse : squareInverse;
 				thread_local mfem::IsoparametricTransformation scratch;
 				mesh.GetElementTransformation( e, &scratch );
@@ -732,6 +763,11 @@ namespace meq
 				int const sampleDegree = levelDegree + 1;
 				mfem::IntegrationRule const &base = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
 					std::min( contentMomentRuleCap, baseOrder + tr.OrderW() ) );
+				mfem::IntegrationRule const &labelBase = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
+					std::min( contentMomentRuleCap, labelOrder + tr.OrderW() ) );
+				// Whether the part being laid reaches into a label's knot
+				// interval, and so takes labelOrder (set for each part below).
+				bool nearLabel = false;
 				// psi_c here: the filaments' own (conductorPsi()), held for the
 				// session by the point's reference coordinates in its element
 				// (conductorPointCache: last visit's, sorted; this visit's in
@@ -784,13 +820,15 @@ namespace meq
 				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
 					double const psi = psiAt( x, y );
+					if ( nearLabel )
+						++labelPointCount[ static_cast<std::size_t>( e ) ];
 					points.push_back( { e, point( 0 ), point( 1 ), psi, weight*tr.Weight(), x, y, piece } );
 				};
 				thread_local std::vector<mfem::IntegrationPoint> rule;
 				auto addWhole = [ & ]( RulePart const &part, ContentSystem::Piece piece )
 				{
 					rule.clear();
-					mappedRule( base, part.a, part.b, part.c, rule );
+					mappedRule( nearLabel ? labelBase : base, part.a, part.b, part.c, rule );
 					for ( mfem::IntegrationPoint const &ip : rule )
 						add( ip.x, ip.y, ip.weight, piece );
 				};
@@ -1099,10 +1137,11 @@ namespace meq
 				auto addCut = [ & ]( RulePart const &part, double knot, Sides only = Sides::Both,
 				                     ContentSystem::Piece piece = {} )
 				{
+					CutRule<double> const &partCut = nearLabel ? labelCut : cut;
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
 					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
 					double const area = std::abs( ux*vy - uy*vx );
-					std::size_t const count = static_cast<std::size_t>( cut.coefficientCount() );
+					std::size_t const count = static_cast<std::size_t>( partCut.coefficientCount() );
 					std::size_t const dofCount = static_cast<std::size_t>( dof );
 					thread_local std::vector<double> values, coefficients, lattice;
 					values.resize( count );
@@ -1116,7 +1155,7 @@ namespace meq
 					for ( std::size_t q = 0; q < count; ++q )
 					{
 						double x, y;
-						cut.latticePoint( static_cast<int>( q ), x, y );
+						partCut.latticePoint( static_cast<int>( q ), x, y );
 						mfem::IntegrationPoint ip;
 						ip.Set2( part.a[ 0 ] + x*ux + y*vx, part.a[ 1 ] + x*uy + y*vy );
 						el.CalcShape( ip, shape );
@@ -1146,9 +1185,9 @@ namespace meq
 								                                   + gy*pointMotion( part, x, y, p, 1 );
 						}
 					}
-					cut.bernsteinFromLattice( values.data(), coefficients.data() );
+					partCut.bernsteinFromLattice( values.data(), coefficients.data() );
 					thread_local CutQuadrature<double> cutPoints;
-					cut.build( coefficients.data(), cutPoints, motion != nullptr );
+					partCut.build( coefficients.data(), cutPoints, motion != nullptr );
 					std::size_t const firstAdded = addedConductor.size();
 					if ( only != Sides::Outside )
 						for ( auto const &p : cutPoints.inside )
@@ -1191,6 +1230,7 @@ namespace meq
 						}
 					if ( high < keepLow || low > keepHigh )
 						continue;
+					nearLabel = labelRule && ( low < labelBand[ 0 ] || high > labelBand[ 1 ] );
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
@@ -1533,6 +1573,13 @@ namespace meq
 					motion->axis[ part.moment ] += part.axis;
 					motion->boundary[ part.moment ] += part.boundary;
 				}
+		}
+		{
+			long laidNearLabels = 0;
+			for ( long count : labelPointCount )
+				laidNearLabels += count;
+			( motion ? contentStateValue.motionBuildLabelPoints : contentStateValue.pointBuildLabelPoints )
+				+= laidNearLabels;
 		}
 		// Laid out element by element, each element's run copied in parallel
 		// at its offset.

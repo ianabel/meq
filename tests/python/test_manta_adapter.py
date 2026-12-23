@@ -282,6 +282,9 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     print(f"  {laid} points over {legs['content_motion_builds']} builds with the motion, "
           f"{legs['content_point_build_points']} over {legs['content_point_builds']} without")
     assert laid > 0 and legs["content_point_build_points"] > 0
+    # meq.manta's order, 6, is the label order too: nothing is raised.
+    assert legs["content_moment_order"] == legs["content_moment_label_order"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT
+    assert legs["content_motion_build_label_points"] == legs["content_point_build_label_points"] == 0
     for name in ("content_point_build", "content_motion_build", "content_row_scatter"):
         assert f" {name} " in line, name
     for name in adapter.CONTENT_STEP_PARTS:
@@ -408,6 +411,28 @@ def test_the_adapter_is_a_fresh_session(coupled):
     theirs = fresh_coupling.session.snapshot()
     print(f"  {answer.snapshot.newton_iterations} Newton steps from the table state")
     assert numpy.array_equal(answer.snapshot.state, theirs.state)
+
+
+def test_a_low_moment_order_is_raised_next_to_the_labels(coupled):
+    """ContentMomentOrder below MEQ's label order (contentMomentLabelOrder,
+    6): the parts in the band's first and last knot intervals take 6, the
+    rest the order given, and the timings say so. The label's knot is
+    where a low order costs omega (on GF1 at order 3, 5.7e-4 of itself on
+    the line next to the electrode, 4e-7 at the median line)."""
+    coupling, states, points, weights, answer, here = coupled
+    low = adapter.MirrorCoupling(dict(CONFIG, ContentMomentOrder=3), faces())
+    got = low.solve(states, points, weights)
+    legs = low.session.timings()
+    assert legs["content_moment_order"] == 3 and legs["content_moment_label_order"] == 6
+    laid, near = legs["content_motion_build_points"], legs["content_motion_build_label_points"]
+    print(f"  order 3, 6 next to the labels: {near} of {laid} points laid with the motion "
+          f"({near / laid:.1%})")
+    assert 0 < near < laid
+    names = list(low.slot_names())
+    omega = names.index("omega")
+    a, b = got.slots[omega], answer.slots[omega]
+    worst = numpy.max(numpy.abs(a - b)) / numpy.max(numpy.abs(b))
+    print(f"  omega against order 6 everywhere: worst {worst:.1e} of its scale")
 
 
 def test_meq_s_configuration_inline_is_its_toml_s(coupled):

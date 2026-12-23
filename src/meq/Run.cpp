@@ -1922,10 +1922,13 @@ struct meq::Run::Impl
 	{
 		std::unique_ptr<meq::GradShafranovSolver> made = makeSolverBody( mesh, firstCycle, bordered );
 		// The held content step: the rule on every solver, and a resolve's
-		// first solver starting from the step the last one held, on its mesh
-		// (cacheDonor is null across an adapt).
+		// first solver starting from the step its warm start held, so that
+		// a resolve warm from a snapshot is the same bits whatever was solved
+		// since. Not across an adapt: the step is the old mesh's.
 		made->setContentChord( contentChordTheta, contentChordUses );
-		made->adoptContentChord( firstCycle && sessionWarm ? cacheDonor : nullptr );
+		bool const carry = firstCycle && sessionWarm && cacheDonor;
+		made->adoptContentChord( carry ? sessionWarm->contentChordStep : nullptr,
+		                         carry ? sessionWarm->contentChordUses : 0 );
 		return made;
 	}
 	/// Run::setContentChord()'s rule.
@@ -2337,6 +2340,8 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->mesh = generationMesh;
 	out->profiles = profiles;
 	out->inputFingerprint = inputDigest;
+	out->contentChordStep = solver->heldContentChordStep();
+	out->contentChordUses = solver->heldContentChordUses();
 	mfem::Vector const &state = solver->state();
 	out->state.assign( state.HostRead(), state.HostRead() + state.Size() );
 	out->fluxSize = static_cast<std::size_t>( solver->flux().Size() );
@@ -3218,6 +3223,10 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentConductorGradientCalls = c.conductorGradientCalls;
 			out.contentPointBuildPoints = c.pointBuildPoints;
 			out.contentMotionBuildPoints = c.motionBuildPoints;
+			out.contentPointBuildLabelPoints = c.pointBuildLabelPoints;
+			out.contentMotionBuildLabelPoints = c.motionBuildLabelPoints;
+			out.contentMomentOrder = c.momentOrder;
+			out.contentMomentLabelOrder = c.momentLabelOrder;
 		}
 	}
 	return out;

@@ -20338,10 +20338,10 @@ namespace
 		heldContentStepUses = 0;
 	}
 
-	void GradShafranovSolver::adoptContentChord( GradShafranovSolver const *donor )
+	void GradShafranovSolver::adoptContentChord( std::shared_ptr<void const> step, int uses )
 	{
-		heldContentStep = donor ? donor->heldContentStep : nullptr;
-		heldContentStepUses = donor ? donor->heldContentStepUses : 0;
+		heldContentStep = std::static_pointer_cast<ContentStep const>( step );
+		heldContentStepUses = heldContentStep ? uses : 0;
 	}
 
 	std::shared_ptr<GradShafranovSolver::ContentStep const> GradShafranovSolver::contentStepAt(
