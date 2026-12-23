@@ -420,7 +420,8 @@ def test_a_low_moment_order_is_raised_next_to_the_labels(coupled):
     where a low order costs omega (on GF1 at order 3, 5.7e-4 of itself on
     the line next to the electrode, 4e-7 at the median line)."""
     coupling, states, points, weights, answer, here = coupled
-    low = adapter.MirrorCoupling(dict(CONFIG, ContentMomentOrder=3), faces())
+    low = adapter.coupling_from(dict(WHOLE, MEQEquilibrium=dict(CONFIG, ContentMomentOrder=3)), faces(),
+                                mesh_ready=True)
     got = low.solve(states, points, weights)
     legs = low.session.timings()
     assert legs["content_moment_order"] == 3 and legs["content_moment_label_order"] == 6
