@@ -242,6 +242,10 @@ class MirrorCoupling:
     * ``PolynomialDegree`` (MEQ's,
       3), ``MirrorNodeCount`` (the nodes per line, odd; MEQ's TOML's if it
       sets one, else required here);
+    * ``ContentMomentSelection`` -- whether the session chooses the content
+      moments' order per knot interval after its first Solve and after an
+      adapt (Session.select_content_moment_orders()); true by default, and
+      false keeps ``ContentMomentOrder`` everywhere;
     * ``ContentChordTheta``, ``ContentChordUses`` -- hold the content step
       across MEQ's Newton steps and from one Solve to the next
       (Session.set_content_chord(), CONTENT-CHORD-PLAN.md): taken while the
@@ -395,6 +399,10 @@ class MirrorCoupling:
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
         theta = float(get("ContentChordTheta", CONTENT_CHORD_THETA_DEFAULT))
         self.content_chord = (theta, int(get("ContentChordUses", CONTENT_CHORD_USES_DEFAULT)) if theta > 0.0 else 0)
+        selection = get("ContentMomentSelection", True)
+        if not isinstance(selection, bool):
+            raise ValueError("meq.manta: ContentMomentSelection is true or false")
+        self.content_moment_selection = selection
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
                              "continuation's smallest step is in ( 0, 1 ]")
@@ -666,7 +674,8 @@ class MirrorCoupling:
         first Solve, and after an adapt): MEQ's
         Session.select_content_moment_orders(), which every later solve
         reads. Recorded as its own call."""
-        if self.session is None or self.session.timings().get("content_moment_selection") is not None:
+        if not self.content_moment_selection or self.session is None \
+                or self.session.timings().get("content_moment_selection") is not None:
             return
         started = time.perf_counter()
         made = self.session.select_content_moment_orders()

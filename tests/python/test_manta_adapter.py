@@ -800,6 +800,10 @@ def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
         "meq.manta holds the content step by default"
     off = adapter.MirrorCoupling(dict(CONFIG, ContentChordTheta=0), faces())
     assert off.content_chord == (0.0, 0)
+    assert coupling.content_moment_selection
+    assert not adapter.MirrorCoupling(dict(CONFIG, ContentMomentSelection=False), faces()).content_moment_selection
+    with pytest.raises(ValueError):
+        adapter.MirrorCoupling(dict(CONFIG, ContentMomentSelection=1), faces())
     for (_, legs) in exact:
         assert legs["content_steps_held"] == 0
         assert legs["content_steps_prepared"] == legs["newton_iterations"]
