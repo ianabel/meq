@@ -1100,7 +1100,7 @@ def timing_line(record):
                              f"{meq['content_motion_builds']} with, "
                              f"{meq['content_motion_build_points']} points; order "
                              f"{meq['content_moment_order']}, {meq['content_moment_label_order']} next to the "
-                             f"labels for {meq['content_motion_build_label_points']} of the latter):")
+                             f"inner label for {meq['content_motion_build_label_points']} of the latter):")
                 continue
             wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")

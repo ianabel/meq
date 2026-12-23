@@ -415,7 +415,7 @@ def test_the_adapter_is_a_fresh_session(coupled):
 
 def test_a_low_moment_order_is_raised_next_to_the_labels(coupled):
     """ContentMomentOrder below MEQ's label order (contentMomentLabelOrder,
-    6): the parts in the band's first and last knot intervals take 6, the
+    6): the parts in the band's knot interval at the inner label take 6, the
     rest the order given, and the timings say so. The label's knot is
     where a low order costs omega (on GF1 at order 3, 5.7e-4 of itself on
     the line next to the electrode, 4e-7 at the median line)."""
@@ -426,7 +426,7 @@ def test_a_low_moment_order_is_raised_next_to_the_labels(coupled):
     legs = low.session.timings()
     assert legs["content_moment_order"] == 3 and legs["content_moment_label_order"] == 6
     laid, near = legs["content_motion_build_points"], legs["content_motion_build_label_points"]
-    print(f"  order 3, 6 next to the labels: {near} of {laid} points laid with the motion "
+    print(f"  order 3, 6 next to the inner label: {near} of {laid} points laid with the motion "
           f"({near / laid:.1%})")
     assert 0 < near < laid
     names = list(low.slot_names())

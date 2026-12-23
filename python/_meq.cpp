@@ -1700,9 +1700,9 @@ class Lines(dict):
 		      "(summed over threads: compare content_motion_build's cpu) and "
 		      "content_conductor_gradient_calls; the points the builds laid, summed, as "
 		      "content_point_build_points and content_motion_build_points, and of them the "
-		      "points laid at the order next to the labels as content_point_build_label_points "
+		      "points laid at the order next to the inner label as content_point_build_label_points "
 		      "and content_motion_build_label_points; the last build's base order and its order "
-		      "next to the labels as content_moment_order and content_moment_label_order (equal "
+		      "next to the inner label as content_moment_order and content_moment_label_order (equal "
 		      "where nothing is raised there). A resolve starts the counts at zero. Timings, not "
 		      "answers." )
 		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),

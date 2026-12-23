@@ -4119,7 +4119,7 @@ namespace meq
 				long pointBuildPoints = 0;
 				long motionBuildPoints = 0;
 				/// Of those, the points laid at the label order (parts in the
-				/// band's first or last knot interval, MomentRule::labelOrder).
+				/// band's knot interval at the inner label, MomentRule::labelOrder).
 				long pointBuildLabelPoints = 0;
 				long motionBuildLabelPoints = 0;
 				/// The last build's base order and its order next to the
@@ -10628,9 +10628,9 @@ namespace meq
 			struct MomentRule
 			{
 				int order = 0;
-				/// The base order, at least, on a part reaching into the fit's
-				/// first or last knot interval (contentMomentLabelOrder); 0:
-				/// the base order there too.
+				/// The base order, at least, on a part reaching into the band's
+				/// knot interval at the inner label (contentMomentLabelOrder);
+				/// 0: the base order there too.
 				int labelOrder = 0;
 				int knotsPerPart = 1;
 				bool cut = true;

@@ -606,17 +606,18 @@ namespace meq
 		std::vector<double> knots( system.fitBasis().knots().rbegin(), system.fitBasis().knots().rend() );
 		for ( double &knot : knots )
 			knot = 1.0 - knot;
-		// The band's first and last knot intervals in Psi (the face knots',
-		// not the fit's finer ones): a part reaching below the first's top
-		// or above the last's bottom is next to a label.
-		std::array<double, 2> labelBand = { 0.0, 1.0 };
+		// The band's knot interval next to the inner label, psi_N = 0 (Psi =
+		// 1, the axis normalisation: a box's psi_inner, at the electrode), in
+		// Psi: a part reaching above its bottom, Psi at the face knot psi_N's
+		// second, is next to the inner label. The outer label's interval is
+		// not raised: its knots moved 3e-7 at order 3 where the inner's moved
+		// 6.6e-5 (GF1), the R^2 the angular momentum reads being largest
+		// there.
+		double innerLabelEdge = 1.0;
 		{
 			std::vector<double> const &band = system.basis().knots();
-			if ( band.size() >= 3 )
-			{
-				double const a = 1.0 - band[ 1 ], b = 1.0 - band[ band.size() - 2 ];
-				labelBand = { std::min( a, b ), std::max( a, b ) };
-			}
+			if ( band.size() >= 2 )
+				innerLabelEdge = 1.0 - band[ 1 ];
 		}
 		double narrowest = 1.0;
 		for ( std::size_t i = 1; i < knots.size(); ++i )
@@ -1230,7 +1231,7 @@ namespace meq
 						}
 					if ( high < keepLow || low > keepHigh )
 						continue;
-					nearLabel = labelRule && ( low < labelBand[ 0 ] || high > labelBand[ 1 ] );
+					nearLabel = labelRule && high > innerLabelEdge;
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
