@@ -246,9 +246,10 @@ class MirrorCoupling:
       across MEQ's Newton steps and from one Solve to the next
       (Session.set_content_chord(), CONTENT-CHORD-PLAN.md): taken while the
       last step contracted the residual by the theta given or better, for at
-      most ``ContentChordUses`` steps (CONTENT_CHORD_USES_DEFAULT, 4). The
-      residual and the stopping test stay exact, so the answer is the
-      test's either way. Off unless ``ContentChordTheta`` is given;
+      most ``ContentChordUses`` steps. On by default, at theta
+      CONTENT_CHORD_THETA_DEFAULT (0.1) and CONTENT_CHORD_USES_DEFAULT (4)
+      uses; ``ContentChordTheta = 0`` turns it off. The residual and the
+      stopping test stay exact, so the answer is the test's either way;
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
     * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
@@ -389,9 +390,8 @@ class MirrorCoupling:
         self.timings = []
         self.stage_timings = []
         self.minimum_step = float(get("ContinuationMinimumStep", CONTINUATION_MINIMUM_STEP_DEFAULT))
-        theta = get("ContentChordTheta")
-        self.content_chord = None if theta is None else (float(theta), int(get("ContentChordUses",
-                                                                                CONTENT_CHORD_USES_DEFAULT)))
+        theta = float(get("ContentChordTheta", CONTENT_CHORD_THETA_DEFAULT))
+        self.content_chord = (theta, int(get("ContentChordUses", CONTENT_CHORD_USES_DEFAULT)) if theta > 0.0 else 0)
         if not 0.0 < self.minimum_step <= 1.0:
             raise ValueError(f"meq.manta: [MEQEquilibrium] ContinuationMinimumStep = {self.minimum_step}, and the "
                              "continuation's smallest step is in ( 0, 1 ]")
@@ -611,8 +611,7 @@ class MirrorCoupling:
                                          mesh_ready=self.mesh_ready, profiles=profiles, mirror_lines=list(psi),
                                          output_lines=list(self.psi_n(self.output_x)),
                                          restart_from=restart_from, species=species, angular_momentum=momentum)
-        if self.content_chord is not None:
-            self.session.set_content_chord(*self.content_chord)
+        self.session.set_content_chord(*self.content_chord)
 
     def solve(self, states, points, weights, warm=None):
         """MEQ's equilibrium at MaNTA's state: an Answer, warm from ``warm``;
@@ -1011,8 +1010,11 @@ def response(coupling, answer, states, dp, points, weights, geometry_points):
     return table[:, coupling.line_index(geometry_points)]
 
 
-#: ContentChordUses where only ContentChordTheta is given: the cap CC-0 ran
-#: GF1 at (CONTENT-CHORD-PLAN.md).
+#: The content step held across Newton steps by default (CONTENT-CHORD-PLAN.md
+#: CC-3): taken while the last step contracted by this or better, at most
+#: CONTENT_CHORD_USES_DEFAULT times. GF1 cold at ContentMomentOrder 3 and
+#: Target 1e-3: wall -18%, the profiles within 5.3e-7 of their scale.
+CONTENT_CHORD_THETA_DEFAULT = 0.1
 CONTENT_CHORD_USES_DEFAULT = 4
 
 

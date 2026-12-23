@@ -707,7 +707,9 @@ def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
     """Session.set_content_chord() (CONTENT-CHORD-PLAN.md CC-1): two
     resolves along dp from the fixture's answer, with the content step
     prepared at every Newton step and then held across steps and from the
-    first resolve to the second. The held run takes the held step at some
+    first resolve to the second; and meq.manta holds it by default, at
+    CONTENT_CHORD_THETA_DEFAULT and CONTENT_CHORD_USES_DEFAULT, off at
+    ContentChordTheta = 0. The held run takes the held step at some
     steps, the second resolve's first among them (carried from the first's
     solver), and every slot it serves is the exact run's to MEQ's accuracy
     target of the slot's scale: the residual and the stopping test are
@@ -728,8 +730,12 @@ def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
         exact = run(0.0, 0)
         held = run(0.1, 4)
     finally:
-        coupling.session.set_content_chord(0.0, 0)
+        coupling.session.set_content_chord(*coupling.content_chord)
         coupling.solve(states, points, weights, answer)
+    assert coupling.content_chord == (adapter.CONTENT_CHORD_THETA_DEFAULT, adapter.CONTENT_CHORD_USES_DEFAULT), \
+        "meq.manta holds the content step by default"
+    off = adapter.MirrorCoupling(dict(CONFIG, ContentChordTheta=0), faces())
+    assert off.content_chord == (0.0, 0)
     for (_, legs) in exact:
         assert legs["content_steps_held"] == 0
         assert legs["content_steps_prepared"] == legs["newton_iterations"]

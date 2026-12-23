@@ -38,7 +38,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 
 | key | meaning |
 |---|---|
-| `Config` | MEQ's TOML for the box mirror, its species named (GF1: `tests/data/mirror-three-species.toml`) |
+| `Config` | MEQ's configuration for the box mirror, its species named: a path to its TOML (GF1: `tests/data/mirror-three-species.toml`), or the table itself as `[MEQEquilibrium.Config]`, so one TOML drives MaNTA and MEQ; relative paths in the table read against `BaseDirectory` |
 | `Ions`, `Electron`, `Charges` | the species, as MEQ's TOML names them, and each ion's `Z` |
 | `Contents` | {ion: column of `states["Variable"]`}: each ion's content `Ñ_s = V′⟨n_s⟩` per unit `x` |
 | `IonEnergy`, `ElectronEnergy` | the columns of the ions' and the electrons' energy contents `W` per unit `x`; `T = (2/3) W/Ñ`, one `T_i` for every ion (Q6), `T_e` over the electrons' quasineutral content `Σ Z_i Ñ_i` |
@@ -48,6 +48,7 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `PolynomialDegree` | MEQ's degree (3, D8); the band is the whole plasma, `x = ψ_N`, and `MirrorBandEdge` is refused |
 | `ReportTimings` | one line per call to stderr: its wall time, the adapter's legs and MEQ's (Newton steps, the solve and its Newton, the snapshot and the band inside it, then the Newton's own legs and `newton_other`, what none names, the content step's five parts, and the moments' points located with and without their motion and the rows' scatter, with busy cores); off by default, and the record (`model.coupling.timings`, `timing_summary()`) is kept either way |
 | `TimingsFile` | each call's record appended as one JSON line (MEQ's legs as `[wall, cpu]`), for reading a run's timings without parsing stderr; relative to the working directory; none by default |
+| `ContentChordTheta`, `ContentChordUses` | the content step held across MEQ's Newton steps and from one Solve to the next while the last step contracted by θ or better, for at most the uses given; the residual and stopping test stay exact, so the answer is unchanged. On by default at θ = 0.1 and 4 uses; `ContentChordTheta = 0` turns it off |
 | `TraceSolverReproducible` | MEQ's `[solver]` key for the session: PARDISO's reproducible mode at a fixed `N`, the same bits at every thread count and from run to run (off unless MEQ's TOML sets it) |
 
 **From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`
