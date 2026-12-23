@@ -3218,6 +3218,7 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentPointBuild = { c.pointBuildSeconds, c.pointBuildCpuSeconds };
 			out.contentMotionBuild = { c.motionBuildSeconds, c.motionBuildCpuSeconds };
 			out.contentPointBuilds = c.pointBuilds;
+			out.contentPointServes = c.pointServes;
 			out.contentMotionBuilds = c.motionBuilds;
 			out.contentConductorGradientThreadSeconds = c.conductorGradientThreadSeconds;
 			out.contentConductorGradientCalls = c.conductorGradientCalls;
@@ -6181,6 +6182,10 @@ int meq::Run::Impl::setUp()
 			if ( normalised && config->getSource().plasmaCurrent() != 0.0 && profileScaleSeed )
 				reused->setPlasmaCurrentScaleInitial( *profileScaleSeed );
 			seedFromSession( *reused );
+			// The moment points the last solver laid last (makeSolverBody()'s
+			// fresh solver takes them too).
+			if ( cacheDonor )
+				reused->adoptMomentPoints( *cacheDonor );
 			return reused;
 		}
 
@@ -6599,6 +6604,10 @@ int meq::Run::Impl::setUp()
 				std::string reason;
 				fresh->adoptConductorCache( cacheDonor->conductorCacheSnapshot(), reason );
 			}
+			// The moment points the last solver laid last, at the state this
+			// one starts from where it is warm from that solver's answer.
+			if ( cacheDonor )
+				fresh->adoptMomentPoints( *cacheDonor );
 		}
 		else if ( !firstCycle && previousPotential )
 		{

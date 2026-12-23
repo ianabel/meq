@@ -1096,7 +1096,8 @@ def timing_line(record):
                 continue
             if clock == "points":
                 words.append(f"| points ({meq['content_point_builds']} without the motion, "
-                             f"{meq['content_point_build_points']} points; "
+                             f"{meq['content_point_build_points']} points, "
+                             f"{meq['content_point_serves']} held; "
                              f"{meq['content_motion_builds']} with, "
                              f"{meq['content_motion_build_points']} points; order "
                              f"{meq['content_moment_order']}, {meq['content_moment_label_order']} next to the "

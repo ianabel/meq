@@ -1669,6 +1669,7 @@ class Lines(dict):
 		          leg( "content_point_build", t.contentPointBuild );
 		          leg( "content_motion_build", t.contentMotionBuild );
 		          out[ "content_point_builds" ] = t.contentPointBuilds;
+		          out[ "content_point_serves" ] = t.contentPointServes;
 		          out[ "content_motion_builds" ] = t.contentMotionBuilds;
 		          out[ "content_conductor_gradient_thread_seconds" ] = t.contentConductorGradientThreadSeconds;
 		          out[ "content_conductor_gradient_calls" ] = t.contentConductorGradientCalls;
@@ -1693,7 +1694,8 @@ class Lines(dict):
 		      "content_moment_rows, content_point_sums and content_rows_lu; with "
 		      "content_steps_prepared and content_refreshes, counts. Locating the "
 		      "moments' points: content_point_build, the builds without the motion "
-		      "(refreshes the cache did not serve), and content_motion_build, with it "
+		      "(refreshes the cache did not serve), content_point_serves the refreshes "
+		      "whose points were the held set's instead, and content_motion_build, with it "
 		      "(inside content_moment_rows, whose rest is the rows' scatter), counted "
 		      "by content_point_builds and content_motion_builds; inside the latter, "
 		      "the coil field's gradient as content_conductor_gradient_thread_seconds "

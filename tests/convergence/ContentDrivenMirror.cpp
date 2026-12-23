@@ -923,14 +923,14 @@ BOOST_AUTO_TEST_CASE( theLinearisedTangentIsADifferenceOfTwoContentSolves )
 
 /*
  * ONE SET OF MOMENT POINTS A STATE, AND PSI_C HELD FOR THE SESSION
- * (GradShafranovSolver::MomentReuse, conductorPointCacheStats()). At the
- * solved state, under a MomentReuse: the same state twice builds the points
- * once; a state moved by one entry, or other unknowns, builds again, and so
- * does a closed scope. Every served row is the rebuilt one to the bit. With
- * no scope each call builds, and psi_c is served from the session's hold at
- * every point of an unmoved state, and evaluated afresh at every point once
- * the conductors' currents change (no hit; the cut points move with the
- * total flux, so their count changes too).
+ * (GradShafranovSolver::MomentReuse, HeldMomentPoints,
+ * conductorPointCacheStats()). At the solved state: the points are laid
+ * once at a state and read again there, by other unknowns too and with no
+ * MomentReuse open, while a state whose potential moved lays its own. Every
+ * served row is the rebuilt one to the bit. psi_c is served from the
+ * session's hold at every point of an unmoved state, and evaluated afresh
+ * at every point once the conductors' currents change (no hit; the cut
+ * points move with the total flux, so their count changes too).
  */
 BOOST_AUTO_TEST_CASE( theMomentPointsAreBuiltOnceAStateAndPsiCIsHeld )
 {
@@ -946,34 +946,42 @@ BOOST_AUTO_TEST_CASE( theMomentPointsAreBuiltOnceAStateAndPsiCIsHeld )
 	{
 		return a.size() == b.size() && std::memcmp( a.data(), b.data(), a.size()*sizeof( double ) ) == 0;
 	};
-	// The reference rows, rebuilt with no scope.
-	std::vector<double> const reference = solver.contentRows( state, unknowns ).residual;
+	// The reference rows, each on points laid for it: a state between two
+	// calls at another lays its points afresh. The points read the potential
+	// block alone, so the state is moved there, wherever the plasma is.
 	mfem::Vector moved( state );
-	moved( moved.Size()/2 ) *= 1.0 + 1e-9;
+	for ( int i = solver.flux().Size(); i < solver.flux().Size() + solver.potential().Size(); ++i )
+		moved( i ) *= 1.0 + 1e-9;
+	solver.contentRows( moved, unknowns );
+	std::vector<double> const reference = solver.contentRows( state, unknowns ).residual;
 	std::vector<double> const movedReference = solver.contentRows( moved, unknowns ).residual;
 	std::vector<double> otherUnknowns( unknowns );
 	otherUnknowns[ 0 ] *= 1.0 + 1e-6;
 	std::vector<double> const otherReference = solver.contentRows( state, otherUnknowns ).residual;
+	solver.contentRows( moved, unknowns );
 	{
 		meq::GradShafranovSolver::MomentReuse const reuse( solver );
 		long const before = solver.momentPointBuilds();
 		BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
-		BOOST_TEST( solver.momentPointBuilds() == before + 1 );
+		BOOST_TEST( solver.momentPointBuilds() == before + 1, "a changed state lays its points" );
 		BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
 		BOOST_TEST( solver.momentPointBuilds() == before + 1, "an unchanged state does not rebuild" );
+		BOOST_TEST( same( solver.contentRows( state, otherUnknowns ).residual, otherReference ) );
+		BOOST_TEST( solver.momentPointBuilds() == before + 1, "other unknowns read the state's points" );
 		BOOST_TEST( same( solver.contentRows( moved, unknowns ).residual, movedReference ) );
 		BOOST_TEST( solver.momentPointBuilds() == before + 2, "a changed state rebuilds" );
-		BOOST_TEST( same( solver.contentRows( state, otherUnknowns ).residual, otherReference ) );
-		BOOST_TEST( solver.momentPointBuilds() == before + 3, "changed unknowns rebuild" );
 	}
 	long const closed = solver.momentPointBuilds();
-	solver.contentRows( state, unknowns );
-	solver.contentRows( state, unknowns );
-	BOOST_TEST( solver.momentPointBuilds() == closed + 2, "with no scope, every call builds" );
+	BOOST_TEST( same( solver.contentRows( moved, otherUnknowns ).residual,
+	                  solver.contentRows( moved, otherUnknowns ).residual ) );
+	BOOST_TEST( solver.momentPointBuilds() == closed, "with no scope, the held points serve their own state" );
 
-	// psi_c: an unmoved state reads every point from the hold.
+	// psi_c: an unmoved state's points, laid again, read every psi_c from
+	// the hold.
+	std::vector<meq::GradShafranovSolver::PlasmaPoint> laid;
+	solver.momentPoints( state, laid );
 	meq::GradShafranovSolver::ConductorPointCacheStats const first = solver.conductorPointCacheStats();
-	BOOST_TEST( same( solver.contentRows( state, unknowns ).residual, reference ) );
+	solver.momentPoints( state, laid );
 	meq::GradShafranovSolver::ConductorPointCacheStats const second = solver.conductorPointCacheStats();
 	std::printf( "psi_c held: %ld hits, %ld misses at an unmoved state\n", second.hits - first.hits,
 	             second.misses - first.misses );
