@@ -561,6 +561,43 @@ namespace meq
 	}
 
 	/*
+	 * THE RULE THE RUN ASKS where none is given: [accuracy] Target's
+	 * (derivedMomentRule()), with [discretisation]'s choices in place.
+	 */
+	GradShafranovSolver::MomentRule GradShafranovSolver::shippedMomentRule() const
+	{
+		// The rule [accuracy] Target asks (contentMomentOrderFor(),
+		// contentMomentInterfaceOrderFor()): strips between the knots, each
+		// knot on a curved interface, unless one is given.
+		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
+		MomentRule choice = derivedMomentRule( target );
+		if ( contentMomentOrderChoice )
+			choice.order = *contentMomentOrderChoice;
+		if ( contentMomentInterfaceChoice )
+			choice.interfaceOrder = *contentMomentInterfaceChoice;
+		if ( contentMomentQuadtreeChoice )
+		{
+			choice.bisect = false;
+			choice.strips = 0;
+		}
+		// PROBE: MEQ_PROBE_DEFAULT_RULE, the probe's syntax, replaces the
+		// shipped rule where none is given.
+		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given ) // PROBE
+		{
+			int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0, exactFlag = 0;
+			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d", &choice.order, &choice.knotsPerPart, &cutFlag,
+			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance, &bisectFlag,
+			             &stripFlag, &exactFlag );
+			choice.strips = stripFlag;
+			(void)exactFlag;   // psi_c is the filaments' own at every point
+			choice.cut = cutFlag != 0;
+			choice.jumps = jumpFlag != 0;
+			choice.bisect = bisectFlag != 0;
+		}
+		return choice;
+	}
+
+	/*
 	 * THE MOMENTS' POINTS: every plasma element, the labels' cut elements
 	 * included, each point gated by the support as the fixed rule gates.
 	 * q f_m vanishes to second order at both labels, so the gated integrand
@@ -648,37 +685,9 @@ namespace meq
 				}
 			}
 		} const buildClock{ contentStateValue, out, motion != nullptr };
-		// The rule [accuracy] Target asks (contentMomentOrderFor(),
-		// contentMomentInterfaceOrderFor()): strips between the knots, each
-		// knot on a curved interface, unless one is given.
+		// The rule given, or the one the run asks (shippedMomentRule()).
 		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
-		MomentRule choice = rule ? *rule : derivedMomentRule( target );
-		if ( !rule )
-		{
-			if ( contentMomentOrderChoice )
-				choice.order = *contentMomentOrderChoice;
-			if ( contentMomentInterfaceChoice )
-				choice.interfaceOrder = *contentMomentInterfaceChoice;
-			if ( contentMomentQuadtreeChoice )
-			{
-				choice.bisect = false;
-				choice.strips = 0;
-			}
-		}
-		// PROBE: MEQ_PROBE_DEFAULT_RULE, the probe's syntax, replaces the
-		// shipped rule where none is given.
-		if ( char const *given = std::getenv( "MEQ_PROBE_DEFAULT_RULE" ); given && !rule ) // PROBE
-		{
-			int cutFlag = 1, jumpFlag = 0, bisectFlag = 0, stripFlag = 0, exactFlag = 0;
-			std::sscanf( given, "%d:%d:%d:%d:%d:%d:%lf:%d:%d:%d", &choice.order, &choice.knotsPerPart, &cutFlag,
-			             &choice.cutDepth, &jumpFlag, &choice.interfaceOrder, &choice.interfaceTolerance, &bisectFlag,
-			             &stripFlag, &exactFlag );
-			choice.strips = stripFlag;
-			(void)exactFlag;   // psi_c is the filaments' own at every point
-			choice.cut = cutFlag != 0;
-			choice.jumps = jumpFlag != 0;
-			choice.bisect = bisectFlag != 0;
-		}
+		MomentRule choice = rule ? *rule : shippedMomentRule();
 		// The element-and-crossing form lays every term inside the band, so
 		// it has no points past a label: the whole support is read without it.
 		if ( wholeSupport )
@@ -1695,12 +1704,90 @@ namespace meq
 		bool const reuse = momentReuseDepth > 0 && !std::getenv( "MEQ_PROBE_NO_REUSE" );
 		if ( reuse && momentCacheHolds( state, unit ) )
 			return momentCache.moments;
-		std::vector<PlasmaPoint> points;
-		momentPoints( state, points );
-		std::vector<double> moments = contentMomentsOn( points, unit );
+		std::vector<double> moments = contentMomentsOn( shippedMomentPoints( state ), unit );
 		if ( reuse )
-			momentCacheStore( state, unit, points, moments );
+			momentCacheStore( state, unit, moments );
 		return moments;
+	}
+
+	std::vector<GradShafranovSolver::PlasmaPoint> const &GradShafranovSolver::shippedMomentPoints(
+		mfem::Vector const &state ) const
+	{
+		// The key at this state, as values: what momentPoints() reads on
+		// the shipped rule without the motion.
+		auto key = std::make_shared<HeldMomentPoints>();
+		ContentSource *const content = contentSource();
+		ContentSystem const &system = *contentSystemValue;
+		int const potentialStart = blockOffsets[ 1 ];
+		int const potentialSize = potentialFes->GetVSize();
+		countedHostRead( state, __LINE__ );
+		key->potential.SetSize( potentialSize );
+		{
+			double const *const from = state.HostRead() + potentialStart;
+			std::copy( from, from + potentialSize, key->potential.HostWrite() );
+		}
+		key->axis = content->normalisation();
+		key->boundary = content->boundaryNormalisation();
+		key->conductors = conductorFieldSet != nullptr;
+		key->conductorDigest = conductorFieldSet ? conductorFieldSet->digest() : 0;
+		if ( sourceIntegrator != nullptr )
+			key->interpolant = sourceIntegrator->conductorInterpolantCoefficients();
+		key->fitKnots = system.fitBasis().knots();
+		key->bandKnots = system.basis().knots();
+		key->rule = shippedMomentRule();
+		key->spaceSize = potentialSize;
+		key->degree = potentialFes->GetMaxElementOrder();
+		key->collection = potentialFes->FEColl()->Name();
+		int const elementTotal = potentialFes->GetMesh()->GetNE();
+		key->inPlasma.assign( static_cast<std::size_t>( elementTotal ), 0 );
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elementTotal; ++e )
+			key->inPlasma[ static_cast<std::size_t>( e ) ] = elementInPlasma( e ) ? 1 : 0;
+		auto sameRule = []( MomentRule const &a, MomentRule const &b )
+		{
+			return a.order == b.order && a.labelOrder == b.labelOrder && a.knotsPerPart == b.knotsPerPart
+			       && a.cut == b.cut && a.cutDepth == b.cutDepth && a.jumps == b.jumps
+			       && a.interfaceOrder == b.interfaceOrder && a.interfaceTolerance == b.interfaceTolerance
+			       && a.bisect == b.bisect && a.strips == b.strips;
+		};
+		HeldMomentPoints const *const held = heldMomentPoints.get();
+		// PROBE: MEQ_PROBE_NO_REUSE, every call builds (today's path).
+		bool holds = held && !std::getenv( "MEQ_PROBE_NO_REUSE" ) && held->spaceSize == potentialSize
+		             && std::memcmp( held->potential.HostRead(), key->potential.HostRead(),
+		                             static_cast<std::size_t>( potentialSize )*sizeof( double ) ) == 0
+		             && held->axis == key->axis && held->boundary == key->boundary
+		             && held->conductors == key->conductors && held->conductorDigest == key->conductorDigest
+		             && held->interpolant == key->interpolant && held->fitKnots == key->fitKnots
+		             && held->bandKnots == key->bandKnots && sameRule( held->rule, key->rule )
+		             && held->degree == key->degree && held->collection == key->collection
+		             && held->inPlasma == key->inPlasma;
+		// The mesh's digest, which walks the mesh, last.
+		key->meshDigest = meshDigest();
+		holds = holds && held->meshDigest == key->meshDigest;
+		if ( holds )
+		{
+			++contentStateValue.pointServes;
+			return held->points;
+		}
+		// Let go before laying, so that a build that throws leaves none held.
+		heldMomentPoints.reset();
+		momentPoints( state, key->points );
+		heldMomentPoints = std::move( key );
+		return heldMomentPoints->points;
+	}
+
+	void GradShafranovSolver::adoptMomentPoints( GradShafranovSolver const &donor )
+	{
+		heldMomentPoints = donor.heldMomentPoints;
+		if ( conductorFieldSet && donor.conductorPointField == conductorFieldSet
+		     && donor.conductorPointDigest == conductorFieldSet->digest()
+		     && donor.conductorPointCache.size() == static_cast<std::size_t>( mesh.GetNE() )
+		     && donor.meshDigest() == meshDigest() )
+		{
+			conductorPointCache = donor.conductorPointCache;
+			conductorPointField = donor.conductorPointField;
+			conductorPointDigest = donor.conductorPointDigest;
+		}
 	}
 
 	GradShafranovSolver::MomentReuse::MomentReuse( GradShafranovSolver const &solver ) : owner( solver )
@@ -1733,7 +1820,6 @@ namespace meq
 	}
 
 	void GradShafranovSolver::momentCacheStore( mfem::Vector const &state, bool unit,
-	                                            std::vector<PlasmaPoint> const &points,
 	                                            std::vector<double> const &moments ) const
 	{
 		MomentCache &c = momentCache;
@@ -1748,7 +1834,6 @@ namespace meq
 		c.boundary = normalisedSource ? normalisedSource->boundaryNormalisation() : 0.0;
 		c.crossings = normalisedSource && normalisedSource->readsMidplane() ? midplaneGaugeCrossingValues
 		                                                                     : std::vector<double>{};
-		c.points = points;
 		c.moments = moments;
 	}
 

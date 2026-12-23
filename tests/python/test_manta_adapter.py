@@ -790,6 +790,40 @@ def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
     assert worst[0][0] <= TARGET, f"{worst[0][1]} is {worst[0][0]:.2e} of its scale from the exact steps' answer"
 
 
+def test_a_solve_from_the_last_answer_lays_no_points_at_its_first_residual(coupled):
+    """The moments' points are held across solves (GradShafranovSolver::
+    HeldMomentPoints): a solve warm from the session's last answer starts
+    where the last solver ended, so its first residual reads the points that
+    solver laid last, and it lays one set a Newton step, at the step's new
+    state, and no more. Three resolves along dp, the second and third warm
+    from the first: the second's first residual is served, the third's,
+    after a resolve elsewhere, is laid; and the two reach the same answer to
+    the bit, since the held points are the laid ones."""
+    coupling, states, points, weights, answer, here = coupled
+    dp = direction_of(coupling, points)(states)
+    moved = lambda e: {"Variable": states["Variable"] + e * dp["Variable"]}  # noqa: E731
+    try:
+        first = coupling.solve(moved(1.0e-3), points, weights, answer)
+        second = coupling.solve(moved(2.0e-3), points, weights, first)
+        held = coupling.session.timings()
+        coupling.solve(moved(3.0e-3), points, weights, first)
+        again = coupling.solve(moved(2.0e-3), points, weights, first)
+        laid = coupling.session.timings()
+    finally:
+        coupling.solve(states, points, weights, answer)
+    for name, legs in (("from the last answer", held), ("after a resolve elsewhere", laid)):
+        print(f"  {name}: {legs['newton_iterations']} Newton steps, {legs['content_refreshes']} refreshes, "
+              f"{legs['content_point_builds']} builds without the motion, {legs['content_point_serves']} held")
+    assert held["newton_iterations"] > 0, "the resolve took no Newton step"
+    assert held["content_point_serves"] == 1, "the first residual did not read the last solver's points"
+    assert held["content_point_builds"] <= held["newton_iterations"], \
+        "a solve from the last answer laid more than one set of points a Newton step"
+    assert laid["content_point_serves"] == 0 and laid["content_point_builds"] > laid["newton_iterations"], \
+        "the comparison solve was served: it compares nothing"
+    assert numpy.array_equal(again.snapshot.state, second.snapshot.state)
+    assert numpy.array_equal(again.geometry(points), second.geometry(points))
+
+
 def test_a_reset_run_repeats_its_first_run_to_the_bit(coupled):
     """MaNTA's resetForRun(): a solver reused for a second run starts cold, as
     a fresh one does. After reset() the coupling opens a new session at the

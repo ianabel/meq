@@ -4112,6 +4112,9 @@ namespace meq
 				/// it (prepareContentStep()'s rows): what locating the points
 				/// costs against what the motion adds.
 				int pointBuilds = 0;
+				/// Refreshes whose moments read the held points
+				/// (HeldMomentPoints) rather than a build without the motion.
+				int pointServes = 0;
 				double pointBuildSeconds = 0.0;
 				double pointBuildCpuSeconds = 0.0;
 				int motionBuilds = 0;
@@ -4161,6 +4164,19 @@ namespace meq
 			/// momentPoints()' calls over the solver's life: what MomentReuse
 			/// saves, counted.
 			long momentPointBuilds() const { return momentPointBuildCount; }
+			/**
+			 * THE DONOR'S HELD MOMENT POINTS (HeldMomentPoints), shared: a
+			 * resolve's solver starts where its donor ended, so its first
+			 * residual reads the points the donor's last one laid. They are
+			 * served only where their key is the state's to the bit, so an
+			 * adopted set on another mesh, rule or state is laid again and
+			 * never read. With them, psi_c at the donor's points
+			 * (conductorPointCacheStats()), copied where the donor's mesh
+			 * (meshDigest()) and conductors (the field and its digest) are
+			 * this solver's: the first build with the motion at the served
+			 * state reads it rather than the filaments.
+			 */
+			void adoptMomentPoints( GradShafranovSolver const &donor );
 			/**
 			 * PSI_C AT THE MOMENT POINTS, HELD FOR THE SESSION, EXACT: each
 			 * element's last points' psi_c (the filaments' own,
@@ -10698,6 +10714,9 @@ namespace meq
 			void momentPoints( mfem::Vector const &state, std::vector<PlasmaPoint> &out,
 			                   MomentMotion *motion = nullptr, MomentRule const *rule = nullptr,
 			                   bool wholeSupport = false ) const;
+			/// The rule momentPoints() lays where none is given: the derived
+			/// rule with [discretisation]'s choices in place.
+			MomentRule shippedMomentRule() const;
 
 			/// The content source the system is for, or null without one.
 			/// @throws std::logic_error for a system beside another source.
@@ -10860,7 +10879,6 @@ namespace meq
 				std::vector<double> crossings, unknowns;
 				ConductorField const *conductors = nullptr;
 				std::uint64_t conductorDigest = 0;
-				std::vector<PlasmaPoint> points;
 				std::vector<double> moments;
 			};
 			mutable int momentReuseDepth = 0;
@@ -10868,9 +10886,42 @@ namespace meq
 			mutable long momentPointBuildCount = 0;
 			/// Whether @a state and the rest of the key are the cache's.
 			bool momentCacheHolds( mfem::Vector const &state, bool unit ) const;
-			/// The key at @a state, stored with @a points and @a moments.
-			void momentCacheStore( mfem::Vector const &state, bool unit, std::vector<PlasmaPoint> const &points,
-			                       std::vector<double> const &moments ) const;
+			/// The key at @a state, stored with @a moments.
+			void momentCacheStore( mfem::Vector const &state, bool unit, std::vector<double> const &moments ) const;
+
+			/**
+			 * THE LAST SHIPPED-RULE POINTS, HELD ACROSS SOLVES: the points
+			 * momentPoints() laid without the motion on the shipped rule, and,
+			 * as values, everything they read -- the potential block, the
+			 * labels, the conductors (presence, digest and the cut rule's
+			 * interpolant), the fit's and the band's knots, the rule, the
+			 * plasma elements, the space's size, degree and collection and the
+			 * mesh (meshDigest()) -- to the bit. Unlike MomentCache it reads
+			 * neither the unknowns nor the source, so it outlives a
+			 * MomentReuse, and a resolve's solver adopts its donor's
+			 * (adoptMomentPoints()): a solve that starts where the last one
+			 * ended, as MaNTA's next step does, lays nothing at its first
+			 * residual.
+			 */
+			struct HeldMomentPoints
+			{
+				mfem::Vector potential;
+				double axis = 0.0, boundary = 0.0;
+				bool conductors = false;
+				std::uint64_t conductorDigest = 0;
+				std::vector<double> interpolant;
+				std::vector<double> fitKnots, bandKnots;
+				MomentRule rule;
+				int spaceSize = 0, degree = 0;
+				std::string collection;
+				std::vector<char> inPlasma;
+				std::uint64_t meshDigest = 0;
+				std::vector<PlasmaPoint> points;
+			};
+			mutable std::shared_ptr<HeldMomentPoints const> heldMomentPoints;
+			/// The shipped rule's points at @a state, without the motion: the
+			/// held set where its key is @a state's, laid and held otherwise.
+			std::vector<PlasmaPoint> const &shippedMomentPoints( mfem::Vector const &state ) const;
 
 			/// psi_c at the points, element by element: ( xi, eta, psi_c ),
 			/// sorted by ( xi, eta ) after each visit.

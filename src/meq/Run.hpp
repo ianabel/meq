@@ -474,6 +474,11 @@ namespace meq
 				/// contentStepParts[ 2 ], whose rest is the rows' scatter).
 				Clock contentPointBuild, contentMotionBuild;
 				int contentPointBuilds = 0, contentMotionBuilds = 0;
+				/// Refreshes the moment cache did not serve whose points
+				/// were the held set's (GradShafranovSolver::HeldMomentPoints)
+				/// rather than a build: the first residual's, where a solve
+				/// starts where the session's last solver ended.
+				int contentPointServes = 0;
 				/// The coil field's gradient inside the motion builds:
 				/// seconds summed over threads (against contentMotionBuild's
 				/// cpu, not its wall) and calls.
