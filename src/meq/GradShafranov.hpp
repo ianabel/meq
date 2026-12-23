@@ -4100,6 +4100,13 @@ namespace meq
 				/// (factorBorderedStep(), correctBordered()).
 				double eliminationSeconds = 0.0;
 				double eliminationCpuSeconds = 0.0;
+				/// The entries of B the elimination multiplied, summed over
+				/// its contractions (B's support by rows by vectors), and
+				/// what the same contractions on the full rows would have:
+				/// the first over the second is the share of the state B
+				/// lives on.
+				long eliminationEntries = 0;
+				long eliminationDenseEntries = 0;
 				/// momentPoints()' builds, wall and CPU, without the motion
 				/// (a refresh's, where MomentReuse did not serve it) and with
 				/// it (prepareContentStep()'s rows): what locating the points
@@ -10725,6 +10732,12 @@ namespace meq
 				std::vector<std::size_t> offset;
 				std::vector<mfem::Vector> columns;   ///< C
 				std::vector<mfem::Vector> rows;      ///< B
+				/// B on its support: the entries where any row is not zero,
+				/// ascending, and the rows there, row major. Every
+				/// contraction of B with a vector of the state's length is
+				/// taken here (rowTable()), bit for bit the dense one's.
+				std::vector<int> rowSupport;
+				std::vector<double> rowValues;
 				std::vector<mfem::Vector> solved;    ///< J^-1 C
 				std::vector<double> againstAxis;
 				std::vector<double> againstBoundary;

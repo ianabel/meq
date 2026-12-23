@@ -285,6 +285,13 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     # meq.manta's order, 6, is the label order too: nothing is raised.
     assert legs["content_moment_order"] == legs["content_moment_label_order"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT
     assert legs["content_motion_build_label_points"] == legs["content_point_build_label_points"] == 0
+    # The elimination contracts B on its support, the potential dofs the
+    # moments' points reach: 4.8% of the state on this fixture, against the
+    # full rows' size^2 + size x targets state lengths a step.
+    walked, dense = legs["content_elimination_entries"], legs["content_elimination_dense_entries"]
+    print(f"  content elimination: {walked} entries of B multiplied, {dense} on the full rows")
+    assert 0 < walked <= 0.1 * dense, \
+        "the elimination multiplies the content rows off their support: contract them on ContentStep::rowSupport"
     for name in ("content_point_build", "content_motion_build", "content_row_scatter"):
         assert f" {name} " in line, name
     for name in adapter.CONTENT_STEP_PARTS:

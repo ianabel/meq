@@ -27810,6 +27810,12 @@ namespace
 					unknownsPart.push_back( &contentNK[ at ] );
 				}
 				correctBordered( contentStep, corrected, rowsSide, unknownsPart );
+				// B J^-1 C's columns and B z's targets, on B's support.
+				long const contracted = static_cast<long>( contentStep.size )
+				                        *static_cast<long>( contentStep.size + corrected.size() );
+				contentStateValue.eliminationEntries +=
+					contracted*static_cast<long>( contentStep.rowSupport.size() );
+				contentStateValue.eliminationDenseEntries += contracted*static_cast<long>( unknown.Size() );
 				contentStateValue.eliminationSeconds += profileNow() - eliminationStart;
 				contentStateValue.eliminationCpuSeconds += profileCpuNow() - eliminationCpu;
 				++contentStateValue.correctedSteps;
