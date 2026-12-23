@@ -225,31 +225,29 @@ namespace meq
 			return total;
 		}
 
-		/// The pairs and the index chunk dotTable() tiles by: eight vectors a
+		/// The pairs and the index chunk pointerTable() tiles by: eight vectors a
 		/// side and 2048 entries each, 256 KB, are read once a chunk for 64
 		/// sums rather than once a sum.
 		constexpr std::size_t dotTile = 8;
 		constexpr int dotChunk = 2048;
+		/// addColumns()' chunk of the index: a column's chunk, 4 KB, stays in
+		/// L1 while it is added to every target's.
+		constexpr int addChunk = 512;
 
 		/**
-		 * @a a[ j ] . @a b[ c ] for every pair, into @a out[ j*b.size() + c ],
-		 * threaded over tiles of pairs. Each sum runs over the index in order
-		 * from zero as dot() runs it -- a tile only interleaves its sums chunk
-		 * by chunk -- so every entry is dot()'s, bit for bit, at any thread
-		 * count. Serial under a Device (meq::hostLoopsAreSafe()).
+		 * @a a[ j ] . @a b[ c ] over the first @a n entries for every pair,
+		 * into @a out[ j*b.size() + c ], threaded over tiles of pairs. Each sum
+		 * runs over the index in order from zero as dot() runs it -- a tile
+		 * only interleaves its sums chunk by chunk -- so every entry is dot()'s,
+		 * bit for bit, at any thread count. Serial under a Device
+		 * (meq::hostLoopsAreSafe()).
 		 */
-		void dotTable( std::vector<mfem::Vector const *> const &a, std::vector<mfem::Vector const *> const &b,
-		               double *out )
+		template <typename A, typename B>
+		void pointerTable( std::vector<A const *> const &a, std::vector<B const *> const &b, int n, double *out )
 		{
 			std::size_t const rows = a.size(), columns = b.size();
 			if ( rows == 0 || columns == 0 )
 				return;
-			int const n = a[ 0 ]->Size();
-			std::vector<mfem::real_t const *> pa( rows ), pb( columns );
-			for ( std::size_t j = 0; j < rows; ++j )
-				pa[ j ] = a[ j ]->GetData();
-			for ( std::size_t c = 0; c < columns; ++c )
-				pb[ c ] = b[ c ]->GetData();
 			std::size_t const rowTiles = ( rows + dotTile - 1 )/dotTile;
 			std::size_t const columnTiles = ( columns + dotTile - 1 )/dotTile;
 			MEQ_OMP( parallel for schedule( dynamic, 1 ) if ( ::meq::hostLoopsAreSafe() ) )
@@ -266,8 +264,8 @@ namespace meq
 						for ( std::size_t c = c0; c < c1; ++c )
 						{
 							double sum = total[ j - j0 ][ c - c0 ];
-							mfem::real_t const *const x = pa[ j ];
-							mfem::real_t const *const y = pb[ c ];
+							A const *const x = a[ j ];
+							B const *const y = b[ c ];
 							for ( int i = i0; i < i1; ++i )
 								sum += static_cast<double>( x[ i ] )*static_cast<double>( y[ i ] );
 							total[ j - j0 ][ c - c0 ] = sum;
@@ -279,22 +277,102 @@ namespace meq
 			}
 		}
 
-		/// @a rows[ j ] . @a z for every j, each dot()'s, threaded over j.
-		std::vector<double> dots( std::vector<mfem::Vector> const &rows, mfem::Vector const &z )
+		/**
+		 * The entries where any of @a rows is not zero, ascending: each chunk
+		 * of the index its own list, threaded, joined in chunk order.
+		 */
+		std::vector<int> rowSupportOf( std::vector<mfem::Vector> const &rows )
 		{
-			std::vector<mfem::Vector const *> a, b{ &z };
-			for ( mfem::Vector const &row : rows )
-				a.push_back( &row );
-			std::vector<double> out( rows.size() );
-			dotTable( a, b, out.data() );
+			if ( rows.empty() )
+				return {};
+			int const n = rows[ 0 ].Size();
+			long const chunks = ( n + dotChunk - 1 )/dotChunk;
+			std::vector<std::vector<int>> found( static_cast<std::size_t>( chunks ) );
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long chunk = 0; chunk < chunks; ++chunk )
+			{
+				int const i0 = static_cast<int>( chunk*dotChunk );
+				int const i1 = std::min( n, i0 + dotChunk );
+				std::vector<int> &here = found[ static_cast<std::size_t>( chunk ) ];
+				for ( int i = i0; i < i1; ++i )
+					for ( mfem::Vector const &row : rows )
+						if ( row.GetData()[ i ] != mfem::real_t( 0 ) )
+						{
+							here.push_back( i );
+							break;
+						}
+			}
+			std::vector<int> support;
+			for ( std::vector<int> const &here : found )
+				support.insert( support.end(), here.begin(), here.end() );
+			return support;
+		}
+
+		/**
+		 * B . @a columns[ c ] for every row j, into @a out[ j*columns.size() +
+		 * c ], on B's support (ContentStep::rowSupport): each column gathered
+		 * there, threaded over the columns, then pointerTable() on the
+		 * gathered ones.
+		 *
+		 * EXACT, AS meq::CompressedRows IS: a row's entry off the support is
+		 * exactly zero, so the terms dropped added exactly 0.0 to the dense
+		 * sum, and the terms kept are taken in the dense loop's ascending
+		 * order. Every entry is dot()'s on the full rows bit for bit,
+		 * but for the sign of a total that is exactly zero and a NaN or an
+		 * infinity in a column off the support, which the dense sum would
+		 * carry: a solve that has already failed.
+		 *
+		 * B is a few per cent of the state (the potential dofs of the
+		 * elements the moments' points reach), and a Newton step contracts
+		 * it size^2 + size x targets times (factorBorderedStep(),
+		 * correctBordered()): on the full rows each would walk the state.
+		 */
+		void rowTable( std::vector<int> const &support, std::vector<double> const &values, std::size_t rows,
+		               std::vector<mfem::Vector const *> const &columns, double *out )
+		{
+			std::size_t const m = support.size(), count = columns.size();
+			if ( rows == 0 || count == 0 )
+				return;
+			if ( values.size() != rows*m )
+				throw std::logic_error( "meq::GradShafranovSolver: the content rows' compressed values are not "
+				                        "rows by support" );
+			std::vector<double> gathered( count*m );
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long cl = 0; cl < static_cast<long>( count ); ++cl )
+			{
+				std::size_t const c = static_cast<std::size_t>( cl );
+				mfem::real_t const *const from = columns[ c ]->GetData();
+				double *const into = gathered.data() + c*m;
+				for ( std::size_t i = 0; i < m; ++i )
+					into[ i ] = static_cast<double>( from[ support[ i ] ] );
+			}
+			std::vector<double const *> pa( rows ), pb( count );
+			for ( std::size_t j = 0; j < rows; ++j )
+				pa[ j ] = values.data() + j*m;
+			for ( std::size_t c = 0; c < count; ++c )
+				pb[ c ] = gathered.data() + c*m;
+			pointerTable( pa, pb, static_cast<int>( m ), out );
+		}
+
+		/// rowTable() against one vector.
+		std::vector<double> rowDots( std::vector<int> const &support, std::vector<double> const &values,
+		                             std::size_t rows, mfem::Vector const &z )
+		{
+			std::vector<double> out( rows );
+			rowTable( support, values, rows, { &z }, out.data() );
 			return out;
 		}
 
 		/**
 		 * z_m( i ) += sign t_m[ c ] y_c( i ) for every target m, c in order at
-		 * each i, threaded over chunks of i: each entry takes its terms in the
-		 * serial loop's order, so the bits are the serial loop's at any
-		 * thread count, and a chunk of each y_c is read once for every m.
+		 * each i, a zero t_m[ c ] skipped, threaded over chunks of i: each
+		 * entry takes its terms one at a time in the serial loop's order, so
+		 * the bits are the serial loop's at any thread count.
+		 *
+		 * Within a chunk the columns are the outer loop and the targets the
+		 * inner, each term a contiguous axpy: a chunk of y_c is read from
+		 * memory once for every target, and the targets' chunks stay in
+		 * cache across the columns. An entry's order is still c ascending.
 		 */
 		void addColumns( std::vector<mfem::Vector *> const &z, std::vector<mfem::Vector> const &y,
 		                 std::vector<std::vector<double> const *> const &t, bool subtract )
@@ -302,32 +380,41 @@ namespace meq
 			if ( z.empty() )
 				return;
 			int const n = z[ 0 ]->Size();
-			std::vector<mfem::real_t *> into;
-			std::vector<std::vector<std::pair<double, mfem::real_t const *>>> terms( z.size() );
-			for ( std::size_t m = 0; m < z.size(); ++m )
+			std::size_t const targets = z.size();
+			std::size_t columns = 0;
+			for ( std::vector<double> const *one : t )
+				columns = std::max( columns, one->size() );
+			std::vector<mfem::real_t *> into( targets );
+			// The factors column major, a skipped term a zero.
+			std::vector<double> factors( columns*targets, 0.0 );
+			for ( std::size_t m = 0; m < targets; ++m )
 			{
-				into.push_back( z[ m ]->GetData() );
+				into[ m ] = z[ m ]->GetData();
 				for ( std::size_t c = 0; c < t[ m ]->size(); ++c )
-					if ( ( *t[ m ] )[ c ] != 0.0 )
-						terms[ m ].emplace_back( ( *t[ m ] )[ c ], y[ c ].GetData() );
+					factors[ c*targets + m ] = ( *t[ m ] )[ c ];
 			}
-			long const chunks = ( n + dotChunk - 1 )/dotChunk;
+			long const chunks = ( n + addChunk - 1 )/addChunk;
 			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
 			for ( long chunk = 0; chunk < chunks; ++chunk )
 			{
-				int const i0 = static_cast<int>( chunk*dotChunk );
-				int const i1 = std::min( n, i0 + dotChunk );
-				for ( std::size_t m = 0; m < z.size(); ++m )
+				int const i0 = static_cast<int>( chunk*addChunk );
+				int const i1 = std::min( n, i0 + addChunk );
+				for ( std::size_t c = 0; c < columns; ++c )
 				{
-					mfem::real_t *const out = into[ m ];
-					for ( int i = i0; i < i1; ++i )
-						for ( std::pair<double, mfem::real_t const *> const &term : terms[ m ] )
-						{
-							if ( subtract )
-								out[ i ] -= static_cast<mfem::real_t>( term.first*term.second[ i ] );
-							else
-								out[ i ] += static_cast<mfem::real_t>( term.first*term.second[ i ] );
-						}
+					mfem::real_t const *const column = y[ c ].GetData();
+					for ( std::size_t m = 0; m < targets; ++m )
+					{
+						double const factor = factors[ c*targets + m ];
+						if ( factor == 0.0 )
+							continue;
+						mfem::real_t *const out = into[ m ];
+						if ( subtract )
+							for ( int i = i0; i < i1; ++i )
+								out[ i ] -= static_cast<mfem::real_t>( factor*column[ i ] );
+						else
+							for ( int i = i0; i < i1; ++i )
+								out[ i ] += static_cast<mfem::real_t>( factor*column[ i ] );
+					}
 				}
 			}
 		}
@@ -2564,6 +2651,22 @@ namespace meq
 					step.againstKnot[ q ][ j ] += c*knot[ q ][ mm ];
 			}
 		}
+		// B ON ITS SUPPORT, which every contraction with it reads (rowTable()):
+		// threaded over the rows, each its own.
+		step.rowSupport = rowSupportOf( step.rows );
+		{
+			std::size_t const m = step.rowSupport.size();
+			step.rowValues.assign( k*m, 0.0 );
+			MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+			for ( long jl = 0; jl < static_cast<long>( k ); ++jl )
+			{
+				std::size_t const j = static_cast<std::size_t>( jl );
+				mfem::real_t const *const row = step.rows[ j ].GetData();
+				double *const into = step.rowValues.data() + j*m;
+				for ( std::size_t i = 0; i < m; ++i )
+					into[ i ] = static_cast<double>( row[ step.rowSupport[ i ] ] );
+			}
+		}
 		// THE ELECTRONS' MOMENTS' CHAIN, an output's (contentElectronsDirection()):
 		// the same fold with the electrons' derivatives, threaded over their
 		// rows, each its own.
@@ -2612,7 +2715,7 @@ namespace meq
 	std::vector<double> GradShafranovSolver::contentVt( ContentStep const &step, mfem::Vector const &z ) const
 	{
 		// V^T z = -A^-1 ( B z ): the unknowns' motion with the state, the rows held.
-		std::vector<double> const bz = dots( step.rows, z );
+		std::vector<double> const bz = rowDots( step.rowSupport, step.rowValues, step.size, z );
 		std::vector<double> v = luSolve( step.aLu, step.aPivot, bz );
 		for ( double &x : v )
 			x = -x;
@@ -2633,16 +2736,13 @@ namespace meq
 	{
 		std::size_t const k = step.size;
 		step.lu.assign( k*k, 0.0 );
-		// B Y, every row against every solved column at once (dotTable()),
+		// B Y, every row against every solved column at once (rowTable()),
 		// then each column of V^T Y = -A^-1 B Y as contentVt() takes it.
-		std::vector<mfem::Vector const *> rows, solved;
+		std::vector<mfem::Vector const *> solved;
 		for ( std::size_t j = 0; j < k; ++j )
-		{
-			rows.push_back( &step.rows[ j ] );
 			solved.push_back( &step.solved[ j ] );
-		}
 		std::vector<double> by( k*k );
-		dotTable( rows, solved, by.data() );
+		rowTable( step.rowSupport, step.rowValues, k, solved, by.data() );
 		for ( std::size_t j = 0; j < k; ++j )
 		{
 			std::vector<double> bz( k );
@@ -3031,16 +3131,14 @@ namespace meq
 
 	void GradShafranovSolver::factorBorderedStep( ContentStep &step )
 	{
-		// The Schur complement A - B J^-1 C on the unknowns.
+		// The Schur complement A - B J^-1 C on the unknowns, B J^-1 C on B's
+		// support (rowTable()).
 		std::size_t const k = step.size;
-		std::vector<mfem::Vector const *> rows, solved;
+		std::vector<mfem::Vector const *> solved;
 		for ( std::size_t j = 0; j < k; ++j )
-		{
-			rows.push_back( &step.rows[ j ] );
 			solved.push_back( &step.solved[ j ] );
-		}
 		std::vector<double> by( k*k );
-		dotTable( rows, solved, by.data() );
+		rowTable( step.rowSupport, step.rowValues, k, solved, by.data() );
 		step.small.assign( k*k, 0.0 );
 		for ( std::size_t j = 0; j < k; ++j )
 			for ( std::size_t c = 0; c < k; ++c )
@@ -3134,7 +3232,7 @@ namespace meq
 		// [ J C; B A ][ y; n ] = [ J z; g ]: n = S^-1 ( g - B z ), y = z - J^-1 C n.
 		std::size_t const k = step.size;
 		countedHostReadWrite( z, __LINE__ );
-		std::vector<double> rhs = dots( step.rows, z );
+		std::vector<double> rhs = rowDots( step.rowSupport, step.rowValues, k, z );
 		for ( std::size_t j = 0; j < k; ++j )
 			rhs[ j ] = ( g.empty() ? 0.0 : g[ j ] ) - rhs[ j ];
 		if ( std::getenv( "MEQ_PROBE_PIN_KNOT0_SLOPE" ) ) // PROBE
@@ -3148,19 +3246,17 @@ namespace meq
 	                                           std::vector<std::vector<double> const *> const &g,
 	                                           std::vector<std::vector<double> *> const &n ) const
 	{
-		// Every right-hand side's B z at once, each dot()'s; then each n as
+		// Every right-hand side's B z at once, each dot()'s (rowTable()); then each n as
 		// the single form takes it; then every update in one pass.
 		std::size_t const k = step.size, columns = z.size();
-		std::vector<mfem::Vector const *> rows, targets;
-		for ( std::size_t j = 0; j < k; ++j )
-			rows.push_back( &step.rows[ j ] );
+		std::vector<mfem::Vector const *> targets;
 		for ( mfem::Vector *one : z )
 		{
 			countedHostReadWrite( *one, __LINE__ );
 			targets.push_back( one );
 		}
 		std::vector<double> bz( k*columns );
-		dotTable( rows, targets, bz.data() );
+		rowTable( step.rowSupport, step.rowValues, k, targets, bz.data() );
 		std::vector<std::vector<double> const *> solved;
 		for ( std::size_t m = 0; m < columns; ++m )
 		{

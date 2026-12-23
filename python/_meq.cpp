@@ -1658,6 +1658,8 @@ class Lines(dict):
 		          leg( "content_step", t.contentStep );
 		          leg( "content_refresh", t.contentRefresh );
 		          leg( "content_elimination", t.contentElimination );
+		          out[ "content_elimination_entries" ] = t.contentEliminationEntries;
+		          out[ "content_elimination_dense_entries" ] = t.contentEliminationDenseEntries;
 		          leg( "content_columns", t.contentStepParts[ 0 ] );
 		          leg( "content_face_columns", t.contentStepParts[ 1 ] );
 		          leg( "content_moment_rows", t.contentStepParts[ 2 ] );
@@ -1703,7 +1705,9 @@ class Lines(dict):
 		      "points laid at the order next to the inner label as content_point_build_label_points "
 		      "and content_motion_build_label_points; the last build's base order and its order "
 		      "next to the inner label as content_moment_order and content_moment_label_order (equal "
-		      "where nothing is raised there). A resolve starts the counts at zero. Timings, not "
+		      "where nothing is raised there). The content rows' entries the elimination multiplied, "
+		      "content_elimination_entries, against what the full rows would have had, "
+		      "content_elimination_dense_entries. A resolve starts the counts at zero. Timings, not "
 		      "answers." )
 		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),
 		      "Hold the content step across Newton steps from the next solve on "

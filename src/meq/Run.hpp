@@ -486,6 +486,10 @@ namespace meq
 				/// last build's base order and order next to the inner label.
 				long contentPointBuildLabelPoints = 0, contentMotionBuildLabelPoints = 0;
 				int contentMomentOrder = 0, contentMomentLabelOrder = 0;
+				/// The entries of the content rows B the elimination
+				/// multiplied, and what the full rows would have had
+				/// (ContentState::eliminationEntries).
+				long contentEliminationEntries = 0, contentEliminationDenseEntries = 0;
 			};
 			StateTimings stateTimings() const;
 
