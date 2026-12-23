@@ -117,18 +117,14 @@ namespace meq
 	/// MFEM's last tabulated triangle rule.
 	inline constexpr int contentMomentRuleCap = 25;
 	/**
-	 * THE BASE ORDER NEXT TO THE INNER LABEL, at least: every part whose Psi
-	 * range reaches into the band's knot interval at psi_N = 0 (a box's
-	 * psi_inner, at the electrode) takes this order where the base order is
-	 * lower. The weight q ~ Psi^2 ( 1 - Psi )^2 leaves the fit's end values
-	 * weakly held, and the angular momentum's R^2 is smallest at the inner
-	 * label, so its knot carries the rows' error far above the lines inside:
-	 * on GF1 (65 knots, k = 3) at a fixed MaNTA state, base order 3
-	 * everywhere moves omega on the line next to the electrode by 5.7e-4 of
-	 * itself against order 8, and by 4e-7 at the median line, the outer
-	 * label's knots 3e-7; order 6 moves it 2.0e-6.
+	 * THE LOWEST ORDER A SESSION'S RESOLVES READ ON A KNOT INTERVAL
+	 * (GradShafranovSolver::MomentOrderSelection): each interval runs here
+	 * or at the order the run asks, whichever keeps what its quadrature
+	 * delivers within contentMomentShare of the target. Below 6 the rows'
+	 * Jacobian is no longer exact (9.6e-7 at 3), which GF1's coupled runs at
+	 * 3 took in the same Newton steps.
 	 */
-	inline constexpr int contentMomentLabelOrder = 6;
+	inline constexpr int contentMomentFloor = 3;
 
 	/// The moments' base order at @a target. @throws std::invalid_argument
 	/// unless target is in ( 0, 1 ).

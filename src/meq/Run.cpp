@@ -1929,8 +1929,13 @@ struct meq::Run::Impl
 		bool const carry = firstCycle && sessionWarm && cacheDonor;
 		made->adoptContentChord( carry ? sessionWarm->contentChordStep : nullptr,
 		                         carry ? sessionWarm->contentChordUses : 0 );
+		// The moments' order chosen for the session (selectContentMomentOrders()),
+		// read where it was made on this mesh.
+		made->adoptMomentOrderSelection( momentOrderSelection );
 		return made;
 	}
+	/// Run::selectContentMomentOrders()' selection, opaque.
+	std::shared_ptr<void const> momentOrderSelection;
 	/// Run::setContentChord()'s rule.
 	double contentChordTheta = 0.0;
 	int contentChordUses = 0;
@@ -3102,6 +3107,18 @@ void meq::Run::setContentChord( double theta, int uses )
 	impl->contentChordUses = uses;
 }
 
+bool meq::Run::selectContentMomentOrders()
+{
+	if ( stage != Stage::Solved && stage != Stage::Written )
+		throw std::logic_error( "meq::Run::selectContentMomentOrders(): there is no solved state" );
+	Impl &m = *impl;
+	if ( !m.solver || m.solver->contentSource() == nullptr )
+		return false;
+	m.solver->selectMomentOrders( m.solver->state() );
+	m.momentOrderSelection = m.solver->momentOrderSelection();
+	return m.momentOrderSelection != nullptr;
+}
+
 void meq::Run::releaseSpareSolver()
 {
 	impl->spareSolver.reset();
@@ -3226,10 +3243,26 @@ meq::Run::StateTimings meq::Run::stateTimings() const
 			out.contentConductorGradientCalls = c.conductorGradientCalls;
 			out.contentPointBuildPoints = c.pointBuildPoints;
 			out.contentMotionBuildPoints = c.motionBuildPoints;
-			out.contentPointBuildLabelPoints = c.pointBuildLabelPoints;
-			out.contentMotionBuildLabelPoints = c.motionBuildLabelPoints;
+			out.contentPointBuildRaisedPoints = c.pointBuildRaisedPoints;
+			out.contentMotionBuildRaisedPoints = c.motionBuildRaisedPoints;
 			out.contentMomentOrder = c.momentOrder;
-			out.contentMomentLabelOrder = c.momentLabelOrder;
+			out.contentMomentRaisedOrder = c.momentRaisedOrder;
+			if ( auto const selection = m.solver->momentOrderSelection() )
+			{
+				StateTimings::MomentSelection &m = out.contentMomentSelection.emplace();
+				m.floor = selection->floor;
+				m.top = selection->top;
+				m.reference = selection->reference;
+				m.orders = selection->orders;
+				m.budget = selection->budget;
+				m.estimateAtFloor = selection->estimateAtFloor;
+				m.estimateSelected = selection->estimateSelected;
+				m.seconds = selection->seconds;
+				m.atFloor = selection->atFloor;
+				m.atTop = selection->atTop;
+				m.wholeAtFloor = selection->wholeAtFloor;
+				m.cutAtFloor = selection->cutAtFloor;
+			}
 		}
 	}
 	return out;

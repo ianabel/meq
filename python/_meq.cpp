@@ -547,6 +547,11 @@ namespace
 				run->setContentChord( theta, uses );
 			}
 
+			bool selectContentMomentOrders()
+			{
+				return run->selectContentMomentOrders();
+			}
+
 			/// Run::adapt(), a refusal as meq.ConfigError: a failed adapt is
 			/// not raised, since the session continues on the mesh it held.
 			meq::Run::AdaptReport adapt()
@@ -1677,10 +1682,28 @@ class Lines(dict):
 		          out[ "content_conductor_gradient_calls" ] = t.contentConductorGradientCalls;
 		          out[ "content_point_build_points" ] = t.contentPointBuildPoints;
 		          out[ "content_motion_build_points" ] = t.contentMotionBuildPoints;
-		          out[ "content_point_build_label_points" ] = t.contentPointBuildLabelPoints;
-		          out[ "content_motion_build_label_points" ] = t.contentMotionBuildLabelPoints;
+		          out[ "content_point_build_raised_points" ] = t.contentPointBuildRaisedPoints;
+		          out[ "content_motion_build_raised_points" ] = t.contentMotionBuildRaisedPoints;
 		          out[ "content_moment_order" ] = t.contentMomentOrder;
-		          out[ "content_moment_label_order" ] = t.contentMomentLabelOrder;
+		          out[ "content_moment_raised_order" ] = t.contentMomentRaisedOrder;
+		          if ( t.contentMomentSelection )
+		          {
+			          auto const &m = *t.contentMomentSelection;
+			          py::dict selection;
+			          selection[ "floor" ] = m.floor;
+			          selection[ "top" ] = m.top;
+			          selection[ "reference" ] = m.reference;
+			          selection[ "orders" ] = m.orders;
+			          selection[ "budget" ] = m.budget;
+			          selection[ "estimate_at_floor" ] = m.estimateAtFloor;
+			          selection[ "estimate_selected" ] = m.estimateSelected;
+			          selection[ "seconds" ] = m.seconds;
+			          selection[ "at_floor" ] = m.atFloor;
+			          selection[ "at_top" ] = m.atTop;
+			          selection[ "whole_at_floor" ] = m.wholeAtFloor;
+			          selection[ "cut_at_floor" ] = m.cutAtFloor;
+			          out[ "content_moment_selection" ] = selection;
+		          }
 		          return out;
 		      },
 		      "Where the held state's time went (meq::Run::stateTimings()): "
@@ -1704,13 +1727,25 @@ class Lines(dict):
 		      "(summed over threads: compare content_motion_build's cpu) and "
 		      "content_conductor_gradient_calls; the points the builds laid, summed, as "
 		      "content_point_build_points and content_motion_build_points, and of them the "
-		      "points laid at the order next to the inner label as content_point_build_label_points "
-		      "and content_motion_build_label_points; the last build's base order and its order "
-		      "next to the inner label as content_moment_order and content_moment_label_order (equal "
-		      "where nothing is raised there). The content rows' entries the elimination multiplied, "
+		      "points laid above the base order as content_point_build_raised_points "
+		      "and content_motion_build_raised_points; the last build's base order and its highest "
+		      "order on a knot interval as content_moment_order and content_moment_raised_order (equal "
+		      "where nothing is raised). Where the moments' order is chosen per knot interval "
+		      "(ContentMomentOrder below the target's), content_moment_selection: floor, top, "
+		      "reference, orders (one an interval, 0 the inner label's), budget, estimate_at_floor, "
+		      "estimate_selected, seconds, and each interval's estimate at_floor, at_top, "
+		      "whole_at_floor and cut_at_floor, relative to each block's largest knot value. The content rows' entries the elimination multiplied, "
 		      "content_elimination_entries, against what the full rows would have had, "
 		      "content_elimination_dense_entries. A resolve starts the counts at zero. Timings, not "
 		      "answers." )
+		.def( "select_content_moment_orders", &Session::selectContentMomentOrders,
+		      "Choose the content moments' order per knot interval at the held answer, "
+		      "for this session's solves from the next on, on this mesh "
+		      "(meq::Run::selectContentMomentOrders()): each interval at the floor, 3, or "
+		      "at the order the run asks, whichever keeps what its quadrature moves the "
+		      "delivered profiles by within a tenth of [accuracy] Target. False where the "
+		      "order asked is the floor or there is no content source. "
+		      "timings()['content_moment_selection'] reports it." )
 		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),
 		      "Hold the content step across Newton steps from the next solve on "
 		      "(CONTENT-CHORD-PLAN.md): taken while the last step contracted the "

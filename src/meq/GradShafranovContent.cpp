@@ -553,7 +553,6 @@ namespace meq
 	{
 		MomentRule rule;
 		rule.order = contentMomentOrderFor( target );
-		rule.labelOrder = contentMomentLabelOrder;
 		rule.interfaceOrder = contentMomentInterfaceOrderFor( target );
 		rule.bisect = true;
 		rule.strips = 1;
@@ -573,6 +572,13 @@ namespace meq
 		MomentRule choice = derivedMomentRule( target );
 		if ( contentMomentOrderChoice )
 			choice.order = *contentMomentOrderChoice;
+		// The floor and the raised intervals where a selection is held
+		// (MomentOrderSelection).
+		if ( momentOrderSelectionHolds() )
+		{
+			choice.order = momentOrderSelectionValue->floor;
+			choice.intervalOrders = momentOrderSelectionValue->orders;
+		}
 		if ( contentMomentInterfaceChoice )
 			choice.interfaceOrder = *contentMomentInterfaceChoice;
 		if ( contentMomentQuadtreeChoice )
@@ -595,6 +601,246 @@ namespace meq
 			choice.bisect = bisectFlag != 0;
 		}
 		return choice;
+	}
+
+	std::pair<int, int> GradShafranovSolver::momentOrderRange() const
+	{
+		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
+		int const top = contentMomentOrderChoice.value_or( contentMomentOrderFor( target ) );
+		return { std::min( contentMomentFloor, top ), top };
+	}
+
+	bool GradShafranovSolver::momentOrderSelectionHolds() const
+	{
+		return momentOrderSelectionValue && contentSystemValue
+		       && momentOrderSelectionValue->bandKnots == contentSystemValue->basis().knots();
+	}
+
+	void GradShafranovSolver::adoptMomentOrderSelection( std::shared_ptr<void const> selection )
+	{
+		auto held = std::static_pointer_cast<MomentOrderSelection const>( selection );
+		if ( held && held->meshDigest != meshDigest() )
+			held.reset();
+		momentOrderSelectionValue = std::move( held );
+	}
+
+	/*
+	 * THE MOMENTS' ORDER, CHOSEN PER KNOT INTERVAL (MomentOrderSelection).
+	 *
+	 * Three builds at @a state without the motion -- every interval at the
+	 * floor, at the top and at the reference, top + 2 -- give each interval's
+	 * moments at each order: its parts' points summed alone (the points carry
+	 * their part's interval, PlasmaPoint::interval, and a part's points are
+	 * the same parts at every order). The reference's moments less the
+	 * floor's or the top's, as rows (ContentSystem::evaluate(), at the
+	 * unknowns held), through the rows' Jacobian in the unknowns, are what
+	 * that interval's quadrature moves N_s and omega by at every knot.
+	 *
+	 * THE MEASURE: what the profile delivered moves by at each knot, |dv| +
+	 * 4/27 h |ds| -- the value function's largest value is 1 and the slope
+	 * function's 4/27 of its wider interval h -- over the block's largest
+	 * knot value. The end slopes move most, since q vanishes at the labels
+	 * (on GF1 at order 3, omega's slope at the inner label by 0.1 of the
+	 * block's scale per unit psi_N, its values by 7e-5), and the measure
+	 * reads them as the profile does. An interval's moves are summed over
+	 * the intervals in absolute value, knot by knot, so that no two
+	 * intervals' errors cancel at the state they were measured at and need
+	 * not cancel at the next; the estimate is the largest such sum. The
+	 * linearisation is the rows' at fixed psi: on GF1 its moves correlate
+	 * with a solve's at 0.98. Intervals are
+	 * raised, the greatest gain first, while the estimate is above
+	 * contentMomentShare x [accuracy] Target, the share the derived rule
+	 * gives the moments' quadrature.
+	 *
+	 * Parallel width: the builds and the sums are momentPoints()' and
+	 * contentMomentsOn()', threaded over elements and points; the rest is
+	 * intervals x blocks x knots, serial and small.
+	 */
+	void GradShafranovSolver::selectMomentOrders( mfem::Vector const &state )
+	{
+		if ( contentSource() == nullptr || !contentSystemValue )
+			return;
+		auto const [ floor, top ] = momentOrderRange();
+		if ( floor >= top )
+			return;
+		auto const started = std::chrono::steady_clock::now();
+		ContentSystem const &system = *contentSystemValue;
+		auto selection = std::make_shared<MomentOrderSelection>();
+		selection->floor = floor;
+		selection->top = top;
+		selection->reference = std::min( contentMomentRuleCap, top + 2 );
+		selection->bandKnots = system.basis().knots();
+		selection->meshDigest = meshDigest();
+		double const target = cutPlasmaEdgeChoice.accuracyTarget.value_or( defaultAccuracyTarget );
+		selection->budget = contentMomentShare*target;
+		std::size_t const intervals = selection->bandKnots.size() >= 2 ? selection->bandKnots.size() - 1 : 1;
+
+		// Each interval's moments at an order, whole and cut parts apart.
+		struct ByInterval
+		{
+			std::vector<std::vector<double>> whole, cut;
+		};
+		MomentRule rule = shippedMomentRule();
+		rule.intervalOrders.clear();
+		auto measure = [ & ]( int order )
+		{
+			rule.order = order;
+			std::vector<PlasmaPoint> points;
+			momentPoints( state, points, nullptr, &rule );
+			std::vector<std::vector<PlasmaPoint>> groups( 2*intervals );
+			for ( PlasmaPoint const &point : points )
+			{
+				std::size_t const j = std::min<std::size_t>( static_cast<std::size_t>( std::max( 0, point.interval ) ),
+				                                             intervals - 1 );
+				groups[ 2*j + ( point.cutPart ? 1 : 0 ) ].push_back( point );
+			}
+			points.clear();
+			points.shrink_to_fit();
+			ByInterval out;
+			out.whole.resize( intervals );
+			out.cut.resize( intervals );
+			for ( std::size_t j = 0; j < intervals; ++j )
+			{
+				out.whole[ j ] = contentMomentsOn( groups[ 2*j ], false );
+				out.cut[ j ] = contentMomentsOn( groups[ 2*j + 1 ], false );
+			}
+			return out;
+		};
+		ByInterval const atFloor = measure( floor ), atTop = measure( top ), atReference = measure( selection->reference );
+
+		// The rows at the unknowns held, and their Jacobian in the unknowns.
+		std::vector<double> total( atReference.whole[ 0 ].size(), 0.0 );
+		for ( std::size_t j = 0; j < intervals; ++j )
+			for ( std::size_t m = 0; m < total.size(); ++m )
+				total[ m ] += atReference.whole[ j ][ m ] + atReference.cut[ j ][ m ];
+		ContentSystem::Evaluation reference;
+		system.evaluate( total, contentEntries, reference, false );
+		std::vector<double> jacobian = contentRowJacobian( state );
+		std::size_t const k = system.size(), blockSize = system.blockSize();
+		std::vector<std::size_t> pivot;
+		luFactor( jacobian, k, pivot, "the content rows' Jacobian in their unknowns (selectMomentOrders())" );
+		// Each block's largest knot value and slope.
+		std::vector<double> scale( system.blocks(), 0.0 ), slopeScale( system.blocks(), 0.0 );
+		for ( std::size_t b = 0; b < system.blocks(); ++b )
+		{
+			for ( std::size_t i = 0; i < blockSize; i += 2 )
+			{
+				scale[ b ] = std::max( scale[ b ], std::abs( contentEntries[ b*blockSize + i ] ) );
+				slopeScale[ b ] = std::max( slopeScale[ b ], std::abs( contentEntries[ b*blockSize + i + 1 ] ) );
+			}
+			if ( scale[ b ] == 0.0 )
+				scale[ b ] = 1.0;
+			if ( slopeScale[ b ] == 0.0 )
+				slopeScale[ b ] = 1.0;
+		}
+		// What moving the reference's moments by @a delta moves the unknowns
+		// by, each relative to its block's scale, in absolute value.
+		// Each knot's reach in the profile -- its slope function's largest
+		// value is 4/27 of its wider interval's width -- and in the gradient,
+		// its value function's largest slope 3/2 over its narrower one.
+		std::vector<double> const &band = selection->bandKnots;
+		std::size_t const knots = blockSize/2;
+		std::vector<double> reach( knots, 0.0 ), steep( knots, 0.0 );
+		for ( std::size_t i = 0; i < knots && band.size() == knots; ++i )
+		{
+			double const left = i > 0 ? band[ i ] - band[ i - 1 ] : 0.0;
+			double const right = i + 1 < knots ? band[ i + 1 ] - band[ i ] : 0.0;
+			reach[ i ] = 4.0/27.0*std::max( left, right );
+			double const narrower = i == 0 ? right : i + 1 == knots ? left : std::min( left, right );
+			steep[ i ] = narrower > 0.0 ? 1.5/narrower : 0.0;
+		}
+		// What moving the reference's moments by @a delta moves each block's
+		// profile by at each knot, |dv| + reach |ds| over the block's largest
+		// value, and its gradient, |ds| + steep |dv| over its largest slope:
+		// blocks x knots x the two.
+		auto moves = [ & ]( std::vector<double> const &delta )
+		{
+			std::vector<double> moved( total );
+			for ( std::size_t m = 0; m < moved.size(); ++m )
+				moved[ m ] += delta[ m ];
+			ContentSystem::Evaluation e;
+			system.evaluate( moved, contentEntries, e, false );
+			std::vector<double> dRows( k );
+			for ( std::size_t r = 0; r < k; ++r )
+				dRows[ r ] = e.residual[ r ] - reference.residual[ r ];
+			std::vector<double> const du = luSolve( jacobian, pivot, dRows );
+			std::vector<double> profile( 2*system.blocks()*knots );
+			for ( std::size_t b = 0; b < system.blocks(); ++b )
+				for ( std::size_t i = 0; i < knots; ++i )
+				{
+					double const dv = std::abs( du[ b*blockSize + 2*i ] ), ds = std::abs( du[ b*blockSize + 2*i + 1 ] );
+					profile[ 2*( b*knots + i ) ] = ( dv + reach[ i ]*ds )/scale[ b ];
+					profile[ 2*( b*knots + i ) + 1 ] = ( ds + steep[ i ]*dv )/slopeScale[ b ];
+				}
+			return profile;
+		};
+		auto difference = []( std::vector<double> const &a, std::vector<double> const &b )
+		{
+			std::vector<double> d( a.size() );
+			for ( std::size_t m = 0; m < a.size(); ++m )
+				d[ m ] = a[ m ] - b[ m ];
+			return d;
+		};
+		auto largest = []( std::vector<double> const &v )
+		{
+			return v.empty() ? 0.0 : *std::max_element( v.begin(), v.end() );
+		};
+		std::vector<std::vector<double>> floorMoves( intervals ), topMoves( intervals );
+		selection->atFloor.assign( intervals, 0.0 );
+		selection->atTop.assign( intervals, 0.0 );
+		selection->wholeAtFloor.assign( intervals, 0.0 );
+		selection->cutAtFloor.assign( intervals, 0.0 );
+		for ( std::size_t j = 0; j < intervals; ++j )
+		{
+			std::vector<double> const wholeDelta = difference( atFloor.whole[ j ], atReference.whole[ j ] );
+			std::vector<double> const cutDelta = difference( atFloor.cut[ j ], atReference.cut[ j ] );
+			std::vector<double> bothDelta( wholeDelta );
+			for ( std::size_t m = 0; m < bothDelta.size(); ++m )
+				bothDelta[ m ] += cutDelta[ m ];
+			std::vector<double> topDelta = difference( atTop.whole[ j ], atReference.whole[ j ] );
+			std::vector<double> const topCut = difference( atTop.cut[ j ], atReference.cut[ j ] );
+			for ( std::size_t m = 0; m < topDelta.size(); ++m )
+				topDelta[ m ] += topCut[ m ];
+			floorMoves[ j ] = moves( bothDelta );
+			topMoves[ j ] = moves( topDelta );
+			selection->atFloor[ j ] = largest( floorMoves[ j ] );
+			selection->atTop[ j ] = largest( topMoves[ j ] );
+			selection->wholeAtFloor[ j ] = largest( moves( wholeDelta ) );
+			selection->cutAtFloor[ j ] = largest( moves( cutDelta ) );
+		}
+		// Raise, the greatest gain first, while the estimate is above the budget.
+		selection->orders.assign( intervals, floor );
+		auto estimate = [ & ]()
+		{
+			std::vector<double> sum( 2*system.blocks()*knots, 0.0 );
+			for ( std::size_t j = 0; j < intervals; ++j )
+			{
+				std::vector<double> const &m = selection->orders[ j ] == top ? topMoves[ j ] : floorMoves[ j ];
+				for ( std::size_t r = 0; r < sum.size(); ++r )
+					sum[ r ] += m[ r ];
+			}
+			return largest( sum );
+		};
+		selection->estimateAtFloor = estimate();
+		double now = selection->estimateAtFloor;
+		while ( now > selection->budget )
+		{
+			std::size_t best = intervals;
+			double gain = 0.0;
+			for ( std::size_t j = 0; j < intervals; ++j )
+				if ( selection->orders[ j ] == floor && selection->atFloor[ j ] - selection->atTop[ j ] > gain )
+				{
+					gain = selection->atFloor[ j ] - selection->atTop[ j ];
+					best = j;
+				}
+			if ( best == intervals )
+				break;
+			selection->orders[ best ] = top;
+			now = estimate();
+		}
+		selection->estimateSelected = now;
+		selection->seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
+		momentOrderSelectionValue = std::move( selection );
 	}
 
 	/*
@@ -702,19 +948,18 @@ namespace meq
 		std::vector<double> knots( system.fitBasis().knots().rbegin(), system.fitBasis().knots().rend() );
 		for ( double &knot : knots )
 			knot = 1.0 - knot;
-		// The band's knot interval next to the inner label, psi_N = 0 (Psi =
-		// 1, the axis normalisation: a box's psi_inner, at the electrode), in
-		// Psi: a part reaching above its bottom, Psi at the face knot psi_N's
-		// second, is next to the inner label. The outer label's interval is
-		// not raised: its knots moved 3e-7 at order 3 where the inner's moved
-		// 6.6e-5 (GF1), the R^2 the angular momentum reads being largest
-		// there.
-		double innerLabelEdge = 1.0;
+		// The band's knot intervals in psi_N, 0 the inner label's: a part is
+		// counted in the one holding its least psi_N, 1 - its greatest Psi
+		// (MomentRule::intervalOrders).
+		std::vector<double> const &band = system.basis().knots();
+		std::size_t const intervals = band.size() >= 2 ? band.size() - 1 : 1;
+		auto intervalOf = [ & ]( double highestPsi )
 		{
-			std::vector<double> const &band = system.basis().knots();
-			if ( band.size() >= 2 )
-				innerLabelEdge = 1.0 - band[ 1 ];
-		}
+			if ( band.size() < 3 )
+				return 0;
+			return static_cast<int>( std::upper_bound( band.begin() + 1, band.end() - 1, 1.0 - highestPsi )
+			                         - ( band.begin() + 1 ) );
+		};
 		double narrowest = 1.0;
 		for ( std::size_t i = 1; i < knots.size(); ++i )
 			narrowest = std::min( narrowest, knots[ i ] - knots[ i - 1 ] );
@@ -725,10 +970,13 @@ namespace meq
 		int const degree = potentialFes->GetMaxElementOrder();
 		// The base rule's order on a part, the rule's or the target's.
 		int const baseOrder = choice.order > 0 ? choice.order : contentMomentOrderFor( target );
-		// The base order on a part next to a label (MomentRule::labelOrder).
-		int const labelOrder = std::max( baseOrder, choice.labelOrder );
+		// Each interval's order, the base order at least (MomentRule::intervalOrders).
+		std::vector<int> intervalOrder( intervals, baseOrder );
+		for ( std::size_t j = 0; j < intervals && j < choice.intervalOrders.size(); ++j )
+			intervalOrder[ j ] = std::min( contentMomentRuleCap, std::max( baseOrder, choice.intervalOrders[ j ] ) );
+		int const raisedOrder = *std::max_element( intervalOrder.begin(), intervalOrder.end() );
 		contentStateValue.momentOrder = baseOrder;
-		contentStateValue.momentLabelOrder = labelOrder;
+		contentStateValue.momentRaisedOrder = raisedOrder;
 		// The cut parts' rule on a level set of Psi_h's degree on a triangle
 		// of the element (k, or 2k on a quadrilateral's half): an order-m
 		// interface (zero in a given rule: the chord), R5 off unless a
@@ -745,21 +993,27 @@ namespace meq
 			                             ? choice.interfaceTolerance : std::numeric_limits<double>::infinity();
 			return CutRule<double>( levelDegree, options );
 		};
-		CutRule<double> const triangleCut = cutRuleFor( degree, baseOrder );
-		std::unique_ptr<CutRule<double> const> squareCut;
-		if ( mesh.HasGeometry( mfem::Geometry::SQUARE ) )
-			squareCut = std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree, baseOrder ) );
-		// The same at labelOrder, for the parts next to a label: the lattice
-		// and its Bernstein map are the degree's, so the inverse below serves
-		// both.
-		bool const labelRule = labelOrder != baseOrder;
-		std::unique_ptr<CutRule<double> const> triangleLabelCut, squareLabelCut;
-		if ( labelRule )
+		// One cut rule an order the intervals use: the lattice and its
+		// Bernstein map are the degree's, so the base order's inverse below
+		// serves them all.
+		bool const squares = mesh.HasGeometry( mfem::Geometry::SQUARE );
+		std::vector<std::unique_ptr<CutRule<double> const>> triangleCuts( contentMomentRuleCap + 1 ),
+			squareCuts( contentMomentRuleCap + 1 );
+		std::vector<int> ordersUsed( intervalOrder );
+		ordersUsed.push_back( baseOrder );
+		std::sort( ordersUsed.begin(), ordersUsed.end() );
+		ordersUsed.erase( std::unique( ordersUsed.begin(), ordersUsed.end() ), ordersUsed.end() );
+		for ( int order : ordersUsed )
 		{
-			triangleLabelCut = std::make_unique<CutRule<double> const>( cutRuleFor( degree, labelOrder ) );
-			if ( squareCut )
-				squareLabelCut = std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree, labelOrder ) );
+			triangleCuts[ static_cast<std::size_t>( order ) ] =
+				std::make_unique<CutRule<double> const>( cutRuleFor( degree, order ) );
+			if ( squares )
+				squareCuts[ static_cast<std::size_t>( order ) ] =
+					std::make_unique<CutRule<double> const>( cutRuleFor( 2*degree, order ) );
 		}
+		CutRule<double> const &triangleCut = *triangleCuts[ static_cast<std::size_t>( baseOrder ) ];
+		CutRule<double> const *const squareCut = squares ? squareCuts[ static_cast<std::size_t>( baseOrder ) ].get()
+		                                                 : nullptr;
 		// B^-1, lattice values to Bernstein coefficients, as a matrix: the
 		// motion's chain to the lattice values is its transpose.
 		auto inverseOf = [ & ]( CutRule<double> const &cut )
@@ -787,8 +1041,8 @@ namespace meq
 		};
 		std::vector<std::vector<LabelPart>> labelParts( motion ? static_cast<std::size_t>( elementTotal ) : 0 );
 		std::vector<std::vector<PlasmaPoint>> perElement( static_cast<std::size_t>( elementTotal ) );
-		// Each element's points laid at the label order.
-		std::vector<long> labelPointCount( static_cast<std::size_t>( elementTotal ), 0 );
+		// Each element's points laid above the base order.
+		std::vector<long> raisedPointCount( static_cast<std::size_t>( elementTotal ), 0 );
 		std::exception_ptr failure;
 		++momentPointBuildCount;
 		// PSI_C HELD FOR THE SESSION (conductorPointCacheStats()): cleared
@@ -839,8 +1093,7 @@ namespace meq
 				if ( !triangle && el.GetGeomType() != mfem::Geometry::SQUARE )
 					throw std::logic_error( "meq::GradShafranovSolver: the content moments' rule is built on "
 					                        "triangles and quadrilaterals" );
-				CutRule<double> const &cut = triangle ? triangleCut : *squareCut;
-				CutRule<double> const &labelCut = !labelRule ? cut : triangle ? *triangleLabelCut : *squareLabelCut;
+				std::vector<std::unique_ptr<CutRule<double> const>> const &cuts = triangle ? triangleCuts : squareCuts;
 				std::vector<double> const &inverse = triangle ? triangleInverse : squareInverse;
 				thread_local mfem::IsoparametricTransformation scratch;
 				mesh.GetElementTransformation( e, &scratch );
@@ -858,13 +1111,16 @@ namespace meq
 				mfem::Vector const field = cutRuleField( e, elfun );
 				int const levelDegree = triangle ? degree : 2*degree;
 				int const sampleDegree = levelDegree + 1;
-				mfem::IntegrationRule const &base = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
-					std::min( contentMomentRuleCap, baseOrder + tr.OrderW() ) );
-				mfem::IntegrationRule const &labelBase = mfem::IntRules.Get( mfem::Geometry::TRIANGLE,
-					std::min( contentMomentRuleCap, labelOrder + tr.OrderW() ) );
-				// Whether the part being laid reaches into a label's knot
-				// interval, and so takes labelOrder (set for each part below).
-				bool nearLabel = false;
+				// The whole parts' rule at each order used.
+				thread_local std::vector<mfem::IntegrationRule const *> wholeRules;
+				wholeRules.assign( contentMomentRuleCap + 1, nullptr );
+				for ( int order : ordersUsed )
+					wholeRules[ static_cast<std::size_t>( order ) ] = &mfem::IntRules.Get(
+						mfem::Geometry::TRIANGLE, std::min( contentMomentRuleCap, order + tr.OrderW() ) );
+				// The part being laid: its interval and its order (set for
+				// each part below), and whether it is being cut.
+				int partInterval = 0, partOrder = baseOrder;
+				bool partCut = false;
 				// psi_c here: the filaments' own (conductorPsi()), held for the
 				// session by the point's reference coordinates in its element
 				// (conductorPointCache: last visit's, sorted; this visit's in
@@ -917,15 +1173,16 @@ namespace meq
 				auto add = [ & ]( double x, double y, double weight, ContentSystem::Piece piece )
 				{
 					double const psi = psiAt( x, y );
-					if ( nearLabel )
-						++labelPointCount[ static_cast<std::size_t>( e ) ];
-					points.push_back( { e, point( 0 ), point( 1 ), psi, weight*tr.Weight(), x, y, piece } );
+					if ( partOrder > baseOrder )
+						++raisedPointCount[ static_cast<std::size_t>( e ) ];
+					points.push_back( { e, point( 0 ), point( 1 ), psi, weight*tr.Weight(), x, y, piece, partInterval,
+					                    partCut } );
 				};
 				thread_local std::vector<mfem::IntegrationPoint> rule;
 				auto addWhole = [ & ]( RulePart const &part, ContentSystem::Piece piece )
 				{
 					rule.clear();
-					mappedRule( nearLabel ? labelBase : base, part.a, part.b, part.c, rule );
+					mappedRule( *wholeRules[ static_cast<std::size_t>( partOrder ) ], part.a, part.b, part.c, rule );
 					for ( mfem::IntegrationPoint const &ip : rule )
 						add( ip.x, ip.y, ip.weight, piece );
 				};
@@ -1234,11 +1491,11 @@ namespace meq
 				auto addCut = [ & ]( RulePart const &part, double knot, Sides only = Sides::Both,
 				                     ContentSystem::Piece piece = {} )
 				{
-					CutRule<double> const &partCut = nearLabel ? labelCut : cut;
+					CutRule<double> const &cutRule = *cuts[ static_cast<std::size_t>( partOrder ) ];
 					double const ux = part.b[ 0 ] - part.a[ 0 ], uy = part.b[ 1 ] - part.a[ 1 ];
 					double const vx = part.c[ 0 ] - part.a[ 0 ], vy = part.c[ 1 ] - part.a[ 1 ];
 					double const area = std::abs( ux*vy - uy*vx );
-					std::size_t const count = static_cast<std::size_t>( partCut.coefficientCount() );
+					std::size_t const count = static_cast<std::size_t>( cutRule.coefficientCount() );
 					std::size_t const dofCount = static_cast<std::size_t>( dof );
 					thread_local std::vector<double> values, coefficients, lattice;
 					values.resize( count );
@@ -1252,7 +1509,7 @@ namespace meq
 					for ( std::size_t q = 0; q < count; ++q )
 					{
 						double x, y;
-						partCut.latticePoint( static_cast<int>( q ), x, y );
+						cutRule.latticePoint( static_cast<int>( q ), x, y );
 						mfem::IntegrationPoint ip;
 						ip.Set2( part.a[ 0 ] + x*ux + y*vx, part.a[ 1 ] + x*uy + y*vy );
 						el.CalcShape( ip, shape );
@@ -1282,16 +1539,18 @@ namespace meq
 								                                   + gy*pointMotion( part, x, y, p, 1 );
 						}
 					}
-					partCut.bernsteinFromLattice( values.data(), coefficients.data() );
+					cutRule.bernsteinFromLattice( values.data(), coefficients.data() );
 					thread_local CutQuadrature<double> cutPoints;
-					partCut.build( coefficients.data(), cutPoints, motion != nullptr );
+					cutRule.build( coefficients.data(), cutPoints, motion != nullptr );
 					std::size_t const firstAdded = addedConductor.size();
+					partCut = true;
 					if ( only != Sides::Outside )
 						for ( auto const &p : cutPoints.inside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
 					if ( only != Sides::Inside )
 						for ( auto const &p : cutPoints.outside )
 							add( part.a[ 0 ] + p.x*ux + p.y*vx, part.a[ 1 ] + p.x*uy + p.y*vy, p.weight*area, piece );
+					partCut = false;
 					if ( motion && cutPoints.motionCount > 0 )
 						addMotion( part, knot, cutPoints, lattice, inverse, only, piece, firstAdded,
 						           moving ? &geometricLattice : nullptr );
@@ -1327,7 +1586,8 @@ namespace meq
 						}
 					if ( high < keepLow || low > keepHigh )
 						continue;
-					nearLabel = labelRule && high > innerLabelEdge;
+					partInterval = intervalOf( high );
+					partOrder = intervalOrder[ static_cast<std::size_t>( partInterval ) ];
 					auto const first = std::upper_bound( knots.begin(), knots.end(), low );
 					auto const last = std::lower_bound( knots.begin(), knots.end(), high );
 					long const crossing = std::max( 0L, static_cast<long>( last - first ) );
@@ -1672,11 +1932,10 @@ namespace meq
 				}
 		}
 		{
-			long laidNearLabels = 0;
-			for ( long count : labelPointCount )
-				laidNearLabels += count;
-			( motion ? contentStateValue.motionBuildLabelPoints : contentStateValue.pointBuildLabelPoints )
-				+= laidNearLabels;
+			long raised = 0;
+			for ( long count : raisedPointCount )
+				raised += count;
+			( motion ? contentStateValue.motionBuildRaisedPoints : contentStateValue.pointBuildRaisedPoints ) += raised;
 		}
 		// Laid out element by element, each element's run copied in parallel
 		// at its offset.
@@ -1745,7 +2004,7 @@ namespace meq
 			key->inPlasma[ static_cast<std::size_t>( e ) ] = elementInPlasma( e ) ? 1 : 0;
 		auto sameRule = []( MomentRule const &a, MomentRule const &b )
 		{
-			return a.order == b.order && a.labelOrder == b.labelOrder && a.knotsPerPart == b.knotsPerPart
+			return a.order == b.order && a.intervalOrders == b.intervalOrders && a.knotsPerPart == b.knotsPerPart
 			       && a.cut == b.cut && a.cutDepth == b.cutDepth && a.jumps == b.jumps
 			       && a.interfaceOrder == b.interfaceOrder && a.interfaceTolerance == b.interfaceTolerance
 			       && a.bisect == b.bisect && a.strips == b.strips;

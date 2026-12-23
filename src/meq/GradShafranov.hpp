@@ -4066,6 +4066,56 @@ namespace meq
 			/// held step.
 			void adoptContentChord( std::shared_ptr<void const> step, int uses );
 
+			/**
+			 * THE MOMENTS' ORDER, CHOSEN PER KNOT INTERVAL FROM THE ERROR IT
+			 * DELIVERS (selectMomentOrders()). The order the run asks
+			 * ([discretisation] ContentMomentOrder, else [accuracy] Target's,
+			 * contentMomentOrderFor()) is the top, and contentMomentFloor the
+			 * floor. A solve with no selection held runs at the top
+			 * everywhere. At an answer (Run::selectContentMomentOrders(): a
+			 * session's, which meq.manta asks after its first Solve) each of
+			 * the band's knot intervals is measured -- its parts' moments at
+			 * the floor and at the top against the top + 2, carried through the
+			 * content rows' Jacobian to the profiles delivered, N_s and omega,
+			 * value and gradient at each knot, relative to each block's largest
+			 * -- and raised from the floor to the top, the greatest gain first,
+			 * until that error, summed interval by interval in absolute value,
+			 * is within contentMomentShare of the target. Every later solve of
+			 * the session on the mesh reads the selection
+			 * (MomentRule::intervalOrders); a solve on another mesh, after an
+			 * adapt, runs at the top until another is made.
+			 */
+			struct MomentOrderSelection
+			{
+				int floor = 0, top = 0, reference = 0;
+				/// Per band interval, 0 the inner label's: the floor or the top.
+				std::vector<int> orders;
+				/// What it was chosen on: the band's knots and the mesh.
+				std::vector<double> bandKnots;
+				std::uint64_t meshDigest = 0;
+				/// contentMomentShare x the target, and the estimate with
+				/// nothing raised and with the selection.
+				double budget = 0.0, estimateAtFloor = 0.0, estimateSelected = 0.0;
+				/// Each interval's estimate on its own: at the floor, at the
+				/// top, and at the floor on its whole and its cut parts alone.
+				std::vector<double> atFloor, atTop, wholeAtFloor, cutAtFloor;
+				double seconds = 0.0;
+			};
+			/// The selection this solver reads, or null where none is made.
+			std::shared_ptr<MomentOrderSelection const> momentOrderSelection() const
+			{
+				return momentOrderSelectionValue;
+			}
+			/// @a selection (a snapshot's, momentOrderSelection()'s), held
+			/// where it was made on this mesh (meshDigest()) and read while
+			/// the band's knots are its own; null, or one made on another
+			/// mesh, lets go.
+			void adoptMomentOrderSelection( std::shared_ptr<void const> selection );
+			/// Measures the intervals at @a state and makes the selection
+			/// (MomentOrderSelection); a no-op where the floor is not below the
+			/// top or there is no content source.
+			void selectMomentOrders( mfem::Vector const &state );
+
 			/// The unknowns where the last residual evaluation left them, the
 			/// electrons' moments there (their content, an output), and each
 			/// block's rows relative to its max |b| (a tie row to its tieScale()).
@@ -4128,14 +4178,14 @@ namespace meq
 				/// The points those builds laid, summed over the builds.
 				long pointBuildPoints = 0;
 				long motionBuildPoints = 0;
-				/// Of those, the points laid at the label order (parts in the
-				/// band's knot interval at the inner label, MomentRule::labelOrder).
-				long pointBuildLabelPoints = 0;
-				long motionBuildLabelPoints = 0;
-				/// The last build's base order and its order next to the
-				/// labels (equal where nothing is raised there).
+				/// Of those, the points laid above the base order (parts in a
+				/// knot interval MomentRule::intervalOrders raises).
+				long pointBuildRaisedPoints = 0;
+				long motionBuildRaisedPoints = 0;
+				/// The last build's base order and the highest order it laid
+				/// on any interval (equal where nothing is raised).
 				int momentOrder = 0;
-				int momentLabelOrder = 0;
+				int momentRaisedOrder = 0;
 			};
 			ContentState const &contentState() const { return contentStateValue; }
 
@@ -10602,6 +10652,11 @@ namespace meq
 				double eta = 0.0;
 				/// The polynomial in Psi it reads (ContentSystem::Piece).
 				ContentSystem::Piece piece;
+				/// The band's knot interval its part is counted in
+				/// (MomentRule::intervalOrders), and whether the part was cut
+				/// on a knot's level set: what selectMomentOrders() sums by.
+				int interval = 0;
+				bool cutPart = false;
 			};
 
 			/// One moment's integrand at a point, per unit of the point's
@@ -10651,10 +10706,16 @@ namespace meq
 			struct MomentRule
 			{
 				int order = 0;
-				/// The base order, at least, on a part reaching into the band's
-				/// knot interval at the inner label (contentMomentLabelOrder);
-				/// 0: the base order there too.
-				int labelOrder = 0;
+				/**
+				 * THE ORDER ON EACH OF THE BAND'S KNOT INTERVALS, at least:
+				 * entry j for [ knot j, knot j + 1 ] in psi_N, 0 the inner
+				 * label's. A part takes the entry of the interval holding its
+				 * least psi_N (its greatest Psi), so the intervals partition
+				 * the parts; the base order where the entry is lower, or the
+				 * vector shorter. Empty: the base order everywhere. Set by
+				 * selectMomentOrders(), never by hand.
+				 */
+				std::vector<int> intervalOrders;
 				int knotsPerPart = 1;
 				bool cut = true;
 				int cutDepth = 0;
@@ -10919,6 +10980,12 @@ namespace meq
 				std::vector<PlasmaPoint> points;
 			};
 			mutable std::shared_ptr<HeldMomentPoints const> heldMomentPoints;
+			std::shared_ptr<MomentOrderSelection const> momentOrderSelectionValue;
+			/// The floor and the top of the moments' order (MomentOrderSelection),
+			/// and whether the selection this solver holds is for the band's
+			/// knots now (its mesh is checked where it is adopted).
+			std::pair<int, int> momentOrderRange() const;
+			bool momentOrderSelectionHolds() const;
 			/// The shipped rule's points at @a state, without the motion: the
 			/// held set where its key is @a state's, laid and held otherwise.
 			std::vector<PlasmaPoint> const &shippedMomentPoints( mfem::Vector const &state ) const;

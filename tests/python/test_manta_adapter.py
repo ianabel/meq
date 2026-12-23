@@ -282,9 +282,9 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     print(f"  {laid} points over {legs['content_motion_builds']} builds with the motion, "
           f"{legs['content_point_build_points']} over {legs['content_point_builds']} without")
     assert laid > 0 and legs["content_point_build_points"] > 0
-    # meq.manta's order, 6, is the label order too: nothing is raised.
-    assert legs["content_moment_order"] == legs["content_moment_label_order"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT
-    assert legs["content_motion_build_label_points"] == legs["content_point_build_label_points"] == 0
+    # meq.manta's order, 6, everywhere on a session's first solve: nothing is raised.
+    assert legs["content_moment_order"] == legs["content_moment_raised_order"] == adapter.CONTENT_MOMENT_ORDER_DEFAULT
+    assert legs["content_motion_build_raised_points"] == legs["content_point_build_raised_points"] == 0
     # The elimination contracts B on its support, the potential dofs the
     # moments' points reach: 4.8% of the state on this fixture, against the
     # full rows' size^2 + size x targets state lengths a step.
@@ -420,27 +420,58 @@ def test_the_adapter_is_a_fresh_session(coupled):
     assert numpy.array_equal(answer.snapshot.state, theirs.state)
 
 
-def test_a_low_moment_order_is_raised_next_to_the_labels(coupled):
-    """ContentMomentOrder below MEQ's label order (contentMomentLabelOrder,
-    6): the parts in the band's knot interval at the inner label take 6, the
-    rest the order given, and the timings say so. The label's knot is
-    where a low order costs omega (on GF1 at order 3, 5.7e-4 of itself on
-    the line next to the electrode, 4e-7 at the median line)."""
+def test_the_moment_order_is_chosen_where_its_error_lands(coupled):
+    """After its first Solve a session chooses each knot interval's content
+    moment order from what its quadrature moves the delivered profiles by
+    (MEQ's MomentOrderSelection, Session.select_content_moment_orders()): an
+    interval stays at the floor, 3, while the sum over the intervals is
+    within a tenth of the target, the greatest gains raised to the order
+    asked (6) until it is. The next solve reads the selection, and its answer
+    is the order asked everywhere's to within the estimate."""
     coupling, states, points, weights, answer, here = coupled
-    low = adapter.coupling_from(dict(WHOLE, MEQEquilibrium=dict(CONFIG, ContentMomentOrder=3)), faces(),
-                                mesh_ready=True)
-    got = low.solve(states, points, weights)
+    # At [accuracy] Target 3e-4, whose budget, 3e-5, raises some of this
+    # fixture's intervals and not all: at 1e-3 its estimate at the floor,
+    # 8.6e-5, is within the budget, and at 5e-7 no choice meets it.
+    loose = SMALL.parent / "loose.toml"
+    loose.write_text(SMALL.read_text() + "\n[accuracy]\nTarget = 3e-4\n")
+    table = dict(WHOLE, MEQEquilibrium=dict(CONFIG, Config=str(loose)))
+    low = adapter.coupling_from(table, faces(), mesh_ready=True)
+    low.solve(states, points, weights)
+    assert [r["call"] for r in low.timings][-1] == "select"
+    selection = low.session.timings().get("content_moment_selection")
+    assert selection is not None, "the first Solve made no selection"
+    floor, top, orders = selection["floor"], selection["top"], selection["orders"]
+    raised = [j for j, order in enumerate(orders) if order == top]
+    print(f"  floor {floor}, top {top}: intervals {raised} raised of {len(orders)}; estimate "
+          f"{selection['estimate_at_floor']:.1e} at the floor, {selection['estimate_selected']:.1e} selected, "
+          f"budget {selection['budget']:.1e}, {selection['seconds']:.2f} s")
+    print("  at the floor: " + " ".join(f"{x:.1e}" for x in selection["at_floor"]))
+    assert (floor, top) == (3, adapter.CONTENT_MOMENT_ORDER_DEFAULT)
+    assert set(orders) <= {floor, top}
+    assert selection["estimate_selected"] <= selection["budget"]
+    assert 0 < len(raised) < len(orders), "nothing to choose on this fixture: the test reads no selection"
+    # The greatest gains first: none left at the floor gains more than one raised.
+    gain = [a - b for a, b in zip(selection["at_floor"], selection["at_top"])]
+    if raised:
+        assert all(gain[j] <= min(gain[r] for r in raised) for j in range(len(orders)) if j not in raised)
+    # The next solve reads it, against a fresh session's first Solve there,
+    # which holds none and runs the order asked everywhere.
+    moved = scaled(states, 1.05)
+    on = low.solve(moved, points, weights)
     legs = low.session.timings()
-    assert legs["content_moment_order"] == 3 and legs["content_moment_label_order"] == 6
-    laid, near = legs["content_motion_build_points"], legs["content_motion_build_label_points"]
-    print(f"  order 3, 6 next to the inner label: {near} of {laid} points laid with the motion "
-          f"({near / laid:.1%})")
-    assert 0 < near < laid
+    assert legs["content_moment_selection"]["orders"] == orders
+    assert legs["content_moment_order"] == floor and legs["content_moment_raised_order"] == max(orders)
+    print(f"  {legs['content_motion_build_raised_points']} of {legs['content_motion_build_points']} points "
+          f"above the floor")
+    fresh_one = adapter.coupling_from(table, faces(), mesh_ready=True)
+    off = fresh_one.solve(moved, points, weights)
     names = list(low.slot_names())
-    omega = names.index("omega")
-    a, b = got.slots[omega], answer.slots[omega]
-    worst = numpy.max(numpy.abs(a - b)) / numpy.max(numpy.abs(b))
-    print(f"  omega against order 6 everywhere: worst {worst:.1e} of its scale")
+    for name in ("omega", "domega_dx", "n_hat_" + low.ions[0], "dn_hat_dx_" + low.ions[0]):
+        k = names.index(name)
+        a, b = numpy.asarray(on.slots[k]), numpy.asarray(off.slots[k])
+        worst = numpy.max(numpy.abs(a - b)) / numpy.max(numpy.abs(b))
+        print(f"  {name} on the selection against the order asked everywhere: {worst:.1e} of its scale")
+        assert worst <= 3.0 * selection["estimate_selected"] + 1e-8
 
 
 def test_meq_s_configuration_inline_is_its_toml_s(coupled):

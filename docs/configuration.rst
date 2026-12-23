@@ -492,7 +492,13 @@ are read at.
        Newton step converges more slowly. A discretisation choice: it
        moves the delivered contents by the rule's own error. Measure the
        difference against a higher order on your case before relying on a
-       low one.
+       low one. In a session (``meq.Session``), this order is the highest
+       one: ``select_content_moment_orders()``, which ``meq.manta`` calls
+       after its first solve, measures each of the basis's knot intervals
+       at the held answer and keeps an interval at order 3 wherever what
+       its quadrature moves the delivered profiles and their gradients by
+       stays within a tenth of ``[accuracy] Target``. The later solves on
+       that mesh read the choice, which ``Session.timings()`` reports.
 
 ``[discretisation.cut]``
 ~~~~~~~~~~~~~~~~~~~~~~~~

@@ -487,10 +487,20 @@ namespace meq
 				/// The points the builds without and with the motion laid,
 				/// summed over the builds.
 				long contentPointBuildPoints = 0, contentMotionBuildPoints = 0;
-				/// Of those, the points laid at the label order, and the
-				/// last build's base order and order next to the inner label.
-				long contentPointBuildLabelPoints = 0, contentMotionBuildLabelPoints = 0;
-				int contentMomentOrder = 0, contentMomentLabelOrder = 0;
+				/// Of those, the points laid above the base order, and the
+				/// last build's base order and highest order on an interval.
+				long contentPointBuildRaisedPoints = 0, contentMotionBuildRaisedPoints = 0;
+				int contentMomentOrder = 0, contentMomentRaisedOrder = 0;
+				/// The moments' order chosen per knot interval
+				/// (GradShafranovSolver::MomentOrderSelection), where one is held.
+				struct MomentSelection
+				{
+					int floor = 0, top = 0, reference = 0;
+					std::vector<int> orders;
+					double budget = 0.0, estimateAtFloor = 0.0, estimateSelected = 0.0, seconds = 0.0;
+					std::vector<double> atFloor, atTop, wholeAtFloor, cutAtFloor;
+				};
+				std::optional<MomentSelection> contentMomentSelection;
 				/// The entries of the content rows B the elimination
 				/// multiplied, and what the full rows would have had
 				/// (ContentState::eliminationEntries).
@@ -517,6 +527,19 @@ namespace meq
 			 * turns it off.
 			 */
 			void setContentChord( double theta, int uses );
+
+			/**
+			 * THE CONTENT MOMENTS' ORDER CHOSEN PER KNOT INTERVAL at the held
+			 * answer (GradShafranovSolver::MomentOrderSelection), for this
+			 * session's solves from the next on, on this mesh: each interval at
+			 * contentMomentFloor or at the order the run asks, whichever keeps
+			 * what its quadrature delivers to the profiles within
+			 * contentMomentShare of [accuracy] Target. A solve on another mesh
+			 * runs at the order asked. False, and nothing chosen, where the
+			 * order asked is the floor or there is no content source.
+			 * @throws std::logic_error before a solved state.
+			 */
+			bool selectContentMomentOrders();
 
 			/**
 			 * THE SOLVED STATE AS A VALUE: meq::EquilibriumSnapshot, with its

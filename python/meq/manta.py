@@ -253,8 +253,11 @@ class MirrorCoupling:
     * ``ContinuationMinimumStep`` -- the first Solve's continuation's
       smallest step (continue_to()), 2^-6 by default;
     * ``ContentMomentOrder`` -- MEQ's [discretisation] key of that name for
-      the session, the content moments' base rule order: MEQ's TOML's, else
-      6 (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target;
+      the session, the content moments' rule order: MEQ's TOML's, else 6
+      (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target. After the first
+      Solve, and after an adapt, the session lowers it to 3 on each knot
+      interval where that keeps the delivered profiles within a tenth of
+      the target (Session.select_content_moment_orders());
     * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
       keys of those names for the session, the band's counts: MEQ's TOML's,
       else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
@@ -654,7 +657,22 @@ class MirrorCoupling:
         record["answer"] = time.perf_counter() - mark
         record["total"] = time.perf_counter() - started
         self._record(record)
+        self._select_moment_orders()
         return answer
+
+    def _select_moment_orders(self):
+        """The content moments' order per knot interval, chosen at the answer
+        just held where the session holds no selection on its mesh (after the
+        first Solve, and after an adapt): MEQ's
+        Session.select_content_moment_orders(), which every later solve
+        reads. Recorded as its own call."""
+        if self.session is None or self.session.timings().get("content_moment_selection") is not None:
+            return
+        started = time.perf_counter()
+        made = self.session.select_content_moment_orders()
+        record = {"call": "select", "kind": "moment orders" if made else "none",
+                  "total": time.perf_counter() - started}
+        self._report(record)
 
     # ---- the timing instruments ------------------------------------------
     def _record(self, record):
@@ -1100,8 +1118,15 @@ def timing_line(record):
                              f"{meq['content_point_serves']} held; "
                              f"{meq['content_motion_builds']} with, "
                              f"{meq['content_motion_build_points']} points; order "
-                             f"{meq['content_moment_order']}, {meq['content_moment_label_order']} next to the "
-                             f"inner label for {meq['content_motion_build_label_points']} of the latter):")
+                             f"{meq['content_moment_order']}, up to {meq['content_moment_raised_order']} "
+                             f"for {meq['content_motion_build_raised_points']} of the latter):")
+                selection = meq.get("content_moment_selection")
+                if selection is not None:
+                    raised = [j for j, order in enumerate(selection["orders"]) if order > selection["floor"]]
+                    words.append(f"| moment orders {selection['floor']} to {selection['top']}, intervals "
+                                 f"{raised} raised of {len(selection['orders'])}: estimate "
+                                 f"{selection['estimate_at_floor']:.2e} -> {selection['estimate_selected']:.2e} "
+                                 f"against {selection['budget']:.1e} ({selection['seconds']:.2f} s)")
                 continue
             wall, cpu = clock
             words.append(f"{name} {wall:.2f} [{cpu / wall if wall > 0.0 else 0.0:.1f}]")
