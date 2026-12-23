@@ -16,8 +16,10 @@ Anything read along a field line from q̃ inherits that.
 - **The throat.** σ_max, the root of ∂_σ|B| = 0, has a derivative
   −δ(∂_σ|B|)/∂²_σ|B| that needs ∂²_σ|B|. A C⁰ q̃ gives ∂_σ|B| a jump and
   ∂²_σ|B| a delta wherever the maximum sits on a face.
-- **The meshed end faces.** q̃ averages the two sides there, which costs the
-  throat B its rate (2.45 against 3.94 read from the support side).
+- **The meshed end faces.** q̃ averages the two sides there. The rate that
+  costs the throat B was read on the fitted ends (2.45 against 3.94 from the
+  support side); on the plane ends (M-691) `B_throats` passes
+  `MirrorGeometry`, so what is left is the shape beside the throat.
 
 A q that is C¹ or smoother, read on the support's side, removes all three for
 the reads that need it:

@@ -92,9 +92,9 @@ stall or crawl where a node crosses a face between its iterates.
 
 ================================================================================
 Adaptivity at a mirror's labels, against the label extension and its minimum width
-Raised 2026-12-10 by the user, on feature/smooth-label-extension; waits on
-adaptivity inside a session (ADAPTIVE-SESSION-PLAN.md, plan/adaptive-session;
-RESUME-ADAPTIVE-SESSION).
+Raised 2026-12-10 by the user. Nothing blocks it: the extension and the
+adaptive loop inside a session (Run::adapt(), ADAPTIVE-SESSION-PLAN.md) are
+both on main.
 ================================================================================
 
   WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
@@ -114,7 +114,7 @@ RESUME-ADAPTIVE-SESSION).
   (SMOOTH-LABEL-EXTENSION-PLAN.md section 2), at the price of more plasma
   past the labels and a shift inside.
 
-  WHAT IS OPEN. Once MEQ adapts inside a session, measure error against
+  WHAT IS OPEN, not measured. With MEQ adapting inside a session, error against
   cost at the labels at the production targets (1e-4 to 1e-3) in the four
   arms: without the extension and with it, each with and without the
   minimum width, the label lines' B and the delivered contents against
@@ -144,53 +144,80 @@ Raised 2026-12-10 on feature/smooth-label-extension.
   leaves 1 - 1/3 of the room, against gf1-jump's 23% shrinkage.
 
 ================================================================================
-Route A's rows on the inverse band, solved inside the Newton (FUTURE WORK)
-Raised 2026-12-09 by the user; after knots² and the cold-start crawl.
+Route A's rows read W_t and V_t from the inverse band (DECIDED, not built)
+Raised 2026-12-09 by the user; the fix decided 2026-12-16 (M-695, on branch
+fix/delivered-convergence-floors, which holds the measurement and probes only).
 ================================================================================
 
-  THE IDEA. Compute the content rows on the field-aligned band X(psi, sigma)
-  (INVERSE-EQUILIBRIUM-PLAN.md). Each row is then a tensor-product integral,
-  cell by cell between the knots, which are lines of constant psi there:
-      V'<e^{A_t}> = 2 pi Int e^{A_t(X)} R |D| d sigma.
-  No cut cells, a unit per psi cell (weak scaling over the knots), no
-  1/|grad psi_h|, and the same points as the lines MaNTA is served.
+  WHY. The delivered V'<n_s> and L do not converge under the knots at a fixed
+  field, because the rows and the delivery read two weights. The rows' W_t
+  and V_t are fits to volume moments of the HDG field; a line's delivered
+  V'<n_s> and L are the band's line integrals, which is also what MaNTA's
+  slots read. Their gap is the HDG field's discretisation error: about 4e-4
+  away from the labels at PlasmaSize 0.05 and k = 3 on 32 cells (3.2e-3 at
+  k = 2, 6.5e-5 at k = 4, 2.1e-4 at PlasmaSize 0.035), and at the inner
+  label -8.3e-3 of N_D on 32 cells, W's on the first two knot intervals.
+  Neither the fit's space, the moments' order nor the lines' quadrature moves
+  either.
 
-  WHY IT WAS NOT PURSUED IN THE knots² COMPARISON (2026-12-09):
-  - It puts the band inside every residual: either a band solve per Newton
-    iterate (an inner solve, which MANTA-EQUILIBRIUM-PLAN §8.5.2 retired and
-    "one Newton loop" forbids), or the band's unknowns in the bordered
-    Newton.
-  - The band is a dense LU: 8580 unknowns on GF1 at PlasmaSize 0.05 is about
-    2.2 s a factorisation and about 9 s a solve at OMP 8 (M-614). On the 8 mm
-    graded mesh it was 217 s of 310 s and 2.13 GiB (PERFORMANCE_TODO,
-    adaptive session). A global Chebyshev band grows as (N_psi N_sigma)^3,
-    so it does not weak-scale. The warm-step budget is about 4.8 s.
-  - The band's stopping test under-reads the delivered error by 4 to 5
-    orders (M-663), so rows read on today's band inherit 1e-5 at 5e-7 and
-    2.7e-3 at 1e-4.
+  THE FIX (the user, 2026-12-16, over a PlasmaSize derived from [accuracy]
+  Target): the rows read W_t and V_t at their Gauss points in Psi as the line
+  integrals of e^{A_t} dl/B, and of e^{A_t} R^2 dl/B, that the delivery takes:
+      V'<e^{A_t}> = 2 pi Int e^{A_t(X)} R |D| d sigma
+  on the band X(psi, sigma) (INVERSE-EQUILIBRIUM-PLAN.md). Rows and delivery
+  then read one geometry, and the field's error enters only through the
+  labels and the band's edges. No cut cells and no 1/|grad psi_h|. Read off
+  the band at each run's state, the rows give N_D at x >= 0.1 of 3.0e-3,
+  2.9e-4, 6.9e-5 and 4.1e-5 on 8 to 32 cells on a smooth request, and 2.1e-3
+  at the inner label on 32, the tie's own projection.
+
+  IT REPLACES THE VOLUME MOMENTS (MANTA-EQUILIBRIUM-PLAN.md 8.5.3), so the
+  rows' A, B and C need the band's derivatives in place of the moments' state
+  covectors, and the moments' point cache, their elimination on its support
+  and their order per interval (CONTENT-MOMENT-ORDER-PLAN.md), all on main
+  since 2026-12-23, serve only what still reads a volume moment.
+  TO CONFIRM WITH THE USER before building, those having landed after the
+  decision; and to measure first, the cost below.
+
+  THE COST. It puts the band inside every residual: either a band solve per
+  Newton iterate (an inner solve, which MANTA-EQUILIBRIUM-PLAN 8.5.2 retired
+  and "one Newton loop" forbids), or the band's unknowns in the bordered
+  Newton. A cold band is a dense LU: 8580 unknowns on GF1 at PlasmaSize 0.05
+  is about 2.2 s a factorisation and about 9 s a solve at OMP 8 (M-614), and
+  a global Chebyshev band grows as (N_psi N_sigma)^3. A WARM band at fixed
+  counts runs Newton-Krylov on the last solve's LU and factors nothing: 3.1
+  to 3.6 s at 65 x 65, 0.25 s at 33, 0.13 s at 25 (M-667, M-668), against a
+  warm-step budget of about 4.8 s. Not measured: the band's cost per Newton
+  iterate rather than per solve.
 
   WHAT TO WORK OUT (the user: "use our existing solver structure to
   precondition that better, or predictor-corrector or something"):
-  - Precondition the band, or the coupled HDG + band system, with what the
-    solver already has: the HDG trace factorisation, the bordered Schur
-    complement, and the band's kept LU (solveJacobian()) reused across
-    Newton steps as a chord or Shamanskii preconditioner for an iterative
-    band solve, rather than a fresh dense LU per iterate.
+  - Precondition the coupled HDG + band system with what the solver already
+    has: the HDG trace factorisation, the bordered Schur complement, and the
+    band's kept LU.
   - Predictor-corrector: predict the band from the HDG step through its
-    tangent (IE-4, inverseBandTangent on the kept factors), and correct it
-    once per outer step inside the one Newton, with no inner loop. Find the
+    tangent (inverseBandTangent on the kept factors), and correct it once per
+    outer step inside the one Newton, with no inner loop. Find the
     convergence rate this costs the outer Newton.
-  - Structure: elements in psi, the plan's fallback, with element
-    boundaries at MaNTA's faces, gives a block-banded band, linear in cells
-    and parallel over them, and makes the band's cells the rows' cells.
-  - Prerequisite: the band's stopping test fixed against delivered
-    quantities (M-663, MB-3a).
+  - Structure: elements in psi with boundaries at MaNTA's faces give a
+    block-banded band, linear in cells and parallel over them, and make the
+    band's cells the rows' cells. A prototype of elements in psi is on
+    feat/band-psi-elements (M-694 there), where the user's next step is
+    sigma's algebraic rate, before more on psi.
+  - The band's stop reads delivered quantities ([accuracy]
+    BandDeliveredShare, M-663); at 1e-4 it ends on its cap ("A mirror's band
+    from label to label").
 
-  ACCEPTANCE (when picked up): rows on the band against the volume form's
-  reference at 1e-4 and 1e-3; warm Newton steps per Solve unchanged (3 on
-  the proxy, tools/manta-proxy); seconds per step against the 4.8 s budget;
-  work per unit as the knots double; same bits at 1/4/8 threads; under
-  8 GB.
+  A request that does not refine with the cells adds a projection floor of
+  its own: MaNTA's 8-cell state jumps by 1e-4 to 2.6e-4 of scale at its
+  faces, which no C^1 Hermite space holds (1.3e-4 to 1.6e-4 away from the
+  label on 32 cells; 1.6e-5 on a smooth request). A convergence case under
+  the knots asks for a request made at each cell count.
+
+  ACCEPTANCE: the delivered contents converge with the knots at a fixed
+  field; warm Newton steps per Solve unchanged (3 on the proxy,
+  tools/manta-proxy); seconds per step against the 4.8 s budget; work per
+  unit as the knots double; same bits at 1/4/8 threads; under 8 GB.
 
 ================================================================================
 Route A's content basis at MaNTA's order
@@ -302,7 +329,10 @@ Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
   D_psi X itself, so by the session contract its floor carries the band's
   D_psi amplification, 2.27e4 at 65 by 65 (SessionContract.hpp). The
   face-crossing set-aside's precondition, at most a tenth of the lines,
-  fails too: 14 of 65 lines cross a face over +-64.
+  fails too: 14 of 65 lines cross a face over +-64. THE TABLE AND THAT COUNT
+  ARE THE FITTED ENDS'. On the plane ends (M-691) dR_mid/dpsi reads 1.2e-8
+  against 2e-9, and 35 of 65 lines cross a face over s in [32, 64], 17 over
+  [0.5, 1] (tests/known-red.txt); the floors are not re-read there.
   OPEN: a bound derived from the contract per kind. That needs each kind's
   served value scale, which the case does not print. Or a direction large
   enough that the steps' round-off falls below 2e-9 before the outer lines'
@@ -350,9 +380,7 @@ section, non-blocking in CI.
     * RotatingMirrorMidplane, theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau
       (the difference ladder resolves 34 of 35 quantities), and
       RotatingMirrorBorder, theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule
-      (no two neighbouring rungs free of a kink). Both tests are in
-      ci-excluded.txt, since other cases of theirs read geq's answers, so a
-      fix for these two cases is checked locally.
+      (no two neighbouring rungs free of a kink).
 
   Each of these six is green here on baseline gmsh's meshes and red, with
   CI's digits, on v3's; why each answer moves is not measured.
@@ -399,8 +427,14 @@ section, non-blocking in CI.
       mesh to the other, and the bound sits between the two, nearly five
       decades below MEQ's 5e-7 accuracy target. What sets the gap on a
       given mesh is not measured.
-  WHAT IS OPEN: why the six full-tier tests move on v3's mesh; and the
-  fixes, each a change to its test's fixture, precondition or bound, which
+  THREE MORE, on the EC2 node, whose Ubuntu gmsh is the x86-64-v3 build: red
+  there and green with baseline gmsh and OCCT on LD_LIBRARY_PATH
+  (2026-12-23), and not in known-red.txt: RotatingMirrorRoute,
+  RotatingMirrorAnisotropicMidplane, and PythonDriverParity's
+  test_an_anisotropic_mirror_from_a_dict_is_the_file. The node keeps that
+  gmsh (the user, 2026-12-23).
+  WHAT IS OPEN: why the six full-tier tests and these three move on v3's
+  mesh; and the fixes, each a change to its test's fixture, precondition or bound, which
   wait on a decision. No bound has changed.
 
 ================================================================================
@@ -422,9 +456,11 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
       band), and the psi ladder's 17 against 33 nodes reads 9.3e-7 m
       against its 3e-7 floor (9, 13, 17: 3.1e-4, 9.5e-6, 9.3e-7 m);
     * MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK: lines at
-      psi_N 0.05 to 0.95, B_throats converges at 2.45 under h at k = 2
-      against 2.7 (3 less the case's 0.3 of slack); every other column
-      holds (3.05 to 9.2).
+      psi_N 0.05 to 0.95. On the plane ends (M-691) B_throats passes and
+      R_max at k = 2 is red: 8.3e-8 from the finest at level 1 and 6.5e-8 at
+      level 2, so its rate reads 0.34, and k = 3 at level 1 (1.7e-7) is no
+      closer. Level 1 is a near-cancellation, 43 times under the fitted
+      ends', and two levels cannot tell it from an order: it needs a third.
   MB-3a's SEPARATION, ON GF1 WITH F JUMPING AT ITS LABELS (MEASUREMENTS.md
   M-636): the label lines' slow B is the solved field's own. psi_h at the
   labels converges as inside (k = 3: 14 to 25 a halving); B read straight
@@ -437,7 +473,7 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   The adaptive loop refines the labels' cut elements, inside a MaNTA
   session (the user's decision; MIRROR-BAND-PLAN.md MB-2,
   ADAPTIVE-SESSION-PLAN.md): F's jump puts an O(h) gradient error there
-  that no k removes. WHAT IS OPEN: the shipped mirror's IE-1 and B_throats
+  that no k removes. WHAT IS OPEN: the shipped mirror's IE-1 and R_max
   reds above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
   THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
@@ -447,28 +483,13 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   converged at 33 (33 to 65 moves the contents 1.05e-5); ψ is not: 33 to
   65 moves them 5.9e-4 and 65 to 129 3.3e-4, about n^-0.85. A coupling
   at 1e-3 or looser runs 25 x 25 (meq.manta, the user's decision); below
-  that the counts stay derived. WHAT IS OPEN: why ψ converges
-  algebraically (not measured: the contents' change is smooth in x and
-  zero at both ends), and the counts or discretisation in ψ that meet
-  1e-4 (the ψ-elements route, block-banded and linear in cells, is the
-  candidate the band-solve study estimates).
-
-================================================================================
-Route A's outer label at k = 3
-Raised 2026-12-08, on feature/mirror-band-whole-plasma (MB-0); open.
-================================================================================
-
-  RunSession's theDeliveredContentsConvergeToTheContentsAskedFor is red on
-  it. The shipped mirror's outer label line misses the content asked for
-  by 1.2776e-4 at k = 3, PlasmaSize 0.1, and by 3.2888e-4 at 0.05: it grows as
-  h halves, where at k = 2 it falls, 8.17e-4 to 3.95e-4. Its fit error is
-  below that already at 9 knots (1.16e-4, 1.28e-4 and 1.33e-4 at 9, 17
-  and 33 knots, k = 3, PlasmaSize 0.1), while the inner label falls with
-  the knots (1.26e-2, 1.26e-3, 3.2e-5) and the lines inside with h and k
-  (k = 3: 6.8e-4 to 8.4e-5). The cause is not measured. F jumps at the
-  outer label (1.06e-3 of its peak), which holds psi_h there to order 1.5
-  (MIRROR-BAND-PLAN.md MB-1, MB-2); whether that is it is the first thing
-  to separate.
+  that the counts stay derived. On gf1-jump's edge lines what is left
+  follows the density tables' taper knees (M-692). ELEMENTS IN ψ are
+  prototyped on feat/band-psi-elements, selectable, Chebyshev the default
+  (M-694 there): they resolve the kinked data, and at 1e-4 neither basis
+  closes the delivered stop, since σ, which both share, converges
+  algebraically in dL/dψ and dz/dψ. NEXT (the user, 2026-12-16): why σ
+  converges algebraically there, and that fixed, before more on ψ.
 
 ================================================================================
 MaNTA's first GF1 solve on the whole band
@@ -477,15 +498,16 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 
   WHAT IS ESTABLISHED. meq.manta's continuation from the configuration's
   tables to MaNTA's state (tests/data/manta-gf1-initial.dat) reaches
-  lambda = 1 with the Hermite fit (M-635): the whole way refused at a
-  crawl, the half way refused, then 1/4, 3/4 and 1 in 9, 6 and 5 Newton
-  steps. The fit's ends were what stalled every stage past lambda =
-  0.671875; it was not a fold. The fixture is MaNTA's state on the old
-  band, x in [ 0, 1 ] meaning psi_N in [ 0.08, 0.92 ], read on the whole
-  band as another state.
-  WHAT IS OPEN: MaNTA's initial state on the whole band (MaNTA's
-  configuration change, MIRROR-BAND-PLAN.md, relayed), which replaces the
-  fixture. test_manta_s_first_gf1_solve_continues_from_the_tables passes.
+  lambda = 1 on 8 to 32 cells with the inner label's end slopes tied
+  (M-693): on 8 to 24 cells the whole way is refused, then 1/2 and 1 in 9 to
+  11 and 6 Newton steps; 32 cells take 1/4, 3/4 and 1. The fixture is MaNTA's
+  state on the old band, x in [ 0, 1 ] meaning psi_N in [ 0.08, 0.92 ], read
+  on the whole band as another state.
+  WHAT IS OPEN: the fixture swapped for MaNTA's initial state on the whole
+  band. MaNTA's side of it is done: the generator and its README are in
+  mirror-physics' notes/2026-12-16-handoff/ (meq_gf1_write_initial.py,
+  MEQ-RUNS-manta-gf1-initial-whole-band-README.md); the state itself is not
+  there and is to be regenerated. test_manta_s_first_gf1_solve_continues_from_the_tables passes.
 
 ================================================================================
 The labels from psi* through the driver: what the passes leave unmeasured
@@ -665,17 +687,22 @@ M-634, "A coarser cut-rule fixture").
   criterion, should read the edge term's share on a cut element (its
   surface integral of [F]/|grad psi| over the element's mass), and with
   what derivative. Until then a cut-rule solve can stall on a fold that
-  elementFold() does not report.
+  elementFold() does not report. A prototype reading the element's reaction
+  is on fix/tau-edge-term (WIP, marked not to merge, with reds of its own),
+  and the upstream request is filed
+  (../mfem-hdg-dev/doc/HDG-ELEMENT-SHARE-STABILIZATION-FROM-MEQ.md).
 
 ================================================================================
 The mirror's open lines: the continuous reconstruction's kinks (MC-2), and the
-cut rule and the extraction are most of a box resolve's cost
+cut rule's share of a box resolve's cost
 Raised 2026-11-21, on manta/session (MEASUREMENTS.md M-SESSION-6, M-SESSION-8,
 M-SESSION-10).
 ================================================================================
 
-  WHAT IS ESTABLISHED. With each line's samples frozen per session and B
-  read from q~ (D9 for the lines), the lines meet the smoothness contract
+  WHAT IS ESTABLISHED, on the traced extraction with its samples frozen per
+  session; a session now reads its lines off the inverse band, so these
+  departures are to be re-read there. With B read from q~ (D9 for the lines),
+  the lines meet the smoothness contract
   (4.3e-13) on three of the mirror's four tables. On the Omega scan R_j,
   dR_mid/dx, R_throat and B_j depart by up to 4.8e-12 exactly where a
   sample's root crosses an element face, where psi~ and q~ have a gradient
@@ -686,15 +713,14 @@ M-SESSION-10).
   difference's error, apart from a jump, which does not.
   THE COST. A warm 0.1% resolve on the mirror takes 7x to 9x the fixed rule's
   time at k = 2 and 9x to 19x at k = 3 on the cut rule, at the same two Newton
-  steps; the snapshot's extraction and post-processing, 12.8 s at k = 3 with
-  13 lines, is more than the resolve's solve. Where either's time goes is not
-  measured.
+  steps. Where the time goes is not measured, and the figures predate the
+  kept rules and the band.
 
 ================================================================================
 GF1 in the fixed-radius gauge: Newton floors at 1e-6, set by R_ref; and the
 coupled runs' resolution ladder
-Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-11, not yet
-written; instruments in tests/convergence/GF1Mirror.cpp, disabled, run by
+Raised 2026-11-22, on manta/session (MEASUREMENTS.md M-SESSION-11;
+instruments in tests/convergence/GF1Mirror.cpp, disabled, run by
 name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
 (DM3), so the fixed radius's floor is no longer on the coupling's path.
 ================================================================================
@@ -727,10 +753,11 @@ name). DECIDED by the user, 2026-11-23: mirrors run in the midplane gauge
   Jacobian is F's own derivative: open for the fixed radius as an explicit
   option, with its caveat in docs/rotation.rst.
   THE LADDER (midplane gauge, following tau, cut rule, cold; 12 Gauss lines,
-  33 nodes) solved k = 2 L0 to L2 and k = 3 L0 to L2 in 24.7 to 110.8 s; the
-  slot table against k = 4 L2 is not in, because the extraction's fit takes
-  103 s, 883 s and 1664 s at k = 3 L0, L1, L2 (TODO on main, the extraction's
-  cost). The adaptive rung stops in FieldTransfer (TODO on main).
+  33 nodes) solved k = 2 L0 to L2 and k = 3 L0 to L2 in 24.7 to 110.8 s. The
+  slot table against k = 4 L2 is not in: the traced extraction's cost stopped
+  it, and the band now serves those lines. The adaptive rung stopped in
+  FieldTransfer, whose end-wedge rule is since fixed (930224ac, M-640), and
+  is not re-run.
 
 ================================================================================
 BorderDiagnostics' fixture: single's floor in psi_h is 1e-6, and a converged
@@ -748,7 +775,9 @@ Raised 2026-12-07, writing aWrongJacobianEndsInALinearTail (f4d7d85).
   unchecked: psi_ax's label restarts from setSource's guess rather than
   from the state given.
 
-Raised 2026-12-06, the merge gate on main ab7bd32.
+================================================================================
+Single precision: the cases red at the merge gate on main ab7bd32
+Raised 2026-12-06.
 ================================================================================
 
   AnisotropicConvergence, NEW in single on ab7bd32 and from 140f149 (M-623,
@@ -890,8 +919,10 @@ Raised 2026-11-29, on manta/adapter (MANTA-EQUILIBRIUM-PLAN.md 4.3).
   need not be the latest (plan section 1, and its output-time Solves under
   PR #105). meq.manta's response() then holds that Equilibrium's snapshot
   again (Session.hold(): no Newton step, the state to the bit), so the
-  response is exact. But each switch rebuilds the sources and re-solves the
-  band, about the band's cost: 9 to 14 s on MaNTA's fine GF1 (M-608).
+  response is exact. A hold keeps the snapshot's own band, solving none, and
+  each switch still rebuilds the sources and refactors at the first tangent
+  asked for. What that costs is not measured: M-608's 9 to 14 s on MaNTA's
+  fine GF1 re-solved the band.
   Section 4.3's snapshot-keyed linearisation solver -- the snapshot's
   factorisation kept in a solver no Newton touches -- would serve it
   without that cost, and is not built. Batched back-solves (ArrayMult over
@@ -907,23 +938,24 @@ under the following tau
   probe in RotatingMirror's `midplane/theGaugeKnotsAreInTheBorderedTangent*`
   reads ||A|| = 8.8e3 in single against 1.25 in double. Without the following
   tau both builds read about 0.7. The applied operator therefore differs
-  between the builds by far more than rounding. The cause is not attributed,
-  and the tangent check's bound in that arm is loose by the same factor.
+  between the builds by far more than rounding. LIKELY CLOSED: M-582 made the
+  applied operator the assembled one, and M-SESSION-13, written only on
+  fix/single-following-tau and fix/single-warm-gap, attributes the gap. One
+  single run of the case decides it, when single resumes; M-582 cites that
+  anchor, which main does not have. The tangent check's bound in that arm is
+  loose by the same factor.
 
 ================================================================================
-SessionSmoothness's rectangle and shaped-machine arms are red
+SessionJumps' rectangle and shaped machine depart from smooth: not investigated
+Raised on manta/session; built and not registered as a test.
 ================================================================================
 
-  On manta/session, SessionSmoothness's theRectangleIsSmoothInItsTables and
-  theShapedMachineIsSmoothInItsTables read, in double, G's departure from a
+  SessionJumps' sweepBox and sweepTcv read, in double, G's departure from a
   smooth function of 1.11e-8 and 5.9e-9 (the rectangle, Omega and n_D) and
-  2.6e-11 and 3.2e-11 (the shaped machine) against a bound of 4.3e-13; the
-  shaped machine reads 5.97e-3 in single against 2.3e-4. The numbers are the
-  same to the last digit before main's merge (fd8481c) and after it and the
-  band's swap, so neither moved them. manta/shape-derivative rewrites the
-  test and replaces these arms with a face-crossing case; they live on in
-  SessionJumps (sweepBox, sweepTcv), built and not registered. Not
-  investigated.
+  2.6e-11 and 3.2e-11 (the shaped machine) against a contract of 4.3e-13; the
+  shaped machine reads 5.97e-3 in single against 2.3e-4. SessionSmoothness
+  itself holds a face-crossing case and the mirror's arm. The first thing to
+  separate is a face-crossing kink from a jump.
 
 ================================================================================
 The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
@@ -990,38 +1022,6 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     whose label error under eta is M-497's. The candidate fix there is a
     goal-oriented, dual-weighted residual estimator for the label
     functionals, psi_inner and psi_bnd at their points. Not built.
-  - A MIRROR'S FIELD-LINE EXTRACTION COSTS n m^2 IN ITS FIT (found 2026-11-23,
-    unfixed; HELD by the user's status review). GF1, k = 3, midplane gauge,
-    12 lines at 33 nodes (GF1Mirror's resolution ladder, the snapshot
-    timed apart from the solve, under concurrent load):
-      mesh            elements   extraction   samples n per line   modes m
-      PlasmaSize 0.1  1163       103 s        3.8k to 4.6k         128
-      level 1         4652       883 s        7.6k to 9.1k         256
-      level 2         18.6k      1664 s       15.2k to 18.2k       256
-    L0 to L1 is 8.6x (n and m doubled: n m^2 says 8x), L1 to L2 1.9x (n
-    doubled). Every stack sample of the 57,467-element extraction (MaNTA's
-    loop mesh, PlasmaSize 0.01, k = 3), taken under gdb, is in
-    fitOpenSurface()'s Eigen::JacobiSVD, called from MirrorExtraction's
-    traceLine() and its doubling mode ladder; that extraction ran over three
-    hours unfinished. n doubles with each refinement because the fit samples
-    the trace no sparser than its median spacing (M-492) and the trace steps
-    a fraction of an element; m doubles while the fit's midpoint distance
-    halves, which past 128 it still does. main's file extraction runs the
-    same fit, so MaNTA's loop pays it on that mesh (not timed on main's
-    binary). The tracer's FindPoints fallback is not the cost: about 128
-    scans at 1163 elements and under 128 more at 57,467.
-    THE OPTIONS, a design decision:
-    1. Answer-neutral, not linear: fitOnBasis() (open fits use the solution
-       only) on ColPivHouseholderQR in place of JacobiSVD with thin U and V,
-       and the ladder's rungs off one unpivoted QR's leading blocks. Still
-       n m^2; the gain is unmeasured.
-    2. Linear in n, a change of the fit: each rung fitted on the trace's
-       Hermite interpolant at c m points (c about 4), the ladder still judged
-       at every sample's midpoint (O( n m ) by Clenshaw). O( n m + m^3 );
-       M-492's rates and the mirror pins to be re-measured.
-    3. m bounded: the ladder stopped at a derived tolerance (the trace's own
-       accuracy, or a fraction of the 5e-7 target scaled by the line), with
-       2 making the extraction linear in the mesh.
   - HELD (the user, 2026-11-20): THE j = 0 BOX CRAWLS ON THE CUT RULE WHERE ONE ELEMENT'S OWN psi_h SITS
     NEXT TO A CHANGE OF ITS CUT'S TOPOLOGY (M-499, M-550, M-551): two arcs
     in one element (n = 16, element 423), an arc with both ends on one edge
@@ -1056,23 +1056,8 @@ Raised 2026-11-18, the user's priority: mirrors first on the CE stages.
     mirror reads 0.061 and 0.081 at PlasmaSize 0.1 and 0.05 (M-691); geq's
     shape cases are not measured on the plane ends.
   - THEN geq's GF1 untapered and the shape cases with non-zero edge values
-    against geq at its tip (freegs4e on fix/hagenow-on-boundary), through
+    against geq at its tip (freegs4e on feature/rotation_equilibrium), through
     each code's front end, at the floor M-342's tapered race reaches.
-
-================================================================================
-A mirror session's snapshot still traces its field lines
-Raised 2026-11-22, the user; the band replaces it (INVERSE-EQUILIBRIUM-PLAN.md).
-================================================================================
-
-  The run's family is the band's, read off a field-aligned inverse
-  equilibrium (IE-2, M-581): on the shipped rotating mirror 4.9 s where the
-  traced extraction takes 98 s, at the extraction's own accuracy. A
-  session's snapshot (manta/session, MC-1) still calls
-  meq::extractMirrorGeometry(), 12.8 s on the rotating mirror at k = 3 against
-  a resolve's 8.5 s. ONE CALL ONCE manta/session MERGES main: the snapshot
-  calls Run::Impl::bandFamily() with its frozen labels and the band's three
-  frozen counts, MirrorDecisions gaining them (INVERSE-EQUILIBRIUM-PLAN.md,
-  section 3, the session's swap). Acceptance: RunSession, SessionSmoothness.
 
 ================================================================================
 The band's Newton crawls on GF1's 9 x 2 x 9 rung in single
@@ -1103,7 +1088,7 @@ Raised 2026-11-25, measured on inverse-band (19fd2f0, psi~ read in double).
   a floor of its own.
 
 ================================================================================
-IE-3's tangents owe their single-precision runs (postponed)
+IE-4's tangents owe their single-precision runs (postponed)
 Raised 2026-11-25, on ie3: single-precision work is parked, the first
 coupled run is in double, and the build slots are two.
 ================================================================================
@@ -1146,11 +1131,17 @@ coupled run is in double, and the build slots are two.
   meanwhile, forward.
 
 ================================================================================
-NEXT, NOT STARTED: the throat's B from the support side, q~ two-valued on the
+WAITS ON THE USER: the throat's B from the support side, q~ two-valued on the
 box's meshed end faces
 Raised 2026-11-26 by the user, on manta/shape-derivative.
 ================================================================================
 
+  WHAT IS TO DECIDE: whether it is still wanted. It was to bring B_throats
+  back to its support-side rate, and on the plane ends (M-691) B_throats
+  passes MirrorGeometry without it. What is left to gain is the shape beside
+  the throat: one smooth maximum a line. An unbuilt draft, older than the
+  plane ends, is on draft/throat-two-valued; THROAT-PLAN.md's TH-0 is this
+  entry.
   THE DECISION (the user, 2026-11-26). Read the throats from the support
   side and accept what that costs in continuity: small changes at the throat
   do not matter. The discrete B along each line must keep the throat a smooth
@@ -1168,9 +1159,8 @@ Raised 2026-11-26 by the user, on manta/shape-derivative.
   so a GridSampler node on an end face is moved into its support-side
   neighbour before sampling (Run's sampleField() and the family tangent's
   gradient sampler).
-  THE CHECKS. MirrorGeometry's driver case: B_throats back to its
-  support-side rate (3.94 before the switch to q~; 2.45 against 2.7 today, a
-  known red), the bound unchanged. New, on the shipped mirror at each
+  THE CHECKS. MirrorGeometry's driver case: B_throats no worse. New, on the
+  shipped mirror at each
   refinement level, for each line whose throat is its peak (status bit
   MirrorMaximumOffThroat clear): (a) |dB/ds| at the throat node relative to
   B_max/L falls under refinement; (b) B along the line has exactly one local
@@ -1233,8 +1223,22 @@ MEASUREMENTS.md M-594). NEXT, NOT STARTED: the crawl's diagnosis.
 SECOND: the diverted machine at j = 0 does not converge under refinement
 Raised 2026-11-13 (MEASUREMENTS.md M-443, M-449 to M-452). Before CE-4,
 whose limited-against-diverted max sits on this case (EDGE-NEWTON-PLAN.md
-section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
+section 7). One item waits on the user: the cold start's branch control.
 ================================================================================
+
+  WORK NOT ON MAIN, each branch cut from 6044b2a1 (2026-12-10) and holding
+  7903ce45, the patch from the located Hessian:
+    feature/xpoint-hq-patch         that commit alone
+    test/jzero-refinement-at-0.03   the refinement study at pedestal 0.03
+    feature/ce5-driver-no-sweeps    CE-5: the freeze and both sweep keys
+                                    deleted, the current continuation; red
+    test/limited-jzero-refinement   CE-7, MEQ's own refinement
+    fix/limited-k3-psib-floor       CE-7 further; its tip is unreviewed WIP
+  The reds and orders below are main's. THEIR M-681 TO M-683 ARE NOT MAIN'S:
+  there the located Hessian, here the label term, so theirs are renumbered
+  before any merge, and MEASUREMENTS.md conflicts in each. The branches
+  disagree with one another in their TODO: 0.03 is the pedestal, and
+  feature/ce5-driver-no-sweeps has the later text on the cold start.
 
   THE MACHINE HAS THREE EQUILIBRIA ON THE CUT RULE AT j >= 1 (M-449): A
   (freegs4e's, psi_ax 8.266e-02 on the shipped mesh), B (8.487e-02) and
@@ -1252,9 +1256,12 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     5.51, 4.92, 4.38 at 0.02, and at 0.03 at 3.37, 0.10, 2.48 over three
     levels, its fourth (172583) not converging (M-454, M-458, M-460); B at
     0.05, far from any fold, at 3.04, 3.11, 3.00 as built. The case also
-    stops at its continuation's cold first stage (CE-5, below). DECISION:
-    which state the requested mode is asserted on, the fold not having
-    moved below 0.05.
+    stops at its continuation's cold first stage (CE-5, below). DECIDED (the
+    user, 2026-12-11): the study asserts A at pedestal 0.03, under the
+    patch's located Hessian, on the finest pair's order in psi_ax, psi_bnd
+    and the scale against j + 1.5, and may give up an order. Built on
+    test/jzero-refinement-at-0.03; main's still takes 0.05. 0.02's last pair,
+    which does not fall, is an open defect and not the assertion.
   - THE COLD REFINED SOLVE IS A BRANCH QUESTION (M-449).
     theDivertedMachineSolvesColdOnTheCutRuleOnceRefined asserts a cold solve
     reaches A on 10701 elements. From freegs4e's guess, psi_bnd from zero,
@@ -1263,8 +1270,15 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     0.15 m from A's null); with psi_bnd started at the guess's flux at the
     seed, 2642 and 43026 reach A and 10701 reaches B; seeded 0.02 m off,
     10701 reaches C. Which root a cold solve finds is CE-5's branch
-    question ("where the freeze goes"). DECISION: the branch control a cold
-    diverted solve on the cut rule uses, or what the test asserts instead.
+    question ("where the freeze goes"). WAITS ON THE USER. Continuation in the
+    plasma current was chosen on 2026-12-13 and is built as an opt-in
+    ([solver] CurrentContinuation*, feature/ce5-driver-no-sweeps). It is no
+    answer by itself: at fixed coil currents a small-current equilibrium sits
+    at a saddle of the vacuum field, which on the shipped machines is not
+    where the requested plasma is (M-706 there). That branch's cold path is
+    a stage under the X-point's relocation cap, whose length picks the
+    equilibrium (B at 0.08 m, A at 0.10 m; M-700, M-702 there). To decide:
+    the cold path, or what the test asserts instead.
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at
@@ -1348,7 +1362,7 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     the located X-point's H_q is a balanced saddle (0.289, -0.295); a full
     step changes the sign of its smaller eigenvalue, and the element's
     plasma goes from a sector to nothing (step 9) or to the whole element
-    (step 10). DECIDED 2026-11-18, NOT STARTED (mirrors first, above):
+    (step 10). DECIDED 2026-11-18, BUILT, NOT MERGED (7903ce45, above):
     Lambda's quadratic part on the patch is to come from the located
     X-point's H_q, which is q_h's, so every patch element cuts on one
     saddle. The source then reads the flux block near x_X, a coupling with
@@ -1357,7 +1371,9 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     against the quartic-saddle closed form at k = 2 and 3 (k+1 wanted),
     and the new columns against a central difference. Whether it also
     accounts for psi_bnd's order 0.10 at pedestal 0.03 (M-460) is to be
-    measured, not assumed.
+    measured, not assumed. By that branch's own record (its M-683) A at 0.03
+    then converges at every level to 172583 elements, and at 0.02 the last
+    pair does not fall.
     DECIDED 2026-11-17, THE COLD START: landed with no start rule; psi_bnd
     starts at zero (Run.cpp, tokamaks). Under the patch the shipped mesh's
     cold j >= 1 solve from psi_bnd = 0 ends at the relocation cap, as built
@@ -1377,8 +1393,8 @@ section 7). THE ITEMS BELOW WAIT ON THE USER'S DECISIONS.
     no root past 0.053. B and C continue (B to 0.125, C to 0.12), but B from
     0.05 to 0.052 crawls for 200 steps with the support chattering between
     709 and 820 elements, from 484 at the root, and C's 0.02 step from 0.06
-    lands on B. Nothing reaches 0.2. Open: a solve parked at a fold or
-    chattering on the support should fail by name (the fold half is M-441's
+    lands on B. Nothing reaches 0.2. Open, and written on no branch: a solve
+    parked at a fold or chattering on the support should fail by name (the fold half is M-441's
     item under *The bordered cut rule*).
 
 ================================================================================
@@ -1412,10 +1428,11 @@ Raised 2026-11-18.
     flux) are built and integrated on the host, a handful of elements per
     evaluation, counted (cutHostClassified()). Porting is K3 on the split's
     two pieces and the polar rule's Duffy map.
-  - THE POST-SOLVE CONSUMERS: the estimator's eta_1 (Estimator.cpp), the
-    element regions' fractions (elementMaterials()) and Run.cpp's
-    plasmaCurrentOf() build each cut element's rule on the host, once per
-    solve; TODO(CE-6) marks each.
+  - THE POST-SOLVE CONSUMERS: the element regions' fractions
+    (elementMaterials()) and Run.cpp's plasmaCurrentOf() build each cut
+    element's rule on the host, once per solve. The estimator's eta_1 takes
+    the device route where the source has a device form
+    (GradShafranovSolver::cutEstimatorTerms()).
   - THE DIVERTED LIBRARY FIXTURE IN SINGLE IS BRANCH-SENSITIVE (M-514).
     CutRouteParity's diverted case on the cut rule converges on the host in
     double to freegs4e's branch (17 steps under every thread perturbation)
@@ -1449,18 +1466,23 @@ Raised 2026-11-18.
     double CUDA build (ad31843) and on feature/adaptive-session's, so the
     kernel is deterministic and the gap is to the host's reference; the own
     derivative, the default, passes. Single's worst for this column was 27.5
-    (M-576). Not yet measured: which element and which term carry it, and
-    whether the host's transport form or K4's is the less accurate.
+    (M-576). By fix/double-device-reds (WIP, not merged) it is the edge part's
+    |grad psi_h|, read from the device basis' monomials where the host calls
+    CalcDShape(), amplified by the gradient's cancellation; the fix there is
+    a bound per element, not re-run after its last rebuild.
   - SINGLE PRECISION'S FLOOR IS ABOVE PRINTED DIGITS ON THE LIMITED MACHINE:
     host and card agree on Newton steps (23) and differ in psi_bnd's seventh
     digit, the host's own element terms through the hook as much as K4's
     (M-513), so the cut route is not the spread: it is the round-off of
     evaluating the residual (M-481), whose fix is SINGLE PRECISION AT
     DOUBLE'S STANDARD's route (a).
-  - A DOUBLE-PRECISION CUDA BUILD was not built for CE-6 (the trees were
-    builds/single's and builds/double's configurations); its debug and
-    cuda arms of CutRouteTests and CutRouteParity are the first thing to run
-    on one.
+  - FIVE REDS IN A DOUBLE CUDA BUILD, from fix/double-device-reds (WIP, not
+    merged, at main ba05e99): CutRouteTests' debug and cuda arms, above;
+    FollowingTauSeam's debug and cuda arms, the fixture's guess at psi_h = 0
+    to round-off where dF/dpsi jumps, a floored guess written and not run; and
+    CutRouteParity's cuda arm, the diverted case, where one line-search trial
+    reads 9.40e-3 on the host and 1.125e-2 on the card from states 6e-14
+    apart, a discontinuity of the residual, not located.
 
 ================================================================================
 SINGLE PRECISION AT DOUBLE'S STANDARD
@@ -1470,13 +1492,15 @@ needs better than 5e-7, so that a run can stay wholly in single (half the GPU
 memory, a run inside one GPU): a fix is compensated working-precision
 arithmetic at the amplifier, and promotion to double only where nothing else
 works.
-Branch single-parity. The census of every format-dependent site is the
-helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
+DEFERRED (the user, 2026-12-08): MEQ supports double on the CPU and double on
+a device; single returns around v1.1, under the 5e-7 parity rule. Every entry
+of this file that owes a single-precision run waits with it.
+The census of every format-dependent site is the helpers below plus the listed
+skips; MEASUREMENTS.md M-477 onwards.
 ================================================================================
 
-  * WHERE THE SINGLE-PRECISION WORK STANDS (paused by the user for the
-    rotating-mirror coupling). No test runs on it until it resumes; what
-    each piece still needs is listed with it.
+  * WHERE THE SINGLE-PRECISION WORK STANDS. No test runs on it until it
+    resumes; what each piece still needs is listed with it.
 
     THE RULES (the user). Single is judged on what a run delivers -- the
     total flux psi_h + psi_c and B on a lattice, the labels, the knots and
@@ -1524,7 +1548,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     theRectanglesStateAgainstDouble, disabled, the state block by block
     across the builds. Single is red on the rectangle, GF1 and the lines,
     as above. TO MERGE IT:
-    - merge manta/session (758ec14 or later) into it;
+    - merge main into it;
     - point accuracyTarget() at meq::defaultAccuracyTarget;
     - regenerate the references in double (the README's commands);
     - run RunSession's aChangedTableResolvesWarmToTheColdSolve,
@@ -1669,10 +1693,10 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   single resolves once route (a) is decided; FluxSurfaceConvergence's 20 eps
   sites are to be checked the same way.
 
-  ROUNDOFFFLOOR.HPP AT 5e-7 IS DEFERRED (the user, 2026-11-20) until MFEM's
-  B and C correctly rounded assembly lands (Request 1 in
-  ../mfem-hdg-dev/doc/HDG-COMPENSATED-RESIDUAL-FROM-MEQ.md; M-547). Restated
-  now, most convergence studies would turn red in single on that one cause:
+  ROUNDOFFFLOOR.HPP AT 5e-7 IS DEFERRED (the user, 2026-11-20). What it
+  waited for, MFEM's B and C correctly rounded (M-547), is in the library as
+  SetCompensatedAssembly(); it waits with single now. Restated without that
+  assembly, most convergence studies would turn red in single on that one cause:
   SolovievConvergence's single errors GROW with refinement, L2 psi / q at
   k = 3 1.4e-6 / 8.6e-6 at n = 8 to 1.3e-5 / 7.5e-5 at n = 32 (double 5.5e-10
   / 8.8e-10), and pass only through rateIsMeasurable() and roundOffFloor()'s
@@ -1684,16 +1708,15 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   kind).
 
   THE REDS (both suites at the branch head, M-477 in):
-  Double's reds are CLAUDE.md's list (XPointBorder, CutBorderJacobian,
-  PlasmaEdgeConvergence, AnisotropicMirror). Single adds, with what it
-  misses by:
+  Double's reds are tests/known-red.txt's. Single adds, as read then, with
+  what it misses by:
   - DriverAcceptance: aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1
     16 steps against 9; psi_ax 3.8e-3 from double's, bound 2.5e-4, M-478);
     theProfileScaleCrossesEachAdaptiveCycle (scale-gauge-adaptive-doubled
     exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
     exits 2).
   - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
-    5.9e-7 against 5e-7 (its cuda arm 1.3e-7 meets it); QDrivenCurvedBoundary 1.1e-5
+    by its cuda arm ("The q-driven loop in single"); QDrivenCurvedBoundary 1.1e-5
     against 2.4e-6; QDrivenConsistency's limited box exits 2 (M-414).
   - MirrorGeometry: the solved family's k = 2 and k = 3 rates (ten vacuum,
     three asymmetric), where B and dR/dV meet q_h's floor (M-477).
@@ -1878,7 +1901,7 @@ Raised 2026-08-24.
   Today `meq::SplineProfile` reads one format: a text table of
   `psi  f(psi)  f'(psi)` triples, via `fromFile()` / `fromStream()`
   (src/meq/Profiles.cpp). Configuration reaches it through `[source]` with
-  `SourceType = "mhd"` and the `PPrimeFile` / `GGPrimeFile` keys.
+  `Type = "mhd"` and the `PPrimeFile` / `GGPrimeFile` keys.
 
   Wanted: the same two profiles read from a NetCDF file, which may or may not
   have been produced by MaNTA (../MaNTA). So there are really two readers, or
@@ -2090,8 +2113,7 @@ Raised 2026-08-24.
   - `libnetcdf_c++4` is installed (/usr/lib/x86_64-linux-gnu/libnetcdf_c++4.so)
     along with the C library. MaNTA links it, so the CMake pattern is there.
   - MFEM's own MFEM_USE_NETCDF is NO in ../mfem-hdg-dev, which does not matter:
-    MEQ would link netcdf directly. The pre-modernisation Makefile did exactly
-    that (`-lnetcdf_c++4 -lnetcdf`).
+    MEQ links netcdf-cxx4 directly, for its `.nc`.
   - The old tree had a NetCDFIO.hpp, deleted in the restructure. It is not worth
     recovering -- it was a class declaration missing its terminating semicolon,
     so it had never been compiled. `git show v0-legacy:NetCDFIO.hpp` if curious.
@@ -2115,55 +2137,18 @@ Raised 2026-09-19, by reading the inversion against its design rather than by
 using the code.
 ================================================================================
 
-  WHAT IS OPEN is the schema half; see the bottom of this entry.
+  A q-driven run writes its safety_factor column. A PRESCRIBED-FIELD RUN HAS
+  NONE, and its file correctly says so by having no variable: a meq::Source
+  carries g g' and not g, so g = sqrt( g_edge^2 + 2 int g g' dPsi ) needs a
+  constant of integration that no key supplies beside it.
 
-  WHAT THE PROBLEM WAS.
-
-  MEQ COMPUTES THE SAFETY FACTOR AND NEVER WRITES IT DOWN. FluxSurface::
-  safetyFactor is computed, SurfaceAverages::safetyFactor() is RoPP (142), and
-  Output.cpp carries a `safety_factor` column -- gated on
-  FluxSurfaceFamily::safetyFactorAvailable, which is
-  static_cast<bool>( options.toroidalField ). src/meq/Run.cpp sets
-  options.toroidalField at NEITHER extraction site, so no run ever writes it.
-
-  THE REFUSAL IS RIGHT FOR A PRESCRIBED-FIELD RUN AND MISSING FOR A DRIVEN ONE.
-  A meq::Source carries g g' and not g, so g = sqrt( g_edge^2 + 2 int g g' dPsi )
-  needs a constant of integration that no [source] key supplies; a column of
-  zeroes would be indistinguishable from a machine with no toroidal field, and
-  the file saying nothing is the correct refusal. Output.cpp's comment says
-  exactly this and is right.
-
-  BUT [source] SafetyFactorFile SOLVES FOR THE COEFFICIENTS OF g^2 AND
-  src/meq/Run.cpp HOLDS THEM. `toroidalCoefficients` is declared in main() and is
-  in scope at the surfaces writer -- it is already printed to the .nc as
-  coefficients. So the one run type whose entire purpose is to reach a target q
-  is the one that cannot show the q it reached, and a user has to take the round
-  trip on faith or recompute V' g < R^-2 > / 4 pi^2 by hand.
-
-  TWO PIECES, DIFFERENT SIZES.
-
-  (a) DONE. THE DRIVEN PATH, small. Set options.toroidalField from
-      toroidalCoefficients. THE TRAP IS THE ARGUMENT: extractFluxSurfaces calls
-      it with the RAW psi -- FluxExtraction.cpp passes `level` -- while the
-      spline is against Psi, so the lambda has to normalise by
-      ( psi - psi_bnd )/( psi_ax - psi_bnd ) or it silently evaluates g^2
-      at the wrong argument and reports a plausible wrong q.
-      The acceptance writes itself and is a round trip with a KNOWN answer:
-      examples/q-driven.toml's recovered safety_factor column against the
-      target table the run was given.
-
-  (b) OPEN. A VACUUM FIELD ON A PRESCRIBED-FIELD RUN. The key exists:
-      [source] R0B0, g on the boundary, which the q-driven solve reads as its
-      edge pin. Beside GGPrimeFile it is refused today; read there it would
-      make q reportable on every machine case in the tree, through
-      g = sqrt( R0B0^2 + 2 int g g' dPsi ), which is the most asked-for
-      profile an equilibrium code produces. It is NOT free: a value that is
-      wrong gives a plausible q and nothing complains.
-
-  THIS WAS A GAP AND NOT A DEFECT. Nothing computed a wrong number; a correct
-  number was withheld, by a rule that is right in one case and was never
-  revisited for the other. That rule still holds for (b): a prescribed-field
-  run has no g and its file correctly says so by having no variable.
+  WHAT IS OPEN: A VACUUM FIELD ON A PRESCRIBED-FIELD RUN. The key exists:
+  [source] R0B0, g on the boundary, which the q-driven solve reads as its
+  edge pin. Beside GGPrimeFile it is refused; read there it would make q
+  reportable on every machine case in the tree, through
+  g = sqrt( R0B0^2 + 2 int g g' dPsi ), which is the most asked-for profile
+  an equilibrium code produces. It is NOT free: a value that is wrong gives
+  a plausible q and nothing complains.
 
 ================================================================================
 TCV's flux-surface error at k = 2 does not fall from level 1 to level 2
@@ -2172,8 +2157,8 @@ Cause unknown.
 ================================================================================
 
   WHAT IS ESTABLISHED. On fixed-d-tcv's MXH boundary with
-  rotating-normalised's RotatingSource (manta/shape-derivative's
-  SessionCases.hpp; main has no case on it), the family's V'_rho,
+  rotating-normalised's RotatingSource (tests/convergence/SessionCases.hpp),
+  the family's V'_rho,
   < |grad rho|^2 >, < R^-2 > and < |grad psi|^2/R^2 > on 24 surfaces, against
   the same quantities on level 2 at k = 3 (worst relative difference): 4.4e-6
   at level 1, k = 2 (3993 elements) and 4.3e-6 at level 2, k = 2 (16406) -- a
@@ -2186,12 +2171,9 @@ Cause unknown.
   WHAT IS NOT KNOWN. Which surface and quantity carries the 4e-6, and whether
   it is the band (the outer surfaces cross it on this curved boundary), the
   boundary's representation, the axis, or the reference itself (same mesh,
-  k = 3). The instrument is manta/shape-derivative's SessionJumps (its
-  ExtractionJumps until the merge of main's), whose TCV cases re-solve
-  through the session; main's ExtractionJumps scans a source parameter on
-  the box only. The <key>-G.txt files the prototype wrote are in
-  runs/manta-shape-derivative/proto/; a per-surface breakdown is the first
-  step.
+  k = 3). The instrument is SessionJumps, built and not registered, whose TCV
+  cases re-solve through the session; ExtractionJumps scans a source
+  parameter on the box only. A per-surface breakdown is the first step.
 
 ================================================================================
 The q-driven misfit at the innermost knot
@@ -2246,13 +2228,13 @@ Raised 2026-11-09 (MEASUREMENTS.md M-400, M-404, M-405, M-406, M-407, M-408, M-4
     inner problem is two-valued (M-414). The axis is located as a root of
     the discontinuous q_h, and near a face two elements' roots are two
     equilibria, psi_ax 0.19985 and 0.20044 at one spline; which one a solve
-    lands on is its warm start's. The fix in hand is to locate the axis on
-    the continuous q~, psi_ax = psi~ there, in solve(), its row, linearise()
-    (whose axis row also misses the conductors' root and gradients) and the
-    device routes. A refusing fallback and an outer trust radius were
+    lands on is its warm start's. Locating the axis on the continuous q~,
+    psi_ax = psi~ there, makes it single-valued and is built, and the
+    bordered Newton fails on it where the q_h root closes ("The axis on the
+    continuous pair"). A refusing fallback and an outer trust radius were
     measured against it first and are withdrawn until the axis is unique.
-  * SafetyFactorSolver's round trip, 5.9e-7 against 5e-7 (its cuda arm
-    meets it at 1.3e-7), and
+  * SafetyFactorSolver's round trip on its cuda arm, 1.18e-6 against 5e-7,
+    the host's green ("The q-driven loop in single"), and
   * QDrivenCurvedBoundary, which converges with no refusal but recovers g^2
     to 1.1e-5 against 2.4e-6.
   The tracer's round-off stop (M-477) took them from 1.0e-6 and 1.5e-5; the
@@ -2277,8 +2259,8 @@ Raised 2026-11-09 (MEASUREMENTS.md M-402).
   rows the bordered current solve's own row and corner and
   assembleSourceDerivative(), their contractions meq::doubleDotKernel(),
   accumulated in double. What stays on the host, and why:
-  reconstructFields() is MixedSystemForm::Reconstruct(), upstream's and host-only
-  (CLAUDE.md, the device path); the flux-surface tracer (out of this
+  reconstructFields()' tangent (Reconstruct() itself runs batched on the
+  card, M-322); the flux-surface tracer (out of this
   branch's scope), which is now most of the loop's time; the axis root's
   derivative, one point's 2 x 2; the retained linearisation's border rows
   and Schur complement, a few element supports and an ( N + 4 )^2 dense
@@ -2476,11 +2458,12 @@ Anisotropic pressure
 Raised 2026-08-25.
 ================================================================================
 
-  ANISOTROPY-PLAN.md, item 13 of ROADMAP.md and first in its order. AN-0 to AN-3
+  ANISOTROPY-PLAN.md, item 13 of ROADMAP.md. AN-0 to AN-3
   are done (M-328 to M-334), AN-4, geq's reference (M-335), and AN-5, MEQ
   against it (M-337). Of AN-6, Delta( B ) is done (AN-6a, M-338) and the
   firehose side measured (AN-6b, M-339); the race on a mirrorfp closure,
-  AN-6c to AN-6g, is posed on GF1 (M-341, M-342).
+  AN-6c to AN-6g, is posed on GF1 (M-341, M-342), and AN-6f's keys for a
+  prescribed Delta( Psi, z ) are read ([source.anisotropy]).
 
   DELTA( Psi ) CRAWLS TOWARDS THE FIREHOSE LIMIT (M-339). On the meshed
   mirror, level 0, k = 2, from the vacuum: 3 or 4 Newton steps to
@@ -2557,105 +2540,15 @@ Raised 2026-08-25.
 
 
 ================================================================================
-Couple to MaNTA as a FieldModel
-Raised 2026-08-25. See MANTA-COUPLING.md, which is the specification.
+Couple to MaNTA as a FieldModel: superseded by the EquilibriumModel
+Raised 2026-08-25.
 ================================================================================
 
-  A second, much tighter coupling than the NetCDF entry above: MEQ runs
-  in-process as a plugin MaNTA dlopens, its Grad-Shafranov rows join MaNTA's
-  DAE, and the equilibrium and the transport are solved together by one Newton
-  rather than by an outer Picard loop.
-
-  MANTA-COUPLING.md, written from the MaNTA side, is the contract and is far
-  more detailed than this entry should duplicate. What belongs here is what MEQ
-  must change, and the two things already established.
-
-  THE ARCHITECTURAL DEMAND, which is not a detail
-
-  MaNTA does not want a converged equilibrium. It wants the residual rows,
-  evaluated at states that are nowhere near an equilibrium, on every residual
-  evaluation, without complaint. MEQ's Newton is subsumed into MaNTA's.
-
-  So GradShafranovSolver needs a residual-evaluation path beside its solve()
-  path: given psi and a transport state, return R without solving anything.
-  Stage 4 has most of the pieces -- prepare() already assembles and reduces
-  without solving, and reducedOperator()/reducedRhs() already exist because the
-  Jacobian check needed them. What is missing is the framing: a standalone
-  solver needs to converge, a coupled one needs to be differentiable and
-  evaluable OFF the solution manifold.
-
-  The good news is that solveB, the operation MaNTA needs and will not accept a
-  dense matrix for, is exactly MEQ's existing hybridized solve. That is the
-  natural fit and the reason the trace space is the natural DOF vector.
-
-  The two genuinely hard items, per that note's own checklist, are
-  dGeometry_dpsi INCLUDING the moving-surface term -- a flux-surface average
-  differentiated with respect to a psi that moves the surface -- and making the
-  pointwise Geometry hook fast enough, since MaNTA calls it once per physics
-  node per residual evaluation and hands over the whole psi vector each time.
-
-  BOTH NOW HAVE MACHINERY BEHIND THEM, WHICH IS WHAT IN-A TO IN-P WERE FOR.
-  IN-2 builds the flux-surface averages as ONE primitive over a callable
-  integrand, so dGeometry_dpsi is differentiated once rather than per slot, and
-  IN-3's fit supplies the surface derivative, and IN-6's per-psi cache is built
-  as meq::GeometryCache (FluxFamily.hpp) -- a REQUIREMENT of the pointwise
-  call pattern rather than an optimisation -- and its invalidation contract is
-  MANTA-COUPLING.md section 8. The inversion is closed, IN-P included. What is
-  still owed on MEQ's side is the closed-form shape derivative, the largest
-  lever CLAUDE_INVERSION.md's IN-P names (see its section on the two levers). Do not design the coupling against the
-  illustrative geometry slot list: MANTA-COUPLING.md says itself that the list
-  "is negotiated with the transport physics case, not fixed by MaNTA", and its
-  tokamak set is known to be under revision.
-
-  AND THE CONSUMER'S JACOBIAN HAS THIS PROJECT'S OWN FAILURE MODE. MaNTA never
-  assembles its Jacobian, so a missing surface-motion term "does not produce a
-  wrong answer, only slow Newton convergence". That is CLAUDE_HDGGS.md's "A wrong
-  Jacobian is invisible to a convergence table" arriving from the consumer's
-  side, and the remedy is the one MEQ already uses on dFdPsi: finite-difference
-  dGeometry_dpsi against Geometry directly, as a unit test, and never take
-  convergence of the coupled solve as evidence.
-
-  THE BUILD FLAGS, checked 2026-08-25, and narrower than the note fears
-
-  MANTA-COUPLING.md warns that a plugin must be compiled with the flags
-  `pkg-config --cflags manta` reports -- MaNTA's MANTA_ABI_FLAGS, currently
-  `-DEIGEN_USE_BLAS -march=<concrete arch>`, znver2 on this machine -- because
-  Eigen aligns to the widest vector unit the compiler knows about and inlines
-  expression templates into both sides of the boundary. It flags reconciling
-  this with MEQ's CMake and with how MFEM was built as an afternoon's work.
-
-  It is smaller than that here, because NEITHER MFEM NOR MEQ USES EIGEN AT ALL
-  (grepped, both). Eigen appears only where MaNTA's types cross the interface,
-  which is the FieldModel subclass itself. So:
-
-    - the plugin shim needs MaNTA's ABI flags;
-    - meq_core and MFEM do not, and need not be rebuilt;
-    - the boundary to keep Eigen on one side of is the shim, which is a
-      handful of translation units rather than the whole library.
-
-  The other trap in that section is a real one and costs nothing to respect:
-  the plugin must NOT link -lmanta. MaNTA links its core objects directly, so a
-  plugin pulling in libmanta.so gets a second copy of the registry and
-  registers into a map the solver never reads, silently. Compile against the
-  installed headers alone.
-
-  BLOCKED ON THE MaNTA SIDE, so do not plan around them:
-
-    - DegreeAdaptation with a field model is refused.
-    - An objective reading geometry directly loses its dG/dpsi term in the
-      adjoint.
-
-  AND THREE QUESTIONS THAT NOTE LEAVES OPEN, two of which are ours to answer:
-
-    - Who owns the p(psi) mapping, the MaNTA physics case or the MEQ field
-      model? This decides which side owns which half of the A_2 chain rule.
-      Ours to negotiate.
-    - Should Geometry gain a batched form? Ours to ask for; the note suspects
-      the pointwise-only signature is an oversight rather than a decision, and
-      it is the hook that will hurt.
-    - Whether the error test needs to exclude the field block is
-      MaNTA-side.
-
+  MaNTA's tier 2 puts MEQ's trace unknowns in MaNTA's DAE, with field blocks
+  dense in nField, which a 2-D solve does not fit. The coupling is tiers 0
+  and 1, meq.manta's EquilibriumModel (MANTA-EQUILIBRIUM-PLAN.md).
+  MANTA-COUPLING.md keeps the account of tier 2, and this is picked up again
+  only for a field with dynamics or a reduced psi.
 
 ================================================================================
 More nonlinear test cases
@@ -2732,7 +2625,8 @@ Raised 2026-08-25. A survey, not yet a decision.
          strong-form residual. That pair of diagnostics is worth stealing
          regardless of whether the solver is.
 
-  All dois above are checked against Crossref. The arXiv ids are not.
+  All dois above are checked against Crossref, and the arXiv ids in
+  refs/Refs.md against the arXiv API.
 
   SUGGESTED ORDER, as it now stands. (1) and the exponential half of (2) are
   done. What is left is (3), the Atanasiu X-point benchmark, which is the most
@@ -2781,24 +2675,17 @@ accuracy and not for patience.
 
   WHAT IS STILL OPEN, in order of value.
 
-  1. DONE, AND NEITHER OF THE TWO ROUTES THIS ITEM NAMED WAS TAKEN. It read
-     "get ComputeH()'s element-local dense LU off threaded MKL", called it the
-     largest item by a wide margin, and offered
-     mkl_set_num_threads_local() around the trace solve or
-     LocalFactorMode::Batched for the local factorisations.
+  1. DONE. ComputeH()'s ELEMENT-LOCAL DENSE WORK OFF THREADED MKL. Under
+     AssemblyMode::Threaded the element loop is an active OpenMP region, in
+     which MKL suppresses its own threading, so MKL_NUM_THREADS costs the
+     local work nothing: a whole nonlinear solve at k = 3, n = 16, OMP = 8 is
+     1285x apart between the two assembly modes at MKL = 8. PARDISO's own
+     calls run on the run's OpenMP threads whatever MKL_NUM_THREADS says
+     ([solver] TraceSolverThreads, M-620), so the recipe is Threaded and
+     PARDISO with MKL_NUM_THREADS = 1.
 
-     AssemblyMode::Threaded settles it with no new code: MKL SUPPRESSES ITS OWN
-     THREADING INSIDE AN ACTIVE OpenMP REGION, so once the element loop is
-     itself such a region the local dense work is NESTED and MKL_NUM_THREADS
-     costs it nothing, while the trace solve -- on the master thread, outside
-     any parallel region -- still takes all of them. Measured on a whole
-     nonlinear solve at k = 3, n = 16, OMP=8: 1285x between the two assembly
-     modes at MKL=8. So the recipe is Threaded + PARDISO with OMP and MKL at the
-     SAME value above one, and PARDISO's threaded advantage is back in reach.
-
-     TWO CORRECTIONS TO THIS ITEM'S OWN DIAGNOSIS, both worth keeping. It is NOT
-     the dense LU: dgetrf does not move at these block sizes at any thread count
-     (0.0137 s against 0.0138 s at k = 3). What degrades is the
+     WHAT DEGRADES UNDER SERIAL ASSEMBLY is NOT the dense LU: dgetrf does not move at these block sizes at any thread count
+     (0.0137 s against 0.0138 s at k = 3). It is the
      back-substitution and the Schur-complement dgemm. And
      LocalFactorMode::Batched IS NOT THE ANSWER and should not be taken -- it
      batches InvertA()/InvertD(), which run once from Finalize(), while the
@@ -2897,13 +2784,6 @@ accuracy and not for patience.
 
   4. PARDISO'S REPRODUCIBILITY -- the entry above.
 
-  5. MEASURE LSsolveType ACROSS THE SUITE rather than on one case. LOWER VALUE
-     THAN IT WAS, and possibly zero: under NPC there is no element-local
-     nonlinear solve at all, so the local solver type, its preconditioner, its
-     iteration cap and its tolerances are all inert. It bears only on
-     CondenseThenLinearise, which is the backup. Measured once, on section 4.2
-     at k = 1, h = 0.05: Newton 42 outer iterations, LBFGS 36, LBB 25.
-
   TWO ARGUMENTS THAT DECIDE THE REST, AND NEITHER HAS CHANGED.
 
   PARTIAL ASSEMBLY WANTS TENSOR-PRODUCT ELEMENTS AND MEQ USES TRIANGLES. There
@@ -2954,9 +2834,8 @@ Raised 2026-11-06.
   WHAT IS MEASURED, AND WHAT IT DOES NOT CLOSE. M-179 ran GMRES with a
   Gauss-Seidel smoother: 247 iterations on soloviev-nstx (0.41 s against
   PARDISO's 0.30 s) and 4,179 on machine-f-diiid's first solve, which did not
-  finish in 1,800 s against 3.0 s. CLAUDE_DECLINED.md, "An iterative trace
-  solve", records that as closing the iterative question. It closes Gauss-
-  Seidel. No preconditioner that knows the trace system's structure was tried,
+  finish in 1,800 s against 3.0 s. That closes Gauss-Seidel
+  (CLAUDE_DECLINED.md, "An iterative trace solve") and not the question. No preconditioner that knows the trace system's structure was tried,
   and the iteration count's seventeenfold rise for a threefold rise in elements
   is what an unpreconditioned elliptic operator does -- the number a good
   preconditioner exists to flatten.
@@ -3014,8 +2893,8 @@ Raised 2026-11-06.
 
 ================================================================================
 Half a dozen SERIOUS machine-relevant FIXED-BOUNDARY cases
-Raised 2026-09-19.  SIX ARE BUILT AND SHIPPED, 2026-09-20 -- see WHAT WAS DONE
-at the bottom.  What is left is ONE of the three bullets, and it turned out to
+Raised 2026-09-19.  Six were built for it, 2026-09-20 -- see WHAT WAS DONE at
+the bottom -- and examples/ ships ten fixed-*.toml.  What is left is ONE of the three bullets, and it turned out to
 need something these cases structurally cannot give.
 ================================================================================
 
@@ -3323,26 +3202,8 @@ Raised 2026-10-22. Each item is measured; the adaptive run in item 3 and
 TCV shaped's branch in item 5 each take a suite case red, in single.
 ================================================================================
 
-  1. THE q-DRIVEN MAP IS PIECEWISE SMOOTH, SO THE OUTER DIFFERENCE STEP IS A
-     GAMBLE (M-308b).  psi* and q* jump across element faces, so where a
-     surface's ray node crosses a face it moves to the other element's arc of
-     the level set and takes the other element's flux into its weight.  On
-     SafetyFactorSolver's fixture one node of the innermost surface does that
-     5.3e-4 below the root's c_1 and the coefficients step by 2.6e-05; the
-     solve is smooth through it.  A central difference straddling a step is
-     off by its height over 2s, so floor^(1/3) = 4.4e-4 crawls at 0.19 a step
-     there, and so does every step from 1e-3 to 3e-2, at 0.07 to 0.01.  The
-     shipped 1e-4 straddles none on that fixture and finishes quadratically,
-     but only by where the steps fall.  The case
-     theLoopRecoversTheFieldItsTargetWasBuiltFrom bounds the iterations at 5,
-     so a straddle shows as red.  Two routes, neither tried:
-       - Extract from a field that is continuous across faces.  That removes
-         the cause, but it is a different extraction, and every IN-stage
-         measurement would want re-taking.
-       - Detect a straddle in the Jacobian.  The forward and backward
-         quotients a central difference already evaluates disagree by the
-         step's height over s across one, and by O(s) on a smooth map.  A
-         third evaluation per flagged column would say which side to keep.
+  1. CLOSED.  The q-driven loop takes the extraction's own shape derivative
+     and no difference step (M-408), on the continuous pair (M-365).
 
   2. THE PEDESTAL'S COARSE MESHES CRAWL.  At k = 1 PedestalConvergence's
      coarse meshes have several discrete roots (2 at n = 16, 5 at n = 24,
@@ -3538,6 +3399,9 @@ Raised 2026-10-30, when the free-boundary campaign closed.
      than run to a non-convergence the user has to diagnose.  Not built:
      nothing in Config or src/meq/Run.cpp checks the edge value.  FreeGS's
      (1 - Psi_n^alpha)^beta gives j = beta, and beta = 1 is its default.
+     THE FAILURE IS THE FIXED RULE'S: the library's cut rule converges at
+     j = 0 (M-433), and the driver runs it only beside a box until CE-5.
+     So the refusal is the fixed rule's, or is overtaken by CE-5.
 
   2. THE q DEFICIT AT k = 3 ON A HIGHER-DEGREE FIXTURE.  On a mesh reaching
      the axis q is short by about half an order at k = 2 and a fifth at k = 1;
@@ -3709,7 +3573,8 @@ Raised 2026-11-01, by AN-6c (MEASUREMENTS.md M-342); posed as a formula 2026-11-
   * no case checks GF1's psi_bnd column face term against its difference:
     RotatingMirror's differenced control is the three-species mirror;
   * the remaining 1.4x: a live-face residual is 1.8x a plain one on MFEM's
-    host element loop, and the columns' face loops are serial;
+    host element loop. The columns' face loops are threaded since it was
+    read (62c168a8), and it is not re-measured;
   * TAU_K, PARKED ON feature/tau-k (2026-11-26, the user: it matters for
     k = 1, for j <= 1 edges and for profiles that do not vanish at the
     edge). A mirror's band is now the whole plasma (MIRROR-BAND-PLAN.md
@@ -3950,7 +3815,10 @@ Raised 2026-11-01, when the mirror plan was retired.
      warm start's crossings each cycle; the vacuum's curve is installed once
      and never refreshed.  Closes: an adaptive run in each gauge judged as
      M-279 judges the fixed radius -- the index inside AdaptiveRefinement's
-     band, eta and the error both falling every cycle.
+     band, eta and the error both falling every cycle.  GF1 with jumping
+     labels runs adaptively in the midplane gauge (AdaptiveTarget,
+     AdaptiveLabelLines; M-684), judged on its label lines and not so; no
+     vacuum-midplane run is adaptive.
 
   4. THE DEVICE ON THE MIRROR IS MEASURED IN DOUBLE ONLY.  Under --device
      cuda both gauges reproduce the host on the three-species example: the
@@ -3993,8 +3861,9 @@ Raised 2026-11-01, when the mirror plan was retired.
      curve multiplying the density at the solved crossing by
      exp( m omega^2 ( R_vac^2 - R_0^2 )/2T ), a feedback the midplane gauge
      does not have -- is a reading, not a measurement (M-291 section 3).
-     Closes: the midplane gauge continued past 6.4e20 at a larger tau_0 to
-     find its own fold, if any, and an experiment that isolates the
+     The midplane gauge converges at 8e20 under tau_0 = 30 and under the
+     following tau at theta >= 4, and neither reaches 1.6e21 (M-348).
+     Closes: whether what stops it between them is a fold of its own, and an experiment that isolates the
      feedback.
 
   9. 32 KNOTS FOR EVERY MESH.  At level 2 the knots' error is 170x under the
@@ -4085,8 +3954,9 @@ Raised 2026-11-20.
   protected, once the binary's earlier cases had configured that Device; run
   alone, with no Device, it passed. The case now asks once for the whole
   cloud, as FieldTransfer and GradShafranovSolver's own locator do (each
-  builds a locator and asks it once), so no caller in the tree takes the
-  path. Unlocated: whether it is the second locate() on one locator or the
+  builds a locator and asks it once). inverseBandFlux() keeps one locator and
+  asks it once a batch, the repeated half of the path; whether that faults
+  under a Device is not run. Unlocated: whether it is the second locate() on one locator or the
   small Vector's memory, and whether under cuda the same calls read stale
   data instead of faulting. Closes: a PointLocatorTests case asking one
   locator twice, and once per point, under debug and cuda, green.
@@ -4107,49 +3977,47 @@ touching numerics that decide a converged answer or the solver's robustness.
 
   INSIDE THE HDG ASSEMBLY AND THE CUT RULE (changing one could move a
   converged answer at the default target):
-  - src/meq/GradShafranov.cpp:11713, SetLocalNLSolver( type, 100, 1e-12,
+  - src/meq/GradShafranov.cpp, SetLocalNLSolver( type, 100, 1e-12,
     1e-16, -1 ): the hybridisation's element-local nonlinear solve, hard
     coded and the same in single. Deferred: it is inside the assembly and
     its stop is what the Newton's residual is made of.
-  - src/meq/GradShafranov.cpp:4186 sourceQuadratureExtra( 4 ) and
-    GradShafranov.cpp:940 cutRuleOptions(): the source rule is of degree
+  - src/meq/GradShafranov.cpp, sourceQuadratureExtra( 4 ) and
+    cutRuleOptions(): the source rule is of degree
     2k + 4 and the cut rule's interface order and volume degree derive from
     it (InterfaceOrder, VolumeDegree, MaximumDepth are keys; the 4 is not).
-    Deferred: the setter setSourceQuadratureOrder() has no caller, and a
-    looser extra order changes the cut rule's certified degree.
-  - src/meq/GradShafranov.cpp:4182 transmissionQuadratureOrder( 40 ), the
+    Deferred: a looser extra order changes the cut rule's certified degree.
+    The setter, setSourceQuadratureOrder(), has one caller, [source.extension]
+    QuadratureExtraOrder.
+  - src/meq/GradShafranov.cpp, transmissionQuadratureOrder( 40 ), the
     exterior transmission condition's rule; setter only. Deferred with the
     source rule: same family, same measurement owed.
-  - src/meq/DeviceNPCDevice.cpp:217, SourceReal( 1e-6 )*( |m| + 1e-3 ): a
-    finite-difference step in a device kernel, double-tuned in a type that
-    is float in a single build. Deferred: a device kernel.
 
   CLASS D: NOT KNOWN WHAT THEY GUARD, OR WHETHER THEY ARE ACCURACY:
-  - src/meq/Run.cpp:5263, setNewtonControl( 1.0e-4, ... ): the topology
+  - src/meq/Run.cpp, setNewtonControl( 1.0e-4, ... ): the topology
     pre-solve's relative tolerance, "three digits, more than a topological
     question needs". Deferred: a looser user target should not tighten it,
     a tighter one should not loosen it; which it is needs the pre-solve's
     role measured.
-  - src/meq/Run.cpp:567, 4132, 4519, VertexConePath( ..., 16, 3, 32, 1e-13,
+  - src/meq/Run.cpp, VertexConePath( ..., 16, 3, 32, 1e-13,
     100, ... ): upstream's defaults, a root-find tolerance not made for a
     float. Deferred: not format-aware, and the 16/3/32 are resolution counts.
-  - src/meq/FluxSurfaces.hpp:934, fitByAngle( ..., floor = 1e-6 ): a
+  - src/meq/FluxSurfaces.hpp, fitByAngle( ..., floor = 1e-6 ): a
     fit-residual floor; unread what it gates.
-  - src/meq/GradShafranov.hpp:7173, checkAxisSource( tolerance = 1e-6 ): a
+  - src/meq/GradShafranov.hpp, checkAxisSource( tolerance = 1e-6 ): a
     diagnostic threshold near 5e-7.
-  - src/meq/GradShafranov.hpp:7393, ExteriorSourceCheck::warningFraction
+  - src/meq/GradShafranov.hpp, ExteriorSourceCheck::warningFraction
     1e-4: a warning derived from what the mode count leaves.
   - src/meq/RotatingSource.hpp, labelTolerance 1e-6: the threshold of the
     label report, and of the vacuum-midplane refusal off the cut rule, on a
     label read at a fraction of the peak (M-281), two digits above the
     default target.
-  - src/meq/InverseBand.cpp:1336, gapFraction 0.1 and gapHold 0.25: the
+  - src/meq/InverseBand.cpp, gapFraction 0.1 and gapHold 0.25: the
     ladder's stop relative to the data's measured gap, not to a target.
 
   NOT MOVED, BY DECISION: [solver] NewtonRelativeTolerance and
   NewtonAbsoluteTolerance (requests in the residual's units, their own
   keys). The solver object's own defaults of 1e-12 and 1e-14
-  (GradShafranov.cpp:4194) are overwritten by Run through setNewtonControl()
+  (GradShafranov.cpp) are overwritten by Run through setNewtonControl()
   and are read only by a caller that builds a solver itself, tests among
   them; they are not dead.
   - GaugeFreeFitOptions::atAccuracyTarget() (SurfaceFit.hpp) carries the
@@ -4221,8 +4089,10 @@ current stack of work is done (the user, 2026-12-02).
     cut tables read 4 to 7 cores at 0.03 to 0.07 s each, and about 0.09 s
     outside buildForms() (the spaces, the set-up, the warm start's
     interpolation) is not yet split.
-  - THE BAND SOLVE runs at 4.2 cores at the session's 2244 unknowns and 7.1
-    at 8580 (M-616). Below eight are its LU on a small band (4.5 cores: each
+  - A COLD BAND SOLVE runs at 4.2 cores at the session's 2244 unknowns and
+    7.1 at 8580 (M-616); a warm one at fixed counts factors nothing
+    (Newton-Krylov on the kept LU, the default, M-667), and its cores are not
+    read. Below eight are its LU on a small band (4.5 cores: each
     192-column panel's dgetrf is on the critical path, which a recursive,
     threaded panel factorisation in the same fixed order would take off) and
     its warm start (3.9 to 6.4: the end curves asked from one thread, and the
@@ -4240,8 +4110,8 @@ current stack of work is done (the user, 2026-12-02).
 
 
 ================================================================================
-The bordered Newton's step is not limited in the potential: owed, the proper fix
-for MaNTA's GF1 crawl (MEASUREMENTS.md M-604)
+The bordered Newton's step is not limited in the potential or the densities:
+owed, the proper fix for MaNTA's first GF1 solve (MEASUREMENTS.md M-604, M-693)
 Raised 2026-12-02, on manta/adapter; the user's option (c).
 ================================================================================
 
@@ -4257,28 +4127,32 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   (MirrorCoupling.continue_to(), the user's option (a)): a workaround in
   the adapter, outside the solver, and an outer loop of resolves.
 
-  WHAT IS OWED. The step limited inside the one Newton loop, the way
-  device simulators limit a Boltzmann update: each node's exponent moved
-  by O( 1 ) at most a step, so a step that would overflow is shortened in
-  the potential before the line search sees it. Measured on GF1 against
+  WHAT IS OWED. The step limited inside the one Newton loop, in the two
+  quantities a full step takes where the model refuses it:
+  - THE POTENTIAL, the way device simulators limit a Boltzmann update: each
+    node's exponent moved by O( 1 ) at most a step, so a step that would
+    overflow is shortened in the potential before the line search sees it;
+  - THE CONTENT UNKNOWNS, kept to positive densities. On MaNTA's state the
+    whole-way stage is refused on deuterium's density going negative
+    (NonPositiveDensityError, a throw the line search reads as a rejected
+    trial), which a limit on the exponent alone does not touch.
+  The loop has neither: a step starts at damping 1 and is only shortened by
+  rejected trials. CLAUDE_DECLINED.md's natural monotonicity test (M-530) is
+  another control and is declined. Measured on GF1 against
   MaNTA's initial state (tests/data/mirror-manta-gf1.toml,
   manta-gf1-initial.dat): the resolve from the tables converges in one
   Newton loop with no crawl, and the content-driven GF1 cases' steps and
   rates unchanged.
 
-  ON MaNTA's SHAPE OF A GF1 RUN (M-661: 24 cells at transport k = 3, the
-  initial state's cubic on them) the continuation takes one stage, and that
-  stage crawls. Steps 1 to 12 are damped to 1/64, 1/8, 1/4, 1/32, 1/2, 1,
-  1/2 and 1/4 four times. The trial steps are rejected on deuterium's density
-  at -2.4e18 m^-3 at psi_N 0.057 and on a Boltzmann exponent of 423 at
-  R = 0.088. Quadratic convergence follows from step 13, 18 steps and 810 s
-  in all. continue_to() refuses a stage only on a step damped below 1/64,
-  so it does not see this crawl. The log is runs/manta-proxy/main.txt
-  (2026-12-08).
+  WHAT IT COSTS TODAY (M-693, 65 x 65 band). MaNTA's first Solve takes 103
+  to 131 s in two converged stages after the whole way is refused on 8, 16
+  and 24 cells (1/2 in 9 to 11 steps, 1 in 6), and 219 s on 32 cells in three
+  after two refusals. Every converged stage ends quadratically; the 8-cell
+  stage at 1/2 is damped to 1/16 on the way. continue_to() refuses a stage
+  only on a step damped below 1/64, so a milder crawl passes unseen.
 
   Closes: that resolve converges with no crawl in its step table, and the
-  adapter's continuation takes one stage on it. The same holds for M-661's
-  first Solve.
+  adapter's continuation takes one stage on it and on M-693's first Solves.
 
   THE FIRST SOLVE ON 8 TO 32 CELLS reaches MaNTA's inputs
   (PythonMantaAdapterGF1, 8 and 16 cells) with the inner label's end slopes
@@ -4290,14 +4164,10 @@ Raised 2026-12-02, on manta/adapter; the user's option (c).
   steps take deuterium's density negative near the inner label, which the
   step limit above is owed for.
 
-  OPEN (M-693): the delivered contents and L against the request do not
-  converge cleanly under h or MEQ's k. Away from the label, on the default
-  65 x 65 band, they fall from 8 to 16 cells and then hold near 4e-4; L at
-  the inner label stays at 1.6e-3 to 1.9e-3 of its scale on every count,
-  tied or not. The band moves the delivered contents by up to 1e-3 of the
-  request (25 x 25 against 65 x 65). The field's mesh, W's fit, the band
-  and the request's kinks at the 8-cell faces are to be separated.
-
+  OPEN (M-693): the delivered contents and L against the request hold near
+  4e-4 away from the label from 16 cells on, and L at the inner label at
+  1.6e-3 to 1.9e-3 of its scale. The cause and the fix decided for it are
+  "Route A's rows read W_t and V_t from the inverse band".
 
 ================================================================================
 THE MIDPLANE GAUGE WITHOUT A SPLINE: R_0(Psi) as the field's exact root, to measure
@@ -4375,36 +4245,38 @@ Raised 2026-12-05, found during the M-627 answer check; not investigated.
 
   CLAUDE_HDGGS.md's rule ("OMP_NUM_THREADS MUST NOT CHANGE A PRINTED
   DIGIT") is about MEQ's own loops at MKL 1, and the full-precision value
-  is not a printed digit. So this may be within the rule: PARDISO's own
-  ordering at more than one OpenMP thread, or an MFEM loop. That is not
-  established. Find out: rerun with [solver] TraceSolverReproducible, then
+  is not a printed digit. So this may be within the rule, and the likely
+  cause is PARDISO: its calls run on the OpenMP threads whatever
+  MKL_NUM_THREADS says, and its bits move with their count (M-620). That is
+  not established here. Find out: rerun with [solver] TraceSolverReproducible, then
   bisect the free-boundary-only loops (exterior coupling, the limiter and
   X-point location, the coil terms) with MEQ_STAGE_CHECKSUM=1 at OMP 1
   against OMP 8, and name the first stage that differs.
 
+================================================================================
+RunSession's 40x-density resolve crawls, then converges (DEFECT, open)
+Raised 2026-12-11, from CI's RunSession red.
+================================================================================
+
+  mirror/aFailedResolveLeavesTheRunAsItWas, k = 3, the fixed rule: since
+  e51276d (the reaction-following tau reads each table's continuous
+  curvature) the resolve at 40 times the electron density, which failed at
+  85fc108, converges: the residual sits at 0.79 to 0.18 of its first value
+  for 12 steps, then falls quadratically to 6.5e-14 by step 18 (12 steps on
+  the runner). The case asks 400 times, which stalls. OPEN: whether the state
+  it reaches is an equilibrium of the request, and what the crawl is
+  (globalisation, a fold, the tau's own curvature term). Reproduce: that case
+  at factor 40, OMP 8, MKL 1, at 85fc108 (fails) and e51276d (crawls, solves).
 
 ================================================================================
-MirrorGeometry: mirror-rotating's B at the throats converges at 2.45 under h at k = 2
-Raised 2026-12-06, found in the full ctest on the M-624 and M-623 branches; red, not investigated.
+The paper promises what the code lacks
+Raised 2026-12-11, from an audit of the paper's capability claims against main.
 ================================================================================
 
-  driver/theShippedMirrorsFamilyConvergesUnderHAndK (MirrorGeometry.cpp
-  line 1840) asks every node column of examples/mirror-rotating.toml's family
-  to converge under h at k = 2 faster than min(k + 1, 3.5) - 0.3 = 2.7,
-  measured against the finest rung. Every column passes but B_throats, |B|
-  at the two end nodes (s = -1, +1) of each of the five lines, at 2.4535:
-  3.55e-06 at level 1, 6.48e-07 at level 2. B inside the throats converges
-  at 3.24 and dR/dV at 3.05.
-  The same rate, to every printed digit, is red on two branches cut
-  independently from bca0dd9, perf/element-allocations (975109c) and
-  fix/k2-plateau, each of which leaves the default run's answers
-  bit-identical, so it predates both. It is not in CLAUDE.md's list of known
-  reds. B at a throat node is a pointwise reading of q_h at a support end;
-  M-446 saw the midplane node's pointwise B converge slower than the RMS,
-  and M-492 a line's fit near the throats settle on a mesh-dependent mode
-  count.
-  Find out: the commit that first made the test red (bisect from
-  the commit that added B_throats); whether B a micron inside the end (the
-  test's own "|B| inside the end" line) converges at 3 where the node does
-  not; and whether the mode count of the fit changes between levels 1, 2
-  and the finest on the two throat segments.
+  The list, item by item, is in TODO on wip/main-checkout-1214. Each is built
+  or the paper's text narrowed. What it describes as present and is not: the
+  inverse band for a tokamak (InverseBand is a box mirror's alone,
+  INVERSE-EQUILIBRIUM-PLAN.md section 4), the cut rule beside a tokamak
+  (refused until CE-5), refusals at parse that name their key, output outside
+  Gamma from the exterior expansion, and drivers for ECOM and NICE. The list
+  is not re-checked against main since.

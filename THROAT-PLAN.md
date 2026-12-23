@@ -2,10 +2,14 @@
 
 **Status: planned, not started. Not queued.** It builds on the inverse band
 (`INVERSE-EQUILIBRIUM-PLAN.md`, `src/meq/InverseBand*`) and on the
-support-side throat reading (local branch `draft/throat-two-valued`, unbuilt;
-memory rule *Mirror throat is a smooth single maximum*). Its consumer is
-MaNTA's tier-1 coupling (`MANTA-EQUILIBRIUM-PLAN.md` on the `manta/*`
-branches, DM4 and DM6).
+support-side throat reading (branch `draft/throat-two-valued`, unbuilt and
+older than the box's plane ends; the user's rule is that a mirror throat is a
+smooth single maximum). Its consumer is MaNTA's tier-1 coupling
+(`MANTA-EQUILIBRIUM-PLAN.md`, DM4 and DM6).
+
+**Its first stage waits on the user** (`TODO`, *the throat's B from the
+support side*): that stage was to restore `B_throats`' rate, and on the plane
+ends (→ **[M-691](MEASUREMENTS.md#m-691)**) `B_throats` passes `MirrorGeometry` without it.
 
 ## The goal
 

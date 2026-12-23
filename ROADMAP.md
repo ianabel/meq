@@ -22,18 +22,26 @@ that reads like work.
 
 | | |
 |---|---|
-| `EDGE-NEWTON-PLAN.md` | the plasma edge in **one bordered Newton**: the source integrated exactly over each cut element on Fries & Omerović's simplex rule, rebuilt every iterate, with the edge's domain derivative in the Jacobian, and the support's membership, the limiter contact, limited against diverted and the axis value as semismooth maxima. It makes `j = 0` solvable and deletes `[solver] PlasmaSupportSweeps` and the freeze it rests on. **First in the order.** CE-0 to CE-8, CE-8 the mirror's box at `j = 0` against geq's untapered profiles: CE-0 (`meq::CutRule`), CE-1 (the cut source on the serial route, off by default) CE-2 (the solve on the cut rule through the bordered loop and its `LinearisationPolicy` hook, `j = 0` converging quadratically, every consumer the solve reaches reading the rule) and CE-3 (the borders' edge parts, the bordered Newton quadratic at `j = 0`, the X-point element split and the diverted machine solved on the rule with no freeze; the conductor interpolant not built) are built; its upstream request is filed (its Appendix A), and upstream's rule is in both installs and fails five of CE-0's cases, so it is not adopted (§4.5). Every confined shipped example has `F( 0 ) = 0` (→ **[M-423](MEASUREMENTS.md#m-423)**), so `j = 0` is a capability and not a repair |
+| `EDGE-NEWTON-PLAN.md` | the plasma edge in **one bordered Newton**: the source integrated exactly over each cut element on Fries & Omerović's simplex rule, rebuilt every iterate, with the edge's domain derivative in the Jacobian, and the support's membership, the limiter contact, limited against diverted and the axis value as semismooth maxima. It makes `j = 0` solvable and deletes `[solver] PlasmaSupportSweeps` and the freeze it rests on. **First in the order.** CE-0 to CE-8. **On `main`**: CE-0 to CE-3, the rule, the cut source, the solve and the borders in the library, the X-point split and the conductor interpolant with them (**[M-442](MEASUREMENTS.md#m-442)**); CE-6 for an mhd box, the device route; and CE-8, the mirror's box at `j = 0`, the driver's default beside a box (**[M-491](MEASUREMENTS.md#m-491)**), short of geq's untapered GF1 race. **On branches, red or unreviewed**: CE-5, the driver with no sweeps, and CE-7's half that is MEQ's own refinement (`TODO`, SECOND). CE-4 is not started. Its upstream request is filed (its Appendix A), and upstream's rule is in both installs and fails five of CE-0's cases, so it is not adopted (§4.5). Every confined shipped example has `F( 0 ) = 0` (→ **[M-423](MEASUREMENTS.md#m-423)**), so `j = 0` is a capability and not a repair |
 | `ANISOTROPY-PLAN.md` | item 13, **second in the order.** Anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy` and then a kinetic closure, pinned to `refs/AlphaGK.pdf` (6.18). AN-0 to AN-6b done (→ **[M-328](MEASUREMENTS.md#m-328)** to **[M-339](MEASUREMENTS.md#m-339)**), and AN-6f's keys for a prescribed `Δ( Ψ, z )`; AN-6c, GF1's working point, under way; AN-6d, AN-6e, the rest of AN-6f and AN-6g open, and AN-7, MaNTA's distribution function `f_s( ψ, E, μ )` in its invariants, after AN-6e |
-| `PYTHON-PLAN.md` | item 14, **third in the order.** MEQ in-process from Python through pybind11, a third front end over `meq::Run`, and the loose coupling to MaNTA. PY-0 to PY-5 done; PY-6's one process met, its outer loop run from MaNTA's `mirror-physics`, MEQ's band-edge extension built (`meq.BandTable`, `meq.BandExtension`), for the loop to adopt |
+| `PYTHON-PLAN.md` | item 14, **third in the order.** MEQ in-process from Python through pybind11, a third front end over `meq::Run`, and the loose coupling to MaNTA. PY-0 to PY-5 done; PY-6's one process met, its outer loop run from MaNTA's `mirror-physics`, its profiles handed over as `meq.BandTable`s on the whole plasma |
 | `DEVICE-PLAN.md` | the device-resident solve. **Not a commitment**, and §3.3's refusals stand, the cuDSS one scoped to a run that configured no device. Under a Device the NPC traversal, upstream's four element-local groups, its batched `Reconstruct()` and `ConstructC()`, the bordered borders, the axis search, the delivered integrals and the linearisation run on the card (→ **[M-322](MEASUREMENTS.md#m-322)**, **[M-386](MEASUREMENTS.md#m-386)**, **[M-409](MEASUREMENTS.md#m-409)**); `DeviceParity` is the acceptance, on printed digits. The rule is that **nothing runs on one host core under a Device**; §9 lists what is still on the host and `TODO`, *What is left on the point route under a Device*, the caller lambdas. Open on the hardware: whether FP32 pays on a resident solve |
 | `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **Part One is done**, IV-0 to IV-6: free coil currents are border unknowns of the one Newton, with circuits, isoflux and X-point targets and an equality-constrained least squares in the corner, and `[inverse]` runs through the driver and exits 4 on a best fit (→ **[M-244](MEASUREMENTS.md#m-244)**, **[M-250](MEASUREMENTS.md#m-250)**, **[M-252](MEASUREMENTS.md#m-252)**). As a basin finder it converts one of the forward cold table's reds, TCV; MEQ freezes its plasma support within a sweep, so making the inverse a basin finder is a campaign about the free-boundary support (→ **[M-253](MEASUREMENTS.md#m-253)**). Part Two ends in open questions |
 | `INVERSE-RACE-PLAN.md` | a time-to-accuracy race of MEQ, NICE, `freegs4e` and freegsnke on the shaped machines where all four converge to one answer (→ **[M-254](MEASUREMENTS.md#m-254)**, **[M-255](MEASUREMENTS.md#m-255)**), cold from the vacuum stage and warm as a 1 cm shape step. **Run on F, C and D shaped** (→ **[M-343](MEASUREMENTS.md#m-343)**, **[M-344](MEASUREMENTS.md#m-344)**): every MEQ run is accepted; MEQ is the cheapest code to every self-consistent target on C and D bar NICE at 1e-2 on D; on F `freegs4e` is cheaper from 1e-4 and MEQ's exterior keeps it from 1e-5. Where MEQ's time goes on D and F shaped is measured (→ **[M-300](MEASUREMENTS.md#m-300)**, **[M-301](MEASUREMENTS.md#m-301)**, **[M-304](MEASUREMENTS.md#m-304)**). Open: E and G shaped, and F's cold rungs, which take the retry (`PERFORMANCE_TODO.md`) |
-| `INTERPOLATORY-HDG-PLAN.md` | item 12.1. **Not scheduled.** MFEM has built the method and MEQ links it, so this is a wiring job plus two small asks. **Read its §0 before its stages**: the honest figure is 1.6–2.0× fewer `F` evaluations against an Amdahl ceiling of 23–28%, and IH-0 shows lowering the source rule to `extraOrder = 0` takes most of that with no new code, leaving the port 8–11% threaded beyond it (→ **[M-314](MEASUREMENTS.md#m-314)**), so its §0.3 device argument is the stronger half. Its §7.4 carries two open questions |
-| `PLASMA-EDGE-PLAN.md` | the route past `EDGE-NEWTON-PLAN.md`'s cap, `min( k+1, j+2.5 )`, and that plan's later extension. **Not scheduled**: its precondition is met, and what holds it is the cost-benefit its own numbers make — `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built. PE-0 is run: the premise holds for `ψ_h`, and `ψ*` through the transfer is about an order short of `k+2`, so PE-0's acceptance is what has to move and `PlasmaEdgeConvergence` is red on it deliberately (`CLAUDE_FB.md`, *PE-0*) |
+| `INTERPOLATORY-HDG-PLAN.md` | item 12.1. **Not scheduled.** MFEM has built the method and MEQ links it, so this is a wiring job plus two small asks. **Read its §0 before its stages**: the honest figure is 1.6–2.0× fewer `F` evaluations against an Amdahl ceiling of 23–28%, and IH-0 shows lowering the source rule to `extraOrder = 0` takes most of that with no new code, leaving the port 8–11% threaded beyond it (→ **[M-314](MEASUREMENTS.md#m-314)**), and its §0.3 device argument no longer holds: the source runs on the device through `meq::SourceView`. Its §7.4 carries two open questions |
+| `PLASMA-EDGE-PLAN.md` | the route past `EDGE-NEWTON-PLAN.md`'s cap, `min( k+1, j+2.5 )`, and that plan's later extension. **Not scheduled**: its precondition is met, and what holds it is the cost-benefit its own numbers make — `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built. `j = 0` is solved without it, on the cut rule (→ **[M-433](MEASUREMENTS.md#m-433)**), so the order is its only motive. PE-0 is run: the premise holds for `ψ_h`, and `ψ*` through the transfer is about an order short of `k+2`, so PE-0's acceptance is what has to move (`CLAUDE_FB.md`, *PE-0*) |
 | `CONTINUOUS-AXIS-PLAN.md` | the located axis on the continuous pair. **Built behind `GradShafranovSolver::setContinuousAxis()` and not the default**: it makes the axis constraint single-valued (→ **[M-416](MEASUREMENTS.md#m-416)**) and the bordered Newton fails on it where the `q_h` root closes (→ **[M-417](MEASUREMENTS.md#m-417)**). Open: `TODO`, *The axis on the continuous pair* |
-| `MANTA-COUPLING.md` | the socket MaNTA presents, written from MaNTA's side. It describes MaNTA's **tier 2** (MEQ's trace unknowns in MaNTA's DAE), which does not fit a 2-D solve as MaNTA built it; `MANTA-EQUILIBRIUM-PLAN.md` supersedes its framing. No field model is registered there yet; item 14 is the loose coupling it will be validated against |
-| `MANTA-EQUILIBRIUM-PLAN.md` | item 15, **on feature branches (`manta/*`), off main.** MEQ as MaNTA's `EquilibriumModel`: converged equilibria in memory (tier 0) and MEQ's own linearised response and its transpose (tier 1) — the table derivative, the bordered solve at a retained linearisation, the shape derivative of the extraction. Its §5 holds the decisions that are the user's |
-| `CONTENT-CHORD-PLAN.md` | the coupled run's largest cost, **next for the coupling**: Route A's content step (52.5% of Newton time on GF1) held across Newton steps and resolves as a chord on the border alone, with the residual and the response MaNTA reads kept exact. CC-0, a probe measuring contraction, prepares per step and MaNTA's \|F\| against the 2026-12-21 A/B, comes before anything is built |
+| `MANTA-COUPLING.md` | the socket MaNTA presents, written from MaNTA's side. It describes MaNTA's **tier 2** (MEQ's trace unknowns in MaNTA's DAE), which does not fit a 2-D solve as MaNTA built it; `MANTA-EQUILIBRIUM-PLAN.md` supersedes its framing. MaNTA's one field model is its own theta pinch, and MEQ registers none |
+| `MANTA-EQUILIBRIUM-PLAN.md` | item 15, **on `main`** but for `manta/plugin-abi`. MEQ as MaNTA's `EquilibriumModel`: converged equilibria in memory (tier 0) and MEQ's own linearised response and its transpose (tier 1) — the table derivative, the bordered solve at a retained linearisation, the shape derivative, and route A, the content-driven solve — served to MaNTA by `meq.manta`. **Open**: route A's rows read off the band (decided, not built; `TODO`), the first solve's step limit, and tier 1 run from MaNTA's mirror case. Its §5 holds the decisions that are the user's |
+| `CONTENT-CHORD-PLAN.md` | Route A's content step held across Newton steps and resolves as a chord on the border alone, with the residual and the response MaNTA reads kept exact. **Built**, CC-0 to CC-3, and on by default in `meq.manta`. Open: the cap on a hold's uses, and CC-3's A/B table in `MEASUREMENTS.md` |
+| `CONTENT-MOMENT-ORDER-PLAN.md` | the content moments' order chosen per knot interval from what each interval's quadrature delivers. **Built**, and on by default in `meq.manta`, whose `ContentMomentOrder` is the TOP of the choice: 3, the floor, leaves nothing to choose. Open: the paired coupled run |
+| `ADAPTIVE-SESSION-PLAN.md` | MEQ adapts its mesh inside a MaNTA session, by a label indicator and a target on the served lines. **Built**, AS-0 to AS-5 (`Run::adapt()`). Open: AS-4's coupled GF1 acceptance |
+| `MIRROR-BAND-PLAN.md` | a mirror's band is the whole plasma, `ψ_N ∈ [0, 1]`, and `F` may jump at its labels. MB-0 and MB-3 built, MB-1 measured, MB-2 the adaptive loop's. Open: a judge for MB-2 independent of its own loop, since no graded reference reaches 1e-5 (→ **[M-682](MEASUREMENTS.md#m-682)**), and its `jump` case |
+| `INVERSE-EQUILIBRIUM-PLAN.md` | the mirror's band solved again in field-aligned coordinates, every served line read off it. **Built**, IE-0 to IE-5, in the file, the session and the response. Open: σ's algebraic rate, then elements in `ψ` (on `feat/band-psi-elements`), IE-4's transpose to the HDG state, and the same solve on a tokamak's annulus |
+| `SMOOTH-LABEL-EXTENSION-PLAN.md` | a mirror's profiles continued smoothly to zero past its labels. **An option, off by default**: SL-0, SL-1 and SL-3 built, SL-2 not built and SL-4 not taken, both the user's decisions |
+| `MIRROR-BRANCHES-PLAN.md` | the catalogue of where a mirror's equilibrium stops being unique, what is in force against each and what is open. A reference, not a schedule |
+| `THROAT-PLAN.md` | each open field line ends at its own maximum of B. **Not started, not queued**; its first stage waits on the user (`TODO`, *the throat's B from the support side*) |
+| `C1-FLUX-PLAN.md` | a flux that is C¹ for the reads that need it: B along a line, the throat, dR/dV. **Not started, not queued** |
 
 Finished plans live where their subject does:
 
@@ -59,16 +67,29 @@ Finished plans live where their subject does:
 
 ## So what is next
 
-The suite's deliberate reds are `CLAUDE.md`'s, *Commands*. The order is:
+The suite's reds are `tests/known-red.txt`'s, each with its reason. The order is:
 
-**First: anisotropic pressure** — item 13, `ANISOTROPY-PLAN.md`, and **the one
-campaign open**. AN-6c, the race posed on GF1's working point, is under way;
-§13 has the order inside the item.
+**First: the plasma edge in one bordered Newton** — `EDGE-NEWTON-PLAN.md`,
+the user's order, and within it the mirror before the diverted machine
+(`TODO`, FIRST and SECOND). The mirror's box is built and the driver's
+default; what is left of it is GF1's untapered race against geq. The diverted
+machine waits on CE-5, the driver with no sweeps, whose cold start needs a
+branch control the user has not chosen.
 
-**Second: MEQ from Python** — item 14, `PYTHON-PLAN.md`. PY-6's one process
+**Second: anisotropic pressure** — item 13, `ANISOTROPY-PLAN.md`. AN-6c, the
+race posed on GF1's working point, is under way; §13 has the order inside the
+item.
+
+**Third: MEQ from Python** — item 14, `PYTHON-PLAN.md`. PY-6's one process
 is met and its outer loop runs from MaNTA's side; §14 has what is left.
 
-**Open inside done campaigns, and not scheduled ahead of those two**:
+**Item 15, MEQ as MaNTA's equilibrium, has no place in this order and is where
+the work is**: `MANTA-EQUILIBRIUM-PLAN.md` and the plans it leans on, the
+content chord, the moments' order, the adaptive session, the mirror's band and
+the inverse equilibrium. Whether it goes ahead of the three above is the
+user's to say.
+
+**Open inside done campaigns, and not scheduled ahead of those**:
 
 * **Free boundary's cold start** — item 8. Every stage is done or answered;
   what is open is the cold start, not the conductor model.
@@ -98,20 +119,11 @@ inversion, IN-A to IN-P, free boundary with diverted plasmas, the inverse solve,
 conductors out of the mesh, element regions and the rotating mirror are done;
 the `q(ψ)`-driven solve closes on fixed boundaries and on unconfined free edges.
 
-**The driver refuses SEVEN things, in three kinds.** About the **file**:
-`[boundary] Type = "exact"`. About the **build**, checked at startup before a
-mesh exists: an `AssemblyMode` the file asked for that the build cannot honour,
-a `TraceSolver` naming a package this build lacks, `TraceSolver = "cudss"`
-**on a run that configured no device** — `--device cuda` honours it, the
-configuration file alone cannot reach it — and `AssemblyMode = "threaded"`
-**paired with a device above one thread**, which is MFEM's unguarded memory
-bookkeeping and would otherwise abort three frames inside the library naming
-neither the key nor the device (→ **[M-188](MEASUREMENTS.md#m-188)**). About the
-**answer**, the two that cost a solve, because `ψ_bnd` is an unknown of the
-bordered Newton: **a `ψ_ax` that is not the flux at a magnetic axis**, and **a
-source that does not vanish on the symmetry axis**, the second checked first
-because a bad `ψ_ax` is its consequence. All exit 1 with an explanation rather
-than approximating.
+**The driver refuses by name what it cannot do right, rather than
+approximating**: a key the file cannot ask for, a route this build or device
+does not have, and an answer that is not an equilibrium of the request.
+`CLAUDE_DRIVER.md`, *What the driver refuses rather than approximates*, has the
+list, and `docs/running.rst` the exit codes.
 
 ## The nonlinear question is settled
 
@@ -183,11 +195,13 @@ Under NPC there is no element-local non-linear solve to seed (`GradShafranov.hpp
 
 ## 6. Threaded MKL, and PARDISO's scaling — MEQ
 
-**The recipe is `AssemblyMode::Threaded` with PARDISO, `OMP_NUM_THREADS` and
-`MKL_NUM_THREADS` at the same value above one**, and threaded assembly is the
-default. MKL suppresses its own threading inside an active OpenMP region, so the
-element-local dense work is nested and costs nothing, while the trace solve,
-outside any parallel region, takes every thread. Two configurations to avoid:
+**The recipe is `AssemblyMode::Threaded` with PARDISO, `OMP_NUM_THREADS` at
+the thread count and `MKL_NUM_THREADS = 1`**, and threaded assembly is the
+default. PARDISO's own calls run on the run's OpenMP threads whatever
+`MKL_NUM_THREADS` says (`[solver] TraceSolverThreads`,
+→ **[M-620](MEASUREMENTS.md#m-620)**), so the trace solve takes every thread
+while every other MKL call stays on one. Threaded, PARDISO's bits move from run
+to run. Two configurations to avoid:
 **UMFPACK with MKL threads**, whose BLAS calls are outside any parallel region;
 and **threaded assembly at `OMP_NUM_THREADS=1` with MKL threads on**, where a
 team of one gets no suppression — `src/meq/Run.cpp` warns about it at startup.
@@ -221,12 +235,12 @@ out of the driver because a black-box `Source` has no amplitude to continue in.
 stage table: FB-A to FB-7 built or answered, FB-6 met against `freegs4e`'s
 limited circular tokamak, XP-0 to XP-4 met against its diverted one
 (→ **[M-82](MEASUREMENTS.md#m-82)**, **[M-86](MEASUREMENTS.md#m-86)**,
-**[M-87](MEASUREMENTS.md#m-87)**). It needs nothing from the other tree. MEQ
-adopts no cut-element quadrature, so the assembled Jacobian is the exact
-derivative of the assembled residual whatever the edge does
-(`CLAUDE_DECLINED.md`, *Cut quadrature, Algoim and moment fitting*).
-`EDGE-NEWTON-PLAN.md` is the design that adopts one, with the edge's domain
-derivative, to make `j = 0` solvable and to take the support sweeps out.
+**[M-87](MEASUREMENTS.md#m-87)**). It needs nothing from the other tree. A
+tokamak runs on the fixed rule, no cut-element quadrature, so the assembled
+Jacobian is the exact derivative of the assembled residual whatever the edge
+does. `EDGE-NEWTON-PLAN.md`'s cut rule, with the edge's domain derivative, is
+in the library and the driver's default beside a mirror's box; a tokamak takes
+it at CE-5, which makes `j = 0` solvable there and takes the support sweeps out.
 
 **What is open is MEQ's cold start**, not the conductor model:
 
@@ -306,8 +320,10 @@ flux pin is refused there.
   inner solve is refused (`TODO`, *The q-driven loop on a confined limited
   machine*).
 * **`q` on a prescribed-field run** is a schema decision, not a wiring job: a
-  `meq::Source` carries `gg′` and not `g`, so it needs a new `[source]` key for
-  the vacuum `R₀B₀`, which if wrong yields a plausible `q` nothing contradicts
+  `meq::Source` carries `gg′` and not `g`, so it needs the vacuum `R₀B₀`. The
+  key exists for the `q`-driven solve, `[source] R0B0`, and is refused beside
+  `GGPrimeFile`; read there, a wrong one yields a plausible `q` nothing
+  contradicts
   (`TODO`, *Report q( Psi ) in the flux-surface output*).
 * The q-driven entries in `TODO`: the misfit at the innermost knot, single
   precision, the loop under a Device, the scale pins, and the axis on the
@@ -360,7 +376,7 @@ same assembly saving while keeping the Jacobian exact, so Newton stays
 quadratic; this buys it by giving the convergence rate up. Reach for it if
 12.1's rates do not hold.
 
-## 13. Anisotropic pressure — MEQ, open, and first
+## 13. Anisotropic pressure — MEQ, open, and second
 
 `ANISOTROPY-PLAN.md`. Anisotropic pressure on the rotating mirror, against
 geq's `PrescribedAnisotropy` and then against a kinetic closure. The equation
@@ -395,15 +411,15 @@ accuracy (→ **[M-347](MEASUREMENTS.md#m-347)**).
 
 **Beside it, and not waiting on it**: `Δ( Ψ )` crawls towards the firehose
 limit (→ **[M-351](MEASUREMENTS.md#m-351)**, `TODO`, *Anisotropic pressure*), a
-defect and not a slow case; and a `τ` that follows the reaction, so that the next
-case at a new pressure needs no `τ₀` sweep (`TODO`, *A stabilisation that
-follows the reaction*).
+defect and not a slow case. The next case at a new pressure needs no `τ₀`
+sweep: `τ` follows the reaction by default on the host
+(→ **[M-564](MEASUREMENTS.md#m-564)**).
 
 **Open for the author**: whether the closure is carried on one surface or
 several. One table under-states `p_⊥` on the flanks by 45 to 55% by geq's own
 measurement, which does not matter for a benchmark and would for physics.
 
-## 14. MEQ from Python — MEQ, open, and second
+## 14. MEQ from Python — MEQ, open, and third
 
 `PYTHON-PLAN.md`. MEQ called in-process from Python as part of a transport
 workflow, through pybind11, laid out as MaNTA's `_manta` is. The interface is
@@ -426,7 +442,8 @@ has the acceptances.
    loop runs from MaNTA's side, `mirror-physics/tools/gf1_meq_loop.py`, and
    hands over `meq.BandTable`s on the whole plasma, `ψ_N ∈ [0, 1]`
    (`MIRROR-BAND-PLAN.md`).
-   Open on MEQ's side: the configure-time library check.
+   Open on MEQ's side: the configure-time library check, begun on
+   `manta/plugin-abi`.
 
 ## Deliberately not yet
 

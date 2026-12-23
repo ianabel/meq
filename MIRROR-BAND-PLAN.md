@@ -44,10 +44,10 @@ use**, so it is removed whole.
 
 | stage | what | state |
 |---|---|---|
-| MB-0 | the extension removed; band tables on `[0, 1]`; a density never negative or zero, at a table and at every content iterate | **built**, branch `feature/mirror-band-whole-plasma` |
+| MB-0 | the extension removed; band tables on `[0, 1]`; a density never negative or zero, at a table and at every content iterate | **built** |
 | MB-1 | what the jump costs: error against elements, dofs and wall time at `k = 2, 3`, in `ψ`, the labels and the served slots | **measured** (below) |
-| MB-2 | the label lines' accuracy, by the adaptive loop | **the adaptive loop's** (ADAPTIVE-SESSION-PLAN.md AS-0 to AS-2, in progress): it meets `gf1-jump`'s and `jump`'s cases, `k = 2` and 3, the served slots against AS-0's graded reference |
-| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **planned**, with what MB-0 already measured |
+| MB-2 | the label lines' accuracy, by the adaptive loop | **the loop is built** (ADAPTIVE-SESSION-PLAN.md) and meets its target in every served slot on `gf1-jump` at `k = 3` (M-683, M-685), judged against its own finest run: AS-0's graded reference does not reach 1e-5 (M-682). Open: the `jump` case, and a judge independent of the loop |
+| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **built**, with two reds: `MirrorInverseBand` (IE-1 on `[0, 1]`) and `MirrorGeometry` (`R_max` at `k = 2`), `TODO`, *A mirror's band from label to label* |
 
 ### MB-0: built
 
@@ -66,7 +66,7 @@ both builds; run here in double, the single tree not built for MB-0):
   support's axial bound is the plane.
 * **Newton on the content-driven mirror is quadratic with no linear tail**:
   `ContentDrivenMirror/aSteepOuterEdgeIsReproducedQuadratically` (the
-  M-632 steep edge, `w/v = −12` per knot interval, on the cut rule under the
+  steep edge, `w/v = −12` per knot interval, on the cut rule under the
   following `τ`), `RunSession`'s steep case solving to the gate.
 * **A density is never negative**: `BandTableTests/aDensityOrTemperatureIsPositiveOnTheWholeBand`
   (refused at a knot and between knots, at the exact minimum `1/4 ± δ`),
@@ -108,20 +108,14 @@ both builds; run here in double, the single tree not built for MB-0):
   account of the band's tables say what is: the band is the whole plasma
   and F may jump at its labels.
 
-**Open after MB-0, red and named** (`TODO`): route A's contents on the
-LABEL LINES miss the content asked for — 6.2e-2 at `ψ_N = 0` and 1.36e-1 at
-1 on the shipped mirror, where every line inside is within 4.9e-3 — and the
-gap does not move from 9 knots to 65 nor from PlasmaSize 0.1 to 0.025
-(inside, both fall to 3.9e-3 to 5e-3). It is not the rows' resolution and
-is not yet attributed. `PythonSession` asserts it last, at the bound it
-held on the old band. On the same line `PythonResponse`'s `T_e` direction
-reads `V′` against Richardson at 1.13e-6 of its scale in one take and
-3.96e-7 in another, against the 5e-7 target: a knife edge. And MaNTA's first GF1 solve
-(`PythonMantaAdapterGF1`, `test_manta_s_first_gf1_solve_continues_from_the_tables`)
-stops at `λ = 0.67` of its continuation: its fixture is MaNTA's initial
-state on the OLD band, read on the whole one as another state; MaNTA's
-whole-band state replaces it, and whether the stall is a fold or a Newton
-that cannot reach an existing solution is open.
+**Open after MB-0**: MEQ's fixture of MaNTA's first GF1 solve is MaNTA's
+initial state on the OLD band, read on the whole one as another state;
+MaNTA's whole-band state replaces it (`TODO`, *MaNTA's first GF1 solve on the whole band*). The
+solve itself reaches `λ = 1` on it with the inner label's end slope tied
+(M-693). Route A's contents at the label lines miss the content asked for by
+1.4e-3 and 8.2e-4, falling with the knots (M-635), down to the floor route A's
+rows leave, whose fix is decided (`TODO`, *Route A's rows read W_t and V_t from
+the inverse band*).
 
 ### MB-1: what the jump costs
 
@@ -378,4 +372,4 @@ wants MaNTA's initial state on the whole band in place of
 | MB-0 | `BandTableTests` (new), `ContentSourceTests`, `RotatingSourceTests`, `ConfigTests`, `ContentDrivenMirror`, `RunSession`, `ContentResponse`, `SessionSmoothness`, `MirrorGeometry`, `MirrorInverseBand`, `GF1Mirror` (from `BandEdgeSweep`), `PythonBandTable`, `PythonSession`, `PythonResults`, `PythonMantaAdapter` | `configuration.rst` (*A mirror's band: the whole plasma*), `output.rst` | the two route-A sign entries closed; `TAU_K`'s note |
 | MB-1 | none: a measurement, `tools/mirror-band/mb1.py` | `MEASUREMENTS.md` (the tables below, once accepted) | — |
 | MB-2 | ADAPTIVE-SESSION-PLAN.md's: `EstimatorTests`, `AdaptiveLabelLines`, `AdaptiveTarget` | `adaptivity.rst`, `configuration.rst` (`[adaptivity]`, `[accuracy]`) | — |
-| MB-3 | `MirrorInverseBand` (IE-1 on `[0, 1]`, red now); `MirrorGeometry`'s `theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin on the label lines (`B_throats` red now), with a `jump` twin and the `R_mid` pin; `PythonResults` (`band_edge` gone); `PythonSession` (`eq.surfaces()` at a label by `R_midplane` within rounding, as MB-3c decides) | `output.rst` (*A mirror's open field lines*), `surface_geometry.rst` | — |
+| MB-3 | `MirrorInverseBand` (IE-1 on `[0, 1]`, red now); `MirrorGeometry`'s `theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin on the label lines (`R_max` at `k = 2` red now), with a `jump` twin and the `R_mid` pin; `PythonResults` (`band_edge` gone); `PythonSession` (`eq.surfaces()` at a label by `R_midplane` within rounding, as MB-3c decides) | `output.rst` (*A mirror's open field lines*), `surface_geometry.rst` | — |

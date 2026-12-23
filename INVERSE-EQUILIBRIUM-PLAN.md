@@ -13,7 +13,7 @@ reconstructing an equilibrium from measurements.
 - **The extraction costs more than the solve it follows.** Its least-squares
   Chebyshev fit costs samples × modes². On GF1 at k = 3 it takes 103 s, 883 s and
   1664 s at L0, L1 and L2. On MaNTA's loop mesh (57k elements) it ran for over
-  three hours (`TODO`, *The mirror's field-line extraction*).
+  three hours.
 - **It reads the solution's kinks.** Fitted geometry inherits `q_h`'s face jumps
   and `q̃`'s gradient kinks. M-SESSION-8 measured V′ departing from smooth by
   1e-8 before B was read from `q̃`, and the Ω table 11× over contract after.
@@ -27,14 +27,14 @@ reconstructing an equilibrium from measurements.
   Dory & Holmes (`refs/HicksDoryHolmes.pdf`, Comput. Phys. Rep. 1, 373) and by
   Takeda & Tokuda's review (`refs/TakedaReview.pdf`, §4.2–4.3).
 - **The mirror's band is the easy case for an inverse method.** There is no
-  magnetic axis in [α, 1 − α]; the axis singularity is the main difficulty in all
+  magnetic axis in the band; the axis singularity is the main difficulty in all
   three papers. The domain is a logically rectangular strip.
 
 ## 2. The problem
 
 ### Coordinates
 - **ψ itself is the radial coordinate**, on [ψ_a, ψ_b]. ψ_a and ψ_b are the band
-  edges, ψ_N = α and 1 − α. The labels ψ_inner and ψ_bnd are held during the
+  edges, the labels ψ_inner and ψ_bnd, ψ_N = 0 and 1. They are held during the
   inverse solve; they come from the HDG solve. So ψ_N is a fixed affine map of ψ,
   and no flux normalisation is solved for.
 - **σ ∈ [−1, 1] is each line's normalised total arc length.** σ = ±1 are the
@@ -112,7 +112,12 @@ a slot.
   A direction also stops where the data are the limit: a rung's gap to the
   boundary flux's contours that held within a quarter of the last rung's is
   HDG's error, not the band's truncation, and a direction whose tail is below a
-  tenth of it is resolved past what HDG can tell. Every direction reaches its
+  tenth of it is resolved past what HDG can tell. **The run's own band, whose
+  lines are delivered, stops on what they deliver**: a direction is refined
+  until every delivered quantity moves by at most `[accuracy]
+  BandDeliveredShare` of `Target` from the last rung, since the tail
+  under-reads the delivered error by four to five orders
+  (→ **[M-663](MEASUREMENTS.md#m-663)**). Every direction reaches its
   second rung, 17, before its tail is read: a first rung's few coefficients
   under-read the truncation, by 150× in a slot on the closed form. Past that a
   rung refines one direction, the one with the larger tail, since doubling both
@@ -131,7 +136,7 @@ a slot.
   default, serial (→ **[M-614](MEASUREMENTS.md#m-614)**). The assembly and the rows'
   scaling share the nodes over the same threads, each σ sum over its own
   domain. The last step's LU is kept with the answer (`InverseBandSolution::
-  solveJacobian()`): a tangent or an implicit-function solve (IE-3) reuses it
+  solveJacobian()`): a tangent or an implicit-function solve (IE-4) reuses it
   and factors nothing (→ **[M-579](MEASUREMENTS.md#m-579)**,
   **[M-584](MEASUREMENTS.md#m-584)**).
 - **At fixed counts a state's band factors nothing.** By default
@@ -241,27 +246,14 @@ transpose.
 | | | acceptance |
 |---|---|---|
 | **IE-0** | **done** — a closed form in a box (concentric circles cut by tilted ends, non-orthogonal): the inverse operator and the collocation, `InverseBandTests` | geometric in each count to 1e-12; the value to 1e-10; the Jacobian against a ladder of central differences; single's floor at a few ε (→ **[M-579](MEASUREMENTS.md#m-579)**) |
-| **IE-1** | **done on one σ domain for the rotating mirror and on two for GF1** — the fixed-boundary solve warm from ψ̃, `MirrorInverseBand`, `Run::inverseBand()` | three (GF1: four) quadratic Newton steps; X against ψ̃'s contours at HDG's error, falling at HDG's rate; geometric in the counts at fixed boundary data down to the boundary data's own smoothness. GF1 on one domain is red, `gf1sBandSolvesOnTheDefaultSigmaAxis`, until the σ axis is decided (→ **[M-580](MEASUREMENTS.md#m-580)**) |
-| **IE-2** | **done in the file output and `Run::mirrorSurfacesAt()`** — the slots, `meq::inverseBandFamily()`, the counts derived from the tails, `MirrorInverseBand`'s `theMirrorFamilyIsReadOffTheBand`; **the session's swap waits on `manta/session` merging `main`** (below) | each slot against the extraction at the extraction's own accuracy, run once as a bespoke cross-check (never the ladder); cost against the extraction (→ **[M-581](MEASUREMENTS.md#m-581)**) |
-| **IE-3** | Smoothness (MC-2's contract) | noise and departure within contract, with no kink (there is no interior reading of ψ_h) |
-| **IE-4** | E′ and E′ᵀ | against central differences; the dot-product test; cost per direction |
-| **IE-5** | Asymmetric lines | σ₀ ≠ 0, MaNTA's per-half s, on an asymmetric fixture |
+| **IE-1** | **done, on two σ domains by default** — the fixed-boundary solve warm from ψ̃, `MirrorInverseBand`, `Run::inverseBand()` | three (GF1: four) quadratic Newton steps; X against ψ̃'s contours at HDG's error, falling at HDG's rate; geometric in the counts at fixed boundary data down to the boundary data's own smoothness. **Red on the whole band**: the shipped mirror's nodes lie 3.9e-7 m from `ψ̃`'s contours against 3e-7 (`theShippedMirrorsBandSolvesWarmFromItsContours`, → **[M-580](MEASUREMENTS.md#m-580)**; `TODO`, *A mirror's band from label to label*) |
+| **IE-2** | **done**, in the file output, `Run::mirrorSurfacesAt()` and a session's snapshot — the slots, `meq::inverseBandFamily()`, the counts derived from the tails, `MirrorInverseBand`'s `theMirrorFamilyIsReadOffTheBand` | each slot against the extraction at the extraction's own accuracy, run once as a bespoke cross-check (never the ladder); cost against the extraction (→ **[M-581](MEASUREMENTS.md#m-581)**) |
+| **IE-3** | **done** — smoothness (MC-2's contract), `SessionSmoothness`'s `theMirrorIsSmoothInItsTables` | noise and departure within contract, with no kink (there is no interior reading of ψ_h) |
+| **IE-4** | **built** — E′ and E′ᵀ, down to the band's data; `MirrorFamilyTangent` is red, its difference round-off-bound (`TODO`). Owed: E′ᵀ carried to the HDG state, and single | against central differences; the dot-product test; cost per direction |
+| **IE-5** | **done** — asymmetric lines, `MirrorGeometry`'s `theSolvedAsymmetricFamilyConvergesOnTheTracedField` | σ₀ ≠ 0, MaNTA's per-half s, on an asymmetric fixture |
 
 Every stage runs in both builds, with the same tests and bounds (5e-7 for final
 quantities).
-
-**The session's swap (MC-1), one call.** A session's snapshot holds a
-`MirrorGeometry`, extracted at frozen `MirrorDecisions` (`manta/session`). Once
-`manta/session` merges `main`, its snapshot calls `Run::Impl::bandFamily(
-decisions.lines, decisions.bandPsiNodes, decisions.bandSigmaNodes,
-decisions.bandSigmaDomains )` in place of `meq::extractMirrorGeometry()`, and
-`MirrorDecisions` gains those three counts, read off the family it froze
-(`MirrorGeometry::bandPsiNodes`, `bandSigmaNodes`, `bandSigmaDomains`; zero
-derives them), so that a later state solves at the same counts; a resolve
-clears `Run::Impl::solvedBand`, the band kept for one state, as it clears the
-written family. The decisions' per-line modes and samples have no part in a
-band. Its acceptance is
-`RunSession` and `SessionSmoothness`.
 
 ## 4. Tokamaks: the same solve on an annulus (the user, 2026-11-23)
 
@@ -301,8 +293,12 @@ have settled the method.
 - **Where the edge lines' dV′/dψ stops converging** (M-692): with the plane
   ends and the C¹ edge-interface node, the remaining refinement change on
   gf1's edge lines follows the density tables' taper knees, not the band.
-  Whether ψ goes to elements or the tables to a smoother taper waits on the
-  user.
+  Elements in ψ, prototyped on `feat/band-psi-elements`, resolve them and stay
+  selectable there, Chebyshev the default (the user, 2026-12-16; M-694 on that
+  branch).
+- **Why σ converges algebraically**, in the delivered `dL/dψ` and `dz/dψ`: at
+  1e-4 neither ψ basis closes the delivered stop, since both share σ. **First,
+  by the user's decision, before more on ψ.**
 - **ψ is smooth enough for Chebyshev** in the band: geometric in the interior
   (M-580). The data's own kinks are the open floor (M-692).
 - **Where the band meets the cut rule.** In the band the inverse solve is
@@ -310,5 +306,5 @@ have settled the method.
 - **A device route.** The band is a small dense problem on the host: its LU is
   LAPACK's, its assembly threaded beside it, and the boundary flux is read at
   its boundary nodes (a few hundred points per Newton step, located by
-  `meq::PointLocator`), not over the HDG mesh. Whether a session under a Device wants the LU on it (cuSOLVER) is a
-  timing question for the session's swap.
+  `meq::PointLocator`), not over the HDG mesh. Whether a run under a Device wants the LU on it (cuSOLVER) is a
+  timing question; a session refuses a Device.

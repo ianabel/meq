@@ -51,8 +51,10 @@ software and part bandwidth.
 * **The next A100 run**, whose purpose is to confirm the form build on the card
   and the threaded field seed on `ff3`. Bring the kit up with `update.sh`, then
   `check.sh` and `job.slurm`. What it should bring back, against M-325:
-  * **Provenance**: `env.txt` names `meq 6c68287…` and `mfem 02266d9…` (the
-    mirror's snapshot of `meq-integration` `06d6680729`); `nvidia-smi` names the
+  * **Provenance**: `env.txt` names the commits the kit was packed from. As it
+    stands those are `meq 6c68287…` and `mfem 02266d9…` (the mirror's snapshot
+    of `meq-integration` `06d6680729`), and `main` is far past them: repack
+    first; `nvidia-smi` names the
     card, and **on a 40GB part every CUDA number is confounded with M-325's
     80GB card** and is compared with M-319's hardware instead.
   * **Answers**: `check.sh` PASS on all four cases, every arm printing M-325's
@@ -118,9 +120,10 @@ software and part bandwidth.
 
 ## 0. Where this starts from
 
-`../mfem/install` is MFEM 4.10.1 on `meq-integration`, `MFEM_USE_CUDA = YES`,
-`CUDA_ARCH = sm_75`, `MFEM_USE_CUDSS = YES`, `MFEM_USE_DOUBLE`,
-`MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE`, and **`MFEM_USE_MAGMA = NO`**, so
+The CUDA MFEM MEQ links is `../../mfem/install-single` (`CLAUDE_MFEM.md`), on
+`meq-integration`: `MFEM_USE_CUDA = YES`, `CUDA_ARCH = sm_75`,
+`MFEM_USE_CUDSS = YES`, single precision; no double CUDA install is kept. It
+has `MFEM_USE_OPENMP` + `MFEM_THREAD_SAFE`, and **`MFEM_USE_MAGMA = NO`**, so
 `BatchedLinAlg`'s only device backend is `GPU_BLAS`.
 
 **Upstream's chain pays end to end above about 4k elements, on quads.**
@@ -173,8 +176,8 @@ wrappers for a caller asking for the plasma term by name (§3.4a).
 
 **Open: `meq::RotatingSource` has no device form.** It does a safeguarded Newton
 root find per point and throws on non-convergence; a device form needs a
-fixed-iteration root find with an error flag. Every case that wants a following
-`τ` is a `RotatingSource` (§8).
+fixed-iteration root find with an error flag. The following `τ` is the host's
+default for every source but Solov'ev's, and refused under `--device` (§8).
 
 ### 1.2 The host-pointer read sweep, and the funnel rule
 
@@ -265,8 +268,9 @@ builds no block-nonlinear form, and `Mnl_p` carries `meq::SourceIntegrator`.
 MEQ's residual and gradient take the caller-integrand route instead
 (`CanBatchNonlinearResidual()`, which wants an explicit `IntegrationRule`).
 **The face constraint takes the LINEAR route**, `c_bfi_p`, assembled once per
-solve, because `FaceConstraintMode` stays at its default `Frozen` — MEQ never
-calls `SetFaceConstraintMode()`, and a change of that default upstream would move
+solve, because `FaceConstraintMode` stays at its default `Frozen` wherever `τ` is
+fixed — MEQ sets it to `Live` only for a `τ` that follows the reaction — and a
+change of that default upstream would move
 the constraint onto the per-step route silently. A state-dependent `τ` is
 exactly that move (§8). MEQ's own instruments — `batchedPotFaceAssemblyTaken()`,
 `batchedTraceAssemblyTaken()`, `batchedLocalFactorTaken()`,
@@ -515,9 +519,9 @@ the second arm adds batched arithmetic. The driver's device default is
 `"batched"`; a test that wants the exact host loops names `"serial"`.
 
 **cuDSS ordering.** cuDSS 0.8.0 varies run to run (up to 3.6e-15 at 16
-columns), and its deterministic mode cannot serve MEQ's `N + 4` right-hand sides
-(`CLAUDE_DECLINED.md`, *cuDSS determinism: SetDeterministic and per-column
-Mult*). **cuDSS and single precision are the two steps that spend the
+columns) but in its deterministic mode, which takes one right-hand side: MEQ
+runs it there, a column at a time, so a run repeats to the bit
+(→ **[M-546](MEASUREMENTS.md#m-546)**) and is still not the host's bits. **cuDSS and single precision are the two steps that spend the
 bit-exactness instrument, so they go last among the residency items, after the
 exact baseline is banked** — `DeviceParity`'s exact CUDA arm was pinned before
 item 6 for that reason. Printed parity survives cuDSS: the driver prints seven
@@ -548,7 +552,7 @@ is why the card arm and the checksum stand beside it.
 | **1b. Ordering-protected reads** | a limited free-boundary case with the support frozen — no `refreshXPoint`, no `refreshPlasmaComponent` — clean under `debug` | **met**: `examples/limiter-halfdisc.toml` → [M-318](MEASUREMENTS.md#m-318) |
 | **2. Threaded assembly under a Device** | the same digits at `OMP = 1` and `OMP = 8` under `debug` | **met for serial assembly**; threaded assembly with a Device is **refused** above one thread, which is the resolution of this row → [M-188](MEASUREMENTS.md#m-188) |
 | **3. A device integrand** | the analytic fixture ladder unchanged: `k+1` in `ψ` and `q`, `k+2` in `ψ*`, on `ManufacturedNonlinear` and `SimilarityExponential` at `k = 1…3`, host and device agreeing to round-off. A device path that changes a rate is a wrong integrand | the acceptance for any integrand kernel |
-| **4. The whole chain** | *"psi_ax, psi_bnd, the X-point and the Newton count identical to the host ... on machine-f-diiid.toml"*, under `debug` and `cuda` — **and on every nonlinear example**, since a bordered row certifies consistency and not correctness | **met** on the cases `DeviceParity` runs (→ [M-223](MEASUREMENTS.md#m-223)): `machine-f-diiid`, `mhd-rectangle`, a moving-support `diverted-tokamak`, `flux-surfaces` and a pinned `q-driven`. **Open:** the sweep of shipped examples under `cuda` ([M-238](MEASUREMENTS.md#m-238)) covers 29 of the 44 `examples/*.toml` |
+| **4. The whole chain** | *"psi_ax, psi_bnd, the X-point and the Newton count identical to the host ... on machine-f-diiid.toml"*, under `debug` and `cuda` — **and on every nonlinear example**, since a bordered row certifies consistency and not correctness | **met** on the cases `DeviceParity` runs (→ [M-223](MEASUREMENTS.md#m-223)): `machine-f-diiid`, `mhd-rectangle`, a moving-support `diverted-tokamak`, `flux-surfaces` and a pinned `q-driven`. **Open:** the sweep of shipped examples under `cuda` ([M-238](MEASUREMENTS.md#m-238)) covers 29 of the 48 `examples/*.toml` |
 | **4b. The crossing count** | transfers of a device-written state per Newton step, instrumented: `meq::countedHostRead()` asks `Memory::DeviceIsValid()` before the funnel and names its site by `__LINE__` | **built**. It sees MEQ's funnels only, its coverage is part of the measurement, and it is the one throughput-shaped acceptance this machine can honour. Correctness cannot tell a resident step from a partial one: an answer right to every digit can come with 4× the work ([M-187](MEASUREMENTS.md#m-187)) |
 | **4c. The upload count, and the pair** | uploads in B, zero in C, one download in D, read together | **built** (`countedDeviceRead()`, `PhaseScope`); `Run.cpp` prints the split under `--profile` |
 | **5. Anything about speed** | not on this machine | the A100 kit (*What is next*) |
@@ -755,9 +759,8 @@ G and H once per gradient.
 
 **MEQ's half that is open:**
 
-* an analytic `∂²F/∂ψ²`, host and POD, pinned by `SourceViewTests`: both
-  routes difference `dFdPsi()` at a step of `1e-6 (|ψ| + 1e-3)`, which in
-  single leaves `dτ/dψ` a few digits;
+* the POD `∂²F/∂ψ²` against the host's in `SourceViewTests`: both are analytic
+  (`sourceD2FdPsi2()` on the device), and no unit case compares them;
 * the border columns through `NPCFaceStabilizationColumn()`, with the mixed
   second derivatives on the device;
 * the reconstruction through `FreezeFaceStabilization()`, and its tangent
@@ -773,8 +776,7 @@ G and H once per gradient.
 
 **Stages.**
 
-0. Host: **done** — face-point sampling, the Jacobian exact but for
-   `∂²F/∂ψ²`'s difference; `RotatingMirror`'s
+0. Host: **done** — face-point sampling, the Jacobian exact; `RotatingMirror`'s
    `aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic` asserts the
    quadratic tail where the follow branch binds.
 1. The residual and the gradient on the seam: **done** for the device
@@ -902,12 +904,12 @@ per-point host loop inside the solve, which the refusal exists to prevent:
    keys that read on `( e, q )` or evaluates it at `x`** — which is also
    the fix for the solved-flux read below.
 
-**What it needs, MEQ's half**, once those land:
+**What it needs, MEQ's half**:
 
-* **`Δ` as device data.** Every `meq::Anisotropy` is a caller's virtual and
-  the library ships no model of its own (AN-6f has not built the driver's), so
-  there is nothing yet to give a POD form as `meq::SourceView` gives the
-  source. Until there is, the point route is the interim: the points from a
+* **`Δ` as device data.** Every `meq::Anisotropy` is a virtual. The library
+  ships one model, `meq::SeparableAnisotropy`, which the driver's
+  `[source.anisotropy]` builds, and it has no POD form as `meq::SourceView`
+  gives the source. Until it has, the point route is the interim: the points from a
   kernel, `Δ` on the host, the table uploaded (§9's `PsiIntegrand` pattern).
 * `AnisotropicFluxLaw::evaluate()`'s arithmetic as device code, with `ψ_c` at
   the law's points (`buildAnisotropicConductorTable()`, built once per mesh)

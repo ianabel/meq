@@ -19,7 +19,10 @@ interval's quadrature delivers, not from a rule written for one fixture.
   ContentMomentOrder`, else the target's, `contentMomentOrderFor()`) is the
   top; `contentMomentFloor` (3) the floor. A solve with no selection held runs
   at the top everywhere, so a plain `meq` run and a session's first Solve are
-  unchanged.
+  unchanged. **The order asked for is the top, so a run that asks 3 asks the
+  floor and nothing is chosen**: it runs order 3 everywhere, its error at the
+  inner label included. A coupled run that wants the choice writes no
+  `ContentMomentOrder`, or 6, `meq.manta`'s default.
 * **Measured at the held answer.** Three builds without the motion: every
   interval at the floor, at the top and at the reference, top + 2. A part is
   counted in the band interval holding its least `psi_N`
@@ -63,8 +66,8 @@ knots (24 intervals), order 3 measured against 8:
 ## Open
 
 * **A paired coupled run**: the selection against 6 everywhere through
-  mirror-physics, with the profiles at both edges, as for the inner-label
-  raise.
+  mirror-physics, with the profiles at both edges. It needs a run that asks
+  order 6 or no order; mirror-physics' own default is 3.
 * **Staleness.** The choice is made at the first Solve's answer and kept for
   the mesh. A run whose profiles move far from there may need the choice made
   again: `estimate_selected` against `budget` at a later answer is the test.

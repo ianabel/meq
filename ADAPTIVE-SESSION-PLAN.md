@@ -1,8 +1,10 @@
 # ADAPTIVE-SESSION-PLAN.md: MEQ adapts its mesh inside a MaNTA session
 
-**Status: planned, not started.** The user chose this direction on
-2026-12-07 and decided its mesh policy and safe points (§2.1), its metric
-(§1) and its restarts (§2.4); two questions stay open (§8). It uses an
+**Status: built, AS-0 to AS-5, on `main`** (`Run::adapt()`,
+`meq.Session.adapt()`, the adapter's `Adapt`). **Open: AS-4's coupled GF1
+acceptance.** The user chose this direction on 2026-12-07 and decided its
+mesh policy and safe points (§2.1), its metric (§1), its restarts (§2.4) and
+its defaults (§8). It uses an
 adaptive pathway, not an a priori grading, to buy back a mirror's accuracy
 at its label lines. A free-boundary solve moves those lines away from the
 vacuum's as `β` changes (MIRROR-BAND-PLAN.md MB-2), so a grading fixed
@@ -10,7 +12,7 @@ before the session cannot follow them. Fitting the mesh to the lines
 (r-adaptivity) is not chosen. Tokamaks are out of scope.
 
 **It builds on** two things:
-- MB-0 (`feature/mirror-band-whole-plasma`, being merged). The band is
+- MB-0 (MIRROR-BAND-PLAN.md). The band is
   `ψ_N ∈ [0, 1]`, F jumps at both labels, and a density is never negative.
   Only on that band does the run serve lines at the labels.
 - The warm start's end-wedge rule on `main` (930224a, M-640, M-641). With
@@ -93,6 +95,9 @@ steps**:
 | the end of a steady solve's continuation stage | `SteadyState.cpp`, `solveSteadyState()`'s stage loop | starts the next stage from the state reached |
 | between levels of MaNTA's own mesh adaptation | `MeshAdaptation.cpp`, `runAdaptiveMesh()` | builds a fresh `SystemSolver` per level |
 | **inside the first `Solve`, before it returns** | `meq.manta`'s `continue_to()` | no G exists yet, so a mesh chosen before the first answer is no discontinuity |
+
+The third does not occur: MaNTA refuses its own mesh adaptation beside any
+geometry source (`refuseAdaptationWithGeometry()`).
 
 **The criterion.** At a safe point MEQ computes `E`, §3's served-slot
 estimate, on the answer MaNTA accepted:
@@ -205,9 +210,9 @@ slots' own units, kept beside η and not added into it.
 | L2 | **the edge term's share**: η₁ restricted to the cut elements, `h_K ‖F/R + div q_h‖_K`, divided by `|q|_ℓ |K|^{1/2}` | the residual of the step in F that `q_h`'s polynomial divergence cannot follow | a posteriori; it is η₁'s own integrand, read on the cut rule | it reads the jump's L2 size, not `q_h`'s pointwise error; one more constant |
 | L3 | **the served-slot recovery**: at each served node, `|q_h − ∇ψ*/R| / |q|_ℓ` | `q_h` against the `k + 2` reconstruction at exactly the points MaNTA reads | in the slots' own units, inside the band as well as at the labels: a candidate for `E` everywhere | at a label both fields carry the `O( h )` defect, so it may underestimate there |
 
-Once `fix/tau-edge-term` lands, `τ` on a cut element reads an element-level
-reaction `c_K` (the cut rule's integral of `c` over the plasma part plus the
-edge share `E_K`, under a `C¹` smooth max, M-642); L1 and L2 read F, not
+Under a `τ` that reads an element-level reaction `c_K` (the cut rule's
+integral of `c` over the plasma part plus the edge share `E_K`, under a `C¹`
+smooth max; a prototype on `fix/tau-edge-term`, not to be merged as it is), L1 and L2 read F, not
 `c`, so neither takes `c_K` itself, but both read the same per-element cut
 rule pass (its plasma part, its edge and its interface points), which AS-1
 shares with `τ` rather than repeats.
@@ -615,20 +620,20 @@ is convex, as GF1's half disc is, and elsewhere the band continuation
 covers the points between `Γ_h` and `Γ` (M-640) and an uncovered point
 throws. AS-3 asserts that 0 points fall outside.
 
-**R7: the reference.** Until AS-0 lands, no label-line figure below about
-1e-4 is a measurement (M-647).
+**R7: the reference.** AS-0's graded rungs do not reach 1e-5: the 2 mm rung
+carries 3.5e-5 in the outer midplane field (M-682), so no label-line figure
+below that is a measurement on `gf1-jump`.
 
 ## 8. Open questions for the user
 
-One stands as the plan's recommendation until the user decides it; the
-others are decided.
+None is left: each is decided or moot.
 
 - **Q5. The label term is on by default**, the user's decision, at every
   target, with `[adaptivity] SessionMargin` configurable: it adds nothing
   where F is continuous (`AdaptiveLabelLines`).
-- **Q6. The fallback.** Recommended: if AS-1's candidates fail, the
-  dual-weighted residual for the label slots (§3.2) is the route, re-planned
-  with the user. **Open.**
+- **Q6. The fallback** was the dual-weighted residual for the label slots
+  (§3.2), had AS-1's candidates failed. **Moot**: the jump indicator is built
+  and on by default.
 - **Q7. The one-shot marking is off by default**, the user's decision, and
   stays available as `[adaptivity] OneShot`: on `gf1-jump` it costs 1.05 to
   1.86 times the loop's solve time for no accuracy (M-685).

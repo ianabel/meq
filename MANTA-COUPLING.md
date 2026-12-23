@@ -138,7 +138,7 @@ so neither side needs to know the other's internals.
 
 ## 3. The interface, hook by hook
 
-Nine pure virtuals and six with defaults. Deriving from `FieldModel`:
+Five pure virtuals and seven with defaults. Deriving from `FieldModel`:
 
 ### Required
 
@@ -157,6 +157,7 @@ Nine pure virtuals and six with defaults. Deriving from `FieldModel`:
 | `updateFieldJacobian(dRdpsi, dRddpsidt, alpha)` | forms $B$ densely, partial-pivot LU | MEQ's block is large and structured; do not form it |
 | `applyB` / `applyBTranspose` | dense matvec | ditto |
 | `solveB` / `solveBTranspose` | dense LU solve | **this is MEQ's existing hybridized solve** |
+| `dFieldResidual_dt` | zero | the rows' explicit time dependence, a programmed coil current say |
 | `resetForRun()` | no-op | mandatory if MEQ caches anything; see §8 |
 
 **MaNTA never needs $B$ itself — only the ability to apply and invert it, in
@@ -193,8 +194,10 @@ $P_\phi$ the canonical toroidal angular momentum, proportional to $\psi$ when
 $\rho/a$ is small. MEQ does not take moment tables along the line. It maps
 $f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
 moments at its own iterate's $|B|$ and at the potential MaNTA hands over
-(`ANISOTROPY-PLAN.md`, AN-7). **MaNTA hands MEQ $\phi(l)$ along each field
-line**, so MEQ does no line solve in the tight coupling: as $\phi(\psi_N, s)$,
+(`ANISOTROPY-PLAN.md`, AN-7). **For the isotropic case route A supersedes the
+handover of $\phi$**: MEQ solves the line's quasineutrality inside its own Newton
+from MaNTA's contents (`MANTA-EQUILIBRIUM-PLAN.md` §8.5). With $f_s$ MaNTA hands
+MEQ $\phi(l)$ along each field line: as $\phi(\psi_N, s)$,
 $s \in [-1, 1]$ each half's normalised arc length, $0$ at the midplane and
 $\pm 1$ at the throats, at the nodes of the geometry MEQ serves
 (`MANTA-EQUILIBRIUM-PLAN.md` §8.3, DM4 and DM6).
@@ -478,10 +481,6 @@ Honest list, so none of these arrive as surprises:
 * **A field model cannot be written in Python.** `FieldModel` has no pybind11
   class, and `FieldModel` is a `ProblemSelection` key, so a coupled run is a
   config-file run. Not a problem for MEQ, which is C++.
-* **An objective whose integrand reads geometry directly loses its
-  $\mathrm{d}G/\mathrm{d}\psi$ term** — `AdjointProblem` reports derivatives with
-  respect to $u$, $q$, $\sigma$ and $\phi$, and geometry is not among them. Zero
-  by construction today rather than by assumption.
 * **A field model cannot depend on an adjoint parameter**, so
   $\partial R/\partial p$ is zero. Relevant the moment anyone wants to optimise a
   coil current.

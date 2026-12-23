@@ -82,18 +82,15 @@ this is the likely outcome and why it is an estimate rather than a result.
 
 ### 0.3 The structural argument, which neither measurement decides
 
-**The interpolatory form is the only shape in which MEQ's own integrator can
-ever reach a device.** `CLAUDE_DEVICE.md`, *Which integrators need device offload*,
-ranks `meq::SourceIntegrator` **first** and says it "is the only one on this
-list MEQ can write itself". A quadrature loop containing a virtual
-`meq::Source::f()` call per point has no kernel in it. `A9 F( γ )` and
-`A9 diag( F'( γ ) ) [ B11 B12 ]` are a batched GEMM and a pointwise map, and
-`MixedSystemHybridization::LocalFactorMode::Batched` already carries the `(1,0)` block
-through the batched routes — upstream's
-*"The batched local routes carry the (1,0) gradient block"* is a test for
-exactly that. This argument is structural and is not decided by §0.1.
+**There is no device argument for this port.** The quadrature loop runs on the
+device: `meq::SourceView` is the source as plain data, and
+`meq::DeviceNPCOperator` evaluates it in a kernel through upstream's
+caller-integrand route (`DEVICE-PLAN.md` §1.1). What the interpolatory form
+would still bring there is a batched GEMM and a pointwise map in place of that
+kernel, which is a cost question and not measured. A `RotatingSource` has no
+device form on either route.
 
-**And it deletes a load-bearing constraint.** `GradShafranov.cpp:3396-3418`
+**It deletes a load-bearing constraint, at a fixed `τ`** (§4.2). `GradShafranov.cpp`
 documents at length why *the whole potential block* has to sit on the non-linear
 form — "the one structural decision in this file that is not obvious from the
 weak form". With the source on the **block** non-linear form instead, the HDG
@@ -260,8 +257,7 @@ still constant, still assembled once, with `F` itself interpolated. That is
 
 ## 2. Verdict
 
-**Bounded by §0.1's measurement, with a strong independent reason to do it
-anyway.**
+**Bounded by §0.1's measurement, and it has no other reason to be done.**
 
 * The **accuracy** question is answered for the smooth fixed-boundary ladder and
   the answer is *no order is lost* — proved in paper I and measured by MFEM on
@@ -278,9 +274,7 @@ anyway.**
   half is one adapter class, one branch in `buildForms()`, and — the real work —
   **five** existing quadrature loops that must acquire interpolatory twins
   (§6.2).
-* The **structural** case (§0.3) stands whatever §0.1 says.
-
-**Not worth doing** only if the device path is abandoned.
+* The **structural** case (§0.3) is the constraint it removes, and that alone.
 
 ---
 
@@ -432,6 +426,10 @@ Under CCSZ, following MFEM's own `RunAffine()`:
 | source | `darcy->GetBlockNonlinearForm()->AddDomainIntegrator( reaction )` |
 | HDG face stabilisation, interior | `darcy->GetPotentialMassForm()->AddInteriorFaceIntegrator( ... )` — the **linear** `M_p` |
 | HDG face stabilisation, boundary | `darcy->GetPotentialMassForm()->AddBdrFaceIntegrator( ..., fittedMarker )` |
+
+**At a fixed `τ` only.** The host's default `τ` follows the reaction, a live
+face constraint (`FaceConstraintMode::Live`) whose integrators cannot sit on the
+linear `M_p`; a run on this route sets `Tau`, or keeps its faces non-linear.
 
 `EnableHybridization()` tests `if (M_p)` first, so the face integrators become
 `c_bfi_p`, the linear constraint assembled once per solve — which is the route
@@ -894,8 +892,8 @@ confined to the plasma, rather than silently running the fill's gate off.
 
 `CLAUDE.md` draws the line at whether a key can change the answer:
 `AssemblyMode` and `TraceSolver` are exposed because they cannot;
-`Globalisation` and `NonlinearOrdering` are withheld because they report
-different discrete solutions. **`SourceTerm` is a discretisation change and
+`Globalisation` is withheld because it reports different discrete
+solutions. **`SourceTerm` is a discretisation change and
 therefore changes the answer by construction**, at `O(h^{k+2})` on a smooth
 problem and possibly by an order at a plasma edge. It stays a library setter
 until IH-2 through IH-6 have all reported, and it is exposed then only if they
@@ -916,13 +914,9 @@ at all, which is what `GetNumLocalNLIterations() == 0` asserts. The whole
 `formSystem()`-per-accepted-step apparatus went away with the port to NPC and
 nothing here brings it back.
 
-**It DOES apply to `CondenseThenLinearise`**, the backup, where the block
-non-linear integrator makes every element's elimination non-linear — and
-upstream's `RunAffine()` even had to raise the local solve tolerances
-(`SetLocalNLSolver( Newton, 1000, 1e-13, 1e-16 )`) to stop the local rtol of
-1e-6 capping the outer Newton at ~1e-5. **MEQ must do the same in the
-interpolatory arm if it runs the condensation at all**, and `SolverContract`'s
-`theOrderingNeverIteratesInsideAnElement` is where that is checked.
+NPC is MEQ's only ordering, so upstream's `RunAffine()` tolerances for the
+element-local solve have no counterpart here; `SolverContract`'s
+`theOrderingNeverIteratesInsideAnElement` checks that none runs.
 
 **AND THE GAP WORTH NAMING: UPSTREAM HAS NO NPC TEST FOR THE INTERPOLATORY
 TERM.** `tests/unit/fem/test_mixed_system_reaction.cpp` drives everything through

@@ -47,10 +47,10 @@ built.
   `contentStepAt()` at the converged state, whose `isHere()` matches the state
   to the bit. So the held step is kept in a slot of its own, never handed to a
   tangent, and the response is the exact linearisation at the answer, as now.
-* **The cold solve and the continuation's stages.** A step that starts cold, or
-  a stage of `continue_to()`, builds its content step as now. The chord is for
-  a resolve whose start is an answer's neighbour. This keeps branch selection
-  (CLAUDE.md, *Globalisation*) where it is.
+* **The cold solve's first step.** A solve that starts cold has no held step
+  to adopt and builds its own. A stage of `continue_to()` is a resolve like
+  any other: it starts from a snapshot and adopts the step held there, under
+  the rules below.
 
 It is **not** `CLAUDE_DECLINED.md`'s frozen midplane table. That froze a term
 of the residual and made Newton linear in the answer. This holds only Jacobian
@@ -58,16 +58,14 @@ blocks, and the residual is exact.
 
 ## The rule for rebuilding
 
-The held step is rebuilt, and the step re-taken from the current iterate with
-the fresh blocks, when any of these holds:
+The held step is rebuilt at the current iterate when any of these holds:
 
 1. there is none, or its structure is not this solve's: block count, the
    unknowns' layout, the gauge's knots, the mesh generation (an adapt), the
    labels' bordering;
 2. the last step contracted the residual by less than a factor `θ`, that is
-   `‖r_{k+1}‖ > θ ‖r_k‖`, with `θ` to be measured (CC-0) and 0.1 the
-   starting value;
-3. it has served `K` steps, with `K` measured; this is a cap against a slow
+   `‖r_{k+1}‖ > θ ‖r_k‖`, `θ = 0.1` by default;
+3. it has served `K` steps, 4 by default; this is a cap against a slow
    drift that rule 2 sees too late.
 
 Every rule reads the residual history and the step count alone, so a run
@@ -94,27 +92,14 @@ already show, under 3.5% of a step on GF1.
 | CC-2 | **Measured.** `[MEQEquilibrium] ContentChordTheta` and `ContentChordUses` (4 where not given), through `Session.set_content_chord()`; no TOML key. GF1 cold through mirror-physics at `ContentMomentOrder = 3`, `[accuracy] Target = 1e-3`, θ = 0.1, K = 4, paired against the same run without it: 251 Newton steps against 208, 70 content steps prepared and 181 held; content step 324 s → 106 s, Newton time −22.8%, MEQ time −20.7%, wall 967 s → 793 s (−18.0%). The converged profiles agree to 5.3e-7 of their scale or better. The content refresh (148 s) and the elimination (105 s) are now larger than the content step | GF1 cold A/B through mirror-physics: \|F\| at every slice to 3 digits, MEQ call time reported, `content_steps_prepared` and `content_steps_held` per Newton step reported |
 | CC-3 | **Built in `meq.manta`**: on by default at θ = 0.1 (`CONTENT_CHORD_THETA_DEFAULT`) and 4 uses; `ContentChordTheta = 0` turns it off, so a caller writing the key tests the value's presence, not its truth: one that writes nothing for a θ of 0 gets the chord. `Session` and the driver keep it off unless asked; `content_steps_held` in the timings says whether a run took it. | The suite green as before; `MEASUREMENTS.md` gets the A/B table |
 
-## What decides it
-
-The prize is bounded by how many content steps are saved, less the extra
-Newton steps the chord's slower convergence costs:
-
-* a step without the prepare costs about 2.5 s on GF1, against about 5.3 s;
-* holding the step across resolves, where 1-to-3-step solves leave most of
-  the prepares, is where most of the saving is.
-
-So CC-0 has to report three numbers: prepares per Newton step, steps per
-solve, and the total, against the A/B's 208 steps and 1363 s of MEQ call
-time.
-
 ## Open
 
 * **`K`**: a quarter of CC-0's holds reached 4, so a larger cap is the next measurement.
-* **Holding across resolves.** Whether the held step stays good from one of
-  MaNTA's calls to the next, which is the larger saving, or only within one
-  solve. CC-0 measures both.
+* **CC-3's A/B table** is not in `MEASUREMENTS.md`: CC-0's and CC-2's figures
+  are in this file alone.
+* **The legs CC-2 left largest are cheaper since** and it is not re-measured:
+  the moments' points are held across solves, and the elimination contracts
+  `B` on its support, both after CC-2's run.
 * **The refreshes.** There are 4.3 content refreshes per Newton step, and two
   thirds of the refreshes that build their points miss the moment cache. They
-  are separate from this plan (`content_refresh`, 20% of Newton on GF1), and
-  CC-0's histories show whether the line search's trial residuals are taken at
-  all from a warm start.
+  are separate from this plan (`content_refresh`, 20% of Newton on GF1).

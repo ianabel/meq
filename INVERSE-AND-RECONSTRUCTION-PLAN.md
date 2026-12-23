@@ -1438,7 +1438,9 @@ gauge-free fit well posed — the same role, one layer up.
 `refs/Refs.md:297` records Fitzgerald, Appel & Hole (2013) as *"the only
 implementation in the list and the only entry carrying both generalisations at
 once"* — toroidal flow **and** anisotropic pressure, in EFIT. **MEQ has toroidal
-flow and not anisotropy**, so the overlap is genuine and partial.
+flow, and a prescribed anisotropy on the box and the mirror**
+(`ANISOTROPY-PLAN.md`), so the overlap is genuine; no reconstruction in MEQ
+carries either.
 
 **The PDF is not on disk and is not read here, so nothing further is claimed
 about it.** `doi:10.1088/0029-5515/53/11/113040` — and `Refs.md` records

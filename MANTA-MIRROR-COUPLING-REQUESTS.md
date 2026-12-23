@@ -50,6 +50,12 @@ or `"reduced"` (tier 1; the model declares `response = Model`). The model's
 | `TimingsFile` | each call's record appended as one JSON line (MEQ's legs as `[wall, cpu]`), for reading a run's timings without parsing stderr; relative to the working directory; none by default |
 | `ContentChordTheta`, `ContentChordUses` | the content step held across MEQ's Newton steps and from one Solve to the next while the last step contracted by θ or better, for at most the uses given; the residual and stopping test stay exact, so the answer is unchanged. On by default at θ = 0.1 and 4 uses; `ContentChordTheta = 0` turns it off |
 | `TraceSolverReproducible` | MEQ's `[solver]` key for the session: PARDISO's reproducible mode at a fixed `N`, the same bits at every thread count and from run to run (off unless MEQ's TOML sets it) |
+| `ContentMomentOrder`, `ContentMomentSelection` | the content moments' rule order, and whether the session lowers it per knot interval where that keeps the delivered profiles within a tenth of MEQ's target (true by default). **The order is the TOP of that choice**: leave it out, or ask 6, its default; 3 is the floor, so asking 3 runs order 3 everywhere |
+| `MirrorBandPsiNodes`, `MirrorBandSigmaNodes` | the band's counts: MEQ's TOML's, else 25 each at a `Target` of 1e-3 or looser, else derived |
+| `ContinuationMinimumStep` | the smallest step of the first `Solve`'s continuation, 2⁻⁶ by default |
+| `Extension` | MEQ's `[source.extension]` table for the session (`Type = "smooth"`), off by default |
+| `RestartFile` | the `.nc` the model wrote beside MaNTA's restart file, set by the driver on a restart; without it the first `Solve` continues from the tables |
+| `BaseDirectory` | what `Config`'s and `RestartFile`'s relative paths are read against |
 
 **From MaNTA's `[configuration]`**, one source of truth: `Superconvergent`
 (false where absent) is the scheme, and `PolynomialDegree` (or its alias
@@ -61,7 +67,7 @@ with them is refused there, naming both. A `[MEQEquilibrium]` that still sets
 
 ## 2. The label and the points
 
-- **`x = (ψ_N − α)/(1 − 2α)`** on `[0, 1]` (DM1), the case's own label.
+- **`x = ψ_N`** on `[0, 1]` (DM1), the band the whole plasma, the case's own label.
 - **The geometry is served at the grid's faces, at the `k + 1` basis nodes
   every `Solve` is handed (`Y.getPoints()`, in both schemes), and, under
   `Superconvergent`, at each cell's `k + 2` star nodes**

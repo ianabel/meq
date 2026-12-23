@@ -21,7 +21,7 @@ extensions are built for **the system Python**, 3.14.4 here (headers in
 ## The design rule: a front end, not a second driver
 
 **`meq`, `meq-convert` and the Python module are three front ends on ONE run.**
-The run is `meq::Run` (`src/meq/Run.cpp`, about 8,100 lines), in four phases
+The run is `meq::Run` (`src/meq/Run.cpp`), in four phases
 that share state: configuration, setup, solve and refine, and write. Every
 refusal, the reactive ladder, the retry rung, the label checks, the warm
 start, the exterior-source diagnostic and the outputs live there and nowhere
@@ -104,7 +104,8 @@ Seven decisions in it, each with its reason:
 4. **`solve()` after the first warm-starts from the last converged state, on
    the same mesh.** It takes the whole iterate `( q, ψ, ψ̂ )`, labels and
    exterior coefficients, exactly as a `.nc` restart on its own mesh does.
-   **The mesh is frozen after the first solve unless `solve( adapt = True )`**:
+   **The mesh is frozen after the first solve**, and a session moves it only
+   when asked (`Session.adapt()`, ADAPTIVE-SESSION-PLAN.md):
    an outer fixed-point loop converges to a fixed point of a fixed discrete
    map, and a mesh that moves every outer iteration makes the loop's residual
    the mesh's.
@@ -440,8 +441,9 @@ solved flux, not rounding.
 the code `write()` uses (`Impl::writeFluxSurfaces()`), and equal to the file
 `write()` then writes; `eq.surfaces( rho )` is its 1-D quantities at labels of
 the caller's, by the family's monotone cubic, within 1e-14 at the family's own
-labels, and refused outside the cut rather than extrapolated. Refused beside a
-box support, whose field lines are open. `meq::GeometryCache`, keyed on the
+labels, and refused outside the cut rather than extrapolated. Beside a box
+support, whose field lines are open, it serves them between the throats (PY-5,
+below). `meq::GeometryCache`, keyed on the
 coefficient vector, stays MaNTA's tight coupling's.
 
 **ψ* is made once, by whichever reading comes first.** The write phase
@@ -509,8 +511,7 @@ six is the line at that label, read off the band (`meq::bandLabelToPsiN()`), and
 a family line's own label that line to the bit.
 
 **The traced extraction** (`meq::extractMirrorGeometry()`, `src/meq/MirrorExtraction.cpp`,
-`Run::extractedMirrorGeometry()`), the band's cross-check and a session's
-snapshot geometry until its swap (`MANTA-EQUILIBRIUM-PLAN.md`, MC-1):
+`Run::extractedMirrorGeometry()`), the band's cross-check:
 each line's crossing of `z = 0` is rooted inside the solve's own midplane
 crossing; `ContourTracer::traceOpen()` traces it under an axial window at the
 throats (`setAxialWindow()`), each end is clipped onto its plane by Newton on
@@ -686,9 +687,6 @@ place of a `meq.Table`.
    position-independent OpenMP runtime built from GCC's or LLVM's sources,
    linked into the module. Not attempted; `import meq` first is the rule
    until something needs more.
-2. **The loop on the whole band.** `gf1_meq_loop.py` hands `meq.BandTable`s
-   in `ψ_N` over on `[0, 1]`: its grid spanning the band is MaNTA's side's
-   change.
-3. **`f_s` through a source.** Its slot is a band table's
+2. **`f_s` through a source.** Its slot is a band table's
    (`meq::bandSlotIsPositive()`) and no source reads it yet: it waits on
    `ANISOTROPY-PLAN.md` AN-7.

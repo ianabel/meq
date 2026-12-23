@@ -1,6 +1,6 @@
 # Anisotropic pressure, in MEQ, against geq
 
-**Item 13 of `ROADMAP.md`, and first in its order.** AN-0 to AN-5 are done,
+**Item 13 of `ROADMAP.md`, and second in its order.** AN-0 to AN-5 are done,
 AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and
 AN-6f's keys for a prescribed `Δ( Ψ, z )` are done;
 *Stages* below says what each is and what is next.
@@ -631,7 +631,9 @@ are not that equation, so the race poses the fixed point they converge to:
     (**[M-345](MEASUREMENTS.md#m-345)**), so the case carries its own
     `τ₀ = 30`, which solves all twelve from the vacuum at no cost in accuracy
     (**[M-347](MEASUREMENTS.md#m-347)**); the timed race waits for an idle
-    machine, and a `τ` that follows the reaction is `TODO`'s.
+    machine. The host's default `τ` follows the reaction
+    (**[M-564](MEASUREMENTS.md#m-564)**), and solves GF1's rungs without a
+    `τ₀` of its own (**[M-348](MEASUREMENTS.md#m-348)**).
   * **`KineticClosure` on it**, with the GF1 table
     (`geq/tests/data/p2_closure_gf1.npz`, tracked in geq), in
     `closure_mode = "multi"` even for one file, which mirrorfp's
@@ -644,8 +646,8 @@ are not that equation, so the race poses the fixed point they converge to:
     the runner's own start its power balance walks the wrong way and fails.
   * **GF1's profiles do not vanish at the labels** (M-341): densities and
     temperatures at 4 to 5% of peak, `ω` at 60% and 17%, and geq zeroes the
-    density outside them. MEQ's box refuses that, and AN-6a's support needs
-    `Δ` to vanish there. **Decided with the author: the densities are
+    density outside them. MEQ's box takes such densities on the cut rule, its
+    default; AN-6a's support still needs `Δ` to vanish there. **Decided with the author: the densities are
     tapered**, to geq's 1e14 floor with edge order 3 (`gf1.py`), and the
     plasma is held and not power balanced.
 
@@ -744,7 +746,9 @@ the firehose limit is M-351's.
 * Quasineutrality along each line with a kinetic species. MEQ's `φ₀` solve is
   Boltzmann for every species today. A mirror-trapped species' density
   depends on `φ` through the accessible region, which the throat's `B_max` and
-  `φ` bound.
+  `φ` bound. **Who solves for `φ` is to settle**: under route A MEQ does, at
+  every point inside its Newton; DM3 has MaNTA hand `φ` over with `f_s`
+  (`MANTA-EQUILIBRIUM-PLAN.md` §8.3, §8.5).
 
 **Its shape**: one table per surface per solve, the moments and their
 derivatives in `( |B|, φ )`, read at quadrature points by interpolation, with
@@ -776,7 +780,8 @@ limit.
 * **`FullNL`'s cost.** Not measured. **Under a Device it runs only on the
   host**: its residual and gradient run in MFEM's host element loop and every
   batched non-linear route declines it, so every anisotropy is refused there
-  until upstream's seams and MEQ's device `Δ` exist (`DEVICE-PLAN.md` §10,
+  until MEQ's half exists, a device `Δ` on upstream's seams, which are in the
+  library (`DEVICE-PLAN.md` §10,
   → **[M-470](MEASUREMENTS.md#m-470)**).
 * **Whether geq's divergence form converges at `Δ > 0`.** If it does, AN-6b's
   firehose leg gets a reference after all.

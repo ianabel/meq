@@ -84,8 +84,10 @@ the rates go back to `k+1` and `k+2` **at every `j`, including `j = 0`**.
 nothing a user of MEQ would notice below `k = j+1`. At `j = 0` it costs the
 problem entirely: the assembled residual is *discontinuous* in the unknowns —
 a fixed quadrature point crossing `Γ_p` makes `F` jump there — and Newton does
-not converge from anywhere, the exact solution included. **That, and not the
-order, is the case for doing this at all.**
+not converge from anywhere, the exact solution included. **That is the fixed
+rule's, and `EDGE-NEWTON-PLAN.md`'s cut rule solves it** (→ **[M-433](MEASUREMENTS.md#m-433)**), in the
+library everywhere and in the driver beside a mirror's box. **What is left for
+this plan is the order.**
 
 ## 2. Why this route and not the other two
 
@@ -208,8 +210,8 @@ the one real gap a cut rule opens — the derivative of the rule with the level
 set (`CLAUDE_FB.md`, *At `j = 0` the question does not arise*) — and it is not
 avoided by this
 route — it is the *price* of every route to high order at a moving interface.
-MEQ avoids it today only because a fixed quadrature rule has no geometry to
-differentiate.
+A fixed quadrature rule has no geometry to differentiate; the cut rule has,
+and its derivative is built (`EDGE-NEWTON-PLAN.md` §1.4).
 
 **5.2 The discrete problem is piecewise constant in the geometry, which is
 worse than merely non-smooth.** As `Γ_p` moves, an element flips between `B_h`

@@ -27,10 +27,10 @@ rung:
 | 30 mm | 4,504 | 438 | 1.07 GB | 3.54 GB | 191 s |
 | 16 mm | 12,979 | 864 | 2.53 GB | 4.70 GB | 205 s |
 | 8 mm | 42,554 | 1,649 | 6.52 GB | 7.47 GB | 232 s |
-| 2 mm | 92,366 | 6,570 | stopped at 19.2 GB (by the coordinator) | — | — |
+| 2 mm | 92,366 | 6,570 | — | 19.2 GB | 284 s (M-682) |
 
 The three solve peaks fit 1.575 MB a cut element plus 93 KB an element, with
-a constant of −0.04 GB. That fit predicts 18.6 GB for the 2 mm run.
+a constant of −0.04 GB. That fit predicts 18.6 GB for the 2 mm run, which peaks at 19.2.
 
 * **The cut rule's per-element cache, about 1.58 MB a cut element.**
   `SourceIntegrator::sharedRules` (`GradShafranov.hpp:2094`) keeps each cut
