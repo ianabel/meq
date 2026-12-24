@@ -120,6 +120,9 @@ namespace
 			}
 		}
 
+		/// The limited box's reference, solved by its first rung.
+		std::shared_ptr<meq::Dataset const> limitedReference;
+
 		Delivered deliver( int levels, int order )
 		{
 			std::string const tag = "l" + std::to_string( levels ) + "-k" + std::to_string( order );
@@ -144,10 +147,15 @@ namespace
 				? std::string( "FluxSurfaces = true\nFluxSurfaceCount = 160\nFluxInnerCut = 0.002\n"
 				               "FluxOuterCut = 0.95\n" )
 				: meq::test::surfacesAt( knots, 4 );
-			std::shared_ptr<meq::Dataset const> const surfaces = meq::test::forward(
-				directory, "consistency-reference-" + tag,
-				configuration( "consistency-reference-" + tag,
-				               "GGPrimeFile = \"consistency-ggprime.dat\"\n", 2, 3, family ) );
+			// On the limited box every rung asks the same dense family, so the
+			// reference is solved once and served to the next rung.
+			std::shared_ptr<meq::Dataset const> const surfaces = limitedBox && limitedReference
+				? limitedReference
+				: meq::test::forward( directory, "consistency-reference-" + tag,
+				                      configuration( "consistency-reference-" + tag,
+				                                     "GGPrimeFile = \"consistency-ggprime.dat\"\n", 2, 3, family ) );
+			if ( limitedBox )
+				limitedReference = surfaces;
 			meq::test::writeTarget( *surfaces, []( double psi ) { return std::sqrt( gSquared( psi ) ); },
 			                        directory + "/" + target );
 

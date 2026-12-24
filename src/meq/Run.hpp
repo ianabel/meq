@@ -513,7 +513,7 @@ namespace meq
 			 * resolve reuses as its first rather than build one. The next
 			 * resolve builds a fresh solver, as the first after solve() does.
 			 * It frees the spare's memory; the answer is the same either way
-			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesToTheBit).
+			 * (RunSession's aResolveThroughTheSpareIsAFreshOnesAndAHoldItsSnapshotsToTheBit).
 			 */
 			void releaseSpareSolver();
 

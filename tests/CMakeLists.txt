@@ -432,6 +432,58 @@ set(MEQ_CONVERGENCE_TESTS
 # fast tier.
 set(MEQ_TEST_ARGS_RunSession "--run_test=!@long")
 
+# ---------------------------------------------------------------------------
+# A slow binary split into several ctests, so `ctest -j` runs its parts side
+# by side. Wall time only: every case runs as it would in one process.
+# ---------------------------------------------------------------------------
+#
+#   meq_add_split_test( <binary> [NAME <ctest>] [SUITE <suite>] GROUPS <part>... )
+#
+# Each <part> is a ctest running the cases listed in MEQ_SPLIT_<part>, by
+# name; the last ctest, <ctest> (the binary's name by default), runs every
+# case of the binary, or of <suite>, that no part names. So a case added later
+# runs there and is never dropped, and a part's name list cannot leave a case
+# out. Cases are named, not labelled, so a disabled case stays disabled: only
+# naming one runs it, and no part names one. With SUITE the catch-all selects
+# the suite, which enables its disabled cases, so it is given only for a suite
+# that has none. Each case is named once, which configure checks. Cases that
+# share a function-local static stay in one part, or the split repeats it.
+# Each part runs in its own output/<ctest>/ (below), so it makes its own
+# meshes there on its first run.
+function(meq_add_split_test _binary)
+	cmake_parse_arguments(PARSE_ARGV 1 _split "" "NAME;SUITE" "GROUPS")
+	if(NOT _split_NAME)
+		set(_split_NAME ${_binary})
+	endif()
+	set(_path "")
+	set(_select "")
+	if(_split_SUITE)
+		set(_path "${_split_SUITE}/")
+		set(_select "--run_test=${_split_SUITE}")
+	endif()
+	set(_named "")
+	foreach(_part IN LISTS _split_GROUPS)
+		if(NOT MEQ_SPLIT_${_part})
+			message(FATAL_ERROR "meq: ${_part} names no case of ${_binary}")
+		endif()
+		list(JOIN MEQ_SPLIT_${_part} "," _cases)
+		add_test(NAME ${_part} COMMAND ${_binary} "--run_test=${_path}${_cases}")
+		list(APPEND _named ${MEQ_SPLIT_${_part}})
+	endforeach()
+	set(_once ${_named})
+	list(REMOVE_DUPLICATES _once)
+	if(NOT _once STREQUAL _named)
+		message(FATAL_ERROR "meq: a case of ${_binary} is named in two of ${_split_GROUPS}")
+	endif()
+	list(JOIN _named "," _cases)
+	add_test(NAME ${_split_NAME} COMMAND ${_binary} ${_select} "--run_test=!${_path}${_cases}")
+	set_tests_properties(${_split_GROUPS} ${_split_NAME} PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
+endfunction()
+
+# The convergence tests split below; the loop builds them and registers none.
+set(MEQ_SPLIT_CONVERGENCE_TESTS
+	ContentResponse FreeBoundaryCoupling MirrorBoxCutRule MirrorTableResponse PlasmaConnectivity)
+
 foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	set(_test_source "${CMAKE_CURRENT_SOURCE_DIR}/convergence/${_test}.cpp")
 
@@ -455,18 +507,83 @@ foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 			${MEQ_TEST_CORE}
 			Boost::unit_test_framework)
 
-		add_test(NAME ${_test} COMMAND ${_test} ${MEQ_TEST_ARGS_${_test}})
-
 		# Not optional, and least optional here of anywhere in the tree: the
 		# hybridized trace system is solved by UMFPACK, whose BLAS-3 calls MKL
 		# silently corrupts under its default threading layer. The symptom is a
 		# convergence table full of plausible numbers that are wrong, which is
 		# exactly what this test exists to detect and exactly what it would then
 		# fail to detect. See the comment on the unit tests above.
-		set_tests_properties(${_test} PROPERTIES
-			ENVIRONMENT "MKL_NUM_THREADS=1")
+		# meq_add_split_test() sets the same on every part.
+		if(NOT _test IN_LIST MEQ_SPLIT_CONVERGENCE_TESTS)
+			add_test(NAME ${_test} COMMAND ${_test} ${MEQ_TEST_ARGS_${_test}})
+			set_tests_properties(${_test} PROPERTIES
+				ENVIRONMENT "MKL_NUM_THREADS=1")
+		endif()
 	endif()
 endforeach()
+
+# THE SPLIT CONVERGENCE TESTS. Each part's cost is estimated from its solves,
+# not timed per case.
+#
+# MirrorBoxCutRule: the psi_h ladder, twelve box solves to n = 128, alone;
+# the doubly cut element, the transients, the throat and the label jump, the
+# other solve ladders, together; the fixture, the Jacobians against their
+# differences, Newton's order and the refusals in the catch-all. The
+# transients' damped arm is disabled and named by none.
+set(MEQ_SPLIT_MirrorBoxCutRuleLadder psiHConvergesAtItsFixedMeshRateOnTheBox)
+set(MEQ_SPLIT_MirrorBoxCutRuleSolves
+	aDoublyCutElementIsNamedRefinedAndTheRefinedSolveConverges
+	aTransientDoublyCutElementIsMeasured
+	theThroatsSourceRatioIsTheClosedFormAndItsWarningAParameter
+	theLabelJumpIndicatorReadsAClosedForm)
+# MirrorTableResponse and ContentResponse: one enabled case a part; the
+# disabled studies and probes (ContentResponse's theProbeForPython, run by
+# PythonResponse) are named by none.
+set(MEQ_SPLIT_MirrorTableResponseFixedRule onTheFixedRuleUnderAFixedTau)
+set(MEQ_SPLIT_ContentResponseBand aStateServesOneBandWhateverTheRoute)
+# FreeBoundaryCoupling: the conductor cases and the bordered solves as parts,
+# the projection, sweeps and linear solves in the catch-all. FB-T's cross,
+# confinementWithAPrescribedCurrentIsTheFourthCell, is disabled and named by
+# none.
+set(MEQ_SPLIT_FreeBoundaryCouplingConductors
+	aConductorOutsideGammaReachesTheSolveThroughTheDatum
+	aConductorOutsideGammaReachesTheCoupledSolve
+	theConductorModelIsWorthMeasuring
+	theTwoConductorRoutesAgreeOnTheOverlap
+	aConductorInsideGammaIsRefusedInEitherOrder)
+set(MEQ_SPLIT_FreeBoundaryCouplingBorders
+	theExteriorCouplingClosesInOneBorderedNewton
+	theCoupledSolveSurvivesTheAdaptiveLoop
+	theBorderedSystemClosesOnANonlinearSource
+	theBoundaryIndicatorRefinesGammaHAndMovesTheCoefficients
+	theTwoBordersConvergeTogether
+	theLimiterConstraintIsEvaluatedWhereItIsAsked
+	theTwoBorderSolveReportsATrueMagneticAxis
+	theAxisSourceGuardSeparatesThePoleFromTheLimiter)
+# PlasmaConnectivity: the fill's own cases as a part, the bordered solves
+# in the catch-all. PlasmaConnectivityFoldOn_<device>, below, runs one case
+# by name and is not part of the split.
+set(MEQ_SPLIT_PlasmaConnectivityFill
+	theFillSeparatesThePrivateFluxRegionFromThePlasma
+	theLimiterCaseAlreadyHasMoreThanOneLobe
+	theConnectivityChangeIsNotAJumpAtTheSizeThatMatters
+	theFirstFillSeedsAtTheNormalisationsExtremumNotATallerOne)
+if(TARGET MirrorBoxCutRule)
+	meq_add_split_test(MirrorBoxCutRule GROUPS MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves)
+endif()
+if(TARGET MirrorTableResponse)
+	meq_add_split_test(MirrorTableResponse GROUPS MirrorTableResponseFixedRule)
+endif()
+if(TARGET ContentResponse)
+	meq_add_split_test(ContentResponse GROUPS ContentResponseBand)
+endif()
+if(TARGET FreeBoundaryCoupling)
+	meq_add_split_test(FreeBoundaryCoupling
+		GROUPS FreeBoundaryCouplingConductors FreeBoundaryCouplingBorders)
+endif()
+if(TARGET PlasmaConnectivity)
+	meq_add_split_test(PlasmaConnectivity GROUPS PlasmaConnectivityFill)
+endif()
 
 # The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
 # mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
@@ -482,12 +599,12 @@ endforeach()
 # RunSession's slow cases, labelled `long` in the source: the mirror suite and
 # the label extension's cases, each 50 s to 2,000 s (MEASUREMENTS.md M-773).
 # One process would be 3.8 h; a second label in the source splits it into
-# seven ctests of 6 to 48 minutes, so `ctest -j` runs them side by side.
+# six ctests of 6 to 48 minutes, so `ctest -j` runs them side by side.
 # RunSessionLong is every `long` case with none of these labels, so a new
 # slow case lands there. Selecting a suite by label enables its disabled
-# cases, so the mirror suite's two probes, timings run by name, are filtered
+# cases, so the mirror suite's timings and probes, run by name, are filtered
 # out again by name.
-set(_run_session_groups threads cost adapt content spare extension)
+set(_run_session_groups threads adapt content spare extension)
 if(TARGET RunSession)
 	foreach(_group IN LISTS _run_session_groups)
 		string(SUBSTRING "${_group}" 0 1 _first)
@@ -500,7 +617,7 @@ if(TARGET RunSession)
 	list(JOIN _run_session_off ":" _run_session_off)
 	add_test(NAME RunSessionLong COMMAND RunSession --run_test=@long
 	         "--run_test=${_run_session_off}"
-	         "--run_test=!mirror/probeTheAdaptiveMirrorsEstimates,profileOneContentDrivenGF1Solve")
+	         "--run_test=!mirror/probeTheAdaptiveMirrorsEstimates,profileOneContentDrivenGF1Solve,theCostOfAWarmResolveAgainstTheFileRestart,theCostOfReadingTheLines")
 	set_tests_properties(RunSessionLong PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
@@ -986,9 +1103,36 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/DriverAcceptan
 		# fixed by the same file(GENERATE) call in the top-level CMakeLists.
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
 
-	add_test(NAME DriverAcceptance COMMAND DriverAcceptance)
-	set_tests_properties(DriverAcceptance PROPERTIES
-		ENVIRONMENT "MKL_NUM_THREADS=1")
+	# Five ctests. Each writes into its own output/<ctest>/, so two never
+	# share a file, and makes its own meq-run meshes there on its first run.
+	# GF1's fold, two GF1 solves at L1 k = 3, is about half the binary alone.
+	# The q-driven example is run once and read by two cases
+	# (qDrivenExampleRan()), and the shipped adaptive run once for two
+	# (shippedAdaptiveRun(), in the catch-all), so each pair stays in one
+	# part.
+	set(MEQ_SPLIT_DriverAcceptanceFold theDriverRefusesAnAnswerPastTheElementFold)
+	set(MEQ_SPLIT_DriverAcceptanceQDriven
+		aQDrivenRunConvergesOnTheFollowingTau
+		theDriverSolvesForTheToroidalField
+		theQDrivenRunReportsTheSafetyFactorItReached
+		aQDrivenRunWhoseOuterLoopFailsExitsTwo)
+	set(MEQ_SPLIT_DriverAcceptanceMirror
+		aSymmetricMirrorIsMeshedAsItsOwnImage
+		theFileSaysWhatEachElementIsMadeOf
+		everyAdaptiveFrameSaysWhatEachElementIsMadeOf
+		theHostsDefaultTauFollowsTheReaction)
+	set(MEQ_SPLIT_DriverAcceptanceMachines
+		theProfileScaleCrossesThePicardPreStage
+		theDriverSolvesADivertedTokamak
+		theDriverMeshesTheMachineItSolves
+		theDriverSolvesACoilSubtractedMachine
+		theDriverSolvesACoilSubtractedLimitedMachine
+		theFilamentStackMovesTowardsTheRectangleItDivides
+		theColdStartFindsTheAxisWithoutTheRetryRung
+		theRetryRungClosesAStalledFirstAttempt
+		theSymmetricMeshOfMastKeepsItsVacuum)
+	meq_add_split_test(DriverAcceptance GROUPS DriverAcceptanceFold DriverAcceptanceQDriven
+		DriverAcceptanceMirror DriverAcceptanceMachines)
 else()
 	message(STATUS "meq: DriverAcceptance not registered (needs MEQ_BUILD_APP=ON)")
 endif()
@@ -1199,9 +1343,10 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		Boost::unit_test_framework)
 	target_compile_definitions(MirrorLabelExtension PRIVATE
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
-	add_test(NAME MirrorLabelExtension COMMAND MirrorLabelExtension)
-	set_tests_properties(MirrorLabelExtension PROPERTIES
-		ENVIRONMENT "MKL_NUM_THREADS=1")
+	# One enabled case a part, each on its own meq-run meshes; the studies
+	# are disabled and named by none.
+	set(MEQ_SPLIT_MirrorLabelExtensionTable aTableHandedInIsExtendedAndItsResponseIsTheResolvesDifferenced)
+	meq_add_split_test(MirrorLabelExtension GROUPS MirrorLabelExtensionTable)
 endif()
 
 # AdaptiveLabelLines: ADAPTIVE-SESSION-PLAN.md AS-1, the adaptive loop's label
@@ -1310,9 +1455,12 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	target_link_libraries(RotatingMirror PRIVATE
 		${MEQ_TEST_CORE}
 		Boost::unit_test_framework)
+	# Its meshes go into the working directory, output/<ctest>/, since the
+	# border suite runs as two ctests on one stem and a mesh per process
+	# written to one path by both would race.
 	target_compile_definitions(RotatingMirror PRIVATE
 		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
-		MEQ_TEST_OUTPUT_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+		MEQ_TEST_OUTPUT_DIR=".")
 	add_test(NAME RotatingMirror COMMAND RotatingMirror --run_test=solve)
 	add_test(NAME RotatingMirrorResolution COMMAND RotatingMirror --run_test=resolution)
 	# The midplane gauge on the same machine -- the
@@ -1330,7 +1478,17 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	# refresh; its agreement with geq is RotatingMirrorMidplane's, the same
 	# solve at the default 32 knots. Its own suite and mesh stem, so it runs
 	# beside the rest.
-	add_test(NAME RotatingMirrorBorder COMMAND RotatingMirror --run_test=border)
+	# Two ctests: the following tau's cases and the border columns against
+	# their differences as RotatingMirrorBorderFollowing, the rest of the suite,
+	# which has no disabled case, as RotatingMirrorBorder.
+	set(MEQ_SPLIT_RotatingMirrorBorderFollowing
+		aTauThatFollowsTheReactionLiftsTheElementFoldAndIsQuadratic
+		aTauThatFollowsTheReactionOnTheCutRuleIsQuadratic
+		theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule
+		eachBorderColumnIsTheResidualsDerivativeOnTheFixedRule
+		eachBorderColumnIsTheResidualsDerivativeOnTheCutRule)
+	meq_add_split_test(RotatingMirror NAME RotatingMirrorBorder SUITE border
+		GROUPS RotatingMirrorBorderFollowing)
 	# The bordered gauge's route from the vacuum through the held table,
 	# against the starts it replaces, and the outer loop on the curve.
 	add_test(NAME RotatingMirrorRoute COMMAND RotatingMirror --run_test=route)
@@ -1342,7 +1500,7 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	# gauge, and a Delta that reads B refused beside it.
 	add_test(NAME RotatingMirrorAnisotropicMidplane COMMAND RotatingMirror --run_test=anisotropic_midplane)
 	set_tests_properties(RotatingMirror RotatingMirrorResolution RotatingMirrorMidplane
-		RotatingMirrorVacuumGauge RotatingMirrorBorder RotatingMirrorRoute
+		RotatingMirrorVacuumGauge RotatingMirrorRoute
 		RotatingMirrorAnisotropic RotatingMirrorAnisotropicMidplane PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 	# MR-5's acceptance: examples/mirror-rotating.toml through the shipped
@@ -1554,15 +1712,67 @@ if(TARGET _meq)
 	if(MEQ_MANTA_PYTHONPATH)
 		set(_meq_manta_path ":${MEQ_MANTA_PYTHONPATH}")
 	endif()
-	# Its cases on the small fixture here; MaNTA's first GF1 solve by
-	# continuation, the file's `long` case, as PythonMantaAdapterGF1.
+	# Its cases on the small fixture here, in three ctests split by the
+	# module fixtures they take, so none is built twice: the cases on the
+	# solved session (`coupled`, and `lined` over it) as
+	# PythonMantaAdapterCoupled; the adaptive section's (`adaptive_dir`,
+	# `adapting`) as PythonMantaAdapterAdaptive; and every other case, built
+	# without a solve, as PythonMantaAdapter, which deselects the others by
+	# node id, so a case added later runs there. --rootdir fixes the node
+	# ids --deselect reads. MaNTA's first GF1 solve by continuation, the
+	# file's `long` case, as PythonMantaAdapterGF1.
+	set(_manta_file "${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
+	set(_manta_pytest "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider
+		"--rootdir=${CMAKE_SOURCE_DIR}/tests/python")
+	set(_manta_PythonMantaAdapterCoupled
+		test_each_solve_is_timed_by_leg
+		test_the_adapter_is_a_fresh_session
+		test_the_moment_order_is_chosen_where_its_error_lands
+		test_meq_s_configuration_inline_is_its_toml_s
+		test_the_geometry_is_the_lines
+		test_geometry_and_the_response_at_every_set_in_one_call
+		test_pi_prime_is_pi_differenced
+		test_the_response_is_the_solves_differenced
+		test_the_held_content_step_reaches_the_exact_steps_answer
+		test_a_solve_from_the_last_answer_lays_no_points_at_its_first_residual
+		test_a_reset_run_repeats_its_first_run_to_the_bit
+		test_a_content_that_is_not_positive_is_refused
+		test_the_model_registers_with_manta
+		test_the_output_points_are_served_for_their_values_only
+		test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced
+		test_the_nodes_x_derivatives_are_the_lines_differenced
+		test_a_continuation_that_cannot_step_is_refused_by_name
+		test_r_mid_is_the_midplane_node
+		test_r_midplane_is_the_gauges_crossing
+		test_dr_midplane_dx_is_the_lines_differenced
+		test_the_densities_are_boltzmann_from_r_midplane)
+	# The output-time case alone: its longest, at the cost of opening the
+	# `coupled` fixture a second time.
+	set(_manta_PythonMantaAdapterOutputTime
+		test_an_output_time_solve_leaves_the_next_step_unchanged)
+	set(_manta_PythonMantaAdapterAdaptive
+		test_probe_the_adaptive_estimates
+		test_the_first_solve_adapts_before_it_returns
+		test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused
+		test_an_adapt_at_or_below_the_target_returns_its_answer
+		test_a_restart_from_meq_s_nc_resumes_on_the_adapted_mesh_in_no_newton_step
+		test_a_restart_on_the_default_band_route_serves_the_session_s_band
+		test_a_reset_run_repeats_its_adapts_to_the_bit
+		test_manta_adapts_and_restarts_through_the_model)
+	set(_manta_parts PythonMantaAdapterCoupled PythonMantaAdapterOutputTime PythonMantaAdapterAdaptive)
+	set(_manta_deselect "")
+	foreach(_part IN LISTS _manta_parts)
+		list(TRANSFORM _manta_${_part} PREPEND "${_manta_file}::" OUTPUT_VARIABLE _ids)
+		add_test(NAME ${_part} COMMAND ${_manta_pytest} -m "not long" ${_ids})
+		foreach(_case IN LISTS _manta_${_part})
+			list(APPEND _manta_deselect --deselect "test_manta_adapter.py::${_case}")
+		endforeach()
+	endforeach()
 	add_test(NAME PythonMantaAdapter
-		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m "not long"
-			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
+		COMMAND ${_manta_pytest} -m "not long" "${_manta_file}" ${_manta_deselect})
 	add_test(NAME PythonMantaAdapterGF1
-		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m long
-			"${CMAKE_SOURCE_DIR}/tests/python/test_manta_adapter.py")
-	set_tests_properties(PythonMantaAdapter PythonMantaAdapterGF1 PROPERTIES
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m long "${_manta_file}")
+	set_tests_properties(PythonMantaAdapter ${_manta_parts} PythonMantaAdapterGF1 PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python${_meq_manta_path};PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 
 	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
@@ -1628,15 +1838,23 @@ endif()
 # fast until a run says otherwise. A name not registered in this build is
 # skipped.
 set(MEQ_LONG_TESTS
-	AdaptiveLabelLines AdaptiveTarget AnisotropicMirror ContentDrivenMirror ContentResponse GF1Mirror
-	CutBorderJacobian CutRuleMultiArc DeviceParity DriverAcceptance
-	FreeBoundaryCoupling InverseBandFamilyTests LinearisedSolveDevice_debug
-	MirrorBoxCutRule MirrorGeometry MirrorLabelExtension MirrorTableResponse PedestalConvergence
-	PlasmaConnectivity PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
-	PythonMantaAdapter PythonMantaAdapterGF1 PythonResponse QDrivenConsistency
-	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder
+	AdaptiveLabelLines AdaptiveTarget AnisotropicMirror ContentDrivenMirror
+	ContentResponse ContentResponseBand GF1Mirror
+	CutBorderJacobian CutRuleMultiArc DeviceParity
+	DriverAcceptance DriverAcceptanceFold DriverAcceptanceMachines DriverAcceptanceMirror
+	DriverAcceptanceQDriven
+	FreeBoundaryCoupling FreeBoundaryCouplingBorders FreeBoundaryCouplingConductors
+	InverseBandFamilyTests LinearisedSolveDevice_debug
+	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry
+	MirrorLabelExtension MirrorLabelExtensionTable
+	MirrorTableResponse MirrorTableResponseFixedRule PedestalConvergence
+	PlasmaConnectivity PlasmaConnectivityFill PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
+	PythonMantaAdapter PythonMantaAdapterAdaptive PythonMantaAdapterCoupled PythonMantaAdapterGF1 PythonMantaAdapterOutputTime
+	PythonResponse PythonResults PythonSession
+	QDrivenConsistency
+	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorBorderFollowing
 	RotatingMirrorMidplane RotatingMirrorResolution RotatingMirrorVacuumGauge
-	RunSessionAdapt RunSessionContent RunSessionCost RunSessionExtension RunSessionLong
+	RunSessionAdapt RunSessionContent RunSessionExtension RunSessionLong
 	RunSessionSpare RunSessionThreads
 	SafetyFactorShapeDevice_debug SessionSmoothness SurfaceFitConvergence
 	TangentConvergenceDevice_debug VacuumMirror)

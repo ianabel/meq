@@ -113,9 +113,17 @@ CONFIG = {"Config": str(SMALL), "Ions": [ION], "Electron": "electron", "Charges"
           # bits move from run to run (harness.REPRODUCIBLE).
           "TraceSolverReproducible": REPRODUCIBLE}
 
+#: MaNTA's output points on the fixture's sessions: 11, a tenth apart, where
+#: MaNTA's default is 301. A session extracts a line at each, so the count is
+#: most of a small fixture's snapshot; what the cases read is the same at
+#: either (test_the_output_count_is_manta_s reads the default without a
+#: solve, and the GF1 case solves at MaNTA's own 301).
+OUTPUT_POINTS = 11
+
 #: The whole config, as MaNTA hands a registered factory on both run paths:
 #: its solver keys under [configuration], the model's own table beside them.
-WHOLE = {"configuration": {"PolynomialDegree": TRANSPORT_DEGREE, "Superconvergent": True},
+WHOLE = {"configuration": {"PolynomialDegree": TRANSPORT_DEGREE, "Superconvergent": True,
+                           "OutputPoints": OUTPUT_POINTS},
          "MEQEquilibrium": CONFIG}
 
 
@@ -244,25 +252,32 @@ def test_each_solve_is_timed_by_leg(coupled, tmp_path):
     coupling.session.snapshot()
     assert coupling.session.timings()["snapshot"] == before
     named = sum(legs[name][0] for name in adapter.NEWTON_LEGS)
-    other = adapter.newton_other(legs)[0]
+    other, other_cpu = adapter.newton_other(legs)
     print(f"  Newton {legs['newton_total'][0]:.3f} s: legs {named:.3f} s, unnamed {other:.3f} s")
     assert named <= legs["newton_total"][0] * (1.0 + 1e-6) + 1e-3, \
         "the Newton's legs are disjoint and inside newton_total"
     # Measured 0.05 of 2.08 s on this fixture; a remainder past a tenth is a
-    # leg the Newton has and Session.timings() does not name.
-    assert other <= 0.1 * legs["newton_total"][0], \
-        f"{other:.3f} s of a {legs['newton_total'][0]:.3f} s Newton is in no leg: name it in Run::StateTimings"
+    # leg the Newton has and Session.timings() does not name. A loaded
+    # machine stretches a wall clock's gaps between the legs and not their
+    # CPU time, so the remainder is a missing leg only where both clocks
+    # show it.
+    assert other <= 0.1 * legs["newton_total"][0] or other_cpu <= 0.1 * legs["newton_total"][1], \
+        f"{other:.3f} s of a {legs['newton_total'][0]:.3f} s Newton ({other_cpu:.3f} of " \
+        f"{legs['newton_total'][1]:.3f} cpu-s) is in no leg: name it in Run::StateTimings"
     if legs["newton_iterations"] > 0:
         assert legs["residual"][0] > 0.0 and legs["gradient"][0] > 0.0 and legs["trace_solve"][0] > 0.0
     assert legs["content_steps_prepared"] > 0 and legs["content_refreshes"] > 0, \
         "the fixture is content-driven"
     parts = sum(legs[name][0] for name in adapter.CONTENT_STEP_PARTS)
+    parts_cpu = sum(legs[name][1] for name in adapter.CONTENT_STEP_PARTS)
     print(f"  content_step {legs['content_step'][0]:.3f} s: parts {parts:.3f} s")
     assert 0.0 < parts <= legs["content_step"][0] * (1.0 + 1e-6) + 1e-3, \
         "content_step's parts are inside it"
-    # Its set-up is the rest, small: a larger rest is a part not clocked.
-    assert parts >= 0.9 * legs["content_step"][0], \
-        f"{legs['content_step'][0] - parts:.3f} s of content_step is in no part"
+    # Its set-up is the rest, small: a larger rest is a part not clocked, on
+    # both clocks (above).
+    assert parts >= 0.9 * legs["content_step"][0] or parts_cpu >= 0.9 * legs["content_step"][1], \
+        f"{legs['content_step'][0] - parts:.3f} s ({legs['content_step'][1] - parts_cpu:.3f} cpu-s) of " \
+        f"content_step is in no part"
     # One build with the motion a step, inside its moment rows; and the
     # refreshes the cache did not serve built theirs without it.
     assert legs["content_motion_builds"] == legs["content_steps_prepared"]
@@ -917,14 +932,15 @@ def test_the_model_registers_with_manta(coupled):
 
 def test_the_output_points_are_served_for_their_values_only(coupled):
     """MaNTA's output points, x_i = lo + i ( hi - lo )/( n - 1 ) with n its
-    [configuration] OutputPoints (301 by default), where its NetCDF output
+    [configuration] OutputPoints (301 by default, OUTPUT_POINTS here), where its NetCDF output
     and its restart file read every slot: frozen at the first solve, those
     that are no physics line as lines for their values only. Each is served
     by Geometry; the values there are the extraction at that label, the
     same bits as a session that holds it as a physics line; an
     applyResponse asked there is refused by name, and none is assembled."""
     coupling, states, points, weights, answer, here = coupled
-    count = adapter.OUTPUT_POINTS_DEFAULT
+    count = coupling.output_count
+    assert count == OUTPUT_POINTS
     grid = numpy.array([0.0 + i * (1.0 - 0.0) / (count - 1) for i in range(count)])
     only = coupling.output_x
     assert only.size + numpy.intersect1d(grid, coupling.lines_x).size == count
@@ -973,7 +989,8 @@ def test_the_output_count_is_manta_s():
     absent; fewer than two is refused, as MaNTA's grid formula needs two."""
     points, weights = nodes_and_weights()
     for shape in (lambda c: c, TomlLike):
-        default = adapter.coupling_from(shape(WHOLE), faces())
+        unset = {**WHOLE, "configuration": {k: v for k, v in WHOLE["configuration"].items() if k != "OutputPoints"}}
+        default = adapter.coupling_from(shape(unset), faces())
         assert default.output_count == adapter.OUTPUT_POINTS_DEFAULT
         eleven = adapter.coupling_from(shape({**WHOLE, "configuration": {**WHOLE["configuration"],
                                                                          "OutputPoints": 11}}), faces())
@@ -1000,7 +1017,27 @@ LINES_DEGREE = 3
 X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_par_upper_dx": "L_par_upper"}
 
 
-def _lines_differenced(coupled, pairs, exact_slots):
+#: The lines' centres and the steps about them that _lines_differenced reads.
+LINES_CENTRES = numpy.array([0.23, 0.51, 0.77])
+LINES_H = 1.0e-3
+LINES_STEPS = numpy.array([0.5, 1.0, 2.0, 4.0])
+
+
+@pytest.fixture(scope="module")
+def lined(coupled):
+    """One session at LINES_DEGREE, its lines at MaNTA's points, the centres
+    and their neighbours, solved once at the fixture's state: the cases
+    below only read its geometry."""
+    coupling, states, points, weights, answer, here = coupled
+    extra = numpy.concatenate([LINES_CENTRES[:, None] - LINES_H * LINES_STEPS[None, :],
+                               LINES_CENTRES[:, None] + LINES_H * LINES_STEPS[None, :]], axis=1).ravel()
+    session = adapter.MirrorCoupling({**CONFIG, "PolynomialDegree": LINES_DEGREE}, faces(), mesh_ready=True,
+                                     output_points=OUTPUT_POINTS)
+    session.open(numpy.concatenate([points, LINES_CENTRES, extra]))
+    return session, session.solve(states, points, weights)
+
+
+def _lines_differenced(lined, pairs, exact_slots):
     """The x-derivatives in ``pairs`` ({derivative: value}) at three lines
     against Richardson's extrapolation of the served values on neighbouring
     lines at x -+ h/2, h, 2h and 4h of one session (one band, so the values
@@ -1008,15 +1045,8 @@ def _lines_differenced(coupled, pairs, exact_slots):
     and the rungs' rounding, and beside them, for a slot not in
     ``exact_slots``, MEQ's accuracy target of its scale. Prints each kind's
     central differences' miss as h halves; returns the slots over."""
-    coupling, states, points, weights, answer, here = coupled
-    centres = numpy.array([0.23, 0.51, 0.77])
-    h = 1.0e-3
-    steps = numpy.array([0.5, 1.0, 2.0, 4.0])
-    extra = numpy.concatenate([centres[:, None] - h * steps[None, :], centres[:, None] + h * steps[None, :]],
-                              axis=1).ravel()
-    lined = adapter.MirrorCoupling({**CONFIG, "PolynomialDegree": LINES_DEGREE}, faces(), mesh_ready=True)
-    lined.open(numpy.concatenate([points, centres, extra]))
-    at = lined.solve(states, points, weights)
+    lined, at = lined
+    centres, h, steps = LINES_CENTRES, LINES_H, LINES_STEPS
     row = {name: k for k, name in enumerate(lined.slot_names())}
     exact = at.geometry(centres)
     eps = numpy.finfo(float).eps
@@ -1047,15 +1077,15 @@ def _lines_differenced(coupled, pairs, exact_slots):
     return over
 
 
-def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(coupled):
+def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(lined):
     """dVprime_dx and dL_par_*_dx are the band's own psi-derivatives under V''s
     and L's rule: the served values' derivatives, to the ladder's spread and
     rounding, the central differences falling at their order as h halves."""
-    over = _lines_differenced(coupled, X_DERIVATIVES, tuple(X_DERIVATIVES))
+    over = _lines_differenced(lined, X_DERIVATIVES, tuple(X_DERIVATIVES))
     assert not over, "an x-derivative is not its served values differenced: " + "; ".join(over)
 
 
-def test_the_nodes_x_derivatives_are_the_lines_differenced(coupled):
+def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):
     """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
     fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
     spread and rounding: the band's map read exactly, B_j's through q~'s
@@ -1065,7 +1095,7 @@ def test_the_nodes_x_derivatives_are_the_lines_differenced(coupled):
     for j in range(NODES):
         pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
         pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
-    over = _lines_differenced(coupled, pairs, ())
+    over = _lines_differenced(lined, pairs, ())
     assert not over, "a node's x-derivative is not its served value's: " + "; ".join(over[:6])
 #: MaNTA's GF1 (tests/data/mirror-manta-gf1.toml) and its initial state at its
 #: basis nodes (manta-gf1-initial.dat): the first Solve whose resolve from the
@@ -1279,10 +1309,10 @@ def test_r_midplane_is_the_gauges_crossing(coupled):
         lines["R_midplane"]
 
 
-def test_dr_midplane_dx_is_the_lines_differenced(coupled):
+def test_dr_midplane_dx_is_the_lines_differenced(lined):
     """dR_midplane_dx is the served R_midplane's x-derivative: the gauge's
     spline differentiated exactly, so to the ladder's spread and rounding."""
-    over = _lines_differenced(coupled, {"dR_midplane_dx": "R_midplane"}, ("dR_midplane_dx",))
+    over = _lines_differenced(lined, {"dR_midplane_dx": "R_midplane"}, ("dR_midplane_dx",))
     assert not over, "dR_midplane_dx is not R_midplane differenced: " + "; ".join(over)
 
 
@@ -1317,7 +1347,7 @@ def test_the_densities_are_boltzmann_from_r_midplane(coupled):
         assert numpy.all(miss <= bound), name
 
 
-def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
+def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled, tmp_path):
     """MaNTA's output-time Solve (PR #105): an equilibrium solved between two
     steps at an interpolated state, warm from the latest step's, leaves the
     run as it was. With warm passed on every Solve, as MaNTA passes it, the
@@ -1332,7 +1362,9 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
     each thread count is compared with itself. The one session crosses
     the counts, its solvers analysed at the ambient count and reused at
     each: a PARDISO handle factorised at a count other than its
-    analysis's took a NaN first iterate and corrupted the heap (M-662)."""
+    analysis's took a NaN first iterate and corrupted the heap (M-662).
+    The session opens on a restart of the fixture's answer, which is at
+    x = 0, so its first Solve takes no Newton step and no continuation."""
     import ctypes
 
     coupling, states, points, weights, answer, here = coupled
@@ -1342,13 +1374,16 @@ def test_an_output_time_solve_leaves_the_next_step_unchanged(coupled):
     shape = direction_of(coupling, points)(states)["Variable"]
     at = lambda h: {"Variable": states["Variable"] + h * shape, "Scalars": numpy.zeros(0)}  # noqa: E731
     dp = direction_of(coupling, points)(states)
+    restart = coupling.write_restart(answer, str(tmp_path / "output-time.restart.meq.nc"))
     # Two output points, the faces' ends: the output lines are not what this
-    # checks, and 301 of them would be most of its time.
-    steps = adapter.coupling_from({**WHOLE, "configuration": {**WHOLE["configuration"], "OutputPoints": 2}},
+    # checks, and each costs a line extraction on every one of its solves.
+    steps = adapter.coupling_from({**WHOLE, "configuration": {**WHOLE["configuration"], "OutputPoints": 2},
+                                   "MEQEquilibrium": {**WHOLE["MEQEquilibrium"], "RestartFile": restart}},
                                   faces(), mesh_ready=True)
-    steps.meq_config.setdefault("solver", {})["TraceSolverReproducible"] = 8
+    assert steps.meq_config["solver"]["TraceSolverReproducible"] == 8
     try:
         first = steps.solve(at(0.0), points, weights)
+        assert first.snapshot.newton_iterations == 0 and steps.stages == []
         second = steps.solve(at(0.02), points, weights, first)
         for threads in (1, 2, 8):
             gomp.omp_set_num_threads(threads)

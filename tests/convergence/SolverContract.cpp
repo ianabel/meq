@@ -1451,16 +1451,19 @@ BOOST_AUTO_TEST_CASE( theRefinementCapReachesPardisoAndTheProfileReadsIt )
 
 /*
  * PARDISO'S REPRODUCIBLE MODE REACHES THE SOLVER, AND A SOLVE IS THEN THE SAME
- * BITS AT EVERY PARDISO THREAD COUNT -- ON ONE RIGHT-HAND SIDE AND ON SEVERAL.
+ * BITS AT EVERY THREAD COUNT OF THE RUN -- ON ONE RIGHT-HAND SIDE AND ON
+ * SEVERAL, BLOCKED AND THREADED.
  *
  * setTraceSolverReproducible( N ) writes `iparm[33] = N` before each trace
- * solver's analysis, and has the trace solver solve each right-hand side on
- * its own, since MKL's mode does not cover a blocked solve of several
- * (MEASUREMENTS.md M-612). Two solves at PARDISO 1, 2 and 4 threads
- * (setTraceSolverThreads(), whatever OpenMP and MKL_NUM_THREADS say) must write the
- * same field to the bit with it on: Example 5, whose Newton solves one column
- * a step, and a normalised source, whose bordered Newton solves several
- * through ArrayMult(). The arm with it off is printed and not asserted --
+ * solver's analysis and holds PARDISO's own calls at N threads whatever the
+ * run's count, since a blocked solve's bits follow the count its
+ * factorisation ran at (MEASUREMENTS.md M-612). Solves with the run at OpenMP
+ * 1, 2 and 4 threads (the default setTraceSolverThreads(), the run's count)
+ * must write the same field to the bit with it on, and PARDISO must have run
+ * at N: Example 5, whose Newton solves one column a step, and a normalised
+ * source, whose bordered Newton solves several at once through ArrayMult().
+ * A second solve at 1 thread repeats the first, run to run. The arm with it
+ * off runs PARDISO at the run's count, and is printed and not asserted --
  * that it differs is MKL's behaviour, not a contract -- so a reader can see
  * the instrument resolves a difference on these traces.
  *
@@ -1515,7 +1518,8 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 		meq::GradShafranovSolver solver( bordered ? boxMesh : exampleMesh, 2 );
 		solver.setTraceSolver( TS::Pardiso );
 		solver.setTraceSolverReproducible( reproducible );
-		solver.setTraceSolverThreads( threads );
+		int const ambient = omp_get_max_threads();
+		omp_set_num_threads( threads );
 		if ( bordered )
 		{
 			solver.setSource( normalised, 0.30 );
@@ -1529,6 +1533,7 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 			solver.setBoundaryData( exact );
 		}
 		solver.solve();
+		omp_set_num_threads( ambient );
 		if ( profile )
 			*profile = solver.stepProfile();
 		return mfem::Vector( solver.potential() );
@@ -1543,7 +1548,7 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 
 	int const n = meq::tests::reproducibleTraceThreads;
 	std::printf( "\n  PARDISO's reproducible mode, k = 2, n = 32: potential "
-	             "entries unequal to 1 PARDISO thread's\n" );
+	             "entries unequal to the run's at OpenMP 1\n" );
 	std::printf( "    %-22s %10s %8s %8s\n", "", "iparm[33]", "2 thr", "4 thr" );
 	for ( bool bordered : { false, true } )
 		for ( int reproducible : { n, 0 } )
@@ -1551,23 +1556,30 @@ BOOST_AUTO_TEST_CASE( thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount
 			char const *const name = bordered ? "bordered, ArrayMult" : "Example 5, Mult";
 			meq::GradShafranovSolver::StepProfile profile, profileFour;
 			mfem::Vector const one = solveAt( bordered, reproducible, 1, &profile );
+			int const again = unequal( one, solveAt( bordered, reproducible, 1, nullptr ) );
 			int const two = unequal( one, solveAt( bordered, reproducible, 2, nullptr ) );
 			int const four = unequal( one, solveAt( bordered, reproducible, 4, &profileFour ) );
-			// The count reached PARDISO's calls, as MKL reports it inside them.
+			// The count reached PARDISO's calls, as MKL reports it inside them:
+			// N under the reproducible mode, the run's count without it.
+			int const atOne = reproducible > 0 ? reproducible : 1;
+			int const atFour = reproducible > 0 ? reproducible : 4;
 			if ( meq::GradShafranovSolver::traceSolverThreadsSettable() )
-				BOOST_TEST( ( profile.traceThreads == 1 && profileFour.traceThreads == 4 ),
+				BOOST_TEST( ( profile.traceThreads == atOne && profileFour.traceThreads == atFour ),
 				            name << ": PARDISO ran at " << profile.traceThreads << " and "
-				            << profileFour.traceThreads << " MKL threads where 1 and 4 were set" );
+				            << profileFour.traceThreads << " MKL threads with the run at 1 and 4, where "
+				            << atOne << " and " << atFour << " were wanted" );
 			std::printf( "    %-22s %10d %8d %8d   of %d; %ld columns over %ld solve phases\n",
 			             name, reproducible, two, four, one.Size(),
 			             profile.traceSolveCalls, profile.traceSolvePhases );
 			std::fflush( stdout );
 			if ( reproducible == 0 )
 				continue;
+			BOOST_TEST( again == 0, name << ", N = " << n << ": " << again << " of " << one.Size()
+			            << " potential entries differ between two runs at OpenMP 1" );
 			BOOST_TEST( two == 0, name << ", N = " << n << ": " << two << " of " << one.Size()
-			            << " potential entries differ between 1 and 2 PARDISO threads" );
+			            << " potential entries differ between the run at OpenMP 1 and 2" );
 			BOOST_TEST( four == 0, name << ", N = " << n << ": " << four << " of " << one.Size()
-			            << " potential entries differ between 1 and 4 PARDISO threads" );
+			            << " potential entries differ between the run at OpenMP 1 and 4" );
 			if ( bordered )
 				BOOST_TEST( profile.traceSolveCalls > profile.traceSolvePhases,
 				            "the bordered arm solved " << profile.traceSolveCalls

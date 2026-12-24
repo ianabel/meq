@@ -149,9 +149,10 @@ the beginning.**
   on, never the default: PARDISO's own reproducible mode at a fixed `N`
   (`[solver] TraceSolverReproducible`, `meq --trace-solver-reproducible N`,
   the module's `trace_solver_reproducible`, → **[M-612](MEASUREMENTS.md#m-612)**).
-  Its factorisation threads; its solve phase runs on one core, which is an
-  open defect (`TODO`, *PARDISO's reproducible solve is serial*). MKL's BLAS
-  elsewhere is not covered by it.
+  Every PARDISO call then runs at `N` threads whatever the run's count, and
+  solves blocked: a blocked solve's bits follow its factorisation's count
+  (→ **[M-774](MEASUREMENTS.md#m-774)**). MKL's BLAS elsewhere is not
+  covered by it.
 - **PARDISO's own calls run on the run's OpenMP threads**, set around each
   call alone (`[solver] TraceSolverThreads`, default `"openmp"`), so
   `MKL_NUM_THREADS=1` holds every other MKL call and not the trace solve

@@ -7,6 +7,21 @@ is known and the open questions are named.
 
 
 ================================================================================
+everyPlasmaConsumerReadsTheCutRule reads 7.4e-11 where M-435 has 2.3e-15 (DEFECT)
+Raised 2026-12-24, from the whole-suite run of the test-speed work.
+================================================================================
+
+PlasmaEdgeConvergence's everyPlasmaConsumerReadsTheCutRule fails all six of
+its cut-rule checks: the delivered current, the element regions' plasma area
+and eta_1 read 7.4e-11, 7.3e-11 and 3.8e-11 relative at n = 8 and 1.1e-11,
+1.1e-11 and 5.6e-12 at n = 16, against a floor of 1e3 eps (2.2e-13). M-435
+records 2.3e-15 to 2.1e-15. The case calls only prepare() on a projected
+psi_h, so no solve is involved, and the digits are the same on 18c03c28 and
+391619aa: the cut rule's quadrature, or its tolerance R5, moved between M-435
+and 18c03c28. Open: which commit, by bisecting this one case (seconds each).
+
+
+================================================================================
 In-process meshing for the coupled run: [mesh.generate] without a subprocess
 Raised 2026-12-22, from the one-TOML coupling (meq.manta's inline Config).
 ================================================================================
@@ -1528,7 +1543,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     - point accuracyTarget() at meq::defaultAccuracyTarget;
     - regenerate the references in double (the README's commands);
     - run RunSession's aChangedTableResolvesWarmToTheColdSolve,
-      mirror/aChangedTableResolvesWarmToTheColdSolve and
+      mirror/anUnchangedAFailedAndAChangedResolve and
       mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, and
       GF1Mirror's gf1ResolvesWarmInTheMidplaneGauge, in both builds,
       plain and under MEQ_SESSION_COMPENSATE; double must read its own
@@ -2748,24 +2763,6 @@ Raised 2026-08-25. A survey, not yet a decision.
   -- not "how nonlinear is F in psi" but "psi_ax is a functional of the solution"
   -- and it is what drove the bordered Newton. See ROADMAP.md.
 
-
-================================================================================
-PARDISO's reproducible solve is serial
-Raised 2026-12-03.
-================================================================================
-
-  [solver] TraceSolverReproducible = N (PARDISO's iparm[33]) makes a run the
-  same bits at every thread count, and its FACTORISATION threads. Its SOLVE
-  PHASE does not: on oneMKL 2026.2 a reproducible solve of one right-hand
-  side runs on one core at any thread count, and the blocked solve of
-  several, which threads, is not reproducible at any N, matrix type or
-  precision tried, so MEQ solves column by column. On the k = 2 DIII-D
-  filament case and skew mirror the backsolve leg costs 6 to 13 times the
-  default's, on 1.0 to 1.9 cores at four and eight threads (MEASUREMENTS.md
-  M-612). A reproducible run is a test's choice and not the default, but a
-  serial leg is a defect by CLAUDE.md's rule. What would fix it is upstream
-  of MEQ: a reproducible blocked solve in MKL, or a threaded reproducible
-  single-column one. M-612's probe is the reproducer.
 
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies

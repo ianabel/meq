@@ -407,18 +407,18 @@ at `k = 3`, Target 1e-3: unchanged at `E` 4.3e-4 and, the hysteresis, at
 run's count at those inputs, its worst slot 2.7e-4 against the judge. `jump`
 is not covered: its label term never reaches its threshold (M-683). The
 cases, by name:
-- `anAdaptBelowTargetChangesNothing`: zero solves, the same generation, the
+- `anAdaptBelowTargetChangesNothingAtEveryThreadCount`: zero solves, the same generation, the
   same bits;
-- `anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs`: the next
+- `anAdaptiveSessionResolvesAdaptsAndReopens`: the next
   generation, the inputs' fingerprint kept, and a pre-adapt snapshot
   refused by name by `resolve()` and a hold, which is how a stale
   `apply_response()` would reach it: it linearises at the held state;
 - `aSessionAdaptsAtItsTargetAndMeetsIt` (`AdaptiveTarget`): every served
   slot within `Target` of the judge;
-- `theAdaptedMeshIsAFunctionOfTheStateAlone`: one state reached by two
+- `anAdaptiveSessionResolvesAdaptsAndReopens`, again: one state reached by two
   resolve paths adapts to the same mesh, under `TraceSolverReproducible`;
 - `aFailedAdaptLeavesTheSessionAsItWas`: `dataset()` byte for byte;
-- `theServedLinesKeepTheirMeaning`: `ψ_N`, node counts and face knots are
+- `anAdaptiveSessionResolvesAdaptsAndReopens`, again: `ψ_N`, node counts and face knots are
   unchanged.
 
 **Acceptance:** those tests, and `--profile`'s busy cores for every leg of
@@ -454,7 +454,7 @@ named `MEQ`, which MaNTA lowercases into the file's name. In `PythonMantaAdapter
 `test_a_restart_on_the_default_band_route_serves_the_session_s_band`,
 `test_a_reset_run_repeats_its_adapts_to_the_bit`, and
 `test_manta_adapts_and_restarts_through_the_model`, the last only where
-MaNTA's module is on the path (`MEQ_MANTA_PYTHONPATH`). `RunSession`'s `aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` and
+MaNTA's module is on the path (`MEQ_MANTA_PYTHONPATH`). `RunSession`'s `anAdaptiveSessionResolvesAdaptsAndReopens` and
 `PythonResolve`'s `test_an_adaptive_configuration_resolves_on_its_adapted_mesh`.
 
 **MaNTA's half is built**: MaNTA's main from `960d615` (PR #117).
@@ -485,7 +485,7 @@ run after `reset()` repeating the first, adapts included, to the bit under
 `TraceSolverReproducible`; and a restart from the `.nc` written beside a
 restart file after an adapt, which reopens on the adapted mesh and resolves
 at the file's inputs in no Newton step (M-484); and, in `RunSession`,
-`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh`, to the bit: a session
+`anAdaptiveSessionResolvesAdaptsAndReopens`, to the bit: a session
 reopened on the adapted mesh, which the restart is the route to.
 
 **Acceptance, coupled.** A GF1 transient at

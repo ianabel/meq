@@ -489,13 +489,27 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( anUnchangedResolveIsTheAnswerInNoNewtonStep )
+/*
+ * THE SESSION'S CONTRACT ON THE MIRROR, on each variant from one cold solve:
+ *
+ *   - a failed resolve leaves the run as it was -- the snapshot, dataset()
+ *     and every byte of the restart file -- and it resolves after. The
+ *     run's first resolve, so on a fresh solver: a failure leaves no spare;
+ *   - an unchanged resolve is the answer in no Newton step, to the bit,
+ *     both labels and the open lines included;
+ *   - a changed table resolves warm to the cold solve of the same tables,
+ *     to MEQ's accuracy, in fewer Newton steps. On a fresh solver, the
+ *     spare released, as the first resolve after a solve is.
+ */
+BOOST_AUTO_TEST_CASE( anUnchangedAFailedAndAChangedResolve )
 {
+	std::printf( "\n  THE MIRROR: Omega 1%% up, the warm resolve against the cold solve\n" );
 	for ( Variant const &v : variants )
 	{
 		BOOST_TEST_CONTEXT( nameOf( v ) )
 		{
-			auto run = solvedMirror( mirrorOptions( mirrorText( v.degree, v.cutRule ) ) );
+			std::string const text = mirrorText( v.degree, v.cutRule );
+			auto run = solvedMirror( mirrorOptions( text ) );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
 			BOOST_TEST_REQUIRE( first->hasPsiInner, "a box's snapshot carries psi_inner" );
 			BOOST_TEST( first->electrodeR == 0.1 );
@@ -505,8 +519,26 @@ BOOST_AUTO_TEST_CASE( anUnchangedResolveIsTheAnswerInNoNewtonStep )
 			BOOST_TEST_REQUIRE( first->mirror, "a box's snapshot carries its open field lines" );
 			BOOST_TEST( first->mirrorDecisions.complete() );
 
+			// A FAILED RESOLVE LEAVES THE RUN AS IT WAS: the electron
+			// density so far up does not solve.
+			std::string const tag = "mirror-k" + std::to_string( v.degree ) + ( v.cutRule ? "c" : "f" );
+			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-before" ) ) == meq::Solved );
+			std::shared_ptr<meq::Dataset const> const written = run->dataset();
+			int const code = run->resolve( { { "species.electron.Density",
+			                                   mirrorTable( "species.electron.Density", failingFactor ) } } );
+			BOOST_TEST_REQUIRE( code != meq::Solved );
+			BOOST_TEST( code == meq::SolveFailed );
+			BOOST_TEST( run->dataset() == written, "a failed resolve replaced dataset()" );
+			BOOST_TEST( run->snapshot() == first, "a failed resolve replaced the snapshot the run holds" );
+			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-after" ) ) == meq::Solved );
+			requireSameDataset( *written, *run->dataset() );
+
+			// AN UNCHANGED RESOLVE IS THE ANSWER IN NO NEWTON STEP, and the
+			// first resolve after the failure.
 			BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const again = run->snapshot();
+			BOOST_TEST( again->sequence == first->sequence + 1,
+				"the resolve after the failed one is not the next sequence" );
 			BOOST_TEST( again->newtonIterations == 0,
 				"an unchanged resolve took " << again->newtonIterations << " Newton steps; it "
 				"starts AT the answer, both labels included" );
@@ -519,21 +551,13 @@ BOOST_AUTO_TEST_CASE( anUnchangedResolveIsTheAnswerInNoNewtonStep )
 			std::vector<std::vector<double>> const b = columnsOf( *again->mirror );
 			for ( std::size_t c = 0; c < a.size(); ++c )
 				BOOST_TEST( sameBits( a[ c ], b[ c ] ), "column " << c << " of the open lines moved" );
-		}
-	}
-}
 
-BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
-{
-	std::printf( "\n  THE MIRROR: Omega 1%% up, the warm resolve against the cold solve\n" );
-	for ( Variant const &v : variants )
-	{
-		BOOST_TEST_CONTEXT( nameOf( v ) )
-		{
-			std::string const text = mirrorText( v.degree, v.cutRule );
-			auto run = solvedMirror( mirrorOptions( text ) );
+			// A CHANGED TABLE RESOLVES WARM TO THE COLD SOLVE.
+			run->releaseSpareSolver();
 			BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const warm = run->snapshot();
+			BOOST_TEST( warm->sequence == first->sequence + 2,
+				"the second resolve after the failed one is not the sequence after the first's" );
 			auto cold = solvedMirror( mirrorOptions( text, changed() ) );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const reference = cold->snapshot();
 
@@ -541,11 +565,11 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 			// BY BLOCK, each against its own largest value: q_h, psi_h, the trace.
 			auto block = [ & ]( std::size_t from, std::size_t to )
 			{
-				std::vector<double> const a( warm->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				std::vector<double> const x( warm->state.begin() + static_cast<std::ptrdiff_t>( from ),
 				                             warm->state.begin() + static_cast<std::ptrdiff_t>( to ) );
-				std::vector<double> const b( reference->state.begin() + static_cast<std::ptrdiff_t>( from ),
+				std::vector<double> const y( reference->state.begin() + static_cast<std::ptrdiff_t>( from ),
 				                             reference->state.begin() + static_cast<std::ptrdiff_t>( to ) );
-				return relativeGap( a, b );
+				return relativeGap( x, y );
 			};
 			std::size_t const q = reference->fluxSize, psi = q + reference->potentialSize;
 			std::printf( "    %-22s by block: q_h %.3e, psi_h %.3e, the trace %.3e of its own max\n",
@@ -567,42 +591,13 @@ BOOST_AUTO_TEST_CASE( aChangedTableResolvesWarmToTheColdSolve )
 	}
 }
 
-BOOST_AUTO_TEST_CASE( aFailedResolveLeavesTheRunAsItWas )
-{
-	for ( Variant const &v : variants )
-	{
-		BOOST_TEST_CONTEXT( nameOf( v ) )
-		{
-			auto run = solvedMirror( mirrorOptions( mirrorText( v.degree, v.cutRule ) ) );
-			std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
-			std::string const tag = "mirror-k" + std::to_string( v.degree ) + ( v.cutRule ? "c" : "f" );
-			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-before" ) ) == meq::Solved );
-			std::shared_ptr<meq::Dataset const> const written = run->dataset();
-
-			// The electron density so far up does not solve.
-			int const code = run->resolve( { { "species.electron.Density",
-			                                   mirrorTable( "species.electron.Density", failingFactor ) } } );
-			BOOST_TEST_REQUIRE( code != meq::Solved );
-			BOOST_TEST( code == meq::SolveFailed );
-			BOOST_TEST( run->dataset() == written, "a failed resolve replaced dataset()" );
-			BOOST_TEST( run->snapshot() == before, "a failed resolve replaced the snapshot the run holds" );
-			BOOST_TEST_REQUIRE( run->writeRestart( stem( tag + "-after" ) ) == meq::Solved );
-			requireSameDataset( *written, *run->dataset() );
-
-			// And it resolves again from there.
-			BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
-			BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
-		}
-	}
-}
-
 /*
  * WHAT A WARM RESOLVE COSTS against the route a front end has without a
  * session -- PY-3's set_profile() and solve(): the state written, a new run
  * prepared from the configuration and restarted from the file. Printed, not
- * asserted (MEASUREMENTS.md reads ratios).
+ * asserted (MEASUREMENTS.md reads ratios): a timing, run by name.
  */
-BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart, *boost::unit_test::label( "cost" ) )
+BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart, *boost::unit_test::disabled() )
 {
 	using Clock = std::chrono::steady_clock;
 	auto seconds = []( Clock::time_point from )
@@ -645,9 +640,9 @@ BOOST_AUTO_TEST_CASE( theCostOfAWarmResolveAgainstTheFileRestart, *boost::unit_t
  * cut rule, thirteen lines at a transport code's labels, the decisions frozen
  * by the first; each take a resolve of Omega moved a step further and then
  * snapshot(), which solves the band and reads the lines off it, timed.
- * Printed, not asserted.
+ * Printed, not asserted: a timing, run by name.
  */
-BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines, *boost::unit_test::label( "cost" ) )
+BOOST_AUTO_TEST_CASE( theCostOfReadingTheLines, *boost::unit_test::disabled() )
 {
 	using Clock = std::chrono::steady_clock;
 	int const takes = 3;
@@ -730,23 +725,30 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, 
 	// run in PARDISO's reproducible mode: the isotropic content below is
 	// held to these tables' state to the bit (M-620).
 	auto tables = solvedMirror( reproducible( mirrorOptions( text ) ) );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const opening = tables->snapshot();
 	meq::SessionInput banded;
 	banded.bandProfiles = bands;
 	BOOST_TEST_REQUIRE( tables->resolve( banded ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const viaTables = tables->snapshot();
 	meq::RunOptions coldOptions = reproducible( mirrorOptions( text ) );
 	coldOptions.profiles.clear();
 	coldOptions.bandProfiles = bands;
 	auto cold = solvedMirror( coldOptions );
-	double const gap = relativeGap( tables->snapshot()->state, cold->snapshot()->state );
+	double const gap = relativeGap( viaTables->state, cold->snapshot()->state );
 	std::printf( "\n  MC-3 in the session: band tables through resolve() against a cold run handed "
 	             "them, %.3e of the state's max\n", gap );
 	BOOST_TEST( gap < 5.0e-7, "a resolve's band tables reach a state " << gap << " of the state's max "
 		"from a cold run handed the same band tables" );
-	BOOST_TEST( tables->snapshot()->inputFingerprint == cold->snapshot()->inputFingerprint,
+	BOOST_TEST( viaTables->inputFingerprint == cold->snapshot()->inputFingerprint,
 		"the resolve's band tables are not the cold run's" );
+	cold.reset();
 
-	// The same profiles as the content.
-	auto content = solvedMirror( reproducible( mirrorOptions( text ) ) );
+	// The same profiles as the content, resolved on the same run from the
+	// same opening state: a resolve's answer is the tables' and the warm
+	// start's alone, and a reused solver's is a fresh one's
+	// (theAnswerDependsOnTheTablesAndTheWarmStartAlone,
+	// aResolveOnAReusedSolverIsTheFileRestartToTheBit).
+	std::unique_ptr<meq::Run> const &content = tables;
 	meq::SessionInput input;
 	meq::AnalyticMaxwellian electron;
 	electron.density = bands.at( "species.electron.Density" );
@@ -757,11 +759,12 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, 
 	deuterium.rotation = faster;
 	input.species[ "electron" ].maxwellians = { electron };
 	input.species[ "deuterium" ].maxwellians = { deuterium };
-	BOOST_TEST_REQUIRE( content->resolve( input, content->snapshot() ) == meq::Solved );
-	BOOST_TEST( sameBits( content->snapshot()->state, tables->snapshot()->state ),
+	BOOST_TEST_REQUIRE( content->resolve( input, opening ) == meq::Solved );
+	BOOST_TEST( sameBits( content->snapshot()->state, viaTables->state ),
 		"the isotropic content and the same band tables differ by "
-		<< relativeGap( content->snapshot()->state, tables->snapshot()->state ) );
-	BOOST_TEST( content->snapshot()->psiInner == tables->snapshot()->psiInner );
+		<< relativeGap( content->snapshot()->state, viaTables->state ) << ", each resolved from the "
+		"same opening state on one run, the content through the spare solver" );
+	BOOST_TEST( content->snapshot()->psiInner == viaTables->psiInner );
 
 	// Refused by name, the run untouched.
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = content->snapshot();
@@ -1593,7 +1596,18 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit, *boost::unit_test::label( "spare" ) )
+/*
+ * AND A HOLD REINSTATES ITS SNAPSHOT TO THE BIT (SessionInput::hold), on the
+ * spared run's own history: its content-driven answer, that answer's
+ * response, the changed content's resolve, then the answer held again at its
+ * own inputs. The run's snapshot is that very answer, under its sequence;
+ * the response read again is the first's to the bit; the next resolve takes
+ * a sequence no state has had. A hold at other inputs, or with no snapshot
+ * named, is refused with the run untouched. The fresh run reads the same
+ * response at the same point, so the two runs' histories stay one
+ * computation up to their solvers.
+ */
+BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesAndAHoldItsSnapshotsToTheBit, *boost::unit_test::label( "spare" ) )
 {
 	auto history = []()
 	{
@@ -1604,56 +1618,47 @@ BOOST_AUTO_TEST_CASE( aResolveThroughTheSpareIsAFreshOnesToTheBit, *boost::unit_
 	};
 	auto [ spared, table ] = history();
 	auto [ fresh, tableToo ] = history();
-	requireSameState( *spared->snapshot(), *fresh->snapshot() );
-	fresh->releaseSpareSolver();
-	meq::SessionInput const changed = gf1RouteAInput( *table, 1.01, 1.01 );
-	BOOST_TEST_REQUIRE( spared->resolve( changed, spared->snapshot() ) == meq::Solved );
-	BOOST_TEST_REQUIRE( fresh->resolve( gf1RouteAInput( *tableToo, 1.01, 1.01 ), fresh->snapshot() ) == meq::Solved );
-	std::printf( "\n  a changed content resolved through the spare and through a fresh solver: %d and %d "
-	             "Newton steps\n", spared->snapshot()->newtonIterations, fresh->snapshot()->newtonIterations );
-	requireSameState( *spared->snapshot(), *fresh->snapshot() );
-}
+	std::shared_ptr<meq::EquilibriumSnapshot const> const answer = spared->snapshot();
+	requireSameState( *answer, *fresh->snapshot() );
 
-/*
- * A HOLD REINSTATES ITS SNAPSHOT TO THE BIT (SessionInput::hold): GF1 at
- * k = 3, a content-driven answer, its response, then another resolve, then
- * the answer held again at its own inputs. The run's snapshot is that very
- * answer, under its sequence; the response read again is the first's to the
- * bit; the next resolve takes a sequence no state has had. A hold at other
- * inputs, or with no snapshot named, is refused with the run untouched.
- */
-BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit, *boost::unit_test::label( "spare" ) )
-{
-	auto run = solvedMirror( reproducibleGf1() );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+	// The answer's response, on both runs.
 	meq::SessionInput const first = gf1RouteAInput( *table );
-	BOOST_TEST_REQUIRE( run->resolve( first ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const answer = run->snapshot();
 	meq::Run::InputDirection direction;
 	direction.contents[ "deuterium" ] = first.species.at( "deuterium" ).maxwellians.front().content;
 	direction.contents[ "carbon" ] = first.species.at( "carbon" ).maxwellians.front().content;
 	direction.angularMomentum = first.angularMomentum;
-	std::vector<meq::Run::Response> const before = run->applyResponse( { direction } );
+	std::vector<meq::Run::Response> const before = spared->applyResponse( { direction } );
+	fresh->applyResponse( { direction } );
 
+	// THE SPARE: a changed content resolved warm from that answer, through
+	// the spare in one run and a fresh solver in the other.
+	fresh->releaseSpareSolver();
 	meq::SessionInput const other = gf1RouteAInput( *table, 1.01, 1.01 );
-	BOOST_TEST_REQUIRE( run->resolve( other, answer ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const elsewhere = run->snapshot();
+	BOOST_TEST_REQUIRE( spared->resolve( other, answer ) == meq::Solved );
+	BOOST_TEST_REQUIRE( fresh->resolve( gf1RouteAInput( *tableToo, 1.01, 1.01 ), fresh->snapshot() ) == meq::Solved );
+	std::printf( "\n  a changed content resolved through the spare and through a fresh solver: %d and %d "
+	             "Newton steps\n", spared->snapshot()->newtonIterations, fresh->snapshot()->newtonIterations );
+	requireSameState( *spared->snapshot(), *fresh->snapshot() );
+	fresh.reset();
+
+	// THE HOLD, on the spared run.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const elsewhere = spared->snapshot();
 	BOOST_TEST_REQUIRE( !sameBits( elsewhere->state, answer->state ) );
 
 	// Refused: other inputs, and no snapshot named.
 	meq::SessionInput wrong = other;
 	wrong.hold = true;
-	BOOST_TEST( run->resolve( wrong, answer ) == meq::ConfigurationError );
+	BOOST_TEST( spared->resolve( wrong, answer ) == meq::ConfigurationError );
 	meq::SessionInput unnamed = first;
 	unnamed.hold = true;
-	BOOST_TEST( run->resolve( unnamed ) == meq::ConfigurationError );
-	BOOST_TEST( run->snapshot() == elsewhere, "a refused hold moved the run" );
+	BOOST_TEST( spared->resolve( unnamed ) == meq::ConfigurationError );
+	BOOST_TEST( spared->snapshot() == elsewhere, "a refused hold moved the run" );
 
 	meq::SessionInput held = first;
 	held.hold = true;
-	BOOST_TEST_REQUIRE( run->resolve( held, answer ) == meq::Solved );
-	BOOST_TEST( run->snapshot() == answer, "the run's snapshot is not the one held" );
-	std::vector<meq::Run::Response> const after = run->applyResponse( { direction } );
+	BOOST_TEST_REQUIRE( spared->resolve( held, answer ) == meq::Solved );
+	BOOST_TEST( spared->snapshot() == answer, "the run's snapshot is not the one held" );
+	std::vector<meq::Run::Response> const after = spared->applyResponse( { direction } );
 	BOOST_TEST_REQUIRE( after.size() == before.size() );
 	BOOST_TEST( sameBits( after.front().state.state, before.front().state.state ),
 	            "the response moved by " << relativeGap( after.front().state.state, before.front().state.state ) );
@@ -1669,8 +1674,8 @@ BOOST_AUTO_TEST_CASE( aHoldReinstatesItsSnapshotToTheBit, *boost::unit_test::lab
 	}
 
 	// The next resolve's sequence is one no state has had.
-	BOOST_TEST_REQUIRE( run->resolve( other, answer ) == meq::Solved );
-	BOOST_TEST( run->snapshot()->sequence > elsewhere->sequence );
+	BOOST_TEST_REQUIRE( spared->resolve( other, answer ) == meq::Solved );
+	BOOST_TEST( spared->snapshot()->sequence > elsewhere->sequence );
 }
 
 // ===========================================================================
@@ -1740,28 +1745,15 @@ BOOST_AUTO_TEST_CASE( probeTheAdaptiveMirrorsEstimates, *boost::unit_test::disab
 }
 
 /*
- * A RESOLVE NEVER REMESHES, under [adaptivity] too: it solves once, on the
- * mesh the run holds, in the generation it holds.
- */
-BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesOnTheMeshItHolds, *boost::unit_test::label( "adapt" ) )
-{
-	auto run = adaptiveMirror();
-	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
-	BOOST_TEST_REQUIRE( first->mesh != nullptr, "a snapshot carries its generation's mesh" );
-	BOOST_TEST( first->generation == 0u );
-	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const after = run->snapshot();
-	BOOST_TEST( after->generation == 0u );
-	BOOST_TEST( after->mesh == first->mesh, "a resolve changed the mesh" );
-	BOOST_TEST( after->state.size() == first->state.size() );
-	BOOST_TEST( run->generation() == 0u );
-}
-
-/*
  * AT OR BELOW THE TARGET AN ADAPT CHANGES NOTHING: no solve, the same
- * generation, the same snapshot, every byte of the dataset.
+ * generation, the same snapshot, every byte of the dataset. And ETA IS THE
+ * SAME BITS AT EVERY THREAD COUNT (ADAPTIVE-SESSION-PLAN.md section 5): the
+ * estimate an adapt reads, on the cut rule with the exterior coupling and
+ * the transferred datum, at one thread and at four, on the one held state.
+ * The mesh an adapt marks at each count is
+ * anAdaptiveSessionResolvesAdaptsAndReopens'.
  */
-BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing, *boost::unit_test::label( "adapt" ) )
+BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothingAtEveryThreadCount, *boost::unit_test::label( "adapt" ) )
 {
 	auto run = adaptiveMirror();
 	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
@@ -1779,22 +1771,96 @@ BOOST_AUTO_TEST_CASE( anAdaptBelowTargetChangesNothing, *boost::unit_test::label
 	BOOST_TEST( run->dataset() == written, "an unchanged adapt replaced dataset()" );
 	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapt-below-after" ) ) == meq::Solved );
 	requireSameDataset( *written, *run->dataset() );
+
+	// Eta at one thread and at four.
+	int const threads = omp_get_max_threads();
+	omp_set_num_threads( 1 );
+	meq::Run::AdaptReport const one = run->adapt();
+	omp_set_num_threads( 4 );
+	meq::Run::AdaptReport const four = run->adapt();
+	omp_set_num_threads( threads );
+	BOOST_TEST_REQUIRE( ( one.outcome == Outcome::Unchanged && four.outcome == Outcome::Unchanged ) );
+	BOOST_TEST( std::memcmp( &one.estimateBefore, &four.estimateBefore, sizeof( double ) ) == 0,
+	            "eta " << one.estimateBefore << " at one thread, " << four.estimateBefore << " at four" );
 }
 
 /*
- * ABOVE IT, THE NEXT GENERATION AT THE SAME INPUTS: the loop from the
- * opening mesh to the target, its answer the same inputs' (the fingerprint
- * the held state's), so a resolve of unchanged tables takes no Newton step;
- * and a snapshot of the older generation is refused by name, by resolve()
- * and by a hold, with the run untouched.
+ * ONE ADAPTIVE SESSION THROUGH ITS GENERATIONS (ADAPTIVE-SESSION-PLAN.md
+ * section 2), under PARDISO's reproducible mode, with two more sessions that
+ * meet it at the stronger density:
+ *
+ *  - A RESOLVE NEVER REMESHES, under [adaptivity] too: it solves once, on
+ *    the mesh the run holds, in the generation it holds.
+ *  - ABOVE THE TARGET, THE NEXT GENERATION AT THE SAME INPUTS: the loop
+ *    from the opening mesh to the target, its answer the same inputs' (the
+ *    fingerprint the held state's), so a resolve of unchanged tables takes
+ *    no Newton step; and a snapshot of the older generation is refused by
+ *    name, by resolve() and by a hold, with the run untouched.
+ *  - THE ADAPTED MESH IS A FUNCTION OF THE STATE ALONE (section 2.1): this
+ *    session, and another that went to the stronger density, on, and was
+ *    held back at the same state to the bit, adapt to the same mesh, the
+ *    same answer. Both adapt at four threads, so that only the history
+ *    differs.
+ *  - ETA IS THE SAME BITS AT EVERY THREAD COUNT (section 5): the mesh an
+ *    adapt marks, from two sessions at the same state, this one adapting at
+ *    four threads and a third at one.
+ *  - THE LINES A TRANSPORT CODE READS KEEP THEIR MEANING ACROSS
+ *    GENERATIONS: the same decisions, the same psi_N and node counts, and
+ *    each line's values those of the same inputs on another mesh.
+ *  - A RESOLVE AFTER AN ADAPT IS A FRESH SESSION ON THAT MESH, to the bit
+ *    (section 2.4). The adapted session's .nc reopens a session on the mesh
+ *    it was adapted to: the restart rebuilds the domain from the file's
+ *    refined background, takes the whole iterate and, at the file's inputs,
+ *    no Newton step, so the reopened session holds the adapted one's state
+ *    byte for byte, in its own generation 0. From there the two resolve the
+ *    same step to the same bits, each on a fresh solver (this session's
+ *    spare released); and each adapts from the configuration's opening mesh,
+ *    not the file's, to the same mesh.
  */
-BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs, *boost::unit_test::label( "adapt" ) )
+BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesAdaptsAndReopens, *boost::unit_test::label( "adapt" ) )
 {
+	int const threads = omp_get_max_threads();
 	auto run = adaptiveMirror();
+
+	// A RESOLVE NEVER REMESHES.
+	std::shared_ptr<meq::EquilibriumSnapshot const> const first = run->snapshot();
+	BOOST_TEST_REQUIRE( first->mesh != nullptr, "a snapshot carries its generation's mesh" );
+	BOOST_TEST( first->generation == 0u );
 	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
 	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+	BOOST_TEST( before->generation == 0u );
+	BOOST_TEST( before->mesh == first->mesh, "a resolve changed the mesh" );
+	BOOST_TEST( before->state.size() == first->state.size() );
+	BOOST_TEST( run->generation() == 0u );
 
+	// The session that went there, on, and was held back at the inputs it
+	// answers: Omega back too.
+	auto wandered = adaptiveMirror();
+	BOOST_TEST_REQUIRE( wandered->resolve( stronger() ) == meq::Solved );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const there = wandered->snapshot();
+	BOOST_TEST_REQUIRE( wandered->resolve( changed() ) == meq::Solved );
+	meq::SessionInput hold;
+	hold.profiles = stronger();
+	hold.profiles[ "Omega" ] = mirrorTable( "Omega" );
+	hold.hold = true;
+	BOOST_TEST_REQUIRE( wandered->resolve( hold, there ) == meq::Solved );
+	bool const wanderedHere = sameBits( before->state, wandered->snapshot()->state );
+	BOOST_TEST( wanderedHere, "the two sessions' states differ before the adapt" );
+
+	// The session that adapts at one thread.
+	auto serial = adaptiveMirror();
+	BOOST_TEST_REQUIRE( serial->resolve( stronger() ) == meq::Solved );
+	bool const serialHere = sameBits( serial->snapshot()->state, before->state );
+	BOOST_TEST( serialHere, "the one-thread session's state differs from the four-thread one's before the adapt" );
+
+	omp_set_num_threads( 4 );
 	meq::Run::AdaptReport const report = run->adapt();
+	meq::Run::AdaptReport const byWandered = wandered->adapt();
+	omp_set_num_threads( 1 );
+	meq::Run::AdaptReport const bySerial = serial->adapt();
+	omp_set_num_threads( threads );
+
+	// ABOVE THE TARGET, THE NEXT GENERATION.
 	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Adapted ), "eta " << report.estimateBefore
 	                    << " against " << report.target << ": " << report.reason );
 	std::printf( "\n  an adapt: eta %.4e -> %.4e against %.4e, %d -> %d elements in %d cycles\n",
@@ -1812,7 +1878,80 @@ BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs, *boo
 	BOOST_TEST( *adapted->mesh != *before->mesh, "the adapt kept the mesh" );
 	BOOST_TEST( adapted->inputFingerprint == before->inputFingerprint, "the adapt changed the inputs" );
 
-	// The same inputs within the generation: no Newton step.
+	// THE ADAPTED MESH IS A FUNCTION OF THE STATE ALONE.
+	BOOST_TEST( ( byWandered.outcome == Outcome::Adapted ), "the wandered session did not adapt: "
+	            << byWandered.reason );
+	if ( wanderedHere && byWandered.outcome == Outcome::Adapted )
+	{
+		BOOST_TEST( *adapted->mesh == *wandered->snapshot()->mesh, "the two adapted to different meshes" );
+		BOOST_TEST( sameBits( adapted->state, wandered->snapshot()->state ) );
+	}
+	wandered.reset();
+
+	// ETA, AND THE MESH IT MARKS, AT ONE THREAD AND AT FOUR.
+	BOOST_TEST( ( bySerial.outcome == Outcome::Adapted ), "the one-thread session did not adapt: "
+	            << bySerial.reason );
+	if ( serialHere && bySerial.outcome == Outcome::Adapted )
+	{
+		BOOST_TEST( std::memcmp( &bySerial.estimateAfter, &report.estimateAfter, sizeof( double ) ) == 0 );
+		BOOST_TEST( *serial->snapshot()->mesh == *adapted->mesh,
+		            "one thread and four adapted to different meshes" );
+	}
+	serial.reset();
+
+	// THE SERVED LINES KEEP THEIR MEANING.
+	BOOST_TEST_REQUIRE( ( before->mirror && adapted->mirror ) );
+	BOOST_TEST( adapted->mirrorDecisions.lines == before->mirrorDecisions.lines );
+	BOOST_TEST( adapted->mirrorDecisions.nodes == before->mirrorDecisions.nodes );
+	BOOST_TEST( adapted->mirrorDecisions.bandPsiNodes == before->mirrorDecisions.bandPsiNodes );
+	BOOST_TEST( adapted->mirrorDecisions.bandSigmaNodes == before->mirrorDecisions.bandSigmaNodes );
+	BOOST_TEST( adapted->mirrorDecisions.bandSigmaDomains == before->mirrorDecisions.bandSigmaDomains );
+	BOOST_TEST_REQUIRE( adapted->mirror->lines.size() == before->mirror->lines.size() );
+	{
+		std::vector<std::vector<double>> const a = columnsOf( *adapted->mirror );
+		std::vector<std::vector<double>> const b = columnsOf( *before->mirror );
+		BOOST_TEST_REQUIRE( a.size() == b.size() );
+		for ( std::size_t c = 0; c < a.size(); ++c )
+			BOOST_TEST( a[ c ].size() == b[ c ].size(), "column " << c << " changed its length" );
+		double gap = 0.0;
+		for ( std::size_t k = 0; k < adapted->mirror->lines.size(); ++k )
+		{
+			meq::MirrorFieldLine const &x = adapted->mirror->lines[ k ];
+			meq::MirrorFieldLine const &y = before->mirror->lines[ k ];
+			BOOST_TEST( x.normalisedFlux == y.normalisedFlux );
+			gap = std::max( gap, std::abs( x.rMidplane - y.rMidplane )/std::abs( y.rMidplane ) );
+		}
+		std::printf( "\n  R_mid across the adapt, largest relative move over the lines: %.3e\n", gap );
+		BOOST_TEST( gap < 1.0e-3, "the lines moved by " << gap << " at the same inputs" );
+	}
+
+	// A RESOLVE AFTER AN ADAPT IS A FRESH SESSION ON THAT MESH: the adapted
+	// state written and reopened.
+	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapted" ) ) == meq::Solved );
+	meq::RunOptions options = reproducible( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ), stronger() ) );
+	options.restartFrom = stem( "adapted" ) + ".nc";
+	auto reopened = solvedMirror( options );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const opened = reopened->snapshot();
+	BOOST_TEST( opened->generation == 0u, "a restarted run is a fresh session" );
+	BOOST_TEST_REQUIRE( ( opened->mesh && adapted->mesh ) );
+	BOOST_TEST_REQUIRE( *opened->mesh == *adapted->mesh, "the restart did not reopen on the adapted mesh" );
+	BOOST_TEST( opened->inputFingerprint == adapted->inputFingerprint );
+	BOOST_TEST( opened->newtonIterations == 0, "the restart at the file's inputs took "
+	            << opened->newtonIterations << " Newton steps" );
+	BOOST_TEST_REQUIRE( sameBits( opened->state, adapted->state ), "the restart's state is not the file's" );
+	// And the border's unknowns beside the state.
+	auto same = []( double a, double b ) { return std::memcmp( &a, &b, sizeof( double ) ) == 0; };
+	BOOST_TEST( same( opened->psiAxis, adapted->psiAxis ), opened->psiAxis << " against " << adapted->psiAxis );
+	BOOST_TEST( same( opened->psiBoundary, adapted->psiBoundary ),
+	            opened->psiBoundary << " against " << adapted->psiBoundary );
+	BOOST_TEST( same( opened->psiInner, adapted->psiInner ), opened->psiInner << " against " << adapted->psiInner );
+	BOOST_TEST( same( opened->profileScale, adapted->profileScale ) );
+	BOOST_TEST( sameBits( opened->exteriorCoefficients, adapted->exteriorCoefficients ) );
+	BOOST_TEST( sameBits( opened->midplaneGaugeKnots, adapted->midplaneGaugeKnots ) );
+	BOOST_TEST( sameBits( opened->midplaneGaugeCrossings, adapted->midplaneGaugeCrossings ) );
+	BOOST_TEST( ( same( opened->axisR, adapted->axisR ) && same( opened->axisZ, adapted->axisZ ) ) );
+
+	// THE SAME INPUTS WITHIN THE GENERATION: no Newton step.
 	BOOST_TEST_REQUIRE( run->resolve( {} ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
 	BOOST_TEST( run->snapshot()->mesh == adapted->mesh );
@@ -1828,11 +1967,39 @@ BOOST_AUTO_TEST_CASE( anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs, *boo
 	{
 		BOOST_TEST( std::string( error.what() ).find( "generation" ) != std::string::npos, error.what() );
 	}
-	meq::SessionInput hold;
-	hold.profiles = stronger();
-	hold.hold = true;
-	BOOST_CHECK_THROW( run->resolve( hold, before ), std::invalid_argument );
+	meq::SessionInput older;
+	older.profiles = stronger();
+	older.hold = true;
+	BOOST_CHECK_THROW( run->resolve( older, before ), std::invalid_argument );
 	BOOST_TEST( run->snapshot() == held, "a refused snapshot moved the run" );
+
+	// The adapted session and the reopened one resolve the same step, each on
+	// a fresh solver, as the first resolve after an adapt and after a solve.
+	run->releaseSpareSolver();
+	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
+	BOOST_TEST_REQUIRE( reopened->resolve( changed() ) == meq::Solved );
+	BOOST_TEST( reopened->snapshot()->newtonIterations == run->snapshot()->newtonIterations );
+	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ),
+	            "a resolve after the adapt is not the fresh session's" );
+
+	// Each adapts from the configuration's opening mesh, at a density the
+	// adapted mesh no longer meets.
+	meq::ProfileTables const strongest =
+		{ { "species.electron.Density", mirrorTable( "species.electron.Density", 2.0*strongerFactor ) } };
+	BOOST_TEST_REQUIRE( run->resolve( strongest ) == meq::Solved );
+	BOOST_TEST_REQUIRE( reopened->resolve( strongest ) == meq::Solved );
+	meq::Run::AdaptReport const again = run->adapt();
+	meq::Run::AdaptReport const reopenedAgain = reopened->adapt();
+	std::printf( "\n  after the restart, an adapt at %.2g x the density: eta %.4e -> %.4e, %d -> %d elements\n",
+	             2.0*strongerFactor, reopenedAgain.estimateBefore, reopenedAgain.estimateAfter,
+	             reopenedAgain.elementsBefore, reopenedAgain.elementsAfter );
+	BOOST_TEST_REQUIRE( ( again.outcome == Outcome::Adapted && reopenedAgain.outcome == Outcome::Adapted ),
+	                    "eta " << again.estimateBefore << " and " << reopenedAgain.estimateBefore
+	                    << " against " << adaptTarget );
+	BOOST_TEST( reopened->generation() == 1u );
+	BOOST_TEST( *reopened->snapshot()->mesh == *run->snapshot()->mesh,
+	            "the reopened session did not adapt from the opening mesh" );
+	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ) );
 }
 
 /*
@@ -1861,139 +2028,6 @@ BOOST_AUTO_TEST_CASE( aFailedAdaptLeavesTheSessionAsItWas, *boost::unit_test::la
 	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->sequence == before->sequence + 1 );
 	BOOST_TEST( run->snapshot()->mesh == before->mesh );
-}
-
-/*
- * THE LINES A TRANSPORT CODE READS KEEP THEIR MEANING ACROSS GENERATIONS: the
- * same decisions, the same psi_N and node counts, and each line's values
- * those of the same inputs on another mesh.
- */
-BOOST_AUTO_TEST_CASE( theServedLinesKeepTheirMeaning, *boost::unit_test::label( "adapt" ) )
-{
-	auto run = adaptiveMirror();
-	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
-	BOOST_TEST_REQUIRE( ( run->adapt().outcome == Outcome::Adapted ) );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const after = run->snapshot();
-	BOOST_TEST_REQUIRE( ( before->mirror && after->mirror ) );
-	BOOST_TEST( after->mirrorDecisions.lines == before->mirrorDecisions.lines );
-	BOOST_TEST( after->mirrorDecisions.nodes == before->mirrorDecisions.nodes );
-	BOOST_TEST( after->mirrorDecisions.bandPsiNodes == before->mirrorDecisions.bandPsiNodes );
-	BOOST_TEST( after->mirrorDecisions.bandSigmaNodes == before->mirrorDecisions.bandSigmaNodes );
-	BOOST_TEST( after->mirrorDecisions.bandSigmaDomains == before->mirrorDecisions.bandSigmaDomains );
-	BOOST_TEST_REQUIRE( after->mirror->lines.size() == before->mirror->lines.size() );
-	std::vector<std::vector<double>> const a = columnsOf( *after->mirror );
-	std::vector<std::vector<double>> const b = columnsOf( *before->mirror );
-	BOOST_TEST_REQUIRE( a.size() == b.size() );
-	for ( std::size_t c = 0; c < a.size(); ++c )
-		BOOST_TEST( a[ c ].size() == b[ c ].size(), "column " << c << " changed its length" );
-	double gap = 0.0;
-	for ( std::size_t k = 0; k < after->mirror->lines.size(); ++k )
-	{
-		meq::MirrorFieldLine const &x = after->mirror->lines[ k ];
-		meq::MirrorFieldLine const &y = before->mirror->lines[ k ];
-		BOOST_TEST( x.normalisedFlux == y.normalisedFlux );
-		gap = std::max( gap, std::abs( x.rMidplane - y.rMidplane )/std::abs( y.rMidplane ) );
-	}
-	std::printf( "\n  R_mid across the adapt, largest relative move over the lines: %.3e\n", gap );
-	BOOST_TEST( gap < 1.0e-3, "the lines moved by " << gap << " at the same inputs" );
-}
-
-/*
- * THE ADAPTED MESH IS A FUNCTION OF THE STATE ALONE (section 2.1), under
- * PARDISO's reproducible mode: one session at the stronger density, and
- * another that went there, on, and was held back at the same state to the
- * bit, adapt to the same mesh, the same answer.
- */
-BOOST_AUTO_TEST_CASE( theAdaptedMeshIsAFunctionOfTheStateAlone, *boost::unit_test::label( "adapt" ) )
-{
-	auto direct = adaptiveMirror();
-	BOOST_TEST_REQUIRE( direct->resolve( stronger() ) == meq::Solved );
-
-	auto wandered = adaptiveMirror();
-	BOOST_TEST_REQUIRE( wandered->resolve( stronger() ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const there = wandered->snapshot();
-	BOOST_TEST_REQUIRE( wandered->resolve( changed() ) == meq::Solved );
-	// Held at the inputs it answers: Omega back too.
-	meq::SessionInput hold;
-	hold.profiles = stronger();
-	hold.profiles[ "Omega" ] = mirrorTable( "Omega" );
-	hold.hold = true;
-	BOOST_TEST_REQUIRE( wandered->resolve( hold, there ) == meq::Solved );
-	BOOST_TEST_REQUIRE( sameBits( direct->snapshot()->state, wandered->snapshot()->state ),
-	                    "the two sessions' states differ before the adapt" );
-
-	BOOST_TEST_REQUIRE( ( direct->adapt().outcome == Outcome::Adapted ) );
-	BOOST_TEST_REQUIRE( ( wandered->adapt().outcome == Outcome::Adapted ) );
-	BOOST_TEST( *direct->snapshot()->mesh == *wandered->snapshot()->mesh, "the two adapted to different meshes" );
-	BOOST_TEST( sameBits( direct->snapshot()->state, wandered->snapshot()->state ) );
-}
-
-/*
- * A RESOLVE AFTER AN ADAPT IS A FRESH SESSION ON THAT MESH, to the bit
- * (ADAPTIVE-SESSION-PLAN.md section 2.4). The adapted session's .nc reopens
- * a session on the mesh it was adapted to: the restart rebuilds the domain
- * from the file's refined background, takes the whole iterate and, at the
- * file's inputs, no Newton step, so the reopened session holds the adapted
- * one's state byte for byte, in its own generation 0. From there the two
- * resolve the same step to the same bits; and each adapts from the
- * configuration's opening mesh, not the file's, to the same mesh.
- */
-BOOST_AUTO_TEST_CASE( aResolveAfterAnAdaptIsAFreshSessionOnThatMesh, *boost::unit_test::label( "adapt" ) )
-{
-	auto run = adaptiveMirror();
-	BOOST_TEST_REQUIRE( run->resolve( stronger() ) == meq::Solved );
-	BOOST_TEST_REQUIRE( ( run->adapt().outcome == Outcome::Adapted ) );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const adapted = run->snapshot();
-	BOOST_TEST_REQUIRE( run->writeRestart( stem( "adapted" ) ) == meq::Solved );
-
-	meq::RunOptions options = reproducible( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ), stronger() ) );
-	options.restartFrom = stem( "adapted" ) + ".nc";
-	auto reopened = solvedMirror( options );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const first = reopened->snapshot();
-	BOOST_TEST( first->generation == 0u, "a restarted run is a fresh session" );
-	BOOST_TEST_REQUIRE( ( first->mesh && adapted->mesh ) );
-	BOOST_TEST_REQUIRE( *first->mesh == *adapted->mesh, "the restart did not reopen on the adapted mesh" );
-	BOOST_TEST( first->inputFingerprint == adapted->inputFingerprint );
-	BOOST_TEST( first->newtonIterations == 0, "the restart at the file's inputs took "
-	            << first->newtonIterations << " Newton steps" );
-	BOOST_TEST_REQUIRE( sameBits( first->state, adapted->state ), "the restart's state is not the file's" );
-	// And the border's unknowns beside the state.
-	auto same = []( double a, double b ) { return std::memcmp( &a, &b, sizeof( double ) ) == 0; };
-	BOOST_TEST( same( first->psiAxis, adapted->psiAxis ), first->psiAxis << " against " << adapted->psiAxis );
-	BOOST_TEST( same( first->psiBoundary, adapted->psiBoundary ),
-	            first->psiBoundary << " against " << adapted->psiBoundary );
-	BOOST_TEST( same( first->psiInner, adapted->psiInner ), first->psiInner << " against " << adapted->psiInner );
-	BOOST_TEST( same( first->profileScale, adapted->profileScale ) );
-	BOOST_TEST( sameBits( first->exteriorCoefficients, adapted->exteriorCoefficients ) );
-	BOOST_TEST( sameBits( first->midplaneGaugeKnots, adapted->midplaneGaugeKnots ) );
-	BOOST_TEST( sameBits( first->midplaneGaugeCrossings, adapted->midplaneGaugeCrossings ) );
-	BOOST_TEST( ( same( first->axisR, adapted->axisR ) && same( first->axisZ, adapted->axisZ ) ) );
-
-	BOOST_TEST_REQUIRE( run->resolve( changed() ) == meq::Solved );
-	BOOST_TEST_REQUIRE( reopened->resolve( changed() ) == meq::Solved );
-	BOOST_TEST( reopened->snapshot()->newtonIterations == run->snapshot()->newtonIterations );
-	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ),
-	            "a resolve after the adapt is not the fresh session's" );
-
-	// Each adapts from the configuration's opening mesh, at a density the
-	// adapted mesh no longer meets.
-	meq::ProfileTables const strongest =
-		{ { "species.electron.Density", mirrorTable( "species.electron.Density", 2.0*strongerFactor ) } };
-	BOOST_TEST_REQUIRE( run->resolve( strongest ) == meq::Solved );
-	BOOST_TEST_REQUIRE( reopened->resolve( strongest ) == meq::Solved );
-	meq::Run::AdaptReport const again = run->adapt();
-	meq::Run::AdaptReport const reopenedAgain = reopened->adapt();
-	std::printf( "\n  after the restart, an adapt at %.2g x the density: eta %.4e -> %.4e, %d -> %d elements\n",
-	             2.0*strongerFactor, reopenedAgain.estimateBefore, reopenedAgain.estimateAfter,
-	             reopenedAgain.elementsBefore, reopenedAgain.elementsAfter );
-	BOOST_TEST_REQUIRE( ( again.outcome == Outcome::Adapted && reopenedAgain.outcome == Outcome::Adapted ),
-	                    "eta " << again.estimateBefore << " and " << reopenedAgain.estimateBefore
-	                    << " against " << adaptTarget );
-	BOOST_TEST( reopened->generation() == 1u );
-	BOOST_TEST( *reopened->snapshot()->mesh == *run->snapshot()->mesh,
-	            "the reopened session did not adapt from the opening mesh" );
-	BOOST_TEST( sameBits( reopened->snapshot()->state, run->snapshot()->state ) );
 }
 
 /*
@@ -2034,41 +2068,6 @@ BOOST_AUTO_TEST_CASE( whatCannotAdaptIsRefusedByName, *boost::unit_test::label( 
 	auto unsolved = std::make_unique<meq::Run>( mirrorOptions( adaptiveMirrorText( adaptTarget, 4 ) ) );
 	BOOST_TEST_REQUIRE( unsolved->prepare() == meq::Solved );
 	BOOST_CHECK_THROW( unsolved->adapt(), std::logic_error );
-}
-
-/*
- * ETA IS THE SAME BITS AT EVERY THREAD COUNT (ADAPTIVE-SESSION-PLAN.md
- * section 5): the estimate an adapt reads, on the cut rule with the exterior
- * coupling and the transferred datum, at one thread and at four, on one held
- * state; and the mesh an adapt marks from it, from two sessions at the same
- * state, one adapting at each count.
- */
-BOOST_AUTO_TEST_CASE( theEstimateIsTheSameBitsAtEveryThreadCount, *boost::unit_test::label( "adapt" ) )
-{
-	int const threads = omp_get_max_threads();
-	auto run = adaptiveMirror();
-	omp_set_num_threads( 1 );
-	meq::Run::AdaptReport const one = run->adapt();
-	omp_set_num_threads( 4 );
-	meq::Run::AdaptReport const four = run->adapt();
-	BOOST_TEST_REQUIRE( ( one.outcome == Outcome::Unchanged && four.outcome == Outcome::Unchanged ) );
-	BOOST_TEST( std::memcmp( &one.estimateBefore, &four.estimateBefore, sizeof( double ) ) == 0,
-	            "eta " << one.estimateBefore << " at one thread, " << four.estimateBefore << " at four" );
-
-	auto serial = adaptiveMirror();
-	auto parallel = adaptiveMirror();
-	BOOST_TEST_REQUIRE( serial->resolve( stronger() ) == meq::Solved );
-	BOOST_TEST_REQUIRE( parallel->resolve( stronger() ) == meq::Solved );
-	BOOST_TEST_REQUIRE( sameBits( serial->snapshot()->state, parallel->snapshot()->state ) );
-	omp_set_num_threads( 1 );
-	meq::Run::AdaptReport const bySerial = serial->adapt();
-	omp_set_num_threads( 4 );
-	meq::Run::AdaptReport const byParallel = parallel->adapt();
-	omp_set_num_threads( threads );
-	BOOST_TEST_REQUIRE( ( bySerial.outcome == Outcome::Adapted && byParallel.outcome == Outcome::Adapted ) );
-	BOOST_TEST( std::memcmp( &bySerial.estimateAfter, &byParallel.estimateAfter, sizeof( double ) ) == 0 );
-	BOOST_TEST( *serial->snapshot()->mesh == *parallel->snapshot()->mesh,
-	            "one thread and four adapted to different meshes" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -268,7 +268,7 @@ class MirrorCoupling:
       or looser, else derived by the band's delivered stop;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
-      every thread count and from run to run, its backsolve on one core;
+      every thread count and from run to run, PARDISO at N threads;
       MEQ's TOML's, else off, by default;
     * ``Extension`` -- a table of MEQ's ``[source.extension]`` keys (``Type =
       "smooth"`` turns it on), set as that table of MEQ's TOML for the

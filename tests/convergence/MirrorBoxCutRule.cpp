@@ -2840,41 +2840,59 @@ BOOST_AUTO_TEST_CASE( aDoublyCutElementIsNamedRefinedAndTheRefinedSolveConverges
 	BOOST_TEST( converged, "refining the named elements did not reach a mesh the box solves on" );
 }
 
-/// HOW A TRANSIENT DOUBLY CUT ELEMENT IS HANDLED, MEASURED: the box solve at
-/// n = 8, 16, 32, k = 1, 2, 3, from the exact solution and cold (phi alone,
-/// the labels at their points), under the default that stops at the first
-/// residual meeting one and under the diagnostic that damps through a doubly
-/// cut trial (CutPlasmaEdge::doublyCutStops = false): how many residual
-/// evaluations met one, how many elements, and the outcome. A report; what
-/// it asserts is the default's contract, that a solve which converges met
-/// none, and that every stop names its elements.
-BOOST_AUTO_TEST_CASE( aTransientDoublyCutElementIsMeasured )
+namespace
 {
-	double const sigma = -1.0;
-	for ( bool cold : { false, true } )
-		for ( int n : { 8, 16, 32 } )
-			for ( int k : { 1, 2, 3 } )
-			{
-				mfem::Mesh stopMesh = meq::tests::makeMesh( box, n );
-				Converged const stops = solveAndMeasure( stopMesh, k, 0, sigma, cold );
-				meq::CutPlasmaEdge damped;
-				damped.doublyCutStops = false;
-				mfem::Mesh dampMesh = meq::tests::makeMesh( box, n );
-				Converged const through = solveAndMeasure( dampMesh, k, 0, sigma, cold, damped );
-				std::printf( "  %s, n = %2d, k = %d: stops: %s after %d steps (%zu named); damped through: %s in %d "
-				             "steps, %d evaluations met %zu doubly cut elements", cold ? "cold " : "exact", n, k,
-				             stops.run.converged ? "converged" : "stopped", stops.run.newton,
-				             stops.run.refusedElements.size(), through.run.converged ? "converged" : "failed",
-				             through.run.newton, through.run.doublyCutEvaluations, through.run.doublyCutSeen.size() );
-				if ( !through.run.converged )
-					std::printf( " (%s)", through.run.failure.substr( 0, 100 ).c_str() );
-				std::printf( "\n" );
-				std::fflush( stdout );
-				if ( stops.run.converged )
-					BOOST_TEST( stops.run.doublyCutEvaluations == 0 );
-				else if ( stops.run.doublyCutEvaluations > 0 )
-					BOOST_TEST( !stops.run.refusedElements.empty() );
-			}
+	/// The box solve at n = 8, 16, 32, k = 1, 2, 3, from the exact solution
+	/// and cold (phi alone, the labels at their points), under the default
+	/// that stops at the first residual meeting a doubly cut element; with
+	/// `damped`, beside it under the diagnostic that damps through a doubly
+	/// cut trial (CutPlasmaEdge::doublyCutStops = false): how many residual
+	/// evaluations met one, how many elements, and the outcome. What it
+	/// asserts is the default's contract, that a solve which converges met
+	/// none, and that every stop names its elements.
+	void measureTransients( bool damped )
+	{
+		double const sigma = -1.0;
+		for ( bool cold : { false, true } )
+			for ( int n : { 8, 16, 32 } )
+				for ( int k : { 1, 2, 3 } )
+				{
+					mfem::Mesh stopMesh = meq::tests::makeMesh( box, n );
+					Converged const stops = solveAndMeasure( stopMesh, k, 0, sigma, cold );
+					std::printf( "  %s, n = %2d, k = %d: stops: %s after %d steps (%zu named)", cold ? "cold " : "exact",
+					             n, k, stops.run.converged ? "converged" : "stopped", stops.run.newton,
+					             stops.run.refusedElements.size() );
+					if ( damped )
+					{
+						meq::CutPlasmaEdge through;
+						through.doublyCutStops = false;
+						mfem::Mesh dampMesh = meq::tests::makeMesh( box, n );
+						Converged const d = solveAndMeasure( dampMesh, k, 0, sigma, cold, through );
+						std::printf( "; damped through: %s in %d steps, %d evaluations met %zu doubly cut elements",
+						             d.run.converged ? "converged" : "failed", d.run.newton, d.run.doublyCutEvaluations,
+						             d.run.doublyCutSeen.size() );
+						if ( !d.run.converged )
+							std::printf( " (%s)", d.run.failure.substr( 0, 100 ).c_str() );
+					}
+					std::printf( "\n" );
+					std::fflush( stdout );
+					if ( stops.run.converged )
+						BOOST_TEST( stops.run.doublyCutEvaluations == 0 );
+					else if ( stops.run.doublyCutEvaluations > 0 )
+						BOOST_TEST( !stops.run.refusedElements.empty() );
+				}
+	}
+}
+
+/// HOW A TRANSIENT DOUBLY CUT ELEMENT IS HANDLED: the default's contract over
+/// the ladder (measureTransients()).
+BOOST_AUTO_TEST_CASE( aTransientDoublyCutElementIsMeasured ) { measureTransients( false ); }
+
+/// The same ladder with the damping diagnostic beside the default, MEASURED:
+/// a study, run by name; it asserts what the case above does.
+BOOST_AUTO_TEST_CASE( aTransientDoublyCutElementIsMeasuredDampedThrough, *boost::unit_test::disabled() )
+{
+	measureTransients( true );
 }
 
 /// THE BOX'S ENDS ARE MESH-ALIGNED (the user's second assumption): beside the

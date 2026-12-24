@@ -203,8 +203,8 @@ refresh (→ **[M-302](MEASUREMENTS.md#m-302)**).
 
 A run is the same bits at every thread count under `[solver]
 TraceSolverReproducible = N`, PARDISO's own reproducible mode
-(→ **[M-612](MEASUREMENTS.md#m-612)**). **Open**: its solve phase runs on one
-core, `TODO`, *PARDISO's reproducible solve is serial*. `CLAUDE_HDGGS.md`,
+(→ **[M-612](MEASUREMENTS.md#m-612)**), with every PARDISO call at `N`
+threads and its solves blocked (→ **[M-774](MEASUREMENTS.md#m-774)**). `CLAUDE_HDGGS.md`,
 *Threading, measured*, has the tables.
 
 ## 7. §4.4, the current hole — a known answer that must stay out of the driver

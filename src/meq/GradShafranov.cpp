@@ -361,11 +361,11 @@ namespace
 
 
 
-#if defined( MFEM_USE_CUDSS ) || defined( MFEM_USE_MKL_PARDISO )
+#ifdef MFEM_USE_CUDSS
 	/*
 	 * A DIRECT SOLVER THAT SOLVES EVERY RIGHT-HAND SIDE ON ITS OWN, on the one
 	 * factorisation: ArrayMult() walks the columns one Mult() at a time. It is
-	 * what makes two packages reproducible, and costs the blocked solve.
+	 * what makes cuDSS reproducible, and costs the blocked solve.
 	 *
 	 * - cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a solve in
 	 *   double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with it on it
@@ -373,13 +373,10 @@ namespace
 	 *   per solve and the limited tokamak amplified it to a 4.8e-5 spread in
 	 *   psi_ax over five identical runs; PARDISO under the same device repeated
 	 *   to the bit, and so does this (MEASUREMENTS.md M-546).
-	 * - PARDISO's reproducible mode, iparm[33] = N > 0, gives the same bits at
-	 *   every thread count for one right-hand side and NOT for several: on
-	 *   oneMKL 2026.2 a blocked solve of 2 or 8 columns on the same factors
-	 *   differs between thread counts at every N, matrix type and precision
-	 *   tried, and the same columns solved one at a time do not
-	 *   (MEASUREMENTS.md M-612). So under setTraceSolverReproducible() the
-	 *   trace solver is this, and otherwise the bare blocked PardisoSolver.
+	 *
+	 * PARDISO's reproducible mode does not take it: its calls run at N threads
+	 * whatever the run's count (makeTraceSolver()), and a blocked solve at a
+	 * fixed count repeats to the bit (MEASUREMENTS.md M-612).
 	 */
 	template <class Package>
 	class Columnwise : public mfem::Solver
@@ -442,8 +439,11 @@ namespace
 	 * omp_get_max_threads() at the call, so a run at OpenMP 1 keeps PARDISO
 	 * on one thread; inside an active parallel region it is 1, where MKL
 	 * would run on one thread anyway. 0 is MKL's inherited count, no scope at
-	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) PARDISO's
-	 * own N stands: its sums are the same at any count of threads. A build
+	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) every call
+	 * runs at N, whatever the setting: iparm[33] fixes the factorisation's
+	 * sums at any count, but a blocked solve's bits follow the count its
+	 * factorisation ran at, so holding PARDISO at N is what makes a blocked,
+	 * threaded solve the same bits at every run thread count (M-612). A build
 	 * whose MKL layer is sequential (no MEQ_MKL_THREADED) has nothing to set.
 	 *
 	 * ONE HANDLE, ONE COUNT (MEASUREMENTS.md M-662). A PARDISO handle must not
@@ -576,24 +576,16 @@ namespace
 		constexpr int factorMflops = 18;
 	}
 
-	/// The PARDISO in @a solver, bare or solving column by column, or null.
+	/// The PARDISO in @a solver, or null.
 	mfem::PardisoSolver *asPardiso( mfem::Solver &solver )
 	{
-		if ( auto *bare = dynamic_cast<mfem::PardisoSolver *>( &solver ) )
-			return bare;
-		if ( auto *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> *>( &solver ) )
-			return &columns->package();
-		return nullptr;
+		return dynamic_cast<mfem::PardisoSolver *>( &solver );
 	}
 
 	/// asPardiso(), read only.
 	mfem::PardisoSolver const *asPardiso( mfem::Solver const &solver )
 	{
-		if ( auto const *bare = dynamic_cast<mfem::PardisoSolver const *>( &solver ) )
-			return bare;
-		if ( auto const *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> const *>( &solver ) )
-			return &columns->package();
-		return nullptr;
+		return dynamic_cast<mfem::PardisoSolver const *>( &solver );
 	}
 #endif
 
@@ -641,8 +633,10 @@ namespace
 			case GradShafranovSolver::TraceSolver::Pardiso:
 			{
 #ifdef MFEM_USE_MKL_PARDISO
-				// setTraceSolverThreads(): MKL's threads for PARDISO's own calls.
-				std::unique_ptr<mfem::PardisoSolver> solver = std::make_unique<BudgetedPardiso>( threads );
+				// setTraceSolverThreads(): MKL's threads for PARDISO's own calls;
+				// N under the reproducible mode, whatever the setting.
+				std::unique_ptr<mfem::PardisoSolver> solver =
+					std::make_unique<BudgetedPardiso>( reproducible > 0 ? reproducible : threads );
 				// STRUCTURE symmetric, not symmetric. The trace matrix is
 				// symmetric to 2e-16 on a fitted mesh and asymmetric at 5.4e-1 on
 				// the extension path, where HDGExtensionIntegrator deposits an
@@ -669,10 +663,6 @@ namespace
 				// when asked before it runs; TimedSolver reads them.
 				solver->SetIparm( pardisoParameter::factorNonzeros, -1 );
 				solver->SetIparm( pardisoParameter::factorMflops, -1 );
-				// One column at a time when reproducible: the blocked solve of
-				// several is not, whatever N (Columnwise).
-				if ( reproducible > 0 )
-					return std::make_unique<Columnwise<mfem::PardisoSolver>>( std::move( solver ) );
 				return solver;
 #else
 				break;

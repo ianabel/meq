@@ -182,7 +182,7 @@ so solves once (`remesh` false, as a resolve), where a run naming the file in
 its own `[initialguess]` goes on with its loop; one under `[adaptivity]` that
 cannot resume so — the fitted path, a file from another
 `[mesh]` — is refused in `setUp()`. `RunSession`'s
-`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` holds it to the bit, which
+`anAdaptiveSessionResolvesAdaptsAndReopens` holds it to the bit, which
 needs the rest of the border as well: on the exact route a box's labels start
 at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
 their points (`labelsFromFile`), and the midplane gauge's knots at the file's

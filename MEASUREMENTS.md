@@ -27885,9 +27885,11 @@ miss by 1.2e-5, 6.0e-6, 2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and
 **PARDISO'S REPRODUCIBLE MODE (`[solver] TraceSolverReproducible = N`,
 `iparm[33]`): THE DIII-D FILAMENT CASE AND THE SKEW MIRROR AT k = 2 WRITE THE
 SAME `meq.nc` TO THE BIT AT 1, 4 AND 8 THREADS IN DOUBLE AND SINGLE AT N = 8;
-MKL'S MODE COVERS A SOLVE OF ONE RIGHT-HAND SIDE AND NOT A BLOCKED SOLVE OF
-SEVERAL, SO MEQ SOLVES COLUMN BY COLUMN, AND THAT SOLVE RUNS ON ONE CORE: THE
-BACKSOLVE LEG COSTS 6 TO 13 TIMES THE DEFAULT'S.** Branch `pardiso-cnr` off
+WITH PARDISO AT THE RUN'S THREAD COUNT A BLOCKED SOLVE OF SEVERAL RIGHT-HAND
+SIDES IS NOT THE SAME BITS AT EVERY COUNT, AND A SOLVE OF ONE COLUMN AT A
+TIME, WHICH IS, RUNS ON ONE CORE: THE BACKSOLVE LEG COSTS 6 TO 13 TIMES THE
+DEFAULT'S.** MEQ holds PARDISO at N threads instead, and solves blocked
+(M-774). The tables below are the column-by-column route's. Branch `pardiso-cnr` off
 `main` c0829c3, MFEM `meq-integration` 14230f06bb (`PardisoSolver::
 SetReproducible()`, `SetIparm()`, `GetIparm()`), oneMKL 2026.2, Ryzen 7
 3800X, WSL2.
@@ -27958,8 +27960,7 @@ in single are noise:
 
 The factorisation costs what it did. The backsolve costs 7 to 11 times in
 double and 6 to 13 in single at 4 and 8 threads, on 1.0 to 1.9 cores: the
-reproducible solve is serial (`TODO`, *PARDISO's reproducible solve is
-serial*).
+column-by-column solve is serial, which M-774's route replaces.
 
 **5. `SafetyFactorSolver` in single** (`theLoopRecoversTheFieldItsTargetWasBuiltFrom`,
 bound 5e-7). Run directly at `OMP = 8` with MKL at 1, 4 and 8 threads, the
@@ -32884,6 +32885,38 @@ both labels). The bounds `meq::Run` takes: a warm band is retried above
 refused above 1e-2, five times the coarsest band measured and a tenth of
 the off-field one.
 
+### M-774
+
+**A BLOCKED SOLVE'S BITS FOLLOW THE THREAD COUNT ITS FACTORISATION RAN AT,
+AND REPEAT TO THE BIT AT A FIXED COUNT: SO UNDER `TraceSolverReproducible = N`
+MEQ RUNS EVERY PARDISO CALL AT N THREADS, SOLVES BLOCKED AND THREADED, AND A
+RUN IS THE SAME BITS AT EVERY RUN THREAD COUNT.** oneMKL 2026.2, Ryzen 7
+3800X, WSL2, `iparm[33]` = 8, M-612's nonsymmetric 9-point operator,
+n = 400, `mtype` 11, a probe in the session scratchpad on M-612's settings.
+
+| factorised at | solved at | blocked, 16 columns: equal to the 1-thread factorisation's |
+|---|---|---|
+| 1, 2, 4 threads | the same | yes |
+| 3, 8 threads | the same | no |
+| 8 threads | 1 to 8 threads | yes, every count: the solve runs at its factorisation's layout |
+
+At 8 threads for every phase, 64 columns blocked repeat to the bit over ten
+solves, and a column's bits depend on the width of the block it is solved in
+(a width-64 solve against widths 1 to 17: no column equal; width 32: all 64
+equal), so what is compared to the bit is solved in the same blocks, which
+one code path at fixed N does. 64 columns at 8 threads: blocked 0.76 s,
+one at a time 3.77 s, the machine under other work.
+
+In MEQ: `SolverContract`'s
+`thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount`, with the run
+at OpenMP 1 (twice), 2 and 4 and PARDISO at N = 8 in every call: Example 5's
+Newton (4 columns over 4 phases) and the bordered Newton (10 columns over 5
+phases, blocked through `ArrayMult()`) are 0 entries of 12,288 apart; off,
+10,465 to 10,902. `RunSession`'s `theSnapshotIsTheSameBitsAtEveryThreadCount`,
+GF1 at k = 3 content-driven, OpenMP 8, 1 and 2: every snapshot array the same
+bits, blocked. Its time, 2,686 s, was taken beside a `ctest -j4` at four
+threads on 16 cores and is not a measurement.
+
 ### M-773
 
 **RunSession'S CASES BY WALL TIME: EIGHT ON THE ROTATING SOURCE TAKE 5.6 s
@@ -32893,13 +32926,13 @@ TOGETHER, AND THE MIRROR SUITE AND THE LABEL EXTENSION'S THREE TAKE 53 s TO
 `OMP_NUM_THREADS=4`, 16 cores. The mirror suite ran beside two other ctests
 at four threads each, so its times are high by up to the load; the rest ran
 alone. The `long` label is drawn at 60 s (`tests/CMakeLists.txt`): the
-cases labelled `long` in the source run as seven ctests by a second label,
-and the rest as `RunSession`:
+cases labelled `long` in the source run as six ctests by a second label,
+and the rest as `RunSession`; the two timings of the `cost` rows below are
+`disabled()` studies, run by name:
 
 | ctest | label | cases | s |
 |---|---|---|---|
 | `RunSessionThreads` | `threads` | 1 | 2054 |
-| `RunSessionCost` | `cost` | 2 | 2109 |
 | `RunSessionAdapt` | `adapt` | 9 | 2179 |
 | `RunSessionContent` | `content` | 7 | 2519 |
 | `RunSessionSpare` | `spare` | 2 | 1535 |
