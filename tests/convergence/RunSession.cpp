@@ -1181,7 +1181,7 @@ BOOST_AUTO_TEST_CASE( theMomentRuleKeysReplaceTheDerivedRule, *boost::unit_test:
 
 BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 {
-	meq::RunOptions options = mirrorOptions( mirrorText( 3, true ) );
+	meq::RunOptions options = mirrorOptions( ladderBand( mirrorText( 3, true ) ) );
 	std::vector<double> const labels = transportLabels();
 	options.mirrorDecisions.lines = labels;
 	auto run = solvedMirror( options );
@@ -1264,7 +1264,7 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 BOOST_AUTO_TEST_CASE( aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps )
 {
 	std::vector<double> const labels = transportLabels();
-	std::string const text = mirrorText( 3, true );
+	std::string const text = ladderBand( mirrorText( 3, true ) );
 	std::string warmText = text;
 	std::string const directory = "\nDirectory = \"" + std::string( mirrorScratch() ) + "\"\n";
 	std::size_t const at = warmText.find( directory );
@@ -1703,7 +1703,8 @@ namespace
 		std::snprintf( block, sizeof block,
 		               "\n[adaptivity]\nEnabled = true\nMaxIterations = %d\nStrategy = \"doerfler\"\n"
 		               "Theta = 0.6\nTargetError = %.6e\n", cycles, target );
-		return mirrorText( 2, true ) + block;
+		// The ladder's counts, which an adapt carries across generations.
+		return ladderBand( mirrorText( 2, true ) ) + block;
 	}
 
 	std::unique_ptr<meq::Run> adaptiveMirror( double target = adaptTarget, int cycles = 4 )
@@ -1717,6 +1718,58 @@ namespace
 	}
 
 	using Outcome = meq::Run::AdaptReport::Outcome;
+}
+
+/*
+ * THE PROBE BEHIND THE SESSION FIXTURES' SIZES (TEST-SPEED-PLAN.md, Tier 5):
+ * a cold solve with its snapshot, and one resolve, on the mirror (Omega 1%
+ * up) and on GF1 (its content-driven resolve from the table state), at each
+ * degree and with the band's counts derived or fixed, in PARDISO's
+ * reproducible mode as the bit-for-bit cases run.
+ * Printed; run by name.
+ */
+BOOST_AUTO_TEST_CASE( probeTheSessionFixturesCost, *boost::unit_test::disabled() )
+{
+	using Clock = std::chrono::steady_clock;
+	auto seconds = []( Clock::time_point from )
+	{
+		return std::chrono::duration<double>( Clock::now() - from ).count();
+	};
+	// The band's counts, fixed in [output] (0: derived on the ladder).
+	auto banded = []( meq::RunOptions options, int nodes )
+	{
+		options.configText = derivedBand( options.configText );
+		if ( nodes > 0 )
+			options.configText = withBandNodes( options.configText, nodes );
+		return options;
+	};
+	std::printf( "\n  fixture, k, band nodes: unknowns, cold s with its snapshot (Newton), resolve s (Newton)\n" );
+	for ( int nodes : { 0, 25, 17 } )
+		for ( int k : { 2, 3 } )
+		{
+			Clock::time_point start = Clock::now();
+			auto run = solvedMirror( reproducible( banded( mirrorOptions( mirrorText( k, true ) ), nodes ) ) );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const cold = run->snapshot();
+			double const coldSeconds = seconds( start );
+			start = Clock::now();
+			BOOST_TEST( run->resolve( changed() ) == meq::Solved );
+			std::printf( "  mirror, %d, %d: %zu, %.1f (%d), %.1f (%d)\n", k, nodes, cold->state.size(), coldSeconds,
+			             cold->newtonIterations, seconds( start ), run->snapshot()->newtonIterations );
+			std::fflush( stdout );
+		}
+	for ( int nodes : { 0, 25, 17 } )
+		for ( int k : { 2, 3 } )
+		{
+			Clock::time_point start = Clock::now();
+			auto run = solvedMirror( reproducible( banded( gf1Options( k ), nodes ) ) );
+			std::shared_ptr<meq::EquilibriumSnapshot const> const table = run->snapshot();
+			double const coldSeconds = seconds( start );
+			start = Clock::now();
+			BOOST_TEST( run->resolve( gf1RouteAInput( *table ) ) == meq::Solved );
+			std::printf( "  GF1, %d, %d: %zu, %.1f (%d), %.1f (%d)\n", k, nodes, table->state.size(), coldSeconds,
+			             table->newtonIterations, seconds( start ), run->snapshot()->newtonIterations );
+			std::fflush( stdout );
+		}
 }
 
 /*

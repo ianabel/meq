@@ -32885,6 +32885,59 @@ both labels). The bounds `meq::Run` takes: a warm band is retried above
 refused above 1e-2, five times the coarsest band measured and a tenth of
 the off-field one.
 
+### M-775
+
+**THE SESSION TESTS' TIME IS THE BAND'S, NOT THE SOLVE'S: DERIVED, THE
+COUNTS LADDER REACHES ITS CAP OF 65 ON BOTH SESSION FIXTURES, AND A CASE
+PAYS ABOUT 120 s A STATE FOR IT; AT 25 BY 25, AS `meq.manta` FIXES THEM FOR
+A COUPLED RUN, THE SAME STATE TAKES 2 TO 4 s.** `RunSession`'s
+`probeTheSessionFixturesCost`, double, `MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=4`, 16 cores, alone; PARDISO reproducible at N = 8. A cold
+solve with its snapshot (the band is built when the snapshot is read), then
+one resolve: the mirror's Omega 1% up, GF1's content-driven resolve from the
+table state. Unknowns 26,211 at k = 2 and 41,908 at k = 3 on both
+fixtures:
+
+| fixture, k | derived (cap 65): cold, resolve s | 25 by 25 | 17 by 17 |
+|---|---|---|---|
+| mirror, 2 | 117.8, 67.4 | 1.9, 1.1 | 1.0, 0.7 |
+| mirror, 3 | 121.7, 67.8 | 3.0, 2.1 | 2.3, 1.6 |
+| GF1, 2 | 121.4, 76.0 | 2.0, 9.8 | 1.4, 10.1 |
+| GF1, 3 | 119.3, 81.5 | 4.0, 15.5 | 3.4, 15.4 |
+
+The mesh hardly moves it: on the mirror with derived counts, PlasmaSize 0.15
+(15,033 unknowns at k = 2) resolves in 76.0 s against 74.6 s at 0.1, and at
+0.2 the cut rule refuses the mesh (two elements cut by both labels).
+
+The session fixtures (`SessionCases.hpp`) fix the band at 25 by 25; the
+cases that read the derived counts take the ladder capped at 17
+(`ladderBand()`). The ctests on these fixtures, run three at a time on the
+otherwise idle machine (`ctest -j3`), against their times in a whole suite
+at `ctest -j4` with derived counts, which a whole-suite run inflates by up to
+3 times:
+
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `RunSessionThreads` | 180 | 3,537 |
+| `RunSessionAdapt` | 125 | 3,594 |
+| `RunSessionContent` | 304 | 3,160 |
+| `RunSessionSpare` | 153 | 1,096 |
+| `RunSessionExtension` | 29 | -- |
+| `RunSessionLong` | 66 | 1,392 |
+| `RunSession` | 14 | 10 |
+| `ContentResponse` | 397 | 5,246 |
+| `ContentResponseBand` | 239 | 2,836 |
+| `SessionSmoothness` | 325 | 2,080 |
+| `MirrorTableResponse` | 158 | 733 |
+| `MirrorTableResponseFixedRule` | 9 | 394 |
+| `MirrorFamilyTangent` (red) | 58 | 6,537 |
+
+`MirrorTableResponse` keeps each line's nodes at 129, the derived band's
+`2*65 - 1`: at 25 by 25 the derived 49 put 13 and 15 of 1,225 line nodes
+across a face over the stencil on the fixed rule, against its bound of a
+hundredth, since the line ends on the throat's fitted face are a fixed
+number.
+
 ### M-774
 
 **A BLOCKED SOLVE'S BITS FOLLOW THE THREAD COUNT ITS FACTORISATION RAN AT,
@@ -32916,66 +32969,3 @@ phases, blocked through `ArrayMult()`) are 0 entries of 12,288 apart; off,
 GF1 at k = 3 content-driven, OpenMP 8, 1 and 2: every snapshot array the same
 bits, blocked. Its time, 2,686 s, was taken beside a `ctest -j4` at four
 threads on 16 cores and is not a measurement.
-
-### M-773
-
-**RunSession'S CASES BY WALL TIME: EIGHT ON THE ROTATING SOURCE TAKE 5.6 s
-TOGETHER, AND THE MIRROR SUITE AND THE LABEL EXTENSION'S THREE TAKE 53 s TO
-2,054 s EACH.** Boost's `testing time` per case
-(`BOOST_TEST_LOG_LEVEL=test_suite`), double, `MKL_NUM_THREADS=1`,
-`OMP_NUM_THREADS=4`, 16 cores. The mirror suite ran beside two other ctests
-at four threads each, so its times are high by up to the load; the rest ran
-alone. The `long` label is drawn at 60 s (`tests/CMakeLists.txt`): the
-cases labelled `long` in the source run as six ctests by a second label,
-and the rest as `RunSession`; the two timings of the `cost` rows below are
-`disabled()` studies, run by name:
-
-| ctest | label | cases | s |
-|---|---|---|---|
-| `RunSessionThreads` | `threads` | 1 | 2054 |
-| `RunSessionAdapt` | `adapt` | 9 | 2179 |
-| `RunSessionContent` | `content` | 7 | 2519 |
-| `RunSessionSpare` | `spare` | 2 | 1535 |
-| `RunSessionExtension` | `extension` | 3 | 360 |
-| `RunSessionLong` | `long`, none of the above | 6 | 2885 |
-
-
-| case | s |
-|---|---|
-| mirror/theSnapshotIsTheSameBitsAtEveryThreadCount | 2053.9 |
-| mirror/theCostOfAWarmResolveAgainstTheFileRestart | 1963.1 |
-| mirror/aResolveThroughTheSpareIsAFreshOnesToTheBit | 1086.7 |
-| mirror/aChangedTableResolvesWarmToTheColdSolve | 960.1 |
-| mirror/theDeliveredContentsConvergeToTheContentsAskedFor | 922.4 |
-| mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute | 909.0 |
-| mirror/aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps | 732.4 |
-| mirror/aFailedResolveLeavesTheRunAsItWas | 549.7 |
-| mirror/aHoldReinstatesItsSnapshotToTheBit | 447.8 |
-| mirror/aResolveAfterAnAdaptIsAFreshSessionOnThatMesh | 422.6 |
-| mirror/theEstimateIsTheSameBitsAtEveryThreadCount | 407.5 |
-| mirror/anUnchangedResolveIsTheAnswerInNoNewtonStep | 399.8 |
-| mirror/theAdaptedMeshIsAFunctionOfTheStateAlone | 393.5 |
-| mirror/anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs | 199.6 |
-| mirror/theServedLinesKeepTheirMeaning | 196.9 |
-| mirror/aFailedAdaptLeavesTheSessionAsItWas | 192.6 |
-| mirror/anAdaptiveSessionResolvesOnTheMeshItHolds | 189.6 |
-| whereTheExtensionActsTheFixedRuleIsTaken | 185.0 |
-| mirror/aContentDrivenSessionResolves | 172.5 |
-| mirror/aContentDrivenGF1ResolvesAtDegreeThree | 160.6 |
-| mirror/theCostOfReadingTheLines | 146.2 |
-| mirror/aContentDrivenSessionResolvesUnderAFixedTau | 145.3 |
-| mirror/whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried | 127.9 |
-| mirror/anAdaptBelowTargetChangesNothing | 121.2 |
-| mirror/theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels | 114.8 |
-| theInnerWidthIsTheFractionOfTheVacuumsRoom | 107.5 |
-| mirror/theMomentRuleFollowsTheTarget | 106.0 |
-| mirror/theMomentRuleKeysReplaceTheDerivedRule | 103.0 |
-| aContentSessionBesideTheLabelExtensionResolvesWarm | 67.3 |
-| mirror/whatCannotAdaptIsRefusedByName | 52.8 |
-| the eight rotating-source cases, together | 5.6 |
-
-`whatCannotAdaptIsRefusedByName` is under the line and stays in the suite
-that is labelled whole. The two probes the suite holds, `disabled()` and run
-by name (`probeTheAdaptiveMirrorsEstimates` 695 s,
-`profileOneContentDrivenGF1Solve` 252 s), are filtered out of
-`RunSessionLong` by name, since selecting a suite by label enables them.

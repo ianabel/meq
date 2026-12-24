@@ -24,15 +24,16 @@ Tier 4's PARDISO item and the fixtures of the session tests (Tier 5).
 
 ## Where the suite stands
 
-Tiers 1 to 3, the PARDISO item and the eleven output points are in. Every
-ctest is green but the listed reds. Twenty ctests are above 10 min in a
-`ctest -j4` run; the largest are `MirrorFamilyTangent`, `ContentResponse`,
-the `RunSession` parts, `PythonMantaAdapterCoupled` and `…OutputTime`. A
-ctest's time in a whole-suite run is up to 3× its time alone
-(`ContentResponseBand` 929 s alone, 2,836 s in the suite), so per-ctest
-times are compared alone. The tests' reproducible `N` at 8 or 4 makes no
-difference alone (929 s and 1,026 s). Tier 5 is what remains. M-773's
-per-case table names cases before the merges and is re-measured with it.
+Tiers 1 to 3, the PARDISO item and the eleven output points are in, and
+Tier 5's band counts for the C++ session tests (below). A ctest's time in a
+whole-suite run is up to 3 times its time alone (`ContentResponseBand`
+929 s alone, 2,836 s in the suite), so per-ctest times are compared alone
+or at a stated `-j`. The tests' reproducible `N` at 8 or 4 makes no
+difference alone (929 s and 1,026 s). Above 10 min in the last whole-suite
+run and not yet addressed: the Python session tests
+(`PythonMantaAdapterCoupled`, `…OutputTime`, `…Adaptive`, `PythonSession`,
+`PythonResponse`), `MirrorGeometry`, `PlasmaEdgeConvergence`,
+`MirrorLabelExtension`, `AdaptiveTarget` and `MirrorBoxCutRule`.
 
 ## Tier 1: work that asserts nothing, or repeats a solve exactly
 
@@ -109,7 +110,22 @@ share a static together; `PythonMantaAdapter` in three or four; and
 The session tests assert contracts -- a resolve is a restart to the bit, the
 bits do not move with the thread count, a hold reinstates a snapshot, an
 adapt changes nothing below target -- that are properties of the session and
-not of GF1 or the k = 3 mirror. Each runs on the smallest fixture that
-exercises the path it names (the content rows, the band, the cut rule, the
-adaptive loop), with the GF1 / k = 3 run kept as a weekly study. Each case's
-fixture is chosen by reading what the assertion reaches, case by case.
+not of the band's resolution. **Their time is the band's**: derived, the
+counts ladder reaches its cap of 65 on both session fixtures and costs about
+120 s a state, against 2 to 4 s at 25 by 25; the mesh and the degree hardly
+move it (M-775).
+
+* **Done, the C++ session tests.** `SessionCases.hpp` fixes the band at 25
+  by 25, `meq.manta`'s count for a coupled run. The cases whose assertion
+  reads the derived counts or the ladder -- the decisions a resolve and an
+  adapt keep, the warm band against the ladder's last rung -- take
+  `ladderBand()`, the ladder capped at 17. `MirrorTableResponse` keeps each
+  line's nodes at 129, its set-aside bound being a share of them. The
+  thirteen ctests take 2,057 s together at `ctest -j3`, each under 7 min
+  (M-775).
+* **Next, the Python session tests**, at MEQ's default `[accuracy] Target`
+  and so on the derived band: the same lever through their configurations,
+  except `test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured`
+  and whatever reads the derived counts.
+* **Then** the remaining ctests above 10 min, each read for what its time
+  buys.

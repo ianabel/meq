@@ -597,13 +597,12 @@ foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent Mirro
 endforeach()
 
 # RunSession's slow cases, labelled `long` in the source: the mirror suite and
-# the label extension's cases, each 50 s to 2,000 s (MEASUREMENTS.md M-773).
-# One process would be 3.8 h; a second label in the source splits it into
-# six ctests of 6 to 48 minutes, so `ctest -j` runs them side by side.
-# RunSessionLong is every `long` case with none of these labels, so a new
-# slow case lands there. Selecting a suite by label enables its disabled
-# cases, so the mirror suite's timings and probes, run by name, are filtered
-# out again by name.
+# the label extension's cases. A second label in the source splits them into
+# six ctests of 0.5 to 5 minutes (MEASUREMENTS.md M-775), so `ctest -j` runs
+# them side by side. RunSessionLong is every `long` case with none of these
+# labels, so a new slow case lands there. Selecting a suite by label enables
+# its disabled cases, so the mirror suite's timings and probes, run by name,
+# are filtered out again by name.
 set(_run_session_groups threads adapt content spare extension)
 if(TARGET RunSession)
 	foreach(_group IN LISTS _run_session_groups)
@@ -617,7 +616,7 @@ if(TARGET RunSession)
 	list(JOIN _run_session_off ":" _run_session_off)
 	add_test(NAME RunSessionLong COMMAND RunSession --run_test=@long
 	         "--run_test=${_run_session_off}"
-	         "--run_test=!mirror/probeTheAdaptiveMirrorsEstimates,profileOneContentDrivenGF1Solve,theCostOfAWarmResolveAgainstTheFileRestart,theCostOfReadingTheLines")
+	         "--run_test=!mirror/probeTheAdaptiveMirrorsEstimates,probeTheSessionFixturesCost,profileOneContentDrivenGF1Solve,theCostOfAWarmResolveAgainstTheFileRestart,theCostOfReadingTheLines")
 	set_tests_properties(RunSessionLong PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
@@ -1847,14 +1846,14 @@ set(MEQ_LONG_TESTS
 	InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry
 	MirrorLabelExtension MirrorLabelExtensionTable
-	MirrorTableResponse MirrorTableResponseFixedRule PedestalConvergence
+	MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFill PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
 	PythonMantaAdapter PythonMantaAdapterAdaptive PythonMantaAdapterCoupled PythonMantaAdapterGF1 PythonMantaAdapterOutputTime
 	PythonResponse PythonResults PythonSession
 	QDrivenConsistency
 	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorBorderFollowing
 	RotatingMirrorMidplane RotatingMirrorResolution RotatingMirrorVacuumGauge
-	RunSessionAdapt RunSessionContent RunSessionExtension RunSessionLong
+	RunSessionAdapt RunSessionContent RunSessionLong
 	RunSessionSpare RunSessionThreads
 	SafetyFactorShapeDevice_debug SessionSmoothness SurfaceFitConvergence
 	TangentConvergenceDevice_debug VacuumMirror)

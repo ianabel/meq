@@ -124,6 +124,11 @@ namespace
 	std::string textOf( Case const c )
 	{
 		std::string text = mirrorText( 2, c.cutRule );
+		// Each line's nodes at the derived band's count, 2*65 - 1, on the
+		// session's fixed band: the line ends on the throat's fitted face are
+		// a fixed number, so the hundredth bounding the crossings below is a
+		// share of this count.
+		text.insert( text.find( "\n[output]\n" ) + 10, "MirrorNodeCount = 129\n" );
 		std::string const from = "\n[discretisation]\nPolynomialDegree = 2\n";
 		std::size_t const at = text.find( from );
 		BOOST_TEST_REQUIRE( at != std::string::npos );
