@@ -6795,9 +6795,18 @@ BOOST_AUTO_TEST_CASE( theHeldStartSavesAtMostOneBorderedStep )
  *
  * ASSERTED: it converges, it is LINEAR -- the last contraction within a factor
  * of two of the first -- and it lands on the bordered answer to that answer's
- * own knot interpolation: 1.5e-05 of the plasma's flux at most, for geq's two
- * species at level 0, where that level's discretisation error is 1.7e-02 of
- * it (M-278 section 3).
+ * own knot interpolation, measured on the mesh the case runs on: the loop's
+ * table and the bordered answer's own crossings agree to a twentieth of how
+ * far the bordered gauge's interpolant through its knots stands from those
+ * crossings, plus the table's own settling. The two discretisations differ by
+ * that interpolation alone, and the loop's contraction is the fraction of it
+ * left between the tables: 0.9 to 1.5 percent on both meshes M-779 measures.
+ * In psi* that interpolation is mesh-dependent: wherever the midplane runs
+ * through a vertex, psi along it kinks by the jump in q_R between two elements
+ * that share no face (1.0e-02 of the slope on one valid mesh, under 7.5e-04 at
+ * every face on another), and a cardinal spline through uniform knots in Psi
+ * meets a kink at first order, so the same claim reads 1.04e-04 of the
+ * plasma's flux in psi* on the one and 1.1e-05 on the other (M-779).
  */
 BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 {
@@ -6814,6 +6823,13 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		BOOST_TEST_REQUIRE( bordered->converged, bordered->failure );
 		Sampled const answer = reduce( bordered, b );
 		printRun( "bordered, from the vacuum", *bordered, bordered->plasmaSeconds );
+		// The bordered gauge's crossing, the interpolant through its knots the
+		// source reads, and the bordered answer's own crossings, finer than
+		// the loop's table so that the table's own interpolation is not read.
+		meq::Profile const *const knotted = bordered->source->unnormalised().midplaneCrossing();
+		BOOST_TEST_REQUIRE( knotted != nullptr );
+		std::shared_ptr<meq::SplineProfile const> const borderedOwn = answerCrossing( *bordered, 4096 );
+		double const interpolation = crossingGap( *borderedOwn, *knotted );
 
 		Options o = b;
 		o.holdCrossing = true;
@@ -6855,9 +6871,13 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		}
 		Sampled const outerAnswer = reduce( run, o );
 		Difference const gap = difference( outerAnswer.psiStar, answer.psiStar );
+		double const landing = crossingGap( *curve, *borderedOwn );
 		std::printf( "    total: %d inner steps, %.2f s, against the bordered gauge's %d steps, %.2f s; "
 		             "the two answers psi* %.3e ( %.2e of the plasma's )\n", inner, seconds,
 		             stepsOf( *bordered ), bordered->plasmaSeconds, gap.max, gap.max/largest( answer.plasma ) );
+		std::printf( "    the tables: the loop's against the bordered answer's own crossings %.3e m, "
+		             "the knots' interpolant against those %.3e m ( a fraction %.4f )\n", landing,
+		             interpolation, landing/interpolation );
 		std::fflush( stdout );
 
 		BOOST_TEST( settled, c.name << ": the outer loop's table was still moving by " << lastGap << " m" );
@@ -6873,7 +6893,10 @@ BOOST_AUTO_TEST_CASE( theOuterLoopOnTheCurveIsLinear )
 		// moved table calls for (M-480); before that, single's inner solves took
 		// no step once the table's pull was under ten eps, and the loop stopped
 		// short, 2.4e-04 of the plasma's flux from the bordered answer at 2e19.
-		BOOST_TEST( gap.max < 1.0e-4*largest( answer.plasma ), c.name );
+		// The table is known to settledTable, so that much is added.
+		BOOST_TEST( landing < 0.05*interpolation + settledTable,
+			c.name << ": the loop's table stands " << landing << " m from the bordered answer's own "
+			"crossings, against the knots' interpolation " << interpolation << " m" );
 	}
 }
 

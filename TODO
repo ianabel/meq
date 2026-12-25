@@ -426,12 +426,9 @@ section, non-blocking in CI.
   mesh comes out bit-identical from this machine's gmsh and from the image's
   baseline amd64 builds, and different from each of v3 libgmsh with baseline
   OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
-  Under it five more tests, red on the runner, go red here with CI's
+  Under it four more tests, red on the runner, go red here with CI's
   digits to the printed figure, and each is green without it
   (MEASUREMENTS.md M-776):
-    * RotatingMirrorRoute, theOuterLoopOnTheCurveIsLinear: geq's two species
-      land 1.04e-04 of the plasma's flux from the bordered answer, against
-      1e-4.
     * RotatingMirrorAnisotropicMidplane: knot 5's gauge row misses its
       differences by 5.96e-10 against their spread 2.52e-10, and psi_bnd's
       label column 5.90e-08 against the ladder's 4.36e-08.
@@ -451,7 +448,12 @@ section, non-blocking in CI.
   user's decision). Two such reds were defects in MEQ and not in the tests:
   a content-moment selection that could not meet its budget, and a warm
   resolve's cold reference read at the start's exterior coefficients
-  (MEASUREMENTS.md M-778).
+  (MEASUREMENTS.md M-778). One bound was mesh-specific in a test whose claim
+  holds everywhere: RotatingMirrorRoute's landing, the bordered gauge's knot
+  interpolation, which in psi* grows tenfold where the midplane runs through
+  a vertex, and is now asserted in crossing space against that
+  interpolation as measured on the case's own mesh (M-779). The same kink
+  is the first suspect for RotatingMirrorVacuumGauge's 128 knots against 32.
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)

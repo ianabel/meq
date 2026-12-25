@@ -33108,3 +33108,48 @@ vacuum half-disc, k = 2, n = 24): cold 5.728829e-13 and the resolve's
 5.996970e-13 at the start's `a`, equal at zero, on both column routes.
 Both tests go green under the image's gmsh; `ctest -LE long` shows only
 the known reds.
+
+### M-779
+
+**THE OUTER LOOP LANDS ON THE BORDERED ANSWER TO ITS KNOT INTERPOLATION ON
+ANY MESH; IN psi* THAT INTERPOLATION IS SET BY WHERE THE MIDPLANE RUNS
+THROUGH A VERTEX.** `RotatingMirrorRoute`, `theOuterLoopOnTheCurveIsLinear`,
+level 0, k = 3, 32 knots, double, `MKL_NUM_THREADS=1`, on this machine's
+gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The image's mesh puts a vertex on z = 0 at R = 0.2304, inside the plasma;
+this machine's puts none there. psi along the midplane, integrated from
+q, kinks at each element boundary by the jump in R q_R, largest
+relative jump in the plasma:
+
+| mesh | at a face | at the vertex |
+|---|---|---|
+| this machine's | 7.5e-04 | — |
+| image's | 8.9e-04 | 1.04e-02 |
+
+geq's two species, image's mesh, the outer loop's fixed point (its table
+settled below 1e-10 m) against the bordered answer, by knot count:
+
+| knots | 32 | 64 | 128 | 256 | 512 |
+|---|---|---|---|---|---|
+| psi*, of the plasma's flux | 1.04e-04 | 9.10e-05 | 8.60e-05 | 2.54e-05 | 6.66e-06 |
+
+and on this machine's mesh 1.08e-05, 5.69e-06, 5.00e-06, 4.13e-06,
+3.90e-06. The loop's table does not move with its own resolution (8.60e-05,
+8.57e-05, 8.57e-05 against 128 knots at 1024, 4096 and 16384 intervals).
+
+In crossing space, per case: `I` the interpolant through the bordered
+gauge's knots, `T_b` the bordered answer's own crossings at 4096
+intervals, `T*` the loop's table:
+
+| case | mesh | psi*, of the plasma's | max \|I − T_b\| (m) | max \|T* − T_b\| (m) | fraction |
+|---|---|---|---|---|---|
+| geq's two species | this machine's | 1.08e-05 | 9.146e-07 | 8.020e-09 | 0.0088 |
+| | image's | 1.04e-04 | 5.208e-06 | 5.726e-08 | 0.0110 |
+| three species, 5e18 | this machine's | 8.22e-07 | 4.663e-08 | 4.641e-10 | 0.0100 |
+| | image's | 1.40e-05 | 4.467e-07 | 4.099e-09 | 0.0092 |
+| three species, 2e19 | this machine's | 3.31e-06 | 2.964e-07 | 3.831e-09 | 0.0129 |
+| | image's | 3.63e-05 | 3.136e-06 | 4.655e-08 | 0.0148 |
+
+The test asserts `max |T* − T_b| < 0.05 max |I − T_b| + 1e-8 m` (the table's
+settling). With `T*` replaced by `I`, all three cases fail it.
