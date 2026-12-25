@@ -33025,3 +33025,40 @@ mesh from this machine's gmsh 4.15 and from the image's
 baseline amd64 libgmsh and OCCT, bit for bit, and three others, each
 differing from it and from each other at the same element count, from v3
 libgmsh with baseline OCCT, baseline libgmsh with v3 OCCT, and both v3.
+
+### M-777
+
+**A TRACED FAMILY'S COST IS ITS LINES' TRACE ON THE FIELD'S CELLS: ON THE
+EXACT COIL FIELD AT TWICE ITS CELL A LINE COSTS A QUARTER, AND THE DERIVED
+LINE COUNT HALVES.** `MirrorGeometry`'s exact field (`machineCoils()`,
+degree 4, cell 0.02 m and 0.04 m), the family at k = 2, double,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, alone; a probe run once:
+
+| family | lines | nodes | modes (largest) | s |
+|---|---|---|---|---|
+| 3 lines, derived | 3 | 255 | 128 | 21.6 |
+| 3 lines, 12 modes | 3 | 23 | 12 | 5.3 |
+| 3 lines, 9 nodes | 3 | 9 | 128 | 21.1 |
+| derived lines, 12 modes | 40 | 23 | 12 | 100.3 |
+| derived lines, 9 nodes | 40 | 9 | 128 | 247.3 |
+| cell 0.04: 3 lines, derived | 3 | 255 | 128 | 5.5 |
+
+The cases that assert how a family is built and not how close it is
+(`theDefaultsAreDerived`, `everyOptionOffItsDefault`, and the two status
+cases whose bits have margins of 0.045 and more) run on the 0.04 m field
+(`coarseSize`); the derived counts there are 22 lines at k = 2 and 36 at
+k = 4, against 40 and 66. Each case alone at `ctest -j2`, s:
+
+| case | 0.02 m | now |
+|---|---|---|
+| `theDefaultsAreDerived` | 953.6 | 171.5 |
+| `everyOptionOffItsDefault` | 245.6 | 109.5 |
+| `aThroatBeyondThePeakSetsTheMaximumBit` | 70.5 | 29.5 |
+| `aBumpAtTheMidplaneSetsTheMinimumBit` | 49.2 | 25.0 |
+
+With the driver suite in a ctest of its own (`MirrorGeometryDriver`, red,
+240 s), `MirrorGeometry` takes 576 s alone against 1,961 s. `AdaptiveTarget`,
+its session case in `AdaptiveTargetSession` and the warm judge run by name
+(`theWarmJudgeSaysWhich`; it read the session's worst slot at 2.44e-4, as
+the cold judge did), takes 355 s and `AdaptiveTargetSession` 244 s, each
+solving the judge, against 888 s for both together.

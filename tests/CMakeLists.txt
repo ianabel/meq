@@ -1306,9 +1306,10 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 		target_compile_definitions(MirrorGeometry PRIVATE
 			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
 	endif()
-	add_test(NAME MirrorGeometry COMMAND MirrorGeometry)
-	set_tests_properties(MirrorGeometry PROPERTIES
-		ENVIRONMENT "MKL_NUM_THREADS=1")
+	# The driver suite, mirror-rotating solved under h and k, as
+	# MirrorGeometryDriver; the exact fields' suites as MirrorGeometry.
+	set(MEQ_SPLIT_MirrorGeometryDriver driver)
+	meq_add_split_test(MirrorGeometry GROUPS MirrorGeometryDriver)
 endif()
 
 # GF1Mirror: GF1 (tools/geq-benchmark/cases/gf1) through meq::Run, a
@@ -1377,9 +1378,10 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		Boost::unit_test_framework)
 	target_compile_definitions(AdaptiveTarget PRIVATE
 		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
-	add_test(NAME AdaptiveTarget COMMAND AdaptiveTarget)
-	set_tests_properties(AdaptiveTarget PROPERTIES
-		ENVIRONMENT "MKL_NUM_THREADS=1")
+	# The session's adapt as AdaptiveTargetSession, the loop's runs as
+	# AdaptiveTarget: each solves the judge.
+	set(MEQ_SPLIT_AdaptiveTargetSession aSessionAdaptsAtItsTargetAndMeetsIt)
+	meq_add_split_test(AdaptiveTarget GROUPS AdaptiveTargetSession)
 endif()
 
 # MirrorInverseBand is INVERSE-EQUILIBRIUM-PLAN.md IE-1: a shipped mirror's
@@ -1837,14 +1839,14 @@ endif()
 # fast until a run says otherwise. A name not registered in this build is
 # skipped.
 set(MEQ_LONG_TESTS
-	AdaptiveLabelLines AdaptiveTarget AnisotropicMirror ContentDrivenMirror
+	AdaptiveLabelLines AdaptiveTarget AdaptiveTargetSession AnisotropicMirror ContentDrivenMirror
 	ContentResponse ContentResponseBand GF1Mirror
 	CutBorderJacobian CutRuleMultiArc DeviceParity
 	DriverAcceptance DriverAcceptanceFold DriverAcceptanceMachines DriverAcceptanceMirror
 	DriverAcceptanceQDriven
 	FreeBoundaryCoupling FreeBoundaryCouplingBorders FreeBoundaryCouplingConductors
 	InverseBandFamilyTests LinearisedSolveDevice_debug
-	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry
+	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry MirrorGeometryDriver
 	MirrorLabelExtension MirrorLabelExtensionTable
 	MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFill PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence

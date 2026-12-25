@@ -722,6 +722,10 @@ namespace
 	/// the tracer's own tolerance over a line's length.
 	int const exactOrder = 4;
 	double const exactSize = 0.02;
+	/// Twice the cell, for a case that asserts how a family is built and not
+	/// how close it is: a line's trace costs about a quarter of exactSize's
+	/// (M-777).
+	double const coarseSize = 2.0*exactSize;
 
 	/// geq's packs, and the same with a third pack at z = 0 carrying
 	/// @a fraction of their current: a bump in B at the midplane, so that B is
@@ -1207,11 +1211,12 @@ BOOST_AUTO_TEST_CASE( aMirrorWhoseThroatIsItsPeakSetsNoBit )
 			<< " from the traced one, which is no discretisation error" );
 }
 
-/// The throat beyond the packs' centres: B peaks inside it on every line.
+/// The throat beyond the packs' centres: B peaks inside it on every line. On
+/// the coarse field: the bit's margin is 0.1, and B is the coils' own.
 BOOST_AUTO_TEST_CASE( aThroatBeyondThePeakSetsTheMaximumBit )
 {
 	double const throat = 1.8;
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = throat;
 	options.lines = 5;
@@ -1220,11 +1225,12 @@ BOOST_AUTO_TEST_CASE( aThroatBeyondThePeakSetsTheMaximumBit )
 	             "throat beyond the peak" );
 }
 
-/// A third pack at the midplane: B is largest there and least off it.
+/// A third pack at the midplane: B is largest there and least off it. On the
+/// coarse field: the bit's margin is 0.045 or more, and B is the coils' own.
 BOOST_AUTO_TEST_CASE( aBumpAtTheMidplaneSetsTheMinimumBit )
 {
 	std::unique_ptr<ExactField> const f = exactField( packsWithMiddle( 0.6 ), exactOrder,
-	                                                  exactSize );
+	                                                  coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 5;
@@ -1384,10 +1390,14 @@ BOOST_AUTO_TEST_SUITE( options )
  * the line count is
  * ( k + 1 ) per element the band spans on the midplane, plus one -- so at two
  * degrees on one field the counts less one stand as their k + 1.
+ *
+ * On the exact field at twice its cell, coarseSize: what is asserted is how
+ * each count is derived, not the field's accuracy, and a line's trace costs
+ * about a quarter of the finer cell's, with half the lines.
  */
 BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 {
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options;
 	options.axialEdge = vacuumThroat;
 	meq::MirrorGeometry const two = familyOn( *f->tracer, f->field(), 2, options );
@@ -1424,11 +1434,14 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 		BOOST_TEST( std::abs( two.s[ j ] - ( u - 1.0 ) ) < 1.0e-15 );
 	}
 
+	// The quadrature, on three lines: the default's V' is k + 2's to the bit.
+	options.lines = 3;
+	meq::MirrorGeometry const unnamed = familyOn( *f->tracer, f->field(), 2, options );
 	options.quadraturePoints = meq::mirrorQuadraturePoints( 2 );
 	BOOST_TEST( options.quadraturePoints == 4 );
 	meq::MirrorGeometry const named = familyOn( *f->tracer, f->field(), 2, options );
-	for ( std::size_t l = 0; l < two.size(); ++l )
-		BOOST_TEST( named.lines[ l ].vPrime == two.lines[ l ].vPrime,
+	for ( std::size_t l = 0; l < unnamed.size(); ++l )
+		BOOST_TEST( named.lines[ l ].vPrime == unnamed.lines[ l ].vPrime,
 			"the default quadrature is not k + 2's" );
 }
 
@@ -1439,11 +1452,12 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
  * threshold delta: 1/2, which the midplane bump's well does not clear; on the
  * throat beyond the peak, half and one and a half times that case's own
  * margin, which set and clear bit 2; and 0, which reads the bits at the fit's
- * residual alone.
+ * residual alone. On the coarse field (coarseSize): each delta is a share of
+ * a margin of 0.1, far above the field's error at either cell.
  */
 BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 {
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, exactSize );
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
 	meq::MirrorGeometryOptions options = measuredOptions();
 	options.axialEdge = vacuumThroat;
 	options.lines = 4;
@@ -1487,7 +1501,7 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 	}
 
 	std::unique_ptr<ExactField> const bump = exactField( packsWithMiddle( 0.6 ), exactOrder,
-	                                                     exactSize );
+	                                                     coarseSize );
 	meq::MirrorGeometryOptions loose;
 	loose.axialEdge = vacuumThroat;
 	loose.lines = 3;

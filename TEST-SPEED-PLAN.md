@@ -24,14 +24,14 @@ Tier 4's PARDISO item and the fixtures of the session tests (Tier 5).
 
 ## Where the suite stands
 
-Tiers 1 to 3, the PARDISO item and the eleven output points are in, and
-Tier 5's band counts for the C++ and Python session tests (below). A ctest's time in a
-whole-suite run is up to 3 times its time alone (`ContentResponseBand`
+Tiers 1 to 3, the PARDISO item, the eleven output points and Tier 5 are
+in (below). A ctest's time in a whole-suite run is up to 3 times its time alone (`ContentResponseBand`
 929 s alone, 2,836 s in the suite), so per-ctest times are compared alone
 or at a stated `-j`. The tests' reproducible `N` at 8 or 4 makes no
-difference alone (929 s and 1,026 s). Above 10 min in the last whole-suite
-run and not yet addressed: `MirrorGeometry`, `PlasmaEdgeConvergence`,
-`MirrorLabelExtension`, `AdaptiveTarget` and `MirrorBoxCutRule`.
+difference alone (929 s and 1,026 s). The ctests above 10 min in the last
+whole suite take, alone at `ctest -j2`: `MirrorGeometry` 576 s and
+`AdaptiveTarget` 355 s (M-777), `MirrorLabelExtension` 581 s,
+`PlasmaEdgeConvergence` 358 s and `MirrorBoxCutRule` 270 s.
 
 ## Tier 1: work that asserts nothing, or repeats a solve exactly
 
@@ -124,5 +124,11 @@ move it (M-775).
   `test_the_mirror_defaults_are_derived` take `harness.ladder_band()`, and
   the 25-by-25 rule's own case takes the counts out of the table. The six
   ctests take 305 s together at `ctest -j2`, each under 4 min (M-775).
-* **Next**, the remaining ctests above 10 min, each read for what its time
-  buys.
+* **Done, the remaining ctests above 10 min.** `MirrorGeometry`'s cases
+  that assert how a traced family is built run on the exact field at twice
+  its cell, and its driver suite is `MirrorGeometryDriver`;
+  `AdaptiveTarget`'s session case is `AdaptiveTargetSession`, and its warm
+  judge, which says which way the session went wrong and asserts nothing
+  the cold judge does not, is a study run by name (M-777).
+* **Next**, re-measure the `long` label in a whole-suite run, against the
+  budget: an hour at `-j4`, no ctest above 10 min.
