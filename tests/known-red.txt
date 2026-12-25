@@ -30,6 +30,9 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # MirrorFamilyTangent (now red here too and listed above), go green on the runner
 # with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
 # RotatingMirrorMidplane and RotatingMirrorBorder (both its parts) are red there too.
+# The seven after RotatingMirrorBorderFollowing are red on the development
+# machine with CI's digits under tools/ci/image-gmsh.sh, the image's gmsh
+# alone in front, and green without it (MEASUREMENTS.md M-776).
 
 InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
 PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
@@ -43,3 +46,10 @@ RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplan
 RotatingMirrorMidplane  # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorder    # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorderFollowing  # the border suite's other part, on the same mesh (TODO, Runner-only reds)
+RotatingMirrorRoute     # theOuterLoopOnTheCurveIsLinear: geq's two species land 1.04e-04 of the plasma's flux from the bordered answer against 1e-4
+RotatingMirrorAnisotropicMidplane  # knot 5's gauge row misses its differences by 5.96e-10 against their spread 2.52e-10, and psi_bnd's column 5.90e-08 against 4.36e-08
+RotatingMirrorResolution  # psiConvergesAtTheRateItsEdgesAllow: psi* at k = 1 converges at 2.62 against 3, q_h at k = 3 at 2.93 against 3.5
+AdaptiveLabelLines      # theLabelTermRefinesTheLabelsAndTheFieldFollowsIt: true over e_K 0.031 (k = 2, psi_N 0) and 0.0082 (k = 3, psi_N 1) against 0.04
+MirrorLabelExtension    # theInnerLabelConvergesAtTheExtensionsRate: B at gf1-jump's inner label converges by 12.1, then 2.66 a halving, against 3
+PythonMantaAdapterGF1   # test_manta_s_first_gf1_solve_continues_from_the_tables[8]: resolved again at MaNTA's inputs, 4 Newton steps and the state moves 3.4e-04, against one step and 1e-10
+PythonMantaAdapterAdaptive  # test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused: the Solve warm from the adapted answer takes 1 Newton step, not 0

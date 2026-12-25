@@ -32987,3 +32987,41 @@ phases, blocked through `ArrayMult()`) are 0 entries of 12,288 apart; off,
 GF1 at k = 3 content-driven, OpenMP 8, 1 and 2: every snapshot array the same
 bits, blocked. Its time, 2,686 s, was taken beside a `ctest -j4` at four
 threads on 16 cores and is not a measurement.
+
+### M-776
+
+**SEVEN TESTS RED ON THE RUNNER GO RED ON THE DEVELOPMENT MACHINE WITH CI'S
+DIGITS WHEN THE IMAGE'S AMD64V3 GMSH IS PUT IN FRONT, AND ARE GREEN WITHOUT
+IT; MEQ AND MFEM ARE THE SAME BINARIES IN BOTH.** Double, main at
+`eb3273fa`, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, one test at a time.
+"Image's gmsh" is `tools/ci/image-gmsh.sh`: Ubuntu 26.04's libgmsh
+4.14.0+ds1-1build4 and OCCT 7.9.2+dfsg-4, amd64v3 builds, first on
+`PYTHONPATH` and `LD_LIBRARY_PATH`, the meshes made afresh. CI is run
+51674036893 (`5558f435`), full tier; the fast tier's two fail the same
+cases there and at `eb3273fa` (run 51769926802). The
+Python tests run by hand with the ctest's command and environment, its
+`PYTHONPATH` extended, since the ctest's own replaces the tool's.
+
+| ctest, the quantity | bound | CI | here, image's gmsh | here |
+|---|---|---|---|---|
+| `RotatingMirrorRoute`, geq's two species' outer loop from the bordered answer, of the plasma's flux | 1e-4 | 1.04e-04 (9.097e-08) | 1.04e-04 (9.097e-08) | green |
+| `RotatingMirrorAnisotropicMidplane`, knot 5's gauge row against its differences | spread 2.5e-10 | 5.9616e-10 | 6.0589e-10 | green |
+| the same, `psi_bnd`'s column in the midplane gauge | spread 4.4e-08 | 5.8992e-08 | 5.8975e-08 | green |
+| `RotatingMirrorResolution`, psi* at k = 1, levels 1 to 2 | 3 | 2.61964298689 | 2.61964298682 | green |
+| the same, q_h at k = 3, levels 0 to 1 | 3.5 | 2.92691333029 | 2.92691333028 | green |
+| `AdaptiveLabelLines`, true over e_K, k = 2, n = 2, psi_N 0 | 0.04 | 0.0306045549374 | 0.0306045549294 | green |
+| the same, k = 3, n = 2, psi_N 1 | 0.04 | 0.00821806105981 | 0.00821806098338 | green |
+| `MirrorLabelExtension`, B's halving ratios at gf1-jump's inner label | 3 | 12.0999433601, 2.65767407790 | 12.0999433596, 2.65767407204 | green |
+| `PythonMantaAdapterGF1`, 8 cells: resolved again at MaNTA's inputs, Newton steps and the state's move | 1, 1e-10 | 4, 3.401e-04 | 4, 3.401e-04 | green |
+| `PythonMantaAdapterAdaptive`: the adapt's eta, and the warm Solve's Newton steps after it | 0 | 2.5287e-03 -> 9.1183e-04, 1 | 2.5287e-03 -> 9.1183e-04, 1 | green |
+
+The anisotropic midplane's two misses, each a difference ladder's, agree
+to two or three figures from run to run (the fast tiers of `391619aa` and
+`eb3273fa` read 5.9227e-10 and 5.9041e-08); every other entry agrees to
+every printed figure, eight or more where the test prints them. CI runs at
+two OpenMP threads, this at four. The mesh is
+what moves: `halfdisc.py` with `RotatingMirrorRoute`'s arguments makes one
+mesh from this machine's gmsh 4.15 and from the image's
+baseline amd64 libgmsh and OCCT, bit for bit, and three others, each
+differing from it and from each other at the same element count, from v3
+libgmsh with baseline OCCT, baseline libgmsh with v3 OCCT, and both v3.
