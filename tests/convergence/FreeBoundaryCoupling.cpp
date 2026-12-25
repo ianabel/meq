@@ -5918,3 +5918,72 @@ BOOST_AUTO_TEST_CASE( theExteriorColumnsAreExact )
 	            "be the same matrix, so a step of difference means one of them "
 	            "is not the derivative of the residual it is paired with" );
 }
+
+/*
+ * A RESOLVE WARM FROM ITS ANSWER STOPS AT THE COLD START'S TARGET.
+ *
+ * The request is relative to the residual a cold start of the same problem
+ * begins at, so that a solve warm from a converged answer meets it where the
+ * cold solve did. The exterior coefficients `a` are unknowns of the bordered
+ * system that setInitialState() hands over, and they reach the residual as the
+ * flux block's load: read at the start's `a`, the "cold" residual was the
+ * answer's own exterior's, the target fell to the absolute floor, and whether
+ * the answer met it was a coin toss on where its last Newton step landed --
+ * on GitHub's mesh of meq.manta's adaptive fixture it took a step (M-778).
+ * Both column routes, since the Differenced control moves the load by a
+ * preparation.
+ */
+BOOST_AUTO_TEST_CASE( aResolveWarmFromItsAnswerStopsAtTheColdStartsTarget )
+{
+	int const order = 2;
+	int const n = 24;
+
+	HalfDisc d = makeHalfDisc( n );
+	meq::ExteriorDtN const dtn( 0.0, halfDiscGamma, 6 );
+
+	struct VacuumSource : public meq::Source
+	{
+		double f( double radius, double z, double ) const override
+		{
+			return halfDiscField().f( radius, z, 0.0 );
+		}
+		double dFdPsi( double, double, double ) const override { return 0.0; }
+	};
+	VacuumSource source;
+	mfem::ConstantCoefficient zero( 0.0 );
+
+	for ( auto const choice : { meq::GradShafranovSolver::BorderColumn::Analytic,
+	                            meq::GradShafranovSolver::BorderColumn::Differenced } )
+	{
+		meq::GradShafranovSolver solver( *d.sub, order );
+		solver.setSource( source );
+		solver.setBoundaryData( zero );
+		solver.setExtension( *d.path, d.gammaHMarker );
+		solver.setExteriorCoupling( dtn );
+		solver.setBorderColumn( choice );
+		solver.solve();
+		double const cold = solver.newtonTarget();
+		mfem::Vector const answer( solver.state() );
+		std::vector<double> const coefficients = solver.exteriorCoefficients();
+
+		solver.setInitialState( answer, coefficients );
+		solver.setInitialStateExact();
+		solver.solve();
+		double const warm = solver.newtonTarget();
+		mfem::Vector moved( solver.state() );
+		moved -= answer;
+
+		std::printf( "\n  %s columns: the cold start's target %.6e, the resolve's %.6e; "
+		             "%d steps, the state moved %.3e\n",
+		             choice == meq::GradShafranovSolver::BorderColumn::Analytic
+		             ? "assembled" : "differenced",
+		             cold, warm, solver.newtonIterations(), moved.Normlinf() );
+		std::fflush( stdout );
+
+		BOOST_TEST( std::fabs( warm - cold ) <= 1.0e-12*cold,
+		            "the resolve's target is not the cold start's: it reads the cold "
+		            "residual at the start's exterior coefficients, not at zero" );
+		BOOST_TEST( solver.newtonIterations() == 0 );
+		BOOST_TEST( solver.exteriorCoefficients() == coefficients );
+	}
+}

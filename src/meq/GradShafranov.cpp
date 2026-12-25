@@ -44,6 +44,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <type_traits>
 
 #include <Eigen/Dense>
@@ -25818,6 +25819,37 @@ namespace
 			};
 			mfem::Vector coldState = coldFrom();
 
+			/*
+			 * AND THE EXTERIOR COEFFICIENTS AT ZERO, AS A COLD START HAS THEM.
+			 * `a` is an unknown of the bordered system and outlives the solve
+			 * (setExteriorCoupling() zeroes it once, setInitialState() sets
+			 * it), and it reaches the residual through the flux block's load.
+			 * Read at the start's `a`, the "cold" residual of a resolve warm
+			 * from its answer was the answer's own exterior's: 1.5e-03 where
+			 * the same problem's cold start reads 0.63, so its target fell to
+			 * the absolute floor and an answer the adapt had accepted at the
+			 * cold target took a step or not by where its last Newton step
+			 * happened to land (M-778). Put back exactly after: the base load
+			 * is the one at the start's `a`, so moveExteriorLoad() then
+			 * restores it bit for bit.
+			 */
+			std::vector<double> const startCoefficients = exteriorCoefficientValues;
+			bool const coefficientsMoved = std::any_of(
+				startCoefficients.begin(), startCoefficients.end(),
+				[]( double v ) { return v != 0.0; } );
+			// Under the Differenced control the load moves by a preparation,
+			// which reseeds the iterate: it is put back as the probe's is.
+			std::optional<mfem::Vector> iterateAtStart;
+			if ( coefficientsMoved )
+			{
+				if ( !loadIsAffine )
+					iterateAtStart.emplace( unknown );
+				std::fill( exteriorCoefficientValues.begin(), exteriorCoefficientValues.end(), 0.0 );
+				moveExteriorLoad();
+				if ( iterateAtStart )
+					unknown = *iterateAtStart;
+			}
+
 			mfem::Vector coldResidual( n );
 			{
 				// BORDERED CONTENT ROWS read the cold state at N and the band
@@ -25879,6 +25911,13 @@ namespace
 			}
 			std::vector<double> coldModes( static_cast<std::size_t>( nModes ), 0.0 );
 			transmissionAll( coldState, coldModes );
+			if ( coefficientsMoved )
+			{
+				exteriorCoefficientValues = startCoefficients;
+				moveExteriorLoad();
+				if ( iterateAtStart )
+					unknown = *iterateAtStart;
+			}
 			// ZERO, since coldState zeroes the potential block, and computed
 			// rather than assumed so the merit's one reading of the targets
 			// is never stale.

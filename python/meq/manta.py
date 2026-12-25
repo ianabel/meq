@@ -261,7 +261,8 @@ class MirrorCoupling:
       (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target. After the first
       Solve, and after an adapt, the session lowers it to 3 on each knot
       interval where that keeps the delivered profiles within a tenth of
-      the target (Session.select_content_moment_orders());
+      the target, and nowhere where no choice does
+      (Session.select_content_moment_orders());
     * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
       keys of those names for the session, the band's counts: MEQ's TOML's,
       else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3

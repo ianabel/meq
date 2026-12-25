@@ -51,5 +51,3 @@ RotatingMirrorAnisotropicMidplane  # knot 5's gauge row misses its differences b
 RotatingMirrorResolution  # psiConvergesAtTheRateItsEdgesAllow: psi* at k = 1 converges at 2.62 against 3, q_h at k = 3 at 2.93 against 3.5
 AdaptiveLabelLines      # theLabelTermRefinesTheLabelsAndTheFieldFollowsIt: true over e_K 0.031 (k = 2, psi_N 0) and 0.0082 (k = 3, psi_N 1) against 0.04
 MirrorLabelExtension    # theInnerLabelConvergesAtTheExtensionsRate: B at gf1-jump's inner label converges by 12.1, then 2.66 a halving, against 3
-PythonMantaAdapterGF1   # test_manta_s_first_gf1_solve_continues_from_the_tables[8]: resolved again at MaNTA's inputs, 4 Newton steps and the state moves 3.4e-04, against one step and 1e-10
-PythonMantaAdapterAdaptive  # test_an_adapt_is_the_same_inputs_on_a_new_mesh_and_a_stale_response_is_refused: the Solve warm from the adapted answer takes 1 Newton step, not 0

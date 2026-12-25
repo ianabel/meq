@@ -33062,3 +33062,49 @@ its session case in `AdaptiveTargetSession` and the warm judge run by name
 (`theWarmJudgeSaysWhich`; it read the session's worst slot at 2.44e-4, as
 the cold judge did), takes 355 s and `AdaptiveTargetSession` 244 s, each
 solving the judge, against 888 s for both together.
+
+### M-778
+
+**TWO RUNNER-ONLY REDS WERE MEQ'S: A MOMENT SELECTION THAT COULD NOT MEET
+ITS BUDGET LEFT AN INTERVAL AT THE FLOOR, AND A WARM RESOLVE'S COLD
+REFERENCE WAS READ AT THE START'S EXTERIOR COEFFICIENTS.** `meq.manta`'s
+coupled fixtures, double, `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, on
+this machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`,
+M-776).
+
+`PythonMantaAdapterGF1`, `[8]`: the content-moment selection after the
+first Solve, budget 5e-08 (a tenth of 5e-07), on the image's mesh:
+
+| interval | 0 | 1 to 7 |
+|---|---|---|
+| moves at the floor (3) | 5.8e-03 | — |
+| moves at the top (6) | 1.07e-02 | — |
+| order chosen, greatest gain first | 3 | 6 |
+| order chosen, every interval where none meets the budget | 6 | 6 |
+
+The estimate stays above the budget whatever is chosen (5.9e-03 selected),
+and interval 0's gain is negative, so the greedy raise left it at 3: the
+resolve at MaNTA's inputs then took 4 Newton steps and moved the state
+3.401e-04, the delivered contents 3.19e-04. With the order asked
+everywhere (`meq::chooseMomentOrders()`) the resolve takes 0 steps and
+moves nothing, as on this machine's mesh, where every interval is raised
+by gain. `ContentMomentSelection = false` was a fixed point on both.
+
+`PythonMantaAdapterAdaptive`, the Solve warm from the adapted answer: the
+bordered solve's cold residual, its stopping reference, by solve on the
+adapted mesh:
+
+| solve | `a` read | field residual | reference | target |
+|---|---|---|---|---|
+| the adapt's cycles (cold `a`) | 0 | 0.629 | 0.63 | 6.3e-13 |
+| the warm resolve, at the start's `a` | the answer's | 2.2e-03 | 2.6e-03 | 1e-14 (the floor) |
+| the warm resolve, at zero | 0 | 0.629 | 0.63 | 6.3e-13 |
+
+The resolve began at 1.59e-16 on this machine's mesh and 1.13e-14 on the
+image's, so against the floor it took 0 steps on one and 1 (moving the
+state 6.6e-12 of itself) on the other; against the cold target it takes 0
+on both. `aResolveWarmFromItsAnswerStopsAtTheColdStartsTarget` (the
+vacuum half-disc, k = 2, n = 24): cold 5.728829e-13 and the resolve's
+5.996970e-13 at the start's `a`, equal at zero, on both column routes.
+Both tests go green under the image's gmsh; `ctest -LE long` shows only
+the known reds.

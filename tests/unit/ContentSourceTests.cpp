@@ -1265,3 +1265,49 @@ BOOST_AUTO_TEST_CASE( theMomentRuleIsTheLeastThatMeetsTheTargetsShare )
 		BOOST_CHECK_THROW( meq::contentMomentInterfaceOrderFor( bad ), std::invalid_argument );
 	}
 }
+
+/*
+ * THE SELECTION'S CHOICE OF ORDERS (meq::chooseMomentOrders(), behind
+ * GradShafranovSolver::MomentOrderSelection), on each interval's moves of the
+ * delivered profiles at the floor and at the order asked:
+ *   - within the budget at the floor, nothing is raised;
+ *   - above it, the greatest gains are raised first until the estimate, the
+ *     largest of the moves summed interval by interval, is within it;
+ *   - where no choice meets the budget, every interval runs the order asked.
+ *     An interval whose order asked estimates no better than its floor is
+ *     then unresolved against the reference, and its floor estimate is no
+ *     evidence the floor is harmless: GF1 on the runner image's mesh left
+ *     its inner interval at 3 on such an estimate (0.0058 at the floor,
+ *     0.0107 at 6), and the next solve moved the state by 3.4e-4.
+ */
+BOOST_AUTO_TEST_CASE( theSelectionRaisesTheGreatestGainsAndKeepsTheOrderAskedWhereNoChoiceMeetsTheBudget )
+{
+	// Two profile entries; three intervals.
+	std::vector<std::vector<double>> const floorMoves = { { 4.0e-6, 1.0e-6 }, { 1.0e-6, 3.0e-6 }, { 2.0e-7, 1.0e-7 } };
+	std::vector<std::vector<double>> const topMoves = { { 1.0e-8, 1.0e-8 }, { 1.0e-8, 2.0e-8 }, { 1.0e-8, 1.0e-8 } };
+
+	auto near = []( double a, double b ) { return std::abs( a - b ) <= 1.0e-12*std::abs( b ); };
+	// At the floor the entries sum to 5.2e-6 and 4.1e-6.
+	meq::MomentOrderChoice const loose = meq::chooseMomentOrders( floorMoves, topMoves, 1.0e-5 );
+	BOOST_TEST( ( loose.raised == std::vector<bool>{ false, false, false } ) );
+	BOOST_TEST( near( loose.estimateAtFloor, 5.2e-6 ) );
+	BOOST_TEST( loose.estimateSelected == loose.estimateAtFloor );
+
+	// The first interval's gain the greatest: raised, it leaves
+	// max( 1.21e-6, 3.11e-6 ), still above 2e-6; the second raised next
+	// leaves 2.2e-7.
+	meq::MomentOrderChoice const some = meq::chooseMomentOrders( floorMoves, topMoves, 2.0e-6 );
+	BOOST_TEST( ( some.raised == std::vector<bool>{ true, true, false } ) );
+	BOOST_TEST( near( some.estimateSelected, 2.2e-7 ) );
+
+	// A budget no choice meets, the third interval estimating worse at the
+	// order asked than at the floor: the greatest gains raised leave 2.2e-7,
+	// and every interval runs the order asked, 5.2e-7.
+	std::vector<std::vector<double>> worse = topMoves;
+	worse[ 2 ] = { 5.0e-7, 4.0e-7 };
+	meq::MomentOrderChoice const none = meq::chooseMomentOrders( floorMoves, worse, 1.0e-9 );
+	BOOST_TEST( ( none.raised == std::vector<bool>{ true, true, true } ) );
+	BOOST_TEST( near( none.estimateSelected, 5.2e-7 ), "the estimate with every interval raised" );
+
+	BOOST_CHECK_THROW( meq::chooseMomentOrders( floorMoves, { { 1.0, 1.0 } }, 1.0 ), std::invalid_argument );
+}

@@ -2273,7 +2273,14 @@ datum alone, where this solve would have started with no guess — and sets a pu
 absolute target from it. `rel_tol` keeps its meaning, a cold solve is
 unaffected because there the reference *is* `‖r₀‖`, and a warm one converges in
 one step. It costs one extra
-residual evaluation, and only when a guess was set.
+residual evaluation, and only when a guess was set. **Cold means every unknown
+cold, the border unknowns included**: the bordered solve reads its cold residual
+with the exterior coefficients `a` at zero, since they reach the residual as the
+flux block's load and `setInitialState()` hands them over at the answer's. Read
+at the start's `a`, a resolve warm from its answer took a target 400× tighter
+than its cold start's, at the absolute floor, and met it or not by where the
+last Newton step had landed (→ **[M-778](MEASUREMENTS.md#m-778)**,
+`aResolveWarmFromItsAnswerStopsAtTheColdStartsTarget`).
 
 **A request below the format's reach stops at the round-off floor, and a
 fixed floor in its place is a quadratic step short.** The two Newton paths

@@ -4080,7 +4080,9 @@ namespace meq
 			 * value and gradient at each knot, relative to each block's largest
 			 * -- and raised from the floor to the top, the greatest gain first,
 			 * until that error, summed interval by interval in absolute value,
-			 * is within contentMomentShare of the target. Every later solve of
+			 * is within contentMomentShare of the target, and every interval
+			 * where no choice brings it within (meq::chooseMomentOrders()).
+			 * Every later solve of
 			 * the session on the mesh reads the selection
 			 * (MomentRule::intervalOrders); a solve on another mesh, after an
 			 * adapt, runs at the top until another is made.

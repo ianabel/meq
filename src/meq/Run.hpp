@@ -534,7 +534,9 @@ namespace meq
 			 * session's solves from the next on, on this mesh: each interval at
 			 * contentMomentFloor or at the order the run asks, whichever keeps
 			 * what its quadrature delivers to the profiles within
-			 * contentMomentShare of [accuracy] Target. A solve on another mesh
+			 * contentMomentShare of [accuracy] Target; the order asked on every
+			 * interval where no choice does (meq::chooseMomentOrders()). A
+			 * solve on another mesh
 			 * runs at the order asked. False, and nothing chosen, where the
 			 * order asked is the floor or there is no content source.
 			 * @throws std::logic_error before a solved state.
