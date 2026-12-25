@@ -19,7 +19,7 @@ import meq
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, run_binary
+from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, ladder_band, run_binary, session_band
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -86,8 +86,9 @@ def hermite(table, at):
 
 
 def mirror_config():
-    """The fixture, and its slots' band tables."""
-    cfg = tomllib.loads(MIRROR.read_text())
+    """The fixture, its band at the session fixtures' 25 by 25
+    (harness.session_band), and its slots' band tables."""
+    cfg = session_band(tomllib.loads(MIRROR.read_text()))
     src = cfg["source"]
     files = {"Omega": FIXTURES / src["OmegaFile"]}
     for sp in src["species"]:
@@ -236,8 +237,10 @@ def test_the_midplane_gauge_knots_are_read_and_carried(where, mirror_mesh):
 
 def test_the_bands_counts_are_decisions(where, mirror_mesh):
     """The band's three counts are given or derived at the first state, and
-    frozen: every snapshot of the session reports the same."""
+    frozen: every snapshot of the session reports the same. Derived, on
+    the ladder capped at 17 (harness.ladder_band)."""
     cfg, files = mirror_config()
+    ladder_band(cfg)
     here = where("band-counts")
     with_mesh(mirror_mesh, here)
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)

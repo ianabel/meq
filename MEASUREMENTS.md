@@ -32938,6 +32938,24 @@ across a face over the stencil on the fixed rule, against its bound of a
 hundredth, since the line ends on the throat's fitted face are a fixed
 number.
 
+The Python session tests take the same band (`harness.session_band()`,
+the MaNTA adapter's `[MEQEquilibrium]` table), and the cases that read the
+derived counts the same capped ladder (`harness.ladder_band()`). Run two at
+a time on the otherwise idle machine (`ctest -j2`), all passing, against
+the last whole suite. `PythonResponse`'s session is the C++ probe's, on the
+25 by 25 band since the C++ fixtures took it, so its fall is that and the
+suite's load. Three at a time with derived counts the machine runs out of
+memory: the kernel killed `PythonMantaAdapterCoupled` at 1,000 s.
+
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `PythonMantaAdapterCoupled` | 86 | 3,225 |
+| `PythonMantaAdapterOutputTime` | 111 | 2,826 |
+| `PythonMantaAdapterAdaptive` | 110 | 1,399 |
+| `PythonSession` | 75 | 1,946 |
+| `PythonResponse` | 193 | 1,975 |
+| `PythonResults` | 15 | 349 |
+
 ### M-774
 
 **A BLOCKED SOLVE'S BITS FOLLOW THE THREAD COUNT ITS FACTORISATION RAN AT,

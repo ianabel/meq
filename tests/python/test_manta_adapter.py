@@ -67,7 +67,7 @@ from meq import manta as adapter
 import numpy
 import pytest
 
-from harness import FIXTURES, REPRODUCIBLE, fresh, run_binary
+from harness import FIXTURES, REPRODUCIBLE, SESSION_BAND_NODES, fresh, run_binary
 
 #: THE SMALL FIXTURE every case but MaNTA's first GF1 solve runs on: the
 #: shipped rotating mirror (tests/data/mirror-rotating.toml: electrons and
@@ -108,6 +108,11 @@ TRANSPORT_DEGREE = 2
 CONFIG = {"Config": str(SMALL), "Ions": [ION], "Electron": "electron", "Charges": {ION: 1.0},
           "Contents": {ION: 0}, "IonEnergy": 1, "ElectronEnergy": 2, "AngularMomentum": 3,
           "MirrorNodeCount": NODES, "PolynomialDegree": 2,
+          # The band at 25 by 25, as the coupling fixes it at a target of 1e-3
+          # or looser: at the default target its counts are derived, and on
+          # this fixture they climb to their cap of 65, at 30 to 60 times a
+          # state's cost (harness.SESSION_BAND_NODES, MEASUREMENTS.md M-775).
+          "MirrorBandPsiNodes": SESSION_BAND_NODES, "MirrorBandSigmaNodes": SESSION_BAND_NODES,
           # Sessions compared to the bit (a fresh one, a reset run, the output
           # points swapped): PARDISO's reproducible mode, since threaded its
           # bits move from run to run (harness.REPRODUCIBLE).
@@ -1419,6 +1424,8 @@ def test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured(tmp_path):
     MirrorBandPsiNodes / MirrorBandSigmaNodes, then MEQ's TOML, replace it, the
     table winning. At construction (no solve), on both sides of 1e-3 and off
     the default."""
+    # The fixture's table without the counts it fixes, so that the rule decides.
+    derived = {key: value for key, value in CONFIG.items() if not key.startswith("MirrorBand")}
     text = pathlib.Path(CONFIG["Config"]).read_text()
     assert "\n[accuracy]" not in text and "MirrorBandPsiNodes" not in text and "\n[output]\n" in text
 
@@ -1426,7 +1433,7 @@ def test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured(tmp_path):
         own = tmp_path / f"own-{target}-{len(output_lines)}.toml"
         body = text.replace("\n[output]\n", "\n[output]\n" + output_lines)
         own.write_text(body + ("" if target is None else f"\n[accuracy]\nTarget = {target}\n"))
-        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(own), **table}},
+        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**derived, "Config": str(own), **table}},
                                          faces())
         output = coupling.meq_config["output"]
         return output.get("MirrorBandPsiNodes"), output.get("MirrorBandSigmaNodes")

@@ -25,14 +25,12 @@ Tier 4's PARDISO item and the fixtures of the session tests (Tier 5).
 ## Where the suite stands
 
 Tiers 1 to 3, the PARDISO item and the eleven output points are in, and
-Tier 5's band counts for the C++ session tests (below). A ctest's time in a
+Tier 5's band counts for the C++ and Python session tests (below). A ctest's time in a
 whole-suite run is up to 3 times its time alone (`ContentResponseBand`
 929 s alone, 2,836 s in the suite), so per-ctest times are compared alone
 or at a stated `-j`. The tests' reproducible `N` at 8 or 4 makes no
 difference alone (929 s and 1,026 s). Above 10 min in the last whole-suite
-run and not yet addressed: the Python session tests
-(`PythonMantaAdapterCoupled`, `…OutputTime`, `…Adaptive`, `PythonSession`,
-`PythonResponse`), `MirrorGeometry`, `PlasmaEdgeConvergence`,
+run and not yet addressed: `MirrorGeometry`, `PlasmaEdgeConvergence`,
 `MirrorLabelExtension`, `AdaptiveTarget` and `MirrorBoxCutRule`.
 
 ## Tier 1: work that asserts nothing, or repeats a solve exactly
@@ -62,10 +60,6 @@ differences left it, which the next case may read.
   so beyond the debug Device's memory checks it compares a loop with itself,
   and its registration calls it cheap at 128 s: where the time goes is to be
   measured before its registration changes.
-* `PythonSession` and `PythonResults` take 60 s or more and are in
-  `MEQ_LONG_TESTS`.
-* `PythonMantaAdapter`'s recorded cost is 0: its timeout is to be checked
-  against its running time.
 
 ## Tier 2: merging cases that rebuild the same history
 
@@ -123,9 +117,12 @@ move it (M-775).
   line's nodes at 129, its set-aside bound being a share of them. The
   thirteen ctests take 2,057 s together at `ctest -j3`, each under 7 min
   (M-775).
-* **Next, the Python session tests**, at MEQ's default `[accuracy] Target`
-  and so on the derived band: the same lever through their configurations,
-  except `test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured`
-  and whatever reads the derived counts.
-* **Then** the remaining ctests above 10 min, each read for what its time
+* **Done, the Python session tests**, which run at MEQ's default
+  `[accuracy] Target` and so on the derived band: `harness.session_band()`
+  and the MaNTA adapter's `[MEQEquilibrium]` table fix it at 25 by 25;
+  `test_the_bands_counts_are_decisions` and
+  `test_the_mirror_defaults_are_derived` take `harness.ladder_band()`, and
+  the 25-by-25 rule's own case takes the counts out of the table. The six
+  ctests take 305 s together at `ctest -j2`, each under 4 min (M-775).
+* **Next**, the remaining ctests above 10 min, each read for what its time
   buys.
