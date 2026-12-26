@@ -32071,40 +32071,20 @@ stop on the target and the one-shot marking (AS-2).
 
 ### M-684
 
-**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: AT THE MIDPLANE LABEL
-POINTS TRUE OVER e_K READS 0.08 TO 1.12 PAST THE OPENING MESH, AND ALONG THE
-LABEL LINES ITS MEDIAN IS 0.22 TO 0.57. AN UPPER BOUND WHERE THE LABEL ERROR
-LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
+**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: ALONG THE LABEL
+LINES TRUE OVER e_K HAS ITS MEDIAN AT 0.22 TO 0.57. AN UPPER BOUND WHERE THE
+LABEL ERROR LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
 
-**At the midplane label points** (`AdaptiveLabelLines`: `|B|` sampled at
-(0.1, 0) and (0.35, 0), where the electrode and the limiter put the labels,
-against the same loop at Target 1e-4 run until its own term is under its
-threshold, 14,362 elements at `k = 2` and 10,759 at `k = 3`; `e_K` the term
-of the element holding the point; the loop at Target 1e-3 stopped after n
-cycles):
-
-| k | n | elements | largest term | median cut element (mm) | ψ_N 0: true, e_K, ratio | ψ_N 1: true, e_K, ratio |
-|---|---|---|---|---|---|---|
-| 2 | 1 | 1,163 | 4.6e-3 | 100 | 1.2e-3, 2.5e-3, 0.48 | 1.7e-2, 4.2e-3, **4.09** |
-| 2 | 2 | 1,416 | 2.4e-3 | 100 | 1.1e-4, 1.3e-3, 0.08 | 1.2e-3, 2.2e-3, 0.54 |
-| 2 | 3 | 1,669 | 1.2e-3 | 99 | 7.7e-5, 6.4e-4, 0.12 | 1.9e-4, 1.1e-3, 0.17 |
-| 2 | 4 | 2,116 | 6.0e-4 | 50 | 3.5e-4, 3.2e-4, 1.11 | 2.8e-4, 5.5e-4, 0.51 |
-| 2 | 5 | 2,635 | 4.9e-4 | 49 | 3.6e-4, 3.2e-4, 1.12 | 1.8e-4, 2.8e-4, 0.66 |
-| 3 | 1 | 1,163 | 3.2e-3 | 100 | 1.8e-4, 1.7e-3, 0.11 | 3.0e-3, 3.0e-3, 1.02 |
-| 3 | 2 | 1,290 | 1.6e-3 | 100 | 4.7e-4, 8.5e-4, 0.56 | 4.7e-4, 1.5e-3, 0.32 |
-| 3 | 3 | 1,507 | 8.1e-4 | 100 | 3.6e-4, 4.2e-4, 0.85 | 2.8e-4, 7.4e-4, 0.39 |
-| 3 | 4 | 1,793 | 4.5e-4 | 97 | 3.6e-4, 4.2e-4, 0.85 | 2.1e-4, 3.7e-4, 0.56 |
-
-The largest term halves on every cycle on which every element above the
-threshold held it (0.500 to 0.525); where the largest after a cycle is an
-element under the threshold, which the term does not mark, it falls by less
-(0.806, 0.555). The median diameter of the elements the term reads falls on
-every cycle. On the opening mesh at `k = 2` the field's error away from the
-labels is the larger one: MB-1's uniform `k = 2`, 100 mm run reads
-`B_midplane` 1.0e-2 and 1.6e-2 at `ψ_N` 0.5 and 0.75 against the 12-cycle
-run of M-683, and the label term, which reads only the jump, is under the
-true error there (4.09). `AdaptiveLabelLines` asserts the band past the
-opening mesh, `( 0.04, 2.24 )`, a factor of two outside the measured.
+**At the midplane label points** the field's error over the element holding
+each, against that element's term, is M-782's, on both half-discs. The
+largest term halves on every cycle on which every element above the
+threshold held it; where the largest after a cycle is an element under the
+threshold, which the term does not mark, it falls by less. The median
+diameter of the elements the term reads falls on every cycle. On the opening
+mesh at `k = 2` the field's error away from the labels is the larger one:
+MB-1's uniform `k = 2`, 100 mm run reads `B_midplane` 1.0e-2 and 1.6e-2 at
+`ψ_N` 0.5 and 0.75 against the 12-cycle run of M-683, and the label term,
+which reads only the jump, is under the true error there.
 
 **Along the label lines** (the driver's runs of M-683, `B` at the 33 served
 nodes within `|z| ≤ 1.5 m` against the 12-cycle run, `e_K` of the element
@@ -33227,3 +33207,49 @@ Rates, pair by pair (box; nodes):
 The box norms at level 2 and 3, k = 1: psi* 2.168e-07 and 2.965e-08 here,
 2.310e-07 and 2.977e-08 on the image's. The reference's own psi* error,
 bounded from level 1 at rate 4, is 1.69e-10 in the box on both.
+
+### M-782
+
+**THE LABEL TERM AGAINST THE FIELD'S ERROR OVER THE ELEMENT HOLDING EACH
+MIDPLANE LABEL POINT: TRUE OVER e_K 0.16 TO 0.88 PAST THE OPENING MESH, ON
+BOTH HALF-DISCS. AT THE POINT ITSELF IT READS 0.01 TO 0.82, THE ERROR THERE
+A SIGNED DIFFERENCE THAT CROSSES ZERO.**
+`AdaptiveLabelLines`, `theLabelTermRefinesTheLabelsAndTheFieldFollowsIt`,
+double, `OMP_NUM_THREADS=3`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). "Element" is
+`elementError()`: `‖B_h − B_judge‖/‖B_judge‖` in L2 over the element holding
+(0.1, 0) or (0.35, 0), B as vectors, the judge (the same loop at Target 1e-4
+until its term is under its threshold) sampled at that element's quadrature
+points; "point" is `| |B_h| − |B_judge| |/|B_judge|` at the label point, the
+quantity M-684 measured. Each against `e_K` of that element; the loop at
+Target 1e-3 stopped after n cycles.
+
+| half-disc | k | n | elements | ψ_N 0: element, point | ψ_N 1: element, point |
+|---|---|---|---|---|---|
+| this machine's | 2 | 1 | 1,160 | 1.36, 0.89 | 2.56, 0.98 |
+| | 2 | 2 | 1,324 | 0.34, 0.82 | 0.47, 0.78 |
+| | 2 | 3 | 1,704 | 0.49, 0.25 | 0.29, 0.16 |
+| | 2 | 4 | 2,133 | 0.27, 0.67 | 0.20, 0.55 |
+| | 2 | 5 | 2,671 | 0.27, 0.46 | 0.26, 0.39 |
+| | 3 | 1 | 1,160 | 0.20, 0.36 | 1.09, 0.13 |
+| | 3 | 2 | 1,286 | 0.16, 0.39 | 0.31, 0.55 |
+| | 3 | 3 | 1,497 | 0.18, 0.63 | 0.16, 0.45 |
+| | 3 | 4 | 1,748 | 0.17, 0.60 | 0.24, 0.63 |
+| image's | 2 | 1 | 1,153 | 1.30, 0.69 | 0.45, 0.44 |
+| | 2 | 2 | 1,310 | 0.45, **0.03** | 0.19, 0.37 |
+| | 2 | 3 | 1,636 | 0.32, 0.32 | 0.22, 0.45 |
+| | 2 | 4 | 2,058 | 0.28, 0.34 | 0.20, 0.41 |
+| | 2 | 5 | 2,550 | 0.25, 0.40 | 0.17, 0.39 |
+| | 3 | 1 | 1,153 | 0.61, 0.03 | 0.12, 0.18 |
+| | 3 | 2 | 1,282 | 0.88, 0.27 | 0.25, **0.01** |
+| | 3 | 3 | 1,460 | 0.28, 0.55 | 0.16, 0.46 |
+| | 3 | 4 | 1,733 | 0.23, 0.63 | 0.25, 0.48 |
+
+At the image's k = 2, n = 2, ψ_N 0 the error at the point is 3.9e-05 where
+a cycle earlier it was 1.7e-03, and over the element it is 5.8e-04: the
+point sits beside a zero of a signed difference, which no estimate of the
+element's error bounds from below. Over the element, past the opening mesh,
+the ratio sits a factor of four above `AdaptiveLabelLines`' lower bound 0.04
+and 2.5 below its upper 2.24 on both half-discs. The opening mesh's row
+(printed, not asserted) reads 2.56 at ψ_N 1, k = 2 here, where the field's
+error away from the labels leads (M-684).

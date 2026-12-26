@@ -426,13 +426,9 @@ section, non-blocking in CI.
   mesh comes out bit-identical from this machine's gmsh and from the image's
   baseline amd64 builds, and different from each of v3 libgmsh with baseline
   OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
-  Under it two more tests, red on the runner, go red here with CI's
-  digits to the printed figure, and each is green without it
-  (MEASUREMENTS.md M-776):
-    * AdaptiveLabelLines, theLabelTermRefinesTheLabelsAndTheFieldFollowsIt:
-      true over e_K 0.031 (k = 2, n = 2, psi_N 0; the true error there is
-      3.9e-05 against 1.7e-03 a cycle before, a near-zero crossing) and
-      0.0082 (k = 3, n = 2, psi_N 1), against 0.04.
+  Under it one more test, red on the runner, goes red here with CI's
+  digits to the printed figure, and is green without it (MEASUREMENTS.md
+  M-776):
     * MirrorLabelExtension, theInnerLabelConvergesAtTheExtensionsRate: B at
       gf1-jump's inner label converges by 12.1, then 2.66 a halving, against
       3.
@@ -462,6 +458,12 @@ section, non-blocking in CI.
   at level 2, since level 1 to 2 reads 2.84 here and 2.58 on the image's
   mesh in that norm too (M-781). The k = 1 pair that remains reads 2.871
   here against the 2.85 it is held to.
+  AdaptiveLabelLines was the test's: it held the field's error AT each
+  midplane label point to the term of the element holding it, from below as
+  well as above, and that error is a signed difference whose zero the point
+  sat beside on the image's mesh (0.01 and 0.03 of e_K). It now reads B's
+  error in L2 over that element, what e_K estimates: 0.16 to 0.88 on both
+  half-discs against the unchanged ( 0.04, 2.24 ) (M-782).
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)

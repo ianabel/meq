@@ -30,7 +30,7 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # MirrorFamilyTangent (now red here too and listed above), go green on the runner
 # with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
 # RotatingMirrorMidplane and RotatingMirrorBorder (both its parts) are red there too.
-# The seven after RotatingMirrorBorderFollowing are red on the development
+# The one after RotatingMirrorBorderFollowing is red on the development
 # machine with CI's digits under tools/ci/image-gmsh.sh, the image's gmsh
 # alone in front, and green without it (MEASUREMENTS.md M-776).
 
@@ -46,5 +46,4 @@ RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplan
 RotatingMirrorMidplane  # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorder    # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorderFollowing  # the border suite's other part, on the same mesh (TODO, Runner-only reds)
-AdaptiveLabelLines      # theLabelTermRefinesTheLabelsAndTheFieldFollowsIt: true over e_K 0.031 (k = 2, psi_N 0) and 0.0082 (k = 3, psi_N 1) against 0.04
 MirrorLabelExtension    # theInnerLabelConvergesAtTheExtensionsRate: B at gf1-jump's inner label converges by 12.1, then 2.66 a halving, against 3
