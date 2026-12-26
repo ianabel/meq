@@ -23,7 +23,7 @@ that reads like work.
 | | |
 |---|---|
 | `EDGE-NEWTON-PLAN.md` | the plasma edge in **one bordered Newton**: the source integrated exactly over each cut element on Fries & Omerović's simplex rule, rebuilt every iterate, with the edge's domain derivative in the Jacobian, and the support's membership, the limiter contact, limited against diverted and the axis value as semismooth maxima. It makes `j = 0` solvable and deletes `[solver] PlasmaSupportSweeps` and the freeze it rests on. **First in the order.** CE-0 to CE-8. **On `main`**: CE-0 to CE-3, the rule, the cut source, the solve and the borders in the library, the X-point split and the conductor interpolant with them (**[M-442](MEASUREMENTS.md#m-442)**); CE-6 for an mhd box, the device route; and CE-8, the mirror's box at `j = 0`, the driver's default beside a box (**[M-491](MEASUREMENTS.md#m-491)**), short of geq's untapered GF1 race. **On branches, red or unreviewed**: CE-5, the driver with no sweeps, and CE-7's half that is MEQ's own refinement (`TODO`, SECOND). CE-4 is not started. Its upstream request is filed (its Appendix A), and upstream's rule is in both installs and fails five of CE-0's cases, so it is not adopted (§4.5). Every confined shipped example has `F( 0 ) = 0` (→ **[M-423](MEASUREMENTS.md#m-423)**), so `j = 0` is a capability and not a repair |
-| `ANISOTROPY-PLAN.md` | item 13, **second in the order.** Anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy` and then a kinetic closure, pinned to `refs/AlphaGK.pdf` (6.18). AN-0 to AN-6b done (→ **[M-328](MEASUREMENTS.md#m-328)** to **[M-339](MEASUREMENTS.md#m-339)**), and AN-6f's keys for a prescribed `Δ( Ψ, z )`; AN-6c, GF1's working point, under way; AN-6d, AN-6e, the rest of AN-6f and AN-6g open, and AN-7, MaNTA's distribution function `f_s( ψ, E, μ )` in its invariants, after AN-6e |
+| `ANISOTROPY-PLAN.md` | item 13. **AN-7 is high priority, ahead of the order**: MEQ on a distribution function `f_s( ψ_N, E, μ )`, a `φ( ψ_N, z )` and an `ω` it is given, AN-7a to AN-7f. The rest is **second in the order**: anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy` and then a kinetic closure, pinned to `refs/AlphaGK.pdf` (6.18). AN-0 to AN-6b done (→ **[M-328](MEASUREMENTS.md#m-328)** to **[M-339](MEASUREMENTS.md#m-339)**), and AN-6f's keys for a prescribed `Δ( Ψ, z )`; AN-6c, GF1's working point, under way; AN-6d, AN-6e, the rest of AN-6f and AN-6g open |
 | `PYTHON-PLAN.md` | item 14, **third in the order.** MEQ in-process from Python through pybind11, a third front end over `meq::Run`, and the loose coupling to MaNTA. PY-0 to PY-5 done; PY-6's one process met, its outer loop run from MaNTA's `mirror-physics`, its profiles handed over as `meq.BandTable`s on the whole plasma |
 | `DEVICE-PLAN.md` | the device-resident solve. **Not a commitment**, and §3.3's refusals stand, the cuDSS one scoped to a run that configured no device. Under a Device the NPC traversal, upstream's four element-local groups, its batched `Reconstruct()` and `ConstructC()`, the bordered borders, the axis search, the delivered integrals and the linearisation run on the card (→ **[M-322](MEASUREMENTS.md#m-322)**, **[M-386](MEASUREMENTS.md#m-386)**, **[M-409](MEASUREMENTS.md#m-409)**); `DeviceParity` is the acceptance, on printed digits. The rule is that **nothing runs on one host core under a Device**; §9 lists what is still on the host and `TODO`, *What is left on the point route under a Device*, the caller lambdas. Open on the hardware: whether FP32 pays on a resident solve |
 | `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **Part One is done**, IV-0 to IV-6: free coil currents are border unknowns of the one Newton, with circuits, isoflux and X-point targets and an equality-constrained least squares in the corner, and `[inverse]` runs through the driver and exits 4 on a best fit (→ **[M-244](MEASUREMENTS.md#m-244)**, **[M-250](MEASUREMENTS.md#m-250)**, **[M-252](MEASUREMENTS.md#m-252)**). As a basin finder it converts one of the forward cold table's reds, TCV; MEQ freezes its plasma support within a sweep, so making the inverse a basin finder is a campaign about the free-boundary support (→ **[M-253](MEASUREMENTS.md#m-253)**). Part Two ends in open questions |
@@ -69,7 +69,14 @@ Finished plans live where their subject does:
 
 The suite's reds are `tests/known-red.txt`'s, each with its reason.
 
-**High priority, ahead of the order below (the user, 2026-12-23): tier-1 MaNTA
+**First of all (the user, 2026-12-26): MEQ on a distribution function it is
+given** — `ANISOTROPY-PLAN.md` AN-7, ahead of tier 1 on steady GF1. For mirror
+transport GFFP owns `ω`, `n_s( l )` and `φ( l )`; MEQ takes them with `f_s` and
+returns the geometry and the contents its answer carries. The first version is
+the source, the field lines under an anisotropy and the session, on the host in
+double, with no response and no device route. Route A stays for isotropic runs.
+
+**Then, ahead of the order below (the user, 2026-12-23): tier-1 MaNTA
 and MEQ runs, and performance in those runs** — item 15,
 `MANTA-EQUILIBRIUM-PLAN.md` and the plans it leans on, the content chord, the
 moments' order, the adaptive session, the mirror's band and the inverse
@@ -385,7 +392,7 @@ same assembly saving while keeping the Jacobian exact, so Newton stays
 quadratic; this buys it by giving the convergence rate up. Reach for it if
 12.1's rates do not hold.
 
-## 13. Anisotropic pressure — MEQ, open, and second
+## 13. Anisotropic pressure — MEQ, open: AN-7 first of all, the rest second
 
 `ANISOTROPY-PLAN.md`. Anisotropic pressure on the rotating mirror, against
 geq's `PrescribedAnisotropy` and then against a kinetic closure. The equation
@@ -405,7 +412,12 @@ by geq at its tip and by MEQ, agreeing to either's resolution
 carries its own `τ₀ = 30`, which solves every rung from the vacuum at no cost in
 accuracy (→ **[M-347](MEASUREMENTS.md#m-347)**).
 
-**The order inside it:**
+**AN-7 comes before all of what follows and waits on none of it** (the user,
+2026-12-26): its order is AN-7a, the moments of one surface; AN-7b, the
+pressure and its table; AN-7c, the solver; AN-7d, the inputs and what the
+answer reports; AN-7e, the field lines; AN-7f, the session and the adapter.
+
+**The order inside the rest:**
 
 1. **The rest of AN-6c**: `KineticClosure` on GF1's table, `Δ`'s range against
    AN-6a's fold, and whether `Δ` vanishes at both labels as MEQ's support needs.

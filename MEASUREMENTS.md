@@ -33524,3 +33524,77 @@ band's `κ` covers it at 65 × 65 and only just at 25 × 25, where `B` read poin
 point misses by 6.8e-14 to 9.9e-14 against 8.9e-14, over it at 6 threads; the
 half's covers it at neither, so there the pair is held to that bound without
 `V''`, and with it at the size of the terms `V''` is the sum of.
+
+### M-789
+
+**A DISTRIBUTION'S MOMENTS READ OFF ITS `( E, μ )` CELLS HAVE NO QUADRATURE
+ERROR, AND COST 0.2 TO 0.7 MS A POINT.** `meq::DistributionSurface`
+(`ANISOTROPY-PLAN.md` AN-7a). The error left is `f_s`'s own approximation on its
+mesh. A bi-Maxwellian, `T_∥ = 1`, `T_⊥ = 1.6`, on a wedge to `E = 48 T_∥`
+graded quadratically to the origin, against its closed forms at six `( B, U )`;
+the moments are `n`, `p_∥` and `p_⊥`, the derivatives `n`'s and `p_⊥`'s in `B` and
+`U`, each error relative (`aBiMaxwellianConvergesToItsClosedForm`):
+
+| degree | | 16² cells | 32² | 64² | 128² | order over the ladder |
+|---|---|---|---|---|---|---|
+| 1 | moments | 2.6e-3 | 1.1e-3 | 2.3e-4 | 1.3e-5 | 2.6 |
+| | derivatives | 2.5e-1 | 2.3e-2 | 1.1e-2 | 1.5e-3 | 2.4 |
+| 2 | moments | 3.9e-4 | 4.5e-5 | 9.3e-7 | 1.6e-7 | 3.8 |
+| | derivatives | 1.1e-2 | 1.4e-3 | 1.1e-4 | 8.3e-6 | 3.5 |
+| 3 | moments | 2.7e-5 | 7.8e-7 | 2.3e-8 | 3.3e-10 | 5.4 |
+| | derivatives | 3.7e-4 | 4.4e-5 | 1.1e-6 | 5.9e-8 | 4.2 |
+
+**The quadrature's own share**: 16 more points on every panel move the moments
+by under 1e-12 of themselves and the derivatives by under 1e-10, with the
+turning surface along an edge, through a vertex and 1e-12 to 1e-7 from one
+(`morePointsChangeNothing`, on an `f_s` that jumps across every edge).
+
+**With the factor `e^{−E/T}`** a Maxwellian and its `ψ_N`-slope are their closed
+forms to round-off on cells up to 48 `T` high
+(`aMaxwellianIsItsClosedFormOnCellsManyTemperaturesHigh`), and more points
+change nothing there either.
+
+**The cost** at 432 cells, one of GFFP's own mesh sizes, values and slopes
+together, one core of a machine with other work on it, a point:
+
+| degree | `f_s` a polynomial | times `e^{−E/T}` |
+|---|---|---|
+| 2 | 171 µs | 521 µs |
+| 3 | 278 µs | 714 µs |
+
+A residual reads every surface of a transport cell and every species at 1e5 to
+1e6 points, several times each in `B`'s root, so it cannot read the cells:
+AN-7b tabulates.
+
+### M-790
+
+**A GIVEN DISTRIBUTION'S PRESSURE, TABULATED: 1.7 S ON TEN CORES FOR GF1'S 96
+SURFACES, 1e-3 OF ITS FIRST DERIVATIVES, AND A READ IN 0.27 µS.**
+`meq::DistributionPressure` (`ANISOTROPY-PLAN.md` AN-7b), by
+`tests/performance/DistributionTableScaling`: MaNTA's 24 cells at `k = 3`,
+two species, 432 `( E, μ )` cells a surface at degree 3 with the factor, `B`
+from 1.45 to 6 T, both species 1.45 `T` deep at the throats, `f_s` a Maxwellian
+less its value on the loss boundary: a model, and not GFFP's. The error is
+against the same surfaces' `( E, μ )` cells read point by point, at 480 points
+with `B` moved up to 4.75% off the line's, the largest over all of them: of
+`∂P/∂B` and `∂²P/∂B²`, times `B` and `B²`, over the transport cell's largest
+`P`; of `∂P/∂ψ_N` and `B ∂²P/∂ψ_N∂B` over its largest `∂P/∂ψ_N`. Ten threads:
+
+| nodes, `B` × `U` | build | cores busy | table | `∂P/∂B` | `∂P/∂ψ_N` | `∂²P/∂B²` | `∂²P/∂ψ_N∂B` |
+|---|---|---|---|---|---|---|---|
+| 9 × 5 | 0.50 s | 9.9 | 0.3 MB | 2.5e-3 | 4.3e-3 | 8.4e-2 | 9.1e-2 |
+| 17 × 5 | 0.93 s | 10.0 | 0.7 MB | 1.1e-3 | 4.9e-3 | 6.8e-2 | 7.4e-2 |
+| 17 × 9 | 1.67 s | 10.0 | 1.2 MB | 1.1e-3 | 1.0e-3 | 6.8e-2 | 4.0e-2 |
+| 33 × 9 | 3.25 s | 10.0 | 2.3 MB | 2.2e-4 | 6.1e-4 | 5.2e-2 | 1.5e-2 |
+| 33 × 17 | 6.14 s | 10.0 | 4.3 MB | 1.5e-4 | 4.4e-4 | 4.9e-2 | 1.3e-2 |
+
+* **The table falls slower here than its order**, `f_s` having a corner on the
+  loss boundary and jumps between its cells. On a smooth `f_s` it keeps it, over
+  9 to 65 nodes a side: 2.9e-4 to 9.5e-8 in `P`, 1.2e-3 to 2.3e-6 in the first
+  derivatives, 3.2e-2 to 6.2e-4 in the second, orders 3.9, 3.0 and 1.9
+  (`theTableConvergesToTheCellsItWasMadeFrom`).
+* **A read is 0.27 µs and a field strength from `|q|` 0.48 µs**, one core, both
+  species. The same point off the cells is 6.0 ms.
+* **The ranges** of the 24 transport cells, from 73 872 points, take 0.11 s.
+* The handed values and slopes miss belonging to one function a transport cell
+  by 3.8e-3 of its largest `p_∥`.

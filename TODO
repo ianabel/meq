@@ -2531,6 +2531,12 @@ Raised 2026-08-25.
   firehose side measured (AN-6b, M-339); the race on a mirrorfp closure,
   AN-6c to AN-6g, is posed on GF1 (M-341, M-342), and AN-6f's keys for a
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
+  AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
+  a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a and
+  AN-7b are done, the moments and the pressure with its table (M-789,
+  M-790), and nothing in the solver reads them: AN-7c is next. df/dpsi_N at
+  fixed ( E, mu ) is handed over with f, at MaNTA's nodes, and GFFP has none
+  yet.
 
   DELTA( Psi ) CRAWLS TOWARDS THE FIREHOSE LIMIT (M-339). On the meshed
   mirror, level 0, k = 2, from the vacuum: 3 or 4 Newton steps to

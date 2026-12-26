@@ -1054,7 +1054,7 @@ MEQ reads its profiles as they are, `F` jumping at the labels
 | `manta/route-a` | on `main`, in double: route A's content-driven solve (§8.5) — `meq::ContentSource`, `meq::ContentBasis`, `meq::ContentSystem`, the rows in the bordered Newton, `linearise()`, the session, the response with `dφ_j/dx`, `dn_j/dx` and the electron content (M-607, M-610) — and the gate against mirror-physics' `solve_line` (→ **[M-597](MEASUREMENTS.md#m-597)**) | both | its rows read off the band (§8.5.3, decided, not built); the first solve's step limit; single postponed (`TODO`) |
 | `manta/plugin-abi` | off `main`, built: opt-in C++23, `-march`, `EIGEN_USE_BLAS`, a hidden `libmeq.so` | both | off the Python route (D2) |
 | `manta/adapter` | on `main`: `meq.manta`, the `EquilibriumModel` registered with MaNTA, `Π` and its derivative (`PythonMantaAdapter`, `PythonMantaAdapterGF1`) | both | **tier 1 from the case**: mirror-physics refuses route A's outputs unless `FieldCoupling = "consistent"` (§8.1) |
-| anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-6c under way; AN-7 after AN-6e | M, after isotropic tier 1 | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
+| anisotropy, `f_s` (`ANISOTROPY-PLAN.md` AN-7) | AN-7a to AN-7f, waiting on no other stage | M, **ahead of isotropic tier 1** (the user, 2026-12-26) | MaNTA's case is isotropic; a session and `linearise()` refuse an anisotropy. Every type carrying MaNTA's state into MEQ is shaped so `f_s` fits without a signature change (DM3) |
 | D7, `J^{-T}` | a request to MaNTA; deferred (§4.4) | both | the case refuses a moving field |
 
 ### 8.3 Decisions
@@ -1112,6 +1112,12 @@ in two parts:
   own iterate's lines (§8.5); MaNTA owns the equations and checks them.
   With contents and the angular momentum as MaNTA's state, `G` is a function
   of `p`, which §1's contract requires, and the response is one `J`.
+* **With a distribution function, MEQ computes neither `φ` nor `ω`** (the
+  user, 2026-12-26): GFFP owns `ω`, `n_s( l )` and `φ( l )` for mirror
+  transport, and MEQ takes them with `f_s`, `φ` as `φ( ψ_N, z )`. No content
+  row and no quasineutrality is solved, `f_s` is not rescaled, and the content
+  the answer carries is returned. `ANISOTROPY-PLAN.md` AN-7 is that mode; the
+  bullet above, and §8.5, are the isotropic runs'.
 
 * **The gauge: the midplane** (`Gauge = "midplane"`; the user, 2026-11-23).
   **A fixed `R_ref` need not cut every flux surface**, so the fixed-radius
@@ -1183,6 +1189,9 @@ anisotropic operator, beyond the interface's shape that DM3 asks for now; D7
 and `J^{-T}`.
 
 ### 8.5 MC-7's design: route A, the content-driven solve
+
+**This is the isotropic runs' mode.** With a distribution function `φ` and
+`ω` are given (DM3, `ANISOTROPY-PLAN.md` AN-7).
 
 **MEQ runs the line solve, inside its one Newton, on its own iterate's lines,
 and only MEQ computes `φ` between the throats** (route A, the user's,
@@ -1545,7 +1554,9 @@ and `n_b( l )` are MEQ's line solve, carried by MaNTA.
 - Nothing is finite-differenced across surfaces on either side. The chain
   from fixed `ψ_N` to fixed `ψ` is MEQ's, through the two labels as border
   unknowns.
-- **Mode B holds `f`'s shape at `φ_k`** (the user, 2026-11-29): within an
+- **Mode B holds `f`'s shape at `φ_k`** (the user, 2026-11-29), and applies
+  to the response under a distribution function, which AN-7's first version
+  does not have: within an
   outer step MEQ receives `f = f_k + f′_k( p − p_k )` over every input except
   the `φ` profile; MEQ's own read of each tabulated component at a point's
   current `φ`, the Liouville map in `( E, μ )`, stays exact. MaNTA's outer

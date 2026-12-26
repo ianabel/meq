@@ -196,20 +196,30 @@ $f_s$ along each field line by conservation of $E$ and $\mu$, and takes its
 moments at its own iterate's $|B|$ and at the potential MaNTA hands over
 (`ANISOTROPY-PLAN.md`, AN-7). **For the isotropic case route A supersedes the
 handover of $\phi$**: MEQ solves the line's quasineutrality inside its own Newton
-from MaNTA's contents (`MANTA-EQUILIBRIUM-PLAN.md` §8.5). With $f_s$ MaNTA hands
-MEQ $\phi(l)$ along each field line: as $\phi(\psi_N, s)$,
-$s \in [-1, 1]$ each half's normalised arc length, $0$ at the midplane and
-$\pm 1$ at the throats, at the nodes of the geometry MEQ serves
-(`MANTA-EQUILIBRIUM-PLAN.md` §8.3, DM4 and DM6).
+from MaNTA's contents (`MANTA-EQUILIBRIUM-PLAN.md` §8.5). **With $f_s$ the
+potential and the rotation are inputs, GFFP's** (the user, 2026-12-26):
+$\phi(\psi_N, z)$ on uniform $z$ nodes common to every surface and fixed for a
+session, with $\partial\phi/\partial\psi_N$ at fixed $z$; $\omega(\psi_N)$ and
+the midplane radius $R_0(\psi_N)$ that $E$ is measured from, with their
+slopes. $z$ and not a line's arc length, because a point's $z$ is its own; the
+nodes of the lines MEQ serves carry their $Z$, which is what the conversion
+needs.
 
 What MEQ needs with $f_s$:
 
-* **$\partial f_s/\partial\psi$ at fixed $(E, \mu)$**, or enough surfaces to
-  differentiate across. The equilibrium's source cannot be formed without it.
-* **The $(E, \mu)$ grid and its quadrature weights**, by the rule above: MEQ
-  integrates on MaNTA's weights and not on a rule of its own.
-* **Which species are kinetic** and which stay Boltzmann.
-* **The accessible region's bound**: each surface's throat $B_\max$.
+* **$f_s$ and $\partial f_s/\partial\psi_N$ at fixed $(E, \mu)$ at each of
+  MaNTA's radial nodes** (the user, 2026-12-26), the slope on the same
+  $(E, \mu)$ cells, at the same degree and with the same factor $e^{-E/T}$,
+  the motion of the mesh and of $T$ included. The equilibrium's source cannot
+  be formed without it, and MEQ does not differentiate across surfaces for it.
+  MEQ reads the nodes as MaNTA's own discontinuous polynomials, cell by cell,
+  so it needs the cells' faces and the degree.
+* **The $(E, \mu)$ cells**: their vertices, each cell's coefficients in a
+  stated basis, and which edges stand for $v_\parallel = 0$ at the midplane.
+  MEQ integrates each cell exactly at each point's own $|B|$ and $\phi$, so no
+  quadrature weights cross.
+* **The whole population**, on the mesh, with any whole Maxwellians beside it:
+  $f_s$ is zero off the mesh, the loss region included.
 
 ### The mirror's domain: the whole plasma, $\psi_N \in [0, 1]$
 

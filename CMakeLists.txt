@@ -358,6 +358,8 @@ set(MEQ_CORE_SOURCES
 	src/meq/DeviceRows.cpp
 	src/meq/DeviceRowsDevice.cpp
 	src/meq/Digest.cpp
+	src/meq/DistributionMoments.cpp
+	src/meq/DistributionPressure.cpp
 	src/meq/ExteriorDtN.cpp
 	src/meq/FaceQuadratureTable.cpp
 	src/meq/Field.cpp
@@ -401,6 +403,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/SurfaceAverage.cpp
 	src/meq/SurfaceFit.cpp
 	src/meq/ThroatPolygon.cpp
+	src/meq/TransportCells.cpp
 	src/meq/WarmStart.cpp
 	src/meq/Zernike.cpp)
 

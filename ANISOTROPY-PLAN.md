@@ -1,9 +1,10 @@
 # Anisotropic pressure, in MEQ, against geq
 
-**Item 13 of `ROADMAP.md`, and second in its order.** AN-0 to AN-5 are done,
-AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and
-AN-6f's keys for a prescribed `Δ( Ψ, z )` are done;
-*Stages* below says what each is and what is next.
+**Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
+user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
+given; AN-7a and AN-7b are done, AN-7c is next. The rest is second in the
+order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
+prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
 **The target**: MEQ solves the anisotropic generalisation of RoPP (136) on the
 free-boundary rotating mirror. The answer is checked against geq's
@@ -712,68 +713,244 @@ are not that equation, so the race poses the fixed point they converge to:
   `p_⊥` on the flanks by 45 to 55%, by geq's own measurement. That does not
   matter for a benchmark, and it would matter for physics.
 
-### AN-7 — MaNTA's distribution function: `f_s( ψ, E, μ )`, then `f_s( P_φ, E, μ )`
+### AN-7 — the distribution function as an input: `f_s( ψ_N, E, μ )`, `φ( ψ_N, z )` and `ω( ψ_N )` given
 
-**Where it comes from.** Coupled to MaNTA, each species' `n_s` and
-`U_s = ∫ d³v ( m_s v²/2 ) f_s` are evolved. On each flux surface MaNTA calls a
-Fokker–Planck solver whose solution carries those two conserved quantities,
-and it passes MEQ that solution. The object is `f_s( ψ, E, μ )` or
-`f_s( P_φ, E, μ )`, with `P_φ` the canonical toroidal angular momentum, which
-is proportional to `ψ` when `ρ/a` is small. The contract is
-`MANTA-COUPLING.md` §3, *The distribution function MEQ receives*.
+**High priority, ahead of every other item (the user, 2026-12-26).** It waits
+on no other stage: of AN-6 it needs the source of section 3, which it builds
+in a more general form, and not AN-6c, AN-6d, AN-6g or AN-6e's readers.
 
-**MEQ takes `f_s` in its invariants, not moment tables along the line** (the
-user's decision, 2026-11-13). MEQ maps `f_s` along each field line by
-conservation of `E` and `μ`, and takes its moments at the iterate's own `|B|`
-and electrostatic potential `φ`. So parallel force balance holds at every
-iterate, and nothing in a solve goes stale. AN-6's tables are made at the
-field the kinetic solve was given, which is why geq has to freeze `B_mid` and
-refresh it in an outer loop. `Δ` then behaves as AN-6a's `Δ( B )`, which
-converges at every pressure tried (→ **[M-338](MEASUREMENTS.md#m-338)**,
-**[M-339](MEASUREMENTS.md#m-339)**), and not as `Δ( Ψ )`, whose crawl near
-the firehose limit is M-351's.
+**What the mode is (the user, 2026-12-26).** MEQ solves the equilibrium of a
+distribution it is GIVEN. GFFP owns `ω`, `n_s( l )` and `φ( l )` for mirror
+transport and hands them on with `f_s`; MEQ has no content rows, no
+quasineutrality and no unknown `ω` or `n̂_s` here. Route A
+(`MANTA-EQUILIBRIUM-PLAN.md` §8.5) stays as it is, for isotropic runs.
 
-**What MEQ computes from `f_s( ψ, E, μ )`**, at a point on surface `ψ`:
+* **`f_s` is used as given.** MEQ does not rescale it to MaNTA's contents. It
+  returns the content its answer carries, and the outer loop closes the
+  difference. **What that can cost is a pressure limit met sooner**: with
+  contents held a falling field widens the tube and the pressure falls, and
+  with `f_s` held it does not.
+* **The residual charge is reported, not removed.** `φ` is neutral on the
+  geometry GFFP computed it on and not quite on the answer's.
+* **The first version is on the host, in double, with no response**: AN-7a to
+  AN-7f. The linearised response and the device route come after it, and both
+  are refused by name until then.
 
-* `n_s`, `p_∥,s` and `p_⊥,s`, as velocity integrals over the accessible
-  `( E, μ )` at that point's `|B|` and `φ`, with rotation entering `E` as
-  (6.18) has it. `Δ = μ₀ Σ_s ( p_∥,s − p_⊥,s )/B²`, as AN-6a forms it.
-* The source integral of section 3, which needs `∂f_s/∂ψ` at fixed `( E, μ )`.
-  That is the input most easily left out: either MaNTA passes it, or its
-  surfaces are dense enough to differentiate across.
-* `∂/∂|B|` and `∂/∂φ` of each moment, for Newton's Jacobian. These are
-  velocity integrals of `f_s` too.
-* Quasineutrality along each line with a kinetic species. MEQ's `φ₀` solve is
-  Boltzmann for every species today. A mirror-trapped species' density
-  depends on `φ` through the accessible region, which the throat's `B_max` and
-  `φ` bound. **Who solves for `φ` is to settle**: under route A MEQ does, at
-  every point inside its Newton; DM3 has MaNTA hand `φ` over with `f_s`
-  (`MANTA-EQUILIBRIUM-PLAN.md` §8.3, §8.5).
+#### The equation: one function, the parallel pressure
 
-**Its shape**: one table per surface per solve, the moments and their
-derivatives in `( |B|, φ )`, read at quadrature points by interpolation, with
-a device route as every quadrature loop has. Between MaNTA's surfaces it is
-interpolated in `ψ`, smoothly enough for the source's `ψ`-derivative. It
-needs AN-6e's source-integral interface, and not AN-6d's or AN-6g's race.
+A species' parallel pressure at a point is a function of the surface, the
+field and its potential energy there,
 
-**`f_s( P_φ, E, μ )`, at finite `ρ/a`, is a second step.** There the source is
-the toroidal current moment `Σ_s Z_s e ∫ d³v v_φ f_s` with `P_φ` evaluated
-along each orbit, which is not local in `ψ`, and (6.18) is its small-`ρ/a`
-limit.
+    p_∥,s( ψ, B, U ) = ∫ d³w m_s w_∥² f_s( ψ, E, μ ),   m_s w_∥²/2 = E − U − μB,
 
-**Accepted when**:
+    U_s( ψ, R, z ) = Z_s e φ( ψ, z ) − m_s ω²( R² − R_0² )/2,
 
-* A Maxwellian `f_s( ψ, E, μ )` reproduces MEQ's isotropic source, rotation
-  included (RoPP (136)), to the moment tables' floor, with `Δ = 0` exactly.
-* An `f_s` whose `p_∥` and `p_⊥` have closed forms in `|B|` reproduces
-  AN-6a's `Δ( B )` on the same pressures, to the same digits.
-* The tables' own error, measured by doubling them, sits far under the
-  discretisation error. The Jacobian matches a central difference of the
-  residual, and Newton is quadratic.
-* On GF1, if mirrorfp can emit `f_s` in invariants, MEQ on AN-7 agrees with
-  MEQ on AN-6e's tables to the tables' resolution.
-* At `f_s( P_φ, E, μ )`: the answer converges to `f_s( ψ, E, μ )`'s as `ρ/a`
-  falls.
+`ω` and `R_0` functions of `ψ`, `E`'s zero on the midplane at `R_0( ψ )`,
+where `φ = 0`. **Every other moment is a derivative of it**, for any `f_s`:
+
+    n_s = −∂p_∥,s/∂U,      p_⊥,s = p_∥,s − B ∂p_∥,s/∂B.
+
+With `P( ψ, R, z, B ) = Σ_s p_∥,s( ψ, B, U_s( ψ, R, z ) )`, the equation at
+`g = 0` is
+
+    −∇̄·( (1 − Δ)/R ∇̄ψ ) = F/R,
+
+    F = μ₀R² ∂P/∂ψ|_{R,z,B},      |q| = B(1 − Δ) = B − μ₀ ∂P/∂B.
+
+* **It is (6.18)**: `∂P/∂ψ` is `Σ_s ∫d³w m_s w_∥² ∂f_s/∂ψ|_{E,μ}` with
+  `−Σ_s n_s ∂U_s/∂ψ`, which is the rotation term with `R_0`'s own, and
+  `−( Σ_s Z_s e n_s ) ∂φ/∂ψ`. The last is zero where the plasma is neutral.
+  Kept, it is the electric force on the residual charge, the same force
+  parallel balance carries along the line, so the answer balances forces
+  whatever charge is left.
+* **Parallel force balance holds at every iterate, and to round-off if every
+  moment is a derivative of one `p_∥`**, tabulated or not. So `p_∥` is what is
+  tabulated and nothing else is.
+* **It is variational**: the equation is the stationarity of
+  `∫( B²/2μ₀ − P ) dV` in `ψ`, `B = |∇̄ψ|/R`. So at a point
+  `∂( ∇̄ψ )/∂ψ|_q` and `∂( F/R )/∂q|_ψ` are the same vector,
+  `μ₀R ∂²P/∂ψ∂B/( 1 − μ₀ ∂²P/∂B² )` along `q`, and the element blocks they
+  fill are each other's transpose up to sign: a check on the Jacobian that
+  needs no difference.
+* **The two limits are its convexity.** `|q| > 0` is the firehose limit.
+  `d|q|/dB = 1 − μ₀ ∂²P/∂B² = 1 + ( μ₀/B ) ∂p_⊥/∂B > 0` is the mirror mode's.
+  Past either the operator is not elliptic; an answer there is refused by
+  name, and an iterate is held, as AN-6a holds its fold.
+
+**What this needs of `f_s`**: `p_∥`'s second derivatives in `( B, U )` and, in
+`ψ`, the first derivative at fixed `( E, μ )` for `F` and the second for
+Newton. **`∂f_s/∂ψ_N` at fixed `( E, μ )` is handed over, and MEQ never
+differentiates `f_s` across surfaces** (the user, 2026-12-26).
+
+**Across the surfaces MEQ holds MaNTA's own discretisation**
+(`meq::TransportCells`, MFEM-free). MaNTA's functions are discontinuous
+polynomials: `k + 1` Chebyshev nodes inside each of its radial cells, so `f_s`,
+its slope and every profile come as values and slopes at those nodes.
+
+* In each cell a handed function is ONE function `g`: `∂g/∂ψ_N` is the
+  degree-`k` polynomial through the handed slopes, and `g` its antiderivative,
+  its constant set so that `g` misses the handed values by nothing on average.
+  It is of order `k + 2` in the value and `k + 1` in the slope. A value and a
+  slope interpolated each on its own would be two functions, and `F` would not
+  be `P`'s derivative.
+* `g` jumps at a cell's faces, as MaNTA's own solution does, and the jump is
+  left in: `F` reads `∂P/∂ψ` inside a cell and no delta at a face.
+* How far the values and the slopes are from belonging to one function is
+  reported (`disagreement()`), over the function's largest.
+* A moment is linear in `f_s`, so the same weights act on `p_∥` at fixed
+  `( B, U )`, and no `( E, μ )` mesh is interpolated.
+
+#### What MEQ is handed, per species on each surface, a surface at every one of MaNTA's nodes
+
+| | |
+|---|---|
+| `f_s` | on GFFP's `( E, μ )` cells: `μ` is a coordinate line, so a cell is a trapezoid with sides at fixed `μ` and straight lower and upper edges, or the triangle one of its sides collapses to. The cells' vertices and coefficients; `meq::NumericalDistribution` carries both. Plus any number of whole Maxwellians, in closed form |
+| `∂f_s/∂ψ_N` at fixed `( E, μ )` | on the same cells as `f_s`, at the same degree and with the same factor `e^{−E/T}`: the mesh's own motion and `T`'s included |
+| `φ( ψ_N, z )` and `∂φ/∂ψ_N` at fixed `z` | on `z` nodes common to every surface and fixed for a session. **`z` and not `s`**: a point's `z` is its own, and its `s` belongs to its whole line, which would put a line map inside every residual. **MEQ supplies the conversion** from `φ` and its slope at a line's nodes, on the geometry they were computed on. The nodes span the box, `\|z\| ≤ AxialEdge`: every served line ends on those planes and `F` is zero beyond them, so no node lies past a line's end. A line of GFFP's ends at its own maximum of `B`, up to millimetres short of the plane; there `φ` is continued by its value and slope in `z`, and how far is reported |
+| `ω( ψ_N )`, `R_0( ψ_N )`, with slopes | `F` reads both slopes |
+| the open edges | the edges of the mesh that stand for `v_∥ = 0` at the midplane. **Below them `f_s` goes on at the edge's value, `μ` by `μ`, times the factor**, since an iterate's midplane `B` may be under GFFP's; how far, in cells, is reported and bounded. Not the cell's own polynomial: at a triangle's apex any step below is many cell heights, and a slope's coefficients found by a fourth-order difference came out 4% wrong in `∂p_∥/∂ψ_N` at `B` 6% under the mesh's |
+
+**`f_s` is zero off its mesh everywhere else**, the loss region above all. So
+a species whose loss region is empty states its whole `f_s` on the mesh; a
+Maxwellian beside a mesh fills the loss region too.
+
+**What GFFP has.** `f_s = g e^{−E/T}`, `g` a polynomial of degree 2 on each
+cell, in MFEM's discontinuous Gauss–Legendre nodal basis, `T` one number a
+surface; quadrilaterals counter-clockwise from `( E_i, μ_j )`, a triangle the
+same with its repeated vertex dropped. It is the whole population, one mesh a
+species; a separate fast-ion one may follow. It has no `∂f_s/∂ψ_N` yet, and
+no export format.
+
+* **The slope's polynomial is one degree more in `E` than `f_s`'s**: at fixed
+  `( E, μ )` the factor's own slope is `E T′/T²` times it. Both are stated at
+  the higher degree.
+
+#### Stages
+
+Each ends at its own acceptance, and none is started on a red one.
+
+* **AN-7a — the moments of one surface, exactly — DONE** →
+  **[M-789](MEASUREMENTS.md#m-789)**. `src/meq/DistributionMoments.{hpp,cpp}`,
+  MFEM-free: `meq::DistributionSurface`, the cells and coefficients of `f_s`
+  and `∂f_s/∂ψ_N` on one surface, and
+  `moments( field, potentialEnergy, value, slope )`, each a
+  `meq::DistributionMoments`: `n`, `p_∥`, `p_⊥`, and `∂n/∂B`, `∂n/∂U`,
+  `∂p_⊥/∂B`, `∂p_⊥/∂U`.
+  * `f_s` and its slope are each a polynomial on every cell, times `e^{−E/T}`
+    where a `T` is stated.
+  * At fixed `μ` the integral over `E` is in `t = ( E − U − μB )^{1/2}`, from
+    the turning surface or the cell's lower edge to its upper one. The
+    integrand is a polynomial in `t`, so Gauss is exact; with the factor it is
+    one times an entire function, and the points added for it, or the pieces
+    `t` is cut into, are set by the range of `t²/T` alone.
+  * In `μ` the two limits are square roots of linear functions. Each cell is
+    halved towards their zeros until a panel is either free of both or ends
+    on one, where `μ`'s distance to it is a square. Every panel's integrand
+    is then analytic with its nearest singularity a fixed distance off, so
+    the count of points is a number and not a function of the state. With the
+    factor it is halved as well until `e^{−E/T}` changes by at most `e²` along
+    either limit.
+  * The derivatives are the integral's own, with the jumps of `f_s` across
+    cell edges, and never a difference.
+  * **Where the turning surface touches the end of an edge `f_s` jumps
+    across, the derivatives move as the square root of the distance to it**,
+    and along a whole such edge they are infinite. That is a discontinuous
+    `f_s`'s own, and AN-7b's table smooths over it at its own scale.
+  * **Accepted** (`DistributionMomentsTests`): a constant `f_s` below an
+    energy gives the sphere's moments at any `B` and `U`, to round-off; on a
+    discontinuous random `f_s` `∂p_∥/∂B = ( p_∥ − p_⊥ )/B` and
+    `∂p_∥/∂U = −n` hold to differencing's floor, and so do the four
+    derivatives returned; more points move nothing above round-off; a
+    bi-Maxwellian's closed form is reached at better than order `k + 1` in
+    the mesh, its derivatives at better than `k`; with the factor a Maxwellian
+    and its `ψ_N`-slope are their closed forms to round-off on cells up to
+    48 `T` high, and the rest holds as without it.
+* **AN-7b — `P` and its table — DONE** → **[M-790](MEASUREMENTS.md#m-790)**.
+  `src/meq/DistributionPressure.{hpp,cpp}`, MFEM-free: every surface and
+  species as one function `P( ψ_N, R, z, B )` with its first and second
+  derivatives, whole Maxwellians in closed form beside it, and
+  `fieldStrength()`, `B` from `|q|` on the branch that joins `Δ = 0`, with its
+  derivatives, or none past the mirror limit.
+  * **The width**: a residual reads `P` at every quadrature point, about 1e5
+    to 1e6 of them, each independent. Read off the cells a point costs
+    6 ms on two species (M-790), several times over in `B`'s root, which is
+    minutes a residual on 15 cores. So each transport cell's `p_∥` is tabulated once per handed
+    `f_s`: `transport cells × species × nodes in B` independent units.
+  * **The table is `p_∥` and its derivatives in `B` and `U`, from the moments
+    themselves**: a bicubic Hermite interpolant on nodes in `B`, geometric, and
+    at each of them nodes in `U` of its own, which is `C¹`. It is one function,
+    so `n = −∂P/∂U` and `p_⊥ = p_∥ − B∂P/∂B` are its own derivatives. Order 4
+    in `P`, 3 in its first derivatives and 2 in its second.
+  * **Along a line `U` is nearly a function of `B`**, so a rectangle in
+    `( B, U )` is mostly empty: `ranges()` gives each node in `B` the stretch
+    of `U` the solve's own points have there, and a margin. Beyond, the table
+    goes on linearly and says so.
+  * **`B` from `|q|` needs no iteration**: between two nodes in `B`,
+    `B − μ₀∂P/∂B − |q|` is a quadratic, so the root is found interval by
+    interval outwards from `B = |q|`, in closed form. The first one met is on
+    the branch that joins `Δ = 0`.
+  * **`φ` is a cubic spline on uniform `z` nodes**, common to every surface.
+  * **Accepted** (`DistributionPressureTests`, `TransportCellsTests`): a
+    Maxwellian on cells is the Maxwellian in closed form; every derivative is
+    a central difference of the function; the table converges to the cells it
+    was made from at the three orders above; the force along the field
+    balances; the root and its derivatives are a closed form's, and none is
+    found past the mirror limit; the table is the same to the bit at any
+    thread count.
+  * **Open, AN-7c's to settle**: how many nodes the solve needs. 17 × 9 is
+    1e-3 of `∂P/∂B` and of `∂P/∂ψ_N`, and 1.7 s on 10 cores for GF1's 96
+    surfaces.
+* **AN-7c — the solver on `P`.** A source that reads `ψ` and `q`:
+  MEQ's own `mfem::BlockNonlinearFormIntegrator` holding the flux law
+  `( R/(1 − Δ) q, v )` and `( F/R, w )` with all four element blocks,
+  `∂F/∂q` in `( 1, 0 )`, which the library's element gradient takes.
+  * On the meshed coils, on the subtracted ones (`B` reads the total flux),
+    and on the exact cut rule, where the flux law is integrated on each side
+    of a cut element as the source is. **`Δ` need not vanish at the labels**:
+    MaNTA's band has a jump there (`MANTA-COUPLING.md` §3). What that costs in
+    order is measured, on cut elements alone.
+  * **Accepted when**: a Maxwellian `f_s` on cells, with `φ` neutral,
+    reproduces `meq::NormalisedRotatingSource`'s equilibrium to the mesh of
+    `f_s`, with `Δ` at the same floor; a bi-Maxwellian reproduces a closed
+    form `Δ( B )` and `F`; a manufactured solution converges at `k + 1` in `ψ`
+    and `q`; the Jacobian matches a central difference, label columns
+    included, and its two cross blocks are transposes; Newton is quadratic;
+    threaded is serial to the bit.
+* **AN-7d — the inputs, and what the answer says of them.** `f_s`, `φ`, `ω`
+  and `R_0` through `meq::SessionInput` and the Python module, the refusals
+  lifted for exactly this mode. The `.nc` and the snapshot carry `n_s`,
+  `p_∥`, `p_⊥`, `Δ`, both limits' margins, each surface's delivered content
+  `V′⟨n_s⟩`, the largest residual charge on each line, and how far `f_s` was
+  continued past an open edge.
+  * **Accepted when**: route A's own GF1 answer, handed back as Maxwellian
+    `f_s` with its `ω`, `n̂_s` and `φ( ψ_N, z )`, is the answer again, to the
+    interpolation of what was handed; and each delivered content is the one
+    route A was asked for.
+* **AN-7e — the lines, under an anisotropy.** Transport reads geometry and
+  nothing else, so without this the mode has no product. The band
+  (`INVERSE-EQUILIBRIUM-PLAN.md` §2) solves the equation above in its own
+  coordinates, `( 1 − Δ )` inside both of its terms and `B` the map's own;
+  `B` along a line is `q̃`'s through `fieldStrength()`, and every slot that
+  reads `|∇ψ|` is audited for the `1 − Δ`. `[output] FluxSurfaces` and the
+  session's lines stop refusing it.
+  * **Accepted when**: at `Δ = 0` the lines are the isotropic ones to the
+    bit; the band's `B` and the solved field's agree at the isotropic order
+    under refinement; `V′`, `L_∥` and `∂R/∂V` match the traced lines; and
+    each line's `B` has one well, or the ones that do not are named.
+* **AN-7f — the session and MaNTA's adapter.** A warm resolve at a new `f_s`,
+  `φ` and `ω` on a fixed mesh, bit for bit repeatable, and `meq.manta` handing
+  GFFP's surfaces through. The adapter's slots gain the nodes' `Z` and its
+  `x`-derivative, and each surface's delivered content and largest residual
+  charge, which the snapshot carries too.
+  * **Accepted when**: the loop GFFP, MaNTA, MEQ closes on GF1 at a fixed
+    transport state, its change per pass and the delivered contents' error
+    reported.
+
+**After the first version**: the response to `δf_s`, `δφ` and `δω`
+(`linearise()` refuses an anisotropy); the device route; `τ` following the
+reaction, which reads `∂²F/∂ψ²`; and `f_s( P_φ, E, μ )` at finite `ρ/a`, where
+the source is the toroidal current moment along each orbit, not local in `ψ`,
+and (6.18) is its limit.
 
 ## Open
 

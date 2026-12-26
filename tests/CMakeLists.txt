@@ -58,6 +58,8 @@ set(MEQ_UNIT_TESTS
 	DeviceConductorsTests
 	DeviceQuadratureTests
 	DeviceRowsTests
+	DistributionMomentsTests
+	DistributionPressureTests
 	DualTests
 	PlasmaComponentTests
 	PointLocatorTests
@@ -70,6 +72,7 @@ set(MEQ_UNIT_TESTS
 	SourceFactoryTests
 	SourceViewTests
 	ThroatPolygonTests
+	TransportCellsTests
 	WarmStartTests
 	ZernikeTests)
 
@@ -1069,6 +1072,12 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	add_executable(SessionCost "performance/SessionCost.cpp")
 	target_include_directories(SessionCost PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 	target_link_libraries(SessionCost PRIVATE ${MEQ_TEST_CORE})
+
+	# What a given distribution's pressure table costs, and its error:
+	# ANISOTROPY-PLAN.md AN-7b.
+	add_executable(DistributionTableScaling "performance/DistributionTableScaling.cpp")
+	target_include_directories(DistributionTableScaling PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(DistributionTableScaling PRIVATE ${MEQ_TEST_CORE})
 
 	add_executable(NewtonStepProfile "performance/NewtonStepProfile.cpp")
 	target_include_directories(NewtonStepProfile PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

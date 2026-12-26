@@ -657,6 +657,10 @@ src/meq/     the library: Run (one run of meq, which every front end
              and the implicit-function step for a root or a least-squares
              fit: a derivative is one Newton step in the dual type from
              the converged answer, never the iterations differentiated).
+             DistributionMoments, TransportCells, DistributionPressure
+             (MFEM-free, and read by no solver yet: the pressure of a
+             distribution function handed over at MaNTA's nodes,
+             ANISOTROPY-PLAN.md AN-7).
 apps/        meq.cpp (the command line: argv, --help, --version,
              --mesh-command and the exit code, over meq::Run),
              meq-convert.cpp (the GLVis and ParaView files from a

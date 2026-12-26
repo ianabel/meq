@@ -350,6 +350,13 @@ has changed** — a new library, mesh or case can move a cost.
   (`contentMomentInterfaceOrderFor()`), which is why that order is never
   the chord (M-664).
 
+* **`∂f_s/∂ψ_N` found by MEQ, from a spline or a difference across surfaces**
+  — declined, by the user: it is handed over with `f_s` (`ANISOTROPY-PLAN.md`
+  AN-7).
+* **An open edge's cell continued below it as its own polynomial** — declined.
+  At a triangle's apex that magnifies the coefficients' error without bound;
+  the edge's value goes on instead (`meq::DistributionCell::openBelow`).
+
 ## Interpolatory HDG
 
 * **The interpolatory source: seven hypotheses rejected** — declined.
