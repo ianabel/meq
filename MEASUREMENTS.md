@@ -33708,3 +33708,56 @@ rule exact for both labels, and the rates of the two refinements from
 * **Newton with both labels unknown and both edges moving is of order 2.00 to
   2.02** between restarts at 1e-4 and 1e-5, and of order 1.00 with the edges'
   terms left out, which leaves 2.2e-2 to 2.6e-2 of `r₀`.
+
+### M-794
+
+**A PLASMA HANDED BACK IS THE ANSWER IT CAME FROM, AS MAXWELLIANS; AS `f_s` ON
+CELLS IT IS NOT, WHERE THE POTENTIAL IS DEEP.** `HeldSession`. Route A's GF1
+answer, three species, handed back on 32 transport cells of degree 3:
+
+| | `k = 2` | `k = 3` |
+|---|---|---|
+| Newton steps | 2 | 1 |
+| `ψ`, of the span | 8.3e-6 | 4.2e-6 |
+| the labels, of the span | 4.4e-7 | 1.3e-7 |
+| content: carbon | 1.3e-3 | 6.3e-4 |
+| content: deuterium | 1.3e-4 | 4.8e-5 |
+| content: electrons | 2.7e-5 | 1.1e-5 |
+| angular momentum | 1.9e-4 | 6.8e-5 |
+
+* **The charge the grid carries** at route A's own points is 0.105 of the
+  electrons' on 16 cells and 8.8e-3 on 32, worst in the last cell.
+* **The same plasma as `f_s` on cells, `k = 2`: a defect, red.** Newton
+  converges in 2 steps, `ψ` 6.9e-5 of the span from the Maxwellians'. The
+  electrons' and deuterium's contents are within 7.5e-4 out to `ψ_N = 0.7`, and
+  at the edge 0.13 and 0.22 out; carbon's is 2e-3 to 5e-2 out inside
+  `ψ_N = 0.55` and up to 6.0 times the Maxwellians' beyond. Carbon's stretch of
+  `U` there is about 120 temperatures on nine nodes (`ANISOTROPY-PLAN.md`,
+  AN-7d).
+* **On geq's mirror**, 8 cells: 1.05 times the density moves `ψ` by 1.4e-4 of
+  the span, and two starts of it are 4.9e-15 apart; its Maxwellians as `f_s` on
+  cells are 7.6e-7 of the span from theirs in `ψ` and 4.3e-4 in a content.
+
+### M-795
+
+**A BI-MAXWELLIAN IS ITS CLOSED FORM IN THE FILE, AND WHAT A HELD ANSWER
+COSTS.** `HeldSession`, geq's mirror on 16 cells. The `.nc`'s grid against the
+closed form at the file's own `B`, of each quantity's largest, on the pressure's
+table of `B` by `U` nodes, for a tilt of +0.411 T:
+
+| | 17 × 9 | 33 × 17 |
+|---|---|---|
+| `n_s` | 1.2e-4 | 1.1e-5 |
+| `p_∥` | 1.4e-5 | 8.0e-6 |
+| `p_⊥` | 7.3e-5 | 1.2e-5 |
+| `Δ`, absolute | 3.0e-7 | 3.1e-8 |
+| the mirror margin, absolute | 2.6e-5 | 5.0e-6 |
+
+The case is red: `n_s` on the default table, 17 × 9, is 1.2e-4 against a bound
+of 1e-4. The table's nodes in `U` are what it reads, as in M-794.
+
+**The cost on GF1**, `k = 2`, 128 lines, three species, 10 threads on a machine
+with a load of 20 on its 16 cores, so upper bounds: a resolve 0.3 to 1.2 s as
+Maxwellians and 0.8 to 2.3 s as `f_s` on cells, 2 Newton steps; its snapshot 1.4
+to 1.7 s, which traces the lines (`MirrorGeometryOptions::curvesOnly`), where the
+whole family's integrals and a serial sampling made it 16 s.

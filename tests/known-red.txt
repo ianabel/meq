@@ -18,6 +18,8 @@ CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a 
 MirrorGeometryDriver    # the shipped mirror's family under h and k on the plane ends: R_max at k = 2 reads 8.3e-8 from the finest at level 1 and 6.5e-8 at level 2, so its rate reads 0.34 and k = 3 at level 1 (1.7e-7) is no closer -- a near-cancellation at level 1, 43x under the fitted ends', undecided without a third level (TODO, A mirror's band from label to label)
 MirrorInverseBand       # IE-1 on the whole band: the nodes 3.9e-7 m from psi~'s contours against 3e-7 (M-580; TODO, A mirror's band from label to label)
 MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: the difference's round-off, worst 5.5e-9 against 2e-9 on the session band (25 by 25); 10 of 25 lines hold a node crossing a face over s in [32, 64] and 4 over [0.5, 1], too many to set aside (M-676, M-775; TODO, MirrorFamilyTangent's difference is round-off-bound)
+HeldSessionGF1          # f_s on cells for GF1's three species is not its Maxwellians' answer: carbon's content up to 6.0 times theirs at the edge, psi 6.9e-5 of the span (M-794; TODO, AN-7; ANISOTROPY-PLAN.md AN-7d)
+HeldSessionPressures    # aBiMaxwellianIsItsClosedFormInTheFileAndOnTheLines: n_deuterium 1.2e-4 from its closed form against 1e-4 on the default table, the same nine nodes in U (M-795; TODO, AN-7; ANISOTROPY-PLAN.md AN-7d)
 
 # ------------------------------------------------------------------------------
 # RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and

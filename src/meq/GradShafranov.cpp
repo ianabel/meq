@@ -28,6 +28,7 @@
 // samplerInsideTolerance() -- locatePotentialPoint() asks the same question
 // meq::GridSampler does, so it uses the same expression. M-165, M-221.
 #include "Sampler.hpp"
+#include "HeldInput.hpp"
 #include "PressureIntegrator.hpp"
 #include "PressureSource.hpp"
 // The bordered midplane gauge: the crossings' root find for its start and the
@@ -5329,6 +5330,13 @@ namespace
 		if ( pressureIntegrator == nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver: the pressure source is read through the forms, and "
 			                        "they are not built" );
+		onElements( state, take );
+	}
+
+	void GradShafranovSolver::onElements(
+		mfem::Vector const &state,
+		std::function<void( int, mfem::ElementTransformation &, mfem::Vector const &, mfem::Vector const & )> const &take ) const
+	{
 		countedHostRead( state, __LINE__ );
 		mfem::Mesh &mesh = *potentialFes->GetMesh();
 		int const elements = mesh.GetNE();
@@ -5376,6 +5384,80 @@ namespace
 			pressureIntegrator->read( *fluxFes->GetFE( e ), *potentialFes->GetFE( e ), transformation, flux, potential, readings );
 			take( e, readings );
 		} );
+	}
+
+	std::vector<std::vector<StatePoint>> GradShafranovSolver::plasmaPoints( mfem::Vector const &state, double psiInner,
+	                                                                          double psiBoundary,
+	                                                                          PressureSource const *law ) const
+	{
+		if ( !prepared || normalisedSource == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver::plasmaPoints: there is no solved plasma to read" );
+		if ( state.Size() != solution.Size() )
+			throw std::invalid_argument( "meq::GradShafranovSolver::plasmaPoints: that state is another solver's" );
+		std::vector<std::vector<StatePoint>> out( static_cast<std::size_t>( potentialFes->GetNE() ) );
+		double const span = psiBoundary - psiInner;
+		onElements( state, [ & ]( int e, mfem::ElementTransformation &transformation, mfem::Vector const &flux,
+		                          mfem::Vector const &potential )
+		{
+			if ( !elementInPlasma( e ) )
+				return;
+			mfem::FiniteElement const &fluxElement = *fluxFes->GetFE( e ), &potentialElement = *potentialFes->GetFE( e );
+			int const dof = fluxElement.GetDof();
+			mfem::Vector shape( dof ), potentialShape( potentialElement.GetDof() ), x;
+			std::vector<StatePoint> &points = out[ static_cast<std::size_t>( e ) ];
+			// A lattice that has the corners, so that no point of the element is
+			// far outside what these span.
+			int const steps = potentialElement.GetOrder() + 2;
+			bool const triangle = potentialElement.GetGeomType() == mfem::Geometry::TRIANGLE;
+			for ( int i = 0; i < ( steps + 1 )*( steps + 1 ); ++i )
+			{
+				int const across = i % ( steps + 1 ), up = i/( steps + 1 );
+				if ( triangle && across + up > steps )
+					continue;
+				mfem::IntegrationPoint ip;
+				ip.Set2( static_cast<double>( across )/steps, static_cast<double>( up )/steps );
+				transformation.SetIntPoint( &ip );
+				transformation.Transform( ip, x );
+				double const radius = x( 0 ), z = x( 1 );
+				if ( !( radius > 0.0 ) )
+					continue;
+				fluxElement.CalcShape( ip, shape );
+				potentialElement.CalcShape( ip, potentialShape );
+				// grad psi = -R u, u the state's flux, and the conductors' own.
+				double gradient[ 2 ] = { 0.0, 0.0 };
+				double psi = 0.0;
+				for ( int j = 0; j < potentialShape.Size(); ++j )
+					psi += potentialShape( j )*potential( j );
+				for ( int j = 0; j < dof; ++j )
+				{
+					gradient[ 0 ] -= radius*shape( j )*flux( j );
+					gradient[ 1 ] -= radius*shape( j )*flux( dof + j );
+				}
+				double strength = std::hypot( gradient[ 0 ], gradient[ 1 ] )/radius;
+				if ( conductorFieldSet != nullptr )
+				{
+					double own[ 2 ] = { 0.0, 0.0 };
+					conductorFieldSet->gradPsi( radius, z, own[ 0 ], own[ 1 ] );
+					psi += conductorFieldSet->psi( radius, z );
+					gradient[ 0 ] += own[ 0 ];
+					gradient[ 1 ] += own[ 1 ];
+					strength = std::hypot( gradient[ 0 ], gradient[ 1 ] )/radius;
+				}
+				if ( law != nullptr )
+				{
+					double const weight = law->evaluateInside( radius, z, std::clamp( psi, std::min( psiInner, psiBoundary ),
+						std::max( psiInner, psiBoundary ) ), strength ).weight;
+					strength *= weight;
+					gradient[ 0 ] *= weight;
+				}
+				double const psiN = ( psi - psiInner )/span;
+				// The support's bound in z, asked midway between the labels.
+				double const middle = 0.5*( normalisedSource->normalisation() + normalisedSource->boundaryNormalisation() );
+				if ( strength > 0.0 && std::isfinite( strength ) && normalisedSource->insidePlasma( radius, z, middle ) )
+					points.push_back( { psiN, radius, z, strength, gradient[ 0 ]/( radius*span ) } );
+			}
+		} );
+		return out;
 	}
 
 	double GradShafranovSolver::plasmaSourceAt( int element, mfem::IntegrationPoint const &point, double radius, double z,
@@ -5445,7 +5527,8 @@ namespace
 			else
 				message << "the pressure function's table does not hold B = " << first->at.law.field << " T at ( "
 				        << first->at.radius << ", " << first->at.z << " ), psi = " << first->at.psi << ", and in " << off
-				        << " element(s): what is read there is a continuation. Give the table a range that holds the answer.";
+				        << " element(s), or a species' potential energy there: what is read is a continuation. Give the table "
+				        << "a range that holds the answer.";
 			return message.str();
 		}
 		if ( !againstTheBoundary )

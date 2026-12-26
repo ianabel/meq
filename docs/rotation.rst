@@ -817,6 +817,89 @@ its Newton Jacobian, and solves either sign.
 distribution: enough to compare two codes on one equation, and not a
 self-consistent plasma.
 
+.. _rotation-held:
+
+A plasma given whole
+~~~~~~~~~~~~~~~~~~~~
+
+A kinetic code that has solved for the distributions, the potential and the
+rotation of a mirror needs MEQ for the magnetic field alone. In a session
+(``meq.Session.resolve(held=...)`` in Python, ``meq::SessionInput::held`` in
+C++) it hands all of them over, and MEQ finds none of them: **nothing is made
+neutral, no content is asked for, and the pressure is what the distributions
+make**, anisotropic where they are. There is no key for it in the
+configuration, which still names the species, the box and the coils.
+
+The equation then rests on one function, the parallel pressure as a function of
+the surface, the place and the field:
+
+.. math::
+
+   P(\psi_N, R, z, B) = \sum_s \int \mathrm{d}^3 w\; m_s w_\parallel^2 f_s,
+   \qquad
+   F = \mu_0 R^2 \left.\frac{\partial P}{\partial \psi}\right|_{R, z, B},
+   \qquad
+   (1 - \Delta) B = B - \mu_0 \frac{\partial P}{\partial B},
+
+so that force balance along a field line holds by construction, and
+:math:`\Delta` and :math:`F` cannot disagree.
+
+**What is given**, all of it at the nodes of the transport code's own
+discontinuous grid in :math:`\psi_N` (``meq.transport_nodes(faces, degree)``:
+``degree + 1`` Chebyshev nodes of the first kind in each cell), and each with
+its :math:`\psi_N`-derivative:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Entry of ``held``
+     - What it is
+   * - ``faces``, ``degree``
+     - the grid: the faces from 0, the inner label, to 1, the outer
+   * - ``potential``, ``heights``
+     - :math:`\phi(\psi_N, z)` in volts, at each node a block of values at
+       uniform :math:`z` between the two heights, which hold the box. Its slope
+       is at fixed :math:`z`. ``meq.potential_on_heights()`` makes both from a
+       potential on the field lines' own nodes
+   * - ``rotation``
+     - :math:`\omega`, rad/s
+   * - ``midplane_radius``
+     - :math:`R_0(\psi_N)`, m: where the potential energy
+       :math:`U_s = Z_s e\phi - m_s\omega^2(R^2 - R_0^2)/2` is measured from
+   * - ``field_nodes``, ``potential_nodes``, ``margin``
+     - the pressure table's nodes in :math:`B` and in the potential energy, and
+       how far either may move from the state the solve starts at. Optional
+
+Every species the configuration names, and no other, then states in ``species``
+its Maxwellians, each by its density where :math:`U_s = 0` and its temperature;
+or an :math:`f_s(E, \mu)`, as a polynomial on each cell of a mesh in
+:math:`(E, \mu)`, with **its derivative in** :math:`\psi_N` **at fixed**
+:math:`(E, \mu)`; or both. The derivative is the kinetic code's to give: the
+source is made of it, and MEQ does not difference one surface against the next.
+``help(meq.Session.resolve)`` has every array's shape and unit.
+
+**What comes back** is what the answer says of what was given. On each line
+(``Snapshot.held_lines``) and in the ``.nc`` (:ref:`output-held`): each species'
+content and the angular momentum, which are the answer's and not targets; the
+largest residual charge, since the potential was neutral on the geometry it was
+found on; :math:`\Delta`'s range and both limits' margins; and how far an
+:math:`f_s` was read below an edge it is open at.
+
+**Watch the charge at the plasma's edge.** A distribution whose exponent is
+large, a heavy ion's, multiplies the error the grid makes in :math:`\phi`: a
+volt in ten thousand is a per cent of a carbon density. The charge falls with
+the transport grid at the grid's own order, so it says when that grid is too
+coarse.
+
+**Refused**, each by name, with the session untouched: an answer at or past
+either limit; one that reads the pressure's table past its ends; a table, a
+content or an angular momentum stated beside ``held``; ``[source.anisotropy]``,
+``[source.extension]``, ``GGPrime`` and ``[discretisation] TauFollowsReaction``;
+``--device``; ``[output] VTK``; an adapt; the response; and the open field
+lines, ``Snapshot.lines()`` and ``[output] FluxSurfaces``, whose own equation
+does not carry :math:`1 - \Delta` yet. A content stated again ends the mode.
+
 Output
 ------
 

@@ -915,24 +915,20 @@ this one class: **when a library adds a batched entry point with a working
 default, every decorator in the chain has to be revisited, and nothing will tell
 you.** → **[M-98](MEASUREMENTS.md#m-98)**
 
-**THE ONE THAT ACTUALLY BLOCKS THREADING IS `Mesh::FindPoints`, AND IT CANNOT BE
-FIXED LOCALLY.** It loops over every element through that same shared
-transformation *and* builds a vertex-to-element table on the way, so it is not
-reentrant — an attempt to share one `ContourTracer` across threads aborts with
-*"the axis is not in the mesh"*. Every entry point can reach it. No call is
-**unconditional**: `traceFromAxis()` seeds the walk with
-`CriticalPoint::element`, so `theTracerClosesAndTheElementWalkDoesNotFallBack`
-makes none over its six surfaces and `SurfaceAverageConvergence` one over the
-whole binary. What is left is the data-dependent
-last resort inside `fitByAngle()` and `faceJump()`, so a shared tracer still
-needs those unreachable or serialised.
+**`Mesh::FindPoints` IS NOT REENTRANT.** It loops over every element through
+that same shared transformation, so two threads in it move each other's element
+and one is told its point is not in the mesh. **`meq::ContourTracer` does not
+call it**: its last resort and its seeds are `ContourTracer::elementAt()`, the
+same search and the same answer on scratch of the calling thread's, so one
+tracer serves many threads
+(`theLinesAreOneThreadsToTheBit`). Anything else that locates a point inside a
+parallel region needs the same, or `meq::PointLocator`.
 
-**AND "THE TRACER REPORTS ZERO FALLBACKS" CANNOT SEE A SEED CALL.**
+**"THE TRACER REPORTS ZERO FALLBACKS" CANNOT SEE A SEED'S SEARCH.**
 `Contour::fallbackLocations` never counts one — `sampleAt()` hands
 `sampleField()` a local counter and discards it on both overloads — so a
-per-surface full-mesh scan can sit under a test asserting that count is zero.
-The numbers above are from a breakpoint on `mfem::Mesh::FindPoints`, which is
-the only instrument that can see them.
+per-surface scan of the whole mesh can sit under a test asserting that count is
+zero. A breakpoint on `elementAt()` is what sees it.
 
 **BUILD EVERY CACHED TABLE BEFORE THE PARALLEL REGION.**
 `Mesh::ElementToElementTable()` builds and caches on first call, so building it

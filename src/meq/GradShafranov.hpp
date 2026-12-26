@@ -128,6 +128,7 @@ namespace meq
 	class PressureIntegrator;
 	class PressureLaw;
 	struct PressureReading;
+	struct StatePoint;
 
 	/// FB-7's exterior conductors; meq/Coils.hpp has it. Forward declared so
 	/// that this header does not pull in a file it needs only by reference.
@@ -5295,6 +5296,20 @@ namespace meq
 			PressureSource const *pressureSource() const;
 
 			/**
+			 * A STATE'S PLASMA, POINT BY POINT, a group an element: a lattice, its
+			 * corners included, of every element the plasma may be in, psi_N
+			 * between the labels given, which runs past them on an element a
+			 * label crosses. B is | q |, or the B that carries it by @a law, the
+			 * state's own, whatever this solver's source is. What a pressure's
+			 * table is made to hold (meq::pressureSamples()). Host.
+			 * @throws std::logic_error before a solve, and
+			 *         std::invalid_argument for a state of another size.
+			 */
+			std::vector<std::vector<StatePoint>> plasmaPoints( mfem::Vector const &state, double psiInner,
+			                                                    double psiBoundary,
+			                                                    PressureSource const *law = nullptr ) const;
+
+			/**
 			 * Delta AT A POINT OF THE ANSWER: ( R, z ) with @a psi the TOTAL
 			 * flux there (psi_c added beside setConductorField()), read as the
 			 * flux law reads it, at the labels the solve last set. What an
@@ -9780,6 +9795,11 @@ namespace meq
 
 			/// @a take on every element, from any thread, with its number, its
 			/// transformation and its q and psi dofs of @a state.
+			void onElements( mfem::Vector const &state,
+			                 std::function<void( int, mfem::ElementTransformation &, mfem::Vector const &,
+			                                     mfem::Vector const & )> const &take ) const;
+			/// onElements() where the forms are the pressure source's.
+			/// @throws std::logic_error where they are not built.
 			void onPressureElements( mfem::Vector const &state,
 			                         std::function<void( int, mfem::ElementTransformation &, mfem::Vector const &,
 			                                             mfem::Vector const & )> const &take ) const;

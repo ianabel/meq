@@ -271,9 +271,9 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
     density = band_from_file(files["species.electron.Density"])
     with pytest.raises(meq.ConfigError):
         s.resolve(species={"electron": {"maxwellians": [{"density": density}],
-                                        "numerical": {"cells": 1, "connectivity": [0, 1, 2],
-                                                      "degree": 0, "basis": "legendre",
-                                                      "geometry": density, "values": density}}})
+                                        "numerical": {"degree": 0, "open_below": [True],
+                                                      "cells": [0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                                                      "values": [1.0], "slopes": [0.0]}}})
     with pytest.raises(meq.ConfigError):
         s.resolve(angular_momentum=meq.content_moments(density))
     with pytest.raises(meq.ConfigError):

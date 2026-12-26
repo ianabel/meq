@@ -35,8 +35,11 @@
 #include "meq/BuildInfo.hpp"
 #include "meq/MirrorGeometry.hpp"
 #include "meq/ContentSource.hpp"
+#include "meq/DistributionMoments.hpp"
+#include "meq/HeldInput.hpp"
 #include "meq/Run.hpp"
 #include "meq/SessionInput.hpp"
+#include "meq/TransportCells.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -680,18 +683,64 @@ namespace
 		return py::cast<meq::BandProfile>( from[ key ] );
 	}
 
+	/// @a from as a dict that has every one of @a needed and nothing that is
+	/// neither there nor in @a allowed, or a refusal naming the entry.
+	py::dict partsOf( py::handle from, std::string const &whose, std::vector<std::string> const &needed,
+	                  std::vector<std::string> const &allowed )
+	{
+		py::dict const out = py::cast<py::dict>( from );
+		for ( std::string const &key : needed )
+			if ( !out.contains( key.c_str() ) )
+				throw ConfigFailure( "meq: " + whose + " states no \"" + key + "\"" );
+		for ( auto const &item : out )
+		{
+			std::string const key = py::cast<std::string>( item.first );
+			if ( std::find( needed.begin(), needed.end(), key ) == needed.end()
+			     && std::find( allowed.begin(), allowed.end(), key ) == allowed.end() )
+				throw ConfigFailure( "meq: " + whose + " has no part \"" + key + "\"" );
+		}
+		return out;
+	}
+
+	/// @a make()'s answer, an argument it cannot take refused as a
+	/// configuration's.
+	template <typename Make>
+	auto refusing( Make const &make )
+	{
+		try
+		{
+			return make();
+		}
+		catch ( std::invalid_argument const &error )
+		{
+			throw ConfigFailure( std::string( "meq: " ) + error.what() );
+		}
+	}
+
+	/// An array of any shape as its numbers, the last index fastest.
+	std::vector<double> flat( py::handle from )
+	{
+		auto const array = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure( from );
+		if ( !array )
+			throw py::error_already_set();
+		return std::vector<double>( array.data(), array.data() + array.size() );
+	}
+
 	/*
 	 * resolve()'s arguments as a meq::SessionInput: `profiles` as the
 	 * constructors take them, `species` as {name: {"maxwellians": [{"content",
-	 * "density", "temperature", "rotation"}, ...], "numerical": {"cells",
-	 * "connectivity", "degree", "basis", "geometry", "values"}}} with every
+	 * "density", "temperature", "rotation"}, ...], "numerical": {"degree",
+	 * "open_below", "cells", "values", "slopes", "temperature"}}} with every
 	 * profile a meq.BandTable on the band -- a content as its moments --
 	 * and `angular_momentum` the angular momentum's moments, a meq.BandTable:
-	 * the content of DM3 under route A, its parts the run cannot read yet
-	 * refused there by name.
+	 * the content of DM3 under route A; and `held` a held plasma's fields
+	 * (SessionInput::held), {"faces", "degree", "heights", "potential",
+	 * "rotation", "midplane_radius", "field_nodes", "potential_nodes",
+	 * "margin"}, the last three with defaults, every profile then on the
+	 * transport cells' nodes.
 	 */
 	meq::SessionInput sessionInput( py::dict const &profiles, py::object const &species,
-	                                py::object const &angularMomentum )
+	                                py::object const &angularMomentum, py::object const &heldFields )
 	{
 		meq::SessionInput input;
 		splitProfiles( profiles, input.profiles, input.bandProfiles );
@@ -714,17 +763,48 @@ namespace
 					}
 				if ( content.contains( "numerical" ) && !content[ "numerical" ].is_none() )
 				{
-					py::dict const f = py::cast<py::dict>( content[ "numerical" ] );
-					out.numerical.cellCount = py::cast<std::size_t>( f[ "cells" ] );
-					out.numerical.connectivity = py::cast<std::vector<std::size_t>>( f[ "connectivity" ] );
+					std::string const whose = "species \"" + name + "\"'s numerical part";
+					py::dict const f = partsOf( content[ "numerical" ], whose,
+						{ "degree", "open_below", "cells", "values", "slopes" }, { "temperature" } );
 					out.numerical.degree = py::cast<int>( f[ "degree" ] );
-					out.numerical.basis = py::cast<std::string>( f[ "basis" ] );
-					out.numerical.geometry = py::cast<meq::BandProfile>( f[ "geometry" ] );
-					out.numerical.values = py::cast<meq::BandProfile>( f[ "values" ] );
+					for ( py::handle one : f[ "open_below" ] )
+						out.numerical.openBelow.push_back( py::cast<bool>( one ) ? 1 : 0 );
+					out.numerical.cells = flat( f[ "cells" ] );
+					out.numerical.values = flat( f[ "values" ] );
+					out.numerical.slopes = flat( f[ "slopes" ] );
+					if ( f.contains( "temperature" ) && !f[ "temperature" ].is_none() )
+						out.numerical.temperature = flat( f[ "temperature" ] );
 				}
 			}
 		if ( !angularMomentum.is_none() )
 			input.angularMomentum = py::cast<meq::BandProfile>( angularMomentum );
+		if ( !heldFields.is_none() )
+		{
+			py::dict const h = partsOf( heldFields, "a held plasma",
+				{ "faces", "degree", "heights", "potential", "rotation", "midplane_radius" },
+				{ "field_nodes", "potential_nodes", "margin" } );
+			meq::HeldFields &held = input.held;
+			held.faces = flat( h[ "faces" ] );
+			held.degree = py::cast<int>( h[ "degree" ] );
+			std::vector<double> const heights = flat( h[ "heights" ] );
+			if ( heights.size() != 2 )
+				throw ConfigFailure( "meq: a held plasma's heights are the two its potential's block runs between, m" );
+			held.low = heights[ 0 ];
+			held.high = heights[ 1 ];
+			held.potential = py::cast<meq::BandProfile>( h[ "potential" ] );
+			held.rotation = py::cast<meq::BandProfile>( h[ "rotation" ] );
+			held.midplaneRadius = py::cast<meq::BandProfile>( h[ "midplane_radius" ] );
+			if ( h.contains( "field_nodes" ) )
+				held.fieldNodes = py::cast<std::size_t>( h[ "field_nodes" ] );
+			if ( h.contains( "potential_nodes" ) )
+				held.potentialNodes = py::cast<std::size_t>( h[ "potential_nodes" ] );
+			if ( h.contains( "margin" ) )
+				held.margin = py::cast<double>( h[ "margin" ] );
+			// Empty faces are the mode not stated, which a caller who wrote
+			// `held` did not mean.
+			if ( held.empty() )
+				throw ConfigFailure( "meq: a held plasma's faces are empty" );
+		}
 		return input;
 	}
 }
@@ -783,6 +863,37 @@ namespace
 		out[ "dn_hat_dx" ] = nHatX;
 		out[ "n_j" ] = nj;
 		out[ "dn_j_dx" ] = njX;
+		return std::move( out );
+	}
+
+	/// A held plasma's lines, as Snapshot.held_lines gives them.
+	py::object heldLinesOf( std::vector<meq::EquilibriumSnapshot::HeldLine> const &lines )
+	{
+		if ( lines.empty() )
+			return py::none();
+		using Line = meq::EquilibriumSnapshot::HeldLine;
+		auto const column = [ & ]( auto const &of )
+		{
+			std::vector<double> values;
+			for ( Line const &line : lines )
+				values.push_back( of( line ) );
+			return numbers( values, { static_cast<py::ssize_t>( lines.size() ) } );
+		};
+		py::dict out, content, continuation;
+		for ( auto const &entry : lines.front().content )
+			content[ py::str( entry.first ) ] = column( [ & ]( Line const &l ) { return l.content.at( entry.first ); } );
+		for ( auto const &entry : lines.front().continuation )
+			continuation[ py::str( entry.first ) ]
+				= column( [ & ]( Line const &l ) { return l.continuation.at( entry.first ); } );
+		for ( auto const &[ name, member ] : { std::pair{ "psi_n", &Line::psiN }, { "angular_momentum", &Line::angularMomentum },
+		                                       { "residual_charge", &Line::residualCharge },
+		                                       { "residual_charge_z", &Line::residualChargeZ },
+		                                       { "delta_low", &Line::deltaLow }, { "delta_high", &Line::deltaHigh },
+		                                       { "delta_high_z", &Line::deltaHighZ }, { "mirror_margin", &Line::mirrorMargin },
+		                                       { "mirror_margin_z", &Line::mirrorMarginZ } } )
+			out[ name ] = column( [ member ]( Line const &l ) { return l.*member; } );
+		out[ "content" ] = content;
+		out[ "continuation" ] = continuation;
 		return std::move( out );
 	}
 
@@ -935,6 +1046,46 @@ class Lines(dict):
 	      "whole plasma, exact; a meq.BandTable in the same layout, value[ i ] against "
 	      "knot i's value function and derivative[ i ] against its slope function. "
 	      "What resolve() takes as a content and as the angular momentum." );
+	m.def( "transport_nodes", []( std::vector<double> const &faces, int degree )
+	      {
+	          std::vector<double> const nodes = refusing( [ & ] { return meq::TransportCells( faces, degree ).nodes(); } );
+	          return numbers( nodes, { static_cast<py::ssize_t>( nodes.size() ) } );
+	      },
+	      py::arg( "faces" ), py::arg( "degree" ),
+	      "The nodes of a discontinuous transport grid of `degree` on the cells between "
+	      "`faces`, psi_n: degree + 1 Chebyshev nodes of the first kind in each, MaNTA's. "
+	      "Where a held plasma's profiles are given (Session.resolve())." );
+	m.def( "distribution_nodes", []( int degree )
+	      {
+	          std::vector<double> const nodes = refusing( [ & ] { return meq::distributionNodes( degree ); } );
+	          return numbers( nodes, { static_cast<py::ssize_t>( nodes.size() ) } );
+	      },
+	      py::arg( "degree" ),
+	      "The degree + 1 Gauss-Legendre nodes on [0, 1] that f_s's coefficients on a cell "
+	      "are values at, across mu and from the cell's lower edge in E to its upper." );
+	m.def( "potential_on_heights", []( py::array_t<double, py::array::c_style | py::array::forcecast> const &z,
+	                                   py::object const &zSlope, py::object const &value, py::object const &slope,
+	                                   double low, double high, std::size_t count )
+	      {
+	          if ( z.ndim() != 2 )
+	              throw ConfigFailure( "meq.potential_on_heights: z is shaped (lines, nodes)" );
+	          meq::LinePotentials lines;
+	          lines.nodes = static_cast<std::size_t>( z.shape( 1 ) );
+	          lines.z = flat( z );
+	          lines.zSlope = flat( zSlope );
+	          lines.value = flat( value );
+	          lines.slope = flat( slope );
+	          meq::PotentialOnHeights const out
+	              = refusing( [ & ] { return meq::potentialOnHeights( lines, low, high, count ); } );
+	          std::vector<py::ssize_t> const shape = { z.shape( 0 ), static_cast<py::ssize_t>( count ) };
+	          return py::make_tuple( numbers( out.value, shape ), numbers( out.slope, shape ) );
+	      },
+	      py::arg( "z" ), py::arg( "dz_dx" ), py::arg( "value" ), py::arg( "slope" ), py::arg( "low" ),
+	      py::arg( "high" ), py::arg( "count" ),
+	      "phi on field lines, `value` with its psi_n-slope at the lines' own nodes at fixed "
+	      "s, each shaped (lines, nodes) as `z` and its slope are, at `count` uniform "
+	      "heights from `low` to `high`: (value, slope), the slope at fixed z, what a held "
+	      "plasma's 'potential' is a meq.BandTable of." );
 	m.def( "build_info", []()
 	{
 		py::dict info;
@@ -1255,6 +1406,9 @@ class Lines(dict):
 		      "The sizes of state's q, psi and psihat blocks." )
 		.def( "lines", []( Snapshot const &s, bool output )
 		      {
+		          if ( !s.held->heldLines.empty() )
+		              throw ConfigFailure( "meq: this snapshot is a held plasma's, whose open field lines MEQ does not "
+		                                   "give yet: held_lines is what its answer says line by line" );
 		          if ( !s.held->mirror )
 		              throw ConfigFailure( "meq: this snapshot has no open field lines: its support is not a box" );
 		          if ( output && !s.held->outputMirror )
@@ -1467,6 +1621,20 @@ class Lines(dict):
 		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
 		      "included) and 'n_j' at the nodes, each with its x-derivative at "
 		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." )
+		.def_property_readonly( "held_lines", []( Snapshot const &s ) -> py::object
+		      {
+		          return heldLinesOf( s.held->heldLines );
+		      },
+		      "What a held plasma's answer says of it, line by line at the transport "
+		      "grid's nodes (None off one): 'psi_n'; 'content' by species, V' <n_s> per "
+		      "unit psi_n, and 'angular_momentum' (kg m^2/s per unit psi_n), as "
+		      "delivered_contents; 'residual_charge', the largest |Sum_s Z_s n_s| over "
+		      "half of Sum_s |Z_s| n_s, and 'residual_charge_z' where; 'delta_low' and "
+		      "'delta_high', Delta = mu0 (p_par - p_perp)/B^2's range, the firehose limit "
+		      "1, and 'delta_high_z'; 'mirror_margin', the least of 1 + (mu0/B) "
+		      "dp_perp/dB, the mirror limit 0, and 'mirror_margin_z'; and 'continuation' "
+		      "by species with an f_s, how far it was read below an open edge, over its "
+		      "cells' height." )
 		.def_property_readonly( "output_content_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return contentLinesOf( s.held->outputContentLines );
@@ -1486,7 +1654,7 @@ class Lines(dict):
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = path;
 		          options.restartFrom = restartFrom;
-		          options.opening = sessionInput( py::dict(), species, angularMomentum );
+		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
 		          if ( !mirrorLines.is_none() )
 		              options.mirrorDecisions.lines = py::cast<std::vector<double>>( mirrorLines );
 		          if ( !outputLines.is_none() )
@@ -1534,7 +1702,7 @@ class Lines(dict):
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
 		          options.configPath = name;
 		          options.restartFrom = restartFrom;
-		          options.opening = sessionInput( py::dict(), species, angularMomentum );
+		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
@@ -1559,18 +1727,19 @@ class Lines(dict):
 		      "`trace_solver_reproducible`, `restart_from`, `species` and "
 		      "`angular_momentum` as Session's." )
 		.def( "resolve", []( Session &self, py::dict const &profiles, py::object const &species,
-		                     py::object const &angularMomentum, py::object const &warm, int stallLimit )
+		                     py::object const &angularMomentum, py::object const &warm, int stallLimit,
+		                     py::object const &held )
 		      {
 		          std::shared_ptr<meq::EquilibriumSnapshot const> start;
 		          if ( !warm.is_none() )
 		              start = py::cast<Snapshot const &>( warm ).held;
-		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum, held );
 		          input.stallLimit = stallLimit;
 		          self.resolve( input, start );
 		      },
 		      py::kw_only(), py::arg( "profiles" ) = py::dict(), py::arg( "species" ) = py::none(),
 		      py::arg( "angular_momentum" ) = py::none(), py::arg( "warm" ) = py::none(),
-		      py::arg( "stall_limit" ) = 0,
+		      py::arg( "stall_limit" ) = 0, py::arg( "held" ) = py::none(),
 		      "Solve again with these tables, warm from `warm` (a Snapshot of this "
 		      "session) or the state the session holds. `profiles` maps slots to "
 		      "meq.Table or meq.BandTable, the rest standing as they were; "
@@ -1579,19 +1748,38 @@ class Lines(dict):
 		      "meq.BandTable, a content as its moments against MEQ's face-knot basis -- "
 		      "and `angular_momentum` the angular momentum's moments, stated with the "
 		      "contents (route A: omega, the midplane densities and phi are MEQ's); "
-		      "what MEQ's source cannot read yet is refused. `stall_limit`, beside a box: "
+		      "what MEQ's source cannot read yet is refused. `held` is the other way "
+		      "round, a held plasma: phi, omega and every species' distribution given "
+		      "and not found, on the nodes of a discontinuous transport grid "
+		      "(transport_nodes()), nothing made neutral and no content asked for. "
+		      "It is {'faces' (psi_n, 0 to 1), 'degree', 'heights' (low, high), "
+		      "'potential' (V, a block at uniform z between the heights a node; "
+		      "potential_on_heights()), 'rotation', 'midplane_radius' (R_0, which the "
+		      "potential energy is measured from)}, each profile a meq.BandTable on "
+		      "those nodes, with 'field_nodes', 'potential_nodes' and 'margin' the "
+		      "pressure table's; every species then states 'maxwellians', each by its "
+		      "density where phi = 0 at R_0 and its temperature, a 'numerical' f_s, "
+		      "or both. f_s is {'degree', 'open_below' (a cell), 'cells' (nodes, "
+		      "cells, 6), 'values' and 'slopes' (nodes, cells, degree + 1, degree + "
+		      "1), 'temperature' (nodes,)}: on each surface a polynomial on each "
+		      "( E, mu ) cell at distribution_nodes( degree ), mu's index before E's, "
+		      "the cell's six its mu at the low and the high side (J/T) and E on the "
+		      "lower edge at each and on the upper (J), 'slopes' df_s/dpsi_n at fixed "
+		      "( E, mu ), and both times exp( -E/T ) where 'temperature' is given. "
+		      "`stall_limit`, beside a box: "
 		      "give up after that many consecutive Newton steps damped below 1/64 "
 		      "(a crawl), 0 to run a crawl on. A resolve that fails "
 		      "leaves the session as it was." )
 		.def( "hold", []( Session &self, Snapshot const &snapshot, py::dict const &profiles,
-		                  py::object const &species, py::object const &angularMomentum )
+		                  py::object const &species, py::object const &angularMomentum, py::object const &held )
 		      {
-		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum );
+		          meq::SessionInput input = sessionInput( profiles, species, angularMomentum, held );
 		          input.hold = true;
 		          self.resolve( input, snapshot.held );
 		      },
 		      py::arg( "snapshot" ), py::kw_only(), py::arg( "profiles" ) = py::dict(),
 		      py::arg( "species" ) = py::none(), py::arg( "angular_momentum" ) = py::none(),
+		      py::arg( "held" ) = py::none(),
 		      "Hold `snapshot` (a Snapshot of this session) as the session's state, "
 		      "with no Newton step: its state, labels and gauge knots to the bit, and "
 		      "snapshot() that very Snapshot. The inputs are the ones it was solved at, "

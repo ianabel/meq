@@ -113,6 +113,10 @@ namespace meq
 		/// the discretisation does.
 		std::size_t lines = 0;
 
+		/// THE LINES' OWN LABELS in psi_N, two at least, increasing, in [ 0, 1 ]:
+		/// a transport code's nodes. Given in place of @a lines and @a bandEdge.
+		std::vector<double> labels;
+
 		/// s nodes per line, odd: Chebyshev-Gauss-Lobatto points on each
 		/// half, sharing s = 0 (meq::mirrorNodes()). Derived: 2 M - 1, M the
 		/// largest mode count of any line's fit, so that each half carries M
@@ -132,6 +136,12 @@ namespace meq
 		/// the midplane as a floor under it (MirrorGeometry.hpp). 0 reads the
 		/// bits at that floor alone.
 		double statusTolerance = mirrorStatusThresholdDefault;
+
+		/// The lines' curves and B at their nodes, and nothing read off them:
+		/// the lengths, R, Z and B, with V, V', R's extremes, B's ratios and
+		/// the status left zero and dR/dV empty. The field is sampled at the
+		/// nodes alone then, and a family costs its traces and their fits.
+		bool curvesOnly = false;
 	};
 
 	/// The derived defaults, exposed so that a caller can say what it ran at.

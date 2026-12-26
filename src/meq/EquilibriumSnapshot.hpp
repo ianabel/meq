@@ -37,6 +37,8 @@
 
 namespace meq
 {
+	class DistributionPressure;
+
 	struct EquilibriumSnapshot
 	{
 		/// The meq::Run it belongs to. Its state is numbered by that run's
@@ -226,6 +228,49 @@ namespace meq
 		/// code's at a content-driven one. Beside deliveredContents, so a
 		/// transport code can state a state's inputs in its own variables.
 		std::map<std::string, std::vector<double>> deliveredTemperatures;
+
+		/**
+		 * A HELD PLASMA's STATE (SessionInput::held, ANISOTROPY-PLAN.md AN-7):
+		 * the pressure its source read, the table built at the state the solve
+		 * started from, and its input's digest (meq::heldDigest()). A resolve
+		 * warm from this snapshot at the same input reads this same table, so
+		 * that it starts at its answer; one at another input builds its own.
+		 * Null and zero elsewhere.
+		 */
+		std::shared_ptr<DistributionPressure const> heldPressure;
+		std::uint64_t heldDigest = 0;
+
+		/// WHAT THE ANSWER SAYS OF A HELD PLASMA ON ONE FIELD LINE, traced
+		/// between the box's ends: nothing here was asked for, all of it is
+		/// read off the state.
+		struct HeldLine
+		{
+			/// The line's label, one of the transport cells' nodes.
+			double psiN = 0.0;
+			/// Each species' delivered content, V' < n_s > per unit psi_N, as
+			/// deliveredContents', and the angular momentum's,
+			/// deliveredAngularMomentum's.
+			std::map<std::string, double> content;
+			double angularMomentum = 0.0;
+			/// The line's largest | sum_s Z_s n_s |/( sum_s | Z_s | n_s/2 ), zero
+			/// where the plasma is neutral, and the z it is at, m.
+			double residualCharge = 0.0;
+			double residualChargeZ = 0.0;
+			/// Delta's least on the line, and its greatest with the z it is at:
+			/// the firehose limit's margin is 1 - deltaHigh.
+			double deltaLow = 0.0;
+			double deltaHigh = 0.0;
+			double deltaHighZ = 0.0;
+			/// The least of d|q|/dB = 1 - mu0 d2P/dB2, the mirror limit's margin,
+			/// and the z it is at.
+			double mirrorMargin = 1.0;
+			double mirrorMarginZ = 0.0;
+			/// How far below an open edge each species' f_s was read, in cells
+			/// (DistributionSurface::continuation()), for a species with cells:
+			/// by the surface at this line's own node.
+			std::map<std::string, double> continuation;
+		};
+		std::vector<HeldLine> heldLines;
 
 		/// The Newton steps the solve that produced it took: zero for a
 		/// resolve that started at its answer.

@@ -2,7 +2,7 @@
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a to AN-7c are done, AN-7d is next. The rest is second in the
+given; AN-7a to AN-7c are done, AN-7d is under way. The rest is second in the
 order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
@@ -936,16 +936,49 @@ Each ends at its own acceptance, and none is started on a red one.
     `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`; the Jacobian is a central
     difference, label columns and the edges' parts included, and its cross
     blocks are transposes; Newton is quadratic; threaded is serial to the bit.
-* **AN-7d — the inputs, and what the answer says of them.** `f_s`, `φ`, `ω`
-  and `R_0` through `meq::SessionInput` and the Python module, the refusals
-  lifted for exactly this mode. The `.nc` and the snapshot carry `n_s`,
-  `p_∥`, `p_⊥`, `Δ`, both limits' margins, each surface's delivered content
-  `V′⟨n_s⟩`, the largest residual charge on each line, and how far `f_s` was
-  continued past an open edge.
-  * **Accepted when**: route A's own GF1 answer, handed back as Maxwellian
-    `f_s` with its `ω`, `n̂_s` and `φ( ψ_N, z )`, is the answer again, to the
-    interpolation of what was handed; and each delivered content is the one
-    route A was asked for.
+* **AN-7d — the inputs, and what the answer says of them — UNDER WAY** →
+  **[M-794](MEASUREMENTS.md#m-794)**, **[M-795](MEASUREMENTS.md#m-795)**.
+  `SessionInput::held` (`meq::HeldFields`) with each species' Maxwellians and
+  `f_s` is the mode, `src/meq/HeldInput.{hpp,cpp}` makes the plasma of it, and
+  `meq.Session.resolve( species=, held= )` is the same from Python
+  (`docs/rotation.rst`, *A plasma given whole*; `docs/output.rst`, *A held
+  plasma's own variables*). A box mirror's alone.
+  * **What the answer says**, in the snapshot (`heldLines`, `held_lines`) and
+    the `.nc`: on the grid `n_s`, `p_∥`, `p_⊥`, `Δ` and the mirror margin; on a
+    field line traced at each transport node each species' content and the
+    angular momentum, the largest residual charge, `Δ`'s range, the least
+    mirror margin and how far `f_s` was read past an open edge.
+  * **A state is a function of its input and its start.** The table's range is
+    the start state's, so two starts differ by the table's own error; the same
+    input stated again from its own answer reads the same table and takes no
+    Newton step, and its bits are the state's.
+  * **`φ` is handed on uniform heights and not on a line's nodes**, since the
+    source reads `∂φ/∂ψ_N` at fixed `z`. `meq::potentialOnHeights()` carries it
+    there, slope and all.
+  * **What limits a round trip is where the lines are.** `φ` belongs to the
+    band's lines, whose `R` is about 1e-6 m from the solved field's own
+    contours on GF1 at `k = 2`, and carbon's exponent, about 100, reads that:
+    1.3e-3 of its content where deuterium's is 1.3e-4 and the electrons' 2.7e-5.
+    It falls with the mesh's degree and not with the transport grid.
+  * **Refused by name**: a table, a content or an angular momentum beside it; a
+    species missing or not named; profiles off the transport nodes; a potential
+    that does not hold the box; `TauFollowsReaction`, `GGPrime`,
+    `[source.extension]`, `[source.anisotropy]`, VTK and `FluxSurfaces`; an
+    adapt; the response; the band and its lines.
+  * **Accepted** (`HeldInputTests`, `HeldSession`, `PythonHeld`): route A's GF1
+    answer handed back is that answer, to what the grid and the lines carry; a
+    Maxwellian and its `f_s` on cells are one plasma; a bi-Maxwellian's `.nc`
+    is its closed form at the file's own `B`; a content stated after it is
+    route A's answer again; and a refusal leaves the run as it was.
+  * **OPEN, and red** (`HeldSessionGF1`; and `HeldSessionPressures`, by 1.2e-4
+    in a density against 1e-4 on the default table): `f_s` on cells for GF1's three
+    species converges and is not its Maxwellians' answer (M-794). The likely
+    cause, not yet checked, is the table's nodes in `U`: carbon's stretch of
+    `U` near the edge is about 120 temperatures, so nine nodes are 15
+    temperatures apart and a cubic between them cannot follow `exp( −U/T )`.
+    `f_s` states its `T` at each node, so what to try is a table of the moment
+    with `exp( −U/T )` taken out, or nodes counted by the stretch over `T`.
+    Until then a deep potential needs `f_s` as Maxwellians.
 * **AN-7e — the lines, under an anisotropy.** Transport reads geometry and
   nothing else, so without this the mode has no product. The band
   (`INVERSE-EQUILIBRIUM-PLAN.md` §2) solves the equation above in its own

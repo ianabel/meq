@@ -272,7 +272,8 @@ and the electrostatic potential. A run with ``[source.anisotropy]`` carries
 ``delta``, :math:`\Delta` at each node, and the attribute
 ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` have
 :math:`1 - \Delta` divided out of the solved flux
-(:ref:`rotation-anisotropy`). Nodes outside the plasma are ``NaN`` *and*
+(:ref:`rotation-anisotropy`); so has a held plasma's, whose further variables
+are below (:ref:`output-held`). Nodes outside the plasma are ``NaN`` *and*
 carry ``inside = 0``, so a reader that checks either one is safe.
 
 The global attributes carry the run's provenance — the configuration file name,
@@ -422,6 +423,47 @@ columns are left out.
 **The two-dimensional variables are indexed** ``(Z, R)``, **with** ``R``
 **varying fastest.** That is C row-major order, and it is the layout a transport
 code coupling to MEQ along :math:`(t, x)` already expects.
+
+.. _output-held:
+
+A held plasma's own variables
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A session whose plasma was given whole (:ref:`rotation-held`) writes the
+attribute ``anisotropy = "held"``, and beside ``n_<species>`` and ``e_phi_0``,
+which here are what was given, at the answer's own field:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 64
+
+   * - Variable or attribute
+     - What it is
+   * - ``delta``, ``mirror_margin``
+     - on the grid, :math:`\Delta = \mu_0(p_\parallel - p_\perp)/B^2`, whose
+       firehose limit is one, and :math:`\partial[(1 - \Delta)B]/\partial B`,
+       whose mirror limit is zero. Zero and one outside the plasma
+   * - ``p_par``, ``p_perp``
+     - on the grid, the total pressures along and across the field, Pa
+   * - ``held_line_psi_N(held_line)``
+     - the traced lines the rest are on, the transport grid's nodes
+   * - ``held_content_<species>``, ``held_angular_momentum``
+     - what the answer delivers per unit :math:`\psi_N`:
+       :math:`V'\langle n_s\rangle` and
+       :math:`\omega V'\langle\sum_s m_s n_s R^2\rangle`
+   * - ``held_residual_charge``, ``held_residual_charge_z``
+     - the line's largest
+       :math:`|\sum_s Z_s n_s| / (\tfrac12\sum_s |Z_s| n_s)`, and where
+   * - ``held_delta_low``, ``held_delta_high``, ``held_delta_high_z``,
+       ``held_mirror_margin``, ``held_mirror_margin_z``
+     - each line's extremes of the two on the grid, and where
+   * - ``held_continuation_<species>``
+     - for a species with an :math:`f_s`, how far below an open edge it was
+       read, in its own cells' heights
+   * - ``least_firehose_margin``, ``least_mirror_margin``, each with
+       ``_psi_N`` and ``_z``
+     - attributes: the least of :math:`1 - \Delta` and of ``mirror_margin`` over
+       the lines, and where
 
 .. _output-restart-variables:
 

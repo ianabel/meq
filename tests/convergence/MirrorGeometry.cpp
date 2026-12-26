@@ -33,6 +33,8 @@
 
 #include <boost/numeric/odeint.hpp>
 
+#include <omp.h>
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -1446,6 +1448,163 @@ BOOST_AUTO_TEST_CASE( theDefaultsAreDerived )
 }
 
 /*
+ * ONE TRACER SERVES EVERY THREAD. The family's lines are traced at once, each
+ * from a seed nothing is known of, and are one thread's lines to the bit; and
+ * the search that finds a seed's element is mfem::Mesh::FindPoints' own, which
+ * is not reentrant, in every answer it gives, a point off the mesh included.
+ */
+BOOST_AUTO_TEST_CASE( theLinesAreOneThreadsToTheBit )
+{
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = vacuumThroat;
+	options.lines = 17;
+	int const threads = omp_get_max_threads();
+	omp_set_num_threads( 1 );
+	meq::MirrorGeometry const one = familyOn( *f->tracer, f->field(), exactOrder, options );
+	omp_set_num_threads( 8 );
+	meq::MirrorGeometry const many = familyOn( *f->tracer, f->field(), exactOrder, options );
+	BOOST_TEST_REQUIRE( many.size() == one.size() );
+	BOOST_TEST( many.s == one.s, boost::test_tools::per_element() );
+	for ( std::size_t l = 0; l < one.size(); ++l )
+	{
+		BOOST_TEST( many.lines[ l ].radius == one.lines[ l ].radius, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].z == one.lines[ l ].z, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].field == one.lines[ l ].field, boost::test_tools::per_element() );
+		BOOST_TEST( many.lines[ l ].vPrime == one.lines[ l ].vPrime );
+	}
+
+	// Points over the mesh's own box and a tenth beyond it.
+	mfem::Vector low, high;
+	f->mesh->GetBoundingBox( low, high );
+	int const side = 40;
+	mfem::DenseMatrix points( 2, side*side );
+	for ( int i = 0; i < side; ++i )
+		for ( int j = 0; j < side; ++j )
+		{
+			points( 0, i*side + j ) = low( 0 ) + ( high( 0 ) - low( 0 ) )*( -0.1 + 1.2*i/( side - 1.0 ) );
+			points( 1, i*side + j ) = low( 1 ) + ( high( 1 ) - low( 1 ) )*( -0.1 + 1.2*j/( side - 1.0 ) );
+		}
+	mfem::Array<int> expected;
+	mfem::Array<mfem::IntegrationPoint> where;
+	int const inside = f->mesh->FindPoints( points, expected, where, false );
+	std::vector<int> found( expected.Size() );
+	std::vector<mfem::IntegrationPoint> at( expected.Size() );
+	#pragma omp parallel for schedule( dynamic, 1 )
+	for ( int i = 0; i < expected.Size(); ++i )
+		found[ i ] = f->tracer->elementAt( points( 0, i ), points( 1, i ), at[ i ] );
+	omp_set_num_threads( threads );
+	BOOST_TEST( inside > side*side/2 );
+	BOOST_TEST( inside < side*side );
+	for ( int i = 0; i < expected.Size(); ++i )
+	{
+		BOOST_TEST( found[ i ] == expected[ i ] );
+		if ( expected[ i ] >= 0 )
+		{
+			BOOST_TEST( at[ i ].x == where[ i ].x );
+			BOOST_TEST( at[ i ].y == where[ i ].y );
+		}
+	}
+}
+
+/*
+ * THE LINES' CURVES ALONE are the family's own, to the bit, with B read at the
+ * nodes and nowhere else and nothing integrated along a line.
+ */
+BOOST_AUTO_TEST_CASE( theCurvesAloneAreTheFamilysOwn )
+{
+	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
+	std::size_t asked = 0;
+	meq::MirrorField const own = f->field();
+	meq::MirrorField const counted = [ & ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                        std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		asked += radius.size();
+		own( radius, z, bR, bZ );
+	};
+	meq::MirrorGeometryOptions options;
+	options.axialEdge = vacuumThroat;
+	options.lines = 9;
+	meq::MirrorGeometry const whole = familyOn( *f->tracer, counted, exactOrder, options );
+	std::size_t const nodes = whole.s.size();
+	BOOST_TEST( asked > 9*nodes );
+	asked = 0;
+	options.curvesOnly = true;
+	meq::MirrorGeometry const curves = familyOn( *f->tracer, counted, exactOrder, options );
+	BOOST_TEST( asked == 9*nodes );
+	BOOST_TEST_REQUIRE( curves.size() == whole.size() );
+	BOOST_TEST( curves.s == whole.s, boost::test_tools::per_element() );
+	for ( std::size_t l = 0; l < whole.size(); ++l )
+	{
+		meq::MirrorFieldLine const &a = curves.lines[ l ], &b = whole.lines[ l ];
+		BOOST_TEST( a.radius == b.radius, boost::test_tools::per_element() );
+		BOOST_TEST( a.z == b.z, boost::test_tools::per_element() );
+		BOOST_TEST( a.field == b.field, boost::test_tools::per_element() );
+		BOOST_TEST( a.psi == b.psi );
+		BOOST_TEST( a.normalisedFlux == b.normalisedFlux );
+		BOOST_TEST( a.rMidplane == b.rMidplane );
+		BOOST_TEST( a.length == b.length );
+		BOOST_TEST( a.lengthLower == b.lengthLower );
+		BOOST_TEST( a.lengthUpper == b.lengthUpper );
+		BOOST_TEST( a.modes == b.modes );
+		BOOST_TEST( a.vPrime == 0.0 );
+		BOOST_TEST( a.volume == 0.0 );
+		BOOST_TEST( a.dRdV.empty() );
+	}
+}
+
+/*
+ * A POINT BESIDE A HANGING NODE IS FOUND, on quadrilaterals with one cell
+ * refined three times, where the element with the nearest centre and the one
+ * that holds the point may share no vertex.
+ */
+BOOST_AUTO_TEST_CASE( aPointBesideAHangingNodeIsFound )
+{
+	mfem::Mesh mesh = mfem::Mesh::MakeCartesian2D( 4, 4, mfem::Element::QUADRILATERAL, true, 1.0, 1.0 );
+	for ( int level = 0; level < 3; ++level )
+	{
+		mfem::Array<int> refined;
+		mfem::Vector centre( 2 );
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementCenter( e, centre );
+			if ( centre( 0 ) > 0.25 && centre( 0 ) < 0.5 && centre( 1 ) > 0.25 && centre( 1 ) < 0.5 )
+				refined.Append( e );
+		}
+		mesh.GeneralRefinement( refined, 1 );
+	}
+	BOOST_TEST_REQUIRE( mesh.Nonconforming() );
+	mfem::L2_FECollection const collection( 1, 2 );
+	mfem::FiniteElementSpace scalar( &mesh, &collection ), pair( &mesh, &collection, 2 );
+	mfem::GridFunction potential( &scalar ), flux( &pair );
+	potential = 0.0;
+	flux = 0.0;
+	meq::ContourTracer const tracer( potential, flux );
+	int const side = 101;
+	int lost = 0;
+	double furthest = 0.0;
+	for ( int i = 0; i < side; ++i )
+		for ( int j = 0; j < side; ++j )
+		{
+			double const x = i/( side - 1.0 ), y = j/( side - 1.0 );
+			mfem::IntegrationPoint ip;
+			int const element = tracer.elementAt( x, y, ip );
+			if ( element < 0 )
+			{
+				++lost;
+				continue;
+			}
+			mfem::Vector at( 2 );
+			mesh.GetElementTransformation( element )->Transform( ip, at );
+			furthest = std::max( furthest, std::hypot( at( 0 ) - x, at( 1 ) - y ) );
+		}
+	BOOST_TEST( lost == 0 );
+	BOOST_TEST( furthest < 1.0e-12 );
+	mfem::IntegrationPoint ip;
+	BOOST_TEST( tracer.elementAt( 1.5, 0.5, ip ) == -1 );
+}
+
+/*
  * EVERY OPTION OFF ITS DEFAULT, each doing what it says: four lines on
  * [ 0.2, 0.8 ], nine nodes, twelve modes on every line, three Gauss points a
  * panel -- V' within the extraction's accuracy of the default's -- and the
@@ -1471,6 +1630,21 @@ BOOST_AUTO_TEST_CASE( everyOptionOffItsDefault )
 	BOOST_TEST( plain.s.size() == 9u );
 	for ( meq::MirrorFieldLine const &line : plain.lines )
 		BOOST_TEST( line.radius.size() == 9u );
+
+	// The lines at labels of the caller's own: the ones asked for, each the
+	// line the even family has where they share a label.
+	meq::MirrorGeometryOptions labelled = options;
+	labelled.lines = 0;
+	labelled.bandEdge = 0.0;
+	labelled.labels = { 0.05, plain.lines[ 1 ].normalisedFlux, 0.93 };
+	meq::MirrorGeometry const own = familyOn( *f->tracer, f->field(), exactOrder, labelled );
+	BOOST_TEST_REQUIRE( own.size() == 3u );
+	for ( std::size_t l = 0; l < own.size(); ++l )
+		BOOST_TEST( own.lines[ l ].normalisedFlux == labelled.labels[ l ] );
+	BOOST_TEST( own.lines[ 1 ].radius == plain.lines[ 1 ].radius, boost::test_tools::per_element() );
+	BOOST_TEST( own.lines[ 1 ].vPrime == plain.lines[ 1 ].vPrime );
+	BOOST_TEST( own.lines[ 0 ].rMidplane < own.lines[ 1 ].rMidplane );
+	BOOST_TEST( own.lines[ 1 ].rMidplane < own.lines[ 2 ].rMidplane );
 
 	// Twelve modes: every line carries them, and fits the points worse than
 	// the ladder's count does.
@@ -1594,6 +1768,16 @@ BOOST_AUTO_TEST_CASE( whatCannotBeBuiltIsRefused )
 	refused( bad );
 	bad = good;
 	bad.modes = 1000000;
+	refused( bad );
+	bad = good;
+	bad.labels = { 0.2, 0.8 };   // and good's own count of lines
+	refused( bad );
+	bad.lines = 0;
+	bad.labels = { 0.2, 1.2 };
+	refused( bad );
+	bad.labels = { 0.8, 0.2 };
+	refused( bad );
+	bad.labels = { 0.5 };
 	refused( bad );
 
 	// A THROAT THE LINES NEVER REACH: past the field's own edge, |z| = 2.1.

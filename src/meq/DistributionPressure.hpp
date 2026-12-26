@@ -149,8 +149,9 @@ namespace meq
 			 * by a factor of up to 1 + @a margin either way at the same U:
 			 * @a fieldNodes nodes in geometric progression a transport cell,
 			 * and each stretch of U wider either way by @a margin of p_par/n
-			 * where the transport cell's U is least. Between two samples the
-			 * ranges hold what is within the margin of either.
+			 * where the transport cell's U is least and by @a margin of the
+			 * stretch, so that a potential many temperatures deep is held
+			 * between its samples as well as at them.
 			 * @throws std::invalid_argument for a transport cell without a
 			 *         sample, or whose f_s is empty where U is least, a sample
 			 *         whose B is not positive, fewer than two nodes or a margin
@@ -185,6 +186,15 @@ namespace meq
 
 			/// U_s and its first two psi_N-derivatives at fixed ( R, z ).
 			CellwiseValue potentialEnergy( std::size_t index, double psiN, double radius, double z ) const;
+
+			/// phi, V, and omega, rad/s.
+			double potential( double psiN, double z ) const;
+			double rotation( double psiN ) const;
+
+			/// How far below an open edge a species' f_s is read at ( R, z, B )
+			/// on the surface at transport node @a node
+			/// (DistributionSurface::continuation()); zero without surfaces.
+			double continuation( std::size_t index, std::size_t node, double radius, double z, double field ) const;
 
 			/// How far the handed slopes and the handed values are from being
 			/// one function's, by the parallel pressures at the table's nodes:

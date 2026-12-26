@@ -218,11 +218,23 @@ state bit-equal — no Newton step, the same inputs, labels, gauge crossings and
 counts — keeps it and serves the same lines to the bit, and any other resolve
 starts without one. `resolve()` takes a `meq::SessionInput`: tables, band
 tables the run extends by its own map (MC-3), and MaNTA's content -- per
-species analytic Maxwellians and a numerical `f_s` on the band, each ion's
+species an analytic Maxwellian on the band, each ion's
 content and the angular momentum as their moments against MEQ's face-knot
 basis (route A, `MANTA-EQUILIBRIUM-PLAN.md` §8.5) -- what the source cannot
-read yet refused by name (DM3).
+read refused by name (DM3).
 `meq.Session` is the same from Python (`PythonSession`).
+
+**A HELD PLASMA is the other content** (`SessionInput::held`,
+`ANISOTROPY-PLAN.md` AN-7d, `HeldSession`, `PythonHeld`): `f_s` or Maxwellians,
+`φ( ψ_N, z )` and `ω` given on MaNTA's nodes and none of them found. Its
+source is a `meq::PressureSource` in the rotating one's place, which still
+names the species; `takeHeld()`, `buildHeldSource()`, `readHeldLines()` and
+`writeHeldLines()` in `Run.cpp` are the whole of it. **The state's mode is its
+last whole statement**: a content stated ends it, and a table alone is refused
+while it stands. A held state has no band, so no `mirror`, no response and no
+`FluxSurfaces`; `heldLines` is what its answer says instead. The pressure's
+table is made at the state the solve starts from and kept in the snapshot, so
+a warm resolve at the same input reads the same one.
 
 **MaNTA's tier-1 response is `Run::applyResponse()`**
 (`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots and route A's

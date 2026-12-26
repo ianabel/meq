@@ -240,15 +240,16 @@ namespace meq
 			for ( std::size_t s = 0; s < speciesCount; ++s )
 				for ( std::size_t node = first; node <= last; ++node )
 				{
-					double const potentialHere = potential[ i*speciesCount + s ], wider = pad[ c*speciesCount + s ];
+					double const potentialHere = potential[ i*speciesCount + s ];
 					double &least = range.potentialLow[ s*fieldNodes + node ], &most = range.potentialHigh[ s*fieldNodes + node ];
-					least = std::min( least, potentialHere - wider );
-					most = std::max( most, potentialHere + wider );
+					least = std::min( least, potentialHere );
+					most = std::max( most, potentialHere );
 				}
 		}
 
-		// A node no sample reaches takes the stretch of the nearest that one
-		// does.
+		// The margins: of p_par/n, and of the stretch itself, which is what U
+		// moves by from one sample to the next where the potential is steep. A
+		// node no sample reaches takes the stretch of the nearest that one does.
 		for ( std::size_t c = 0; c < cellCount; ++c )
 			for ( std::size_t s = 0; s < speciesCount; ++s )
 			{
@@ -258,7 +259,12 @@ namespace meq
 				std::vector<std::size_t> reached;
 				for ( std::size_t i = 0; i < fieldNodes; ++i )
 					if ( most[ i ] >= least[ i ] )
+					{
+						double const wider = pad[ c*speciesCount + s ] + margin*( most[ i ] - least[ i ] );
+						least[ i ] -= wider;
+						most[ i ] += wider;
 						reached.push_back( i );
+					}
 				for ( std::size_t i = 0; i < fieldNodes; ++i )
 				{
 					std::size_t nearest = reached.front();
@@ -599,6 +605,24 @@ namespace meq
 	CellwiseValue DistributionPressure::potentialEnergy( std::size_t index, double psiN, double radius, double z ) const
 	{
 		return energy( plasma.species.at( index ), point( psiN, radius, z ) );
+	}
+
+	double DistributionPressure::potential( double psiN, double z ) const
+	{
+		return point( psiN, 0.0, z ).potential.value;
+	}
+
+	double DistributionPressure::rotation( double psiN ) const
+	{
+		return plasma.cells.evaluate( plasma.rotation, psiN ).value;
+	}
+
+	double DistributionPressure::continuation( std::size_t index, std::size_t node, double radius, double z, double field ) const
+	{
+		HeldSpecies const &one = plasma.species.at( index );
+		if ( one.surfaces.empty() )
+			return 0.0;
+		return one.surfaces.at( node ).continuation( field, potentialEnergy( index, plasma.cells.nodes().at( node ), radius, z ).value );
 	}
 
 	SpeciesPressure DistributionPressure::species( std::size_t index, double psiN, double radius, double z, double field ) const

@@ -137,7 +137,7 @@ def test_a_band_is_refused_where_it_cannot_be_meant(where_mesh, capfd):
     dip = meq.BandTable([0.0, 0.5, 1.0], [1.0e18, 2.0e17, 1.0e18], [0.0, -5.0e18, 0.0])
     refused_by_name(capfd, "psi_N", lambda: meq.Equilibrium.from_dict(
         cfg, base_dir=str(FIXTURES), mesh_ready=True, profiles={"species.electron.Density": dip}))
-    # f_s has a slot and no source reads it yet; no potential has a slot.
+    # Neither f_s nor a potential is a table: a held plasma's are resolve()'s.
     for unread in ("species.electron.Distribution", "Potential"):
         with pytest.raises(meq.ConfigError):
             meq.Equilibrium.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, profiles={unread: good})

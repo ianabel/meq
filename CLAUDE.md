@@ -498,7 +498,8 @@ The checklist; the measurement and the story of each is in the file named.
 * **`Mesh::GetElementTransformation( int )` and
   `GetBdrFaceTransformations( int )` return shared scratch**; threaded, that is a
   silent wrong answer. Use the caller-allocated overloads into a `thread_local`.
-* **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`.**
+* **`Mesh::FindPoints` is not reentrant and is `O(elements × points)`**;
+  `ContourTracer::elementAt()` is its search for one point, reentrant.
 * **`TransformBack()` clamps an outside point onto the element** (its default
   solver is `NewtonElementProject`), so an overshoot read off the reference
   coordinates is zero. Use an unprojected `InverseElementTransformation`, or,
@@ -659,11 +660,12 @@ src/meq/     the library: Run (one run of meq, which every front end
              the converged answer, never the iterations differentiated).
              DistributionMoments, TransportCells, DistributionPressure
              (MFEM-free: the pressure of a distribution function handed
-             over at MaNTA's nodes, a PressureFunction), and
-             PressureSource, PressureIntegrator (the equation on one
-             pressure function P( psi_N, R, z, B ), its flux law and
-             source in one block integrator; reached by the library
-             alone, ANISOTROPY-PLAN.md AN-7).
+             over at MaNTA's nodes, a PressureFunction), HeldInput
+             (MFEM-free: that pressure from SessionInput::held, a plasma
+             given whole), and PressureSource, PressureIntegrator (the
+             equation on one pressure function P( psi_N, R, z, B ), its
+             flux law and source in one block integrator; reached
+             through a session alone, ANISOTROPY-PLAN.md AN-7).
 apps/        meq.cpp (the command line: argv, --help, --version,
              --mesh-command and the exit code, over meq::Run),
              meq-convert.cpp (the GLVis and ParaView files from a

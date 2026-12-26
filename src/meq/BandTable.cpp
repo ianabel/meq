@@ -81,21 +81,14 @@ namespace meq
 {
 	bool bandSlotIsPositive( std::string const &slot )
 	{
-		if ( endsWith( slot, ".Density" ) || endsWith( slot, ".Distribution" ) || endsWith( slot, ".Temperature" ) )
+		if ( endsWith( slot, ".Density" ) || endsWith( slot, ".Temperature" ) )
 			return true;
 		if ( slot == "Omega" )
 			return false;
 		throw std::invalid_argument(
 			"meq: no band table fills the slot \"" + slot + "\": a band table fills "
-			"\"species.<Name>.Density\", \"species.<Name>.Distribution\", "
-			"\"species.<Name>.Temperature\" or \"Omega\"; a mirror has no GGPrime, and MEQ "
-			"computes the potential itself" );
-	}
-
-	bool bandSlotIsRead( std::string const &slot )
-	{
-		static_cast<void>( bandSlotIsPositive( slot ) );
-		return !endsWith( slot, ".Distribution" );
+			"\"species.<Name>.Density\", \"species.<Name>.Temperature\" or \"Omega\"; a mirror has "
+			"no GGPrime, and a potential or an f_s is a held plasma's (SessionInput::held)" );
 	}
 
 	double hermiteMinimum( double x0, double f0, double d0, double x1, double f1, double d1 )

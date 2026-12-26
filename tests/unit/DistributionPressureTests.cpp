@@ -203,12 +203,14 @@ BOOST_AUTO_TEST_CASE( aMaxwellianOnCellsIsTheMaxwellian )
 		PressureValue const a = cells.exact( x, R, z, B ), b = closed.at( x, R, z, B );
 		double const T = temperature.value( x );
 		double sum = 0.0;
+		BOOST_TEST( std::abs( closed.rotation( x ) - rotation.value( x ) ) < 1.0e-6 );
 		for ( std::size_t s = 0; s < 2; ++s )
 		{
 			double const mass = s == 0 ? ionMass : electronMass, charge = s == 0 ? 1.0 : -1.0;
 			double const U = charge*amplitude.value( x )*shapeInZ( z )
 			                 - 0.5*mass*std::pow( rotation.value( x ), 2 )*( R*R - std::pow( midplane.value( x ), 2 ) );
 			BOOST_TEST( std::abs( closed.potentialEnergy( s, x, R, z ).value - U ) < 1.0e-6 );
+			BOOST_TEST( std::abs( closed.potential( x, z ) - amplitude.value( x )*shapeInZ( z ) ) < 1.0e-6 );
 			sum += density.value( x )*T*std::exp( -U/T );
 		}
 		BOOST_TEST_CONTEXT( "psi_N " << x )
@@ -341,6 +343,40 @@ BOOST_AUTO_TEST_CASE( theRangesHoldTheirSamplesAndLittleElse )
 	BOOST_CHECK_THROW( p.ranges( samples, 17, margin ), std::invalid_argument );
 	samples.back().field = 0.0;
 	BOOST_CHECK_THROW( p.ranges( samples, 17, margin ), std::invalid_argument );
+}
+
+BOOST_AUTO_TEST_CASE( aSteepPotentialIsHeldBetweenItsSamples )
+{
+	// phi climbs ten temperatures and more along a line, so between two
+	// samples, and between two lines of them, U moves by far more than the
+	// margin's fraction of T: what holds it there is the margin's fraction of
+	// the stretch itself. Ions alone, which the potential keeps in the well.
+	HeldPlasma steep = plasma( { .cells = 3 } );
+	steep.species.pop_back();
+	for ( std::vector<double> *list : { &steep.potential.profile.value, &steep.potential.profile.slope } )
+		for ( double &v : *list )
+			v *= 6.0;
+	DistributionPressure p( steep );
+	auto const at = []( double psiN, double z )
+	{
+		double const field = 1.0 + 5.0*std::pow( std::sin( 0.5*std::numbers::pi*z/1.4 ), 2 );
+		return PressureSample{ psiN, std::sqrt( ( psiN + 0.1 )/field ), z, field };
+	};
+	int const lines = 9, heights = 24;
+	std::vector<PressureSample> samples;
+	for ( int line = 0; line < lines; ++line )
+		for ( int i = 0; i <= heights; ++i )
+			samples.push_back( at( ( line + 0.5 )/lines, -1.4 + 2.8*i/heights ) );
+	p.tabulate( p.ranges( samples, 17, 0.2 ), 9 );
+	int outside = 0, asked = 0;
+	for ( int line = 0; line < 4*lines; ++line )
+		for ( int i = 0; i <= 8*heights; ++i )
+		{
+			PressureSample const s = at( ( line + 0.5 )/( 4*lines ), -1.4 + 2.8*i/( 8*heights ) );
+			outside += !p.at( s.psiN, s.radius, s.z, s.field ).inside;
+			++asked;
+		}
+	BOOST_TEST( outside == 0, outside << " of " << asked << " points between the samples are off the table" );
 }
 
 BOOST_AUTO_TEST_CASE( theForceAlongTheFieldBalances )
@@ -487,6 +523,30 @@ BOOST_AUTO_TEST_CASE( beyondItsRangeTheTableGoesOnAndSaysSo )
 	double const step = 1.0e-5;
 	BOOST_TEST( std::abs( ( p.at( x + step, R, 1.49, 2.0 ).value - p.at( x - step, R, 1.49, 2.0 ).value )/( 2.0*step ) - steep.byPsi ) < 1.0e-7 );
 	BOOST_TEST( !p.fieldStrength( x, R, z, 7.0, 0.1 ).inside );
+}
+
+BOOST_AUTO_TEST_CASE( theContinuationIsTheSurfacesOwn )
+{
+	// The ions' lower edges stand for v_par = 0 and lie on E = mu/2 - 2; at B
+	// and U the turning surface is E = mu B + U, lowest against the edge at
+	// mu = 0, so f is read a gap of -2 - U below it.
+	HeldPlasma held = plasma( { .cells = 2 } );
+	double const top = 24.0;
+	std::size_t const node = 5;
+	DistributionCell const cell{ 0.0, 0.6*top, -2.0, 0.3*top - 2.0, top, top, true };
+	held.species[ 0 ].surfaces[ node ] = DistributionSurface( ionMass, 0, { cell }, { 1.0 }, { 0.0 } );
+	DistributionPressure const p( held );
+	double const x = held.cells.nodes()[ node ], z = 0.1, B = 1.1;
+	// A radius where the ions' energy is under the edge, and one where not.
+	for ( double const R : { 0.4, 6.0 } )
+	{
+		double const U = p.potentialEnergy( 0, x, R, z ).value;
+		BOOST_TEST( std::abs( p.continuation( 0, node, R, z, B ) - std::max( 0.0, -2.0 - U )/( top + 2.0 ) ) < 1.0e-14 );
+	}
+	BOOST_TEST( p.continuation( 0, node, 6.0, z, B ) > 0.1 );
+	BOOST_TEST( p.continuation( 1, node, 6.0, z, B ) == 0.0 );
+	DistributionPressure const closed( plasma( { .cells = 2, .asCells = false } ) );
+	BOOST_TEST( closed.continuation( 0, node, 6.0, z, B ) == 0.0 );
 }
 
 BOOST_AUTO_TEST_CASE( slopesThatDoNotBelongToTheValuesAreReported )

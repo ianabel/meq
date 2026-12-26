@@ -1584,9 +1584,11 @@ namespace meq
 				rhs( static_cast<Eigen::Index>( i ), 1 ) = z[ i ];
 			}
 
-			Eigen::JacobiSVD<Eigen::MatrixXd> const svd(
-				design, Eigen::ComputeThinU | Eigen::ComputeThinV );
-			Eigen::MatrixXd const solution = svd.solve( rhs );
+			// The least-squares fit of least norm, by a complete orthogonal
+			// decomposition: a singular value decomposition's answer at a
+			// fraction of its cost, which on a line's own samples was nearly all
+			// of an extraction's.
+			Eigen::MatrixXd const solution = design.completeOrthogonalDecomposition().solve( rhs );
 
 			OpenSurfaceFit fit;
 			fit.length = total;

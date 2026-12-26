@@ -292,7 +292,8 @@ namespace meq
 		: potentialField( potentialIn ),
 		  fluxField( fluxIn ),
 		  meshRef( *fluxIn.FESpace()->GetMesh() ),
-		  neighbours( ( *fluxIn.FESpace()->GetMesh() ).ElementToElementTable() )
+		  neighbours( ( *fluxIn.FESpace()->GetMesh() ).ElementToElementTable() ),
+		  vertexElements( fluxIn.FESpace()->GetMesh()->GetVertexToElementTable() )
 	{
 		if ( fluxIn.FESpace()->GetVDim() != 2 )
 			throw std::invalid_argument( "ContourTracer: the flux must have vdim 2" );
@@ -756,20 +757,60 @@ namespace meq
 
 		++fallbacks;
 
-		mfem::DenseMatrix matrix( 2, 1 );
-		matrix( 0, 0 ) = radius;
-		matrix( 1, 0 ) = z;
-
-		mfem::Array<int> found;
-		mfem::Array<mfem::IntegrationPoint> ips;
-		meshRef.FindPoints( matrix, found, ips, false );
-
-		if ( found.Size() < 1 || found[ 0 ] < 0 )
+		int const found = elementAt( radius, z, ip );
+		if ( found < 0 )
 			return false;
-
-		element = found[ 0 ];
-		ip = ips[ 0 ];
+		element = found;
 		return true;
+	}
+
+	int ContourTracer::elementAt( double radius, double z, mfem::IntegrationPoint &ip ) const
+	{
+		// mfem::Mesh::FindPoints for one point: the element whose centre is
+		// nearest, then the ones that share a vertex with it, in its order. That
+		// one inverts through the mesh's own shared transformation, so two
+		// threads in it move each other's element.
+		thread_local mfem::IsoparametricTransformation scratch;
+		thread_local mfem::InverseElementTransformation inverse;
+		mfem::Vector point( 2 ), centre( 2 );
+		point( 0 ) = radius;
+		point( 1 ) = z;
+		int nearest = -1;
+		mfem::real_t least = std::numeric_limits<mfem::real_t>::max();
+		for ( int e = 0; e < meshRef.GetNE(); ++e )
+		{
+			meshRef.GetElementTransformation( e, &scratch );
+			scratch.Transform( mfem::Geometries.GetCenter( meshRef.GetElementBaseGeometry( e ) ), centre );
+			mfem::real_t const distance = centre.DistanceTo( point.GetData() );
+			if ( distance < least )
+			{
+				least = distance;
+				nearest = e;
+			}
+		}
+		auto const holds = [ & ]( int e )
+		{
+			meshRef.GetElementTransformation( e, &scratch );
+			inverse.SetTransformation( scratch );
+			return inverse.Transform( point, ip ) == mfem::InverseElementTransformation::Inside;
+		};
+		if ( nearest < 0 || holds( nearest ) )
+			return nearest;
+		mfem::Array<int> vertices;
+		meshRef.GetElementVertices( nearest, vertices );
+		for ( int const vertex : vertices )
+			for ( int j = 0; j < vertexElements->RowSize( vertex ); ++j )
+			{
+				int const candidate = vertexElements->GetRow( vertex )[ j ];
+				if ( candidate != nearest && holds( candidate ) )
+					return candidate;
+			}
+		// Across a hanging node the two may share no vertex.
+		if ( meshRef.Nonconforming() )
+			for ( int e = 0; e < meshRef.GetNE(); ++e )
+				if ( holds( e ) )
+					return e;
+		return -1;
 	}
 
 	int ContourTracer::nearestBandFace( double radius, double z, double &footR,
@@ -1371,23 +1412,13 @@ namespace meq
 	Contour ContourTracer::trace( double level, double startR,
 	                              double startZ ) const
 	{
-		// The ONE legitimate Mesh::FindPoints call: locating the seed, where
+		// The one legitimate search of the whole mesh: locating the seed, where
 		// there is by definition no previous element to walk from. It is
 		// deliberately not counted in Contour::fallbackLocations, which is a
 		// measurement of whether the WALK is working and would otherwise read
 		// one on every trace and mean nothing.
-		int seed = -1;
-		{
-			mfem::DenseMatrix matrix( 2, 1 );
-			matrix( 0, 0 ) = startR;
-			matrix( 1, 0 ) = startZ;
-
-			mfem::Array<int> found;
-			mfem::Array<mfem::IntegrationPoint> ips;
-			meshRef.FindPoints( matrix, found, ips, false );
-			if ( found.Size() > 0 )
-				seed = found[ 0 ];
-		}
+		mfem::IntegrationPoint ip;
+		int const seed = elementAt( startR, startZ, ip );
 
 		if ( seed < 0 )
 		{
@@ -1404,19 +1435,9 @@ namespace meq
 	                                  double startZ ) const
 	{
 		// The seed is located ONCE and both halves start from it, so this costs
-		// the same single Mesh::FindPoints trace() costs and not two.
-		int seed = -1;
-		{
-			mfem::DenseMatrix matrix( 2, 1 );
-			matrix( 0, 0 ) = startR;
-			matrix( 1, 0 ) = startZ;
-
-			mfem::Array<int> found;
-			mfem::Array<mfem::IntegrationPoint> ips;
-			meshRef.FindPoints( matrix, found, ips, false );
-			if ( found.Size() > 0 )
-				seed = found[ 0 ];
-		}
+		// the same single search trace() costs and not two.
+		mfem::IntegrationPoint ip;
+		int const seed = elementAt( startR, startZ, ip );
 		if ( seed < 0 )
 		{
 			std::ostringstream message;
@@ -1834,7 +1855,7 @@ namespace meq
 
 		/*
 		 * THE AXIS ARRIVES KNOWING ITS OWN ELEMENT, AND TAKING IT IS WHAT CLOSES
-		 * THE LAST UNCONDITIONAL Mesh::FindPoints ON THE TRACING PATH.
+		 * THE LAST UNCONDITIONAL elementAt() ON THE TRACING PATH.
 		 *
 		 * Everything else in this file walks from the element the previous
 		 * evaluation used, so a whole trace costs no O( elements ) scan. This
@@ -1850,7 +1871,7 @@ namespace meq
 		 * inside it, and an element is accepted only after inverting its OWN map
 		 * and finding the point Inside. So an axis located against a different
 		 * mesh, or a default-constructed one carrying -1, costs a failed walk and
-		 * falls through to the same FindPoints that would have been called
+		 * falls through to the same search that would have been made
 		 * anyway -- the degradation is in the cost and never in the answer. A hint
 		 * that is merely NEAR is the ordinary case rather than a corner one:
 		 * CriticalPoint::overshoot records that a root beside a face sits a little
@@ -1860,7 +1881,7 @@ namespace meq
 		 * scans the whole mesh can sit under a test asserting that count is zero
 		 * and never move it. sampleAt() hands sampleField() a local counter and
 		 * throws it away, so the public seam reports no fallback however it located
-		 * the point. Measured instead with a breakpoint on mfem::Mesh::FindPoints:
+		 * the point. Measured instead with a breakpoint on the search:
 		 * FluxSurfaceConvergence::theTracerClosesAndTheElementWalkDoesNotFallBack
 		 * takes 6 calls for its 6 surfaces with hint = -1 here and 0 with the axis
 		 * element, and SurfaceAverageConvergence goes from 196 to 1 -- the one left
@@ -1925,7 +1946,7 @@ namespace meq
 			}
 
 			// The bracket search has already located the seed, so the walk
-			// starts with a hint and the trace makes no FindPoints call at all.
+			// starts with a hint and the trace makes no search at all.
 			double const found = 0.5*( lo + hi );
 			return traceFrom( level, axis.radius + found*cosine, axis.z + found*sine,
 			                  hint );

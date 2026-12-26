@@ -60,6 +60,7 @@ set(MEQ_UNIT_TESTS
 	DeviceRowsTests
 	DistributionMomentsTests
 	DistributionPressureTests
+	HeldInputTests
 	DualTests
 	PlasmaComponentTests
 	PointLocatorTests
@@ -388,6 +389,10 @@ set(MEQ_CONVERGENCE_TESTS
 	# meq::EquilibriumSnapshot -- the session a transport code re-solves in
 	# memory, transactional and deterministic given its warm start.
 	RunSession
+	# ANISOTROPY-PLAN.md AN-7d: a plasma held through the session, its
+	# distributions, potential and rotation given: route A's own answer
+	# handed back is the answer, and what the mode reads off its own.
+	HeldSession
 	# A reused GradShafranovSolver -- replaceSource(), resetSolveHistory(), the
 	# trace analysis kept -- is a fresh one to the bit: what lets the session
 	# keep its spare solver's forms (M-SESSION-5).
@@ -491,8 +496,8 @@ endfunction()
 
 # The convergence tests split below; the loop builds them and registers none.
 set(MEQ_SPLIT_CONVERGENCE_TESTS
-	ContentResponse FreeBoundaryCoupling MirrorBoxCutRule MirrorTableResponse PlasmaConnectivity
-	PressureCutRule)
+	ContentResponse FreeBoundaryCoupling HeldSession MirrorBoxCutRule MirrorTableResponse
+	PlasmaConnectivity PressureCutRule)
 
 foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	set(_test_source "${CMAKE_CURRENT_SOURCE_DIR}/convergence/${_test}.cpp")
@@ -581,6 +586,13 @@ set(MEQ_SPLIT_PlasmaConnectivityFill
 	theLimiterCaseAlreadyHasMoreThanOneLobe
 	theConnectivityChangeIsNotAJumpAtTheSizeThatMatters
 	theFirstFillSeedsAtTheNormalisationsExtremumNotATallerOne)
+# HeldSession: GF1's answer handed back at two degrees, and the
+# bi-Maxwellians, a part each; the mode's contract and its refusals together.
+set(MEQ_SPLIT_HeldSessionGF1 routeAsAnswerHandedBackIsTheAnswerOnGF1)
+set(MEQ_SPLIT_HeldSessionPressures aBiMaxwellianIsItsClosedFormInTheFileAndOnTheLines)
+if(TARGET HeldSession AND TARGET meq)
+	meq_add_split_test(HeldSession GROUPS HeldSessionGF1 HeldSessionPressures)
+endif()
 if(TARGET PressureCutRule)
 	meq_add_split_test(PressureCutRule GROUPS PressureCutRuleRaised PressureCutRuleLowered)
 endif()
@@ -604,7 +616,7 @@ endif()
 # The session's mirror cases (RunSession's suite `mirror`, SessionSmoothness's
 # mirror arm) run tests/data/mirror-rotating.toml on meq-run's mesh, made once,
 # so they are compiled in where the wrapper is built.
-foreach(_session IN ITEMS RunSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse ContentResponse)
+foreach(_session IN ITEMS RunSession HeldSession SessionSmoothness MirrorFamilyTangent MirrorTableResponse ContentResponse)
 	if(TARGET ${_session} AND TARGET meq)
 		target_compile_definitions(${_session} PRIVATE
 			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
@@ -1748,7 +1760,12 @@ if(TARGET _meq)
 	add_test(NAME PythonSession
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
 			"${CMAKE_SOURCE_DIR}/tests/python/test_session.py")
-	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandTable PythonSession PROPERTIES
+	# PythonHeld: a held plasma through meq.Session (AN-7d), HeldSession's
+	# module half.
+	add_test(NAME PythonHeld
+		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -p no:cacheprovider
+			"${CMAKE_SOURCE_DIR}/tests/python/test_held.py")
+	set_tests_properties(PythonDriverParity PythonProfiles PythonResolve PythonResults PythonBandTable PythonSession PythonHeld PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python;PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 	# PythonMantaAdapter: meq.manta, MaNTA's EquilibriumModel over a
 	# content-driven session (MC-8, MEQ's half). Its registration case runs
@@ -1893,6 +1910,7 @@ set(MEQ_LONG_TESTS
 	DriverAcceptance DriverAcceptanceFold DriverAcceptanceMachines DriverAcceptanceMirror
 	DriverAcceptanceQDriven
 	FreeBoundaryCoupling FreeBoundaryCouplingBorders FreeBoundaryCouplingConductors
+	HeldSession HeldSessionGF1
 	InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry MirrorGeometryDriver
 	MirrorGeometryWells

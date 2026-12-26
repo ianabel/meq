@@ -2,6 +2,7 @@
 #define MEQ_FLUXSURFACES_HPP
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include "mfem.hpp"
@@ -172,26 +173,26 @@
  * on a discontinuous field a point cannot be closer to "the" level set than the
  * field's own ambiguity at a face.
  *
- * NO Mesh::FindPoints IN THE INNER LOOP, AND THE LAST-RESORT CALLS ARE COUNTED.
+ * NO SEARCH OF THE WHOLE MESH IN THE INNER LOOP, AND THE LAST-RESORT ONES ARE COUNTED.
  *
- * CLAUDE.md records mfem::Mesh::FindPoints as O( elements x points ): a
+ * elementAt() is O( elements ), a
  * brute-force scan over element centres. A tracer calls for a point location
  * once per corrector iteration, so using it there makes a trace quadratic in
  * the mesh. The walk instead is ElementTransformation::TransformBack into the
  * element the previous evaluation used, then its face neighbours from
- * Mesh::ElementToElementTable(), then a second ring, and only then FindPoints.
+ * Mesh::ElementToElementTable(), then a second ring, and only then elementAt().
  *
  * Contour::fallbackLocations COUNTS the last-resort calls, and a caller who
  * sees it climbing is being told the walk is failing -- which is a performance
- * statement, not a correctness one, since FindPoints returns the same element.
+ * statement, not a correctness one, since elementAt() returns the same element.
  * On the benchmarks it is zero.
  *
  * IT DOES NOT COUNT THE FIRST LOCATION OF ALL, AND THAT IS WORTH KNOWING
- * BEFORE READING A ZERO AS "NO FindPoints ANYWHERE". A trace has to start
+ * BEFORE READING A ZERO AS "NO SEARCH ANYWHERE". A trace has to start
  * somewhere, and the seed has no previous element to walk from.
  * traceFromAxis() takes CriticalPoint::element for it, so a trace from a
  * located axis -- which is the ordinary entry point and the only one the
- * library itself calls -- makes NO Mesh::FindPoints call at all. trace() and
+ * library itself calls -- searches the whole mesh not once. trace() and
  * traceOpen() are handed a bare ( R, z ) by a caller who may know nothing about
  * the mesh, so they still locate their seed with one apiece; that is one per
  * trace and is deliberately kept out of Contour::fallbackLocations, which
@@ -677,7 +678,7 @@ namespace meq
 		/// step is far below the mesh size.
 		int stalledCorrections = 0;
 
-		/// Times the element walk gave up and fell back on Mesh::FindPoints.
+		/// Times the element walk gave up and fell back on elementAt().
 		/// Should be zero or near it; a climbing count says the walk is failing
 		/// and the trace is going quadratic in the mesh.
 		int fallbackLocations = 0;
@@ -829,13 +830,13 @@ namespace meq
 			/// and it is a seed rather than a parametrisation.
 			///
 			/// @a axis.element IS READ AS WELL AS ITS POSITION, and it is what
-			/// makes this the one entry point that reaches no Mesh::FindPoints:
+			/// makes this the one entry point that reaches no elementAt():
 			/// the element the finder rooted seeds the walk that locates the
 			/// axis, and every location after it walks from the one before. A
 			/// CriticalPoint from another mesh, or a default-constructed one
 			/// carrying -1, is not an error -- locate() only ever accepts an
 			/// element after inverting its own map, so a bad hint costs a failed
-			/// walk and the same FindPoints this would otherwise have made.
+			/// walk and the same search this would otherwise have made.
 			///
 			/// @throws std::runtime_error if the level is not bracketed on any
 			///         ray before the mesh runs out.
@@ -877,6 +878,14 @@ namespace meq
 			 */
 			Contour traceOpen( double level, double startR, double startZ ) const;
 
+			/// The element holding ( radius, z ) and the point's reference
+			/// coordinates there, from nothing known of where it is; -1 off the
+			/// mesh. mfem::Mesh::FindPoints' search for one point, on scratch of
+			/// the calling thread's, so that one tracer serves many threads; on a
+			/// conforming mesh its answer too. O( elements ), so a point near a
+			/// known element is walked to instead.
+			int elementAt( double radius, double z, mfem::IntegrationPoint &ip ) const;
+
 			/// psi_h and q at a physical point, located by the same walk the
 			/// tracer uses. Returns false if the point is not in the mesh.
 			///
@@ -885,7 +894,7 @@ namespace meq
 			/// segment midpoint -- needs the same field the tracer rooted,
 			/// evaluated the same way. @a hint is IN AND OUT: pass -1 the first
 			/// time and the element it leaves behind on every call after, or
-			/// every call falls back on Mesh::FindPoints and the measurement
+			/// every call falls back on elementAt() and the measurement
 			/// goes quadratic in the mesh.
 			bool sampleAt( double radius, double z, double &psi, double &qR,
 			               double &qZ, int &hint ) const;
@@ -916,7 +925,7 @@ namespace meq
 			 * A member rather than a free function because every ray Newton
 			 * reads psi and q through the same seam the tracer does, and threads
 			 * the same element hint through it -- a free function would have to
-			 * locate each sample from scratch, which is the Mesh::FindPoints
+			 * locate each sample from scratch, which is the whole-mesh search's
 			 * trap this file exists partly to avoid.
 			 *
 			 * @throws std::invalid_argument if the contour is not closed or
@@ -988,7 +997,7 @@ namespace meq
 			void setMeasureFaceJumps( bool measureIn );
 
 			/// How many rings of face neighbours the walk widens over before
-			/// falling back on Mesh::FindPoints. Default 12.
+			/// falling back on elementAt(). Default 12.
 			///
 			/// IT WAS 4, AND 4 IS ENOUGH FOR trace() AND NOT FOR ANYTHING ELSE.
 			/// A trace steps a fraction of an element at a time, so the next
@@ -999,24 +1008,22 @@ namespace meq
 			/// nodes sit one to two cells apart, and four rings of FACE
 			/// neighbours reach about four triangles in a straight line and
 			/// fewer diagonally. Measured in tests/performance, depth 4 took the
-			/// FindPoints fallback on 183 of 576 rays and depth 12 on none.
+			/// fallback on 183 of 576 rays and depth 12 on none.
 			///
-			/// AND THE FALLBACK IS 73% OF THE COST OF SAMPLING. CLAUDE.md
-			/// records Mesh::FindPoints as O( elements x points ) -- it is a
-			/// brute-force scan over element centres -- so a miss is enormously
+			/// AND THE FALLBACK IS 73% OF THE COST OF SAMPLING. It is a
+			/// brute-force scan over element centres, so a miss is enormously
 			/// more expensive than the walk it replaces. Raising the depth is
 			/// worth about 2x on fitByAngle and surfaceAverages and about 1.57x
 			/// on a whole extraction, and the answers are BIT-IDENTICAL at every
 			/// depth, which is what makes the change free rather than a
 			/// trade: the walk decides how a point is FOUND and not where it is.
 			///
-			/// It is also what makes threading possible at all. FindPoints is
-			/// not reentrant -- it loops over every element through the mesh's
-			/// own shared ElementTransformation -- so a shared tracer aborts the
-			/// moment any thread takes the fallback. See CLAUDE.md's Traps.
+			/// The fallback is elementAt(), FindPoints' search on the calling
+			/// thread's own scratch: FindPoints itself is not reentrant, and one
+			/// tracer serves many threads. See CLAUDE.md's Traps.
 			///
 			/// A deeper walk costs more only when it is going to fail anyway,
-			/// and it is bounded by the rings it visits where FindPoints is
+			/// and it is bounded by the rings it visits where elementAt() is
 			/// bounded by the whole mesh, so the deeper default is also the
 			/// safer one as the mesh grows.
 			void setWalkDepth( int depthIn );
@@ -1163,7 +1170,7 @@ namespace meq
 		private:
 			/// trace(), given the element the start point is in. traceFromAxis()
 			/// already knows it from its own bracket search, so this is what
-			/// keeps a trace free of Mesh::FindPoints entirely.
+			/// keeps a trace free of elementAt() entirely.
 			/// @param sense +1 marches along ( -q_z, q_r ) and -1 against it,
 			/// which is the same level set traced the other way. traceOpen()
 			/// is the only caller that passes -1.
@@ -1221,12 +1228,12 @@ namespace meq
 			                  int &fallbacks ) const;
 
 			/// The element walk: TransformBack into @a hint, then its face
-			/// neighbours, then a second ring, then Mesh::FindPoints. Increments
+			/// neighbours, then a second ring, then elementAt(). Increments
 			/// @a fallbacks when it reaches the last resort.
 			///
 			/// @a allowFallback EXISTS FOR THE BAND AND FOR NOTHING ELSE. With an
 			/// extension configured most failed walks are band points, and paying an
-			/// O( elements ) FindPoints scan for each of them would make an outer
+			/// O( elements ) scan for each of them would make an outer
 			/// contour quadratic in the mesh -- which is the cost this walk was
 			/// written to avoid. sampleField() therefore tries the walk without the
 			/// last resort, then the band, and only then the last resort, so a point
@@ -1321,6 +1328,9 @@ namespace meq
 			mfem::GridFunction const &fluxField;
 			mfem::Mesh &meshRef;
 			mfem::Table const &neighbours;
+			/// The elements at each vertex, elementAt()'s; a copy's is its
+			/// original's.
+			std::shared_ptr<mfem::Table const> vertexElements;
 
 			double step = 0.0;
 			double targetTurn = 0.15;
@@ -1446,8 +1456,8 @@ namespace meq
 		/// evaluates q to build rho' and, before 2026-09-03, discarded it, so
 		/// meq::surfaceAverages() re-read the field at every node through
 		/// sampleAt() to get the same numbers back. That is one avoidable
-		/// evaluation per node in the one place CLAUDE.md records
-		/// Mesh::FindPoints as O( elements x points ). Keeping it costs two
+		/// evaluation per node, and an O( elements )
+		/// search wherever the walk fails. Keeping it costs two
 		/// doubles a node.
 		std::vector<double> fluxR;
 		std::vector<double> fluxZ;
@@ -1458,8 +1468,7 @@ namespace meq
 		/// USEFUL TOGETHER. With the potential and the flux both here, a
 		/// consumer integrating over these nodes -- meq::surfaceAverages() is
 		/// the one this exists for -- needs no field evaluation of its own at
-		/// all. Re-sampling would cost one location per node in the one place
-		/// CLAUDE.md records Mesh::FindPoints as O( elements x points ), and it
+		/// all. Re-sampling would cost one location per node, and it
 		/// would risk landing on the other side of a face from the fit, which
 		/// on a discontinuous field is a different number.
 		///
@@ -1546,7 +1555,7 @@ namespace meq
 		/// this fit.
 		int stalledRays = 0;
 
-		/// Times the element walk fell back on Mesh::FindPoints during the fit.
+		/// Times the element walk fell back on elementAt() during the fit.
 		/// The same measurement Contour::fallbackLocations is, for the same
 		/// reason: it is a performance statement and nothing else would say it.
 		int fallbackLocations = 0;

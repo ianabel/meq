@@ -629,9 +629,9 @@ differ by 36× through their final steps rather than through their lengths.
 `(a)` against the exact contour converges at `k+1` on `Potential::Raw`. The
 face-crossing jump converges at `k+2`. And the element walk —
 `TransformBack`, then a breadth-first widening over face neighbours — reads
-**zero** `FindPoints` fallbacks on every trace, which matters because
-`CLAUDE.md` records `FindPoints` as `O(elements × points)` and a corrector calls
-for a location once per iteration.
+**zero** fallbacks on every trace, which matters because the fallback,
+`elementAt()`, scans the whole mesh and a corrector calls for a location once
+per iteration.
 
 ### The continuous pair: the moment interpolant, its kept map, its derivative and its readers
 
@@ -1167,20 +1167,16 @@ element walk hit instead of missing.
 **The element walk's depth, `setWalkDepth()`, defaults to 12.** At a depth of
 four rings of *face* neighbours — about four triangles in a straight line and
 fewer diagonally, while consecutive ray nodes are one to two cells apart —
-`sampleAt` is 26% walk, 0.9% evaluation and 73% `Mesh::FindPoints`, the
-last-resort fallback, taken on 184 of 576 points. Twelve is worth **2.0× on
+`sampleAt` is 26% walk, 0.9% evaluation and 73% the last-resort search of the
+whole mesh, taken on 184 of 576 points. Twelve is worth **2.0× on
 `fitByAngle`, 2.1× on `surfaceAverages`, 1.8× on `gaugeFreeFit`**, and about
 **1.57× on the whole chain**, with the answers **bit-identical at every depth**:
 the walk decides how a point is *found*, not where it is, so the harness asserts
 `0.000e+00` across the sweep.
 
-**And it is not only a speed question**: a `FindPoints` call is what keeps a
-tracer from being shared between threads (*What is next*).
+### Threading: one tracer, many threads
 
-### Threading: available, and blocked by one non-reentrant function
-
-Given a mesh, a solve and a tracer per thread, the parallelism is there and is
-exact:
+The parallelism over surfaces and over rays is there and is exact:
 
 **Every count reproduces serial at `0.000e+00`** — contour points, ray radii,
 quadrature weights and `V′` — which is available exactly because independent
@@ -1190,10 +1186,10 @@ properly: **the tracer's steps are sequential and the rays are not.** The tracer
 *establishing* a surface, assuming no star-shapedness; the rays are the
 parallel route for *populating* it once `min|u × t|` is healthy.
 
-**What is not available is sharing one tracer**, for the `FindPoints` reason
-in `CLAUDE_MFEM.md`, *Traps in MFEM's API*: the seeds do not reach it, and
-the data-dependent walk failures in `fitByAngle()` and `faceJump()` still do
-(*What is next*).
+**One tracer is shared.** Its last resort, `elementAt()`, is
+`Mesh::FindPoints`' own search on the calling thread's scratch, which that one
+is not (`CLAUDE_MFEM.md`, *Traps in MFEM's API*). `extractMirrorGeometry()`
+traces its lines so, to the bits of one thread.
 
 **OpenMP OVER INDEPENDENT WORK, NEVER THREADED BLAS.** 70% of the chain is
 `ContourTracer::sampleAt`, which calls no BLAS at all, and the chain has no
@@ -1487,20 +1483,18 @@ grid rather than on MEQ's.
 * **`setWalkDepth()` defaults to 12, for a reason that is not the timing.** Four
   rings suits `trace()`, which steps a fraction of an element, and not the
   *rays* of a parametrisation, which are placed by angle and land one to two
-  cells apart: depth 4 takes the `FindPoints` fallback on 183 of 576 rays and
+  cells apart: depth 4 searches the whole mesh on 183 of 576 rays and
   depth 12 on none. **`traceFromAxis()` takes `CriticalPoint::element` as its
-  seed hint**, so the library's extraction path seeds without
-  `Mesh::FindPoints` end to end: `SurfaceAverage.cpp` and `FluxExtraction.cpp`
-  reach the tracer only through `traceFromAxis()`, and the two remaining seeds,
-  in `trace()` and `traceOpen()`, are called from tests alone and can carry no
-  hint — their signatures take a bare point.
+  seed hint**, so `SurfaceAverage.cpp` and `FluxExtraction.cpp`, which reach the
+  tracer only through it, seed without a search; `trace()` and `traceOpen()`
+  take a bare point and search once each.
 
   **NO GUARD IS WRITTEN AND THAT IS DELIBERATE.** `locate()` already checks the
   hint twice — `tryElement()` refuses an index outside `[ 0, GetNE() )`, and an
   element is accepted only after inverting **its own** map and finding the point
   `Inside` — so an axis located against a different mesh, or a
   default-constructed one carrying `-1`, costs a failed walk and falls through to
-  the `FindPoints` that would have run anyway. The degradation is in the cost and
+  the search that would have run anyway. The degradation is in the cost and
   never in the answer, and a hint that is merely *near* is the ordinary case:
   `CriticalPoint::overshoot` records that a root beside a face sits slightly
   outside the element that rooted it, and the first ring absorbs it.
@@ -1510,15 +1504,15 @@ grid rather than on MEQ's.
   both the six- and seven-argument overloads — so the public seam reports no
   fallback however it located the point, and
   `theTracerClosesAndTheElementWalkDoesNotFallBack` cannot see a seed's
-  full-mesh scan. Measuring one needs a breakpoint on `mfem::Mesh::FindPoints`.
-  **An instrument that cannot see the thing it is named for is worse than no
-  instrument.**
+  full-mesh scan. Measuring one needs a breakpoint on
+  `ContourTracer::elementAt()`. **An instrument that cannot see the thing it is
+  named for is worse than no instrument.**
 
-  **OPEN: `ContourTracer` IS NOT SHAREABLE.** `fitByAngle()` and `faceJump()` still
-  reach the counted last resort on real fixtures — 1 in `SurfaceAverageConvergence`,
-  17 in `FluxGridConvergence`, 10 in `OpenSurfaces` — and those are data-dependent
-  walk failures, not seeds. A shared tracer needs them provably unreachable or the
-  fallback made reentrant.
+  **ONE TRACER SERVES MANY THREADS.** `fitByAngle()` and `faceJump()` reach the
+  counted last resort on real fixtures — 1 in `SurfaceAverageConvergence`, 17 in
+  `FluxGridConvergence`, 10 in `OpenSurfaces` — and it is `elementAt()`, reentrant.
+  `extractMirrorGeometry()` shares one over its lines; a `( Ψ, θ )` family's
+  surfaces are still traced one after another.
 * **`fitByAngle()` does NOT throw where the corrector would accept.** It keeps
   its best iterate, accepts it, and counts it in `stalledRays`; the only throw
   left on that path is a ray on which *every* evaluation left the field, which

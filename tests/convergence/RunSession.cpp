@@ -770,11 +770,11 @@ BOOST_AUTO_TEST_CASE( theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, 
 	std::shared_ptr<meq::EquilibriumSnapshot const> const held = content->snapshot();
 	meq::SessionInput numerical = input;
 	meq::NumericalDistribution &f = numerical.species[ "electron" ].numerical;
-	f.cellCount = 1;
-	f.connectivity = { 0, 1, 2 };
-	f.degree = 0;
-	f.basis = "legendre";
-	f.values = mirrorBand( "species.electron.Density" );
+	// One cell on one surface: an f_s, which only a held plasma reads.
+	f.openBelow = { 1 };
+	f.cells = { 0.0, 1.0, 0.0, 1.0, 1.0, 1.0 };
+	f.values = { 1.0 };
+	f.slopes = { 0.0 };
 	BOOST_TEST( content->resolve( numerical ) == meq::ConfigurationError );
 	meq::SessionInput twice = input;
 	twice.species[ "electron" ].maxwellians.push_back( electron );

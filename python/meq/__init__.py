@@ -54,8 +54,12 @@ session's own labels with the band's decisions frozen for the session
 knots and crossings are `midplane_gauge_knots` and `midplane_gauge_crossings`
 on the snapshot and the session, and a warm resolve starts its knots from
 the snapshot's. `species` is MaNTA's content,
-per species analytic Maxwellians and a numerical part f_s on the band; what
-MEQ's source cannot read yet is refused by name.
+per species analytic Maxwellians and a numerical part f_s; what MEQ's source
+cannot read is refused by name. With `held` the plasma is given whole and
+nothing of it is found: phi, omega and each species' f_s or Maxwellians on the
+nodes of the transport grid (`meq.transport_nodes`), the pressure they make
+anisotropic where they are, and what the answer delivers in
+`snapshot.held_lines` (ANISOTROPY-PLAN.md AN-7).
 
 A configuration with [mesh.generate] needs its mesh made first, by `meq-run`
 or by the command `meq --mesh-command` prints, and then `mesh_ready=True`, as
@@ -143,6 +147,9 @@ from ._meq import (
     __version__,
     build_info,
     content_moments,
+    distribution_nodes,
+    potential_on_heights,
+    transport_nodes,
 )
 
 __all__ = [
@@ -159,4 +166,7 @@ __all__ = [
     "__version__",
     "build_info",
     "content_moments",
+    "distribution_nodes",
+    "potential_on_heights",
+    "transport_nodes",
 ]

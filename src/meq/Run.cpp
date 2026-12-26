@@ -29,11 +29,13 @@
 #include "meq/CutRule.hpp"
 #include "meq/ContinuousField.hpp"
 #include "meq/GradShafranov.hpp"
+#include "meq/HeldInput.hpp"
 #include "meq/Inverse.hpp"
 #include "meq/InverseBand.hpp"
 #include "meq/InverseBandFamily.hpp"
 #include "meq/InverseBandField.hpp"
 #include "meq/PointLocator.hpp"
+#include "meq/PressureSource.hpp"
 #include "meq/LevelSet.hpp"
 #include "meq/MirrorExtraction.hpp"
 #include "meq/MirrorGeometry.hpp"
@@ -209,9 +211,6 @@ namespace
 				                             "band table: give one" );
 			try
 			{
-				if ( !meq::bandSlotIsRead( entry.first ) )
-					throw std::invalid_argument( "no source reads this slot yet: the rotating source reads the "
-					                             "Maxwellians' density, temperature and Omega" );
 				tables[ entry.first ] = meq::bandTable( entry.second, entry.first );
 				summary += ( summary.empty() ? "" : "; " ) + entry.first + " ("
 				           + std::to_string( entry.second.size() ) + " knots)";
@@ -250,8 +249,11 @@ namespace
 	std::string inputFingerprint( std::string text, meq::ProfileTables const &profiles,
 	                              std::vector<meq::Knot> const &heldCrossing,
 	                              meq::BandProfiles const &contents = {},
-	                              meq::BandProfile const &angularMomentum = {} )
+	                              meq::BandProfile const &angularMomentum = {},
+	                              std::uint64_t held = 0 )
 	{
+		if ( held != 0 )
+			text += "heldPlasma:" + std::to_string( held ) + ";";
 		for ( auto const &entry : contents )
 			bandText( "content." + entry.first, entry.second, text );
 		if ( !angularMomentum.x.empty() )
@@ -1285,7 +1287,7 @@ struct meq::Run::Impl
 	 * so a parity run compares one discretisation: the following tau's
 	 * border columns, the reconstruction and its tangent and a rotating
 	 * source's residual are host loops, DEVICE-PLAN.md section 8) and beside a
-	 * Solov'ev source (no reaction). A q-driven run takes it too: its
+	 * Solov'ev source (no reaction) and a held plasma's (no d2F/dpsi2). A q-driven run takes it too: its
 	 * tangents' psi* carry tau's derivative (MEASUREMENTS.md M-575). A fixed
 	 * tau's answer is checked against
 	 * the element fold criterion and refused past it (MEASUREMENTS.md M-560).
@@ -1299,6 +1301,25 @@ struct meq::Run::Impl
 	/// contentsInForce and angularMomentumInForce, or nothing where it
 	/// states none; throws std::invalid_argument on a partial statement.
 	void takeContents( meq::SessionInput const &input );
+	/// The held plasma @a input states into force, or the one in force kept
+	/// where it states none; a content stated in its place ends it. Throws
+	/// std::invalid_argument for a table stated beside one.
+	void takeHeld( meq::SessionInput const &input );
+	/// The held plasma's source, its pressure tabulated at heldStart unless
+	/// heldPressure is already the input's, the species' masses and charges
+	/// @a tables'. Throws std::invalid_argument.
+	std::shared_ptr<meq::PressureSource> buildHeldSource( meq::RotatingSource const &tables );
+	/// The plasma a held run's grid and lines are read through, or null.
+	meq::PressureSource const *heldSource() const
+	{
+		return heldInForce && normalised ? normalised->pressureSource() : nullptr;
+	}
+	/// EquilibriumSnapshot::heldLines, on lines traced at the transport cells'
+	/// nodes.
+	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines();
+	/// Those lines into the .nc, on a dimension of their own, and each limit's
+	/// least margin with where it is as attributes.
+	void writeHeldLines( meq::NetCDFWriter &writer );
 	/// Route A's content source beside [source.extension], acting at the
 	/// labels @a acts, where the tables' F jumps (definition's comment).
 	std::shared_ptr<meq::ContentSource> extendContentSource( std::vector<meq::ContentSpecies> content,
@@ -1550,6 +1571,17 @@ struct meq::Run::Impl
 	/// section 8.5).
 	meq::BandProfiles contentsInForce;
 	meq::BandProfile angularMomentumInForce;
+	/**
+	 * THE HELD PLASMA IN FORCE (SessionInput::held), its input's digest, and
+	 * the pressure the source reads: the table of the state the solve started
+	 * from. Null off the mode.
+	 */
+	std::shared_ptr<meq::SessionInput const> heldInForce;
+	std::uint64_t heldDigest = 0;
+	std::shared_ptr<meq::DistributionPressure const> heldPressure;
+	/// While a resolve builds its sources: the points of the state it starts
+	/// from, which a new table is made to hold.
+	std::vector<std::vector<meq::StatePoint>> heldStart;
 	std::shared_ptr<meq::ContentSystem const> contentSystem;
 	std::vector<double> contentUnknownsWarm;
 	std::string const restartFrom;
@@ -1709,7 +1741,10 @@ struct meq::Run::Impl
 	/// The box mirror's open field lines of the solved state at the session's
 	/// decisions, off the band (bandFamily()); freezes what is not decided.
 	meq::MirrorGeometry bandMirror();
-	meq::MirrorGeometry extractedMirror();
+	/// The traced family at the file's Mirror* keys, or on the lines at
+	/// @a labels in psi_N where there are any; the lines' curves and B alone
+	/// where @a curvesOnly.
+	meq::MirrorGeometry extractedMirror( std::vector<double> const &labels = {}, bool curvesOnly = false );
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -1963,6 +1998,9 @@ namespace
 		meq::BandProfiles bandsInForce;
 		meq::BandProfiles contentsInForce;
 		meq::BandProfile angularMomentumInForce;
+		std::shared_ptr<meq::SessionInput const> heldInForce;
+		std::uint64_t heldDigest = 0;
+		std::shared_ptr<meq::DistributionPressure const> heldPressure;
 		std::shared_ptr<meq::ContentSystem const> contentSystem;
 		std::vector<double> contentUnknownsWarm;
 		std::string bandSummary;
@@ -2044,6 +2082,9 @@ namespace
 			swap( bandsInForce, impl.bandsInForce );
 			swap( contentsInForce, impl.contentsInForce );
 			swap( angularMomentumInForce, impl.angularMomentumInForce );
+			swap( heldInForce, impl.heldInForce );
+			swap( heldDigest, impl.heldDigest );
+			swap( heldPressure, impl.heldPressure );
 			swap( contentSystem, impl.contentSystem );
 			swap( contentUnknownsWarm, impl.contentUnknownsWarm );
 			swap( bandSummary, impl.bandSummary );
@@ -2345,6 +2386,8 @@ std::shared_ptr<meq::EquilibriumSnapshot> meq::Run::Impl::captureState() const
 	out->mesh = generationMesh;
 	out->profiles = profiles;
 	out->inputFingerprint = inputDigest;
+	out->heldPressure = heldPressure;
+	out->heldDigest = heldDigest;
 	out->contentChordStep = solver->heldContentChordStep();
 	out->contentChordUses = solver->heldContentChordUses();
 	mfem::Vector const &state = solver->state();
@@ -2616,6 +2659,9 @@ std::string meq::Run::Impl::adaptRefusal() const
 		return "an adaptive run on the fitted path refines its mesh in place and\n"
 		       "     holds no opening mesh to rebuild from; adapt() runs on the curved\n"
 		       "     path, [boundary.shape] or [boundary.exterior]";
+	if ( heldInForce )
+		return "a held plasma's operator carries ( 1 - Delta ), and the residual\n"
+		       "     estimator is the isotropic one's";
 	return sessionRefusal( meq::SessionInput{} );
 }
 
@@ -2697,6 +2743,195 @@ void meq::Run::Impl::takeContents( meq::SessionInput const &input )
 		                             "resolve that states one" );
 	contentsInForce = given;
 	angularMomentumInForce = input.angularMomentum;
+}
+
+void meq::Run::Impl::takeHeld( meq::SessionInput const &input )
+{
+	if ( !input.held.empty() )
+	{
+		heldInForce = std::make_shared<meq::SessionInput const>( input );
+		heldDigest = meq::heldDigest( input );
+		contentsInForce.clear();
+		angularMomentumInForce = {};
+		return;
+	}
+	// A content stated ends the held plasma: a state's plasma is the last one
+	// stated whole.
+	if ( !input.angularMomentum.x.empty() )
+	{
+		heldInForce.reset();
+		heldDigest = 0;
+	}
+	if ( !heldInForce )
+		return;
+	std::string const slot = !input.profiles.empty() ? input.profiles.begin()->first
+		: !input.bandProfiles.empty() ? input.bandProfiles.begin()->first : std::string();
+	if ( !slot.empty() )
+		throw std::invalid_argument( "the plasma is held (SessionInput::held), and its source does not read the table "
+		                             "\"" + slot + "\": state the held plasma again, or a content in its place" );
+}
+
+std::shared_ptr<meq::PressureSource> meq::Run::Impl::buildHeldSource( meq::RotatingSource const &tables )
+{
+	if ( config->getSource().labelExtension.smooth )
+		throw std::invalid_argument( "[source.extension] continues tables past the labels, and a held plasma has none" );
+	if ( config->getDiscretisation().tauFollowsReaction > 0.0 )
+		throw std::invalid_argument( "[discretisation] TauFollowsReaction reads d2F/dpsi2, which a held plasma's pressure "
+		                             "does not give: remove the key" );
+	if ( config->getSource().anisotropy.given )
+		throw std::invalid_argument( "[source.anisotropy] prescribes a Delta, and a held plasma's is its own pressure's" );
+	if ( config->getSource().getRotating().ggPrime != 0.0 || !config->getSource().getRotating().ggPrimeFile.empty() )
+		throw std::invalid_argument( "[source] GGPrime states a toroidal field, which a held plasma's pressure does not carry" );
+	if ( wantVtk )
+		throw std::invalid_argument( "[output] VTK writes q relabelled as B, and a held plasma's q is ( 1 - Delta )/R "
+		                             "grad psi: the .nc's B has 1 - Delta divided out" );
+	if ( config->getOutput().fluxSurfaces )
+		throw std::invalid_argument( "[output] FluxSurfaces writes field lines off the band, whose equation carries no "
+		                             "1 - Delta yet (ANISOTROPY-PLAN.md AN-7e)" );
+	if ( !heldPressure )
+	{
+		std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+		std::vector<meq::HeldIdentity> identities;
+		for ( std::size_t s = 0; s < named.size(); ++s )
+			identities.push_back( { named[ s ].name, tables.species()[ s ].mass,
+			                        tables.species()[ s ].charge*meq::elementaryCharge } );
+		meq::HeldPlasma plasma = meq::heldPlasma( *heldInForce, identities );
+		meq::HeldFields const &held = heldInForce->held;
+		if ( !( held.low <= -config->getSource().axialEdge && held.high >= config->getSource().axialEdge ) )
+			throw std::invalid_argument( "a held plasma: the potential is on z in [ " + std::to_string( held.low ) + ", "
+			                             + std::to_string( held.high ) + " ] m, which does not hold the box, |z| <= "
+			                             + std::to_string( config->getSource().axialEdge ) );
+		bool const cells = std::any_of( plasma.species.begin(), plasma.species.end(),
+			[]( meq::HeldSpecies const &one ) { return !one.surfaces.empty(); } );
+		auto const built = std::make_shared<meq::DistributionPressure>( std::move( plasma ) );
+		if ( cells )
+			built->tabulate( built->ranges( meq::pressureSamples( meq::TransportCells( held.faces, held.degree ), heldStart ),
+			                                held.fieldNodes, held.margin ), held.potentialNodes );
+		heldPressure = built;
+	}
+	// The labels are the solve's to set; any two that differ make a source.
+	return std::make_shared<meq::PressureSource>( heldPressure, psiAxisGuess, psiAxisGuess - 1.0, tables.mu0() );
+}
+
+void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
+{
+	using Line = meq::EquilibriumSnapshot::HeldLine;
+	std::vector<Line> const lines = currentSnapshot ? currentSnapshot->heldLines : readHeldLines();
+	char const *const dimension = "held_line";
+	auto const column = [ & ]( std::string const &name, auto const &of, std::string const &what, char const *units )
+	{
+		std::vector<double> values;
+		for ( Line const &line : lines )
+			values.push_back( of( line ) );
+		writer.vector( dimension, name, values, what, units );
+	};
+	column( "held_line_psi_N", []( Line const &l ) { return l.psiN; },
+	        "psi_N of each traced field line, 0 at the inner label: the transport cells' nodes", "1" );
+	for ( auto const &entry : lines.front().content )
+		column( "held_content_" + variableName( entry.first ), [ & ]( Line const &l ) { return l.content.at( entry.first ); },
+		        "the content the answer delivers of " + entry.first + " per unit psi_N, V' < n >", "1" );
+	column( "held_angular_momentum", []( Line const &l ) { return l.angularMomentum; },
+	        "the angular momentum the answer delivers per unit psi_N, omega V' < sum_s m_s n_s R^2 >", "kg m^2/s" );
+	column( "held_residual_charge", []( Line const &l ) { return l.residualCharge; },
+	        "the line's largest | sum_s Z_s n_s |/( sum_s | Z_s | n_s/2 )", "1" );
+	column( "held_residual_charge_z", []( Line const &l ) { return l.residualChargeZ; }, "where that is", "m" );
+	column( "held_delta_low", []( Line const &l ) { return l.deltaLow; }, "Delta's least on the line", "1" );
+	column( "held_delta_high", []( Line const &l ) { return l.deltaHigh; },
+	        "Delta's greatest on the line: the firehose limit is one", "1" );
+	column( "held_delta_high_z", []( Line const &l ) { return l.deltaHighZ; }, "where that is", "m" );
+	column( "held_mirror_margin", []( Line const &l ) { return l.mirrorMargin; },
+	        "the line's least d( ( 1 - Delta ) B )/dB: the mirror limit is zero", "1" );
+	column( "held_mirror_margin_z", []( Line const &l ) { return l.mirrorMarginZ; }, "where that is", "m" );
+	for ( auto const &entry : lines.front().continuation )
+		column( "held_continuation_" + variableName( entry.first ),
+		        [ & ]( Line const &l ) { return l.continuation.at( entry.first ); },
+		        "how far below an open edge f of " + entry.first + " is read on the line, in cells", "1" );
+	auto const firehose = std::max_element( lines.begin(), lines.end(),
+		[]( Line const &a, Line const &b ) { return a.deltaHigh < b.deltaHigh; } );
+	auto const mirror = std::min_element( lines.begin(), lines.end(),
+		[]( Line const &a, Line const &b ) { return a.mirrorMargin < b.mirrorMargin; } );
+	writer.attribute( "least_firehose_margin", 1.0 - firehose->deltaHigh );
+	writer.attribute( "least_firehose_margin_psi_N", firehose->psiN );
+	writer.attribute( "least_firehose_margin_z", firehose->deltaHighZ );
+	writer.attribute( "least_mirror_margin", mirror->mirrorMargin );
+	writer.attribute( "least_mirror_margin_psi_N", mirror->psiN );
+	writer.attribute( "least_mirror_margin_z", mirror->mirrorMarginZ );
+}
+
+std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
+{
+	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
+	meq::MirrorGeometry const family = extractedMirror( labels, true );
+	std::size_t const nodes = family.s.size(), middle = ( nodes - 1 )/2;
+	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
+	double const span = std::abs( solver->psiBoundary() - solver->psiAxis() );
+	double const mu0 = config->getSource().permeability();
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	std::size_t const species = named.size();
+	std::vector<double> masses, charges;
+	for ( meq::SpeciesParameters const &one : named )
+	{
+		masses.push_back( one.mass );
+		charges.push_back( one.charge );
+	}
+	meq::DistributionPressure const &pressure = *heldPressure;
+	std::vector<meq::EquilibriumSnapshot::HeldLine> out( labels.size() );
+	// Each line its own entries, so that the bits do not move with the count.
+	forEachIndex( labels.size(), [ & ]( std::size_t l )
+	{
+		meq::MirrorFieldLine const &line = family.lines[ l ];
+		meq::EquilibriumSnapshot::HeldLine &here = out[ l ];
+		here.psiN = labels[ l ];
+		here.deltaLow = std::numeric_limits<double>::infinity();
+		here.deltaHigh = -std::numeric_limits<double>::infinity();
+		here.mirrorMargin = std::numeric_limits<double>::infinity();
+		std::vector<double> content( species, 0.0 ), furthest( species, 0.0 );
+		double inertia = 0.0;
+		for ( std::size_t j = 0; j < nodes; ++j )
+		{
+			double const radius = line.radius[ j ], z = line.z[ j ], field = line.field[ j ];
+			// 2 pi | span | dl/B: Clenshaw and Curtis's rule on each half.
+			double const weight = 2.0*M_PI*span*0.5*( ( j <= middle ? line.lengthLower*weights[ j ] : 0.0 )
+				+ ( j >= middle ? line.lengthUpper*weights[ j - middle ] : 0.0 ) )/field;
+			double net = 0.0, total = 0.0;
+			for ( std::size_t s = 0; s < species; ++s )
+			{
+				double const density = pressure.species( s, labels[ l ], radius, z, field ).density;
+				content[ s ] += weight*density;
+				inertia += weight*masses[ s ]*density*radius*radius;
+				net += charges[ s ]*density;
+				total += 0.5*std::abs( charges[ s ] )*density;
+				furthest[ s ] = std::max( furthest[ s ], pressure.continuation( s, l, radius, z, field ) );
+			}
+			if ( total > 0.0 && std::abs( net )/total > here.residualCharge )
+			{
+				here.residualCharge = std::abs( net )/total;
+				here.residualChargeZ = z;
+			}
+			meq::PressureValue const p = pressure.at( labels[ l ], radius, z, field );
+			double const delta = mu0*p.byField/field, margin = 1.0 - mu0*p.fieldField;
+			here.deltaLow = std::min( here.deltaLow, delta );
+			if ( delta > here.deltaHigh )
+			{
+				here.deltaHigh = delta;
+				here.deltaHighZ = z;
+			}
+			if ( margin < here.mirrorMargin )
+			{
+				here.mirrorMargin = margin;
+				here.mirrorMarginZ = z;
+			}
+		}
+		here.angularMomentum = pressure.rotation( labels[ l ] )*inertia;
+		for ( std::size_t s = 0; s < species; ++s )
+		{
+			here.content[ named[ s ].name ] = content[ s ];
+			auto const stated = heldInForce->species.find( named[ s ].name );
+			if ( stated != heldInForce->species.end() && !stated->second.numerical.empty() )
+				here.continuation[ named[ s ].name ] = furthest[ s ];
+		}
+	} );
+	return out;
 }
 
 int meq::Run::Impl::resolve( meq::SessionInput const &input,
@@ -2793,9 +3028,32 @@ int meq::Run::Impl::resolve( meq::SessionInput const &input,
 		// The tables are inputs: what this state answers is the configuration
 		// at these tables, and a .nc written from it says so (M-480's
 		// comparison).
+		/*
+		 * AN-7: THE HELD PLASMA IN FORCE, and its pressure's table: the
+		 * start's own where it answers the same input, so that a resolve from
+		 * an answer starts at it, and otherwise one made to hold the start.
+		 * Either way a function of the input and the start alone.
+		 */
+		heldInForce = transaction.saved.heldInForce;
+		heldDigest = transaction.saved.heldDigest;
+		takeHeld( input );
+		if ( heldInForce && start->heldDigest == heldDigest )
+			heldPressure = start->heldPressure;
+		if ( heldInForce && !heldPressure )
+		{
+			mfem::Vector state( static_cast<int>( start->state.size() ) );
+			std::copy( start->state.begin(), start->state.end(), state.HostWrite() );
+			// B at the start is its own law's.
+			std::unique_ptr<meq::PressureSource const> const own = start->heldPressure
+				? std::make_unique<meq::PressureSource const>( start->heldPressure, start->psiInner, start->psiBoundary,
+				                                               config->getSource().permeability() )
+				: nullptr;
+			heldStart = transaction.saved.solver->plasmaPoints( state, start->psiInner, start->psiBoundary, own.get() );
+		}
 		inputDigest = inputFingerprint( inputDocumentText, profiles, heldCrossing, contentsInForce,
-		                                angularMomentumInForce );
+		                                angularMomentumInForce, heldDigest );
 		buildSources();
+		heldStart.clear();
 	}
 	catch ( std::exception const &error )
 	{
@@ -2996,17 +3254,19 @@ namespace
 	 * THE CONTENT AS THE BAND TABLES MEQ's SOURCE READS (MANTA-EQUILIBRIUM-
 	 * PLAN.md, DM3 and route A): each species' one Maxwellian into its
 	 * Density and Temperature slots, the rotation into Omega, beside
-	 * `bandProfiles`, and f_s into the slot MC-3's map has for it
-	 * ("species.<Name>.Distribution"), which the run refuses until a source
-	 * reads it. A CONTENT and the angular momentum are carried through to
+	 * `bandProfiles`. A CONTENT and the angular momentum are carried through to
 	 * the content-driven solve, which reads them as moments; beside them
 	 * omega is MEQ's unknown, so a rotation is refused, and the ions share
-	 * one temperature. What the source cannot take -- a second Maxwellian,
-	 * species rotating differently -- and a slot stated twice are refused,
-	 * by name, as @a refusal, with no input returned.
+	 * one temperature. What the source cannot take -- a second Maxwellian, an
+	 * f_s on cells, species rotating differently -- and a slot stated twice
+	 * are refused, by name, as @a refusal, with no input returned. A held
+	 * plasma passes through: its source reads all of them.
 	 */
 	meq::SessionInput bandContent( meq::SessionInput const &input, std::string &refusal )
 	{
+		// A held plasma is read whole, by meq::heldPlasma().
+		if ( !input.held.empty() )
+			return input;
 		meq::SessionInput out;
 		out.profiles = input.profiles;
 		out.bandProfiles = input.bandProfiles;
@@ -3041,11 +3301,13 @@ namespace
 			meq::SpeciesContent const &content = entry.second;
 			if ( content.maxwellians.size() > 1 )
 				refusal = "species \"" + name + "\" is a sum of "
-				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, and MEQ's "
-				          "source reads one a species until it reads the sum";
+				          + std::to_string( content.maxwellians.size() ) + " Maxwellians, which is read of a "
+				          "held plasma alone (SessionInput::held)";
+			else if ( !content.numerical.empty() )
+				refusal = "species \"" + name + "\" states an f_s on cells, which is read of a held plasma alone "
+				          "(SessionInput::held)";
 			if ( !refusal.empty() )
 				return {};
-			state( "species." + name + ".Distribution", content.numerical.values );
 			if ( content.maxwellians.empty() )
 				continue;
 			meq::AnalyticMaxwellian const &maxwellian = content.maxwellians.front();
@@ -3288,7 +3550,11 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 		auto const snapshotStarted = std::chrono::steady_clock::now();
 		double const snapshotStartedCpu = cpuNow();
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
-		if ( impl->config->getSource().supportIsBox() )
+		if ( impl->heldInForce )
+			// No geometry until the band's equation carries the anisotropy
+			// (AN-7e): what the answer says on its lines.
+			taken->heldLines = impl->readHeldLines();
+		else if ( impl->config->getSource().supportIsBox() )
 		{
 			// THE FAMILY fluxSurfaces() SERVES, where this state has one,
 			// and otherwise extracted at the same frozen decisions: the same
@@ -3811,6 +4077,17 @@ void meq::Run::Impl::buildSources()
 					{ rotating->plasmaSupportLower() < 0.0, rotating->plasmaSupportUpper() > 1.0 } );
 			contentSystem = system;
 			plasma = source;
+		}
+
+		// AN-7: A HELD PLASMA'S SOURCE in the rotating one's place, which gives
+		// the species their masses and charges.
+		if ( heldInForce )
+		{
+			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
+			if ( !rotating || !config->getSource().supportIsBox() )
+				throw std::invalid_argument( "a held plasma is a mirror's: it needs [source] Type = \"rotating\", which names "
+				                             "its species, beside SupportShape = \"box\"" );
+			plasma = buildHeldSource( rotating->unnormalised() );
 		}
 
 		if ( coils )
@@ -5322,7 +5599,7 @@ double meq::Run::Impl::followingTheta() const
 	if ( discretisation.tauFollowsReaction > 0.0 )
 		return discretisation.tauFollowsReaction;
 	meq::SourceConfig const &source = config->getSource();
-	if ( discretisation.tauGiven || deviceGiven || source.type == meq::SourceType::Soloviev )
+	if ( discretisation.tauGiven || deviceGiven || heldInForce || source.type == meq::SourceType::Soloviev )
 		return 0.0;
 	return meq::DiscretisationConfig::defaultTauFollowsReaction;
 }
@@ -6196,7 +6473,10 @@ int meq::Run::Impl::setUp()
 		 */
 		// A reused solver keeps its rules, so a resolve whose source moves
 		// where the extension acts (and with it the rule) takes a fresh one.
+		// Nor does a held plasma's take a scalar source's, nor give its own:
+		// their forms differ.
 		if ( reusable && firstCycle && bordered && sessionWarm
+		     && ( reusable->pressureSource() != nullptr ) == ( heldInForce != nullptr )
 		     && reusable->cutPlasmaEdge().enabled == cutRuleInForce()
 		     && reusable->sourceQuadratureOrder()
 		        == sourceOrderInForce().value_or( meq::GradShafranovSolver::defaultSourceQuadratureExtraOrder ) )
@@ -10552,30 +10832,24 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 	 * ::poloidalField() is the one entry point that takes the limit.
 	 */
 	if ( conductorField )
-	{
-		for ( int j = 0; j < sampler.nodesZ(); ++j )
-			for ( int i = 0; i < sampler.nodesR(); ++i )
-			{
-				if ( !sampler.located( i, j ) )
-					continue;
-				// j*nR + i, R fastest: meq::GridSampler's own layout and
-				// the NetCDF file's, taken from the accessor rather than
-				// recomputed, so a change of ordering cannot silently
-				// transpose this addition against the samples above.
-				std::size_t const node =
-					static_cast<std::size_t>( j )
-					*static_cast<std::size_t>( sampler.nodesR() )
-					+ static_cast<std::size_t>( i );
-				double const radius = sampler.nodeR( i, j );
-				double const z = sampler.nodeZ( i, j );
-				psi[ node ] += conductorField->psi( radius, z );
-				double dbR = 0.0;
-				double dbZ = 0.0;
-				conductorField->poloidalField( radius, z, dbR, dbZ );
-				bR[ node ] += dbR;
-				bZ[ node ] += dbZ;
-			}
-	}
+		forEachIndex( static_cast<std::size_t>( sampler.nodesZ() )*static_cast<std::size_t>( sampler.nodesR() ),
+		              [ & ]( std::size_t node )
+		{
+			// j*nR + i, R fastest: meq::GridSampler's own layout and the NetCDF
+			// file's.
+			int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+			int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+			if ( !sampler.located( i, j ) )
+				return;
+			double const radius = sampler.nodeR( i, j );
+			double const z = sampler.nodeZ( i, j );
+			psi[ node ] += conductorField->psi( radius, z );
+			double dbR = 0.0;
+			double dbZ = 0.0;
+			conductorField->poloidalField( radius, z, dbR, dbZ );
+			bR[ node ] += dbR;
+			bZ[ node ] += dbZ;
+		} );
 
 	/*
 	 * AND 1 - Delta DIVIDED OUT, under [source.anisotropy] (ANISOTROPY-PLAN.md
@@ -10600,6 +10874,19 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 				bR[ node ] /= 1.0 - delta;
 				bZ[ node ] /= 1.0 - delta;
 			}
+	// And under a held plasma, whose Delta is its pressure's at the B sought.
+	if ( meq::PressureSource const *const held = heldSource() )
+		forEachIndex( psi.size(), [ & ]( std::size_t node )
+		{
+			int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+			int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+			if ( !sampler.located( i, j ) || !solver->elementInPlasma( sampler.elementAt( i, j ) ) )
+				return;
+			double const weight = held->evaluate( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ],
+			                                      std::hypot( bR[ node ], bZ[ node ] ) ).weight;
+			bR[ node ] *= weight;
+			bZ[ node ] *= weight;
+		} );
 	return extended;
 }
 
@@ -11260,6 +11547,9 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 
 std::vector<meq::SplineProfile const *> meq::Run::Impl::slotSplines( std::vector<std::string> const &slots ) const
 {
+	if ( heldInForce )
+		throw std::logic_error( "meq::Run: this state is a held plasma's (SessionInput::held), whose source reads no "
+		                        "table and which has no response yet (ANISOTROPY-PLAN.md AN-7)" );
 	std::vector<meq::SplineProfile const *> out;
 	for ( std::string const &slot : slots )
 	{
@@ -11859,6 +12149,10 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	if ( solver->anisotropy() != nullptr )
 		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
 		                          "band's inverse equation does not yet" );
+	if ( heldInForce )
+		throw std::runtime_error( "meq::Run: a held plasma's operator carries ( 1 - Delta ), which the band's inverse "
+		                          "equation does not yet, so it has no field-line geometry; what the answer says on its "
+		                          "lines is in the snapshot's heldLines (ANISOTROPY-PLAN.md AN-7e)" );
 	if ( !normalised )
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
 	if ( !( alpha >= 0.0 && alpha < 0.5 ) )
@@ -12786,7 +13080,7 @@ void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector
  * and Gamma included), B read by eq.at()'s own sampling. Not the run's
  * output: the instrument the band's family is cross-checked against.
  */
-meq::MirrorGeometry meq::Run::Impl::extractedMirror()
+meq::MirrorGeometry meq::Run::Impl::extractedMirror( std::vector<double> const &labels, bool curvesOnly )
 {
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
@@ -12812,7 +13106,9 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 	options.midplaneLow = low;
 	options.midplaneHigh = high;
 	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
-	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
+	options.labels = labels;
+	options.curvesOnly = curvesOnly;
+	options.lines = labels.empty() ? static_cast<std::size_t>( output.mirrorLineCount ) : 0;
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
 	// THE ENDS THE SOLVE HAS are the planes |z| = AxialEdge, meshed or not
@@ -13260,6 +13556,50 @@ int meq::Run::Impl::write()
 		}
 
 		/*
+		 * A HELD PLASMA'S FIELDS (ANISOTROPY-PLAN.md AN-7d), read off its
+		 * pressure at the node's own psi and B, | B | above having its Delta
+		 * divided out: the total parallel and perpendicular pressures, Delta,
+		 * and the mirror limit's margin, with n_s and e phi beside them below.
+		 * Outside the plasma there is no pressure: Delta is zero and the margin
+		 * one, as the operator reads them, and the rest is absent.
+		 */
+		meq::PressureSource const *const held = heldSource();
+		std::vector<double> parallelGrid, perpendicularGrid, marginGrid;
+		std::vector<std::vector<double>> densities;
+		std::vector<double> ePhi;
+		if ( held != nullptr )
+		{
+			std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+			deltaGrid.assign( psi.size(), outside );
+			marginGrid = parallelGrid = perpendicularGrid = ePhi = deltaGrid;
+			densities.assign( named.size(), deltaGrid );
+			double const inner = solver->psiAxis(), across = solver->psiBoundary() - inner;
+			forEachIndex( psi.size(), [ & ]( std::size_t node )
+			{
+				int const i = static_cast<int>( node % static_cast<std::size_t>( sampler.nodesR() ) );
+				int const j = static_cast<int>( node/static_cast<std::size_t>( sampler.nodesR() ) );
+				if ( !sampler.located( i, j ) || !std::isfinite( psi[ node ] ) )
+					return;
+				double const radius = sampler.nodeR( i, j ), z = sampler.nodeZ( i, j );
+				deltaGrid[ node ] = 0.0;
+				marginGrid[ node ] = 1.0;
+				if ( !solver->elementInPlasma( sampler.elementAt( i, j ) ) || !held->insidePlasma( radius, z, psi[ node ] ) )
+					return;
+				double const psiN = ( psi[ node ] - inner )/across, strength = std::hypot( bR[ node ], bZ[ node ] );
+				if ( !( strength > 0.0 ) )
+					return;
+				meq::PressureValue const p = heldPressure->at( psiN, radius, z, strength );
+				parallelGrid[ node ] = p.value;
+				perpendicularGrid[ node ] = p.value - strength*p.byField;
+				deltaGrid[ node ] = held->mu0()*p.byField/strength;
+				marginGrid[ node ] = 1.0 - held->mu0()*p.fieldField;
+				ePhi[ node ] = meq::elementaryCharge*heldPressure->potential( psiN, z );
+				for ( std::size_t s = 0; s < named.size(); ++s )
+					densities[ s ][ node ] = heldPressure->species( s, psiN, radius, z, strength ).density;
+			} );
+		}
+
+		/*
 		 * WHAT EACH NODE IS MADE OF: `node_material`, ER-3, and MR-5's
 		 * support mask.
 		 *
@@ -13320,9 +13660,7 @@ int meq::Run::Impl::write()
 		 * value here too. OutputConvergence's theMaskAgreesWithTheData is what
 		 * says that matters.
 		 */
-		std::vector<std::vector<double>> densities;
-		std::vector<double> ePhi;
-		if ( config->getSource().type == meq::SourceType::Rotating )
+		if ( config->getSource().type == meq::SourceType::Rotating && held == nullptr )
 		{
 			meq::RotatingParameters const &rotating = config->getSource().getRotating();
 
@@ -13536,6 +13874,8 @@ int meq::Run::Impl::write()
 			writer.attribute( "anisotropy", "prescribed" );
 			writer.attribute( "anisotropy_amplitude", config->getSource().anisotropy.amplitude );
 		}
+		if ( held != nullptr )
+			writer.attribute( "anisotropy", "held" );
 		writer.attribute( "polynomial_degree",
 		                  config->getDiscretisation().polynomialDegree );
 		/*
@@ -13981,9 +14321,19 @@ int meq::Run::Impl::write()
 		writer.field( "B_Z", bZ, "poloidal field, Z component", "T" );
 		if ( !deltaGrid.empty() )
 			writer.field( "delta", deltaGrid,
-			              "the pressure anisotropy Delta = mu0 sum_s ( p_par - p_perp )/B^2 of "
-			              "[source.anisotropy], at psi; B_R and B_Z have 1 - Delta divided out of q",
+			              std::string( "the pressure anisotropy Delta = mu0 sum_s ( p_par - p_perp )/B^2 of " )
+			              + ( held != nullptr ? "the held plasma" : "[source.anisotropy]" )
+			              + ", at psi; B_R and B_Z have 1 - Delta divided out of q",
 			              "1" );
+		if ( held != nullptr )
+		{
+			writer.field( "mirror_margin", marginGrid,
+			              "d( ( 1 - Delta ) B )/dB at fixed ( psi, R, z ) = 1 - mu0 d2p_par/dB2: zero at the "
+			              "mirror limit; the firehose limit's is 1 - delta", "1" );
+			writer.field( "p_par", parallelGrid, "sum_s p_par,s of the held plasma", "Pa" );
+			writer.field( "p_perp", perpendicularGrid, "sum_s p_perp,s of the held plasma", "Pa" );
+			writeHeldLines( writer );
+		}
 
 		if ( !ePhi.empty() )
 		{
@@ -14000,7 +14350,8 @@ int meq::Run::Impl::write()
 				writer.field( "n_" + variableName( rotating.species[ sp ].name ),
 				              densities[ sp ],
 				              "number density of " + rotating.species[ sp ].name
-				                  + ", RoPP (96); equals its Density profile " + where,
+				                  + ( held != nullptr ? std::string( ", the held plasma's" )
+				                                      : ", RoPP (96); equals its Density profile " + where ),
 				              "m^-3" );
 
 			// e phi_0 AND NOT phi_0, in JOULES AND NOT VOLTS. It is the
@@ -14009,9 +14360,12 @@ int meq::Run::Impl::write()
 			// is what keeps the elementary charge in exactly one place. Divide by
 			// 1.602176634e-19 for volts.
 			writer.field( "e_phi_0", ePhi,
-			              "elementary charge times the electrostatic potential "
-			              "phi_0 of RoPP (97), in JOULES not volts; zero " + where
-			              + " by the gauge",
+			              held != nullptr
+			              ? std::string( "elementary charge times the held plasma's electrostatic potential, in JOULES "
+			                             "not volts" )
+			              : "elementary charge times the electrostatic potential "
+			                "phi_0 of RoPP (97), in JOULES not volts; zero " + where
+			                + " by the gauge",
 			              "J" );
 
 			// The true midplane, on a dimension of its own: the crossing's
