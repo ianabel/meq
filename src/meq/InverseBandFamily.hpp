@@ -122,7 +122,7 @@ namespace meq
 		/// every B the family reads -- the nodes', at the midplane and the
 		/// throats, the ratios, the status's along the line -- is one
 		/// Chebyshev fit to its |B| along the line (the user, 2026-12-23;
-		/// MEASUREMENTS.md M-784), and so is dR/dV's normal part,
+		/// MEASUREMENTS.md M-787), and so is dR/dV's normal part,
 		/// 1/| grad psi | (M-591); the geometry (R, Z, s, V, V', dR/dV's
 		/// tangent and curvature) stays the band's.
 		/// Empty: B = | X_sigma |/( R | D | ) and dR/dV off the band's map,

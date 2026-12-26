@@ -1,7 +1,7 @@
 # C¹ flux plan: a smooth q for the reads that need it
 
 **Status: planned, not started, not queued.** B along a served line is a
-Chebyshev fit to |q̃| (→ **[M-784](MEASUREMENTS.md#m-784)**), which has one well
+Chebyshev fit to |q̃| (→ **[M-787](MEASUREMENTS.md#m-787)**), which has one well
 and a derivative of every order along the line, so what this plan is left to
 bring is smoothness **as the state moves**: the fit's samples cross element
 faces, where ∇q̃ jumps. It builds on the continuous pair
@@ -19,7 +19,7 @@ Anything read along a field line from q̃ inherits that.
   sample's kink reaches every node of its line, by the fit's weights: 36 of
   1225 entries over that range on the session band, each at most 3.7e-4 of
   B_j's scale, against 2 at 1.0e-3 node by node there
-  (→ **[M-784](MEASUREMENTS.md#m-784)**). E′, MEQ's tier-1 response, is
+  (→ **[M-787](MEASUREMENTS.md#m-787)**). E′, MEQ's tier-1 response, is
   one-sided at each of them.
 - **The throat.** σ_max, the root of ∂_σ|B| = 0, has a derivative
   −δ(∂_σ|B|)/∂²_σ|B| that needs ∂²_σ|B|. A C⁰ q̃ gives ∂_σ|B| a jump and

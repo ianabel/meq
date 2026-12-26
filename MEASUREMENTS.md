@@ -20881,7 +20881,7 @@ sorted messages: empty). The double suite at the same commit fails its three
 known reds. Before the colouring, upstream measured 104–149 residual and
 3,209–4,275 gradient entries differing between runs of one state in this
 configuration. The two `DriverAcceptance` cases that used to change between
-runs, `theRetryRungClosesAStalledFirstAttempt` (`machine-d-tcv-shaped` exits 2)
+runs, `theTcvShapedSolvesFromColdOnThreeNearbyMeshes` (`machine-d-tcv-shaped` exits 2)
 and `theProfileScaleCrossesEachAdaptiveCycle`
 (`scale-gauge-adaptive-doubled` exits 2), fail in both runs, as does
 `QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
@@ -33293,6 +33293,105 @@ together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
 
 ### M-784
 
+**THE RELABELLED PLASMA'S DISTANCE FROM THE ONE IT WAS READ OFF FOLLOWS THE
+KNOTS' INTERPOLATION OF THE ANSWER'S CROSSING ON BOTH HALF-DISCS; HOW MANY
+KNOTS MAKE THAT INTERPOLATION FOUR TIMES BETTER THAN 32 IS THE MESH'S.**
+`RotatingMirror`'s `theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge`,
+level 0, `k = 3`, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776),
+whose mesh puts a vertex on z = 0 at R = 0.2304 (M-779). "Gap" is the
+interpolant through n uniform knots of the vacuum-gauge answer's own
+crossing (4096 intervals) against that crossing, over 16384 points; "ψ*" the
+midplane-gauge solve of the relabelled tables at n knots against the answer,
+at geq's nodes.
+
+| case, half-disc | n | 32 | 64 | 128 | 256 | 512 | 1024 |
+|---|---|---|---|---|---|---|---|
+| two species, this machine's | gap (m) | 9.48e-07 | 4.71e-07 | 2.39e-07 | 1.22e-07 | 5.82e-08 | 2.09e-08 |
+| | ψ* | 9.40e-09 | | 3.46e-09 | 3.80e-09 | 3.60e-09 | |
+| two species, image's | gap (m) | 5.24e-06 | 6.88e-06 | 3.40e-06 | 1.70e-06 | 8.18e-07 | 3.05e-07 |
+| | ψ* | 9.14e-08 | | 7.51e-08 | 2.19e-08 | 7.59e-09 | |
+| three species 5e18, this machine's | gap (m) | 4.68e-08 | 2.49e-08 | 1.14e-08 | 8.51e-09 | 3.08e-09 | 2.70e-09 |
+| | ψ* | 2.20e-10 | | 7.84e-11 | 8.21e-11 | 5.68e-11 | |
+| three species 5e18, image's | gap (m) | 4.66e-07 | 6.16e-07 | 2.76e-07 | 1.02e-07 | 3.96e-08 | 2.93e-08 |
+| | ψ* | 4.61e-09 | | 2.90e-09 | 6.71e-10 | 3.19e-10 | |
+
+On the image's half-disc the worst gap sits at R_0 = 0.2304, the vertex, at
+every count from 64, and halves per doubling of the knots: O( h ) beside a
+kink. 128 knots there leave it at 0.65 and 0.59 of 32 knots', and ψ* at 0.82
+and 0.63. The case takes the least of 128, 256, 512 and 1024 knots whose gap
+is a quarter of 32 knots' or less: 256 and 128 here, ψ* at 0.40 and 0.36 of
+32 knots'; 512 and 256 on the image's, at 0.083 and 0.146; asserted under
+0.5. The `vacuum_gauge` suite: 64 s on either.
+
+### M-785
+
+**THE INVERSE DRIVER CASE ON TARGETS READ OFF ITS OWN MESH: MET, AND THE FOUR
+CURRENTS BACK TO THE FORWARD FILE'S WITHIN 1.5e-11, ON BOTH HALF-DISCS.**
+`InverseSolve`, `theDriverSolvesAnInverseProblem`, double,
+`OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and under
+the image's (`tools/ci/image-gmsh.sh`, M-776), fresh meshes. The shipped
+`examples/machine-f-diiid-inverse.toml` with its `[inverse]` section re-read
+on the run's mesh: machine-f-diiid solved forward through the library with
+its support sweeps, 24 rays bisected for `ψ_h = ψ_bnd`, two dropped near
+the X-point, 22 points as 21 isoflux rows, and the located X-point.
+
+| half-disc | dofs | sweeps, driver and library | driver against library, ψ_h | currents against the forward file's |
+|---|---|---|---|---|
+| this machine's | 29,088 | 3, 3 | 7.8e-16 | 1.22e-11 |
+| image's | 29,160 | 3, 3 | 1.5e-15 | 1.47e-11 |
+
+On the image's half-disc the shipped targets, read off this machine's mesh,
+leave the best fit a largest target residual of 6.461e-06, and the driver
+exits 4.
+
+### M-786
+
+**TCV SHAPED FROM COLD: THE FIRST ATTEMPT STALLS ON ABOUT HALF OF NEARBY
+MESHES, WHICH HALF MOVES WITH THE THREAD COUNT, AND THE RETRY RUNG CLOSES
+MOST STALLS BUT NOT ALL.** `examples/machine-d-tcv-shaped.toml` through
+`meq-run`, double, `MKL_NUM_THREADS=1`, PlasmaSize 0.95 to 1.05 times the
+file's 0.0429, each its own gmsh mesh, on this machine's gmsh and under the
+image's (`tools/ci/image-gmsh.sh`, M-776). "Rung" is the retry rung, the
+first attempt having stopped moving (8 steps under 1/64 of the Newton step).
+`OMP_NUM_THREADS=3`, threaded PARDISO:
+
+| PlasmaSize scale | this machine's gmsh | image's gmsh |
+|---|---|---|
+| 0.95 | rung, **exit 2** | rung, exit 0 |
+| 0.975 | first attempt, exit 0 | rung, **exit 2** |
+| 1 | rung, exit 0 | first attempt, exit 0 |
+| 1.025 | first attempt, exit 0 | rung, exit 0 |
+| 1.05 | rung, exit 0 | rung, exit 0 |
+
+Every exit 0 lands on the reference's axis, ( 0.9151, −0.0023 ), psi_ax
+within 1.3e-04 of it on the three middle meshes. At `OMP_NUM_THREADS=4`
+(`theTcvShapedSolvesFromColdOnThreeNearbyMeshes`) the image's 1 and 1.025
+solve on the first attempt and its 0.975 stalls and its rung exits 2 again;
+this machine's 0.975, 1, 1.025 read first attempt, rung, first attempt,
+all exit 0. On the shipped mesh the first attempt stops at a merit of
+2.3e-02 of its first after 16 steps, and the rung converges after 209
+iterations, crawling 45 steps in a row below 1/64 of the Newton step; the
+failing rungs stop at 0.41 of their first merit.
+
+**Where the iterations go** (`--profile`, `--trace-solver-reproducible 4`,
+this machine's gmsh; the true X-point is ( 0.7502, −0.5495 ), 5e-4 m from
+its seed ( 0.75, −0.55 )). On the shipped mesh the first attempt's X-point
+unknown leaves the seed on its first steps and settles at ( 0.857, −0.331 ),
+0.24 m off; from its ninth step every step is damped to 4.9e-4 and the
+field residuals of successive iterates are parallel to 1e-5 (cos 0.99999).
+At PlasmaSize 0.95 the first attempt's X-point reaches ( 0.84, 0.12 ), the
+midplane, in one half-damped step, and crawls from there. The retry rung's
+X-point walks off the seed the same way, upwards, to the cap: from its
+fourth step 8 to 10 of each step's 12 trials are refused by the 0.1225 m
+relocation cap, the iterate pressed against it at ( 0.704, −0.437 ), until
+no damping is finite. Where the trial ladder is resolved, the full step's
+merit against the linear prediction falls by about 4 a halving: the
+Jacobian is consistent with the residual there, and what fails is where the
+step takes the X-point.
+
+### M-787
+
 **B FITTED ALONG A LINE HAS ONE WELL ON EVERY LINE SERVED, AND IS CLOSER TO THE
 FIELD THAN THE FIELD READ POINT BY POINT.** `q̃` is continuous across an
 element's face with a slope that jumps there, so `|q̃|` along a line has wells no
@@ -33303,7 +33402,7 @@ degree for the family, one block of eight past the last whose coefficients
 (summed in the block, rms over the lines) stand above twice the median block of
 degrees 33 to 64. Free, it is in `σ`; `even` below is in `s` with its odd terms
 zero, on lines solved whole. Under `[conductors] UpDownSymmetric` the lines are
-their own images, `σ` is `s`, and the fit is even (M-785).
+their own images, `σ` is `s`, and the fit is even (M-788).
 
 `mirror-rotating`, 41 lines of 65 nodes on `ψ_N ∈ [0, 1]`, the band at 33 × 2 ×
 33, double. Errors are rms over lines and nodes, of `B` at the midplane, against
@@ -33370,7 +33469,7 @@ neighbouring extrapolations agree to 3e-9 of its scale, and `x ∓ 1e-3` reads
 across one at two of the three lines, by up to 1.3e-3
 (`test_the_nodes_x_derivatives_are_the_lines_differenced`).
 
-### M-785
+### M-788
 
 **A SYMMETRIC MACHINE'S BAND SOLVED ON ITS UPPER HALF: EVERY LINE ITS OWN IMAGE
 TO THE BIT, THE SAME LINES, AND AN EIGHTH OF THE LU.** Under `[conductors]
@@ -33389,7 +33488,7 @@ and it is the whole band of the even data to 4e-16 m on two `σ` domains and
 6e-16 on four (`aSymmetricBandIsItsUpperHalfAndTheImageToTheBit`). Off the
 ladder it is 1.3e-12 from the closed form.
 
-**The coupled GF1 state** of M-784, restarted on its own mesh with the key set:
+**The coupled GF1 state** of M-787, restarted on its own mesh with the key set:
 `R`, `B` and `φ` are their own images to the bit on all 301 lines, `R`'s one
 maximum and `B`'s one minimum on the midplane, one well a line. From the whole
 band's lines `R` moves 5.8e-7 of `R_mid` rms and 9.4e-6 at worst, their odd part,

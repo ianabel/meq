@@ -105,7 +105,7 @@ a slot.
   option.
   **A machine marked its own image** (`[conductors] UpDownSymmetric`) has its band
   solved on the upper half alone, `Z = 0` and `R_σ = 0` at `σ = 0`: the interface's
-  C¹ on a line that is its own image (→ **[M-785](MEASUREMENTS.md#m-785)**).
+  C¹ on a line that is its own image (→ **[M-788](MEASUREMENTS.md#m-788)**).
 - **The counts are derived from the coefficient tails** (`meq::solveInverseBand(
   problem, options, rays )`): each direction's count starts at 9 and goes
   n → 2n − 1, nesting the CGL nodes, warm from the last rung, until its tail —

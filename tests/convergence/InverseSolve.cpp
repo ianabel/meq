@@ -888,6 +888,15 @@ BOOST_AUTO_TEST_CASE( theXPointTargetMovesTheTrackedSaddle )
  * THE FILE'S COLD GUESS, inside the support sweeps, which IV-3 and IV-4 did
  * not: there the support was frozen at an answer.
  *
+ * THE TARGETS ARE READ ON THE MESH THE CASE RUNS ON. The shipped file's were
+ * read off one gmsh build's mesh, and they are overdetermined -- isoflux rows
+ * and the X-point against four currents -- so they are met to the Newton
+ * tolerance only on the mesh they came from: on another valid mesh of the
+ * same arguments (the CI image's gmsh) the best fit leaves a
+ * discretisation-sized 6.5e-06 and the driver exits 4, as it should. So the
+ * case runs the shipped file with its [inverse] section replaced by the same
+ * procedure's targets on this mesh (onThisMesh(), M-785).
+ *
  * Asserted, in the manner of theDriverRunsTheAdaptiveLoop:
  *   * the driver exits 0, says the targets are met, and the support SETTLES --
  *     section 6.2's hazard, the support depending on currents that move;
@@ -967,13 +976,59 @@ namespace
 		}
 		return out;
 	}
+
+	/// The shipped inverse file with its [inverse] section re-read on the
+	/// mesh this run makes, by the procedure its header names: the forward
+	/// file solved through the library with its support sweeps, 24 rays from
+	/// the axis bisected for psi_h = psi_bnd, the one through the X-point
+	/// dropped, every point's flux tied to the first's, and the located
+	/// X-point tracked. Written once, beside the shipped file's outputs.
+	std::string const &onThisMesh()
+	{
+		static std::string const file = []
+		{
+			ensureMesh();
+			Machine m = buildMachine();
+			int sweeps = 0;
+			BOOST_TEST_REQUIRE( solveWithSweeps( m, sweeps ),
+			                    "the forward support did not settle in " << sweeps << " sweeps" );
+			std::vector<double> radius, z;
+			separatrixPoints( *m.solver, 24, radius, z );
+			BOOST_TEST_REQUIRE( radius.size() >= 20u, "only " << radius.size() << " separatrix points" );
+			std::string text = meq::test::shippedConfig( "examples/machine-f-diiid-inverse.toml" );
+			std::size_t const at = text.find( "\n[inverse]\n" );
+			BOOST_TEST_REQUIRE( at != std::string::npos );
+			std::size_t const next = text.find( "\n[", at + 1 );
+			std::string tail = next == std::string::npos ? "" : text.substr( next );
+			while ( tail.rfind( "\n[[inverse.", 0 ) == 0 )
+			{
+				std::size_t const after = tail.find( "\n[", 1 );
+				tail = after == std::string::npos ? "" : tail.substr( after );
+			}
+			char line[ 256 ];
+			std::string section = "\n[inverse]\nGamma = 0.0\n";
+			for ( std::size_t i = 1; i < radius.size(); ++i )
+			{
+				std::snprintf( line, sizeof line, "\n[[inverse.isoflux]]\nR1 = %.12f\nZ1 = %.12f\nR2 = %.12f\n"
+				               "Z2 = %.12f\n", radius[ 0 ], z[ 0 ], radius[ i ], z[ i ] );
+				section += line;
+			}
+			std::snprintf( line, sizeof line, "\n[[inverse.xpoint]]\nR = %.12f\nZ = %.12f\nTrack = true\n",
+			               m.solver->xPointR(), m.solver->xPointZ() );
+			section += line;
+			std::string const out = "inverse-solve-on-this-mesh.toml";
+			std::ofstream( out ) << text.substr( 0, at ) + section + tail;
+			return out;
+		}();
+		return file;
+	}
 }
 
 BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 {
 	ensureMesh( inverseFile );
 	std::string const log = "inverse-solve-driver.log";
-	int const exit = runDriver( inverseFile, log );
+	int const exit = runDriver( onThisMesh(), log );
 	std::string const printed = readAll( log );
 	std::remove( log.c_str() );
 	BOOST_TEST_REQUIRE( exit == 0, "the driver exited " << exit << ":\n" << printed );
@@ -986,7 +1041,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesAnInverseProblem )
 
 	// THE SAME FILE THROUGH THE LIBRARY, by the one translation the driver
 	// uses, in the driver's reproducible mode.
-	Machine m = buildMachine( inverseFile );
+	Machine m = buildMachine( onThisMesh() );
 	m.solver->setTraceSolverReproducible( meq::tests::reproducibleTraceThreads );
 	meq::poseInverse( *m.solver, m.coils, m.config->getCoils(),
 	                  m.config->getInverse() );

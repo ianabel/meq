@@ -1288,7 +1288,7 @@ Jacobian's: the shape derivative closes the free-edge loops and the card
 `TODO`, *The q-driven solve in single precision*). **A single run repeats to the digit**: MFEM's batched
 face kernels sum `D` in a fixed order, and two runs print all 223 failure
 messages identically (→ **[M-426](MEASUREMENTS.md#m-426)**). So its other two
-single reds are defects, not draws: `theRetryRungClosesAStalledFirstAttempt`
+single reds are defects, not draws: `theTcvShapedSolvesFromColdOnThreeNearbyMeshes`
 (`machine-d-tcv-shaped` exits 2) and `theProfileScaleCrossesEachAdaptiveCycle`
 (`scale-gauge-adaptive-doubled` exits 2) (`TODO`, the single-precision round). `DeviceParity`'s `q-driven` card arm
 converges in 5 outer iterations in each of six single runs under batched

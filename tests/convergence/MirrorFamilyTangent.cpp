@@ -552,7 +552,7 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentAndItsTransposeArePaired )
  * The same with the band solved on its upper half, whose Jacobian is an order
  * better conditioned (kappa 1.1e3 against 8.9e3), so that the bound is one too.
  * V'' is then what the pair's round-off is of, 1e5 eps of its slots' size and
- * the others' under 120 at 65 by 65 (MEASUREMENTS.md M-785): it is differentiated along psi
+ * the others' under 120 at 65 by 65 (MEASUREMENTS.md M-788): it is differentiated along psi
  * twice, by weights that cancel. The other slots are held to the bound as it
  * stands, and V'' with them at the size of the terms it is the sum of.
  */

@@ -1010,7 +1010,7 @@ def test_the_output_count_is_manta_s():
 
 
 #: MEQ's degree for the lines differenced. B along a line is a fit to 128 points
-#: of it (MEASUREMENTS.md M-784), so every B_j of the line kinks where any of
+#: of it (MEASUREMENTS.md M-787), so every B_j of the line kinks where any of
 #: them crosses an element face, by a jump that falls with k.
 LINES_DEGREE = 3
 
@@ -1116,7 +1116,7 @@ def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):
     """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
     fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
     spread and rounding: the band's map read exactly, B_j's the fit's to q~'s
-    gradient (MEASUREMENTS.md M-605, M-784). At steps clear of the fit's kinks,
+    gradient (MEASUREMENTS.md M-605, M-787). At steps clear of the fit's kinks,
     where a derivative is one number."""
     pairs = {}
     for j in range(NODES):

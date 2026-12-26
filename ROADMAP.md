@@ -41,7 +41,7 @@ that reads like work.
 | `SMOOTH-LABEL-EXTENSION-PLAN.md` | a mirror's profiles continued smoothly to zero past its labels. **An option, off by default**: SL-0, SL-1 and SL-3 built, SL-2 not built and SL-4 not taken, both the user's decisions |
 | `MIRROR-BRANCHES-PLAN.md` | the catalogue of where a mirror's equilibrium stops being unique, what is in force against each and what is open. A reference, not a schedule |
 | `THROAT-PLAN.md` | each open field line ends at its own maximum of B. **Not started, not queued**; its first stage's purpose is met by B's fit along the line (`TODO`, *B along a served line has one well*) |
-| `C1-FLUX-PLAN.md` | a flux that is C¹ for the reads that need it: B along a line, the throat, dR/dV. **Not started, not queued**: B along a line is a smooth fit without it (→ **[M-784](MEASUREMENTS.md#m-784)**) |
+| `C1-FLUX-PLAN.md` | a flux that is C¹ for the reads that need it: B along a line, the throat, dR/dV. **Not started, not queued**: B along a line is a smooth fit without it (→ **[M-787](MEASUREMENTS.md#m-787)**) |
 
 Finished plans live where their subject does:
 
@@ -79,7 +79,7 @@ coupled GF1 runs are at tier 0. What is left is that case at tier 1, the
 response's cost per Jacobian build and per GMRES iteration, not yet measured
 on it, and the content rows, the largest part of MEQ's time in the tier-0 run.
 For GFFP, B along a served line has one well
-(→ **[M-784](MEASUREMENTS.md#m-784)**); what that leaves is in `TODO`, *B along
+(→ **[M-787](MEASUREMENTS.md#m-787)**); what that leaves is in `TODO`, *B along
 a served line has one well*.
 
 The order of the rest is:

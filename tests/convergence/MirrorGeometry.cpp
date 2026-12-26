@@ -1694,7 +1694,7 @@ namespace
  *
  * B AT THE THROAT NODES, s = -+1, IS ITS OWN QUANTITY, B_throats, and B the
  * nodes inside them. B is a fit along the line to the continuous flux's
- * (Run's bandFamily(), MEASUREMENTS.md M-784), and the throats lie on the
+ * (Run's bandFamily(), MEASUREMENTS.md M-787), and the throats lie on the
  * box's ends, element faces where q_h is two-valued: no sample of the fit is
  * on one, the nearest 7.5e-5 of the half length inside, and B_throats is the
  * fit's own at the end. Read on the face itself, the sampler took the element

@@ -9,7 +9,7 @@ smooth single maximum). Its consumer is MaNTA's tier-1 coupling
 
 **Its first stage is not needed for the shape beside the throat**: B along a
 line is a fit that reads no point on an end face
-(→ **[M-784](MEASUREMENTS.md#m-784)**), and `B_throats` passes `MirrorGeometry`
+(→ **[M-787](MEASUREMENTS.md#m-787)**), and `B_throats` passes `MirrorGeometry`
 on the plane ends (→ **[M-691](MEASUREMENTS.md#m-691)**). `TODO`, *B along a
 served line has one well*, holds what is left of it.
 

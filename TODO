@@ -361,105 +361,66 @@ Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
   truncation rises.
 
 ================================================================================
+TCV shaped stalls from cold
+Raised 2026-12-26; DriverAcceptanceMachines, red on the runner.
+================================================================================
+
+  examples/machine-d-tcv-shaped.toml's cold first attempt stops moving (8
+  bordered Newton steps under 1/64 of the Newton step) on about half of
+  the meshes gmsh makes at PlasmaSize 0.95 to 1.05 of the file's, which
+  half moving with the gmsh build and with the thread count, and the retry
+  rung closes most of the stalls but exits 2 on one mesh in four of those
+  measured (M-786). Where either route converges it lands on the
+  reference. On the shipped mesh the first attempt stalls at 2.3e-02 of its
+  first merit, and the rung needs 209 iterations with a 45-step crawl, the
+  run's own defect warning. A first attempt that stalls on one mesh and
+  converges on its neighbour, or on the same mesh at another thread count,
+  is a defect in the step or the merit, not the problem's: the problem is
+  the same equilibrium on all of them.
+  theTcvShapedSolvesFromColdOnThreeNearbyMeshes asserts each of PlasmaSize
+  0.975, 1 and 1.025 solves, by either route, to the reference; on the CI
+  image's gmsh 0.975 exits 2. WHAT IS MEASURED (M-786): in both routes
+  the X-point unknown walks off its seed, upwards towards the plasma, on the
+  first steps -- the true X-point is 5e-4 m from the seed -- and the
+  iteration then crawls with the X-point 0.24 m off (first attempt) or
+  pressed against the rung's 0.1225 m relocation cap until no damping is
+  finite (the rung's failures). The Jacobian is consistent with the
+  residual where the trial ladder resolves it. OPEN: why the early steps
+  carry the X-point away from a seed that is already the answer's.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.
 ================================================================================
 
-  Red on every GitHub ubuntu-26.04 runner seen (AMD EPYC 7763, 9V74, 9V45;
-  Intel Xeon 6973P-C, 6975P-C, Platinum 8573C), green here, on MFEM
-  mfem-meq-integration 5f9dcf36af (meq-integration 2d1226cfd2) on both, and
-  on the runner at 3baf38aa07 (c5b6412d6a) with main 15ae323 to the same
-  printed digits:
+  THE MECHANISM. tools/mesh/halfdisc.py meshes at test time through gmsh,
+  and the image's amd64v3 libgmsh 4.14 and OCCT 7.9.2 make a DIFFERENT MESH
+  from the same arguments: the boundary is the same, part of the plasma
+  region's interior is not (mirror-rotating's: 98 interior nodes move by up
+  to 0.54 of the median edge; machine-f-diiid 5132 elements against 5144).
+  Each alone moves the mesh. A claim that holds on one valid mesh and not on
+  another is a defect. tools/ci/image-gmsh.sh unpacks the image's gmsh and
+  runs a command with it in front, so these reproduce here, but only on
+  meshes it makes: a test reuses a cached mesh whose command is unchanged,
+  whichever gmsh made it, so the build tree's *.msh and *.meq-mesh go before
+  each switch.
 
-    * MirrorFamilyTangent, theFamilysTangentIsTheFrozenStatesCentralDifference:
-      worst 4.03e-05 against 4 bandStepToleranceFor( bandAccuracyTarget )
-      = 2.0e-09, the same to four digits on every runner.
-    * InverseSolve, theDriverSolvesAnInverseProblem: the driver exits 4 (a
-      best fit), largest target residual 6.461e-06, where the targets are
-      asserted met.
-    * PythonProfiles, test_a_mirror_in_R_midplane_is_held_through_its_crossing:
-      1.33e-11 of max |psi| against < 1e-11.
+  STILL RED on the runner, in every full run from 2026-12-25 to 2026-12-26
+  (four):
+    * DriverAcceptanceMachines, theTcvShapedSolvesFromColdOnThreeNearbyMeshes:
+      a solver defect, not the test's: see "TCV shaped stalls from cold".
     * PythonDriverParity, test_an_answer_past_the_element_fold_raises_solve_error:
       GF1's L1 k = 3 at tau0 = 3 exits 0 where M-560's fold refusal (exit 2)
-      is asserted.
-  and in the full tier's one run so far (run 47794701349, long tests):
+      is asserted. GREEN here under image-gmsh.sh as well as without it, so
+      gmsh alone does not reproduce it; which branch the solve lands on is
+      the case's claim, and what else on the runner moves it is not
+      measured.
+    * On the EC2 node alone, whose own gmsh is the x86-64-v3 build:
+      PythonDriverParity, test_an_anisotropic_mirror_from_a_dict_is_the_file,
+      green there with baseline gmsh and OCCT on LD_LIBRARY_PATH
+      (2026-12-23). The node keeps that gmsh (the user, 2026-12-23).
 
-    * DriverAcceptance: theRetryRungClosesAStalledFirstAttempt
-      (machine-d-tcv-shaped converges without the retry rung) and
-      theDriverRefusesAnAnswerPastTheElementFold (GF1 exits 0, the fold
-      case above through the driver).
-    * MirrorTableResponse: every case, the table response against its
-      difference, worst 2.2e-04 to 4.2e-04 against 5e-7 on the cut rule and
-      the fixed rule alike, and on the fixed rule the field 6.8e-05 against
-      5e-7 of its scale.
-    * ContentDrivenMirror, theStepsPiecesMeetTheirLaddersUnderAFollowingTau:
-      the held solve does not converge.
-    * RotatingMirrorVacuumGauge,
-      theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots
-      leave the plasma 7.5e-08 from the one read off, against 32 knots'
-      9.1e-08, where the case asserts a fall with the knots.
-    * RotatingMirrorMidplane, theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau
-      (the difference ladder resolves 34 of 35 quantities), and
-      RotatingMirrorBorder, theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule
-      (no two neighbouring rungs free of a kink).
-
-  Each of these six is green here on baseline gmsh's meshes and red, with
-  CI's digits, on v3's; why each answer moves is not measured.
-
-  WHAT IS ESTABLISHED. Each of the first four goes green when gmsh alone (libgmsh4.14,
-  python3-gmsh, OCCT 7.9) is swapped to its baseline amd64 build after MEQ
-  and MFEM are built, and stays red with each of libblas3/liblapack3,
-  SuiteSparse, python3-numpy and netcdf/hdf5 swapped instead. These four solve
-  on a mesh tools/mesh/halfdisc.py makes at test time through gmsh, and the
-  image's amd64v3 gmsh makes a DIFFERENT MESH from the same arguments: the
-  boundary is the same, the interior is not. mirror-rotating's: 1278
-  elements and 678 nodes from baseline gmsh, 1276 and 677 from v3; all 76
-  boundary nodes and 504 interior ones agree to the bit, and 98 interior
-  nodes, all in the plasma region, move by up to 0.54 of the median edge;
-  MirrorFamilyTangent's session mirror 1354 against 1352 elements,
-  machine-f-diiid 5132 against 5144. Here, with the image's v3 libgmsh and
-  OCCT on LD_LIBRARY_PATH and MEQ and MFEM unchanged, all ten go red with
-  CI's digits. So each is a claim that holds on one mesh and not on another
-  equally valid one:
-    * MirrorFamilyTangent (now red here as well, round-off-bound, and
-      listed in known-red's main section; see "MirrorFamilyTangent's
-      difference is round-off-bound"): the failing kind is B_j at s = 0.5 -- central
-      difference 5.0e-10 at s and 1.2e-04 at 2s, Richardson 4.0e-05. B_j
-      kinks where its node crosses a face, and the case holds B_j at
-      s = 0.5 because no node crosses within |t| <= 2s = 1; on v3's mesh one
-      does, inside the 2s stencil and outside the s one. The bound is not
-      what moves: the step needs to be chosen clear of each entry's kinks
-      (the case already locates them), on any mesh.
-    * InverseSolve: examples/machine-f-diiid-inverse.toml's targets come from
-      a forward solve on baseline gmsh's mesh, 22 isoflux rows and the
-      X-point against 4 currents. Overdetermined, they are met to the Newton
-      tolerance only on that mesh; on another the best fit leaves a
-      discretisation-sized 6.5e-06 and the driver exits 4, correctly. The
-      targets need to come from the mesh the case runs on, or the mesh needs
-      to be the one they came from.
-    * PythonDriverParity: GF1's L1 k = 3 at tau0 = 3 reaches the spurious
-      branch (5 of 4760 elements past the fold, exit 2) on baseline gmsh's
-      fold.msh and converges in 7 steps with none past the fold (exit 0) on
-      v3's. The case needs an answer past the fold that does not depend on
-      which branch one mesh lands on.
-    * PythonProfiles: the re-solve through the mirror's own crossing reads
-      9.9e-13 of max |psi| on baseline gmsh's mesh and 1.33e-11 on v3's
-      (CI's digits) against a bound of 1e-11: the gap moves 13x from one
-      mesh to the other, and the bound sits between the two, nearly five
-      decades below MEQ's 5e-7 accuracy target. What sets the gap on a
-      given mesh is not measured.
-  ONE MORE, on the EC2 node, whose Ubuntu gmsh is the x86-64-v3 build: red
-  there and green with baseline gmsh and OCCT on LD_LIBRARY_PATH
-  (2026-12-23), and not in known-red.txt: PythonDriverParity's
-  test_an_anisotropic_mirror_from_a_dict_is_the_file. The node keeps that
-  gmsh (the user, 2026-12-23).
-  REPRODUCED HERE, NO RUNNER NEEDED: tools/ci/image-gmsh.sh unpacks the
-  image's amd64v3 libgmsh 4.14 and OCCT 7.9.2 and runs a command with them
-  in front. Each alone moves the mesh: halfdisc.py's RotatingMirrorRoute
-  mesh comes out bit-identical from this machine's gmsh and from the image's
-  baseline amd64 builds, and different from each of v3 libgmsh with baseline
-  OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
   WHAT IS OPEN: each of these, as its own defect: a claim that holds on
   one valid mesh and not on another is made to hold on any, by its fixture,
   its precondition or the code it tests, and no bound is loosened (the
@@ -471,7 +432,12 @@ section, non-blocking in CI.
   interpolation, which in psi* grows tenfold where the midplane runs through
   a vertex, and is now asserted in crossing space against that
   interpolation as measured on the case's own mesh (M-779). The same kink
-  is the first suspect for RotatingMirrorVacuumGauge's 128 knots against 32.
+  set RotatingMirrorVacuumGauge's red: it asserted that 128 knots take the
+  relabelled plasma's distance under half of 32 knots', where on the
+  image's mesh 128 knots interpolate the kinked crossing only 0.65 as far.
+  Its finer arm is now the least knot count, to 1024, whose interpolant of
+  the answer's own crossing is a quarter of 32 knots' or less, measured on
+  the case's mesh (M-784).
   RotatingMirrorAnisotropicMidplane was one of each: the midplane flux
   under Delta was one Gauss rule per panel, short of round-off on a long
   panel (MEQ's, fixed), and the label columns were compared through geq's
@@ -498,6 +464,12 @@ section, non-blocking in CI.
   and 2.66 on the image's). Its rungs are now the PlasmaSize 0.1 mesh
   refined uniformly, and read 5.4 and 6.9 on both against the unchanged 3;
   without the extension the cut rule reads 2.5 and 2.1 on them (M-783).
+  InverseSolve was the test's: the shipped inverse file's targets were read
+  off this machine's mesh and overdetermine the four currents, so on the
+  image's they are a best fit (6.461e-06) and the driver exits 4,
+  correctly. The driver case now runs that file with its targets re-read on
+  the mesh it runs on, and both meet them, the currents within 1.5e-11
+  (M-785); the example's header says its targets are one mesh's.
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
@@ -1204,12 +1176,12 @@ Raised 2026-11-26 by the user for the throat, 2026-12-23 for the whole line.
   part of the high-priority coupled work (ROADMAP.md). s = 0 stays at z = 0,
   not at B's own minimum, and where the coils are marked their own image the
   lines are too.
-  WHAT IS BUILT (MEASUREMENTS.md M-784). R along each line is checked beside B
+  WHAT IS BUILT (MEASUREMENTS.md M-787). R along each line is checked beside B
   for one maximum, and phi, a function of R along a line, needs no check of its
   own while every species is isotropic. B along each line is a truncated
   Chebyshev fit to |q~|. Under [conductors] UpDownSymmetric the band is solved
   on its upper half, d/dz = 0 at z = 0, and all of a line is its own image
-  about z = 0 to the bit (the user, 2026-12-23; M-785). Status
+  about z = 0 to the bit (the user, 2026-12-23; M-788). Status
   bit MirrorNotOneWell is set by a second well of any depth and the run warns;
   the fit's degree is frozen with the session's decisions, and E' and its
   transpose are the fit's. On the converged state of the tier-0 GF1 run every
@@ -1229,7 +1201,7 @@ Raised 2026-11-26 by the user for the throat, 2026-12-23 for the whole line.
     its two halves. [solver] UpDownSymmetry, which solves half the machine, is
     refused beside a box.
   - B OFF THE BAND'S MAP is 4 to 12 times more accurate away from the edge
-    lines (M-784) and is not served: B is the solved field's, the user's.
+    lines (M-787) and is not served: B is the solved field's, the user's.
 
   THE THROAT'S PART, as first raised. The fit reads no point on an end face,
   the nearest 7.5e-5 of the half length inside, and its throat is one smooth
@@ -1667,7 +1639,7 @@ skips; MEASUREMENTS.md M-477 onwards.
     solve phase a median 1.09x over 32 examples AT LOAD 37 TO 50 (not a
     timing). TWO CHANGES OF OUTCOME TO RESOLVE BEFORE MERGING:
     machine-d-tcv exits 0 off (32 s) and exits 2 on (487 s); and
-    DriverAcceptance's theRetryRungClosesAStalledFirstAttempt converges on,
+    DriverAcceptance's theTcvShapedSolvesFromColdOnThreeNearbyMeshes converges on,
     without the rung, to psi_ax 6.226e-2, 1.77 from the reference, and
     aWarmAdaptiveCycleConvergesOnTheNewtonRung crawls on (14 warm Newton
     steps against 9 cold) -- both red off too, by other failures. TO MERGE
@@ -1808,7 +1780,7 @@ skips; MEASUREMENTS.md M-477 onwards.
   - DriverAcceptance: aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1
     16 steps against 9; psi_ax 3.8e-3 from double's, bound 2.5e-4, M-478);
     theProfileScaleCrossesEachAdaptiveCycle (scale-gauge-adaptive-doubled
-    exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
+    exits 2); theTcvShapedSolvesFromColdOnThreeNearbyMeshes (machine-d-tcv-shaped
     exits 2).
   - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
     by its cuda arm ("The q-driven loop in single"); QDrivenCurvedBoundary 1.1e-5
@@ -3349,7 +3321,7 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      fill.  Two things to look at: why an MKL-thread perturbation picks the
      branch in single and not in double, and whether an answer whose support
      did not settle and whose plasma sits in the conductors should exit 0.
-     DriverAcceptance's theRetryRungClosesAStalledFirstAttempt is red on it
+     DriverAcceptance's theTcvShapedSolvesFromColdOnThreeNearbyMeshes is red on it
      in single.
 
   6. THE INTERNAL LAYER'S k = 3 COLD SOLVE WANDERS ON SOME MESHES.  On
