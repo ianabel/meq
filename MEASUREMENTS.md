@@ -33375,20 +33375,35 @@ iterations, crawling 45 steps in a row below 1/64 of the Newton step; the
 failing rungs stop at 0.41 of their first merit.
 
 **Where the iterations go** (`--profile`, `--trace-solver-reproducible 4`,
-this machine's gmsh; the true X-point is ( 0.7502, −0.5495 ), 5e-4 m from
-its seed ( 0.75, −0.55 )). On the shipped mesh the first attempt's X-point
-unknown leaves the seed on its first steps and settles at ( 0.857, −0.331 ),
-0.24 m off; from its ninth step every step is damped to 4.9e-4 and the
-field residuals of successive iterates are parallel to 1e-5 (cos 0.99999).
-At PlasmaSize 0.95 the first attempt's X-point reaches ( 0.84, 0.12 ), the
-midplane, in one half-damped step, and crawls from there. The retry rung's
-X-point walks off the seed the same way, upwards, to the cap: from its
-fourth step 8 to 10 of each step's 12 trials are refused by the 0.1225 m
-relocation cap, the iterate pressed against it at ( 0.704, −0.437 ), until
-no damping is finite. Where the trial ladder is resolved, the full step's
-merit against the linear prediction falls by about 4 a halving: the
-Jacobian is consistent with the residual there, and what fails is where the
-step takes the X-point.
+this machine's gmsh; the answer's X-point is ( 0.7502, −0.5495 ), 5e-4 m
+from its seed ( 0.75, −0.55 )). Each iterate's own saddle, located
+independently by `CriticalPointFinder` from the seed and from the X-point
+unknown, against the unknown itself, on the shipped mesh's first attempt:
+
+| step | X-point unknown | `|q|` there | the iterate's saddle |
+|---|---|---|---|
+| 0 | ( 0.750, −0.550 ) | 4.9e-03 | ( 0.743, −0.606 ) |
+| 1 | ( 0.775, −0.738 ) | 5.3e-03 | ( 0.839, −0.757 ) |
+| 3 | ( 0.945, −0.541 ) | 2.1e-02 | ( 0.790, −0.557 ) |
+| 7 | ( 0.890, −0.477 ) | 1.3e-02 | ( 0.783, −0.431 ) |
+| 9–16 | ( 0.857, −0.331 ) | 9.0e-03 | ( 0.780, −0.282 ) |
+
+The first step's X-point move is ( 0.099, −0.752 ), of which the frozen
+field's `−J⁻¹q` is ( −0.013, −0.067 ): the rest is the field's change at
+the point, the first step's full trial multiplying the merit by 16.6. The
+unknown then lags the saddle by 0.08 to 0.16 m, and **the saddle itself
+climbs 0.27 m above the answer's**: from step 9 every step is damped to
+4.9e-4 with successive field residuals parallel to 1e-5. Placing the
+unknown on the located saddle at every trial (a probe, not a route) does
+not close it: three of the ten meshes above still exit 2, the shipped one
+among them, its first attempt following a second saddle to `R = 0`. So
+the X-point is the symptom: the field's iterates drift to a state whose
+null is far above the answer's, and the linear tracking of it is not what
+stalls. The retry rung's failures press the unknown against its 0.1225 m
+relocation cap, 8 to 10 of each step's 12 trials refused there, until no
+damping is finite. Where the trial ladder is resolved, the field block's
+deviation from the linear prediction falls by about 4 a halving: the
+Jacobian is consistent with the residual.
 
 ### M-787
 
