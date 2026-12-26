@@ -25,20 +25,10 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # only is a MEQ portability defect, so each is listed here, run in the same
 # non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
 # the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
-# Each is red on the development machine too with the image's libgmsh and OCCT
-# in place of baseline amd64's, MEQ and MFEM unchanged, and the first three, with
-# MirrorFamilyTangent (now red here too and listed above), go green on the runner
-# with gmsh alone swapped back (tools/ci/use-baseline-amd64.sh).
-# RotatingMirrorMidplane and RotatingMirrorBorder (both its parts) are red there too.
+# InverseSolve and DriverAcceptanceMachines are red on the development
+# machine too under tools/ci/image-gmsh.sh, the image's gmsh in front, on
+# meshes it made; PythonDriverParity is not.
 
 InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
-PythonProfiles          # the mirror in R through its own crossing: 1.33e-11 of max |psi| against 1e-11
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
 DriverAcceptanceMachines  # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung
-DriverAcceptanceFold    # theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 0
-MirrorTableResponse     # the table response against its difference on the cut rule: worst 3.9e-04 against 5e-7
-MirrorTableResponseFixedRule  # the table response against its difference on the fixed rule: worst 4.2e-04 against 5e-7
-ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
-RotatingMirrorMidplane  # red on the image's gmsh (TODO, Runner-only reds)
-RotatingMirrorBorder    # red on the image's gmsh (TODO, Runner-only reds)
-RotatingMirrorBorderFollowing  # the border suite's other part, on the same mesh (TODO, Runner-only reds)
