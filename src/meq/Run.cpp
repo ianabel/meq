@@ -6542,6 +6542,7 @@ int meq::Run::Impl::setUp()
 		// Whether the exact restart below started a box's labels at the
 		// file's, so the rule that reads them off the starting state does not.
 		bool labelsFromFile = false;
+		bool boundaryFromFile = false;
 		if ( sessionWarm && firstCycle )
 		{
 			seedFromSession( *fresh );
@@ -6685,15 +6686,18 @@ int meq::Run::Impl::setUp()
 							             unchanged ? "are" : "are not" );
 
 							// AND psi_bnd AT THE FILE'S, ON THIS ROUTE ONLY. A
-							// fresh solver starts it at zero on purpose: a start
-							// NEAR the answer drifts or changes branch
-							// (CLAUDE_FB.md, *The diverted machine's support*).
+							// fresh solver starts it at zero, or beside the
+							// X-point at the starting state's flux at the seed
+							// (makeSolverBody(), below).
 							// This is a start AT it, the whole iterate with it,
 							// so the border row is satisfied rather than seeded
 							// nearby, and the branch is the file's own. M-298
 							// measures that it lands there.
 							if ( storedGuess->hasPsiBoundary() )
+							{
 								fresh->setBoundaryFluxInitial( storedGuess->psiBoundary() );
+								boundaryFromFile = true;
+							}
 							// AND ITS BRANCH: no branch stage (solveChoosingBranch()).
 							startedWarm = true;
 
@@ -6818,11 +6822,9 @@ int meq::Run::Impl::setUp()
 		/*
 		 * A MIRROR'S STARTING LABELS ARE READ OFF THE STATE IT STARTS FROM.
 		 *
-		 * psi_bnd starts every bordered solve at zero on a fresh solver. On a
-		 * tokamak that is the right place: a limited machine started NEAR its
-		 * answer drifts to the iteration cap, and a diverted one reaches a
-		 * different equilibrium -- which is why setBoundaryFluxInitial() is not
-		 * a key. On a mirror zero is the wrong side: the first span is then
+		 * psi_bnd starts a fresh solver at zero. Beside the X-point it starts
+		 * at the starting state's flux at the seed (below), and a limited
+		 * tokamak keeps zero. On a mirror zero is the wrong side: the first span is then
 		 * psi_ax - 0 > 0 where the answer's is negative, and the box sits
 		 * around the axis instead of between the labels. MR-4b measured that as
 		 * five Newton steps instead of three to the same answer -- a cost, but
@@ -6906,6 +6908,34 @@ int meq::Run::Impl::setUp()
 						"room) ends a profile falling inward before it; a profile flat at the inner label ends at "
 						"exactly that width" );
 			}
+		}
+
+		/*
+		 * A DIVERTED MACHINE'S psi_bnd STARTS AT THE STARTING STATE'S FLUX AT
+		 * THE X-POINT SEED, by the mirror's rule above and for its reason: the
+		 * row XP-3 closes is psi_bnd - psi_h( x_X ) = 0, and this is the start
+		 * that meets it. From zero the first step carries psi_bnd across the
+		 * whole plasma's flux, the support with it, and the X-point unknown
+		 * walks off a seed the answer's null is within a millimetre of: TCV
+		 * shaped stalls on about half of nearby meshes, and on CE-5's live
+		 * support the relocation cap stops five machines (MEASUREMENTS.md
+		 * M-703, M-792). A FIXED RULE AND NOT A KEY. The start selects nothing
+		 * the run promises: a cold diverted solve reports an equilibrium it
+		 * reaches, not a named one of several (EDGE-NEWTON-PLAN.md section 9).
+		 * Not under a session's warm resolve, nor where a restart read the
+		 * file's own psi_bnd back, which start where they were.
+		 */
+		if ( bordered && normalised && !config->getSource().supportIsBox() && fresh->xPointIsAnUnknown()
+		     && !( sessionWarm && firstCycle ) && !boundaryFromFile )
+		{
+			fresh->prepare();
+			double seed = 0.0;
+			if ( !totalFluxAt( fresh->potential(), xPointSeedR, xPointSeedZ, seed ) )
+				throw std::runtime_error( "[boundary.xpoint] R, Z -- the X-point's seed -- is not inside the mesh" );
+			fresh->setBoundaryFluxInitial( seed );
+			std::printf( "MEQ: psi_bnd starts at %.6e, the starting state's flux at the X-point seed ( %g, %g )\n",
+			             seed, xPointSeedR, xPointSeedZ );
+			std::fflush( stdout );
 		}
 
 		return fresh;

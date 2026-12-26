@@ -34189,3 +34189,74 @@ both pedestals to 172583 at OMP 8.
 
 Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
 C at `j = 0`; why the 0.02 ladder's last pair does not fall.
+
+
+### M-792
+
+**ON CE-5'S LIVE SUPPORT, psi_bnd STARTED AT THE STARTING STATE'S FLUX AT THE
+X-POINT SEED TAKES EVERY DIVERTED EXAMPLE BUT ONE TO EXIT 0, FOUR OF THEM
+WHERE MAIN FAILS; THE ROWS CE-5 MOVED TO B COME BACK TO MAIN'S, TWO MOVE TO
+ANOTHER EQUILIBRIUM, AND TCV SHAPED REACHES A COLD ON ALL SIX OF ITS THREE
+NEARBY MESHES UNDER BOTH GMSH BUILDS.** Every shipped `examples/*.toml`
+through `meq-run`, one run each, double, OMP 4, `--trace-solver-reproducible
+4`, two runs at once on an otherwise idle machine. Main is the gate's build of
+94d24f2a (the sweeps and the freeze; main's later commits change no tokamak
+row); CE-5 is `feature/ce5-on-main` at 635356b (main with CE-5 merged, `psi_bnd`
+from zero); the seed is the same with `psi_bnd` started at the starting
+state's total flux at the X-point seed wherever the X-point is an unknown.
+`r` is 1 where the first attempt failed and the bordered Picard rung
+converged. Rows not listed exit 0 on all three with the same `ψ_ax` to every
+printed digit, or exit 1 on all three (`manufactured`, the same refusal).
+
+| example | main: exit, `ψ_ax` | CE-5 | CE-5 with the seed: exit, `ψ_ax`, `r` |
+|---|---|---|---|
+| diverted-tokamak (the limiter point, no X-point unknown) | 0, 8.266089e-02 | 0, 8.486310e-02 | 0, 8.486310e-02, 0 |
+| diverted-tokamak-generated | 0, 8.266115e-02 | 0, 8.486705e-02 | 0, 8.266117e-02, 1 |
+| diverted-tokamak-xpoint | 0, 8.266089e-02 | 0, 8.486740e-02 | 0, 8.266114e-02, 1 |
+| limited-tokamak-filament-curve | 0, 9.273847e-02 | 2 | 2 (two multi-arc elements where the Newton stopped) |
+| machine-a-testtokamak | 0, 8.068041e-02 | 0, 8.484914e-02, crawl 170 | 0, 8.068206e-02, 1, crawl 9 |
+| machine-a-testtokamak-shaped | 0, 8.073564e-02 | 0, 8.484510e-02, crawl 169 | 0, 8.073751e-02, 0 |
+| machine-b-ffprime | 2 | 2 | 0, 9.724036e-02, 1, crawl 195 |
+| machine-b-ffprime-shaped | 2 | 2 | 0, 9.724867e-02, 1, crawl 195 |
+| machine-c-mast | 0, 5.896471e-02 | 2 | 0, 5.896444e-02, 1 |
+| machine-c-mast-shaped | 2 | 0, 9.019574e-02 | 0, 9.019574e-02, 0 |
+| machine-d-tcv | 2 | 2 | 0, 2.254950e-02, 1 |
+| machine-d-tcv-shaped | 0, 2.250492e-02, crawl 45 | 2 | 0, 2.250491e-02, 0 |
+| machine-e-diamagnetic | 0, 8.369145e-02 | 2 | 0, 8.903975e-02, 0: **another equilibrium** |
+| machine-e-diamagnetic-shaped | 0, 8.369947e-02 | 2 | 2: a multi-arc element where the branch stage stopped, then the retry at the cap |
+| machine-g-mastu | 0, 8.804161e-02 | 0, 8.395715e-02 | 0, 8.395715e-02, 0 |
+| machine-g-mastu-shaped | 2 | 0, 9.353423e-02 | 0, 9.381323e-02, 1, crawl 62 |
+| mastu-nke | 0, 9.162569e-02 | 2 (M-708's double root on `R = 0`) | 0, 9.162619e-02, 0 |
+
+The rows that converge on both main and the seed and agree, agree to 2e-05
+relative or better: the cut rule against the fixed. `mastu-nke`'s double root
+is gone because `ψ_h − ψ_b` is no longer zero along `R = 0` at the start.
+
+**TCV shaped from cold** on the meshes of `PlasmaSize` 0.95 to 1.05, this
+machine's gmsh (`g0`) and the CI image's (`g1`), OMP 2, reproducible at 2:
+
+| PlasmaSize | g0 | g1 |
+|---|---|---|
+| 0.95 | exit 2: the branch stage and the retry at the cap | 0, A |
+| 0.975 | 0, A | 0, A |
+| 1.0 | 0, A | 0, A, `r` |
+| 1.025 | 0, A, `r` | 0, A |
+| 1.05 | exit 2: a multi-arc element, then the cap | 0, C (`ψ_ax` 1.359e-02, two maxima) |
+
+A is `ψ_ax` 2.2505e-02 at ( 0.9151, −0.0023 ), X ( 0.7502, −0.5495 ), on
+every mesh it is reached. On CE-5 without the seed, of the six meshes of
+0.975 to 1.025 four exit 2 (g0 and g1 at 0.975 and at 1.0) and
+two reach A.
+
+Probes, not built (one change each, the seed on): the cap off reaches the
+machine's other null or loses the axis (`machine-c-mast` exits 1 with its axis
+at `R = −0.0035`); the trial's X-point projected onto the cap instead of
+rejected closes `machine-e-diamagnetic-shaped`, `machine-g-mastu-shaped` and
+TCV at g0 0.95, and crawls without end in the retry rung, which has no stall
+limit, on four others; the branch stage skipped closes
+`machine-e-diamagnetic-shaped` and fails `machine-b-ffprime` twice and
+`mastu-nke`.
+
+Not covered: repeat runs (one each); thread counts other than these; why
+`machine-e-diamagnetic` moves; the crawls.
+
