@@ -33401,9 +33401,57 @@ the X-point is the symptom: the field's iterates drift to a state whose
 null is far above the answer's, and the linear tracking of it is not what
 stalls. The retry rung's failures press the unknown against its 0.1225 m
 relocation cap, 8 to 10 of each step's 12 trials refused there, until no
-damping is finite. Where the trial ladder is resolved, the field block's
-deviation from the linear prediction falls by about 4 a halving: the
-Jacobian is consistent with the residual.
+damping is finite.
+
+**THE MACHINE HAS AT LEAST THREE DISCRETE EQUILIBRIA, AND THE COLD START
+LIES BETWEEN THEIR BASINS.** Each restarted from its own `.nc` through the
+shipped configuration, with nothing changed, converges in 2 or 3 steps
+and stays:
+
+| | `psi_ax` | `psi_bnd` | X-point | axis |
+|---|---|---|---|---|
+| A, the reference | 2.2505e-02 | 4.038e-03 | ( 0.750, −0.550 ) | ( 0.9151, −0.0023 ) |
+| B (image's gmsh, 1.025) | 2.5042e-02 | 5.689e-03 | ( 0.606, −0.830 ) | ( 0.9300, −0.0019 ) |
+| C (this machine's gmsh, 1.025) | 1.4491e-02 | 6.034e-03 | ( 0.624, −0.837 ) | ( 0.843, ±0.27 ), two maxima |
+
+The cold first step heads for B's and C's lower X-point: its trials put the
+null at ( 0.849, −1.302 ), ( 0.800, −0.926 ), ( 0.775, −0.738 ), and the
+iterate's own saddle reaches ( 0.839, −0.757 ) after it.
+
+**AND WHAT TURNS LEAVING A BASIN INTO A STALL IS THE SOURCE'S JUMP AT THE
+FROZEN EDGE.** The first sweep freezes the support at the guess's flux at
+the seed, 4.884e-03, while `psi_bnd` starts at 0 and `F` is evaluated at
+the live labels, so wherever the live `psi_bnd` is not the frozen edge `F`
+is cut there at `p′( Psi_live )`, a jump nothing in the Jacobian carries
+(M-315's mechanism). `Psi_live` at the frozen edge, against `p′`'s peak of
+8.5e+03:
+
+| | `Psi_live` at the frozen edge | `p′` there |
+|---|---|---|
+| first attempt, step 0 | 0.28 | 1.3e+03 |
+| first attempt, stalled, steps 9–16 | 0.54 | 4.0e+03 |
+| retry rung, crawling, steps 3–199 | 0.20 to 0.21 | 1.0e+03 |
+| retry rung, converged first sweep | 0.046 | 4e+01 |
+
+Every stalled first attempt and crawl on the ten meshes sits at
+`|Psi_live| ≥ 0.09`. At the stall the field block's deviation from the
+linear prediction falls by 1.9 to 2.7 a halving, not 4: a first-order term
+the Jacobian lacks. Three probes on the ten meshes, each through a
+temporary switch:
+
+| probe | exit 0 | via the rung | what it says |
+|---|---|---|---|
+| `psi_bnd` started at the frozen edge | 10 | 4 | the first step still carries `psi_bnd` 0.9e-03 above the edge, `Psi_live` −0.08 to −0.18, and the four stall there |
+| the support live inside Newton (`PlasmaSupportSweeps = 0`) | 0 | — | a moving cut is no better |
+| `F`'s argument zero at the frozen edge, `dF/dpsi_bnd` zero with it (M-315's C) | 10 | 5 | the jump gone: first attempts converge their first sweep, and **two report B and C with exit 0** |
+
+The cut rule, which carries the edge term, is not a probe here: beside a
+one-sided support it refuses the X-point's doubly cut elements and lands
+elsewhere (CE-5). So the stall is a cold diverted solve leaving the
+reference's basin, and the frozen edge's jump is why it crawls instead of
+arriving: remove the jump and the solve arrives, at whichever equilibrium
+the first steps chose. Which one, and whether the stall catches it first,
+moves with the mesh and the thread count.
 
 ### M-787
 
