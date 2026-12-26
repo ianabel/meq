@@ -9793,19 +9793,12 @@ A stopping target three orders tighter moves `ψ` by 0.
 and ended at 4.4e-15, 2.2× above it — a stopping point that can land on
 either side.
 
-**MR-4c, rms over geq's 4225 nodes against level 2, `k = 4` `ψ*`** (whose own
-error is bounded at 3.5e-09 max, 2.0e-10 rms):
-
-| k | levels | `ψ_h` rms | rates | `ψ*` rms | rates |
-|---|---|---|---|---|---|
-| 1 | 1, 2, 3 | 1.41e-04, 4.02e-05, 1.15e-05 | 1.81, 1.81 | 1.33e-05, 1.69e-06, 2.28e-07 | 2.97, 2.89 |
-| 2 | 1, 2, 3 | 3.37e-05, 4.74e-06, 6.51e-07 | 2.83, 2.86 | 9.01e-07, 4.43e-08, 1.50e-09 | 4.35, 4.88 |
-| 3 | 0, 1, 2 | 6.91e-05, 6.57e-06, 5.85e-07 | 3.40, 3.49 | 2.28e-06, 4.93e-08, 5.73e-10 | 5.53, 6.43 |
-
-Design rates under [M-09](#m-09) with the inner edge's `j = 2`: `ψ_h`
-`min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the two-tier rule for
-`ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2` is not yet asymptotic —
-a level-4 probe at `k = 1` reads 1.94 — and is printed.
+**MR-4c**'s rates, in L2 over the plasma box against level 2, `k = 4` `ψ*`,
+are [M-781](#m-781). Design rates under [M-09](#m-09) with the inner edge's
+`j = 2`: `ψ_h` `min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the
+two-tier rule for `ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2`
+is not yet asymptotic — a level-4 probe at `k = 1` reads 1.94 at geq's
+nodes — and is printed.
 
 **Aligning the cutoff**, `ψ*` rms at `k = 3`, with and without the box's edges
 on element faces:
@@ -33193,3 +33186,44 @@ table through a 257-knot cardinal spline instead:
 
 The source's share alone still misses by 1.5e-02 to 4.8e-02, more than a
 hundred spreads.
+
+### M-781
+
+**MR-4c's RATES IN L2 OVER THE PLASMA BOX AGREE ON BOTH HALF-DISCS WHERE THE
+NODES' RMS DOES NOT; AT k = 1 LEVEL 1 IS NOT ASYMPTOTIC ON EITHER.**
+`RotatingMirrorResolution`, `psiConvergesAtTheRateItsEdgesAllow`, against
+level 2 at k = 4, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+"Box" is `boxErrors()`: L2 over R <= 0.75 m, |z| <= 1.5 m, a union of
+elements at every level (2.25 m² to round-off on both); "nodes" is the rms
+over geq's 65 × 65 grid.
+
+Where the error sits, level 0, k = 3: psi_h's error at points 1% of the way
+from each vertex to its element's centroid, the worst vertices against the
+median element's centroid:
+
+| half-disc | worst vertex | psi_h there | q_h there | median centroid: psi_h, q_h |
+|---|---|---|---|---|
+| this machine's | ( 0.2304, -0.1000 ) | 4.14e-04 | 1.19e-02 | 1.61e-07, 1.07e-06 |
+| image's | ( 0.2304, 0.0000 ) | 4.30e-04 | 1.13e-02 | 1.74e-07, 1.37e-06 |
+
+The worst corners on both lie at R = 0.17 to 0.32 m, among the elements
+with the largest reaction (`elementFold()`'s worst ratios, 0.054 at most:
+no fold). On the image's half-disc that vertex is 0.9 mm from geq's node
+( 0.23125, 0 ), whose q_h error is 87% of the nodes' mean square at level 1
+and 57% at level 0.
+
+Rates, pair by pair (box; nodes):
+
+| quantity, k, levels | this machine's | image's | asserted above |
+|---|---|---|---|
+| psi*, 1, 1–2 | 2.844; 2.880 | 2.575; 2.620 | — (not a rung) |
+| psi*, 1, 2–3 | 2.871; 2.880 | 2.956; 2.979 | 2.85 |
+| psi*, 2, 1–2, 2–3 | 4.187, 4.232; 4.231, 4.050 | 4.750, 3.981; 4.620, 4.041 | 3.70 each, 3.85 over |
+| psi_h, 3, 0–1, 1–2 | 3.335, 3.673; 3.463, 3.500 | 3.417, 3.569; 3.313, 3.663 | 3.20 each, 3.35 over |
+| psi*, 3, 0–1, 1–2 | 4.838, 4.996; 4.873, 5.350 | 4.980, 4.793; 4.718, 5.073 | 3.70 each, 3.85 over |
+| q_h, 3, 0–1 | 3.403; 3.563 | 3.492; 2.927 | 3.20 |
+
+The box norms at level 2 and 3, k = 1: psi* 2.168e-07 and 2.965e-08 here,
+2.310e-07 and 2.977e-08 on the image's. The reference's own psi* error,
+bounded from level 1 at rate 4, is 1.69e-10 in the box on both.

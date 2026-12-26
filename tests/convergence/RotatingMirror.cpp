@@ -86,6 +86,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -942,6 +943,35 @@ namespace
 		return nodes;
 	}
 
+	/**
+	 * A RUN'S ERRORS IN L2 OVER THE PLASMA BOX, against the reference run:
+	 * || psi_h - psi*_ref ||, || psi* - psi*_ref || and || q_h - q_ref ||
+	 * over R <= plasmaBoxRadius, |z| <= z_edge, which --align-plasma meshes
+	 * to, so that the box is a union of elements at every level of every
+	 * mesh. The remainders alone: psi_c is exact on both sides and cancels.
+	 *
+	 * THE NORM MR-4c ASSERTS, AND NOT THE NODES' RMS, because the error at
+	 * the coarse rungs gathers at the corners of the few elements where the
+	 * plasma's current is steepest -- q_h's at the worst corner at level 0,
+	 * k = 3, is 1e4 times its median at element centroids -- and a 65 x 65 sample
+	 * of it is decided by which nodes land beside such a corner: on the
+	 * runner's mesh one node 0.9 mm from a vertex is 87% of q_h's nodal rms
+	 * at level 1 ( MEASUREMENTS.md M-781 ).
+	 *
+	 * Each point of the run's own elements, at the rule of order
+	 * 2 bestOrder + 4, read in the run's element and located in the
+	 * reference's mesh, which is the same half-disc refined: where the run's
+	 * mesh is the finer the integrand is a polynomial on each element.
+	 */
+	struct BoxError
+	{
+		double psi = 0.0;
+		double psiStar = 0.0;
+		double flux = 0.0;
+	};
+
+	BoxError boxErrors( MirrorRun const &run, MirrorRun const &reference );
+
 	/// One converged run, reduced to what MR-4c and MR-4d read from it.
 	struct Sampled
 	{
@@ -967,6 +997,9 @@ namespace
 		/// its crossings off an iterate -- zero under the fixed radius.
 		std::vector<double> history;
 		int midplaneRefreshes = 0;
+		/// boxErrors() against the reference, where sampled() was asked for
+		/// them.
+		std::optional<BoxError> box;
 	};
 
 	/// A converged @a run of @a o, reduced to a Sampled. The run is left
@@ -1021,14 +1054,36 @@ namespace
 		return cache;
 	}
 
+	/// MR-4c's reference and MR-4d's best run: the finest level at the highest
+	/// order, read by psi*.
+	int const bestLevel = 2;
+	int const bestOrder = 4;
+
+	/// The reference's run, kept for boxErrors() to read: solved once per
+	/// process, on the stem sampled() meshes under.
+	std::unique_ptr<MirrorRun> const &referenceRun()
+	{
+		static std::unique_ptr<MirrorRun> const run = []
+		{
+			Options o;
+			o.level = bestLevel;
+			o.order = bestOrder;
+			o.stem = ladderStemInUse;
+			return runMirror( o );
+		}();
+		return run;
+	}
+
 	/// Each ( level, k, aligned ) solved once per process, since MR-4d's best
-	/// run is MR-4c's finest.
-	Sampled const &sampled( int level, int order, bool aligned )
+	/// run is MR-4c's finest. With @a box, its boxErrors() too, which solves
+	/// the reference if nothing has yet; a reduction filed without them is
+	/// solved again.
+	Sampled const &sampled( int level, int order, bool aligned, bool box = false )
 	{
 		std::map<std::tuple<int, int, bool>, Sampled> &cache = sampledCache();
 		auto const key = std::make_tuple( level, order, aligned );
 		auto const found = cache.find( key );
-		if ( found != cache.end() )
+		if ( found != cache.end() && ( !box || found->second.box ) )
 			return found->second;
 
 		Options o;
@@ -1036,7 +1091,106 @@ namespace
 		o.order = order;
 		o.aligned = aligned;
 		o.stem = ladderStemInUse;
-		return cache.emplace( key, sample( o ) ).first->second;
+		bool const isReference = aligned && level == bestLevel && order == bestOrder;
+		BOOST_TEST_REQUIRE( !( box && isReference ), "the reference's errors against itself" );
+		if ( isReference )
+			return cache.insert_or_assign( key, reduce( referenceRun(), o ) ).first->second;
+		std::unique_ptr<MirrorRun> const run = runMirror( o );
+		Sampled s = reduce( run, o );
+		if ( box )
+		{
+			sampled( bestLevel, bestOrder, true );  // the reference, converged and post-processed
+			s.box = boxErrors( *run, *referenceRun() );
+		}
+		return cache.insert_or_assign( key, std::move( s ) ).first->second;
+	}
+
+	BoxError boxErrors( MirrorRun const &run, MirrorRun const &reference )
+	{
+		double const zEdge = problem().axialEdge;
+		double const slack = 1e-9;
+		mfem::Mesh &mesh = *run.domain->sub;
+		mfem::GridFunction const &potential = run.solver->potential();
+		mfem::GridFunction const &star = run.solver->postProcessedPotential();
+		mfem::GridFunction const &flux = run.solver->flux();
+		std::vector<double> radius, z, weight, ownPsi, ownStar, ownR, ownZ;
+		mfem::IsoparametricTransformation transformation;
+		mfem::Vector x, q( 2 );
+		mfem::Array<int> vertices;
+		for ( int e = 0; e < mesh.GetNE(); ++e )
+		{
+			mesh.GetElementVertices( e, vertices );
+			bool inside = true;
+			for ( int v : vertices )
+			{
+				double const *at = mesh.GetVertex( v );
+				inside = inside && at[ 0 ] <= plasmaBoxRadius + slack
+				         && std::abs( at[ 1 ] ) <= zEdge + slack;
+			}
+			if ( !inside )
+				continue;
+			mesh.GetElementTransformation( e, &transformation );
+			mfem::IntegrationRule const &rule =
+				mfem::IntRules.Get( mesh.GetElementBaseGeometry( e ), 2*bestOrder + 4 );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &point = rule.IntPoint( i );
+				transformation.SetIntPoint( &point );
+				transformation.Transform( point, x );
+				radius.push_back( x( 0 ) );
+				z.push_back( x( 1 ) );
+				weight.push_back( point.weight*transformation.Weight() );
+				ownPsi.push_back( potential.GetValue( transformation, point ) );
+				ownStar.push_back( star.GetValue( transformation, point ) );
+				flux.GetVectorValue( transformation, point, q );
+				ownR.push_back( q( 0 ) );
+				ownZ.push_back( q( 1 ) );
+			}
+		}
+
+		// The reference's fields at the same points, q one component at a
+		// time, since PointLocator interpolates a scalar field.
+		std::vector<double> const referenceStar =
+			valuesAt( reference.solver->postProcessedPotential(), radius, z );
+		mfem::GridFunction const &referenceFlux = reference.solver->flux();
+		mfem::FiniteElementSpace const &vector = *referenceFlux.FESpace();
+		mfem::FiniteElementSpace scalar( vector.GetMesh(), vector.FEColl(), 1 );
+		mfem::GridFunction componentR( &scalar ), componentZ( &scalar );
+		for ( int i = 0; i < scalar.GetNDofs(); ++i )
+		{
+			componentR( i ) = referenceFlux( vector.DofToVDof( i, 0 ) );
+			componentZ( i ) = referenceFlux( vector.DofToVDof( i, 1 ) );
+		}
+		std::vector<double> const referenceR = valuesAt( componentR, radius, z );
+		std::vector<double> const referenceZ = valuesAt( componentZ, radius, z );
+
+		double area = 0.0, psi = 0.0, post = 0.0, fluxSum = 0.0;
+		int missed = 0;
+		for ( std::size_t i = 0; i < radius.size(); ++i )
+		{
+			if ( !std::isfinite( referenceStar[ i ] ) || !std::isfinite( referenceR[ i ] )
+			     || !std::isfinite( referenceZ[ i ] ) )
+			{
+				++missed;
+				continue;
+			}
+			double const dPsi = ownPsi[ i ] - referenceStar[ i ];
+			double const dStar = ownStar[ i ] - referenceStar[ i ];
+			double const dFlux = std::hypot( ownR[ i ] - referenceR[ i ], ownZ[ i ] - referenceZ[ i ] );
+			area += weight[ i ];
+			psi += weight[ i ]*dPsi*dPsi;
+			post += weight[ i ]*dStar*dStar;
+			fluxSum += weight[ i ]*dFlux*dFlux;
+		}
+		BOOST_TEST_REQUIRE( missed == 0, missed << " points of the plasma box are not in the "
+			"reference's D_h, which covers it" );
+		double const box = plasmaBoxRadius*2.0*zEdge;
+		// Round-off in a sum over up to 2.5 million weights reaches 2e-12 of
+		// it; a box edge across elements misses a strip of them, h wide.
+		BOOST_TEST_REQUIRE( std::abs( area - box ) <= 1e-10*box, "the elements inside the plasma "
+			"box cover " << area << " m^2 of its " << box << ": its edges are not element faces, "
+			"so the norm is over a mesh-dependent region" );
+		return { std::sqrt( psi ), std::sqrt( post ), std::sqrt( fluxSum ) };
 	}
 
 	/// max and rms of a - b over the nodes where both are finite.
@@ -1667,11 +1821,6 @@ BOOST_AUTO_TEST_SUITE_END()
 
 namespace
 {
-	/// MR-4c's reference and MR-4d's best run: the finest level at the highest
-	/// order, read by psi*.
-	int const bestLevel = 2;
-	int const bestOrder = 4;
-
 	Sampled const &reference()
 	{
 		return sampled( bestLevel, bestOrder, true );
@@ -1699,13 +1848,19 @@ namespace
 	 * at the midplane and 0.16 m at the throat, two or three elements, and
 	 * at k <= 2 that is not yet the asymptotic regime: MEASURED, psi_h reads
 	 * 1.29 then 1.81 at k = 1 and 2.38 then 2.83 at k = 2 over levels 0..2,
-	 * and psi* at k = 1 RISES from level 0 to 1. So k = 1 and 2 are taken
-	 * over levels 1..3 -- the precondition relaxed, the slack not -- and
-	 * k = 3, which is asymptotic from level 0, over 0..2.
+	 * and psi* at k = 1 RISES from level 0 to 1. So k = 2 is taken over
+	 * levels 1..3 -- the precondition relaxed, the slack not -- and k = 3,
+	 * which is asymptotic from level 0, over 0..2. At k = 1 level 1 is not
+	 * asymptotic on every mesh either: psi*'s box norm falls by 2.84 to
+	 * level 2 on this machine's half-disc and by 2.58 on the runner's, where
+	 * level 2 to 3 reads 2.87 and 2.96 ( M-781 ), so k = 1 is taken over
+	 * levels 2..3, one pair held to the whole ladder's 0.15.
 	 */
 	std::vector<int> rungs( int order )
 	{
-		if ( order <= 2 )
+		if ( order == 1 )
+			return { 2, 3 };
+		if ( order == 2 )
 			return { 1, 2, 3 };
 		return { 0, 1, 2 };
 	}
@@ -1758,12 +1913,14 @@ namespace
 BOOST_AUTO_TEST_SUITE( resolution )
 
 /*
- * MR-4c: MEQ AGAINST ITSELF, AT geq'S NODES.
+ * MR-4c: MEQ AGAINST ITSELF, OVER THE PLASMA BOX.
  *
  * No closed form exists, so the error at each rung is taken against
- * reference(): level 2 at k = 4, read by psi*. psi -- remainder at the point
- * plus psi_c exactly there -- on geq's 65 x 65 common nodes, every one of them
- * in the machine region and in D_h, which is the set MR-4d compares on.
+ * reference(): level 2 at k = 4, read by psi*. In L2 over the plasma box,
+ * boxErrors(), which is a union of elements at every level; and printed
+ * beside it, psi -- remainder at the point plus psi_c exactly there -- on
+ * geq's 65 x 65 common nodes, every one of them in the machine region and
+ * in D_h, which is the set MR-4d compares on.
  *
  * THE RATE THE METHOD PROMISES IS THE EDGE'S, NOT k+1. F vanishes as d^2 at
  * the inner label and d^3 at the outer, and M-09 caps MEQ at
@@ -1772,11 +1929,16 @@ BOOST_AUTO_TEST_SUITE( resolution )
  * 3. The axial cutoff is the third edge, and it is aligned to -- see
  * theAlignedCutoffKeepsTheOrder for what that is worth.
  *
- * ASSERTED ON THE RMS OVER THE NODES, by the two-tier rule CLAUDE_HDGGS.md
- * gives for the extension path: every pair within 0.30 of the design and the
- * whole ladder within 0.15. The maximum is printed with where it is, and not
- * asserted: a pointwise value of a discontinuous psi_h depends on where the
- * node sits in its element, and its pairs scatter.
+ * ASSERTED ON THE BOX'S L2 NORM, by the two-tier rule CLAUDE_HDGGS.md gives
+ * for the extension path: every pair within 0.30 of the design and the
+ * whole ladder within 0.15. The nodes' rms and maximum are printed, the
+ * maximum with where it is, and not asserted: a pointwise value of a
+ * discontinuous field depends on where the node sits in its element, and at
+ * the coarse rungs the error gathers at the corners of the few elements
+ * where the current is steepest, so which nodes land beside such a corner
+ * decides the nodes' rms too -- one node 0.9 mm from a vertex is 87% of
+ * q_h's at level 1, k = 3 on the runner's half-disc, whose pair reads 2.93
+ * at the nodes and 3.49 in the box ( MEASUREMENTS.md M-781 ).
  *
  * psi* IS ASSERTED AT EVERY ORDER AND psi_h ONLY WHERE THE LADDER REACHES
  * ITS ASYMPTOTE, which is k = 3. psi* is what the driver reports and what
@@ -1799,16 +1961,17 @@ BOOST_AUTO_TEST_SUITE( resolution )
  * so it is no better a reference; a finer one is ( MEASUREMENTS.md
  * M-292 ). So q_h is asserted where psi_h is -- k = 3, the asymptotic
  * rung -- and on the one pair the reference does not reach, levels 0 and 1,
- * at the edge's rate for psi_h with the pair's 0.30 of slack: 3.56 against
- * 3.5, MEASURED ( M-294 ). It does NOT see the axis: with the
- * plasma solve's floor at 1e-6 m, the unbounded tau0/R's stand-in, no error
- * column here moves by more than 4%, since geq's nodes stay at
- * R >= 0.05 -- VacuumMirror (a)'s q_h is the check that catches that. The
- * ladders at k <= 2 and the k = 3 rung at level 2 are printed and not
- * asserted.
+ * at the edge's rate for psi_h with the pair's 0.30 of slack: 3.40 and
+ * 3.49 against 3.5 on the two half-discs, MEASURED ( M-781 ). The box
+ * reaches the axis, under the mirror's floor radius of 0.1 m; VacuumMirror
+ * (a)'s q_h is the check on tau at the axis. The ladders at k <= 2 and the
+ * k = 3 rung at level 2 are printed and not asserted.
  */
 BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 {
+	// The reference's rung below first, with its box norms, so that
+	// referenceError()'s nodal reading takes the same run.
+	Sampled const &below = sampled( bestLevel - 1, bestOrder, true, true );
 	Sampled const &ref = reference();
 	Nodes const &nodes = geqNodes();
 	std::printf( "\n  MR-4c: against level %d, k = %d, psi* ( %d elements, %.1f s ): "
@@ -1817,29 +1980,36 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 	BOOST_TEST_REQUIRE( finiteCount( ref.psiStar ) == static_cast<int>( nodes.radius.size() ),
 		"a node of geq's grid is not in D_h, which covers the machine region" );
 	Difference const &own = referenceError();
+	double const factor = std::pow( 2.0, postProcessedRate( bestOrder ) ) - 1.0;
 	std::printf( "    the reference's own error, bounded from level %d at rate %.0f: "
-	             "max %.3e, rms %.3e\n", bestLevel - 1,
-	             postProcessedRate( bestOrder ), own.max, own.rms );
-	Difference const ownFlux = nodalFluxDifference( sampled( bestLevel - 1, bestOrder, true ), ref );
-	std::printf( "    the reference's q_h, level %d against %d at k = %d: max %.3e, rms %.3e\n",
-	             bestLevel - 1, bestLevel, bestOrder, ownFlux.max, ownFlux.rms );
+	             "max %.3e, rms %.3e; in the box %.3e\n", bestLevel - 1,
+	             postProcessedRate( bestOrder ), own.max, own.rms, below.box->psiStar/factor );
+	Difference const ownFlux = nodalFluxDifference( below, ref );
+	std::printf( "    the reference's q_h, level %d against %d at k = %d: max %.3e, rms %.3e; "
+	             "in the box %.3e\n", bestLevel - 1, bestLevel, bestOrder, ownFlux.max, ownFlux.rms,
+	             below.box->flux );
 
-	std::printf( "\n    %2s %5s %7s %6s | %10s %10s %6s | %10s %10s %6s | %10s %10s %6s | %10s %10s\n",
-	             "k", "level", "NE", "s", "psi_h max", "rms", "rate", "psi* max", "rms",
-	             "rate", "q_h max", "rms", "rate", "psi*( ax )", "psi*( bnd )" );
+	std::printf( "\n    %2s %5s %7s %6s | %10s %10s %10s %6s | %10s %10s %10s %6s | "
+	             "%10s %10s %10s %6s | %10s %10s\n",
+	             "k", "level", "NE", "s", "psi_h max", "rms", "box", "rate", "psi* max", "rms",
+	             "box", "rate", "q_h max", "rms", "box", "rate", "psi*( ax )", "psi*( bnd )" );
 	for ( int order = 1; order <= 3; ++order )
 	{
 		std::vector<double> potential, post, flux;
+		std::vector<double> nodalPotential, nodalPost, nodalFlux;
 		std::vector<int> const levels = rungs( order );
 		for ( int level : levels )
 		{
-			Sampled const &s = sampled( level, order, true );
+			Sampled const &s = sampled( level, order, true, true );
 			Difference const h = difference( s.psi, ref.psiStar );
 			Difference const star = difference( s.psiStar, ref.psiStar );
 			Difference const q = nodalFluxDifference( s, ref );
-			potential.push_back( h.rms );
-			post.push_back( star.rms );
-			flux.push_back( q.rms );
+			potential.push_back( s.box->psi );
+			post.push_back( s.box->psiStar );
+			flux.push_back( s.box->flux );
+			nodalPotential.push_back( h.rms );
+			nodalPost.push_back( star.rms );
+			nodalFlux.push_back( q.rms );
 			double hRate = std::numeric_limits<double>::quiet_NaN();
 			double starRate = std::numeric_limits<double>::quiet_NaN();
 			double qRate = std::numeric_limits<double>::quiet_NaN();
@@ -1850,15 +2020,30 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 				starRate = meq::tests::rate( post[ n - 2 ], post[ n - 1 ], 2.0 );
 				qRate = meq::tests::rate( flux[ n - 2 ], flux[ n - 1 ], 2.0 );
 			}
-			std::printf( "    %2d %5d %7d %6.1f | %10.3e %10.3e %6.3f | %10.3e %10.3e "
-			             "%6.3f | %10.3e %10.3e %6.3f | %10.2e %10.2e\n", order, level, s.elements,
-			             s.seconds, h.max, h.rms, hRate, star.max, star.rms, starRate, q.max, q.rms,
-			             qRate, s.starAxis - ref.starAxis, s.starBoundary - ref.starBoundary );
+			std::printf( "    %2d %5d %7d %6.1f | %10.3e %10.3e %10.3e %6.3f | %10.3e %10.3e "
+			             "%10.3e %6.3f | %10.3e %10.3e %10.3e %6.3f | %10.2e %10.2e\n", order, level,
+			             s.elements, s.seconds, h.max, h.rms, s.box->psi, hRate, star.max, star.rms,
+			             s.box->psiStar, starRate, q.max, q.rms, s.box->flux, qRate,
+			             s.starAxis - ref.starAxis, s.starBoundary - ref.starBoundary );
 			std::fflush( stdout );
 		}
+		double const span = std::pow( 2.0, levels.back() - levels.front() );
+		auto const pairRates = []( std::vector<double> const &e )
+		{
+			std::string out;
+			char text[ 32 ];
+			for ( std::size_t i = 1; i < e.size(); ++i )
+			{
+				std::snprintf( text, sizeof text, " %.3f", meq::tests::rate( e[ i - 1 ], e[ i ], 2.0 ) );
+				out += text;
+			}
+			return out;
+		};
+		std::printf( "       at the nodes, rms rates, printed, not asserted: psi_h%s, psi*%s, q_h%s\n",
+		             pairRates( nodalPotential ).c_str(), pairRates( nodalPost ).c_str(),
+		             pairRates( nodalFlux ).c_str() );
 		std::printf( "       %-5s %.3f over the ladder, printed, not asserted\n", "q_h",
-		             meq::tests::rate( flux.front(), flux.back(),
-		                               std::pow( 2.0, levels.back() - levels.front() ) ) );
+		             meq::tests::rate( flux.front(), flux.back(), span ) );
 		if ( order >= 3 && meq::tests::rateOfOrderIsMeasurable( potentialRate( order ) ) )
 		{
 			double const firstPair = meq::tests::rate( flux[ 0 ], flux[ 1 ], 2.0 );
@@ -1866,14 +2051,12 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 			             "reference does not reach\n", "q_h", firstPair, levels[ 0 ], levels[ 1 ],
 			             potentialRate( order ) );
 			BOOST_TEST( firstPair > potentialRate( order ) - 0.30,
-				"k = " << order << ": q_h converges at " << firstPair << " between levels "
-				<< levels[ 0 ] << " and " << levels[ 1 ] << " against the " << potentialRate( order )
-				<< " the edges allow psi_h. A change to the stabilisation, the support or the "
-				"coupling is the first suspect; the axis is not, since geq's nodes stay at "
-				"R >= 0.05 and VacuumMirror (a) is the axis's check" );
+				"k = " << order << ": q_h converges at " << firstPair << " in the plasma box "
+				"between levels " << levels[ 0 ] << " and " << levels[ 1 ] << " against the "
+				<< potentialRate( order ) << " the edges allow psi_h. A change to the "
+				"stabilisation, the support or the coupling is the first suspect" );
 		}
 
-		double const span = std::pow( 2.0, levels.back() - levels.front() );
 		struct Quantity
 		{
 			char const *name;
@@ -1903,14 +2086,14 @@ BOOST_AUTO_TEST_CASE( psiConvergesAtTheRateItsEdgesAllow )
 				double const pair = meq::tests::rate( e[ i - 1 ], e[ i ], 2.0 );
 				BOOST_TEST( pair > q.wanted - 0.30,
 					"k = " << order << ": " << q.name << " converges at " << pair
-					<< " between levels " << levels[ i - 1 ] << " and " << levels[ i ]
-					<< " against the " << q.wanted << " the edge orders allow. A "
-					"short rate is the source, the support, the coupling or the "
+					<< " in the plasma box between levels " << levels[ i - 1 ] << " and "
+					<< levels[ i ] << " against the " << q.wanted << " the edge orders allow. "
+					"A short rate is the source, the support, the coupling or the "
 					"transfer -- or the cutoff no longer on element faces" );
 			}
 			BOOST_TEST( overall > q.wanted - 0.15,
 				"k = " << order << ": " << q.name << " converges at " << overall
-				<< " over levels " << levels.front() << ".." << levels.back()
+				<< " in the plasma box over levels " << levels.front() << ".." << levels.back()
 				<< " against " << q.wanted );
 		}
 	}

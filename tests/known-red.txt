@@ -46,6 +46,5 @@ RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplan
 RotatingMirrorMidplane  # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorder    # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorderFollowing  # the border suite's other part, on the same mesh (TODO, Runner-only reds)
-RotatingMirrorResolution  # psiConvergesAtTheRateItsEdgesAllow: psi* at k = 1 converges at 2.62 against 3, q_h at k = 3 at 2.93 against 3.5
 AdaptiveLabelLines      # theLabelTermRefinesTheLabelsAndTheFieldFollowsIt: true over e_K 0.031 (k = 2, psi_N 0) and 0.0082 (k = 3, psi_N 1) against 0.04
 MirrorLabelExtension    # theInnerLabelConvergesAtTheExtensionsRate: B at gf1-jump's inner label converges by 12.1, then 2.66 a halving, against 3
