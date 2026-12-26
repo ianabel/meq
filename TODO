@@ -331,6 +331,28 @@ Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
   truncation rises.
 
 ================================================================================
+TCV shaped stalls from cold
+Raised 2026-12-26; DriverAcceptanceMachines, red on the runner.
+================================================================================
+
+  examples/machine-d-tcv-shaped.toml's cold first attempt stops moving (8
+  bordered Newton steps under 1/64 of the Newton step) on about half of
+  the meshes gmsh makes at PlasmaSize 0.95 to 1.05 of the file's, which
+  half moving with the gmsh build and with the thread count, and the retry
+  rung closes most of the stalls but exits 2 on one mesh in four of those
+  measured (M-786). Where either route converges it lands on the
+  reference. On the shipped mesh the first attempt stalls at 2.3e-02 of its
+  first merit, and the rung needs 209 iterations with a 45-step crawl, the
+  run's own defect warning. A first attempt that stalls on one mesh and
+  converges on its neighbour, or on the same mesh at another thread count,
+  is a defect in the step or the merit, not the problem's: the problem is
+  the same equilibrium on all of them.
+  theTcvShapedSolvesFromColdOnThreeNearbyMeshes asserts each of PlasmaSize
+  0.975, 1 and 1.025 solves, by either route, to the reference; on the CI
+  image's gmsh 0.975 exits 2. OPEN: why the first attempt stops, and why
+  the rung does.
+
+================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
 Raised 2026-12-07 (PR #1, ci/full-build); tests/known-red.txt's runner-only
 section, non-blocking in CI.
@@ -350,9 +372,8 @@ section, non-blocking in CI.
 
   STILL RED on the runner, in every full run from 2026-12-25 to 2026-12-26
   (four):
-    * DriverAcceptanceMachines, theRetryRungClosesAStalledFirstAttempt:
-      machine-d-tcv-shaped converges without the retry rung. Red here under
-      image-gmsh.sh.
+    * DriverAcceptanceMachines, theTcvShapedSolvesFromColdOnThreeNearbyMeshes:
+      a solver defect, not the test's: see "TCV shaped stalls from cold".
     * PythonDriverParity, test_an_answer_past_the_element_fold_raises_solve_error:
       GF1's L1 k = 3 at tau0 = 3 exits 0 where M-560's fold refusal (exit 2)
       is asserted. GREEN here under image-gmsh.sh as well as without it, so
@@ -1555,7 +1576,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
     solve phase a median 1.09x over 32 examples AT LOAD 37 TO 50 (not a
     timing). TWO CHANGES OF OUTCOME TO RESOLVE BEFORE MERGING:
     machine-d-tcv exits 0 off (32 s) and exits 2 on (487 s); and
-    DriverAcceptance's theRetryRungClosesAStalledFirstAttempt converges on,
+    DriverAcceptance's theTcvShapedSolvesFromColdOnThreeNearbyMeshes converges on,
     without the rung, to psi_ax 6.226e-2, 1.77 from the reference, and
     aWarmAdaptiveCycleConvergesOnTheNewtonRung crawls on (14 warm Newton
     steps against 9 cold) -- both red off too, by other failures. TO MERGE
@@ -1697,7 +1718,7 @@ helpers below plus the listed skips; MEASUREMENTS.md M-477 onwards.
   - DriverAcceptance: aWarmAdaptiveCycleConvergesOnTheNewtonRung (cycle 1
     16 steps against 9; psi_ax 3.8e-3 from double's, bound 2.5e-4, M-478);
     theProfileScaleCrossesEachAdaptiveCycle (scale-gauge-adaptive-doubled
-    exits 2); theRetryRungClosesAStalledFirstAttempt (machine-d-tcv-shaped
+    exits 2); theTcvShapedSolvesFromColdOnThreeNearbyMeshes (machine-d-tcv-shaped
     exits 2).
   - SafetyFactorSolver theLoopRecoversTheFieldItsTargetWasBuiltFrom, g^2
     5.9e-7 against 5e-7 (its cuda arm 1.3e-7 meets it); QDrivenCurvedBoundary 1.1e-5
@@ -3400,7 +3421,7 @@ TCV shaped's branch in item 5 each take a suite case red, in single.
      fill.  Two things to look at: why an MKL-thread perturbation picks the
      branch in single and not in double, and whether an answer whose support
      did not settle and whose plasma sits in the conductors should exit 0.
-     DriverAcceptance's theRetryRungClosesAStalledFirstAttempt is red on it
+     DriverAcceptance's theTcvShapedSolvesFromColdOnThreeNearbyMeshes is red on it
      in single.
 
   6. THE INTERNAL LAYER'S k = 3 COLD SOLVE WANDERS ON SOME MESHES.  On

@@ -26,8 +26,9 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
 # the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
 # DriverAcceptanceMachines is red on the development machine too under
-# tools/ci/image-gmsh.sh, the image's gmsh in front, on meshes it made;
-# PythonDriverParity is not.
+# tools/ci/image-gmsh.sh, the image's gmsh in front, on meshes it made, and
+# its defect shows on this machine's gmsh at a neighbouring PlasmaSize
+# (M-786); PythonDriverParity is not.
 
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
-DriverAcceptanceMachines  # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung
+DriverAcceptanceMachines  # theTcvShapedSolvesFromColdOnThreeNearbyMeshes: at PlasmaSize 0.975 on the image's mesh the first attempt and the retry rung both stall, exit 2 (M-786; TODO, TCV shaped stalls from cold)

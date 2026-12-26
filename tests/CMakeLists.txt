@@ -1128,7 +1128,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/DriverAcceptan
 		theDriverSolvesACoilSubtractedLimitedMachine
 		theFilamentStackMovesTowardsTheRectangleItDivides
 		theColdStartFindsTheAxisWithoutTheRetryRung
-		theRetryRungClosesAStalledFirstAttempt
+		theTcvShapedSolvesFromColdOnThreeNearbyMeshes
 		theSymmetricMeshOfMastKeepsItsVacuum)
 	meq_add_split_test(DriverAcceptance GROUPS DriverAcceptanceFold DriverAcceptanceQDriven
 		DriverAcceptanceMirror DriverAcceptanceMachines)

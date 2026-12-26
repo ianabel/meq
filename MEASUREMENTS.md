@@ -20881,7 +20881,7 @@ sorted messages: empty). The double suite at the same commit fails its three
 known reds. Before the colouring, upstream measured 104–149 residual and
 3,209–4,275 gradient entries differing between runs of one state in this
 configuration. The two `DriverAcceptance` cases that used to change between
-runs, `theRetryRungClosesAStalledFirstAttempt` (`machine-d-tcv-shaped` exits 2)
+runs, `theTcvShapedSolvesFromColdOnThreeNearbyMeshes` (`machine-d-tcv-shaped` exits 2)
 and `theProfileScaleCrossesEachAdaptiveCycle`
 (`scale-gauge-adaptive-doubled` exits 2), fail in both runs, as does
 `QDrivenConsistency`'s limited box (`l0-k2` exits 2): they are reproducible
@@ -33344,3 +33344,32 @@ the X-point, 22 points as 21 isoflux rows, and the located X-point.
 On the image's half-disc the shipped targets, read off this machine's mesh,
 leave the best fit a largest target residual of 6.461e-06, and the driver
 exits 4.
+
+### M-786
+
+**TCV SHAPED FROM COLD: THE FIRST ATTEMPT STALLS ON ABOUT HALF OF NEARBY
+MESHES, WHICH HALF MOVES WITH THE THREAD COUNT, AND THE RETRY RUNG CLOSES
+MOST STALLS BUT NOT ALL.** `examples/machine-d-tcv-shaped.toml` through
+`meq-run`, double, `MKL_NUM_THREADS=1`, PlasmaSize 0.95 to 1.05 times the
+file's 0.0429, each its own gmsh mesh, on this machine's gmsh and under the
+image's (`tools/ci/image-gmsh.sh`, M-776). "Rung" is the retry rung, the
+first attempt having stopped moving (8 steps under 1/64 of the Newton step).
+`OMP_NUM_THREADS=3`, threaded PARDISO:
+
+| PlasmaSize scale | this machine's gmsh | image's gmsh |
+|---|---|---|
+| 0.95 | rung, **exit 2** | rung, exit 0 |
+| 0.975 | first attempt, exit 0 | rung, **exit 2** |
+| 1 | rung, exit 0 | first attempt, exit 0 |
+| 1.025 | first attempt, exit 0 | rung, exit 0 |
+| 1.05 | rung, exit 0 | rung, exit 0 |
+
+Every exit 0 lands on the reference's axis, ( 0.9151, −0.0023 ), psi_ax
+within 1.3e-04 of it on the three middle meshes. At `OMP_NUM_THREADS=4`
+(`theTcvShapedSolvesFromColdOnThreeNearbyMeshes`) the image's 1 and 1.025
+solve on the first attempt and its 0.975 stalls and its rung exits 2 again;
+this machine's 0.975, 1, 1.025 read first attempt, rung, first attempt,
+all exit 0. On the shipped mesh the first attempt stops at a merit of
+2.3e-02 of its first after 16 steps, and the rung converges after 209
+iterations, crawling 45 steps in a row below 1/64 of the Newton step; the
+failing rungs stop at 0.41 of their first merit.

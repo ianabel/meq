@@ -5883,26 +5883,38 @@ namespace
 	/// against freegs4e's reference out of the file's header.
 	struct ColdCase
 	{
+		/// The shipped file's stem; the run's own where @a variant is given.
 		char const *stem;
 		double psiAxis;
 		double axisR;
 		double axisZ;
 		double relative;
 		double distance;
+		/// Where given, the configuration to run in place of the shipped
+		/// file, written into the working directory, its outputs under
+		/// @a stem.
+		std::string variant = {};
 	};
 
 	/// Runs it, asserts the answer and the settled support, and returns the
 	/// wrapper's stdout for the caller's assertion on the route.
 	std::string runColdCase( ColdCase const &c )
 	{
-		std::string const config = sourcePath( std::string( "examples/" ) + c.stem + ".toml" );
+		std::string config = sourcePath( std::string( "examples/" ) + c.stem + ".toml" );
+		if ( !c.variant.empty() )
+		{
+			config = std::string( c.stem ) + ".toml";
+			std::ofstream( config ) << c.variant;
+		}
 		int status = -1;
 		std::string const log = captureStdout(
 			std::string( wrapper() ) + " " + config + formats, &status );
-		BOOST_TEST_REQUIRE( status == 0,
-		                    "the wrapper exited " << status << " on " << config
-		                    << ". captureStdout() discards stderr, so re-run it by "
-		                    "hand for the diagnosis. Its stdout was:\n" << log );
+		BOOST_TEST( status == 0,
+		            "the wrapper exited " << status << " on " << config
+		            << ". captureStdout() discards stderr, so re-run it by "
+		            "hand for the diagnosis. Its stdout was:\n" << log );
+		if ( status != 0 )
+			return log;
 
 		std::string const header = ncdumpHeader( std::string( c.stem ) + ".nc" );
 		BOOST_TEST_REQUIRE( !header.empty(), c.stem << ".nc is unreadable" );
@@ -5976,36 +5988,53 @@ BOOST_AUTO_TEST_CASE( theColdStartFindsTheAxisWithoutTheRetryRung )
 }
 
 /*
- * THE RETRY RUNG CLOSES A FIRST ATTEMPT THAT STALLED, AND THE ANSWER IS THE
- * REFERENCE'S. BS-5, MEASUREMENTS.md M-247, M-248 and M-313.
+ * TCV SHAPED SOLVES FROM COLD ON THREE NEARBY MESHES, ON THE FIRST ATTEMPT OR
+ * THROUGH THE RETRY RUNG, AND THE ANSWER IS THE REFERENCE'S. BS-5,
+ * MEASUREMENTS.md M-247, M-248, M-313 and M-786.
  *
- * TCV shaped from cold: the bordered Newton stops moving -- eight steps in a
- * row under 1/64 of the Newton step -- and the rung, with the X-point held
- * within 0.05 of Gamma's radius of its seed, converges to 1.3e-04 of the
- * reference's psi_ax with the axis 7.3e-05 m from its. Tolerances about four
- * times those.
+ * The shipped file at PlasmaSize 0.975, 1 and 1.025 times its own, each its
+ * own gmsh mesh. Whether the cold first attempt stalls is the mesh's: over
+ * PlasmaSize 0.95 to 1.05 it stalls on about half of the meshes either gmsh
+ * build makes, and the rung closes most stalls and not all (M-786). A run
+ * that ends at exit 2 on a mesh beside one that solves is a solver defect,
+ * so nothing here asserts which route a mesh takes: each must solve, by
+ * either, to the reference's psi_ax and axis. Tolerances about four times
+ * the rung's measured 1.3e-04 and 7.3e-05 m on the shipped mesh.
  *
  * THE RUNG'S OTHER TRIGGER HAS NO SHIPPED CASE. A first attempt that
  * converges to an annulus with no interior extremum was machine A's, and A no
  * longer does (theColdStartFindsTheAxisWithoutTheRetryRung). The branch in
  * src/meq/Run.cpp stands and nothing in this suite reaches it.
  */
-BOOST_AUTO_TEST_CASE( theRetryRungClosesAStalledFirstAttempt )
+BOOST_AUTO_TEST_CASE( theTcvShapedSolvesFromColdOnThreeNearbyMeshes )
 {
-	ColdCase const c{ "machine-d-tcv-shaped", 2.250790117808095e-02,
-	                  0.915041, -0.002277, 6.0e-04, 3.0e-04 };
-	std::string const log = runColdCase( c );
-	BOOST_TEST( log.find( "the retry holds the X-point" ) != std::string::npos,
-	            c.stem << " converged without the retry rung. If the answer "
-	            "assertions above held, the first attempt has started to succeed, "
-	            "which is news worth a measurement before this case is changed. If "
-	            "they failed, the first attempt converged to ANOTHER EQUILIBRIUM "
-	            "and the driver accepted it: measured in single at "
-	            "MKL_NUM_THREADS = 1, with the old seed rule and the new alike, "
-	            "sweep 0 carries the X-point 0.3 m from its seed and the run ends "
-	            "at psi_ax 7.39e-02 with the axis at ( 2.245, 0.575 ), the support "
-	            "unsettled after four sweeps and plasma current in 206 conductor "
-	            "elements -- TODO, the single-precision round's open items" );
+	std::string const shipped = shippedConfig( "examples/machine-d-tcv-shaped.toml" );
+	for ( char const *scale : { "0.975", "1", "1.025" } )
+	{
+		std::string const stem = std::string( "machine-d-tcv-shaped-x" ) + scale;
+		std::string text = shipped;
+		auto replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos,
+			                    "examples/machine-d-tcv-shaped.toml no longer says " << from );
+			text.replace( at, from.size(), to );
+		};
+		char size[ 64 ];
+		std::snprintf( size, sizeof size, "PlasmaSize = %.6g\n", 0.0429*std::stod( scale ) );
+		replace( "PlasmaSize = 0.0429\n", size );
+		replace( "File = \"machine-d-tcv-shaped.msh\"", "File = \"" + stem + ".msh\"" );
+		replace( "Prefix = \"machine-d-tcv-shaped\"", "Prefix = \"" + stem + "\"" );
+		ColdCase c{ nullptr, 2.250790117808095e-02, 0.915041, -0.002277, 6.0e-04, 3.0e-04, text };
+		c.stem = stem.c_str();
+		std::string const log = runColdCase( c );
+		bool const rung = log.find( "the retry holds the X-point" ) != std::string::npos;
+		bool const solved = log.find( "MEQ: converged in" ) != std::string::npos;
+		std::printf( "    PlasmaSize %s of the file's: %s\n", scale,
+		             !solved ? ( rung ? "the first attempt stalled and so did the retry rung" : "did not solve" )
+		             : rung  ? "the first attempt stalled and the retry rung solved it"
+		                     : "solved on the first attempt" );
+	}
 }
 
 /*
