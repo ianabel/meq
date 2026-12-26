@@ -33373,3 +33373,19 @@ all exit 0. On the shipped mesh the first attempt stops at a merit of
 2.3e-02 of its first after 16 steps, and the rung converges after 209
 iterations, crawling 45 steps in a row below 1/64 of the Newton step; the
 failing rungs stop at 0.41 of their first merit.
+
+**Where the iterations go** (`--profile`, `--trace-solver-reproducible 4`,
+this machine's gmsh; the true X-point is ( 0.7502, −0.5495 ), 5e-4 m from
+its seed ( 0.75, −0.55 )). On the shipped mesh the first attempt's X-point
+unknown leaves the seed on its first steps and settles at ( 0.857, −0.331 ),
+0.24 m off; from its ninth step every step is damped to 4.9e-4 and the
+field residuals of successive iterates are parallel to 1e-5 (cos 0.99999).
+At PlasmaSize 0.95 the first attempt's X-point reaches ( 0.84, 0.12 ), the
+midplane, in one half-damped step, and crawls from there. The retry rung's
+X-point walks off the seed the same way, upwards, to the cap: from its
+fourth step 8 to 10 of each step's 12 trials are refused by the 0.1225 m
+relocation cap, the iterate pressed against it at ( 0.704, −0.437 ), until
+no damping is finite. Where the trial ladder is resolved, the full step's
+merit against the linear prediction falls by about 4 a halving: the
+Jacobian is consistent with the residual there, and what fails is where the
+step takes the X-point.

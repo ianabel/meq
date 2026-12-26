@@ -349,8 +349,14 @@ Raised 2026-12-26; DriverAcceptanceMachines, red on the runner.
   the same equilibrium on all of them.
   theTcvShapedSolvesFromColdOnThreeNearbyMeshes asserts each of PlasmaSize
   0.975, 1 and 1.025 solves, by either route, to the reference; on the CI
-  image's gmsh 0.975 exits 2. OPEN: why the first attempt stops, and why
-  the rung does.
+  image's gmsh 0.975 exits 2. WHAT IS MEASURED (M-786): in both routes
+  the X-point unknown walks off its seed, upwards towards the plasma, on the
+  first steps -- the true X-point is 5e-4 m from the seed -- and the
+  iteration then crawls with the X-point 0.24 m off (first attempt) or
+  pressed against the rung's 0.1225 m relocation cap until no damping is
+  finite (the rung's failures). The Jacobian is consistent with the
+  residual where the trial ladder resolves it. OPEN: why the early steps
+  carry the X-point away from a seed that is already the answer's.
 
 ================================================================================
 Runner-only reds: the tests that read a mesh the image's amd64v3 gmsh made
