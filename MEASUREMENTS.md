@@ -33153,3 +33153,43 @@ intervals, `T*` the loop's table:
 
 The test asserts `max |T* − T_b| < 0.05 max |I − T_b| + 1e-8 m` (the table's
 settling). With `T*` replaced by `I`, all three cases fail it.
+
+### M-780
+
+**UNDER Delta THE MIDPLANE FLUX IS ITS SLOPE'S INTEGRAL TO ROUND-OFF ON ANY
+PANEL, AND THE LABEL COLUMNS ARE CHECKED THROUGH C² TABLES.**
+`RotatingMirrorAnisotropicMidplane`, level 0, k = 3, delta0 = -0.3,
+z_cut = 1.2, 16 knots, double, `MKL_NUM_THREADS=1`, on this machine's gmsh
+and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The gauge row's knot corner, `dpsi/dR` at R_0k, against central
+differences of `midplaneFieldOf()`'s psi in R, knot 5, image's mesh (its
+panels 0.083 and 0.091 m long; this machine's at most 0.062 m):
+
+| midplane rule under Delta | miss | ladder's spread |
+|---|---|---|
+| one rule of order 2(k + 1) + 3 per panel | 5.98e-10 | 2.32e-10 |
+| one rule of order 2(k + 1) + 23 per panel | 1.52e-11 | 2.93e-10 |
+| the rule on the pieces `midplanePanelPieces()` finds | 2.09e-11 | 2.69e-10 |
+
+The label columns of the residual, relative to the column, the midplane
+gauge: with geq's Hermite tables, one element on the image's mesh carries
+the miss (2.7e-08 of its norm against under 1e-09 in every other), at a
+rule point 8.3e-09 in Psi from a density knot, inside every step of the
+ladder (6.4e-07): there `dF/dpsi_bnd` reads -14.11273 and every difference
+-14.11270, whatever the step (miss 5.9e-08, 5.5e-08 at a tenth of it). Every
+table through a 257-knot cardinal spline instead:
+
+| variant | column | mesh | Hermite tables: miss, spread | C² tables: miss, spread |
+|---|---|---|---|---|
+| fixed radius | psi_inner | image's | 2.4e-09, 1.5e-08 | 1.1e-10, 1.7e-09 |
+| | psi_bnd | image's | 3.4e-09, 1.5e-08 | 1.1e-10, 8.0e-10 |
+| midplane gauge | psi_inner | image's | 3.7e-08, 3.9e-08 | 1.1e-10, 6.4e-10 |
+| | psi_bnd | image's | 5.9e-08, 4.1e-08 | 1.2e-10, 5.9e-10 |
+| | psi_inner | this machine's | 1.5e-08, 6.4e-08 | 1.2e-10, 6.8e-10 |
+| | psi_bnd | this machine's | 3.5e-09, 5.0e-08 | 1.4e-10, 6.1e-10 |
+| Delta( B ) | psi_inner | image's | 3.2e-09, 2.0e-08 | 2.7e-10, 2.2e-09 |
+| | psi_bnd | image's | 4.0e-09, 1.9e-08 | 7.5e-11, 9.1e-10 |
+
+The source's share alone still misses by 1.5e-02 to 4.8e-02, more than a
+hundred spreads.

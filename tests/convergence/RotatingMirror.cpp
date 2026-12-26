@@ -7506,6 +7506,35 @@ namespace
 		out.control = std::abs( control - d[ 1 ] );
 		return out;
 	}
+
+	/// @a given with every table -- each species' density and temperature,
+	/// and omega -- interpolated by a C^2 cardinal spline on @a knots uniform
+	/// knots in Psi. geq's tables are Hermite, C^1, so F, which reads their
+	/// slopes, has a slope that jumps at each of their knots: where a rule
+	/// point sits within a difference's step of one, the differences take
+	/// the mean of the two sides and the analytic column one side, by a gap
+	/// no step removes. Through C^2 tables F's slope is continuous, and the
+	/// comparison holds wherever the mesh puts its points (M-780).
+	MirrorProfiles smoothTables( MirrorProfiles const &given, std::size_t knots )
+	{
+		auto basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, knots );
+		auto smooth = [ & ]( std::shared_ptr<meq::Profile const> const &table )
+			-> std::shared_ptr<meq::Profile const>
+		{
+			std::vector<double> values( knots );
+			for ( std::size_t k = 0; k < knots; ++k )
+				values[ k ] = ( *table )( basis->knot( k ) );
+			return std::make_shared<meq::CardinalSplineProfile const>( basis, std::move( values ) );
+		};
+		MirrorProfiles out = given;
+		for ( meq::Species &species : out.species )
+		{
+			species.density = smooth( species.density );
+			species.temperature = smooth( species.temperature );
+		}
+		out.omega = smooth( given.omega );
+		return out;
+	}
 }
 
 BOOST_AUTO_TEST_SUITE( anisotropic_midplane )
@@ -7674,13 +7703,16 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
  * the isotropic columns. The control is the column with its flux block
  * zeroed, the source's share alone: it must miss by more than a hundred
  * spreads, or the check cannot see the law's terms. And each solve's Newton
- * history, quadratic.
+ * history, quadratic. Every table is geq's through a C^2 interpolant
+ * (smoothTables()), so that the residual is differentiable in the labels at
+ * every rule point on any mesh.
  */
 BOOST_AUTO_TEST_CASE( theLabelColumnsUnderDeltaAreTheResidualsDerivative )
 {
 	meqtest::geq::ReferenceAnisotropy const delta( -0.3, 1.2 );
 	ShapePressure const field;
-	MirrorProfiles const midplane = geqMidplaneProfiles();
+	MirrorProfiles const midplane = smoothTables( geqMidplaneProfiles(), 257 );
+	MirrorProfiles const fixed = smoothTables( mirrorProfiles(), 257 );
 	double const balance = std::cbrt( static_cast<double>( std::numeric_limits<mfem::real_t>::epsilon() ) );
 	std::printf( "\n  THE LABEL COLUMNS UNDER DELTA, delta0 = -0.3, z_cut = 1.2, level 0, k = 3\n" );
 	for ( int const variant : { 0, 1, 2 } )
@@ -7691,6 +7723,7 @@ BOOST_AUTO_TEST_CASE( theLabelColumnsUnderDeltaAreTheResidualsDerivative )
 		o.order = 3;
 		o.stem = anisotropicMidplaneStem;
 		o.anisotropy = variant == 2 ? static_cast<meq::Anisotropy const *>( &field ) : &delta;
+		o.profiles = &fixed;
 		if ( gauge )
 		{
 			o.profiles = &midplane;

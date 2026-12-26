@@ -14502,6 +14502,95 @@ namespace
 		return inverse.Transform( point, reference ) == mfem::InverseElementTransformation::Inside;
 	}
 
+	std::vector<int> GradShafranovSolver::midplanePanelPieces( mfem::Vector const &state ) const
+	{
+		std::vector<int> pieces( midplaneRunStart.size(), 1 );
+		if ( anisotropyValue == nullptr || fieldAnisotropyValue != nullptr )
+			return pieces;
+
+		// The slope midplaneFieldOf() integrates under Delta, at ( r, 0 ) in
+		// @a element.
+		auto slopeAt = [ this, &state ]( int element, double r ) -> double
+		{
+			mfem::IntegrationPoint reference;
+			midplaneReference( element, r, reference );
+			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+			thread_local mfem::Vector fluxShape, potentialShape;
+			thread_local mfem::Array<int> fluxDofs, potentialDofs;
+			fluxShape.SetSize( fluxFe->GetDof() );
+			potentialShape.SetSize( potentialFe->GetDof() );
+			fluxFe->CalcShape( reference, fluxShape );
+			potentialFe->CalcShape( reference, potentialShape );
+			mfem::DofTransformation transformation;
+			fluxFes->GetElementDofs( element, fluxDofs, transformation );
+			fluxFes->DofsToVDofs( 0, fluxDofs );
+			potentialFes->GetElementDofs( element, potentialDofs, transformation );
+			double qR = 0.0;
+			for ( int i = 0; i < fluxDofs.Size(); ++i )
+				qR -= fluxShape( i )*state( fluxDofs[ i ] );
+			double psiH = 0.0;
+			for ( int i = 0; i < potentialDofs.Size(); ++i )
+				psiH += potentialShape( i )*state( blockOffsets[ 1 ] + potentialDofs[ i ] );
+			double c = 0.0;
+			if ( conductorFieldSet && r > 0.0 )
+			{
+				double gradZ = 0.0;
+				conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
+			}
+			double const delta = anisotropyAt( r, 0.0, psiH + conductorPsi( r, 0.0 ), nullptr );
+			return ( r*qR + delta*c )/( 1.0 - delta );
+		};
+
+		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
+			2*( order() + 1 ) + 3 );
+		// The rule on @a count equal pieces of [ from, to ], and the same of
+		// the slope's magnitude.
+		auto composite = [ &rule, &slopeAt ]( int element, double from, double to, int count,
+		                                      double &magnitude )
+		{
+			double sum = 0.0;
+			magnitude = 0.0;
+			double const width = ( to - from )/count;
+			for ( int piece = 0; piece < count; ++piece )
+			{
+				double const start = from + piece*width;
+				for ( int i = 0; i < rule.GetNPoints(); ++i )
+				{
+					double const value = slopeAt( element, start + width*rule.IntPoint( i ).x );
+					sum += rule.IntPoint( i ).weight*value;
+					magnitude += rule.IntPoint( i ).weight*std::abs( value );
+				}
+			}
+			magnitude *= width;
+			return sum*width;
+		};
+
+		// Each panel its own unit, independent of every other.
+		MEQ_OMP_ELEMENT_LOOP
+		for ( std::size_t run = 0; run < midplaneRunStart.size(); ++run )
+		{
+			int const element = midplaneRunElement[ run ];
+			double const from = midplaneRunStart[ run ];
+			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+			int count = 1;
+			double magnitude = 0.0;
+			double last = composite( element, from, to, count, magnitude );
+			while ( count < 256 )
+			{
+				count *= 2;
+				double const next = composite( element, from, to, count, magnitude );
+				bool const settled = std::abs( next - last )
+				                     <= 8.0*std::numeric_limits<double>::epsilon()*magnitude;
+				last = next;
+				if ( settled )
+					break;
+			}
+			pieces[ run ] = count;
+		}
+		return pieces;
+	}
+
 	void GradShafranovSolver::buildMidplaneRuns()
 	{
 		if ( !midplaneRunStart.empty() )
@@ -14586,7 +14675,11 @@ namespace
 		 *
 		 * continuous, with dpsi/dR EXACTLY the slope handed back, element by
 		 * element by Gauss-Legendre over the panels buildMidplaneRuns() bisected
-		 * onto the faces. It differs from psi_h by psi_h's own error, which
+		 * onto the faces. Under an anisotropy the integrand is divided by
+		 * 1 - Delta and is no polynomial, so EXACTLY means to round-off: each
+		 * panel is taken in the pieces midplanePanelPieces() finds, since one
+		 * rule over a long panel left the slope 2.3e-09 of itself off the
+		 * field's derivative ([M-780](MEASUREMENTS.md#m-780)). It differs from psi_h by psi_h's own error, which
 		 * falls at the method's rate. psi_c is exact, as the label rows read it.
 		 *
 		 * The panel sums are taken once here, per state, and the field reads
@@ -14665,22 +14758,32 @@ namespace
 
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
 			2*( order() + 1 ) + 3 );
-		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to )
+		// Under Delta the integrand is no polynomial, and each panel is taken
+		// in as many pieces as put its integral at round-off
+		// (midplanePanelPieces()); one piece without.
+		std::vector<int> const pieces = divides ? midplanePanelPieces( state )
+		                                        : std::vector<int>( midplaneRunStart.size(), 1 );
+		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to, int count )
 		{
 			double sum = 0.0;
-			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			double const width = ( to - from )/count;
+			for ( int piece = 0; piece < count; ++piece )
 			{
-				double const r = from + ( to - from )*rule.IntPoint( i ).x;
-				double slope = r*qR( element, r );
-				if ( divides )
+				double const start = from + piece*width;
+				for ( int i = 0; i < rule.GetNPoints(); ++i )
 				{
-					double conductorSlope = 0.0;
-					double const delta = deltaAt( element, r, conductorSlope );
-					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+					double const r = start + width*rule.IntPoint( i ).x;
+					double slope = r*qR( element, r );
+					if ( divides )
+					{
+						double conductorSlope = 0.0;
+						double const delta = deltaAt( element, r, conductorSlope );
+						slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+					}
+					sum += rule.IntPoint( i ).weight*slope;
 				}
-				sum += rule.IntPoint( i ).weight*slope;
 			}
-			return sum*( to - from );
+			return sum*width;
 		};
 
 		// The anchor: psi_h at the first panel's start, inside its element.
@@ -14701,9 +14804,9 @@ namespace
 		cumulative[ 0 ] = anchor;
 		for ( std::size_t i = 0; i + 1 < midplaneRunStart.size(); ++i )
 			cumulative[ i + 1 ] = cumulative[ i ] + integral( midplaneRunElement[ i ],
-				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
+				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ], pieces[ i ] );
 
-		return [ this, qR, deltaAt, integral, cumulative ]( double radius, double &psi,
+		return [ this, qR, deltaAt, integral, cumulative, pieces ]( double radius, double &psi,
 		                                                     double &dPsiDR ) -> bool
 		{
 			if ( !( radius >= midplaneRunStart.front() && radius <= midplaneRunEnd ) )
@@ -14712,7 +14815,7 @@ namespace
 				std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 				- midplaneRunStart.begin() - 1 );
 			int const element = midplaneRunElement[ run ];
-			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius )
+			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius, pieces[ run ] )
 			      + conductorPsi( radius, 0.0 );
 			double conductorSlope = 0.0;
 			double const delta = deltaAt( element, radius, conductorSlope );
@@ -18441,6 +18544,8 @@ namespace
 		std::size_t const last = static_cast<std::size_t>(
 			std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 			- midplaneRunStart.begin() - 1 );
+		// midplaneFieldOf()'s pieces, from the same state.
+		std::vector<int> const pieces = midplanePanelPieces( state );
 		mfem::Vector fluxShape, potentialShape;
 		mfem::Array<int> fluxDofs, potentialDofs;
 		for ( std::size_t run = 0; run <= last; ++run )
@@ -18455,9 +18560,12 @@ namespace
 			fluxFes->GetElementDofs( element, fluxDofs );
 			fluxFes->DofsToVDofs( 0, fluxDofs );
 			potentialFes->GetElementDofs( element, potentialDofs );
-			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			int const count = pieces[ run ];
+			double const width = ( to - from )/count;
+			for ( int n = 0; n < count*rule.GetNPoints(); ++n )
 			{
-				double const r = from + ( to - from )*rule.IntPoint( i ).x;
+				int const i = n % rule.GetNPoints();
+				double const r = from + ( n/rule.GetNPoints() )*width + width*rule.IntPoint( i ).x;
 				midplaneReference( element, r, reference );
 				fluxFe->CalcShape( reference, fluxShape );
 				potentialFe->CalcShape( reference, potentialShape );
@@ -18477,7 +18585,7 @@ namespace
 				double dDeltaDPsi = 0.0;
 				double const delta = anisotropyAt( r, 0.0, psi, &dDeltaDPsi );
 				double const tension = 1.0 - delta;
-				double const w = rule.IntPoint( i ).weight*( to - from );
+				double const w = rule.IntPoint( i ).weight*width;
 				// d s/d Delta, against which psi_h and the labels move it.
 				double const againstDelta = w*( r*qR + c )/( tension*tension );
 				for ( int j = 0; j < fluxDofs.Size(); ++j )

@@ -10022,6 +10022,21 @@ namespace meq
 			bool midplaneReference( int element, double radius,
 			                        mfem::IntegrationPoint &reference ) const;
 
+			/**
+			 * UNDER AN ANISOTROPY, how many equal pieces each midplane panel's
+			 * Gauss-Legendre rule is taken on, so that the integral of
+			 * ( r q_R + Delta dpsi_c/dR )/( 1 - Delta ) at @a state stands at
+			 * round-off on any panel. That integrand is not a polynomial, so one
+			 * rule's error grows with the panel's length, which is the mesh's;
+			 * the pieces double until two counts agree to 8 eps of the panel's
+			 * integral of the magnitude (at most 256). midplaneFieldOf() and
+			 * the linearised midplaneCovector() take the same count, each panel
+			 * whole -- the last one's partial integral on its own count -- so the
+			 * row is still that field's derivative. One per run, all 1 without
+			 * an anisotropy, where the integrand is the rule's polynomial.
+			 */
+			std::vector<int> midplanePanelPieces( mfem::Vector const &state ) const;
+
 			/// midplaneGaugeRefreshes().
 			int midplaneRefreshCount = 0;
 			/// vacuumGaugeInstalls().

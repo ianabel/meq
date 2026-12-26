@@ -426,12 +426,9 @@ section, non-blocking in CI.
   mesh comes out bit-identical from this machine's gmsh and from the image's
   baseline amd64 builds, and different from each of v3 libgmsh with baseline
   OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
-  Under it four more tests, red on the runner, go red here with CI's
+  Under it three more tests, red on the runner, go red here with CI's
   digits to the printed figure, and each is green without it
   (MEASUREMENTS.md M-776):
-    * RotatingMirrorAnisotropicMidplane: knot 5's gauge row misses its
-      differences by 5.96e-10 against their spread 2.52e-10, and psi_bnd's
-      label column 5.90e-08 against the ladder's 4.36e-08.
     * RotatingMirrorResolution, psiConvergesAtTheRateItsEdgesAllow: psi* at
       k = 1 converges at 2.62 between levels 1 and 2 (2.80 over 1..3)
       against 3; q_h at k = 3 at 2.93 between levels 0 and 1 against 3.5.
@@ -454,6 +451,11 @@ section, non-blocking in CI.
   a vertex, and is now asserted in crossing space against that
   interpolation as measured on the case's own mesh (M-779). The same kink
   is the first suspect for RotatingMirrorVacuumGauge's 128 knots against 32.
+  RotatingMirrorAnisotropicMidplane was one of each: the midplane flux
+  under Delta was one Gauss rule per panel, short of round-off on a long
+  panel (MEQ's, fixed), and the label columns were compared through geq's
+  C^1 tables, whose knots put a kink in F's slope under any rule point that
+  lands beside one (the test's, now C^2 tables) (M-780).
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
