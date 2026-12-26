@@ -708,7 +708,7 @@ BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 	// THE BAND'S ROUND-OFF AMPLIFIER, NOT ITS DISCRETISATION: the band's Newton
 	// is converged to round-off (a further step moves X by 1.7e-15 of its
 	// extent) and X does not respond to a relative 1e-13 perturbation of the
-	// flux beyond its 5e-16 floor. B is q_h's and reads 1e-15 across warm
+	// flux beyond its 5e-16 floor. B is the field's and reads 1e-15 across warm
 	// starts; the slope dR_mid/dx is differenced along the band's psi axis,
 	// which amplifies X's floor by the differentiation matrices to 1.3e-12
 	// (SessionContract.hpp, bandAmplification).

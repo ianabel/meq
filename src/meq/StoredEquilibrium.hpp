@@ -129,6 +129,7 @@ namespace meq
 				auto const found = bandColumns.find( name );
 				return found != bandColumns.end() ? found->second : none;
 			}
+			bool hasInverseBandAttribute( std::string const &name ) const { return bandAttributes.count( name ) != 0; }
 			double inverseBandAttribute( std::string const &name ) const
 			{
 				auto const found = bandAttributes.find( name );

@@ -319,15 +319,19 @@ gradient, both exact and evaluated in double precision from the degrees of
 freedom at the point itself — not interpolated again — at points located once by
 the mesh's point locator.
 
-**What the band's** :math:`B` **reads.** Not the pair's :math:`\tilde q`. The
-line's geometry is the band's, but :math:`|B|`, the throat ratios, the status bits
-and the normal part of :math:`dR/dV` are read from the solved flux :math:`q_h`
-at each line's own points, through the write phase's sampler, with the
-conductors' field added back. Read off the band's map instead, :math:`B` carries the
-boundary data's round-off amplified by about :math:`N^2` (the square of the
-band's expansion count), in single precision an error of :math:`10^{-4}` to :math:`10^{-3}`; read
-from :math:`q_h` it does not. A consequence is that :math:`B` is
-:math:`q_h`'s, discontinuous across faces, wherever a line crosses one.
+**What the band's** :math:`B` **reads.** The line's geometry is the band's, and
+:math:`|B|` along it is a fit to the pair's :math:`\tilde q`, with the
+conductors' field added back. :math:`\tilde q` is continuous across an element's
+face and its slope is not, so :math:`|B|` read point by point has wells no deeper
+than the mesh's error, and a bounce average along the line is refused by a second
+well of any depth. The fit is a Chebyshev series along the line, through 128
+Gauss points of it, at the one degree for all the lines at which their
+coefficients meet the field's noise (:doc:`output`, *A mirror's open field
+lines*). The throat ratios, the status bits, the normal part of :math:`dR/dV`
+and :math:`dB/d\psi` are that fit's too. Read off the band's map instead,
+:math:`B` carries the boundary data's round-off amplified by about :math:`N^2`
+(the square of the band's expansion count), in single precision an error of
+:math:`10^{-4}` to :math:`10^{-3}`.
 
 **Not readers.** The ``.nc``'s :math:`\psi` and :math:`B` on the uniform grid are
 :math:`\psi^\star` and its continued gradient (:doc:`output`), not the pair: a

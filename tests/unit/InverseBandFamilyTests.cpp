@@ -110,12 +110,26 @@ namespace
 		return ends;
 	}
 
-	meq::InverseBandSolution solve( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes )
+	/// Whether a band is solved whole, or as its data's even part on its upper
+	/// half (meq::upDownSymmetricProblem()).
+	enum class Parity
+	{
+		Free,
+		Even
+	};
+
+	meq::InverseBandProblem posed( meq::InverseBandProblem const &problem, Parity parity )
+	{
+		return parity == Parity::Even ? meq::upDownSymmetricProblem( problem ) : problem;
+	}
+
+	meq::InverseBandSolution solve( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes,
+	                                Parity parity = Parity::Free )
 	{
 		meq::InverseBandOptions options;
 		options.psiNodes = psiNodes;
 		options.sigmaNodes = sigmaNodes;
-		return meq::solveInverseBand( band.problem(), options, rays() );
+		return meq::solveInverseBand( posed( band.problem(), parity ), options, rays() );
 	}
 
 	// The labels, placed so that the band r in [ 0.5, 0.9 ], psi in
@@ -315,12 +329,11 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		for ( std::size_t j = 1; j + 1 < line.radius.size(); ++j )
 			worst = std::max( worst, std::abs( line.field[ j ] - exact( line.radius[ j ], line.z[ j ] ) )
 			                         /exact( line.radius[ j ], line.z[ j ] ) );
-		// The throats are extrapolated from inside the ends (endStep 1e-4 of
-		// sigma, quadratic), to O( endStep^3 ).
+		// The throats are the fit's own at the ends, which no sample is on.
 		double const lower = exact( line.radius.front(), line.z.front() );
 		double const upper = exact( line.radius.back(), line.z.back() );
-		BOOST_TEST( std::abs( line.bThroatLower - lower ) <= 1.0e-10*lower );
-		BOOST_TEST( std::abs( line.bThroatUpper - upper ) <= 1.0e-10*upper );
+		BOOST_TEST( std::abs( line.bThroatLower - lower ) <= 1.0e-9*lower );
+		BOOST_TEST( std::abs( line.bThroatUpper - upper ) <= 1.0e-9*upper );
 		BOOST_TEST( line.field.front() == line.bThroatLower );
 		BOOST_TEST( line.field.back() == line.bThroatUpper );
 		BOOST_TEST( std::abs( line.ratioLower - line.bThroatLower/line.bMidplane ) <= 1.0e-15*line.ratioLower );
@@ -328,7 +341,10 @@ BOOST_AUTO_TEST_CASE( aGivenFieldIsWhereBComesFrom )
 		// measured up to 3.1e-6 of B.
 		BOOST_TEST( std::abs( line.bMidplane - mapped.lines[ l ].bMidplane ) <= 1.0e-5*line.bMidplane );
 	}
-	BOOST_TEST( worst <= 1.0e-14 );
+	// B is the fit's to the field, and 13 x 9's lines join their halves at
+	// the midplane with a jump in X_sigma-sigma, which the fit meets as its
+	// data's smoothness: 3.1e-10.
+	BOOST_TEST( worst <= 1.0e-9 );
 
 	options.field = []( std::vector<double> const &radius, std::vector<double> const &, std::vector<double> &bR,
 	                    std::vector<double> &bZ )
@@ -730,10 +746,14 @@ namespace
 		return options;
 	}
 
-	meq::MirrorGeometry familyOf( CircleBand const &band, meq::InverseBandSolution const &s, Moved const &moved, double e )
+	/// The family of the moved band, B's fit at @a degree (0: derived), which a
+	/// session freezes with its counts.
+	meq::MirrorGeometry familyOf( CircleBand const &band, meq::InverseBandSolution const &s, Moved const &moved, double e,
+	                              std::size_t degree = 0 )
 	{
-		return meq::inverseBandFamily( s, moved.inner, moved.outer, bandEdge, 0.4, 0.0, endsOf( band ),
-		                               tangentFamilyOptions( band, e ) );
+		meq::BandFamilyOptions options = tangentFamilyOptions( band, e );
+		options.fieldDegree = degree;
+		return meq::inverseBandFamily( s, moved.inner, moved.outer, bandEdge, 0.4, 0.0, endsOf( band ), options );
 	}
 
 	/// The slots of a family's lines, in BandLineSlots' form.
@@ -858,12 +878,14 @@ namespace
 	}
 }
 
-BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
+namespace
+{
+void checkTheTangentAgainstDifferences( Parity parity )
 {
 	for ( CircleBand const band : { CircleBand(), tilted() } )
 	{
-		meq::InverseBandProblem const problem = band.problem();
-		meq::InverseBandSolution const s = solve( band, 0, 0 );
+		meq::InverseBandProblem const problem = posed( band.problem(), parity );
+		meq::InverseBandSolution const s = solve( band, 0, 0, parity );
 		meq::MirrorGeometry const family = familyOf( band, s, movedBy( band, 0.0 ), 0.0 );
 		meq::BandFamilyOptions const options = tangentFamilyOptions( band, 0.0 );
 		meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), options,
@@ -909,19 +931,23 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 			std::vector<std::vector<double>> sides;
 			for ( double side : { e, -e } )
 			{
-				Moved const moved = movedBy( band, side );
+				Moved moved = movedBy( band, side );
+				moved.problem = posed( moved.problem, parity );
 				meq::InverseBandSolution const frozen = meq::solveInverseBand( moved.problem, frozenAt( s ), s.radius,
 				                                                               s.z );
 				{
-					Moved const still = movedBy( band, 0.0 );
+					Moved still = movedBy( band, 0.0 );
+					still.problem = posed( still.problem, parity );
 					meq::InverseBandSolution const again = meq::solveInverseBand( still.problem, frozenAt( s ),
 					                                                              frozen.radius, frozen.z );
-					std::vector<std::vector<double>> const re = kinds( slotsOf( familyOf( band, again, still, 0.0 ) ) );
+					std::vector<std::vector<double>> const re = kinds( slotsOf( familyOf( band, again, still, 0.0,
+					                                                         family.fieldDegree ) ) );
 					for ( std::size_t k = 0; k < re.size(); ++k )
 						for ( std::size_t m = 0; m < re[ k ].size(); ++m )
 							noise[ k ] = std::max( noise[ k ], std::abs( re[ k ][ m ] - baseSlots[ k ][ m ] ) );
 				}
-				std::vector<std::vector<double>> const slots = kinds( slotsOf( familyOf( band, frozen, moved, side ) ) );
+				std::vector<std::vector<double>> const slots = kinds( slotsOf( familyOf( band, frozen, moved, side,
+				                                                                    family.fieldDegree ) ) );
 				sides.insert( sides.end(), slots.begin(), slots.end() );
 				// Frozen equals free.
 				meq::InverseBandOptions free;
@@ -931,7 +957,7 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 				if ( ladder.psiAxis.size() == s.psiAxis.size() && ladder.sigmaAxis.size() == s.sigmaAxis.size() )
 				{
 					std::vector<std::vector<double>> const freeSlots = kinds( slotsOf( familyOf( band, ladder, moved,
-					                                                                             side ) ) );
+					                                                                             side, family.fieldDegree ) ) );
 					double apart = 0.0;
 					for ( std::size_t k = 0; k < slots.size(); ++k )
 						for ( std::size_t m = 0; m < slots[ k ].size(); ++m )
@@ -975,16 +1001,31 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
 		}
 	}
 }
+}
+
+BOOST_AUTO_TEST_CASE( theFamilysTangentIsTheCentralDifference )
+{
+	checkTheTangentAgainstDifferences( Parity::Free );
+}
+
+/// The same with the band solved on its upper half and B's fit even about the
+/// midplane, along a direction, and on the tilted ends, that are not.
+BOOST_AUTO_TEST_CASE( theSymmetricFamilysTangentIsTheCentralDifference )
+{
+	checkTheTangentAgainstDifferences( Parity::Even );
+}
 
 /// < bar, E' d > = < E'^T bar, d >, the data's and q_h's parts both, to round-off.
-BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
+namespace
+{
+void checkTheTransposeIsTheAdjoint( Parity parity )
 {
 	CircleBand const band = tilted();
-	meq::InverseBandProblem const problem = band.problem();
-	meq::InverseBandSolution const s = solve( band, 0, 0 );
+	meq::InverseBandProblem const problem = posed( band.problem(), parity );
+	meq::InverseBandSolution const s = solve( band, 0, 0, parity );
 	meq::MirrorGeometry const family = familyOf( band, s, movedBy( band, 0.0 ), 0.0 );
-	meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ), tangentFamilyOptions( band, 0.0 ),
-	                                             circleGradient( band ) );
+	meq::InverseBandFamilyTangent const tangent( problem, s, family, endsOf( band ),
+	                                             tangentFamilyOptions( band, 0.0 ), circleGradient( band ) );
 	std::vector<double> dBR, dBZ;
 	for ( std::size_t p = 0; p < tangent.readRadius().size(); ++p )
 	{
@@ -1048,6 +1089,196 @@ BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
 	size = std::max( size, transposedSize );
 	BOOST_TEST_MESSAGE( "< bar, E' d > " << lhs << ", < E'^T bar, d > " << rhs << ", the sums' size " << size );
 	BOOST_TEST( std::abs( lhs - rhs ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
+}
+}
+
+BOOST_AUTO_TEST_CASE( theFamilysTangentsTransposeIsItsAdjoint )
+{
+	checkTheTransposeIsTheAdjoint( Parity::Free );
+}
+
+BOOST_AUTO_TEST_CASE( theSymmetricFamilysTangentsTransposeIsItsAdjoint )
+{
+	checkTheTransposeIsTheAdjoint( Parity::Even );
+}
+
+/*
+ * B ALONG A LINE IS A FIT TO THE FIELD'S, AND THE FIELD'S NOISE IS NOT A WELL.
+ * The circle's own B has one minimum along a line, at the midplane. A ripple of
+ * relative size e and wavenumber k puts others beside it once e k^2 passes B's
+ * own curvature, about one here: at k = 300, e = 4e-5 it is the mesh's error
+ * in q_h along a line, its period 0.02 against the line's 0.8. The fit keeps
+ * the modes that decay and drops the ripple's, so the lines served have one
+ * well and are the circle's B to the ripple's size; and off a band solved on its
+ * upper half B is even about the midplane to the bit, as all the line is.
+ */
+namespace
+{
+	meq::MirrorGeometry rippledFamily( CircleBand const &band, double size, double wavenumber, double phase,
+	                                  bool symmetric )
+	{
+		meq::InverseBandSolution const solution = solve( band, 13, 17, symmetric ? Parity::Even : Parity::Free );
+		meq::BandFamilyOptions options;
+		options.lines = 5;
+		options.nodes = 65;
+		options.field = [ &band, size, wavenumber, phase ]( std::vector<double> const &radius,
+		                                                    std::vector<double> const &z, std::vector<double> &bR,
+		                                                    std::vector<double> &bZ )
+		{
+			bR.resize( radius.size() );
+			bZ.resize( radius.size() );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double const ripple = 1.0 + size*std::cos( wavenumber*z[ m ] + phase );
+				bR[ m ] = -z[ m ]/radius[ m ]*ripple;
+				bZ[ m ] = ( radius[ m ] - band.centre )/radius[ m ]*ripple;
+			}
+		};
+		return meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
+	}
+
+	int minimaOf( std::vector<double> const &b )
+	{
+		int minima = 0;
+		for ( std::size_t j = 1; j + 1 < b.size(); ++j )
+			minima += b[ j ] <= b[ j - 1 ] && b[ j ] < b[ j + 1 ] ? 1 : 0;
+		return minima;
+	}
+}
+
+BOOST_AUTO_TEST_CASE( theFieldsNoiseIsNotAWell )
+{
+	CircleBand const band;
+	double const size = 4.0e-5;
+	for ( bool symmetric : { false, true } )
+		for ( meq::MirrorFieldLine const &line : rippledFamily( band, size, 300.0, 0.7, symmetric ).lines )
+		{
+			BOOST_TEST( minimaOf( line.field ) == 1, "psi_N = " << line.normalisedFlux << " has "
+			                                                    << minimaOf( line.field ) << " minima" );
+			BOOST_TEST( line.status == 0, "psi_N = " << line.normalisedFlux << " reads status " << line.status );
+			for ( std::size_t j = 0; j < line.field.size(); ++j )
+			{
+				double const exact = std::hypot( line.radius[ j ] - band.centre, line.z[ j ] )/line.radius[ j ];
+				BOOST_TEST( std::abs( line.field[ j ] - exact ) <= 2.0*size*exact );
+				if ( symmetric )
+					BOOST_TEST( line.field[ j ] == line.field[ line.field.size() - 1 - j ] );
+			}
+		}
+}
+
+/*
+ * OFF A BAND SOLVED ON ITS UPPER HALF EVERY SLOT OF A LINE IS ITS OWN IMAGE
+ * ABOUT Z = 0 TO THE BIT, its midplane node at Z = 0 and its halves of one
+ * length, on data whose ends are not each other's image; and the slots are the
+ * closed form's on the symmetric circle.
+ */
+BOOST_AUTO_TEST_CASE( aSymmetricBandsLinesAreTheirOwnImages )
+{
+	for ( CircleBand const band : { CircleBand(), tilted() } )
+	{
+		meq::InverseBandSolution const solution = solve( band, 0, 0, Parity::Even );
+		meq::BandFamilyOptions options = tangentFamilyOptions( band, 0.0 );
+		meq::MirrorGeometry const family = meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0,
+		                                                          endsOf( band ), options );
+		for ( meq::MirrorFieldLine const &line : family.lines )
+		{
+			std::size_t const last = line.radius.size() - 1;
+			BOOST_TEST( line.z[ last/2 ] == 0.0 );
+			BOOST_TEST( line.radius[ last/2 ] == line.rMidplane );
+			BOOST_TEST( line.lengthLower == line.lengthUpper );
+			BOOST_TEST( line.lengthLowerPrime == line.lengthUpperPrime );
+			BOOST_TEST( line.bThroatLower == line.bThroatUpper );
+			BOOST_TEST_REQUIRE( line.fieldPrime.size() == last + 1 );
+			for ( std::size_t j = 0; j <= last; ++j )
+			{
+				BOOST_TEST( line.radius[ j ] == line.radius[ last - j ] );
+				BOOST_TEST( line.z[ j ] == -line.z[ last - j ] );
+				BOOST_TEST( line.field[ j ] == line.field[ last - j ] );
+				BOOST_TEST( line.dRdV[ j ] == line.dRdV[ last - j ] );
+				BOOST_TEST( line.radiusPrime[ j ] == line.radiusPrime[ last - j ] );
+				BOOST_TEST( line.zPrime[ j ] == -line.zPrime[ last - j ] );
+				BOOST_TEST( line.fieldPrime[ j ] == line.fieldPrime[ last - j ] );
+			}
+		}
+	}
+	CircleBand const band;
+	meq::BandFamilyOptions const options = tangentFamilyOptions( band, 0.0 );
+	std::vector<std::vector<double>> slots[ 2 ];
+	for ( Parity parity : { Parity::Free, Parity::Even } )
+		slots[ parity == Parity::Even ? 1 : 0 ] = kinds( slotsOf( meq::inverseBandFamily(
+			solve( band, 0, 0, parity ), innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ) ) );
+	for ( std::size_t k = 0; k < slots[ 0 ].size(); ++k )
+	{
+		double apart = 0.0, size = 0.0;
+		for ( std::size_t m = 0; m < slots[ 0 ][ k ].size(); ++m )
+		{
+			apart = std::max( apart, std::abs( slots[ 0 ][ k ][ m ] - slots[ 1 ][ k ][ m ] ) );
+			size = std::max( size, std::abs( slots[ 0 ][ k ][ m ] ) );
+		}
+		BOOST_TEST_MESSAGE( kindName[ k ] << ": the upper half's " << apart/size << " from the whole band's" );
+		BOOST_TEST( apart <= meq::defaultAccuracyTarget*size );
+	}
+}
+
+/// A second well the fit holds, however shallow, sets MirrorNotOneWell: at
+/// k = 40, e = 2e-3 the wells beside the midplane are, on the inner line, too
+/// shallow for the other bits, which read a ratio past delta.
+BOOST_AUTO_TEST_CASE( aSecondWellHoweverShallowSetsItsBit )
+{
+	meq::MirrorGeometry const family = rippledFamily( CircleBand(), 2.0e-3, 40.0, 0.0, false );
+	BOOST_TEST( family.lines.front().status == meq::MirrorNotOneWell );
+	for ( meq::MirrorFieldLine const &line : family.lines )
+	{
+		BOOST_TEST( minimaOf( line.field ) > 1, "the case does not pose a second well at psi_N = " << line.normalisedFlux );
+		BOOST_TEST( ( line.status & meq::MirrorNotOneWell ) != 0, "psi_N = " << line.normalisedFlux << " reads status "
+		                                                                     << line.status );
+	}
+}
+
+/// R's shape is asked for with B's: a second bulge of the line, however
+/// shallow, sets MirrorNotOneWell where B has one well. The potential along a
+/// line is a function of R there (every species isotropic), so a second bulge
+/// is a second well of q phi - m Omega^2 R^2/2. The band's R is dented at the
+/// midplane by dent ( 1 - sigma^2 )^8, which its 17 nodes a half hold exactly,
+/// and B is a field of z alone, which no dent reaches.
+BOOST_AUTO_TEST_CASE( aSecondBulgeOfTheLineSetsItsBit )
+{
+	CircleBand const band;
+	for ( double dent : { 0.0, 0.03 } )
+	{
+		meq::InverseBandSolution solution = solve( band, 13, 17 );
+		std::size_t const ns = solution.sigmaAxis.size();
+		for ( std::size_t m = 0; m < solution.radius.size(); ++m )
+		{
+			double const sigma = solution.sigmaAxis.nodes[ m % ns ];
+			solution.radius[ m ] -= dent*std::pow( 1.0 - sigma*sigma, 8 );
+		}
+		meq::BandFamilyOptions options;
+		options.lines = 5;
+		options.nodes = 65;
+		options.field = []( std::vector<double> const &, std::vector<double> const &z, std::vector<double> &bR,
+		                    std::vector<double> &bZ )
+		{
+			bR.assign( z.size(), 0.0 );
+			bZ.resize( z.size() );
+			for ( std::size_t m = 0; m < z.size(); ++m )
+				bZ[ m ] = 1.0 + z[ m ]*z[ m ];
+		};
+		for ( meq::MirrorFieldLine const &line :
+		      meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options ).lines )
+		{
+			std::vector<double> inward;
+			for ( double r : line.radius )
+				inward.push_back( -r );
+			double const depth = 1.0 - line.rMidplane/line.rMax;
+			BOOST_TEST_MESSAGE( "dent " << dent << ", psi_N = " << line.normalisedFlux << ": " << minimaOf( inward )
+			                            << " bulges, the midplane " << depth << " of R under them, status " << line.status );
+			BOOST_TEST( minimaOf( line.field ) == 1 );
+			BOOST_TEST( minimaOf( inward ) == ( dent > 0.0 ? 2 : 1 ) );
+			BOOST_TEST( line.status == ( dent > 0.0 ? meq::MirrorNotOneWell : 0 ),
+			            "psi_N = " << line.normalisedFlux << " reads status " << line.status );
+		}
+	}
 }
 
 namespace

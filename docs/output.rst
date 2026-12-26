@@ -1027,17 +1027,42 @@ inner label and 1 at the outer, into the group ``mirror`` of
 position :math:`(R, Z)` of every point is an unknown, a function of :math:`\psi`
 and of each line's arc length, expanded in Chebyshev polynomials in both and
 solved by Newton on the inverse Grad–Shafranov equation, the run's own source
-inside and the solved flux on the band's four sides only. Every column below is
-then algebraic in that map and its derivatives, at any line asked for, so a line
-carries no fit and no kink of the solved field, and two lines are never
-interpolated between. The band's own counts are derived from its expansion's
+inside and the solved flux on the band's four sides only. Every column below but
+:math:`B`'s is then algebraic in that map and its derivatives, at any line asked
+for, so a line's shape carries no kink of the solved field, and two lines are
+never interpolated between. The band's own counts are derived from its expansion's
 coefficients, finer until the last ones are negligible or until the band is
 resolved past the error of the solved flux it is bounded by; the group's
 attributes ``band_psi_nodes``, ``band_sigma_nodes`` (a half) and
-``band_sigma_domains`` say what it settled at, and ``geometry`` is ``"inverse
+``band_sigma_domains`` say what it settled at, ``field_degree`` the degree of
+:math:`B`'s fit along each line, and ``geometry`` is ``"inverse
 band"``. Where the band cannot be solved — a fold of the map, a level no ray
 reaches — the run says why and the file is not written, as for a closed
 family.
+
+**B along a line is a fit to the solved field's.** The solved field, continuous
+across element faces with a slope that jumps there, has wells along a line no
+deeper than the mesh's error, and a bounce average along the line is refused by
+a second well of any depth. So :math:`|B|` is read at 128 Gauss points of the
+line and written as a Chebyshev series along it, truncated where its
+coefficients meet the field's noise: one degree for all the lines, chosen from
+their coefficients together and frozen for a session with the band's counts.
+Every :math:`B` below, the throats' and the midplane's included, is that
+series'. What the series leaves out is ``field_fit_residual``. A line that still has a second well,
+or a second maximum of :math:`R`, is written, sets bit 4 of ``status``, and the
+run warns of it.
+
+**A symmetric machine's lines are their own images.** Where the coils are marked
+their own image about :math:`z = 0` (``[conductors] UpDownSymmetric``) the
+solved flux differs from its image by the mesh's error alone. The band is then
+that of the flux's even part, each value the mean of the two halves', and is
+solved on its upper half with :math:`Z = 0` and :math:`\partial R/\partial Z = 0`
+at the midplane; the lower half is its image. At :math:`-s` a line has the
+:math:`R`, the :math:`B` and the derivatives it has at :math:`s`, and minus the
+:math:`Z`, to the bit; its halves have one length, and the series for
+:math:`B` has no odd terms. The field's odd part is then in
+``field_fit_residual``, so a machine that is not symmetric shows there. The solve
+has half the unknowns.
 
 Each line is parametrised by its **arc length** :math:`s \in [-1, 1]`:
 :math:`-1` at the lower throat, :math:`0` where the line crosses the midplane
@@ -1093,12 +1118,18 @@ so their count is odd:
        minimum along the line below its value at the midplane, as in a
        diamagnetic well. Bit 2: on a half of the line,
        :math:`B_{\text{throat}}/B_{\max} < 1 - \delta_l`, the throat lying
-       beyond the coils' peak. :math:`\delta_l`, ``status_tolerance``, is
+       beyond the coils' peak. Bit 4: between the throats :math:`B` does
+       not have exactly one minimum, or :math:`R` exactly one maximum,
+       **whatever the depth of another**, so that a bounce average along the
+       line is refused; the run warns of it. The potential :math:`\varphi`
+       along a line is a function of :math:`R` alone, rising with
+       :math:`R^2`, and needs no bit of its own.
+       :math:`\delta_l`, ``status_tolerance``, is
        ``MirrorStatusTolerance`` (:math:`\delta`, the group's attribute
        ``status_threshold``, by default :math:`10^{-3}`) or the resolution of
        :math:`B` along the line relative to ``B_midplane``
        (``field_fit_residual``), whichever is larger, so that no bit is
-       claimed below it. With neither bit set,
+       claimed below it. With neither of the first two set,
        each ratio is :math:`B_{\max}/B_{\min}` on its half to within
        :math:`\delta_l`. A threshold rather than the fit's residual alone,
        because a throat at a coil's centre plane has :math:`B`'s peak just
@@ -1109,7 +1140,7 @@ so their count is odd:
        from the solved flux's contour of its level, and that flux's worst
        :math:`|\psi - c|`, at its nodes — the two discretisations of one
        equilibrium apart, which is the solve's discretisation error; and the
-       last Chebyshev coefficient of :math:`B` along the line, its resolution.
+       worst distance of the solved :math:`|B|` from its fit along the line.
 
 :math:`B` is the poloidal field, read from the solved flux :math:`q_h` at each
 line's own points (:doc:`continuous_pair` says what the band's boundary data

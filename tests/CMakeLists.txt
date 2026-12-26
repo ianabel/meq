@@ -1307,9 +1307,11 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 			MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run")
 	endif()
 	# The driver suite, mirror-rotating solved under h and k, as
-	# MirrorGeometryDriver; the exact fields' suites as MirrorGeometry.
+	# MirrorGeometryDriver, and its lines' one well as MirrorGeometryWells;
+	# the exact fields' suites as MirrorGeometry.
 	set(MEQ_SPLIT_MirrorGeometryDriver driver)
-	meq_add_split_test(MirrorGeometry GROUPS MirrorGeometryDriver)
+	set(MEQ_SPLIT_MirrorGeometryWells wells)
+	meq_add_split_test(MirrorGeometry GROUPS MirrorGeometryDriver MirrorGeometryWells)
 endif()
 
 # GF1Mirror: GF1 (tools/geq-benchmark/cases/gf1) through meq::Run, a
@@ -1847,6 +1849,7 @@ set(MEQ_LONG_TESTS
 	FreeBoundaryCoupling FreeBoundaryCouplingBorders FreeBoundaryCouplingConductors
 	InverseBandFamilyTests LinearisedSolveDevice_debug
 	MirrorBoxCutRule MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves MirrorGeometry MirrorGeometryDriver
+	MirrorGeometryWells
 	MirrorLabelExtension MirrorLabelExtensionTable
 	MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFill PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence

@@ -117,6 +117,7 @@ namespace meq
 		out.bandPsiNodes = bandPsiNodes;
 		out.bandSigmaNodes = bandSigmaNodes;
 		out.bandSigmaDomains = bandSigmaDomains;
+		out.fieldDegree = fieldDegree;
 		for ( MirrorFieldLine const &line : lines )
 			out.lines.push_back( line.normalisedFlux );
 		return out;

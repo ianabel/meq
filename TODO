@@ -1193,17 +1193,50 @@ coupled run is in double, and the build slots are two.
   meanwhile, forward.
 
 ================================================================================
-WAITS ON THE USER: the throat's B from the support side, q~ two-valued on the
-box's meshed end faces
-Raised 2026-11-26 by the user, on manta/shape-derivative.
+B along a served line has one well: built; what is left is the coupled run's
+and the throat's
+Raised 2026-11-26 by the user for the throat, 2026-12-23 for the whole line.
 ================================================================================
 
-  WHAT IS TO DECIDE: whether it is still wanted. It was to bring B_throats
-  back to its support-side rate, and on the plane ends (M-691) B_throats
-  passes MirrorGeometry without it. What is left to gain is the shape beside
-  the throat: one smooth maximum a line. An unbuilt draft, older than the
-  plane ends, is on draft/throat-two-valued; THROAT-PLAN.md's TH-0 is this
-  entry.
+  THE REQUIREMENT (the user, 2026-12-23). No extra well in B, however small,
+  from noise: the lines go to GFFP, whose bounce average assumes one trapped
+  region and refuses a line with two (BounceAverage::requireSingleWell). It is
+  part of the high-priority coupled work (ROADMAP.md). s = 0 stays at z = 0,
+  not at B's own minimum, and where the coils are marked their own image the
+  lines are too.
+  WHAT IS BUILT (MEASUREMENTS.md M-784). R along each line is checked beside B
+  for one maximum, and phi, a function of R along a line, needs no check of its
+  own while every species is isotropic. B along each line is a truncated
+  Chebyshev fit to |q~|. Under [conductors] UpDownSymmetric the band is solved
+  on its upper half, d/dz = 0 at z = 0, and all of a line is its own image
+  about z = 0 to the bit (the user, 2026-12-23; M-785). Status
+  bit MirrorNotOneWell is set by a second well of any depth and the run warns;
+  the fit's degree is frozen with the session's decisions, and E' and its
+  transpose are the fit's. On the converged state of the tier-0 GF1 run every
+  one of 301 lines has its least B on s = 0, and gffp-batch answers all 17
+  surfaces.
+  OPEN:
+  - THE KEY IN THE COUPLED CASE. mirror-physics' fields/gf1-vacuum.toml does
+    not carry UpDownSymmetric = true; without it the band is solved whole, R's
+    maximum is up to s = 5.0e-4 off the midplane where the first node is at
+    2.4e-3, B's odd part is 2.1e-5 rms, and one well holds all the same.
+  - A WHOLE COUPLED RUN on it, from cold, and one at tier 1: the restart from
+    the converged state is what was run.
+  - phi UNDER A NUMERICAL f_s OR AN ANISOTROPIC SPECIES depends on B along
+    the line too, and its one well is then not R's: check it before the first
+    such run is handed to GFFP.
+  - THE HDG SOLVE IS ON THE WHOLE MESH under the key, and the band averages
+    its two halves. [solver] UpDownSymmetry, which solves half the machine, is
+    refused beside a box.
+  - B OFF THE BAND'S MAP is 4 to 12 times more accurate away from the edge
+    lines (M-784) and is not served: B is the solved field's, the user's.
+
+  THE THROAT'S PART, as first raised. The fit reads no point on an end face,
+  the nearest 7.5e-5 of the half length inside, and its throat is one smooth
+  maximum a half; what is left of this is whether q~ should be two-valued on
+  the end faces, which no reader of the lines now asks. An unbuilt draft, older
+  than the plane ends (M-691), is on draft/throat-two-valued; THROAT-PLAN.md's
+  TH-0 is this entry.
   THE DECISION (the user, 2026-11-26). Read the throats from the support
   side and accept what that costs in continuity: small changes at the throat
   do not matter. The discrete B along each line must keep the throat a smooth

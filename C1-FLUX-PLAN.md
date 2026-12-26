@@ -1,6 +1,10 @@
 # C¹ flux plan: a smooth q for the reads that need it
 
-**Status: planned, not started. Not queued.** It builds on the continuous pair
+**Status: planned, not started, not queued.** B along a served line is a
+Chebyshev fit to |q̃| (→ **[M-784](MEASUREMENTS.md#m-784)**), which has one well
+and a derivative of every order along the line, so what this plan is left to
+bring is smoothness **as the state moves**: the fit's samples cross element
+faces, where ∇q̃ jumps. It builds on the continuous pair
 (`docs/continuous_pair.rst`, `src/meq/ContinuousField.hpp`). It serves the
 open field lines' reads (`INVERSE-EQUILIBRIUM-PLAN.md`) and the throat
 rescale (`THROAT-PLAN.md`).
@@ -11,7 +15,11 @@ q̃, MEQ's continuous flux, is C⁰: its gradient jumps across element faces.
 Anything read along a field line from q̃ inherits that.
 - **B_j kinks.** As MaNTA's state moves a node across a face, B_j's slope
   jumps: 3 of 1089 entries over the measured range, slope jumps of 7.6% to 83%,
-  each at most 1.7e-3 of B_j's scale (M-593). E′, MEQ's tier-1 response, is
+  each at most 1.7e-3 of B_j's scale (M-593), read node by node. In the fit a
+  sample's kink reaches every node of its line, by the fit's weights: 36 of
+  1225 entries over that range on the session band, each at most 3.7e-4 of
+  B_j's scale, against 2 at 1.0e-3 node by node there
+  (→ **[M-784](MEASUREMENTS.md#m-784)**). E′, MEQ's tier-1 response, is
   one-sided at each of them.
 - **The throat.** σ_max, the root of ∂_σ|B| = 0, has a derivative
   −δ(∂_σ|B|)/∂²_σ|B| that needs ∂²_σ|B|. A C⁰ q̃ gives ∂_σ|B| a jump and
@@ -40,7 +48,8 @@ better there too.
   - at least C¹ on every read point;
   - one-sided at the box's meshed end faces: support-side data only, which
     subsumes `draft/throat-two-valued`'s purpose for these reads;
-  - the throat a smooth single maximum (the user's rule).
+  - the throat a smooth single maximum and the midplane a smooth single
+    minimum (the user's rule), counted at zero threshold.
 - **Linearity in the state:** a fixed linear map from (ψ*, q*, ψ̂) for a fixed
   read point, so that E′ applies it to the state direction, plus the read
   point's own motion times its exact gradient.

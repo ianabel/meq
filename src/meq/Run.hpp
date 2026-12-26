@@ -714,7 +714,7 @@ namespace meq
 			///         a support that is not a box.
 			InverseBandFamilyTangent const &mirrorFamilyTangent();
 			/// What a state direction moves of what the band and the family
-			/// read: the band's data and q_h's direction at the tangent's
+			/// read: the band's data and the field's direction at the tangent's
 			/// read points.
 			struct MirrorDataDirection
 			{

@@ -1346,12 +1346,13 @@ class Lines(dict):
 		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
 		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
 		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
+		          out[ "field_degree" ] = s.held->mirrorDecisions.fieldDegree;
 		          return out;
 		      },
 		      "The decisions the lines were read at, frozen for the session: the "
 		      "lines' psi_n and the values-only lines' (output_psi_n), the node "
-		      "count along them, and the band's three counts "
-		      "(psi nodes, sigma nodes a domain, sigma domains)." )
+		      "count along them, the band's three counts (psi nodes, sigma nodes a "
+		      "domain, sigma domains), and the degree of B's fit along each line." )
 		.def_property_readonly( "midplane_gauge_knots", []( Snapshot const &s )
 		      {
 		          return numbers( s.held->midplaneGaugeKnots,
@@ -1477,8 +1478,8 @@ class Lines(dict):
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
 		.def( py::init( []( std::string const &path, bool meshReady, py::dict const &profiles,
 		                    py::object const &mirrorLines, std::size_t bandPsiNodes,
-		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, bool profile,
-		                    py::object const &outputLines, std::optional<int> reproducible,
+		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, std::size_t fieldDegree,
+		                    bool profile, py::object const &outputLines, std::optional<int> reproducible,
 		                    std::string const &restartFrom, py::object const &species,
 		                    py::object const &angularMomentum )
 		      {
@@ -1493,12 +1494,13 @@ class Lines(dict):
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          options.mirrorDecisions.fieldDegree = fieldDegree;
 		          return std::make_unique<Session>( options );
 		      } ),
 		      py::arg( "path" ), py::kw_only(), py::arg( "mesh_ready" ) = false,
 		      py::arg( "profiles" ) = py::dict(), py::arg( "mirror_lines" ) = py::none(),
 		      py::arg( "band_psi_nodes" ) = 0, py::arg( "band_sigma_nodes" ) = 0,
-		      py::arg( "band_sigma_domains" ) = 0, py::arg( "profile" ) = false,
+		      py::arg( "band_sigma_domains" ) = 0, py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false,
 		      py::arg( "output_lines" ) = py::none(), py::arg( "trace_solver_reproducible" ) = py::none(),
 		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
 		      py::arg( "angular_momentum" ) = py::none(),
@@ -1510,7 +1512,8 @@ class Lines(dict):
 		      "code reads, in the band [0, 1], the whole plasma, frozen for the session with the "
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
 		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
-		      "band the lines are read off, 0 deriving each; `output_lines`, the psi_n "
+		      "band the lines are read off and `field_degree` the degree of B's fit "
+		      "along each, 0 deriving each; `output_lines`, the psi_n "
 		      "of lines read for their values only (a transport code's output "
 		      "points), at every state beside mirror_lines and never among a "
 		      "response's (Snapshot.lines( output = True )). `trace_solver_reproducible` as "
@@ -1525,7 +1528,7 @@ class Lines(dict):
 		      []( py::dict const &config, std::string const &baseDir, std::string const &name,
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
 		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
-		          bool profile, py::object const &outputLines, std::optional<int> reproducible,
+		          std::size_t fieldDegree, bool profile, py::object const &outputLines, std::optional<int> reproducible,
 		          std::string const &restartFrom, py::object const &species, py::object const &angularMomentum )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
@@ -1535,6 +1538,7 @@ class Lines(dict):
 		          options.mirrorDecisions.bandPsiNodes = bandPsiNodes;
 		          options.mirrorDecisions.bandSigmaNodes = bandSigmaNodes;
 		          options.mirrorDecisions.bandSigmaDomains = bandSigmaDomains;
+		          options.mirrorDecisions.fieldDegree = fieldDegree;
 		          options.configText = toml::format( tomlFromPy( config ) );
 		          options.baseDirectory = baseDir;
 		          if ( !mirrorLines.is_none() )
@@ -1547,7 +1551,7 @@ class Lines(dict):
 		      py::arg( "mesh_ready" ) = false, py::arg( "profiles" ) = py::dict(),
 		      py::arg( "mirror_lines" ) = py::none(), py::arg( "band_psi_nodes" ) = 0,
 		      py::arg( "band_sigma_nodes" ) = 0, py::arg( "band_sigma_domains" ) = 0,
-		      py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
+		      py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      py::arg( "trace_solver_reproducible" ) = py::none(),
 		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
 		      py::arg( "angular_momentum" ) = py::none(),

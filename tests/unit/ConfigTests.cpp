@@ -5024,6 +5024,37 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 }
 
 /*
+ * [conductors] UpDownSymmetric: THE COIL SET MARKED ITS OWN IMAGE ABOUT z = 0,
+ * which makes B along a mirror's lines even. The mark is checked against the
+ * coils it is about -- each has a partner at -CentreZ with its size, current
+ * and filaments -- and refused where nothing reads it.
+ */
+BOOST_AUTO_TEST_CASE( a_coil_set_is_marked_up_down_symmetric )
+{
+	auto const coil = []( double z, double current, std::string const & more = "" )
+	{
+		return "\n[[coils]]\nCentreR = 0.8\nCentreZ = " + std::to_string( z )
+		       + "\nHalfWidth = 0.03\nHalfHeight = 0.2\nCurrent = " + std::to_string( current ) + "\n" + more;
+	};
+	std::string const marked = "\n[conductors]\nModel = \"filament\"\nUpDownSymmetric = true\n";
+	auto const boxed = [ & ]( std::string const & coils, std::string const & table )
+	{ return rotatingSource( boxScalars, electrodeTable + limiterTable + coils + table ); };
+
+	std::string const pair = coil( -1.5, 1.0e6 ) + coil( 1.5, 1.0e6 );
+	BOOST_TEST( parse( boxed( pair, marked ) ).getConductors().upDownSymmetric );
+	BOOST_TEST( parse( boxed( pair + coil( 0.0, 2.0e5 ), marked ) ).getConductors().upDownSymmetric );
+	BOOST_TEST( !parse( boxed( pair, "\n[conductors]\nModel = \"filament\"\n" ) ).getConductors().upDownSymmetric );
+
+	std::string const key = "conductors.UpDownSymmetric";
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ), marked ) ) == key, "a coil with no partner" );
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ) + coil( 1.5, 1.1e6 ), marked ) ) == key, "unequal currents" );
+	BOOST_TEST( refusedKey( boxed( coil( -1.5, 1.0e6 ) + coil( 1.5, 1.0e6, "FilamentsR = 1\nFilamentsZ = 10\n" ),
+	                               marked ) ) == key, "unequal filament stacks" );
+	BOOST_TEST( refusedKey( rotatingSource( "Normalised = true\nPsiAxis = 1.0\n", limiterTable + pair + marked ) )
+	            == key, "a run with no mirror lines" );
+}
+
+/*
  * [accuracy]: THE ONE TARGET, AND EVERY TOLERANCE THAT FOLLOWS IT.
  *
  * The default is 5e-7 and reproduces each derived tolerance exactly (the

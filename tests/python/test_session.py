@@ -236,16 +236,16 @@ def test_the_midplane_gauge_knots_are_read_and_carried(where, mirror_mesh):
 
 
 def test_the_bands_counts_are_decisions(where, mirror_mesh):
-    """The band's three counts are given or derived at the first state, and
-    frozen: every snapshot of the session reports the same. Derived, on
-    the ladder capped at 17 (harness.ladder_band)."""
+    """The band's three counts and the degree of B's fit are given or derived at
+    the first state, and frozen: every snapshot of the session reports the
+    same. Derived, on the ladder capped at 17 (harness.ladder_band)."""
     cfg, files = mirror_config()
     ladder_band(cfg)
     here = where("band-counts")
     with_mesh(mirror_mesh, here)
     s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
     decided = s.snapshot().decisions()
-    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains"):
+    for key in ("band_psi_nodes", "band_sigma_nodes", "band_sigma_domains", "field_degree"):
         assert decided[key] > 0
     s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
     after = s.snapshot().decisions()
@@ -254,8 +254,10 @@ def test_the_bands_counts_are_decisions(where, mirror_mesh):
     t = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True,
                               band_psi_nodes=decided["band_psi_nodes"],
                               band_sigma_nodes=decided["band_sigma_nodes"],
-                              band_sigma_domains=decided["band_sigma_domains"])
+                              band_sigma_domains=decided["band_sigma_domains"],
+                              field_degree=decided["field_degree"] + 8)
     assert t.snapshot().decisions()["band_psi_nodes"] == decided["band_psi_nodes"]
+    assert t.snapshot().decisions()["field_degree"] == decided["field_degree"] + 8
 
 
 def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):

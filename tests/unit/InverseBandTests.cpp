@@ -531,10 +531,17 @@ namespace
 		return options;
 	}
 
-	meq::InverseBandSolution solvePsiDependent( CircleBand const &band )
+	/// @a problem as it is, or its even part, solved on the upper half.
+	meq::InverseBandProblem posed( meq::InverseBandProblem const &problem, bool symmetric )
+	{
+		return symmetric ? meq::upDownSymmetricProblem( problem ) : problem;
+	}
+
+	meq::InverseBandSolution solvePsiDependent( CircleBand const &band, bool symmetric = false )
 	{
 		meq::InverseBandSolution const circle = solveCircle( band, 17, 13, meq::BandPrecision::Double, 0.0, 2 );
-		return meq::solveInverseBand( psiDependent( band ), tangentOptions(), circle.radius, circle.z );
+		return meq::solveInverseBand( posed( psiDependent( band ), symmetric ), tangentOptions(), circle.radius,
+		                              circle.z );
 	}
 
 	meq::BandDataDirection directionOf( meq::InverseBandSolution const &s )
@@ -556,34 +563,41 @@ namespace
  * the flux on the edges and ends, F inside and both edge levels moved at
  * once, the band re-solved at its frozen counts from the base answer, and
  * ( X( +e ) - X( -e ) )/2e against inverseBandTangent() at every node, to
- * the difference's own truncation, e^2. On two sigma domains.
+ * the difference's own truncation, e^2. On two sigma domains, whole and
+ * solved on the upper half, the direction having an odd part either way.
  */
 BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = psiDependent( band );
-	meq::InverseBandSolution const s = solvePsiDependent( band );
-	std::vector<double> dR, dZ;
-	meq::inverseBandTangent( problem, s, directionOf( s ), dR, dZ );
-	meq::InverseBandOptions const options = tangentOptions();
-	double worst = 0.0, scale = 0.0;
-	for ( double e : { 1.0e-3, 1.0e-4 } )
+	for ( bool symmetric : { false, true } )
 	{
-		meq::InverseBandSolution const plus = meq::solveInverseBand( moved( problem, e ), options, s.radius, s.z );
-		meq::InverseBandSolution const minus = meq::solveInverseBand( moved( problem, -e ), options, s.radius, s.z );
-		worst = 0.0;
-		scale = 0.0;
-		for ( std::size_t m = 0; m < dR.size(); ++m )
+		meq::InverseBandProblem const base = psiDependent( band );
+		meq::InverseBandSolution const s = solvePsiDependent( band, symmetric );
+		std::vector<double> dR, dZ;
+		meq::inverseBandTangent( posed( base, symmetric ), s, directionOf( s ), dR, dZ );
+		meq::InverseBandOptions const options = tangentOptions();
+		double worst = 0.0, scale = 0.0;
+		for ( double e : { 1.0e-3, 1.0e-4 } )
 		{
-			double const fdR = ( plus.radius[ m ] - minus.radius[ m ] )/( 2.0*e );
-			double const fdZ = ( plus.z[ m ] - minus.z[ m ] )/( 2.0*e );
-			worst = std::max( worst, std::hypot( fdR - dR[ m ], fdZ - dZ[ m ] ) );
-			scale = std::max( scale, std::hypot( dR[ m ], dZ[ m ] ) );
+			meq::InverseBandSolution const plus
+				= meq::solveInverseBand( posed( moved( base, e ), symmetric ), options, s.radius, s.z );
+			meq::InverseBandSolution const minus
+				= meq::solveInverseBand( posed( moved( base, -e ), symmetric ), options, s.radius, s.z );
+			worst = 0.0;
+			scale = 0.0;
+			for ( std::size_t m = 0; m < dR.size(); ++m )
+			{
+				double const fdR = ( plus.radius[ m ] - minus.radius[ m ] )/( 2.0*e );
+				double const fdZ = ( plus.z[ m ] - minus.z[ m ] )/( 2.0*e );
+				worst = std::max( worst, std::hypot( fdR - dR[ m ], fdZ - dZ[ m ] ) );
+				scale = std::max( scale, std::hypot( dR[ m ], dZ[ m ] ) );
+			}
+			BOOST_TEST_MESSAGE( ( symmetric ? "upper half, " : "" ) << "e = " << e << ": the tangent against the difference "
+			                    << worst/scale << " of its scale" );
 		}
-		BOOST_TEST_MESSAGE( "e = " << e << ": the tangent against the difference " << worst/scale << " of its scale" );
+		BOOST_TEST( scale > 0.0 );
+		BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
 	}
-	BOOST_TEST( scale > 0.0 );
-	BOOST_TEST( worst <= meq::defaultAccuracyTarget*scale );
 }
 
 /*
@@ -599,77 +613,80 @@ BOOST_AUTO_TEST_CASE( theTangentIsTheCentralDifference )
 BOOST_AUTO_TEST_CASE( newtonKrylovOnANeighboursFactorsMeetsTheDenseAnswer )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = moved( psiDependent( band ), 1.0e-2 );
-	// The neighbour's LU priced far above an iteration, so that the derived
-	// cap, which follows the measured prices, never binds here.
-	auto const neighbour = std::make_shared<meq::InverseBandSolution const>( [ & ]
+	for ( bool symmetric : { false, true } )
 	{
-		meq::InverseBandSolution priced = solvePsiDependent( band );
-		priced.factorSeconds = 1.0e3;
-		priced.krylovIterationSeconds = 1.0e-9;
-		return priced;
-	}() );
-	meq::InverseBandOptions const dense = tangentOptions();
-	meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, neighbour->radius,
-	                                                                  neighbour->z );
-	meq::InverseBandOptions krylov = dense;
-	krylov.krylovPreconditioner = neighbour;
-	double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
-	auto distance = [ & ]( meq::InverseBandSolution const &s, meq::InverseBandSolution const &from )
-	{
-		double worst = 0.0;
-		for ( std::size_t m = 0; m < s.radius.size(); ++m )
-			worst = std::max( worst, std::hypot( s.radius[ m ] - from.radius[ m ], s.z[ m ] - from.z[ m ] ) );
-		return worst/s.extent;
-	};
-	meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
-	BOOST_TEST_MESSAGE( "Newton-Krylov: " << s.steps.size() << " Newton steps, " << s.krylovIterations
-	                    << " GMRES iterations, "
-	                    << distance( s, reference ) << " of the extent from the dense answer ("
-	                    << reference.steps.size() << " steps), the start " << distance( *neighbour, reference )
-	                    << " from it" );
-	BOOST_TEST( distance( *neighbour, reference ) > 1.0e3*tolerance );
-	BOOST_TEST( distance( s, reference ) <= tolerance );
-	BOOST_TEST( s.timings.factorisations == 0u );
-	BOOST_TEST( s.krylovRefactorisations == 0u );
-	BOOST_TEST( s.krylovIterations > 0u );
-	BOOST_TEST( !s.factorsAtAnswer );
-	BOOST_TEST( reference.factorsAtAnswer );
-	std::size_t const size = 2*s.radius.size();
-	std::vector<double> b( size );
-	for ( std::size_t m = 0; m < size; ++m )
-		b[ m ] = std::cos( 0.37*static_cast<double>( m ) );
-	std::vector<double> x( b );
-	BOOST_CHECK_THROW( s.solveJacobian( x ), std::logic_error );
-	BOOST_CHECK_THROW( s.solveJacobianTransposed( x ), std::logic_error );
+		meq::InverseBandProblem const problem = posed( moved( psiDependent( band ), 1.0e-2 ), symmetric );
+		// The neighbour's LU priced far above an iteration, so that the derived
+		// cap, which follows the measured prices, never binds here.
+		auto const neighbour = std::make_shared<meq::InverseBandSolution const>( [ & ]
+		{
+			meq::InverseBandSolution priced = solvePsiDependent( band, symmetric );
+			priced.factorSeconds = 1.0e3;
+			priced.krylovIterationSeconds = 1.0e-9;
+			return priced;
+		}() );
+		meq::InverseBandOptions const dense = tangentOptions();
+		meq::InverseBandSolution const reference = meq::solveInverseBand( problem, dense, neighbour->radius,
+		                                                                  neighbour->z );
+		meq::InverseBandOptions krylov = dense;
+		krylov.krylovPreconditioner = neighbour;
+		double const tolerance = meq::bandStepToleranceFor( meq::defaultAccuracyTarget );
+		auto distance = [ & ]( meq::InverseBandSolution const &s, meq::InverseBandSolution const &from )
+		{
+			double worst = 0.0;
+			for ( std::size_t m = 0; m < s.radius.size(); ++m )
+				worst = std::max( worst, std::hypot( s.radius[ m ] - from.radius[ m ], s.z[ m ] - from.z[ m ] ) );
+			return worst/s.extent;
+		};
+		meq::InverseBandSolution const s = meq::solveInverseBand( problem, krylov, neighbour->radius, neighbour->z );
+		BOOST_TEST_MESSAGE( "Newton-Krylov: " << s.steps.size() << " Newton steps, " << s.krylovIterations
+		                    << " GMRES iterations, "
+		                    << distance( s, reference ) << " of the extent from the dense answer ("
+		                    << reference.steps.size() << " steps), the start " << distance( *neighbour, reference )
+		                    << " from it" );
+		BOOST_TEST( distance( *neighbour, reference ) > 1.0e3*tolerance );
+		BOOST_TEST( distance( s, reference ) <= tolerance );
+		BOOST_TEST( s.timings.factorisations == 0u );
+		BOOST_TEST( s.krylovRefactorisations == 0u );
+		BOOST_TEST( s.krylovIterations > 0u );
+		BOOST_TEST( !s.factorsAtAnswer );
+		BOOST_TEST( reference.factorsAtAnswer );
+		std::size_t const size = 2*s.radius.size();
+		std::vector<double> b( size );
+		for ( std::size_t m = 0; m < size; ++m )
+			b[ m ] = std::cos( 0.37*static_cast<double>( m ) );
+		std::vector<double> x( b );
+		BOOST_CHECK_THROW( s.solveJacobian( x ), std::logic_error );
+		BOOST_CHECK_THROW( s.solveJacobianTransposed( x ), std::logic_error );
 
-	// On demand, at the answer: the tangent is the dense band's, whose
-	// factors are the last iterate's, within the step tolerance of it.
-	meq::refactorInverseBand( problem, s, dense );
-	BOOST_TEST( s.factorsAtAnswer );
-	std::vector<double> fromNk( b ), fromDense( b );
-	s.solveJacobian( fromNk );
-	reference.solveJacobian( fromDense );
-	double gap = 0.0, scale = 0.0;
-	for ( std::size_t m = 0; m < size; ++m )
-	{
-		gap = std::max( gap, std::abs( fromNk[ m ] - fromDense[ m ] ) );
-		scale = std::max( scale, std::abs( fromDense[ m ] ) );
+		// On demand, at the answer: the tangent is the dense band's, whose
+		// factors are the last iterate's, within the step tolerance of it.
+		meq::refactorInverseBand( problem, s, dense );
+		BOOST_TEST( s.factorsAtAnswer );
+		std::vector<double> fromNk( b ), fromDense( b );
+		s.solveJacobian( fromNk );
+		reference.solveJacobian( fromDense );
+		double gap = 0.0, scale = 0.0;
+		for ( std::size_t m = 0; m < size; ++m )
+		{
+			gap = std::max( gap, std::abs( fromNk[ m ] - fromDense[ m ] ) );
+			scale = std::max( scale, std::abs( fromDense[ m ] ) );
+		}
+		BOOST_TEST_MESSAGE( "the refactorised tangent against the dense band's: " << gap/scale );
+		BOOST_TEST( gap <= 1.0e3*tolerance*scale );
+
+		// Off the derived cap: one iteration to 1e-12 misses, and the step
+		// refactorises.
+		krylov.krylovMaxIterations = 1;
+		krylov.krylovTolerance = 1.0e-12;
+		meq::InverseBandSolution const refactored = meq::solveInverseBand( problem, krylov, neighbour->radius,
+		                                                                   neighbour->z );
+		BOOST_TEST_MESSAGE( "cap 1: " << refactored.steps.size() << " Newton steps, " << refactored.krylovRefactorisations
+		                    << " refactorisations, " << distance( refactored, reference ) << " from the dense answer" );
+		BOOST_TEST( refactored.krylovRefactorisations >= 1u );
+		BOOST_TEST( refactored.timings.factorisations == refactored.krylovRefactorisations );
+		BOOST_TEST( distance( refactored, reference ) <= tolerance );
 	}
-	BOOST_TEST_MESSAGE( "the refactorised tangent against the dense band's: " << gap/scale );
-	BOOST_TEST( gap <= 1.0e3*tolerance*scale );
-
-	// Off the derived cap: one iteration to 1e-12 misses, and the step
-	// refactorises.
-	krylov.krylovMaxIterations = 1;
-	krylov.krylovTolerance = 1.0e-12;
-	meq::InverseBandSolution const refactored = meq::solveInverseBand( problem, krylov, neighbour->radius,
-	                                                                   neighbour->z );
-	BOOST_TEST_MESSAGE( "cap 1: " << refactored.steps.size() << " Newton steps, " << refactored.krylovRefactorisations
-	                    << " refactorisations, " << distance( refactored, reference ) << " from the dense answer" );
-	BOOST_TEST( refactored.krylovRefactorisations >= 1u );
-	BOOST_TEST( refactored.timings.factorisations == refactored.krylovRefactorisations );
-	BOOST_TEST( distance( refactored, reference ) <= tolerance );
 }
 
 /*
@@ -734,31 +751,246 @@ BOOST_AUTO_TEST_CASE( theKrylovCapFollowsTheMeasuredPrices )
 BOOST_AUTO_TEST_CASE( theTangentsTransposeIsItsAdjoint )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = psiDependent( band );
-	meq::InverseBandSolution const s = solvePsiDependent( band );
-	meq::BandDataDirection const d = directionOf( s );
-	std::vector<double> dR, dZ;
-	meq::inverseBandTangent( problem, s, d, dR, dZ );
-	std::vector<double> radiusBar( dR.size() ), zBar( dZ.size() );
-	for ( std::size_t m = 0; m < dR.size(); ++m )
+	for ( bool symmetric : { false, true } )
 	{
-		radiusBar[ m ] = std::cos( 0.3*static_cast<double>( m ) );
-		zBar[ m ] = std::sin( 0.7*static_cast<double>( m ) + 0.2 );
+		meq::InverseBandProblem const problem = posed( psiDependent( band ), symmetric );
+		meq::InverseBandSolution const s = solvePsiDependent( band, symmetric );
+		meq::BandDataDirection const d = directionOf( s );
+		std::vector<double> dR, dZ;
+		meq::inverseBandTangent( problem, s, d, dR, dZ );
+		std::vector<double> radiusBar( dR.size() ), zBar( dZ.size() );
+		for ( std::size_t m = 0; m < dR.size(); ++m )
+		{
+			radiusBar[ m ] = std::cos( 0.3*static_cast<double>( m ) );
+			zBar[ m ] = std::sin( 0.7*static_cast<double>( m ) + 0.2 );
+		}
+		meq::BandDataDirection const bar = meq::inverseBandTangentTranspose( problem, s, radiusBar, zBar );
+		double left = 0.0, right = 0.0, size = 0.0;
+		for ( std::size_t m = 0; m < dR.size(); ++m )
+		{
+			left += radiusBar[ m ]*dR[ m ] + zBar[ m ]*dZ[ m ];
+			size += std::abs( radiusBar[ m ]*dR[ m ] ) + std::abs( zBar[ m ]*dZ[ m ] );
+		}
+		for ( std::size_t k = 0; k < d.flux.size(); ++k )
+			right += bar.flux[ k ]*d.flux[ k ];
+		for ( std::size_t k = 0; k < d.source.size(); ++k )
+			right += bar.source[ k ]*d.source[ k ];
+		right += bar.psiInner*d.psiInner + bar.psiOuter*d.psiOuter;
+		BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right );
+		BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
 	}
-	meq::BandDataDirection const bar = meq::inverseBandTangentTranspose( problem, s, radiusBar, zBar );
-	double left = 0.0, right = 0.0, size = 0.0;
-	for ( std::size_t m = 0; m < dR.size(); ++m )
+}
+
+namespace
+{
+	/// The psi-dependent circle with an odd error in all it is read for: the
+	/// flux by 1e-3 R Z, F by 1e-2 Z and the lower end 1e-3 too low.
+	meq::InverseBandProblem lopsided( CircleBand const &band )
 	{
-		left += radiusBar[ m ]*dR[ m ] + zBar[ m ]*dZ[ m ];
-		size += std::abs( radiusBar[ m ]*dR[ m ] ) + std::abs( zBar[ m ]*dZ[ m ] );
+		meq::InverseBandProblem out = psiDependent( band );
+		out.flux = [ flux = out.flux ]( std::vector<double> const &r, std::vector<double> const &z,
+		                                std::vector<double> &psi, std::vector<double> &dR, std::vector<double> &dZ )
+		{
+			flux( r, z, psi, dR, dZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				psi[ m ] += 1.0e-3*r[ m ]*z[ m ];
+				dR[ m ] += 1.0e-3*z[ m ];
+				dZ[ m ] += 1.0e-3*r[ m ];
+			}
+		};
+		out.source = [ source = out.source ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+		                                      std::vector<double> const &r, std::vector<double> const &z,
+		                                      std::vector<double> &value, std::vector<double> &dFdR,
+		                                      std::vector<double> &dFdZ )
+		{
+			source( psi, sigma, r, z, value, dFdR, dFdZ );
+			for ( std::size_t m = 0; m < r.size(); ++m )
+			{
+				value[ m ] += 1.0e-2*z[ m ];
+				dFdZ[ m ] += 1.0e-2;
+			}
+		};
+		out.lowerEnd = [ end = out.lowerEnd ]( double r, double &z, double &slope )
+		{
+			end( r, z, slope );
+			z -= 1.0e-3;
+		};
+		return out;
 	}
-	for ( std::size_t k = 0; k < d.flux.size(); ++k )
-		right += bar.flux[ k ]*d.flux[ k ];
-	for ( std::size_t k = 0; k < d.source.size(); ++k )
-		right += bar.source[ k ]*d.source[ k ];
-	right += bar.psiInner*d.psiInner + bar.psiOuter*d.psiOuter;
-	BOOST_TEST_MESSAGE( "< bar, E' d > " << left << ", < E'^T bar, d > " << right );
-	BOOST_TEST( std::abs( left - right ) <= 4096.0*std::numeric_limits<double>::epsilon()*size );
+
+	/// The worst departure of a band from its own image about Z = 0.
+	double oddPart( meq::InverseBandSolution const &s )
+	{
+		std::size_t const ns = s.sigmaAxis.size();
+		double worst = 0.0;
+		for ( std::size_t i = 0; i < s.psiAxis.size(); ++i )
+			for ( std::size_t j = 0; j < ns; ++j )
+			{
+				std::size_t const m = i*ns + j, image = i*ns + ns - 1 - j;
+				worst = std::max( { worst, std::abs( s.radius[ m ] - s.radius[ image ] ), std::abs( s.z[ m ] + s.z[ image ] ),
+				                    std::abs( s.jacobian[ m ] - s.jacobian[ image ] ) } );
+			}
+		return worst;
+	}
+}
+
+/*
+ * A MACHINE ITS OWN IMAGE ABOUT Z = 0 IS SOLVED ON ITS UPPER HALF
+ * (upDownSymmetricProblem()), Z = 0 and R_sigma = 0 at sigma = 0. On a circle
+ * whose data carry an odd error the whole band carries it too; the half's is
+ * its own image to the bit, has half the unknowns, and is the whole band of the
+ * same even data, on two sigma domains and on four, from the rays and off the
+ * counts' ladder.
+ */
+BOOST_AUTO_TEST_CASE( aSymmetricBandIsItsUpperHalfAndTheImageToTheBit )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const even = meq::upDownSymmetricProblem( lopsided( band ) );
+	meq::InverseBandProblem whole = even;
+	whole.upDownSymmetric = false;
+	for ( std::size_t domains : { 2u, 4u } )
+	{
+		meq::InverseBandOptions options = tangentOptions();
+		options.sigmaDomains = domains;
+		std::vector<double> radius, z;
+		auto const solved = [ & ]( meq::InverseBandProblem const &problem )
+		{
+			meq::inverseBandWarmStart( problem, meq::inverseBandPsiAxis( problem, options ),
+			                           meq::inverseBandSigmaAxis( options ), rays(), radius, z );
+			return meq::solveInverseBand( problem, options, radius, z );
+		};
+		meq::InverseBandSolution const raw = solved( lopsided( band ) ), reference = solved( whole ),
+		                               half = solved( even );
+		BOOST_TEST( oddPart( raw ) > 1.0e-4 );
+		BOOST_TEST( half.upDownSymmetric );
+		BOOST_TEST( !reference.upDownSymmetric );
+		BOOST_TEST_REQUIRE( half.radius.size() == reference.radius.size() );
+		BOOST_TEST( oddPart( half ) == 0.0 );
+		BOOST_TEST( 2*half.timings.unknowns == reference.timings.unknowns );
+		BOOST_TEST( 2*half.lastRowScales.size() == reference.lastRowScales.size() );
+
+		std::size_t const ns = half.sigmaAxis.size();
+		double apart = 0.0, crossing = 0.0, lengths = 0.0;
+		for ( std::size_t m = 0; m < half.radius.size(); ++m )
+			apart = std::max( apart, std::hypot( half.radius[ m ] - reference.radius[ m ],
+			                                     half.z[ m ] - reference.z[ m ] ) );
+		for ( std::size_t i = 0; i < half.psiAxis.size(); ++i )
+		{
+			lengths = std::max( lengths, std::abs( half.length[ i ] - reference.length[ i ] ) );
+			for ( std::size_t j : { ns/2 - 1, ns/2 } )
+			{
+				BOOST_TEST( half.z[ i*ns + j ] == 0.0 );
+				double slope = 0.0;
+				for ( std::size_t l = 0; l < ns; ++l )
+					slope += half.sigmaAxis.derivative[ j*ns + l ]*half.radius[ i*ns + l ];
+				crossing = std::max( crossing, std::abs( slope ) );
+			}
+		}
+		BOOST_TEST_MESSAGE( domains << " domains: the raw data's odd part " << oddPart( raw ) << "; the half's band "
+		                    << apart << " m and its lengths " << lengths << " from the whole one's, R_sigma at Z = 0 "
+		                    << crossing );
+		double const roundOff = 1.0e4*std::numeric_limits<double>::epsilon();
+		BOOST_TEST( apart <= roundOff );
+		BOOST_TEST( lengths <= roundOff );
+		BOOST_TEST( crossing <= roundOff );
+
+		// From a start that is not even: its even part.
+		BOOST_TEST( oddPart( meq::solveInverseBand( even, options, raw.radius, raw.z ) ) == 0.0 );
+	}
+	// The closed form, and the ladder.
+	{
+		meq::InverseBandProblem const circle = meq::upDownSymmetricProblem( band.problem() );
+		meq::InverseBandSolution const s = meq::solveInverseBand( circle, meq::InverseBandOptions(), rays() );
+		BOOST_TEST_MESSAGE( "off the ladder, " << s.psiAxis.size() << " x " << s.sigmaAxis.size() << ": "
+		                    << errorOf( band, s ) << " from the closed form" );
+		BOOST_TEST( s.upDownSymmetric );
+		BOOST_TEST( oddPart( s ) == 0.0 );
+		BOOST_TEST( errorOf( band, s ) <= meq::defaultAccuracyTarget );
+	}
+	// In single working precision, to its own few epsilon.
+	{
+		meq::InverseBandOptions options = tangentOptions();
+		options.psiNodes = 17;
+		options.sigmaNodes = 17;
+		options.precision = meq::BandPrecision::Single;
+		options.stepTolerance = 1.0e-5;
+		meq::InverseBandProblem const circle = meq::upDownSymmetricProblem( band.problem() );
+		std::vector<double> radius, z;
+		meq::inverseBandWarmStart( circle, meq::inverseBandPsiAxis( circle, options ),
+		                           meq::inverseBandSigmaAxis( options ), rays(), radius, z );
+		meq::InverseBandSolution const s = meq::solveInverseBand( circle, options, radius, z );
+		double const epsilon = std::numeric_limits<float>::epsilon();
+		BOOST_TEST_MESSAGE( "single: " << errorOf( band, s )/epsilon << " epsilon from the closed form" );
+		BOOST_TEST( oddPart( s ) == 0.0 );
+		BOOST_TEST( errorOf( band, s ) <= 16.0*epsilon );
+	}
+	// One domain has no interface at sigma = 0 to halve it at.
+	meq::InverseBandOptions one = tangentOptions();
+	one.sigmaDomains = 1;
+	std::vector<double> radius, z;
+	meq::inverseBandWarmStart( whole, meq::inverseBandPsiAxis( whole, one ), meq::inverseBandSigmaAxis( one ), rays(),
+	                           radius, z );
+	BOOST_CHECK_THROW( meq::solveInverseBand( even, one, radius, z ), std::invalid_argument );
+}
+
+/// The upper half's Jacobian, its midplane rows with it, is the residual's
+/// central difference: linear in those rows, so to round-off, and second order
+/// in the rest.
+BOOST_AUTO_TEST_CASE( theUpperHalfsJacobianIsTheResidualsCentralDifference )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const problem = meq::upDownSymmetricProblem( lopsided( band ) );
+	meq::BandAxis const psiAxis = meq::chebyshevAxis( 5, problem.psiInner, problem.psiOuter );
+	meq::BandAxis const sigmaAxis = meq::inverseBandUpperHalf( meq::chebyshevDomainsAxis( 4, 5, -1.0, 1.0 ) );
+	BOOST_TEST_REQUIRE( sigmaAxis.size() == 10u );
+	BOOST_TEST( sigmaAxis.nodes.front() == 0.0 );
+	std::vector<double> radius, z;
+	band.exactAt( psiAxis, sigmaAxis, radius, z );
+	for ( std::size_t m = 0; m < radius.size(); ++m )
+	{
+		radius[ m ] += 2.0e-3*std::sin( 3.0*double( m ) );
+		z[ m ] += 2.0e-3*std::cos( 5.0*double( m ) );
+	}
+	std::vector<double> residual, jacobian;
+	meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+	std::size_t const size = residual.size(), n = size/2;
+	std::vector<double> gaps;
+	for ( double const h : { 1.0e-4, 1.0e-5, 1.0e-6 } )
+	{
+		double worst = 0.0;
+		for ( std::size_t col = 0; col < size; ++col )
+		{
+			std::vector<double> rp = radius, zp = z, rm = radius, zm = z, plus, minus;
+			( col < n ? rp[ col ] : zp[ col - n ] ) += h;
+			( col < n ? rm[ col ] : zm[ col - n ] ) -= h;
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rp, zp, plus );
+			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rm, zm, minus );
+			for ( std::size_t row = 0; row < size; ++row )
+			{
+				double rowScale = 0.0;
+				for ( std::size_t c = 0; c < size; ++c )
+					rowScale = std::max( rowScale, std::abs( jacobian[ row*size + c ] ) );
+				worst = std::max( worst, std::abs( ( plus[ row ] - minus[ row ] )/( 2.0*h )
+				                                   - jacobian[ row*size + col ] )/rowScale );
+			}
+		}
+		BOOST_TEST_MESSAGE( "the upper half, h = " << h << ": " << worst );
+		gaps.push_back( worst );
+	}
+	BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
+	BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
+	BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
+	// Each line's midplane rows: R_sigma, and Z.
+	std::size_t const ns = sigmaAxis.size();
+	for ( std::size_t i = 0; i < psiAxis.size(); ++i )
+	{
+		double slope = 0.0;
+		for ( std::size_t l = 0; l < ns; ++l )
+			slope += sigmaAxis.derivative[ l ]*radius[ i*ns + l ];
+		BOOST_TEST( std::abs( residual[ i*ns ] - slope ) <= 1.0e-13 );
+		BOOST_TEST( residual[ n + i*ns ] == z[ i*ns ] );
+	}
 }
 
 namespace

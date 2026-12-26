@@ -1231,6 +1231,7 @@ BOOST_AUTO_TEST_CASE( theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels )
 	BOOST_TEST( second->mirrorDecisions.bandPsiNodes == decided.bandPsiNodes );
 	BOOST_TEST( second->mirrorDecisions.bandSigmaNodes == decided.bandSigmaNodes );
 	BOOST_TEST( second->mirrorDecisions.bandSigmaDomains == decided.bandSigmaDomains );
+	BOOST_TEST( second->mirrorDecisions.fieldDegree == decided.fieldDegree );
 	std::vector<std::vector<double>> const after = columnsOf( *first->mirror );
 	for ( std::size_t c = 0; c < after.size(); ++c )
 		BOOST_TEST( sameBits( after[ c ], firstColumns[ c ] ), "a resolve changed an older snapshot's lines" );
@@ -1959,6 +1960,7 @@ BOOST_AUTO_TEST_CASE( anAdaptiveSessionResolvesAdaptsAndReopens, *boost::unit_te
 	BOOST_TEST( adapted->mirrorDecisions.bandPsiNodes == before->mirrorDecisions.bandPsiNodes );
 	BOOST_TEST( adapted->mirrorDecisions.bandSigmaNodes == before->mirrorDecisions.bandSigmaNodes );
 	BOOST_TEST( adapted->mirrorDecisions.bandSigmaDomains == before->mirrorDecisions.bandSigmaDomains );
+	BOOST_TEST( adapted->mirrorDecisions.fieldDegree == before->mirrorDecisions.fieldDegree );
 	BOOST_TEST_REQUIRE( adapted->mirror->lines.size() == before->mirror->lines.size() );
 	{
 		std::vector<std::vector<double>> const a = columnsOf( *adapted->mirror );

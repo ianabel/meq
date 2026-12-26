@@ -4366,7 +4366,7 @@ int meq::Run::Impl::configure()
 		// a box's, on its band, each count bandFamily() takes.
 		if ( !mirrorDecisions.lines.empty() || !mirrorDecisions.outputLines.empty() || mirrorDecisions.nodes != 0
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
-		     || mirrorDecisions.bandSigmaDomains != 0 )
+		     || mirrorDecisions.bandSigmaDomains != 0 || mirrorDecisions.fieldDegree != 0 )
 		{
 			std::vector<double> const &lines = mirrorDecisions.lines;
 			char const *refusal = nullptr;
@@ -4377,6 +4377,8 @@ int meq::Run::Impl::configure()
 			else if ( mirrorDecisions.nodes != 0
 			          && ( mirrorDecisions.nodes < 3 || mirrorDecisions.nodes % 2 == 0 ) )
 				refusal = "the node count is odd and at least 3, or 0 to derive it";
+			else if ( mirrorDecisions.fieldDegree > meq::bandFieldDegreeCap )
+				refusal = "the degree of B's fit is at most 64, or 0 to derive it";
 			for ( std::size_t i = 0; refusal == nullptr && i < lines.size(); ++i )
 				if ( !( lines[ i ] >= -meq::bandEdgeAbscissaTolerance
 				        && lines[ i ] <= 1.0 + meq::bandEdgeAbscissaTolerance )
@@ -11838,7 +11840,9 @@ meq::BandFlux meq::Run::Impl::bandFlux()
  * THE BAND'S PROBLEM on psi_N in [ alpha, 1 - alpha ] of the solved labels:
  * its flux bandFlux()'s, F the solve's own scaledFInsidePlasma() with its
  * exact slopes, its ends the box's planes |z| = AxialEdge (meshed or not,
- * the ends are those planes: meq::throatPlane()), and the rays' bracket.
+ * the ends are those planes: meq::throatPlane()), and the rays' bracket; its
+ * even part where the coils are marked their own image ([conductors]
+ * UpDownSymmetric).
  */
 meq::InverseBandProblem meq::Run::Impl::bandProblem( double alpha, meq::BandEnds &ends,
                                                      meq::BandWarmStartOptions &rays )
@@ -11928,7 +11932,10 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	}
 	if ( rays.radiusLow == 0.0 )
 		rays.radiusLow = 1.0e-3*rays.radiusHigh;
-	return problem;
+	// COILS THEIR OWN IMAGE ABOUT Z = 0 give a field that is its own to the
+	// mesh's error alone: the band is that field's even part's, solved on its
+	// upper half (the user, 2026-12-23).
+	return config->getConductors().upDownSymmetric ? meq::upDownSymmetricProblem( std::move( problem ) ) : problem;
 }
 
 std::shared_ptr<meq::Run::InverseBandResult const>
@@ -12003,11 +12010,14 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 		double const psiInner = out.psiInner, psiBoundary = out.psiBoundary, bandEdge = out.bandEdge;
 		double const axialEdge = config->getSource().axialEdge;
 		meq::BandEnds const ends = out.ends;
+		// B's fit at one degree on every rung, the session's or the first
+		// rung's: a rung's change is then the band's and not the fit's.
 		requested.delivered = [ family, psiInner, psiBoundary, bandEdge, axialEdge, ends ](
-			meq::InverseBandSolution const &solution )
+			meq::InverseBandSolution const &solution ) mutable
 		{
 			meq::MirrorGeometry const lines = meq::inverseBandFamily( solution, psiInner, psiBoundary, bandEdge,
 			                                                          axialEdge, 0.0, ends, family );
+			family.fieldDegree = lines.fieldDegree;
 			std::vector<std::vector<double>> groups;
 			auto scalar = [ & ]( double meq::MirrorFieldLine::*member )
 			{
@@ -12152,7 +12162,9 @@ namespace
 	void probeBandChord( meq::Run::InverseBandResult const &last, meq::Run::InverseBandResult const &now,
 	                     double tolerance )
 	{
-		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() )
+		// A band solved on its upper half keeps that half's LU, and the chord
+		// is written for the whole.
+		if ( !now.problem || last.solution.radius.size() != now.solution.radius.size() || now.solution.upDownSymmetric )
 			return;
 		meq::InverseBandProblem const &problem = *now.problem;
 		meq::InverseBandSolution const &before = last.solution, &dense = now.solution;
@@ -12564,6 +12576,25 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 			line.fitDistance = std::max( line.fitDistance, gap/std::hypot( dR[ j ], dZ[ j ] ) );
 		}
 	}
+	// A LINE WITHOUT ONE WELL IS SERVED AND SAID: a bounce average along it is
+	// refused, and whether the well is the plasma's or the mesh's the run
+	// cannot tell.
+	{
+		auto const without = []( meq::MirrorFieldLine const &line )
+		{ return ( line.status & meq::MirrorNotOneWell ) != 0; };
+		auto const first = std::find_if( family.lines.begin(), family.lines.end(), without );
+		if ( first != family.lines.end() )
+		{
+			std::fflush( stdout );
+			std::fprintf( stderr,
+			              "MEQ: warning: along %td of %zu field lines B does not have exactly one minimum between the\n"
+			              "     throats, or R exactly one maximum, first at psi_N = %.4g: a bounce average along such\n"
+			              "     a line is refused.\n"
+			              "     Refine the mesh or raise the degree if the machine has one well.\n",
+			              std::count_if( family.lines.begin(), family.lines.end(), without ), family.lines.size(),
+			              first->normalisedFlux );
+		}
+	}
 	bandReadSeconds += elapsedSince( started ) - readStart;
 	bandReadCpuSeconds += cpuNow() - readStartCpu;
 	return family;
@@ -12578,12 +12609,17 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = lineNodes != 0 ? lineNodes : static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
+	options.fieldDegree = mirrorDecisions.fieldDegree;
 	/*
-	 * B FROM q~, THE CONTINUOUS FLUX, AT THE LINE'S POINTS (the user,
-	 * 2026-11-26, D9's intent): q~ is interpolated by moments from psi*, psihat
-	 * and q* (ContinuousField.hpp) and is single-valued across element faces,
-	 * where q_h jumps -- a node crossing a face moved B_j by the jump, and E'
-	 * was one-sided there (MC-6). Relabelled to B, sampled with its gradient by
+	 * B FITTED TO q~, THE CONTINUOUS FLUX, ALONG THE LINE (the user,
+	 * 2026-11-26 and 2026-12-23), and evenly about the midplane off a band
+	 * that is its own image (bandProblemOf()). q~ is
+	 * interpolated by moments from psi*, psihat and q* (ContinuousField.hpp)
+	 * and is single-valued across element faces, where q_h jumps: a node
+	 * crossing a face moved B_j by the jump, and E' was one-sided there
+	 * (MC-6). Its slope still jumps at a face, which makes wells along a line
+	 * no deeper than the mesh's error, and the fit (InverseBandFamily.cpp's
+	 * FitRule) drops them. q~ relabelled to B is sampled with its gradient by
 	 * meq::GridSampler, psi_c's field added back: the geometry is the band's,
 	 * |B| is the solve's. Read off the map's derivatives instead, B carries the
 	 * data's round-off amplified by about N^2 (MEASUREMENTS.md M-585).
@@ -12919,6 +12955,7 @@ namespace
 		writer.attribute( p + "rays_radius_high", band.rays.radiusHigh );
 		writer.attribute( p + "ray_samples", static_cast<double>( band.rays.raySamples ) );
 		writer.attribute( p + "extent", s.extent );
+		writer.attribute( p + "up_down_symmetric", s.upDownSymmetric ? 1.0 : 0.0 );
 		writer.attribute( p + "unmet_delivered_change", s.unmetDeliveredChange );
 		writer.attribute( p + "delivered_tolerance", s.deliveredTolerance );
 		writer.attribute( p + "unmet_group", static_cast<double>( s.unmetGroup ) );
@@ -12934,6 +12971,7 @@ namespace
 			writer.attribute( p + "decision_psi_nodes", static_cast<double>( decisions.bandPsiNodes ) );
 			writer.attribute( p + "decision_sigma_nodes", static_cast<double>( decisions.bandSigmaNodes ) );
 			writer.attribute( p + "decision_sigma_domains", static_cast<double>( decisions.bandSigmaDomains ) );
+			writer.attribute( p + "decision_field_degree", static_cast<double>( decisions.fieldDegree ) );
 		}
 	}
 
@@ -13005,6 +13043,9 @@ namespace
 		band.rays.radiusHigh = number( "rays_radius_high" );
 		band.rays.raySamples = whole( "ray_samples" );
 		s.extent = number( "extent" );
+		// A file without it is of a band solved whole.
+		s.upDownSymmetric = file.hasInverseBandAttribute( p + "up_down_symmetric" )
+		                    && number( "up_down_symmetric" ) != 0.0;
 		s.unmetDeliveredChange = number( "unmet_delivered_change" );
 		s.deliveredTolerance = number( "delivered_tolerance" );
 		s.unmetGroup = whole( "unmet_group" );
@@ -13022,6 +13063,10 @@ namespace
 			decisions.bandPsiNodes = whole( "decision_psi_nodes" );
 			decisions.bandSigmaNodes = whole( "decision_sigma_nodes" );
 			decisions.bandSigmaDomains = whole( "decision_sigma_domains" );
+			// A file without it leaves the decisions incomplete, and this run
+			// makes its own.
+			if ( file.hasInverseBandAttribute( p + "decision_field_degree" ) )
+				decisions.fieldDegree = whole( "decision_field_degree" );
 		}
 		return band;
 	}

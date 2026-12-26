@@ -1927,6 +1927,16 @@ default is what every file written before this table existed already means.
      - Root the critical points on :math:`q_c`'s interpolant rather than on
        :math:`q_c`. A large speedup on a **warm** run and not safe on a cold
        one. See below.
+   * - ``UpDownSymmetric``
+     - ``false``
+     - The ``[[coils]]`` are their own image about :math:`z = 0`. A box
+       mirror's field lines are then solved on their upper halves, with
+       :math:`Z = 0` and :math:`\partial R/\partial Z = 0` at the midplane,
+       and every column along a line is its own image to the bit, :math:`B`
+       included; it is also the faster solve. The equilibrium itself is solved
+       on the whole mesh. Checked against the coils: one with no partner at
+       :math:`-Z` of its size, current and filaments is refused, and so is the
+       key without ``SupportShape = "box"``. See :ref:`output-mirror-lines`.
 
 ``"meshed"``
    Each rectangle carries a uniform current density and enters as a **domain

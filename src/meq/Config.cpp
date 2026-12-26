@@ -1730,7 +1730,7 @@ namespace meq
 			Table conductors( document, "conductors", sourceName, false );
 			conductors.rejectUnknownKeys( { "Model", "QuadratureOrder",
 			                                "FilamentSize", "CacheFile",
-			                                "InterpolatedFlux" } );
+			                                "InterpolatedFlux", "UpDownSymmetric" } );
 
 			std::string const model = conductors.getStringOr( "Model", "meshed" );
 			if ( model == "meshed" )
@@ -1836,6 +1836,35 @@ namespace meq
 			conductorOptions.interpolatedFlux =
 				conductors.getBooleanOr( "InterpolatedFlux",
 				                      conductorOptions.interpolatedFlux );
+
+			// THE MARK IS CHECKED AGAINST THE COILS IT IS ABOUT; what reads it
+			// is checked below, once [source] says whether it is a box.
+			conductorOptions.upDownSymmetric =
+				conductors.getBooleanOr( "UpDownSymmetric", conductorOptions.upDownSymmetric );
+			if ( conductorOptions.upDownSymmetric )
+				for ( CoilParameters const & coil : coilOptions.coils )
+				{
+					auto const same = []( double a, double b )
+					{ return std::abs( a - b ) <= 1.0e-9*std::max( std::abs( a ), std::abs( b ) ); };
+					// As many coils at its image as at its own place, itself
+					// among the second.
+					auto const like = [ & ]( double centreZ )
+					{
+						return std::count_if( coilOptions.coils.begin(), coilOptions.coils.end(),
+							[ & ]( CoilParameters const & other )
+							{
+								return same( coil.centreR, other.centreR ) && same( centreZ, other.centreZ )
+								       && same( coil.halfWidth, other.halfWidth )
+								       && same( coil.halfHeight, other.halfHeight ) && same( coil.current, other.current )
+								       && coil.filamentsR == other.filamentsR && coil.filamentsZ == other.filamentsZ;
+							} );
+					};
+					if ( like( -coil.centreZ ) != like( coil.centreZ ) )
+						conductors.fail( "UpDownSymmetric", "says the coils are their own image about z = 0, and \"" + coil.name
+						                 + "\", at R = " + std::to_string( coil.centreR ) + ", Z = "
+						                 + std::to_string( coil.centreZ ) + ", has no partner at -Z with its size, current "
+						                 "and filaments. Remove the key, or give the coil its partner" );
+				}
 
 			if ( conductorOptions.interpolatedFlux
 			     && !conductorOptions.subtracts() )
@@ -2998,6 +3027,9 @@ namespace meq
 			 * BESIDE THAT BORDER -- so on a mirror, which has no X-point and
 			 * refuses [boundary.xpoint], each would be accepted and ignored.
 			 */
+			if ( conductorOptions.upDownSymmetric && !sourceOptions.supportIsBox() )
+				Table( document, "conductors", sourceName, false )
+					.fail( "UpDownSymmetric", "makes a box mirror's field lines their own image about z = 0, and this run has none: its [source] has no SupportShape = \"box\", so the key would be read and do nothing. Remove it" );
 			if ( sourceOptions.supportIsBox() )
 			{
 				if ( solverOptions.upDownSymmetry )

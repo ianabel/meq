@@ -1009,12 +1009,9 @@ def test_the_output_count_is_manta_s():
                                                                     "OutputPoints": 1}}), faces())
 
 
-#: MEQ's degree for the lines differenced. B_j kinks where a node's read point
-#: crosses an element face (M-593), by a jump that falls with k: at the
-#: fixture's k = 2, node 11's kink at x = 0.77 lies inside the ladder's
-#: finest step and dB_j_dx_11 misses the central differences by 3.2e-3 of its
-#: scale at every rung (M-660). At k = 3 the kinks sit below the ladder's
-#: spread, as they did on GF1.
+#: MEQ's degree for the lines differenced. B along a line is a fit to 128 points
+#: of it (MEASUREMENTS.md M-784), so every B_j of the line kinks where any of
+#: them crosses an element face, by a jump that falls with k.
 LINES_DEGREE = 3
 
 #: The line's x-derivatives the band's polynomial in psi gives exactly, and
@@ -1026,6 +1023,10 @@ X_DERIVATIVES = {"dVprime_dx": "Vprime", "dL_par_lower_dx": "L_par_lower", "dL_p
 LINES_CENTRES = numpy.array([0.23, 0.51, 0.77])
 LINES_H = 1.0e-3
 LINES_STEPS = numpy.array([0.5, 1.0, 2.0, 4.0])
+#: The nodes' steps, in LINES_H as well, down to 2e-6 of x: which steps are
+#: clear of a kink is the mesh's. On the fixture's at k = 3 one lies between
+#: 5e-4 and 1e-3 of x from two of the three centres.
+NODES_STEPS = 2.0 ** numpy.arange(-9, 3)
 
 
 @pytest.fixture(scope="module")
@@ -1034,24 +1035,30 @@ def lined(coupled):
     and their neighbours, solved once at the fixture's state: the cases
     below only read its geometry."""
     coupling, states, points, weights, answer, here = coupled
-    extra = numpy.concatenate([LINES_CENTRES[:, None] - LINES_H * LINES_STEPS[None, :],
-                               LINES_CENTRES[:, None] + LINES_H * LINES_STEPS[None, :]], axis=1).ravel()
+    steps = numpy.union1d(LINES_STEPS, NODES_STEPS)
+    extra = numpy.concatenate([LINES_CENTRES[:, None] - LINES_H * steps[None, :],
+                               LINES_CENTRES[:, None] + LINES_H * steps[None, :]], axis=1).ravel()
     session = adapter.MirrorCoupling({**CONFIG, "PolynomialDegree": LINES_DEGREE}, faces(), mesh_ready=True,
                                      output_points=OUTPUT_POINTS)
     session.open(numpy.concatenate([points, LINES_CENTRES, extra]))
     return session, session.solve(states, points, weights)
 
 
-def _lines_differenced(lined, pairs, exact_slots):
+def _lines_differenced(lined, pairs, exact_slots, steps=LINES_STEPS, clear_of_kinks=False):
     """The x-derivatives in ``pairs`` ({derivative: value}) at three lines
     against Richardson's extrapolation of the served values on neighbouring
     lines at x -+ h/2, h, 2h and 4h of one session (one band, so the values
     are one function of x), at matched s: each held to the ladder's spread
     and the rungs' rounding, and beside them, for a slot not in
-    ``exact_slots``, MEQ's accuracy target of its scale. Prints each kind's
-    central differences' miss as h halves; returns the slots over."""
+    ``exact_slots``, MEQ's accuracy target of its scale. The three narrowest
+    ``steps`` are read, or, ``clear_of_kinks``, at each line and kind the three
+    neighbouring ones whose spread is least over the kind's slots, which the
+    differences choose and the derivative judged has no part in; that spread
+    is then held under the target too, so a kink no step is clear of fails.
+    Prints each kind's central differences' miss as h halves; returns the
+    slots over."""
     lined, at = lined
-    centres, h, steps = LINES_CENTRES, LINES_H, LINES_STEPS
+    centres, h = LINES_CENTRES, LINES_H
     row = {name: k for k, name in enumerate(lined.slot_names())}
     exact = at.geometry(centres)
     eps = numpy.finfo(float).eps
@@ -1061,24 +1068,39 @@ def _lines_differenced(lined, pairs, exact_slots):
         differences.append((plus - minus) / (2.0 * h * step))
     size = numpy.max(numpy.abs(numpy.stack([at.geometry(centres + h * s) for s in numpy.concatenate([steps, -steps])])),
                      axis=0)
-    fine = (4.0 * differences[0] - differences[1]) / 3.0
-    coarse = (4.0 * differences[1] - differences[2]) / 3.0
+    # Richardson's extrapolations of neighbouring steps, and each one's distance
+    # from the next.
+    rich = numpy.stack([(4.0 * d - wider) / 3.0 for d, wider in zip(differences, differences[1:])])
+    spreads = numpy.abs(rich[:-1] - rich[1:])
+    kind_of = {name: name.rstrip("0123456789").rstrip("_") for name in pairs}
+    scale_of = {name: numpy.max(numpy.abs(exact[row[name]])) for name in pairs}
+    rung = {kind: numpy.zeros(len(centres), int) for kind in kind_of.values()}
     over, ladder = [], {}
+    if clear_of_kinks:
+        for kind in rung:
+            worst = numpy.max([spreads[:, row[value]] / scale_of[name] for name, value in pairs.items()
+                               if kind_of[name] == kind], axis=0)
+            rung[kind] = numpy.argmin(worst, axis=0)
+            least = numpy.min(worst, axis=0)
+            print(f"  {kind}: read from h x " + ", ".join(f"{steps[r]:g}" for r in rung[kind])
+                  + ", spread " + ", ".join(f"{s:.1e}" for s in least))
+            over += [f"{kind} at x = {centres[k]}: no step is clear of a kink, the least spread {least[k]:.3e}"
+                     for k in numpy.flatnonzero(least > TARGET)]
     for name, value in pairs.items():
         d, v = row[name], row[value]
-        kind = name.rstrip("0123456789").rstrip("_")
-        scale = numpy.max(numpy.abs(exact[d]))
+        kind, scale = kind_of[name], scale_of[name]
         misses = [numpy.max(numpy.abs(diff[v] - exact[d])) / scale for diff in differences]
         ladder[kind] = numpy.maximum(ladder.get(kind, numpy.zeros(len(steps))), misses)
-        spread = numpy.abs(fine[v] - coarse[v])
-        rounding = 16.0 * eps * numpy.max(size[v]) * 3.0 / h
-        limit = spread + rounding + (0.0 if name in exact_slots else TARGET * scale)
-        miss = numpy.abs(fine[v] - exact[d])
+        at_rung = (rung[kind], v, numpy.arange(len(centres)))
+        rounding = 16.0 * eps * numpy.max(size[v]) * 3.0 / (2.0 * h * steps[rung[kind]])
+        limit = spreads[at_rung] + rounding + (0.0 if name in exact_slots else TARGET * scale)
+        miss = numpy.abs(rich[at_rung] - exact[d])
         if numpy.any(miss > limit):
             k = int(numpy.argmax(miss - limit))
             over.append(f"{name} at x = {centres[k]}: {miss[k] / scale:.3e} of its scale, bound {limit[k] / scale:.3e}")
     for kind, misses in ladder.items():
-        print(f"  {kind}: central differences at h/2, h, 2h, 4h miss by " + ", ".join(f"{m:.2e}" for m in misses))
+        print(f"  {kind}: central differences at h x " + ", ".join(f"{s:g}" for s in steps) + " miss by "
+              + ", ".join(f"{m:.2e}" for m in misses))
     return over
 
 
@@ -1093,14 +1115,14 @@ def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(lined)
 def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):
     """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
     fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
-    spread and rounding: the band's map read exactly, B_j's through q~'s
-    gradient (MEASUREMENTS.md M-605). B_j kinks where a node's read point
-    crosses an element face (M-593), which the spread carries."""
+    spread and rounding: the band's map read exactly, B_j's the fit's to q~'s
+    gradient (MEASUREMENTS.md M-605, M-784). At steps clear of the fit's kinks,
+    where a derivative is one number."""
     pairs = {}
     for j in range(NODES):
         pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
         pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
-    over = _lines_differenced(lined, pairs, ())
+    over = _lines_differenced(lined, pairs, (), NODES_STEPS, clear_of_kinks=True)
     assert not over, "a node's x-derivative is not its served value's: " + "; ".join(over[:6])
 #: MaNTA's GF1 (tests/data/mirror-manta-gf1.toml) and its initial state at its
 #: basis nodes (manta-gf1-initial.dat): the first Solve whose resolve from the
@@ -1729,6 +1751,48 @@ def test_a_restart_on_the_default_band_route_serves_the_session_s_band(adaptive_
           f"worst {numpy.max(rows):.3e} of a slot's largest")
     assert not numpy.array_equal(ours, theirs), \
         "the re-solved band is the session's to the bit: this case no longer shows that the .nc carries it"
+
+
+def test_a_file_s_band_solved_the_other_way_is_not_taken_up(adaptive_dir):
+    """[conductors] UpDownSymmetric SAYS WHICH BAND A RUN HAS, NOT THE FILE.
+    A .nc written with the band solved whole restarts a run whose coils are
+    marked their own image: its state is taken in no Newton step, and its
+    band is not, the key being an input its fingerprint covers, so the lines
+    are their own images to the bit as that run's are. The marked run's own
+    .nc brings its band back, to the bit."""
+    points, weights = nodes_and_weights()
+    text = SMALL.read_text()
+    assert text.count("\n[conductors]\n") == 1
+    marked = SMALL.with_name("mirror-rotating-marked.toml")
+    marked.write_text(text.replace("\n[conductors]\n", "\n[conductors]\nUpDownSymmetric = true\n"))
+    states = table_state({**WHOLE, "MEQEquilibrium": {**CONFIG, "Config": str(SMALL)}})
+
+    def solved(config, restart=None):
+        keys = {**CONFIG, "Config": str(config)}
+        if restart is not None:
+            keys["RestartFile"] = str(restart)
+        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": keys}, faces(), mesh_ready=True)
+        return coupling, coupling.solve(states, points, weights)
+
+    def odd_part(answer):
+        lines = answer.snapshot.lines()
+        return max(numpy.max(numpy.abs(lines["R"] - lines["R"][:, ::-1])),
+                   numpy.max(numpy.abs(lines["Z"] + lines["Z"][:, ::-1])),
+                   numpy.max(numpy.abs(lines["L_parallel_lower"] - lines["L_parallel_upper"])))
+
+    coupling, first = solved(SMALL)
+    assert odd_part(first) > 0.0
+    unmarked = adaptive_dir / "whole-band.restart.meq.nc"
+    coupling.write_restart(first, str(unmarked))
+    coupling, second = solved(marked, unmarked)
+    assert second.snapshot.newton_iterations == 0
+    assert odd_part(second) == 0.0, "the restart serves the file's band, solved whole"
+    halved = adaptive_dir / "upper-half.restart.meq.nc"
+    coupling.write_restart(second, str(halved))
+    _, third = solved(marked, halved)
+    assert third.snapshot.newton_iterations == 0
+    assert numpy.array_equal(third.geometry(points), second.geometry(points)), \
+        "the restart's geometry is not the run's: the band was re-solved"
 
 
 def test_a_reset_run_repeats_its_adapts_to_the_bit(adapting):

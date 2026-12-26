@@ -21,7 +21,7 @@ that is not the equilibrium at all but a **reduction** of it:
 | `.nc` | **always.** ψ* and **B** on a uniform `(R, Z)` grid — lossy, the interchange format — and beside it the `mesh` (MFEM's own text, `meq::meshText()`, the bytes `<stem>.mesh` holds), `psi_`, `flux_` and `psistar_coefficients`, and the `[boundary.shape]` curve. So it is the restart, `meq::StoredEquilibrium` reads it back, and `meq-convert` makes the other two rows from it |
 | `.mesh`, `_psi.gf`, `_grad_psi.gf`, `_psistar.gf` | `--gf` or `[output] GridFunctions`. Exact — every P_k coefficient. GLVis, and the `.gf` restart |
 | `<stem>/<stem>.pvd` + `Cycle000000/` | `--vtk` or `[output] VTK`. VTK, **at the degree of the field it draws**, which is `k+1`, the degree of `ψ*`. ParaView, VisIt. `meq::writeEquilibriumVtu()` is the whole stage, bending included, and the driver and `meq-convert` both call it |
-| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead, read off the band solved as a field-aligned inverse equilibrium, with no trace or fit (`meq::inverseBandFamily()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `INVERSE-EQUILIBRIUM-PLAN.md` IE-2, `PYTHON-PLAN.md` PY-5). The band's four sides are `ψ̃ + ψ_c` with its exact gradient, and the lines' `B` is `q_h`'s at their own points, not `q̃`'s (`CLAUDE_INVERSION.md`, *The continuous pair*) |
+| `_surfaces.nc` | the flux surfaces and the flux-surface averages, against `ρ = √Ψ_N`. **Only with `[output] FluxSurfaces`**, because it costs a trace and a fit per surface and is the one output that can be impossible on a run that solved perfectly well. IN-6, and `CLAUDE_INVERSION.md`. Beside a box support the file's group `mirror` holds the open field lines between the throats instead, read off the band solved as a field-aligned inverse equilibrium, with no trace (`meq::inverseBandFamily()`, `meq::MirrorGeometryWriter`, `[output] Mirror*`; `INVERSE-EQUILIBRIUM-PLAN.md` IE-2, `PYTHON-PLAN.md` PY-5). The band's four sides are `ψ̃ + ψ_c` with its exact gradient, and the lines' `B` is a Chebyshev fit along each to `q̃`'s; where `[conductors] UpDownSymmetric` marks the coils their own image the band is solved on its upper half and every line is its own image to the bit (`Run::Impl::bandProblemOf()`; a file's band solved the other way is not taken up and is solved afresh); with status bit 4 and a warning on a line whose `B` has not exactly one minimum or whose `R` not exactly one maximum (`CLAUDE_INVERSION.md`, *The continuous pair*; → **[M-784](MEASUREMENTS.md#m-784)**) |
 
 **AND `meq-run` MAKES THE MESH FIRST, FROM THE SAME FILE.** `[mesh.generate]`
 names a generator and its geometry, and `meq-run config.toml` runs it and
@@ -208,7 +208,8 @@ at their points, and its open field lines are read off the band
 (`bandFamily()`, `INVERSE-EQUILIBRIUM-PLAN.md`) at decisions frozen for the
 run (`meq::MirrorDecisions`, `RunOptions::mirrorDecisions`): the lines at the
 `ψ_N` a transport code asks for, the node count along them, and the band's
-psi nodes, sigma nodes a domain and sigma domains, completed by the first
+psi nodes, sigma nodes a domain and sigma domains, and the degree of `B`'s fit
+along each line, completed by the first
 state and kept by every later one, `fluxSurfaces()`, `mirrorSurfacesAt()` and
 `snapshot()` alike (→ **[M-SESSION-6](MEASUREMENTS.md#m-session-6)**,
 **[M-SESSION-7](MEASUREMENTS.md#m-session-7)**). **The band is cached per

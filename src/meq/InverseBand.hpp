@@ -42,6 +42,16 @@
  * that would fold the map (D of the wrong sign at a node) is halved, and
  * nothing else damps it: from the warm start the full step is quadratic.
  *
+ * A MACHINE ITS OWN IMAGE ABOUT Z = 0 IS SOLVED ON ITS UPPER HALF
+ * (InverseBandProblem::upDownSymmetric): sigma in [ 0, 1 ], and at sigma = 0
+ * the plane of symmetry's two conditions in place of a node's two equations,
+ *
+ *   midplane   Z = 0 and R_sigma = 0: the line crosses z = 0 at right angles,
+ *              d/dl = 0 there, on the edges as inside,
+ *
+ * the lower half being the upper's image to the bit. Half the unknowns, so an
+ * eighth of the dense LU.
+ *
  * D's SIGN IS THE MAP's ORIENTATION: inner edge to outer and lower end to
  * upper, D ( psi_b - psi_a ) > 0 at every node. A warm start or an answer
  * with a node of the other sign is refused by name.
@@ -80,6 +90,9 @@ namespace meq
 		std::vector<double> derivative;
 		bool periodic = false;
 		std::vector<std::size_t> interfaces;
+		/// A sigma axis that is a line's upper half (inverseBandUpperHalf()):
+		/// its first node is the plane of symmetry.
+		bool fromMidplane = false;
 
 		std::size_t size() const { return nodes.size(); }
 
@@ -108,6 +121,10 @@ namespace meq
 	/// Weights integrating over the axis's parameter: each domain's
 	/// Clenshaw-Curtis weights, scaled to its length.
 	std::vector<double> bandAxisWeights( BandAxis const &axis );
+
+	/// The weights of chebyshevInterpolate() at @a at, one per node of @a axis
+	/// and zero off the point's domain: values . weights is the interpolant.
+	std::vector<double> bandInterpolationWeights( BandAxis const &axis, double at );
 
 	/// Chebyshev coefficients, ascending in degree, of the polynomial that
 	/// takes @a values at chebyshevAxis( values.size(), -1, 1 )'s nodes.
@@ -284,7 +301,21 @@ namespace meq
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
 		BandEnd upperEnd;
+
+		/// The machine is its own image about Z = 0 and the callbacks are even
+		/// about it: the band is solved on its upper half. Set by
+		/// upDownSymmetricProblem(), which makes them so.
+		bool upDownSymmetric = false;
 	};
+
+	/**
+	 * @a problem'S EVEN PART ABOUT Z = 0, FOR A MACHINE ITS OWN IMAGE THERE: a
+	 * solved field is that to its discretisation error alone, so the flux and F
+	 * at ( R, Z ) are each the mean of theirs at ( R, Z ) and ( R, -Z ), the
+	 * slopes in Z half their difference, and the ends' heights half their
+	 * difference. The band it gives is solved on the upper half.
+	 */
+	InverseBandProblem upDownSymmetricProblem( InverseBandProblem problem );
 
 	struct InverseBandSolution;
 
@@ -485,6 +516,12 @@ namespace meq
 		BandAxis psiAxis;
 		BandAxis sigmaAxis;
 
+		/// Solved on its upper half (InverseBandProblem::upDownSymmetric): the
+		/// nodes, over the whole of sigma, are the upper half's and its image to
+		/// the bit, sigma = 0 at Z = 0 exactly, and the kept factors are of the
+		/// upper half's system.
+		bool upDownSymmetric = false;
+
 		/// The counts' ladder, where they were derived; one rung otherwise.
 		std::vector<InverseBandRung> rungs;
 
@@ -515,7 +552,10 @@ namespace meq
 		/// The last Newton step's LU, at the iterate before the answer --
 		/// within the step tolerance of it -- and its rows' scales: J x = @a
 		/// rhs in place, J's rows and unknowns ordered as
-		/// inverseBandResidual()'s. Kept in double precision only.
+		/// inverseBandResidual()'s. Kept in double precision only. Of a band
+		/// solved on its upper half, @a rhs's even part is solved for: its rows
+		/// at a node and at the node's image are averaged, and the answer is
+		/// even, R at an image being the node's and Z minus it.
 		/// @throws std::logic_error where none was kept.
 		void solveJacobian( std::vector<double> &rhs ) const;
 		/// J^T y = @a rhs in place on the same factors.
@@ -556,7 +596,8 @@ namespace meq
 		mutable double factorSeconds = 0.0;
 		double krylovIterationSeconds = 0.0;
 		/// The kept factors applied, J_kept x = @a rhs in place, whatever
-		/// state they are at: a preconditioner's use.
+		/// state they are at: a preconditioner's use. @a rhs is the kept
+		/// system's, the upper half's where that is what was solved.
 		void applyKeptFactors( std::vector<double> &rhs ) const;
 		/// Newton-Krylov's GMRES iterations over the solve; 0 on the dense
 		/// Newton.
@@ -600,6 +641,13 @@ namespace meq
 	/// The axes a solve with @a options uses.
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options );
 	BandAxis inverseBandSigmaAxis( InverseBandOptions const &options );
+
+	/// @a sigmaAxis's nodes from sigma = 0 up, as an axis of their own whose
+	/// first node is the plane of symmetry (BandAxis::fromMidplane): what a
+	/// band solved on its upper half is solved on.
+	/// @throws std::invalid_argument where sigma = 0 is no interface of it: a
+	///         periodic axis, or an odd number of domains.
+	BandAxis inverseBandUpperHalf( BandAxis const &sigmaAxis );
 
 	/// The residual and its Jacobian at a state, for a test to check the
 	/// one against the other. @a residual has 2 N rows, the first and
@@ -741,7 +789,9 @@ namespace meq
 	/**
 	 * THE SOLVE, from ( @a radius, @a z ) at the nodes of the axes the
 	 * options name: inverseBandPsiAxis() and inverseBandSigmaAxis().
-	 * @throws std::invalid_argument for an option out of range.
+	 * A symmetric problem starts from the nodes' even part.
+	 * @throws std::invalid_argument for an option out of range, or an odd
+	 *         number of sigma domains on a symmetric problem.
 	 * @throws std::runtime_error, naming it, where D ( psi_b - psi_a ) <= 0
 	 *         at a node of the start or the answer, where every halving of a
 	 *         step still folds the map, or where the iterations run out.

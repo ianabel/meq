@@ -103,6 +103,9 @@ a slot.
   each half are MaNTA's CGL nodes; on an asymmetric line each half's own
   normalisation, the midplane pinned at σ = 0, is IE-5's. One domain remains an
   option.
+  **A machine marked its own image** (`[conductors] UpDownSymmetric`) has its band
+  solved on the upper half alone, `Z = 0` and `R_σ = 0` at `σ = 0`: the interface's
+  C¹ on a line that is its own image (→ **[M-785](MEASUREMENTS.md#m-785)**).
 - **The counts are derived from the coefficient tails** (`meq::solveInverseBand(
   problem, options, rays )`): each direction's count starts at 9 and goes
   n → 2n − 1, nesting the CGL nodes, warm from the last rung, until its tail —

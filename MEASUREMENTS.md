@@ -33290,3 +33290,138 @@ extension falls short of 3 at both ratios, where on the meshed rungs its
 second read 7.4 (M-670). Newton 7 steps on every rung. Both enabled cases
 together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
 (9.2 GB for the cut rule's ladder).
+
+### M-784
+
+**B FITTED ALONG A LINE HAS ONE WELL ON EVERY LINE SERVED, AND IS CLOSER TO THE
+FIELD THAN THE FIELD READ POINT BY POINT.** `q̃` is continuous across an
+element's face with a slope that jumps there, so `|q̃|` along a line has wells no
+deeper than the mesh's error. GFFP's bounce average refuses a line with a second
+well of any depth (`BounceAverage::requireSingleWell`). The fit
+(`InverseBandFamily.cpp`, `FitRule`): 128 Gauss–Chebyshev points a line, one
+degree for the family, one block of eight past the last whose coefficients
+(summed in the block, rms over the lines) stand above twice the median block of
+degrees 33 to 64. Free, it is in `σ`; `even` below is in `s` with its odd terms
+zero, on lines solved whole. Under `[conductors] UpDownSymmetric` the lines are
+their own images, `σ` is `s`, and the fit is even (M-785).
+
+`mirror-rotating`, 41 lines of 65 nodes on `ψ_N ∈ [0, 1]`, the band at 33 × 2 ×
+33, double. Errors are rms over lines and nodes, of `B` at the midplane, against
+the band map's `B` at `k = 4`, level 2, made even; `throats` are the two end
+nodes alone. Wells count the lines with other than one minimum on their nodes;
+for `q̃` a second count is on 513 points a line.
+
+| k, level | `q̃` point by point: wells | error, throats | the fit's degree, free / even | wells | free: error, throats | even: error, throats |
+|---|---|---|---|---|---|---|
+| 2, 0 | 1, 2 | 3.7e-4, 6.4e-5 | 24 / 24 | 0 | 3.2e-4, 6.7e-5 | 3.2e-4, 6.4e-5 |
+| 3, 0 | 1, 4 | 1.9e-4, 6.6e-5 | 24 / 24 | 0 | 1.7e-4, 6.8e-5 | 1.6e-4, 6.7e-5 |
+| 2, 1 | 0, 1 | 7.1e-5, 9.9e-6 | 32 / 32 | 0 | 6.2e-5, 9.2e-6 | 6.0e-5, 7.5e-6 |
+| 3, 1 | 0, 0 | 1.6e-5, 5.9e-6 | 32 / 32 | 0 | 1.2e-5, 6.3e-6 | 1.2e-5, 6.2e-6 |
+| 2, 2 | 0, 0 | 6.2e-6, 2.3e-6 | 32 / 40 | 0 | 4.3e-6, 3.0e-6 | 4.4e-6, 2.6e-6 |
+| 3, 2 | 0, 0 | 7.9e-7, 3.9e-7 | 40 / 48 | 0 | 5.7e-7, 5.3e-7 | 5.4e-7, 2.9e-7 |
+
+`everyLineServedHasOneWell` (`MirrorGeometryWells`) asserts it as a session is
+served, at Target 1e-3 with the band's counts the ladder's: 65 × 2 × 65 at each
+of its rungs. There `q̃` point by point leaves two lines wrong on their nodes at
+each of the two on the opening mesh. The degree is not delicate: from the last block above the noise to two
+past it no line has a second well on any rung, and wells come back at degree 64
+free and 96 even.
+
+**The coupled GF1 run** (`../baseline/gf1-coupled-2026-12-23`, 301 lines of 65
+nodes, `k = 3`, Target 1e-3), its converged state restarted on its own mesh and
+its last state's `B`:
+
+| | lines whose least `B` is off `s = 0` | odd part, rms | from the band's map, interior lines, rms | gffp-batch, 17 surfaces, two species |
+|---|---|---|---|---|
+| `q̃` point by point | 25 | 3.6e-5 | | refuses `x = 0.44`, both species |
+| the fit, free | 0 | 2.1e-5 | 3.6e-5 | 34 of 34 rows answered |
+| the fit, even | 0 | 0 | 3.4e-5 | 34 of 34 rows answered |
+
+`R` along the lines is within 4.6e-8 m of the first run's, the fit's `B` from `q̃`'s by 2.3e-5 rms
+and 5.5e-4 at worst. A family there costs 0.60 CPU s to read against 1.53, since
+the field is read at 128 points a line and not at every quadrature and status
+point.
+
+**`R` and `φ` along the same 301 lines, at no threshold.** `R` is the band's own
+expansion: on 8001 points a line it has one maximum and one minimum a half, on
+every line, the minima at `|s|` 0.995 to 0.997, by the node where `B` peaks. Its
+maximum is on the node `s = 0` on every line, and off the midplane by at most
+`s = 5.0e-4` between nodes (`x ≤ 0.02`; the first node is at 2.4e-3). Up-down it
+differs by 1.2e-6 of `R_mid` rms, 1.9e-5 at worst. `φ_j - φ_mid` is `c(ψ)( R² -
+R_mid² )` with `c > 0` to 1.2e-15 of its range, so its shape is `R`'s. From the
+midplane to `B`'s peak, `B` and `qφ - mΩ²R²/2` both rise at every node of all 602
+halves for the electrons and for deuterium, so `μB + qφ - mΩ²R²/2` has one well
+at every `μ`; with `q̃`'s `B` point by point 25 halves fail.
+
+**The band's map is the more accurate `B` away from the edge lines**: 3.1e-5,
+1.5e-5, 5.0e-6, 1.3e-6, 4.0e-7 and 1.4e-7 down the table's rows, 4 to 12 times
+under the fit, against a reference that is itself a map's. It is not what is
+served: B is the solved field's (the user, 2026-11-26 and 2026-12-23), and the
+map's carries the data's round-off by about `N²` in single precision (M-585).
+
+**Its kinks as the state or the label moves are more, and smaller.** A sample
+that crosses an element face turns every node of its line. Along `M-593`'s state
+direction, `t ∈ [−128, 128]`, on the session band (25 lines of 49 nodes, `k =
+2`), 36 of the 1225 `B_j` kink, on four lines, by 3.7e-4 of `B_j`'s scale at
+most; point by point 2 do, by 1.0e-3 (`MirrorFamilyTangent`). Between kinks the
+derivative is exact: on the MaNTA adapter's fixture at `k = 3`, `dB_j_dx` is
+Richardson's difference of the served values at the steps clear of a kink, where
+neighbouring extrapolations agree to 3e-9 of its scale, and `x ∓ 1e-3` reads
+across one at two of the three lines, by up to 1.3e-3
+(`test_the_nodes_x_derivatives_are_the_lines_differenced`).
+
+### M-785
+
+**A SYMMETRIC MACHINE'S BAND SOLVED ON ITS UPPER HALF: EVERY LINE ITS OWN IMAGE
+TO THE BIT, THE SAME LINES, AND AN EIGHTH OF THE LU.** Under `[conductors]
+UpDownSymmetric` the band's boundary data, `F` and ends are their even parts
+about `z = 0` (`meq::upDownSymmetricProblem()`: each value the mean of the two
+halves'), and it is solved on `σ ∈ [0, 1]` with `Z = 0` and `R_σ = 0` at `σ = 0`.
+On a line that crosses `z = 0` at a right angle `d/dl` is `d/dz`, and these are
+what the whole band's two interface rows reduce to for a line that is its own
+image. The answer is kept over the whole of `σ`, the lower half the upper's
+image.
+
+**It is the whole band of the same even data.** The circle with an odd error put
+into the flux (`1e-3 R Z`), `F` (`1e-2 Z`) and the lower end (1e-3 m), 17 × 13
+nodes: solved whole on the raw data its odd part is 1.7e-3; the half's is zero,
+and it is the whole band of the even data to 4e-16 m on two `σ` domains and
+6e-16 on four (`aSymmetricBandIsItsUpperHalfAndTheImageToTheBit`). Off the
+ladder it is 1.3e-12 from the closed form.
+
+**The coupled GF1 state** of M-784, restarted on its own mesh with the key set:
+`R`, `B` and `φ` are their own images to the bit on all 301 lines, `R`'s one
+maximum and `B`'s one minimum on the midplane, one well a line. From the whole
+band's lines `R` moves 5.8e-7 of `R_mid` rms and 9.4e-6 at worst, their odd part,
+and `B` 1.0e-9 rms and 2.4e-8 at worst. `gffp-batch`, on
+the baseline's batch file with these `B`, `R` and `φ`, answers 34 of 34 rows.
+
+**The cost**, CPU seconds of a cold solve of the circle at fixed counts in
+double, one thread, five factorisations, on a machine with other work:
+
+| nodes | | unknowns | all | assembly | LU | a kept solve |
+|---|---|---|---|---|---|---|
+| 33 × 2 × 33 | whole | 4356 | 6.11 | 0.11 | 5.52 | 59.8 ms |
+| | upper half | 2178 | 0.81 | 0.03 | 0.68 | 12.9 ms |
+| 65 × 2 × 65 | whole | 16900 | 275.5 | 1.18 | 268.8 | 849 ms |
+| | upper half | 8450 | 38.6 | 0.38 | 36.8 | 221 ms |
+
+**The tangent.** `E'` on the upper half is the frozen state's central difference
+on `mirror-rotating` to 4.7e-8 of each kind's scale at steps 0.5 and 1, the
+difference's round-off, with `B` at the nodes to 3.1e-10 (`MirrorFamilyTangent`,
+the session band, 25 × 25). The adjoint pair, over 1, 2, 3, 4 and 6 threads:
+
+| band | | `κ` | misses by | `M-675`'s bound | without `V''` |
+|---|---|---|---|---|---|
+| 25 × 25 | whole | 8.9e3 | 1.0e-14 to 7.7e-14 | 8.5e-14 | |
+| | upper half | 1.1e3 | 7.3e-15 to 5.4e-14 | 9.4e-13, `V''` at its terms | 1.4e-17 at most, against 2.9e-15 |
+| derived, 65 × 65 (2, 4 and 6 threads) | whole | 8.3e4 | 5.5e-13 to 1.9e-12 | | |
+| | upper half | 9.2e3 | 1.6e-13 to 1.2e-12 | | |
+
+All of either band's miss is `V''`'s, 1e5 `ε` of its slots' size at 65 × 65 where
+no other kind passes 250: it is differentiated along `ψ` twice, by weights that
+cancel. `M-675`'s bound carries the LU's condition number and not that. The whole
+band's `κ` covers it at 65 × 65 and only just at 25 × 25, where `B` read point by
+point misses by 6.8e-14 to 9.9e-14 against 8.9e-14, over it at 6 threads; the
+half's covers it at neither, so there the pair is held to that bound without
+`V''`, and with it at the size of the terms `V''` is the sum of.

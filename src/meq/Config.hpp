@@ -1374,6 +1374,15 @@ namespace meq
 		/// Refused under `Model = "meshed"`, which has no `q_c`.
 		bool interpolatedFlux = false;
 
+		/// `UpDownSymmetric` -- the `[[coils]]` are their own image about
+		/// z = 0, checked at parse: each has a partner at -CentreZ with its
+		/// centre, size, current and filaments. The equilibrium's field then
+		/// has no odd part but the mesh's error, and a box mirror's band is
+		/// solved on its upper half (meq::upDownSymmetricProblem()), so that
+		/// every line served is its own image. Refused without such lines,
+		/// which are all that read it.
+		bool upDownSymmetric = false;
+
 		/// Does this configuration solve for a REMAINDER rather than for psi?
 		/// The one question every other part of MEQ asks of this table -- the
 		/// warm start's meaning, the output's, and whether the source may be

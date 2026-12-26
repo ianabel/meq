@@ -5,15 +5,18 @@
  * A MIRROR'S FAMILY OF OPEN FIELD LINES FROM ITS INVERSE BAND.
  * INVERSE-EQUILIBRIUM-PLAN.md IE-2: every slot is algebraic in X( psi, sigma )
  * and its spectral derivatives, at lines of any label, so the family is the
- * band's own polynomial read off -- no trace, no fit, and no interpolation
- * across lines. The definitions are MirrorGeometry.hpp's, column for column,
+ * band's own polynomial read off -- no trace and no interpolation across
+ * lines -- and B along each a fit to a given field's. The definitions are MirrorGeometry.hpp's, column for column,
  * as meq::extractMirrorGeometry() fills them:
  *
  *   the midplane    sigma_0( psi ), where Z( psi, sigma_0 ) = 0, by Newton;
  *   s               each half's normalised arc length, linear in sigma on each
  *                   half since arc length is: sigma = sigma_0 + s ( 1 + sigma_0 )
  *                   for s <= 0, sigma_0 + s ( 1 - sigma_0 ) for s >= 0;
- *   B               | grad psi |/R = | X_sigma |/( R | D | );
+ *   B               a field's, given, fitted along the line
+ *                   (BandFamilyOptions::field), so that it has the machine's
+ *                   wells and none of the mesh's; | grad psi |/R = | X_sigma |/
+ *                   ( R | D | ) otherwise;
  *   V'              sign( psi_bnd - psi_inner ) 2 pi int R | D | dsigma, the
  *                   2 pi int dl/B of the extraction;
  *   L_par, halves   int | X_sigma | dsigma, split at sigma_0;
@@ -30,11 +33,12 @@
  *                   the band's own: the psi-derivative of the V' served;
  *   dL/dpsi, halves int ( X_sigma . X_psi-sigma )/| X_sigma | dsigma, and each
  *                   half's L ( 1 -+ sigma_0 )/2 differentiated with sigma_0;
- *   dB/dpsi at s    grad| B | . dX/dpsi from a given field and its gradient
+ *   dB/dpsi at s    that fit's derivative, grad| B | . dX/dpsi at its samples
  *                   (BandFamilyOptions::gradient), off the map's d ln B/dpsi
  *                   at fixed s otherwise;
  *   R_max, R_min    along the line, by Newton on R_sigma = 0 from a sampling;
- *   the status      off B along the line, its floor the B interpolant's tail.
+ *   the status      off B along the line, its floor the fit's worst residual,
+ *                   or the B interpolant's tail off the map.
  *
  * MFEM-FREE, as MirrorGeometry.hpp is.
  */
@@ -76,7 +80,7 @@ namespace meq
 	using BandFamilyField = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
 	                                            std::vector<double> &bR, std::vector<double> &bZ )>;
 
-	/// q_h's gradient at each ( R, Z ) of a batch: d B_R/dR, d B_R/dZ,
+	/// The field's gradient at each ( R, Z ) of a batch: d B_R/dR, d B_R/dZ,
 	/// d B_Z/dR, d B_Z/dZ.
 	using BandFamilyFieldGradient = std::function<void( std::vector<double> const &radius, std::vector<double> const &z,
 	                                                    std::vector<double> &bRR, std::vector<double> &bRZ,
@@ -93,6 +97,9 @@ namespace meq
 	{
 		std::vector<double> bRR, bRZ, bZR, bZZ;
 	};
+
+	/// The most B's fit along a line resolves: half its samples.
+	inline std::size_t constexpr bandFieldDegreeCap = 64;
 
 	/// What to read off. A zero is DERIVED, as each says.
 	struct BandFamilyOptions
@@ -112,25 +119,31 @@ namespace meq
 		double statusTolerance = mirrorStatusThresholdDefault;
 		/// B_R and B_Z at points ( R, Z ), batched: the solved field's, from
 		/// MEQ's continuous flux q~ (meq::Run; the user, 2026-11-26). Given,
-		/// every B the family reads -- the nodes', at the
-		/// midplane and the throats, the ratios, the status's along the line
-		/// -- is |B| at the line's own points from it, and so is dR/dV's
-		/// normal part, 1/| grad psi | (MEASUREMENTS.md M-591); the geometry
-		/// (R, Z, s, V, V', dR/dV's tangent and curvature) stays the band's.
+		/// every B the family reads -- the nodes', at the midplane and the
+		/// throats, the ratios, the status's along the line -- is one
+		/// Chebyshev fit to its |B| along the line (the user, 2026-12-23;
+		/// MEASUREMENTS.md M-784), and so is dR/dV's normal part,
+		/// 1/| grad psi | (M-591); the geometry (R, Z, s, V, V', dR/dV's
+		/// tangent and curvature) stays the band's.
 		/// Empty: B = | X_sigma |/( R | D | ) and dR/dV off the band's map,
 		/// whose psi-derivatives amplify the data's own round-off by about
 		/// N^2 (MEASUREMENTS.md M-585, M-591).
 		BandFamilyField field;
 		/// The field's gradient at points, batched: with a field, what B_j's
-		/// derivative across lines reads, dB_j = grad| B | . dX_j at fixed s
-		/// (MirrorFieldLine::fieldPrime). Without one beside a field,
+		/// derivative across lines reads, the fit's to grad| B | . dX at its
+		/// samples (MirrorFieldLine::fieldPrime). Without one beside a field,
 		/// fieldPrime is left empty; without a field, B and its derivative are
 		/// the map's.
 		BandFamilyFieldGradient gradient;
 		/// Its second derivatives at points, batched: what the family's
-		/// tangent moves a node's grad| B | by (E'' of dB_j/dpsi). Unused by
+		/// tangent moves a sample's grad| B | by (E'' of dB_j/dpsi). Unused by
 		/// the family itself.
 		BandFamilyFieldHessian hessian;
+		/// The degree of B's fit along a line, to bandFieldDegreeCap. Derived:
+		/// one block of eight past the last whose coefficients stand twice
+		/// above the field's noise, over all the lines
+		/// (MirrorGeometry::fieldDegree).
+		std::size_t fieldDegree = 0;
 	};
 
 	/**
@@ -139,6 +152,10 @@ namespace meq
 	 * @a innerVolumeOffset (bandLineVolume() of the inner label's own line).
 	 * The band spans psi_N in [ @a bandEdge, 1 - @a bandEdge ], the values it
 	 * was built from, which are the default first and last labels exactly.
+	 * Off a band solved on its upper half (InverseBandSolution::
+	 * upDownSymmetric) every line is its own image about z = 0 to the bit, B's
+	 * fit being even: at -s, R, B and their derivatives are s's, and Z minus
+	 * it.
 	 * fitDistance and worstResidual are left zero, for a caller holding the
 	 * boundary flux to fill; `modes` is the band's sigma nodes per domain.
 	 * @throws std::invalid_argument for an option out of range, a label
@@ -153,13 +170,13 @@ namespace meq
 	/*
 	 * THE FAMILY'S TANGENT (INVERSE-EQUILIBRIUM-PLAN.md tier 1; MANTA-EQUILIBRIUM-
 	 * PLAN.md MC-6): how DM4's slots on each line move with the band's data and
-	 * with q_h, at frozen counts and labels. A line at fixed psi_N sits at a
+	 * with the field, at frozen counts and labels. A line at fixed psi_N sits at a
 	 * fixed place across the band, so it rides the edge levels as the band's
 	 * own psi nodes do; the band's motion is inverseBandTangent()'s. The slots:
 	 *
 	 *   R_j, Z_j, B_j   at the s nodes, sigma_j moving with sigma_0, the
-	 *                   throats the first and last (B extrapolated from inside,
-	 *                   as the family reads it);
+	 *                   throats the first and last; B_j the fit's, its samples
+	 *                   moving with the line;
 	 *   R_mid, B_mid    at sigma_0, d sigma_0 = -dZ( sigma_0 )/Z_sigma;
 	 *   dR_mid/dpsi     R_psi + R_sigma sigma_0' at sigma_0, the map's, the
 	 *                   midplane node's own dX/dpsi below;
@@ -173,10 +190,10 @@ namespace meq
  *                   at sigma_0, each factor moved;
  *   dX_j/dpsi       X_psi + X_sigma s' sigma_0' at the node, s' each half's
  *                   ( 1 -+ s ), every factor moved with the node's sigma;
- *   dB_j/dpsi       grad| B | . dX_j/dpsi, grad| B | moved by the field's
- *                   direction's gradient and its own second derivatives times
- *                   the node's motion (options.hessian), a throat's by its
- *                   three points' at fixed sigma.
+ *   dB_j/dpsi       the fit's to grad| B | . dX/dpsi at its samples, grad| B |
+ *                   moved by the field's direction's gradient and its own
+ *                   second derivatives times the sample's motion
+ *                   (options.hessian).
 	 *
 	 * B at a point P is | q |( P ), q the field given (q~ from meq::Run):
 	 * d| B | = ( B . ( dq( P ) + grad q dP ) )/| B |,

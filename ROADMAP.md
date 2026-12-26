@@ -32,7 +32,7 @@ that reads like work.
 | `PLASMA-EDGE-PLAN.md` | the route past `EDGE-NEWTON-PLAN.md`'s cap, `min( k+1, j+2.5 )`, and that plan's later extension. **Not scheduled**: its precondition is met, and what holds it is the cost-benefit its own numbers make — `j ≥ 1` already gives `k+2` at `k ≤ j` with nothing built. `j = 0` is solved without it, on the cut rule (→ **[M-433](MEASUREMENTS.md#m-433)**), so the order is its only motive. PE-0 is run: the premise holds for `ψ_h`, and `ψ*` through the transfer is about an order short of `k+2`, so PE-0's acceptance is what has to move (`CLAUDE_FB.md`, *PE-0*) |
 | `CONTINUOUS-AXIS-PLAN.md` | the located axis on the continuous pair. **Built behind `GradShafranovSolver::setContinuousAxis()` and not the default**: it makes the axis constraint single-valued (→ **[M-416](MEASUREMENTS.md#m-416)**) and the bordered Newton fails on it where the `q_h` root closes (→ **[M-417](MEASUREMENTS.md#m-417)**). Open: `TODO`, *The axis on the continuous pair* |
 | `MANTA-COUPLING.md` | the socket MaNTA presents, written from MaNTA's side. It describes MaNTA's **tier 2** (MEQ's trace unknowns in MaNTA's DAE), which does not fit a 2-D solve as MaNTA built it; `MANTA-EQUILIBRIUM-PLAN.md` supersedes its framing. MaNTA's one field model is its own theta pinch, and MEQ registers none |
-| `MANTA-EQUILIBRIUM-PLAN.md` | item 15, **on `main`** but for `manta/plugin-abi`. MEQ as MaNTA's `EquilibriumModel`: converged equilibria in memory (tier 0) and MEQ's own linearised response and its transpose (tier 1) — the table derivative, the bordered solve at a retained linearisation, the shape derivative, and route A, the content-driven solve — served to MaNTA by `meq.manta`. **Open**: route A's rows read off the band (decided, not built; `TODO`), the first solve's step limit, and tier 1 run from MaNTA's mirror case. Its §5 holds the decisions that are the user's |
+| `MANTA-EQUILIBRIUM-PLAN.md` | item 15, **high priority, ahead of the order**, on `main` but for `manta/plugin-abi`. MEQ as MaNTA's `EquilibriumModel`: converged equilibria in memory (tier 0) and MEQ's own linearised response and its transpose (tier 1) — the table derivative, the bordered solve at a retained linearisation, the shape derivative, and route A, the content-driven solve — served to MaNTA by `meq.manta`. **Open**: route A's rows read off the band (decided, not built; `TODO`), the first solve's step limit, and tier 1 run from MaNTA's mirror case. Its §5 holds the decisions that are the user's |
 | `CONTENT-CHORD-PLAN.md` | Route A's content step held across Newton steps and resolves as a chord on the border alone, with the residual and the response MaNTA reads kept exact. **Built**, CC-0 to CC-3, and on by default in `meq.manta`. Open: the cap on a hold's uses, and CC-3's A/B table in `MEASUREMENTS.md` |
 | `CONTENT-MOMENT-ORDER-PLAN.md` | the content moments' order chosen per knot interval from what each interval's quadrature delivers. **Built**, and on by default in `meq.manta`, whose `ContentMomentOrder` is the TOP of the choice: 3, the floor, leaves nothing to choose. Open: the paired coupled run |
 | `ADAPTIVE-SESSION-PLAN.md` | MEQ adapts its mesh inside a MaNTA session, by a label indicator and a target on the served lines. **Built**, AS-0 to AS-5 (`Run::adapt()`). Open: AS-4's coupled GF1 acceptance |
@@ -40,8 +40,8 @@ that reads like work.
 | `INVERSE-EQUILIBRIUM-PLAN.md` | the mirror's band solved again in field-aligned coordinates, every served line read off it. **Built**, IE-0 to IE-5, in the file, the session and the response. Open: σ's algebraic rate, then elements in `ψ` (on `feat/band-psi-elements`), IE-4's transpose to the HDG state, and the same solve on a tokamak's annulus |
 | `SMOOTH-LABEL-EXTENSION-PLAN.md` | a mirror's profiles continued smoothly to zero past its labels. **An option, off by default**: SL-0, SL-1 and SL-3 built, SL-2 not built and SL-4 not taken, both the user's decisions |
 | `MIRROR-BRANCHES-PLAN.md` | the catalogue of where a mirror's equilibrium stops being unique, what is in force against each and what is open. A reference, not a schedule |
-| `THROAT-PLAN.md` | each open field line ends at its own maximum of B. **Not started, not queued**; its first stage waits on the user (`TODO`, *the throat's B from the support side*) |
-| `C1-FLUX-PLAN.md` | a flux that is C¹ for the reads that need it: B along a line, the throat, dR/dV. **Not started, not queued** |
+| `THROAT-PLAN.md` | each open field line ends at its own maximum of B. **Not started, not queued**; its first stage's purpose is met by B's fit along the line (`TODO`, *B along a served line has one well*) |
+| `C1-FLUX-PLAN.md` | a flux that is C¹ for the reads that need it: B along a line, the throat, dR/dV. **Not started, not queued**: B along a line is a smooth fit without it (→ **[M-784](MEASUREMENTS.md#m-784)**) |
 
 Finished plans live where their subject does:
 
@@ -67,7 +67,22 @@ Finished plans live where their subject does:
 
 ## So what is next
 
-The suite's reds are `tests/known-red.txt`'s, each with its reason. The order is:
+The suite's reds are `tests/known-red.txt`'s, each with its reason.
+
+**High priority, ahead of the order below (the user, 2026-12-23): tier-1 MaNTA
+and MEQ runs, and performance in those runs** — item 15,
+`MANTA-EQUILIBRIUM-PLAN.md` and the plans it leans on, the content chord, the
+moments' order, the adaptive session, the mirror's band and the inverse
+equilibrium. MEQ serves the response (`Run::applyResponse()`, `meq.manta`);
+MaNTA's mirror case refuses route A at `FieldCoupling = "reduced"`, so the
+coupled GF1 runs are at tier 0. What is left is that case at tier 1, the
+response's cost per Jacobian build and per GMRES iteration, not yet measured
+on it, and the content rows, the largest part of MEQ's time in the tier-0 run.
+For GFFP, B along a served line has one well
+(→ **[M-784](MEASUREMENTS.md#m-784)**); what that leaves is in `TODO`, *B along
+a served line has one well*.
+
+The order of the rest is:
 
 **First: the plasma edge in one bordered Newton** — `EDGE-NEWTON-PLAN.md`,
 the user's order, and within it the mirror before the diverted machine
@@ -82,12 +97,6 @@ item.
 
 **Third: MEQ from Python** — item 14, `PYTHON-PLAN.md`. PY-6's one process
 is met and its outer loop runs from MaNTA's side; §14 has what is left.
-
-**Item 15, MEQ as MaNTA's equilibrium, has no place in this order and is where
-the work is**: `MANTA-EQUILIBRIUM-PLAN.md` and the plans it leans on, the
-content chord, the moments' order, the adaptive session, the mirror's band and
-the inverse equilibrium. Whether it goes ahead of the three above is the
-user's to say.
 
 **Open inside done campaigns, and not scheduled ahead of those**:
 
