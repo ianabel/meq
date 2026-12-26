@@ -33253,3 +33253,40 @@ the ratio sits a factor of four above `AdaptiveLabelLines`' lower bound 0.04
 and 2.5 below its upper 2.24 on both half-discs. The opening mesh's row
 (printed, not asserted) reads 2.56 at ψ_N 1, k = 2 here, where the field's
 error away from the labels leads (M-684).
+
+### M-783
+
+**GF1-JUMP'S INNER LABEL ON RUNGS THAT ARE ONE MESH REFINED: 5.4 AND THEN
+6.9 A HALVING WITH THE EXTENSION ON BOTH HALF-DISCS, 2.5 AND THEN 2.1 ON THE
+CUT RULE WITHOUT IT. ON RUNGS MESHED BY GMSH AT EACH PlasmaSize THE SAME
+LADDER READS 5.82 AND 4.23 ON ONE HALF-DISC AND 12.1 AND 2.66 ON THE
+OTHER.** `MirrorLabelExtension`'s `theInnerLabelConvergesAtTheExtensionsRate`,
+`k = 3`, the extension at `ℓ = 1`, `InnerWidthFraction` 0.6, the fixed rule,
+double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). The case's measure: in
+the strip `|Ψ − 1| < 0.002` of the finest rung, the successive differences'
+largest against the strip's largest `|B|`, and their ratios (4 at rate 2).
+"Meshed" is gmsh at PlasmaSize 0.1, 0.05, 0.025, 0.0125, each
+`Symmetric = true`; "refined" is the PlasmaSize 0.1 mesh refined uniformly
+0 to 3 times (`[mesh] RefinementLevels`), 1,178 to 77,688 elements against
+meshed's 1,178 to 37,804. The two PlasmaSize 0.1 meshes differ: 74 of the
+302 nodes in the plasma box of this machine's have no node of the image's
+within 1 µm.
+
+| rungs | half-disc | differences | ratios | rms over the strip, ratios |
+|---|---|---|---|---|
+| meshed | this machine's | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 | 8.09, 3.62 |
+| meshed | image's | 1.21e-04, 1.00e-05, 3.78e-06 | 12.1, **2.66** | 12.3, **2.72** |
+| refined | this machine's | 1.26e-04, 2.35e-05, 3.42e-06 | 5.37, 6.87 | 4.60, 10.5 |
+| refined | image's | 1.26e-04, 2.37e-05, 3.43e-06 | 5.30, 6.92 | 4.37, 10.9 |
+| refined, cut rule, no extension | this machine's | 1.30e-04, 5.17e-05, 2.49e-05 | **2.52, 2.08** | |
+
+On the meshed rungs the strip's rms scatters as its largest does, so the
+shortfall is not one point's: each rung is its own triangulation, with its
+own error pattern at the label, and the image's 0.025 rung sits nearer the
+0.05 one than this machine's. Refined, the two half-discs agree to two
+digits at every strip the case prints, and the jump's O(h) without the
+extension falls short of 3 at both ratios, where on the meshed rungs its
+second read 7.4 (M-670). Newton 7 steps on every rung. Both enabled cases
+together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
+(9.2 GB for the cut rule's ladder).

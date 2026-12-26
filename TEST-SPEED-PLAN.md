@@ -30,7 +30,7 @@ in (below). A ctest's time in a whole-suite run is up to 3 times its time alone 
 or at a stated `-j`. The tests' reproducible `N` at 8 or 4 makes no
 difference alone (929 s and 1,026 s). The ctests above 10 min in the last
 whole suite take, alone at `ctest -j2`: `MirrorGeometry` 576 s and
-`AdaptiveTarget` 355 s (M-777), `MirrorLabelExtension` 581 s,
+`AdaptiveTarget` 355 s (M-777), `MirrorLabelExtension` 581 s (not re-timed since its rungs became one mesh refined, M-783),
 `PlasmaEdgeConvergence` 358 s and `MirrorBoxCutRule` 270 s.
 
 ## Tier 1: work that asserts nothing, or repeats a solve exactly

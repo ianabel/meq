@@ -18,26 +18,36 @@
 // smoothly capped at InnerWidthFraction times the vacuum's room past the
 // inner label (SMOOTH-LABEL-EXTENSION-PLAN.md section 2). At the default
 // third the cap takes gf1-jump's inner ramp to 0.027 in Psi, unresolved on
-// every rung this test can afford, and its ratios read 3.7 and then 1.6; at
-// 0.6 the ramp is its slope's, near 0.043, and they read 6.4 and then 9.5
-// (M-670). The default's convergence at the labels is a matter of
-// resolution, for adaptivity there (TODO, Adaptivity at a mirror's labels).
+// every rung this test can afford, and on rungs meshed separately its
+// ratios read 3.7 and then 1.6; at 0.6 the ramp is its slope's, near 0.043,
+// and they read 6.4 and then 9.5 (M-670). The default's convergence at the
+// labels is a matter of resolution, for adaptivity there (TODO, Adaptivity
+// at a mirror's labels).
 // The table handed in, below, runs at the default.
 //
-// THE RUNGS' MESHES ARE THEIR OWN MIRROR IMAGES, [mesh.generate] Symmetric =
-// true. GF1 is up-down symmetric, so the field's part odd in z is the
-// triangulation's error alone, and an asymmetric triangulation converges it
-// unevenly from one mesh realisation to the next: on the plane ends the
-// inner label's even part reads 6.4 and then 5.3, its odd part 4.6 and then
-// 2.7 (MEASUREMENTS.md M-769). A symmetric mesh has no odd part to scatter.
+// THE RUNGS ARE ONE MESH REFINED: the PlasmaSize 0.1 half-disc refined
+// uniformly 0 to 3 times ([mesh] RefinementLevels), h 0.1 to 0.0125 in the
+// plasma box, whose edges the mesh aligns to and refinement keeps. Rungs
+// meshed by gmsh at each PlasmaSize are unrelated triangulations, each with
+// its own error pattern at the label, and two successive differences of
+// them scatter with the realisation: 5.82 and 4.23 on this machine's gmsh,
+// 12.1 and 2.66 on the CI image's (MEASUREMENTS.md M-783). Refined, the two
+// read 5.4 and 6.9 on each, from base meshes 74 of whose 302 plasma-box
+// nodes differ, and without the extension on the cut rule 2.5 and 2.1.
+//
+// THE MESH IS ITS OWN MIRROR IMAGE, [mesh.generate] Symmetric = true, and so
+// is every refinement of it. GF1 is up-down symmetric, so the field's part
+// odd in z is the triangulation's error alone, and an asymmetric
+// triangulation converges it unevenly from one mesh realisation to the
+// next: on the plane ends the inner label's even part reads 6.4 and then
+// 5.3, its odd part 4.6 and then 2.7 (MEASUREMENTS.md M-769). A symmetric
+// mesh has no odd part to scatter.
 //
 // THE MEASURE needs no reference: the four rungs' B at fixed points in a
 // strip of the finest rung's Psi, the three successive differences' largest
 // against the strip's largest |B|, and their two ratios, 4 at rate 2, BOTH
-// asserted: a steady rate. One ratio does not separate the extension from
-// the jump on these rungs: on the cut rule without the extension the inner
-// label's ratios are 2.0 and then 7.4 (MEASUREMENTS.md M-670). The points
-// are a fixed (R, z) lattice, |z| <= 1 to keep the throat's own cut out.
+// asserted: a steady rate. The points are a fixed (R, z) lattice, |z| <= 1
+// to keep the throat's own cut out.
 //
 // WHAT IT DOES NOT COVER. The outer label's extension is 6.4 mm at the
 // midplane, under h/2 on no rung this test can afford, so the outer label is
@@ -84,7 +94,10 @@ namespace
 {
 	char const *const scratch = "label-extension-scratch";
 	int const degree = 3;
+	/// The rungs' h in the plasma box: the PlasmaSize 0.1 mesh refined
+	/// uniformly 0 to 3 times (above).
 	std::array<double, 4> const plasmaSizes = { 0.1, 0.05, 0.025, 0.0125 };
+	double const basePlasmaSize = 0.1;
 	double const stripHalfWidth = 0.002;
 	/// The ladders' InnerWidthFraction: a ramp the rungs resolve (above).
 	double const rateInnerWidthFraction = 0.6;
@@ -100,9 +113,10 @@ namespace
 		CutRule
 	};
 
-	/// gf1-jump's configuration at @a plasmaSize, k = 3, its mesh @a mesh, as
-	/// @a arm has it; an extended arm at @a innerWidthFraction where given,
-	/// the default otherwise.
+	/// gf1-jump's configuration at h @a plasmaSize in the plasma box, k = 3:
+	/// its mesh @a mesh at PlasmaSize basePlasmaSize, refined uniformly to
+	/// @a plasmaSize ([mesh] RefinementLevels), as @a arm has it; an extended
+	/// arm at @a innerWidthFraction where given, the default otherwise.
 	std::string configText( double plasmaSize, std::string const &mesh, Arm arm,
 	                        std::optional<double> innerWidthFraction )
 	{
@@ -113,9 +127,12 @@ namespace
 			BOOST_TEST_REQUIRE( at != std::string::npos, "GF1's configuration has no " << from );
 			text.replace( at, from.size(), to );
 		};
-		replace( "File = \"mirror-gf1.msh\"", "File = \"" + mesh + "\"" );
+		int const levels = static_cast<int>( std::lround( std::log2( basePlasmaSize/plasmaSize ) ) );
+		BOOST_TEST_REQUIRE( ( levels >= 0 && basePlasmaSize/static_cast<double>( 1 << levels ) == plasmaSize ),
+		                    "h " << plasmaSize << " is not the base mesh's " << basePlasmaSize << " halved" );
+		replace( "File = \"mirror-gf1.msh\"", "File = \"" + mesh + "\"\nRefinementLevels = " + std::to_string( levels ) );
 		char size[ 64 ];
-		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", plasmaSize );
+		std::snprintf( size, sizeof size, "PlasmaSize = %.17g\n", basePlasmaSize );
 		replace( "PlasmaSize = 0.1\n", size );
 		// Each rung's mesh its own mirror image (MEASUREMENTS.md M-769).
 		replace( "AlignPlasma = true\n", "AlignPlasma = true\nSymmetric = true\n" );
@@ -161,14 +178,14 @@ namespace
 		       : arm == Arm::FixedRule ? "fixed" : "cut";
 	}
 
-	/// The run's options at @a plasmaSize as @a arm has it, its mesh made
-	/// by meq-run every time: its stamp keeps a current mesh and remakes one
-	/// the configuration's mesh command no longer describes, which a file's
-	/// existence cannot say.
+	/// The run's options at @a plasmaSize as @a arm has it, its base mesh
+	/// made by meq-run every time: its stamp keeps a current mesh and remakes
+	/// one the configuration's mesh command no longer describes, which a
+	/// file's existence cannot say.
 	meq::RunOptions rungOptions( double plasmaSize, Arm arm, std::string const &tag,
 	                             std::optional<double> innerWidthFraction )
 	{
-		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( plasmaSize ) + ".msh";
+		std::string const mesh = std::string( "gf1-jump-h" ) + std::to_string( basePlasmaSize ) + ".msh";
 		std::string const text = configText( plasmaSize, mesh, arm, innerWidthFraction );
 		std::string const config = std::string( scratch ) + "/" + tag + ".toml";
 		std::ofstream( config ) << text;
@@ -260,8 +277,8 @@ namespace
 		std::array<Rung, 4> rungs;
 		for ( std::size_t r = 0; r < plasmaSizes.size(); ++r )
 			rungs[ r ] = solveRung( plasmaSizes[ r ], arm );
-		std::printf( "\n  gf1-jump at k = %d, PlasmaSize %g to %g, %s: B's successive differences against the "
-		             "strip's |B| (Newton %d, %d, %d, %d)\n", degree, plasmaSizes.front(), plasmaSizes.back(),
+		std::printf( "\n  gf1-jump at k = %d, h %g to %g (PlasmaSize 0.1 refined), %s: B's successive differences "
+		             "against the strip's |B| (Newton %d, %d, %d, %d)\n", degree, plasmaSizes.front(), plasmaSizes.back(),
 		             arm == Arm::Extended ? "the extension at LabelOrder 1, InnerWidthFraction 0.6, on the fixed rule"
 		             : arm == Arm::FixedRule ? "no extension, the fixed rule" : "no extension, the cut rule",
 		             rungs[ 0 ].newton,
@@ -392,11 +409,11 @@ BOOST_AUTO_TEST_CASE( aTableHandedInIsExtendedAndItsResponseIsTheResolvesDiffere
 /*
  * THE CONTROLS, RUN BY NAME: the same ladder and the same assertion with the
  * key off, on the fixed rule (one thing apart) and on the cut rule (the
- * box's default). Both are red: on the fixed rule the finest rung's Newton
- * stalls near 4e-7 of its first residual, the jump with no edge term in its
- * Jacobian, and on the cut rule the ratios are 2.0 and then 7.4, F's jump
- * holding B to O(h) at the label on the coarser pair (MEASUREMENTS.md
- * M-670).
+ * box's default). Both are red: on rungs meshed separately the fixed rule's
+ * finest Newton stalls near 4e-7 of its first residual, the jump with no
+ * edge term in its Jacobian (MEASUREMENTS.md M-670), and on the refined
+ * rungs the cut rule's ratios are 2.5 and then 2.1, F's jump holding B to
+ * O(h) at the label (M-783).
  */
 BOOST_AUTO_TEST_CASE( theInnerLabelWithoutTheExtensionOnTheFixedRule, *boost::unit_test::disabled() )
 {

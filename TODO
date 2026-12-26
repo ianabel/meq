@@ -114,9 +114,10 @@ RESUME-ADAPTIVE-SESSION).
 
   WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
   O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
-  continuous there and converges at the inner label at 6.4 then 9.5 a
+  continuous there and converges at the inner label at 5.4 then 6.9 a
   halving on gf1-jump with InnerWidthFraction 0.6, where the inner ramp is
-  its slope's, near 0.043 in Psi (MirrorLabelExtension asserts it there).
+  its slope's, near 0.043 in Psi, on rungs that are one mesh refined
+  (MirrorLabelExtension asserts it there, M-783).
   At the default third the cap takes that ramp to 0.027, 0.2 to 0.9 of a
   cell along the midplane on the rungs to PlasmaSize 0.025 (M-671), and the
   ladder to 0.0125 reads 3.7 then 1.6 (successive differences 2.9e-4,
@@ -426,12 +427,6 @@ section, non-blocking in CI.
   mesh comes out bit-identical from this machine's gmsh and from the image's
   baseline amd64 builds, and different from each of v3 libgmsh with baseline
   OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
-  Under it one more test, red on the runner, goes red here with CI's
-  digits to the printed figure, and is green without it (MEASUREMENTS.md
-  M-776):
-    * MirrorLabelExtension, theInnerLabelConvergesAtTheExtensionsRate: B at
-      gf1-jump's inner label converges by 12.1, then 2.66 a halving, against
-      3.
   WHAT IS OPEN: each of these, as its own defect: a claim that holds on
   one valid mesh and not on another is made to hold on any, by its fixture,
   its precondition or the code it tests, and no bound is loosened (the
@@ -464,6 +459,12 @@ section, non-blocking in CI.
   sat beside on the image's mesh (0.01 and 0.03 of e_K). It now reads B's
   error in L2 over that element, what e_K estimates: 0.16 to 0.88 on both
   half-discs against the unchanged ( 0.04, 2.24 ) (M-782).
+  MirrorLabelExtension was the test's: its rungs were meshed by gmsh at
+  each PlasmaSize, unrelated triangulations whose successive differences at
+  the inner label scatter with the realisation (5.82 and 4.23 here, 12.1
+  and 2.66 on the image's). Its rungs are now the PlasmaSize 0.1 mesh
+  refined uniformly, and read 5.4 and 6.9 on both against the unchanged 3;
+  without the extension the cut rule reads 2.5 and 2.1 on them (M-783).
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
