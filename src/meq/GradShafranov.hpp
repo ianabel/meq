@@ -123,6 +123,12 @@
 
 namespace meq
 {
+	/// An equilibrium posed by one pressure function; meq/PressureIntegrator.hpp
+	/// and meq/PressureSource.hpp have them.
+	class PressureIntegrator;
+	class PressureLaw;
+	struct PressureReading;
+
 	/// FB-7's exterior conductors; meq/Coils.hpp has it. Forward declared so
 	/// that this header does not pull in a file it needs only by reference.
 	///
@@ -1645,6 +1651,20 @@ namespace meq
 			/// holdOut()'s state.
 			bool isHeldOut() const;
 
+			/**
+			 * THE SOURCE CARRIED BY meq::PressureIntegrator, for good: this
+			 * integrator then adds nothing to the residual or to the gradient,
+			 * and is what the points, psi_c, the plasma's component and the
+			 * linearisation are read from.
+			 */
+			void carryElsewhere();
+
+			/// The rule this integrator reads @a el on.
+			mfem::IntegrationRule const &pointRule( mfem::FiniteElement const &el, mfem::ElementTransformation &tr ) const;
+
+			/// Whether the fill reached @a element; true when no fill is live.
+			bool carriesPlasma( int element ) const;
+
 			/// The patch's entry for mesh element @a element, or null: whether
 			/// it takes the X-point's split rather than its own certificate.
 			bool onXPointPatch( int element ) const;
@@ -1867,6 +1887,11 @@ namespace meq
 			/// element (CutPlasmaEdge::outerLabelEdgeWeight,
 			/// CutPlasmaEdge::innerLabelEdgeWeight).
 			double labelWeightOf( CutQuadrature< mfem::real_t > const &rule ) const;
+
+			/// What a border's edge part on @a rule's element carries:
+			/// edgeWeight(), CutPlasmaEdge::borderEdgeWeight and
+			/// labelWeightOf().
+			double borderEdgeWeightOf( CutQuadrature< mfem::real_t > const &rule ) const;
 
 			/// Whether the source's support is a box (two labels and a throat).
 			bool boxSupport() const;
@@ -2172,6 +2197,9 @@ namespace meq
 
 			/// holdOut().
 			bool heldOut = false;
+
+			/// carryElsewhere().
+			bool carriedElsewhere = false;
 
 			/// Whether setExternalCutFlags() names @a element.
 			bool externallyCut( int element ) const;
@@ -5261,6 +5289,10 @@ namespace meq
 
 			/// The anisotropy setAnisotropy() gave, or null.
 			Anisotropy const *anisotropy() const;
+
+			/// The meq::PressureSource setSource() was handed, itself or inside
+			/// a wrapper, or null.
+			PressureSource const *pressureSource() const;
 
 			/**
 			 * Delta AT A POINT OF THE ANSWER: ( R, z ) with @a psi the TOTAL
@@ -9726,6 +9758,52 @@ namespace meq
 			/// sets to zero. Read-only inside the threaded loops.
 			bool fluxLawReadsTheSolvedFlux = false;
 			mfem::real_t const *solvedFluxHost = nullptr;
+
+			/// AN EQUILIBRIUM POSED BY ONE PRESSURE FUNCTION: the
+			/// meq::PressureSource setSource() was handed, itself or inside a
+			/// wrapper, and the source holding it, or null; and what
+			/// buildForms() makes for them, the law the reconstruction freezes
+			/// and the integrator of both rows, which the form owns.
+			PressureSource const *pressureSourceValue = nullptr;
+			NormalisedSource const *pressureWhole = nullptr;
+			std::shared_ptr<PressureLaw> pressureLaw;
+			PressureIntegrator *pressureIntegrator = nullptr;
+
+			/// Find the pressure source in @a source, which may hold none.
+			void adoptPressureSource( Source const *source );
+
+			/// What is not built beside a meq::PressureSource, refused by name.
+			void checkPressureSourceIsServed() const;
+
+			/// The same, for one public method.
+			void refusePressureSource( char const *caller, char const *why ) const;
+
+			/// @a take on every element, from any thread, with its number, its
+			/// transformation and its q and psi dofs of @a state.
+			void onPressureElements( mfem::Vector const &state,
+			                         std::function<void( int, mfem::ElementTransformation &, mfem::Vector const &,
+			                                             mfem::Vector const & )> const &take ) const;
+
+			/// Every element's readings of the law at @a state, handed to
+			/// @a take from any thread with the element's number: an element's
+			/// result written by its own index is the same at every thread
+			/// count.
+			void visitPressure( mfem::Vector const &state,
+			                    std::function<void( int, std::vector<PressureReading> const & )> const &take ) const;
+
+			/// What stands against the solved state as an answer, its first
+			/// point named, or empty: a point with no B, one P's table does not
+			/// hold, and, @a againstTheBoundary, beside setExtension() or
+			/// setExteriorCoupling(), a Delta on the mesh's boundary.
+			std::string pressureFault( bool againstTheBoundary ) const;
+
+			/// assembleNormalisationColumn() under a pressure source: both rows'.
+			void assemblePressureLabelColumn( mfem::Vector const &state, bool axis, mfem::Vector &out ) const;
+
+			/// The plasma's F at the solved flux at @a point of @a element, whose
+			/// total psi is @a psi: scaledF() where the source is a function of
+			/// ( R, z, psi ), and read at |q| where it is a pressure's.
+			double plasmaSourceAt( int element, mfem::IntegrationPoint const &point, double radius, double z, double psi ) const;
 
 			/// Whether the flux mass is the law rather than a bilinear form.
 			bool anisotropyIsAFluxLaw() const;

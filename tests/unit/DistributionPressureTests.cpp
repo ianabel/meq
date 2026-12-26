@@ -411,7 +411,16 @@ BOOST_AUTO_TEST_CASE( theFieldStrengthIsTheClosedFormsRoot )
 			BOOST_TEST( p.fieldStrength( x, 0.5, 0.2, least*( 1.0 + 1.0e-4 ), 2.0 ).found );
 			FieldStrength const none = p.fieldStrength( x, 0.5, 0.2, least*( 1.0 - 1.0e-4 ), 2.0 );
 			BOOST_TEST( !none.found );
-			BOOST_TEST( none.field == 0.0 );
+			// Held where the branch ends, d|q|/dB = 0, at any lower |q|.
+			for ( double const flux : { least*( 1.0 - 1.0e-4 ), 0.5*least, 0.0 } )
+			{
+				FieldStrength const held = p.fieldStrength( x, 0.5, 0.2, flux, 2.0 );
+				BOOST_TEST( !held.found );
+				BOOST_TEST( relative( held.field, std::cbrt( 2.0*K ), 1.0 ) < 1.0e-2 );
+				BOOST_TEST( std::abs( held.field - 2.0*held.pressure.byField - least ) < 1.0e-4*least );
+				BOOST_TEST( held.byFlux == 0.0 );
+				BOOST_TEST( held.byPsi == 0.0 );
+			}
 		}
 	}
 }

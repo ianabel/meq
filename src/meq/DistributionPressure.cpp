@@ -707,13 +707,44 @@ namespace meq
 				}
 				i += direction;
 			}
+			// WHERE THE BRANCH ENDS: down from the table's top, where the
+			// residual's slope first reaches zero, or the table's foot.
+			auto const held = [ & ]()
+			{
+				double end = b[ 0 ];
+				for ( std::ptrdiff_t j = top - 1; j >= 0; --j )
+				{
+					double const width = b[ j + 1 ] - b[ j ];
+					std::array<double, 2> const low = node( static_cast<std::size_t>( j ) ), high = node( static_cast<std::size_t>( j + 1 ) );
+					double const rise = ( high[ 0 ] - low[ 0 ] )/width;
+					double const square = -permeability*( 3.0*( low[ 1 ] + high[ 1 ] ) - 6.0*rise );
+					double const linear = width - permeability*( 6.0*rise - 4.0*low[ 1 ] - 2.0*high[ 1 ] );
+					if ( linear + 2.0*square <= 0.0 )
+						end = b[ j + 1 ];
+					else if ( linear <= 0.0 )
+						end = b[ j ] - width*linear/( 2.0*square );
+					else
+						continue;
+					break;
+				}
+				FieldStrength limit;
+				limit.field = end;
+				limit.pressure = sum( at, end, false );
+				limit.inside = limit.pressure.inside;
+				return limit;
+			};
 			if ( !( root > 0.0 ) )
-				return out;
+				return held();
+			out.pressure = sum( at, root, false );
+			out.stiffness = 1.0 - permeability*out.pressure.fieldField;
+			if ( !( out.stiffness > 0.0 ) )
+				return held();
 		}
-		out.pressure = sum( at, root, false );
-		out.stiffness = 1.0 - permeability*out.pressure.fieldField;
-		if ( !( out.stiffness > 0.0 ) )
-			return FieldStrength();
+		else
+		{
+			out.pressure = sum( at, root, false );
+			out.stiffness = 1.0;
+		}
 		out.found = true;
 		out.inside = out.pressure.inside;
 		out.field = root;

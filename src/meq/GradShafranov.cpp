@@ -28,6 +28,8 @@
 // samplerInsideTolerance() -- locatePotentialPoint() asks the same question
 // meq::GridSampler does, so it uses the same expression. M-165, M-221.
 #include "Sampler.hpp"
+#include "PressureIntegrator.hpp"
+#include "PressureSource.hpp"
 // The bordered midplane gauge: the crossings' root find for its start and the
 // table through its knots.
 #include "RotatingSource.hpp"
@@ -1580,6 +1582,21 @@ namespace
 	void SourceIntegrator::holdOut( bool on )
 	{
 		heldOut = on;
+	}
+
+	void SourceIntegrator::carryElsewhere()
+	{
+		carriedElsewhere = true;
+	}
+
+	mfem::IntegrationRule const &SourceIntegrator::pointRule( mfem::FiniteElement const &el, mfem::ElementTransformation &tr ) const
+	{
+		return rule( el, tr );
+	}
+
+	bool SourceIntegrator::carriesPlasma( int element ) const
+	{
+		return elementCarriesPlasma( element );
 	}
 
 	bool SourceIntegrator::isHeldOut() const
@@ -3554,6 +3571,11 @@ namespace
 		return cutEdge->edgeWeight*( linearisationChoice ? linearisationChoice->edge : 1.0 );
 	}
 
+	double SourceIntegrator::borderEdgeWeightOf( CutQuadrature< mfem::real_t > const &rule ) const
+	{
+		return edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule );
+	}
+
 	double SourceIntegrator::edgeSign() const
 	{
 		return normalised->supportAxis() - normalised->supportBoundary() > 0.0 ? 1.0 : -1.0;
@@ -3616,7 +3638,7 @@ namespace
 		if ( rule.levelSet == 1 )
 			edge = innerEdge;
 		double const weight = edge && ( !anchored || edgeAlongDofs )
-		                      ? edgeSignOf( rule )*edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule )
+		                      ? edgeSignOf( rule )*borderEdgeWeightOf( rule )
 		                      : 0.0;
 		if ( weight != 0.0 && moved != nullptr && !anchored && rule.motionCount > 0 )
 		{
@@ -3631,7 +3653,7 @@ namespace
 			double alongLabel = 0.0;
 			ruleMotion( el, tr, elfunIn, rule, *moved, motion );
 			levelSetJacobian( el, rule, alongDofs, alongLabel );
-			double const scale = edgeWeight()*cutEdge->borderEdgeWeight*labelWeightOf( rule );
+			double const scale = borderEdgeWeightOf( rule );
 			int const count = rule.motionCount;
 			auto labelRate = [ & ]( int row )
 			{
@@ -4360,7 +4382,7 @@ namespace
 
 		// Held out of the residual (holdOut()), or carried by upstream's
 		// additive element-local term instead.
-		if ( heldOut || externallyCut( tr.ElementNo ) )
+		if ( heldOut || carriedElsewhere || externallyCut( tr.ElementNo ) )
 			return;
 
 		/*
@@ -4466,8 +4488,9 @@ namespace
 		     && *fieldLinearisation == FieldLinearisation::Picard )
 			return;
 
-		// Carried by upstream's additive element-local term instead.
-		if ( externallyCut( tr.ElementNo ) )
+		// Carried by upstream's additive element-local term instead, or by
+		// meq::PressureIntegrator.
+		if ( carriedElsewhere || externallyCut( tr.ElementNo ) )
 			return;
 
 		// The cut rule, as AssembleElementVector() takes it: the same
@@ -5254,6 +5277,223 @@ namespace
 			for ( int i = 0; i < fluxVdofs.Size(); ++i )
 				out( fluxVdofs[ i ] ) += fluxVector( i );
 		}
+	}
+
+	PressureSource const *GradShafranovSolver::pressureSource() const
+	{
+		return pressureSourceValue;
+	}
+
+	void GradShafranovSolver::adoptPressureSource( Source const *source )
+	{
+		pressureWhole = dynamic_cast<NormalisedSource const *>( source );
+		pressureSourceValue = pressureWhole != nullptr ? pressureWhole->pressureSource() : nullptr;
+		if ( pressureSourceValue == nullptr )
+		{
+			pressureWhole = nullptr;
+			return;
+		}
+		if ( pressureLaw )
+			pressureLaw->rebind( *pressureWhole );
+		if ( pressureIntegrator != nullptr )
+			pressureIntegrator->rebind( *pressureWhole );
+	}
+
+	void GradShafranovSolver::refusePressureSource( char const *caller, char const *why ) const
+	{
+		if ( pressureSourceValue != nullptr )
+			throw std::logic_error( std::string( "meq::GradShafranovSolver::" ) + caller + ": not built beside a "
+			                        "meq::PressureSource, " + why );
+	}
+
+	void GradShafranovSolver::checkPressureSourceIsServed() const
+	{
+		if ( anisotropyValue != nullptr )
+			refusePressureSource( "setAnisotropy", "whose own P gives Delta" );
+		if ( mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
+			refusePressureSource( "solve", "under an mfem::Device: the law and the source are read by one host "
+			                               "integrator at every point (DEVICE-PLAN.md section 10)" );
+		if ( reactionTheta > 0.0 )
+			refusePressureSource( "setTauFollowsReaction", "whose dF/dpsi is at a |q| the face term does not hold" );
+		if ( cutPlasmaEdgeChoice.enabled && xPointIsUnknown )
+			refusePressureSource( "setCutPlasmaEdge", "where an X-point's element is split by its dividing line: the flux "
+			                                          "law's edge there is not the label's" );
+		if ( pressureWhole->readsMidplane() )
+			refusePressureSource( "solve", "beside a source that reads the midplane" );
+	}
+
+	void GradShafranovSolver::onPressureElements(
+		mfem::Vector const &state,
+		std::function<void( int, mfem::ElementTransformation &, mfem::Vector const &, mfem::Vector const & )> const &take ) const
+	{
+		if ( pressureIntegrator == nullptr )
+			throw std::logic_error( "meq::GradShafranovSolver: the pressure source is read through the forms, and "
+			                        "they are not built" );
+		countedHostRead( state, __LINE__ );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const elements = mesh.GetNE();
+		mfem::real_t const *const values = state.HostRead();
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( int e = 0; e < elements; ++e )
+		{
+			try
+			{
+				mfem::IsoparametricTransformation transformation;
+				mesh.GetElementTransformation( e, &transformation );
+				mfem::Array<int> dofs;
+				mfem::DofTransformation doftrans;
+				fluxFes->GetElementVDofs( e, dofs, doftrans );
+				mfem::Vector flux( dofs.Size() );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					flux( i ) = values[ dofs[ i ] ];
+				potentialFes->GetElementDofs( e, dofs, doftrans );
+				mfem::Vector potential( dofs.Size() );
+				for ( int i = 0; i < dofs.Size(); ++i )
+					potential( i ) = values[ blockOffsets[ 1 ] + dofs[ i ] ];
+				take( e, transformation, flux, potential );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqPressureElementLoop ) )
+				{
+					if ( !failure )
+						failure = std::current_exception();
+				}
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+	}
+
+	void GradShafranovSolver::visitPressure(
+		mfem::Vector const &state, std::function<void( int, std::vector<PressureReading> const & )> const &take ) const
+	{
+		onPressureElements( state, [ & ]( int e, mfem::ElementTransformation &transformation, mfem::Vector const &flux,
+		                                  mfem::Vector const &potential )
+		{
+			std::vector<PressureReading> readings;
+			pressureIntegrator->read( *fluxFes->GetFE( e ), *potentialFes->GetFE( e ), transformation, flux, potential, readings );
+			take( e, readings );
+		} );
+	}
+
+	double GradShafranovSolver::plasmaSourceAt( int element, mfem::IntegrationPoint const &point, double radius, double z,
+	                                            double psi ) const
+	{
+		if ( pressureSourceValue == nullptr )
+			return normalisedSource->scaledF( radius, z, psi );
+		// mu0 R^2 P_psi, which the axis has none of, and |q| is not formed there.
+		if ( !( radius > 0.0 ) )
+			return 0.0;
+		double u[ 2 ] = { 0.0, 0.0 };
+		solvedFluxAt( darcyFlux.HostRead(), element, point, u[ 0 ], u[ 1 ] );
+		double gradient[ 2 ] = { 0.0, 0.0 };
+		if ( conductorFieldSet != nullptr )
+			conductorFieldSet->gradPsi( radius, z, gradient[ 0 ], gradient[ 1 ] );
+		return pressureSourceValue->evaluate( radius, z, psi, std::hypot( radius*u[ 0 ] - gradient[ 0 ],
+		                                                                  radius*u[ 1 ] - gradient[ 1 ] )/radius ).source;
+	}
+
+	std::string GradShafranovSolver::pressureFault( bool againstTheBoundary ) const
+	{
+		/// An element's worst point: past the mirror limit first, then off P's
+		/// table.
+		struct Fault
+		{
+			bool past = false;
+			bool off = false;
+			PressureReading at;
+		};
+		int const elements = potentialFes->GetNE();
+		std::vector<Fault> faults( static_cast<std::size_t>( elements ) );
+		visitPressure( solution, [ &faults ]( int e, std::vector<PressureReading> const &readings )
+		{
+			Fault &fault = faults[ static_cast<std::size_t>( e ) ];
+			for ( PressureReading const &reading : readings )
+			{
+				if ( !reading.law.found && !fault.past )
+				{
+					fault.past = true;
+					fault.at = reading;
+				}
+				if ( !reading.law.tabulated && !fault.past && !fault.off )
+				{
+					fault.off = true;
+					fault.at = reading;
+				}
+			}
+		} );
+		int past = 0, off = 0;
+		Fault const *first = nullptr;
+		for ( Fault const &fault : faults )
+		{
+			past += fault.past;
+			off += fault.off;
+			if ( ( fault.past && ( first == nullptr || !first->past ) ) || ( fault.off && first == nullptr ) )
+				first = &fault;
+		}
+		if ( first != nullptr )
+		{
+			std::ostringstream message;
+			message << "meq::GradShafranovSolver::solve: on the solve's last state, ";
+			if ( first->past )
+				message << "the pressure function carries no B at |q| = " << first->at.flux << " T at ( " << first->at.radius << ", "
+				        << first->at.z << " ), psi = " << first->at.psi << ", and in " << past << " element(s): past the mirror "
+				        << "limit, where 1 - mu0 d2P/dB2 reaches zero and the least |q| any B carries is above this one. "
+				        << "What is read there is the limit's own law, held.";
+			else
+				message << "the pressure function's table does not hold B = " << first->at.law.field << " T at ( "
+				        << first->at.radius << ", " << first->at.z << " ), psi = " << first->at.psi << ", and in " << off
+				        << " element(s): what is read there is a continuation. Give the table a range that holds the answer.";
+			return message.str();
+		}
+		if ( !againstTheBoundary )
+			return "";
+		// checkAnisotropyVanishesOnTheBoundary()'s points and its reason: both
+		// a transferred datum and an exterior expansion read q on Gamma_h as
+		// grad psi/R.
+		mfem::Mesh &mesh = *fluxFes->GetMesh();
+		mfem::real_t const *const flux = darcyFlux.HostRead();
+		mfem::FaceElementTransformations face;
+		mfem::IsoparametricTransformation one, two, element;
+		mfem::Vector x;
+		for ( int be = 0; be < mesh.GetNBE(); ++be )
+		{
+			mesh.GetBdrFaceTransformations( be, face, one, two );
+			int const e = face.Elem1No;
+			if ( !elementInPlasma( e ) )
+				continue;
+			mesh.GetElementTransformation( e, &element );
+			mfem::IntegrationRule const &rule = mfem::IntRules.Get( face.GetGeometryType(), 2*fluxFes->GetOrder( e ) + 2 );
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				face.SetAllIntPoints( &rule.IntPoint( i ) );
+				mfem::IntegrationPoint const &at = face.GetElement1IntPoint();
+				element.Transform( at, x );
+				double const radius = x( 0 );
+				double const z = x( 1 );
+				if ( !( radius > 0.0 ) )
+					continue;
+				double u[ 2 ] = { 0.0, 0.0 };
+				solvedFluxAt( flux, e, at, u[ 0 ], u[ 1 ] );
+				double gradient[ 2 ] = { 0.0, 0.0 };
+				if ( conductorFieldSet != nullptr )
+					conductorFieldSet->gradPsi( radius, z, gradient[ 0 ], gradient[ 1 ] );
+				double const size = std::hypot( radius*u[ 0 ] - gradient[ 0 ], radius*u[ 1 ] - gradient[ 1 ] )/radius;
+				PressurePoint const law = pressureSourceValue->evaluate(
+					radius, z, potential().GetValue( e, at ) + conductorPsi( radius, z ), size );
+				if ( law.weight == 1.0 )
+					continue;
+				std::ostringstream message;
+				message << "meq::GradShafranovSolver::solve: the pressure function gives Delta = " << 1.0 - 1.0/law.weight
+				        << " at ( " << radius << ", " << z << " ) on the mesh's boundary, beside "
+				        << ( exteriorCoupling != nullptr ? "setExteriorCoupling()" : "setExtension()" )
+				        << ", which reads the flux there as grad psi/R: the plasma has to end inside the boundary.";
+				return message.str();
+			}
+		}
+		return "";
 	}
 
 	bool GradShafranovSolver::anisotropyIsAFluxLaw() const
@@ -6272,6 +6512,8 @@ namespace
 	{
 		if ( normalisedSource != nullptr )
 			return normalisedSource;
+		if ( pressureSourceValue != nullptr )
+			return pressureWhole;
 		if ( cutPlasmaEdgeSolve() )
 			return dynamic_cast< NormalisedSource const * >( nonlinearSource );
 		return nullptr;
@@ -7299,6 +7541,7 @@ namespace
 		// a SourceIntegrator on the non-linear potential mass form, where Newton
 		// can differentiate it. See buildForms().
 		nonlinearSource = &fIn;
+		adoptPressureSource( nonlinearSource );
 	}
 
 	void GradShafranovSolver::setSource( NormalisedSource &fIn, double psiAxisGuessIn )
@@ -8132,7 +8375,17 @@ namespace
 			// state and not the solve. A Delta that reads B takes the guess's
 			// total |grad psi|/R as |q|: an O( Delta ) approximation, in a
 			// starting state.
-			if ( anisotropyValue != nullptr )
+			if ( pressureSourceValue != nullptr )
+				delta = [ this ]( double radius, double z, double psi, double gradR, double gradZ )
+				{
+					double conductorR = 0.0;
+					double conductorZ = 0.0;
+					if ( conductorFieldSet != nullptr )
+						conductorFieldSet->gradPsi( radius, z, conductorR, conductorZ );
+					return pressureSourceValue->deltaAtField( radius, z, psi + conductorPsi( radius, z ),
+						std::hypot( gradR + conductorR, gradZ + conductorZ )/radius );
+				};
+			else if ( anisotropyValue != nullptr )
 				delta = [ this ]( double radius, double z, double psi, double gradR, double gradZ )
 				{
 					double const value
@@ -8149,11 +8402,12 @@ namespace
 				};
 			AnisotropicSeedWeight radius(
 				std::move( delta ),
-				anisotropyValue != nullptr
-					&& anisotropyValue->argument() != Anisotropy::Argument::Position,
+				pressureSourceValue != nullptr
+					|| ( anisotropyValue != nullptr
+					     && anisotropyValue->argument() != Anisotropy::Argument::Position ),
 				sameMesh ? static_cast<mfem::Coefficient &>( fieldValue )
 				         : static_cast<mfem::Coefficient &>( mfemValue ),
-				fieldAnisotropyValue == nullptr
+				fieldAnisotropyValue == nullptr && pressureSourceValue == nullptr
 					? nullptr
 					: sameMesh ? static_cast<mfem::VectorCoefficient *>( &fieldGradient )
 					           : static_cast<mfem::VectorCoefficient *>( &mfemGradient ) );
@@ -8835,8 +9089,12 @@ namespace
 		if ( !std::isfinite( psiAxisGuessIn ) || psiAxisGuessIn == 0.0 )
 			throw std::invalid_argument( "meq::GradShafranovSolver::replaceSource: the psi_ax guess "
 			                             "must be finite and non-zero" );
+		if ( ( fIn.pressureSource() != nullptr ) != ( pressureSourceValue != nullptr ) )
+			throw std::logic_error( "meq::GradShafranovSolver::replaceSource: a meq::PressureSource and a source of "
+			                        "( R, z, psi ) are posed by different forms, so one does not replace the other" );
 		nonlinearSource = &fIn;
 		normalisedSource = &fIn;
+		adoptPressureSource( nonlinearSource );
 		if ( sourceIntegrator )
 			sourceIntegrator->rebind( fIn );
 		psiAxisValue = psiAxisGuessIn;
@@ -8856,7 +9114,12 @@ namespace
 		if ( normalisedSource || !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::replaceSource: this solver's source "
 			                        "is not a plain psi-dependent one" );
+		auto const *const normalised = dynamic_cast<NormalisedSource const *>( &fIn );
+		if ( ( normalised != nullptr && normalised->pressureSource() != nullptr ) != ( pressureSourceValue != nullptr ) )
+			throw std::logic_error( "meq::GradShafranovSolver::replaceSource: a meq::PressureSource and a source of "
+			                        "( R, z, psi ) are posed by different forms, so one does not replace the other" );
 		nonlinearSource = &fIn;
+		adoptPressureSource( nonlinearSource );
 		if ( sourceIntegrator )
 			sourceIntegrator->rebind( fIn );
 		resetSolveHistory();
@@ -10929,8 +11192,15 @@ namespace
 				// The SCALE is the source as it was actually assembled, at the
 				// iterate's own psi, because that is what the axis value has to
 				// be judged large or small against.
-				double const scale = std::abs(
-					nonlinearSource->f( point( 0 ), point( 1 ), iterate ) );
+				// A pressure's F is read at the node's |q|, the coils' beside it.
+				auto const sourceAt = [ & ]( double psi )
+				{
+					if ( pressureSourceValue == nullptr )
+						return nonlinearSource->f( point( 0 ), point( 1 ), psi );
+					return plasmaSourceAt( e, nodes.IntPoint( i ), point( 0 ), point( 1 ), psi + conductorPsi( point( 0 ), point( 1 ) ) )
+					       + pressureWhole->fOutsidePlasma( point( 0 ), point( 1 ) );
+				};
+				double const scale = std::abs( sourceAt( iterate ) );
 				if ( scale > result.sourceScale )
 					result.sourceScale = scale;
 
@@ -10980,8 +11250,7 @@ namespace
 				 * zero to round-off, and the failing case is 4.6e-02 against a
 				 * scale of 3e-01. There is nothing in between.
 				 */
-				double const onAxis = std::abs(
-					nonlinearSource->f( point( 0 ), point( 1 ), 0.0 ) );
+				double const onAxis = std::abs( sourceAt( 0.0 ) );
 				if ( onAxis > result.worstOnAxis )
 				{
 					result.worstOnAxis = onAxis;
@@ -11114,7 +11383,8 @@ namespace
 		for ( double psiN : sample )
 		{
 			double const psi = psiBoundaryValue + psiN*span;
-			if ( nonlinearSource->f( 0.0, result.worstZ, psi ) != 0.0 )
+			// mu0 R^2 P_psi vanishes there whatever P is.
+			if ( pressureSourceValue == nullptr && nonlinearSource->f( 0.0, result.worstZ, psi ) != 0.0 )
 			{
 				result.sourceVanishesOnAxis = false;
 				break;
@@ -11197,8 +11467,7 @@ namespace
 
 					int const dof = dofs[ i ] >= 0 ? dofs[ i ] : -1 - dofs[ i ];
 					double const density = std::abs(
-						normalisedSource->scaledF( radius, point( 1 ), total( dof ) ) )
-						/radius;
+						plasmaSourceAt( e, nodes.IntPoint( i ), radius, point( 1 ), total( dof ) ) )/radius;
 					if ( density > peak.density )
 						peak = Peak{ density, radius, point( 1 ) };
 				}
@@ -11243,6 +11512,10 @@ namespace
 		std::vector< double > values;
 		sampler.sample( total, values,
 		                std::numeric_limits< double >::quiet_NaN() );
+		std::vector< double > sampledFlux[ 2 ];
+		if ( pressureSourceValue != nullptr )
+			for ( int d = 0; d < 2; ++d )
+				sampler.sampleComponent( fluxGf, d, sampledFlux[ d ], std::numeric_limits< double >::quiet_NaN() );
 
 		for ( int j = 0; j < 2; ++j )
 		{
@@ -11257,11 +11530,21 @@ namespace
 				if ( !( radius > 0.0 ) )
 					continue;
 
-				double const psi = values[ static_cast< std::size_t >( j )
-				                           *static_cast< std::size_t >( sampler.nodesR() )
-				                           + static_cast< std::size_t >( i ) ];
-				double const density =
-					std::abs( normalisedSource->scaledF( radius, z, psi ) )/radius;
+				std::size_t const at = static_cast< std::size_t >( j )*static_cast< std::size_t >( sampler.nodesR() )
+				                       + static_cast< std::size_t >( i );
+				double const psi = values[ at ];
+				double source = 0.0;
+				if ( pressureSourceValue == nullptr )
+					source = normalisedSource->scaledF( radius, z, psi );
+				else
+				{
+					double qR = 0.0, qZ = 0.0;
+					if ( conductorFieldSet != nullptr )
+						conductorFieldSet->flux( radius, z, qR, qZ );
+					source = pressureSourceValue->evaluate( radius, z, psi,
+						std::hypot( qR + sampledFlux[ 0 ][ at ], qZ + sampledFlux[ 1 ][ at ] ) ).source;
+				}
+				double const density = std::abs( source )/radius;
 				if ( density > result.atCutoff )
 				{
 					result.atCutoff = density;
@@ -11451,7 +11734,9 @@ namespace
 				double const dR = field > 0.0 ? ( gRR*qR + gZR*qZ )/field : 0.0;
 				double const dZ = field > 0.0 ? ( gRZ*qR + gZZ*qZ )/field : 0.0;
 				double const gradientB = std::hypot( dR, dZ );
-				double const current = std::abs( normalisedSource->scaledF( radius, z, psi ) )/radius;
+				double const current = std::abs( pressureSourceValue != nullptr
+				                                 ? pressureSourceValue->evaluate( radius, z, psi, field ).source
+				                                 : normalisedSource->scaledF( radius, z, psi ) )/radius;
 				if ( current > result.maxCurrent )
 				{
 					result.maxCurrent = current;
@@ -12263,6 +12548,8 @@ namespace
 	{
 		if ( built )
 			return;
+		// The form that owned it goes below.
+		pressureIntegrator = nullptr;
 		if ( !linearSource && !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver: no source has been set" );
 		LegTimer const formsTimer( buildProfileValue.formsSeconds, buildProfileValue.formsCpuSeconds,
@@ -12283,7 +12570,11 @@ namespace
 		// is asked for only where something goes on it -- the linear mass off
 		// that branch, the extension's face integrator on either -- so a flux
 		// law away from the extension builds exactly what it always did.
-		bool const fluxLaw = anisotropyIsAFluxLaw();
+		if ( pressureSourceValue != nullptr )
+			checkPressureSourceIsServed();
+		// A meq::PressureSource is a flux law too, with the source in the same
+		// integrator, added below once the source's own exists.
+		bool const fluxLaw = anisotropyIsAFluxLaw() || pressureSourceValue != nullptr;
 		bool const readsPsi = anisotropyValue != nullptr
 		                      && anisotropyValue->argument() != Anisotropy::Argument::Position;
 		bool const readsTheSolution = anisotropyReadsTheSolution();
@@ -12605,6 +12896,19 @@ namespace
 				// The quadrature of every element, tabulated once per mesh
 				// on the rule just set (SourceIntegrator::rule()).
 				sourceTerm->buildQuadratureTable( *potentialFes );
+
+				// BOTH ROWS OF A PRESSURE SOURCE, on the source term's own
+				// points: that integrator stays, adding nothing, because its
+				// rule, tables, conductors and component are read here.
+				if ( pressureSourceValue != nullptr )
+				{
+					sourceTerm->carryElsewhere();
+					pressureLaw = std::make_shared<PressureLaw>( *sourceTerm, *pressureWhole, conductorFieldSet );
+					auto *both = new PressureIntegrator( *pressureLaw, *sourceTerm, *pressureWhole, conductorFieldSet );
+					darcy->GetBlockNonlinearForm()->AddDomainIntegrator( both );
+					both->buildConductorCache( *potentialFes );
+					pressureIntegrator = both;
+				}
 			}
 
 			// THE SAME BORROWING, AND FOR THE SAME REASON. The bordered solve
@@ -12835,6 +13139,11 @@ namespace
 		 *
 		 * Threaded reproduces Serial bit for bit beside the law, psi* included
 		 * (MEASUREMENTS.md M-333).
+		 *
+		 * AND BESIDE A PRESSURE FUNCTION, meq::PressureIntegrator and
+		 * meq::PressureLaw, on the block non-linear form: MEQ's, every scratch a
+		 * local or thread_local, and what they call, meq::PressureFunction, is
+		 * const and must be reentrant (its doxygen).
 		 *
 		 * WHAT THIS COMMENT USED TO SAY, AND WHY THE SHAPE OF THE ERROR IS
 		 * WORTH MORE THAN THE FACT. It described that class as carrying plain
@@ -16245,6 +16554,16 @@ namespace
 		// no POD form, the host loop otherwise -- sourceTableReach()'s three.
 		std::vector<double> peak( static_cast<std::size_t>( ne ), 0.0 );
 		bool done = false;
+		if ( pressureSourceValue != nullptr )
+		{
+			visitPressure( solution, [ &peak ]( int e, std::vector<PressureReading> const &readings )
+			{
+				for ( PressureReading const &reading : readings )
+					peak[ static_cast<std::size_t>( e ) ] = std::max( peak[ static_cast<std::size_t>( e ) ],
+					                                                  reading.law.sourceByPsi/reading.radius );
+			} );
+			done = true;
+		}
 		if ( devicePointRoutesAllowed && mfem::Device::Allows( mfem::Backend::DEVICE_MASK ) )
 		{
 			SourceView view{};
@@ -16662,6 +16981,22 @@ namespace
 
 	double GradShafranovSolver::plasmaCurrentOnHost( mfem::Vector const &state, bool absolute ) const
 	{
+		if ( pressureSourceValue != nullptr )
+		{
+			// One partial a element, summed in order, as below.
+			std::vector<double> partial( static_cast<std::size_t>( potentialFes->GetNE() ), 0.0 );
+			onPressureElements( state, [ & ]( int e, mfem::ElementTransformation &transformation, mfem::Vector const &flux,
+			                                  mfem::Vector const &potential )
+			{
+				partial[ static_cast<std::size_t>( e ) ] = pressureIntegrator->elementCurrent(
+					*fluxFes->GetFE( e ), *potentialFes->GetFE( e ), transformation, flux, potential, absolute );
+			} );
+			double total = 0.0;
+			for ( double const part : partial )
+				total += part;
+			return total;
+		}
+
 		NormalisedSource const *const plasma = plasmaSource();
 
 		// The element loop below indexes `state` raw, and it runs inside an
@@ -16842,6 +17177,7 @@ namespace
 		if ( !normalisedSource )
 			throw std::logic_error( "meq::GradShafranovSolver::plasmaCurrentLinearisation: the "
 			                        "delivered current is a normalised source's" );
+		refusePressureSource( "plasmaCurrentLinearisation", "whose current moves with q as well as psi" );
 		/*
 		 * ON THE DEVICE UNDER ONE. The two assemblers take their device routes
 		 * for a RESIDENT iterate -- device-valid, host-invalid -- and a solved
@@ -16920,7 +17256,7 @@ namespace
 						psi += shape( j )*solved( dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
 					sum += ip.weight*transformation.Weight()
-					       *std::abs( normalisedSource->scaledF( point( 0 ), point( 1 ), psi ) )
+					       *std::abs( plasmaSourceAt( e, ip, point( 0 ), point( 1 ), psi ) )
 					       /point( 0 );
 				}
 				perElement[ static_cast<std::size_t>( e ) ] = sum;
@@ -16949,14 +17285,14 @@ namespace
 		std::vector<double> const &coefficients = exteriorCoefficientValues;
 		ExteriorCoilSet const *outer = exteriorConductorSet;
 		NormalisedSource const &plasma = *normalisedSource;
-		ExteriorSupportIntegral const exterior = exteriorSupportIntegral( dtn,
-			[ & ]( double radius, double z )
-			{
-				double value = dtn.exterior( radius, z, coefficients );
-				if ( outer )
-					value += outer->psi( radius, z );
-				return value;
-			},
+		auto const outside = [ & ]( double radius, double z )
+		{
+			double value = dtn.exterior( radius, z, coefficients );
+			if ( outer )
+				value += outer->psi( radius, z );
+			return value;
+		};
+		ExteriorSupportIntegral const exterior = exteriorSupportIntegral( dtn, outside,
 			[ & ]( double radius, double z, double psi )
 			{
 				// Beyond Gamma there are no elements to bound a box whose ends
@@ -16966,6 +17302,15 @@ namespace
 					return 0.0;
 				try
 				{
+					// A pressure's F at the vacuum's |grad psi|/R there, by
+					// difference: a report, on the few cells the support fills.
+					if ( pressureSourceValue != nullptr )
+					{
+						double const step = 1.0e-5*radius;
+						return pressureSourceValue->evaluate( radius, z, psi,
+							std::hypot( outside( radius + step, z ) - outside( radius - step, z ),
+							            outside( radius, z + step ) - outside( radius, z - step ) )/( 2.0*step*radius ) ).source;
+					}
 					return plasma.scaledF( radius, z, psi );
 				}
 				catch ( std::exception const & )
@@ -19174,6 +19519,19 @@ namespace
 		int const elements = mesh.GetNE();
 		int const potentialStart = blockOffsets[ 1 ];
 		Source const &f = *nonlinearSource;
+		if ( pressureSourceValue != nullptr )
+		{
+			std::vector<double> peak( static_cast<std::size_t>( elements ), 0.0 );
+			visitPressure( state, [ &peak ]( int e, std::vector<PressureReading> const &readings )
+			{
+				for ( PressureReading const &reading : readings )
+					peak[ static_cast<std::size_t>( e ) ] = std::max( peak[ static_cast<std::size_t>( e ) ],
+					                                                  std::abs( reading.law.sourceByPsi ) );
+			} );
+			for ( int e = 0; e < elements; ++e )
+				reaction = std::max( reaction, peak[ static_cast<std::size_t>( e ) ]*mesh.GetElementSize( e )*mesh.GetElementSize( e ) );
+			return;
+		}
 
 		if ( pointRouteOpen() )
 		{
@@ -19557,6 +19915,7 @@ namespace
 			throw std::logic_error( name + ": there is no solve to differentiate at yet" );
 		if ( !nonlinearSource )
 			throw std::logic_error( name + ": the source is a coefficient, which reads no table" );
+		refusePressureSource( caller, "which reads no table of the solver's" );
 		if ( anisotropyValue != nullptr )
 			throw std::logic_error( name + ": beside an anisotropy, a law held apart from the "
 			                        "source that may read the same species, whose dependence on "
@@ -20083,6 +20442,7 @@ namespace
 		if ( anisotropyValue != nullptr )
 			throw std::logic_error( "meq::GradShafranovSolver::assembleSourceDerivative: refused "
 			                        "beside an anisotropy, a law held apart from the source" );
+		refusePressureSource( "assembleSourceDerivative", "whose perturbation moves the flux row as well as F" );
 		bool const faceCut = sourceIntegrator != nullptr && sourceIntegrator->cutRuleApplies();
 		if ( reactionStabilization && !( faceCut ? insideSlope : slope ) )
 			throw std::logic_error( std::string( "meq::GradShafranovSolver::assembleSourceDerivative: beside a "
@@ -20159,6 +20519,8 @@ namespace
 	{
 		if ( !postProcessed )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: postProcess() has not run" );
+		refusePressureSource( "reconstructFields", "a flux law, whose derivative MFEM's reconstruction tangent does not "
+		                                           "take (MEASUREMENTS.md M-575)" );
 		if ( anisotropyIsAFluxLaw() )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructFields: refused beside an "
 			                        "anisotropy that is a flux law: the reconstruction freezes it at a "
@@ -20315,6 +20677,9 @@ namespace
 		if ( state.Size() != size || ( frozenAt && frozenAt->Size() != size ) )
 			throw std::invalid_argument( "meq::GradShafranovSolver::reconstructState: a state is not "
 			                             "state-sized" );
+		if ( frozenAt )
+			refusePressureSource( "reconstructState", "with a frozen state: MFEM freezes the law at the reconstructed "
+			                                          "state's own psi whatever this reads" );
 		if ( frozenAt && anisotropyIsAFluxLaw() )
 			throw std::logic_error( "meq::GradShafranovSolver::reconstructState: a frozen state beside "
 			                        "an anisotropy that is a flux law, which MFEM freezes at the "
@@ -20340,6 +20705,8 @@ namespace
 				: solver( solverIn )
 			{
 				solver.freezeReactionStabilisation( &psiIn );
+				if ( solver.pressureLaw )
+					solver.pressureLaw->freezeAt( solver.fluxFes.get(), flux );
 				if ( solver.fieldAnisotropyValue != nullptr )
 				{
 					solver.solvedFluxHost = flux;
@@ -20351,6 +20718,8 @@ namespace
 				solver.freezeReactionStabilisation( nullptr );
 				solver.fluxLawReadsTheSolvedFlux = false;
 				solver.solvedFluxHost = nullptr;
+				if ( solver.pressureLaw )
+					solver.pressureLaw->freezeAt( nullptr, nullptr );
 			}
 			Frozen( Frozen const & ) = delete;
 			Frozen &operator=( Frozen const & ) = delete;
@@ -20538,6 +20907,7 @@ namespace
 		if ( !prepared || !darcy || !nonlinearSource )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: there is no solve to "
 			                        "linearise at yet" );
+		refusePressureSource( "linearise", "whose response is ANISOTROPY-PLAN.md AN-7's to build" );
 		if ( inverseIsPosed() || anisotropyValue != nullptr
 		     || currentIsUnknown || !freeCircuitList.empty() )
 			throw std::logic_error( "meq::GradShafranovSolver::linearise: the retained linearisation "
@@ -21457,6 +21827,30 @@ namespace
 		return estimate;
 	}
 
+	void GradShafranovSolver::assemblePressureLabelColumn( mfem::Vector const &state, bool axis, mfem::Vector &out ) const
+	{
+		out.SetSize( state.Size() );
+		zeroOnHost( out );
+		mfem::real_t *const column = out.HostReadWrite();
+		// Both volume spaces are L2, so no two elements write one entry.
+		onPressureElements( state, [ & ]( int e, mfem::ElementTransformation &transformation, mfem::Vector const &flux,
+		                                  mfem::Vector const &potential )
+		{
+			if ( !elementInPlasma( e ) )
+				return;
+			mfem::Vector fluxRow, potentialRow;
+			pressureIntegrator->assembleLabel( *fluxFes->GetFE( e ), *potentialFes->GetFE( e ), transformation, flux, potential,
+			                                   axis, fluxRow, potentialRow );
+			mfem::Array<int> dofs;
+			fluxFes->GetElementVDofs( e, dofs );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				column[ dofs[ i ] ] += fluxRow( i );
+			potentialFes->GetElementDofs( e, dofs );
+			for ( int i = 0; i < dofs.Size(); ++i )
+				column[ blockOffsets[ 1 ] + dofs[ i ] ] += potentialRow( i );
+		} );
+	}
+
 	bool GradShafranovSolver::assembleNormalisationColumn( mfem::Vector const &state,
 	                                                       bool axis,
 	                                                       mfem::Vector &out ) const
@@ -21467,6 +21861,13 @@ namespace
 		// what makes the column assemblable at all.
 		if ( !normalisedSource )
 			return false;
+
+		// A pressure's labels move both rows, each read at |q|.
+		if ( pressureSourceValue != nullptr )
+		{
+			assemblePressureLabelColumn( state, axis, out );
+			return true;
+		}
 
 		// Ask the source once whether it can answer at all. A source that has
 		// not implemented the derivatives is differenced as before.
@@ -21738,6 +22139,96 @@ namespace
 					return true;
 				}, { &out } );
 		return true;
+	}
+
+	namespace
+	{
+		/**
+		 * mfem::MixedSystemNPCSolver WITH EACH COLUMN ELIMINATED BY ITSELF
+		 * where the Jacobian's potential row has a flux block of its own.
+		 *
+		 * MixedSystemHybridization::MultInvBlocked(), the element solve of the
+		 * blocked reduction and recovery, takes the linear divergence for the
+		 * ( potential, flux ) block, where MultInv(), one column's, takes the
+		 * Jacobian's. So beside a meq::PressureSource, whose F reads q, a
+		 * blocked border is solved against another matrix and the bordered
+		 * Newton is linear: r_1/r_0 = 0.08 at |Delta| = 0.2. Reported upstream
+		 * ( HDG-BLOCKED-LOCAL-SOLVE-FROM-MEQ.md ); until it is fixed the two
+		 * traversals go one column at a time and the trace solve stays one
+		 * blocked call, which is where a border's time goes.
+		 */
+		class BorderNPCSolver : public mfem::MixedSystemNPCSolver
+		{
+			public:
+				BorderNPCSolver( mfem::Solver &traceIn, bool apartIn )
+					: mfem::MixedSystemNPCSolver( traceIn ), trace( traceIn ), apart( apartIn )
+				{
+				}
+
+				/// MFEM's spellings, from mfem::Solver and mfem::Operator.
+				void SetOperator( mfem::Operator const &op ) override // NOLINT(readability-identifier-naming)
+				{
+					mfem::MixedSystemNPCSolver::SetOperator( op );
+					jacobian = dynamic_cast<mfem::MixedSystemNPCOperator::Jacobian const *>( &op );
+				}
+
+				void ArrayMult( // NOLINT(readability-identifier-naming)
+					mfem::Array<mfem::Vector const *> const &b, mfem::Array<mfem::Vector *> &x ) const override
+				{
+					int const columns = b.Size();
+					if ( !apart || columns < 2 )
+					{
+						mfem::MixedSystemNPCSolver::ArrayMult( b, x );
+						return;
+					}
+					// Views of the caller's columns and not copies, as MFEM's own.
+					mfem::Array<int> const &offsets = jacobian->offsets;
+					int const traceSize = offsets[ 3 ] - offsets[ 2 ];
+					std::vector<mfem::Vector> reduced( static_cast<std::size_t>( columns ) ), increment( static_cast<std::size_t>( columns ) );
+					mfem::Array<mfem::Vector const *> rhs( columns );
+					mfem::Array<mfem::Vector *> out( columns );
+					mfem::BlockVector local, field;
+					for ( int j = 0; j < columns; ++j )
+					{
+						MFEM_VERIFY( b[ j ]->GetData() != x[ j ]->GetData(), "a border's column is solved into its own right-hand side" );
+						std::size_t const at = static_cast<std::size_t>( j );
+						mfem::Vector &in = const_cast<mfem::Vector &>( *b[ j ] );
+						mfem::Vector traceResidual;
+						local.Update( in, jacobian->loc_offsets );
+						traceResidual.MakeRef( in, offsets[ 2 ], traceSize );
+						jacobian->dh.NPCReduce( local, traceResidual, reduced[ at ] );
+						increment[ at ].MakeRef( *x[ j ], offsets[ 2 ], traceSize );
+						increment[ at ] = 0.0;
+						rhs[ j ] = &reduced[ at ];
+						out[ j ] = &increment[ at ];
+					}
+					trace.ArrayMult( rhs, out );
+					for ( int j = 0; j < columns; ++j )
+					{
+						mfem::Vector &moved = increment[ static_cast<std::size_t>( j ) ];
+						local.Update( const_cast<mfem::Vector &>( *b[ j ] ), jacobian->loc_offsets );
+						field.Update( *x[ j ], jacobian->loc_offsets );
+						jacobian->dh.NPCRecover( local, moved, field );
+						field.SyncFromBlocks();
+						field.SyncAliasMemory( *x[ j ] );
+						moved.SyncAliasMemory( *x[ j ] );
+						// The increment is the one to add and a Newton takes the
+						// one to subtract, as MFEM's own signs it.
+						mfem::real_t *const values = x[ j ]->HostReadWrite();
+						int const size = offsets[ 3 ];
+#ifdef MFEM_USE_OPENMP
+						#pragma omp parallel for schedule( static )
+#endif
+						for ( int i = 0; i < size; ++i )
+							values[ i ] = -values[ i ];
+					}
+				}
+
+			private:
+				mfem::Solver &trace;
+				bool apart;
+				mfem::MixedSystemNPCOperator::Jacobian const *jacobian = nullptr;
+		};
 	}
 
 	void GradShafranovSolver::solveWithNormalisation()
@@ -26137,7 +26628,7 @@ namespace
 		// border's N+2 backsolves against ONE factorisation then fall out of the
 		// call counts rather than having to be argued for.
 		TimedSolver timedLinear( linear, profile );
-		mfem::MixedSystemNPCSolver npcLinear( timedLinear );
+		BorderNPCSolver npcLinear( timedLinear, pressureSourceValue != nullptr );
 
 		/*
 		 * THE PHASE LADDER, AND WHY IT IS ONE LOOP RATHER THAN TWO CALLS.
@@ -29927,19 +30418,40 @@ namespace
 		// last iterate past the limit says so, since past it the operator is
 		// indefinite and that, not the iteration, is the likely cause.
 		bool const readsPsi = anisotropyReadsTheSolution();
+		if ( currentIsUnknown )
+			refusePressureSource( "setPlasmaCurrent", "whose pressure is given outright: no profile scale is left for the "
+			                                          "constraint to find" );
 		if ( anisotropyValue != nullptr && currentIsUnknown )
 			throw std::logic_error( "meq::GradShafranovSolver::solve: a prescribed plasma current (setPlasmaCurrent) beside an anisotropy (setAnisotropy) is not built: the constraint integrates F/R, which is the toroidal current only at Delta = 0" );
 		try
 		{
 			solveBody();
 		}
-		catch ( std::runtime_error const & )
+		// The adaptive loop's to catch by type, and to refine at.
+		catch ( RefusedCutElementsError const & )
 		{
 			if ( readsPsi )
 				checkSolvedAnisotropy( false );
 			throw;
 		}
+		catch ( std::runtime_error const &failure )
+		{
+			if ( readsPsi )
+				checkSolvedAnisotropy( false );
+			// Beside the failure's own words, which the fault may or may not
+			// explain.
+			std::string const fault = built && pressureIntegrator != nullptr ? pressureFault( false ) : "";
+			if ( !fault.empty() )
+				throw std::runtime_error( std::string( failure.what() ) + "; " + fault );
+			throw;
+		}
 
+		if ( pressureIntegrator != nullptr )
+		{
+			std::string const fault = pressureFault( transferPath != nullptr || exteriorCoupling != nullptr );
+			if ( !fault.empty() )
+				throw std::runtime_error( fault );
+		}
 		if ( readsPsi )
 			checkSolvedAnisotropy( transferPath != nullptr || exteriorCoupling != nullptr );
 	}
@@ -30824,6 +31336,8 @@ namespace
 			explicit FrozenField( GradShafranovSolver &solverIn )
 				: solver( solverIn )
 			{
+				if ( solver.pressureLaw )
+					solver.pressureLaw->freezeAt( solver.fluxFes.get(), solver.darcyFlux.HostRead() );
 				if ( solver.fieldAnisotropyValue == nullptr )
 					return;
 				solver.solvedFluxHost = solver.darcyFlux.HostRead();
@@ -30831,6 +31345,8 @@ namespace
 			}
 			~FrozenField()
 			{
+				if ( solver.pressureLaw )
+					solver.pressureLaw->freezeAt( nullptr, nullptr );
 				solver.fluxLawReadsTheSolvedFlux = false;
 				solver.solvedFluxHost = nullptr;
 			}
@@ -31118,6 +31634,9 @@ namespace
 	{
 		if ( !prepared )
 			throw std::logic_error( "meq::GradShafranovSolver::reducedOperator: prepare() has not been called" );
+		if ( pressureSourceValue != nullptr )
+			refusePressureSource( "reducedOperator", "whose element-local Newton, MFEM's own, leaves out dF/dq and stalls; "
+			                      "solve() runs none" );
 		return *reduced.Ptr();
 	}
 

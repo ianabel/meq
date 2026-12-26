@@ -2109,6 +2109,11 @@ namespace meq
 		return plasmaSource->normalisation();
 	}
 
+	PressureSource const *CoilAugmentedNormalisedSource::pressureSource() const
+	{
+		return plasmaSource->pressureSource();
+	}
+
 	double CoilAugmentedNormalisedSource::boundaryNormalisation() const
 	{
 		return plasmaSource->boundaryNormalisation();

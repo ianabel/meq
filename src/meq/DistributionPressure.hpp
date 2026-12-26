@@ -58,6 +58,7 @@
 #include <vector>
 
 #include "DistributionMoments.hpp"
+#include "PressureFunction.hpp"
 #include "Profiles.hpp"
 #include "Source.hpp"
 #include "TransportCells.hpp"
@@ -122,39 +123,6 @@ namespace meq
 		double field = 0.0;
 	};
 
-	/// P at a point and its derivatives: in psi_N at fixed ( R, z, B ), and in
-	/// B at fixed ( psi_N, R, z ).
-	struct PressureValue
-	{
-		double value = 0.0;
-		double byPsi = 0.0;
-		double byField = 0.0;
-		double psiPsi = 0.0;
-		double psiField = 0.0;
-		double fieldField = 0.0;
-		/// Every species was inside its table.
-		bool inside = true;
-	};
-
-	/// B where |q| = B - mu0 dP/dB.
-	struct FieldStrength
-	{
-		double field = 0.0;
-		/// dB/d|q| at fixed ( psi_N, R, z ), and dB/dpsi_N at fixed
-		/// ( |q|, R, z ).
-		double byFlux = 0.0;
-		double byPsi = 0.0;
-		/// d|q|/dB = 1 - mu0 d2P/dB2: one with no anisotropy, zero at the
-		/// mirror limit. |q|/B is the firehose limit's.
-		double stiffness = 0.0;
-		/// False past the mirror limit, where no field carries this |q| on the
-		/// branch from Delta = 0; the rest is then zero.
-		bool found = false;
-		bool inside = true;
-		/// P at that field.
-		PressureValue pressure;
-	};
-
 	/// One species' density and pressures at a point.
 	struct SpeciesPressure
 	{
@@ -163,7 +131,7 @@ namespace meq
 		double perpendicular = 0.0;
 	};
 
-	class DistributionPressure
+	class DistributionPressure : public PressureFunction
 	{
 		public:
 			/**
@@ -205,13 +173,13 @@ namespace meq
 
 			/// @throws std::logic_error, as every read of the table does, before
 			///         tabulate() where a species has surfaces.
-			PressureValue at( double psiN, double radius, double z, double field ) const;
+			PressureValue at( double psiN, double radius, double z, double field ) const override;
 
 			/// at(), the moments read off the ( E, mu ) cells and not the table.
 			PressureValue exact( double psiN, double radius, double z, double field ) const;
 
 			FieldStrength fieldStrength( double psiN, double radius, double z, double flux,
-			                             double permeability = vacuumPermeability ) const;
+			                             double permeability = vacuumPermeability ) const override;
 
 			SpeciesPressure species( std::size_t index, double psiN, double radius, double z, double field ) const;
 

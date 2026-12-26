@@ -33598,3 +33598,113 @@ with `B` moved up to 4.75% off the line's, the largest over all of them: of
 * **The ranges** of the 24 transport cells, from 73 872 points, take 0.11 s.
 * The handed values and slopes miss belonging to one function a transport cell
   by 3.8e-3 of its largest `p_∥`.
+
+### M-791
+
+**THE SOLVER ON ONE PRESSURE FUNCTION `P( ψ_N, R, z, B )` CONVERGES AT `k+1`,
+`k+1` AND `k+2`, AND ITS NEWTON IS QUADRATIC.** `meq::PressureSource`
+(`ANISOTROPY-PLAN.md` AN-7c), on a manufactured solution whose `P` reads `B` as
+`−( c/μ₀ ) ln B`, so that `Δ = −c/B²`, `B` about 1.3, on a fitted box
+(`PressureFunctionConvergence`). `L₂` errors at `h = 0.01875` and the last
+rate:
+
+| `c` | `k` | `ψ_h` | rate | `q_h` | rate | `ψ*` | rate | Newton |
+|---|---|---|---|---|---|---|---|---|
+| +0.25 | 1 | 1.32e-5 | 2.00 | 3.23e-5 | 2.00 | 1.01e-7 | 2.99 | 6 |
+| | 2 | 7.69e-8 | 3.00 | 1.30e-7 | 3.00 | 3.09e-10 | 4.00 | 6 |
+| | 3 | 1.84e-10 | 4.00 | 5.32e-10 | 4.00 | 1.04e-12 | 5.00 | 6 |
+| | 4 | 9.51e-13 | 5.00 | 1.99e-12 | 4.96 | 4.4e-15 | round-off | 6 |
+| −0.25 | 1 | 1.54e-5 | 2.00 | 4.12e-5 | 2.00 | 1.41e-7 | 2.98 | 5 |
+| | 2 | 8.84e-8 | 3.00 | 1.46e-7 | 3.00 | 3.98e-10 | 3.98 | 5 |
+| | 3 | 2.31e-10 | 4.00 | 5.42e-10 | 4.00 | 1.16e-12 | 4.99 | 5 |
+| | 4 | 1.75e-12 | 5.00 | 3.47e-12 | 4.97 | 4.9e-15 | round-off | 5 |
+
+* **With a conductor's field subtracted** the rates are the same at
+  `k = 1, 2, 3`: `q_h` 2.00, 3.00 and 3.99, `ψ*` 2.99, 3.99 and 5.00.
+* **Newton**, restarted from the solved state moved by 1e-2, 1e-3 and 1e-4:
+  `r₁/r₀²` is 5.90e-4 at `c = −0.25` and 6.32e-4 at +0.25, the same to four
+  digits at the last two, split or whole. With both labels unknown it is 0.327
+  and 0.321, and 0.233 and 0.228.
+* **The labels as unknowns** leave `ψ_h` and `q_h` at the same rates and are
+  themselves within 6e-10 at `k = 3` on the finest mesh.
+
+### M-792
+
+**WHAT A KINETIC CODE HANDS OVER, SOLVED ON THE ROTATING MIRROR: THE ROTATING
+SOURCE'S EQUILIBRIUM TO 4e-8, A BI-MAXWELLIAN'S CLOSED FORM TO 1e-9.** geq's
+machine and plasma (MR-4), `k = 2`, `f_s( E, μ )`, `φ( ψ_N, z )` and `ω` through
+`meq::DistributionPressure` (`PressureMirror`). The misses are RMS over a cloud
+in the machine region, in Wb/rad. The mesh's own miss between levels 0 and 1 is
+1.2e-4.
+
+Whole Maxwellians against `meq::NormalisedRotatingSource`, `φ` and `R( ψ_N, z )`
+read on the reference's lines, 3 degrees a transport cell:
+
+| packs | level | 4 transport cells | 32 |
+|---|---|---|---|
+| subtracted | 0 | 3.7e-7 | 4.5e-8 |
+| meshed | 0 | 5.8e-7 | 4.6e-7 |
+| meshed | 1 | 2.1e-7 | 1.6e-8 |
+
+`Δ` is zero to the bit there. The same Maxwellians on `( E, μ )` cells, through
+the table, 16 transport cells, against the whole ones:
+
+| table, `B` × `U` | `ψ` | largest `Δ` |
+|---|---|---|
+| 9 × 5 | 3.8e-9 | 3.4e-6 |
+| 17 × 9 | 4.6e-9 | 2.3e-7 |
+| 33 × 17 | 5.0e-9 | 8.9e-9 |
+
+A bi-Maxwellian on cells at four times the density, against its closed form,
+transport cells, cells in `μ` and table refined together:
+
+| `T_⊥/T_∥` | `Δ` | 8 transport cells, 9 × 5 | 16, 17 × 9 | 32, 33 × 17 | leaving `Δ` out |
+|---|---|---|---|---|---|
+| 0.5 | 0 to 0.0536 | 6.5e-6 | 1.9e-7 | 1.0e-9 | 2.0e-4 |
+| 1.3 | −0.0529 to 0 | 5.7e-6 | 5.7e-8 | 1.0e-9 | 1.8e-4 |
+
+* **17 × 9 nodes and 16 transport cells are enough here**: 2e-7 of `ψ`, under
+  the mesh's own miss by three orders.
+* **At `T_⊥/T_∥ = 1.5` the plasma is mirror unstable**, there is no equilibrium,
+  and the solve is refused by name.
+* **The packs subtracted and meshed are one equilibrium**: 1.2e-4, 2.6e-6 and
+  9.5e-7 apart on levels 0, 1 and 2, at each of `T_⊥/T_∥` = 1, 0.5 and 1.3.
+* **On the exact cut rule**, the box's ends meshed: held less rotating 4.5e-8
+  subtracted and 4.4e-7 then 1.3e-8 meshed, as on the fixed rule; at
+  `T_⊥/T_∥ = 0.5` the two rules are 1.2e-7 then 2.2e-9 apart.
+
+### M-793
+
+**A JUMP OF `Δ` AT A LABEL COSTS `q_h` UP TO AN ORDER BESIDE IT AND `ψ_h`
+NOTHING.** `meq::PressureSource` on the exact cut rule, `j = 0`, on a closed
+form between two circular labels on unfitted triangles (`PressureCutRule`):
+`F` jumps at both, and `Δ` by 0.1 at the outer and 0.2 at the inner, or their
+negatives, or not at all. The labels are given. `L₂` errors at `n = 128`, on a
+rule exact for both labels, and the rates of the two refinements from
+`n = 32`; at `k = 3`, `n = 64` and the one:
+
+| `Δ` at the labels | `k` | `ψ_h` | rates | `q_h` | rates | `q_h`, over 0.04 from both |
+|---|---|---|---|---|---|---|
+| none | 1 | 2.5e-5 | 1.80, 1.72 | 5.9e-5 | 1.68, 1.64 | 2.6e-5 |
+| | 2 | 6.9e-6 | 1.44, 1.53 | 2.2e-5 | 1.43, 1.49 | 4.6e-6 |
+| | 3 | 1.1e-5 | 1.50 | 3.8e-5 | 1.47 | 3.7e-6 |
+| 0.1, 0.2 | 1 | 2.6e-5 | 1.80, 1.71 | 2.3e-4 | 0.90, 0.71 | 2.9e-5 |
+| | 2 | 7.3e-6 | 1.43, 1.50 | 9.7e-5 | 0.79, 0.63 | 1.0e-5 |
+| | 3 | 1.1e-5 | 1.45 | 9.0e-5 | 0.80 | 1.8e-5 |
+| −0.1, −0.2 | 1 | 2.6e-5 | 1.79, 1.71 | 2.0e-4 | 1.08, 0.75 | 3.4e-5 |
+| | 2 | 7.8e-6 | 1.41, 1.44 | 8.4e-5 | 0.82, 0.67 | 1.5e-5 |
+| | 3 | 1.2e-5 | 1.47 | 7.9e-5 | 0.95 | 1.9e-5 |
+
+* **Why**: with `F`'s jump alone `q` is continuous with a kink and both fields
+  are at `j + 1.5`. With `Δ`'s, `∇̄ψ` itself jumps at the label, and no
+  polynomial on a cut element follows it: an error of a fixed size over a band
+  one element wide, a half order.
+* **Beyond `k = 1` the degree buys nothing**, as with any unfitted edge at
+  `j = 0`.
+* **The labels as unknowns, read at points on the cut elements**, are within
+  2.8e-4 at `n = 32` and 7.6e-5 at 64, with a jump of `Δ` or without,
+  and `∫F/R` over the cut plasma tends to the closed form's zero, 5e-4 and
+  9e-5 against `∫|F|/R` of 7.9e-2.
+* **Newton with both labels unknown and both edges moving is of order 2.00 to
+  2.02** between restarts at 1e-4 and 1e-5, and of order 1.00 with the edges'
+  terms left out, which leaves 2.2e-2 to 2.6e-2 of `r₀`.

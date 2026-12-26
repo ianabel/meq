@@ -2,7 +2,7 @@
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a and AN-7b are done, AN-7c is next. The rest is second in the
+given; AN-7a to AN-7c are done, AN-7d is next. The rest is second in the
 order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
@@ -897,25 +897,45 @@ Each ends at its own acceptance, and none is started on a red one.
     balances; the root and its derivatives are a closed form's, and none is
     found past the mirror limit; the table is the same to the bit at any
     thread count.
-  * **Open, AN-7c's to settle**: how many nodes the solve needs. 17 × 9 is
-    1e-3 of `∂P/∂B` and of `∂P/∂ψ_N`, and 1.7 s on 10 cores for GF1's 96
-    surfaces.
-* **AN-7c — the solver on `P`.** A source that reads `ψ` and `q`:
-  MEQ's own `mfem::BlockNonlinearFormIntegrator` holding the flux law
-  `( R/(1 − Δ) q, v )` and `( F/R, w )` with all four element blocks,
-  `∂F/∂q` in `( 1, 0 )`, which the library's element gradient takes.
-  * On the meshed coils, on the subtracted ones (`B` reads the total flux),
-    and on the exact cut rule, where the flux law is integrated on each side
-    of a cut element as the source is. **`Δ` need not vanish at the labels**:
-    MaNTA's band has a jump there (`MANTA-COUPLING.md` §3). What that costs in
-    order is measured, on cut elements alone.
-  * **Accepted when**: a Maxwellian `f_s` on cells, with `φ` neutral,
-    reproduces `meq::NormalisedRotatingSource`'s equilibrium to the mesh of
-    `f_s`, with `Δ` at the same floor; a bi-Maxwellian reproduces a closed
-    form `Δ( B )` and `F`; a manufactured solution converges at `k + 1` in `ψ`
-    and `q`; the Jacobian matches a central difference, label columns
-    included, and its two cross blocks are transposes; Newton is quadratic;
-    threaded is serial to the bit.
+  * **How many nodes**: 17 × 9 is 1e-3 of `∂P/∂B` and of `∂P/∂ψ_N`, and 1.7 s
+    on 10 cores for GF1's 96 surfaces. On geq's mirror it leaves 2e-7 in `Δ`
+    and in `ψ`, three orders under the mesh's own miss (M-792).
+* **AN-7c — the solver on `P` — DONE** → **[M-791](MEASUREMENTS.md#m-791)**,
+  **[M-792](MEASUREMENTS.md#m-792)**, **[M-793](MEASUREMENTS.md#m-793)**.
+  `meq::PressureFunction` is the function, `src/meq/PressureSource.{hpp,cpp}`
+  the source and the law at a point, `src/meq/PressureIntegrator.{hpp,cpp}`
+  MEQ's own `mfem::BlockNonlinearFormIntegrator`: `( R/(1 − Δ) q, v )` and
+  `( F/R, w )` with all four element blocks, `∂F/∂q` in `( 1, 0 )`, and the
+  labels' columns. `setSource()` takes it as any other source.
+  * **It runs** on the meshed coils and on the subtracted ones, where `B` reads
+    the total flux; with both labels unknown; and on the exact cut rule, where
+    the law is integrated on each side of a cut element as the source is, and
+    each label's motion moves both rows.
+  * **`Δ` need not vanish at the labels**: MaNTA's band has a jump there
+    (`MANTA-COUPLING.md` §3). It costs `q_h` up to an order beside the label,
+    where `∇̄ψ` jumps, and `ψ_h` and the labels nothing (M-793).
+  * **An iterate past the mirror limit holds the limit's own law, and an ANSWER
+    past it is refused**, naming the point; so is one that reads the table
+    past its ends.
+  * **On `Γ_h` `Δ` must vanish** beside an exterior or an extended boundary,
+    which read `q` there as `∇̄ψ/R`; an answer that breaks it is refused.
+  * **Two MFEM defects are stepped round, both reported**
+    (`CLAUDE_MFEM.md`, *Traps in MFEM's API*): the blocked element solve
+    leaves out the `( 1, 0 )` block, so a border's columns go one at a time
+    through the elements; the condensed operator leaves it out of its local
+    Newton, so `reducedOperator()` is refused.
+  * **Refused by name**: a Device, a prescribed plasma current, a `τ` following
+    the reaction, a second anisotropy, a source that reads the midplane, the
+    cut rule beside an X-point unknown, `linearise()` and every tangent, and
+    `meq::ResidualEstimator`.
+  * **Accepted** (`PressureSourceTests`, `PressureIntegratorTests`,
+    `PressureFunctionConvergence`, `PressureMirror`, `PressureCutRule`): a
+    Maxwellian `f_s` on cells, with `φ` neutral, is
+    `meq::NormalisedRotatingSource`'s equilibrium; a bi-Maxwellian is its closed
+    form in `Δ` and `ψ` at both signs; a manufactured solution converges at
+    `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`; the Jacobian is a central
+    difference, label columns and the edges' parts included, and its cross
+    blocks are transposes; Newton is quadratic; threaded is serial to the bit.
 * **AN-7d — the inputs, and what the answer says of them.** `f_s`, `φ`, `ω`
   and `R_0` through `meq::SessionInput` and the Python module, the refusals
   lifted for exactly this mode. The `.nc` and the snapshot carry `n_s`,

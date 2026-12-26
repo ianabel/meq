@@ -62,6 +62,7 @@ namespace meq
 	 * it.
 	 */
 	class CoilSet;
+	class PressureSource;
 
 	/**
 	 * ONE TABLE ENTRY'S dF/d( entry ) AT A POINT: @a table indexes the list a
@@ -1169,6 +1170,17 @@ namespace meq
 
 			/// And the boundary value; zero unless it has been set.
 			virtual double boundaryNormalisation() const = 0;
+
+			/**
+			 * THE meq::PressureSource THIS SOURCE IS, where F reads B and the
+			 * flux law carries its Delta, or null: what the solver asks to know
+			 * that f() has no answer. A wrapper forwards, for the reason
+			 * setPlasmaSupport() is virtual.
+			 */
+			virtual PressureSource const *pressureSource() const
+			{
+				return nullptr;
+			}
 
 			/**
 			 * WHETHER THIS SOURCE READS THE MIDPLANE, so that the solver makes

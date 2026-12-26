@@ -63,6 +63,8 @@ set(MEQ_UNIT_TESTS
 	DualTests
 	PlasmaComponentTests
 	PointLocatorTests
+	PressureIntegratorTests
+	PressureSourceTests
 	ProfilesTests
 	RegularisedLeastSquaresTests
 	ResidentIterateTests
@@ -423,7 +425,11 @@ set(MEQ_CONVERGENCE_TESTS
 	# tests/analytic/ManufacturedAnisotropic.hpp, against its own operator and
 	# against tools/anisotropic_equation.py's symbolic closed form; the solves
 	# arrive with AN-1 and AN-2.
-	AnisotropicConvergence)
+	AnisotropicConvergence
+	# ANISOTROPY-PLAN.md's AN-7c: an equilibrium posed by one pressure function
+	# P( psi_N, R, z, B ), against tests/analytic/ManufacturedPressure.hpp.
+	PressureFunctionConvergence
+	PressureCutRule)
 
 # DriverAcceptance is registered separately below: it runs the meq BINARY rather
 # than linking the library, so it needs the app to have been built and needs the
@@ -485,7 +491,8 @@ endfunction()
 
 # The convergence tests split below; the loop builds them and registers none.
 set(MEQ_SPLIT_CONVERGENCE_TESTS
-	ContentResponse FreeBoundaryCoupling MirrorBoxCutRule MirrorTableResponse PlasmaConnectivity)
+	ContentResponse FreeBoundaryCoupling MirrorBoxCutRule MirrorTableResponse PlasmaConnectivity
+	PressureCutRule)
 
 foreach(_test IN LISTS MEQ_CONVERGENCE_TESTS)
 	set(_test_source "${CMAKE_CURRENT_SOURCE_DIR}/convergence/${_test}.cpp")
@@ -539,6 +546,9 @@ set(MEQ_SPLIT_MirrorBoxCutRuleSolves
 	aTransientDoublyCutElementIsMeasured
 	theThroatsSourceRatioIsTheClosedFormAndItsWarningAParameter
 	theLabelJumpIndicatorReadsAClosedForm)
+# PressureCutRule: the rates at each sign of Delta, a part each, and the rest.
+set(MEQ_SPLIT_PressureCutRuleRaised aRaisedTensionCostsTheFluxAnOrderAndThePotentialNothing)
+set(MEQ_SPLIT_PressureCutRuleLowered aLoweredTensionCostsTheFluxAnOrderAndThePotentialNothing)
 # MirrorTableResponse and ContentResponse: one enabled case a part; the
 # disabled studies and probes (ContentResponse's theProbeForPython, run by
 # PythonResponse) are named by none.
@@ -571,6 +581,9 @@ set(MEQ_SPLIT_PlasmaConnectivityFill
 	theLimiterCaseAlreadyHasMoreThanOneLobe
 	theConnectivityChangeIsNotAJumpAtTheSizeThatMatters
 	theFirstFillSeedsAtTheNormalisationsExtremumNotATallerOne)
+if(TARGET PressureCutRule)
+	meq_add_split_test(PressureCutRule GROUPS PressureCutRuleRaised PressureCutRuleLowered)
+endif()
 if(TARGET MirrorBoxCutRule)
 	meq_add_split_test(MirrorBoxCutRule GROUPS MirrorBoxCutRuleLadder MirrorBoxCutRuleSolves)
 endif()
@@ -1441,6 +1454,30 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	set_tests_properties(AnisotropicMirror PROPERTIES ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# PressureMirror is ANISOTROPY-PLAN.md AN-7c on the free-boundary rotating
+# mirror: what a kinetic code hands over, against the rotating source and against
+# a bi-Maxwellian's closed form. RotatingMirror's machine, its own mesh stem.
+if(TARGET meq_core AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/PressureMirror.cpp")
+	add_executable(PressureMirror "convergence/PressureMirror.cpp")
+	target_include_directories(PressureMirror PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(PressureMirror PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	# Its meshes go into the working directory, one per ctest.
+	target_compile_definitions(PressureMirror PRIVATE
+		MEQ_HALFDISC_PATH="${CMAKE_SOURCE_DIR}/tools/mesh/halfdisc.py"
+		MEQ_TEST_OUTPUT_DIR=".")
+	# Each part's solves share nothing; the packs meshed and subtracted, to
+	# level 2, are the longest.
+	set(MEQ_SPLIT_PressureMirrorSubtracted theSubtractedMirrorIsTheMeshedOne)
+	set(MEQ_SPLIT_PressureMirrorCells
+		theMaxwelliansOnCellsAreTheWholeOnes
+		aBiMaxwellianOnCellsIsItsClosedForm)
+	meq_add_split_test(PressureMirror GROUPS PressureMirrorSubtracted PressureMirrorCells)
+endif()
+
 # ContentDrivenMirror is MC-7 (MANTA-EQUILIBRIUM-PLAN.md section 8.5): the
 # content-driven solve on RotatingMirror's machine, its own mesh stem.
 if(TARGET meq_core AND NOT _solver_index EQUAL -1
@@ -1862,6 +1899,8 @@ set(MEQ_LONG_TESTS
 	MirrorLabelExtension MirrorLabelExtensionTable
 	MirrorTableResponse PedestalConvergence
 	PlasmaConnectivity PlasmaConnectivityFill PlasmaConnectivityFoldOn_debug PlasmaEdgeConvergence
+	PressureCutRule PressureCutRuleLowered PressureCutRuleRaised
+	PressureMirror PressureMirrorCells PressureMirrorSubtracted
 	PythonMantaAdapterAdaptive PythonMantaAdapterCoupled PythonMantaAdapterGF1 PythonMantaAdapterOutputTime
 	PythonResponse PythonSession
 	QDrivenConsistency

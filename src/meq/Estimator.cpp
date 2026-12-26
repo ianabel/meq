@@ -270,6 +270,8 @@ namespace meq
 		// ANISOTROPY-PLAN.md leaves the estimator unbuilt, so it refuses.
 		if ( solver->anisotropy() != nullptr )
 			throw std::logic_error( "meq::ResidualEstimator: the solver carries an anisotropy (setAnisotropy), and the estimator is the isotropic operator's; it is not built for ANISOTROPY-PLAN.md's operator" );
+		if ( solver->pressureSource() != nullptr )
+			throw std::logic_error( "meq::ResidualEstimator: the solver's source is a meq::PressureSource, whose q is ( 1 - Delta )/R grad psi, and the estimator is the isotropic operator's" );
 
 		mfem::GridFunction const &fluxGf = solver->flux();
 		mfem::GridFunction const &traceGf = solver->trace();

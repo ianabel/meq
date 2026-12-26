@@ -658,9 +658,12 @@ src/meq/     the library: Run (one run of meq, which every front end
              fit: a derivative is one Newton step in the dual type from
              the converged answer, never the iterations differentiated).
              DistributionMoments, TransportCells, DistributionPressure
-             (MFEM-free, and read by no solver yet: the pressure of a
-             distribution function handed over at MaNTA's nodes,
-             ANISOTROPY-PLAN.md AN-7).
+             (MFEM-free: the pressure of a distribution function handed
+             over at MaNTA's nodes, a PressureFunction), and
+             PressureSource, PressureIntegrator (the equation on one
+             pressure function P( psi_N, R, z, B ), its flux law and
+             source in one block integrator; reached by the library
+             alone, ANISOTROPY-PLAN.md AN-7).
 apps/        meq.cpp (the command line: argv, --help, --version,
              --mesh-command and the exit code, over meq::Run),
              meq-convert.cpp (the GLVis and ParaView files from a

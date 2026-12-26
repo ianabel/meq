@@ -2532,11 +2532,22 @@ Raised 2026-08-25.
   AN-6c to AN-6g, is posed on GF1 (M-341, M-342), and AN-6f's keys for a
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
-  a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a and
-  AN-7b are done, the moments and the pressure with its table (M-789,
-  M-790), and nothing in the solver reads them: AN-7c is next. df/dpsi_N at
+  a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to
+  AN-7c are done: the moments, the pressure with its table, and the solver
+  on it (M-789 to M-793), which no front end reaches yet: AN-7d, the inputs
+  and what the answer reports, is next. df/dpsi_N at
   fixed ( E, mu ) is handed over with f, at MaNTA's nodes, and GFFP has none
   yet.
+
+  A SUPPORT SET BEFORE THE COILS ARE WRAPPED ROUND A SOURCE IS HALF THERE.
+  meq::CoilAugmentedNormalisedSource forwards setPlasmaSupport*() and does
+  not take over what its plasma already has, so F is confined and the
+  wrapper, which the solver asks, says it is not: the exact cut rule is
+  then silently the fixed one, and the plasma's connected component is not
+  looked for. The driver sets it on the wrapper and is right.
+  AnisotropicMirror's meshed route sets it on the plasma first. The fix is
+  the constructor's: take the plasma's support over, with a CoilsTests case,
+  and read AnisotropicMirror again.
 
   DELTA( Psi ) CRAWLS TOWARDS THE FIREHOSE LIMIT (M-339). On the meshed
   mirror, level 0, k = 2, from the vacuum: 3 or 4 Newton steps to

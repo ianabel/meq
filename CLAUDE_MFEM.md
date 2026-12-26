@@ -797,6 +797,17 @@ with a linear constraint". With *domain* integrators it is silent —
 HDG stabilisation on `M_p` beside a nonlinear source aborts, which is the good
 case; the silent one is the reason `buildForms()` documents both.
 
+**A block integrator's `( potential, flux )` block is left out of two of its
+readers** (`HDG-BLOCKED-LOCAL-SOLVE-FROM-MEQ.md`, open upstream).
+`MixedSystemHybridization::MultInvBlocked()`, the element solve under
+`MixedSystemNPCSolver::ArrayMult()`, takes the linear divergence where
+`MultInv()` takes the Jacobian's, so a border solved through it makes the
+bordered Newton linear; and `LocalNLOperator::AddGradBlock()` never asks for the
+block, so the condensed operator's local Newton stalls. Both are silent. MEQ's
+one such integrator is `meq::PressureIntegrator`: its borders go through
+`BorderNPCSolver`, a column at a time, and `reducedOperator()` is refused
+beside it.
+
 **`MixedSystemHybridization` freezes the element-local Newton's initial guess at
 `FormLinearSystem()` time, and `ComputeSolution()` will not take another**, so
 seeding the vector you hand `RecoverFEMSolution()` is inert. On an ordinary

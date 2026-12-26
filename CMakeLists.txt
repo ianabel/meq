@@ -360,6 +360,8 @@ set(MEQ_CORE_SOURCES
 	src/meq/Digest.cpp
 	src/meq/DistributionMoments.cpp
 	src/meq/DistributionPressure.cpp
+	src/meq/PressureIntegrator.cpp
+	src/meq/PressureSource.cpp
 	src/meq/ExteriorDtN.cpp
 	src/meq/FaceQuadratureTable.cpp
 	src/meq/Field.cpp
@@ -440,6 +442,7 @@ set(MEQ_CORE_SOURCES_NEEDING_MFEM
 	src/meq/Output.cpp
 	src/meq/PointLocator.cpp
 	src/meq/PointLocatorDevice.cpp
+	src/meq/PressureIntegrator.cpp
 	src/meq/QuadratureTable.cpp
 	src/meq/ResidentIterate.cpp
 	src/meq/ResidentIterateDevice.cpp

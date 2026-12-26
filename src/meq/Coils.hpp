@@ -1385,6 +1385,9 @@ namespace meq
 			double normalisation() const override;
 			double boundaryNormalisation() const override;
 
+			/// The plasma's own.
+			PressureSource const *pressureSource() const override;
+
 			void setPlasmaSupport( bool confined ) override;
 
 			/// FORWARDED, AND FOR THE REASON setPlasmaSupport() IS: the plasma
