@@ -365,10 +365,6 @@ section, non-blocking in CI.
       5e-7 of its scale.
     * ContentDrivenMirror, theStepsPiecesMeetTheirLaddersUnderAFollowingTau:
       the held solve does not converge.
-    * RotatingMirrorVacuumGauge,
-      theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots
-      leave the plasma 7.5e-08 from the one read off, against 32 knots'
-      9.1e-08, where the case asserts a fall with the knots.
     * RotatingMirrorMidplane, theGaugeKnotsAreInTheBorderedTangentUnderAFollowingTau
       (the difference ladder resolves 34 of 35 quantities), and
       RotatingMirrorBorder, theReconstructionsTangentCarriesTheFollowingTauOnTheCutRule
@@ -376,7 +372,7 @@ section, non-blocking in CI.
       ci-excluded.txt, since other cases of theirs read geq's answers, so a
       fix for these two cases is checked locally.
 
-  Each of these six is green here on baseline gmsh's meshes and red, with
+  Each of these is green here on baseline gmsh's meshes and red, with
   CI's digits, on v3's; why each answer moves is not measured.
 
   WHAT IS ESTABLISHED. Each of the first four goes green when gmsh alone (libgmsh4.14,
@@ -438,7 +434,12 @@ section, non-blocking in CI.
   interpolation, which in psi* grows tenfold where the midplane runs through
   a vertex, and is now asserted in crossing space against that
   interpolation as measured on the case's own mesh (M-779). The same kink
-  is the first suspect for RotatingMirrorVacuumGauge's 128 knots against 32.
+  set RotatingMirrorVacuumGauge's red: it asserted that 128 knots take the
+  relabelled plasma's distance under half of 32 knots', where on the
+  image's mesh 128 knots interpolate the kinked crossing only 0.65 as far.
+  Its finer arm is now the least knot count, to 1024, whose interpolant of
+  the answer's own crossing is a quarter of 32 knots' or less, measured on
+  the case's mesh (M-784).
   RotatingMirrorAnisotropicMidplane was one of each: the midplane flux
   under Delta was one Gauss rule per panel, short of round-off on a long
   panel (MEQ's, fixed), and the label columns were compared through geq's

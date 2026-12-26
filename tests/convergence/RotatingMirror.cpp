@@ -5310,9 +5310,16 @@ BOOST_AUTO_TEST_CASE( threeSpeciesAtMachSixOnTheVacuumCurve )
  * level, k = 3, under Gauge::Midplane. geq's two species and the three at
  * 5e18. The difference is the midplane gauge's knots': it pins the potential
  * on their interpolant, within a micron of the crossing the tables were read
- * at, and four times the knots takes it down by more than half; the control is
- * the SAME tables read as midplane densities, which is another plasma.
- * [M-282](MEASUREMENTS.md#m-282), [M-284](MEASUREMENTS.md#m-284).
+ * at, and knots that interpolate that crossing four times better take it
+ * down by more than half; the control is the SAME tables read as midplane
+ * densities, which is another plasma. HOW MANY KNOTS THAT IS is the mesh's:
+ * the crossing kinks wherever the midplane leaves an element, and tenfold
+ * where it runs through a vertex (M-779), and an interpolant through
+ * uniform knots converges at O( h ) beside a kink. So the finer knot count
+ * is the least of 128 to 1024 whose interpolant of the answer's own
+ * crossing is a quarter of 32 knots' or less, measured on the case's mesh:
+ * 128 or 256 on one half-disc, 256 or 512 on one with a vertex on z = 0
+ * (M-784). [M-282](MEASUREMENTS.md#m-282), [M-284](MEASUREMENTS.md#m-284).
  */
 BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge )
 {
@@ -5355,11 +5362,42 @@ BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge 
 		MirrorProfiles asGiven = *p;
 		asGiven.gauge = meq::RotatingSource::Gauge::Midplane;
 
+		// The interpolant through n uniform knots of the answer's own
+		// crossing against that crossing, over 16384 points; the finer arm's
+		// knots the least count that is four times better than 32 (above).
+		auto knotGap = [ & ]( int n )
+		{
+			auto const basis = std::make_shared<meq::CardinalSpline const>( 0.0, 1.0, static_cast<std::size_t>( n ) );
+			std::vector<double> atKnots;
+			for ( std::size_t k = 0; k < basis->size(); ++k )
+				atKnots.push_back( ( *finer )( basis->knot( k ) ) );
+			std::shared_ptr<meq::Profile const> const interpolant = meq::crossingThroughKnots( basis, atKnots );
+			double gap = 0.0;
+			for ( int k = 0; k <= 16384; ++k )
+				gap = std::max( gap, std::abs( ( *interpolant )( k/16384.0 ) - ( *finer )( k/16384.0 ) ) );
+			return gap;
+		};
+		int const shippedKnots = meq::GradShafranovSolver::defaultMidplaneGaugeKnots;
+		double const shippedGap = knotGap( shippedKnots );
+		int finerKnots = 0;
+		double finerGap = 0.0;
+		for ( int n : { 128, 256, 512, 1024 } )
+		{
+			finerGap = knotGap( n );
+			if ( finerGap <= 0.25*shippedGap )
+			{
+				finerKnots = n;
+				break;
+			}
+		}
+		BOOST_TEST_REQUIRE( finerKnots > 0, "no knot count to 1024 interpolates the answer's crossing a quarter as "
+		                                    "far as " << shippedKnots << " knots' " << shippedGap << " m" );
+
 		Options m = o;
 		m.profiles = &atShipped;
 		Sampled const a = sample( m );
 		m.profiles = &atFiner;
-		m.gaugeKnots = 128;
+		m.gaugeKnots = finerKnots;
 		Sampled const b = sample( m );
 		m.profiles = &asGiven;
 		m.gaugeKnots = 0;
@@ -5372,22 +5410,26 @@ BOOST_AUTO_TEST_CASE( theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge 
 		             "reaches %.3e\n", p->species.size(), order, scale );
 		printHistoryLine( "vacuum curve", v );
 		printHistoryLine( "midplane, relabelled", a );
+		std::printf( "    the answer's crossing against its knots' interpolant: %d knots %.3e m, %d knots %.3e m\n",
+		             shippedKnots, shippedGap, finerKnots, finerGap );
 		printDifference( "relabelled, 32 knots - vacuum curve, psi*", dShipped );
-		printDifference( "relabelled, 128 knots - vacuum curve, psi*", dFiner );
+		printDifference( "relabelled, finer knots - vacuum curve, psi*", dFiner );
 		printDifference( "the tables as given - vacuum curve", dOther );
 		// In single both knot counts leave the relabelled plasma under the
-		// format's floor on psi* -- 2.7e-08 and 2.0e-08 for two species, where
-		// 16 eps x | psi_bnd | is 1.3e-07 -- so whether more knots take it down
-		// is round-off. Skipped loudly there; the control below still runs.
-		// M-272.
+		// format's floor on psi* -- 2.7e-08 and 2.0e-08 for two species at 32
+		// and 128 knots, where 16 eps x | psi_bnd | is 1.3e-07 -- so whether
+		// more knots take it down is round-off. Skipped loudly there; the
+		// control below still runs. M-272.
 		if ( meq::tests::aboveTheFormatsFloor( dFiner.max, v.psiBoundary ) )
 			BOOST_TEST( dFiner.max < 0.5*dShipped.max,
-				"128 knots leave the relabelled plasma " << dFiner.max << " from the one it was read off, "
-				"against 32 knots' " << dShipped.max << ", so the difference is not the knots'" );
+				finerKnots << " knots leave the relabelled plasma " << dFiner.max << " from the one it was read "
+				"off, against " << shippedKnots << " knots' " << dShipped.max << ", where their interpolant of "
+				"its crossing is " << finerGap << " m against " << shippedGap << " m, so the difference is not "
+				"the knots'" );
 		else
-			std::printf( "    *** SKIPPED: 128 knots leave the relabelled plasma %.3e from the one it was "
+			std::printf( "    *** SKIPPED: %d knots leave the relabelled plasma %.3e from the one it was "
 			             "read off, under this build's floor on psi*, so whether the knots set it is not "
-			             "measurable. M-272\n", dFiner.max );
+			             "measurable. M-272\n", finerKnots, dFiner.max );
 		BOOST_TEST( dOther.max > 1.0e2*dShipped.max,
 			"the tables as given and the relabelled ones solve within " << dOther.max << " of each other, so "
 			"this case cannot tell one plasma from another" );

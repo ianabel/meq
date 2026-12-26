@@ -39,7 +39,6 @@ DriverAcceptanceFold    # theDriverRefusesAnAnswerPastTheElementFold: GF1 exits 
 MirrorTableResponse     # the table response against its difference on the cut rule: worst 3.9e-04 against 5e-7
 MirrorTableResponseFixedRule  # the table response against its difference on the fixed rule: worst 4.2e-04 against 5e-7
 ContentDrivenMirror     # theStepsPiecesMeetTheirLaddersUnderAFollowingTau: the held solve does not converge
-RotatingMirrorVacuumGauge  # theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge: 128 knots 7.5e-08 from the plasma against 32 knots' 9.1e-08
 RotatingMirrorMidplane  # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorder    # red on the image's gmsh (TODO, Runner-only reds)
 RotatingMirrorBorderFollowing  # the border suite's other part, on the same mesh (TODO, Runner-only reds)

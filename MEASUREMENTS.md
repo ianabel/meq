@@ -33290,3 +33290,36 @@ extension falls short of 3 at both ratios, where on the meshed rungs its
 second read 7.4 (M-670). Newton 7 steps on every rung. Both enabled cases
 together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
 (9.2 GB for the cut rule's ladder).
+
+### M-784
+
+**THE RELABELLED PLASMA'S DISTANCE FROM THE ONE IT WAS READ OFF FOLLOWS THE
+KNOTS' INTERPOLATION OF THE ANSWER'S CROSSING ON BOTH HALF-DISCS; HOW MANY
+KNOTS MAKE THAT INTERPOLATION FOUR TIMES BETTER THAN 32 IS THE MESH'S.**
+`RotatingMirror`'s `theRelabelledDensitiesPoseTheSamePlasmaInTheMidplaneGauge`,
+level 0, `k = 3`, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776),
+whose mesh puts a vertex on z = 0 at R = 0.2304 (M-779). "Gap" is the
+interpolant through n uniform knots of the vacuum-gauge answer's own
+crossing (4096 intervals) against that crossing, over 16384 points; "ψ*" the
+midplane-gauge solve of the relabelled tables at n knots against the answer,
+at geq's nodes.
+
+| case, half-disc | n | 32 | 64 | 128 | 256 | 512 | 1024 |
+|---|---|---|---|---|---|---|---|
+| two species, this machine's | gap (m) | 9.48e-07 | 4.71e-07 | 2.39e-07 | 1.22e-07 | 5.82e-08 | 2.09e-08 |
+| | ψ* | 9.40e-09 | | 3.46e-09 | 3.80e-09 | 3.60e-09 | |
+| two species, image's | gap (m) | 5.24e-06 | 6.88e-06 | 3.40e-06 | 1.70e-06 | 8.18e-07 | 3.05e-07 |
+| | ψ* | 9.14e-08 | | 7.51e-08 | 2.19e-08 | 7.59e-09 | |
+| three species 5e18, this machine's | gap (m) | 4.68e-08 | 2.49e-08 | 1.14e-08 | 8.51e-09 | 3.08e-09 | 2.70e-09 |
+| | ψ* | 2.20e-10 | | 7.84e-11 | 8.21e-11 | 5.68e-11 | |
+| three species 5e18, image's | gap (m) | 4.66e-07 | 6.16e-07 | 2.76e-07 | 1.02e-07 | 3.96e-08 | 2.93e-08 |
+| | ψ* | 4.61e-09 | | 2.90e-09 | 6.71e-10 | 3.19e-10 | |
+
+On the image's half-disc the worst gap sits at R_0 = 0.2304, the vertex, at
+every count from 64, and halves per doubling of the knots: O( h ) beside a
+kink. 128 knots there leave it at 0.65 and 0.59 of 32 knots', and ψ* at 0.82
+and 0.63. The case takes the least of 128, 256, 512 and 1024 knots whose gap
+is a quarter of 32 knots' or less: 256 and 128 here, ψ* at 0.40 and 0.36 of
+32 knots'; 512 and 256 on the image's, at 0.083 and 0.146; asserted under
+0.5. The `vacuum_gauge` suite: 64 s on either.
