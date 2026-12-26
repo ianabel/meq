@@ -6937,7 +6937,6 @@ int meq::Run::Impl::setUp()
 			             seed, xPointSeedR, xPointSeedZ );
 			std::fflush( stdout );
 		}
-
 		return fresh;
 	};
 
@@ -7940,8 +7939,21 @@ int meq::Run::Impl::solve()
 			 * one that one label cuts into more than one arc at the state the
 			 * solve ends on is refused (EDGE-NEWTON-PLAN.md section 1.9): the
 			 * solve names them, and the cure is resolution there.
+			 *
+			 * WHERE THE RUN CANNOT REFINE, A TOKAMAK'S MULTI-ARC STOP GOES TO
+			 * THE RETRY RUNG FIRST, as any other stop does: the elements are
+			 * where the first attempt stopped, not a property of the problem,
+			 * and the rung starts again from the run's own start.
+			 * limited-tokamak-filament-curve's first attempt stops beside two
+			 * such elements and the rung converges in 20 steps (M-793). A
+			 * doubly cut element is a box's, which has no rung. Refused, with
+			 * the advice below, only if the rung fails too.
 			 */
-			if ( auto const *refused = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt ) )
+			auto const *refusedSeen = dynamic_cast< meq::RefusedCutElementsError const * >( &firstAttempt );
+			bool const refusalRetried = refusedSeen != nullptr && !( adapt.enabled && remesh ) && normalised
+			                            && !config->getSource().supportIsBox()
+			                            && dynamic_cast< meq::MultiArcElementsError const * >( refusedSeen ) != nullptr;
+			if ( auto const *refused = refusalRetried ? nullptr : refusedSeen )
 			{
 				bool const doubly = dynamic_cast< meq::DoublyCutElementsError const * >( refused ) != nullptr;
 				char const *const what = doubly ? "are cut by both of the box's labels"
@@ -8072,6 +8084,14 @@ int meq::Run::Impl::solve()
 						solver ? solver->borderedPicardIterations() : 0,
 						solver && solver->borderedPicardConverged() ? "reached"
 						                                            : "did not reach" );
+					if ( refusalRetried )
+						std::fprintf( stderr,
+							"MEQ: the first attempt stopped beside %zu element(s) one label cuts into\n"
+							"     more than one arc, which the cut rule refuses: refine there --\n"
+							"     [adaptivity] refines them and solves again (set Enabled = true\n"
+							"     under [adaptivity]), or a smaller [mesh.generate] PlasmaSize\n"
+							"     resolves the plasma there.\n",
+							refusedSeen->elements().size() );
 					return SolveFailed;
 				}
 			}

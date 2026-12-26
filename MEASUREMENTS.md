@@ -34260,3 +34260,27 @@ limit, on four others; the branch stage skipped closes
 Not covered: repeat runs (one each); thread counts other than these; why
 `machine-e-diamagnetic` moves; the crawls.
 
+
+### M-793
+
+**limited-tokamak-filament-curve ON CE-5: THE FIRST ATTEMPT STOPS BESIDE TWO
+MULTI-ARC ELEMENTS, AND THE RETRY RUNG FROM THE SAME START CONVERGES IN 20
+STEPS TO MAIN'S ANSWER; STARTING psi_bnd AT THE CONTACT INSTEAD TRADES THIS
+CASE FOR ITS SIBLING.** `feature/ce5-on-main` at 982f3de plus one change per
+row, `meq-run`, double, OMP 4, reproducible at 4, one run each.
+
+| change | limited-tokamak-filament-curve | limited-tokamak-filament |
+|---|---|---|
+| none | exit 2: elements 6 and 255 cut into two arcs where the Newton stopped, refused, no rung | 0, 9.309088e-02, 31 steps |
+| the multi-arc stop goes to the bordered Picard rung | **0, 9.273845e-02**, the rung 20 steps, no crawl, 34 to 44 s | 0, unchanged (no stop) |
+| `psi_bnd` started at the starting state's located contact (`max ψ` over the limiter, `ψ_c` included) | 0, 9.273845e-02, 5.7 s, no rung | exit 2: a full step at iteration 19 multiplies `‖r‖` by 32 (the least-bad damping, a decision jump), then a crawl to a multi-arc stop; with the rung as well, the rung crawls to its cap, 370 s |
+
+Main's answer is 9.273847e-02 (M-792): 2e-07 relative, the cut rule against
+the fixed. With the contact start `diverted-tokamak` (the limiter point at the
+X-point, no X-point unknown) reaches 8.266114e-02, A, where from zero it
+reaches B; no other limited row moves. So the contact start is not taken, and
+the rung is: the driver's stop for a tokamak that cannot refine goes to the
+rung before it is refused.
+
+Not covered: why the contact start jumps on the filament sibling; repeat runs.
+
