@@ -10,6 +10,7 @@
 #include <optional>
 #include <vector>
 #include <string>
+#include <stdexcept>
 
 #include "mfem.hpp"
 
@@ -200,13 +201,9 @@ namespace meq
 	 *
 	 * **THIS IS THE ONE IMPLEMENTATION OF THE CONSTRAINT `setLimiterSurface()`
 	 * IMPOSES, AND IT IS FREE RATHER THAN A METHOD SO THAT IT CAN STAY THE
-	 * ONLY ONE.** `src/meq/Run.cpp` needs the same number before the first solve,
-	 * on a field of its own -- `GradShafranovSolver::psiBoundary()` is the
-	 * CONVERGED value and there is none yet -- and one of its three call sites
-	 * runs on the Picard pre-stage's home solver, which is built unbordered and
-	 * never hears of the limiter. So no method could serve all three without an
-	 * ordering rule, and a caller who cannot call this writes the constraint out
-	 * again.
+	 * ONLY ONE.** A caller holding a field and no solver needs the same number
+	 * -- `GradShafranovSolver::psiBoundary()` is the CONVERGED value -- and a
+	 * caller who cannot call this writes the constraint out again.
 	 *
 	 * **WHICH IS THE THING TO AVOID, BECAUSE THE WRONG RESTATEMENT CONVERGES.**
 	 * "max psi over the meshed limiter surface" describes the maximum over the
@@ -969,6 +966,105 @@ namespace meq
 	};
 
 	/**
+	 * EDGE-NEWTON-PLAN.md SECTION 2.5's SAFEGUARD AGAINST CYCLING, on the
+	 * bordered loop's decisions: the plasma component (XP-1's fill, re-made at
+	 * every residual) and the limiter contact's argmax
+	 * (LimiterConstraint::LocatedContact). Each accepted iterate records a
+	 * signature of them. Where a signature recurs within @a window accepted
+	 * steps, a different one between, and the merit has not fallen by
+	 * @a meritFactor since its last appearance, the recurring decisions are
+	 * HELD -- not re-made at the trials -- until the merit falls by
+	 * @a meritFactor from where the hold began: Newton on one smooth branch.
+	 * A run that meets its tolerance on a held decision re-makes it live; if
+	 * the live decision differs the hold is released and the loop continues,
+	 * and past @a releaseCap releases the solve throws
+	 * meq::DecisionCycleError, naming the decision. It never reports a held
+	 * branch the live iterate does not take.
+	 */
+	struct DecisionSafeguard
+	{
+		/// false: every decision re-made at every residual, no hold.
+		bool enabled = true;
+		/// rho in ( 0, 1 ): the merit's fall that clears a recurrence.
+		double meritFactor = 0.5;
+		/// How many accepted steps back a recurrence is looked for, >= 2.
+		int window = 2;
+		/// Releases at convergence before the solve stops, >= 0.
+		int releaseCap = 8;
+	};
+
+	/// A bordered solve whose held decision kept differing from the live one
+	/// at convergence: DecisionSafeguard::releaseCap releases.
+	class DecisionCycleError : public std::runtime_error
+	{
+		public:
+			DecisionCycleError( std::string const &decision, std::string const &what )
+				: std::runtime_error( what ), decisionValue( decision )
+			{
+			}
+			/// "the plasma component" or "the limiter contact".
+			std::string const &decision() const
+			{
+				return decisionValue;
+			}
+		private:
+			std::string decisionValue;
+	};
+
+	/// One stage of a current continuation, as it ran.
+	struct ContinuationStage
+	{
+		double fraction = 0.0;
+		bool converged = false;
+		int steps = 0;
+		int crawl = 0;
+		/// The labels and the X-point where the stage ended.
+		double psiAxis = 0.0;
+		double psiBoundary = 0.0;
+		double xPointR = 0.0;
+		double xPointZ = 0.0;
+		/// Why it failed, empty where it converged.
+		std::string failure;
+	};
+
+	/**
+	 * THE COLD SOLVE'S CONTINUATION IN THE PLASMA CURRENT
+	 * (GradShafranovSolver::solveContinuingInCurrent(), EDGE-NEWTON-PLAN.md
+	 * section 9). The prescribed current is reached through stages
+	 * `lambda I_p`, `lambda` from @a start to one, each stage one bordered
+	 * Newton warm from the last, so the branch the run reports is the one
+	 * that continues from the first stage's. On a free boundary with the coil
+	 * currents held, the small-current equilibrium sits at a saddle of the
+	 * vacuum field, which need not be where the requested plasma is, and
+	 * there is one per saddle (MEASUREMENTS.md M-706); the first stage starts
+	 * from the caller's guess, which says nothing about that saddle.
+	 *
+	 * THE SCHEDULE IS ADAPTIVE, NOT A COUNT. `lambda` grows by @a growth after
+	 * each stage that converges; a stage that fails is retried from the last
+	 * admitted one with the growth's square root, and the first stage, from
+	 * the cold state, with `lambda` divided by the growth; each stage that
+	 * converges squares a cut growth back, up to @a growth. The solve gives up,
+	 * naming the stage, after @a retries such cuts in a row: below
+	 * `growth^( 2^-retries )` or a start of `start/growth^retries`. A stage
+	 * that converges after crawling is admitted and counted: the caller
+	 * reports it as a defect.
+	 *
+	 * DERIVED DEFAULTS: three doublings to the request (start 1/8, growth 2),
+	 * and six cuts before giving up. `start = 1` asks for the request at once,
+	 * with the same retreat on failure.
+	 */
+	struct CurrentContinuation
+	{
+		bool enabled = false;
+		double start = 1.0/8.0;
+		double growth = 2.0;
+		int retries = 6;
+		/// Called with each stage as it ends, converged or not; may be empty.
+		std::function< void( ContinuationStage const & ) > report;
+	};
+
+
+	/**
 	 * THE EXACT CUT RULE AT THE PLASMA EDGE: EDGE-NEWTON-PLAN.md CE-1, the
 	 * serial route of its section 5.1.
 	 *
@@ -982,8 +1078,8 @@ namespace meq
 	 * on the same interface element's surface rule. An element certified
 	 * uncut keeps today's rule and gate, which agree with the certificate.
 	 *
-	 * **OFF BY DEFAULT, AND LIBRARY ONLY**: nothing in the driver sets it,
-	 * so no answer the driver gives moves. A solve on it runs the bordered
+	 * **OFF BY DEFAULT IN THE LIBRARY**; the driver sets it beside a confined
+	 * normalised source ([discretisation] CutRule). A solve on it runs the bordered
 	 * loop (solveWithNormalisation()) and every plasma consumer that solve
 	 * reaches reads it (GradShafranovSolver::cutRuleAt(), CE-2); the
 	 * borders' columns and rows carry their edge parts (CE-3,
@@ -1034,6 +1130,12 @@ namespace meq
 		/// cold diverted machine's first step thrown past the X-point's
 		/// relocation cap with them in (M-443).
 		double xPointColumnWeight = 0.0;
+		/// A weight on the located Hessian's coupling (xPointLocatedHessian):
+		/// the patch's residual and the current row against H's three border
+		/// unknowns, d r/d H and d I/d H. 1, the default, is the residual's
+		/// derivative; 0 is the control that leaves the coupling out, which a
+		/// check of the bordered residual's derivative must fail.
+		double xPointHessianColumnWeight = 1.0;
 
 		/*
 		 * A BOX SUPPORT'S TWO LABELS (EDGE-NEWTON-PLAN.md section 1.9): the
@@ -1198,6 +1300,25 @@ namespace meq
 		/// patch cut on its own psi_h, graded on the X-point element, with
 		/// the dividing line's split.
 		bool xPointAnchor = true;
+		/// The quadratic part of the patch's level set from the located
+		/// X-point's Hessian (EDGE-NEWTON-PLAN.md section 1.6): with
+		/// xPointAnchor, every element of the patch is cut on
+		///
+		///     Lambda = psi_bnd + 1/2 ( x - x_X )^T H ( x - x_X ) + ( psi_h less its
+		///              Taylor part to second order at x_X ),
+		///
+		/// H = R_X sym( grad q_h( x_X ) ), q_h's Hessian of the flux at its zero,
+		/// so that every element of the patch cuts on one saddle and no
+		/// element's own Hessian, which near x_X may sit within a step of
+		/// losing the saddle (M-458), decides its plasma. H's three
+		/// components are border unknowns of the one bordered Newton, their
+		/// rows H - R_X sym( grad q_h( x_X ) ) = 0 on the X-point element's
+		/// flux dofs. false is the control: each element's own Hessian, the
+		/// level set less its first-order Taylor part alone. Needs k >= 2,
+		/// affine elements on the patch, no conductor split (grad grad q_c
+		/// has no closed form) and no Device (its rows and columns are host
+		/// loops), each refused by name.
+		bool xPointLocatedHessian = true;
 		/// The device's bound on one cut element's volume points
 		/// (EDGE-NEWTON-PLAN.md section 5.3's K3): an element whose rule
 		/// needs more is built on the host, counted and printed. Unset is
@@ -1317,6 +1438,11 @@ namespace meq
 			double y = 0.0;
 			double normalX = 0.0;
 			double normalY = 0.0;
+			/// The element map's Jacobian dx/dxi at x_X's reference point,
+			/// row-major ( dR/dxi, dR/deta; dz/dxi, dz/deta ), and whether the
+			/// map is affine, so that it is the Jacobian everywhere.
+			double jacobian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+			bool affine = false;
 		};
 		/// The patch (CutPlasmaEdge::xPointPatchRings), the X-point element
 		/// first. Empty is the X-point element alone, from the fields above.
@@ -1324,6 +1450,15 @@ namespace meq
 		/// CutPlasmaEdge::xPointAnchor: the patch cut from the located
 		/// X-point, not on each element's own psi_h.
 		bool anchored = false;
+		/// CutPlasmaEdge::xPointLocatedHessian: on an anchored patch the
+		/// level set's quadratic part is @a hessian's, not each element's.
+		bool locatedHessian = false;
+		/// x_X, physical.
+		double xR = 0.0;
+		double xZ = 0.0;
+		/// The located X-point's Hessian of the flux, physical
+		/// ( H_RR, H_Rz, H_zz ): R_X sym( grad q_h( x_X ) ), psi's sign.
+		double hessian[ 3 ] = { 0.0, 0.0, 0.0 };
 	};
 
 	/**
@@ -1736,7 +1871,7 @@ namespace meq
 			 * three times over every cut element. While sharing, each element
 			 * keeps the last one it summed and hands it back to a caller with
 			 * the same field, to the bit, the same label that cuts it, and the
-			 * source at the same supportAxis(), supportBoundary(),
+			 * source at the same normalisation(), boundaryNormalisation(),
 			 * normalisation(), boundaryNormalisation() and currentScale();
 			 * what else the source reads -- a bordered gauge's crossing table
 			 * -- forgetResidualMotion() answers for, its installer calling it.
@@ -1905,11 +2040,16 @@ namespace meq
 			/**
 			 * THE X-POINT'S TWO COLUMNS FROM THE PATCH'S CUT
 			 * (CutPlasmaEdge::xPointAnchor): on an element of the X-point's
-			 * patch the level set is Lambda = psi_h - psi_h( x_X )
-			 * - grad psi_h( x_X ) . ( x - x_X ) + psi_bnd, so the edge moves
-			 * with x_X at s dLambda/dx_X/|grad Lambda|,
-			 * dLambda/dx_X = -H( x_X ) ( x - x_X ), H the element polynomial's
-			 * Hessian, and by Reynolds
+			 * patch the level set is Lambda = psi_bnd + 1/2 dx^T H dx
+			 * + ( psi_h - T_2 ), dx = x - x_X, H the located X-point's Hessian
+			 * and T_2 the element polynomial's second-order Taylor part at x_X
+			 * (CutPlasmaEdge::xPointLocatedHessian); off it, H is the element
+			 * polynomial's own and Lambda = psi_h - psi_h( x_X )
+			 * - grad psi_h( x_X ) . dx + psi_bnd. The edge moves with x_X at
+			 * s dLambda/dx_X/|grad Lambda|, H held: dLambda/dx_X = -H dx less,
+			 * under the located Hessian, the remainder's own gradient, the
+			 * polynomial's cubic part about x_X (PatchAnchor::xMotion()), and
+			 * by Reynolds
 			 *
 			 *     d r_i/d x_X = - s int [F] phi_i dLambda/dx_X/( R |grad Lambda| ) ds,
 			 *     d I/d x_X   = + s int [F_p] dLambda/dx_X/( R |grad Lambda| ) ds,
@@ -1921,6 +2061,24 @@ namespace meq
 			void xPointAnchorColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                          mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                          mfem::DenseMatrix &columns, double current[ 2 ] ) const;
+
+			/**
+			 * THE LOCATED HESSIAN'S THREE COLUMNS
+			 * (CutPlasmaEdge::xPointLocatedHessian): on an element of the
+			 * anchored patch Lambda carries 1/2 dx^T H dx, dx = x - x_X, so the
+			 * edge moves with H at dLambda/dH = ( dR^2/2, dR dz, dz^2/2 ), and
+			 * by Reynolds, as xPointAnchorColumns(),
+			 *
+			 *     d r_i/d H_m = - s int [F] phi_i dLambda/dH_m/( R |grad Lambda| ) ds,
+			 *     d I/d H_m   = + s int [F_p] dLambda/dH_m/( R |grad Lambda| ) ds.
+			 *
+			 * Into @a columns ( dof x 3, H_RR, H_Rz, H_zz ) and @a current,
+			 * both set; zero off the anchored patch or where its quadratic part
+			 * is the element's own. Not weighted.
+			 */
+			void xPointHessianColumns( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                           mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                           mfem::DenseMatrix &columns, double current[ 3 ] ) const;
 
 			/// The largest |[F]| h/|grad psi_h| over the surface points of one
 			/// cut element of size @a size: StepRecord::edgeShare's term.
@@ -1973,7 +2131,7 @@ namespace meq
 			 * fill, and beside a box off the throat by the element's
 			 * membership, outside; then s( psi - psi_bnd ) > 0, and beside a
 			 * box s( psi_inner - psi ) >= 0 too, s the span's sign, at the
-			 * support's labels (supportBoundary(), supportAxis()). On an
+			 * support's labels (boundaryNormalisation(), normalisation()). On an
 			 * element the certificate calls Inside or Outside this is that
 			 * class at every point, since it certifies the polynomial's sign;
 			 * on a cut element it is the side of the cutting label the point
@@ -2190,6 +2348,34 @@ namespace meq
 				mfem::Vector shape;
 				mfem::DenseMatrix dshape;
 				double hessian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				/// XPointSplit::locatedHessian: Lambda's quadratic part is
+				/// @a hessianQ's, and the subtracted Taylor part is second
+				/// order, @a taylor's.
+				bool located = false;
+				/// Each shape's Taylor coefficients at xi_X to second order
+				/// ( dof x 6 ), in the monomials 1, du, dv, du^2, du dv, dv^2
+				/// of d = xi - xi_X.
+				mfem::DenseMatrix taylor;
+				/// The level-set field's cubic Taylor coefficients at xi_X,
+				/// du^3, du^2 dv, du dv^2, dv^3: zero at k = 2.
+				double cubic[ 4 ] = { 0.0, 0.0, 0.0, 0.0 };
+				/// dx/dxi, its inverse dxi/dx, and the physical x_X and H.
+				double jacobian[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				double inverse[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+				double hessianQ[ 3 ] = { 0.0, 0.0, 0.0 };
+
+				/// Shape @a j's Taylor part at xi_X, the part Lambda subtracts,
+				/// at the reference point ( @a u, @a v ): first order, or
+				/// second where @a located.
+				double subtracted( int j, double u, double v ) const;
+				/// d Lambda/d x_X at the reference point ( @a u, @a v ),
+				/// physical ( R, z ), H held: -H( xi ) ( xi - xi_X ), or where
+				/// @a located -H_q dx - J^-T grad_d P_3( d ), P_3 the field's
+				/// cubic Taylor part. @a inverseIn is dxi/dx.
+				void xMotion( double u, double v, double const inverseIn[ 2 ][ 2 ], double out[ 2 ] ) const;
+				/// d Lambda/d H at the reference point ( @a u, @a v ), where
+				/// @a located: ( dR^2/2, dR dz, dz^2/2 ), dx = J ( xi - xi_X ).
+				void hessianMotion( double u, double v, double out[ 3 ] ) const;
 			};
 
 			/**
@@ -2204,6 +2390,20 @@ namespace meq
 			 */
 			bool anchorPatch( mfem::FiniteElement const &el, int element, mfem::Vector const &field,
 			                  mfem::Vector &geometry, PatchAnchor *anchor, mfem::Vector *noise = nullptr ) const;
+
+			/**
+			 * anchorPatch() under XPointSplit::locatedHessian: Lambda =
+			 * psi_bnd + 1/2 dx^T H dx + the field less its Taylor part to second
+			 * order at x_X, dx = J ( xi - xi_X ), written into @a geometry at the
+			 * nodes. The Taylor parts come from the monomial Vandermonde about
+			 * xi_X on the element's nodes, whose inverse's columns are the
+			 * shapes' Taylor coefficients, so the remainder is the field's
+			 * coefficients of degree three and up, exact at k = 2 where there
+			 * are none. @a noise, as anchorPatch()'s, from the arithmetic.
+			 */
+			bool anchorLocated( mfem::FiniteElement const &el, XPointSplit::PatchElement const &entry,
+			                    mfem::Vector const &field, mfem::Vector &geometry, PatchAnchor *anchor,
+			                    mfem::Vector *noise ) const;
 
 			/// The field the cut is read on: anchorPatch()'s on an anchored
 			/// patch, levelSetField()'s @a field elsewhere.
@@ -3607,43 +3807,6 @@ namespace meq
 			 *         is not in the mesh; the solver is then as it was.
 			 */
 			void setPlasmaAxisSeed( double radius, double z );
-
-			/**
-			 * **STOP solve() REFRESHING THE SUPPORT, SO IT IS FIXED WITHIN A
-			 * NEWTON AND RE-DECIDED BETWEEN SOLVES.** XP-2: the topology fixed
-			 * within a solve and re-decided between solves, applied to the
-			 * support rather than to the bounding point.
-			 *
-			 * With this off -- the default, and every existing solve is
-			 * bit-unchanged -- `refreshPlasmaComponent()` runs before every
-			 * residual and every Jacobian, so the set of elements carrying `F`
-			 * is a functional of the iterate. Its derivative is a surface term
-			 * on a moving edge and the Jacobian does not carry it.
-			 *
-			 * **MEASURED, THAT IS WHAT BREAKS THE DIVERTED SOLVE.** One key
-			 * changed and nothing else: with the support moving the bootstrap
-			 * stalls at the 200 cap, and with `ConfineToPlasma` off -- at the
-			 * IDENTICAL pin, the same coils, the same guess -- it converges in
-			 * 21 steps. `MEASUREMENTS.md` M-82.
-			 *
-			 * **IT SUPPRESSES ONLY solve()'s OWN CALLS.** The public
-			 * `refreshPlasmaComponent()` still does the work, which is how a
-			 * caller drives the outer loop: refresh at the answer just reached,
-			 * freeze, solve again. It is the same shape as
-			 * `setBoundaryFluxPoint()` being re-decided between sweeps, and it
-			 * has the same failure mode -- two states alternating -- which is a
-			 * thing to measure rather than to assume away.
-			 *
-			 * **AND IT IS ONLY HALF THE SUPPORT ON ITS OWN.** The mask is
-			 * element granular; inside an element the fill reached, the
-			 * pointwise `Psi > 0` test still moves with `psi`. The other half is
-			 * `meq::NormalisedSource::freezePlasmaEdge`, and a caller wanting a
-			 * support that genuinely does not move needs both.
-			 */
-			void setPlasmaSupportFrozen( bool frozen );
-
-			/// Whether setPlasmaSupportFrozen() is in force.
-			bool plasmaSupportFrozen() const;
 
 			/**
 			 * HOW MANY TIMES THE LAST SOLVE TABULATED THE MIDPLANE GAUGE'S
@@ -5590,11 +5753,11 @@ namespace meq
 				/// measured and dead: Normalisation::Decoupled is the OPPOSITE
 				/// split -- Newton on the field, Picard on the border -- and
 				/// it stalls at 8.239e-02 after 15 iterations where the coupled
-				/// one reaches 4.447e-15 in 4; and
-				/// the driver's own [solver] PicardSweeps freezes the
-				/// normalisation and hands an UNBORDERED solver a different
-				/// problem, which fixes none of the six cold bordered
-				/// failures and turns three of them into silent wrong answers.
+				/// one reaches 4.447e-15 in 4; and a Picard on the frozen
+				/// normalisation outside the border (the driver's removed
+				/// PicardSweeps) hands an UNBORDERED solver a different
+				/// problem, which fixed none of the six cold bordered
+				/// failures and turned three of them into silent wrong answers.
 				///
 				/// **What it can and cannot be expected to fix.** The fixed
 				/// point is unchanged, so it helps only by having a different
@@ -5841,6 +6004,19 @@ namespace meq
 
 			/// setStallLimit().
 			int stallLimit() const;
+
+			/// The bordered loop's safeguard against cycling decisions
+			/// (meq::DecisionSafeguard, EDGE-NEWTON-PLAN.md section 2.5).
+			/// @throws std::invalid_argument for a factor outside ( 0, 1 ), a
+			///         window below 2 or a negative cap.
+			void setDecisionSafeguard( DecisionSafeguard const &settings );
+			DecisionSafeguard const &decisionSafeguard() const;
+			/// The last bordered solve's decision flips (accepted iterates whose
+			/// decisions' signature differs from the one before), holds and
+			/// releases at convergence.
+			int decisionFlips() const;
+			int decisionHolds() const;
+			int decisionReleases() const;
 
 			/**
 			 * THE LONGEST RUN OF CRAWLS IN THE LAST BORDERED solve(), whether
@@ -7289,15 +7465,16 @@ namespace meq
 			 * BS-5, MEASUREMENTS.md M-247 and M-248.
 			 *
 			 * **A BRANCH CONTROL, NOT A STEP RULE, AND MEASURED TO BE ONE**
-			 * (MEASUREMENTS.md M-247). Applied from the first solve it changes
-			 * which equilibrium a run that converges today reports -- it loses
-			 * MAST's and MAST-U's cold solves and reports one machine converged
-			 * with its axis 1.39 m off. Applied only after a solve has FAILED,
-			 * at 0.03 to 0.10 of `[boundary.exterior] Radius`, it closes the two
-			 * X-point excursions among the cold failures and moves nothing,
-			 * because a run that converges never reaches it. So it is a library
-			 * setter and never a TOML key, and the driver sets it on its retry
-			 * rung alone.
+			 * (MEASUREMENTS.md M-247). On the frozen support, applied from the
+			 * first solve it lost MAST's and MAST-U's cold solves and reported
+			 * one machine converged with its axis 1.39 m off; applied only after
+			 * a solve had FAILED, at 0.03 to 0.10 of `[boundary.exterior]
+			 * Radius`, it closed the two X-point excursions among the cold
+			 * failures and moved nothing. On the live support with the cut
+			 * rule its length chooses which equilibrium the cold solve reaches
+			 * (M-702). So it is a library setter and never a TOML key; the
+			 * driver sets it on its retry rung and on the cut rule's cold
+			 * branch stage.
 			 *
 			 * ANCHORED AT THE SEED and not at each step's start: a cap on one
 			 * step lets a run of short steps walk past it, and measured worse on
@@ -7360,6 +7537,12 @@ namespace meq
 			 */
 			void setPlasmaCurrent( double muZeroCurrent );
 
+			/// The prescribed `mu0 I_p` (setPlasmaCurrent()), zero where none is.
+			double plasmaCurrentTarget() const
+			{
+				return currentIsUnknown ? targetMuZeroCurrent : 0.0;
+			}
+
 			/// The converged scale. One unless setPlasmaCurrent() was called.
 			double plasmaCurrentScale() const;
 
@@ -7375,8 +7558,7 @@ namespace meq
 			 * every fresh bordered solver that is handed a field solved at
 			 * some scale: a restart from a `.nc`, whose whole iterate is the
 			 * answer's only together with the scale that answer was solved at,
-			 * each adaptive cycle after the first, and the solve after the
-			 * Picard pre-stage (MEASUREMENTS.md M-312).
+			 * and each adaptive cycle after the first (MEASUREMENTS.md M-312).
 			 *
 			 * **MEASURED, AND IT IS THE WHOLE OF A SINGLE-PRECISION RESTART'S
 			 * DRIFT.** `examples/limited-tokamak.toml` restarted from its own
@@ -7391,9 +7573,8 @@ namespace meq
 			 * OutputConversion's theRestartCarriesTheWholeState.
 			 *
 			 * CONSUMED by the solve that reads it, as setBoundaryFluxInitial()
-			 * is: a support loop re-solves on the same solver, and each sweep
-			 * after the first continues from the previous sweep's scale as an
-			 * ordinary re-solve does.
+			 * is: a second solve on the same solver continues from the
+			 * previous answer's scale, as an ordinary re-solve does.
 			 *
 			 * @throws std::invalid_argument if @a scale is not finite or zero:
 			 *         the scale multiplies the whole plasma source, and zero is
@@ -7847,8 +8028,8 @@ namespace meq
 			 * solve at `psiBoundary()` -- zero on a fresh solver, and the
 			 * previous answer on a second solve, which is the warm start an
 			 * adaptive cycle wants. This overrides that for the NEXT solve
-			 * only: the solve that reads it consumes it, so a support loop's
-			 * later sweeps on the same solver start from the sweep before.
+			 * only: the solve that reads it consumes it, so a later solve on
+			 * the same solver starts from the one before.
 			 *
 			 * **IT IS NOT A TOLERANCE AND IT IS NOT A DEFAULT WAITING TO BE
 			 * FILLED IN.** Both halves are measured (CLAUDE_FB.md, *The diverted
@@ -8497,6 +8678,62 @@ namespace meq
 			/// newtonResiduals().
 			void solve();
 
+			/**
+			 * A COLD DIVERTED SOLVE ON THE CUT RULE CHOOSES ITS BRANCH FIRST
+			 * (EDGE-NEWTON-PLAN.md sections 1.6 and 9; TODO, SECOND). The
+			 * diverted machine has three discrete equilibria at j >= 1 within
+			 * 3 cm of one another, and which one a cold solve reaches is the
+			 * off-root residual's question (M-449). Under the X-point's patch
+			 * cut from the located X-point the cold path from psi_bnd = 0 ends
+			 * at the relocation cap, because off the root the patch puts a
+			 * saddle at psi_bnd at an x_X that is not the iterate's (M-455);
+			 * the X-point element alone on its own psi_h reaches freegs4e's
+			 * branch, and every root stands under the patch warm from it
+			 * (M-790). So, with the cut rule, XP-3 and a patch configured
+			 * (CutPlasmaEdge::xPointPatchRings > 0 or xPointAnchor), this runs
+			 * two bordered Newtons, each one loop with no freeze:
+			 *
+			 *   the branch   the X-point element alone, cut on its own psi_h
+			 *                (xPointPatchRings = 0, xPointAnchor and
+			 *                xPointLocatedHessian off), from the state set;
+			 *   the answer   the configured patch, warm from the branch's
+			 *                state, X-point, psi_bnd and scale.
+			 *
+			 * The answer is the configured discretisation's; the branch stage
+			 * chooses only where it starts. Anything else is solve(). A finer
+			 * mesh is reached from a coarser one's answer, warm, and not by
+			 * this (the driver's level ladder): the branch is chosen once, on
+			 * the coarsest mesh. A stage that throws leaves the configured
+			 * settings in force and rethrows, naming the stage.
+			 */
+			void solveChoosingBranch();
+
+			/**
+			 * THE COLD SOLVE BY CONTINUATION IN THE PLASMA CURRENT
+			 * (meq::CurrentContinuation; EDGE-NEWTON-PLAN.md section 9). With a
+			 * prescribed current (setPlasmaCurrent()) and @a schedule enabled,
+			 * solves at `lambda I_p` for an adaptive sequence of `lambda` ending
+			 * at one, each stage one bordered Newton warm from the last
+			 * admitted stage's state, labels, scale (predicted in proportion to
+			 * the current) and located points. Otherwise it is solve().
+			 *
+			 * The answer is the last stage's, at the requested current; the
+			 * stages are continuationStages(). Throws, naming the stage and its
+			 * fraction, when the schedule's floor is reached; the requested
+			 * current is restored either way.
+			 */
+			void solveContinuingInCurrent( CurrentContinuation const &schedule );
+
+			/// The stages the last solveContinuingInCurrent() ran, refused
+			/// ones included, in order.
+			std::vector< ContinuationStage > const &continuationStages() const;
+
+			/// Whether the last solveChoosingBranch() ran its branch stage, and
+			/// that stage's Newton steps and longest crawl.
+			bool branchStageRan() const;
+			int branchStageSteps() const;
+			int branchStageCrawl() const;
+
 			/// **PHASE D OF `DEVICE-PLAN.md` SECTION 3.3: THE ANSWER RETURNS,
 			/// ONCE.** Brings `solution` and its three aliases to the host
 			/// through counted funnels, so that everything after it -- the
@@ -8794,6 +9031,14 @@ namespace meq
 				double gauge = 0.0;
 				/// The damping finally applied, 1.0 for a full Newton step.
 				double damping = 0.0;
+				/// setDirectionCheck()'s reading at this step: for each damping
+				/// t asked for, ( t, || ( R( t ) - R_0 )/t + R_0 ||/|| R_0 || ),
+				/// R( t ) the field residual at the state moved by t of the
+				/// whole bordered step and every border re-read there. Falls as
+				/// t where the bordered Jacobian is the residual's derivative
+				/// along the step; a term missing from it holds it up as t
+				/// falls. Empty unless asked.
+				std::vector< std::pair< double, double > > directionMiss;
 				/// Which linearisation the field block of this step's Jacobian
 				/// carried. Picard only under
 				/// Globalisation::BorderedPicardThenNewton, and it is the one
@@ -9004,6 +9249,21 @@ namespace meq
 			/// The per-iteration decomposition of the bordered step. Empty on
 			/// every path where psi_ax is not an unknown.
 			std::vector<BorderStep> const &borderSteps() const;
+
+			/// The branch stage's own newtonResiduals() and borderSteps() (solveChoosingBranch()): the
+			/// cold history, the one long enough to read an order off.
+			std::vector< double > const &branchStageResiduals() const;
+			std::vector< BorderStep > const &branchStageBorderSteps() const;
+
+			/**
+			 * A TEST INSTRUMENT: at every bordered step, before the line
+			 * search, the field residual at each damping in @a dampings of the
+			 * whole step, every border moved and re-read as a trial does,
+			 * against Newton's model ( 1 - t ) R_0, recorded in
+			 * BorderStep::directionMiss. It costs a residual per damping and
+			 * changes no step. Empty, the default, is off.
+			 */
+			void setDirectionCheck( std::vector< double > dampings );
 
 			/// Iterations spent in stage 1 of Globalisation::PicardThenNewton.
 			/// Zero on every other path. newtonIterations() and newtonResiduals()
@@ -10010,10 +10270,6 @@ namespace meq
 			/// setExtensionQuadratureOrder(). Negative is MFEM's own default.
 			int extensionFaceOrder = -1;
 
-			/// setPlasmaSupportFrozen(). Off by default, so solve() refreshes
-			/// the component itself and nothing existing moves.
-			bool plasmaSupportFrozenValue = false;
-
 			/// The runs below, built if they are not.
 			void buildMidplaneRuns();
 
@@ -10382,6 +10638,23 @@ namespace meq
 			/// The X-point element's split, set by the bordered loop at each
 			/// X-point it locates; borrowed by the source integrator.
 			XPointSplit xPointSplitValue;
+
+			/// The safeguard and what the last bordered solve counted.
+			DecisionSafeguard decisionSafeguardValue;
+			bool decisionsHeldValue = false;
+			int decisionFlipsValue = 0;
+			int decisionHoldsValue = 0;
+			int decisionReleasesValue = 0;
+
+			/// solveContinuingInCurrent()'s stages, as they last ran.
+			std::vector< ContinuationStage > continuationStagesValue;
+
+			/// solveChoosingBranch()'s branch stage, as it last ran.
+			bool branchStageRanValue = false;
+			int branchStageStepsValue = 0;
+			int branchStageCrawlValue = 0;
+			std::vector< double > branchStageResidualsValue;
+			std::vector< BorderStep > branchStageBorderStepsValue;
 
 			/// CutPlasmaEdge::xPointLevels, or its derived default, on
 			/// @a element.
@@ -11200,6 +11473,8 @@ namespace meq
 			long numericFactorisationCount = 0;
 			std::vector<double> newtonResidualHistory;
 			std::vector<BorderStep> borderStepHistory;
+			/// setDirectionCheck().
+			std::vector< double > directionCheckDampings;
 			/// The Picard iterate that seeds stage 2. It must be a COPY: the
 			/// GridFunction overload of setInitialGuess() keeps a coefficient that
 			/// only references its argument, and stage 2 overwrites potentialGf.

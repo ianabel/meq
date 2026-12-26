@@ -373,10 +373,15 @@ namespace meqtest
 			                 < meq::tests::convergedResidualFloor(
 				                 1.0e-8, m.solver->newtonResiduals() );
 		}
-		catch ( std::exception const & )
+		catch ( std::exception const &failed )
 		{
+			std::printf( "    the solve pinned at ( %.6f, %.6f ) threw: %s\n", radius, z, failed.what() );
 			m.converged = false;
 		}
+		if ( !m.converged && !m.solver->newtonResiduals().empty() )
+			std::printf( "    the solve pinned at ( %.6f, %.6f ) stopped at %.3e after %zu steps\n", radius, z,
+			             m.solver->newtonResiduals().back(), m.solver->newtonResiduals().size() - 1 );
+		std::fflush( stdout );
 		return m.converged;
 	}
 
@@ -458,29 +463,6 @@ namespace meqtest
 		return valueAt( solver.potential(), radius, z, value );
 	}
 
-	/// **FIX THE SUPPORT FOR THE NEXT SOLVE AT @a state, AND RE-DECIDE IT HERE
-	/// RATHER THAN INSIDE NEWTON.** Fix the topology within a solve and
-	/// re-decide it between solves, applied to the support as well as to the
-	/// bounding point: the threshold insidePlasma()
-	/// tests against and the connected component the fill reaches are both held
-	/// for the whole of one solve and both moved between solves.
-	///
-	/// BOTH HALVES, because either alone leaves the support moving. The
-	/// threshold is the source's -- meq::NormalisedSource::freezePlasmaEdge --
-	/// and the component is the solver's; the mask is element granular, so
-	/// freezing it while the pointwise test drifts still moves the edge inside
-	/// every element the fill reached.
-	inline void freezeSupportAt( Machine &m, mfem::GridFunction const &state,
-	                      double axis, double boundary )
-	{
-		m.source->freezePlasmaEdge( axis, boundary );
-		// The PUBLIC refresh, which setPlasmaSupportFrozen() deliberately does
-		// not suppress: this is the outer loop moving the support, and it is
-		// the only thing that may.
-		m.solver->setPlasmaSupportFrozen( false );
-		m.solver->refreshPlasmaComponent( state );
-		m.solver->setPlasmaSupportFrozen( true );
-	}
 }
 
 #endif

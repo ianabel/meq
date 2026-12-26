@@ -31,7 +31,7 @@ is, what is open and what the rule is, with no history.
 | **FB-1** | The whole coupling on a vacuum with an exact answer: the columns `P`, the transmission row, the datum on `Γ_h`. **FB-1a** solves the half-disc with the exterior datum given; **FB-1b** recovers the coefficients from the transmission condition | `GradShafranovSolver::exteriorTraceColumns()`, `exteriorTransmissionRows()`, `setExteriorDatum()`; `tests/convergence/FreeBoundaryCoupling.cpp`, `tests/analytic/ExteriorMatched.hpp` |
 | **FB-2** | A prescribed current: the coil source `F = μ₀ R j_φ` and Ampère's law on the solve | `meq::Coil`, `meq::CoilSet`, `meq::CoilAugmentedSource`, `[[coils]]`; `tests/unit/CoilsTests.cpp`, `examples/coils-rectangle.toml`; *FB-2* below |
 | **FB-3** | `ψ_bnd` as an unknown: `setNormalisation( ψ_ax, ψ_bnd )` and the second border row | `NormalisedSource`, `GradShafranovSolver::setBoundaryFluxPoint()`, `[boundary.limiter] R, Z`; `HighBetaConvergence`; *`ψ_bnd`: settable, an unknown* below |
-| **FB-4** | The moving plasma support, with no cut rule: the order is capped by the profile's edge order `j`, `k+2` exactly when `k ≤ j`, no cut rule, and `j ≥ 1` a precondition on the fixed rule; the library's cut rule (`EDGE-NEWTON-PLAN.md`, CE-2) solves `j = 0` | `[source] ConfineToPlasma`; `tests/convergence/PlasmaEdgeConvergence.cpp`, `tests/analytic/PlasmaEdge.hpp`; *The plasma edge caps the order* and *At `j = 0`* below |
+| **FB-4** | The moving plasma support, with no cut rule: the order is capped by the profile's edge order `j`, `k+2` exactly when `k ≤ j`, no cut rule, and `j ≥ 1` a precondition on the fixed rule; the cut rule (`EDGE-NEWTON-PLAN.md`, CE-2; the driver's default beside a confined source, CE-5) solves `j = 0` | `[source] ConfineToPlasma`; `tests/convergence/PlasmaEdgeConvergence.cpp`, `tests/analytic/PlasmaEdge.hpp`; *The plasma edge caps the order* and *At `j = 0`* below |
 | **FB-5** | The augmented Newton as one bordered solve over the `N` exterior coefficients, `ψ_ax` and `ψ_bnd`, and adaptivity through it with `η₆` | `GradShafranovSolver::setExteriorCoupling()`, `solveWithNormalisation()`, `ResidualEstimator::setExteriorCoupling()`, `[boundary.exterior]`; *FB-5* below |
 | **FB-6** | Agreement with `freegs4e`'s limited tokamak, a different algorithm on the same machine; the limiter constrained at the point asked (`ExactPoint`) and found on a meshed surface (`LocatedContact`) | `examples/limited-tokamak.toml`, `examples/limiter-halfdisc.toml`, `DriverAcceptance::theDriverSolvesALimitedTokamak`, `tests/convergence/LimiterCurve.cpp`, `tools/freegs4e-benchmark/`; *FB-6 is beaten* below, → [M-02](MEASUREMENTS.md#m-02) |
 | **FB-7** | Conductors outside `Γ`, through the coupling rather than the mesh: `ψ = ψ_coil + ψ̃`, no new unknowns; and `meq::CurrentFilament` | `meq::ExteriorCoilSet`, `GradShafranovSolver::setExteriorConductors()`, `CoilSet::gradPsi`; `FreeBoundaryCoupling.cpp`; *FB-7* below |
@@ -40,9 +40,9 @@ is, what is open and what the rule is, with no history.
 | **FB-T** | What `theTwoBordersConvergeTogether` depends on: a prescribed current moves confinement off zero without curing it, and which radii close moves by the take | `FreeBoundaryCoupling::confinementWithAPrescribedCurrentIsTheFourthCell`, `disabled()` in the suite and run by name — its one assertion is `theTwoBordersConvergeTogether`'s; → [M-134](MEASUREMENTS.md#m-134), [M-354](MEASUREMENTS.md#m-354); the rest is in `TODO` |
 | **XP-0** | The X-point located as a root of `q_h` against a closed form, unseeded, at the order the flux converges at | `meq::CriticalPointFinder::sweep()`, `Soloviev::nstx()`; `tests/convergence/CriticalPointConvergence.cpp`; *XP-0* below |
 | **XP-1** | The support as the connected component holding the axis: a flood fill with a watershed over the straddling band | `meq::PlasmaComponent`, `GradShafranovSolver::refreshPlasmaComponent()`, `PlasmaConnectivity::Component`; `tests/convergence/PlasmaConnectivity.cpp`, `tests/unit/PlasmaComponentTests.cpp`; *XP-1* below |
-| **XP-2** | `ψ_bnd` from the located X-point as an outer fixed point, with the support frozen within each solve | `NormalisedSource::freezePlasmaEdge`, `GradShafranovSolver::setPlasmaSupportFrozen()`; `tests/convergence/XPointOuter.cpp`, `DivertedMachine.hpp`; → [M-82](MEASUREMENTS.md#m-82) |
+| **XP-2** | `ψ_bnd` from the located X-point as an outer fixed point; kept as XP-3's independent control, the support live inside each solve (its rewrite waits for CE-7) | `tests/convergence/XPointOuter.cpp`, `DivertedMachine.hpp`; → [M-82](MEASUREMENTS.md#m-82) |
 | **XP-3** | The three-row border `(R_X, z_X, ψ_bnd)` inside the same Newton; the corner block exact, no extra backsolve | `GradShafranovSolver::setXPointBoundary()`; `tests/convergence/XPointBorder.cpp`; *XP-3* below, → [M-86](MEASUREMENTS.md#m-86) |
-| **XP-4** | A diverted machine from a file against `freegs4e`, neither code told where the null is | `examples/diverted-tokamak-xpoint.toml`, `[boundary.xpoint]`, `[solver] PlasmaSupportSweeps`, `DriverAcceptance::theDriverSolvesADivertedTokamak`; *XP-4* below, → [M-87](MEASUREMENTS.md#m-87) |
+| **XP-4** | A diverted machine from a file against `freegs4e`, neither code told where the null is | `examples/diverted-tokamak-xpoint.toml`, `[boundary.xpoint]`, `DriverAcceptance::theDriverSolvesADivertedTokamak`; *XP-4* below, → [M-87](MEASUREMENTS.md#m-87) |
 
 ## Free boundary: MEQ SOLVES A MACHINE CASE, AND IT AGREES WITH freegs4e
 
@@ -105,27 +105,17 @@ in dofs while the models differ → **[M-154](MEASUREMENTS.md#m-154)**.
 **[M-155](MEASUREMENTS.md#m-155)**: `race.py F --filament` on a quiet machine
 times `freegs4e` at **4.9 s at 129² and 12.9 s at 257²** against MEQ's converging
 rungs at **80 to 256 s**, MEQ being the more accurate. Accuracy per dof says
-nothing about work per unknown. M-155 is timed with the first support freeze
-posed on the remainder rather than the total `ψ_bnd`, which put most of the wall
-into sweep 0; re-timing the race with the freeze reading the total is open.
+nothing about work per unknown. M-155 times the support-sweep driver, which
+CE-5 deletes; the race is not re-timed on the one bordered Newton.
 
-**THE FIRST SUPPORT FREEZE READS THE TOTAL `ψ` AT THE BOUNDING POINT** →
-**[M-160](MEASUREMENTS.md#m-160)**. `src/meq/Run.cpp`'s `edgeFluxOf()` supplies
-the first sweep's `psi_bnd`; under a subtracting conductor model the grid
-function is `psi_p`, and every consumer pairs the value with a **total**
-`psi_ax`. Read off the remainder, DIII-D's first freeze is posed with `psi_bnd`
-wrong by 2.26× (`psi_c` at the X-point seed is −8.945e-02) and a support of 517
-elements against the answer's 1159; the loop recovers by sweep 1, since later
-sweeps read `psiAxis()` and `psiBoundary()`, so the remainder shows only as cost.
-Read as the total, the filament ladder converges in single-figure Newton steps
-per sweep. **A share is a property of the problem**: a profile taken on a
-crawling sweep says where that sweep's time went, not where a solve's does.
-
-**THE FROZEN SUPPORT'S OWN COLUMN DOES NOT SAY WHAT IT LOOKS LIKE IT SAYS.**
-`517/517` is `plasmaComponentElements()` over `plasmaCandidateElements()` — the
-connected fill keeping every element with `Psi > 0` — so it reports that the
-fill removed **nothing**, not that the mesh is full: 517 of **6134** elements
-carry plasma at the cold guess. Read the series across sweeps, not one ratio.
+**A FLUX READ UNDER A SUBTRACTING CONDUCTOR MODEL IS THE TOTAL `ψ`** →
+**[M-160](MEASUREMENTS.md#m-160)**. Under a subtracting conductor model the grid
+function is `psi_p`, and every consumer pairs a value with a **total**
+`psi_ax`. Read off the remainder, DIII-D's `psi_bnd` at the X-point seed is
+wrong by 2.26× (`psi_c` there is −8.945e-02), with a support of 517 elements
+against the answer's 1159. **A share is a property of the problem**: a profile
+taken on a crawling solve says where that solve's time went, not where a
+converging one's does.
 
 **OPEN: THE FILAMENT-MATCHED ERROR DOES NOT REFINE.** 9.533e-04 → 9.473e-04
 across a 3.3× range in dofs and two degrees, with the model difference exactly
@@ -1150,8 +1140,8 @@ regardless. Every confined shipped example has `F( 0 ) = 0`
 (→ **[M-423](MEASUREMENTS.md#m-423)**), so what it buys is a capability — a
 pedestal table — and not a repair.
 
-**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`; ITS RULE, ITS SERIAL SOURCE AND ITS
-SOLVE ARE BUILT, AND THE DRIVER DOES NOT REACH THEM.** `meq::CutRule` (CE-0),
+**THAT ROUTE IS `EDGE-NEWTON-PLAN.md`; ITS RULE, ITS SERIAL SOURCE, ITS
+SOLVE AND ITS DRIVER ARE BUILT.** `meq::CutRule` (CE-0),
 the cut source with its edge Jacobian on `SourceIntegrator`
 (`GradShafranovSolver::setCutPlasmaEdge()`, CE-1, off by default), and the
 solve (CE-2) are in the library. The Jacobian is checked against a central
@@ -1192,7 +1182,13 @@ degree-`k` interpolant, and the split solves on it at the unsplit answer
 (→ **[M-442](MEASUREMENTS.md#m-442)**). A prescribed current the plasma
 term cannot tell from zero, which leaves the scale undecided, is refused at
 the start (`setPlasmaCurrentDeterminacy()`,
-→ **[M-441](MEASUREMENTS.md#m-441)**). The driver is CE-4 and CE-5. The source
+→ **[M-441](MEASUREMENTS.md#m-441)**). The driver runs it (CE-5): the cut
+rule is the default beside a confined normalised source, the sweeps and the
+freeze are gone, and a cold diverted run chooses its branch on the X-point
+element alone before the patch (`solveChoosingBranch()`,
+→ **[M-700](MEASUREMENTS.md#m-700)**), the X-point held near its seed by
+the retry rung's cap, **whose length chooses the branch**
+(→ **[M-702](MEASUREMENTS.md#m-702)**); the axis maximum is CE-4. The source
 integrated exactly over each cut element on Fries & Omerović's simplex rule,
 rebuilt every iterate, with the edge's domain derivative in the Jacobian and
 its border columns, and the support's membership, the limiter contact,
@@ -1216,7 +1212,8 @@ families give out at an X-point.
 cannot carry, so on the fixed rule `j ≥ 1` is a **precondition** of MEQ's
 free-boundary path rather than a convention; on the cut rule the surface term
 is the edge term `J^Γ`, which the driver carries beside a box, at both labels
-(CE-8, its default there), and elsewhere from CE-5.
+(CE-8), and beside a confined normalised source (CE-5): the cut rule is the
+default in both.
 
 At `j ≥ 1` the residual is `C¹` and Newton is ordinary — 3 to 4 iterations at
 every mesh and degree, `2.71e-01 → 9.22e-04 → 8.88e-07 → 4.20e-12` at `j = 1`,
@@ -1539,8 +1536,8 @@ really is, which is the clamped-inverse-map failure `CLAUDE.md` already records.
 steps against 18 on the same fixture in the same process, M-86. What it buys is
 that the X-point stops being an **outer state**: XP-2's fixed point has two, which critical point bounds the plasma and which elements carry current,
 and XP-3 removes the first by making the position differentiable, which it is. It
-does not touch the second, which is not, so this case still freezes the support
-and still re-decides it between solves.
+does not touch the second, which is not; the exact cut rule re-decides it at
+every iterate inside the one bordered Newton (EDGE-NEWTON-PLAN.md, CE-5).
 
 **THE OBSERVED ORDER IS THE FIXTURE'S CEILING AND NOT THE BORDER'S, AND ONLY THE
 CONTROL COULD SAY SO.** XP-3's bootstrap tail reads 1.664 and XP-2's — the same
@@ -1566,36 +1563,16 @@ second row.
 
 ## XP-4: the diverted machine from a file, and against `freegs4e`
 
-**TWO KEYS, AND THE SECOND IS THE ONE THAT IS NOT OBVIOUS.**
-`[boundary.xpoint] R, Z` seeds `setXPointBoundary()` — and it is a SEED, which is
-the whole difference from `[boundary.limiter]`: the driver carries it forward
-across adaptive cycles as it carries `psiAxisGuess`, echoes nothing of it back
-into the `.nc`, and reports how far the solve moved it.
-`[solver] PlasmaSupportSweeps` is the other half, and it is the outer loop XP-3
-deliberately left standing: freeze the support, solve, refreeze at the answer,
-solve again, stop when a sweep changes nothing.
-
-**THE LOOP'S FIRST SWEEP NEEDS A `ψ_bnd` THE SOLVER CANNOT YET SUPPLY.**
-`psiBoundary()` is the CONVERGED value and there is none before the first solve,
-so the driver reads `ψ` of the initial iterate at whichever bounding point the
-file named — the X-point seed, the limiter contact, or the maximum over the
-meshed limiter surface. Getting the iterate is `prepare()`: `setInitialGuess()`
-only records the guess, and what puts it into `potential()` is the projection
-`prepare()` does, which `solve()` would do a moment later anyway. That costs one
-assembly per cycle and is the only route that works for the ramp and the bump,
-which arrive as `Coefficient`s and have no field to read.
-
-**AND THE FREEZE IS LEFT IN FORCE AFTERWARDS, DELIBERATELY.** The answer is the
-solution of the problem the LAST sweep posed — that support, that threshold — and
-everything downstream reads the source: the post-processing, the estimator, the
-flux surfaces, the axis check. Thawing would evaluate `F` on a support the
-residual was never driven to zero on, which on a settled loop is the same support
-to round-off and on an unsettled one is a different problem wearing the answer's
-numbers. So the fixed-point question is ANSWERED — `plasma_support_settled` in
-the `.nc` — rather than smoothed over by a last refresh nobody solved with.
+**ONE KEY.** `[boundary.xpoint] R, Z` seeds `setXPointBoundary()` — and it is
+a SEED, which is the whole difference from `[boundary.limiter]`: the driver
+carries it forward across adaptive cycles as it carries `psiAxisGuess`, echoes
+nothing of it back into the `.nc`, and reports how far the solve moved it. The
+support moves inside the one bordered Newton on the cut rule, and a decision
+that cycles is held until the merit falls (`DecisionSafeguard`); the run prints
+how often each decision flipped and was held.
 
 **THE DRIVER REPRODUCES `XPointBorder`'s IN-PROCESS ANSWER TO EVERY PRINTED
-DIGIT**, per-sweep iteration counts included, which is the check that says the
+DIGIT**, iteration counts included, which is the check that says the
 TOML route and the API route are one computation.
 
 **AGAINST `freegs4e`, AND THIS COMPARISON IS SHARPER THAN THE LIMITED ONE.**
@@ -1793,9 +1770,10 @@ releases them:
   converted.
 
 `freegs4e` finds 13 of 14 the same way because it re-decides its core every
-Picard step. MEQ freezes its support within a sweep, so a zero-current guess
-floods the first sweep, and a free current can shift the flux level and empty
-a frozen support. Neither the targets nor any border row sees a uniform
+Picard step. M-253 is measured on a support frozen within a sweep, where a
+zero-current guess floods the first sweep and a free current can shift the flux
+level and empty the frozen support; CE-5 deletes the freeze, and IV-6 is not
+re-measured on the live support. Neither the targets nor any border row sees a uniform
 offset. **An inverse trial that leaves no plasma current is rejected** for
 that reason, as one carrying the X-point out of the mesh is. *Converged with
 every target met is not evidence of the basin*: five machines do exactly that
@@ -2386,7 +2364,7 @@ ARE THREE DISTINCT FAILURES** → **[M-117](MEASUREMENTS.md#m-117)**: neither
 `PicardSweeps`, a merit weight transferred
 between machines, nor step-length management repairs them, and E's defect is
 root selection.
-→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Globalisation, and a transferable merit weight, as the repair for the cold failures*; *PicardSweeps and BorderedPicardThenNewton*
+→ **[CLAUDE_DECLINED.md](CLAUDE_DECLINED.md)**, *Globalisation, and a transferable merit weight, as the repair for the cold failures*; *A Picard pre-stage, and BorderedPicardThenNewton, as repairs*
 
 **WHAT AN `exit 2` CAN BE, AND THREE CAUSES WANT THREE REPAIRS.** The bordered
 Newton exits 2 when twelve halvings of the Armijo backtrack leave every trial
@@ -3344,7 +3322,7 @@ and TSC is given a different point, so the accuracy column compares solutions
 of at least two problems and is reported per posture rather than as one column.
 **MEQ TAKES NICE's POSTURE TOO, AND `examples/limited-tokamak-filament-curve
 .toml` IS IT** — the same machine with the contact FOUND on a meshed limiter
-circle, 3 support sweeps and 3.817 s to a `psi_ax` of 9.273894e-02 with the
+circle, to a `psi_ax` of 9.273894e-02 with the
 contact at `( 0.81699, 0.297389 )`. That is **0.38% from the point posture's
 `psi_ax`**, which is the 1.31% in `psi_bnd` above propagating, so the two files
 are one machine under two boundary conditions rather than one problem solved
@@ -3356,28 +3334,23 @@ from.
 take eight threads and what it buys them · the staircase ring reproduced to
 every digit · §4, and M-165
 
-## The driver's first support freeze reads the limiter's own functional
+## A limiter's constraint is the maximum over the faces bounding it
 
 **UNDER `SurfaceAttribute` IT IS THE MAXIMUM OVER THE FACES BOUNDING THE
-LIMITER, NOT OVER THE REGION IT ENCLOSES.** `src/meq/Run.cpp`'s `edgeFluxOf()`
-supplies `psi_bnd` of the iterate the first sweep starts from — the one number
-the freeze needs and the one `psiBoundary()` cannot give before a solve.
-`setLimiterSurface()` constrains `psi_bnd` to the maximum over the faces
-**bounding** the limiter; **the region it encloses contains the magnetic
-axis**, so a maximum over that is `psi_ax` — a span of **−1.63e-05 where the
-true one is +4.76e-02**, of the wrong sign, so the support inverts and the
-plasma becomes everything the plasma is not.
+LIMITER, NOT OVER THE REGION IT ENCLOSES.** `setLimiterSurface()` constrains
+`psi_bnd` to the maximum over the faces **bounding** the limiter; **the region
+it encloses contains the magnetic axis**, so a maximum over that is `psi_ax` —
+a span of **−1.63e-05 where the true one is +4.76e-02**, of the wrong sign, so
+a support posed from it inverts and the plasma becomes everything the plasma
+is not.
 
 **ONE IMPLEMENTATION, NOT TWO.** `meq::collectLimiterPolygon()` and
-`meq::limiterPolygonMaximum()` are free functions; the border calls them and so
-does the driver, on its own field at `offset = 0`. A free function
-because the driver needs the constraint **before any solver exists** — the
-Picard pre-stage's home solver is built unbordered and never hears of the
-limiter at all — so no method on `GradShafranovSolver` could serve all three
-call sites without an ordering rule.
+`meq::limiterPolygonMaximum()` are free functions; the border calls them, and
+so does any caller holding a field and no solver, through the overload that
+takes a `GridFunction`.
 
 **THE BOUND ON THE ESTIMATE IS THE TRANSFERABLE PART** (*Two traps at the
-free-boundary seams*, below): the loop recovers any estimate of `psi_bnd` in
+free-boundary seams*, below): the solve recovers any estimate of `psi_bnd` in
 the neighbourhood, and an estimate of a different quantity converges — from two
 starting points a whole equilibrium apart — to one wall-hugging annulus in
 every printed digit.
@@ -3426,17 +3399,15 @@ matched posing hands both codes the branch rather than letting either search.
 ## Two traps at the free-boundary seams
 
 **A BOUND ON HOW WRONG AN ESTIMATE MAY BE IS A BOUND ON AN ESTIMATE OF THAT
-QUANTITY, AND SAYS NOTHING ABOUT AN ESTIMATE OF A DIFFERENT ONE.** The driver's
-plasma-support loop is a fixed point over the support, so `src/meq/Run.cpp`'s own
-comment is right that *"a bad estimate costs sweeps rather than correctness"* —
-the next sweep re-decides from the answer just reached. That licence does not
-cover a second, informal reading of the constraint that computes something
-else — `max psi` over the region a limiter ENCLOSES rather than over the faces
-BOUNDING it, which is `psi_ax` — and the loop then **converges**, from two
-starting points a whole equilibrium apart, to one wall-hugging annulus.
-`meq::limiterPolygonMaximum()` is the single implementation both call
-(→ **[M-165](MEASUREMENTS.md#m-165)**, *The driver's first support freeze reads
-the limiter's own functional*).
+QUANTITY, AND SAYS NOTHING ABOUT AN ESTIMATE OF A DIFFERENT ONE.** A solve
+that re-decides its support from each iterate recovers from a bad estimate of
+`psi_bnd`. That licence does not cover a second, informal reading of the
+constraint that computes something else — `max psi` over the region a limiter
+ENCLOSES rather than over the faces BOUNDING it, which is `psi_ax` — and the
+solve then **converges**, from two starting points a whole equilibrium apart,
+to one wall-hugging annulus. `meq::limiterPolygonMaximum()` is the single
+implementation (→ **[M-165](MEASUREMENTS.md#m-165)**, *A limiter's constraint
+is the maximum over the faces bounding it*).
 
 **A SENTENCE NAMING WHAT NOTHING TESTS IS A FINDING, NOT A CAVEAT.** A comment
 saying *"THIS BRANCH IS EXERCISED BY NO SHIPPED FIXTURE"* is a reason to build

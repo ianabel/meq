@@ -743,34 +743,30 @@ BOOST_AUTO_TEST_CASE( anEmptyPolygonAndADoublyPinnedContactAreBothRefused )
 }
 
 /*
- * THE DRIVER'S OWN ESTIMATE IS THE SAME FUNCTIONAL AS THE BORDER, AND THE
+ * A CALLER'S OWN ESTIMATE IS THE SAME FUNCTIONAL AS THE BORDER, AND THE
  * REGION IS NOT IT.
  *
- * `src/meq/Run.cpp` needs `psi_bnd` of the iterate the FIRST plasma-support sweep
- * will start from, and the solver cannot supply it: `psiBoundary()` is the
- * CONVERGED value and there is no converged value before the first solve. So
- * the driver evaluates the constraint itself, on a field of its own -- and for
- * as long as no shipped file reached that branch it evaluated a DIFFERENT
- * functional under the same name. `max psi over the meshed limiter surface`
- * describes the maximum over the enclosed REGION exactly as well as it
- * describes the maximum over its boundary, and the region is what was written.
+ * meq::limiterPolygonMaximum( field, attribute, conductors ) evaluates the
+ * limiter's constraint on a field the caller holds, with no solver: the
+ * maximum over the faces BOUNDING the meshed limiter. `max psi over the
+ * meshed limiter surface` describes the maximum over the enclosed REGION
+ * exactly as well, and the region is the wrong functional.
  *
- * THE REGION CONTAINS THE MAGNETIC AXIS. So the estimate was `psi_ax` rather
- * than `psi_bnd`, and `freezePlasmaEdge( axis, boundary )` was posed with a
- * span of nearly zero -- on examples/limited-tokamak-filament-curve.toml,
- * 7.545003e-02 against a `psiAxisGuess` of 7.543374e-02, a span of
- * -1.63e-05 where the true one is +4.76e-02. NEGATIVE, so the support inverts
- * and the plasma becomes everything the plasma is not. MEASUREMENTS.md M-165.
+ * THE REGION CONTAINS THE MAGNETIC AXIS. So its maximum is `psi_ax` rather
+ * than `psi_bnd`, and a support posed from it has a span of nearly zero --
+ * on examples/limited-tokamak-filament-curve.toml, 7.545003e-02 against a
+ * `psiAxisGuess` of 7.543374e-02, a span of -1.63e-05 where the true one is
+ * +4.76e-02. NEGATIVE, so the support inverts and the plasma becomes
+ * everything the plasma is not. MEASUREMENTS.md M-165.
  *
  * TWO ASSERTIONS, AND THE SECOND IS WHAT STOPS THE FIRST BEING VACUOUS. The
  * shared entry point must agree with the border to round-off, and the region
  * maximum must NOT -- on a fixture where they happened to coincide, agreement
  * would say nothing about which one is being computed.
  *
- * IT IS A UNIT CHECK ON A SOLVED FIELD RATHER THAN A DRIVER RUN because what
- * is being pinned is that there is ONE implementation: the driver calls
- * meq::limiterPolygonMaximum() and so does the border, so a driver run would
- * re-measure the agreement of a function with itself.
+ * IT IS A UNIT CHECK ON A SOLVED FIELD because what is being pinned is that
+ * there is ONE implementation: the field's overload and the border both call
+ * meq::limiterPolygonMaximum().
  */
 BOOST_AUTO_TEST_CASE( theDriversOwnEstimateIsTheSameFunctionalAsTheBorder )
 {

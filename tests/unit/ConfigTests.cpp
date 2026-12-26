@@ -2844,19 +2844,14 @@ BOOST_AUTO_TEST_CASE( the_free_boundary_borders_refuse_what_they_cannot_honour )
 }
 
 /*
- * THE SUPPORT'S OUTER LOOP, AND THE ONE THING IT IS INERT WITHOUT.
- *
- * [solver] PlasmaSupportSweeps freezes the plasma support within each solve and
- * re-decides it between them -- docs/free_boundary.rst, The plasma support -- the one
- * discrete state XP-3's border structurally cannot carry. What makes it worth a
- * refusal rather than a default is that
- * meq::NormalisedSource::freezePlasmaEdge is documented INERT unless
- * setPlasmaSupport() is on: on an unconfined source the key buys a loop that
- * re-solves the identical problem until the cap, which converges, costs a
- * multiple of the run, and reports an equilibrium nobody can tell from the
- * right one.
+ * THE REMOVED KEYS ARE REFUSED BY NAME (EDGE-NEWTON-PLAN.md section 9):
+ * [solver] PlasmaSupportSweeps, PicardSweeps and PicardBlend asked for stages
+ * the driver no longer has -- the support frozen within a solve and re-decided
+ * between sweeps, and a Picard on the normalisation before the border. A file
+ * that still sets one is refused at its own key, whatever its value, with a
+ * message naming why and what replaces it, confined source or not.
  */
-BOOST_AUTO_TEST_CASE( the_plasma_support_loop_needs_a_support_to_freeze )
+BOOST_AUTO_TEST_CASE( the_removed_sweep_keys_are_refused_naming_what_replaces_them )
 {
 	std::string const head =
 		"[mesh]\nRMin = 0.0\nRMax = 1.7\nZMin = -1.7\nZMax = 1.7\n\n"
@@ -2873,29 +2868,105 @@ BOOST_AUTO_TEST_CASE( the_plasma_support_loop_needs_a_support_to_freeze )
 		"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
 		"GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
 
-	Configuration const looped =
-		parse( head + confined + "\n[solver]\nPlasmaSupportSweeps = 4\n" );
-	BOOST_TEST( looped.getSolver().plasmaSupportSweeps == 4 );
+	// The control: the same files without the keys parse.
+	BOOST_CHECK_NO_THROW( parse( head + confined ) );
+	BOOST_CHECK_NO_THROW( parse( head + unconfined ) );
 
-	// ZERO IS THE DEFAULT AND IS TODAY'S BEHAVIOUR -- the support moving inside
-	// Newton -- so every file without the key is bit-unchanged.
-	BOOST_TEST( parse( head + confined ).getSolver().plasmaSupportSweeps == 0 );
-
-	// AND ZERO IS ACCEPTED ON AN UNCONFINED SOURCE, which is the control: the
-	// refusal below has to be about the loop and not about the key existing.
-	BOOST_CHECK_NO_THROW(
-		parse( head + unconfined + "\n[solver]\nPlasmaSupportSweeps = 0\n" ) );
-
-	auto const refuses = []( std::string const & text, std::string const & key )
+	struct Case
 	{
-		BOOST_CHECK_EXCEPTION( parse( text ), ConfigError,
-			[&]( ConfigError const & e ) { return e.getKey() == key; } );
+		char const *key;
+		char const *line;
+		char const *why;
+		char const *replacement;
 	};
+	std::vector< Case > const cases = {
+		{ "solver.PlasmaSupportSweeps", "PlasmaSupportSweeps = 4", "is removed", "cut rule" },
+		{ "solver.PlasmaSupportSweeps", "PlasmaSupportSweeps = 0", "is removed", "cut rule" },
+		{ "solver.PicardSweeps", "PicardSweeps = 2", "is removed", "chooses its branch" },
+		{ "solver.PicardBlend", "PicardBlend = 0.5", "removed Picard pre-stage", "CE-5" } };
+	for ( Case const &c : cases )
+		for ( std::string const *source : { &confined, &unconfined } )
+		{
+			std::string const text = head + *source + "\n[solver]\n" + c.line + "\n";
+			bool refused = false;
+			try
+			{
+				parse( text );
+			}
+			catch ( ConfigError const &e )
+			{
+				refused = true;
+				std::string const what = e.what();
+				BOOST_TEST( e.getKey() == c.key, c.line << ": refused at " << e.getKey() );
+				BOOST_TEST( what.find( c.why ) != std::string::npos, c.line << ": " << what );
+				BOOST_TEST( what.find( c.replacement ) != std::string::npos, c.line << ": " << what );
+			}
+			BOOST_TEST( refused, c.line << " was accepted" );
+		}
+}
 
-	refuses( head + unconfined + "\n[solver]\nPlasmaSupportSweeps = 4\n",
-	         "solver.PlasmaSupportSweeps" );
-	refuses( head + confined + "\n[solver]\nPlasmaSupportSweeps = -1\n",
-	         "solver.PlasmaSupportSweeps" );
+/*
+ * [solver] CurrentContinuationStart, Growth and Retries: the cold solve's
+ * continuation in [source] PlasmaCurrent, off unless one is given, read
+ * beside a prescribed current, refused out of range at its own key and
+ * refused without a current, since it would be read and do nothing.
+ */
+BOOST_AUTO_TEST_CASE( the_current_continuation_keys_are_read_beside_a_prescribed_current )
+{
+	std::string const head =
+		"[mesh]\nRMin = 0.0\nRMax = 1.7\nZMin = -1.7\nZMax = 1.7\n\n"
+		"[discretisation]\nPolynomialDegree = 2\n\n";
+	std::string const sourceHead =
+		"[source]\nType = \"mhd\"\nNormalised = true\nConfineToPlasma = true\n"
+		"PsiAxis = 0.1\n"
+		"PPrimeFile = \"" + exampleData( "fb-pprime.dat" ) + "\"\n"
+		"GGPrimeFile = \"" + exampleData( "fb-ggprime.dat" ) + "\"\n";
+	std::string const current = sourceHead + "PlasmaCurrent = 2.0e5\n";
+
+	{
+		Configuration const plain = parse( head + current );
+		BOOST_TEST( !plain.getSolver().continuationGiven );
+		BOOST_TEST( plain.getSolver().continuationStart == 0.125 );
+		BOOST_TEST( plain.getSolver().continuationGrowth == 2.0 );
+		BOOST_TEST( plain.getSolver().continuationRetries == 6 );
+	}
+	{
+		Configuration const given = parse( head + current + "\n[solver]\nCurrentContinuationStart = 0.25\n"
+		                            "CurrentContinuationGrowth = 1.5\nCurrentContinuationRetries = 3\n" );
+		BOOST_TEST( given.getSolver().continuationGiven );
+		BOOST_TEST( given.getSolver().continuationStart == 0.25 );
+		BOOST_TEST( given.getSolver().continuationGrowth == 1.5 );
+		BOOST_TEST( given.getSolver().continuationRetries == 3 );
+	}
+	struct Case
+	{
+		std::string source;
+		char const *line;
+		char const *key;
+		char const *why;
+	};
+	std::vector< Case > const cases = {
+		{ current, "CurrentContinuationStart = 0.0", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationStart = 1.5", "solver.CurrentContinuationStart", "( 0, 1 ]" },
+		{ current, "CurrentContinuationGrowth = 1.0", "solver.CurrentContinuationGrowth", "greater than one" },
+		{ current, "CurrentContinuationRetries = -1", "solver.CurrentContinuationRetries", "cannot be negative" },
+		{ sourceHead, "CurrentContinuationStart = 0.25", "solver.CurrentContinuationStart", "prescribes no current" },
+		{ sourceHead, "CurrentContinuationRetries = 2", "solver.CurrentContinuationRetries", "prescribes no current" } };
+	for ( Case const &c : cases )
+	{
+		bool refused = false;
+		try
+		{
+			parse( head + c.source + "\n[solver]\n" + c.line + "\n" );
+		}
+		catch ( ConfigError const &e )
+		{
+			refused = true;
+			BOOST_TEST( e.getKey() == c.key, c.line << ": refused at " << e.getKey() );
+			BOOST_TEST( std::string( e.what() ).find( c.why ) != std::string::npos, c.line << ": " << e.what() );
+		}
+		BOOST_TEST( refused, c.line << " was accepted" );
+	}
 }
 
 /*
@@ -4730,12 +4801,14 @@ BOOST_AUTO_TEST_CASE( a_box_support_defaults_to_the_mirrors_stabilisation )
 }
 
 /// [discretisation] CutRule: the exact cut rule at the plasma edge, TRUE BY
-/// DEFAULT BESIDE A BOX SUPPORT and false beside a one-sided one, where true
-/// is refused, naming EDGE-NEWTON-PLAN.md CE-5, until the driver runs with no
-/// sweeps. Each on both source types that carry a support, for the reserved-key
-/// trap's reason. The shipped mirrors take the default. (Its refusal under
-/// --device is the driver's: RotatingMirror's device suite.)
-BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_elsewhere )
+/// DEFAULT WHEREVER THE PLASMA HAS AN EDGE TO CUT -- a box support, and a
+/// normalised source confined to the plasma on a one-sided support, which the
+/// driver solves with no sweeps (EDGE-NEWTON-PLAN.md CE-5) -- false where the
+/// source is not confined, and refused there, naming why. Each on both source
+/// types that carry a support, for the reserved-key trap's reason. The shipped
+/// mirrors and confined tokamaks take the default. (Its refusal under --device
+/// is the driver's: RotatingMirror's device suite.)
+BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_wherever_the_plasma_has_an_edge_and_is_refused_elsewhere )
 {
 	auto withDiscretisation = []( std::string text, std::string const & lines )
 	{
@@ -4754,13 +4827,20 @@ BOOST_AUTO_TEST_CASE( the_cut_rule_defaults_true_beside_a_box_and_is_refused_els
 		BOOST_TEST( !parse( withDiscretisation( box, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 
+		std::string const confined = source.build( oneSided + "ConfineToPlasma = true\n", "" );
+		BOOST_TEST( parse( confined ).getDiscretisation().cutRule, source.name << ": a confined one-sided default" );
+		BOOST_TEST( parse( withDiscretisation( confined, "CutRule = true\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+		BOOST_TEST( !parse( withDiscretisation( confined, "CutRule = false\n" ) ).getDiscretisation().cutRule,
+		            source.name );
+
 		std::string const tokamak = source.build( oneSided, "" );
-		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": a one-sided default" );
+		BOOST_TEST( !parse( tokamak ).getDiscretisation().cutRule, source.name << ": an unconfined default" );
 		BOOST_TEST( !parse( withDiscretisation( tokamak, "CutRule = false\n" ) ).getDiscretisation().cutRule,
 		            source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( tokamak, "CutRule = true\n" ) ) == "discretisation.CutRule",
 		            source.name );
-		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "CE-5" )
+		BOOST_TEST( refusalMessage( withDiscretisation( tokamak, "CutRule = true\n" ) ).find( "no edge to cut" )
 		            != std::string::npos, source.name );
 		BOOST_TEST( refusedKey( withDiscretisation( box, "CutRule = 1\n" ) ) == "discretisation.CutRule",
 		            source.name << ": a number is not a boolean" );
@@ -4932,13 +5012,10 @@ BOOST_AUTO_TEST_CASE( the_mirrors_labels_compose_with_the_boundary_blocks )
 	}
 }
 
-/// WHAT THE BOX HAS NO STATE FOR: the support loop judges a sweep settled by
-/// the connectivity fill's component, which the box switches off; the closed
-/// family's four sizes have no closed surface to size -- FluxSurfaces itself
-/// is the mirror's open lines (PY-5), sized by its own keys; the X-point border's
-/// own controls have no X-point. And PicardSweeps, refused beside any
-/// [source.axis] for a measured reason -- asserted on a tokamak's prescribed
-/// axis too, below, so the refusal is not read as the box's.
+/// WHAT THE BOX HAS NO STATE FOR: the closed family's four sizes have no
+/// closed surface to size -- FluxSurfaces itself is the mirror's open lines
+/// (PY-5), sized by its own keys; the X-point border's own controls have no
+/// X-point.
 BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 {
 	struct Case
@@ -4948,9 +5025,6 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		char const * key;  ///< "" for accepted
 	};
 	std::vector< Case > const cases = {
-		{ "PlasmaSupportSweeps", "\n[solver]\nPlasmaSupportSweeps = 1\n", "solver.PlasmaSupportSweeps" },
-		{ "PicardSweeps", "\n[solver]\nPicardSweeps = 2\n", "solver.PicardSweeps" },
-		{ "PlasmaSupportSweeps = 0", "\n[solver]\nPlasmaSupportSweeps = 0\n", "" },
 		{ "FluxSurfaces", "\n[output]\nFluxSurfaces = true\n", "" },
 		{ "FluxSurfaceCount", "\n[output]\nFluxSurfaceCount = 8\n", "output.FluxSurfaceCount" },
 		{ "FluxAngleCount", "\n[output]\nFluxAngleCount = 8\n", "output.FluxAngleCount" },
@@ -5006,16 +5080,6 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		BOOST_TEST( refusalMessage( source.build( boxScalars, electrodeTable + limiterTable
 			+ "\n[[inverse.isoflux]]\nR1 = 0.3\nZ1 = 0.0\nR2 = 0.3\nZ2 = 1.0\n" ) )
 			.find( "SupportShape" ) != std::string::npos, source.name );
-
-	for ( NamedBuilder const & source : normalisedSources() )
-	{
-		BOOST_TEST( refusedKey( source.build( "Normalised = true\nPsiAxis = 1.0\n",
-			axisTable + limiterTable + "\n[solver]\nPicardSweeps = 2\n" ) )
-			== "solver.PicardSweeps", source.name << ": PicardSweeps beside a prescribed axis" );
-		BOOST_TEST( refusedKey( source.build( "Normalised = true\nPsiAxis = 1.0\n",
-			limiterTable + "\n[solver]\nPicardSweeps = 2\n" ) ).empty(),
-			source.name << ": PicardSweeps beside a located axis" );
-	}
 
 	// The controls refused beside the box stay legal beside an X-point, where
 	// the driver applies them: the refusal is about the box, not the keys.

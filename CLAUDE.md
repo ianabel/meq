@@ -109,7 +109,8 @@ the exact cut rule at the plasma edge and the fixed rule are two
 discretisations of one equilibrium, 6.4e-08 of `ψ_inner` apart on the
 mirror at `k = 2`, PlasmaSize 0.1, where halving `PlasmaSize` moves it 1.1e-07
 (→ **[M-491](MEASUREMENTS.md#m-491)**). True by default beside a box
-support, refused elsewhere until CE-5; under `--device` it is the cut rule's
+support and beside a normalised source confined to the plasma, refused
+where there is no edge to cut; under `--device` it is the cut rule's
 device route for an mhd box (CE-6) and refused for a rotating one, whose
 source has no device form (`CLAUDE_DRIVER.md`, *The two performance keys*).
 
@@ -248,15 +249,24 @@ EDGE-NEWTON-PLAN.md §0),
 `theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
 `Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
 `TODO`, *Anisotropic pressure*), and `XPointBorder`'s
-`theXPointBorderClosesOnTheSaddle`, whose bootstrap history alternates odd and
-even, read as a tail order of 6.84 once the adaptive axis row lands its last
-step at round-off (→ **[M-410](MEASUREMENTS.md#m-410)**, `TODO`, *Bordered
-solves that CRAWL*), and `CutBorderJacobian`'s
-`theDivertedMachineAtJZeroConvergesUnderRefinement` and
-`theDivertedMachineSolvesColdOnTheCutRuleOnceRefined`: the `j = 0` stage
+`theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton`, whose
+bordered Picard pre-stage, cold on the live support, takes the X-point element
+alone to the machine's second equilibrium (`ψ_ax` 8.4867e-02, in 21 steps, 15
+of them Picard) where the bordered Newton takes it to freegs4e's (8.2661e-02,
+in 17), and `theBorderAndTheOuterLoopReachTheSameEquilibrium`, XP-2's outer
+loop on the live support, following the saddle from the seed, converging in
+four sweeps to a fourth equilibrium (`ψ_ax` 7.5380e-02, X ( 1.1138, −0.5362 )),
+0.070 m from XP-3's X-point, its X-point element not split, its rewrite as the
+control waiting on CE-7 (→ **[M-701](MEASUREMENTS.md#m-701)**,
+**[M-707](MEASUREMENTS.md#m-707)**), `DriverAcceptance`'s
+`theDriverSolvesADivertedTokamak` and `theDriverMeshesTheMachineItSolves`,
+whose diverted files reach B on CE-5's live support (`ψ_ax` 0.026 to 0.027
+from freegs4e's and the committed mesh's), and
+`theDriverSolvesACoilSubtractedMachine`, rescued by the retry rung
+(→ **[M-703](MEASUREMENTS.md#m-703)**), and `CutBorderJacobian`'s
+`theDivertedMachineAtJZeroConvergesUnderRefinement`: the `j = 0` stage
 the first refines sits 0.002 to 0.004 below a fold of its branch, and the
-machine has three discrete equilibria at `j ≥ 1`, so the second's cold solve
-on a refined mesh ends at the relocation cap or on another of them
+machine has three discrete equilibria at `j ≥ 1`
 (→ **[M-443](MEASUREMENTS.md#m-443)**, **[M-449](MEASUREMENTS.md#m-449)**,
 **[M-450](MEASUREMENTS.md#m-450)**, `TODO`, SECOND); and
 `theDivertedMachineSolvesOnTheCutRuleWithTheXPointElementSplit` and
