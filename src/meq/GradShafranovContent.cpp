@@ -808,37 +808,15 @@ namespace meq
 			selection->wholeAtFloor[ j ] = largest( moves( wholeDelta ) );
 			selection->cutAtFloor[ j ] = largest( moves( cutDelta ) );
 		}
-		// Raise, the greatest gain first, while the estimate is above the budget.
+		// Raised, the greatest gain first, while the estimate is above the
+		// budget; every interval where no choice meets it.
+		MomentOrderChoice const choice = chooseMomentOrders( floorMoves, topMoves, selection->budget );
 		selection->orders.assign( intervals, floor );
-		auto estimate = [ & ]()
-		{
-			std::vector<double> sum( 2*system.blocks()*knots, 0.0 );
-			for ( std::size_t j = 0; j < intervals; ++j )
-			{
-				std::vector<double> const &m = selection->orders[ j ] == top ? topMoves[ j ] : floorMoves[ j ];
-				for ( std::size_t r = 0; r < sum.size(); ++r )
-					sum[ r ] += m[ r ];
-			}
-			return largest( sum );
-		};
-		selection->estimateAtFloor = estimate();
-		double now = selection->estimateAtFloor;
-		while ( now > selection->budget )
-		{
-			std::size_t best = intervals;
-			double gain = 0.0;
-			for ( std::size_t j = 0; j < intervals; ++j )
-				if ( selection->orders[ j ] == floor && selection->atFloor[ j ] - selection->atTop[ j ] > gain )
-				{
-					gain = selection->atFloor[ j ] - selection->atTop[ j ];
-					best = j;
-				}
-			if ( best == intervals )
-				break;
-			selection->orders[ best ] = top;
-			now = estimate();
-		}
-		selection->estimateSelected = now;
+		for ( std::size_t j = 0; j < intervals; ++j )
+			if ( choice.raised[ j ] )
+				selection->orders[ j ] = top;
+		selection->estimateAtFloor = choice.estimateAtFloor;
+		selection->estimateSelected = choice.estimateSelected;
 		selection->seconds = std::chrono::duration<double>( std::chrono::steady_clock::now() - started ).count();
 		momentOrderSelectionValue = std::move( selection );
 	}

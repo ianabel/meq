@@ -233,6 +233,10 @@ namespace mirror
 		return radius <= 0.63 && std::abs( z ) <= 1.5;
 	}
 
+	/// The plasma box's outer radius in meshFile(): the box is R <= this,
+	/// |z| <= PlasmaMesh::axialEdge.
+	inline constexpr double plasmaBoxRadius = 0.75;
+
 	/**
 	 * WHAT A PLASMA CASE ASKS OF THE MESH, beyond the vacuum's.
 	 *
@@ -308,8 +312,8 @@ namespace mirror
 					m.innerRadius, -m.centreZ - 0.5*m.length, width, m.length,
 					m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
 			std::snprintf( geometry, sizeof geometry,
-				"--plasma 0.0 %.17g 0.75 %.17g%s%s", -plasma.axialEdge,
-				2.0*plasma.axialEdge,
+				"--plasma 0.0 %.17g %.17g %.17g%s%s", -plasma.axialEdge,
+				plasmaBoxRadius, 2.0*plasma.axialEdge,
 				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "", packs );
 		}
 		else
@@ -324,7 +328,7 @@ namespace mirror
 		{
 			for ( double start : { -plasma.axialEdge, plasma.axialEdge } )
 			{
-				meq::ThroatPolygon const polygon = meq::throatPlane( start, 0.75, meshRadius );
+				meq::ThroatPolygon const polygon = meq::throatPlane( start, plasmaBoxRadius, meshRadius );
 				ends += " --throat-polygon";
 				char vertex[ 96 ];
 				for ( std::size_t i = 0; i < polygon.radius.size(); ++i )

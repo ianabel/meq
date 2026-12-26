@@ -4080,7 +4080,9 @@ namespace meq
 			 * value and gradient at each knot, relative to each block's largest
 			 * -- and raised from the floor to the top, the greatest gain first,
 			 * until that error, summed interval by interval in absolute value,
-			 * is within contentMomentShare of the target. Every later solve of
+			 * is within contentMomentShare of the target, and every interval
+			 * where no choice brings it within (meq::chooseMomentOrders()).
+			 * Every later solve of
 			 * the session on the mesh reads the selection
 			 * (MomentRule::intervalOrders); a solve on another mesh, after an
 			 * adapt, runs at the top until another is made.
@@ -6593,16 +6595,16 @@ namespace meq
 			 * order fixed by N, so a run is the same bits at every thread count,
 			 * more than N included. THE BITS DEPEND ON N: it is a constant held
 			 * fixed across every run to be compared, not the current run's
-			 * thread count. MKL's mode covers a solve of one right-hand side and
-			 * not a blocked solve of several, so with it on the trace solver
-			 * solves each column on its own. **The factorisation stays threaded
-			 * and the solve phase does not**: on oneMKL 2026.2 a reproducible
-			 * solve of one column runs on one core at any thread count, and the
-			 * blocked solve, which threads, is not reproducible. On the k = 2
-			 * cases the backsolve leg costs 6 to 13 times the default's
-			 * (MEASUREMENTS.md M-612; open, `TODO`, *PARDISO's reproducible
-			 * solve is serial*). A test that compares runs across thread counts
-			 * sets it. PARDISO only: the
+			 * thread count. **With it on, every PARDISO call runs at N
+			 * threads**, whatever setTraceSolverThreads() and the run's count
+			 * say: a blocked solve's bits follow the count its factorisation
+			 * ran at, so held at N a blocked, threaded solve of several
+			 * right-hand sides is the same bits at every run thread count and
+			 * repeats run to run (MEASUREMENTS.md M-612, M-774). A column's
+			 * bits depend on the block it is solved in, which one code path
+			 * keeps fixed. A run at fewer threads than N oversubscribes its
+			 * cores in PARDISO's calls. A test that compares runs across
+			 * thread counts sets it. PARDISO only: the
 			 * other packages ignore it, and MKL's BLAS elsewhere in the process
 			 * is not covered. Read by the next trace solver built, before its
 			 * analysis, which is the only place it takes effect.
@@ -6618,8 +6620,8 @@ namespace meq
 			static constexpr int traceThreadsFromOpenMP = -1;
 
 			/**
-			 * MKL'S THREADS FOR PARDISO'S OWN CALLS -- the trace factorisation,
-			 * its solves and the column-by-column reproducible solve -- set for
+			 * MKL'S THREADS FOR PARDISO'S OWN CALLS -- the trace factorisation
+			 * and its solves -- set for
 			 * the calling thread around each call alone, and the previous
 			 * setting put back after (MKL_Set_Num_Threads_Local()). Every
 			 * other MKL call in the process keeps the count it inherits.
@@ -6634,7 +6636,7 @@ namespace meq
 			 * one (MEASUREMENTS.md M-618, M-620). The threads change the last
 			 * bits of a threaded factorisation, run to run as well as count to
 			 * count; setTraceSolverReproducible() makes them one answer, and
-			 * its N stands at any count set here. PARDISO only; read by the
+			 * its N replaces the count set here. PARDISO only; read by the
 			 * next trace solver built.
 			 *
 			 * @throws std::invalid_argument below traceThreadsFromOpenMP.
@@ -10019,6 +10021,21 @@ namespace meq
 			/// unprojected inverse map.
 			bool midplaneReference( int element, double radius,
 			                        mfem::IntegrationPoint &reference ) const;
+
+			/**
+			 * UNDER AN ANISOTROPY, how many equal pieces each midplane panel's
+			 * Gauss-Legendre rule is taken on, so that the integral of
+			 * ( r q_R + Delta dpsi_c/dR )/( 1 - Delta ) at @a state stands at
+			 * round-off on any panel. That integrand is not a polynomial, so one
+			 * rule's error grows with the panel's length, which is the mesh's;
+			 * the pieces double until two counts agree to 8 eps of the panel's
+			 * integral of the magnitude (at most 256). midplaneFieldOf() and
+			 * the linearised midplaneCovector() take the same count, each panel
+			 * whole -- the last one's partial integral on its own count -- so the
+			 * row is still that field's derivative. One per run, all 1 without
+			 * an anisotropy, where the integrand is the rule's polynomial.
+			 */
+			std::vector<int> midplanePanelPieces( mfem::Vector const &state ) const;
 
 			/// midplaneGaugeRefreshes().
 			int midplaneRefreshCount = 0;

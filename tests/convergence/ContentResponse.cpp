@@ -586,7 +586,10 @@ BOOST_AUTO_TEST_CASE( theResponseIsTheResolvesDifferenced )
 		std::printf( "  %s: not resolvable by differencing at eps = %.1e (the noise bound, of each kind's "
 		             "scale): %s\n", directions[ d ].name.c_str(), eps, unresolved.empty() ? "none" : unresolved.c_str() );
 	}
+	// Back at the base inputs warm from the base's state: the base's answer,
+	// to the bit, so nothing the differences solved is left in the session.
 	BOOST_TEST_REQUIRE( run->resolve( base.session(), at ) == meq::Solved );
+	BOOST_TEST( run->snapshot()->state == at->state, boost::test_tools::per_element() );
 }
 
 namespace

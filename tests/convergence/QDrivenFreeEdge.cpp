@@ -522,7 +522,10 @@ namespace
 	 * within 1e-8 of the Jacobian's size; in single the differences are noise
 	 * (M-406), printed only.
 	 */
-	void shapeAgainstDifferences( Edge edge, bool withConductor = false )
+	/// The tracer's tolerances the reference is differenced at: 1e-15, the
+	/// asserted one, and with the default 1e-12 beside it in the study.
+	void shapeAgainstDifferences( Edge edge, bool withConductor = false,
+	                              std::vector<double> const &tolerances = { 1.0e-15 } )
 	{
 		Machine machine( edge, 9, 2, meq::ScalePin::EdgeField, withConductor );
 		meq::ToroidalFieldSpline const exact = machine.splineOf( referenceGSquared );
@@ -543,8 +546,9 @@ namespace
 		 * the best step, 1e-6, against the bound's 1e-8 -- the reference, not
 		 * the derivative (M-412). Richardson does not lift it: a perturbed
 		 * root crossing an element face, where grad psi~ jumps, puts an O( s )
-		 * kink in D( s ). Traced at 1e-15 the noise falls with the tolerance,
-		 * and the default is printed beside it.
+		 * kink in D( s ). Traced at 1e-15 the noise falls with the tolerance;
+		 * the default's ladder, which M-412 reads, is the study
+		 * theShapeDifferencesAtTheDefaultTracer, run by name.
 		 */
 		auto differencedAt = [ & ]( double step, double tolerance )
 		{
@@ -574,7 +578,7 @@ namespace
 			return apart/largest;
 		};
 		double best = std::numeric_limits<double>::infinity();
-		for ( double tolerance : { 1.0e-12, 1.0e-15 } )
+		for ( double tolerance : tolerances )
 			for ( double step : { 1.0e-5, 3.0e-6, 1.0e-6, 3.0e-7, 1.0e-7 } )
 			{
 				std::vector<double> const reference = differencedAt( step, tolerance );
@@ -604,6 +608,12 @@ namespace
 BOOST_AUTO_TEST_CASE( theLimitedShapeDerivativeIsTheDifferencedOne ) { shapeAgainstDifferences( Edge::Limited ); }
 BOOST_AUTO_TEST_CASE( theDivertedShapeDerivativeIsTheDifferencedOne ) { shapeAgainstDifferences( Edge::Diverted ); }
 BOOST_AUTO_TEST_CASE( theShapeDerivativeCarriesTheConductors ) { shapeAgainstDifferences( Edge::Limited, true ); }
+/// The limited edge's differences at the default tracer beside 1e-15 (M-412):
+/// a study, run by name.
+BOOST_AUTO_TEST_CASE( theShapeDifferencesAtTheDefaultTracer, *boost::unit_test::disabled() )
+{
+	shapeAgainstDifferences( Edge::Limited, false, { 1.0e-12, 1.0e-15 } );
+}
 BOOST_AUTO_TEST_CASE( theLimitedTangentIsTheDifferencedOne ) { tangentAgainstSolves( Edge::Limited ); }
 BOOST_AUTO_TEST_CASE( theDivertedTangentIsTheDifferencedOne ) { tangentAgainstSolves( Edge::Diverted ); }
 BOOST_AUTO_TEST_CASE( theLimitedLoopRecoversItsField ) { roundTrip( Edge::Limited ); }

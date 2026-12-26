@@ -375,61 +375,95 @@ BOOST_AUTO_TEST_CASE( probeTheSessionsFactor, *boost::unit_test::disabled() )
  * only 8.94e-4 at the case's own, under Target, and nothing adapts
  * (MEASUREMENTS.md M-771).
  *
- * TWO JUDGES.
- *   - THE WARM JUDGE, the judge's own loop at its Target from the session's
- *     answer ([initialguess] from the session's .nc: an exact restart on the
- *     session's mesh, refined from there): the slots are within Target of
- *     the equilibrium the session holds, wherever its state came from.
- *   - THE COLD JUDGE: and that equilibrium is the one a cold solve of the
- *     same inputs finds.
- * R_mid on psi_N 1/4 of all three is printed. Here the session's band at
- * half the densities, Newton-Krylov from the opening band, converges 0.10
+ * THE JUDGE, the cold one: the session's slots are within Target of the
+ * equilibrium a cold solve of the same inputs finds. Here the session's band
+ * at half the densities, Newton-Krylov from the opening band, converges 0.10
  * of its extent off its own field and is solved again from the rays
- * (meq::Run's band-off-field check); without that check both assertions
- * fail, by 0.29 in dR_dV (MEASUREMENTS.md M-771).
+ * (meq::Run's band-off-field check); without that check this fails, by 0.29
+ * in dR_dV (MEASUREMENTS.md M-771). Which of the two it was -- served lines
+ * off the session's own field, or a session on another equilibrium -- is
+ * theWarmJudgeSaysWhich's, run by name.
  */
+namespace
+{
+	double const sessionTarget = 1.0e-3;
+
+	/// The session of case 4, adapted at its own densities, its slots served
+	/// and its .nc written to scratch/session.
+	Answer adaptedSession()
+	{
+		double const target = sessionTarget;
+		double const sessionFactor = 0.25;
+		double const hysteresisFactor = 0.5;
+		double const aim = 0.5*target;
+
+		auto run = open( "session", target, 0.0, densities( sessionFactor ) );
+		meq::Run::AdaptReport const opened = run->adapt();
+		BOOST_TEST_REQUIRE( ( opened.outcome == Outcome::Unchanged ), "E " << opened.estimateBefore << ": "
+		                    << opened.reason );
+		BOOST_TEST( opened.target == target );
+		BOOST_TEST( opened.aim == aim );
+		BOOST_TEST( opened.estimateBefore <= aim, "the opening solve stopped above its aim" );
+
+		BOOST_TEST_REQUIRE( run->resolve( densities( hysteresisFactor ) ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const between = run->snapshot();
+		meq::Run::AdaptReport const kept = run->adapt();
+		BOOST_TEST( ( kept.outcome == Outcome::Unchanged ), "E " << kept.estimateBefore << " between the aim and "
+		            "Target moved the mesh: " << kept.reason );
+		BOOST_TEST( kept.estimateBefore > aim, "the hysteresis case's E " << kept.estimateBefore
+		            << " is not above the aim: re-measure hysteresisFactor" );
+		BOOST_TEST( kept.estimateBefore <= target );
+		BOOST_TEST( run->snapshot() == between );
+
+		BOOST_TEST_REQUIRE( run->resolve( densities( 1.0 ) ) == meq::Solved );
+		std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
+		meq::Run::AdaptReport const report = run->adapt();
+		std::printf( "\n  a session's adapt at Target %g: E %.3e -> %.3e (aim %.3e), %d -> %d elements in %d cycles\n",
+		             target, report.estimateBefore, report.estimateAfter, report.aim, report.elementsBefore,
+		             report.elementsAfter, report.cycles );
+		BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Adapted ), "E " << report.estimateBefore << ": "
+		                    << report.reason );
+		BOOST_TEST( report.estimateBefore > target );
+		BOOST_TEST( report.estimateAfter <= aim );
+		BOOST_TEST( run->generation() == 1u );
+		BOOST_TEST( run->snapshot()->inputFingerprint == before->inputFingerprint, "the adapt changed the inputs" );
+
+		Answer adapted;
+		adapted.served = run->mirrorSurfacesAt( lines, "psi_n", std::string( scratch ) + "/session_surfaces.nc" );
+		BOOST_TEST_REQUIRE( run->writeRestart( std::string( scratch ) + "/session" ) == 0, "the session did not write" );
+		return adapted;
+	}
+}
+
 BOOST_AUTO_TEST_CASE( aSessionAdaptsAtItsTargetAndMeetsIt )
 {
-	double const target = 1.0e-3;
-	double const sessionFactor = 0.25;
-	double const hysteresisFactor = 0.5;
-	double const aim = 0.5*target;
+	double const target = sessionTarget;
 	Answer const &judge = theJudge();
+	Answer const adapted = adaptedSession();
+	std::printf( "  R_mid on psi_N 0.25: session %.6f, judge %.6f\n", servedMidplaneRadius( adapted ),
+	             servedMidplaneRadius( judge ) );
+	Worst const w = worst( adapted, judge );
+	std::printf( "  its worst served slot against the judge: %.2e %s on psi_N %g\n", w.error, w.slot.c_str(),
+	             w.psiN );
+	BOOST_TEST( w.error <= target, w.slot << " on psi_N " << w.psiN << " is " << w.error << " off the judge, "
+	            "above Target " << target << ": a served band off its field, or the session on another equilibrium; "
+	            "theWarmJudgeSaysWhich tells them apart (MEASUREMENTS.md M-771)" );
+}
 
-	auto run = open( "session", target, 0.0, densities( sessionFactor ) );
-	meq::Run::AdaptReport const opened = run->adapt();
-	BOOST_TEST_REQUIRE( ( opened.outcome == Outcome::Unchanged ), "E " << opened.estimateBefore << ": "
-	                    << opened.reason );
-	BOOST_TEST( opened.target == target );
-	BOOST_TEST( opened.aim == aim );
-	BOOST_TEST( opened.estimateBefore <= aim, "the opening solve stopped above its aim" );
-
-	BOOST_TEST_REQUIRE( run->resolve( densities( hysteresisFactor ) ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const between = run->snapshot();
-	meq::Run::AdaptReport const kept = run->adapt();
-	BOOST_TEST( ( kept.outcome == Outcome::Unchanged ), "E " << kept.estimateBefore << " between the aim and "
-	            "Target moved the mesh: " << kept.reason );
-	BOOST_TEST( kept.estimateBefore > aim, "the hysteresis case's E " << kept.estimateBefore
-	            << " is not above the aim: re-measure hysteresisFactor" );
-	BOOST_TEST( kept.estimateBefore <= target );
-	BOOST_TEST( run->snapshot() == between );
-
-	BOOST_TEST_REQUIRE( run->resolve( densities( 1.0 ) ) == meq::Solved );
-	std::shared_ptr<meq::EquilibriumSnapshot const> const before = run->snapshot();
-	meq::Run::AdaptReport const report = run->adapt();
-	std::printf( "\n  a session's adapt at Target %g: E %.3e -> %.3e (aim %.3e), %d -> %d elements in %d cycles\n",
-	             target, report.estimateBefore, report.estimateAfter, report.aim, report.elementsBefore,
-	             report.elementsAfter, report.cycles );
-	BOOST_TEST_REQUIRE( ( report.outcome == Outcome::Adapted ), "E " << report.estimateBefore << ": "
-	                    << report.reason );
-	BOOST_TEST( report.estimateBefore > target );
-	BOOST_TEST( report.estimateAfter <= aim );
-	BOOST_TEST( run->generation() == 1u );
-	BOOST_TEST( run->snapshot()->inputFingerprint == before->inputFingerprint, "the adapt changed the inputs" );
-
-	Answer adapted;
-	adapted.served = run->mirrorSurfacesAt( lines, "psi_n", std::string( scratch ) + "/session_surfaces.nc" );
-	BOOST_TEST_REQUIRE( run->writeRestart( std::string( scratch ) + "/session" ) == 0, "the session did not write" );
+/*
+ * WHICH, IF case 4 IS RED. THE WARM JUDGE, the judge's own loop at its Target
+ * from the session's answer ([initialguess] from the session's .nc: an exact
+ * restart on the session's mesh, refined from there): the slots are within
+ * Target of the equilibrium the session holds, wherever its state came from.
+ * Within it while case 4 is red, the session is on another equilibrium than
+ * the cold solve's; off it, its served lines are off its own field. Printed
+ * beside the cold judge; run by name.
+ */
+BOOST_AUTO_TEST_CASE( theWarmJudgeSaysWhich, *boost::unit_test::disabled() )
+{
+	double const target = sessionTarget;
+	Answer const &judge = theJudge();
+	Answer const adapted = adaptedSession();
 
 	// The warm judge: the judge's loop from the session's answer. The run
 	// is handed its configuration as text with no baseDirectory, so the

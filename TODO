@@ -7,6 +7,21 @@ is known and the open questions are named.
 
 
 ================================================================================
+everyPlasmaConsumerReadsTheCutRule reads 7.4e-11 where M-435 has 2.3e-15 (DEFECT)
+Raised 2026-12-24, from the whole-suite run of the test-speed work.
+================================================================================
+
+PlasmaEdgeConvergence's everyPlasmaConsumerReadsTheCutRule fails all six of
+its cut-rule checks: the delivered current, the element regions' plasma area
+and eta_1 read 7.4e-11, 7.3e-11 and 3.8e-11 relative at n = 8 and 1.1e-11,
+1.1e-11 and 5.6e-12 at n = 16, against a floor of 1e3 eps (2.2e-13). M-435
+records 2.3e-15 to 2.1e-15. The case calls only prepare() on a projected
+psi_h, so no solve is involved, and the digits are the same on 18c03c28 and
+391619aa: the cut rule's quadrature, or its tolerance R5, moved between M-435
+and 18c03c28. Open: which commit, by bisecting this one case (seconds each).
+
+
+================================================================================
 In-process meshing for the coupled run: [mesh.generate] without a subprocess
 Raised 2026-12-22, from the one-TOML coupling (meq.manta's inline Config).
 ================================================================================
@@ -99,9 +114,10 @@ both on main.
 
   WHAT IS ESTABLISHED. F jumps at a mirror's labels and holds B there to
   O(h) whatever k (MEASUREMENTS.md M-636); [source.extension] makes F
-  continuous there and converges at the inner label at 6.4 then 9.5 a
+  continuous there and converges at the inner label at 5.4 then 6.9 a
   halving on gf1-jump with InnerWidthFraction 0.6, where the inner ramp is
-  its slope's, near 0.043 in Psi (MirrorLabelExtension asserts it there).
+  its slope's, near 0.043 in Psi, on rungs that are one mesh refined
+  (MirrorLabelExtension asserts it there, M-783).
   At the default third the cap takes that ramp to 0.027, 0.2 to 0.9 of a
   cell along the midplane on the rungs to PlasmaSize 0.025 (M-671), and the
   ladder to 0.0125 reads 3.7 then 1.6 (successive differences 2.9e-4,
@@ -323,6 +339,12 @@ Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
     Z_j           1.2e-8           5.3e-9              1.5e-9
     B_j           1.8e-10          6.6e-11             2.2e-11
 
+  The table is M-676's, on the derived band (65 by 65). The case runs on
+  the session fixtures' band, 25 by 25 (M-775), where its worst kind reads
+  5.5e-9 against the same 2e-9, 10 of 25 lines hold a node that crosses a
+  face over s in [32, 64] and 4 over [0.5, 1], and 18 of 1,225 nodes cross
+  one over [32, 64].
+
   The misses are round-off, not a missing term: each is at its floor, or
   for dR_mid/dpsi 1.3 times it, within the estimate. dR_mid/dpsi, the L
   halves and Z_j have floors above 2e-9 under either rule. dR_mid/dpsi is
@@ -427,15 +449,55 @@ section, non-blocking in CI.
       mesh to the other, and the bound sits between the two, nearly five
       decades below MEQ's 5e-7 accuracy target. What sets the gap on a
       given mesh is not measured.
-  THREE MORE, on the EC2 node, whose Ubuntu gmsh is the x86-64-v3 build: red
+  ONE MORE, on the EC2 node, whose Ubuntu gmsh is the x86-64-v3 build: red
   there and green with baseline gmsh and OCCT on LD_LIBRARY_PATH
-  (2026-12-23), and not in known-red.txt: RotatingMirrorRoute,
-  RotatingMirrorAnisotropicMidplane, and PythonDriverParity's
+  (2026-12-23), and not in known-red.txt: PythonDriverParity's
   test_an_anisotropic_mirror_from_a_dict_is_the_file. The node keeps that
   gmsh (the user, 2026-12-23).
-  WHAT IS OPEN: why the six full-tier tests and these three move on v3's
-  mesh; and the fixes, each a change to its test's fixture, precondition or bound, which
-  wait on a decision. No bound has changed.
+  REPRODUCED HERE, NO RUNNER NEEDED: tools/ci/image-gmsh.sh unpacks the
+  image's amd64v3 libgmsh 4.14 and OCCT 7.9.2 and runs a command with them
+  in front. Each alone moves the mesh: halfdisc.py's RotatingMirrorRoute
+  mesh comes out bit-identical from this machine's gmsh and from the image's
+  baseline amd64 builds, and different from each of v3 libgmsh with baseline
+  OCCT, baseline libgmsh with v3 OCCT, and both v3 (same element count).
+  WHAT IS OPEN: each of these, as its own defect: a claim that holds on
+  one valid mesh and not on another is made to hold on any, by its fixture,
+  its precondition or the code it tests, and no bound is loosened (the
+  user's decision). Two such reds were defects in MEQ and not in the tests:
+  a content-moment selection that could not meet its budget, and a warm
+  resolve's cold reference read at the start's exterior coefficients
+  (MEASUREMENTS.md M-778). One bound was mesh-specific in a test whose claim
+  holds everywhere: RotatingMirrorRoute's landing, the bordered gauge's knot
+  interpolation, which in psi* grows tenfold where the midplane runs through
+  a vertex, and is now asserted in crossing space against that
+  interpolation as measured on the case's own mesh (M-779). The same kink
+  is the first suspect for RotatingMirrorVacuumGauge's 128 knots against 32.
+  RotatingMirrorAnisotropicMidplane was one of each: the midplane flux
+  under Delta was one Gauss rule per panel, short of round-off on a long
+  panel (MEQ's, fixed), and the label columns were compared through geq's
+  C^1 tables, whose knots put a kink in F's slope under any rule point that
+  lands beside one (the test's, now C^2 tables) (M-780).
+  RotatingMirrorResolution was the test's: its rates were read from the rms
+  over geq's nodes, and at the coarse rungs the error gathers at the corners
+  of a few elements where the current is steepest, so which nodes land
+  beside a corner set the rate (one node 0.9 mm from a vertex is 87% of
+  q_h's nodal rms at level 1 on the image's mesh). They are now read in L2
+  over the plasma box, a union of elements on every mesh, and k = 1 starts
+  at level 2, since level 1 to 2 reads 2.84 here and 2.58 on the image's
+  mesh in that norm too (M-781). The k = 1 pair that remains reads 2.871
+  here against the 2.85 it is held to.
+  AdaptiveLabelLines was the test's: it held the field's error AT each
+  midplane label point to the term of the element holding it, from below as
+  well as above, and that error is a signed difference whose zero the point
+  sat beside on the image's mesh (0.01 and 0.03 of e_K). It now reads B's
+  error in L2 over that element, what e_K estimates: 0.16 to 0.88 on both
+  half-discs against the unchanged ( 0.04, 2.24 ) (M-782).
+  MirrorLabelExtension was the test's: its rungs were meshed by gmsh at
+  each PlasmaSize, unrelated triangulations whose successive differences at
+  the inner label scatter with the realisation (5.82 and 4.23 here, 12.1
+  and 2.66 on the image's). Its rungs are now the PlasmaSize 0.1 mesh
+  refined uniformly, and read 5.4 and 6.9 on both against the unchanged 3;
+  without the extension the cut rule reads 2.5 and 2.1 on them (M-783).
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
@@ -1552,7 +1614,7 @@ skips; MEASUREMENTS.md M-477 onwards.
     - point accuracyTarget() at meq::defaultAccuracyTarget;
     - regenerate the references in double (the README's commands);
     - run RunSession's aChangedTableResolvesWarmToTheColdSolve,
-      mirror/aChangedTableResolvesWarmToTheColdSolve and
+      mirror/anUnchangedAFailedAndAChangedResolve and
       mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute, and
       GF1Mirror's gf1ResolvesWarmInTheMidplaneGauge, in both builds,
       plain and under MEQ_SESSION_COMPENSATE; double must read its own
@@ -2642,24 +2704,6 @@ Raised 2026-08-25. A survey, not yet a decision.
   -- not "how nonlinear is F in psi" but "psi_ax is a functional of the solution"
   -- and it is what drove the bordered Newton. See ROADMAP.md.
 
-
-================================================================================
-PARDISO's reproducible solve is serial
-Raised 2026-12-03.
-================================================================================
-
-  [solver] TraceSolverReproducible = N (PARDISO's iparm[33]) makes a run the
-  same bits at every thread count, and its FACTORISATION threads. Its SOLVE
-  PHASE does not: on oneMKL 2026.2 a reproducible solve of one right-hand
-  side runs on one core at any thread count, and the blocked solve of
-  several, which threads, is not reproducible at any N, matrix type or
-  precision tried, so MEQ solves column by column. On the k = 2 DIII-D
-  filament case and skew mirror the backsolve leg costs 6 to 13 times the
-  default's, on 1.0 to 1.9 cores at four and eight threads (MEASUREMENTS.md
-  M-612). A reproducible run is a test's choice and not the default, but a
-  serial leg is a defect by CLAUDE.md's rule. What would fix it is upstream
-  of MEQ: a reproducible blocked solve in MKL, or a threaded reproducible
-  single-column one. M-612's probe is the reproducer.
 
 ================================================================================
 Performance: profile the inside of a solve, then decide which backend applies

@@ -44,6 +44,64 @@ namespace meq
 		return 1 + static_cast<int>( std::ceil( factors - 1e-9 ) );
 	}
 
+	MomentOrderChoice chooseMomentOrders( std::vector<std::vector<double>> const &floorMoves,
+	                                      std::vector<std::vector<double>> const &topMoves, double budget )
+	{
+		std::size_t const intervals = floorMoves.size();
+		std::size_t const entries = intervals == 0 ? 0 : floorMoves.front().size();
+		if ( topMoves.size() != intervals )
+			throw std::invalid_argument( "meq::chooseMomentOrders(): the floor's and the top's moves have "
+			                             "different intervals" );
+		for ( std::size_t j = 0; j < intervals; ++j )
+			if ( floorMoves[ j ].size() != entries || topMoves[ j ].size() != entries )
+				throw std::invalid_argument( "meq::chooseMomentOrders(): an interval's moves have another "
+				                             "number of entries" );
+		auto largest = []( std::vector<double> const &v )
+		{
+			double out = 0.0;
+			for ( double x : v )
+				out = std::max( out, std::abs( x ) );
+			return out;
+		};
+		MomentOrderChoice out;
+		out.raised.assign( intervals, false );
+		auto estimate = [ & ]()
+		{
+			std::vector<double> sum( entries, 0.0 );
+			for ( std::size_t j = 0; j < intervals; ++j )
+			{
+				std::vector<double> const &m = out.raised[ j ] ? topMoves[ j ] : floorMoves[ j ];
+				for ( std::size_t r = 0; r < entries; ++r )
+					sum[ r ] += m[ r ];
+			}
+			return largest( sum );
+		};
+		out.estimateAtFloor = estimate();
+		double now = out.estimateAtFloor;
+		while ( now > budget )
+		{
+			std::size_t best = intervals;
+			double gain = 0.0;
+			for ( std::size_t j = 0; j < intervals; ++j )
+				if ( !out.raised[ j ] && largest( floorMoves[ j ] ) - largest( topMoves[ j ] ) > gain )
+				{
+					gain = largest( floorMoves[ j ] ) - largest( topMoves[ j ] );
+					best = j;
+				}
+			if ( best == intervals )
+				break;
+			out.raised[ best ] = true;
+			now = estimate();
+		}
+		if ( now > budget )
+		{
+			out.raised.assign( intervals, true );
+			now = estimate();
+		}
+		out.estimateSelected = now;
+		return out;
+	}
+
 	namespace
 	{
 		/// Legendre's P_m( y ) and P_m'( y ), m = 0 .. degree.

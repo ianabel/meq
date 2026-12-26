@@ -1514,13 +1514,12 @@ since that is an ellipse.
        the q-driven solve's answer by up to 6e-7). A number ``N > 0`` makes
        a run the same bits at every thread count, more than ``N`` included.
        **The bits depend on** ``N``, so hold it fixed across the runs you
-       compare rather than setting it to each run's thread count. It costs
-       the solve phase and not the factorisation: on it, PARDISO solves each
-       right-hand side on its own, since its reproducible mode does not cover
-       a blocked solve of several, and that solve runs on one core whatever
-       the thread count. The factorisation stays threaded. Measure what it
-       costs your case with ``--profile``, whose ``trace backsolve`` leg is
-       the one that grows. PARDISO only, and
+       compare rather than setting it to each run's thread count. On it,
+       PARDISO runs every call at ``N`` threads whatever the run's thread
+       count and ``TraceSolverThreads`` say, since a solve's bits follow the
+       thread count its factorisation ran at; a run at fewer threads than
+       ``N`` shares its cores with PARDISO's. Measure what it costs your case
+       with ``--profile``. PARDISO only, and
        only PARDISO: MKL's other work in the run is not covered. Beside a
        box it also solves every mirror band by the dense Newton from the
        rays (``[output] MirrorBandNewtonKrylov`` and ``MirrorBandWarmStart``

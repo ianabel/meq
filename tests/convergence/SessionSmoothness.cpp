@@ -314,6 +314,13 @@ namespace mirror_arm
 	};
 	std::vector<Result> results;
 
+	/// Whether measure() differences the tables at every step of `steps`:
+	/// the table MEASUREMENTS.md's M-SESSION-4 and M-SESSION-8 read. Nothing
+	/// asserted reads it -- requireSmooth() reads the floor and the fine
+	/// scan -- so the suite's case leaves it out and the study
+	/// theMirrorsStepTable, run by name, prints it.
+	bool stepTable = false;
+
 	/// The steps differenced, largest first.
 	std::vector<double> const steps = { 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10 };
 
@@ -351,11 +358,11 @@ namespace mirror_arm
 		std::printf( "\n  %s\n", name );
 		std::printf( "    the same tables from two warm starts differ by %.2e "
 		             "(relative, worst output): the map's noise\n", floor );
-		std::printf( "    %8s %12s %12s %12s  %s\n", "h", "max |dD|/|D|",
-		             "worst", "Newton +/-", "|D| at the worst" );
-
 		std::vector<std::vector<double>> differences;
-		for ( double h : steps )
+		if ( stepTable )
+			std::printf( "    %8s %12s %12s %12s  %s\n", "h", "max |dD|/|D|",
+			             "worst", "Newton +/-", "|D| at the worst" );
+		for ( double h : stepTable ? steps : std::vector<double>{} )
 		{
 			std::shared_ptr<meq::EquilibriumSnapshot const> const plus = at( h, base );
 			std::shared_ptr<meq::EquilibriumSnapshot const> const minus = at( -h, base );
@@ -382,7 +389,7 @@ namespace mirror_arm
 			             plus->newtonIterations, minus->newtonIterations, d[ which ] );
 			differences.push_back( d );
 		}
-		if ( g0.values.size() <= 32 )
+		if ( stepTable && g0.values.size() <= 32 )
 		{
 			std::printf( "    the derivative at h = 1e-4, by output:\n" );
 			for ( std::size_t k = 0; k < g0.values.size(); ++k )
@@ -605,6 +612,7 @@ namespace mirror_arm
 		std::vector<std::string> order;
 		std::map<std::string, Worst> worst;
 		std::size_t const settled = 3, manta = 6;   // h = 1e-5 and 1e-8 in `steps`
+		bool const differenced = r.differences.size() > manta;
 		for ( std::size_t k = 0; k < r.names.size(); ++k )
 		{
 			std::string const slot = slotOf( r.names[ k ] );
@@ -615,10 +623,12 @@ namespace mirror_arm
 			w.departure = std::max( w.departure, r.spikes[ k ] );
 			w.with = std::max( w.with, r.spikesWithChange[ k ] );
 			w.without = std::max( w.without, r.spikesWithout[ k ] );
+			if ( !differenced )
+				continue;
 			w.scale = std::max( w.scale, std::abs( r.differences[ settled ][ k ] ) );
 			w.gap = std::max( w.gap, std::abs( r.differences[ manta ][ k ] - r.differences[ settled ][ k ] ) );
 		}
-		for ( std::size_t k = 0; k < r.names.size(); ++k )
+		for ( std::size_t k = 0; differenced && k < r.names.size(); ++k )
 		{
 			Worst &w = worst[ slotOf( r.names[ k ] ) ];
 			double const d = std::abs( r.differences[ settled ][ k ] );
@@ -693,6 +703,7 @@ namespace mirror_arm
  */
 BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 {
+	mirror_arm::stepTable = false;
 	mirror_arm::scanTheMirror();
 	// THE BAND'S ROUND-OFF AMPLIFIER, NOT ITS DISCRETISATION: the band's Newton
 	// is converged to round-off (a further step moves X by 1.7e-15 of its
@@ -704,6 +715,21 @@ BOOST_AUTO_TEST_CASE( theMirrorIsSmoothInItsTables )
 	mirror_arm::requireSmooth( "The decisions are frozen and the lines are read off the band at its frozen counts: "
 	               "what still departs is read by slot above (M-SESSION-8; "
 	               "MANTA-EQUILIBRIUM-PLAN.md section 8.4, MC-2).",
+	               meq::test::session::bandAmplification );
+}
+
+/*
+ * THE SAME SCAN WITH THE STEP TABLE: each table differenced centrally at
+ * every step from 1e-2 to 1e-10, which MEASUREMENTS.md's M-SESSION-4 and
+ * M-SESSION-8 read (the by-slot D8-D5 columns). A study, run by name: it
+ * asserts what theMirrorIsSmoothInItsTables does, at 72 more resolves.
+ */
+BOOST_AUTO_TEST_CASE( theMirrorsStepTable, *boost::unit_test::disabled() )
+{
+	mirror_arm::stepTable = true;
+	mirror_arm::scanTheMirror();
+	mirror_arm::stepTable = false;
+	mirror_arm::requireSmooth( "The step table's study: see theMirrorIsSmoothInItsTables.",
 	               meq::test::session::bandAmplification );
 }
 

@@ -182,7 +182,7 @@ so solves once (`remesh` false, as a resolve), where a run naming the file in
 its own `[initialguess]` goes on with its loop; one under `[adaptivity]` that
 cannot resume so — the fitted path, a file from another
 `[mesh]` — is refused in `setUp()`. `RunSession`'s
-`aResolveAfterAnAdaptIsAFreshSessionOnThatMesh` holds it to the bit, which
+`anAdaptiveSessionResolvesAdaptsAndReopens` holds it to the bit, which
 needs the rest of the border as well: on the exact route a box's labels start
 at the file's `psi_axis` (`ψ_inner`) and `psi_boundary` rather than re-read at
 their points (`labelsFromFile`), and the midplane gauge's knots at the file's
@@ -444,9 +444,11 @@ above. The term halves on every cycle it marks; on gf1-jump the loop meets
 1e-3 at 3,002 elements and 1e-4 at 10,759 at `k = 3` against its own finer
 run, where uniform `k = 3` does not meet 1e-4 by 37,756
 (→ **[M-683](MEASUREMENTS.md#m-683)**). Against the served field it reads
-true over estimated 0.08 to 1.12 at the midplane label points past the
-opening mesh, where the error away from the labels can lead
-(→ **[M-684](MEASUREMENTS.md#m-684)**, `AdaptiveLabelLines`). The cycle table prints the term and what it added
+true over estimated 0.16 to 0.88 past the opening mesh, the field's error in
+L2 over the element holding each midplane label point, on either half-disc;
+on the opening mesh the error away from the labels can lead
+(→ **[M-684](MEASUREMENTS.md#m-684)**, **[M-782](MEASUREMENTS.md#m-782)**,
+`AdaptiveLabelLines`). The cycle table prints the term and what it added
 (`label`, `by label`); the `.nc` carries `adaptive_label_estimate` and the
 last cycle's `element_label_estimate`.
 

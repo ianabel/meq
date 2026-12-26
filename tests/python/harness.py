@@ -37,6 +37,36 @@ REPRODUCIBLE_ARG = f"trace_solver_reproducible={REPRODUCIBLE}"
 STAMPS = {"meq_version"}
 
 
+# THE SESSION FIXTURES' BAND, 25 by 25 as meq.manta's coupled run fixes it at
+# a target of 1e-3 or looser (tests/convergence/SessionCases.hpp's
+# sessionBandNodes): MEQ's own counts climb to their cap of 65 on these
+# fixtures, at 30 to 60 times a state's cost (MEASUREMENTS.md M-775). A case
+# about the derived counts takes ladder_band() instead.
+SESSION_BAND_NODES = 25
+# The derived counts' cap for such a case: the ladder still climbs, two rungs
+# from 9 rather than four to 65 (SessionCases.hpp's ladderBand()).
+LADDER_BAND_CAP = 17
+
+
+def session_band(tables):
+    """`tables` (a configuration as tomllib reads it) with [output]
+    MirrorBandPsiNodes = MirrorBandSigmaNodes = SESSION_BAND_NODES."""
+    output = tables.setdefault("output", {})
+    output["MirrorBandPsiNodes"] = SESSION_BAND_NODES
+    output["MirrorBandSigmaNodes"] = SESSION_BAND_NODES
+    return tables
+
+
+def ladder_band(tables):
+    """`tables` with the band's counts derived, the ladder capped at
+    LADDER_BAND_CAP."""
+    output = tables.setdefault("output", {})
+    output.pop("MirrorBandPsiNodes", None)
+    output.pop("MirrorBandSigmaNodes", None)
+    output["MirrorBandMaxNodes"] = LADDER_BAND_CAP
+    return tables
+
+
 def session_contract(name):
     """A constant of the session's smoothness contract, read from
     tests/convergence/SessionContract.hpp so that the C++ and Python suites

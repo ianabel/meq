@@ -124,6 +124,11 @@ namespace
 	std::string textOf( Case const c )
 	{
 		std::string text = mirrorText( 2, c.cutRule );
+		// Each line's nodes at the derived band's count, 2*65 - 1, on the
+		// session's fixed band: the line ends on the throat's fitted face are
+		// a fixed number, so the hundredth bounding the crossings below is a
+		// share of this count.
+		text.insert( text.find( "\n[output]\n" ) + 10, "MirrorNodeCount = 129\n" );
 		std::string const from = "\n[discretisation]\nPolynomialDegree = 2\n";
 		std::size_t const at = text.find( from );
 		BOOST_TEST_REQUIRE( at != std::string::npos );
@@ -264,9 +269,19 @@ namespace
 }
 }
 
+/*
+ * THE SUITE RUNS THE DIAGONAL of rule x tau: the cut rule under the session's
+ * tau (what a session ships) and the fixed rule under a fixed tau. Since the
+ * session's tau does not bind on this fixture (above), the off-diagonal pair
+ * repeats the diagonal's assertions to round-off; they are kept, disabled and
+ * run by name, for the 2 x 2 that names a red's cause.
+ */
 BOOST_AUTO_TEST_CASE( onTheCutRuleUnderTheSessionsTau ) { checkCase( Case{ true, 10.0 } ); }
-BOOST_AUTO_TEST_CASE( onTheCutRuleUnderAFixedTau ) { checkCase( Case{ true, 0.0 } ); }
-BOOST_AUTO_TEST_CASE( onTheFixedRuleUnderTheSessionsTau ) { checkCase( Case{ false, 10.0 } ); }
+BOOST_AUTO_TEST_CASE( onTheCutRuleUnderAFixedTau, *boost::unit_test::disabled() ) { checkCase( Case{ true, 0.0 } ); }
+BOOST_AUTO_TEST_CASE( onTheFixedRuleUnderTheSessionsTau, *boost::unit_test::disabled() )
+{
+	checkCase( Case{ false, 10.0 } );
+}
 BOOST_AUTO_TEST_CASE( onTheFixedRuleUnderAFixedTau ) { checkCase( Case{ false, 0.0 } ); }
 
 /*

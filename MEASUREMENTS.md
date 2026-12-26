@@ -9793,19 +9793,12 @@ A stopping target three orders tighter moves `ψ` by 0.
 and ended at 4.4e-15, 2.2× above it — a stopping point that can land on
 either side.
 
-**MR-4c, rms over geq's 4225 nodes against level 2, `k = 4` `ψ*`** (whose own
-error is bounded at 3.5e-09 max, 2.0e-10 rms):
-
-| k | levels | `ψ_h` rms | rates | `ψ*` rms | rates |
-|---|---|---|---|---|---|
-| 1 | 1, 2, 3 | 1.41e-04, 4.02e-05, 1.15e-05 | 1.81, 1.81 | 1.33e-05, 1.69e-06, 2.28e-07 | 2.97, 2.89 |
-| 2 | 1, 2, 3 | 3.37e-05, 4.74e-06, 6.51e-07 | 2.83, 2.86 | 9.01e-07, 4.43e-08, 1.50e-09 | 4.35, 4.88 |
-| 3 | 0, 1, 2 | 6.91e-05, 6.57e-06, 5.85e-07 | 3.40, 3.49 | 2.28e-06, 4.93e-08, 5.73e-10 | 5.53, 6.43 |
-
-Design rates under [M-09](#m-09) with the inner edge's `j = 2`: `ψ_h`
-`min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the two-tier rule for
-`ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2` is not yet asymptotic —
-a level-4 probe at `k = 1` reads 1.94 — and is printed.
+**MR-4c**'s rates, in L2 over the plasma box against level 2, `k = 4` `ψ*`,
+are [M-781](#m-781). Design rates under [M-09](#m-09) with the inner edge's
+`j = 2`: `ψ_h` `min( k+1, 3.5 )`, `ψ*` `min( k+2, 4 )`. Asserted under the
+two-tier rule for `ψ*` at every `k` and `ψ_h` at `k = 3`; `ψ_h` at `k ≤ 2`
+is not yet asymptotic — a level-4 probe at `k = 1` reads 1.94 at geq's
+nodes — and is printed.
 
 **Aligning the cutoff**, `ψ*` rms at `k = 3`, with and without the box's edges
 on element faces:
@@ -27885,9 +27878,11 @@ miss by 1.2e-5, 6.0e-6, 2.0e-6 and 7.1e-7 at h = 0.5e-3, 1e-3, 2e-3 and
 **PARDISO'S REPRODUCIBLE MODE (`[solver] TraceSolverReproducible = N`,
 `iparm[33]`): THE DIII-D FILAMENT CASE AND THE SKEW MIRROR AT k = 2 WRITE THE
 SAME `meq.nc` TO THE BIT AT 1, 4 AND 8 THREADS IN DOUBLE AND SINGLE AT N = 8;
-MKL'S MODE COVERS A SOLVE OF ONE RIGHT-HAND SIDE AND NOT A BLOCKED SOLVE OF
-SEVERAL, SO MEQ SOLVES COLUMN BY COLUMN, AND THAT SOLVE RUNS ON ONE CORE: THE
-BACKSOLVE LEG COSTS 6 TO 13 TIMES THE DEFAULT'S.** Branch `pardiso-cnr` off
+WITH PARDISO AT THE RUN'S THREAD COUNT A BLOCKED SOLVE OF SEVERAL RIGHT-HAND
+SIDES IS NOT THE SAME BITS AT EVERY COUNT, AND A SOLVE OF ONE COLUMN AT A
+TIME, WHICH IS, RUNS ON ONE CORE: THE BACKSOLVE LEG COSTS 6 TO 13 TIMES THE
+DEFAULT'S.** MEQ holds PARDISO at N threads instead, and solves blocked
+(M-774). The tables below are the column-by-column route's. Branch `pardiso-cnr` off
 `main` c0829c3, MFEM `meq-integration` 14230f06bb (`PardisoSolver::
 SetReproducible()`, `SetIparm()`, `GetIparm()`), oneMKL 2026.2, Ryzen 7
 3800X, WSL2.
@@ -27958,8 +27953,7 @@ in single are noise:
 
 The factorisation costs what it did. The backsolve costs 7 to 11 times in
 double and 6 to 13 in single at 4 and 8 threads, on 1.0 to 1.9 cores: the
-reproducible solve is serial (`TODO`, *PARDISO's reproducible solve is
-serial*).
+column-by-column solve is serial, which M-774's route replaces.
 
 **5. `SafetyFactorSolver` in single** (`theLoopRecoversTheFieldItsTargetWasBuiltFrom`,
 bound 5e-7). Run directly at `OMP = 8` with MKL at 1, 4 and 8 threads, the
@@ -32077,40 +32071,20 @@ stop on the target and the one-shot marking (AS-2).
 
 ### M-684
 
-**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: AT THE MIDPLANE LABEL
-POINTS TRUE OVER e_K READS 0.08 TO 1.12 PAST THE OPENING MESH, AND ALONG THE
-LABEL LINES ITS MEDIAN IS 0.22 TO 0.57. AN UPPER BOUND WHERE THE LABEL ERROR
-LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
+**THE LABEL TERM AGAINST THE SERVED FIELD ON GF1-JUMP: ALONG THE LABEL
+LINES TRUE OVER e_K HAS ITS MEDIAN AT 0.22 TO 0.57. AN UPPER BOUND WHERE THE
+LABEL ERROR LEADS, WITHIN ONE ORDER, NOT A SHARP ONE.**
 
-**At the midplane label points** (`AdaptiveLabelLines`: `|B|` sampled at
-(0.1, 0) and (0.35, 0), where the electrode and the limiter put the labels,
-against the same loop at Target 1e-4 run until its own term is under its
-threshold, 14,362 elements at `k = 2` and 10,759 at `k = 3`; `e_K` the term
-of the element holding the point; the loop at Target 1e-3 stopped after n
-cycles):
-
-| k | n | elements | largest term | median cut element (mm) | ψ_N 0: true, e_K, ratio | ψ_N 1: true, e_K, ratio |
-|---|---|---|---|---|---|---|
-| 2 | 1 | 1,163 | 4.6e-3 | 100 | 1.2e-3, 2.5e-3, 0.48 | 1.7e-2, 4.2e-3, **4.09** |
-| 2 | 2 | 1,416 | 2.4e-3 | 100 | 1.1e-4, 1.3e-3, 0.08 | 1.2e-3, 2.2e-3, 0.54 |
-| 2 | 3 | 1,669 | 1.2e-3 | 99 | 7.7e-5, 6.4e-4, 0.12 | 1.9e-4, 1.1e-3, 0.17 |
-| 2 | 4 | 2,116 | 6.0e-4 | 50 | 3.5e-4, 3.2e-4, 1.11 | 2.8e-4, 5.5e-4, 0.51 |
-| 2 | 5 | 2,635 | 4.9e-4 | 49 | 3.6e-4, 3.2e-4, 1.12 | 1.8e-4, 2.8e-4, 0.66 |
-| 3 | 1 | 1,163 | 3.2e-3 | 100 | 1.8e-4, 1.7e-3, 0.11 | 3.0e-3, 3.0e-3, 1.02 |
-| 3 | 2 | 1,290 | 1.6e-3 | 100 | 4.7e-4, 8.5e-4, 0.56 | 4.7e-4, 1.5e-3, 0.32 |
-| 3 | 3 | 1,507 | 8.1e-4 | 100 | 3.6e-4, 4.2e-4, 0.85 | 2.8e-4, 7.4e-4, 0.39 |
-| 3 | 4 | 1,793 | 4.5e-4 | 97 | 3.6e-4, 4.2e-4, 0.85 | 2.1e-4, 3.7e-4, 0.56 |
-
-The largest term halves on every cycle on which every element above the
-threshold held it (0.500 to 0.525); where the largest after a cycle is an
-element under the threshold, which the term does not mark, it falls by less
-(0.806, 0.555). The median diameter of the elements the term reads falls on
-every cycle. On the opening mesh at `k = 2` the field's error away from the
-labels is the larger one: MB-1's uniform `k = 2`, 100 mm run reads
-`B_midplane` 1.0e-2 and 1.6e-2 at `ψ_N` 0.5 and 0.75 against the 12-cycle
-run of M-683, and the label term, which reads only the jump, is under the
-true error there (4.09). `AdaptiveLabelLines` asserts the band past the
-opening mesh, `( 0.04, 2.24 )`, a factor of two outside the measured.
+**At the midplane label points** the field's error over the element holding
+each, against that element's term, is M-782's, on both half-discs. The
+largest term halves on every cycle on which every element above the
+threshold held it; where the largest after a cycle is an element under the
+threshold, which the term does not mark, it falls by less. The median
+diameter of the elements the term reads falls on every cycle. On the opening
+mesh at `k = 2` the field's error away from the labels is the larger one:
+MB-1's uniform `k = 2`, 100 mm run reads `B_midplane` 1.0e-2 and 1.6e-2 at
+`ψ_N` 0.5 and 0.75 against the 12-cycle run of M-683, and the label term,
+which reads only the jump, is under the true error there.
 
 **Along the label lines** (the driver's runs of M-683, `B` at the 33 served
 nodes within `|z| ≤ 1.5 m` against the 12-cycle run, `e_K` of the element
@@ -32884,65 +32858,435 @@ both labels). The bounds `meq::Run` takes: a warm band is retried above
 refused above 1e-2, five times the coarsest band measured and a tenth of
 the off-field one.
 
-### M-773
+### M-775
 
-**RunSession'S CASES BY WALL TIME: EIGHT ON THE ROTATING SOURCE TAKE 5.6 s
-TOGETHER, AND THE MIRROR SUITE AND THE LABEL EXTENSION'S THREE TAKE 53 s TO
-2,054 s EACH.** Boost's `testing time` per case
-(`BOOST_TEST_LOG_LEVEL=test_suite`), double, `MKL_NUM_THREADS=1`,
-`OMP_NUM_THREADS=4`, 16 cores. The mirror suite ran beside two other ctests
-at four threads each, so its times are high by up to the load; the rest ran
-alone. The `long` label is drawn at 60 s (`tests/CMakeLists.txt`): the
-cases labelled `long` in the source run as seven ctests by a second label,
-and the rest as `RunSession`:
+**THE SESSION TESTS' TIME IS THE BAND'S, NOT THE SOLVE'S: DERIVED, THE
+COUNTS LADDER REACHES ITS CAP OF 65 ON BOTH SESSION FIXTURES, AND A CASE
+PAYS ABOUT 120 s A STATE FOR IT; AT 25 BY 25, AS `meq.manta` FIXES THEM FOR
+A COUPLED RUN, THE SAME STATE TAKES 2 TO 4 s.** `RunSession`'s
+`probeTheSessionFixturesCost`, double, `MKL_NUM_THREADS=1`,
+`OMP_NUM_THREADS=4`, 16 cores, alone; PARDISO reproducible at N = 8. A cold
+solve with its snapshot (the band is built when the snapshot is read), then
+one resolve: the mirror's Omega 1% up, GF1's content-driven resolve from the
+table state. Unknowns 26,211 at k = 2 and 41,908 at k = 3 on both
+fixtures:
 
-| ctest | label | cases | s |
+| fixture, k | derived (cap 65): cold, resolve s | 25 by 25 | 17 by 17 |
 |---|---|---|---|
-| `RunSessionThreads` | `threads` | 1 | 2054 |
-| `RunSessionCost` | `cost` | 2 | 2109 |
-| `RunSessionAdapt` | `adapt` | 9 | 2179 |
-| `RunSessionContent` | `content` | 7 | 2519 |
-| `RunSessionSpare` | `spare` | 2 | 1535 |
-| `RunSessionExtension` | `extension` | 3 | 360 |
-| `RunSessionLong` | `long`, none of the above | 6 | 2885 |
+| mirror, 2 | 117.8, 67.4 | 1.9, 1.1 | 1.0, 0.7 |
+| mirror, 3 | 121.7, 67.8 | 3.0, 2.1 | 2.3, 1.6 |
+| GF1, 2 | 121.4, 76.0 | 2.0, 9.8 | 1.4, 10.1 |
+| GF1, 3 | 119.3, 81.5 | 4.0, 15.5 | 3.4, 15.4 |
 
+The mesh hardly moves it: on the mirror with derived counts, PlasmaSize 0.15
+(15,033 unknowns at k = 2) resolves in 76.0 s against 74.6 s at 0.1, and at
+0.2 the cut rule refuses the mesh (two elements cut by both labels).
 
-| case | s |
-|---|---|
-| mirror/theSnapshotIsTheSameBitsAtEveryThreadCount | 2053.9 |
-| mirror/theCostOfAWarmResolveAgainstTheFileRestart | 1963.1 |
-| mirror/aResolveThroughTheSpareIsAFreshOnesToTheBit | 1086.7 |
-| mirror/aChangedTableResolvesWarmToTheColdSolve | 960.1 |
-| mirror/theDeliveredContentsConvergeToTheContentsAskedFor | 922.4 |
-| mirror/theContentCrossesTheBandAndIsotropicIsTheBandTablesRoute | 909.0 |
-| mirror/aBandStartedFromTheLastStatesServesTheRaysLinesInFewerSteps | 732.4 |
-| mirror/aFailedResolveLeavesTheRunAsItWas | 549.7 |
-| mirror/aHoldReinstatesItsSnapshotToTheBit | 447.8 |
-| mirror/aResolveAfterAnAdaptIsAFreshSessionOnThatMesh | 422.6 |
-| mirror/theEstimateIsTheSameBitsAtEveryThreadCount | 407.5 |
-| mirror/anUnchangedResolveIsTheAnswerInNoNewtonStep | 399.8 |
-| mirror/theAdaptedMeshIsAFunctionOfTheStateAlone | 393.5 |
-| mirror/anAdaptAboveTargetIsTheNextGenerationAtTheSameInputs | 199.6 |
-| mirror/theServedLinesKeepTheirMeaning | 196.9 |
-| mirror/aFailedAdaptLeavesTheSessionAsItWas | 192.6 |
-| mirror/anAdaptiveSessionResolvesOnTheMeshItHolds | 189.6 |
-| whereTheExtensionActsTheFixedRuleIsTaken | 185.0 |
-| mirror/aContentDrivenSessionResolves | 172.5 |
-| mirror/aContentDrivenGF1ResolvesAtDegreeThree | 160.6 |
-| mirror/theCostOfReadingTheLines | 146.2 |
-| mirror/aContentDrivenSessionResolvesUnderAFixedTau | 145.3 |
-| mirror/whatAMirrorSessionCannotCarryIsRefusedAndItsGaugeIsCarried | 127.9 |
-| mirror/anAdaptBelowTargetChangesNothing | 121.2 |
-| mirror/theSnapshotsLinesAreTheLiveRunsAtTheSessionsLabels | 114.8 |
-| theInnerWidthIsTheFractionOfTheVacuumsRoom | 107.5 |
-| mirror/theMomentRuleFollowsTheTarget | 106.0 |
-| mirror/theMomentRuleKeysReplaceTheDerivedRule | 103.0 |
-| aContentSessionBesideTheLabelExtensionResolvesWarm | 67.3 |
-| mirror/whatCannotAdaptIsRefusedByName | 52.8 |
-| the eight rotating-source cases, together | 5.6 |
+The session fixtures (`SessionCases.hpp`) fix the band at 25 by 25; the
+cases that read the derived counts take the ladder capped at 17
+(`ladderBand()`). The ctests on these fixtures, run three at a time on the
+otherwise idle machine (`ctest -j3`), against their times in a whole suite
+at `ctest -j4` with derived counts, which a whole-suite run inflates by up to
+3 times:
 
-`whatCannotAdaptIsRefusedByName` is under the line and stays in the suite
-that is labelled whole. The two probes the suite holds, `disabled()` and run
-by name (`probeTheAdaptiveMirrorsEstimates` 695 s,
-`profileOneContentDrivenGF1Solve` 252 s), are filtered out of
-`RunSessionLong` by name, since selecting a suite by label enables them.
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `RunSessionThreads` | 180 | 3,537 |
+| `RunSessionAdapt` | 125 | 3,594 |
+| `RunSessionContent` | 304 | 3,160 |
+| `RunSessionSpare` | 153 | 1,096 |
+| `RunSessionExtension` | 29 | -- |
+| `RunSessionLong` | 66 | 1,392 |
+| `RunSession` | 14 | 10 |
+| `ContentResponse` | 397 | 5,246 |
+| `ContentResponseBand` | 239 | 2,836 |
+| `SessionSmoothness` | 325 | 2,080 |
+| `MirrorTableResponse` | 158 | 733 |
+| `MirrorTableResponseFixedRule` | 9 | 394 |
+| `MirrorFamilyTangent` (red) | 58 | 6,537 |
+
+`MirrorTableResponse` keeps each line's nodes at 129, the derived band's
+`2*65 - 1`: at 25 by 25 the derived 49 put 13 and 15 of 1,225 line nodes
+across a face over the stencil on the fixed rule, against its bound of a
+hundredth, since the line ends on the throat's fitted face are a fixed
+number.
+
+The Python session tests take the same band (`harness.session_band()`,
+the MaNTA adapter's `[MEQEquilibrium]` table), and the cases that read the
+derived counts the same capped ladder (`harness.ladder_band()`). Run two at
+a time on the otherwise idle machine (`ctest -j2`), all passing, against
+the last whole suite. `PythonResponse`'s session is the C++ probe's, on the
+25 by 25 band since the C++ fixtures took it, so its fall is that and the
+suite's load. Three at a time with derived counts the machine runs out of
+memory: the kernel killed `PythonMantaAdapterCoupled` at 1,000 s.
+
+| ctest | s | derived counts, whole suite |
+|---|---|---|
+| `PythonMantaAdapterCoupled` | 86 | 3,225 |
+| `PythonMantaAdapterOutputTime` | 111 | 2,826 |
+| `PythonMantaAdapterAdaptive` | 110 | 1,399 |
+| `PythonSession` | 75 | 1,946 |
+| `PythonResponse` | 193 | 1,975 |
+| `PythonResults` | 15 | 349 |
+
+### M-774
+
+**A BLOCKED SOLVE'S BITS FOLLOW THE THREAD COUNT ITS FACTORISATION RAN AT,
+AND REPEAT TO THE BIT AT A FIXED COUNT: SO UNDER `TraceSolverReproducible = N`
+MEQ RUNS EVERY PARDISO CALL AT N THREADS, SOLVES BLOCKED AND THREADED, AND A
+RUN IS THE SAME BITS AT EVERY RUN THREAD COUNT.** oneMKL 2026.2, Ryzen 7
+3800X, WSL2, `iparm[33]` = 8, M-612's nonsymmetric 9-point operator,
+n = 400, `mtype` 11, a probe in the session scratchpad on M-612's settings.
+
+| factorised at | solved at | blocked, 16 columns: equal to the 1-thread factorisation's |
+|---|---|---|
+| 1, 2, 4 threads | the same | yes |
+| 3, 8 threads | the same | no |
+| 8 threads | 1 to 8 threads | yes, every count: the solve runs at its factorisation's layout |
+
+At 8 threads for every phase, 64 columns blocked repeat to the bit over ten
+solves, and a column's bits depend on the width of the block it is solved in
+(a width-64 solve against widths 1 to 17: no column equal; width 32: all 64
+equal), so what is compared to the bit is solved in the same blocks, which
+one code path at fixed N does. 64 columns at 8 threads: blocked 0.76 s,
+one at a time 3.77 s, the machine under other work.
+
+In MEQ: `SolverContract`'s
+`thePardisoReproducibleModeGivesOneAnswerAtEveryThreadCount`, with the run
+at OpenMP 1 (twice), 2 and 4 and PARDISO at N = 8 in every call: Example 5's
+Newton (4 columns over 4 phases) and the bordered Newton (10 columns over 5
+phases, blocked through `ArrayMult()`) are 0 entries of 12,288 apart; off,
+10,465 to 10,902. `RunSession`'s `theSnapshotIsTheSameBitsAtEveryThreadCount`,
+GF1 at k = 3 content-driven, OpenMP 8, 1 and 2: every snapshot array the same
+bits, blocked. Its time, 2,686 s, was taken beside a `ctest -j4` at four
+threads on 16 cores and is not a measurement.
+
+### M-776
+
+**SEVEN TESTS RED ON THE RUNNER GO RED ON THE DEVELOPMENT MACHINE WITH CI'S
+DIGITS WHEN THE IMAGE'S AMD64V3 GMSH IS PUT IN FRONT, AND ARE GREEN WITHOUT
+IT; MEQ AND MFEM ARE THE SAME BINARIES IN BOTH.** Double, main at
+`eb3273fa`, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, one test at a time.
+"Image's gmsh" is `tools/ci/image-gmsh.sh`: Ubuntu 26.04's libgmsh
+4.14.0+ds1-1build4 and OCCT 7.9.2+dfsg-4, amd64v3 builds, first on
+`PYTHONPATH` and `LD_LIBRARY_PATH`, the meshes made afresh. CI is run
+51674036893 (`5558f435`), full tier; the fast tier's two fail the same
+cases there and at `eb3273fa` (run 51769926802). The
+Python tests run by hand with the ctest's command and environment, its
+`PYTHONPATH` extended, since the ctest's own replaces the tool's.
+
+| ctest, the quantity | bound | CI | here, image's gmsh | here |
+|---|---|---|---|---|
+| `RotatingMirrorRoute`, geq's two species' outer loop from the bordered answer, of the plasma's flux | 1e-4 | 1.04e-04 (9.097e-08) | 1.04e-04 (9.097e-08) | green |
+| `RotatingMirrorAnisotropicMidplane`, knot 5's gauge row against its differences | spread 2.5e-10 | 5.9616e-10 | 6.0589e-10 | green |
+| the same, `psi_bnd`'s column in the midplane gauge | spread 4.4e-08 | 5.8992e-08 | 5.8975e-08 | green |
+| `RotatingMirrorResolution`, psi* at k = 1, levels 1 to 2 | 3 | 2.61964298689 | 2.61964298682 | green |
+| the same, q_h at k = 3, levels 0 to 1 | 3.5 | 2.92691333029 | 2.92691333028 | green |
+| `AdaptiveLabelLines`, true over e_K, k = 2, n = 2, psi_N 0 | 0.04 | 0.0306045549374 | 0.0306045549294 | green |
+| the same, k = 3, n = 2, psi_N 1 | 0.04 | 0.00821806105981 | 0.00821806098338 | green |
+| `MirrorLabelExtension`, B's halving ratios at gf1-jump's inner label | 3 | 12.0999433601, 2.65767407790 | 12.0999433596, 2.65767407204 | green |
+| `PythonMantaAdapterGF1`, 8 cells: resolved again at MaNTA's inputs, Newton steps and the state's move | 1, 1e-10 | 4, 3.401e-04 | 4, 3.401e-04 | green |
+| `PythonMantaAdapterAdaptive`: the adapt's eta, and the warm Solve's Newton steps after it | 0 | 2.5287e-03 -> 9.1183e-04, 1 | 2.5287e-03 -> 9.1183e-04, 1 | green |
+
+The anisotropic midplane's two misses, each a difference ladder's, agree
+to two or three figures from run to run (the fast tiers of `391619aa` and
+`eb3273fa` read 5.9227e-10 and 5.9041e-08); every other entry agrees to
+every printed figure, eight or more where the test prints them. CI runs at
+two OpenMP threads, this at four. The mesh is
+what moves: `halfdisc.py` with `RotatingMirrorRoute`'s arguments makes one
+mesh from this machine's gmsh 4.15 and from the image's
+baseline amd64 libgmsh and OCCT, bit for bit, and three others, each
+differing from it and from each other at the same element count, from v3
+libgmsh with baseline OCCT, baseline libgmsh with v3 OCCT, and both v3.
+
+### M-777
+
+**A TRACED FAMILY'S COST IS ITS LINES' TRACE ON THE FIELD'S CELLS: ON THE
+EXACT COIL FIELD AT TWICE ITS CELL A LINE COSTS A QUARTER, AND THE DERIVED
+LINE COUNT HALVES.** `MirrorGeometry`'s exact field (`machineCoils()`,
+degree 4, cell 0.02 m and 0.04 m), the family at k = 2, double,
+`MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, alone; a probe run once:
+
+| family | lines | nodes | modes (largest) | s |
+|---|---|---|---|---|
+| 3 lines, derived | 3 | 255 | 128 | 21.6 |
+| 3 lines, 12 modes | 3 | 23 | 12 | 5.3 |
+| 3 lines, 9 nodes | 3 | 9 | 128 | 21.1 |
+| derived lines, 12 modes | 40 | 23 | 12 | 100.3 |
+| derived lines, 9 nodes | 40 | 9 | 128 | 247.3 |
+| cell 0.04: 3 lines, derived | 3 | 255 | 128 | 5.5 |
+
+The cases that assert how a family is built and not how close it is
+(`theDefaultsAreDerived`, `everyOptionOffItsDefault`, and the two status
+cases whose bits have margins of 0.045 and more) run on the 0.04 m field
+(`coarseSize`); the derived counts there are 22 lines at k = 2 and 36 at
+k = 4, against 40 and 66. Each case alone at `ctest -j2`, s:
+
+| case | 0.02 m | now |
+|---|---|---|
+| `theDefaultsAreDerived` | 953.6 | 171.5 |
+| `everyOptionOffItsDefault` | 245.6 | 109.5 |
+| `aThroatBeyondThePeakSetsTheMaximumBit` | 70.5 | 29.5 |
+| `aBumpAtTheMidplaneSetsTheMinimumBit` | 49.2 | 25.0 |
+
+With the driver suite in a ctest of its own (`MirrorGeometryDriver`, red,
+240 s), `MirrorGeometry` takes 576 s alone against 1,961 s. `AdaptiveTarget`,
+its session case in `AdaptiveTargetSession` and the warm judge run by name
+(`theWarmJudgeSaysWhich`; it read the session's worst slot at 2.44e-4, as
+the cold judge did), takes 355 s and `AdaptiveTargetSession` 244 s, each
+solving the judge, against 888 s for both together.
+
+### M-778
+
+**TWO RUNNER-ONLY REDS WERE MEQ'S: A MOMENT SELECTION THAT COULD NOT MEET
+ITS BUDGET LEFT AN INTERVAL AT THE FLOOR, AND A WARM RESOLVE'S COLD
+REFERENCE WAS READ AT THE START'S EXTERIOR COEFFICIENTS.** `meq.manta`'s
+coupled fixtures, double, `MKL_NUM_THREADS=1`, `OMP_NUM_THREADS=4`, on
+this machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`,
+M-776).
+
+`PythonMantaAdapterGF1`, `[8]`: the content-moment selection after the
+first Solve, budget 5e-08 (a tenth of 5e-07), on the image's mesh:
+
+| interval | 0 | 1 to 7 |
+|---|---|---|
+| moves at the floor (3) | 5.8e-03 | — |
+| moves at the top (6) | 1.07e-02 | — |
+| order chosen, greatest gain first | 3 | 6 |
+| order chosen, every interval where none meets the budget | 6 | 6 |
+
+The estimate stays above the budget whatever is chosen (5.9e-03 selected),
+and interval 0's gain is negative, so the greedy raise left it at 3: the
+resolve at MaNTA's inputs then took 4 Newton steps and moved the state
+3.401e-04, the delivered contents 3.19e-04. With the order asked
+everywhere (`meq::chooseMomentOrders()`) the resolve takes 0 steps and
+moves nothing, as on this machine's mesh, where every interval is raised
+by gain. `ContentMomentSelection = false` was a fixed point on both.
+
+`PythonMantaAdapterAdaptive`, the Solve warm from the adapted answer: the
+bordered solve's cold residual, its stopping reference, by solve on the
+adapted mesh:
+
+| solve | `a` read | field residual | reference | target |
+|---|---|---|---|---|
+| the adapt's cycles (cold `a`) | 0 | 0.629 | 0.63 | 6.3e-13 |
+| the warm resolve, at the start's `a` | the answer's | 2.2e-03 | 2.6e-03 | 1e-14 (the floor) |
+| the warm resolve, at zero | 0 | 0.629 | 0.63 | 6.3e-13 |
+
+The resolve began at 1.59e-16 on this machine's mesh and 1.13e-14 on the
+image's, so against the floor it took 0 steps on one and 1 (moving the
+state 6.6e-12 of itself) on the other; against the cold target it takes 0
+on both. `aResolveWarmFromItsAnswerStopsAtTheColdStartsTarget` (the
+vacuum half-disc, k = 2, n = 24): cold 5.728829e-13 and the resolve's
+5.996970e-13 at the start's `a`, equal at zero, on both column routes.
+Both tests go green under the image's gmsh; `ctest -LE long` shows only
+the known reds.
+
+### M-779
+
+**THE OUTER LOOP LANDS ON THE BORDERED ANSWER TO ITS KNOT INTERPOLATION ON
+ANY MESH; IN psi* THAT INTERPOLATION IS SET BY WHERE THE MIDPLANE RUNS
+THROUGH A VERTEX.** `RotatingMirrorRoute`, `theOuterLoopOnTheCurveIsLinear`,
+level 0, k = 3, 32 knots, double, `MKL_NUM_THREADS=1`, on this machine's
+gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The image's mesh puts a vertex on z = 0 at R = 0.2304, inside the plasma;
+this machine's puts none there. psi along the midplane, integrated from
+q, kinks at each element boundary by the jump in R q_R, largest
+relative jump in the plasma:
+
+| mesh | at a face | at the vertex |
+|---|---|---|
+| this machine's | 7.5e-04 | — |
+| image's | 8.9e-04 | 1.04e-02 |
+
+geq's two species, image's mesh, the outer loop's fixed point (its table
+settled below 1e-10 m) against the bordered answer, by knot count:
+
+| knots | 32 | 64 | 128 | 256 | 512 |
+|---|---|---|---|---|---|
+| psi*, of the plasma's flux | 1.04e-04 | 9.10e-05 | 8.60e-05 | 2.54e-05 | 6.66e-06 |
+
+and on this machine's mesh 1.08e-05, 5.69e-06, 5.00e-06, 4.13e-06,
+3.90e-06. The loop's table does not move with its own resolution (8.60e-05,
+8.57e-05, 8.57e-05 against 128 knots at 1024, 4096 and 16384 intervals).
+
+In crossing space, per case: `I` the interpolant through the bordered
+gauge's knots, `T_b` the bordered answer's own crossings at 4096
+intervals, `T*` the loop's table:
+
+| case | mesh | psi*, of the plasma's | max \|I − T_b\| (m) | max \|T* − T_b\| (m) | fraction |
+|---|---|---|---|---|---|
+| geq's two species | this machine's | 1.08e-05 | 9.146e-07 | 8.020e-09 | 0.0088 |
+| | image's | 1.04e-04 | 5.208e-06 | 5.726e-08 | 0.0110 |
+| three species, 5e18 | this machine's | 8.22e-07 | 4.663e-08 | 4.641e-10 | 0.0100 |
+| | image's | 1.40e-05 | 4.467e-07 | 4.099e-09 | 0.0092 |
+| three species, 2e19 | this machine's | 3.31e-06 | 2.964e-07 | 3.831e-09 | 0.0129 |
+| | image's | 3.63e-05 | 3.136e-06 | 4.655e-08 | 0.0148 |
+
+The test asserts `max |T* − T_b| < 0.05 max |I − T_b| + 1e-8 m` (the table's
+settling). With `T*` replaced by `I`, all three cases fail it.
+
+### M-780
+
+**UNDER Delta THE MIDPLANE FLUX IS ITS SLOPE'S INTEGRAL TO ROUND-OFF ON ANY
+PANEL, AND THE LABEL COLUMNS ARE CHECKED THROUGH C² TABLES.**
+`RotatingMirrorAnisotropicMidplane`, level 0, k = 3, delta0 = -0.3,
+z_cut = 1.2, 16 knots, double, `MKL_NUM_THREADS=1`, on this machine's gmsh
+and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+
+The gauge row's knot corner, `dpsi/dR` at R_0k, against central
+differences of `midplaneFieldOf()`'s psi in R, knot 5, image's mesh (its
+panels 0.083 and 0.091 m long; this machine's at most 0.062 m):
+
+| midplane rule under Delta | miss | ladder's spread |
+|---|---|---|
+| one rule of order 2(k + 1) + 3 per panel | 5.98e-10 | 2.32e-10 |
+| one rule of order 2(k + 1) + 23 per panel | 1.52e-11 | 2.93e-10 |
+| the rule on the pieces `midplanePanelPieces()` finds | 2.09e-11 | 2.69e-10 |
+
+The label columns of the residual, relative to the column, the midplane
+gauge: with geq's Hermite tables, one element on the image's mesh carries
+the miss (2.7e-08 of its norm against under 1e-09 in every other), at a
+rule point 8.3e-09 in Psi from a density knot, inside every step of the
+ladder (6.4e-07): there `dF/dpsi_bnd` reads -14.11273 and every difference
+-14.11270, whatever the step (miss 5.9e-08, 5.5e-08 at a tenth of it). Every
+table through a 257-knot cardinal spline instead:
+
+| variant | column | mesh | Hermite tables: miss, spread | C² tables: miss, spread |
+|---|---|---|---|---|
+| fixed radius | psi_inner | image's | 2.4e-09, 1.5e-08 | 1.1e-10, 1.7e-09 |
+| | psi_bnd | image's | 3.4e-09, 1.5e-08 | 1.1e-10, 8.0e-10 |
+| midplane gauge | psi_inner | image's | 3.7e-08, 3.9e-08 | 1.1e-10, 6.4e-10 |
+| | psi_bnd | image's | 5.9e-08, 4.1e-08 | 1.2e-10, 5.9e-10 |
+| | psi_inner | this machine's | 1.5e-08, 6.4e-08 | 1.2e-10, 6.8e-10 |
+| | psi_bnd | this machine's | 3.5e-09, 5.0e-08 | 1.4e-10, 6.1e-10 |
+| Delta( B ) | psi_inner | image's | 3.2e-09, 2.0e-08 | 2.7e-10, 2.2e-09 |
+| | psi_bnd | image's | 4.0e-09, 1.9e-08 | 7.5e-11, 9.1e-10 |
+
+The source's share alone still misses by 1.5e-02 to 4.8e-02, more than a
+hundred spreads.
+
+### M-781
+
+**MR-4c's RATES IN L2 OVER THE PLASMA BOX AGREE ON BOTH HALF-DISCS WHERE THE
+NODES' RMS DOES NOT; AT k = 1 LEVEL 1 IS NOT ASYMPTOTIC ON EITHER.**
+`RotatingMirrorResolution`, `psiConvergesAtTheRateItsEdgesAllow`, against
+level 2 at k = 4, double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this
+machine's gmsh and under the image's (`tools/ci/image-gmsh.sh`, M-776).
+"Box" is `boxErrors()`: L2 over R <= 0.75 m, |z| <= 1.5 m, a union of
+elements at every level (2.25 m² to round-off on both); "nodes" is the rms
+over geq's 65 × 65 grid.
+
+Where the error sits, level 0, k = 3: psi_h's error at points 1% of the way
+from each vertex to its element's centroid, the worst vertices against the
+median element's centroid:
+
+| half-disc | worst vertex | psi_h there | q_h there | median centroid: psi_h, q_h |
+|---|---|---|---|---|
+| this machine's | ( 0.2304, -0.1000 ) | 4.14e-04 | 1.19e-02 | 1.61e-07, 1.07e-06 |
+| image's | ( 0.2304, 0.0000 ) | 4.30e-04 | 1.13e-02 | 1.74e-07, 1.37e-06 |
+
+The worst corners on both lie at R = 0.17 to 0.32 m, among the elements
+with the largest reaction (`elementFold()`'s worst ratios, 0.054 at most:
+no fold). On the image's half-disc that vertex is 0.9 mm from geq's node
+( 0.23125, 0 ), whose q_h error is 87% of the nodes' mean square at level 1
+and 57% at level 0.
+
+Rates, pair by pair (box; nodes):
+
+| quantity, k, levels | this machine's | image's | asserted above |
+|---|---|---|---|
+| psi*, 1, 1–2 | 2.844; 2.880 | 2.575; 2.620 | — (not a rung) |
+| psi*, 1, 2–3 | 2.871; 2.880 | 2.956; 2.979 | 2.85 |
+| psi*, 2, 1–2, 2–3 | 4.187, 4.232; 4.231, 4.050 | 4.750, 3.981; 4.620, 4.041 | 3.70 each, 3.85 over |
+| psi_h, 3, 0–1, 1–2 | 3.335, 3.673; 3.463, 3.500 | 3.417, 3.569; 3.313, 3.663 | 3.20 each, 3.35 over |
+| psi*, 3, 0–1, 1–2 | 4.838, 4.996; 4.873, 5.350 | 4.980, 4.793; 4.718, 5.073 | 3.70 each, 3.85 over |
+| q_h, 3, 0–1 | 3.403; 3.563 | 3.492; 2.927 | 3.20 |
+
+The box norms at level 2 and 3, k = 1: psi* 2.168e-07 and 2.965e-08 here,
+2.310e-07 and 2.977e-08 on the image's. The reference's own psi* error,
+bounded from level 1 at rate 4, is 1.69e-10 in the box on both.
+
+### M-782
+
+**THE LABEL TERM AGAINST THE FIELD'S ERROR OVER THE ELEMENT HOLDING EACH
+MIDPLANE LABEL POINT: TRUE OVER e_K 0.16 TO 0.88 PAST THE OPENING MESH, ON
+BOTH HALF-DISCS. AT THE POINT ITSELF IT READS 0.01 TO 0.82, THE ERROR THERE
+A SIGNED DIFFERENCE THAT CROSSES ZERO.**
+`AdaptiveLabelLines`, `theLabelTermRefinesTheLabelsAndTheFieldFollowsIt`,
+double, `OMP_NUM_THREADS=3`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). "Element" is
+`elementError()`: `‖B_h − B_judge‖/‖B_judge‖` in L2 over the element holding
+(0.1, 0) or (0.35, 0), B as vectors, the judge (the same loop at Target 1e-4
+until its term is under its threshold) sampled at that element's quadrature
+points; "point" is `| |B_h| − |B_judge| |/|B_judge|` at the label point, the
+quantity M-684 measured. Each against `e_K` of that element; the loop at
+Target 1e-3 stopped after n cycles.
+
+| half-disc | k | n | elements | ψ_N 0: element, point | ψ_N 1: element, point |
+|---|---|---|---|---|---|
+| this machine's | 2 | 1 | 1,160 | 1.36, 0.89 | 2.56, 0.98 |
+| | 2 | 2 | 1,324 | 0.34, 0.82 | 0.47, 0.78 |
+| | 2 | 3 | 1,704 | 0.49, 0.25 | 0.29, 0.16 |
+| | 2 | 4 | 2,133 | 0.27, 0.67 | 0.20, 0.55 |
+| | 2 | 5 | 2,671 | 0.27, 0.46 | 0.26, 0.39 |
+| | 3 | 1 | 1,160 | 0.20, 0.36 | 1.09, 0.13 |
+| | 3 | 2 | 1,286 | 0.16, 0.39 | 0.31, 0.55 |
+| | 3 | 3 | 1,497 | 0.18, 0.63 | 0.16, 0.45 |
+| | 3 | 4 | 1,748 | 0.17, 0.60 | 0.24, 0.63 |
+| image's | 2 | 1 | 1,153 | 1.30, 0.69 | 0.45, 0.44 |
+| | 2 | 2 | 1,310 | 0.45, **0.03** | 0.19, 0.37 |
+| | 2 | 3 | 1,636 | 0.32, 0.32 | 0.22, 0.45 |
+| | 2 | 4 | 2,058 | 0.28, 0.34 | 0.20, 0.41 |
+| | 2 | 5 | 2,550 | 0.25, 0.40 | 0.17, 0.39 |
+| | 3 | 1 | 1,153 | 0.61, 0.03 | 0.12, 0.18 |
+| | 3 | 2 | 1,282 | 0.88, 0.27 | 0.25, **0.01** |
+| | 3 | 3 | 1,460 | 0.28, 0.55 | 0.16, 0.46 |
+| | 3 | 4 | 1,733 | 0.23, 0.63 | 0.25, 0.48 |
+
+At the image's k = 2, n = 2, ψ_N 0 the error at the point is 3.9e-05 where
+a cycle earlier it was 1.7e-03, and over the element it is 5.8e-04: the
+point sits beside a zero of a signed difference, which no estimate of the
+element's error bounds from below. Over the element, past the opening mesh,
+the ratio sits a factor of four above `AdaptiveLabelLines`' lower bound 0.04
+and 2.5 below its upper 2.24 on both half-discs. The opening mesh's row
+(printed, not asserted) reads 2.56 at ψ_N 1, k = 2 here, where the field's
+error away from the labels leads (M-684).
+
+### M-783
+
+**GF1-JUMP'S INNER LABEL ON RUNGS THAT ARE ONE MESH REFINED: 5.4 AND THEN
+6.9 A HALVING WITH THE EXTENSION ON BOTH HALF-DISCS, 2.5 AND THEN 2.1 ON THE
+CUT RULE WITHOUT IT. ON RUNGS MESHED BY GMSH AT EACH PlasmaSize THE SAME
+LADDER READS 5.82 AND 4.23 ON ONE HALF-DISC AND 12.1 AND 2.66 ON THE
+OTHER.** `MirrorLabelExtension`'s `theInnerLabelConvergesAtTheExtensionsRate`,
+`k = 3`, the extension at `ℓ = 1`, `InnerWidthFraction` 0.6, the fixed rule,
+double, `OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and
+under the image's (`tools/ci/image-gmsh.sh`, M-776). The case's measure: in
+the strip `|Ψ − 1| < 0.002` of the finest rung, the successive differences'
+largest against the strip's largest `|B|`, and their ratios (4 at rate 2).
+"Meshed" is gmsh at PlasmaSize 0.1, 0.05, 0.025, 0.0125, each
+`Symmetric = true`; "refined" is the PlasmaSize 0.1 mesh refined uniformly
+0 to 3 times (`[mesh] RefinementLevels`), 1,178 to 77,688 elements against
+meshed's 1,178 to 37,804. The two PlasmaSize 0.1 meshes differ: 74 of the
+302 nodes in the plasma box of this machine's have no node of the image's
+within 1 µm.
+
+| rungs | half-disc | differences | ratios | rms over the strip, ratios |
+|---|---|---|---|---|
+| meshed | this machine's | 1.16e-04, 1.99e-05, 4.70e-06 | 5.82, 4.23 | 8.09, 3.62 |
+| meshed | image's | 1.21e-04, 1.00e-05, 3.78e-06 | 12.1, **2.66** | 12.3, **2.72** |
+| refined | this machine's | 1.26e-04, 2.35e-05, 3.42e-06 | 5.37, 6.87 | 4.60, 10.5 |
+| refined | image's | 1.26e-04, 2.37e-05, 3.43e-06 | 5.30, 6.92 | 4.37, 10.9 |
+| refined, cut rule, no extension | this machine's | 1.30e-04, 5.17e-05, 2.49e-05 | **2.52, 2.08** | |
+
+On the meshed rungs the strip's rms scatters as its largest does, so the
+shortfall is not one point's: each rung is its own triangulation, with its
+own error pattern at the label, and the image's 0.025 rung sits nearer the
+0.05 one than this machine's. Refined, the two half-discs agree to two
+digits at every strip the case prints, and the jump's O(h) without the
+extension falls short of 3 at both ratios, where on the meshed rungs its
+second read 7.4 (M-670). Newton 7 steps on every rung. Both enabled cases
+together, two binaries at once at 4 threads each: 712 s; peak RSS 7.3 GB
+(9.2 GB for the cut rule's ladder).

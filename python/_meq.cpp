@@ -1743,7 +1743,8 @@ class Lines(dict):
 		      "for this session's solves from the next on, on this mesh "
 		      "(meq::Run::selectContentMomentOrders()): each interval at the floor, 3, or "
 		      "at the order the run asks, whichever keeps what its quadrature moves the "
-		      "delivered profiles by within a tenth of [accuracy] Target. False where the "
+		      "delivered profiles by within a tenth of [accuracy] Target, and the order "
+		      "asked everywhere where no choice does. False where the "
 		      "order asked is the floor or there is no content source. "
 		      "timings()['content_moment_selection'] reports it." )
 		.def( "set_content_chord", &Session::setContentChord, py::arg( "theta" ), py::arg( "uses" ),

@@ -44,6 +44,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <type_traits>
 
 #include <Eigen/Dense>
@@ -361,11 +362,11 @@ namespace
 
 
 
-#if defined( MFEM_USE_CUDSS ) || defined( MFEM_USE_MKL_PARDISO )
+#ifdef MFEM_USE_CUDSS
 	/*
 	 * A DIRECT SOLVER THAT SOLVES EVERY RIGHT-HAND SIDE ON ITS OWN, on the one
 	 * factorisation: ArrayMult() walks the columns one Mult() at a time. It is
-	 * what makes two packages reproducible, and costs the blocked solve.
+	 * what makes cuDSS reproducible, and costs the blocked solve.
 	 *
 	 * - cuDSS 0.8.0 reassociates run to run (6.7e-16 to 3.6e-15 a solve in
 	 *   double) unless CUDSS_CONFIG_DETERMINISTIC_MODE is on, and with it on it
@@ -373,13 +374,10 @@ namespace
 	 *   per solve and the limited tokamak amplified it to a 4.8e-5 spread in
 	 *   psi_ax over five identical runs; PARDISO under the same device repeated
 	 *   to the bit, and so does this (MEASUREMENTS.md M-546).
-	 * - PARDISO's reproducible mode, iparm[33] = N > 0, gives the same bits at
-	 *   every thread count for one right-hand side and NOT for several: on
-	 *   oneMKL 2026.2 a blocked solve of 2 or 8 columns on the same factors
-	 *   differs between thread counts at every N, matrix type and precision
-	 *   tried, and the same columns solved one at a time do not
-	 *   (MEASUREMENTS.md M-612). So under setTraceSolverReproducible() the
-	 *   trace solver is this, and otherwise the bare blocked PardisoSolver.
+	 *
+	 * PARDISO's reproducible mode does not take it: its calls run at N threads
+	 * whatever the run's count (makeTraceSolver()), and a blocked solve at a
+	 * fixed count repeats to the bit (MEASUREMENTS.md M-612).
 	 */
 	template <class Package>
 	class Columnwise : public mfem::Solver
@@ -442,8 +440,11 @@ namespace
 	 * omp_get_max_threads() at the call, so a run at OpenMP 1 keeps PARDISO
 	 * on one thread; inside an active parallel region it is 1, where MKL
 	 * would run on one thread anyway. 0 is MKL's inherited count, no scope at
-	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) PARDISO's
-	 * own N stands: its sums are the same at any count of threads. A build
+	 * all; N > 0 is N. Under the reproducible mode (iparm[33] = N) every call
+	 * runs at N, whatever the setting: iparm[33] fixes the factorisation's
+	 * sums at any count, but a blocked solve's bits follow the count its
+	 * factorisation ran at, so holding PARDISO at N is what makes a blocked,
+	 * threaded solve the same bits at every run thread count (M-612). A build
 	 * whose MKL layer is sequential (no MEQ_MKL_THREADED) has nothing to set.
 	 *
 	 * ONE HANDLE, ONE COUNT (MEASUREMENTS.md M-662). A PARDISO handle must not
@@ -576,24 +577,16 @@ namespace
 		constexpr int factorMflops = 18;
 	}
 
-	/// The PARDISO in @a solver, bare or solving column by column, or null.
+	/// The PARDISO in @a solver, or null.
 	mfem::PardisoSolver *asPardiso( mfem::Solver &solver )
 	{
-		if ( auto *bare = dynamic_cast<mfem::PardisoSolver *>( &solver ) )
-			return bare;
-		if ( auto *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> *>( &solver ) )
-			return &columns->package();
-		return nullptr;
+		return dynamic_cast<mfem::PardisoSolver *>( &solver );
 	}
 
 	/// asPardiso(), read only.
 	mfem::PardisoSolver const *asPardiso( mfem::Solver const &solver )
 	{
-		if ( auto const *bare = dynamic_cast<mfem::PardisoSolver const *>( &solver ) )
-			return bare;
-		if ( auto const *columns = dynamic_cast<Columnwise<mfem::PardisoSolver> const *>( &solver ) )
-			return &columns->package();
-		return nullptr;
+		return dynamic_cast<mfem::PardisoSolver const *>( &solver );
 	}
 #endif
 
@@ -641,8 +634,10 @@ namespace
 			case GradShafranovSolver::TraceSolver::Pardiso:
 			{
 #ifdef MFEM_USE_MKL_PARDISO
-				// setTraceSolverThreads(): MKL's threads for PARDISO's own calls.
-				std::unique_ptr<mfem::PardisoSolver> solver = std::make_unique<BudgetedPardiso>( threads );
+				// setTraceSolverThreads(): MKL's threads for PARDISO's own calls;
+				// N under the reproducible mode, whatever the setting.
+				std::unique_ptr<mfem::PardisoSolver> solver =
+					std::make_unique<BudgetedPardiso>( reproducible > 0 ? reproducible : threads );
 				// STRUCTURE symmetric, not symmetric. The trace matrix is
 				// symmetric to 2e-16 on a fitted mesh and asymmetric at 5.4e-1 on
 				// the extension path, where HDGExtensionIntegrator deposits an
@@ -669,10 +664,6 @@ namespace
 				// when asked before it runs; TimedSolver reads them.
 				solver->SetIparm( pardisoParameter::factorNonzeros, -1 );
 				solver->SetIparm( pardisoParameter::factorMflops, -1 );
-				// One column at a time when reproducible: the blocked solve of
-				// several is not, whatever N (Columnwise).
-				if ( reproducible > 0 )
-					return std::make_unique<Columnwise<mfem::PardisoSolver>>( std::move( solver ) );
 				return solver;
 #else
 				break;
@@ -14511,6 +14502,95 @@ namespace
 		return inverse.Transform( point, reference ) == mfem::InverseElementTransformation::Inside;
 	}
 
+	std::vector<int> GradShafranovSolver::midplanePanelPieces( mfem::Vector const &state ) const
+	{
+		std::vector<int> pieces( midplaneRunStart.size(), 1 );
+		if ( anisotropyValue == nullptr || fieldAnisotropyValue != nullptr )
+			return pieces;
+
+		// The slope midplaneFieldOf() integrates under Delta, at ( r, 0 ) in
+		// @a element.
+		auto slopeAt = [ this, &state ]( int element, double r ) -> double
+		{
+			mfem::IntegrationPoint reference;
+			midplaneReference( element, r, reference );
+			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+			thread_local mfem::Vector fluxShape, potentialShape;
+			thread_local mfem::Array<int> fluxDofs, potentialDofs;
+			fluxShape.SetSize( fluxFe->GetDof() );
+			potentialShape.SetSize( potentialFe->GetDof() );
+			fluxFe->CalcShape( reference, fluxShape );
+			potentialFe->CalcShape( reference, potentialShape );
+			mfem::DofTransformation transformation;
+			fluxFes->GetElementDofs( element, fluxDofs, transformation );
+			fluxFes->DofsToVDofs( 0, fluxDofs );
+			potentialFes->GetElementDofs( element, potentialDofs, transformation );
+			double qR = 0.0;
+			for ( int i = 0; i < fluxDofs.Size(); ++i )
+				qR -= fluxShape( i )*state( fluxDofs[ i ] );
+			double psiH = 0.0;
+			for ( int i = 0; i < potentialDofs.Size(); ++i )
+				psiH += potentialShape( i )*state( blockOffsets[ 1 ] + potentialDofs[ i ] );
+			double c = 0.0;
+			if ( conductorFieldSet && r > 0.0 )
+			{
+				double gradZ = 0.0;
+				conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
+			}
+			double const delta = anisotropyAt( r, 0.0, psiH + conductorPsi( r, 0.0 ), nullptr );
+			return ( r*qR + delta*c )/( 1.0 - delta );
+		};
+
+		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
+			2*( order() + 1 ) + 3 );
+		// The rule on @a count equal pieces of [ from, to ], and the same of
+		// the slope's magnitude.
+		auto composite = [ &rule, &slopeAt ]( int element, double from, double to, int count,
+		                                      double &magnitude )
+		{
+			double sum = 0.0;
+			magnitude = 0.0;
+			double const width = ( to - from )/count;
+			for ( int piece = 0; piece < count; ++piece )
+			{
+				double const start = from + piece*width;
+				for ( int i = 0; i < rule.GetNPoints(); ++i )
+				{
+					double const value = slopeAt( element, start + width*rule.IntPoint( i ).x );
+					sum += rule.IntPoint( i ).weight*value;
+					magnitude += rule.IntPoint( i ).weight*std::abs( value );
+				}
+			}
+			magnitude *= width;
+			return sum*width;
+		};
+
+		// Each panel its own unit, independent of every other.
+		MEQ_OMP_ELEMENT_LOOP
+		for ( std::size_t run = 0; run < midplaneRunStart.size(); ++run )
+		{
+			int const element = midplaneRunElement[ run ];
+			double const from = midplaneRunStart[ run ];
+			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+			int count = 1;
+			double magnitude = 0.0;
+			double last = composite( element, from, to, count, magnitude );
+			while ( count < 256 )
+			{
+				count *= 2;
+				double const next = composite( element, from, to, count, magnitude );
+				bool const settled = std::abs( next - last )
+				                     <= 8.0*std::numeric_limits<double>::epsilon()*magnitude;
+				last = next;
+				if ( settled )
+					break;
+			}
+			pieces[ run ] = count;
+		}
+		return pieces;
+	}
+
 	void GradShafranovSolver::buildMidplaneRuns()
 	{
 		if ( !midplaneRunStart.empty() )
@@ -14595,7 +14675,11 @@ namespace
 		 *
 		 * continuous, with dpsi/dR EXACTLY the slope handed back, element by
 		 * element by Gauss-Legendre over the panels buildMidplaneRuns() bisected
-		 * onto the faces. It differs from psi_h by psi_h's own error, which
+		 * onto the faces. Under an anisotropy the integrand is divided by
+		 * 1 - Delta and is no polynomial, so EXACTLY means to round-off: each
+		 * panel is taken in the pieces midplanePanelPieces() finds, since one
+		 * rule over a long panel left the slope 2.3e-09 of itself off the
+		 * field's derivative ([M-780](MEASUREMENTS.md#m-780)). It differs from psi_h by psi_h's own error, which
 		 * falls at the method's rate. psi_c is exact, as the label rows read it.
 		 *
 		 * The panel sums are taken once here, per state, and the field reads
@@ -14674,22 +14758,32 @@ namespace
 
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
 			2*( order() + 1 ) + 3 );
-		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to )
+		// Under Delta the integrand is no polynomial, and each panel is taken
+		// in as many pieces as put its integral at round-off
+		// (midplanePanelPieces()); one piece without.
+		std::vector<int> const pieces = divides ? midplanePanelPieces( state )
+		                                        : std::vector<int>( midplaneRunStart.size(), 1 );
+		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to, int count )
 		{
 			double sum = 0.0;
-			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			double const width = ( to - from )/count;
+			for ( int piece = 0; piece < count; ++piece )
 			{
-				double const r = from + ( to - from )*rule.IntPoint( i ).x;
-				double slope = r*qR( element, r );
-				if ( divides )
+				double const start = from + piece*width;
+				for ( int i = 0; i < rule.GetNPoints(); ++i )
 				{
-					double conductorSlope = 0.0;
-					double const delta = deltaAt( element, r, conductorSlope );
-					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+					double const r = start + width*rule.IntPoint( i ).x;
+					double slope = r*qR( element, r );
+					if ( divides )
+					{
+						double conductorSlope = 0.0;
+						double const delta = deltaAt( element, r, conductorSlope );
+						slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+					}
+					sum += rule.IntPoint( i ).weight*slope;
 				}
-				sum += rule.IntPoint( i ).weight*slope;
 			}
-			return sum*( to - from );
+			return sum*width;
 		};
 
 		// The anchor: psi_h at the first panel's start, inside its element.
@@ -14710,9 +14804,9 @@ namespace
 		cumulative[ 0 ] = anchor;
 		for ( std::size_t i = 0; i + 1 < midplaneRunStart.size(); ++i )
 			cumulative[ i + 1 ] = cumulative[ i ] + integral( midplaneRunElement[ i ],
-				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
+				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ], pieces[ i ] );
 
-		return [ this, qR, deltaAt, integral, cumulative ]( double radius, double &psi,
+		return [ this, qR, deltaAt, integral, cumulative, pieces ]( double radius, double &psi,
 		                                                     double &dPsiDR ) -> bool
 		{
 			if ( !( radius >= midplaneRunStart.front() && radius <= midplaneRunEnd ) )
@@ -14721,7 +14815,7 @@ namespace
 				std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 				- midplaneRunStart.begin() - 1 );
 			int const element = midplaneRunElement[ run ];
-			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius )
+			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius, pieces[ run ] )
 			      + conductorPsi( radius, 0.0 );
 			double conductorSlope = 0.0;
 			double const delta = deltaAt( element, radius, conductorSlope );
@@ -18450,6 +18544,8 @@ namespace
 		std::size_t const last = static_cast<std::size_t>(
 			std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 			- midplaneRunStart.begin() - 1 );
+		// midplaneFieldOf()'s pieces, from the same state.
+		std::vector<int> const pieces = midplanePanelPieces( state );
 		mfem::Vector fluxShape, potentialShape;
 		mfem::Array<int> fluxDofs, potentialDofs;
 		for ( std::size_t run = 0; run <= last; ++run )
@@ -18464,9 +18560,12 @@ namespace
 			fluxFes->GetElementDofs( element, fluxDofs );
 			fluxFes->DofsToVDofs( 0, fluxDofs );
 			potentialFes->GetElementDofs( element, potentialDofs );
-			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			int const count = pieces[ run ];
+			double const width = ( to - from )/count;
+			for ( int n = 0; n < count*rule.GetNPoints(); ++n )
 			{
-				double const r = from + ( to - from )*rule.IntPoint( i ).x;
+				int const i = n % rule.GetNPoints();
+				double const r = from + ( n/rule.GetNPoints() )*width + width*rule.IntPoint( i ).x;
 				midplaneReference( element, r, reference );
 				fluxFe->CalcShape( reference, fluxShape );
 				potentialFe->CalcShape( reference, potentialShape );
@@ -18486,7 +18585,7 @@ namespace
 				double dDeltaDPsi = 0.0;
 				double const delta = anisotropyAt( r, 0.0, psi, &dDeltaDPsi );
 				double const tension = 1.0 - delta;
-				double const w = rule.IntPoint( i ).weight*( to - from );
+				double const w = rule.IntPoint( i ).weight*width;
 				// d s/d Delta, against which psi_h and the labels move it.
 				double const againstDelta = w*( r*qR + c )/( tension*tension );
 				for ( int j = 0; j < fluxDofs.Size(); ++j )
@@ -25828,6 +25927,37 @@ namespace
 			};
 			mfem::Vector coldState = coldFrom();
 
+			/*
+			 * AND THE EXTERIOR COEFFICIENTS AT ZERO, AS A COLD START HAS THEM.
+			 * `a` is an unknown of the bordered system and outlives the solve
+			 * (setExteriorCoupling() zeroes it once, setInitialState() sets
+			 * it), and it reaches the residual through the flux block's load.
+			 * Read at the start's `a`, the "cold" residual of a resolve warm
+			 * from its answer was the answer's own exterior's: 1.5e-03 where
+			 * the same problem's cold start reads 0.63, so its target fell to
+			 * the absolute floor and an answer the adapt had accepted at the
+			 * cold target took a step or not by where its last Newton step
+			 * happened to land (M-778). Put back exactly after: the base load
+			 * is the one at the start's `a`, so moveExteriorLoad() then
+			 * restores it bit for bit.
+			 */
+			std::vector<double> const startCoefficients = exteriorCoefficientValues;
+			bool const coefficientsMoved = std::any_of(
+				startCoefficients.begin(), startCoefficients.end(),
+				[]( double v ) { return v != 0.0; } );
+			// Under the Differenced control the load moves by a preparation,
+			// which reseeds the iterate: it is put back as the probe's is.
+			std::optional<mfem::Vector> iterateAtStart;
+			if ( coefficientsMoved )
+			{
+				if ( !loadIsAffine )
+					iterateAtStart.emplace( unknown );
+				std::fill( exteriorCoefficientValues.begin(), exteriorCoefficientValues.end(), 0.0 );
+				moveExteriorLoad();
+				if ( iterateAtStart )
+					unknown = *iterateAtStart;
+			}
+
 			mfem::Vector coldResidual( n );
 			{
 				// BORDERED CONTENT ROWS read the cold state at N and the band
@@ -25889,6 +26019,13 @@ namespace
 			}
 			std::vector<double> coldModes( static_cast<std::size_t>( nModes ), 0.0 );
 			transmissionAll( coldState, coldModes );
+			if ( coefficientsMoved )
+			{
+				exteriorCoefficientValues = startCoefficients;
+				moveExteriorLoad();
+				if ( iterateAtStart )
+					unknown = *iterateAtStart;
+			}
 			// ZERO, since coldState zeroes the potential block, and computed
 			// rather than assumed so the merit's one reading of the targets
 			// is never stale.

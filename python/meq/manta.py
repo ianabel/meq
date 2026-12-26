@@ -261,14 +261,15 @@ class MirrorCoupling:
       (CONTENT_MOMENT_ORDER_DEFAULT), whatever the target. After the first
       Solve, and after an adapt, the session lowers it to 3 on each knot
       interval where that keeps the delivered profiles within a tenth of
-      the target (Session.select_content_moment_orders());
+      the target, and nowhere where no choice does
+      (Session.select_content_moment_orders());
     * ``MirrorBandPsiNodes``, ``MirrorBandSigmaNodes`` -- MEQ's [output]
       keys of those names for the session, the band's counts: MEQ's TOML's,
       else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
       or looser, else derived by the band's delivered stop;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
-      every thread count and from run to run, its backsolve on one core;
+      every thread count and from run to run, PARDISO at N threads;
       MEQ's TOML's, else off, by default;
     * ``Extension`` -- a table of MEQ's ``[source.extension]`` keys (``Type =
       "smooth"`` turns it on), set as that table of MEQ's TOML for the
