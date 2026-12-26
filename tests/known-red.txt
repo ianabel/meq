@@ -25,10 +25,9 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # only is a MEQ portability defect, so each is listed here, run in the same
 # non-blocking step, and removed when it is fixed. TODO, "Runner-only reds:
 # the tests that read a mesh the image's amd64v3 gmsh made", says what is known.
-# InverseSolve and DriverAcceptanceMachines are red on the development
-# machine too under tools/ci/image-gmsh.sh, the image's gmsh in front, on
-# meshes it made; PythonDriverParity is not.
+# DriverAcceptanceMachines is red on the development machine too under
+# tools/ci/image-gmsh.sh, the image's gmsh in front, on meshes it made;
+# PythonDriverParity is not.
 
-InverseSolve            # theDriverSolvesAnInverseProblem: the driver exits 4, largest target residual 6.461e-06
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
 DriverAcceptanceMachines  # theRetryRungClosesAStalledFirstAttempt: tcv-shaped converges without the rung

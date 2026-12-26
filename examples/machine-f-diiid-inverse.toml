@@ -10,9 +10,16 @@
 #
 # SO THIS IS A SELF-CONSISTENCY CASE AND SAYS SO: the targets come from an
 # answer, so the currents that meet them are known -- the forward file's --
-# and a run of this file should report each of the four within about 1e-9
-# of them. It cannot show a target the machine cannot reach; a target set a
-# designer wrote down could be one.
+# and on the mesh they were read off a run of this file reports each of the
+# four within about 1e-9 of them. It cannot show a target the machine cannot
+# reach; a target set a designer wrote down could be one.
+#
+# THE TARGETS ARE ONE MESH'S. They overdetermine the four currents, so they
+# are met to the Newton tolerance only on the mesh they came from. Another
+# gmsh build can mesh the same [mesh.generate] arguments differently, and
+# there they are a best fit, a residual of the discretisation's size (6.5e-6
+# on one such mesh), and meq exits 4. tests/convergence/InverseSolve.cpp
+# re-reads them on the mesh it runs on.
 #
 # Everything else -- mesh, profiles, plasma current, the cold guess, the
 # support sweeps -- is examples/machine-f-diiid.toml's, unchanged. Run it

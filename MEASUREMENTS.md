@@ -33323,3 +33323,24 @@ and 0.63. The case takes the least of 128, 256, 512 and 1024 knots whose gap
 is a quarter of 32 knots' or less: 256 and 128 here, ψ* at 0.40 and 0.36 of
 32 knots'; 512 and 256 on the image's, at 0.083 and 0.146; asserted under
 0.5. The `vacuum_gauge` suite: 64 s on either.
+
+### M-785
+
+**THE INVERSE DRIVER CASE ON TARGETS READ OFF ITS OWN MESH: MET, AND THE FOUR
+CURRENTS BACK TO THE FORWARD FILE'S WITHIN 1.5e-11, ON BOTH HALF-DISCS.**
+`InverseSolve`, `theDriverSolvesAnInverseProblem`, double,
+`OMP_NUM_THREADS=4`, `MKL_NUM_THREADS=1`, on this machine's gmsh and under
+the image's (`tools/ci/image-gmsh.sh`, M-776), fresh meshes. The shipped
+`examples/machine-f-diiid-inverse.toml` with its `[inverse]` section re-read
+on the run's mesh: machine-f-diiid solved forward through the library with
+its support sweeps, 24 rays bisected for `ψ_h = ψ_bnd`, two dropped near
+the X-point, 22 points as 21 isoflux rows, and the located X-point.
+
+| half-disc | dofs | sweeps, driver and library | driver against library, ψ_h | currents against the forward file's |
+|---|---|---|---|---|
+| this machine's | 29,088 | 3, 3 | 7.8e-16 | 1.22e-11 |
+| image's | 29,160 | 3, 3 | 1.5e-15 | 1.47e-11 |
+
+On the image's half-disc the shipped targets, read off this machine's mesh,
+leave the best fit a largest target residual of 6.461e-06, and the driver
+exits 4.

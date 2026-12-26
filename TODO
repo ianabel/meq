@@ -350,15 +350,6 @@ section, non-blocking in CI.
 
   STILL RED on the runner, in every full run from 2026-12-25 to 2026-12-26
   (four):
-    * InverseSolve, theDriverSolvesAnInverseProblem: the driver exits 4 (a
-      best fit), largest target residual 6.461e-06, where the targets are
-      asserted met. Red here under image-gmsh.sh. examples/
-      machine-f-diiid-inverse.toml's targets come from a forward solve on
-      this machine's mesh, 22 isoflux rows and the X-point against 4
-      currents; overdetermined, they are met to the Newton tolerance only on
-      that mesh, and on another the best fit leaves a discretisation-sized
-      residual and the driver exits 4, correctly. The targets need to come
-      from the mesh the case runs on.
     * DriverAcceptanceMachines, theRetryRungClosesAStalledFirstAttempt:
       machine-d-tcv-shaped converges without the retry rung. Red here under
       image-gmsh.sh.
@@ -412,6 +403,12 @@ section, non-blocking in CI.
   and 2.66 on the image's). Its rungs are now the PlasmaSize 0.1 mesh
   refined uniformly, and read 5.4 and 6.9 on both against the unchanged 3;
   without the extension the cut rule reads 2.5 and 2.1 on them (M-783).
+  InverseSolve was the test's: the shipped inverse file's targets were read
+  off this machine's mesh and overdetermine the four currents, so on the
+  image's they are a best fit (6.461e-06) and the driver exits 4,
+  correctly. The driver case now runs that file with its targets re-read on
+  the mesh it runs on, and both meet them, the currents within 1.5e-11
+  (M-785); the example's header says its targets are one mesh's.
 
 ================================================================================
 A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
