@@ -34284,3 +34284,34 @@ rung before it is refused.
 
 Not covered: why the contact start jumps on the filament sibling; repeat runs.
 
+
+### M-794
+
+**PSEUDO-TRANSIENT CONTINUATION AS THE THIRD RUNG CLOSES MACHINE E SHAPED AND
+NOTHING ELSE MOVES.** `meq::PseudoTransientPolicy`: Newton's linearisation
+with `σ ∫ φ_i φ_j/( R |K| )` on the field block of every element, `σ` from 1
+following the merit (switched evolution relaxation), handed to Newton below
+1e-3 after a whole step; the driver runs it only where the bordered Picard
+rung has failed too, under the same X-point relocation cap. Every shipped
+example through `meq-run`, double, `OMP_NUM_THREADS=4`,
+`--trace-solver-reproducible 4`, against the same tree without the rung:
+
+| | without | with |
+|---|---|---|
+| exit 0 | 46 of 48 | 47 of 48 (`manufactured` exits 1 by design) |
+| machine-e-diamagnetic-shaped | exit 2 | exit 0 through the rung, 9 iterations, `psi_ax` 8.3699e-02 (main's 8.3699e-02) |
+| every other row | | the same rung and digits |
+
+TCV shaped from cold, PlasmaSize 0.95 to 1.05 of the file's on both gmsh
+builds (M-786's ten meshes), `OMP_NUM_THREADS=2`: eight exit 0 as without
+it; g0 at 0.95 and 1.05 exit 2 in the rung. At 0.95 the rung brings the merit
+from 6.3e-02 to 2.66e-03 in four steps and stops there: every halving down
+to 4.9e-04 refused, the step's cosine against the last 1.000, and it ends at
+the cap. A first-order defect of the residual, not of the model: with a
+nonmonotone allowance of 1 or 10 times the merit (`LinearisationChoice::slack`)
+both meshes still exit 2. M-795 is what it was.
+
+The shift moves the direction and not the answer, but a large shift's step
+`−V⁻¹F/σ` descends `‖F‖` only where `JV⁻¹` is positive, which the reaction
+`−dF/dψ` makes false exactly where a machine has several discrete
+equilibria; the rung's fallback is Newton.

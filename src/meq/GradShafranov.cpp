@@ -4826,6 +4826,36 @@ namespace
 		elmat = 0.0;
 
 		/*
+		 * THE PSEUDO-TRANSIENT SHIFT (LinearisationChoice::shift), on every
+		 * element, plasma or not, and before every return below: sigma
+		 * int phi_i phi_j/( R |K| ). A Jacobian term only; the residual has
+		 * none.
+		 */
+		if ( linearisationChoice != nullptr && linearisationChoice->shift > 0.0 )
+		{
+			mfem::IntegrationRule const &ir = rule( el, tr );
+			mfem::Vector shapeShift( dof );
+			mfem::Vector point;
+			double area = 0.0;
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+				tr.SetIntPoint( &ip );
+				area += ip.weight*tr.Weight();
+			}
+			for ( int i = 0; i < ir.GetNPoints(); ++i )
+			{
+				mfem::IntegrationPoint const &ip = ir.IntPoint( i );
+				tr.SetIntPoint( &ip );
+				el.CalcShape( ip, shapeShift );
+				tr.Transform( ip, point );
+				double const radius = std::max( point( 0 ), 1.0e-12 );
+				mfem::AddMult_a_VVt( linearisationChoice->shift*ip.weight*tr.Weight()/( radius*area ),
+				                     shapeShift, elmat );
+			}
+		}
+
+		/*
 		 * PICARD IN THE FIELD: the reaction term is what distinguishes the two
 		 * linearisations and it is the whole of this integrator's gradient, so
 		 * omitting it leaves the caller with A_lin -- the flux mass, the
@@ -6722,6 +6752,84 @@ namespace
 	bool BorderedPicardThenNewtonPolicy::handedOffAtTolerance() const
 	{
 		return !picard && atTolerance;
+	}
+
+	PseudoTransientPolicy::PseudoTransientPolicy( double initialShiftIn, double handoffShiftIn, double toleranceIn )
+		: initialShift( initialShiftIn ), handoffShift( handoffShiftIn ), tolerance( toleranceIn ),
+		  shift( initialShiftIn )
+	{
+		if ( !( handoffShiftIn > 0.0 && handoffShiftIn < initialShiftIn && std::isfinite( initialShiftIn ) ) )
+			throw std::invalid_argument( "meq::PseudoTransientPolicy: the shifts must satisfy 0 < handoff < initial, "
+			                             "finite" );
+		if ( !( toleranceIn > 0.0 && toleranceIn <= 1.0 ) )
+			throw std::invalid_argument( "meq::PseudoTransientPolicy: the handoff tolerance is a fraction of the "
+			                             "cold merit, in ( 0, 1 ]" );
+	}
+
+	LinearisationChoice PseudoTransientPolicy::initial() const
+	{
+		LinearisationChoice choice;
+		choice.shift = initialShift;
+		return choice;
+	}
+
+	LinearisationChoice PseudoTransientPolicy::choose( StepRecord const &record )
+	{
+		if ( !continuing )
+			return LinearisationChoice{};
+		double const lastDamping = record.dampingHistory != nullptr && !record.dampingHistory->empty()
+		                           ? record.dampingHistory->back() : 1.0;
+		switch ( record.site )
+		{
+			case StepRecord::Site::Head:
+				if ( lastMerit > 0.0 && record.merit > 0.0 )
+					shift *= std::clamp( record.merit/lastMerit, 0.1, 10.0 );
+				if ( lastDamping < 1.0 )
+					shift *= 2.0;
+				lastMerit = record.merit;
+				if ( record.merit <= stoppingTarget( record.target, record.reference )
+				     || ( shift < handoffShift && lastDamping == 1.0 ) )
+					continuing = false;
+				break;
+			case StepRecord::Site::LineSearchFailed:
+			case StepRecord::Site::Crawled:
+				// More damping, which is what the shift is for; a shift already
+				// past its start a thousandfold has nothing left to give.
+				if ( shift > 1.0e3*initialShift )
+					continuing = false;
+				else
+					shift *= 10.0;
+				break;
+			case StepRecord::Site::BudgetSpent:
+			case StepRecord::Site::Stopping:
+				continuing = false;
+				break;
+		}
+		if ( !continuing )
+			return LinearisationChoice{};
+		LinearisationChoice choice;
+		choice.shift = shift;
+		return choice;
+	}
+
+	double PseudoTransientPolicy::stoppingTarget( double target, double reference ) const
+	{
+		return continuing ? std::max( target, tolerance*reference ) : target;
+	}
+
+	int PseudoTransientPolicy::budgetPhases() const
+	{
+		return 2;
+	}
+
+	bool PseudoTransientPolicy::handedOff() const
+	{
+		return !continuing;
+	}
+
+	double PseudoTransientPolicy::shiftInForce() const
+	{
+		return continuing ? shift : 0.0;
 	}
 
 	void GradShafranovSolver::setLinearisationPolicy( LinearisationPolicy *policy )
@@ -26767,6 +26875,13 @@ namespace
 		// A choice the loop cannot honour is refused, naming it.
 		auto install = [ & ]( LinearisationChoice const &choice )
 		{
+			if ( !( choice.shift >= 0.0 && std::isfinite( choice.shift ) ) )
+				throw std::invalid_argument( "meq::GradShafranovSolver::solve: the linearisation policy chose "
+				                             "shift " + std::to_string( choice.shift ) + "; it is finite and not "
+				                             "negative" );
+			if ( choice.shift > 0.0 && mfem::Device::IsConfigured() )
+				throw std::logic_error( "meq::GradShafranovSolver::solve: the pseudo-transient shift has no "
+				                        "device route, and a Device is configured" );
 			if ( !( choice.reaction >= 0.0 && choice.reaction <= 1.0 && choice.edge >= 0.0
 			        && choice.edge <= 1.0 && choice.slack >= 0.0 && std::isfinite( choice.slack ) ) )
 				throw std::invalid_argument( "meq::GradShafranovSolver::solve: the linearisation policy chose "
@@ -27773,7 +27888,7 @@ namespace
 				if ( !borderFoldingWanted || nBorders + nModes + nGauge != 1
 				     || !coupled || inverseSolve || sourceIntegrator == nullptr
 				     || linearisationChoiceValue.reaction != 1.0 || linearisationChoiceValue.edge != 1.0
-				     || borderDofs.Size() == 0 )
+				     || linearisationChoiceValue.shift != 0.0 || borderDofs.Size() == 0 )
 					return;
 
 				/*

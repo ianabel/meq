@@ -775,11 +775,21 @@ namespace meq
 		/// descend the merit, which is what the allowance is for; it must be
 		/// summable over the solve, which is the policy's obligation.
 		double slack = 0.0;
+		/**
+		 * sigma >= 0, PSEUDO-TRANSIENT CONTINUATION'S SHIFT on the field
+		 * block: sigma int phi_i phi_j/( R |K| ) over every element K, the
+		 * mass on the potential divided by the element's area, so that
+		 * sigma = 1 is the size of the element's own diffusion whatever the
+		 * mesh (local time stepping). A pseudo-time step of the potential
+		 * only: the border rows are algebraic and take none. Zero is the
+		 * linearisation without it, to the bit (meq::PseudoTransientPolicy).
+		 */
+		double shift = 0.0;
 
-		/// Newton: the exact derivative, no slack.
+		/// Newton: the exact derivative, no slack, no shift.
 		bool isNewton() const
 		{
-			return reaction == 1.0 && edge == 1.0 && slack == 0.0;
+			return reaction == 1.0 && edge == 1.0 && slack == 0.0 && shift == 0.0;
 		}
 
 		/// The bordered Picard's A_lin: no reaction and no edge term.
@@ -963,6 +973,46 @@ namespace meq
 			double tolerance;
 			bool picard = true;
 			bool atTolerance = false;
+	};
+
+	/**
+	 * PSEUDO-TRANSIENT CONTINUATION AS A POLICY: Newton's linearisation with
+	 * LinearisationChoice::shift, sigma, on the field block, by switched
+	 * evolution relaxation (Mulder & van Leer; Kelley & Keyes 1998). sigma
+	 * starts at @a initialShift and follows the merit, sigma_k+1 = sigma_k
+	 * m_k+1/m_k within a factor of ten a step, doubled after a step the line
+	 * search shortened and multiplied by ten at a failure site (no finite
+	 * trial, a crawl); it hands to Newton, one way, when sigma falls below
+	 * @a handoffShift after a whole step, or when the merit reaches
+	 * max( target, @a tolerance x reference ). The fixed points are the
+	 * residual's zeros whatever sigma is: a shift moves the direction, never
+	 * the answer. Two phases of setNewtonControl()'s cap. A last rung for a
+	 * cold start the Newton model does not reach (MEASUREMENTS.md M-794).
+	 */
+	class PseudoTransientPolicy final : public LinearisationPolicy
+	{
+		public:
+			/// @throws std::invalid_argument unless 0 < @a handoffShift <
+			///         @a initialShift and @a tolerance is in ( 0, 1 ].
+			PseudoTransientPolicy( double initialShift, double handoffShift, double tolerance );
+
+			LinearisationChoice initial() const override;
+			LinearisationChoice choose( StepRecord const &record ) override;
+			double stoppingTarget( double target, double reference ) const override;
+			int budgetPhases() const override;
+
+			/// Whether the shift has been handed to Newton, and the shift in
+			/// force.
+			bool handedOff() const;
+			double shiftInForce() const;
+
+		private:
+			double initialShift;
+			double handoffShift;
+			double tolerance;
+			double shift;
+			double lastMerit = -1.0;
+			bool continuing = true;
 	};
 
 	/**

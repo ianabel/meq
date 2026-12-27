@@ -7725,6 +7725,41 @@ int meq::Run::Impl::solve()
 		};
 
 		/*
+		 * THE THIRD RUNG: PSEUDO-TRANSIENT CONTINUATION (meq::PseudoTransientPolicy),
+		 * reached only where the bordered Picard rung has failed too. Newton's
+		 * linearisation with a shift on the field block that follows the
+		 * merit down and hands to Newton: a cold start the Newton model does
+		 * not reach, where a damped Newton crawls with its X-point walking to
+		 * the cap (MEASUREMENTS.md M-794). Built as the retry rung is, from
+		 * the run's own start and under the same cap; the crawl test on, which
+		 * is where the policy raises the shift. Its fixed points are the
+		 * residual's zeros, and it may reach another of a machine's discrete
+		 * equilibria than a Newton would: a cold diverted solve reports an
+		 * equilibrium it reaches (EDGE-NEWTON-PLAN.md section 9).
+		 */
+		std::unique_ptr< meq::PseudoTransientPolicy > pseudoTransient;
+		auto runPseudoTransientRung = [ & ]()
+		{
+			solver = makeSolver( *solveMesh, cycle == 0 && !adaptWarm );
+			pseudoTransient = std::make_unique< meq::PseudoTransientPolicy >( 1.0, 1.0e-3, 1.0e-3 );
+			solver->setLinearisationPolicy( pseudoTransient.get() );
+			solver->setStallLimit( crawlWarning );
+			answerCrawl = 0;
+			answerLinearTail = meq::LinearTail{};
+
+			meq::ExteriorConfig const &exterior = config->getBoundary().exterior;
+			double const cap = solver->xPointIsAnUnknown() && exterior.given
+			                   ? xPointRelocationFraction*exterior.radius : 0.0;
+			if ( cap > 0.0 )
+				solver->setXPointRelocationCap( cap );
+			std::printf( "MEQ: the pseudo-transient rung: Newton with a shift on the field block, from\n"
+			             "     sigma = 1 of each element's diffusion, following the merit\n" );
+			solver->solve();
+			answerCrawl = std::max( answerCrawl, solver->longestCrawl() );
+			answerLinearTail = solver->linearTail();
+		};
+
+		/*
 		 * THE VACUUM-MIDPLANE GAUGE'S CURVE, BEFORE ANY SOLVE, so that a profile
 		 * set the box cannot carry on it is reported as the configuration error
 		 * it is. solve() would install the same curve at its first residual and
@@ -8059,6 +8094,7 @@ int meq::Run::Impl::solve()
 					"     same, only the iteration differs.\n",
 					firstAttempt.what() );
 
+				std::string secondFailure;
 				try
 				{
 					runRetryRung();
@@ -8067,6 +8103,7 @@ int meq::Run::Impl::solve()
 				}
 				catch ( std::exception const &secondAttempt )
 				{
+					secondFailure = secondAttempt.what();
 					if ( solver )
 					{
 						reportResiduals( solver->newtonResiduals() );
@@ -8075,24 +8112,44 @@ int meq::Run::Impl::solve()
 					}
 					std::fprintf( stderr,
 						"MEQ: the bordered Picard-then-Newton did not converge either: %s\n"
-						"     %d of its iterations ran under the Picard linearisation and it\n"
-						"     %s its handoff tolerance.\n"
-						"     The levers left are a better [source] PsiAxis guess, an\n"
-						"     [initialguess] that puts psi near the right size, and\n"
-						"     RESOLUTION.\n",
-						secondAttempt.what(),
-						solver ? solver->borderedPicardIterations() : 0,
-						solver && solver->borderedPicardConverged() ? "reached"
-						                                            : "did not reach" );
-					if ( refusalRetried )
+						"     Retrying by pseudo-transient continuation.\n",
+						secondAttempt.what() );
+				}
+				if ( !secondFailure.empty() )
+				{
+					try
+					{
+						runPseudoTransientRung();
+						globalised = true;
+						rung = "pseudo-transient-continuation";
+					}
+					catch ( std::exception const &thirdAttempt )
+					{
+						if ( solver )
+						{
+							reportResiduals( solver->newtonResiduals() );
+							if ( wantProfile )
+								reportBorderSteps( solver.get() );
+						}
 						std::fprintf( stderr,
-							"MEQ: the first attempt stopped beside %zu element(s) one label cuts into\n"
-							"     more than one arc, which the cut rule refuses: refine there --\n"
-							"     [adaptivity] refines them and solves again (set Enabled = true\n"
-							"     under [adaptivity]), or a smaller [mesh.generate] PlasmaSize\n"
-							"     resolves the plasma there.\n",
-							refusedSeen->elements().size() );
-					return SolveFailed;
+							"MEQ: pseudo-transient continuation did not converge either: %s\n"
+							"     Its shift %s.\n"
+							"     The levers left are a better [source] PsiAxis guess, an\n"
+							"     [initialguess] that puts psi near the right size, and\n"
+							"     RESOLUTION.\n",
+							thirdAttempt.what(),
+							pseudoTransient && pseudoTransient->handedOff() ? "had been handed to Newton"
+							                                                : "was still in force" );
+						if ( refusalRetried )
+							std::fprintf( stderr,
+								"MEQ: the first attempt stopped beside %zu element(s) one label cuts into\n"
+								"     more than one arc, which the cut rule refuses: refine there --\n"
+								"     [adaptivity] refines them and solves again (set Enabled = true\n"
+								"     under [adaptivity]), or a smaller [mesh.generate] PlasmaSize\n"
+								"     resolves the plasma there.\n",
+								refusedSeen->elements().size() );
+						return SolveFailed;
+					}
 				}
 			}
 			else
