@@ -60,11 +60,69 @@ namespace
 		return worst/solution.extent;
 	}
 
+	/*
+	 * THE CIRCLES UNDER A LAW, still the closed form. At B = r/R, the circles'
+	 * own, w = 1 - Delta = 1 + field B ( 1 + tilt z ) + place psi R is a
+	 * function W( R, z ), and
+	 *
+	 *     F = -R^2 div( W grad psi/R^2 ) = -( W ( 1 + R_c/R ) + grad W . grad psi )
+	 *
+	 * makes them the answer; F is given 3 ( B^2 - 2 psi/R^2 ) more, zero there
+	 * and nowhere else, so that its B-slope is pinned too. The slopes in R and
+	 * z are F's fourth-order differences, good to 1e-11.
+	 */
+	struct CircleLaw
+	{
+		double field = 0.2, tilt = 0.5, place = 0.3;
+
+		double forcing( double centre, double radius, double z ) const
+		{
+			double const x = radius - centre, r = std::hypot( x, z ), psi = 0.5*r*r, b = r/radius, lean = 1.0 + tilt*z;
+			double const w = 1.0 + field*b*lean + place*psi*radius;
+			double const byR = field*lean*( x/( r*radius ) - b/radius ) + place*( x*radius + psi );
+			double const byZ = field*( lean*z/( r*radius ) + b*tilt ) + place*z*radius;
+			return -( w*( 1.0 + centre/radius ) + byR*x + byZ*z );
+		}
+
+		meq::InverseBandProblem on( CircleBand const &band ) const
+		{
+			meq::InverseBandProblem problem = band.problem();
+			problem.source = nullptr;
+			problem.sourcePsiSlope = nullptr;
+			problem.law = [ law = *this, centre = band.centre ](
+				std::vector<double> const &psi, std::vector<double> const &, std::vector<double> const &radius,
+				std::vector<double> const &z, std::vector<double> const &b, meq::BandLawValues &out )
+			{
+				out.resize( psi.size() );
+				double const h = 1.0e-3;
+				for ( std::size_t m = 0; m < psi.size(); ++m )
+				{
+					double const R = radius[ m ], lean = 1.0 + law.tilt*z[ m ];
+					out.tension[ m ] = 1.0 + law.field*b[ m ]*lean + law.place*psi[ m ]*R;
+					out.tensionByRadius[ m ] = law.place*psi[ m ];
+					out.tensionByZ[ m ] = law.field*b[ m ]*law.tilt;
+					out.tensionByField[ m ] = law.field*lean;
+					auto const slope = [ & ]( double dR, double dZ )
+					{
+						auto const f = [ & ]( double s ) { return law.forcing( centre, R + s*dR, z[ m ] + s*dZ ); };
+						return ( 8.0*( f( h ) - f( -h ) ) - ( f( 2.0*h ) - f( -2.0*h ) ) )/( 12.0*h );
+					};
+					out.source[ m ] = law.forcing( centre, R, z[ m ] ) + 3.0*( b[ m ]*b[ m ] - 2.0*psi[ m ]/( R*R ) );
+					out.sourceByRadius[ m ] = slope( 1.0, 0.0 ) + 12.0*psi[ m ]/( R*R*R );
+					out.sourceByZ[ m ] = slope( 0.0, 1.0 );
+					out.sourceByField[ m ] = 6.0*b[ m ];
+				}
+			};
+			return problem;
+		}
+	};
+
 	meq::InverseBandSolution solveCircle( CircleBand const &band, std::size_t psiNodes, std::size_t sigmaNodes,
 	                                      meq::BandPrecision precision = meq::BandPrecision::Double,
-	                                      double stepTolerance = 0.0, std::size_t sigmaDomains = 1 )
+	                                      double stepTolerance = 0.0, std::size_t sigmaDomains = 1,
+	                                      CircleLaw const *law = nullptr )
 	{
-		meq::InverseBandProblem const problem = band.problem();
+		meq::InverseBandProblem const problem = law ? law->on( band ) : band.problem();
 		meq::InverseBandOptions options;
 		options.psiNodes = psiNodes;
 		options.sigmaNodes = sigmaNodes;
@@ -200,17 +258,18 @@ BOOST_AUTO_TEST_CASE( theConditionEstimateReadsAKnownKappa )
 BOOST_AUTO_TEST_CASE( theJacobianIsTheResidualsCentralDifference )
 {
 	// At a state off the answer, on both end shapes, at an odd and an even count.
-	for ( int shape = 0; shape < 2; ++shape )
+	// And under a law, on the second.
+	for ( int shape = 0; shape < 3; ++shape )
 		for ( auto counts : { std::pair<std::size_t, std::size_t>{ 5, 7 }, std::pair<std::size_t, std::size_t>{ 4, 8 } } )
 		{
 			CircleBand band;
-			if ( shape == 1 )
+			if ( shape >= 1 )
 			{
 				band.lowerHeight = -0.35;
 				band.lowerSlope = 0.3;
 				band.upperSlope = 0.05;
 			}
-			meq::InverseBandProblem const problem = band.problem();
+			meq::InverseBandProblem const problem = shape == 2 ? CircleLaw().on( band ) : band.problem();
 			for ( std::size_t domains : { 1u, 2u } ) {
 			meq::BandAxis const psiAxis = meq::chebyshevAxis( counts.first, problem.psiInner, problem.psiOuter );
 			meq::BandAxis const sigmaAxis = meq::chebyshevDomainsAxis( domains, counts.second, -1.0, 1.0 );
@@ -350,6 +409,90 @@ BOOST_AUTO_TEST_CASE( twoSigmaDomainsMeetTheClosedForm )
 
 /// From the warm start, Newton is quadratic: each step at most 100 times the
 /// square of the one before, until round-off, and five steps in all.
+BOOST_AUTO_TEST_CASE( underALawTheAnswerIsTheClosedForm )
+{
+	CircleBand const band;
+	// Delta of each sign, by B alone, by the place alone, and by both.
+	for ( CircleLaw const &law : { CircleLaw(), CircleLaw{ -0.2, 0.5, -0.3 }, CircleLaw{ 0.4, 0.0, 0.0 }, CircleLaw{ 0.0, 0.0, 0.5 } } )
+		for ( std::size_t const domains : { 1u, 2u } )
+		{
+			// The yardstick is the isotropic band's own error at the nodes.
+			std::vector<double> errors;
+			for ( std::size_t const nodes : { 9u, 13u, 17u } )
+			{
+				auto const from = [ & ]( CircleLaw const *one )
+				{ return errorOf( band, solveCircle( band, nodes, nodes, meq::BandPrecision::Double, 0.0, domains, one ) ); };
+				errors.push_back( from( &law ) );
+				BOOST_TEST( errors.back() < 2.0*from( nullptr ) );
+			}
+			BOOST_TEST_MESSAGE( "1 - Delta = 1 + " << law.field << " B ( 1 + " << law.tilt << " z ) + " << law.place << " psi R, "
+			                    << domains << " domains: " << errors[ 0 ] << ", " << errors[ 1 ] << ", " << errors[ 2 ]
+			                    << " from the closed form" );
+			BOOST_TEST( errors[ 2 ] < 0.02*errors[ 0 ] );
+		}
+	// Its Newton is quadratic, so the law's part of the Jacobian is whole.
+	CircleLaw const law;
+	meq::InverseBandSolution const s = solveCircle( band, 13, 13, meq::BandPrecision::Double, 0.0, 1, &law );
+	BOOST_TEST( s.steps.size() <= 6u );
+}
+
+/*
+ * A LAW WITH NO DELTA IN IT IS THE SOURCE, TO THE BIT: the isotropic band is
+ * the one the anisotropic equation gives there.
+ */
+BOOST_AUTO_TEST_CASE( aLawWithNoDeltaIsTheSourceToTheBit )
+{
+	CircleBand const band;
+	meq::InverseBandProblem const plain = band.problem();
+	meq::InverseBandProblem lawful = plain;
+	lawful.source = nullptr;
+	lawful.sourcePsiSlope = nullptr;
+	lawful.law = [ source = plain.source ]( std::vector<double> const &psi, std::vector<double> const &sigma,
+	                                        std::vector<double> const &radius, std::vector<double> const &z,
+	                                        std::vector<double> const &, meq::BandLawValues &out )
+	{
+		out.resize( psi.size() );
+		source( psi, sigma, radius, z, out.source, out.sourceByRadius, out.sourceByZ );
+		out.tension.assign( psi.size(), 1.0 );
+		for ( std::vector<double> *one : { &out.tensionByRadius, &out.tensionByZ, &out.tensionByField, &out.sourceByField } )
+			one->assign( psi.size(), 0.0 );
+	};
+	meq::InverseBandOptions options;
+	options.psiNodes = 11;
+	options.sigmaNodes = 9;
+	options.sigmaDomains = 2;
+	for ( bool const half : { false, true } )
+	{
+		meq::InverseBandProblem const one = half ? meq::upDownSymmetricProblem( plain ) : plain;
+		meq::InverseBandProblem const other = half ? meq::upDownSymmetricProblem( lawful ) : lawful;
+		std::vector<double> radius, z;
+		meq::inverseBandWarmStart( one, meq::inverseBandPsiAxis( one, options ), meq::inverseBandSigmaAxis( options ),
+		                           rays(), radius, z );
+		meq::InverseBandSolution const a = meq::solveInverseBand( one, options, radius, z );
+		meq::InverseBandSolution const b = meq::solveInverseBand( other, options, radius, z );
+		BOOST_TEST( a.radius == b.radius, boost::test_tools::per_element() );
+		BOOST_TEST( a.z == b.z, boost::test_tools::per_element() );
+		// The law's tangent is not to be had, and it is said.
+		std::vector<double> dR, dZ;
+		meq::BandDataDirection still;
+		still.flux.assign( meq::inverseBandFluxNodes( b ).size(), 0.0 );
+		still.source.assign( meq::inverseBandSourceNodes( b ).size(), 0.0 );
+		BOOST_CHECK_THROW( meq::inverseBandTangent( other, b, still, dR, dZ ), std::invalid_argument );
+	}
+	// An even law on the upper half is the whole's: the z-slopes' signs.
+	CircleLaw even;
+	even.tilt = 0.0;
+	meq::InverseBandProblem const whole = even.on( band ), folded = meq::upDownSymmetricProblem( even.on( band ) );
+	std::vector<double> radius, z;
+	meq::inverseBandWarmStart( whole, meq::inverseBandPsiAxis( whole, options ), meq::inverseBandSigmaAxis( options ), rays(),
+	                           radius, z );
+	meq::InverseBandSolution const a = meq::solveInverseBand( folded, options, radius, z );
+	BOOST_TEST( a.steps.size() <= 6u );
+	meq::InverseBandProblem both = plain;
+	both.law = lawful.law;
+	BOOST_CHECK_THROW( meq::solveInverseBand( both, options, radius, z ), std::invalid_argument );
+}
+
 BOOST_AUTO_TEST_CASE( newtonIsQuadraticFromTheWarmStart )
 {
 	CircleBand const band;
@@ -895,6 +1038,18 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandIsItsUpperHalfAndTheImageToTheBit )
 		BOOST_TEST( lengths <= roundOff );
 		BOOST_TEST( crossing <= roundOff );
 
+		// Under a law that is not even, the same two.
+		meq::InverseBandProblem const lawful = meq::upDownSymmetricProblem( CircleLaw().on( band ) );
+		meq::InverseBandProblem lawfulWhole = lawful;
+		lawfulWhole.upDownSymmetric = false;
+		meq::InverseBandSolution const one = solved( lawful ), other = solved( lawfulWhole );
+		double between = 0.0;
+		for ( std::size_t m = 0; m < one.radius.size(); ++m )
+			between = std::max( between, std::hypot( one.radius[ m ] - other.radius[ m ], one.z[ m ] - other.z[ m ] ) );
+		BOOST_TEST_MESSAGE( domains << " domains under a law: the half's band " << between << " m from the whole one's" );
+		BOOST_TEST( oddPart( one ) == 0.0 );
+		BOOST_TEST( between <= roundOff );
+
 		// From a start that is not even: its even part.
 		BOOST_TEST( oddPart( meq::solveInverseBand( even, options, raw.radius, raw.z ) ) == 0.0 );
 	}
@@ -940,56 +1095,60 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandIsItsUpperHalfAndTheImageToTheBit )
 BOOST_AUTO_TEST_CASE( theUpperHalfsJacobianIsTheResidualsCentralDifference )
 {
 	CircleBand const band;
-	meq::InverseBandProblem const problem = meq::upDownSymmetricProblem( lopsided( band ) );
-	meq::BandAxis const psiAxis = meq::chebyshevAxis( 5, problem.psiInner, problem.psiOuter );
-	meq::BandAxis const sigmaAxis = meq::inverseBandUpperHalf( meq::chebyshevDomainsAxis( 4, 5, -1.0, 1.0 ) );
-	BOOST_TEST_REQUIRE( sigmaAxis.size() == 10u );
-	BOOST_TEST( sigmaAxis.nodes.front() == 0.0 );
-	std::vector<double> radius, z;
-	band.exactAt( psiAxis, sigmaAxis, radius, z );
-	for ( std::size_t m = 0; m < radius.size(); ++m )
+	// With F alone, and under a law that is not even in z.
+	for ( bool const underLaw : { false, true } )
 	{
-		radius[ m ] += 2.0e-3*std::sin( 3.0*double( m ) );
-		z[ m ] += 2.0e-3*std::cos( 5.0*double( m ) );
-	}
-	std::vector<double> residual, jacobian;
-	meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
-	std::size_t const size = residual.size(), n = size/2;
-	std::vector<double> gaps;
-	for ( double const h : { 1.0e-4, 1.0e-5, 1.0e-6 } )
-	{
-		double worst = 0.0;
-		for ( std::size_t col = 0; col < size; ++col )
+		meq::InverseBandProblem const problem = meq::upDownSymmetricProblem( underLaw ? CircleLaw().on( band ) : lopsided( band ) );
+		meq::BandAxis const psiAxis = meq::chebyshevAxis( 5, problem.psiInner, problem.psiOuter );
+		meq::BandAxis const sigmaAxis = meq::inverseBandUpperHalf( meq::chebyshevDomainsAxis( 4, 5, -1.0, 1.0 ) );
+		BOOST_TEST_REQUIRE( sigmaAxis.size() == 10u );
+		BOOST_TEST( sigmaAxis.nodes.front() == 0.0 );
+		std::vector<double> radius, z;
+		band.exactAt( psiAxis, sigmaAxis, radius, z );
+		for ( std::size_t m = 0; m < radius.size(); ++m )
 		{
-			std::vector<double> rp = radius, zp = z, rm = radius, zm = z, plus, minus;
-			( col < n ? rp[ col ] : zp[ col - n ] ) += h;
-			( col < n ? rm[ col ] : zm[ col - n ] ) -= h;
-			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rp, zp, plus );
-			meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rm, zm, minus );
-			for ( std::size_t row = 0; row < size; ++row )
-			{
-				double rowScale = 0.0;
-				for ( std::size_t c = 0; c < size; ++c )
-					rowScale = std::max( rowScale, std::abs( jacobian[ row*size + c ] ) );
-				worst = std::max( worst, std::abs( ( plus[ row ] - minus[ row ] )/( 2.0*h )
-				                                   - jacobian[ row*size + col ] )/rowScale );
-			}
+			radius[ m ] += 2.0e-3*std::sin( 3.0*double( m ) );
+			z[ m ] += 2.0e-3*std::cos( 5.0*double( m ) );
 		}
-		BOOST_TEST_MESSAGE( "the upper half, h = " << h << ": " << worst );
-		gaps.push_back( worst );
-	}
-	BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
-	BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
-	BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
-	// Each line's midplane rows: R_sigma, and Z.
-	std::size_t const ns = sigmaAxis.size();
-	for ( std::size_t i = 0; i < psiAxis.size(); ++i )
-	{
-		double slope = 0.0;
-		for ( std::size_t l = 0; l < ns; ++l )
-			slope += sigmaAxis.derivative[ l ]*radius[ i*ns + l ];
-		BOOST_TEST( std::abs( residual[ i*ns ] - slope ) <= 1.0e-13 );
-		BOOST_TEST( residual[ n + i*ns ] == z[ i*ns ] );
+		std::vector<double> residual, jacobian;
+		meq::inverseBandResidual( problem, psiAxis, sigmaAxis, radius, z, residual, &jacobian );
+		std::size_t const size = residual.size(), n = size/2;
+		std::vector<double> gaps;
+		for ( double const h : { 1.0e-4, 1.0e-5, 1.0e-6 } )
+		{
+			double worst = 0.0;
+			for ( std::size_t col = 0; col < size; ++col )
+			{
+				std::vector<double> rp = radius, zp = z, rm = radius, zm = z, plus, minus;
+				( col < n ? rp[ col ] : zp[ col - n ] ) += h;
+				( col < n ? rm[ col ] : zm[ col - n ] ) -= h;
+				meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rp, zp, plus );
+				meq::inverseBandResidual( problem, psiAxis, sigmaAxis, rm, zm, minus );
+				for ( std::size_t row = 0; row < size; ++row )
+				{
+					double rowScale = 0.0;
+					for ( std::size_t c = 0; c < size; ++c )
+						rowScale = std::max( rowScale, std::abs( jacobian[ row*size + c ] ) );
+					worst = std::max( worst, std::abs( ( plus[ row ] - minus[ row ] )/( 2.0*h )
+					                                   - jacobian[ row*size + col ] )/rowScale );
+				}
+			}
+			BOOST_TEST_MESSAGE( "the upper half" << ( underLaw ? " under a law" : "" ) << ", h = " << h << ": " << worst );
+			gaps.push_back( worst );
+		}
+		BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
+		BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
+		BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
+		// Each line's midplane rows: R_sigma, and Z.
+		std::size_t const ns = sigmaAxis.size();
+		for ( std::size_t i = 0; i < psiAxis.size(); ++i )
+		{
+			double slope = 0.0;
+			for ( std::size_t l = 0; l < ns; ++l )
+				slope += sigmaAxis.derivative[ l ]*radius[ i*ns + l ];
+			BOOST_TEST( std::abs( residual[ i*ns ] - slope ) <= 1.0e-13 );
+			BOOST_TEST( residual[ n + i*ns ] == z[ i*ns ] );
+		}
 	}
 }
 
@@ -1178,6 +1337,17 @@ BOOST_AUTO_TEST_CASE( theOptionsTakeEffectAndTheRefusalsNameTheirCause )
 	BOOST_TEST( coarseData.steps.size() < tight.steps.size() );
 	BOOST_TEST( coarseData.steps.back().step <= 64.0e-6 );
 	options.dataEpsilon = 0.0;
+
+	// A source and a law state F twice; and a law's band has no tangent.
+	{
+		meq::InverseBandProblem const law = CircleLaw().on( band );
+		meq::InverseBandProblem both = law;
+		both.source = problem.source;
+		BOOST_CHECK_THROW( meq::solveInverseBand( both, options, radius, z ), std::invalid_argument );
+		meq::InverseBandSolution const under = meq::solveInverseBand( law, options, radius, z );
+		std::vector<double> byR, byZ;
+		BOOST_CHECK_THROW( meq::inverseBandTangent( law, under, meq::BandDataDirection(), byR, byZ ), std::invalid_argument );
+	}
 
 	// A cap below what Newton needs is refused, naming its steps.
 	options.maxIterations = 2;

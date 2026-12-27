@@ -33786,10 +33786,12 @@ species, handed back on 32 transport cells of degree 3:
 | Newton steps | 2 | 1 |
 | `ψ`, of the span | 8.3e-6 | 4.2e-6 |
 | the labels, of the span | 4.4e-7 | 1.3e-7 |
-| content: carbon | 1.3e-3 | 6.3e-4 |
-| content: deuterium | 1.3e-4 | 4.8e-5 |
-| content: electrons | 2.7e-5 | 1.1e-5 |
-| angular momentum | 1.9e-4 | 6.8e-5 |
+| content: carbon | 5.5e-6 | 3.5e-6 |
+| content: deuterium | 2.4e-6 | 1.4e-6 |
+| content: electrons | 1.1e-6 | 1.2e-6 |
+| angular momentum | 2.8e-6 | 5.5e-7 |
+
+Both answers' contents are read on their bands' lines.
 
 * **The charge the grid carries** at route A's own points is 0.105 of the
   electrons' on 16 cells and 8.8e-3 on 32, worst in the last cell.
@@ -33817,9 +33819,45 @@ table of `B` by `U` nodes, for a tilt of +0.411 T:
 | `Δ`, absolute | 2.4e-7 | 2.8e-8 |
 | the mirror margin, absolute | 1.7e-5 | 4.4e-6 |
 
-What does not fall is the 16 transport cells'.
+What does not fall is the 16 transport cells'.On the
+lines each one's extremes of `Δ` are the closed form's at its own points to
+1.5e-7 and 3.3e-8, and its least margin to 1.9e-5 and 4.6e-6.
 
 **The cost on GF1**, `k = 2`, 128 lines, three species, 15 threads on 16
 cores, 2 Newton steps from route A's answer: a resolve is 0.26 s as Maxwellians
-and 0.66 s as `f_s` on cells, and its snapshot, which traces the lines
-(`MirrorGeometryOptions::curvesOnly`), 0.93 s.
+and 0.66 s as `f_s` on cells, and its snapshot, the band and the lines read off it, 0.15 to 0.21 s.
+
+### M-796
+
+**A HELD PLASMA'S FIELD LINES ARE ITS FIELD'S.** `HeldSession`, geq's mirror,
+`PlasmaSize` 0.1, a bi-Maxwellian of tilt `t` on 16 transport cells at six times
+the density of route A's answer. The band's lines, at 25 by 25 nodes a
+domain, against the traced contours of the same answer, 13 lines, each
+quantity's largest gap over its largest:
+
+| | `Δ` | `R` | `B` | `V′` | `L` | `∂R/∂V` |
+|---|---|---|---|---|---|---|
+| `k = 2`, `t = 0` | 0 | 4.5e-5 | 6.0e-4 | 4.9e-4 | 8.5e-7 | 7.6e-4 |
+| `k = 2`, `t = +1.542 T` | to −3.6e-2 | 3.3e-4 | 1.9e-3 | 1.3e-3 | 5.6e-6 | 2.3e-3 |
+| `k = 2`, `t = −0.308 T` | to 5.1e-3 | 2.7e-5 | 4.2e-4 | 3.5e-4 | 3.6e-7 | 5.4e-4 |
+| `k = 3`, `t = 0` | 0 | 1.8e-5 | 1.4e-4 | 2.2e-4 | 3.1e-7 | 2.8e-4 |
+| `k = 3`, `t = +1.542 T` | to −3.6e-2 | 6.0e-5 | 4.3e-4 | 6.1e-4 | 1.1e-6 | 7.6e-4 |
+| `k = 3`, `t = −0.308 T` | to 5.1e-3 | 1.1e-5 | 9.7e-5 | 1.5e-4 | 1.9e-7 | 2.0e-4 |
+| `k = 4`, `t = 0` | 0 | 5.1e-6 | 1.0e-4 | 6.8e-5 | 8.7e-8 | 1.9e-4 |
+| `k = 4`, `t = +1.542 T` | to −3.6e-2 | 2.1e-5 | 2.5e-4 | 1.9e-4 | 4.2e-7 | 4.6e-4 |
+| `k = 4`, `t = −0.308 T` | to 5.1e-3 | 3.8e-6 | 7.4e-5 | 4.9e-5 | 5.8e-8 | 1.3e-4 |
+
+* **65 by 65 nodes move none of them**: at `k = 2`, `t = +1.542 T`, `R` is
+  3.2e-4 and `B` 1.9e-3. What is left is the solve's.
+* **Each part of `1 − Δ` left out**, at `k = 3` and the first tilt: out of the
+  band's equation, `R` is 1.9e-3 off and `V′` 7.3e-3; out of `B`'s reading, `B`
+  is 8.5e-3 off and `∂R/∂V` 1.5e-2.
+* **`∂B/∂ψ` at fixed `s`**, summed over the lines from `ψ_N` 1/4 to 3/4, is
+  `B`'s change across them to 2.2e-3, 1.1e-2 and 1.3e-3 of its largest at the
+  three tilts; with `B`'s gradient left as the flux's, the last two are 0.12
+  and 2.5e-2.
+* **Route A's lines come back** (M-794's plasmas): on GF1 within 2.0e-6 at
+  `k = 2` and 3.4e-7 at `k = 3`, and on geq's mirror, 8 cells, within 1.6e-6.
+* **A circle under four laws** (`InverseBandTests`), one domain and two: 4e-5 to
+  5e-5, 2e-6 and 1e-7 at 9, 13 and 17 nodes a direction, within twice the
+  isotropic band's own.

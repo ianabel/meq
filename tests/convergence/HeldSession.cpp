@@ -19,6 +19,8 @@
  *     is refused;
  *   * a bi-Maxwellian's answer: the .nc's Delta, pressures and margins are its
  *     closed form at the file's own B, and the lines' are the field's;
+ *   * its open field lines, off a band whose equation carries 1 - Delta, are
+ *     the solved field's own contours, and B along them the solve's;
  *   * what the mode does not do is refused by name, the run untouched.
  */
 
@@ -80,6 +82,41 @@ namespace
 		for ( std::size_t i = 0; i < a.size(); ++i )
 			gap = std::max( gap, std::abs( a[ i ] - b[ i ] ) );
 		return gap/std::abs( other.psiBoundary - other.psiInner );
+	}
+
+	/// The largest difference of two families of the same lines, each slot over
+	/// the largest of it, and printed under @a what.
+	std::map<std::string, double> slotsApart( meq::MirrorGeometry const &one, meq::MirrorGeometry const &other, char const *what )
+	{
+		BOOST_TEST_REQUIRE( one.lines.size() == other.lines.size() );
+		BOOST_TEST_REQUIRE( one.s.size() == other.s.size() );
+		using Line = meq::MirrorFieldLine;
+		std::map<std::string, double> out;
+		std::printf( "\n  %s:", what );
+		auto const say = [ & ]( char const *name, auto const &read )
+		{
+			double gap = 0.0, size = 0.0;
+			for ( std::size_t l = 0; l < one.lines.size(); ++l )
+			{
+				std::vector<double> const a = read( one.lines[ l ] ), b = read( other.lines[ l ] );
+				BOOST_TEST_REQUIRE( a.size() == b.size() );
+				for ( std::size_t j = 0; j < a.size(); ++j )
+				{
+					gap = std::max( gap, std::abs( a[ j ] - b[ j ] ) );
+					size = std::max( size, std::abs( b[ j ] ) );
+				}
+			}
+			std::printf( " %s %.2e", name, gap/size );
+			out[ name ] = gap/size;
+		};
+		say( "R", []( Line const &l ) { return l.radius; } );
+		say( "Z", []( Line const &l ) { return l.z; } );
+		say( "B", []( Line const &l ) { return l.field; } );
+		say( "V'", []( Line const &l ) { return std::vector<double>{ l.vPrime }; } );
+		say( "L", []( Line const &l ) { return std::vector<double>{ l.lengthLower, l.lengthUpper }; } );
+		say( "dR/dV", []( Line const &l ) { return l.dRdV; } );
+		std::printf( "\n" );
+		return out;
 	}
 
 	std::vector<double> uniformFaces( int cells )
@@ -380,8 +417,8 @@ namespace
 
 #ifdef MEQ_RUN_PATH
 /*
- * ONE ROUTE A ANSWER, HANDED BACK ON TWO TRANSPORT GRIDS. Three things stand
- * between it and the held plasma's, and each is asserted on its own:
+ * ONE ROUTE A ANSWER, HANDED BACK ON TWO TRANSPORT GRIDS. What stands between it
+ * and the held plasma's, each asserted on its own:
  *
  *   * WHAT THE GRID CANNOT CARRY. The held plasma at route A's own field-line
  *     points, on every line and not its nodes alone, is neutral as route A's is,
@@ -390,8 +427,10 @@ namespace
  *     The last cell is the worst, where carbon gives way to an empty edge.
  *   * THE LINES' PLACE. phi is handed on psi_N and z, along lines whose R is the
  *     band's; the state's own contours are elsewhere by the field's resolution,
- *     and carbon, whose exponent is a hundred, reads it. So psi and the contents
- *     stop falling with the grid and go on falling with the mesh's degree.
+ *     and carbon, whose exponent is a hundred, reads it. So psi stops falling
+ *     with the grid and goes on falling with the mesh's degree.
+ *   * WHAT IS READ ON THE LINES IS READ WHERE phi WAS HANDED: both answers'
+ *     lines are their bands', so they are one another's and so are the contents.
  *   * NOTHING ELSE: Newton starts at the answer and takes a step or two.
  */
 BOOST_AUTO_TEST_CASE( routeAsAnswerHandedBackIsTheAnswerOnGF1 )
@@ -444,6 +483,8 @@ BOOST_AUTO_TEST_CASE( routeAsAnswerHandedBackIsTheAnswerOnGF1 )
 				BOOST_TEST( std::abs( line.deltaHigh ) < 1.0e-14 );
 				BOOST_TEST( line.continuation.empty() );
 			}
+			for ( auto const &[ slot, gap ] : slotsApart( *answer->mirror, *routeA->mirror, "its lines against route A's" ) )
+				BOOST_TEST( gap < 5.0e-6, slot << " is " << gap << " from route A's" );
 			misses.push_back( worstDelivery( *answer, *routeA, gf1Masses ) );
 			if ( order > 2 )
 				continue;
@@ -468,7 +509,7 @@ BOOST_AUTO_TEST_CASE( routeAsAnswerHandedBackIsTheAnswerOnGF1 )
 	}
 	BOOST_TEST( gaps.front() < 1.0e-5 );
 	BOOST_TEST( gaps.back() < 0.7*gaps.front() );
-	BOOST_TEST( misses.front() < 2.0e-3 );
+	BOOST_TEST( misses.front() < 1.0e-5 );
 	BOOST_TEST( misses.back() < 0.7*misses.front() );
 }
 
@@ -526,7 +567,23 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmaIsAnInputAsAnyOther )
 	BOOST_TEST_REQUIRE( run->resolve( held ) == meq::Solved );
 	Snapshot const first = run->snapshot();
 	BOOST_TEST( first->heldLines.size() == 32u );
-	BOOST_TEST( !first->mirror );
+	// Its lines are route A's: the band's equation on the pressure is the
+	// rotating source's there, to what was handed.
+	BOOST_TEST_REQUIRE( bool( first->mirror ) );
+	for ( auto const &[ slot, gap ] : slotsApart( *first->mirror, *routeA->mirror, "geq's mirror held, its lines against route A's" ) )
+		BOOST_TEST( gap < 5.0e-6, slot << " is " << gap << " from route A's" );
+	// The surfaces' file is those lines.
+	{
+		std::shared_ptr<meq::Dataset const> const file = run->fluxSurfaces( ( std::filesystem::absolute( mirrorScratch() )/"held_surfaces.nc" ).string() );
+		meq::Dataset const *const group = file->group( meq::mirrorGroupName );
+		BOOST_TEST_REQUIRE( group != nullptr );
+		meq::DatasetVariable const *const found = group->variable( "B" );
+		BOOST_TEST_REQUIRE( found != nullptr, "the surfaces' file has no B" );
+		std::vector<double> lines;
+		for ( meq::MirrorFieldLine const &line : first->mirror->lines )
+			lines.insert( lines.end(), line.field.begin(), line.field.end() );
+		BOOST_TEST( std::get<std::vector<double>>( found->values ) == lines, boost::test_tools::per_element() );
+	}
 
 	BOOST_TEST_REQUIRE( run->resolve( held ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->newtonIterations == 0 );
@@ -553,6 +610,8 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmaIsAnInputAsAnyOther )
 	holding.hold = true;
 	BOOST_TEST_REQUIRE( run->resolve( holding, first ) == meq::Solved );
 	BOOST_TEST( run->snapshot()->state == first->state, boost::test_tools::per_element() );
+	for ( std::size_t l = 0; l < first->mirror->lines.size(); ++l )
+		BOOST_TEST( run->snapshot()->mirror->lines[ l ].field == first->mirror->lines[ l ].field, boost::test_tools::per_element() );
 
 	BOOST_TEST_REQUIRE( run->resolve( asCells( held, 0.0, leastField( *routeA ) ), first ) == meq::Solved );
 	Snapshot const cells = run->snapshot();
@@ -599,7 +658,6 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmaIsAnInputAsAnyOther )
 	};
 	named( "applyResponse()", [ & ] { run->applyResponse( { meq::Run::InputDirection() } ); }, "held plasma" );
 	named( "mirrorFamilyTangent()", [ & ] { run->mirrorFamilyTangent(); }, "held plasma" );
-	named( "fluxSurfaces()", [ & ] { run->fluxSurfaces( "" ); }, "held plasma" );
 	named( "stateResponse()", [ & ] { run->stateResponse( table ); }, "held plasma" );
 	named( "tableDerivative()", [ & ] { run->tableDerivative( table ); }, "held plasma" );
 	named( "tableDerivativeTranspose()", [ & ] { run->tableDerivativeTranspose( { "Omega" }, {} ); }, "held plasma" );
@@ -658,7 +716,6 @@ BOOST_AUTO_TEST_CASE( aConfigurationAHeldPlasmaCannotTakeIsRefusedByItsKey )
 	          Stated{ "TauFollowsReaction", with( mirrorText( 2, true ), "\n[discretisation]\n", "TauFollowsReaction = 10.0\n" ) },
 	          Stated{ "GGPrime", replaced( plainText, "\nGGPrime = 0.0\n", "\nGGPrime = 1.0e-3\n" ) },
 	          Stated{ "VTK", with( plainText, "\n[output]\n", "VTK = true\n" ) },
-	          Stated{ "FluxSurfaces", with( plainText, "\n[output]\n", "FluxSurfaces = true\n" ) },
 	          Stated{ "[source.extension]", with( onFixedTau( mirrorText( 2, false ) ), "\n[boundary]\n", "" )
 	                                          + "\n[source.extension]\nType = \"smooth\"\n" },
 	          Stated{ "[source.anisotropy]", plainText + "\n[source.anisotropy]\nType = \"prescribed\"\nAmplitude = 1.0e-3\n" + shapes } } )
@@ -671,6 +728,105 @@ BOOST_AUTO_TEST_CASE( aConfigurationAHeldPlasmaCannotTakeIsRefusedByItsKey )
 		BOOST_TEST( said.find( one.key ) != std::string::npos, one.key << " is refused with: " << said );
 		BOOST_TEST( run->mirrorState().state == before, boost::test_tools::per_element() );
 	}
+}
+
+/*
+ * AN ANISOTROPIC PLASMA'S LINES ARE ITS FIELD'S. The band solves the equation
+ * with ( 1 - Delta ) in it, from psi~ on its four sides and nothing inside; the
+ * traced lines are the solved field's contours, B the solve's own. They are two
+ * discretisations of one equilibrium, as they are of an isotropic one, so they
+ * close on each other as the degree rises. Leaving Delta out of the band's
+ * equation moves R by 5e-2 of Delta, and out of B's reading B by a quarter of
+ * it, whatever the degree (MEASUREMENTS.md M-796): at k = 3 the two are held to
+ * a tenth of the first and a fifth of the second.
+ */
+BOOST_AUTO_TEST_CASE( anAnisotropicPlasmasLinesAreItsFields )
+{
+	int const cells = 16;
+	double const denser = 6.0;
+	std::map<double, std::vector<std::map<std::string, double>>> gaps;
+	for ( int const order : { 2, 3 } )
+	{
+		// The traced lines' own labels, evenly spaced, among the lines the
+		// band is read at beside the transport nodes.
+		std::vector<double> labels = uniformFaces( 12 );
+		std::string text = onFixedTau( mirrorText( order, true ) );
+		text.insert( text.find( "\n[output]\n" ) + 10, "MirrorLineCount = 13\nMirrorNodeCount = 33\n" );
+		meq::RunOptions options = mirrorAtNodes( cells, text );
+		std::vector<double> &lines = options.mirrorDecisions.outputLines;
+		lines.insert( lines.end(), labels.begin(), labels.end() );
+		std::sort( lines.begin(), lines.end() );
+		lines.erase( std::unique( lines.begin(), lines.end() ), lines.end() );
+		auto run = solvedMirror( options );
+		SessionInput const asked = routeAInput();
+		BOOST_TEST_REQUIRE( run->resolve( asked ) == meq::Solved );
+		Snapshot const routeA = run->snapshot();
+		SessionInput plain = handedBack( *routeA, asked, uniformFaces( cells ), 3, 1.5, 65 );
+		for ( auto &entry : plain.species )
+			for ( std::vector<double> *list : { &entry.second.maxwellians.front().density.value,
+			                                    &entry.second.maxwellians.front().density.derivative } )
+				for ( double &one : *list )
+					one *= denser;
+		// Six times the pressure moves B by more than the default margin.
+		plain.held.margin = 0.5;
+		double const least = leastField( *routeA );
+		for ( double const tilt : { 0.0, 1.5*least, -0.3*least } )
+		{
+			BOOST_TEST_REQUIRE( run->resolve( asCells( plain, tilt, least ), routeA ) == meq::Solved, "tilt " << tilt );
+			Snapshot const answer = run->snapshot();
+			double low = 0.0, high = 0.0;
+			for ( EquilibriumSnapshot::HeldLine const &line : answer->heldLines )
+			{
+				low = std::min( low, line.deltaLow );
+				high = std::max( high, line.deltaHigh );
+			}
+			char what[ 160 ];
+			std::snprintf( what, sizeof what, "k = %d, tilt %+.3f T, Delta in [ %.3e, %.3e ], the band's lines against the traced", order,
+			               tilt, low, high );
+			BOOST_TEST( std::max( -low, high ) > ( tilt == 0.0 ? -1.0 : 5.0e-3 ) );
+			meq::MirrorGeometry const traced = run->extractedMirrorGeometry();
+			meq::MirrorGeometry band = *answer->outputMirror;
+			band.lines.clear();
+			for ( meq::MirrorFieldLine const &line : traced.lines )
+				band.lines.push_back( answer->outputMirror->lines[ lineAt( *answer, line.normalisedFlux ) ] );
+			gaps[ tilt/least ].push_back( slotsApart( band, traced, what ) );
+			std::map<std::string, double> const &gap = gaps.at( tilt/least ).back();
+			double const delta = std::max( -low, high );
+			// dB/dpsi at fixed s, summed across the lines between two of
+			// them, is the change of B: the solved field's roughness from
+			// line to line averages out of it.
+			{
+				std::vector<meq::MirrorFieldLine> const &family = answer->outputMirror->lines;
+				std::size_t const from = lineAt( *answer, 0.25 ), to = lineAt( *answer, 0.75 );
+				double const span = answer->psiBoundary - answer->psiInner;
+				double miss = 0.0, size = 0.0;
+				for ( std::size_t j = 0; j < answer->outputMirror->s.size(); ++j )
+				{
+					double sum = 0.0;
+					for ( std::size_t l = from; l < to; ++l )
+						sum += 0.5*span*( family[ l + 1 ].normalisedFlux - family[ l ].normalisedFlux )
+						       *( family[ l + 1 ].fieldPrime[ j ] + family[ l ].fieldPrime[ j ] );
+					double const change = family[ to ].field[ j ] - family[ from ].field[ j ];
+					miss = std::max( miss, std::abs( sum - change ) );
+					size = std::max( size, std::abs( change ) );
+				}
+				std::printf( "    dB/dpsi summed over half the plasma misses B's change by %.3e of its largest\n", miss/size );
+				// Delta left out of the slope misses by 3.5 of itself or more.
+				if ( order == 3 && tilt != 0.0 )
+					BOOST_TEST( miss < delta*size );
+			}
+			if ( order == 3 && tilt != 0.0 )
+			{
+				BOOST_TEST( gap.at( "R" ) < 5.0e-3*delta );
+				BOOST_TEST( gap.at( "B" ) < 5.0e-2*delta );
+			}
+			for ( meq::MirrorFieldLine const &line : answer->mirror->lines )
+				BOOST_TEST( ( line.status & meq::MirrorNotOneWell ) == 0, "the line at " << line.normalisedFlux << " has not one well" );
+		}
+	}
+	for ( auto const &[ tilt, pair ] : gaps )
+		for ( auto const &[ slot, gap ] : pair.back() )
+			BOOST_TEST( gap < 0.6*pair.front().at( slot ), slot << " at tilt " << tilt << " does not close with the degree" );
 }
 
 /*
@@ -687,6 +843,10 @@ BOOST_AUTO_TEST_CASE( aBiMaxwellianIsItsClosedFormInTheFileAndOnTheLines )
 	BOOST_TEST_REQUIRE( run->resolve( asked ) == meq::Solved );
 	Snapshot const routeA = run->snapshot();
 	SessionInput const plain = handedBack( *routeA, asked, uniformFaces( cells ), 3, 1.5, 65 );
+	std::vector<meq::HeldIdentity> named;
+	for ( auto const &one : plain.species )
+		named.push_back( { one.first, gf1Masses.at( one.first ), gf1Charges.at( one.first )*charge } );
+	meq::DistributionPressure const isotropic( meq::heldPlasma( plain, named ) );
 	double const least = leastField( *routeA );
 	struct Cell
 	{
@@ -785,10 +945,30 @@ BOOST_AUTO_TEST_CASE( aBiMaxwellianIsItsClosedFormInTheFileAndOnTheLines )
 		}
 		std::printf( "    the lines' Delta in [ %.3e, %.3e ], least margin %.6f and the grid's %.6f, charge at most %.3e\n", lineLow,
 		             lineHigh, lineMargin, leastMargin, charged );
-		double const scale = std::max( high, -low );
-		BOOST_TEST( std::abs( std::min( low, 0.0 ) - std::min( lineLow, 0.0 ) ) < 0.02*scale );
-		BOOST_TEST( std::abs( std::max( high, 0.0 ) - std::max( lineHigh, 0.0 ) ) < 0.02*scale );
-		BOOST_TEST( std::abs( leastMargin - lineMargin ) < 0.04*std::max( scale, std::abs( 1.0 - leastMargin ) ) );
+		// Each line's extremes are the closed form's at that line's own points,
+		// the Maxwellians' pressure being theirs and no table's.
+		double lineMiss = 0.0, marginMiss = 0.0;
+		for ( EquilibriumSnapshot::HeldLine const &said : answer->heldLines )
+		{
+			meq::MirrorFieldLine const &line = answer->outputMirror->lines[ lineAt( *answer, said.psiN ) ];
+			double least = std::numeric_limits<double>::infinity(), most = -least, stiffness = least;
+			for ( std::size_t j = 0; j < line.radius.size(); ++j )
+			{
+				double const B = line.field[ j ];
+				double parallel = 0.0;
+				for ( std::size_t i = 0; i < named.size(); ++i )
+					parallel += isotropic.species( i, said.psiN, line.radius[ j ], line.z[ j ], B ).parallel;
+				double const wanted = -mu0*parallel*tilt/( B*B*B );
+				least = std::min( least, wanted );
+				most = std::max( most, wanted );
+				stiffness = std::min( stiffness, 1.0 + 2.0*wanted );
+			}
+			lineMiss = std::max( { lineMiss, std::abs( said.deltaLow - least ), std::abs( said.deltaHigh - most ) } );
+			marginMiss = std::max( marginMiss, std::abs( said.mirrorMargin - stiffness ) );
+		}
+		std::printf( "    from the closed form on the lines: Delta %.3e, the margin %.3e\n", lineMiss, marginMiss );
+		BOOST_TEST( lineMiss < 1.0e-6 );
+		BOOST_TEST( marginMiss < 3.0e-5 );
 		auto const attribute = [ & ]( char const *name )
 		{
 			meq::DatasetAttribute const *const found = file->attribute( name );

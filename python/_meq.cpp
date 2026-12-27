@@ -1406,9 +1406,6 @@ class Lines(dict):
 		      "The sizes of state's q, psi and psihat blocks." )
 		.def( "lines", []( Snapshot const &s, bool output )
 		      {
-		          if ( !s.held->heldLines.empty() )
-		              throw ConfigFailure( "meq: this snapshot is a held plasma's, whose open field lines MEQ does not "
-		                                   "give yet: held_lines is what its answer says line by line" );
 		          if ( !s.held->mirror )
 		              throw ConfigFailure( "meq: this snapshot has no open field lines: its support is not a box" );
 		          if ( output && !s.held->outputMirror )

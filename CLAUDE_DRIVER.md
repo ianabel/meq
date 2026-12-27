@@ -231,8 +231,10 @@ source is a `meq::PressureSource` in the rotating one's place, which still
 names the species; `takeHeld()`, `buildHeldSource()`, `readHeldLines()` and
 `writeHeldLines()` in `Run.cpp` are the whole of it. **The state's mode is its
 last whole statement**: a content stated ends it, and a table alone is refused
-while it stands. A held state has no band, so no `mirror`, no response and no
-`FluxSurfaces`; `heldLines` is what its answer says instead. The pressure's
+while it stands. A held state's lines are its band's, whose equation carries
+`1 − Δ` (`InverseBandProblem::law`), with `B` from `q̃` through the pressure
+(`familyOptions()`), and `heldLines` is read on them; it has no response and no
+tangent. The pressure's
 table is made at the state the solve starts from and kept in the snapshot, so
 a warm resolve at the same input reads the same one.
 

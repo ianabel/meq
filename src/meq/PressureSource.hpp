@@ -72,6 +72,43 @@ namespace meq
 		PressurePoint law;
 	};
 
+	/// The equation's two coefficients at a B given outright, which a solve in
+	/// flux coordinates has: | grad psi |/R off its own map, and no root to
+	/// find. Slopes in R, z and B are at fixed psi and each other.
+	struct PressureAtField
+	{
+		/// 1 - Delta = 1 - mu0 P_B/B.
+		double tension = 1.0;
+		double tensionByRadius = 0.0;
+		double tensionByZ = 0.0;
+		double tensionByField = 0.0;
+		/// F.
+		double source = 0.0;
+		double sourceByRadius = 0.0;
+		double sourceByZ = 0.0;
+		double sourceByField = 0.0;
+	};
+
+	/// B at a |q|, and how it moves with |q|, psi and the place, each at the
+	/// others fixed.
+	struct FieldAtFlux
+	{
+		double field = 0.0;
+		double byFlux = 1.0;
+		double byPsi = 0.0;
+		double byRadius = 0.0;
+		double byZ = 0.0;
+		bool found = true;
+	};
+
+	/// A poloidal vector at a point and its gradient: ( v_R, v_Z ), then
+	/// dv_R/dR, dv_R/dz, dv_Z/dR and dv_Z/dz.
+	struct PoloidalVector
+	{
+		double r = 0.0, z = 0.0;
+		double rByR = 0.0, rByZ = 0.0, zByR = 0.0, zByZ = 0.0;
+	};
+
 	class PressureSource : public NormalisedSource
 	{
 		public:
@@ -93,6 +130,31 @@ namespace meq
 			/// starting state's, which has a field and no |q| yet. Zero where
 			/// it would be one or more, past the firehose limit.
 			double deltaAtField( double radius, double z, double psi, double field ) const;
+
+			/// The coefficients at a B, the gate not applied.
+			/// @throws std::logic_error where the function gives no slopes in
+			///         R and z.
+			PressureAtField atField( double radius, double z, double psi, double field ) const;
+
+			/// evaluateInside()'s B alone, with every slope.
+			/// @throws std::logic_error as atField() does.
+			FieldAtFlux fieldAtFlux( double radius, double z, double psi, double flux ) const;
+
+			/**
+			 * B AND ITS GRADIENT FROM A SOLVED FLUX'S, @a flux = ( 1 - Delta ) B
+			 * as a vector at the point, @a psiByR and @a psiByZ being psi's
+			 * slopes there. With w = B/| q |,
+			 *
+			 *     grad( w q ) = w grad q + q grad w,
+			 *     grad w = ( grad B - w grad | q | )/| q |,
+			 *
+			 * grad B through | q |, psi and the place. Where Delta is zero w is
+			 * one and both are @a flux's to the bit.
+			 * @throws std::runtime_error where no B gives | q |, past the
+			 * mirror limit; and std::logic_error as atField() does.
+			 */
+			PoloidalVector fieldOf( double radius, double z, double psi, double psiByR, double psiByZ,
+			                        PoloidalVector const &flux ) const;
 
 			/// @throws std::logic_error: F reads B.
 			double f( double radius, double z, double psi ) const override;

@@ -446,7 +446,7 @@ which here are what was given, at the answer's own field:
    * - ``p_par``, ``p_perp``
      - on the grid, the total pressures along and across the field, Pa
    * - ``held_line_psi_N(held_line)``
-     - the traced lines the rest are on, the transport grid's nodes
+     - the field lines the rest are on, at the transport grid's nodes
    * - ``held_content_<species>``, ``held_angular_momentum``
      - what the answer delivers per unit :math:`\psi_N`:
        :math:`V'\langle n_s\rangle` and

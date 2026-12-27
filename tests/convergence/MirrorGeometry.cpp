@@ -1508,52 +1508,6 @@ BOOST_AUTO_TEST_CASE( theLinesAreOneThreadsToTheBit )
 }
 
 /*
- * THE LINES' CURVES ALONE are the family's own, to the bit, with B read at the
- * nodes and nowhere else and nothing integrated along a line.
- */
-BOOST_AUTO_TEST_CASE( theCurvesAloneAreTheFamilysOwn )
-{
-	std::unique_ptr<ExactField> const f = exactField( machineCoils(), exactOrder, coarseSize );
-	std::size_t asked = 0;
-	meq::MirrorField const own = f->field();
-	meq::MirrorField const counted = [ & ]( std::vector<double> const &radius, std::vector<double> const &z,
-	                                        std::vector<double> &bR, std::vector<double> &bZ )
-	{
-		asked += radius.size();
-		own( radius, z, bR, bZ );
-	};
-	meq::MirrorGeometryOptions options;
-	options.axialEdge = vacuumThroat;
-	options.lines = 9;
-	meq::MirrorGeometry const whole = familyOn( *f->tracer, counted, exactOrder, options );
-	std::size_t const nodes = whole.s.size();
-	BOOST_TEST( asked > 9*nodes );
-	asked = 0;
-	options.curvesOnly = true;
-	meq::MirrorGeometry const curves = familyOn( *f->tracer, counted, exactOrder, options );
-	BOOST_TEST( asked == 9*nodes );
-	BOOST_TEST_REQUIRE( curves.size() == whole.size() );
-	BOOST_TEST( curves.s == whole.s, boost::test_tools::per_element() );
-	for ( std::size_t l = 0; l < whole.size(); ++l )
-	{
-		meq::MirrorFieldLine const &a = curves.lines[ l ], &b = whole.lines[ l ];
-		BOOST_TEST( a.radius == b.radius, boost::test_tools::per_element() );
-		BOOST_TEST( a.z == b.z, boost::test_tools::per_element() );
-		BOOST_TEST( a.field == b.field, boost::test_tools::per_element() );
-		BOOST_TEST( a.psi == b.psi );
-		BOOST_TEST( a.normalisedFlux == b.normalisedFlux );
-		BOOST_TEST( a.rMidplane == b.rMidplane );
-		BOOST_TEST( a.length == b.length );
-		BOOST_TEST( a.lengthLower == b.lengthLower );
-		BOOST_TEST( a.lengthUpper == b.lengthUpper );
-		BOOST_TEST( a.modes == b.modes );
-		BOOST_TEST( a.vPrime == 0.0 );
-		BOOST_TEST( a.volume == 0.0 );
-		BOOST_TEST( a.dRdV.empty() );
-	}
-}
-
-/*
  * A POINT BESIDE A HANGING NODE IS FOUND, on quadrilaterals with one cell
  * refined three times, where the element with the nearest centre and the one
  * that holds the point may share no vertex.

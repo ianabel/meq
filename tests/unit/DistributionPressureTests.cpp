@@ -30,6 +30,7 @@
 #include <boost/test/unit_test.hpp>
 
 #include "meq/DistributionPressure.hpp"
+#include "meq/PressureSource.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +54,7 @@ namespace
 	using meq::NodalProfile;
 	using meq::PressureRange;
 	using meq::PressureSample;
+	using meq::PressureSlopes;
 	using meq::PressureValue;
 	using meq::TransportCells;
 
@@ -249,6 +251,17 @@ BOOST_AUTO_TEST_CASE( everyDerivativeIsTheFunctionsOwn )
 				BOOST_TEST( std::abs( ( up.value - down.value )/( 2.0*h ) - m.byField ) < 1.0e-7 );
 				BOOST_TEST( std::abs( ( up.byField - down.byField )/( 2.0*h ) - m.fieldField ) < 1.0e-7 );
 				BOOST_TEST( std::abs( ( up.byPsi - down.byPsi )/( 2.0*h ) - m.psiField ) < 1.0e-7 );
+				PressureSlopes slopes;
+				PressureValue const same = one->withSlopes( x, R, z, B, slopes );
+				BOOST_TEST( same.byPsi == m.byPsi );
+				PressureValue const out = one->at( x, R + h, z, B ), in = one->at( x, R - h, z, B );
+				PressureValue const above = one->at( x, R, z + h, B ), below = one->at( x, R, z - h, B );
+				BOOST_TEST( std::abs( ( out.byPsi - in.byPsi )/( 2.0*h ) - slopes.psiRadius ) < 1.0e-6 );
+				BOOST_TEST( std::abs( ( above.byPsi - below.byPsi )/( 2.0*h ) - slopes.psiZ ) < 1.0e-6 );
+				BOOST_TEST( std::abs( ( out.byField - in.byField )/( 2.0*h ) - slopes.fieldRadius ) < 1.0e-6 );
+				BOOST_TEST( std::abs( ( above.byField - below.byField )/( 2.0*h ) - slopes.fieldZ ) < 1.0e-6 );
+				BOOST_TEST( std::abs( slopes.psiRadius ) > 1.0e-4 );
+				BOOST_TEST( std::abs( slopes.psiZ ) > 1.0e-4 );
 			}
 		}
 }
@@ -572,6 +585,72 @@ BOOST_AUTO_TEST_CASE( theFieldStrengthsDerivativesAreItsOwn )
 			}
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE( theEquationAtAFieldIsTheOneAtItsFlux )
+{
+	// Labels not 0 and 1, so that the psi scale is in every slope.
+	double const h = 1.0e-5, permeability = 0.05, inner = 0.3, outer = -0.4;
+	auto const p = std::make_shared<DistributionPressure const>( tabulated( { .tilt = 0.4 }, 12, 12 ) );
+	meq::PressureSource const source( p, inner, outer, permeability );
+	for ( auto const &[ x, R, z, B ] : points )
+	{
+		double const psi = inner + x*( outer - inner );
+		meq::PressureAtField const m = source.atField( R, z, psi, B );
+		BOOST_TEST( std::abs( m.tension - 1.0 ) > 1.0e-4 );
+		meq::PressurePoint const there = source.evaluateInside( R, z, psi, m.tension*B );
+		BOOST_TEST( std::abs( there.field - B ) < 1.0e-12 );
+		BOOST_TEST( std::abs( there.source - m.source ) < 1.0e-12 );
+		auto const slope = [ & ]( auto const &of, double claimed, char const *what )
+		{
+			BOOST_TEST( std::abs( ( of( h ) - of( -h ) )/( 2.0*h ) - claimed ) < 1.0e-6, what << " at psi_N " << x << ": " << claimed );
+		};
+		slope( [ & ]( double d ) { return source.atField( R + d, z, psi, B ).tension; }, m.tensionByRadius, "1 - Delta in R" );
+		slope( [ & ]( double d ) { return source.atField( R, z + d, psi, B ).tension; }, m.tensionByZ, "1 - Delta in z" );
+		slope( [ & ]( double d ) { return source.atField( R, z, psi, B + d ).tension; }, m.tensionByField, "1 - Delta in B" );
+		slope( [ & ]( double d ) { return source.atField( R + d, z, psi, B ).source; }, m.sourceByRadius, "F in R" );
+		slope( [ & ]( double d ) { return source.atField( R, z + d, psi, B ).source; }, m.sourceByZ, "F in z" );
+		slope( [ & ]( double d ) { return source.atField( R, z, psi, B + d ).source; }, m.sourceByField, "F in B" );
+		double const flux = m.tension*B;
+		meq::FieldAtFlux const f = source.fieldAtFlux( R, z, psi, flux );
+		BOOST_TEST( f.found );
+		BOOST_TEST( std::abs( f.field - B ) < 1.0e-12 );
+		slope( [ & ]( double d ) { return source.fieldAtFlux( R, z, psi, flux + d ).field; }, f.byFlux, "B in |q|" );
+		slope( [ & ]( double d ) { return source.fieldAtFlux( R, z, psi + d, flux ).field; }, f.byPsi, "B in psi" );
+		slope( [ & ]( double d ) { return source.fieldAtFlux( R + d, z, psi, flux ).field; }, f.byRadius, "B in R" );
+		slope( [ & ]( double d ) { return source.fieldAtFlux( R, z + d, psi, flux ).field; }, f.byZ, "B in z" );
+
+		// B as a vector, along a flux and a psi that are linear through the point.
+		meq::PoloidalVector const q{ 0.6*flux, -0.8*flux, 0.7, -0.4, 0.3, 0.9 };
+		double const psiR = 0.2, psiZ = -0.35;
+		auto const vector = [ & ]( double dR, double dZ )
+		{
+			meq::PoloidalVector moved = q;
+			moved.r += q.rByR*dR + q.rByZ*dZ;
+			moved.z += q.zByR*dR + q.zByZ*dZ;
+			return source.fieldOf( R + dR, z + dZ, psi + psiR*dR + psiZ*dZ, psiR, psiZ, moved );
+		};
+		meq::PoloidalVector const b = vector( 0.0, 0.0 );
+		BOOST_TEST( std::abs( b.r - 0.6*B ) < 1.0e-12 );
+		BOOST_TEST( std::abs( b.z + 0.8*B ) < 1.0e-12 );
+		slope( [ & ]( double d ) { return vector( d, 0.0 ).r; }, b.rByR, "B_R in R along the fields" );
+		slope( [ & ]( double d ) { return vector( 0.0, d ).r; }, b.rByZ, "B_R in z along the fields" );
+		slope( [ & ]( double d ) { return vector( d, 0.0 ).z; }, b.zByR, "B_Z in R along the fields" );
+		slope( [ & ]( double d ) { return vector( 0.0, d ).z; }, b.zByZ, "B_Z in z along the fields" );
+	}
+
+	// Past the mirror limit no B gives | q |, and none is made up.
+	meq::PressureSource const past( p, inner, outer, 1.0e3 );
+	std::size_t refused = 0;
+	for ( auto const &[ x, R, z, B ] : points )
+	{
+		double const psi = inner + x*( outer - inner );
+		if ( past.fieldAtFlux( R, z, psi, B ).found )
+			continue;
+		++refused;
+		BOOST_CHECK_THROW( past.fieldOf( R, z, psi, 0.0, 0.0, { 0.6*B, -0.8*B } ), std::runtime_error );
+	}
+	BOOST_TEST( refused > 0u );
 }
 
 BOOST_AUTO_TEST_CASE( theTableIsTheSameToTheBitAtAnyThreadCount )

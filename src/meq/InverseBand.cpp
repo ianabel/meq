@@ -275,15 +275,71 @@ namespace meq
 					}
 				}
 
-			std::vector<double> sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ;
-			for ( std::size_t m : interior )
+			// UNDER A LAW the fluxes carry 1 - Delta, asked at every node at the
+			// map's own B; tension is one without, and changes no bit.
+			std::vector<T> tension( n, T( 1 ) ), field;
+			BandLawValues law;
+			if ( problem.law )
 			{
-				sourcePsi.push_back( psiAxis.nodes[ m/ns ] );
-				sourceSigma.push_back( sigmaAxis.nodes[ m%ns ] );
-				sourceR.push_back( static_cast<double>( radius[ m ] ) );
-				sourceZ.push_back( static_cast<double>( z[ m ] ) );
+				std::vector<double> lawPsi( n ), lawSigma( n ), lawR( n ), lawZ( n ), lawField( n );
+				field.resize( n );
+				for ( std::size_t m = 0; m < n; ++m )
+				{
+					field[ m ] = std::sqrt( q[ m ] )/( radius[ m ]*std::abs( jac[ m ] ) );
+					lawPsi[ m ] = psiAxis.nodes[ m/ns ];
+					lawSigma[ m ] = sigmaAxis.nodes[ m%ns ];
+					lawR[ m ] = static_cast<double>( radius[ m ] );
+					lawZ[ m ] = static_cast<double>( z[ m ] );
+					lawField[ m ] = static_cast<double>( field[ m ] );
+				}
+				Clock::time_point const call = Clock::now();
+				double const callCpu = cpuNow();
+				problem.law( lawPsi, lawSigma, lawR, lawZ, lawField, law );
+				double const spent = secondsSince( call ), spentCpu = cpuNow() - callCpu;
+				callbacks += spent;
+				callbacksCpu += spentCpu;
+				if ( timings )
+				{
+					timings->source += spent;
+					timings->sourceCpu += spentCpu;
+				}
+				for ( std::size_t m = 0; m < n; ++m )
+				{
+					tension[ m ] = T( law.tension[ m ] );
+					a[ m ] *= tension[ m ];
+					b[ m ] *= tension[ m ];
+				}
 			}
-			if ( !interior.empty() )
+			// Adds @a by dG for a G of ( R, z, B ) at node m, whose slopes are
+			// @a byR, @a byZ and @a byB: B = | X_s |/( R | D | ) is the map's.
+			auto const addPlace = [ & ]( Local<T> &c, std::size_t m, T by, double byR, double byZ, double byB )
+			{
+				T const along = by*T( byB )*field[ m ];
+				c.r += by*T( byR ) - along/radius[ m ];
+				c.z += by*T( byZ );
+				c.rs += along*( rs[ m ]/q[ m ] + zp[ m ]/jac[ m ] );
+				c.zs += along*( zs[ m ]/q[ m ] - rp[ m ]/jac[ m ] );
+				c.rp -= along*zs[ m ]/jac[ m ];
+				c.zp += along*rs[ m ]/jac[ m ];
+			};
+
+			std::vector<double> sourcePsi, sourceSigma, sourceR, sourceZ, value, dFdR, dFdZ;
+			if ( problem.law )
+				for ( std::size_t m : interior )
+				{
+					value.push_back( law.source[ m ] );
+					dFdR.push_back( law.sourceByRadius[ m ] );
+					dFdZ.push_back( law.sourceByZ[ m ] );
+				}
+			else
+				for ( std::size_t m : interior )
+				{
+					sourcePsi.push_back( psiAxis.nodes[ m/ns ] );
+					sourceSigma.push_back( sigmaAxis.nodes[ m%ns ] );
+					sourceR.push_back( static_cast<double>( radius[ m ] ) );
+					sourceZ.push_back( static_cast<double>( z[ m ] ) );
+				}
+			if ( !interior.empty() && !problem.law )
 			{
 				Clock::time_point const call = Clock::now();
 				double const callCpu = cpuNow();
@@ -378,11 +434,13 @@ namespace meq
 						std::size_t const m = k*ns + j;
 						T const rdm = radius[ m ]*jac[ m ];
 						Local<T> c;
-						c.rs = T( 2 )*rs[ m ]/rdm + a[ m ]*zp[ m ]/jac[ m ];
-						c.zs = T( 2 )*zs[ m ]/rdm - a[ m ]*rp[ m ]/jac[ m ];
+						c.rs = T( 2 )*tension[ m ]*rs[ m ]/rdm + a[ m ]*zp[ m ]/jac[ m ];
+						c.zs = T( 2 )*tension[ m ]*zs[ m ]/rdm - a[ m ]*rp[ m ]/jac[ m ];
 						c.rp = -a[ m ]*zs[ m ]/jac[ m ];
 						c.zp = a[ m ]*rs[ m ]/jac[ m ];
 						c.r = -a[ m ]/radius[ m ];
+						if ( problem.law )
+							addPlace( c, m, a[ m ]/tension[ m ], law.tensionByRadius[ m ], law.tensionByZ[ m ], law.tensionByField[ m ] );
 						addLocal( *jacobian, row, k, j, g*psiAxis.derivative[ i*np + k ], c, psiAxis, sigmaAxis );
 					}
 					// -d( sigma-flux ) along its sigma line.
@@ -391,11 +449,13 @@ namespace meq
 						std::size_t const m = i*ns + l;
 						T const rdm = radius[ m ]*jac[ m ];
 						Local<T> c;
-						c.rs = rp[ m ]/rdm + b[ m ]*zp[ m ]/jac[ m ];
-						c.zs = zp[ m ]/rdm - b[ m ]*rp[ m ]/jac[ m ];
-						c.rp = rs[ m ]/rdm - b[ m ]*zs[ m ]/jac[ m ];
-						c.zp = zs[ m ]/rdm + b[ m ]*rs[ m ]/jac[ m ];
+						c.rs = tension[ m ]*rp[ m ]/rdm + b[ m ]*zp[ m ]/jac[ m ];
+						c.zs = tension[ m ]*zp[ m ]/rdm - b[ m ]*rp[ m ]/jac[ m ];
+						c.rp = tension[ m ]*rs[ m ]/rdm - b[ m ]*zs[ m ]/jac[ m ];
+						c.zp = tension[ m ]*zs[ m ]/rdm + b[ m ]*rs[ m ]/jac[ m ];
 						c.r = -b[ m ]/radius[ m ];
+						if ( problem.law )
+							addPlace( c, m, b[ m ]/tension[ m ], law.tensionByRadius[ m ], law.tensionByZ[ m ], law.tensionByField[ m ] );
 						addLocal( *jacobian, row, i, l, -g*sigmaAxis.derivative[ j*ns + l ], c, psiAxis, sigmaAxis );
 					}
 					// The prefactor R/D, and F's own slopes.
@@ -407,6 +467,8 @@ namespace meq
 					c.zp = -e*rs[ node ];
 					c.r = divergence/d + T( dFdR[ sourceIndex ] );
 					c.z = T( dFdZ[ sourceIndex ] );
+					if ( problem.law )
+						addPlace( c, node, T( 1 ), 0.0, 0.0, law.sourceByField[ node ] );
 					addLocal( *jacobian, row, i, j, T( 1 ), c, psiAxis, sigmaAxis );
 				}
 			};
@@ -1529,6 +1591,13 @@ namespace meq
 				}
 		}
 
+		void refuseLaw( InverseBandProblem const &problem )
+		{
+			if ( problem.law )
+				throw std::invalid_argument( "meq::inverseBandTangent: the problem's 1 - Delta and F are a law's, and the "
+				                             "band has no tangent beside one" );
+		}
+
 		/*
 		 * THE RESIDUAL'S DERIVATIVES IN THE EDGE LEVELS, EXACT, at fixed X.
 		 * The levels enter four ways, all through psi_i = psi_a + w_b,i
@@ -1548,6 +1617,7 @@ namespace meq
 		void levelColumns( InverseBandProblem const &problem, InverseBandSolution const &solution,
 		                   std::vector<double> &inner, std::vector<double> &outer )
 		{
+			refuseLaw( problem );
 			std::size_t const np = solution.psiAxis.size(), ns = solution.sigmaAxis.size(), n = np*ns;
 			double const first = solution.psiAxis.nodes.front(), last = solution.psiAxis.nodes.back();
 			double const width = last - first;
@@ -1595,6 +1665,13 @@ namespace meq
 		}
 	}
 
+	void BandLawValues::resize( std::size_t count )
+	{
+		for ( std::vector<double> *one : { &tension, &tensionByRadius, &tensionByZ, &tensionByField, &source,
+		                                   &sourceByRadius, &sourceByZ, &sourceByField } )
+			one->resize( count );
+	}
+
 	std::vector<std::size_t> inverseBandFluxNodes( InverseBandSolution const &solution )
 	{
 		std::vector<std::size_t> flux, rows, source;
@@ -1612,6 +1689,7 @@ namespace meq
 	void inverseBandTangent( InverseBandProblem const &problem, InverseBandSolution const &solution,
 	                         BandDataDirection const &direction, std::vector<double> &dRadius, std::vector<double> &dZ )
 	{
+		refuseLaw( problem );
 		std::vector<std::size_t> fluxNodes, fluxRows, sourceNodes;
 		tangentRows( solution, fluxNodes, fluxRows, sourceNodes );
 		if ( direction.flux.size() != fluxNodes.size() || direction.source.size() != sourceNodes.size() )
@@ -1919,6 +1997,19 @@ namespace meq
 				meanWithImage( value, 1.0 );
 				meanWithImage( dFdR, 1.0 );
 				meanWithImage( dFdZ, -1.0 );
+			};
+		if ( problem.law )
+			problem.law = [ law = std::move( problem.law ), withImages, meanWithImage ](
+				std::vector<double> const &psi, std::vector<double> const &sigma, std::vector<double> const &radius,
+				std::vector<double> const &z, std::vector<double> const &field, BandLawValues &values )
+			{
+				law( withImages( psi, 1.0 ), withImages( sigma, -1.0 ), withImages( radius, 1.0 ),
+				     withImages( z, -1.0 ), withImages( field, 1.0 ), values );
+				for ( std::vector<double> *one : { &values.tension, &values.tensionByRadius, &values.tensionByField,
+				                                   &values.source, &values.sourceByRadius, &values.sourceByField } )
+					meanWithImage( *one, 1.0 );
+				meanWithImage( values.tensionByZ, -1.0 );
+				meanWithImage( values.sourceByZ, -1.0 );
 			};
 		if ( problem.sourcePsiSlope )
 			problem.sourcePsiSlope = [ slope = std::move( problem.sourcePsiSlope ), withImages, meanWithImage ](
@@ -2478,8 +2569,10 @@ namespace meq
 			throw std::invalid_argument( "meq::solveInverseBand: a tolerance or count is negative" );
 		if ( problem.psiInner == problem.psiOuter )
 			throw std::invalid_argument( "meq::solveInverseBand: the band's two edges carry one flux" );
-		if ( !problem.flux || !problem.source || !problem.lowerEnd || !problem.upperEnd )
+		if ( !problem.flux || !( problem.source || problem.law ) || !problem.lowerEnd || !problem.upperEnd )
 			throw std::invalid_argument( "meq::solveInverseBand: the problem lacks its flux, source or an end" );
+		if ( problem.source && problem.law )
+			throw std::invalid_argument( "meq::solveInverseBand: the problem states both a source and a law" );
 		BandAxis const psiAxis = inverseBandPsiAxis( problem, options );
 		BandAxis const sigmaAxis = inverseBandSigmaAxis( options );
 		std::size_t const n = psiAxis.size()*sigmaAxis.size();

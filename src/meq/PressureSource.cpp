@@ -79,6 +79,66 @@ namespace meq
 		return delta < 1.0 ? delta : 0.0;
 	}
 
+	PressureAtField PressureSource::atField( double radius, double z, double psi, double field ) const
+	{
+		double const perPsi = 1.0/( boundaryValue - axisValue );
+		PressureSlopes slopes;
+		PressureValue const p = function->withSlopes( ( psi - axisValue )*perPsi, radius, z, field, slopes );
+		PressureAtField out;
+		double const perField = permeability/field, scale = permeability*radius*radius*perPsi;
+		out.tension = 1.0 - perField*p.byField;
+		out.tensionByRadius = -perField*slopes.fieldRadius;
+		out.tensionByZ = -perField*slopes.fieldZ;
+		out.tensionByField = -perField*( p.fieldField - p.byField/field );
+		out.source = scale*p.byPsi;
+		out.sourceByRadius = scale*( slopes.psiRadius + 2.0*p.byPsi/radius );
+		out.sourceByZ = scale*slopes.psiZ;
+		out.sourceByField = scale*p.psiField;
+		return out;
+	}
+
+	FieldAtFlux PressureSource::fieldAtFlux( double radius, double z, double psi, double flux ) const
+	{
+		double const perPsi = 1.0/( boundaryValue - axisValue ), label = ( psi - axisValue )*perPsi;
+		FieldStrength const strength = function->fieldStrength( label, radius, z, flux, permeability );
+		FieldAtFlux out;
+		out.field = strength.field;
+		out.byFlux = strength.byFlux;
+		out.byPsi = strength.byPsi*perPsi;
+		out.found = strength.found;
+		if ( !strength.found )
+			return out;
+		// |q| = B - mu0 P_B at fixed |q|: s dB = mu0 dP_B.
+		PressureSlopes slopes;
+		function->withSlopes( label, radius, z, strength.field, slopes );
+		out.byRadius = permeability*slopes.fieldRadius/strength.stiffness;
+		out.byZ = permeability*slopes.fieldZ/strength.stiffness;
+		return out;
+	}
+
+	PoloidalVector PressureSource::fieldOf( double radius, double z, double psi, double psiByR, double psiByZ,
+	                                        PoloidalVector const &flux ) const
+	{
+		double const q = std::hypot( flux.r, flux.z );
+		FieldAtFlux const at = fieldAtFlux( radius, z, psi, q );
+		if ( !at.found )
+			throw std::runtime_error( "meq::PressureSource::fieldOf: no B gives | q | = " + std::to_string( q ) + " T at ( "
+			                          + std::to_string( radius ) + ", " + std::to_string( z ) + " ): the pressure is past its "
+			                          "mirror limit there" );
+		double const weight = at.field/q;
+		double const alongR = ( flux.r*flux.rByR + flux.z*flux.zByR )/q, alongZ = ( flux.r*flux.rByZ + flux.z*flux.zByZ )/q;
+		double const weightR = ( at.byFlux*alongR + at.byPsi*psiByR + at.byRadius - weight*alongR )/q;
+		double const weightZ = ( at.byFlux*alongZ + at.byPsi*psiByZ + at.byZ - weight*alongZ )/q;
+		PoloidalVector out;
+		out.r = weight*flux.r;
+		out.z = weight*flux.z;
+		out.rByR = weight*flux.rByR + flux.r*weightR;
+		out.rByZ = weight*flux.rByZ + flux.r*weightZ;
+		out.zByR = weight*flux.zByR + flux.z*weightR;
+		out.zByZ = weight*flux.zByZ + flux.z*weightZ;
+		return out;
+	}
+
 	double PressureSource::f( double, double, double ) const
 	{
 		throw std::logic_error( "meq::PressureSource::f: F = mu0 R^2 dP/dpsi reads B, which ( R, z, psi ) does not "

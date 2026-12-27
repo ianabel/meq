@@ -134,9 +134,9 @@ def test_an_answer_handed_back_delivers_its_content(handed):
     assert numpy.max(numpy.abs(said["delta_high"])) < 1.0e-14
     assert numpy.max(numpy.abs(said["mirror_margin"] - 1.0)) < 1.0e-14
     assert said["continuation"] == {}
-    # Its open field lines are a later stage's, and it says so.
-    with pytest.raises(meq.ConfigError, match="held"):
-        snap.lines()
+    # Its open field lines are the answer's as any mirror's are.
+    field = snap.lines()["B"]
+    assert numpy.all(field > 0.0) and numpy.all(numpy.isfinite(field))
 
     # The same plasma as f_s on cells: every array where it is documented.
     s.resolve(species=as_cells(species, 0.9), held={**held, "field_nodes": 17, "potential_nodes": 9, "margin": 0.2})

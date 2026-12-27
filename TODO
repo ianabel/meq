@@ -2535,10 +2535,10 @@ Raised 2026-08-25.
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
   a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to
-  AN-7d are done: the moments, the pressure with its table, the solver on
-  it, and the session's inputs with what the answer reports of them (M-789
-  to M-795). AN-7e, the field lines under an anisotropy, is next: until then
-  the mode gives transport no geometry. df/dpsi_N at
+  AN-7e are done: the moments, the pressure with its table, the solver on
+  it, the session's inputs with what the answer reports of them, and its
+  field lines (M-789 to M-796). AN-7f, the session and MaNTA's adapter, is
+  next. df/dpsi_N at
   fixed ( E, mu ) is handed over with f, at MaNTA's nodes, and GFFP has none
   yet.
 

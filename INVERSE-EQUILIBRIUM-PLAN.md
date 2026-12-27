@@ -61,8 +61,13 @@ The inverse Grad–Shafranov equation, the form of DeLucia (3a), is
 The bracket is Δ*ψ, and F is MEQ's source in its own sign convention, −Δ*ψ = F
 (`Source.hpp`). For the rotating mirror it depends on R
 through the centrifugal factor, and on σ through MaNTA's φ(ψ_N, s) (DM3), which is
-defined in these very coordinates. Under anisotropy (AN-*), the operator's
-coefficient carries (1 − Δ), as in the real-space form.
+defined in these very coordinates.
+
+**Under an anisotropy** (`InverseBandProblem::law`, `ANISOTROPY-PLAN.md` AN-7e)
+each term of the bracket carries 1 − Δ inside its derivative, as the real-space
+form does. Δ is a function of ψ, R, Z and B, and B = |∇ψ|/R is the map's own, so
+nothing is solved for at a node; its slopes in R, Z and B go into the exact
+Jacobian.
 
 Per interior node there are two equations, the inverse GS and the arc-length
 condition, for the two unknowns R and Z. L(ψ) is not an unknown: it is
@@ -182,7 +187,9 @@ The geometry slots (DM4) are algebraic in X and its spectral derivatives, at
 any line (`meq::inverseBandFamily()`, into `MirrorGeometry`, column for column
 the traced extraction's). B and what reads |∇ψ| are MEQ's continuous flux q̃ at
 the line's own points (the user, 2026-11-26). q_h jumps across element faces, so
-B_j jumped as a node crossed one (MC-6); q̃ is single-valued there:
+B_j jumped as a node crossed one (MC-6); q̃ is single-valued there. Under a held
+plasma's anisotropy q̃ is (1 − Δ)∇ψ/R's, and B and its gradient are what its
+pressure makes of it (`PressureSource::fieldOf()`):
 - R_j, Z_j at the nodes;
 - dR/dV at fixed s from q̃: (a n + c t)_R / V′, with a = 1/|∇ψ| = 1/(R|B|) read
   from q̃. n and t are the line's normal and tangent, and c is pinned on the

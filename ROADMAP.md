@@ -416,7 +416,7 @@ accuracy (→ **[M-347](MEASUREMENTS.md#m-347)**).
 2026-12-26): its order is AN-7a, the moments of one surface; AN-7b, the
 pressure and its table; AN-7c, the solver; AN-7d, the inputs and what the
 answer reports; AN-7e, the field lines; AN-7f, the session and the adapter.
-AN-7a to AN-7d are done.
+AN-7a to AN-7e are done.
 
 **The order inside the rest:**
 

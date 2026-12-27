@@ -136,12 +136,6 @@ namespace meq
 		/// the midplane as a floor under it (MirrorGeometry.hpp). 0 reads the
 		/// bits at that floor alone.
 		double statusTolerance = mirrorStatusThresholdDefault;
-
-		/// The lines' curves and B at their nodes, and nothing read off them:
-		/// the lengths, R, Z and B, with V, V', R's extremes, B's ratios and
-		/// the status left zero and dR/dV empty. The field is sampled at the
-		/// nodes alone then, and a family costs its traces and their fits.
-		bool curvesOnly = false;
 	};
 
 	/// The derived defaults, exposed so that a caller can say what it ran at.

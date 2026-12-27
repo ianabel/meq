@@ -2,7 +2,7 @@
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a to AN-7d are done, AN-7e is next. The rest is second in the
+given; AN-7a to AN-7e are done, AN-7f is next. The rest is second in the
 order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
@@ -945,7 +945,7 @@ Each ends at its own acceptance, and none is started on a red one.
   plasma's own variables*). A box mirror's alone.
   * **What the answer says**, in the snapshot (`heldLines`, `held_lines`) and
     the `.nc`: on the grid `n_s`, `p_∥`, `p_⊥`, `Δ` and the mirror margin; on a
-    field line traced at each transport node each species' content and the
+    band's line at each transport node each species' content and the
     angular momentum, the largest residual charge, `Δ`'s range, the least
     mirror margin and how far `f_s` was read past an open edge.
   * **A state is a function of its input and its start.** The table's range is
@@ -957,14 +957,15 @@ Each ends at its own acceptance, and none is started on a red one.
     there, slope and all.
   * **What limits a round trip is where the lines are.** `φ` belongs to the
     band's lines, whose `R` is about 1e-6 m from the solved field's own
-    contours on GF1 at `k = 2`, and carbon's exponent, about 100, reads that:
-    1.3e-3 of its content where deuterium's is 1.3e-4 and the electrons' 2.7e-5.
-    It falls with the mesh's degree and not with the transport grid.
+    contours on GF1 at `k = 2`, and carbon's exponent, about 100, reads that in
+    `ψ`. It falls with the mesh's degree and not with the transport grid. The
+    contents are read on the band's lines, where `φ` was handed, and come back
+    within 6e-6.
   * **Refused by name**: a table, a content or an angular momentum beside it; a
     species missing or not named; profiles off the transport nodes; a potential
     that does not hold the box; `TauFollowsReaction`, `GGPrime`,
-    `[source.extension]`, `[source.anisotropy]`, VTK and `FluxSurfaces`; an
-    adapt; the response; the band and its lines.
+    `[source.extension]`, `[source.anisotropy]` and VTK; an adapt; the
+    response.
   * **Accepted** (`HeldInputTests`, `HeldSession`, `PythonHeld`): route A's GF1
     answer handed back is that answer, to what the grid and the lines carry; a
     Maxwellian and its `f_s` on cells are one plasma; a bi-Maxwellian's `.nc`
@@ -975,17 +976,26 @@ Each ends at its own acceptance, and none is started on a red one.
     then carry it. Its stretches end where `f_s`'s cells do, and go no further
     under the plasma's least `U` than the margin's fraction of a temperature,
     since `f_s` need not be there.
-* **AN-7e — the lines, under an anisotropy.** Transport reads geometry and
-  nothing else, so without this the mode has no product. The band
-  (`INVERSE-EQUILIBRIUM-PLAN.md` §2) solves the equation above in its own
-  coordinates, `( 1 − Δ )` inside both of its terms and `B` the map's own;
-  `B` along a line is `q̃`'s through `fieldStrength()`, and every slot that
-  reads `|∇ψ|` is audited for the `1 − Δ`. `[output] FluxSurfaces` and the
-  session's lines stop refusing it.
-  * **Accepted when**: at `Δ = 0` the lines are the isotropic ones to the
-    bit; the band's `B` and the solved field's agree at the isotropic order
-    under refinement; `V′`, `L_∥` and `∂R/∂V` match the traced lines; and
-    each line's `B` has one well, or the ones that do not are named.
+* **AN-7e — the lines, under an anisotropy — DONE** →
+  **[M-796](MEASUREMENTS.md#m-796)**. The band (`INVERSE-EQUILIBRIUM-PLAN.md`
+  §2) solves the equation above in its own coordinates, `( 1 − Δ )` inside both
+  of its terms and `B = |∇ψ|/R` the map's own, so there is no root to find:
+  `InverseBandProblem::law`, which `PressureSource::atField()` gives a held
+  plasma. `B` along a line is `q̃`'s through `PressureSource::fieldAtFlux()`,
+  and `∂B/∂ψ` its gradient's (`fieldOf()`). `Snapshot.lines()`,
+  `[output] FluxSurfaces` and `_surfaces.nc` serve a held plasma's lines as any
+  mirror's, and `heldLines` is read on them.
+  * **What reads `|∇ψ|`** in the family is `B`, `∂B/∂ψ` and `∂R/∂V`, all from
+    `B`; the rest is the map's.
+  * **A held plasma's lines have no tangent**, so `mirrorFamilyTangent()` and
+    the response refuse it by name.
+  * **Accepted** (`InverseBandTests`, `DistributionPressureTests`,
+    `HeldSession`, `PythonHeld`): with no `Δ` a law's band is the source's to
+    the bit; a circle under four laws is met spectrally; the Jacobian is the
+    residual's central difference; the band's lines and the traced ones close on
+    each other as the degree rises, `V′`, `L_∥`, `∂R/∂V` and `B` among them; and
+    route A's lines come back within 2e-6. A line whose `B` has more than one
+    well is named, as an isotropic one's is.
 * **AN-7f — the session and MaNTA's adapter.** A warm resolve at a new `f_s`,
   `φ` and `ω` on a fixed mesh, bit for bit repeatable, and `meq.manta` handing
   GFFP's surfaces through. The adapter's slots gain the nodes' `Z` and its

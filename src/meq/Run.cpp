@@ -1314,8 +1314,8 @@ struct meq::Run::Impl
 	{
 		return heldInForce && normalised ? normalised->pressureSource() : nullptr;
 	}
-	/// EquilibriumSnapshot::heldLines, on lines traced at the transport cells'
-	/// nodes.
+	/// EquilibriumSnapshot::heldLines, on the band's lines at the transport
+	/// cells' nodes.
 	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines();
 	/// Those lines into the .nc, on a dimension of their own, and each limit's
 	/// least margin with where it is as attributes.
@@ -1741,10 +1741,8 @@ struct meq::Run::Impl
 	/// The box mirror's open field lines of the solved state at the session's
 	/// decisions, off the band (bandFamily()); freezes what is not decided.
 	meq::MirrorGeometry bandMirror();
-	/// The traced family at the file's Mirror* keys, or on the lines at
-	/// @a labels in psi_N where there are any; the lines' curves and B alone
-	/// where @a curvesOnly.
-	meq::MirrorGeometry extractedMirror( std::vector<double> const &labels = {}, bool curvesOnly = false );
+	/// The traced family at the file's Mirror* keys.
+	meq::MirrorGeometry extractedMirror();
 	meq::Run::Samples samplesAt( std::vector<double> const &radius,
 	                             std::vector<double> const &z );
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
@@ -2785,9 +2783,6 @@ std::shared_ptr<meq::PressureSource> meq::Run::Impl::buildHeldSource( meq::Rotat
 	if ( wantVtk )
 		throw std::invalid_argument( "[output] VTK writes q relabelled as B, and a held plasma's q is ( 1 - Delta )/R "
 		                             "grad psi: the .nc's B has 1 - Delta divided out" );
-	if ( config->getOutput().fluxSurfaces )
-		throw std::invalid_argument( "[output] FluxSurfaces writes field lines off the band, whose equation carries no "
-		                             "1 - Delta yet (ANISOTROPY-PLAN.md AN-7e)" );
 	if ( !heldPressure )
 	{
 		std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
@@ -2861,7 +2856,12 @@ void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
 std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 {
 	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
-	meq::MirrorGeometry const family = extractedMirror( labels, true );
+	// Off the band the answer's own lines are read off, at its counts, which
+	// the first state's lines settle.
+	if ( !mirrorDecisions.complete() )
+		static_cast<void>( bandMirror() );
+	meq::MirrorDecisions const &d = mirrorDecisions;
+	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes );
 	std::size_t const nodes = family.s.size(), middle = ( nodes - 1 )/2;
 	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
 	double const span = std::abs( solver->psiBoundary() - solver->psiAxis() );
@@ -3550,11 +3550,7 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 		auto const snapshotStarted = std::chrono::steady_clock::now();
 		double const snapshotStartedCpu = cpuNow();
 		std::shared_ptr<meq::EquilibriumSnapshot> const taken = impl->captureState();
-		if ( impl->heldInForce )
-			// No geometry until the band's equation carries the anisotropy
-			// (AN-7e): what the answer says on its lines.
-			taken->heldLines = impl->readHeldLines();
-		else if ( impl->config->getSource().supportIsBox() )
+		if ( impl->config->getSource().supportIsBox() )
 		{
 			// THE FAMILY fluxSurfaces() SERVES, where this state has one,
 			// and otherwise extracted at the same frozen decisions: the same
@@ -3575,6 +3571,8 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 			}
 			impl->deliverContents( *taken );
 			impl->deliverGaugeCrossings( *taken );
+			if ( impl->heldInForce )
+				taken->heldLines = impl->readHeldLines();
 		}
 		else
 		{
@@ -11233,6 +11231,9 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): there is no solved state" );
 	if ( !impl->config->getSource().supportIsBox() )
 		throw std::logic_error( "meq::Run::mirrorFamilyTangent(): the family is a box mirror's" );
+	if ( impl->heldInForce )
+		throw std::runtime_error( "meq::Run::mirrorFamilyTangent(): this state is a held plasma's (SessionInput::held), "
+		                          "whose lines have no tangent yet (ANISOTROPY-PLAN.md AN-7)" );
 	Impl &m = *impl;
 	meq::MirrorGeometry const family = m.bandMirror();
 	if ( m.familyTangent && m.familyTangentBand == m.solvedBand )
@@ -12149,10 +12150,6 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	if ( solver->anisotropy() != nullptr )
 		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
 		                          "band's inverse equation does not yet" );
-	if ( heldInForce )
-		throw std::runtime_error( "meq::Run: a held plasma's operator carries ( 1 - Delta ), which the band's inverse "
-		                          "equation does not yet, so it has no field-line geometry; what the answer says on its "
-		                          "lines is in the snapshot's heldLines (ANISOTROPY-PLAN.md AN-7e)" );
 	if ( !normalised )
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
 	if ( !( alpha >= 0.0 && alpha < 0.5 ) )
@@ -12162,6 +12159,27 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 	problem.psiOuter = psiInner + ( 1.0 - alpha )*( psiBoundary - psiInner );
 	problem.flux = std::move( flux );
 	meq::NormalisedSource const *source = normalised.get();
+	if ( meq::PressureSource const *const held = heldSource() )
+		// A HELD PLASMA'S 1 - Delta AND F, off its pressure at the map's own B.
+		problem.law = [ held ]( std::vector<double> const &psi, std::vector<double> const &,
+		                        std::vector<double> const &radius, std::vector<double> const &z,
+		                        std::vector<double> const &field, meq::BandLawValues &values )
+		{
+			values.resize( psi.size() );
+			forEachIndex( psi.size(), [ & ]( std::size_t m )
+			{
+				meq::PressureAtField const at = held->atField( radius[ m ], z[ m ], psi[ m ], field[ m ] );
+				values.tension[ m ] = at.tension;
+				values.tensionByRadius[ m ] = at.tensionByRadius;
+				values.tensionByZ[ m ] = at.tensionByZ;
+				values.tensionByField[ m ] = at.tensionByField;
+				values.source[ m ] = at.source;
+				values.sourceByRadius[ m ] = at.sourceByRadius;
+				values.sourceByZ[ m ] = at.sourceByZ;
+				values.sourceByField[ m ] = at.sourceByField;
+			} );
+		};
+	else
 	{
 		problem.source = [ source ]( std::vector<double> const &psi, std::vector<double> const &,
 		                             std::vector<double> const &radius, std::vector<double> const &z,
@@ -12945,6 +12963,48 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	{
 		self->sampleFieldHessian( radius, z, *poloidal, true, out );
 	};
+	meq::PressureSource const *const held = heldSource();
+	if ( held == nullptr )
+		return options;
+	/*
+	 * UNDER A HELD PLASMA q~ IS ( 1 - Delta ) B: B is the field its pressure
+	 * gives | q~ | at the point's own psi~, along q~, and its gradient that
+	 * map's (PressureSource::fieldOf()). The second derivatives are a
+	 * tangent's, which a held plasma has none of.
+	 */
+	options.hessian = nullptr;
+	auto const potential = std::make_shared<meq::BandFlux const>( bandFlux() );
+	options.field = [ held, potential, flux = options.field ]( std::vector<double> const &radius, std::vector<double> const &z,
+	                                                           std::vector<double> &bR, std::vector<double> &bZ )
+	{
+		flux( radius, z, bR, bZ );
+		std::vector<double> psi, psiR, psiZ;
+		( *potential )( radius, z, psi, psiR, psiZ );
+		forEachIndex( psi.size(), [ & ]( std::size_t m )
+		{
+			meq::PoloidalVector const b = held->fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ], { bR[ m ], bZ[ m ] } );
+			bR[ m ] = b.r;
+			bZ[ m ] = b.z;
+		} );
+	};
+	options.gradient = [ self, poloidal, held, potential, gradient = options.gradient ](
+		std::vector<double> const &radius, std::vector<double> const &z, std::vector<double> &bRR, std::vector<double> &bRZ,
+		std::vector<double> &bZR, std::vector<double> &bZZ )
+	{
+		gradient( radius, z, bRR, bRZ, bZR, bZZ );
+		std::vector<double> qR, qZ, psi, psiR, psiZ;
+		self->sampleField( radius, z, *poloidal, true, qR, qZ );
+		( *potential )( radius, z, psi, psiR, psiZ );
+		forEachIndex( psi.size(), [ & ]( std::size_t m )
+		{
+			meq::PoloidalVector const b = held->fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ],
+			                                             { qR[ m ], qZ[ m ], bRR[ m ], bRZ[ m ], bZR[ m ], bZZ[ m ] } );
+			bRR[ m ] = b.rByR;
+			bRZ[ m ] = b.rByZ;
+			bZR[ m ] = b.zByR;
+			bZZ[ m ] = b.zByZ;
+		} );
+	};
 	return options;
 }
 
@@ -13080,7 +13140,7 @@ void meq::Run::Impl::sampleField( std::vector<double> const &radius, std::vector
  * and Gamma included), B read by eq.at()'s own sampling. Not the run's
  * output: the instrument the band's family is cross-checked against.
  */
-meq::MirrorGeometry meq::Run::Impl::extractedMirror( std::vector<double> const &labels, bool curvesOnly )
+meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 {
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
@@ -13106,9 +13166,7 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror( std::vector<double> const &
 	options.midplaneLow = low;
 	options.midplaneHigh = high;
 	options.polynomialDegree = config->getDiscretisation().polynomialDegree;
-	options.labels = labels;
-	options.curvesOnly = curvesOnly;
-	options.lines = labels.empty() ? static_cast<std::size_t>( output.mirrorLineCount ) : 0;
+	options.lines = static_cast<std::size_t>( output.mirrorLineCount );
 	options.nodes = static_cast<std::size_t>( output.mirrorNodeCount );
 	options.statusTolerance = output.mirrorStatusTolerance;
 	// THE ENDS THE SOLVE HAS are the planes |z| = AxialEdge, meshed or not

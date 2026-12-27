@@ -184,6 +184,8 @@ namespace meq
 			///         tabulate() where a species has surfaces.
 			PressureValue at( double psiN, double radius, double z, double field ) const override;
 
+			PressureValue withSlopes( double psiN, double radius, double z, double field, PressureSlopes &slopes ) const override;
+
 			/// at(), the moments read off the ( E, mu ) cells and not the table.
 			PressureValue exact( double psiN, double radius, double z, double field ) const;
 
@@ -251,7 +253,8 @@ namespace meq
 			Column column( Table const &table, Point const &at, std::size_t node, double potential ) const;
 			Local tabulated( Table const &table, Point const &at, double potential, double field ) const;
 			Local direct( HeldSpecies const &one, Point const &at, double potential, double field ) const;
-			PressureValue sum( Point const &at, double field, bool offTheCells ) const;
+			/// @a slopes: filled where not null.
+			PressureValue sum( Point const &at, double field, bool offTheCells, PressureSlopes *slopes = nullptr ) const;
 
 			HeldPlasma plasma;
 			/// phi's knot curvatures in z, node-major, the values' and the

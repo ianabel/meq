@@ -64,6 +64,8 @@ namespace meq
 		TransportCells::Weights weights;
 		double radius = 0.0;
 		CellwiseValue potential, rotation, midplane;
+		/// phi's z-slope, and its psi_N-slope's.
+		double potentialByZ = 0.0, potentialByPsiZ = 0.0;
 	};
 
 	struct DistributionPressure::Local
@@ -466,15 +468,26 @@ namespace meq
 		std::size_t const interval = std::min( static_cast<std::size_t>( along ), knots - 2 );
 		double const b = along - static_cast<double>( interval ), a = 1.0 - b;
 		double const bendLow = step*step/6.0*( a*a*a - a ), bendHigh = step*step/6.0*( b*b*b - b );
+		// Held level beyond its ends, as its value is.
+		double const rise = z >= phi.low && z <= phi.high ? 1.0/step : 0.0;
+		double const tiltLow = -rise*step*step/6.0*( 3.0*a*a - 1.0 ), tiltHigh = rise*step*step/6.0*( 3.0*b*b - 1.0 );
 		auto const inZ = [ & ]( std::vector<double> const &values, std::vector<double> const &curvatures, std::size_t node )
 		{
 			std::size_t const first = node*knots + interval;
 			return a*values[ first ] + b*values[ first + 1 ] + bendLow*curvatures[ first ] + bendHigh*curvatures[ first + 1 ];
 		};
+		auto const byZ = [ & ]( std::vector<double> const &values, std::vector<double> const &curvatures, std::size_t node )
+		{
+			std::size_t const first = node*knots + interval;
+			return rise*( values[ first + 1 ] - values[ first ] ) + tiltLow*curvatures[ first ] + tiltHigh*curvatures[ first + 1 ];
+		};
 		for ( std::size_t j = 0; j < count; ++j )
 		{
 			std::size_t const node = at.cell*count + j;
 			double const slope = inZ( phi.profile.slope, slopeCurvature, node );
+			double const slopeByZ = byZ( phi.profile.slope, slopeCurvature, node );
+			at.potentialByZ += plasma.cells.mean()[ j ]*byZ( phi.profile.value, valueCurvature, node ) + at.weights.value[ j ]*slopeByZ;
+			at.potentialByPsiZ += at.weights.slope[ j ]*slopeByZ;
 			at.potential.value += plasma.cells.mean()[ j ]*inZ( phi.profile.value, valueCurvature, node ) + at.weights.value[ j ]*slope;
 			at.potential.slope += at.weights.slope[ j ]*slope;
 			at.potential.curvature += at.weights.curvature[ j ]*slope;
@@ -613,13 +626,28 @@ namespace meq
 		return out;
 	}
 
-	PressureValue DistributionPressure::sum( Point const &at, double field, bool offTheCells ) const
+	PressureValue DistributionPressure::sum( Point const &at, double field, bool offTheCells, PressureSlopes *slopes ) const
 	{
 		PressureValue out;
+		if ( slopes )
+			*slopes = {};
 		for ( std::size_t s = 0; s < plasma.species.size(); ++s )
 		{
 			HeldSpecies const &one = plasma.species[ s ];
 			CellwiseValue const potentialHere = energy( one, at );
+			// U's slopes in R and z, and its psi_N-slope's: energy()'s.
+			double const w = at.rotation.value;
+			double const byR = -one.mass*w*w*at.radius, byPsiR = -2.0*one.mass*w*at.rotation.slope*at.radius;
+			double const byZ = one.charge*at.potentialByZ, byPsiZ = one.charge*at.potentialByPsiZ;
+			// dp/dpsi = p_psi + p_U U_psi and dp/dB read the place through U.
+			auto const place = [ & ]( double byU, double byUU, double byPsiU, double byFieldU )
+			{
+				double const along = byPsiU + byUU*potentialHere.slope;
+				slopes->psiRadius += along*byR + byU*byPsiR;
+				slopes->psiZ += along*byZ + byU*byPsiZ;
+				slopes->fieldRadius += byFieldU*byR;
+				slopes->fieldZ += byFieldU*byZ;
+			};
 			if ( !one.surfaces.empty() )
 			{
 				Local const m = offTheCells ? direct( one, at, potentialHere.value, field )
@@ -631,6 +659,8 @@ namespace meq
 				out.psiField += m.byPsiB + m.byBU*potentialHere.slope;
 				out.fieldField += m.byBB;
 				out.inside = out.inside && m.inside;
+				if ( slopes )
+					place( m.byU, m.byUU, m.byPsiU, m.byBU );
 			}
 			for ( HeldMaxwellian const &maxwellian : one.maxwellians )
 			{
@@ -643,6 +673,9 @@ namespace meq
 				out.value += density.value*temperature.value*factor;
 				out.byPsi += density.slope*temperature.value*factor + density.value*slope;
 				out.psiPsi += density.curvature*temperature.value*factor + 2.0*density.slope*slope + density.value*curvature;
+				if ( slopes )
+					place( -density.value*factor, density.value*factor/temperature.value,
+					       -factor*( density.slope + density.value*y*temperature.slope/temperature.value ), 0.0 );
 			}
 		}
 		return out;
@@ -652,6 +685,12 @@ namespace meq
 	{
 		needTable();
 		return sum( point( psiN, radius, z ), field, false );
+	}
+
+	PressureValue DistributionPressure::withSlopes( double psiN, double radius, double z, double field, PressureSlopes &slopes ) const
+	{
+		needTable();
+		return sum( point( psiN, radius, z ), field, false, &slopes );
 	}
 
 	PressureValue DistributionPressure::exact( double psiN, double radius, double z, double field ) const

@@ -736,7 +736,7 @@ namespace meq
 		traced.resize( count );
 		// And the line at psi_inner, which the volumes are measured from.
 		Traced inner;
-		eachLine( options.curvesOnly ? count - 1 : count, [ & ]( std::size_t task )
+		eachLine( count, [ & ]( std::size_t task )
 		{
 			std::size_t const i = task + 1;
 			if ( i == count )
@@ -755,8 +755,7 @@ namespace meq
 		family.axialEdge = options.axialEdge;
 		family.bandEdge = alpha;
 		family.statusThreshold = options.statusTolerance;
-		if ( !options.curvesOnly )
-			family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
+		family.innerVolumeOffset = lineVolume( inner, quadrature, lowerEnd, upperEnd );
 
 		std::size_t nodes = options.nodes;
 		if ( nodes == 0 )
@@ -799,10 +798,10 @@ namespace meq
 			Offsets &o = offsets[ l ];
 			std::size_t const each = static_cast<std::size_t>( g );
 			o.panels = points;
-			o.nodes = o.panels + ( options.curvesOnly ? 0 : ( traced[ l ].s.size() - 1 )*each );
+			o.nodes = o.panels + ( traced[ l ].s.size() - 1 )*each;
 			o.partial = o.nodes + nodes;
 			o.ends = o.partial + nodes*each;
-			points = options.curvesOnly ? o.partial : o.ends + 3;
+			points = o.ends + 3;
 		}
 		std::vector<double> radius( points ), z( points );
 		eachLine( count, [ & ]( std::size_t l )
@@ -815,7 +814,7 @@ namespace meq
 				radius[ next ] = r;
 				z[ next++ ] = height;
 			};
-			for ( std::size_t i = 1; i < line.s.size() && !options.curvesOnly; ++i )
+			for ( std::size_t i = 1; i < line.s.size(); ++i )
 				for ( int q = 0; q < g; ++q )
 				{
 					CurvePoint const p = curveAt( line.fit, line.s[ i - 1 ]
@@ -828,8 +827,6 @@ namespace meq
 				CurvePoint const p = curveAt( line.fit, sigmaAt( line, j ) );
 				add( p.r, p.z );
 			}
-			if ( options.curvesOnly )
-				return;
 			o.nodePanel.resize( nodes );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
@@ -890,8 +887,6 @@ namespace meq
 				out.z[ j ] = z[ o.nodes + j ];
 				out.field[ j ] = magnitude( o.nodes + j );
 			}
-			if ( options.curvesOnly )
-				return;
 			// N = grad psi/| grad psi |^2 = ( B_Z, -B_R )/( R B^2 ).
 			auto normal = [ & ]( std::size_t i, double &nR, double &nZ )
 			{

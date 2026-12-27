@@ -240,8 +240,8 @@ namespace meq
 		std::shared_ptr<DistributionPressure const> heldPressure;
 		std::uint64_t heldDigest = 0;
 
-		/// WHAT THE ANSWER SAYS OF A HELD PLASMA ON ONE FIELD LINE, traced
-		/// between the box's ends: nothing here was asked for, all of it is
+		/// WHAT THE ANSWER SAYS OF A HELD PLASMA ON ONE FIELD LINE of
+		/// the band, between the box's ends: nothing here was asked for, all of it is
 		/// read off the state.
 		struct HeldLine
 		{

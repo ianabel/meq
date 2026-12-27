@@ -32,6 +32,16 @@
  *              its end curve z = g( R ) and on its flux surface,
  *              psi_bd( X ) = psi.
  *
+ * UNDER AN ANISOTROPY (InverseBandProblem::law) each term of the divergence
+ * carries 1 - Delta inside it,
+ *
+ *   ( R/D ) [ d_psi( ( 1 - Delta )( R_s^2 + Z_s^2 )/( R D ) )
+ *             - d_sigma( ( 1 - Delta )( R_s R_psi + Z_s Z_psi )/( R D ) ) ] + F = 0,
+ *
+ * Delta and F both functions of ( psi, R, z, B ) at the map's own
+ * B = | X_sigma |/( R | D | ), so nothing is rooted and nothing is read off the
+ * solved field (ANISOTROPY-PLAN.md AN-7e).
+ *
  * THE BOUNDARY FLUX ENTERS ONLY ON THE BOUNDARY: four curves, no interior
  * reading of a solved field.
  *
@@ -163,6 +173,24 @@ namespace meq
 	                                               std::vector<double> const &radius,
 	                                               std::vector<double> const &z,
 	                                               std::vector<double> &dFdPsi )>;
+
+	/// 1 - Delta and F at nodes, each with its slopes in R, z and B at the
+	/// others and psi fixed.
+	struct BandLawValues
+	{
+		std::vector<double> tension, tensionByRadius, tensionByZ, tensionByField;
+		std::vector<double> source, sourceByRadius, sourceByZ, sourceByField;
+
+		void resize( std::size_t count );
+	};
+
+	/// The two at ( psi, sigma, R, z, B ), at nodes.
+	using BandLaw = std::function<void( std::vector<double> const &psi,
+	                                    std::vector<double> const &sigma,
+	                                    std::vector<double> const &radius,
+	                                    std::vector<double> const &z,
+	                                    std::vector<double> const &field,
+	                                    BandLawValues &values )>;
 
 	/// An end curve z = g( R ): its height and slope at R.
 	using BandEnd = std::function<void( double radius, double &z, double &slope )>;
@@ -297,6 +325,10 @@ namespace meq
 		/// refuses a level direction (and the transpose its level cotangent)
 		/// without it, so a source-free problem states its zero.
 		BandSourcePsiSlope sourcePsiSlope;
+		/// An anisotropic plasma's, in place of @a source and of its slope:
+		/// asked at every node of the grid, whose fluxes the divergence reads.
+		/// There is no tangent of the band beside it.
+		BandLaw law;
 
 		/// The ends at sigma = -1 and +1. Unused on a periodic sigma axis.
 		BandEnd lowerEnd;
