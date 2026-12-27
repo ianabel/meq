@@ -19,6 +19,7 @@
 #include "meq/RotatingSource.hpp"
 #include "meq/SafetyFactor.hpp"
 #include "meq/Source.hpp"
+#include "meq/SourceView.hpp"
 #include "meq/Sampler.hpp"
 #include "meq/LevelSet.hpp"
 
@@ -6314,7 +6315,15 @@ BOOST_AUTO_TEST_CASE( theHostsDefaultTauFollowsTheReaction )
 	Outcome const atTen = solve( "driver-acceptance-tau-ten", "TauFollowsReaction = 10.0\n", "" );
 	Outcome const atEight = solve( "driver-acceptance-tau-eight", "TauFollowsReaction = 8.0\n", "" );
 	Outcome const fixed = solve( "driver-acceptance-tau-fixed", "Tau = 1.0\n", "" );
-	Outcome const device = solve( "driver-acceptance-tau-device", "", "--device debug" );
+	// A build without device kernels refuses the cut rule under a Device by
+	// design, and the shipped file runs on it (CE-5); what the arm asserts is
+	// tau's default under a Device, which the fixed rule shows as well.
+	bool const kernels = meq::deviceKernelsBuilt();
+	if ( !kernels )
+		std::printf( "\n  --device debug runs with CutRule = false: this build has no device kernels, "
+		             "and the cut rule is refused under a Device without them\n" );
+	Outcome const device = solve( "driver-acceptance-tau-device", kernels ? "" : "CutRule = false\n",
+	                              "--device debug" );
 	std::printf( "\n  THE HOST'S DEFAULT TAU: psi_ax default %s, theta = 10 %s, theta = 8 %s, fixed tau = 1 %s, "
 	             "--device debug %s\n", byDefault.psiAxis.c_str(), atTen.psiAxis.c_str(), atEight.psiAxis.c_str(),
 	             fixed.psiAxis.c_str(), device.psiAxis.c_str() );

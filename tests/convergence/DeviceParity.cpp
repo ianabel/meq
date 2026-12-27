@@ -420,6 +420,19 @@ namespace
 		{ "machine-f-diiid", true,
 		  "bordered free boundary, four border rows -- M-187's case" };
 	/*
+	 * AND ON A BUILD WITHOUT DEVICE KERNELS, THE SAME CASE ON THE FIXED RULE.
+	 * The shipped file runs on the exact cut rule (CE-5's default beside a
+	 * confined normalised source), which such a build refuses under a Device
+	 * by design. M-187's case is the bordered free boundary under a Device,
+	 * not the cut rule, so there it runs with CutRule = false rather than
+	 * being skipped, and says so on stdout.
+	 */
+	Case const diiidFixedRule
+		{ "machine-f-diiid", true,
+		  "bordered free boundary, four border rows -- M-187's case, on the fixed rule", true,
+		  { { "PolynomialDegree", "PolynomialDegree = 2\nCutRule = false" } }, {}, false,
+		  "fixed-rule" };
+	/*
 	 * A MOVING PLASMA SUPPORT WITH XP-1's FILL, AND ITS ABSENCE FROM THIS LIST
 	 * IS HOW A WRONG ANSWER SURVIVED. Under any Device the integrand's element
 	 * flags were an upload refreshed only when the operator was rebuilt, while
@@ -509,7 +522,11 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		    { "[[source.species]]", "" } },
 		  true };
 
-	Case const cases[] = { rectangle, diiid, moving, surfaces, qDriven, mirror };
+	bool const kernels = meq::deviceKernelsBuilt();
+	if ( !kernels )
+		std::printf( "\n  machine-f-diiid runs with CutRule = false: this build has no device "
+		             "kernels, and the cut rule is refused under a Device without them\n" );
+	Case const cases[] = { rectangle, kernels ? diiid : diiidFixedRule, moving, surfaces, qDriven, mirror };
 
 	std::printf( "\n  A DEVICE CHANGES NEITHER THE ANSWER NOR THE WORK\n" );
 	std::printf( "    %-18s %-8s %6s %8s %16s %10s %12s\n",
