@@ -3155,11 +3155,29 @@ The giving-up is built; what is left is the crawls it exposed.
   the adaptive axis row (M-410). It still takes the retry rung, to the same
   psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
 
-  AND XPointBorder's BOOTSTRAP ALTERNATES. Its history halves one step and
-  falls by 40 the next (2.1e-5, 4.9e-7, 2.2e-7, 1.0e-9) under either axis row.
-  Under the adaptive row its last step lands at 6.9e-16, so the tail order
-  is read across the alternation, 6.84, and theXPointBorderClosesOnTheSaddle
-  is red. An odd/even tail is a block of the bordered Jacobian inexact.
+  AND XPointBorder's BRANCH STAGE STOPS (M-797). On CE-5 the plasma
+  component stops at every saddle it reaches (M-796), and on this fixture's
+  iterates saddles appear and vanish deep inside psi > psi_bnd, each line
+  cutting 300 to 1200 elements at once; the axis runs off and
+  theXPointBorderClosesOnTheSaddle's first case stops at the relocation cap.
+  The driver's rungs reach an answer on every shipped example and all ten TCV
+  meshes; the library-level case has no rung. The cause is the support's
+  binary membership, not where the line is drawn: four narrower rules keep a
+  jump somewhere (CLAUDE_DECLINED.md), and the component's own definition
+  jumps wherever a saddle's flux crosses psi_bnd, since a lobe of finite
+  current joins or leaves the plasma there.
+  THE MOST LIKELY FIX, OPEN: a support that changes smoothly at a saddle.
+  Each lobe beyond a saddle carries a weight, a smooth function of the
+  saddle's margin psi_saddle - psi_bnd over a band of width set by the
+  discretisation, 1 well inside and 0 well outside; psi_saddle is a function
+  of psi_h through the implicit function at grad psi_h = 0, as the X-point's
+  border unknowns already are, so the residual is continuous and its
+  Jacobian exact (the weight's derivative and the saddle's, no freezing).
+  The band is a regularisation of the component's definition, so the answer
+  moves within it and the band must fall with h. ALSO OPEN: whether any
+  example's converged answer still carries a line at a saddle with
+  psi_N > 0, where the standard component does not stop; such an answer is
+  of another problem.
 
   AND XPointBorder's MERIT WEIGHT 4.00 CRAWLS, AND THE CASE SKIPS IT RATHER
   THAN FAILING.  theXPointMeritWeightChangesTheWorkAndNotTheAnswer runs XP-3's

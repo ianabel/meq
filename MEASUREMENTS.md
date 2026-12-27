@@ -34406,3 +34406,31 @@ machine-a-testtokamak 9.157e-02 to 8.068e-02 (8.068e-02), now through the
 Picard rung; machine-g-mastu-shaped 9.353e-02 to 9.541e-02 (exit 2);
 machine-g-mastu 8.396e-02 (8.804e-02) unmoved. Every other row is unmoved to
 the printed digit, the fixed-boundary rows included.
+
+### M-797
+
+**XPOINTBORDER'S BRANCH STAGE UNDER M-796'S SADDLE LINES.**
+`theXPointBorderClosesOnTheSaddle`'s first case, at the library with no retry
+rung. On the stage's iterates `CriticalPointFinder` finds saddles at `ψ_N`
+0.3 to 1.0 inside `ψ > ψ_bnd`: coil humps near ( 1.07, 0.81 ) and
+( 1.4, 0.72 ), and at the start three round-off saddles about the X-point at
+`ψ_N` 0.4. A straight line at each cuts 300 to 1200 of the component's
+about 2270 elements the step the saddle appears; the merit rises at steps 14
+and 18, the axis runs from ( 1.36, 0.00 ) to ( 1.72, 0.12 ) and
+( 2.2, 0.19 ), and the stage stops at the relocation cap or on no finite
+damping. Without the lines (988dca65) it crawls 20 steps and converges on
+freegs4e's answer. The lines that make the slow examples fast are at saddles
+with `ψ_N` in about [−0.01, 0.19] on their iterates.
+
+Four narrower rules, same fixture and the examples table:
+
+| saddle stops the component when | XPointBorder, first case | machine-b-ffprime, s |
+|---|---|---|
+| M-796: the component reaches it | stops at the cap | 6 |
+| `ψ_N ≤ 0` | crawls 20, converges | 258 |
+| no plasma-polarity axis lies beyond its line | stops, 21 steps | 6 |
+| far lobe of `ψ > ψ_saddle`, saddles inside the X-point's cap skipped | stops at the cap | — |
+| that lobe, where `ψ_N = 0` crosses its element or a face neighbour | 200 steps, no convergence | 244 |
+
+Under the last, machine-c-mast-shaped takes 172 s and machine-g-mastu-shaped
+167 s, through the pseudo-transient rung.
