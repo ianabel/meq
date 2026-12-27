@@ -292,6 +292,19 @@ namespace meq
 			/// excluded, and for a node out of range.
 			bool isExcluded( int element ) const;
 
+			/**
+			 * A BARRIER: the nodes beyond a saddle's line (M-796), one entry
+			 * per node, or empty for none. The fill's traversal crosses no
+			 * edge between a node beyond and one not beyond, and the seed's
+			 * component takes no node beyond, so what lies beyond is never
+			 * the seed's; it stays a candidate, so its own component still
+			 * contests the band with the seed's at the pinch, as it does
+			 * without a barrier. Kept until the next call.
+			 *
+			 * @throws std::invalid_argument unless empty or one entry per node.
+			 */
+			void setBarrier( std::vector< char > beyond );
+
 			/// How many nodes setExcluded() named. Zero when it was not called.
 			int excludedNodes() const;
 
@@ -362,6 +375,7 @@ namespace meq
 			std::vector< char > decidedHeld;
 			std::vector< char > excludedNode;
 			int excludedSize = 0;
+			std::vector< char > barrierNode;
 			int labelCount = 0;
 			int seedLabelValue = -1;
 			int componentSize = 0;

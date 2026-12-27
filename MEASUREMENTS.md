@@ -34348,3 +34348,61 @@ TCV g0 at 0.95 still exits 2: the pseudo-transient rung reaches a merit of
 1.2e-03 with the X-point at ( 0.750, −0.553 ), and every halving to 4.9e-04
 there still changes the plasma component by 8 to 18 elements, a region
 joining through a second saddle near `ψ_bnd`.
+
+### M-796
+
+**THE PLASMA COMPONENT STOPS AT EVERY SADDLE IT REACHES.** XP-1's fill joins
+whatever is face-connected to the axis's element, so on a near double null the
+iterate's component runs over the second saddle into the far private region
+and back, a region that each halving of the step can add or drop. The fill now
+finds the field's saddles with `ψ_N > −0.5` (`CriticalPointFinder` on the
+iterate), and, nearest the axis first, takes each one the component reaches as
+a line through the saddle normal to the bisector of its private sector (the
+Hessian's positive eigenvector, pointing away from the axis). No interior
+traversal edge crosses a line and the axis component's watershed takes no band
+element beyond one; the elements beyond stay candidates, so their own
+components still contest the band at the pinch (`PlasmaComponent::setBarrier()`).
+Removing them instead hands the axis component the far half of the band:
+machine-f-diiid-inverse's component grew from 392 to 396 elements and its
+targets stopped at 4.2e-08, exit 4.
+
+**AND THE COLD REFERENCE LEFT THE COLD STATE'S COMPONENT BEHIND.** The bordered
+solve's cold residual re-makes the fill on the Dirichlet datum alone; a stage
+that meets its target at iteration 0, as `solveChoosingBranch()`'s patch stage
+does, then kept that support, which where `ψ_bnd < 0` is every element. The
+driver's axis check read it and refused machine-c-mast's converged answer as a
+plasma containing `R = 0`. The iterate's component, saddle lines and candidates
+are restored after the cold reference, not re-made, because the cold state's
+`peakAt()` has cleared the axis seed.
+
+**AND THE PSEUDO-TRANSIENT SHIFT HALVES AFTER A WHOLE STEP** rather than
+doubling after a damped one. On the two TCV meshes the rung reaches, the rung's
+own iterations:
+
+| | doubled when damped (M-794) | neither | halved when whole |
+|---|---|---|---|
+| g0 at 0.95 | 137 | 77, crawling 8 | 7 |
+| g1 at 0.975 | exit 2, multi-arc stop at 330 | 93, crawling 8 | 7 |
+
+All three together, same configurations as M-795:
+
+| | main | M-795 | now |
+|---|---|---|---|
+| shipped examples, exit 0 | 42 of 48 | 47 of 48 | 47 of 48 |
+| TCV, ten meshes, exit 0 | — | 9 | 10, all on A ( 0.9151, −0.0023 ) |
+| table wall, s | 479 | 1038 | 305 |
+
+The slow rows were crawls: machine-b-ffprime 236 s to 6 s, its shaped twin
+199 s to 16 s, machine-c-mast-shaped 141 s to 8 s, machine-g-mastu-shaped
+162 s to 12 s, machine-d-tcv 18 s to 5 s, now all on the first attempt; TCV g0
+at 0.95 and g1 at 0.975 through the pseudo-transient rung, three more through
+the Picard rung.
+
+Rows whose answer moves, `psi_ax` (main's in brackets): diverted-tokamak-xpoint
+8.487e-02 to 8.052e-02 and diverted-tokamak-generated 8.266e-02 to 8.052e-02
+(both 8.266e-02), while diverted-tokamak stays at 8.486e-02 through the Picard
+rung, so the three spellings of one machine reach two answers;
+machine-a-testtokamak 9.157e-02 to 8.068e-02 (8.068e-02), now through the
+Picard rung; machine-g-mastu-shaped 9.353e-02 to 9.541e-02 (exit 2);
+machine-g-mastu 8.396e-02 (8.804e-02) unmoved. Every other row is unmoved to
+the printed digit, the fixed-boundary rows included.

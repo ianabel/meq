@@ -32,6 +32,7 @@
 #define BOOST_TEST_MODULE PlasmaComponentTests
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 
@@ -635,4 +636,52 @@ BOOST_AUTO_TEST_CASE( the_one_rule_fill_and_a_decided_seed )
 	BOOST_CHECK_THROW( r.fill( std::vector< char >( 4, 1 ), std::vector< char >( 4, 1 ), 0, std::vector< int >{ 4 } ),
 	                   std::invalid_argument );
 	BOOST_CHECK_THROW( r.fill( std::vector< char >( 4, 1 ), 0, std::vector< int >{ -1 } ), std::invalid_argument );
+}
+
+
+/*
+ * A BARRIER CUTS THE FILL AT A SADDLE'S LINE AND KEEPS THE PINCH (M-796).
+ *
+ * The nodes beyond the line stay candidates, so their own component still
+ * contests the straddling band with the seed's: removing them instead hands
+ * the seed the far side's half of the band, which moved a converged double
+ * null's support by four elements and its inverse targets by 4e-08.
+ */
+BOOST_AUTO_TEST_CASE( a_barrier_stops_the_fill_and_keeps_the_pinch )
+{
+	int const columns = 9;
+	PlasmaComponent g = grid( 1, columns );
+	std::vector< char > all( static_cast< std::size_t >( columns ), 1 );
+
+	// One interior strip crosses the line: without a barrier it is one
+	// component; with one the seed's ends at the line.
+	g.fill( all, all, 0 );
+	BOOST_TEST( g.componentNodes() == columns );
+	std::vector< char > beyond( static_cast< std::size_t >( columns ), 0 );
+	for ( int j = 5; j < columns; ++j )
+		beyond[ static_cast< std::size_t >( j ) ] = 1;
+	g.setBarrier( beyond );
+	g.fill( all, all, 0 );
+	BOOST_TEST( g.componentNodes() == 5 );
+	BOOST_TEST( g.holds( 4 ) );
+	BOOST_TEST( !g.holds( 5 ) );
+
+	// Two interior lobes, cells 0-3 and 6-8, the band 4-5 between them, the
+	// line between 5 and 6: each lobe takes its half of the band, as it does
+	// with no barrier at all.
+	std::vector< char > interior = all;
+	interior[ 4 ] = 0;
+	interior[ 5 ] = 0;
+	std::fill( beyond.begin(), beyond.end(), 0 );
+	for ( int j = 6; j < columns; ++j )
+		beyond[ static_cast< std::size_t >( j ) ] = 1;
+	g.setBarrier( beyond );
+	g.fill( interior, all, 0 );
+	BOOST_TEST( g.holds( 4 ) );
+	BOOST_TEST( !g.holds( 5 ), "the seed's wave took the far lobe's half of the band" );
+	g.setBarrier( {} );
+	g.fill( interior, all, 0 );
+	BOOST_TEST( !g.holds( 5 ) );
+
+	BOOST_CHECK_THROW( g.setBarrier( std::vector< char >( 3, 0 ) ), std::invalid_argument );
 }

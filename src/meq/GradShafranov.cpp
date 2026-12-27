@@ -6784,8 +6784,11 @@ namespace
 			case StepRecord::Site::Head:
 				if ( lastMerit > 0.0 && record.merit > 0.0 )
 					shift *= std::clamp( record.merit/lastMerit, 0.1, 10.0 );
-				if ( lastDamping < 1.0 )
-					shift *= 2.0;
+				// Halved after a whole step, so a shift that has stopped
+				// limiting the step leaves; a damped step leaves it, since the
+				// line search has already shortened that step once (M-796).
+				if ( lastDamping == 1.0 )
+					shift *= 0.5;
 				lastMerit = record.merit;
 				if ( record.merit <= stoppingTarget( record.target, record.reference )
 				     || ( shift < handoffShift && lastDamping == 1.0 ) )
@@ -14990,6 +14993,8 @@ namespace
 		// a cached per-element mask describes a mesh that no longer exists --
 		// every index still in range and every one of them wrong.
 		refreshPlasmaExclusion();
+		saddleLines.clear();
+		saddleCandidates.clear();
 		plasmaAdjacencyBuilt = true;
 	}
 
@@ -16342,19 +16347,218 @@ namespace
 				decided.push_back( entry.element );
 		}
 
-		// A plasma thinner than one element everywhere has no interior at all,
-		// and a fill over an empty set holds nothing -- which would switch the
-		// source off entirely and report a vacuum. That is a real configuration
-		// on a coarse first adaptive cycle, so it falls back to the one-rule
-		// fill rather than answering nothing: the connectivity is then as good
-		// as an inclusive rule allows, which is what MEQ had before XP-1.
-		if ( interior[ static_cast< std::size_t >( seed ) ] == 0 )
+		/*
+		 * THE FILL DOES NOT CROSS A SADDLE IT REACHES (M-796). A saddle of
+		 * psi_h whose flux is above psi_bnd joins what lies beyond it to the
+		 * plasma, and a fill over Psi > 0 walks through: the far side of a
+		 * near double null, its private flux region and the coil region above
+		 * it, comes and goes with the sign of Psi at the second saddle. On TCV
+		 * shaped, a double null to five digits, 8 to 490 elements switched at
+		 * dampings down to 4.9e-04 and the solve stopped there (M-795). So a
+		 * saddle the fill reaches -- its element held, or a face neighbour of
+		 * it -- draws the line through itself normal to the direction from
+		 * the axis, freegs4e's inside_mask, and what lies wholly beyond it is
+		 * not plasma whatever Psi is there: where the saddle's flux crosses
+		 * psi_bnd the fill changes by the sliver beside the saddle and not by
+		 * a lobe. The nearest reached saddle first, then the fill again, until
+		 * the fill reaches no saddle without its line. Only reached saddles:
+		 * a coil region's saddle the plasma never touches draws nothing, so
+		 * its line cannot clip the plasma on a diagonal.
+		 */
+		auto fillNow = [ & ]()
 		{
-			plasmaComponentMask.fill( carriesPlasma, seed, decided );
+			// A plasma thinner than one element everywhere has no interior at
+			// all, and a fill over an empty set holds nothing -- which would
+			// switch the source off entirely and report a vacuum. That is a
+			// real configuration on a coarse first adaptive cycle, so it falls
+			// back to the one-rule fill rather than answering nothing: the
+			// connectivity is then as good as an inclusive rule allows, which
+			// is what MEQ had before XP-1.
+			if ( interior[ static_cast< std::size_t >( seed ) ] == 0 )
+				plasmaComponentMask.fill( carriesPlasma, seed, decided );
+			else
+				plasmaComponentMask.fill( interior, carriesPlasma, seed, decided );
+		};
+
+		bool const located = locateSaddles( state, seed, psiBnd, span );
+		if ( located )
+			saddleLines.clear();
+		blockBeyondSaddles( seed, decided );
+		fillNow();
+		if ( !located )
+			return;
+		std::vector< char > lined( saddleCandidates.size(), 0 );
+		mfem::Table const &neighbours = mesh.ElementToElementTable();
+		for ( std::size_t round = 0; round < saddleCandidates.size(); ++round )
+		{
+			int nearest = -1;
+			for ( std::size_t c = 0; c < saddleCandidates.size(); ++c )
+			{
+				if ( lined[ c ] != 0 )
+					continue;
+				int const e = saddleCandidates[ c ].element;
+				bool reached = e >= 0 && e < elements && plasmaComponentMask.holds( e );
+				if ( !reached && e >= 0 && e < elements )
+				{
+					int const *row = neighbours.GetRow( e );
+					for ( int i = 0; i < neighbours.RowSize( e ) && !reached; ++i )
+						reached = row[ i ] >= 0 && plasmaComponentMask.holds( row[ i ] );
+				}
+				if ( reached && ( nearest < 0 || saddleCandidates[ c ].distance
+				                                 < saddleCandidates[ static_cast< std::size_t >( nearest ) ].distance ) )
+					nearest = static_cast< int >( c );
+			}
+			if ( nearest < 0 )
+				break;
+			lined[ static_cast< std::size_t >( nearest ) ] = 1;
+			saddleLines.push_back( saddleCandidates[ static_cast< std::size_t >( nearest ) ].line );
+			blockBeyondSaddles( seed, decided );
+			fillNow();
+		}
+	}
+
+	bool GradShafranovSolver::locateSaddles( mfem::Vector const &state, int seed, double psiBnd, double span )
+	{
+		if ( !xPointIsUnknown || !( span != 0.0 ) || state.Size() != blockOffsets[ 3 ] || seed < 0 )
+			return false;
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		mfem::Array< int > vertices;
+		mesh.GetElementVertices( seed, vertices );
+		double axisR = 0.0;
+		double axisZ = 0.0;
+		for ( int i = 0; i < vertices.Size(); ++i )
+		{
+			axisR += mesh.GetVertex( vertices[ i ] )[ 0 ];
+			axisZ += mesh.GetVertex( vertices[ i ] )[ 1 ];
+		}
+		axisR /= vertices.Size();
+		axisZ /= vertices.Size();
+
+		// The finder's own sign: it is handed q, and MixedSystemForm holds -q.
+		mfem::GridFunction flux( fluxFes.get() );
+		mfem::GridFunction potential( potentialFes.get() );
+		for ( int i = 0; i < blockOffsets[ 1 ]; ++i )
+			flux( i ) = -state( i );
+		for ( int i = blockOffsets[ 1 ]; i < blockOffsets[ 2 ]; ++i )
+			potential( i - blockOffsets[ 1 ] ) = state( i );
+		CriticalPointFinder finder( flux, potential );
+		finder.setConductorField( conductorFieldSet );
+		finder.setInterpolatedFlux( interpolateConductorFlux );
+		saddleCandidates.clear();
+		for ( CriticalPoint const &point : finder.sweep() )
+		{
+			if ( point.type != CriticalPointType::Saddle || !( ( point.psi - psiBnd )/span > -0.5 ) )
+				continue;
+			double const dr = point.radius - axisR;
+			double const dz = point.z - axisZ;
+			double const length = std::hypot( dr, dz );
+			if ( !( length > 0.0 ) || point.element < 0 )
+				continue;
+			/*
+			 * THE NORMAL IS THE SADDLE'S OWN, NOT THE AXIS'S DIRECTION: the
+			 * bisector of the sector beyond it where Psi exceeds Psi( X ),
+			 * the eigenvector of Hess( psi_h )/span with the positive
+			 * eigenvalue, turned away from the axis. The core's sector at
+			 * the saddle is the opposite one, so the line through the
+			 * saddle normal to it leaves the core whole however the saddle
+			 * sits against the axis; normal to the axis's direction, it cut
+			 * the shoulder of an off-diagonal saddle's plasma (M-796).
+			 * The Hessian is the difference of grad psi_h across the
+			 * located point in its element's reference coordinates.
+			 */
+			mfem::IsoparametricTransformation transformation;
+			mesh.GetElementTransformation( point.element, &transformation );
+			mfem::IntegrationPoint const at = point.referencePoint();
+			double const step = 1.0e-4;
+			mfem::Vector plus( 2 ), minus( 2 );
+			double gradient[ 2 ][ 2 ] = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+			for ( int axis = 0; axis < 2; ++axis )
+			{
+				mfem::IntegrationPoint shifted = at;
+				( axis == 0 ? shifted.x : shifted.y ) += step;
+				transformation.SetIntPoint( &shifted );
+				potential.GetGradient( transformation, plus );
+				shifted = at;
+				( axis == 0 ? shifted.x : shifted.y ) -= step;
+				transformation.SetIntPoint( &shifted );
+				potential.GetGradient( transformation, minus );
+				for ( int c = 0; c < 2; ++c )
+					gradient[ c ][ axis ] = ( plus( c ) - minus( c ) )/( 2.0*step );
+			}
+			transformation.SetIntPoint( &at );
+			mfem::DenseMatrix const &jacobian = transformation.Jacobian();
+			mfem::DenseMatrix inverse( 2 );
+			mfem::CalcInverse( jacobian, inverse );
+			double hessian[ 2 ][ 2 ];
+			for ( int a = 0; a < 2; ++a )
+				for ( int b = 0; b < 2; ++b )
+					hessian[ a ][ b ] = gradient[ a ][ 0 ]*inverse( 0, b ) + gradient[ a ][ 1 ]*inverse( 1, b );
+			double const h11 = hessian[ 0 ][ 0 ]/span;
+			double const h22 = hessian[ 1 ][ 1 ]/span;
+			double const h12 = 0.5*( hessian[ 0 ][ 1 ] + hessian[ 1 ][ 0 ] )/span;
+			double const mean = 0.5*( h11 + h22 );
+			double const radius = std::hypot( 0.5*( h11 - h22 ), h12 );
+			double const lambda = mean + radius;
+			if ( !( lambda > 0.0 ) || !( mean - radius < 0.0 ) )
+				continue;
+			double er = h12;
+			double ez = lambda - h11;
+			if ( std::hypot( er, ez ) < 1.0e-14*( std::abs( lambda ) + 1.0 ) )
+			{
+				er = lambda - h22;
+				ez = h12;
+			}
+			double norm = std::hypot( er, ez );
+			if ( !( norm > 0.0 ) )
+				continue;
+			er /= norm;
+			ez /= norm;
+			if ( er*dr + ez*dz < 0.0 )
+			{
+				er = -er;
+				ez = -ez;
+			}
+			saddleCandidates.push_back(
+				SaddleCandidate{ SaddleLine{ point.radius, point.z, er, ez }, point.element, length } );
+		}
+		return true;
+	}
+
+	void GradShafranovSolver::blockBeyondSaddles( int seed, std::vector< int > const &decided )
+	{
+		if ( saddleLines.empty() )
+		{
+			plasmaComponentMask.setBarrier( {} );
 			return;
 		}
-
-		plasmaComponentMask.fill( interior, carriesPlasma, seed, decided );
+		mfem::Mesh &mesh = *potentialFes->GetMesh();
+		int const elements = mesh.GetNE();
+		std::vector< char > beyondAny( static_cast< std::size_t >( elements ), 0 );
+		mfem::Array< int > vertices;
+		for ( int e = 0; e < elements; ++e )
+		{
+			mesh.GetElementVertices( e, vertices );
+			for ( SaddleLine const &line : saddleLines )
+			{
+				bool beyond = true;
+				for ( int i = 0; i < vertices.Size() && beyond; ++i )
+				{
+					double const *v = mesh.GetVertex( vertices[ i ] );
+					beyond = ( v[ 0 ] - line.r )*line.nr + ( v[ 1 ] - line.z )*line.nz > 0.0;
+				}
+				if ( beyond )
+				{
+					beyondAny[ static_cast< std::size_t >( e ) ] = 1;
+					break;
+				}
+			}
+		}
+		for ( int const e : decided )
+			if ( e >= 0 && e < elements )
+				beyondAny[ static_cast< std::size_t >( e ) ] = 0;
+		if ( seed >= 0 && seed < elements )
+			beyondAny[ static_cast< std::size_t >( seed ) ] = 0;
+		plasmaComponentMask.setBarrier( std::move( beyondAny ) );
 	}
 
 	int GradShafranovSolver::plasmaComponentElements() const
@@ -26509,7 +26713,19 @@ namespace
 		 *
 		 * COLD means the Dirichlet datum and nothing else, which under NPC is the
 		 * flux and potential blocks zeroed as well as the free trace dofs.
+		 *
+		 * AND THE PLASMA COMPONENT IS PUT BACK ON THE ITERATE AFTER IT. The
+		 * cold residual re-makes the fill at the cold state, so a solve that
+		 * meets its target at iteration 0 -- a stage handed an answer, as
+		 * solveChoosingBranch()'s patch stage is -- ended holding the cold
+		 * state's support; where psi_bnd < 0 that is every element, and the
+		 * driver's axis check read it and refused machine-c-mast's answer
+		 * (M-796). Restored as it was, not re-made: peakAt() on the cold
+		 * state has cleared the axis seed the iterate's fill read.
 		 */
+		PlasmaComponent const iterateComponent = plasmaComponentMask;
+		std::vector< SaddleLine > const iterateSaddleLines = saddleLines;
+		std::vector< SaddleCandidate > const iterateSaddleCandidates = saddleCandidates;
 		double reference = 0.0;
 		{
 			/*
@@ -26720,6 +26936,11 @@ namespace
 			// field's relative residual does.
 			contentMeritWeight = reference;
 		}
+		plasmaComponentMask = iterateComponent;
+		saddleLines = iterateSaddleLines;
+		saddleCandidates = iterateSaddleCandidates;
+		if ( deviceIntegrandInUse && plasmaComponentWanted() )
+			refreshDeviceIntegrandFlags();
 
 		/*
 		 * AND THE ITERATE IS *NOT* RE-ESTABLISHED AFTER IT, WHICH IS A MEASURED

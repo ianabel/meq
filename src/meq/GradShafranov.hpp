@@ -980,9 +980,9 @@ namespace meq
 	 * LinearisationChoice::shift, sigma, on the field block, by switched
 	 * evolution relaxation (Mulder & van Leer; Kelley & Keyes 1998). sigma
 	 * starts at @a initialShift and follows the merit, sigma_k+1 = sigma_k
-	 * m_k+1/m_k within a factor of ten a step, doubled after a step the line
-	 * search shortened and multiplied by ten at a failure site (no finite
-	 * trial, a crawl); it hands to Newton, one way, when sigma falls below
+	 * m_k+1/m_k within a factor of ten a step, halved after a whole step and
+	 * multiplied by ten at a failure site (no finite trial, a crawl); it
+	 * hands to Newton, one way, when sigma falls below
 	 * @a handoffShift after a whole step, or when the merit reaches
 	 * max( target, @a tolerance x reference ). The fixed points are the
 	 * residual's zeros whatever sigma is: a shift moves the direction, never
@@ -11764,6 +11764,36 @@ namespace meq
 
 			/// refreshPlasmaComponent()'s mask update alone.
 			void refreshPlasmaComponentMask( mfem::Vector const &state );
+
+			/// The X-point's fill's saddles (refreshPlasmaComponentMask(),
+			/// M-796): each a point, the unit normal pointing away from the
+			/// axis, the element it was located in and its distance from the
+			/// axis.
+			struct SaddleLine
+			{
+				double r = 0.0;
+				double z = 0.0;
+				double nr = 0.0;
+				double nz = 0.0;
+			};
+			struct SaddleCandidate
+			{
+				SaddleLine line;
+				int element = -1;
+				double distance = 0.0;
+			};
+			/// Every saddle of psi_h with Psi_N above -1/2, on a full state
+			/// where the X-point is an unknown; false, the candidates kept,
+			/// on a state holding the potential alone.
+			bool locateSaddles( mfem::Vector const &state, int seed, double psiBnd, double span );
+			/// Set the fill's barrier (PlasmaComponent::setBarrier()) at every
+			/// element wholly beyond one of saddleLines, but the seed and the
+			/// decided patch.
+			void blockBeyondSaddles( int seed, std::vector< int > const &decided );
+			std::vector< SaddleCandidate > saddleCandidates;
+			/// The lines the last full state's fill drew, which a state
+			/// holding the potential alone reuses.
+			std::vector< SaddleLine > saddleLines;
 
 			/**
 			 * What the device integrand needs besides the live source, built
