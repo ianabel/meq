@@ -728,6 +728,30 @@ namespace meq
 		                   "no factory case for this source type" );
 	}
 
+	std::shared_ptr<ClosureTable const> loadClosureTable( SourceConfig const &config, std::string const &path,
+	                                                      std::string const &key, std::string const &configFileName )
+	{
+		std::string const name = "source.anisotropy." + key;
+		std::shared_ptr<ClosureTable const> table;
+		try
+		{
+			table = std::make_shared<ClosureTable const>( ClosureTable::fromFile( path ) );
+		}
+		catch ( std::exception const &error )
+		{
+			throw ConfigError( configFileName, name, error.what() );
+		}
+		if ( table->psiRange().first > 0.0 || table->psiRange().second < 1.0 )
+			throw ConfigError( configFileName, name, "'" + path + "' is on Psi in [ " + std::to_string( table->psiRange().first )
+			                   + ", " + std::to_string( table->psiRange().second ) + " ] and must reach both labels, Psi = 0 and "
+			                   "1: short of one it would be held at its end value" );
+		if ( table->axialEdge() > config.axialEdge )
+			throw ConfigError( configFileName, name, "'" + path + "' reaches |z| = " + std::to_string( table->axialEdge() )
+			                   + ", past the box's ends at AxialEdge = " + std::to_string( config.axialEdge )
+			                   + ", where there is no plasma" );
+		return table;
+	}
+
 	std::shared_ptr<NormalisedSource> makeNormalisedSource( SourceConfig const &config,
 	                                                        std::string const &configFileName,
 	                                                        ProfileTables const &tables,
@@ -783,6 +807,9 @@ namespace meq
 				RotatingPieces pieces = loadRotating( parameters, configFileName, lookup );
 				if ( lookup.anyInFlux() )
 					lookup.requireNothingInPsi( parameters );
+				std::shared_ptr<ClosureTable const> closureBracket;
+				if ( config.anisotropy.isClosure() )
+					closureBracket = loadClosureTable( config, config.anisotropy.bracketFile, "BracketFile", configFileName );
 				auto build = [ & ]( RotatingPieces made ) -> std::shared_ptr<NormalisedRotatingSource>
 				{
 					auto built = std::make_shared<NormalisedRotatingSource>( std::move( made.species ),
@@ -791,6 +818,9 @@ namespace meq
 						RotatingSource::Closure::Automatic, rotatingGauge( parameters ) );
 					if ( lookup.anyInFlux() )
 						built->setProfilesInFlux( lookup.fluxLabels() );
+					if ( closureBracket )
+						built->setSpeciesClosure( SpeciesClosure{ config.anisotropy.species,
+							config.anisotropy.pinnedSpecies, config.anisotropy.fraction, closureBracket } );
 					return built;
 				};
 

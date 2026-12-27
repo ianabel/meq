@@ -873,13 +873,20 @@ namespace meq
 		double z = 0.0;
 	};
 
+	/// `[source.anisotropy] Type`.
+	enum class AnisotropyType
+	{
+		Prescribed,   ///< "prescribed": Delta( Psi, z ) given
+		Closure       ///< "closure": one species' pressures from a kinetic code
+	};
+
 	/**
-	 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY
+	 * `[source.anisotropy]` -- A PRESSURE ANISOTROPY
 	 * Delta = mu0 sum_s ( p_par,s - p_perp,s )/B^2 in the operator,
 	 * -div_bar( ( 1 - Delta )/R grad_bar psi ) = F/R (ANISOTROPY-PLAN.md, AN-6f;
 	 * docs/rotation.rst, *A pressure anisotropy*).
 	 *
-	 * `Type = "prescribed"` is the one type: Delta( Psi, z ) =
+	 * `Type = "prescribed"`: Delta( Psi, z ) =
 	 * Amplitude f( Psi ) h( z ), f read from `FluxShapeFile` as (Psi, f,
 	 * df/dPsi) in MEQ's normalised flux, 1 at the inner label, and h from
 	 * `AxialShapeFile` as (z, h, dh/dz), z in metres, both in the format of
@@ -888,17 +895,41 @@ namespace meq
 	 *
 	 * A box mirror's only, on a normalised source with SupportShape = "box".
 	 * `DpParDpsin` and `FastFraction`, geq's [physics.anisotropy] dp_par_dpsin
-	 * and fast_fraction, are read and refused unless zero: MEQ has no
-	 * counterpart for a fast species' source term yet (AN-6e).
+	 * and fast_fraction, are read and refused unless zero: a prescribed Delta
+	 * is the operator's alone, and a species' own source term is the closure's.
+	 *
+	 * `Type = "closure"` (AN-6e): `Species`' pressures as a kinetic code
+	 * tabulated them in ( Psi, |z| ), each a meq::ClosureTable's file.
+	 * `PressureFile` is mu0 ( p_par - p_perp ) in T^2, so that Delta reads the
+	 * solve's own B (meq::TabulatedFieldAnisotropy); `BracketFile` is
+	 * dp_par/dPsi at fixed ( E, mu ), Pa per unit Psi, in the potential's gauge
+	 * where `PinnedSpecies`' flux density is its density on the source's Gauge
+	 * curve (meq::SpeciesClosure). `Fraction` of the species, 1 by default,
+	 * takes the tables' pressures and the rest stays Maxwellian.
+	 * `ParallelPressureFile`, p_par in Pa, is read by the outputs alone. A
+	 * rotating source's only.
 	 *
 	 * Absent (`given` false) is the isotropic operator, exactly as without it.
 	 */
 	struct AnisotropyConfig
 	{
 		bool given = false;
+		AnisotropyType type = AnisotropyType::Prescribed;
 		double amplitude = 1.0;
 		std::string fluxShapeFile;
 		std::string axialShapeFile;
+		/// The closure's two species, by their place in [[source.species]].
+		std::size_t species = 0;
+		std::size_t pinnedSpecies = 0;
+		double fraction = 1.0;
+		std::string pressureFile;
+		std::string bracketFile;
+		std::string parallelPressureFile;
+
+		bool isClosure() const
+		{
+			return given && type == AnisotropyType::Closure;
+		}
 	};
 
 	/**

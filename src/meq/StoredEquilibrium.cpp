@@ -133,6 +133,8 @@ namespace meq
 				? mfem::Ordering::byNODES : mfem::Ordering::byVDIM );
 		fluxField = field( *fluxSpace, column( file, "flux_coefficients" ),
 		                   "flux_coefficients", path );
+		if ( !file.getVar( "field_coefficients" ).isNull() )
+			drawnField = field( *fluxSpace, column( file, "field_coefficients" ), "field_coefficients", path );
 
 		postCollection.reset( mfem::FiniteElementCollection::New(
 			textAttribute( file, "psistar_collection", path ).c_str() ) );

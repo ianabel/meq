@@ -371,7 +371,10 @@ reuses it.
 machine and profile shapes at a peak `n_e` of 2e19, the deuterium's pressures a
 mirrorfp closure's, held. `closure_case.py tables --table <mirrorfp .npz>`
 writes the problem: `pressure.dat`, `μ₀( p_∥ − p_⊥ )` in T², and `bracket.dat`,
-`dp_∥/dΨ` at fixed `( E, μ )` in Pa, with the electrons' and carbon's densities.
+`dp_∥/dΨ` at fixed `( E, μ )` in Pa, with the electrons' and carbon's densities,
+and `parallel.dat`, `p_∥` in Pa, which MEQ's outputs read and neither equation.
+`closure_case.py config` writes `cases/closure/meq.toml`, the problem as MEQ's
+file, from `gf1.py`'s: `meq-run` it from a run directory.
 `closure_case.py solve` writes geq's answer to it and needs no mirrorfp: about
 half a minute for the three grids at once. The temperatures and `ω` are
 `cases/gf1/`'s, the filaments `reference/rotating/`'s.
@@ -379,7 +382,7 @@ half a minute for the three grids at once. The temperatures and `ω` are
 **The bracket has a gauge.** One species' `dp_∥/dψ` at fixed energy moves with a
 flux function added to the potential, and only the sum over species does not.
 geq's is the gauge in which the electrons' potential energy at `z = 0` is
-`m_e ω² R_0²/2`; MEQ is told so by `SpeciesClosure::pinned`.
+`m_e ω² R_0²/2`; MEQ is told so by `PinnedSpecies`, `SpeciesClosure::pinned`.
 
 `RotatingMirrorClosure` reads it, or a whole export named by
 `MEQ_GEQ_CLOSURE_REFERENCE`.

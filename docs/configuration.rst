@@ -1213,13 +1213,16 @@ A band table cannot vanish on the band.
 
 .. _configuration-anisotropy:
 
-``[source.anisotropy]`` — a prescribed pressure anisotropy
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``[source.anisotropy]`` — a pressure anisotropy
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Puts :math:`\Delta = \mu_0 \sum_s (p_{\parallel s} - p_{\perp s})/B^2` in the
 operator, :math:`-\bar\nabla\cdot\bigl((1-\Delta)/R\,\bar\nabla\psi\bigr) = F/R`
-(:ref:`rotation-anisotropy`), as a prescribed, separable function of the
-mirror's labels and the height:
+(:ref:`rotation-anisotropy`). ``Type`` says where :math:`\Delta` comes from:
+``"prescribed"``, a function of the labels and the height, or ``"closure"``, one
+species' pressures from a kinetic code.
+
+**Prescribed**, :math:`\Delta` is separable:
 
 .. math::
 
@@ -1242,7 +1245,7 @@ mirror's labels and the height:
      - Meaning
    * - ``Type``
      - required
-     - ``"prescribed"``, the one type.
+     - ``"prescribed"``; ``"closure"`` is below.
    * - ``Amplitude``
      - ``1``
      - :math:`A`, dimensionless, any finite sign.
@@ -1261,8 +1264,8 @@ mirror's labels and the height:
    * - ``DpParDpsin``, ``FastFraction``
      - ``0``
      - geq's ``dp_par_dpsin`` and ``fast_fraction``: accepted at zero and
-       refused otherwise, since MEQ has no counterpart for a fast species'
-       own source term yet.
+       refused otherwise: a species' own source term beside its
+       :math:`\Delta` is ``Type = "closure"``.
 
 **Each table is zero outside its first and last knot**, as AN-4's closed form
 :math:`\delta_0 (4\Psi(1-\Psi))^3 (1 - (z/z_{\mathrm{cut}})^2)^3` is zero
@@ -1274,15 +1277,78 @@ and :math:`h` before the box's ends, where the run warns otherwise. Relative
 paths are the file's, as every table's; ``[source.anisotropy]`` is part of the
 restart's input fingerprint, the tables by their bytes.
 
-**Every gauge takes it.** Under ``Gauge = "midplane"`` the crossings the
+**A closure** replaces one species' Maxwellian pressures by tables of a
+kinetic code's, in :math:`(\Psi, |z|)`, on a ``Type = "rotating"`` source:
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "closure"
+   Species = "deuterium"              # whose pressures the tables are
+   PinnedSpecies = "electron"         # whose potential energy fixes the gauge
+   Fraction = 1.0                     # of the species' density; default 1
+   PressureFile = "pressure.dat"      # mu0 ( p_par - p_perp ), T^2
+   BracketFile = "bracket.dat"        # dp_par/dPsi at fixed ( E, mu ), Pa
+   ParallelPressureFile = "parallel.dat"   # p_par, Pa; for the outputs alone
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 14 62
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``Species``
+     - required
+     - The ``Name`` of the ``[[source.species]]`` the tables describe. Its
+       density stays the Boltzmann one, in the quasineutrality and in the
+       rotation's drive.
+   * - ``PinnedSpecies``
+     - required
+     - The ``Name`` of the species whose potential energy at :math:`z = 0` is
+       the centrifugal one alone. One species' bracket moves with a flux
+       function added to the potential, though the sum over species does not, so
+       the table has to say which gauge it was made in.
+   * - ``Fraction``
+     - ``1``
+     - The share of the species the tables stand for, in :math:`[0, 1]`; the
+       rest keeps its Maxwellian. Both pressures and the bracket are multiplied
+       by it.
+   * - ``PressureFile``
+     - required
+     - :math:`\mu_0(p_\parallel - p_\perp)`, in :math:`\mathrm{T}^2`.
+       :math:`\Delta` is this over :math:`B^2` at the solve's own :math:`B`.
+   * - ``BracketFile``
+     - required
+     - :math:`\partial p_\parallel/\partial\Psi` at fixed energy and magnetic
+       moment, in Pa for a unit of :math:`\Psi`, which is one at the inner
+       label: its sign is the opposite of a derivative in :math:`\psi_N`.
+   * - ``ParallelPressureFile``
+     - none
+     - :math:`p_\parallel`, in Pa. Neither equation has it; with it the ``.nc``
+       carries the pressures and the mirror mode's margin
+       (:ref:`output-anisotropy`).
+
+Each table's file is numbers separated by white space, ``#`` starting a comment
+line: the two counts, the :math:`\Psi` knots, the :math:`|z|` knots, and the values
+with :math:`|z|` fastest. The knots span :math:`\Psi \in [0, 1]` and start at
+:math:`z = 0`, and end inside the box; beyond the last height a table is zero.
+
+**The mesh needs faces on** :math:`z = 0`. A table in :math:`|z|` has a corner
+there, and an element across it loses the order. ``[mesh.generate]`` must say
+``Symmetric = true``; on a mesh made elsewhere the run counts the elements that
+lie across and warns.
+
+**Every gauge takes an anisotropy.** Under ``Gauge = "midplane"`` the crossings the
 gauge reads off the solved flux divide :math:`1 - \Delta` out of :math:`q`
 along :math:`z = 0`, and the Newton carries that division's derivatives in
 :math:`\psi` and both labels exactly, so the solve stays quadratic.
 
-**What it writes.** The ``.nc`` carries ``delta`` on the grid and the
-attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
-:math:`1 - \Delta` out of the solved flux, which under the anisotropy is
-:math:`q = (1-\Delta)/R\,\bar\nabla\psi` — what ``_grad_psi.gf`` holds.
+**What it writes.** Every :math:`B` MEQ writes — the ``.nc``'s, the ParaView
+file's, the field lines' — has :math:`1 - \Delta` divided out of the solved flux,
+which under the anisotropy is :math:`q = (1-\Delta)/R\,\bar\nabla\psi`, what
+``_grad_psi.gf`` holds. :ref:`output-anisotropy` lists what the ``.nc`` carries
+besides.
 
 **Refused**, each naming its key:
 
@@ -1294,9 +1360,9 @@ attribute ``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` divide
   :math:`F/R`, which under :math:`\Delta` is not the toroidal current;
 * under ``--device``, ``cpu`` included: no anisotropy has a device route;
 * ``[adaptivity] Enabled``: the estimator is the isotropic operator's;
-* ``[output] VTK`` and ``--vtk``, whose ``B`` is :math:`q` relabelled, and
-  ``[output] FluxSurfaces``, which reads :math:`q` as the poloidal field;
-  ``meq-convert`` makes no VTK of an anisotropic run's ``.nc``.
+* a closure on ``Type = "mhd"``, whose source has no species, and beside
+  ``[source.extension]``; in a session, a closure with a stated content, whose
+  integrals are the Maxwellians'.
 
 The solve itself refuses :math:`1 - \Delta \le 0` on its answer (the firehose
 limit), and a :math:`\Delta` that does not vanish on :math:`\Gamma_h`.

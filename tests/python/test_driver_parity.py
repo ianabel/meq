@@ -287,44 +287,26 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     assert abs(integrated - R0) < 0.02 * abs(peak) * (R0 - 0.1)
 
 
-def test_an_anisotropic_run_refuses_what_reads_q_as_b():
+def test_an_anisotropic_run_refuses_a_device_and_draws_its_field():
     """Beside [source.anisotropy], meq refuses --device (no anisotropy has a
-    device route) and --vtk (its B is q relabelled), each at configuration
-    with exit 1; and meq-convert makes no VTK of the run's .nc, refusing
-    --vtk by exit 1 and writing the GLVis files alone by default."""
+    device route), at configuration with exit 1; and --vtk draws B with the
+    anisotropy divided out, meq-convert the same file byte for byte."""
     where = fresh("anisotropic-reads-q")
     toml = anisotropic_mirror(where)
     assert run_binary(toml, where, wrapper=True) == 0
-    for extra, phrase in ((["--device", "cpu"], "is not solved under --device"),
-                          (["--vtk"], "--vtk draws B")):
-        done = subprocess.run([DRIVER, str(toml), "--mesh-ready"] + extra, cwd=where,
-                              capture_output=True, text=True)
-        assert done.returncode == 1, done.stdout + done.stderr
-        assert "[source.anisotropy]" in done.stderr and phrase in done.stderr, done.stderr
-    convert = str(pathlib.Path(DRIVER).parent / "meq-convert")
-    done = subprocess.run([convert, "--vtk", "mirror-rotating.nc"], cwd=where, capture_output=True,
-                          text=True)
+    done = subprocess.run([DRIVER, str(toml), "--mesh-ready", "--device", "cpu"], cwd=where,
+                          capture_output=True, text=True)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "anisotropic" in done.stderr
-    done = subprocess.run([convert, "mirror-rotating.nc"], cwd=where, capture_output=True, text=True)
+    assert "[source.anisotropy]" in done.stderr and "is not solved under --device" in done.stderr, done.stderr
+    done = subprocess.run([DRIVER, str(toml), "--mesh-ready", "--vtk"], cwd=where,
+                          capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert (where / "mirror-rotating_grad_psi.gf").exists()
-    assert not (where / "mirror-rotating").exists(), "meq-convert drew an anisotropic run's VTK"
-
-
-@pytest.mark.parametrize("key", ["DpParDpsin", "FastFraction"])
-def test_a_fast_species_meq_cannot_pose_is_refused(key, capfd):
-    """geq's dp_par_dpsin and fast_fraction, under their MEQ names: zero is
-    the prescribed Delta alone, and anything else is refused by name, by meq
-    and the module alike (the module's reason on stderr, as meq's)."""
-    where = fresh(f"anisotropic-refused/{key}")
-    toml = anisotropic_mirror(where, **{key: 0.25})
-    assert run_binary(toml, where) == 1
-    assert f"source.anisotropy.{key}" in (where / "report.txt").read_text()
-    capfd.readouterr()
-    with pytest.raises(meq.ConfigError):
-        meq.Equilibrium.from_dict(tomllib.loads(toml.read_text()), base_dir=str(where))
-    assert f"source.anisotropy.{key}" in capfd.readouterr().err
+    convert = str(pathlib.Path(DRIVER).parent / "meq-convert")
+    done = subprocess.run([convert, "--vtk", "--output", "again", "mirror-rotating.nc"], cwd=where,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    piece = pathlib.Path("Cycle000000") / "proc000000.vtu"
+    assert (where / "again" / piece).read_bytes() == (where / "mirror-rotating" / piece).read_bytes()
 
 
 def mapped(word):

@@ -268,12 +268,11 @@ Variables: the grid coordinates; ``psi`` (which is :math:`\psi^\star` — see
 byte mask ``extrapolated``; ``node_material``, what each node is made of (see
 :ref:`output-node-material`); and the boundary curve as a pair of coordinate
 arrays. A rotating run additionally carries a density for each species
-and the electrostatic potential. A run with ``[source.anisotropy]`` carries
-``delta``, :math:`\Delta` at each node, and the attribute
-``anisotropy = "prescribed"``, and its ``B_R`` and ``B_Z`` have
+and the electrostatic potential. Under an anisotropy ``B_R`` and ``B_Z`` have
 :math:`1 - \Delta` divided out of the solved flux
-(:ref:`rotation-anisotropy`); so has a held plasma's, whose further variables
-are below (:ref:`output-held`). Nodes outside the plasma are ``NaN`` *and*
+(:ref:`rotation-anisotropy`), and there are further variables:
+:ref:`output-anisotropy` for ``[source.anisotropy]``, :ref:`output-held` for a
+plasma given whole. Nodes outside the plasma are ``NaN`` *and*
 carry ``inside = 0``, so a reader that checks either one is safe.
 
 The global attributes carry the run's provenance — the configuration file name,
@@ -423,6 +422,45 @@ columns are left out.
 **The two-dimensional variables are indexed** ``(Z, R)``, **with** ``R``
 **varying fastest.** That is C row-major order, and it is the layout a transport
 code coupling to MEQ along :math:`(t, x)` already expects.
+
+.. _output-anisotropy:
+
+What an anisotropy adds
+~~~~~~~~~~~~~~~~~~~~~~~
+
+A run with ``[source.anisotropy]`` (:ref:`configuration-anisotropy`) carries, on
+the grid and in the attributes:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Name
+     - What it is
+   * - ``anisotropy``
+     - ``"prescribed"`` or ``"closure"``; a closure's ``anisotropy_species``,
+       ``anisotropy_pinned_species`` and ``anisotropy_fraction`` beside it.
+   * - ``delta``
+     - :math:`\Delta = \mu_0(p_\parallel - p_\perp)/B^2`, whose firehose limit
+       is one.
+   * - ``least_firehose_margin``
+     - the least of :math:`1 - \Delta` over the grid's plasma, with
+       ``_psi_N`` and ``_z`` for where. The solve refuses an answer at zero.
+   * - ``p_par``, ``p_perp``
+     - all the species' pressures, Pa. A closure's, given its
+       ``ParallelPressureFile``.
+   * - ``mirror_margin``, ``least_mirror_margin``
+     - with the pressures:
+       :math:`1 + \beta_\perp(1 - p_\perp/p_\parallel)`,
+       :math:`\beta_\perp = 2\mu_0 p_\perp/B^2`, a bi-Maxwellian's margin from the
+       mirror mode. **Nothing refuses a negative one**: the equilibrium exists
+       and is mirror-unstable, and the run prints it.
+   * - ``field_coefficients``
+     - :math:`B` at the solved flux's own nodes, what ``meq-convert`` draws; less
+       the conductors' field where they are out of the mesh.
+
+geq's ``anisotropy_stability`` gives the same two margins as :math:`-2(1 - \Delta)`
+and minus ``mirror_margin``.
 
 .. _output-held:
 
@@ -1090,7 +1128,9 @@ line and written as a Chebyshev series along it, truncated where its
 coefficients meet the field's noise: one degree for all the lines, chosen from
 their coefficients together and frozen for a session with the band's counts.
 Every :math:`B` below, the throats' and the midplane's included, is that
-series'. What the series leaves out is ``field_fit_residual``. A line that still has a second well,
+series'. Under a closure's tables, which have a corner at :math:`z = 0`,
+:math:`B` has one too, and is a series on each half of the line, the two meeting
+at the midplane. What the series leaves out is ``field_fit_residual``. A line that still has a second well,
 or a second maximum of :math:`R`, is written, sets bit 4 of ``status``, and the
 run warns of it.
 

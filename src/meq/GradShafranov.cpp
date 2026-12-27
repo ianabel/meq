@@ -7420,15 +7420,26 @@ namespace
 			probeCutRule( *potentialFes, cutPlasmaEdgeChoice, sourceQuadratureExtra );
 	}
 
-	double GradShafranovSolver::anisotropyDelta( double radius, double z, double psi ) const
+	AnisotropyPoint GradShafranovSolver::anisotropyPoint( double radius, double z, double psi, bool slopes ) const
 	{
+		AnisotropyPoint out;
 		if ( anisotropyValue == nullptr )
-			return 0.0;
-		if ( fieldAnisotropyValue != nullptr )
-			throw std::logic_error( "meq::GradShafranovSolver::anisotropyDelta: a Delta that reads B "
-			                        "(meq::FieldAnisotropy) is formed from the flux by meq::fieldDelta(), "
-			                        "not at a point" );
-		return anisotropyAt( radius, z, psi, nullptr );
+			return out;
+		out.readsField = fieldAnisotropyValue != nullptr;
+		if ( !slopes )
+		{
+			out.value = anisotropyAt( radius, z, psi, nullptr );
+			return out;
+		}
+		out.value = anisotropyAt( radius, z, psi, &out.byPsi );
+		double argument = psi;
+		if ( anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux )
+			argument = ( psi - normalisedSource->boundaryNormalisation() )
+			           /( normalisedSource->normalisation() - normalisedSource->boundaryNormalisation() );
+		AnisotropySlopes const place = anisotropyValue->positionSlopes( radius, z, argument );
+		out.byRadius = place.byRadius;
+		out.byZ = place.byZ;
+		return out;
 	}
 
 	double GradShafranovSolver::anisotropyAt( double radius, double z, double psi,
@@ -11793,12 +11804,12 @@ namespace
 					gZZ += ( pZ - mZ )/( 2.0*step );
 				}
 				++result.points;
-				// Under a prescribed Delta, how far the point is from where q is
-				// B; the angle below is B's whatever Delta is, 1 - Delta > 0
-				// being a scalar.
-				if ( anisotropyValue != nullptr && fieldAnisotropyValue == nullptr )
-					result.largestAnisotropy = std::max( result.largestAnisotropy,
-						std::abs( anisotropyAt( radius, point( 1 ), psi, nullptr ) ) );
+				// Under an anisotropy, how far the point is from where q is B;
+				// the angle below is B's whatever Delta is, 1 - Delta > 0 being
+				// a scalar.
+				if ( anisotropyValue != nullptr )
+					result.largestAnisotropy = std::max( result.largestAnisotropy, std::abs( anisotropyAtFlux(
+						anisotropyPoint( radius, point( 1 ), psi ), std::hypot( qR, qZ ) ) ) );
 				double const field = std::hypot( qR, qZ );
 				// B = ( -q_z, q_R ), and its angle with the face's normal.
 				double const along = std::abs( -qZ*normal( 0 ) + qR*normal( 1 ) )

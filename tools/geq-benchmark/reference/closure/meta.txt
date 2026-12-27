@@ -9,5 +9,7 @@ species deuterium
 held_on 257
 largest_pressure 2.089387e-01
 largest_bracket 3.034723e+05
+largest_parallel 7.090390e+04
 table_error_pressure 1.328e-04
 table_error_bracket 1.328e-03
+table_error_parallel 2.780e-05

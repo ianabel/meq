@@ -98,9 +98,9 @@ default; what is left of it is GF1's untapered race against geq. The diverted
 machine waits on CE-5, the driver with no sweeps, whose cold start needs a
 branch control the user has not chosen.
 
-**Second: anisotropic pressure** — item 13, `ANISOTROPY-PLAN.md`. AN-6c, the
-race posed on GF1's working point, is under way; §13 has the order inside the
-item.
+**Second: anisotropic pressure** — item 13, `ANISOTROPY-PLAN.md`. The
+closure solves from a file and agrees with geq; the race, AN-6g, is next, and
+§13 has the order inside the item.
 
 **Third: MEQ from Python** — item 14, `PYTHON-PLAN.md`. PY-6's one process
 is met and its outer loop runs from MaNTA's side; §14 has what is left.
@@ -427,10 +427,10 @@ stand-in for GFFP (→ **[M-799](MEASUREMENTS.md#m-799)**), and waits for GFFP's
    at second order. At `n_e = 1e20` the whole closure is past the mirror limit,
    so the race is posed at 0.2e20 on mirrorfp's table for that point,
    `tools/geq-benchmark/reference/closure/`.
-2. **AN-6e is done** (→ **[M-801](MEASUREMENTS.md#m-801)**): MEQ solves the
-   closure and agrees with geq to geq's own resolution. **AN-6f and AN-6g** are
-   next: the driver's keys for its two tables and the `.nc`'s `p_∥`, `p_⊥`, `Δ` and
-   stability margins, and the race.
+2. **AN-6e and AN-6f are done** (→ **[M-801](MEASUREMENTS.md#m-801)**,
+   **[M-803](MEASUREMENTS.md#m-803)**): MEQ solves the closure, agrees with geq to
+   geq's own resolution, and does so from a file. **AN-6g**, the race, is next,
+   on an idle machine.
 3. **AN-6h**: mirrorfp's distribution itself through AN-7's mode, which needs
    nothing of GFFP.
 

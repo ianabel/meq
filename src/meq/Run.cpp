@@ -296,6 +296,40 @@ namespace
 		return out.str();
 	}
 
+	/// The least of a margin over a grid, and where.
+	struct LeastMargin
+	{
+		double least = std::numeric_limits<double>::infinity();
+		double psiN = 0.0;
+		double z = 0.0;
+
+		void take( double value, double label, double height )
+		{
+			if ( value < least )
+				*this = LeastMargin{ value, label, height };
+		}
+		bool found() const { return std::isfinite( least ); }
+	};
+
+	/// [source.anisotropy]'s two, under the names a held plasma's have.
+	struct Margins
+	{
+		LeastMargin firehose, mirror;
+
+		template <typename Writer>
+		void write( Writer &writer ) const
+		{
+			for ( auto const &[ name, margin ] : { std::pair<std::string, LeastMargin>{ "least_firehose_margin", firehose },
+			                                       { "least_mirror_margin", mirror } } )
+				if ( margin.found() )
+				{
+					writer.attribute( name, margin.least );
+					writer.attribute( name + "_psi_N", margin.psiN );
+					writer.attribute( name + "_z", margin.z );
+				}
+		}
+	};
+
 	double targetSign( meq::Profile const &target )
 	{
 		int const intervals = 64;
@@ -1761,6 +1795,8 @@ struct meq::Run::Impl
 	int sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction const &field,
 	                  std::vector<double> &psi, std::vector<double> &bR,
 	                  std::vector<double> &bZ );
+	/// @a field, q relabelled, made B under [source.anisotropy] at its nodes.
+	void divideAnisotropyOut( mfem::GridFunction &field ) const;
 	/// writeRestart()'s stem while it writes, and empty otherwise.
 	std::string restartStem;
 	/// inputFingerprint() of this run's inputs, set by prepare() and by every
@@ -1842,7 +1878,9 @@ struct meq::Run::Impl
 		return normalised && ( normalised->plasmaSupportLower() < 0.0 || normalised->plasmaSupportUpper() > 1.0 );
 	}
 	/// `[source.anisotropy]`'s Delta, or null; every solver borrows it.
-	std::unique_ptr<meq::SeparableAnisotropy const> anisotropy;
+	std::unique_ptr<meq::Anisotropy const> anisotropy;
+	/// A closure's p_par, Pa, where the file gives it: the outputs' alone.
+	std::shared_ptr<meq::ClosureTable const> closureParallel;
 	std::shared_ptr<meq::Source const> plasmaSource;
 	std::shared_ptr<meq::CoilSet> coils;
 	std::vector<meq::FreeCircuit> freeCircuits;
@@ -4088,6 +4126,9 @@ void meq::Run::Impl::buildSources()
 		contentSystem.reset();
 		if ( !contentsInForce.empty() )
 		{
+			if ( config->getSource().anisotropy.isClosure() )
+				throw std::invalid_argument( "a content-driven session's source is every species' Maxwellian, and "
+				                             "[source.anisotropy] Type = \"closure\" is one's that is not" );
 			auto const rotating = std::dynamic_pointer_cast<meq::NormalisedRotatingSource>( plasma );
 			if ( !rotating || rotating->unnormalised().gauge() != meq::RotatingSource::Gauge::Midplane )
 				throw std::invalid_argument( "a content-driven session needs a rotating source in the midplane "
@@ -5004,17 +5045,6 @@ int meq::Run::Impl::configure()
 				"     device. Run it on the host, or remove the key.\n" );
 			return ConfigurationError;
 		}
-		// --vtk on the command line, which [output] VTK's refusal cannot see.
-		if ( wantVtk && config->getSource().anisotropy.given )
-		{
-			std::fprintf( stderr,
-				"MEQ: --vtk draws B as a relabelling of the solved flux q, and\n"
-				"     under [source.anisotropy] q is ( 1 - Delta )/R grad psi;\n"
-				"     not built beside an anisotropy. The .nc's B divides\n"
-				"     1 - Delta out.\n" );
-			return ConfigurationError;
-		}
-
 		// A tau THAT FOLLOWS THE REACTION is state dependent, which puts the
 		// face constraint on MFEM's live non-linear slot. Its residual and
 		// gradient take upstream's device seam where the device integrand
@@ -5187,6 +5217,22 @@ int meq::Run::Impl::configure()
 		 * fitted to the field are checked on the answer, where the report
 		 * reads the largest |Delta| on them.
 		 */
+		if ( config->getSource().anisotropy.isClosure() && !anisotropy )
+		{
+			// Its bracket is the source's (meq::makeNormalisedSource()).
+			meq::SourceConfig const &posed = config->getSource();
+			meq::AnisotropyConfig const &closure = posed.anisotropy;
+			std::shared_ptr<meq::ClosureTable const> const pressure
+				= meq::loadClosureTable( posed, closure.pressureFile, "PressureFile", argument );
+			anisotropy = std::make_unique<meq::TabulatedFieldAnisotropy const>( pressure, closure.fraction );
+			if ( !closure.parallelPressureFile.empty() )
+				closureParallel = meq::loadClosureTable( posed, closure.parallelPressureFile, "ParallelPressureFile", argument );
+			std::vector<meq::SpeciesParameters> const &named = posed.getRotating().species;
+			std::printf( "MEQ: [source.anisotropy] a closure for %g of the %s, on abs( z ) up to %g: Delta reads the "
+			             "solve's B, the bracket in the gauge that pins the %s\n", closure.fraction,
+			             named[ closure.species ].name.c_str(), pressure->axialEdge(),
+			             named[ closure.pinnedSpecies ].name.c_str() );
+		}
 		if ( config->getSource().anisotropy.given && !anisotropy )
 		{
 			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
@@ -5213,12 +5259,13 @@ int meq::Run::Impl::configure()
 					+ ", and the box ends at |z| = AxialEdge = " + std::to_string( edge ) + ": Delta is "
 					"mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma. Tabulate h( z ) "
 					"inside the box; it is zero outside its first and last knot" );
-			anisotropy = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
+			auto prescribed = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
 				std::move( flux ), std::move( axial ) );
 			std::printf( "MEQ: [source.anisotropy] Delta( Psi, z ) = %.6g f( Psi ) h( z ), f on Psi in "
 			             "( %g, %g ) and h on z in ( %g, %g ), zero outside\n", posed.amplitude,
-			             anisotropy->psiSupport().first, anisotropy->psiSupport().second,
-			             anisotropy->zSupport().first, anisotropy->zSupport().second );
+			             prescribed->psiSupport().first, prescribed->psiSupport().second,
+			             prescribed->zSupport().first, prescribed->zSupport().second );
+			anisotropy = std::move( prescribed );
 		}
 
 		buildSources();
@@ -6050,6 +6097,33 @@ int meq::Run::Impl::setUp()
 
 		if ( !curved )
 			solveMesh = &background;
+
+		// A closure's tables have a corner at z = 0, and a mesh made elsewhere
+		// need not have faces there: [mesh.generate]'s is checked as the file is
+		// read.
+		if ( config->getSource().anisotropy.isClosure() )
+		{
+			int straddling = 0;
+			for ( int e = 0; e < solveMesh->GetNE(); ++e )
+			{
+				mfem::Array<int> vertices;
+				solveMesh->GetElementVertices( e, vertices );
+				double low = std::numeric_limits<double>::infinity(), high = -low, inner = low;
+				for ( int v : vertices )
+				{
+					double const *const at = solveMesh->GetVertex( v );
+					inner = std::min( inner, static_cast<double>( at[ 0 ] ) );
+					low = std::min( low, static_cast<double>( at[ 1 ] ) );
+					high = std::max( high, static_cast<double>( at[ 1 ] ) );
+				}
+				double const small = 1.0e-9*( high - low );
+				straddling += low < -small && high > small && inner < config->getBoundary().limiter.radius ? 1 : 0;
+			}
+			if ( straddling > 0 )
+				std::printf( "MEQ: warning: %d elements inside the outer label's radius lie across z = 0, where\n"
+				             "     [source.anisotropy]'s closure has a corner: the order is lost there. Give a mesh\n"
+				             "     with faces on z = 0, as [mesh.generate] Symmetric = true makes.\n", straddling );
+		}
 
 		// The guess objects are built once. The RAMP is a coefficient and so is
 		// valid on every mesh; the GRID FUNCTION is not, and is applied on the
@@ -10581,7 +10655,10 @@ int meq::Run::Impl::solve()
 					}
 					// The ratio reads B as |q| and the isotropic operator's
 					// current: true where Delta vanishes. The angle holds.
-					if ( throat.largestAnisotropy > 0.0 )
+					if ( throat.largestAnisotropy > 0.0 && config->getSource().anisotropy.isClosure() )
+						std::printf( "     the closure's abs( Delta ) on the box's ends is up to %.3e, by which abs( q ), the "
+						             "throat's B, is not the field\n", throat.largestAnisotropy );
+					else if ( throat.largestAnisotropy > 0.0 )
 					{
 						std::fflush( stdout );
 						std::fprintf( stderr,
@@ -10961,7 +11038,7 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 	 * AN-6f). q is ( 1 - Delta )/R grad psi there, and beside the split the
 	 * remainder's q_p and the conductors' exact q_c sum to the total's, so
 	 * what is sampled above is ( 1 - Delta ) B, Delta read at the node's own
-	 * total psi. Nothing changes where Delta is zero, which is everywhere
+	 * total psi, and at the B that gives where it reads one. Nothing changes where Delta is zero, which is everywhere
 	 * outside the plasma.
 	 */
 	if ( solver->anisotropy() != nullptr )
@@ -10974,8 +11051,9 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 					static_cast<std::size_t>( j )
 					*static_cast<std::size_t>( sampler.nodesR() )
 					+ static_cast<std::size_t>( i );
-				double const delta = solver->anisotropyDelta( sampler.nodeR( i, j ),
-				                                              sampler.nodeZ( i, j ), psi[ node ] );
+				double const delta = meq::anisotropyAtFlux(
+					solver->anisotropyPoint( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ] ),
+					std::hypot( bR[ node ], bZ[ node ] ) );
 				bR[ node ] /= 1.0 - delta;
 				bZ[ node ] /= 1.0 - delta;
 			}
@@ -10993,6 +11071,56 @@ int meq::Run::Impl::sampleAnswer( meq::GridSampler &sampler, mfem::GridFunction 
 			bZ[ node ] *= weight;
 		} );
 	return extended;
+}
+
+/*
+ * UNDER [source.anisotropy], B AT q's NODES. @a field comes in as q relabelled,
+ * the remainder's beside a split, and leaves as the field less the conductors':
+ * the total q over 1 - Delta, relabelled, less psi_c's. Delta is read at the
+ * node's total psi, off psi*. Unchanged to the bit where Delta is zero.
+ */
+void meq::Run::Impl::divideAnisotropyOut( mfem::GridFunction &field ) const
+{
+	if ( solver->anisotropy() == nullptr )
+		return;
+	mfem::FiniteElementSpace const &space = *field.FESpace();
+	mfem::GridFunction const &potential = solver->postProcessedPotential();
+	potential.HostRead();
+	double *const values = field.HostReadWrite();
+	forEachIndex( static_cast<std::size_t>( space.GetNE() ), [ & ]( std::size_t element )
+	{
+		int const e = static_cast<int>( element );
+		thread_local mfem::IsoparametricTransformation map;
+		thread_local mfem::Array<int> dofs, potentialDofs;
+		thread_local mfem::Vector shape, local, point;
+		space.GetMesh()->GetElementTransformation( e, &map );
+		space.GetElementDofs( e, dofs );
+		potential.FESpace()->GetElementDofs( e, potentialDofs );
+		potential.GetSubVector( potentialDofs, local );
+		mfem::FiniteElement const &richer = *potential.FESpace()->GetFE( e );
+		shape.SetSize( richer.GetDof() );
+		mfem::IntegrationRule const &nodes = space.GetFE( e )->GetNodes();
+		for ( int i = 0; i < nodes.GetNPoints(); ++i )
+		{
+			map.SetIntPoint( &nodes.IntPoint( i ) );
+			map.Transform( nodes.IntPoint( i ), point );
+			richer.CalcShape( nodes.IntPoint( i ), shape );
+			double psi = shape*local, conductorR = 0.0, conductorZ = 0.0;
+			if ( conductorField )
+			{
+				psi += conductorField->psi( point( 0 ), point( 1 ) );
+				conductorField->poloidalField( point( 0 ), point( 1 ), conductorR, conductorZ );
+			}
+			double &r = values[ space.DofToVDof( dofs[ i ], 0 ) ];
+			double &z = values[ space.DofToVDof( dofs[ i ], 1 ) ];
+			double const delta = meq::anisotropyAtFlux( solver->anisotropyPoint( point( 0 ), point( 1 ), psi ),
+			                                            std::hypot( r + conductorR, z + conductorZ ) );
+			double const share = delta/( 1.0 - delta );
+			double const moreR = share*( r + conductorR ), moreZ = share*( z + conductorZ );
+			r += moreR;
+			z += moreZ;
+		}
+	} );
 }
 
 /*
@@ -11341,6 +11469,9 @@ meq::InverseBandFamilyTangent const &meq::Run::mirrorFamilyTangent()
 	if ( impl->heldInForce )
 		throw std::runtime_error( "meq::Run::mirrorFamilyTangent(): this state is a held plasma's (SessionInput::held), "
 		                          "whose lines have no tangent yet (ANISOTROPY-PLAN.md AN-7)" );
+	if ( impl->solver->anisotropy() != nullptr )
+		throw std::runtime_error( "meq::Run::mirrorFamilyTangent(): this run's operator carries [source.anisotropy]'s "
+		                          "1 - Delta, and its lines have no tangent" );
 	Impl &m = *impl;
 	meq::MirrorGeometry const family = m.bandMirror();
 	if ( m.familyTangent && m.familyTangentBand == m.solvedBand )
@@ -12256,9 +12387,6 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
                                                        meq::BandWarmStartOptions &rays, double psiInner,
                                                        double psiBoundary, meq::BandFlux flux )
 {
-	if ( solver->anisotropy() != nullptr )
-		throw std::runtime_error( "meq::Run: an anisotropic run's operator carries ( 1 - Delta ), which the "
-		                          "band's inverse equation does not yet" );
 	if ( !normalised )
 		throw std::runtime_error( "meq::Run: the band needs the normalised source the solve used" );
 	if ( !( alpha >= 0.0 && alpha < 0.5 ) )
@@ -12286,6 +12414,28 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 				values.sourceByRadius[ m ] = at.sourceByRadius;
 				values.sourceByZ[ m ] = at.sourceByZ;
 				values.sourceByField[ m ] = at.sourceByField;
+			} );
+		};
+	else if ( solver->anisotropy() != nullptr )
+		// [source.anisotropy]'s 1 - Delta at the map's own B, beside the
+		// source's F, which reads none.
+		problem.law = [ source, solving = solver.get() ]( std::vector<double> const &psi, std::vector<double> const &,
+		                                                  std::vector<double> const &radius, std::vector<double> const &z,
+		                                                  std::vector<double> const &field, meq::BandLawValues &values )
+		{
+			values.resize( psi.size() );
+			forEachIndex( psi.size(), [ & ]( std::size_t m )
+			{
+				meq::AnisotropyAtField const at = meq::anisotropyAtField(
+					solving->anisotropyPoint( radius[ m ], z[ m ], psi[ m ], true ), field[ m ] );
+				values.tension[ m ] = 1.0 - at.delta;
+				values.tensionByRadius[ m ] = -at.byRadius;
+				values.tensionByZ[ m ] = -at.byZ;
+				values.tensionByField[ m ] = -at.byField;
+				values.source[ m ] = source->scaledFInsidePlasma( radius[ m ], z[ m ], psi[ m ] );
+				source->scaledFInsidePlasmaSlopes( radius[ m ], z[ m ], psi[ m ], values.sourceByRadius[ m ],
+				                                   values.sourceByZ[ m ] );
+				values.sourceByField[ m ] = 0.0;
 			} );
 		};
 	else
@@ -13073,17 +13223,33 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 		self->sampleFieldHessian( radius, z, *poloidal, true, out );
 	};
 	meq::PressureSource const *const held = heldSource();
-	if ( held == nullptr )
+	if ( held == nullptr && solver->anisotropy() == nullptr )
 		return options;
 	/*
-	 * UNDER A HELD PLASMA q~ IS ( 1 - Delta ) B: B is the field its pressure
-	 * gives | q~ | at the point's own psi~, along q~, and its gradient that
-	 * map's (PressureSource::fieldOf()). The second derivatives are a
-	 * tangent's, which a held plasma has none of.
+	 * UNDER AN ANISOTROPY q~ IS ( 1 - Delta ) B: B is the field that gives
+	 * | q~ | at the point's own psi~, along q~, and its gradient that map's
+	 * (PressureSource::fieldOf() for a held plasma, meq::fieldAlong() for
+	 * [source.anisotropy]). The second derivatives are a tangent's, which
+	 * neither has.
 	 */
+	auto const fieldOf = [ held, solving = solver.get() ]( double r, double zz, double psi, double psiR, double psiZ,
+	                                                       meq::PoloidalVector const &flux )
+	{
+		if ( held != nullptr )
+			return held->fieldOf( r, zz, psi, psiR, psiZ, flux );
+		meq::FieldAtFlux const at = meq::fieldAtFlux( solving->anisotropyPoint( r, zz, psi, true ),
+		                                              std::hypot( flux.r, flux.z ) );
+		if ( !at.found )
+			throw std::runtime_error( "meq::Run: no B gives | q | = " + std::to_string( std::hypot( flux.r, flux.z ) )
+			                          + " T at ( " + std::to_string( r ) + ", " + std::to_string( zz )
+			                          + " ) under [source.anisotropy]" );
+		return meq::fieldAlong( at, flux, psiR, psiZ );
+	};
 	options.hessian = nullptr;
+	// A closure's tables are in | z |, with a corner at z = 0 that B takes up.
+	options.midplaneCorner = config->getSource().anisotropy.isClosure();
 	auto const potential = std::make_shared<meq::BandFlux const>( bandFlux() );
-	options.field = [ held, potential, flux = options.field ]( std::vector<double> const &radius, std::vector<double> const &z,
+	options.field = [ fieldOf, potential, flux = options.field ]( std::vector<double> const &radius, std::vector<double> const &z,
 	                                                           std::vector<double> &bR, std::vector<double> &bZ )
 	{
 		flux( radius, z, bR, bZ );
@@ -13091,12 +13257,12 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 		( *potential )( radius, z, psi, psiR, psiZ );
 		forEachIndex( psi.size(), [ & ]( std::size_t m )
 		{
-			meq::PoloidalVector const b = held->fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ], { bR[ m ], bZ[ m ] } );
+			meq::PoloidalVector const b = fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ], { bR[ m ], bZ[ m ] } );
 			bR[ m ] = b.r;
 			bZ[ m ] = b.z;
 		} );
 	};
-	options.gradient = [ self, poloidal, held, potential, gradient = options.gradient ](
+	options.gradient = [ self, poloidal, fieldOf, potential, gradient = options.gradient ](
 		std::vector<double> const &radius, std::vector<double> const &z, std::vector<double> &bRR, std::vector<double> &bRZ,
 		std::vector<double> &bZR, std::vector<double> &bZZ )
 	{
@@ -13106,7 +13272,7 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 		( *potential )( radius, z, psi, psiR, psiZ );
 		forEachIndex( psi.size(), [ & ]( std::size_t m )
 		{
-			meq::PoloidalVector const b = held->fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ],
+			meq::PoloidalVector const b = fieldOf( radius[ m ], z[ m ], psi[ m ], psiR[ m ], psiZ[ m ],
 			                                             { qR[ m ], qZ[ m ], bRR[ m ], bRZ[ m ], bZR[ m ], bZZ[ m ] } );
 			bRR[ m ] = b.rByR;
 			bRZ[ m ] = b.rByZ;
@@ -13254,7 +13420,12 @@ meq::MirrorGeometry meq::Run::Impl::extractedMirror()
 	meq::OutputConfig const &output = config->getOutput();
 	meq::SourceConfig const &source = config->getSource();
 	ensurePostProcessed();
-	meq::ContourTracer tracer( *solver );
+	// A line is a contour of psi~, along which q is only the direction: under an
+	// anisotropy q is ( 1 - Delta ) grad psi/R, the same direction. The tracer
+	// built on the solver refuses one, its averages reading |q| as B; the lines'
+	// B is samplesAt()'s, the anisotropy divided out.
+	meq::ContourTracer tracer( solver->continuousPotential(), solver->continuousFlux() );
+	tracer.setConductorField( solver->conductorField() );
 	tracer.setTolerance( config->getAccuracy().tracer() );
 	if ( gammaHMarker && path )
 		tracer.setBandExtension( meq::BandExtension::TransferLift, *gammaHMarker, path.get() );
@@ -13646,6 +13817,8 @@ int meq::Run::Impl::write()
 		// rather than one order down. See Field.hpp.
 		mfem::GridFunction field( solver->flux().FESpace() );
 		meq::poloidalField( solver->flux(), field );
+		// The .nc's grid samples q relabelled and divides at its own nodes;
+		// under [source.anisotropy] what is drawn is B, put in place after it.
 
 		// The grid is [output] GridNR x GridNZ, NOT the mesh's NR/NZ -- those are
 		// pre-refinement cell counts of the SOLVE and have nothing to do with
@@ -13702,6 +13875,7 @@ int meq::Run::Impl::write()
 		std::vector<double> psi, bR, bZ;
 		double const outside = std::numeric_limits<double>::quiet_NaN();
 		int const extended = sampleAnswer( sampler, field, psi, bR, bZ );
+		divideAnisotropyOut( field );
 		// `delta`, under [source.anisotropy]: Delta at each node, at its
 		// total psi, as sampleAnswer() divided it out of B. NaN outside.
 		std::vector<double> deltaGrid;
@@ -13717,8 +13891,9 @@ int meq::Run::Impl::write()
 						static_cast<std::size_t>( j )
 						*static_cast<std::size_t>( sampler.nodesR() )
 						+ static_cast<std::size_t>( i );
-					deltaGrid[ node ] = solver->anisotropyDelta( sampler.nodeR( i, j ),
-					                                             sampler.nodeZ( i, j ), psi[ node ] );
+					deltaGrid[ node ] = meq::anisotropyAtField(
+						solver->anisotropyPoint( sampler.nodeR( i, j ), sampler.nodeZ( i, j ), psi[ node ] ),
+						std::hypot( bR[ node ], bZ[ node ] ) ).delta;
 				}
 		}
 
@@ -13886,6 +14061,76 @@ int meq::Run::Impl::write()
 		}
 
 		/*
+		 * [source.anisotropy]'s MARGINS, and with a closure's p_par its
+		 * pressures, at each node in the plasma: every species' n T, the
+		 * closure's share of one of them the table's, and
+		 * p_perp = p_par - Delta B^2/mu0. The mirror margin is a bi-Maxwellian's,
+		 * d( ( 1 - Delta ) B )/dB = 1 + beta_perp( 1 - p_perp/p_par ): the
+		 * tables are in z, and say nothing of how the plasma answers B.
+		 */
+		Margins margins;
+		if ( solver->anisotropy() != nullptr )
+		{
+			double const inner = solver->psiAxis(), across = solver->psiBoundary() - inner;
+			auto const *rotating = dynamic_cast<meq::NormalisedRotatingSource const *>(
+				plasmaSource ? plasmaSource.get() : normalised.get() );
+			bool const pressures = closureParallel && rotating != nullptr;
+			if ( pressures )
+			{
+				marginGrid.assign( psi.size(), outside );
+				parallelGrid = perpendicularGrid = marginGrid;
+			}
+			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
+			// Each node its own entries, 0 where it has no margin, 1 the firehose's
+			// and 2 both; the least of them after, in node order.
+			std::vector<char> judged( psi.size(), 0 );
+			std::size_t const columns = static_cast<std::size_t>( sampler.nodesR() );
+			forEachIndex( psi.size(), [ & ]( std::size_t node )
+			{
+				int const i = static_cast<int>( node % columns ), j = static_cast<int>( node/columns );
+				if ( !sampler.located( i, j ) || !std::isfinite( psi[ node ] ) )
+					return;
+				double const radius = sampler.nodeR( i, j ), z = sampler.nodeZ( i, j );
+				if ( pressures )
+					marginGrid[ node ] = 1.0;
+				if ( !solver->elementInPlasma( sampler.elementAt( i, j ) ) || !normalised->insidePlasma( radius, z, psi[ node ] ) )
+					return;
+				double const psiN = ( psi[ node ] - inner )/across;
+				judged[ node ] = 1;
+				if ( !pressures || !std::isfinite( ePhi[ node ] ) )
+					return;
+				judged[ node ] = 2;
+				double parallel = 0.0;
+				std::vector<meq::Species> const &species = rotating->unnormalised().species();
+				for ( std::size_t s = 0; s < species.size(); ++s )
+					parallel += ( s == posed.species ? 1.0 - posed.fraction : 1.0 )*densities[ s ][ node ]
+					            *( *species[ s ].temperature )( 1.0 - psiN );
+				parallel += posed.fraction*closureParallel->at( 1.0 - psiN, z ).value;
+				double const square = ( bR[ node ]*bR[ node ] + bZ[ node ]*bZ[ node ] )/rotating->unnormalised().mu0();
+				double const perpendicular = parallel - deltaGrid[ node ]*square;
+				parallelGrid[ node ] = parallel;
+				perpendicularGrid[ node ] = perpendicular;
+				marginGrid[ node ] = 1.0 + 2.0*perpendicular/square*( 1.0 - perpendicular/parallel );
+			} );
+			for ( std::size_t node = 0; node < psi.size(); ++node )
+			{
+				if ( judged[ node ] == 0 )
+					continue;
+				double const psiN = ( psi[ node ] - inner )/across;
+				double const z = sampler.nodeZ( static_cast<int>( node % columns ), static_cast<int>( node/columns ) );
+				margins.firehose.take( 1.0 - deltaGrid[ node ], psiN, z );
+				if ( judged[ node ] == 2 )
+					margins.mirror.take( marginGrid[ node ], psiN, z );
+			}
+			if ( margins.firehose.found() )
+				std::printf( "MEQ: the least 1 - Delta on the grid is %.4f, at psi_N = %.3f, z = %.3f m: the firehose "
+				             "limit is zero\n", margins.firehose.least, margins.firehose.psiN, margins.firehose.z );
+			if ( margins.mirror.found() )
+				std::printf( "MEQ: the least mirror margin on the grid is %.4f, at psi_N = %.3f, z = %.3f m: a "
+				             "bi-Maxwellian's limit is zero\n", margins.mirror.least, margins.mirror.psiN, margins.mirror.z );
+		}
+
+		/*
 		 * THE TRUE MIDPLANE: R_0( Psi ) AND n_s( R_0( Psi ), Psi ), ON EVERY
 		 * ROTATING MIRROR, WHATEVER ITS GAUGE.
 		 *
@@ -14038,8 +14283,18 @@ int meq::Run::Impl::write()
 		// meq-convert reads it to refuse the VTK, whose B is q relabelled.
 		if ( config->getSource().anisotropy.given )
 		{
-			writer.attribute( "anisotropy", "prescribed" );
-			writer.attribute( "anisotropy_amplitude", config->getSource().anisotropy.amplitude );
+			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
+			writer.attribute( "anisotropy", posed.isClosure() ? "closure" : "prescribed" );
+			if ( posed.isClosure() )
+			{
+				std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+				writer.attribute( "anisotropy_species", named[ posed.species ].name );
+				writer.attribute( "anisotropy_pinned_species", named[ posed.pinnedSpecies ].name );
+				writer.attribute( "anisotropy_fraction", posed.fraction );
+			}
+			else
+				writer.attribute( "anisotropy_amplitude", posed.amplitude );
+			margins.write( writer );
 		}
 		if ( held != nullptr )
 			writer.attribute( "anisotropy", "held" );
@@ -14492,6 +14747,14 @@ int meq::Run::Impl::write()
 			              + ( held != nullptr ? "the held plasma" : "[source.anisotropy]" )
 			              + ", at psi; B_R and B_Z have 1 - Delta divided out of q",
 			              "1" );
+		if ( held == nullptr && !parallelGrid.empty() )
+		{
+			writer.field( "mirror_margin", marginGrid,
+			              "d( ( 1 - Delta ) B )/dB = 1 + beta_perp ( 1 - p_perp/p_par ), a bi-Maxwellian's at the "
+			              "total pressures: zero at the mirror limit; the firehose limit's is 1 - delta", "1" );
+			writer.field( "p_par", parallelGrid, "sum_s p_par,s: the closure's table and the rest's n T", "Pa" );
+			writer.field( "p_perp", perpendicularGrid, "sum_s p_perp,s, p_par less Delta B^2/mu0", "Pa" );
+		}
 		if ( held != nullptr )
 		{
 			writer.field( "mirror_margin", marginGrid,
@@ -14655,6 +14918,17 @@ int meq::Run::Impl::write()
 			                 "the ordering named by flux_ordering; grad_bar psi "
 			                 "= R q",
 			               "Wb/rad/m^2" );
+			// B ITSELF UNDER AN ANISOTROPY, where it is no relabelling of q:
+			// what the VTK draws, so that meq-convert draws it too.
+			if ( solver->anisotropy() != nullptr )
+			{
+				field.HostRead();
+				writer.vector( "flux_dof", "field_coefficients",
+				               std::vector<double>( field.GetData(), field.GetData() + field.Size() ),
+				               "every coefficient of the poloidal field as the VTK draws it, in q's space: at q's own "
+				               "nodes the total q over 1 - Delta, relabelled, less the subtracted conductors' field",
+				               "T" );
+			}
 
 			// THE SPACE, so the coefficients mean something. MFEM's collection
 			// name is what FiniteElementCollection::New() takes back, which is

@@ -90,6 +90,11 @@ namespace meq
 			/// of it is not B.
 			bool anisotropic() const { return anisotropicRun; }
 
+			/// B as an anisotropic run's VTK draws it, `field_coefficients`, or
+			/// null where the file has none: an isotropic run's, whose B is q
+			/// relabelled, and a held plasma's.
+			mfem::GridFunction const *anisotropicField() const { return drawnField.get(); }
+
 			/**
 			 * THE SOLVER'S WHOLE ITERATE, ( q, psi, psihat ) as
 			 * GradShafranovSolver::state() lays it out -- the flux block being
@@ -209,6 +214,7 @@ namespace meq
 			std::unique_ptr<BoundaryShape> curve;
 			bool total = true;
 			bool anisotropicRun = false;
+			std::unique_ptr<mfem::GridFunction> drawnField;
 			std::vector<double> trace, exterior, gaugeCrossings, contentState;
 			std::map<std::string, std::vector<double>> bandColumns;
 			std::map<std::string, double> bandAttributes;

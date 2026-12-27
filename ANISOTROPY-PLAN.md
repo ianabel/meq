@@ -241,10 +241,10 @@ boundary of the mesh (AN-3a).
 | `Reconstruct()`, `ψ*` | consistent with no change, since it reads the forms: `ψ*` converges at `k+2` |
 | `CriticalPointFinder` | unchanged: the zeros of `q` are `∇ψ`'s, and at a zero the Hessian is scaled by `1/(1 − Δ) > 0`, so the classification stands |
 | `ResidualEstimator` | **refused**: its terms are the isotropic operator's |
-| `ContourTracer` and the flux surfaces | **refused**: they read `|q|` as `B_p` |
+| `ContourTracer` and the flux surfaces | **refused**: they read `|q|` as `B_p`. A box mirror's lines are not theirs: the band carries `1 − Δ`, and the traced ones use `q`'s direction alone (AN-6f) |
 | the extension on `Γ_h`, the DtN | refused unless `Δ` vanishes on the boundary of the mesh (AN-3a) |
 | `ConductorField` | carried by MEQ's anisotropic flux law (AN-3b) |
-| `Field.hpp`'s B and the driver's output | the `.nc`'s `B_R`, `B_Z` and `eq.at()` divide `1 − Δ` out of the sampled total flux (AN-6f), and so does the answer's midplane field (`midplaneField()`), which the band-edge report and the `.nc`'s midplane densities read; the VTK's `B`, `q` relabelled, is refused, and `meq-convert` makes no VTK of an anisotropic `.nc` |
+| `Field.hpp`'s B and the driver's output | the `.nc`'s `B_R`, `B_Z` and `eq.at()` divide `1 − Δ` out of the sampled total flux (AN-6f), and so does the answer's midplane field (`midplaneField()`), which the band-edge report and the `.nc`'s midplane densities read; the VTK's `B` is divided at `q`'s own nodes, and the `.nc` keeps it as `field_coefficients` for `meq-convert` |
 | the bordered midplane gauge | divides `1 − Δ` out of `q` along `z = 0`; its rows, `midplaneCovector( R, state, … )`, carry `Δ`'s derivatives in `ψ_h` and both labels in closed form, and the knot corner is the divided slope. A `Δ` that reads `B` takes both components of the total flux there, and the rows carry its derivatives in them |
 | the throat's report | the angle is `B`'s whatever `Δ` is; the ratio reads `B` as `|q|`, so the run warns where `Δ` reaches the box's ends |
 
@@ -730,8 +730,8 @@ are not that equation, so the race poses the fixed point they converge to:
     `dp_par_dpsin` and `fast_fraction` are read as `DpParDpsin` and
     `FastFraction` and refused unless zero, AN-6e being their counterpart.
     The `.nc` carries `delta` on the grid and `B` with `1 − Δ` divided out.
-    Refused beside a Device, `[adaptivity]`, `[output] VTK` and
-    `FluxSurfaces`, each by name; a box already refuses `PlasmaCurrent`.
+    Refused beside a Device and `[adaptivity]`, each by name; a box already
+    refuses `PlasmaCurrent`.
     `RotatingMirrorDriver`'s
     `theAnisotropicMirrorThroughTheDriverIsTheLibrarys` holds the driver to
     the library on the same tables, dof for dof, and to the closed form to the
@@ -746,10 +746,21 @@ are not that equation, so the race poses the fixed point they converge to:
     `δ₀ = 0` to the isotropic gauge; `RotatingMirrorDriver`'s
     `theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver` the same
     through the file.
-  * **Open**: AN-6e's two tables as keys, with the outputs that read a `Δ( B )`,
-    `p_∥`, `p_⊥` and the firehose and mirror-mode margins in the `.nc`
-    (geq's `anisotropy_stability`), and the VTK's `B` and the flux surfaces
-    under an anisotropy.
+  * **The closure — DONE** (→ **[M-803](MEASUREMENTS.md#m-803)**). `Type =
+    "closure"` reads AN-6e's two tables, the species they describe, the one
+    that pins their gauge and a fraction; `cases/closure/meq.toml` is the case,
+    written by `closure_case.py config`. A third table, `p_∥`, is for the
+    outputs: it cannot be made from the other two. The `.nc` carries `p_∥`,
+    `p_⊥`, `Δ` and geq's two margins. `RotatingMirrorDriver`'s
+    `theClosureThroughTheDriverIsTheLibrarys` holds it to the library that
+    AN-6e holds to geq.
+  * **The VTK and the field lines — DONE**, under either type: `ClosureMirror`
+    holds the drawn `B` to the grid's, `meq-convert`'s file to the run's byte
+    for byte, and the band's lines to the traced ones as the degree rises.
+  * **`B` along a closure's lines has real second wells and spurious ones**
+    (→ **[M-804](MEASUREMENTS.md#m-804)**): the outer lines' are the
+    equilibrium's; the rest are the mesh's error beside the tables' corner and
+    shrink with it.
 * **AN-6g — the race.** A `race_geq.py` case: geq's script with
   `KineticClosure`, MEQ's `meq.toml` with AN-6f's keys, both reading the same
   held tables. Timed by M-295's protocol, on an idle machine.

@@ -92,6 +92,7 @@ namespace meq
 
 			double pressure( double radius, double z, double psi ) const override;
 			double dPressureDPsi( double radius, double z, double psi ) const override;
+			AnisotropySlopes positionSlopes( double radius, double z, double psi ) const override;
 			Argument argument() const override;
 
 		private:

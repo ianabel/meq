@@ -57,6 +57,7 @@
 #include "meq/InverseBand.hpp"
 #include "meq/MirrorGeometry.hpp"
 
+#include "MirrorSlots.hpp"
 #include "SessionCases.hpp"
 
 namespace
@@ -86,41 +87,6 @@ namespace
 		for ( std::size_t i = 0; i < a.size(); ++i )
 			gap = std::max( gap, std::abs( a[ i ] - b[ i ] ) );
 		return gap/std::abs( other.psiBoundary - other.psiInner );
-	}
-
-	/// The largest difference of two families of the same lines, each slot over
-	/// the largest of it, and printed under @a what.
-	std::map<std::string, double> slotsApart( meq::MirrorGeometry const &one, meq::MirrorGeometry const &other, char const *what )
-	{
-		BOOST_TEST_REQUIRE( one.lines.size() == other.lines.size() );
-		BOOST_TEST_REQUIRE( one.s.size() == other.s.size() );
-		using Line = meq::MirrorFieldLine;
-		std::map<std::string, double> out;
-		std::printf( "\n  %s:", what );
-		auto const say = [ & ]( char const *name, auto const &read )
-		{
-			double gap = 0.0, size = 0.0;
-			for ( std::size_t l = 0; l < one.lines.size(); ++l )
-			{
-				std::vector<double> const a = read( one.lines[ l ] ), b = read( other.lines[ l ] );
-				BOOST_TEST_REQUIRE( a.size() == b.size() );
-				for ( std::size_t j = 0; j < a.size(); ++j )
-				{
-					gap = std::max( gap, std::abs( a[ j ] - b[ j ] ) );
-					size = std::max( size, std::abs( b[ j ] ) );
-				}
-			}
-			std::printf( " %s %.2e", name, gap/size );
-			out[ name ] = gap/size;
-		};
-		say( "R", []( Line const &l ) { return l.radius; } );
-		say( "Z", []( Line const &l ) { return l.z; } );
-		say( "B", []( Line const &l ) { return l.field; } );
-		say( "V'", []( Line const &l ) { return std::vector<double>{ l.vPrime }; } );
-		say( "L", []( Line const &l ) { return std::vector<double>{ l.lengthLower, l.lengthUpper }; } );
-		say( "dR/dV", []( Line const &l ) { return l.dRdV; } );
-		std::printf( "\n" );
-		return out;
 	}
 
 	std::vector<double> uniformFaces( int cells )
@@ -487,7 +453,7 @@ BOOST_AUTO_TEST_CASE( routeAsAnswerHandedBackIsTheAnswerOnGF1 )
 				BOOST_TEST( std::abs( line.deltaHigh ) < 1.0e-14 );
 				BOOST_TEST( line.continuation.empty() );
 			}
-			for ( auto const &[ slot, gap ] : slotsApart( *answer->mirror, *routeA->mirror, "its lines against route A's" ) )
+			for ( auto const &[ slot, gap ] : meq::tests::slotsApart( *answer->mirror, *routeA->mirror, "its lines against route A's" ) )
 				BOOST_TEST( gap < 5.0e-6, slot << " is " << gap << " from route A's" );
 			misses.push_back( worstDelivery( *answer, *routeA, gf1Masses ) );
 			if ( order > 2 )
@@ -574,7 +540,7 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmaIsAnInputAsAnyOther )
 	// Its lines are route A's: the band's equation on the pressure is the
 	// rotating source's there, to what was handed.
 	BOOST_TEST_REQUIRE( bool( first->mirror ) );
-	for ( auto const &[ slot, gap ] : slotsApart( *first->mirror, *routeA->mirror, "geq's mirror held, its lines against route A's" ) )
+	for ( auto const &[ slot, gap ] : meq::tests::slotsApart( *first->mirror, *routeA->mirror, "geq's mirror held, its lines against route A's" ) )
 		BOOST_TEST( gap < 5.0e-6, slot << " is " << gap << " from route A's" );
 	// The surfaces' file is those lines.
 	{
@@ -996,7 +962,7 @@ BOOST_AUTO_TEST_CASE( anAnisotropicPlasmasLinesAreItsFields )
 			band.lines.clear();
 			for ( meq::MirrorFieldLine const &line : traced.lines )
 				band.lines.push_back( answer->outputMirror->lines[ lineAt( *answer, line.normalisedFlux ) ] );
-			gaps[ tilt/least ].push_back( slotsApart( band, traced, what ) );
+			gaps[ tilt/least ].push_back( meq::tests::slotsApart( band, traced, what ) );
 			std::map<std::string, double> const &gap = gaps.at( tilt/least ).back();
 			double const delta = std::max( -low, high );
 			// dB/dpsi at fixed s, summed across the lines between two of

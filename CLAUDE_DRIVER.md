@@ -554,17 +554,27 @@ package this build lacks. Both are checked once at startup, before a mesh
 exists, so a run that cannot be honoured costs milliseconds.
 
 **`[source.anisotropy]` (ANISOTROPY-PLAN.md AN-6f) is a box mirror's only,
-and refused wherever an output or a route reads `q` as `∇̄ψ/R`.** Under it
-`q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` divide `1 − Δ` out
-(`sampleAnswer()`, `GradShafranovSolver::anisotropyDelta()`), and so does
-the answer's midplane field (`midplaneField()`), which the `.nc`'s midplane
-densities read; the vacuum's zero remainder is read
-undivided. The VTK's `B` and `FluxSurfaces` are refused at parse, `--vtk`
-and any `--device` at configuration, `meq-convert` makes no VTK of a `.nc`
-carrying `anisotropy`. The bordered midplane gauge takes it, its rows
+and every output that reads a field divides `1 − Δ` out of `q`.** Under it
+`q = ( 1 − Δ )/R ∇̄ψ`. The `.nc`'s `B` and `eq.at()` do so through
+`sampleAnswer()` (`GradShafranovSolver::anisotropyPoint()`,
+`meq::anisotropyAtFlux()`), the VTK's at `q`'s own nodes
+(`Run::Impl::divideAnisotropyOut()`), the field lines' in the family's field,
+and the answer's midplane field (`midplaneField()`), which the `.nc`'s midplane
+densities read; the vacuum's zero remainder is read undivided. The `.nc` holds
+the VTK's `B` as `field_coefficients`, which `meq-convert` draws; a held
+plasma's has none and no VTK. The band's equation carries `1 − Δ` as its
+`problem.law`, `F` reading no `B`; the lines' tangent is refused. Any
+`--device` is refused at configuration.
+**`Type = "closure"` (→ **[M-803](MEASUREMENTS.md#m-803)**)** poses AN-6e's two
+tables, the bracket through `makeNormalisedSource()`. `p_∥` is in neither, so
+`ParallelPressureFile` is a third table the outputs alone read, and without it
+the `.nc` has the firehose margin and not the pressures. The tables' corner at
+`z = 0` is why a generated mesh must be symmetric (a given one is warned of), and
+why `B` along a line is fitted on its halves
+(`BandFamilyOptions::midplaneCorner`, → **[M-804](MEASUREMENTS.md#m-804)**). The bordered midplane gauge takes it, its rows
 dividing `1 − Δ` out along `z = 0` with exact derivatives
 (`midplaneCovector( R, state, … )`). Every solver `makeSolver()` builds borrows the one
-`meq::SeparableAnisotropy` configure() reads, kept across re-solves.
+`meq::Anisotropy` configure() reads, kept across re-solves.
 
 **AND THERE ARE TWO MORE THAT COST A SOLVE.** Both are about the **answer** rather than the file or the build, and
 neither can be recognised before the equilibrium exists — `ψ_bnd` is an unknown

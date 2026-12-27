@@ -11,9 +11,12 @@ docstring says what held means and why. BOTH CODES READ THE SAME TWO TABLES,
 
 in ( Psi, |z| ), Psi = 1 - psi_n, through one interpolant: the not-a-knot
 bicubic, meq::ClosureTable there and scipy's RectBivariateSpline( s = 0 ) here.
-So the tables' own error, below, is in neither side of the comparison.
+So the tables' own error, below, is in neither side of the comparison. A third,
+parallel.dat, p_par in Pa, is in neither equation: MEQ's outputs read it.
 
-  tables    makes the PROBLEM, from a mirrorfp closure .npz: the two tables,
+  config    writes cases/closure/meq.toml, the problem as MEQ's file: gf1.py's
+            with a symmetric mesh, the default tau and [source.anisotropy].
+  tables    makes the PROBLEM, from a mirrorfp closure .npz: the three tables,
             n_electron.dat and n_carbon.dat, and meta.txt. The temperatures and
             omega are cases/gf1/'s files.
   solve     geq's ANSWER to the tracked problem, on one or more grids: the
@@ -139,15 +142,16 @@ def make_tables(args):
         label, height = np.meshgrid(1.0 - psi, z, indexing="ij")
         p = closure.get_pressures_RZ(label, None, height, None)
         return (export_closure.mu0 * (p["p_par"] - p["p_perp"]),
-                -closure.get_dp_par_dpsin(label, None, height, None))
+                -closure.get_dp_par_dpsin(label, None, height, None), p["p_par"])
     psi, z = knots(eq.Zmax)
     fine_psi, fine_z = np.linspace(0.0, 1.0, 1601), np.linspace(0.0, eq.Zmax, 1601)
     errors, sizes = [], []
     for name, what, table, exact in zip(
-            ("pressure", "bracket"),
+            ("pressure", "bracket", "parallel"),
             ("mu0 ( p_par - p_perp ) of the deuterium, T^2",
              "dp_par/dPsi of the deuterium at fixed ( E, mu ), Pa per unit Psi, in the gauge in which\n"
-             "# the electrons' potential energy at z = 0 is the centrifugal one, m_e omega^2 R_0^2/2"),
+             "# the electrons' potential energy at z = 0 is the centrifugal one, m_e omega^2 R_0^2/2",
+             "p_par of the deuterium, Pa"),
             values(psi, z), values(fine_psi, fine_z)):
         write_table(os.path.join(args.out, name + ".dat"), psi, z, table, what)
         spline, _ = read_table(os.path.join(args.out, name + ".dat"))
@@ -166,7 +170,49 @@ def make_tables(args):
                  f"geq_commit {commit('geq.solver')}\nfreegs4e_commit {commit('freegs4e.species')}\n"
                  f"closure {os.path.basename(args.table)}\nne_peak {DENSITY:.17e}\nspecies {SPECIES}\n"
                  f"held_on {args.grid[0]}\nlargest_pressure {sizes[0]:.6e}\nlargest_bracket {sizes[1]:.6e}\n"
-                 f"table_error_pressure {errors[0]:.3e}\ntable_error_bracket {errors[1]:.3e}\n")
+                 f"largest_parallel {sizes[2]:.6e}\ntable_error_pressure {errors[0]:.3e}\n"
+                 f"table_error_bracket {errors[1]:.3e}\ntable_error_parallel {errors[2]:.3e}\n")
+    return 0
+
+
+def write_config():
+    """gf1.py's file, edited: every edit must find its text once."""
+    text = gf1.meq_config()
+    head, rest = text.split("\n[mesh]\n")
+    head = ("""# MEQ ON THE CLOSURE CASE: cases/gf1/'s machine and shapes at a peak n_e of 2e19,
+# the deuterium's pressures a kinetic closure's tables (ANISOTROPY-PLAN.md AN-6).
+#
+# WRITTEN BY tools/geq-benchmark/closure_case.py config, whose docstring states
+# the problem; geq's side is that script's solve. Edit it and re-run it, not
+# this file. From a run directory:
+#
+#     meq-run <this file>
+""")
+    tau = rest[rest.index("# GF1's own stabilisation"):rest.index("\n[solver]\n")]
+    for old, new in (
+            (tau, ""),
+            ("mirror-gf1.msh", "mirror-closure.msh"), ('"mirror-gf1"', '"mirror-closure"'),
+            ("AlignPlasma = true\n", "AlignPlasma = true\n# Faces on z = 0, where the closure's tables have their corner.\nSymmetric = true\n"),
+            ('"n_electron.dat"', '"../../reference/closure/n_electron.dat"'),
+            ('"n_carbon.dat"', '"../../reference/closure/n_carbon.dat"'),
+            *((f'"{one}.dat"', f'"../gf1/{one}.dat"') for one in ("omega", "T_electron", "T_deuterium", "T_carbon")),
+            ("\n[boundary]\n", """
+[source.anisotropy]
+Type = "closure"
+Species = "deuterium"
+PinnedSpecies = "electron"
+PressureFile = "../../reference/closure/pressure.dat"
+BracketFile = "../../reference/closure/bracket.dat"
+ParallelPressureFile = "../../reference/closure/parallel.dat"
+
+[boundary]
+""")):
+        if rest.count(old) != 1:
+            raise SystemExit(f"closure_case.py: gf1.py's file no longer holds {old[:50]!r} once")
+        rest = rest.replace(old, new)
+    os.makedirs(os.path.join(HERE, "cases", CASE), exist_ok=True)
+    with open(os.path.join(HERE, "cases", CASE, "meq.toml"), "w") as fh:
+        fh.write(head + "\n[mesh]\n" + rest)
     return 0
 
 
@@ -237,7 +283,7 @@ def solve_one(n, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("tables", "solve"))
+    parser.add_argument("what", choices=("config", "tables", "solve"))
     parser.add_argument("--table", help="tables: a mirrorfp closure .npz")
     parser.add_argument("--problem", default=TRACKED, help="solve: where the tables are")
     parser.add_argument("--grid", type=int, nargs="+", help="N of the N x N grids; tables: 257, the maps' own")
@@ -245,6 +291,8 @@ def main():
                         help="Picard's; default: tables 1e-9; solve 2e-9, export_rotating.py's, which 513^2 reaches")
     parser.add_argument("--out", help="default: tables, the tracked reference; solve, runs/geq-benchmark/closure")
     args = parser.parse_args()
+    if args.what == "config":
+        return write_config()
     if args.what == "tables":
         if not args.table:
             parser.error("tables needs --table")

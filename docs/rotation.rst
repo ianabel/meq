@@ -798,10 +798,28 @@ each vanishing to third order at its ends. Two conventions to carry over:
 geq's :math:`\psi_n` is :math:`1 - \Psi`, so a shape written in it is mirrored
 and its slope negated; and geq's ``dp_par_dpsin`` and ``fast_fraction`` — a
 fast population's own source term, and its share of a bulk density — are
-accepted only at zero, which is the prescribed :math:`\Delta` alone. The C++
-library has their counterpart, ``meq::SpeciesClosure`` beside
-``meq::TabulatedFieldAnisotropy``, for a species whose pressures a kinetic
-code tabulated; no key poses it.
+accepted only at zero, which is the prescribed :math:`\Delta` alone.
+
+**A species whose pressures a kinetic code tabulated is a closure**,
+``Type = "closure"``: geq's ``KineticClosure``. Its
+:math:`\mu_0(p_\parallel - p_\perp)` is a table in :math:`(\Psi, |z|)`, so that
+:math:`\Delta` follows the solve's own :math:`B`, and a second table takes the
+place of its Maxwellian term in :math:`F`:
+
+.. code-block:: toml
+
+   [source.anisotropy]
+   Type = "closure"
+   Species = "deuterium"
+   PinnedSpecies = "electron"
+   PressureFile = "pressure.dat"
+   BracketFile = "bracket.dat"
+   ParallelPressureFile = "parallel.dat"
+
+``tools/geq-benchmark/cases/closure/meq.toml`` is a worked case, benchmarked
+against geq. The two tables are two functions of the surface and the height, so
+nothing ties them to one distribution at the field the solve finds; a plasma
+given whole, below, is what does.
 
 **Every gauge takes it.** The midplane gauge reads each surface's crossing
 off the solved flux, which under :math:`\Delta` is :math:`(1 - \Delta)` times

@@ -27,6 +27,7 @@
 #include <memory>
 #include <vector>
 
+#include "Anisotropy.hpp"
 #include "PressureFunction.hpp"
 #include "Source.hpp"
 
@@ -88,26 +89,6 @@ namespace meq
 		double sourceByRadius = 0.0;
 		double sourceByZ = 0.0;
 		double sourceByField = 0.0;
-	};
-
-	/// B at a |q|, and how it moves with |q|, psi and the place, each at the
-	/// others fixed.
-	struct FieldAtFlux
-	{
-		double field = 0.0;
-		double byFlux = 1.0;
-		double byPsi = 0.0;
-		double byRadius = 0.0;
-		double byZ = 0.0;
-		bool found = true;
-	};
-
-	/// A poloidal vector at a point and its gradient: ( v_R, v_Z ), then
-	/// dv_R/dR, dv_R/dz, dv_Z/dR and dv_Z/dz.
-	struct PoloidalVector
-	{
-		double r = 0.0, z = 0.0;
-		double rByR = 0.0, rByZ = 0.0, zByR = 0.0, zByZ = 0.0;
 	};
 
 	class PressureSource : public NormalisedSource

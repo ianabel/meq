@@ -2546,9 +2546,15 @@ Raised 2026-08-25.
   firehose side measured (AN-6b, M-339); the race on a mirrorfp closure is
   posed on GF1 at n_e = 0.2e20, where geq has a converged reference (AN-6c,
   AN-6d, M-800) and MEQ agrees with it to geq's own resolution (AN-6e,
-  M-801), through the library, so AN-6f's keys for the closure's two tables
-  come before the race (AN-6g); its keys for a
-  prescribed Delta( Psi, z ) are read ([source.anisotropy]).
+  M-801), from a file as well as through the library (AN-6f, M-803). Next is
+  the race (AN-6g), on an idle machine. OPEN FROM AN-6f:
+    - B along a closure's lines has second wells beside z = 0, 3e-5 to 1e-3
+      deep, that are the mesh's error there and shrink with it (M-804): a bounce
+      average on those lines is refused. The outer lines' second well is the
+      equilibrium's own.
+    - the closure case at the full fraction is past the mirror limit, its
+      least margin -1.3 (M-803), so it is a comparison of codes and not a
+      plasma that would be there.
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
   a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to
   AN-7e are done: the moments, the pressure with its table, the solver on
@@ -2635,9 +2641,9 @@ Raised 2026-08-25.
   loop.
   Upstream's seams are built and installed (DEVICE-PLAN.md section 10):
   the port waits on MEQ's half, Delta as device data first: the
-  library's one Delta model is meq::SeparableAnisotropy (AN-6f), two
-  Hermite tables a device view could carry; every other Delta is a host
-  callable. Under --device
+  library's two Delta models are meq::SeparableAnisotropy, two Hermite
+  tables a device view could carry, and meq::TabulatedFieldAnisotropy, one
+  bicubic; every other Delta is a host callable. Under --device
   debug the Delta( B ) law's solved-flux read in postProcess() faults on the
   page the batched Reconstruct() protected; it goes with the port.
 

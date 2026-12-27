@@ -9,6 +9,13 @@
 
 namespace meq
 {
+	/// An anisotropy's slopes in the place, at a fixed argument.
+	struct AnisotropySlopes
+	{
+		double byRadius = 0.0;
+		double byZ = 0.0;
+	};
+
 	/**
 	 * THE PRESSURE ANISOTROPY Delta = mu0 sum_s ( p_par,s - p_perp,s )/B^2, as
 	 * the operator sees it. refs/AlphaGK.pdf eq (6.18), ANISOTROPY-PLAN.md.
@@ -69,6 +76,15 @@ namespace meq
 			/// Position answer from a Delta that does read its argument is a
 			/// different equation solved without complaint.
 			virtual Argument argument() const = 0;
+
+			/// d/dR and d/dz at a fixed argument, of delta(), or of a
+			/// FieldAnisotropy's pressure(). No solve reads them: the field
+			/// lines' equation and B's gradient do.
+			/// @throws std::logic_error where a class has none.
+			virtual AnisotropySlopes positionSlopes( double, double, double ) const
+			{
+				throw std::logic_error( "meq::Anisotropy::positionSlopes: this anisotropy gives no slopes in R and z" );
+			}
 	};
 
 	/// A Delta of position only, AN-1's: the flux mass stays a bilinear form.
@@ -142,6 +158,13 @@ namespace meq
 				if ( !inside( z, psi ) )
 					return 0.0;
 				return amplitude*fluxShape.prime( psi )*axialShape( z );
+			}
+
+			AnisotropySlopes positionSlopes( double, double z, double psi ) const override
+			{
+				if ( !inside( z, psi ) )
+					return {};
+				return { 0.0, amplitude*fluxShape( psi )*axialShape.prime( z ) };
 			}
 
 			Argument argument() const override
@@ -279,6 +302,115 @@ namespace meq
 		result.dDeltaDPressure = tension*tension/jacobian;
 		result.dDeltaDFluxSquared = -result.delta/jacobian;
 		return result;
+	}
+
+	/// An anisotropy at a point, by the PHYSICAL flux: Delta itself, or where
+	/// readsField a FieldAnisotropy's numerator a = Delta B^2, and its slopes at
+	/// the others fixed.
+	struct AnisotropyPoint
+	{
+		double value = 0.0;
+		double byPsi = 0.0;
+		double byRadius = 0.0;
+		double byZ = 0.0;
+		bool readsField = false;
+	};
+
+	/// Delta at a |q| (fieldDelta()'s held value where no B gives it).
+	inline double anisotropyAtFlux( AnisotropyPoint const &point, double flux )
+	{
+		return point.readsField ? fieldDelta( point.value, flux*flux ).delta : point.value;
+	}
+
+	/// Delta at a B, and its slopes at the others fixed.
+	struct AnisotropyAtField
+	{
+		double delta = 0.0;
+		double byPsi = 0.0;
+		double byRadius = 0.0;
+		double byZ = 0.0;
+		double byField = 0.0;
+	};
+
+	inline AnisotropyAtField anisotropyAtField( AnisotropyPoint const &point, double field )
+	{
+		if ( point.readsField && !( field > 0.0 ) )
+			return {};
+		double const scale = point.readsField ? 1.0/( field*field ) : 1.0;
+		AnisotropyAtField out{ scale*point.value, scale*point.byPsi, scale*point.byRadius, scale*point.byZ, 0.0 };
+		if ( point.readsField )
+			out.byField = -2.0*out.delta/field;
+		return out;
+	}
+
+	/// B at a |q|, and how it moves with |q|, psi and the place, each at the
+	/// others fixed.
+	struct FieldAtFlux
+	{
+		double field = 0.0;
+		double byFlux = 1.0;
+		double byPsi = 0.0;
+		double byRadius = 0.0;
+		double byZ = 0.0;
+		bool found = true;
+	};
+
+	/**
+	 * B FROM |q| = ( 1 - Delta ) B. A given Delta divides out; a numerator a
+	 * gives |q| = B - a/B, so that dB/d|q| = 1/( 1 + Delta ) and B moves with a
+	 * by 1/( B ( 1 + Delta ) ). Not found where fieldDelta() has no root.
+	 */
+	inline FieldAtFlux fieldAtFlux( AnisotropyPoint const &point, double flux )
+	{
+		FieldAtFlux out;
+		double scale = 0.0;
+		if ( point.readsField )
+		{
+			FieldDelta const root = fieldDelta( point.value, flux*flux );
+			out.field = flux/( 1.0 - root.delta );
+			out.found = root.exists;
+			if ( !root.exists )
+				return out;
+			out.byFlux = 1.0/( 1.0 + root.delta );
+			scale = out.byFlux/out.field;
+		}
+		else
+		{
+			out.byFlux = 1.0/( 1.0 - point.value );
+			out.field = flux*out.byFlux;
+			scale = out.field*out.byFlux;
+		}
+		out.byPsi = scale*point.byPsi;
+		out.byRadius = scale*point.byRadius;
+		out.byZ = scale*point.byZ;
+		return out;
+	}
+
+	/// A poloidal vector at a point and its gradient: ( v_R, v_Z ), then
+	/// dv_R/dR, dv_R/dz, dv_Z/dR and dv_Z/dz.
+	struct PoloidalVector
+	{
+		double r = 0.0, z = 0.0;
+		double rByR = 0.0, rByZ = 0.0, zByR = 0.0, zByZ = 0.0;
+	};
+
+	/// The field along the flux @a flux, of strength @a at at | flux |, and its
+	/// gradient from the flux's and psi's.
+	inline PoloidalVector fieldAlong( FieldAtFlux const &at, PoloidalVector const &flux, double psiByR, double psiByZ )
+	{
+		double const q = std::hypot( flux.r, flux.z );
+		double const weight = at.field/q;
+		double const alongR = ( flux.r*flux.rByR + flux.z*flux.zByR )/q, alongZ = ( flux.r*flux.rByZ + flux.z*flux.zByZ )/q;
+		double const weightR = ( at.byFlux*alongR + at.byPsi*psiByR + at.byRadius - weight*alongR )/q;
+		double const weightZ = ( at.byFlux*alongZ + at.byPsi*psiByZ + at.byZ - weight*alongZ )/q;
+		PoloidalVector out;
+		out.r = weight*flux.r;
+		out.z = weight*flux.z;
+		out.rByR = weight*flux.rByR + flux.r*weightR;
+		out.rByZ = weight*flux.rByZ + flux.r*weightZ;
+		out.zByR = weight*flux.zByR + flux.z*weightR;
+		out.zByZ = weight*flux.zByZ + flux.z*weightZ;
+		return out;
 	}
 }
 

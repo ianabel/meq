@@ -923,8 +923,54 @@ namespace meq
 				axis.fail( "Z", "must be finite" );
 		}
 
+		/// `[source.anisotropy] Type = "closure"`: see AnisotropyConfig. Read
+		/// after the species, which it names.
+		void readClosure( Table const & closure, SourceConfig & options )
+		{
+			closure.rejectUnknownKeys( { "Type", "Species", "PinnedSpecies", "Fraction", "PressureFile",
+			                             "BracketFile", "ParallelPressureFile" } );
+			auto const * rotating = std::get_if<RotatingParameters>( &options.parameters );
+			if ( rotating == nullptr )
+				closure.fail( "Type", "\"closure\" puts a kinetic code's pressures in one species' place, and only "
+				              "[source] Type = \"rotating\" has species" );
+			if ( options.labelExtension.smooth )
+				closure.fail( "Type", "\"closure\" tables end on the labels, and [source.extension] continues the "
+				              "profiles past them" );
+			auto named = [ & ]( char const * key )
+			{
+				std::string const name = closure.getString( key );
+				std::string known;
+				for ( std::size_t s = 0; s < rotating->species.size(); ++s )
+				{
+					if ( rotating->species[ s ].name == name )
+						return s;
+					known += ( s == 0 ? "\"" : ", \"" ) + rotating->species[ s ].name + "\"";
+				}
+				closure.fail( key, "is \"" + name + "\", and the [[source.species]] are " + known );
+			};
+			auto file = [ & ]( char const * key, char const * what )
+			{
+				std::string const path = closure.getString( key );
+				if ( path.empty() )
+					closure.fail( key, std::string( "must not be empty: it is a table in ( Psi, |z| ) of " ) + what );
+				return path;
+			};
+			AnisotropyConfig & out = options.anisotropy;
+			out.given = true;
+			out.type = AnisotropyType::Closure;
+			out.species = named( "Species" );
+			out.pinnedSpecies = named( "PinnedSpecies" );
+			out.fraction = closure.getFloatOr( "Fraction", out.fraction );
+			if ( !( out.fraction >= 0.0 && out.fraction <= 1.0 ) )
+				closure.fail( "Fraction", "is the share of the species the tables' pressures are, between 0 and 1" );
+			out.pressureFile = file( "PressureFile", "mu0 ( p_par - p_perp ), T^2" );
+			out.bracketFile = file( "BracketFile", "dp_par/dPsi at fixed ( E, mu ), Pa per unit Psi" );
+			if ( closure.has( "ParallelPressureFile" ) )
+				out.parallelPressureFile = file( "ParallelPressureFile", "p_par, Pa" );
+		}
+
 		/*
-		 * `[source.anisotropy]` -- A PRESCRIBED PRESSURE ANISOTROPY. See
+		 * `[source.anisotropy]` -- A PRESSURE ANISOTROPY. See
 		 * AnisotropyConfig.
 		 *
 		 * ONE READER FOR EVERY SOURCE TYPE, each of which lists the table as
@@ -944,8 +990,6 @@ namespace meq
 		                     SourceConfig & options )
 		{
 			Table anisotropy( source, "anisotropy", configFile, false );
-			anisotropy.rejectUnknownKeys( { "Type", "Amplitude", "FluxShapeFile", "AxialShapeFile",
-			                                "DpParDpsin", "FastFraction" } );
 			if ( !anisotropy.isPresent() )
 				return;
 
@@ -955,15 +999,23 @@ namespace meq
 				             "mirror (ANISOTROPY-PLAN.md AN-3 to AN-5). It needs Type = \"rotating\" or "
 				             "\"mhd\" with Normalised = true and SupportShape = \"box\"" );
 
+			AnisotropyConfig & out = options.anisotropy;
 			std::string const type = anisotropy.getString( "Type" );
+			if ( type == "closure" )
+			{
+				readClosure( anisotropy, options );
+				return;
+			}
 			if ( type != "prescribed" )
 				anisotropy.fail( "Type", "must be \"prescribed\", Delta( Psi, z ) = Amplitude f( Psi ) "
-				                 "h( z ) from FluxShapeFile and AxialShapeFile, but is \"" + type + "\"" );
+				                 "h( z ) from FluxShapeFile and AxialShapeFile, or \"closure\", one species' "
+				                 "pressures from a kinetic code's tables, but is \"" + type + "\"" );
+			anisotropy.rejectUnknownKeys( { "Type", "Amplitude", "FluxShapeFile", "AxialShapeFile",
+			                                "DpParDpsin", "FastFraction" } );
 
 			// geq's [physics.anisotropy] dp_par_dpsin and fast_fraction: a fast
 			// population's own source term and its share of the bulk density,
-			// given together. MEQ's equation sums each species' source integral
-			// (AN-6e), and a species that is not Maxwellian has none yet.
+			// given together. A prescribed Delta is the operator's alone.
 			for ( char const * key : { "DpParDpsin", "FastFraction" } )
 			{
 				if ( !anisotropy.has( key ) )
@@ -975,12 +1027,10 @@ namespace meq
 					                                                          "pressure gradient in the source"
 					                                                        : "fast_fraction, the fast share of a bulk "
 					                                                          "species' density" )
-					                 + ", and MEQ has no counterpart for it yet: a species' own source integral "
-					                 "in place of its Maxwellian bracket is ANISOTROPY-PLAN.md AN-6e. Only zero is "
-					                 "accepted, which is the prescribed Delta alone" );
+					                 + ", and a prescribed Delta is the operator's alone, with no source term beside it. Only zero "
+					                 "is accepted; a species with its own source term is Type = \"closure\"" );
 			}
 
-			AnisotropyConfig & out = options.anisotropy;
 			out.given = true;
 			out.amplitude = anisotropy.getFloatOr( "Amplitude", out.amplitude );
 			if ( !std::isfinite( out.amplitude ) )
@@ -1419,6 +1469,9 @@ namespace meq
 
 		resolve( sourceOptions.anisotropy.fluxShapeFile );
 		resolve( sourceOptions.anisotropy.axialShapeFile );
+		resolve( sourceOptions.anisotropy.pressureFile );
+		resolve( sourceOptions.anisotropy.bracketFile );
+		resolve( sourceOptions.anisotropy.parallelPressureFile );
 
 		resolve( initialGuessOptions.file );
 		resolve( initialGuessOptions.meshFile );
@@ -2383,6 +2436,8 @@ namespace meq
 				double const edge = sourceOptions.axialEdge;
 				if ( !g.alignPlasma )
 					throw ConfigError( sourceName, "mesh.generate.AlignPlasma", "SupportShape = \"box\" cuts the source off at |z| = AxialEdge, where it jumps, and [mesh.generate] would cut elements across that line, which costs the order silently. Set [mesh.generate] AlignPlasma = true with PlasmaZMin = -AxialEdge and PlasmaZMax = AxialEdge" );
+				if ( sourceOptions.anisotropy.isClosure() && !g.symmetric )
+					throw ConfigError( sourceName, "mesh.generate.Symmetric", "must be true beside [source.anisotropy] Type = \"closure\": its tables are in |z|, with a slope at z = 0 and so a corner across it, and only the symmetric mesh has faces there. An element across the corner costs the order silently" );
 				if ( g.plasmaZMin != -edge )
 					throw ConfigError( sourceName, "mesh.generate.PlasmaZMin", "is " + std::to_string( g.plasmaZMin ) + ", and the box support's cutoff is at z = -AxialEdge = " + std::to_string( -edge ) + ": the aligned box has to BE the cutoff for its faces to carry the jump" );
 				if ( g.plasmaZMax != edge )
@@ -3278,25 +3333,6 @@ namespace meq
 				output.getFloatOr( "FluxInnerCut", outputOptions.fluxInnerCut );
 			outputOptions.fluxOuterCut =
 				output.getFloatOr( "FluxOuterCut", outputOptions.fluxOuterCut );
-
-			// UNDER [source.anisotropy] q IS ( 1 - Delta )/R grad psi, and two
-			// outputs read it as the poloidal field: the VTK's B, a relabelling
-			// of q that meq-convert remakes from the .nc, and the field lines
-			// FluxSurfaces traces or reads off the band's inverse equation,
-			// neither of which carries 1 - Delta (ANISOTROPY-PLAN.md AN-1's
-			// audit). Refused rather than written wrong. The .nc's B divides
-			// 1 - Delta out.
-			if ( sourceOptions.anisotropy.given )
-			{
-				if ( outputOptions.vtk )
-					output.fail( "VTK", "draws B as a relabelling of the solved flux q, and under "
-					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; not built beside an "
-					             "anisotropy. The .nc's B divides 1 - Delta out" );
-				if ( outputOptions.fluxSurfaces )
-					output.fail( "FluxSurfaces", "reads the solved flux q as the poloidal field, and under "
-					             "[source.anisotropy] q is ( 1 - Delta )/R grad psi; the flux surfaces and a "
-					             "mirror's field lines are not built beside an anisotropy" );
-			}
 
 			// VALIDATED WHETHER OR NOT THE FILE IS BEING WRITTEN, which is the
 			// same stance the grid sizes take: a key that is present is a key

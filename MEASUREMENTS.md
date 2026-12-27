@@ -34062,3 +34062,69 @@ difference ladder of the field's own sum, of the derivative:
   differences by 7e-11 to 9e-11, inside the ladder's spread; on M-801's closure,
   bracket and `Δ`, by 1.6e-10.
 * **Newton is quadratic**: 5.5e-1, 6.9e-5, 1.8e-8, 4.8e-15 from the vacuum.
+
+### M-803
+
+**A mirrorfp CLOSURE FROM A FILE** (ANISOTROPY-PLAN.md AN-6f): M-801's case as
+`tools/geq-benchmark/cases/closure/meq.toml`, `k = 2`, `PlasmaSize` 0.1 on 1178
+elements, the exact cut rule and the following `τ`, cold.
+`RotatingMirrorDriver`'s `theClosureThroughTheDriverIsTheLibrarys` and
+`ClosureMirror`, on `builds/one-well`.
+
+| | |
+|---|---|
+| driver against library, `ψ_h` over 7068 dofs of largest 9.6e-3 | 4.4e-16 |
+| the closure's effect on it | 4.9e-3 |
+| Newton steps, each | 5, the last orders 1.61 and 2.02 |
+
+**What the `.nc` says**, at the grid's 519 plasma nodes with the whole
+deuterium's closure, and at 529 with half of it:
+
+| | whole | half |
+|---|---|---|
+| `Δ` down to | −0.409 | −0.135 |
+| largest `p_∥`, Pa | 8.7e4 | 6.2e4 |
+| least `1 − Δ` | 0.99997 | 0.99998 |
+| **least mirror margin** | **−1.39** | 0.37 |
+| `Δ`, and the mirror margin, from the tables and geq's formulae | 4e-16, 2e-15 | 4e-16, 3e-14 |
+
+* **The whole closure is past the mirror limit** at `z = 0`, `ψ_N = 0.50`; at
+  `k = 3` its margin is −1.31. The equation stays elliptic, and both codes solve it.
+* **The drawn `B`**, against the grid's at the elements' centres: `Δ` moves it by
+  0.22 T of 4.0 T, and the two agree to 8.9e-3 T, the difference of `q_h` and
+  the grid's own flux.
+
+### M-804
+
+**`B` ALONG A LINE UNDER A CLOSURE HAS A CORNER AT THE MIDPLANE.** M-803's case,
+13 lines, 65 or fewer band nodes. One Chebyshev series across the corner misses
+`B` beside it by an amount no mesh reduces, and rings at the throats; a series on
+each half, the two meeting at the midplane, misses it by the mesh's error
+(`BandFamilyOptions::midplaneCorner`). Largest `field_fit_residual`, T:
+
+| `PlasmaSize`, `k` | one series | one a half |
+|---|---|---|
+| 0.1, 3 | 3.4e-3 | 1.7e-3 |
+| 0.05, 2 | 3.0e-3 | 6.8e-4 |
+| 0.05, 3 | 2.9e-3 | 1.9e-4 |
+
+On a closed form with such a corner, `aCornerAtTheMidplaneIsFittedOnItsHalves`:
+2.9e-3 of `B` and 1.8e-15.
+
+**The band's lines against the traced ones**, 33 nodes, the largest difference
+over the slot's largest:
+
+| | `R` | `Z` | `B` | `V'` | `L` | `dR/dV` |
+|---|---|---|---|---|---|---|
+| the closure, `k = 2` | 1.0e-3 | 1.0e-5 | 6.3e-3 | 7.8e-4 | 1.2e-5 | 1.6e-2 |
+| `k = 3` | 3.2e-4 | 3.1e-6 | 2.1e-3 | 1.7e-4 | 2.5e-6 | 5.7e-3 |
+| `Δ = −0.3 f h`, `k = 2` | 6.0e-4 | 1.0e-5 | 2.9e-3 | 5.2e-4 | 1.2e-5 | 3.3e-3 |
+| `k = 3` | 1.5e-4 | 4.5e-6 | 1.0e-3 | 1.7e-4 | 3.8e-6 | 9.5e-4 |
+
+**Second wells.** From `ψ_N = 0.67` outward `B` has its least at `|z|` from 0.03
+to 0.13 m, up to 2% below the midplane's: the same at both degrees, on both
+meshes and with either fit, and the isotropic plasma on the same coils has none.
+It is the equilibrium's. Further in, some lines have a second well within 0.011 m
+of `z = 0`, `B` there below the midplane's by up to 1.3e-3 T at `PlasmaSize` 0.1,
+`k = 3`, 7e-4 at 0.05, `k = 2`, and 3e-5 at 0.05, `k = 3`: the mesh's error at the
+corner, which the one series smooths over.

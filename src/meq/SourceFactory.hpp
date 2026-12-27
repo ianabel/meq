@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 
+#include "ClosureTable.hpp"
 #include "Coils.hpp"
 #include "ConductorField.hpp"
 #include "Config.hpp"
@@ -86,6 +87,13 @@ namespace meq
 	/// meq::SplineProfile its table derivatives name (Source::
 	/// tableDerivatives()), so a caller moves a slot's entries by name.
 	using SlotTables = std::map<std::string, std::shared_ptr<SplineProfile const>>;
+
+	/// One of `[source.anisotropy] Type = "closure"`'s tables, @a path under
+	/// the key @a key.
+	/// @throws ConfigError where it cannot be read, does not reach both labels
+	///         or reaches past the box's ends.
+	std::shared_ptr<ClosureTable const> loadClosureTable( SourceConfig const &config, std::string const &path,
+	                                                      std::string const &key, std::string const &configFileName );
 
 	/// Construct a source whose profiles are functions of NORMALISED flux, so
 	/// that psi_ax is an unknown of the non-linear system rather than data.

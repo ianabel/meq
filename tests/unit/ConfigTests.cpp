@@ -5553,7 +5553,7 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		{ "beside a one-sided support", normalisedOnly + "ConfineToPlasma = true\n",
 		  anisotropyTable + axisTable + limiterTable, "", "source.anisotropy" },
 		{ "with no Type", boxScalars, anisotropyWith( "Type" ) + boxTail, "", "source.anisotropy.Type" },
-		{ "a Type that is not prescribed", boxScalars,
+		{ "a Type that is neither", boxScalars,
 		  anisotropyWith( "Type", "Type = \"kinetic\"\n" ) + boxTail, "", "source.anisotropy.Type" },
 		{ "with no FluxShapeFile", boxScalars, anisotropyWith( "FluxShapeFile" ) + boxTail, "",
 		  "source.anisotropy.FluxShapeFile" },
@@ -5577,11 +5577,7 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		{ "beside PlasmaCurrent", boxScalars + "PlasmaCurrent = 1.0e5\n", anisotropyTable + boxTail, "",
 		  "source.PlasmaCurrent" },
 		{ "beside [adaptivity]", boxScalars, anisotropyTable + boxTail, "\n[adaptivity]\nEnabled = true\n",
-		  "adaptivity.Enabled" },
-		{ "beside [output] VTK", boxScalars, anisotropyTable + boxTail, "\n[output]\nVTK = true\n",
-		  "output.VTK" },
-		{ "beside [output] FluxSurfaces", boxScalars, anisotropyTable + boxTail,
-		  "\n[output]\nFluxSurfaces = true\n", "output.FluxSurfaces" } };
+		  "adaptivity.Enabled" } };
 
 	for ( Refusal const & r : refusals )
 		for ( NamedBuilder const & source : normalisedSources() )
@@ -5593,14 +5589,15 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 				<< ( key.empty() ? " -- it PARSED" : "" ) );
 		}
 
-	// The two the message has to carry: what MEQ lacks, and where it is open.
+	// The two the message has to carry: that a prescribed Delta has no source
+	// term, and the type that has one.
 	for ( NamedBuilder const & source : normalisedSources() )
 		for ( char const * key : { "DpParDpsin", "FastFraction" } )
 		{
 			std::string const message = refusalMessage( source.build( boxScalars,
 				anisotropyWith( key, std::string( key ) + " = 0.25\n" ) + boxTail ) );
-			BOOST_TEST( ( message.find( "no counterpart" ) != std::string::npos
-			              && message.find( "AN-6e" ) != std::string::npos ),
+			BOOST_TEST( ( message.find( "source" ) != std::string::npos
+			              && message.find( "Type = \"closure\"" ) != std::string::npos ),
 			            source.name << ", " << key << ": " << message );
 		}
 
@@ -5624,12 +5621,118 @@ BOOST_AUTO_TEST_CASE( the_anisotropy_is_refused_where_it_cannot_be_posed )
 		            != std::string::npos );
 	}
 
-	// AND WITHOUT THE TABLE NONE OF THE THREE IT REFUSES IS REFUSED.
+	// THE OUTPUTS THAT DRAW B AND ITS LINES PARSE BESIDE IT.
+	for ( NamedBuilder const & source : normalisedSources() )
+		for ( char const * after : { "\n[output]\nVTK = true\n", "\n[output]\nFluxSurfaces = true\n" } )
+			BOOST_TEST( refusedKey( source.build( boxScalars, anisotropyTable + boxTail ) + after ).empty(),
+			            source.name << ": " << after );
+
+	// AND WITHOUT THE TABLE NONE OF THE THREE IS REFUSED.
 	for ( NamedBuilder const & source : normalisedSources() )
 		for ( char const * after : { "\n[adaptivity]\nEnabled = true\n", "\n[output]\nVTK = true\n",
 		                             "\n[output]\nFluxSurfaces = true\n" } )
 			BOOST_TEST( refusedKey( source.build( boxScalars, boxTail ) + after ).empty(),
 			            source.name << ": " << after );
+}
+
+namespace
+{
+	/// `Type = "closure"` with every key it has, on rotatingSource()'s species.
+	std::string const closureKeys =
+		"\n[source.anisotropy]\n"
+		"Type = \"closure\"\n"
+		"Species = \"deuterium\"\n"
+		"PinnedSpecies = \"electrons\"\n"
+		"Fraction = 0.5\n"
+		"PressureFile = \"closure/pressure.dat\"\n"
+		"BracketFile = \"closure/bracket.dat\"\n"
+		"ParallelPressureFile = \"closure/parallel.dat\"\n";
+
+	std::string closureWith( std::string const & key, std::string const & extra = "" )
+	{
+		std::string text = closureKeys;
+		std::size_t const at = text.find( "\n" + key + " = " );
+		if ( at != std::string::npos )
+			text.erase( at + 1, text.find( '\n', at + 1 ) - at );
+		return text + extra;
+	}
+}
+
+/// A KINETIC CLOSURE'S KEYS: the two species by name as their indices, the
+/// tables against the file's directory, the fraction and the parallel
+/// pressure optional.
+BOOST_AUTO_TEST_CASE( the_closure_keys_parse_as_given )
+{
+	meq::Configuration const c = meq::Configuration::fromString(
+		rotatingSource( boxScalars, closureKeys + boxTail ), "test.toml", "/runs/case" );
+	meq::AnisotropyConfig const & a = c.getSource().anisotropy;
+	std::vector<meq::SpeciesParameters> const & species = c.getSource().getRotating().species;
+	BOOST_TEST( a.given );
+	BOOST_TEST( ( a.type == meq::AnisotropyType::Closure ) );
+	BOOST_TEST( species[ a.species ].name == "deuterium" );
+	BOOST_TEST( species[ a.pinnedSpecies ].name == "electrons" );
+	BOOST_TEST( a.fraction == 0.5 );
+	BOOST_TEST( a.pressureFile == "/runs/case/closure/pressure.dat" );
+	BOOST_TEST( a.bracketFile == "/runs/case/closure/bracket.dat" );
+	BOOST_TEST( a.parallelPressureFile == "/runs/case/closure/parallel.dat" );
+
+	meq::AnisotropyConfig const least = parse( rotatingSource( boxScalars,
+		closureWith( "ParallelPressureFile" ) + boxTail ) ).getSource().anisotropy;
+	BOOST_TEST( least.parallelPressureFile.empty() );
+	BOOST_TEST( parse( rotatingSource( boxScalars, closureWith( "Fraction" ) + boxTail ) )
+	            .getSource().anisotropy.fraction == 1.0 );
+	BOOST_TEST( ( parse( rotatingSource( boxScalars, anisotropyTable + boxTail ) ).getSource().anisotropy.type
+	              == meq::AnisotropyType::Prescribed ) );
+}
+
+BOOST_AUTO_TEST_CASE( the_closure_is_refused_where_it_cannot_be_posed )
+{
+	struct Refusal
+	{
+		char const * what;
+		std::string tail;
+		std::string after;
+		char const * key;
+	};
+	std::vector< Refusal > const refusals = {
+		{ "with no Species", closureWith( "Species" ), "", "source.anisotropy.Species" },
+		{ "a Species there is none of", closureWith( "Species", "Species = \"tritium\"\n" ), "",
+		  "source.anisotropy.Species" },
+		{ "with no PinnedSpecies", closureWith( "PinnedSpecies" ), "", "source.anisotropy.PinnedSpecies" },
+		{ "a PinnedSpecies there is none of", closureWith( "PinnedSpecies", "PinnedSpecies = \"e\"\n" ), "",
+		  "source.anisotropy.PinnedSpecies" },
+		{ "with no PressureFile", closureWith( "PressureFile" ), "", "source.anisotropy.PressureFile" },
+		{ "with no BracketFile", closureWith( "BracketFile" ), "", "source.anisotropy.BracketFile" },
+		{ "an empty ParallelPressureFile", closureWith( "ParallelPressureFile", "ParallelPressureFile = \"\"\n" ), "",
+		  "source.anisotropy.ParallelPressureFile" },
+		{ "Fraction = nan", closureWith( "Fraction", "Fraction = nan\n" ), "", "source.anisotropy.Fraction" },
+		{ "Fraction = 1.5", closureWith( "Fraction", "Fraction = 1.5\n" ), "", "source.anisotropy.Fraction" },
+		{ "the prescribed Delta's Amplitude", closureWith( "", "Amplitude = 1.0\n" ), "", "source.anisotropy.Amplitude" },
+		{ "the prescribed Delta's table", closureWith( "", "FluxShapeFile = \"f.dat\"\n" ), "",
+		  "source.anisotropy.FluxShapeFile" },
+		{ "geq's fast_fraction", closureWith( "", "FastFraction = 0.0\n" ), "", "source.anisotropy.FastFraction" },
+		{ "beside [source.extension]", closureKeys + "\n[source.extension]\nType = \"smooth\"\n", "",
+		  "source.anisotropy.Type" },
+		{ "beside [adaptivity]", closureKeys, "\n[adaptivity]\nEnabled = true\n", "adaptivity.Enabled" } };
+	for ( Refusal const & r : refusals )
+	{
+		std::string const key = refusedKey( rotatingSource( boxScalars, r.tail + boxTail ) + r.after );
+		BOOST_TEST( key == r.key, r.what << ": refused at '" << key << "' where the refusal belongs at '" << r.key << "'" );
+	}
+	// The prescribed Delta takes none of the closure's keys.
+	for ( char const * line : { "Species = \"deuterium\"\n", "BracketFile = \"b.dat\"\n", "Fraction = 1.0\n" } )
+		BOOST_TEST( refusedKey( rotatingSource( boxScalars, anisotropyTable + line + boxTail ) )
+		            .rfind( "source.anisotropy.", 0 ) == 0u, line );
+	// A generated mesh has to have faces on z = 0, where the tables' corner is.
+	{
+		std::string const table = closureWith( "PinnedSpecies", "PinnedSpecies = \"electron\"\n" ) + "\n[boundary]\n";
+		BOOST_TEST( refusedKey( shippedMirrorWith( "[boundary]", table ) ) == "mesh.generate.Symmetric" );
+		std::string symmetric = shippedMirrorWith( "[boundary]", table );
+		symmetric.insert( symmetric.find( "\nAlignPlasma = true" ) + 1, "Symmetric = true\n" );
+		BOOST_TEST( refusedKey( symmetric ).empty(), refusalMessage( symmetric ) );
+	}
+	// A source with no species has no bracket to replace.
+	BOOST_TEST( refusedKey( mhdSource( boxScalars, closureKeys + boxTail ) ) == "source.anisotropy.Type" );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

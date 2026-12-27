@@ -147,18 +147,7 @@ namespace meq
 			throw std::runtime_error( "meq::PressureSource::fieldOf: no B gives | q | = " + std::to_string( q ) + " T at ( "
 			                          + std::to_string( radius ) + ", " + std::to_string( z ) + " ): the pressure is past its "
 			                          "mirror limit there" );
-		double const weight = at.field/q;
-		double const alongR = ( flux.r*flux.rByR + flux.z*flux.zByR )/q, alongZ = ( flux.r*flux.rByZ + flux.z*flux.zByZ )/q;
-		double const weightR = ( at.byFlux*alongR + at.byPsi*psiByR + at.byRadius - weight*alongR )/q;
-		double const weightZ = ( at.byFlux*alongZ + at.byPsi*psiByZ + at.byZ - weight*alongZ )/q;
-		PoloidalVector out;
-		out.r = weight*flux.r;
-		out.z = weight*flux.z;
-		out.rByR = weight*flux.rByR + flux.r*weightR;
-		out.rByZ = weight*flux.rByZ + flux.r*weightZ;
-		out.zByR = weight*flux.zByR + flux.z*weightR;
-		out.zByZ = weight*flux.zByZ + flux.z*weightZ;
-		return out;
+		return fieldAlong( at, flux, psiByR, psiByZ );
 	}
 
 	double PressureSource::f( double, double, double ) const

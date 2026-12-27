@@ -5305,16 +5305,16 @@ namespace meq
 			                                                    PressureSource const *law = nullptr ) const;
 
 			/**
-			 * Delta AT A POINT OF THE ANSWER: ( R, z ) with @a psi the TOTAL
-			 * flux there (psi_c added beside setConductorField()), read as the
-			 * flux law reads it, at the labels the solve last set. What an
-			 * output divides out of q, which under setAnisotropy() is
-			 * ( 1 - Delta )/R grad psi, to report B. Zero without an
-			 * anisotropy.
-			 * @throws std::logic_error beside a meq::FieldAnisotropy, whose
-			 *         Delta reads B.
+			 * THE ANISOTROPY AT A POINT OF THE ANSWER: ( R, z ) with @a psi the
+			 * TOTAL flux there (psi_c added beside setConductorField()), read
+			 * as the flux law reads it, at the labels the solve last set. Its
+			 * Delta is anisotropyAtFlux()'s or anisotropyAtField()'s, which is
+			 * what an output divides out of q, ( 1 - Delta )/R grad psi under
+			 * setAnisotropy(), to report B. Nothing without an anisotropy.
+			 * @param slopes  whether byPsi, byRadius and byZ are wanted.
+			 * @throws std::logic_error for slopes the anisotropy does not give.
 			 */
-			double anisotropyDelta( double radius, double z, double psi ) const;
+			AnisotropyPoint anisotropyPoint( double radius, double z, double psi, bool slopes = false ) const;
 
 			/// The Dirichlet datum g_D for psi on Gamma. Non-homogeneous data is
 			/// the normal case: the level set psi = 0 is the plasma boundary, but a

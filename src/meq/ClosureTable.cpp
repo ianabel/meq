@@ -282,6 +282,13 @@ namespace meq
 		return share*data->at( psi, z ).slope;
 	}
 
+	AnisotropySlopes TabulatedFieldAnisotropy::positionSlopes( double, double z, double psi ) const
+	{
+		if ( !( psi > 0.0 && psi < 1.0 ) )
+			return {};
+		return { 0.0, share*data->at( psi, z ).axialSlope };
+	}
+
 	Anisotropy::Argument TabulatedFieldAnisotropy::argument() const
 	{
 		return Argument::NormalisedFlux;

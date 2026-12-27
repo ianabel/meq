@@ -1170,6 +1170,105 @@ BOOST_AUTO_TEST_CASE( theFieldsNoiseIsNotAWell )
 }
 
 /*
+ * A FIELD WITH A CORNER AT THE MIDPLANE (BandFamilyOptions::midplaneCorner), as
+ * a closure's tables in | z | give one: the circle's B times 1 + a exp( -| z |/w ).
+ * On its halves the fit is the field's everywhere on the line, the ends and the
+ * midplane included, and its derivative across lines the served values'
+ * differenced; one series across the corner misses it by the jump in slope
+ * over the degree, 2 a B/( pi N w ) of a unit half length. On the symmetric
+ * band, the tilted one, whose halves differ in length, and the upper half's.
+ */
+BOOST_AUTO_TEST_CASE( aCornerAtTheMidplaneIsFittedOnItsHalves )
+{
+	double const height = 0.05, width = 0.1;
+	struct Posed
+	{
+		CircleBand band;
+		Parity parity;
+	};
+	for ( Posed const &posed : { Posed{ CircleBand(), Parity::Free }, Posed{ tilted(), Parity::Free },
+	                             Posed{ CircleBand(), Parity::Even } } )
+	{
+		CircleBand const &band = posed.band;
+		meq::InverseBandSolution const solution = solve( band, 0, 0, posed.parity );
+		auto const size = [ & ]( double r, double z )
+		{ return std::hypot( r - band.centre, z )/r*( 1.0 + height*std::exp( -std::abs( z )/width ) ); };
+		meq::BandFamilyOptions options;
+		options.nodes = 33;
+		options.fieldDegree = 48;
+		meq::BandFamilyField const circle = circleField( band, 0.0 );
+		meq::BandFamilyFieldGradient const slopes = circleGradient( band );
+		options.field = [ & ]( std::vector<double> const &radius, std::vector<double> const &z, std::vector<double> &bR,
+		                       std::vector<double> &bZ )
+		{
+			circle( radius, z, bR, bZ );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double const factor = 1.0 + height*std::exp( -std::abs( z[ m ] )/width );
+				bR[ m ] *= factor;
+				bZ[ m ] *= factor;
+			}
+		};
+		options.gradient = [ & ]( std::vector<double> const &radius, std::vector<double> const &z, std::vector<double> &bRR,
+		                          std::vector<double> &bRZ, std::vector<double> &bZR, std::vector<double> &bZZ )
+		{
+			std::vector<double> bR, bZ;
+			circle( radius, z, bR, bZ );
+			slopes( radius, z, bRR, bRZ, bZR, bZZ );
+			for ( std::size_t m = 0; m < radius.size(); ++m )
+			{
+				double const bump = height*std::exp( -std::abs( z[ m ] )/width );
+				double const slope = -( z[ m ] < 0.0 ? -1.0 : 1.0 )*bump/width;
+				bRR[ m ] *= 1.0 + bump;
+				bZR[ m ] *= 1.0 + bump;
+				bRZ[ m ] = bRZ[ m ]*( 1.0 + bump ) + bR[ m ]*slope;
+				bZZ[ m ] = bZZ[ m ]*( 1.0 + bump ) + bZ[ m ]*slope;
+			}
+		};
+		std::vector<double> const labels = { 0.2, 0.5, 0.8 };
+		double const step = 1.0e-4;
+		auto const served = [ & ]( double shift )
+		{
+			options.labels = labels;
+			for ( double &label : options.labels )
+				label += shift;
+			return meq::inverseBandFamily( solution, innerLabel, outerLabel, bandEdge, 0.4, 0.0, endsOf( band ), options );
+		};
+		auto const miss = [ & ]( meq::MirrorGeometry const &family )
+		{
+			double worst = 0.0;
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				for ( std::size_t j = 0; j < line.field.size(); ++j )
+					worst = std::max( worst, std::abs( line.field[ j ]/size( line.radius[ j ], line.z[ j ] ) - 1.0 ) );
+			return worst;
+		};
+		double const across = miss( served( 0.0 ) );
+		options.midplaneCorner = true;
+		meq::MirrorGeometry const family = served( 0.0 ), above = served( step ), below = served( -step );
+		double const halves = miss( family );
+		double derivative = 0.0, largest = 0.0;
+		for ( std::size_t l = 0; l < labels.size(); ++l )
+			for ( std::size_t j = 0; j < family.s.size(); ++j )
+			{
+				double const wanted = ( above.lines[ l ].field[ j ] - below.lines[ l ].field[ j ] )
+				                      /( above.lines[ l ].psi - below.lines[ l ].psi );
+				BOOST_TEST_REQUIRE( family.lines[ l ].fieldPrime.size() == family.s.size() );
+				derivative = std::max( derivative, std::abs( family.lines[ l ].fieldPrime[ j ] - wanted ) );
+				largest = std::max( largest, std::abs( wanted ) );
+			}
+		BOOST_TEST_MESSAGE( "a corner in B: one series misses it by " << across << ", one a half by " << halves
+		                    << "; dB/dpsi against its difference " << derivative/largest );
+		BOOST_TEST( across > 1.0e-4 );
+		BOOST_TEST( halves < 1.0e-8 );
+		BOOST_TEST( derivative < 1.0e-6*largest );
+		if ( posed.parity == Parity::Even )
+			for ( meq::MirrorFieldLine const &line : family.lines )
+				for ( std::size_t j = 0; j < line.field.size(); ++j )
+					BOOST_TEST( line.field[ j ] == line.field[ line.field.size() - 1 - j ] );
+	}
+}
+
+/*
  * OFF A BAND SOLVED ON ITS UPPER HALF EVERY SLOT OF A LINE IS ITS OWN IMAGE
  * ABOUT Z = 0 TO THE BIT, its midplane node at Z = 0 and its halves of one
  * length, on data whose ends are not each other's image; and the slots are the

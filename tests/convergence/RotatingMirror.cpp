@@ -7849,6 +7849,88 @@ BOOST_AUTO_TEST_CASE( theAnisotropicMirrorThroughTheDriverIsTheLibrarys )
 }
 
 /*
+ * AN-6'S CASE THROUGH THE DRIVER: tools/geq-benchmark/cases/closure/meq.toml,
+ * its two tables a deuterium closure in the midplane gauge, against the library
+ * on the same tables and the driver's own mesh: psi_h dof for dof to round-off,
+ * in the same Newton steps, the last quadratic. A table in the wrong slot, a
+ * species or the pinned one misread, or a bracket not set is a difference of
+ * the closure's own size, which the case without it measures. The library's
+ * solve is what meqAgreesWithGeqOnTheClosure holds against geq.
+ */
+BOOST_AUTO_TEST_CASE( theClosureThroughTheDriverIsTheLibrarys )
+{
+	std::filesystem::create_directories( driverScratch );
+	auto const run = []( std::string const &prefix, bool closed )
+	{
+		std::string text = meq::test::shippedConfig( "tools/geq-benchmark/cases/closure/meq.toml" );
+		auto const replace = [ &text ]( std::string const &from, std::string const &to )
+		{
+			std::size_t const at = text.find( from );
+			BOOST_TEST_REQUIRE( at != std::string::npos, "the closure case has no " << from );
+			text.replace( at, from.size(), to );
+		};
+		std::string const stem = std::string( driverScratch ) + "/" + prefix;
+		replace( "File = \"mirror-closure.msh\"", "File = \"" + stem + ".msh\"" );
+		replace( "Directory = \".\"", "Directory = \"" + std::string( driverScratch ) + "\"" );
+		replace( "Prefix = \"mirror-closure\"", "Prefix = \"" + prefix + "\"" );
+		if ( !closed )
+		{
+			std::size_t const first = text.find( "[source.anisotropy]" );
+			text.erase( first, text.find( "[boundary]", first ) - first );
+		}
+		std::ofstream( stem + ".toml" ) << text;
+		DriverRun out;
+		out.stem = stem;
+		out.status = runLogged( "MKL_NUM_THREADS=1 " + std::string( MEQ_RUN_PATH ) + " " + stem + ".toml --gf", stem + ".log" );
+		out.log = readText( stem + ".log" );
+		BOOST_TEST_REQUIRE( out.status == 0, prefix << " exited " << out.status << ":\n" << out.log );
+		return out;
+	};
+	DriverRun const closure = run( "mirror-driver-closure", true ), maxwellian = run( "mirror-driver-closure-none", false );
+	int const driverSteps = static_cast<int>( numberAfter( closure.log, "converged in " ) );
+
+	MirrorProfiles const profiles = closureProfiles();
+	meq::TabulatedFieldAnisotropy const pressure( closureTable( "pressure" ) );
+	Options o;
+	o.meshPath = closure.stem + ".msh";
+	o.order = 2;
+	o.coldStart = true;
+	o.axisGuess = geqFilaments().psi( problem().axisPointR, problem().axisPointZ );
+	o.meshedEnds = true;
+	o.cutRule = true;
+	o.tauFollowsReaction = meq::DiscretisationConfig::defaultTauFollowsReaction;
+	o.profiles = &profiles;
+	o.anisotropy = &pressure;
+	o.closure = closureBracket( 1.0 );
+	std::unique_ptr<MirrorRun> const library = runMirror( o );
+	BOOST_TEST_REQUIRE( library->converged, library->failure );
+	std::vector<double> const &history = library->solver->newtonResiduals();
+	std::string why;
+	BOOST_TEST_REQUIRE( tailIsReadable( history ) );
+	BOOST_TEST( quadraticTail( history, why ), why );
+
+	StoredAnswer const driver = readAnswer( closure.stem ), without = readAnswer( maxwellian.stem );
+	mfem::GridFunction const &solved = library->solver->potential();
+	BOOST_TEST_REQUIRE( driver.psi->Size() == solved.Size() );
+	BOOST_TEST_REQUIRE( without.psi->Size() == solved.Size() );
+	double wiring = 0.0, effect = 0.0, largest = 0.0;
+	for ( int i = 0; i < solved.Size(); ++i )
+	{
+		wiring = std::max( wiring, static_cast<double>( std::abs( ( *driver.psi )( i ) - solved( i ) ) ) );
+		effect = std::max( effect, static_cast<double>( std::abs( ( *driver.psi )( i ) - ( *without.psi )( i ) ) ) );
+		largest = std::max( largest, static_cast<double>( std::abs( solved( i ) ) ) );
+	}
+	std::printf( "\n  AN-6f: a closure through the driver, %d dofs ( max abs %.3e ): driver - library %.3e, the closure's "
+	             "effect %.3e; Newton: driver %d, library %zu steps\n", solved.Size(), largest, wiring, effect,
+	             driverSteps, history.size() - 1 );
+	std::fflush( stdout );
+	double const bound = meq::tests::scalarAgreementFloor( 1.0e-12, largest );
+	BOOST_TEST( wiring < bound, "the driver's psi_h is " << wiring << " from the library's on the same tables" );
+	BOOST_TEST( driverSteps == static_cast<int>( history.size() ) - 1 );
+	BOOST_TEST( effect > 1.0e3*bound );
+}
+
+/*
  * [source.anisotropy] IN THE MIDPLANE GAUGE, THROUGH THE DRIVER: the shipped
  * mirror's tables read as midplane densities, as the isotropic midplane case
  * reads them, with the table above.

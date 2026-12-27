@@ -1368,6 +1368,24 @@ if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 endif()
 
+# ClosureMirror: a kinetic closure from the file (tools/geq-benchmark/cases/
+# closure): what its run writes and warns of, a part each. Its own meshes, made by meq-run.
+if(TARGET meq_core AND TARGET meq AND TARGET meq-convert AND NOT _solver_index EQUAL -1
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/ClosureMirror.cpp")
+	add_executable(ClosureMirror "convergence/ClosureMirror.cpp")
+	target_include_directories(ClosureMirror PRIVATE
+		"${CMAKE_CURRENT_SOURCE_DIR}")
+	target_link_libraries(ClosureMirror PRIVATE
+		${MEQ_TEST_CORE}
+		Boost::unit_test_framework)
+	target_compile_definitions(ClosureMirror PRIVATE
+		MEQ_RUN_PATH="${CMAKE_BINARY_DIR}/meq-run"
+		MEQ_CONVERT_PATH="$<TARGET_FILE:meq-convert>")
+	set(MEQ_SPLIT_ClosureMirrorLines theClosuresLinesAreItsFields)
+	set(MEQ_SPLIT_ClosureMirrorPrescribed aPrescribedDeltasLinesAreItsFields)
+	meq_add_split_test(ClosureMirror GROUPS ClosureMirrorLines ClosureMirrorPrescribed)
+endif()
+
 # MirrorLabelExtension: SMOOTH-LABEL-EXTENSION-PLAN.md SL-1, gf1-jump's
 # inner label at the extension's rate through meq::Run, on meq-run's meshes.
 if(TARGET meq_core AND TARGET meq AND NOT _solver_index EQUAL -1

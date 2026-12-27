@@ -244,6 +244,14 @@ namespace meq
 		 * lengths. On a band solved on its upper half (InverseBandSolution::
 		 * upDownSymmetric) sigma is s and the fit is EVEN, its odd modes zero:
 		 * B is even about z = 0 to the bit.
+		 *
+		 * WITH A CORNER AT THE MIDPLANE (BandFamilyOptions::midplaneCorner) t is
+		 * s, which is zero there, and the points are Gauss-Chebyshev's of each
+		 * half, in u = 2 | s | - 1. The even part of B is a series in T_k( u ) and the
+		 * odd one sign( s ) times a series in T_k( u ) - T_k( -1 ), so the halves
+		 * meet at the midplane and their slopes need not. Coefficient 2 k is the
+		 * even part's k-th and 2 k - 1 the odd one's, so a degree holds the same
+		 * wavelength as the one series', and fitDegreeOf() reads both alike.
 		 */
 		std::size_t constexpr fitDegreeCap = bandFieldDegreeCap, fitSamples = 2*fitDegreeCap, fitBlock = 8;
 
@@ -271,38 +279,6 @@ namespace meq
 				curvature->swap( second );
 		}
 
-		/// The samples' t, and what takes samples to coefficients: mode k's
-		/// weight on sample i, w_k T_k( t_i ), to the cap.
-		struct FitRule
-		{
-			std::vector<double> t, analysis;
-
-			explicit FitRule( bool even ) : t( fitSamples ), analysis( ( fitDegreeCap + 1 )*fitSamples )
-			{
-				double const count = static_cast<double>( fitSamples );
-				std::vector<double> row;
-				for ( std::size_t i = 0; i < fitSamples; ++i )
-				{
-					// Mirrored to the bit: sin is odd, where cos of the
-					// complement is so to an ulp.
-					t[ i ] = std::sin( pi*( static_cast<double>( 2*i + 1 ) - count )/( 2.0*count ) );
-					chebyshevRow( t[ i ], fitDegreeCap, row );
-					for ( std::size_t k = 0; k <= fitDegreeCap; ++k )
-						analysis[ k*fitSamples + i ] = even && k % 2 == 1 ? 0.0 : ( k == 0 ? 1.0 : 2.0 )/count*row[ k ];
-				}
-			}
-
-			/// The coefficients of @a samples to @a degree.
-			std::vector<double> coefficients( std::vector<double> const &samples, std::size_t degree ) const
-			{
-				std::vector<double> c( degree + 1, 0.0 );
-				for ( std::size_t k = 0; k <= degree; ++k )
-					for ( std::size_t i = 0; i < fitSamples; ++i )
-						c[ k ] += analysis[ k*fitSamples + i ]*samples[ i ];
-				return c;
-			}
-		};
-
 		double sumOver( std::vector<double> const &coefficients, std::vector<double> const &row )
 		{
 			double sum = 0.0;
@@ -324,6 +300,100 @@ namespace meq
 			}
 			return coefficients[ 0 ] + t*next - afterNext;
 		}
+
+		/// The samples' t, and what takes samples to coefficients: mode k's
+		/// weight on sample i, w_k T_k( t_i ), to the cap.
+		struct FitRule
+		{
+			bool corner;
+			std::vector<double> t, analysis;
+
+			explicit FitRule( bool even, bool cornerIn = false )
+				: corner( cornerIn ), t( fitSamples ), analysis( ( fitDegreeCap + 1 )*fitSamples )
+			{
+				if ( corner )
+				{
+					onHalves( even );
+					return;
+				}
+				double const count = static_cast<double>( fitSamples );
+				std::vector<double> row;
+				for ( std::size_t i = 0; i < fitSamples; ++i )
+				{
+					// Mirrored to the bit: sin is odd, where cos of the
+					// complement is so to an ulp.
+					t[ i ] = std::sin( pi*( static_cast<double>( 2*i + 1 ) - count )/( 2.0*count ) );
+					chebyshevRow( t[ i ], fitDegreeCap, row );
+					for ( std::size_t k = 0; k <= fitDegreeCap; ++k )
+						analysis[ k*fitSamples + i ] = even && k % 2 == 1 ? 0.0 : ( k == 0 ? 1.0 : 2.0 )/count*row[ k ];
+				}
+			}
+
+			void onHalves( bool even )
+			{
+				std::size_t const half = fitSamples/2;
+				double const count = static_cast<double>( half );
+				std::vector<double> row;
+				for ( std::size_t i = 0; i < half; ++i )
+				{
+					double const u = std::sin( pi*( static_cast<double>( 2*i + 1 ) - count )/( 2.0*count ) );
+					std::size_t const above = half + i, below = half - 1 - i;
+					t[ above ] = 0.5*( 1.0 + u );
+					t[ below ] = -t[ above ];
+					chebyshevRow( u, fitDegreeCap/2, row );
+					for ( std::size_t k = 0; k <= fitDegreeCap/2; ++k )
+					{
+						// Each parity's part is half the two samples' sum or difference.
+						double const weight = ( k == 0 ? 0.5 : 1.0 )/count*row[ k ];
+						analysis[ 2*k*fitSamples + above ] = analysis[ 2*k*fitSamples + below ] = weight;
+						if ( k == 0 || even )
+							continue;
+						analysis[ ( 2*k - 1 )*fitSamples + above ] = weight;
+						analysis[ ( 2*k - 1 )*fitSamples + below ] = -weight;
+					}
+				}
+			}
+
+			/// Sample @a i's sigma on a line whose midplane is at @a s0.
+			double sigma( std::size_t i, double s0 ) const
+			{
+				return corner ? s0 + t[ i ]*( t[ i ] < 0.0 ? 1.0 + s0 : 1.0 - s0 ) : t[ i ];
+			}
+
+			/// @a coefficients' series at @a sigma of that line.
+			double at( std::vector<double> const &coefficients, double sigma, double s0 ) const
+			{
+				if ( !corner )
+					return fitAt( coefficients, sigma );
+				std::vector<double> row;
+				rowOf( ( sigma - s0 )/( sigma < s0 ? 1.0 + s0 : 1.0 - s0 ), coefficients.size() - 1, row );
+				return sumOver( coefficients, row );
+			}
+
+			/// The corner's basis at @a s, to @a degree.
+			static void rowOf( double s, std::size_t degree, std::vector<double> &out )
+			{
+				std::vector<double> row;
+				chebyshevRow( 2.0*std::abs( s ) - 1.0, ( degree + 1 )/2, row );
+				out.assign( degree + 1, 1.0 );
+				for ( std::size_t k = 1; k <= degree; ++k )
+				{
+					std::size_t const mode = ( k + 1 )/2;
+					double const odd = row[ mode ] - ( mode % 2 == 0 ? 1.0 : -1.0 );
+					out[ k ] = k % 2 == 0 ? row[ mode ] : s < 0.0 ? -odd : odd;
+				}
+			}
+
+			/// The coefficients of @a samples to @a degree.
+			std::vector<double> coefficients( std::vector<double> const &samples, std::size_t degree ) const
+			{
+				std::vector<double> c( degree + 1, 0.0 );
+				for ( std::size_t k = 0; k <= degree; ++k )
+					for ( std::size_t i = 0; i < fitSamples; ++i )
+						c[ k ] += analysis[ k*fitSamples + i ]*samples[ i ];
+				return c;
+			}
+		};
 
 		/*
 		 * THE DEGREE, ONE FOR THE FAMILY, FROM THE LINES' OWN COEFFICIENTS: they
@@ -521,13 +591,14 @@ namespace meq
 		 * sample's |B| moves by grad| B | . X_psi, its sigma being held, and
 		 * grad| B | = ( B_R grad B_R + B_Z grad B_Z )/| B | from the field's
 		 * gradient; the coefficients are linear in the samples; and a node at
-		 * fixed s moves through the fit by sigma_j'.
+		 * fixed s moves through the fit by sigma_j'. With a corner the samples
+		 * hold s instead, moving by X_sigma sigma_i' too, and so do the nodes.
 		 */
 		void fieldDerivative( FitRule const &rule, Line const &line, std::vector<double> const &readBR, std::vector<double> const &readBZ,
 		                      std::vector<double> const &bRR, std::vector<double> const &bRZ,
 		                      std::vector<double> const &bZR, std::vector<double> const &bZZ,
 		                      std::vector<double> const &fit, std::vector<double> const &nodeSigma,
-		                      std::vector<double> const &nodeSigmaPrime, MirrorFieldLine &out )
+		                      std::vector<double> const &nodeSigmaPrime, double s0, double s0Prime, MirrorFieldLine &out )
 		{
 			std::vector<double> moved( fitSamples );
 			for ( std::size_t i = 0; i < fitSamples; ++i )
@@ -537,13 +608,22 @@ namespace meq
 				if ( !( std::isfinite( gR ) && std::isfinite( gZ ) ) )
 					throw std::runtime_error( "meq::inverseBandFamily: the field's gradient is not finite on the line "
 					                          "at psi_N = " + std::to_string( out.normalisedFlux ) );
-				moved[ i ] = gR*line.at( line.rp, rule.t[ i ] ) + gZ*line.at( line.zp, rule.t[ i ] );
+				double const sigma = rule.sigma( i, s0 );
+				moved[ i ] = gR*line.at( line.rp, sigma ) + gZ*line.at( line.zp, sigma );
+				if ( rule.corner )
+					moved[ i ] += ( gR*line.at( line.rs, sigma ) + gZ*line.at( line.zs, sigma ) )
+					              *( 1.0 - std::abs( rule.t[ i ] ) )*s0Prime;
 			}
 			std::vector<double> const across = rule.coefficients( moved, fit.size() - 1 );
 			out.fieldPrime.resize( nodeSigma.size() );
 			std::vector<double> row, slope;
 			for ( std::size_t j = 0; j < nodeSigma.size(); ++j )
 			{
+				if ( rule.corner )
+				{
+					out.fieldPrime[ j ] = rule.at( across, nodeSigma[ j ], s0 );
+					continue;
+				}
 				chebyshevRow( nodeSigma[ j ], fit.size() - 1, row, &slope );
 				out.fieldPrime[ j ] = sumOver( across, row ) + sumOver( fit, slope )*nodeSigmaPrime[ j ];
 			}
@@ -748,7 +828,7 @@ namespace meq
 			/// fit's coefficients.
 			std::vector<double> radius, z, bR, bZ, b, gRR, gRZ, gZR, gZZ, fit;
 		};
-		FitRule const rule( band.upDownSymmetric );
+		FitRule const rule( band.upDownSymmetric, options.midplaneCorner );
 		std::size_t const count = labels.size();
 		std::vector<Pending> pending( count );
 		std::vector<std::exception_ptr> failed( count );
@@ -860,8 +940,9 @@ namespace meq
 				sigmas.insert( sigmas.end(), samples.begin(), samples.end() );
 				if ( options.field )
 				{
-					for ( double const sigma : rule.t )
+					for ( std::size_t i = 0; i < fitSamples; ++i )
 					{
+						double const sigma = rule.sigma( i, s0 );
 						p.radius.push_back( line.at( line.r, sigma ) );
 						p.z.push_back( line.at( line.z, sigma ) );
 					}
@@ -974,7 +1055,7 @@ namespace meq
 				Quadrature const &quadrature = p.quadrature;
 				std::vector<double> fieldAt( sigmas.size() );
 				for ( std::size_t m = 0; m < sigmas.size(); ++m )
-					fieldAt[ m ] = options.field ? fitAt( p.fit, sigmas[ m ] ) : line.field( sigmas[ m ] );
+					fieldAt[ m ] = options.field ? rule.at( p.fit, sigmas[ m ], s0 ) : line.field( sigmas[ m ] );
 
 				out.bMidplane = fieldAt[ 0 ];
 				// dR_mid/dpsi off the map, as the nodes' are: the midplane
@@ -1021,7 +1102,7 @@ namespace meq
 					mapFieldDerivative( line, nodeSigma, nodeSigmaPrime, out );
 				else if ( options.gradient )
 					fieldDerivative( rule, line, p.bR, p.bZ, p.gRR, p.gRZ, p.gZR, p.gZZ, p.fit, nodeSigma,
-					                 nodeSigmaPrime, out );
+					                 nodeSigmaPrime, s0, reading.sigmaMidplanePrime, out );
 				// THE LOWER HALF IS THE UPPER'S IMAGE TO THE BIT: read off
 				// the band's two halves, it was that to round-off.
 				if ( band.upDownSymmetric )
@@ -1042,7 +1123,7 @@ namespace meq
 				double residual = 0.0;
 				if ( options.field )
 					for ( std::size_t i = 0; i < fitSamples; ++i )
-						residual = std::max( residual, std::abs( p.b[ i ] - fitAt( p.fit, rule.t[ i ] ) ) );
+						residual = std::max( residual, std::abs( p.b[ i ] - rule.at( p.fit, rule.sigma( i, s0 ), s0 ) ) );
 				else
 				{
 					std::size_t first = 0;
@@ -1547,6 +1628,9 @@ namespace meq
 		double const sign = family.psiBoundary > family.psiInner ? 1.0 : -1.0;
 		double const width = band.psiAxis.nodes.back() - band.psiAxis.nodes.front();
 		std::vector<double> const weights = bandAxisWeights( band.sigmaAxis );
+		if ( options.midplaneCorner )
+			throw std::invalid_argument( "meq::InverseBandFamilyTangent: the tangent of a line fitted on its halves "
+			                             "(BandFamilyOptions::midplaneCorner) is not built" );
 		FitRule const rule( band.upDownSymmetric );
 		std::size_t const degree = family.fieldDegree;
 		if ( degree == 0 || degree > fitDegreeCap )

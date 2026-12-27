@@ -144,6 +144,12 @@ namespace meq
 		/// above the field's noise, over all the lines
 		/// (MirrorGeometry::fieldDegree).
 		std::size_t fieldDegree = 0;
+		/// Whether B along a line has a corner at the midplane, as under a
+		/// closure's tables in | z |: B's fit is then a series on each half,
+		/// the two meeting at the midplane. One series across a corner misses
+		/// B beside it by the jump in slope over the degree, and rings along
+		/// the line. The family's tangent refuses it.
+		bool midplaneCorner = false;
 	};
 
 	/**
