@@ -15,6 +15,7 @@
  */
 
 #include <stdexcept>
+#include <vector>
 
 namespace meq
 {
@@ -85,6 +86,9 @@ namespace meq
 			/// Delta = 0, and P there; not found past the mirror limit.
 			virtual FieldStrength fieldStrength( double psiN, double radius, double z, double flux,
 			                                     double permeability ) const = 0;
+
+			/// The psi_N, ascending, P or its slopes jump at; none by default.
+			virtual std::vector<double> jumps() const { return {}; }
 
 		protected:
 			PressureFunction() = default;

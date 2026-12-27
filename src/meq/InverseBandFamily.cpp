@@ -1416,6 +1416,7 @@ namespace meq
 			};
 
 			slots.radiusPrime.assign( nodes, 0.0 );
+			slots.zPrime.assign( nodes, 0.0 );
 			for ( std::size_t j = 0; j < nodes; ++j )
 			{
 				double const sigma = base.nodeSigma[ j ], shift = base.shift[ j ];
@@ -1423,6 +1424,9 @@ namespace meq
 				slots.radiusPrime[ j ] = at( tRp, sigma ) + at( line.rps, sigma )*dSigma
 				                         + ( at( dRs, sigma ) + at( line.rss, sigma )*dSigma )*sigmaPrime
 				                         + base.nodeRs[ j ]*shift*dS0Prime;
+				slots.zPrime[ j ] = at( tZp, sigma ) + at( line.zps, sigma )*dSigma
+				                    + ( at( dZs, sigma ) + at( line.zss, sigma )*dSigma )*sigmaPrime
+				                    + base.nodeZs[ j ]*shift*dS0Prime;
 			}
 			if ( gradient == nullptr )
 				return;
@@ -1802,7 +1806,7 @@ namespace meq
 		for ( std::size_t l = 0; l < m.lines.size(); ++l )
 		{
 			Impl::LineMap const &map = m.lines[ l ];
-			if ( !bar[ l ].radiusPrime.empty() || !bar[ l ].fieldPrime.empty() )
+			if ( !bar[ l ].radiusPrime.empty() || !bar[ l ].zPrime.empty() || !bar[ l ].fieldPrime.empty() )
 				throw std::logic_error( "meq::InverseBandFamilyTangent::applyTransposed: the nodes' dX/dpsi and "
 				                        "dB/dpsi have no transpose (G'^T is deferred)" );
 			std::vector<double> const y = slotsToVector( bar[ l ], m.nodes );

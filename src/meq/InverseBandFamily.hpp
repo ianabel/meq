@@ -218,12 +218,12 @@ namespace meq
 		/// The line's derivatives across lines (MirrorFieldLine::vPrimePrime,
 		/// lengthLowerPrime, lengthUpperPrime): their directions, E''s.
 		double vPrimePrime = 0.0, lengthLowerPrime = 0.0, lengthUpperPrime = 0.0;
-		/// The nodes' dR/dpsi and dB/dpsi at fixed s (MirrorFieldLine's
-		/// radiusPrime and fieldPrime, the map's motion): their directions,
+		/// The nodes' dR/dpsi, dZ/dpsi and dB/dpsi at fixed s (MirrorFieldLine's
+		/// radiusPrime, zPrime and fieldPrime, the map's motion): their directions,
 		/// E''s. fieldPrime is served where the tangent has the field's
 		/// second derivatives and apply() the direction's gradient, and is
 		/// empty otherwise. Forward only: the transpose refuses them.
-		std::vector<double> radiusPrime, fieldPrime;
+		std::vector<double> radiusPrime, zPrime, fieldPrime;
 	};
 
 	class InverseBandFamilyTangent

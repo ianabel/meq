@@ -135,6 +135,25 @@ namespace meq
 		double perpendicular = 0.0;
 	};
 
+	/// One species' density at a point, m^-3, and its slopes in psi_N, R, z and
+	/// B, each with the other three held.
+	struct DensityReading
+	{
+		double value = 0.0;
+		double byPsi = 0.0;
+		double byRadius = 0.0;
+		double byZ = 0.0;
+		double byField = 0.0;
+	};
+
+	/// phi at a point, V, and its slopes in psi_N at fixed z and in z.
+	struct PotentialReading
+	{
+		double value = 0.0;
+		double byPsi = 0.0;
+		double byZ = 0.0;
+	};
+
 	class DistributionPressure : public PressureFunction
 	{
 		public:
@@ -186,6 +205,9 @@ namespace meq
 
 			PressureValue withSlopes( double psiN, double radius, double z, double field, PressureSlopes &slopes ) const override;
 
+			/// The transport cells' interior faces: a DG profile's own jumps.
+			std::vector<double> jumps() const override;
+
 			/// at(), the moments read off the ( E, mu ) cells and not the table.
 			PressureValue exact( double psiN, double radius, double z, double field ) const;
 
@@ -194,12 +216,22 @@ namespace meq
 
 			SpeciesPressure species( std::size_t index, double psiN, double radius, double z, double field ) const;
 
+			DensityReading density( std::size_t index, double psiN, double radius, double z, double field ) const;
+
+			/// The density where the potential energy is zero, on phi = 0 at
+			/// R_0: for a Maxwellian its N, whatever B.
+			DensityReading densityAtRest( std::size_t index, double psiN, double field ) const;
+
 			/// U_s and its first two psi_N-derivatives at fixed ( R, z ).
 			CellwiseValue potentialEnergy( std::size_t index, double psiN, double radius, double z ) const;
 
 			/// phi, V, and omega, rad/s.
 			double potential( double psiN, double z ) const;
 			double rotation( double psiN ) const;
+			/// The same, and R_0, m, each with its slopes.
+			PotentialReading potentialReading( double psiN, double z ) const;
+			CellwiseValue rotationReading( double psiN ) const;
+			CellwiseValue midplaneReading( double psiN ) const;
 
 			/// How far below an open edge a species' f_s is read at ( R, z, B )
 			/// on the surface at transport node @a node
@@ -253,6 +285,10 @@ namespace meq
 			Column column( Table const &table, Point const &at, std::size_t node, double potential ) const;
 			Local tabulated( Table const &table, Point const &at, double potential, double field ) const;
 			Local direct( HeldSpecies const &one, Point const &at, double potential, double field ) const;
+			/// Species @a index's density where its potential energy is
+			/// @a potentialHere, of slopes @a byR and @a byZ in the place.
+			DensityReading densityWhere( std::size_t index, Point const &at, CellwiseValue const &potentialHere, double byR,
+			                             double byZ, double field ) const;
 			/// @a slopes: filled where not null.
 			PressureValue sum( Point const &at, double field, bool offTheCells, PressureSlopes *slopes = nullptr ) const;
 

@@ -728,7 +728,7 @@ tangent or a response, so `applyResponse` there is refused by name. MaNTA's sche
 (`coupling_from()`), the degree required except on a restart and checked
 against the first `Solve`'s points, which fix `k`; `[MEQEquilibrium]` repeats
 neither. Its slots are DM4's and route A's outputs by name, the node
-slots one a node (`R_j_<i>`, `B_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
+slots one a node (`R_j_<i>`, `B_j_<i>`, `Z_j_<i>`, `phi_j_<i>`, `n_j_<s>_<i>`). `Π` takes
 each ion's content and `L` per unit `x` to their moments against MEQ's
 face-knot basis, exactly: in every cell the degree-`k` polynomial its basis
 nodes fix, integrated by Gauss–Legendre at enough points for degree `p + k`
@@ -1155,7 +1155,10 @@ slot count needs `MirrorNodeCount` fixed for the run, never re-derived per
 equilibrium. The mirror ratios and the status code are derived or bits, not
 slots. SI. Beside them, what the mirror case reads as `x`-derivatives:
 `dVprime_dx`, `dL_par_lower_dx`, `dL_par_upper_dx`, and `dR_j_dx`, `dB_j_dx`
-at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**).
+at fixed `s` (MC-8 item 1, → **[M-605](MEASUREMENTS.md#m-605)**); and the
+nodes' `Z_j` with `dZ_j_dx`, which a potential on the lines is carried to fixed
+`z` by. A run whose plasma is given (`ANISOTROPY-PLAN.md` AN-7f) has two more a
+line, `content_<s>` and `residual_charge`.
 
 **DM5. The coupled acceptance's working point — decided 2026-11-21: GF1 at a
 voltage where the loose loop converges.** Separately, at MC-5, the 400 kV stall

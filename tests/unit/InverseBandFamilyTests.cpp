@@ -774,6 +774,7 @@ namespace
 			s.lengthUpperPrime = line.lengthUpperPrime;
 			s.radiusPrime = line.radiusPrime;
 			s.fieldPrime = line.fieldPrime;
+			s.zPrime = line.zPrime;
 			s.radius = line.radius;
 			s.z = line.z;
 			s.field = line.field;
@@ -785,7 +786,7 @@ namespace
 	/// Each kind of slot as one list, for kind-by-kind comparison.
 	std::vector<std::vector<double>> kinds( std::vector<meq::BandLineSlots> const &slots )
 	{
-		std::vector<std::vector<double>> out( 14 );
+		std::vector<std::vector<double>> out( 15 );
 		for ( meq::BandLineSlots const &s : slots )
 		{
 			out[ 0 ].push_back( s.rMidplane );
@@ -802,12 +803,13 @@ namespace
 			out[ 11 ].push_back( s.lengthUpperPrime );
 			out[ 12 ].insert( out[ 12 ].end(), s.radiusPrime.begin(), s.radiusPrime.end() );
 			out[ 13 ].insert( out[ 13 ].end(), s.fieldPrime.begin(), s.fieldPrime.end() );
+			out[ 14 ].insert( out[ 14 ].end(), s.zPrime.begin(), s.zPrime.end() );
 		}
 		return out;
 	}
-	char const *const kindName[ 14 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
+	char const *const kindName[ 15 ] = { "R_mid", "dR_mid/dpsi", "B_mid", "V'", "L_lower", "L_upper", "R_j", "Z_j",
 		                                 "B_j", "dV'/dpsi", "dL_lower/dpsi", "dL_upper/dpsi", "dR_j/dpsi",
-		                                 "dB_j/dpsi" };
+		                                 "dB_j/dpsi", "dZ_j/dpsi" };
 
 	meq::InverseBandOptions frozenAt( meq::InverseBandSolution const &s )
 	{
@@ -1040,6 +1042,7 @@ void checkTheTransposeIsTheAdjoint( Parity parity )
 	{
 		BOOST_TEST( f.fieldPrime.empty() );
 		f.radiusPrime.clear();
+		f.zPrime.clear();
 	}
 	std::vector<meq::BandLineSlots> bar = forward;
 	double phase = 0.0;

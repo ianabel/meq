@@ -833,9 +833,14 @@ def test_the_held_content_step_reaches_the_exact_steps_answer(coupled):
         assert legs["content_steps_prepared"] + legs["content_steps_held"] == legs["newton_iterations"]
     assert held[1][1]["content_steps_held"] > 0, "the second resolve took no held step"
     worst = []
+    names = coupling.slot_names()
+    # A node's height and its slope are read against the line's: at the
+    # midplane node both are zero but for round-off.
+    lines = {kind: [k for k, name in enumerate(names) if name.startswith(kind + "_")] for kind in ("Z_j", "dZ_j_dx")}
     for (a, _), (b, _) in zip(exact, held):
-        for k, name in enumerate(coupling.slot_names()):
-            scale = numpy.max(numpy.abs(a[k]))
+        for k, name in enumerate(names):
+            of = next((rows for rows in lines.values() if k in rows), [k])
+            scale = numpy.max(numpy.abs(a[of]))
             if scale == 0.0:
                 continue
             worst.append((numpy.max(numpy.abs(a[k] - b[k])) / scale, name))
@@ -1113,7 +1118,7 @@ def test_v_primes_and_the_lengths_x_derivatives_are_the_lines_differenced(lined)
 
 
 def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):
-    """dR_j_dx and dB_j_dx are the served R_j's and B_j's x-derivatives at
+    """dR_j_dx, dZ_j_dx and dB_j_dx are the served R_j's, Z_j's and B_j's x-derivatives at
     fixed s, to MEQ's accuracy target of each slot's scale beside the ladder's
     spread and rounding: the band's map read exactly, B_j's the fit's to q~'s
     gradient (MEASUREMENTS.md M-605, M-787). At steps clear of the fit's kinks,
@@ -1122,6 +1127,9 @@ def test_the_nodes_x_derivatives_are_the_lines_differenced(lined):
     for j in range(NODES):
         pairs[f"dR_j_dx_{j}"] = f"R_j_{j}"
         pairs[f"dB_j_dx_{j}"] = f"B_j_{j}"
+        # The midplane node and the throats are at one Z on every line.
+        if j not in (0, (NODES - 1) // 2, NODES - 1):
+            pairs[f"dZ_j_dx_{j}"] = f"Z_j_{j}"
     over = _lines_differenced(lined, pairs, (), NODES_STEPS, clear_of_kinks=True)
     assert not over, "a node's x-derivative is not its served value's: " + "; ".join(over[:6])
 #: MaNTA's GF1 (tests/data/mirror-manta-gf1.toml) and its initial state at its

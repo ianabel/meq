@@ -693,6 +693,12 @@ namespace meq
 		return sum( point( psiN, radius, z ), field, false, &slopes );
 	}
 
+	std::vector<double> DistributionPressure::jumps() const
+	{
+		std::vector<double> const &faces = plasma.cells.faces();
+		return { faces.begin() + 1, faces.end() - 1 };
+	}
+
 	PressureValue DistributionPressure::exact( double psiN, double radius, double z, double field ) const
 	{
 		return sum( point( psiN, radius, z ), field, true );
@@ -711,6 +717,65 @@ namespace meq
 	double DistributionPressure::rotation( double psiN ) const
 	{
 		return plasma.cells.evaluate( plasma.rotation, psiN ).value;
+	}
+
+	PotentialReading DistributionPressure::potentialReading( double psiN, double z ) const
+	{
+		Point const at = point( psiN, 0.0, z );
+		return { at.potential.value, at.potential.slope, at.potentialByZ };
+	}
+
+	CellwiseValue DistributionPressure::rotationReading( double psiN ) const
+	{
+		return plasma.cells.evaluate( plasma.rotation, psiN );
+	}
+
+	CellwiseValue DistributionPressure::midplaneReading( double psiN ) const
+	{
+		return plasma.cells.evaluate( plasma.midplaneRadius, psiN );
+	}
+
+	DensityReading DistributionPressure::densityWhere( std::size_t index, Point const &at, CellwiseValue const &potentialHere,
+	                                                   double byR, double byZ, double field ) const
+	{
+		HeldSpecies const &one = plasma.species.at( index );
+		DensityReading out;
+		double byPotential = 0.0;
+		if ( !one.surfaces.empty() )
+		{
+			Local const m = tabulated( tables[ at.cell*plasma.species.size() + index ], at, potentialHere.value, field );
+			out.value = -m.byU;
+			out.byPsi = -m.byPsiU;
+			out.byField = -m.byBU;
+			byPotential = -m.byUU;
+		}
+		for ( HeldMaxwellian const &maxwellian : one.maxwellians )
+		{
+			CellwiseValue const density = read( maxwellian.density, at ), temperature = read( maxwellian.temperature, at );
+			double const y = potentialHere.value/temperature.value, factor = std::exp( -y );
+			out.value += density.value*factor;
+			out.byPsi += factor*( density.slope + density.value*y*temperature.slope/temperature.value );
+			byPotential -= density.value*factor/temperature.value;
+		}
+		out.byPsi += byPotential*potentialHere.slope;
+		out.byRadius = byPotential*byR;
+		out.byZ = byPotential*byZ;
+		return out;
+	}
+
+	DensityReading DistributionPressure::density( std::size_t index, double psiN, double radius, double z, double field ) const
+	{
+		needTable();
+		HeldSpecies const &one = plasma.species.at( index );
+		Point const at = point( psiN, radius, z );
+		double const w = at.rotation.value;
+		return densityWhere( index, at, energy( one, at ), -one.mass*w*w*radius, one.charge*at.potentialByZ, field );
+	}
+
+	DensityReading DistributionPressure::densityAtRest( std::size_t index, double psiN, double field ) const
+	{
+		needTable();
+		return densityWhere( index, point( psiN, 0.0, 0.0 ), {}, 0.0, 0.0, field );
 	}
 
 	double DistributionPressure::continuation( std::size_t index, std::size_t node, double radius, double z, double field ) const

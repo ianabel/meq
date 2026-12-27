@@ -1317,6 +1317,19 @@ struct meq::Run::Impl
 	/// EquilibriumSnapshot::heldLines, on the band's lines at the transport
 	/// cells' nodes.
 	std::vector<meq::EquilibriumSnapshot::HeldLine> readHeldLines();
+	/// What a held plasma delivers on one line: each species' content, by its
+	/// index, the angular momentum, and the largest residual charge.
+	struct HeldDelivery
+	{
+		std::vector<double> content;
+		double angularMomentum = 0.0;
+		double residualCharge = 0.0;
+		double residualChargeZ = 0.0;
+	};
+	HeldDelivery heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const;
+	/// deliverContents() of a held plasma, its contentLines and the crossings
+	/// among them.
+	void deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) const;
 	/// Those lines into the .nc, on a dimension of their own, and each limit's
 	/// least margin with where it is as attributes.
 	void writeHeldLines( meq::NetCDFWriter &writer );
@@ -1395,7 +1408,7 @@ struct meq::Run::Impl
 	/// A rotating box's delivered contents and angular momentum on
 	/// @a snapshot's lines (EquilibriumSnapshot::deliveredContents,
 	/// deliveredAngularMomentum), and a content-driven session's lines
-	/// (contentLines); nothing otherwise.
+	/// and a held plasma's (contentLines); nothing otherwise.
 	void deliverContents( meq::EquilibriumSnapshot &snapshot ) const;
 	/// The bordered midplane gauge's crossing on @a snapshot's lines and
 	/// its values-only lines (EquilibriumSnapshot::gaugeCrossing and
@@ -2487,6 +2500,11 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
 {
 	if ( !snapshot.mirror )
 		return;
+	if ( heldInForce )
+	{
+		deliverHeldContents( snapshot );
+		return;
+	}
 	// Any rotating box delivers its contents and angular momentum, a table
 	// state's as a content-driven one's: what a transport code's contents
 	// for that state are (MANTA-EQUILIBRIUM-PLAN.md section 8.5.9).
@@ -2618,7 +2636,7 @@ void meq::Run::Impl::deliverContents( meq::EquilibriumSnapshot &snapshot ) const
  */
 void meq::Run::Impl::deliverGaugeCrossings( meq::EquilibriumSnapshot &snapshot ) const
 {
-	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() )
+	if ( !snapshot.mirror || snapshot.midplaneGaugeCrossings.empty() || heldInForce )
 		return;
 	std::shared_ptr<meq::Profile const> const crossing = meq::crossingThroughKnots(
 		std::make_shared<meq::CardinalSpline const>( solver->midplaneGaugeLower(), solver->midplaneGaugeUpper(), snapshot.midplaneGaugeCrossings.size() ),
@@ -2853,6 +2871,110 @@ void meq::Run::Impl::writeHeldLines( meq::NetCDFWriter &writer )
 	writer.attribute( "least_mirror_margin_z", mirror->mirrorMarginZ );
 }
 
+meq::Run::Impl::HeldDelivery meq::Run::Impl::heldDelivery( meq::MirrorFieldLine const &line, double psiN ) const
+{
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	meq::DistributionPressure const &pressure = *heldPressure;
+	std::size_t const nodes = line.radius.size(), middle = ( nodes - 1 )/2;
+	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
+	double const span = std::abs( solver->psiBoundary() - solver->psiAxis() );
+	HeldDelivery out;
+	out.content.assign( named.size(), 0.0 );
+	double inertia = 0.0;
+	for ( std::size_t j = 0; j < nodes; ++j )
+	{
+		double const radius = line.radius[ j ], z = line.z[ j ], field = line.field[ j ];
+		// 2 pi | span | dl/B: Clenshaw and Curtis's rule on each half.
+		double const weight = 2.0*M_PI*span*0.5*( ( j <= middle ? line.lengthLower*weights[ j ] : 0.0 )
+			+ ( j >= middle ? line.lengthUpper*weights[ j - middle ] : 0.0 ) )/field;
+		double net = 0.0, total = 0.0;
+		for ( std::size_t s = 0; s < named.size(); ++s )
+		{
+			double const density = pressure.species( s, psiN, radius, z, field ).density;
+			out.content[ s ] += weight*density;
+			inertia += weight*named[ s ].mass*density*radius*radius;
+			net += named[ s ].charge*density;
+			total += 0.5*std::abs( named[ s ].charge )*density;
+		}
+		if ( total > 0.0 && std::abs( net )/total > out.residualCharge )
+		{
+			out.residualCharge = std::abs( net )/total;
+			out.residualChargeZ = z;
+		}
+	}
+	out.angularMomentum = pressure.rotation( psiN )*inertia;
+	return out;
+}
+
+/*
+ * A HELD PLASMA'S LINES IN ROUTE A's TERMS (EquilibriumSnapshot::ContentLine):
+ * omega, phi, R_0 and the densities as they were handed, read at the answer's
+ * own nodes, with x-derivatives at fixed s: through psi_N, which is x, and
+ * through the node's R( x ), Z( x ) and B( x ), the band map's motion. Each
+ * line its own entries, so that the bits do not move with the count.
+ */
+void meq::Run::Impl::deliverHeldContents( meq::EquilibriumSnapshot &snapshot ) const
+{
+	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
+	meq::DistributionPressure const &pressure = *heldPressure;
+	double const dpsiDx = snapshot.psiBoundary - snapshot.psiInner;
+	auto const along = [ & ]( std::vector<meq::MirrorFieldLine> const &lines,
+	                          std::vector<meq::EquilibriumSnapshot::ContentLine> &out, std::vector<double> &crossing,
+	                          std::vector<double> &crossingPrime )
+	{
+		out.assign( lines.size(), {} );
+		crossing.assign( lines.size(), 0.0 );
+		crossingPrime.assign( lines.size(), 0.0 );
+		forEachIndex( lines.size(), [ & ]( std::size_t l )
+		{
+			meq::MirrorFieldLine const &line = lines[ l ];
+			meq::EquilibriumSnapshot::ContentLine &here = out[ l ];
+			double const x = line.normalisedFlux;
+			std::size_t const nodes = line.radius.size(), middle = ( nodes - 1 )/2;
+			meq::CellwiseValue const omega = pressure.rotationReading( x ), r0 = pressure.midplaneReading( x );
+			here.omega = omega.value;
+			here.omegaX = omega.slope;
+			here.crossing = crossing[ l ] = r0.value;
+			crossingPrime[ l ] = r0.slope/dpsiDx;
+			for ( std::size_t j = 0; j < nodes; ++j )
+			{
+				meq::PotentialReading const phi = pressure.potentialReading( x, line.z[ j ] );
+				here.phi.push_back( phi.value );
+				here.phiX.push_back( phi.byPsi + phi.byZ*line.zPrime[ j ]*dpsiDx );
+			}
+			HeldDelivery const delivered = heldDelivery( line, x );
+			here.angularMomentum = delivered.angularMomentum;
+			here.residualCharge = delivered.residualCharge;
+			for ( std::size_t s = 0; s < named.size(); ++s )
+			{
+				std::string const &name = named[ s ].name;
+				here.content[ name ] = delivered.content[ s ];
+				meq::DensityReading const rest = pressure.densityAtRest( s, x, line.field[ middle ] );
+				here.prefactor[ name ] = rest.value;
+				here.prefactorX[ name ] = rest.byPsi + rest.byField*line.fieldPrime[ middle ]*dpsiDx;
+				std::vector<double> &density = here.density[ name ], &densityX = here.densityX[ name ];
+				for ( std::size_t j = 0; j < nodes; ++j )
+				{
+					meq::DensityReading const n = pressure.density( s, x, line.radius[ j ], line.z[ j ], line.field[ j ] );
+					density.push_back( n.value );
+					densityX.push_back( n.byPsi + dpsiDx*( n.byRadius*line.radiusPrime[ j ] + n.byZ*line.zPrime[ j ]
+					                                       + n.byField*line.fieldPrime[ j ] ) );
+				}
+			}
+		} );
+	};
+	along( snapshot.mirror->lines, snapshot.contentLines, snapshot.gaugeCrossing, snapshot.gaugeCrossingPrime );
+	if ( snapshot.outputMirror )
+		along( snapshot.outputMirror->lines, snapshot.outputContentLines, snapshot.outputGaugeCrossing,
+		       snapshot.outputGaugeCrossingPrime );
+	for ( meq::EquilibriumSnapshot::ContentLine const &line : snapshot.contentLines )
+	{
+		for ( auto const &entry : line.content )
+			snapshot.deliveredContents[ entry.first ].push_back( entry.second );
+		snapshot.deliveredAngularMomentum.push_back( line.angularMomentum );
+	}
+}
+
 std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 {
 	std::vector<double> const labels = meq::TransportCells( heldInForce->held.faces, heldInForce->held.degree ).nodes();
@@ -2862,18 +2984,10 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 		static_cast<void>( bandMirror() );
 	meq::MirrorDecisions const &d = mirrorDecisions;
 	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes );
-	std::size_t const nodes = family.s.size(), middle = ( nodes - 1 )/2;
-	std::vector<double> const weights = meq::clenshawCurtisWeights( middle + 1 );
-	double const span = std::abs( solver->psiBoundary() - solver->psiAxis() );
+	std::size_t const nodes = family.s.size();
 	double const mu0 = config->getSource().permeability();
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
 	std::size_t const species = named.size();
-	std::vector<double> masses, charges;
-	for ( meq::SpeciesParameters const &one : named )
-	{
-		masses.push_back( one.mass );
-		charges.push_back( one.charge );
-	}
 	meq::DistributionPressure const &pressure = *heldPressure;
 	std::vector<meq::EquilibriumSnapshot::HeldLine> out( labels.size() );
 	// Each line its own entries, so that the bits do not move with the count.
@@ -2885,29 +2999,12 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 		here.deltaLow = std::numeric_limits<double>::infinity();
 		here.deltaHigh = -std::numeric_limits<double>::infinity();
 		here.mirrorMargin = std::numeric_limits<double>::infinity();
-		std::vector<double> content( species, 0.0 ), furthest( species, 0.0 );
-		double inertia = 0.0;
+		std::vector<double> furthest( species, 0.0 );
 		for ( std::size_t j = 0; j < nodes; ++j )
 		{
 			double const radius = line.radius[ j ], z = line.z[ j ], field = line.field[ j ];
-			// 2 pi | span | dl/B: Clenshaw and Curtis's rule on each half.
-			double const weight = 2.0*M_PI*span*0.5*( ( j <= middle ? line.lengthLower*weights[ j ] : 0.0 )
-				+ ( j >= middle ? line.lengthUpper*weights[ j - middle ] : 0.0 ) )/field;
-			double net = 0.0, total = 0.0;
 			for ( std::size_t s = 0; s < species; ++s )
-			{
-				double const density = pressure.species( s, labels[ l ], radius, z, field ).density;
-				content[ s ] += weight*density;
-				inertia += weight*masses[ s ]*density*radius*radius;
-				net += charges[ s ]*density;
-				total += 0.5*std::abs( charges[ s ] )*density;
 				furthest[ s ] = std::max( furthest[ s ], pressure.continuation( s, l, radius, z, field ) );
-			}
-			if ( total > 0.0 && std::abs( net )/total > here.residualCharge )
-			{
-				here.residualCharge = std::abs( net )/total;
-				here.residualChargeZ = z;
-			}
 			meq::PressureValue const p = pressure.at( labels[ l ], radius, z, field );
 			double const delta = mu0*p.byField/field, margin = 1.0 - mu0*p.fieldField;
 			here.deltaLow = std::min( here.deltaLow, delta );
@@ -2922,10 +3019,13 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 				here.mirrorMarginZ = z;
 			}
 		}
-		here.angularMomentum = pressure.rotation( labels[ l ] )*inertia;
+		HeldDelivery const delivered = heldDelivery( line, labels[ l ] );
+		here.angularMomentum = delivered.angularMomentum;
+		here.residualCharge = delivered.residualCharge;
+		here.residualChargeZ = delivered.residualChargeZ;
 		for ( std::size_t s = 0; s < species; ++s )
 		{
-			here.content[ named[ s ].name ] = content[ s ];
+			here.content[ named[ s ].name ] = delivered.content[ s ];
 			auto const stated = heldInForce->species.find( named[ s ].name );
 			if ( stated != heldInForce->species.end() && !stated->second.numerical.empty() )
 				here.continuation[ named[ s ].name ] = furthest[ s ];
@@ -4690,6 +4790,10 @@ int meq::Run::Impl::configure()
 		 * section 2.4). Only beside a restart file: a cold content-driven
 		 * first solve is the transport code's continuation's to make.
 		 */
+		if ( !opening.held.empty() )
+			throw std::invalid_argument(
+				"a session does not open at a held plasma (RunOptions::opening's held): its pressure table is made "
+				"at a solved state. Open it, then resolve() the plasma" );
 		if ( !opening.species.empty() || !opening.angularMomentum.x.empty()
 		     || !opening.profiles.empty() || !opening.bandProfiles.empty() )
 		{
@@ -10618,15 +10722,18 @@ int meq::Run::Impl::solve()
 					"     Such an element's local problem is singular, and the equilibrium\n"
 					"     converged to may be a SPURIOUS one: GF1 at a fixed tau0 = 3 lands\n"
 					"     6.1e-4 from the resolved answer this way (MEASUREMENTS.md M-560).\n"
-					"     This run's tau is fixed%s. [discretisation]\n"
-					"     TauFollowsReaction = theta raises tau where the reaction needs it\n"
+					"     This run's tau is fixed%s.\n"
+					"     [discretisation] TauFollowsReaction = theta raises tau where the\n"
+					"     reaction needs it%s\n"
 					"     and keeps every element below the criterion: the host's default,\n"
 					"     theta = %g, with no Tau key in the file (M-348, M-349). A finer\n"
 					"     mesh or a larger Tau also lowers the ratio. Nothing has been\n"
 					"     written.\n",
 					config->getDiscretisation().tauGiven ? " (the file sets Tau)"
 					: deviceGiven ? " (under --device the following tau is not solved)"
+					: heldSource() ? " (a held plasma's is)"
 					: " (a q-driven run does not take the following tau)",
+					heldSource() ? " (not a held plasma's: a larger Tau is its way)," : "",
 					meq::DiscretisationConfig::defaultTauFollowsReaction );
 				return SolveFailed;
 			}
@@ -11926,6 +12033,8 @@ std::vector<meq::Run::Response> meq::Run::applyResponse( std::vector<InputDirect
 			for ( std::size_t j = 0; j < s.radiusPrime.size(); ++j )
 				radiusX.push_back( s.radiusPrime[ j ]*dPsiDx + held.radiusPrime[ j ]*dDPsiDx );
 			line.radiusX = radiusX;
+			for ( std::size_t j = 0; j < s.zPrime.size(); ++j )
+				line.zX.push_back( s.zPrime[ j ]*dPsiDx + held.zPrime[ j ]*dDPsiDx );
 			for ( std::size_t j = 0; j < s.fieldPrime.size(); ++j )
 				line.fieldX.push_back( s.fieldPrime[ j ]*dPsiDx + held.fieldPrime[ j ]*dDPsiDx );
 			if ( content != nullptr )
@@ -12168,7 +12277,7 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 			values.resize( psi.size() );
 			forEachIndex( psi.size(), [ & ]( std::size_t m )
 			{
-				meq::PressureAtField const at = held->atField( radius[ m ], z[ m ], psi[ m ], field[ m ] );
+				meq::PressureAtField const at = held->meanAtField( radius[ m ], z[ m ], psi[ m ], field[ m ] );
 				values.tension[ m ] = at.tension;
 				values.tensionByRadius[ m ] = at.tensionByRadius;
 				values.tensionByZ[ m ] = at.tensionByZ;

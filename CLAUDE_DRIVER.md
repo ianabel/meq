@@ -233,10 +233,15 @@ names the species; `takeHeld()`, `buildHeldSource()`, `readHeldLines()` and
 last whole statement**: a content stated ends it, and a table alone is refused
 while it stands. A held state's lines are its band's, whose equation carries
 `1 − Δ` (`InverseBandProblem::law`), with `B` from `q̃` through the pressure
-(`familyOptions()`), and `heldLines` is read on them; it has no response and no
+(`familyOptions()`), and `heldLines` and the content lines are read on them
+(`heldDelivery()`); it has no response and no
 tangent. The pressure's
 table is made at the state the solve starts from and kept in the snapshot, so
-a warm resolve at the same input reads the same one.
+a warm resolve at the same input reads the same one. **A held plasma can have
+more than one equilibrium, and the start decides which**: solve it warm from the
+answer its lines came from (→ **[M-798](MEASUREMENTS.md#m-798)**). `meq.manta`
+takes one by `MirrorCoupling.give()`, and an outer loop round it needs
+`LineMixer` at `M = 6` (→ **[M-799](MEASUREMENTS.md#m-799)**).
 
 **MaNTA's tier-1 response is `Run::applyResponse()`**
 (`meq.Session.apply_response()`, MC-8): `G′ dp`, DM4's slots and route A's

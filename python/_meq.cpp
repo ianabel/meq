@@ -863,6 +863,23 @@ namespace
 		out[ "dn_hat_dx" ] = nHatX;
 		out[ "n_j" ] = nj;
 		out[ "dn_j_dx" ] = njX;
+		if ( !lines.front().content.empty() )
+		{
+			auto const column = [ & ]( auto const &of )
+			{
+				std::vector<double> values;
+				for ( auto const &line : lines )
+					values.push_back( of( line ) );
+				return numbers( values, { n } );
+			};
+			using Line = meq::EquilibriumSnapshot::ContentLine;
+			py::dict content;
+			for ( auto const &entry : lines.front().content )
+				content[ py::str( entry.first ) ] = column( [ & ]( Line const &l ) { return l.content.at( entry.first ); } );
+			out[ "content" ] = content;
+			out[ "angular_momentum" ] = column( []( Line const &l ) { return l.angularMomentum; } );
+			out[ "residual_charge" ] = column( []( Line const &l ) { return l.residualCharge; } );
+		}
 		return std::move( out );
 	}
 
@@ -1612,12 +1629,15 @@ class Lines(dict):
 		      {
 		          return contentLinesOf( s.held->contentLines );
 		      },
-		      "Route A's outputs on lines()' lines, a content-driven session's (None "
-		      "off one): 'crossing', the gauge's R_0 at the line's label, where phi is "
+		      "Route A's outputs on lines()' lines, a content-driven session's or a "
+		      "held plasma's (None elsewhere): 'crossing', the gauge's R_0 at the line's label, where phi is "
 		      "zero (m); 'omega' (rad/s), 'phi_j' at the s nodes (V; the throats the "
 		      "first and the last), by species 'n_hat' (m^-3, the electrons' "
 		      "included) and 'n_j' at the nodes, each with its x-derivative at "
-		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx')." )
+		      "fixed s ('domega_dx', 'dphi_j_dx', 'dn_hat_dx', 'dn_j_dx'). Of a held "
+		      "plasma they are what was handed, read on the answer's lines, 'n_hat' "
+		      "where phi = 0 at R_0 and B is the line's midplane B, with 'content' "
+		      "by species, 'angular_momentum' and 'residual_charge', as held_lines." )
 		.def_property_readonly( "held_lines", []( Snapshot const &s ) -> py::object
 		      {
 		          return heldLinesOf( s.held->heldLines );
@@ -1637,7 +1657,7 @@ class Lines(dict):
 		          return contentLinesOf( s.held->outputContentLines );
 		      },
 		      "The same on lines( output = True )'s lines, the values-only ones (None "
-		      "without them, or off a content-driven session)." );
+		      "without them, or off a content-driven session and a held plasma)." );
 
 	py::class_<Session>( m, "Session",
 		"One live run, re-solved in memory as its tables change (MaNTA's tier 0)." )
@@ -2031,6 +2051,8 @@ class Lines(dict):
 		              d[ "B_j" ] = block( &meq::Run::ResponseLine::field );
 		              if ( lines > 0 && !r.lines.front().radiusX.empty() )
 		                  d[ "dR_j_dx" ] = block( &meq::Run::ResponseLine::radiusX );
+		              if ( lines > 0 && !r.lines.front().zX.empty() )
+		                  d[ "dZ_j_dx" ] = block( &meq::Run::ResponseLine::zX );
 		              if ( lines > 0 && !r.lines.front().fieldX.empty() )
 		                  d[ "dB_j_dx" ] = block( &meq::Run::ResponseLine::fieldX );
 		              if ( lines > 0 && !r.lines.front().phi.empty() )
@@ -2104,7 +2126,7 @@ class Lines(dict):
 		      "'L_par_lower', 'L_par_upper', their x-derivatives 'dVprime_dx', "
 		      "'dL_par_lower_dx' and 'dL_par_upper_dx', the throats' 'R_throat_*' and "
 		      "'B_throat_*', and at the s nodes 'R_j', 'Z_j' and 'B_j' and their "
-		      "x-derivatives 'dR_j_dx' and 'dB_j_dx'; on a "
+		      "x-derivatives 'dR_j_dx', 'dZ_j_dx' and 'dB_j_dx'; on a "
 		      "content-driven session also 'omega', 'domega_dx', 'phi_j' (V, the "
 		      "throats the first and last node), and by species 'n_hat', 'dn_hat_dx' "
 		      "and the densities at the nodes 'n_j', with 'dphi_j_dx' and 'dn_j_dx', "

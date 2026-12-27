@@ -890,6 +890,18 @@ The open field lines, ``Snapshot.lines()`` and ``[output] FluxSurfaces``, are
 the answer's as any mirror's are: their equation carries :math:`1 - \Delta`, and
 :math:`B` along them is the field itself, :math:`|\nabla\psi|/R`.
 
+**Solve it warm from the answer its lines came from**, as a session does by
+itself when the last state is that answer. A fast plasma given whole can have
+more than one equilibrium, since a field line that moves outward carries its
+density up with it, and the state the solve starts from decides which is found.
+On the wrong one the residual charge is of order one.
+
+**A loop between MEQ and a kinetic code may need mixing**, for the same reason:
+each code's answer handed straight to the other can move away from the loop's
+fixed point. ``meq.manta.LineMixer`` extrapolates the lines from the last few
+passes, and ``meq.manta.MirrorCoupling.give()`` takes a plasma on MaNTA's
+surfaces.
+
 **Watch the charge at the plasma's edge.** A distribution whose exponent is
 large, a heavy ion's, multiplies the error the grid makes in :math:`\phi`: a
 volt in ten thousand is a per cent of a carbon density. The charge falls with

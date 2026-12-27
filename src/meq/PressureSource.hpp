@@ -25,6 +25,7 @@
  */
 
 #include <memory>
+#include <vector>
 
 #include "PressureFunction.hpp"
 #include "Source.hpp"
@@ -136,6 +137,13 @@ namespace meq
 			///         R and z.
 			PressureAtField atField( double radius, double z, double psi, double field ) const;
 
+			/// atField(), and at one of the function's jumps in psi_N the mean of
+			/// its two sides: a collocation node there is on either by the last
+			/// bit of its psi, and one polynomial through both sides takes the
+			/// mean.
+			/// @throws std::logic_error as atField() does.
+			PressureAtField meanAtField( double radius, double z, double psi, double field ) const;
+
 			/// evaluateInside()'s B alone, with every slope.
 			/// @throws std::logic_error as atField() does.
 			FieldAtFlux fieldAtFlux( double radius, double z, double psi, double flux ) const;
@@ -181,6 +189,7 @@ namespace meq
 
 		private:
 			std::shared_ptr<PressureFunction const> function;
+			std::vector<double> jumpList;
 			double axisValue = 0.0;
 			double boundaryValue = 1.0;
 			double permeability;

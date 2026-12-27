@@ -228,7 +228,7 @@ namespace
 		return out;
 	}
 
-	std::size_t const slotCount = 29;
+	std::size_t const slotCount = 30;
 	/// The served slots of a snapshot, by kind: what MaNTA reads.
 	std::vector<std::vector<double>> servedSlots( meq::EquilibriumSnapshot const &s )
 	{
@@ -276,6 +276,7 @@ namespace
 			{
 				out[ 23 ].push_back( line.radiusPrime[ j ]*dPsiDx );
 				out[ 24 ].push_back( line.fieldPrime[ j ]*dPsiDx );
+				out[ 29 ].push_back( line.zPrime[ j ]*dPsiDx );
 			}
 		}
 		for ( meq::EquilibriumSnapshot::ContentLine const &line : s.contentLines )
@@ -334,6 +335,7 @@ namespace
 			out[ 22 ].push_back( line.lengthUpperX );
 			out[ 23 ].insert( out[ 23 ].end(), line.radiusX.begin(), line.radiusX.end() );
 			out[ 24 ].insert( out[ 24 ].end(), line.fieldX.begin(), line.fieldX.end() );
+			out[ 29 ].insert( out[ 29 ].end(), line.zX.begin(), line.zX.end() );
 		}
 		for ( meq::Run::ResponseLine const &line : r.lines )
 		{
@@ -388,7 +390,7 @@ namespace
 		                                        "psi_inner, psi_bnd, R_0k", "omega", "domega/dx", "phi_j",
 		                                        "n-hat", "dn-hat/dx", "n_j", "the electrons' moments",
 		                                        "dV'/dx", "dL_half/dx", "dR_j/dx", "dB_j/dx", "dphi_j/dx",
-		                                        "dn_j/dx", "R_midplane (the gauge's crossing)", "dR_midplane/dx" };
+		                                        "dn_j/dx", "R_midplane (the gauge's crossing)", "dR_midplane/dx", "dZ_j/dx" };
 
 	/// GF1 at k = 3: solved from its tables, its route-A inputs read off
 	/// that state, then resolved by content. In PARDISO's reproducible mode:
@@ -681,7 +683,8 @@ BOOST_AUTO_TEST_CASE( theProbeForPython, *boost::unit_test::disabled() )
 		                                                "Z_j", "B_j", "labels", "omega", "domega_dx", "phi_j", "n_hat",
 		                                                "dn_hat_dx", "n_j", "electron_moments",
 		                                                "dVprime_dx", "dL_par_dx", "dR_j_dx", "dB_j_dx",
-		                                                "dphi_j_dx", "dn_j_dx", "R_midplane", "dR_midplane_dx" };
+		                                                "dphi_j_dx", "dn_j_dx", "R_midplane", "dR_midplane_dx",
+		                                                "dZ_j_dx" };
 		for ( std::size_t k = 0; k < slots.size(); ++k )
 			writeNumbers( f, "result " + std::to_string( d ) + " " + names[ k ], slots[ k ] );
 		writeNumbers( f, "result " + std::to_string( d ) + " state", responses[ d ].state.state );
@@ -739,7 +742,7 @@ namespace
 		double const sigmaPsi = contract::acrossLineAmplification( band->solution, AcrossLines::SigmaPsi );
 		bound[ 3 ] = floor*psi;                    // dR_mid/dx
 		bound[ 21 ] = floor*psiPsi;                // dV'/dx
-		for ( std::size_t k : { 22, 23, 24, 25, 26 } )
+		for ( std::size_t k : { 22, 23, 24, 25, 26, 29 } )
 			bound[ k ] = floor*sigmaPsi;           // dL_half/dx, and the nodes' slots through s's motion
 		auto largest = []( std::vector<double> const &v )
 		{

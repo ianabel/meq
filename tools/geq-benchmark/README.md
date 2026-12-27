@@ -95,6 +95,7 @@ passing comparison.
 | `export_vacuum.py`, `reference/vacuum/` | the **vacuum** machine, no plasma, for MR-3's solve. See *The vacuum mirror* below |
 | `export_rotating.py`, `reference/rotating/` | the **solved** free-boundary rotating mirror, for MR-4, and its midplane-gauge tables. See *The rotating mirror* below |
 | `export_anisotropic.py`, `reference/anisotropic/` | the same mirror with a **prescribed pressure anisotropy**, for `ANISOTROPY-PLAN.md`'s AN-4. See *The anisotropic mirror* below |
+| `export_closure.py` | GF1 with deuterium's pressures a **mirrorfp closure's**, held, through geq's `KineticClosure`, for AN-6c to AN-6e: geq's answer, `Δ`'s range, and the closure as a table. Nothing of it is tracked; it writes under `runs/geq-benchmark/closure/` |
 
 **THE TWO MACH NUMBERS ARE FORCED, NOT CHOSEN**, with
 `M² = m_i ω² R( z=0 )²/T_e` on the `ψ_n = 0.5` surface and `meta.txt` recording

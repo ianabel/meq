@@ -87,6 +87,33 @@ namespace
 			}
 	};
 
+	/// A DG pressure: P' twice as large above psi_N = 1/2, and with more of B
+	/// in it.
+	class JumpingPressure : public PressureFunction
+	{
+		public:
+			PressureValue at( double n, double, double, double b ) const override
+			{
+				double const more = n < 0.5 ? 1.0 : 2.0;
+				PressureValue out;
+				out.value = 1.0e4*more*n + 1.0e3*more*b*b;
+				out.byPsi = 1.0e4*more;
+				out.byField = 2.0e3*more*b;
+				out.fieldField = 2.0e3*more;
+				return out;
+			}
+
+			PressureValue withSlopes( double n, double r, double z, double b, meq::PressureSlopes &slopes ) const override
+			{
+				slopes = {};
+				return at( n, r, z, b );
+			}
+
+			FieldStrength fieldStrength( double, double, double, double, double ) const override { return {}; }
+
+			std::vector<double> jumps() const override { return { 0.5 }; }
+	};
+
 	/// f' for f = 3e4 Psi^2: IsotropicPressure's dp/dPsi, Psi = 1 - psi_N.
 	class LinearProfile : public meq::Profile
 	{
@@ -287,4 +314,31 @@ BOOST_AUTO_TEST_CASE( aCoilAugmentedSourceHandsItOver )
 	BOOST_TEST( plasma->pressureSource() == plasma.get() );
 	meq::NormalisedMHDSource const mhd( std::make_shared<LinearProfile const>(), std::make_shared<meq::ConstantProfile const>( 0.0 ), 1.0 );
 	BOOST_TEST( mhd.pressureSource() == nullptr );
+}
+
+/*
+ * ON A JUMP THE LAW IS ITS TWO SIDES' MEAN: which side a node there is on is
+ * the last bit of its psi, so atField() is one side or the other and
+ * meanAtField() the same from both; off the jump it is atField() to the bit.
+ */
+BOOST_AUTO_TEST_CASE( onAJumpTheLawIsTheMeanOfItsSides )
+{
+	double const inner = 0.3, outer = -0.4, span = outer - inner, r = 0.7, z = 0.2, b = 1.5;
+	PressureSource const source( std::make_shared<JumpingPressure const>(), inner, outer, 0.01 );
+	double const jump = inner + 0.5*span;
+	meq::PressureAtField const below = source.atField( r, z, jump - 1.0e-3*span, b ), above = source.atField( r, z, jump + 1.0e-3*span, b );
+	BOOST_TEST( std::abs( above.source/below.source - 2.0 ) < 1.0e-12 );
+	for ( double const off : { -1.0e-14, 0.0, 1.0e-14 } )
+	{
+		meq::PressureAtField const mean = source.meanAtField( r, z, jump + off*span, b );
+		BOOST_TEST( std::abs( mean.source/below.source - 1.5 ) < 1.0e-12 );
+		BOOST_TEST( std::abs( mean.sourceByRadius/below.sourceByRadius - 1.5 ) < 1.0e-12 );
+		BOOST_TEST( std::abs( ( 1.0 - mean.tension )/( 1.0 - below.tension ) - 1.5 ) < 1.0e-12 );
+	}
+	for ( double const off : { -1.0e-6, 1.0e-6 } )
+	{
+		meq::PressureAtField const one = source.meanAtField( r, z, jump + off*span, b ), other = source.atField( r, z, jump + off*span, b );
+		BOOST_TEST( one.source == other.source );
+		BOOST_TEST( one.tension == other.tension );
+	}
 }

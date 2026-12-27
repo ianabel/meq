@@ -15,6 +15,10 @@
  *   * a Maxwellian handed as f_s on ( E, mu ) cells is the Maxwellian;
  *   * an unchanged input takes no Newton step, and a snapshot is held, to the
  *     bit; a changed one is the same answer warm and from the route A state;
+ *   * its lines carry what was handed, route A's omega, phi and densities with
+ *     their x-derivatives, and what each delivers;
+ *   * a run of inputs whose plasma, phi and omega all change is the same bits
+ *     run again, by one session or another;
  *   * the mode is what the input states: a content ends it, a table beside it
  *     is refused;
  *   * a bi-Maxwellian's answer: the .nc's Delta, pressures and margins are its
@@ -670,6 +674,199 @@ BOOST_AUTO_TEST_CASE( aHeldPlasmaIsAnInputAsAnyOther )
 	BOOST_TEST( potentialGap( *again, *routeA ) < 1.0e-9 );
 }
 
+namespace
+{
+	/// @a held with every density times 1 + @a more( 1/2 - psi_N ), omega times
+	/// 1 + @a more/2 and phi the more by what the centrifugal potential is, each
+	/// with its slope: another plasma, near neutral as @a held is.
+	SessionInput movedPlasma( SessionInput held, double more )
+	{
+		double const faster = 1.0 + 0.5*more;
+		for ( std::vector<double> *list : { &held.held.rotation.value, &held.held.rotation.derivative } )
+			for ( double &one : *list )
+				one *= faster;
+		for ( std::vector<double> *list : { &held.held.potential.value, &held.held.potential.derivative } )
+			for ( double &one : *list )
+				one *= faster*faster;
+		for ( auto &entry : held.species )
+		{
+			BandProfile &density = entry.second.maxwellians.front().density;
+			for ( std::size_t i = 0; i < density.x.size(); ++i )
+			{
+				double const factor = 1.0 + more*( 0.5 - density.x[ i ] );
+				density.derivative[ i ] = density.derivative[ i ]*factor - more*density.value[ i ];
+				density.value[ i ] *= factor;
+			}
+		}
+		return held;
+	}
+
+	/// Every number an answer serves of its lines, in one list.
+	std::vector<double> served( EquilibriumSnapshot const &one )
+	{
+		std::vector<double> out = one.state;
+		auto const take = [ & ]( std::vector<double> const &list ) { out.insert( out.end(), list.begin(), list.end() ); };
+		out.insert( out.end(), { one.psiInner, one.psiBoundary } );
+		for ( auto const &[ lines, content ] : { std::pair{ one.mirror, &one.contentLines }, { one.outputMirror, &one.outputContentLines } } )
+		{
+			for ( meq::MirrorFieldLine const &line : lines->lines )
+				for ( std::vector<double> const *list : { &line.radius, &line.z, &line.field, &line.radiusPrime, &line.zPrime, &line.fieldPrime } )
+					take( *list );
+			for ( EquilibriumSnapshot::ContentLine const &line : *content )
+			{
+				take( line.phi );
+				take( line.phiX );
+				out.insert( out.end(), { line.omega, line.omegaX, line.crossing, line.angularMomentum, line.residualCharge } );
+				for ( auto const &entry : line.density )
+				{
+					take( entry.second );
+					take( line.densityX.at( entry.first ) );
+					out.insert( out.end(), { line.prefactor.at( entry.first ), line.prefactorX.at( entry.first ), line.content.at( entry.first ) } );
+				}
+			}
+		}
+		return out;
+	}
+}
+
+/*
+ * A HELD PLASMA'S LINES CARRY WHAT WAS HANDED, in route A's own slots, on
+ * every line the session serves and not the transport nodes alone: handed
+ * route A's answer they are route A's, each with its x-derivative at fixed s,
+ * to what the transport cells carry of each function, k + 2 in the value and
+ * k + 1 in the slope, so that sixteen cells are nearer than eight by most of
+ * those orders. The contents, the angular momentum and the residual charge on
+ * a line are held_line's where it is one of the nodes.
+ */
+BOOST_AUTO_TEST_CASE( aHeldPlasmasLinesCarryWhatWasHanded )
+{
+	std::vector<std::map<std::string, double>> gaps;
+	for ( int const cells : { 8, 16 } )
+	{
+		auto run = solvedMirror( mirrorAtNodes( cells ) );
+		SessionInput const asked = routeAInput();
+		BOOST_TEST_REQUIRE( run->resolve( asked ) == meq::Solved );
+		Snapshot const routeA = run->snapshot();
+		SessionInput const plain = handedBack( *routeA, asked, uniformFaces( cells ), 3, 1.5, 65 );
+		for ( SessionInput const &held : { plain, asCells( plain, 0.0, leastField( *routeA ) ) } )
+		{
+			BOOST_TEST_REQUIRE( run->resolve( held, routeA ) == meq::Solved );
+			Snapshot const answer = run->snapshot();
+			BOOST_TEST_REQUIRE( answer->contentLines.size() == routeA->contentLines.size() );
+			BOOST_TEST_REQUIRE( answer->outputContentLines.size() == routeA->outputContentLines.size() );
+			std::map<std::string, double> miss, size;
+			auto const compare = [ & ]( std::string const &what, std::vector<double> const &found, std::vector<double> const &wanted )
+			{
+				BOOST_TEST_REQUIRE( found.size() == wanted.size() );
+				for ( std::size_t i = 0; i < found.size(); ++i )
+				{
+					miss[ what ] = std::max( miss[ what ], std::abs( found[ i ] - wanted[ i ] ) );
+					size[ what ] = std::max( size[ what ], std::abs( wanted[ i ] ) );
+				}
+			};
+			for ( std::size_t l = 0; l < answer->contentLines.size(); ++l )
+			{
+				EquilibriumSnapshot::ContentLine const &one = answer->contentLines[ l ], &other = routeA->contentLines[ l ];
+				compare( "omega", { one.omega }, { other.omega } );
+				compare( "domega/dx", { one.omegaX }, { other.omegaX } );
+				compare( "R_0", { one.crossing }, { other.crossing } );
+				compare( "phi", one.phi, other.phi );
+				compare( "dphi/dx", one.phiX, other.phiX );
+				for ( std::string const name : { "electron", "deuterium" } )
+				{
+					compare( "n-hat", { one.prefactor.at( name ) }, { other.prefactor.at( name ) } );
+					compare( "dn-hat/dx", { one.prefactorX.at( name ) }, { other.prefactorX.at( name ) } );
+					compare( "n", one.density.at( name ), other.density.at( name ) );
+					compare( "dn/dx", one.densityX.at( name ), other.densityX.at( name ) );
+					compare( "content", { one.content.at( name ) }, { routeA->deliveredContents.at( name )[ l ] } );
+				}
+				compare( "momentum", { one.angularMomentum }, { routeA->deliveredAngularMomentum[ l ] } );
+			}
+			compare( "R_0 served", answer->gaugeCrossing, routeA->gaugeCrossing );
+			compare( "dR_0/dpsi served", answer->gaugeCrossingPrime, routeA->gaugeCrossingPrime );
+			std::printf( "\n  %d cells, %s:", cells, held.species.begin()->second.numerical.empty() ? "Maxwellians" : "f_s on cells" );
+			gaps.emplace_back();
+			for ( auto const &entry : miss )
+			{
+				gaps.back()[ entry.first ] = entry.second/size.at( entry.first );
+				std::printf( " %s %.2e", entry.first.c_str(), gaps.back().at( entry.first ) );
+			}
+			std::printf( "\n" );
+			for ( EquilibriumSnapshot::HeldLine const &line : answer->heldLines )
+			{
+				EquilibriumSnapshot::ContentLine const &same = answer->outputContentLines[ lineAt( *answer, line.psiN ) ];
+				BOOST_TEST( std::abs( same.residualCharge - line.residualCharge ) < 1.0e-12 );
+				BOOST_TEST( std::abs( same.angularMomentum/line.angularMomentum - 1.0 ) < 1.0e-12 );
+				for ( auto const &entry : line.content )
+					BOOST_TEST( std::abs( same.content.at( entry.first )/entry.second - 1.0 ) < 1.0e-12 );
+			}
+		}
+	}
+	// Sixteen cells' faces are the knots of the content and of omega, and eight
+	// cells hold a knot each, where no polynomial is the profile.
+	for ( std::size_t i = 0; i < 2; ++i )
+		for ( auto const &[ what, gap ] : gaps[ i + 2 ] )
+		{
+			bool const slope = what.find( "/d" ) != std::string::npos;
+			BOOST_TEST( gap < ( slope ? 5.0e-4 : 1.0e-5 ), what << " is " << gap << " from route A's" );
+			BOOST_TEST( gap < 0.25*gaps[ i ].at( what ), what << " does not close with the cells" );
+		}
+}
+
+/*
+ * A LOOP'S INPUTS, EACH ANOTHER PLASMA: f_s, phi and omega all change from one
+ * resolve to the next, each warm from the last. Run again from the same start
+ * every answer is the same bits, state and lines, by the same session and by a
+ * new one; stated once more an input takes no step; and the answer is the
+ * input's and not the path's. PARDISO's reproducible mode, as every comparison
+ * of two solves to the bit takes.
+ */
+BOOST_AUTO_TEST_CASE( aRunOfHeldPlasmasIsTheSameBitsRunAgain )
+{
+	std::vector<SessionInput> inputs;
+	std::vector<std::vector<double>> first;
+	for ( int session = 0; session < 2; ++session )
+	{
+		auto run = solvedMirror( reproducible( mirrorAtNodes( 8 ) ) );
+		SessionInput const asked = routeAInput();
+		BOOST_TEST_REQUIRE( run->resolve( asked ) == meq::Solved );
+		Snapshot const start = run->snapshot();
+		if ( session == 0 )
+		{
+			SessionInput const held = handedBack( *start, asked, uniformFaces( 8 ), 3, 1.5, 65 );
+			double const least = leastField( *start );
+			for ( double const more : { 0.0, 0.1, -0.1, 0.05 } )
+				inputs.push_back( asCells( movedPlasma( held, more ), 0.2*least, least ) );
+		}
+		Snapshot last;
+		for ( int again = 0; again < ( session == 0 ? 2 : 1 ); ++again )
+			for ( std::size_t i = 0; i < inputs.size(); ++i )
+			{
+				BOOST_TEST_REQUIRE( run->resolve( inputs[ i ], i == 0 ? start : last ) == meq::Solved );
+				last = run->snapshot();
+				std::vector<double> const now = served( *last );
+				if ( session == 0 && again == 0 )
+				{
+					std::printf( "  held input %zu: %d Newton steps\n", i, last->newtonIterations );
+					BOOST_TEST( last->newtonIterations > 0 );
+					first.push_back( now );
+				}
+				else
+					BOOST_TEST( ( now == first[ i ] ), "session " << session << ", run " << again << ", input " << i << " is not the same bits" );
+			}
+		BOOST_TEST_REQUIRE( run->resolve( inputs.back() ) == meq::Solved );
+		BOOST_TEST( run->snapshot()->newtonIterations == 0 );
+		BOOST_TEST( ( served( *run->snapshot() ) == first.back() ) );
+		if ( session == 0 )
+		{
+			BOOST_TEST_REQUIRE( run->resolve( inputs.back(), start ) == meq::Solved );
+			double const path = potentialGap( *run->snapshot(), *last );
+			std::printf( "  the last by another path: psi %.3e of the span away\n", path );
+			BOOST_TEST( path < 1.0e-7 );
+		}
+	}
+}
+
 /*
  * WHAT A CONFIGURATION ASKS FOR THAT A HELD PLASMA DOES NOT HAVE is refused by
  * its key's name when the plasma is stated, on a run that solves without it.
@@ -712,6 +909,16 @@ BOOST_AUTO_TEST_CASE( aConfigurationAHeldPlasmaCannotTakeIsRefusedByItsKey )
 		char const *key;
 		std::string text;
 	};
+	// Nor does a session open at one: its table is made at a solved state.
+	{
+		meq::RunOptions options = mirrorAtNodes( 4 );
+		options.opening = held;
+		meq::Run run( options );
+		int status = meq::Solved;
+		std::string const said = onStderr( [ & ] { status = run.prepare(); } );
+		BOOST_TEST( status == meq::ConfigurationError );
+		BOOST_TEST( said.find( "does not open at a held plasma" ) != std::string::npos, "refused with: " << said );
+	}
 	for ( Stated const &one : {
 	          Stated{ "TauFollowsReaction", with( mirrorText( 2, true ), "\n[discretisation]\n", "TauFollowsReaction = 10.0\n" ) },
 	          Stated{ "GGPrime", replaced( plainText, "\nGGPrime = 0.0\n", "\nGGPrime = 1.0e-3\n" ) },

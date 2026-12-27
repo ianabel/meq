@@ -266,6 +266,59 @@ BOOST_AUTO_TEST_CASE( everyDerivativeIsTheFunctionsOwn )
 		}
 }
 
+/*
+ * A SPECIES' DENSITY READS WITH ITS SLOPES in psi_N, R, z and B, each the
+ * difference of its values with the others held; at no potential energy it is
+ * the density where phi and the rotation leave E alone; and phi, omega and R_0
+ * read with theirs.
+ */
+BOOST_AUTO_TEST_CASE( theDensitiesAndWhatWasHandedReadWithTheirSlopes )
+{
+	DistributionPressure const p = tabulated( { .tilt = 0.4 }, 12, 12 );
+	DistributionPressure const closed( plasma( { .asCells = false } ) );
+	double const h = 1.0e-5;
+	auto const agrees = [ & ]( char const *what, double right, double left, double slope, double least )
+	{
+		BOOST_TEST( std::abs( ( right - left )/( 2.0*h ) - slope ) < 1.0e-6, what << ": " << slope << " against " << ( right - left )/( 2.0*h ) );
+		BOOST_TEST( std::abs( slope ) >= least, what << " is " << slope );
+	};
+	for ( DistributionPressure const *one : { &p, &closed } )
+		for ( auto const &[ x, R, z, B ] : points )
+			for ( std::size_t s = 0; s < 2; ++s )
+				BOOST_TEST_CONTEXT( ( one == &p ? "cells" : "closed" ) << ", species " << s << ", psi_N " << x )
+				{
+					auto const n = [ & ]( double psiN, double radius, double height, double field )
+					{
+						return one->density( s, psiN, radius, height, field ).value;
+					};
+					meq::DensityReading const at = one->density( s, x, R, z, B );
+					BOOST_TEST( std::abs( at.value - one->species( s, x, R, z, B ).density ) < 1.0e-14 );
+					agrees( "dn/dpsi_N", n( x + h, R, z, B ), n( x - h, R, z, B ), at.byPsi, 1.0e-3 );
+					agrees( "dn/dR", n( x, R + h, z, B ), n( x, R - h, z, B ), at.byRadius, 1.0e-3 );
+					agrees( "dn/dz", n( x, R, z + h, B ), n( x, R, z - h, B ), at.byZ, 1.0e-3 );
+					agrees( "dn/dB", n( x, R, z, B + h ), n( x, R, z, B - h ), at.byField, one == &p ? 1.0e-3 : 0.0 );
+					meq::DensityReading const rest = one->densityAtRest( s, x, B );
+					// n = N ( 1 + tilt T/B ) at U = 0.
+					double const exact = density.value( x )*( 1.0 + ( one == &p ? 0.4*temperature.value( x )/B : 0.0 ) );
+					BOOST_TEST( std::abs( rest.value - exact ) < 2.0e-3*exact );
+					BOOST_TEST( rest.byRadius == 0.0 );
+					BOOST_TEST( rest.byZ == 0.0 );
+					agrees( "dn/dpsi_N at rest", one->densityAtRest( s, x + h, B ).value, one->densityAtRest( s, x - h, B ).value, rest.byPsi, 1.0e-3 );
+					agrees( "dn/dB at rest", one->densityAtRest( s, x, B + h ).value, one->densityAtRest( s, x, B - h ).value, rest.byField, one == &p ? 1.0e-3 : 0.0 );
+				}
+	for ( auto const &[ x, R, z, B ] : points )
+	{
+		meq::PotentialReading const phi = closed.potentialReading( x, z );
+		BOOST_TEST( phi.value == closed.potential( x, z ) );
+		agrees( "dphi/dpsi_N", closed.potential( x + h, z ), closed.potential( x - h, z ), phi.byPsi, 1.0e-4 );
+		agrees( "dphi/dz", closed.potential( x, z + h ), closed.potential( x, z - h ), phi.byZ, 1.0e-2 );
+		agrees( "domega/dpsi_N", closed.rotation( x + h ), closed.rotation( x - h ), closed.rotationReading( x ).slope, 1.0e-2 );
+		BOOST_TEST( closed.rotationReading( x ).value == closed.rotation( x ) );
+		BOOST_TEST( std::abs( closed.midplaneReading( x ).value - midplane.value( x ) ) < 1.0e-5 );
+		agrees( "dR_0/dpsi_N", closed.midplaneReading( x + h ).value, closed.midplaneReading( x - h ).value, closed.midplaneReading( x ).slope, 1.0e-2 );
+	}
+}
+
 BOOST_AUTO_TEST_CASE( theTableConvergesToTheCellsItWasMadeFrom )
 {
 	DistributionPressure p( plasma( { .cells = 1, .tilt = 0.4 } ) );
@@ -638,6 +691,12 @@ BOOST_AUTO_TEST_CASE( theEquationAtAFieldIsTheOneAtItsFlux )
 		slope( [ & ]( double d ) { return vector( d, 0.0 ).z; }, b.zByR, "B_Z in R along the fields" );
 		slope( [ & ]( double d ) { return vector( 0.0, d ).z; }, b.zByZ, "B_Z in z along the fields" );
 	}
+
+	// Its jumps are the transport cells' interior faces.
+	std::vector<double> const jumps = p->jumps();
+	BOOST_TEST_REQUIRE( jumps.size() == 5u );
+	for ( std::size_t i = 0; i < jumps.size(); ++i )
+		BOOST_TEST( std::abs( jumps[ i ] - static_cast<double>( i + 1 )/6.0 ) < 1.0e-15 );
 
 	// Past the mirror limit no B gives | q |, and none is made up.
 	meq::PressureSource const past( p, inner, outer, 1.0e3 );

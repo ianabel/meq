@@ -2,8 +2,8 @@
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a to AN-7e are done, AN-7f is next. The rest is second in the
-order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
+given; AN-7a to AN-7e are done, and AN-7f but for GFFP's half. The rest is second in the
+order: AN-0 to AN-5 are done, AN-6a to AN-6d are done or answered, AN-6e, MEQ on the closure, is next, and AN-6f's keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
 **The target**: MEQ solves the anisotropic generalisation of RoPP (136) on the
@@ -652,26 +652,63 @@ are not that equation, so the race poses the fixed point they converge to:
     tapered**, to geq's 1e14 floor with edge order 3 (`gf1.py`), and the
     plasma is held and not power balanced.
 
-  **Estimated, not measured**: the table's midplane `p_∥ − p_⊥` is −1.12
-  `n_D T_i`, so `μ₀Δp ≈ −0.158 T²` and `Δ_mid ≈ −0.18` at `B_mid = 0.93 T`.
-  AN-6a's fold is at `B = √(−μ₀Δp) ≈ 0.40 T`.
-* **AN-6d — geq's reference, or the finding that there is none.** A per-case
-  script, `KineticClosure` held as above, at 129², 257² and 513², with no
-  smoothing. **The feasibility question comes first**: does Picard converge
-  with the `B` in `Δ` live and no filter? If it does not, the race falls back
-  to a rung with `B` held in `Δ`: `Δ( Ψ, z )` from the held answer, and the
-  same `S_D`. That is AN-5's operator with mirrorfp's shape and source, a
-  smaller claim, and called that.
-* **AN-6e — MEQ on the closure.**
-  * **A species' source integral in place of its bracket**, section 3's
-    interface, with `S_D( Ψ, z )` and its `Ψ`-derivative, and geq's paired
-    `dp_par_dpsin` and `fast_fraction` translated into it.
-  * **Readers for the held tables**: `Δp( Ψ, ẑ )` dense in two dimensions,
-    `Z_thr( Ψ )` and `B_mid( Ψ )`. MEQ reads a dense export of geq's
-    interpolant, not a reimplementation of it. The export's own error is
-    measured by doubling it, and must sit far under geq's 257-against-513
-    difference.
-  * Then AN-5's matrix against AN-6d.
+  * **The closure's `Δ` on it — MEASURED** →
+    **[M-800](MEASUREMENTS.md#m-800)**, `tools/geq-benchmark/export_closure.py`.
+    `μ₀Δp` reaches −0.316 T², twice what a reading of the table without its
+    bridge's factor 2 gives. On the isotropic answer `Δ` reaches −0.44; solved,
+    the diamagnetic field falls and `Δ` grows as `1/B²`. **At `n_e = 1e20` the
+    whole closure has no elliptic answer**: three quarters of it reaches −0.92,
+    and past that `Δ < −1`. With the taper `Δ` is below 3e-4 within 0.02 of
+    either label and below 6e-5 at the box's end, as MEQ's support needs.
+  * **So the race is posed at `n_e = 0.2e20`, with mirrorfp's table for that
+    point** (`refs/gf1_0p2e20_voltage_closure_iter3.npz`, tracked there, made
+    with kinetic electrons), whole: `Δ` reaches −0.41 and the least `1 + Δ` is
+    0.59. The machine, the labels, the taper, `ω` and the temperatures' shapes
+    are cases/gf1's, and the table is read in units of the case's own
+    `n_D T_i`. It is a benchmark's plasma, not the balanced point the table was
+    solved at.
+* **AN-6d — geq's reference — ANSWERED, there is one** →
+  **[M-800](MEASUREMENTS.md#m-800)**. With `B_mid`, `Z_thr` and the map held,
+  geq's Picard converges to 1e-9 with the `B` in `Δ` live, no filter and the
+  divergence form, and its answers close at second order: 2.7e-4 of the label
+  span from 129² to 257² and 6.4e-5 from 257² to 513². So the smaller claim,
+  `B` held in `Δ`, is not needed. **Convergence is not the acceptance**: past
+  the mirror limit Picard still returns an answer, at `1 + Δ = −0.2`, to an
+  equation that is not elliptic there. The reference states its least `1 + Δ`.
+  * **Left**: the case written by `gf1.py` beside `cases/gf1/`, and the held
+    tables tracked with it.
+* **AN-6e — MEQ on the closure.** The equation, with deuterium's Maxwellian
+  bracket taken out and its rotation term left, as geq's
+  `fast_fraction = 1` has it:
+
+      F = μ₀R² [ Σ_{s ≠ D} p_s( … )_s + S_D( ψ, ẑ ) + Σ_s m_s n_s R² ω ω′ ],
+      Δ = μ₀ Δp( ψ, ẑ )/B².
+
+  * **`Δp`: `meq::FieldAnisotropy` has it** (AN-6a). A subclass reads the table
+    `Δp( ψ_N, z )`, dense in both, C¹, with its `ψ`-slope.
+  * **`S_D`: a species of `RotatingSource` whose pressure bracket is a table.**
+    Its density stays the Boltzmann one in the quasineutrality and the
+    rotation term. `S_D( ψ_N, z )` enters `f()`, `dFdPsi()`, the inside
+    evaluations and the slopes in `R` and `z`, all of which the cut rule, the
+    labels' columns and the band read. It has no `B` in it.
+  * **This is not `PressureSource`'s equation.** AN-7 reads `Δ` and `F` off one
+    `P( ψ_N, R, z, B )`, so that force balance along the field holds by
+    construction. geq's `Δp` and `S_D` are two functions of `( ψ_N, ẑ )`, tied
+    only through the table they came from, and the pair is not any `P`'s: a
+    `PressureFunction` cannot carry it, having one mixed slope `P_ψB` for both.
+    The race needs geq's pair and the physics AN-6h's.
+  * **The export — DONE**: `export_closure.py --tables N`, geq's own `Δp` and
+    `S_D` on a dense `( ψ_N, |z| )` grid, not a reimplementation of them. A
+    bicubic spline is within 3.7e-5 and 4.5e-4 of each one's largest on 256
+    cells each way, and closer on 512 (**[M-800](MEASUREMENTS.md#m-800)**).
+  * **The closure has a corner across `z = 0`**, so the table is in `|z|` and
+    MEQ's mesh has to have element faces along `z = 0`: inside an element `Δ`'s
+    slope would jump, and the rate with it. `tools/mesh/halfdisc.py
+    --symmetric` makes such a mesh.
+  * **Accepted when**: `F` and `Δp` are geq's at its own grid points to the
+    export's error; the Jacobian is a central difference's; `w = 0` is
+    `cases/gf1`'s solve to the bit; and then AN-5's matrix against AN-6d, each
+    code refined separately.
 * **AN-6f — the driver's keys and the `.nc`.**
   * **The prescribed `Δ( Ψ, z )` — DONE.** `[source.anisotropy]
     Type = "prescribed"` poses `Δ = A f( Ψ ) h( z )`, `meq::SeparableAnisotropy`,
@@ -703,7 +740,28 @@ are not that equation, so the race poses the fixed point they converge to:
     under an anisotropy.
 * **AN-6g — the race.** A `race_geq.py` case: geq's script with
   `KineticClosure`, MEQ's `meq.toml` with AN-6f's keys, both reading the same
-  held tables. Timed by M-295's protocol.
+  held tables. Timed by M-295's protocol, on an idle machine.
+* **AN-6h — mirrorfp's distribution itself, through AN-7.** What geq cannot
+  pose: `Δ` and `F` from one `f_s( ψ_N, E, μ )` at the iterate's own `B`, where a
+  table in `ẑ` keeps the `p_⊥` of the field it was made in. It waits on nothing
+  in GFFP, so it is also the first strongly anisotropic, non-Maxwellian plasma
+  AN-7's mode meets.
+  * **The input is tracked in mirrorfp**:
+    `refs/gf1_0p2e20_voltage_coupled_iter3.npz` holds deuterium's `f` at the
+    midplane of `ψ_N = 0.5` on 64 speeds by 128 pitches, its grid's
+    specification, and `φ̂` along the line.
+  * **From a surface to all of them**: geq's own family,
+    `F = N T^(−3/2) Φ̂( ε/T, μB_mid/T )`, whose `∂F/∂ψ` at fixed `( E, μ )` is
+    closed in `Φ̂`'s two slopes and the maps'. So the slope is the closure's, as
+    AN-7 requires, and no surface is differenced against another.
+  * **What has to be made**: `f` on finite volumes in `( v, ξ₀ )`, with a sharp
+    loss boundary, projected onto MEQ's `( E, μ )` cells. The boundary is a
+    curve in `( E, μ )` that no cell edge follows, and its error in `p_⊥` near
+    the throat is to be measured against the table's own columns.
+  * **Accepted when**: the moments on the reference surface are the closure
+    table's columns, `n`, `p_∥`, `p_⊥`, to mirrorfp's own quadrature; the
+    residual charge is reported; and the answer is set beside AN-6e's, whose
+    difference is what freezing `p_⊥( ẑ )` costs.
 
 #### For the author at AN-6c
 
@@ -996,14 +1054,47 @@ Each ends at its own acceptance, and none is started on a red one.
     each other as the degree rises, `V′`, `L_∥`, `∂R/∂V` and `B` among them; and
     route A's lines come back within 2e-6. A line whose `B` has more than one
     well is named, as an isotropic one's is.
-* **AN-7f — the session and MaNTA's adapter.** A warm resolve at a new `f_s`,
-  `φ` and `ω` on a fixed mesh, bit for bit repeatable, and `meq.manta` handing
-  GFFP's surfaces through. The adapter's slots gain the nodes' `Z` and its
-  `x`-derivative, and each surface's delivered content and largest residual
-  charge, which the snapshot carries too.
-  * **Accepted when**: the loop GFFP, MaNTA, MEQ closes on GF1 at a fixed
-    transport state, its change per pass and the delivered contents' error
-    reported.
+* **AN-7f — the session and MaNTA's adapter — MEQ's half DONE** →
+  **[M-797](MEASUREMENTS.md#m-797)**, **[M-798](MEASUREMENTS.md#m-798)**,
+  **[M-799](MEASUREMENTS.md#m-799)**. **GFFP's half is not there**: it hands
+  over no `∂f/∂ψ_N` at fixed `( E, μ )` and has no export, so no loop with
+  GFFP in it has been run. Its place is taken in the tests by a line solve that
+  finds `φ`, `ω` and the densities holding MaNTA's contents on the lines MEQ
+  served, Maxwellian, so that the loop's fixed point is known.
+  * **The session**: a run of resolves, `f_s`, `φ` and `ω` all changed from one
+    to the next, is the same bits run again, by the same session or a new one,
+    under `TraceSolverReproducible`. A session does not open at a held plasma
+    (`RunOptions::opening` refuses one), its table being made at a solved
+    state.
+  * **The snapshot's content lines** serve a held plasma as route A's do, `ω`,
+    `φ_j`, `n_j` and `R_0` with their `x`-derivatives, and each species'
+    content, the angular momentum and the residual charge, on every line and
+    output point.
+  * **`meq.manta`**: `[MEQEquilibrium] GivenPlasma = true` and
+    `MirrorCoupling.give()`. The slots `Z_j` and `dZ_j_dx` are every run's;
+    `content_<s>` and `residual_charge` a given plasma's.
+    `delivered_misses()` is what the loop closes. The response and MEQ's
+    `[adaptivity]` are refused by name.
+  * **Until a plasma is given the answer is the content-driven one**, and a
+    given one is solved warm from it. That is where the kinetic code gets its
+    first lines, and it decides the branch: **a held plasma has more than one
+    equilibrium** on GF1, and from the configuration's tables the solve lands
+    on another, 9% off in `ψ_inner` with a residual charge near one (M-798).
+  * **On GF1 the loop must be mixed.** Each answer handed straight back moves
+    away by 2.7 a pass, with one sign, whatever the transport grid, so no
+    under-relaxation turns it; `meq.manta.LineMixer`, Anderson's method on the
+    lines, closes it in eight passes (M-799).
+  * **A node on a transport cell's face takes the mean of its two sides** in the
+    band's equation (`PressureSource::meanAtField()`): a held plasma's slopes
+    jump there, and a Chebyshev node lands on `ψ_N = 1/2` to the last bit.
+  * **Accepted** (`HeldSession`, `ContentResponse`, `PythonMantaGiven`,
+    `PythonMantaGivenGF1`): the loop closes on geq's mirror and on GF1 at a
+    fixed transport state, and what it misses of MaNTA's contents falls with
+    the transport cells.
+  * **Open**: the loop with GFFP in it; and a formulation whose plain loop
+    contracts at `M = 6`, `R_0( ψ )` live in MEQ's Newton as the midplane
+    gauge's knots are, for one, so that a line moving out does not carry its
+    density up by the centrifugal factor.
 
 **After the first version**: the response to `δf_s`, `δφ` and `δω`
 (`linearise()` refuses an anisotropy); the device route; `τ` following the

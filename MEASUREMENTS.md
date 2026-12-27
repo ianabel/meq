@@ -33861,3 +33861,146 @@ quantity's largest gap over its largest:
 * **A circle under four laws** (`InverseBandTests`), one domain and two: 4e-5 to
   5e-5, 2e-6 and 1e-7 at 9, 13 and 17 nodes a direction, within twice the
   isotropic band's own.
+
+### M-797
+
+**A HELD PLASMA'S LINES CARRY WHAT WAS HANDED, AND A RUN OF THEM REPEATS.**
+`HeldSession`, geq's mirror, `k = 2`, route A's answer handed back, on every
+line the session serves; each quantity's largest gap from route A's over its
+largest. The fixture's profiles have knots at sixteenths, inside eight cells and
+on the faces of sixteen:
+
+| | 8 cells | 16 cells |
+|---|---|---|
+| content | 4.4e-4 | 1.2e-6 |
+| angular momentum | 5.0e-4 | 8.8e-7 |
+| `φ` | 4.5e-4 | 3.0e-6 |
+| `n` | 4.9e-4 | 2.3e-6 |
+| `R_0` | 1.0e-5 | 6.3e-7 |
+| `dφ/dx` | 1.3e-2 | 6.7e-5 |
+| `dn/dx`, Maxwellians; `f_s` on cells | 6.6e-3; 6.6e-3 | 2.5e-5; 8.5e-5 |
+| `dR_0/dψ` | 1.2e-3 | 1.6e-4 |
+
+Four plasmas in turn, density, `φ` and `ω` all changed, 2 Newton steps each: the
+same bits by the same session run again and by a new one, no step at an input
+stated twice, and the last reached by another path within 2.0e-11 of the span.
+`dZ_j/dx` along a direction is the differenced resolve's (`ContentResponse`) to
+5.7e-5 to 5.7e-4 of its scale, 0.24 to 0.32 of the differencing's own error.
+
+### M-798
+
+**A HELD PLASMA HAS MORE THAN ONE EQUILIBRIUM ON GF1.** `meq.manta` at MaNTA's
+first GF1 state (`tests/data/mirror-manta-gf1.toml`), `k = 3`, 3292 elements,
+`τ = 10/max( R, 0.1 m )`: the content-driven answer's own `φ`, `ω`, `R_0` and
+densities handed back, from two starts.
+
+| | 8 cells | 16 cells |
+|---|---|---|
+| warm from that answer: Newton steps | 2 | 2 |
+| `ψ_inner` against its 1.185e-3 | −1.3e-3 | −4.3e-4 |
+| the lines' `R`, of its largest | 9.1e-5 | 3.5e-5 |
+| residual charge, the inmost surface's | 0.13 | 0.03 |
+| from the configuration's tables: Newton steps | 5 | 5 |
+| `ψ_inner` | +9.0e-2 | +9.0e-2 |
+| the lines' `R` | 1.5e-2 | 1.5e-2 |
+| residual charge, the inmost surface's | 0.99 | 1.14 |
+
+Both are converged, and the second does not move with the transport cells: it is
+another equilibrium of the same input. The centrifugal exponent is 6 to 14
+there, measured from the `R_0` given, so a line 3% in from it has lost its
+balance of charge. At `τ₀` = 3, 10 and 30 it is the same one. At the box's own
+`τ₀ = 3` seven elements of the first are past the fold criterion and the answer
+is refused.
+
+### M-799
+
+**THE LOOP ROUND A HELD PLASMA, AT A FIXED TRANSPORT STATE.** `PythonMantaGiven`
+and `PythonMantaGivenGF1`. A line solve in the kinetic code's place finds, on the
+lines MEQ served, the `φ`, `ω` and densities that hold MaNTA's contents and
+angular momentum neutral at every node; MEQ solves that plasma; and so on. What a
+pass moves is the lines' `R`, `B`, `V′` and `L_∥`, against those the plasma was
+computed on, of each one's largest.
+
+| pass | geq's mirror, 8 cells, mixed | GF1, 16 cells, handed straight back | GF1, 16 cells, mixed |
+|---|---|---|---|
+| 1 | 1.7e-3 | 1.6e-4 | 1.6e-4 |
+| 2 | 1.6e-5 | 3.9e-4 | 3.9e-4 |
+| 3 | 3.5e-8 | 9.8e-4 | 1.6e-4 |
+| 4 | 2.0e-10 | 2.9e-3 | 1.2e-4 |
+| 5 | 2.5e-13 | no equilibrium | 4.4e-5 |
+| 6 | | | 5.0e-6 |
+| 7 | | | 1.5e-6 |
+| 8 | | | 8.5e-8 |
+
+* **On GF1 the plain loop runs away along one direction, by 2.2, 3.0 and 2.7
+  a pass** and with one sign, on 8 and 32 cells as on 16. A gain above one is
+  not cured by under-relaxation. Mixed is `LineMixer` at depth 3; at depth 1
+  it stalls near 1e-5 to 1e-4.
+* **What the fixed point misses is the transport cells'**: `φ`, `ω` and the
+  densities are carried between the nodes as MaNTA's polynomials with their own
+  slopes. Of each one's largest, and the largest residual charge:
+
+| | deuterium | electrons | momentum | charge |
+|---|---|---|---|---|
+| geq's mirror, 8 cells | 8.0e-3 | 1.0e-3 | 1.9e-3 | 0.105 |
+| 16 cells | 4.9e-4 | 6.1e-5 | 1.2e-4 | 6.7e-3 |
+| GF1, 8 cells | 2.7e-2 | | | 0.75 |
+| GF1, 16 cells | 2.4e-3 | 3.0e-4 | 6.2e-4 | 0.18 |
+
+* **Its lines are the content-driven answer's** to 2.0e-4 on geq's mirror and
+  4.4e-4 on GF1. On geq's mirror the largest is `V′`'s, and it is MEQ's own
+  mesh and band and not the transport cells': 2.0e-4, 1.1e-4 and 3.8e-5 on 8, 16
+  and 32 cells with 25 band nodes in `ψ` at `k = 2`, and on 16 cells 6.2e-5 with
+  49 nodes and 3.2e-5 with `k = 4` as well. The fixed `τ` a held plasma takes is
+  no part of it.
+* **The band's law at a cell's face**: read on whichever side the last bit of
+  `ψ` falls, a node at `ψ_N = 1/2` moves the lines by 1.2e-4 from pass to pass
+  and the loop stops there; read as the two sides' mean it does not.
+* A pass is 2 to 3 Newton steps.
+
+### M-800
+
+**A mirrorfp CLOSURE ON GF1, IN geq, HELD.** `export_closure.py`: cases/gf1's
+machine, labels and tapered plasma, deuterium's pressures a mirrorfp table's in
+units of the local `n_D T_i`; `B_mid( ψ_N )`, `Z_thr` and the map held off the
+isotropic answer, the `B` in `Δ` live, no filter, the divergence form, Picard to
+1e-9. The tables: A, mirrorfp's `gf1_0p2e20_voltage_closure_iter3.npz`, kinetic
+electrons; B, `p2_closure_gf1.npz`; C, `p3_ba_seed_closure_1e20.npz`. The
+fraction is of the closure, beside the rest as Maxwellian deuterium.
+
+| table | peak `n_e` | fraction | grid | least `μ₀( p_∥ − p_⊥ )`, T² | least `Δ`: isotropic `B` | solved | least `B`, `z = 0`, T |
+|---|---|---|---|---|---|---|---|
+| A | 0.2e20 | 1 | 257² | −0.209 | −0.210 | **−0.413** | 0.704 |
+| A | 0.4e20 | 1 | 129² | −0.418 | −0.473 | no answer | |
+| B | 0.6e20 | 1 | 257² | −0.189 | −0.235 | −0.587 | 0.545 |
+| B | 0.8e20 | 1 | 129² | −0.252 | −0.334 | no answer | |
+| B | 1e20 | 0.25 | 257² | −0.079 | | −0.139 | 0.608 |
+| B | 1e20 | 0.5 | 257² | −0.158 | | −0.374 | 0.571 |
+| B | 1e20 | 0.75 | 257² | −0.237 | | −0.918 | 0.473 |
+| B | 1e20 | 0.8 | 257² | −0.252 | | −1.214, not elliptic | 0.426 |
+| B | 1e20 | 1 | 129², 257² | −0.316 | −0.440 | no answer | |
+| C | 1e20 | 1 | 129² | −0.433 | −0.608 | no answer | |
+
+* **geq's self-convergence**, the largest gap in `ψ` over the label span: A at
+  0.2e20, 2.7e-4 from 129² to 257² and 6.4e-5 from 257² to 513²; B at 1e20 and a
+  half, 1.4e-3 and 3.4e-4. Second order.
+* **"No answer" is geq's field reversal**: the midplane `ψ` stops being
+  monotonic however small the Picard step.
+* **Where the operator is elliptic is `−1 < Δ < 1`** (AN-6a). Picard converges at
+  0.8 of B, past it, and says nothing.
+* **`|Δ|` within 0.02 of a label** is below 3e-4 in every row, and at the box's
+  end below 6e-5.
+* **The held closure as a table**, A at 0.2e20 (`--tables`): `μ₀( p_∥ − p_⊥ )`
+  reaches 0.209 T² and the bracket 3.04e5 Pa. The largest error of a bicubic
+  spline through a uniform `( ψ_N, |z| )` table, of each one's largest:
+
+  | cells each way | `μ₀( p_∥ − p_⊥ )` | bracket |
+  |---|---|---|
+  | 64 | 9.3e-3 | 2.1e-2 |
+  | 128 | 3.4e-4 | 5.3e-3 |
+  | 256 | 3.7e-5 | 4.5e-4 |
+
+* **The closure has a corner across `z = 0`**: it is a function of `|z|` whose
+  spline ends there on a secant's slope and not on zero. Tabulated across
+  `z = 0` instead, the error falls at first order and is 5.4e-3 on 256 cells.
+* A 129² solve is 1 to 2 s, 257² 4 to 8 s, 513² about 75 s, on one busy core.

@@ -2530,17 +2530,24 @@ Raised 2026-08-25.
   ANISOTROPY-PLAN.md, item 13 of ROADMAP.md. AN-0 to AN-3
   are done (M-328 to M-334), AN-4, geq's reference (M-335), and AN-5, MEQ
   against it (M-337). Of AN-6, Delta( B ) is done (AN-6a, M-338) and the
-  firehose side measured (AN-6b, M-339); the race on a mirrorfp closure,
-  AN-6c to AN-6g, is posed on GF1 (M-341, M-342), and AN-6f's keys for a
+  firehose side measured (AN-6b, M-339); the race on a mirrorfp closure is
+  posed on GF1 at n_e = 0.2e20, where geq has a converged reference (AN-6c,
+  AN-6d, M-800), with MEQ's side, AN-6e, to build; and AN-6f's keys for a
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
   a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to
   AN-7e are done: the moments, the pressure with its table, the solver on
   it, the session's inputs with what the answer reports of them, and its
-  field lines (M-789 to M-796). AN-7f, the session and MaNTA's adapter, is
-  next. df/dpsi_N at
-  fixed ( E, mu ) is handed over with f, at MaNTA's nodes, and GFFP has none
-  yet.
+  field lines (M-789 to M-796). Of AN-7f MEQ's half is done, the session and
+  meq.manta's give() (M-797 to M-799). Open there:
+    - GFFP's half: df/dpsi_N at fixed ( E, mu ), handed over with f at MaNTA's
+      nodes, and an export. No loop with GFFP in it has been run.
+    - the loop's plain iteration runs away on GF1 by 2.7 a pass (M-799).
+      meq.manta.LineMixer closes it; R_0( psi ) live in MEQ's Newton may make
+      it contract.
+    - a held plasma's tau is fixed, and GF1 needs Tau = 10 for it, set by
+      hand: past the box's own 3 the fold criterion refuses the answer. tau
+      following the reaction reads d2F/dpsi2.
 
   A SUPPORT SET BEFORE THE COILS ARE WRAPPED ROUND A SOURCE IS HALF THERE.
   meq::CoilAugmentedNormalisedSource forwards setPlasmaSupport*() and does

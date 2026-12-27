@@ -825,10 +825,10 @@ namespace meq
 				/// dV'/dx and each half's dL/dx, each the psi-derivative
 				/// times dpsi/dx.
 				double vPrimeX = 0.0, lengthLowerX = 0.0, lengthUpperX = 0.0;
-				/// At the s nodes, R's and B's x-derivatives at fixed s, the
-				/// band map's motion (E'' of MirrorFieldLine::radiusPrime and
-				/// fieldPrime, times dpsi/dx).
-				std::vector<double> radiusX, fieldX;
+				/// At the s nodes, R's, Z's and B's x-derivatives at fixed s,
+				/// the band map's motion (E'' of MirrorFieldLine::radiusPrime,
+				/// zPrime and fieldPrime, times dpsi/dx).
+				std::vector<double> radiusX, zX, fieldX;
 				double rThroatLower = 0.0, rThroatUpper = 0.0;
 				double bThroatLower = 0.0, bThroatUpper = 0.0;
 				std::vector<double> radius, z, field;

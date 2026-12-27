@@ -477,6 +477,7 @@ namespace
 			{
 				meq::BandLineSlots &b = bar[ l ];
 				b.radiusPrime.clear();
+				b.zPrime.clear();
 				b.fieldPrime.clear();
 				b.vPrimePrime = withCurvature ? next() : 0.0;
 				b.lengthLowerPrime = next();

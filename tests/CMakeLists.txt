@@ -1838,7 +1838,13 @@ if(TARGET _meq)
 		COMMAND ${_manta_pytest} -m "not long" "${_manta_file}" ${_manta_deselect})
 	add_test(NAME PythonMantaAdapterGF1
 		COMMAND "${MEQ_PYTHON_EXECUTABLE}" -m pytest -q -rs -p no:cacheprovider -m long "${_manta_file}")
-	set_tests_properties(PythonMantaAdapter ${_manta_parts} PythonMantaAdapterGF1 PROPERTIES
+	# PythonMantaGiven: the adapter on a plasma given to it, and the loop a
+	# kinetic code closes through it (AN-7f); on GF1 as PythonMantaGivenGF1.
+	add_test(NAME PythonMantaGiven
+		COMMAND ${_manta_pytest} -s -m "not long" "${CMAKE_SOURCE_DIR}/tests/python/test_manta_given.py")
+	add_test(NAME PythonMantaGivenGF1
+		COMMAND ${_manta_pytest} -s -m long "${CMAKE_SOURCE_DIR}/tests/python/test_manta_given.py")
+	set_tests_properties(PythonMantaAdapter ${_manta_parts} PythonMantaAdapterGF1 PythonMantaGiven PythonMantaGivenGF1 PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1;PYTHONPATH=${MEQ_PYTHON_ROOT}:${CMAKE_SOURCE_DIR}/tests/python${_meq_manta_path};PYTHONPYCACHEPREFIX=${CMAKE_BINARY_DIR}/pycache;MEQ_SOURCE_DIR=${CMAKE_SOURCE_DIR};MEQ_DRIVER_PATH=$<TARGET_FILE:meq>;MEQ_RUN_PATH=${CMAKE_BINARY_DIR}/meq-run")
 
 	# PythonResponse: meq.Session.apply_response(), MC-8's tier-1 response,
@@ -1920,6 +1926,7 @@ set(MEQ_LONG_TESTS
 	PressureCutRule PressureCutRuleLowered PressureCutRuleRaised
 	PressureMirror PressureMirrorCells PressureMirrorSubtracted
 	PythonMantaAdapterAdaptive PythonMantaAdapterCoupled PythonMantaAdapterGF1 PythonMantaAdapterOutputTime
+	PythonMantaGivenGF1
 	PythonResponse PythonSession
 	QDrivenConsistency
 	QDrivenFreeEdge RotatingMirrorAdaptive RotatingMirrorBorder RotatingMirrorBorderFollowing

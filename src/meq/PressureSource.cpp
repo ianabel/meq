@@ -1,5 +1,6 @@
 #include "PressureSource.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -15,6 +16,7 @@ namespace meq
 		if ( !( std::isfinite( permeability ) && permeability > 0.0 ) )
 			throw std::invalid_argument( "meq::PressureSource: mu0 must be finite and positive" );
 		PressureSource::setNormalisation( psiAxis, psiBoundary );
+		jumpList = function->jumps();
 	}
 
 	PressurePoint PressureSource::evaluate( double radius, double z, double psi, double flux ) const
@@ -94,6 +96,26 @@ namespace meq
 		out.sourceByRadius = scale*( slopes.psiRadius + 2.0*p.byPsi/radius );
 		out.sourceByZ = scale*slopes.psiZ;
 		out.sourceByField = scale*p.psiField;
+		return out;
+	}
+
+	PressureAtField PressureSource::meanAtField( double radius, double z, double psi, double field ) const
+	{
+		// A node computed on a face misses it by round-off, far inside the one;
+		// the sides are read clear of that, their own slopes' change over it
+		// nothing.
+		constexpr double onIt = 1.0e-11, clear = 1.0e-10;
+		double const span = boundaryValue - axisValue, label = ( psi - axisValue )/span;
+		auto const near = std::lower_bound( jumpList.begin(), jumpList.end(), label - onIt );
+		if ( near == jumpList.end() || *near > label + onIt )
+			return atField( radius, z, psi, field );
+		PressureAtField out = atField( radius, z, axisValue + ( *near - clear )*span, field );
+		PressureAtField const above = atField( radius, z, axisValue + ( *near + clear )*span, field );
+		for ( double PressureAtField::*const one : { &PressureAtField::tension, &PressureAtField::tensionByRadius,
+		                                             &PressureAtField::tensionByZ, &PressureAtField::tensionByField,
+		                                             &PressureAtField::source, &PressureAtField::sourceByRadius,
+		                                             &PressureAtField::sourceByZ, &PressureAtField::sourceByField } )
+			out.*one = 0.5*( out.*one + above.*one );
 		return out;
 	}
 

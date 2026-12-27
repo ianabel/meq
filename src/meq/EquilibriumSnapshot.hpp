@@ -202,7 +202,18 @@ namespace meq
 			std::vector<double> phi, phiX;
 			std::map<std::string, double> prefactor, prefactorX;
 			std::map<std::string, std::vector<double>> density, densityX;
+			/// Of a HELD PLASMA's line alone, as HeldLine's of the same names:
+			/// what it delivers of each species and of angular momentum, and
+			/// its largest residual charge.
+			std::map<std::string, double> content;
+			double angularMomentum = 0.0;
+			double residualCharge = 0.0;
 		};
+		/// A held plasma's too, the same quantities read off what was handed at
+		/// the answer's own lines: omega, phi, the crossing R_0, and each
+		/// species' density, n-hat_s the one where phi = 0 at R_0 and B is the
+		/// line's midplane B. They jump at the transport cells' faces, as what
+		/// was handed does.
 		std::vector<ContentLine> contentLines;
 		/// The same on outputMirror's lines, for their values only.
 		std::vector<ContentLine> outputContentLines;
