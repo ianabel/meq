@@ -34434,3 +34434,55 @@ Four narrower rules, same fixture and the examples table:
 
 Under the last, machine-c-mast-shaped takes 172 s and machine-g-mastu-shaped
 167 s, through the pseudo-transient rung.
+
+### M-798
+
+**THE SHIPPED FREE-BOUNDARY EXAMPLES AGAINST freegs4e**, each file's own
+reference header against the driver at main (0945f1e3) and at M-796, shipped
+meshes, `psi_ax` and the reported X-point. Rows within 0.2% of the reference
+wherever they converge are left out: DIII-D's four, E's two, TCV (no answer
+at main), TCV shaped and limited-tokamak-filament; limited-tokamak-filament-curve
+is 0.37% off in both, and machine-a-testtokamak-shaped is machine A's row to
+three figures in both.
+
+| example | freegs4e | main | M-796 |
+|---|---|---|---|
+| diverted-tokamak | 8.2718e-02, ( 1.0931, −0.6040 ) | 8.2661e-02 | 8.4863e-02 |
+| diverted-tokamak-xpoint | same | 8.2661e-02, ( 1.0931, −0.6035 ) | 8.0521e-02, ( 1.0822, −0.5973 ) |
+| machine-a-testtokamak | same | 8.0680e-02, ( 1.0828, −0.5978 ) | 8.0682e-02, ( 1.0828, −0.5978 ) |
+| machine-b-ffprime | 9.7238e-02, ( 1.0921, −0.6053 ) | exit 2 | 9.7240e-02, ( 1.0922, −0.6052 ) |
+| machine-c-mast | 5.7958e-02, ( 0.6999, 1.1002 ) | 5.8965e-02, ( 0.7085, −1.0958 ) | 5.8964e-02, same |
+| machine-c-mast-shaped | 9.0089e-02, ( 0.6999, 1.1001 ) | exit 2 | 9.0196e-02, ( 0.7004, −1.0994 ) |
+| machine-g-mastu | 8.3895e-02, ( 0.6200, 1.1300 ) | 8.8042e-02, ( 0.4254, −1.9307 ) | 8.3957e-02, ( 0.6214, −1.1298 ) |
+| machine-g-mastu-shaped | 9.3639e-02, ( 0.6191, 1.1304 ) | exit 2 | 9.5414e-02, ( 0.5167, −1.2173 ) |
+
+**THE DIVERTED MACHINE HAS TWO ROOTS AT ITS CURRENT, AND BOTH STAND.**
+Restarted from main's answer, M-796 converges in 2 steps to 8.2661e-02,
+quadratic. The driver's `d I_p/d scale` is −0.31 of `I_p` there, past the
+current limit, and +0.76 at M-796's 8.0521e-02, whose X-point and slope are
+machine A's own root on its own mesh (+0.69). freegs4e's answer is the root
+past the limit. `diverted-tokamak`, posed by the limiter point, reaches a
+third, B (+0.48).
+
+**AT EACH ANSWER, THE SADDLES THE COMPONENT STOPS AT** (M-796's lines, with
+the saddle's `Psi_N`): only the pinned X-point and its mirror at
+`Psi_N = 0` on A, B, TCV, DIII-D, MAST-U and mastu-nke, the interior saddles
+at `Psi_N` 0.06 to 0.40 beyond them. Two answers hold a saddle above
+`psi_bnd`: machine-e-diamagnetic, the upper null at `Psi_N` 0.0016, which
+is freegs4e's active one, `psi_ax` still within 8e-4 of it; and
+machine-g-mastu-shaped.
+
+**MACHINE-G-MASTU-SHAPED IS UNRESOLVED ON ITS SHIPPED MESH.** Through the
+whole solve `psi_h` has two saddle pairs within 0.03 of `psi_bnd` in flux,
+about ( 0.62, ±1.13 ) and ( 0.52, ±1.22 ), 0.13 m apart, 1.3 elements at
+PlasmaSize 0.0994; freegs4e's next saddle is at ( 0.24, ±1.54 ). The X-point
+unknown ends on the second pair, the first 3e-4 above it in `Psi_N`. At
+PlasmaSize 0.05 (8755 elements, the Picard rung) it reaches 9.3617e-02 at
+( 0.6198, −1.1307 ), 2.3e-4 of freegs4e's `psi_ax`. At `k = 3` on the
+shipped mesh every rung stops on a multi-arc element, exit 2.
+
+**XPOINTOUTER'S BOOTSTRAP** on the live support, pinned 0.05 m off the
+reference null in R and z, converges in 14 steps to `psi_ax` 7.5483e-02, neither
+A nor B; its highest saddle off the axis is the upper null
+( 1.183, 0.792 ). Pinned there, the solve stops at 4.4e-04 of its first
+residual after 200 steps.

@@ -1386,6 +1386,23 @@ section 9.
     22 decision flips with no branch stage at all; and the bordered Picard
     pre-stage reaches B on XPointBorder's fixture where the Newton reaches A
     (M-701).
+  - THE ANSWERS AGAINST freegs4e (M-798). Where CE-5's answer is not
+    freegs4e's: the diverted machine has two roots at its current and both
+    stand on the shipped mesh; diverted-tokamak-xpoint and -generated reach
+    the one at d I_p/d scale +0.76, machine A's own, and freegs4e's is past
+    the current limit (-0.31). OPEN, FOR THE USER: theDriverSolvesADivertedTokamak
+    and theDriverMeshesTheMachineItSolves assert that the cold run reaches
+    freegs4e's root; under "a solution" (EDGE-NEWTON-PLAN.md section 9) they
+    would assert that it reaches a root and that freegs4e's answer is one,
+    restarted from it. machine-g-mastu-shaped is unresolved on its shipped
+    mesh: two saddle pairs 1.3 elements apart within 0.03 in Psi_N, the
+    X-point unknown on the one freegs4e does not have, a saddle 3e-4 above
+    psi_bnd; at PlasmaSize 0.05 it is freegs4e's to 2.3e-4. Wanted: the
+    shipped PlasmaSize the answer needs, and the driver saying so whenever
+    the component reaches a saddle above psi_bnd, since the pinned X-point
+    is then not the plasma's. At k = 3 on the shipped mesh every rung stops
+    on a multi-arc element. machine-c-mast is 1.7% from freegs4e at main
+    and at CE-5 alike, on the same null.
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at
