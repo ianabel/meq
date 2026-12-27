@@ -2,7 +2,7 @@
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a to AN-7c are done, AN-7d is under way. The rest is second in the
+given; AN-7a to AN-7d are done, AN-7e is next. The rest is second in the
 order: AN-0 to AN-5 are done, AN-6a and AN-6b are done, AN-6c is under way on GF1's working point, and AN-6f's keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
@@ -898,8 +898,8 @@ Each ends at its own acceptance, and none is started on a red one.
     found past the mirror limit; the table is the same to the bit at any
     thread count.
   * **How many nodes**: 17 × 9 is 1e-3 of `∂P/∂B` and of `∂P/∂ψ_N`, and 1.7 s
-    on 10 cores for GF1's 96 surfaces. On geq's mirror it leaves 2e-7 in `Δ`
-    and in `ψ`, three orders under the mesh's own miss (M-792).
+    on 10 cores for GF1's 96 surfaces. On geq's mirror it leaves 2e-7 in
+    `ψ`, three orders under the mesh's own miss (M-792).
 * **AN-7c — the solver on `P` — DONE** → **[M-791](MEASUREMENTS.md#m-791)**,
   **[M-792](MEASUREMENTS.md#m-792)**, **[M-793](MEASUREMENTS.md#m-793)**.
   `meq::PressureFunction` is the function, `src/meq/PressureSource.{hpp,cpp}`
@@ -936,7 +936,7 @@ Each ends at its own acceptance, and none is started on a red one.
     `k + 1` in `ψ` and `q` and `k + 2` in `ψ*`; the Jacobian is a central
     difference, label columns and the edges' parts included, and its cross
     blocks are transposes; Newton is quadratic; threaded is serial to the bit.
-* **AN-7d — the inputs, and what the answer says of them — UNDER WAY** →
+* **AN-7d — the inputs, and what the answer says of them — DONE** →
   **[M-794](MEASUREMENTS.md#m-794)**, **[M-795](MEASUREMENTS.md#m-795)**.
   `SessionInput::held` (`meq::HeldFields`) with each species' Maxwellians and
   `f_s` is the mode, `src/meq/HeldInput.{hpp,cpp}` makes the plasma of it, and
@@ -970,15 +970,11 @@ Each ends at its own acceptance, and none is started on a red one.
     Maxwellian and its `f_s` on cells are one plasma; a bi-Maxwellian's `.nc`
     is its closed form at the file's own `B`; a content stated after it is
     route A's answer again; and a refusal leaves the run as it was.
-  * **OPEN, and red** (`HeldSessionGF1`; and `HeldSessionPressures`, by 1.2e-4
-    in a density against 1e-4 on the default table): `f_s` on cells for GF1's three
-    species converges and is not its Maxwellians' answer (M-794). The likely
-    cause, not yet checked, is the table's nodes in `U`: carbon's stretch of
-    `U` near the edge is about 120 temperatures, so nine nodes are 15
-    temperatures apart and a cubic between them cannot follow `exp( −U/T )`.
-    `f_s` states its `T` at each node, so what to try is a table of the moment
-    with `exp( −U/T )` taken out, or nodes counted by the stretch over `T`.
-    Until then a deep potential needs `f_s` as Maxwellians.
+  * **The table is of `p_s exp( U/T )`**, `T` each surface's own `p_∥/n`, since
+    carbon's `U` spans over a hundred temperatures on a line: nine nodes in `U`
+    then carry it. Its stretches end where `f_s`'s cells do, and go no further
+    under the plasma's least `U` than the margin's fraction of a temperature,
+    since `f_s` need not be there.
 * **AN-7e — the lines, under an anisotropy.** Transport reads geometry and
   nothing else, so without this the mode has no product. The band
   (`INVERSE-EQUILIBRIUM-PLAN.md` §2) solves the equation above in its own

@@ -379,6 +379,94 @@ BOOST_AUTO_TEST_CASE( aSteepPotentialIsHeldBetweenItsSamples )
 	BOOST_TEST( outside == 0, outside << " of " << asked << " points between the samples are off the table" );
 }
 
+BOOST_AUTO_TEST_CASE( aDeepPotentialIsReadOnNineNodes )
+{
+	// U climbs a hundred temperatures along a line, so the table's nine nodes in
+	// U are ten temperatures and more apart, and p falls by exp( -10 ) from one
+	// to the next. What is read is the cells' own to its LOCAL size, wherever
+	// f_s has anything of note: within fifteen temperatures of the bottom.
+	HeldPlasma deep = plasma( { .cells = 3, .tilt = 0.4 } );
+	deep.species.pop_back();
+	for ( std::vector<double> *list : { &deep.potential.profile.value, &deep.potential.profile.slope } )
+		for ( double &v : *list )
+			v *= 45.0;
+	DistributionPressure p( deep );
+	auto const at = []( double psiN, double z )
+	{
+		double const field = 1.0 + 5.0*std::pow( std::sin( 0.5*std::numbers::pi*z/1.4 ), 2 );
+		return PressureSample{ psiN, std::sqrt( ( psiN + 0.1 )/field ), z, field };
+	};
+	std::vector<PressureSample> samples;
+	for ( int line = 0; line < 12; ++line )
+		for ( int i = 0; i <= 64; ++i )
+			samples.push_back( at( ( line + 0.5 )/12.0, -1.4 + 2.8*i/64.0 ) );
+	std::vector<PressureRange> const found = p.ranges( samples, 17, 0.2 );
+	// No stretch goes further under the transport cell's least U than the
+	// margin's fraction of a temperature, however long it is: under the least U
+	// of the plasma f_s need not be.
+	for ( std::size_t c = 0; c < found.size(); ++c )
+	{
+		double least = 1.0e30;
+		for ( PressureSample const &s : samples )
+			if ( deep.cells.cell( s.psiN ) == c )
+				least = std::min( least, p.potentialEnergy( 0, s.psiN, s.radius, s.z ).value );
+		for ( double const low : found[ c ].potentialLow )
+			BOOST_TEST( low > least - 0.2*1.3 );
+	}
+	p.tabulate( found, 9 );
+	double worst = 0.0, worstByPsi = 0.0;
+	int read = 0, past = 0;
+	for ( PressureSample const &s : samples )
+	{
+		// f_s's cells end at 24 T, the hottest surface's highest: the table
+		// says so, and is not left.
+		if ( p.potentialEnergy( 0, s.psiN, s.radius, s.z ).value > 24.0*1.2 )
+		{
+			PressureValue const none = p.at( s.psiN, s.radius, s.z, s.field );
+			BOOST_TEST( none.inside );
+			BOOST_TEST( none.value == 0.0 );
+			BOOST_TEST( none.byPsi == 0.0 );
+			++past;
+			continue;
+		}
+		if ( p.potentialEnergy( 0, s.psiN, s.radius, s.z ).value > 15.0*temperature.value( s.psiN ) )
+			continue;
+		PressureValue const a = p.at( s.psiN, s.radius, s.z, s.field ), b = p.exact( s.psiN, s.radius, s.z, s.field );
+		worst = std::max( worst, std::abs( a.value/b.value - 1.0 ) );
+		worstByPsi = std::max( worstByPsi, relative( a.byPsi, b.byPsi, b.value ) );
+		++read;
+	}
+	BOOST_TEST_MESSAGE( "a hundred temperatures on nine nodes: p " << worst << " of itself and dp/dpsi " << worstByPsi << ", at " << read << " points" );
+	BOOST_TEST( read > 100 );
+	BOOST_TEST( past > 100 );
+	BOOST_TEST( worst < 1.0e-2 );
+	BOOST_TEST( worstByPsi < 1.0e-1 );
+}
+
+BOOST_AUTO_TEST_CASE( aRootARoundOffFromTheFluxIsFound )
+{
+	// Isotropic f_s: dP/dB is the moments' round-off, of either sign, so B is
+	// |q| to round-off, from either side of it, and nowhere else.
+	DistributionPressure p( plasma( { .cells = 3 } ) );
+	std::vector<PressureSample> samples;
+	for ( int line = 0; line < 12; ++line )
+		for ( int i = 0; i <= 32; ++i )
+		{
+			double const psiN = ( line + 0.5 )/12.0, z = -1.0 + 2.0*i/32.0, field = 1.0 + 5.0*z*z;
+			samples.push_back( { psiN, std::sqrt( ( psiN + 0.1 )/field ), z, field } );
+		}
+	p.tabulate( p.ranges( samples, 17, 0.2 ), 9 );
+	double worst = 0.0;
+	for ( PressureSample const &s : samples )
+		for ( int i = 0; i < 200; ++i )
+			for ( double const permeability : { 1.0e-3, 1.0e-1, 1.0 } )
+			{
+				double const flux = s.field*( 1.0 + 0.0004*i );
+				worst = std::max( worst, std::abs( p.fieldStrength( s.psiN, s.radius, s.z, flux, permeability ).field/flux - 1.0 ) );
+			}
+	BOOST_TEST( worst < 1.0e-12 );
+}
+
 BOOST_AUTO_TEST_CASE( theForceAlongTheFieldBalances )
 {
 	// At fixed ( psi_N, B ), dP/dz = -sum_s n_s dU_s/dz; and p_perp = p_par -

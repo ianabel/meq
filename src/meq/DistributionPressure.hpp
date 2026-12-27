@@ -36,9 +36,13 @@
  * ( p_par - p_perp )/B, dp_s/dU = -n and d2p_s/dBdU = -dn/dB, none of them
  * differenced. It is C^1 in ( B, U ), of order four in p_s, three in n, p_perp
  * and dP/dB, two in their derivatives, and every quantity above is that one
- * function's exact derivative. exact() reads the cells instead, which is how
- * a table's error is measured. Along a field line U is nearly a function of
- * B, so ranges() gives every node in B the stretch of U its own points have
+ * function's exact derivative. WHAT IS INTERPOLATED IS p_s exp( ( U - U_0 )/T )
+ * on each surface, T its own p_par/n where the transport cell's U is least: a
+ * species' U may span a hundred temperatures along a line, over which p_s falls
+ * as exp( -U/T ) and what is left of it hardly moves. So a Maxwellian's own T
+ * costs no nodes, however it differs from the next surface's. exact() reads the
+ * cells instead, which is how a table's error is measured. Along a field line U
+ * is nearly a function of B, so ranges() gives every node in B the stretch of U its own points have
  * and no more. Beyond its range the table goes on linearly, one C^1 function
  * still, and says so.
  *
@@ -151,7 +155,11 @@ namespace meq
 			 * and each stretch of U wider either way by @a margin of p_par/n
 			 * where the transport cell's U is least and by @a margin of the
 			 * stretch, so that a potential many temperatures deep is held
-			 * between its samples as well as at them.
+			 * between its samples as well as at them. No stretch
+			 * goes further under the transport cell's least U than the first
+			 * of the two, since f_s need not be there; and one ends where f_s
+			 * does (DistributionSurface::energyEnd()), above which the table is
+			 * zero, and inside.
 			 * @throws std::invalid_argument for a transport cell without a
 			 *         sample, or whose f_s is empty where U is least, a sample
 			 *         whose B is not positive, fewer than two nodes or a margin
@@ -208,11 +216,23 @@ namespace meq
 				/// At each node in B, uniform in U; no data without surfaces.
 				std::vector<double> potentialLow;
 				std::vector<double> potentialStep;
-				/// ( iB, iU, datum, function ): the data p, dp/dB, dp/dU and
-				/// d2p/dBdU; the functions the values' mean, then each node's
-				/// slope.
+				/// U_0 and, a surface of the transport cell each, 1/T of the
+				/// factor exp( -( U - U_0 )/T ) its data are over; zero where
+				/// it has none.
+				double potentialOrigin = 0.0;
+				std::vector<double> rate;
+				/// The U from which there is no f_s, and nothing to interpolate.
+				double potentialEnd = 0.0;
+				/// ( iB, iU, datum, function ): the data g, dg/dB, dg/dU and
+				/// d2g/dBdU, g = p exp( ( U - U_0 )/T ); the
+				/// functions the mean's share of each surface's value, then
+				/// each one's slope.
 				std::vector<double> data;
 			};
+
+			/// The most of energyEnd() over species @a s's surfaces on
+			/// transport cell @a c: from that U up its table is zero.
+			double energyEnd( std::size_t c, std::size_t s ) const;
 
 			/// p at one ( psi_N, B, U ) and its derivatives in the three.
 			struct Local;

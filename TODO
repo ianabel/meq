@@ -2533,15 +2533,10 @@ Raised 2026-08-25.
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
   a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to
-  AN-7c are done: the moments, the pressure with its table, and the solver
-  on it (M-789 to M-793). AN-7d, the session's inputs with what the answer
-  reports of them, is under way (M-794, M-795). Its defect, red in
-  HeldSessionGF1: f_s on cells for GF1's three species is not its
-  Maxwellians' answer, carbon's content up to 6 times theirs at the edge;
-  the likely cause is nine table nodes over a stretch of U of about 120
-  temperatures (ANISOTROPY-PLAN.md AN-7d). HeldSessionPressures is red for
-  the same nodes, 1.2e-4 in a density against 1e-4. Then AN-7e, the field lines under
-  an anisotropy: until then the mode gives transport no geometry. df/dpsi_N at
+  AN-7d are done: the moments, the pressure with its table, the solver on
+  it, and the session's inputs with what the answer reports of them (M-789
+  to M-795). AN-7e, the field lines under an anisotropy, is next: until then
+  the mode gives transport no geometry. df/dpsi_N at
   fixed ( E, mu ) is handed over with f, at MaNTA's nodes, and GFFP has none
   yet.
 

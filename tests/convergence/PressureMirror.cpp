@@ -662,8 +662,10 @@ BOOST_AUTO_TEST_CASE( theHeldMaxwelliansAreTheRotatingMirror )
 	BOOST_TEST( floors[ 1 ] < 0.3*floors[ 0 ] );
 }
 
-/// The same on ( E, mu ) cells, on which they are exact: Delta is the table's
-/// error and falls with it, and psi is the whole Maxwellians'.
+/// The same on ( E, mu ) cells, on which they are exact, and the table carries a
+/// Maxwellian on any nodes: so Delta is round-off on the coarsest of them, psi is
+/// the whole Maxwellians', and Newton is as the whole ones'. A Delta of either
+/// sign at round-off must not send B to another root.
 BOOST_AUTO_TEST_CASE( theMaxwelliansOnCellsAreTheWholeOnes )
 {
 	Cloud const cloud = machineCloud();
@@ -683,15 +685,15 @@ BOOST_AUTO_TEST_CASE( theMaxwelliansOnCellsAreTheWholeOnes )
 		auto const held = solve( m, pressureSource( m, tabulated( cells, lines, std::size_t( fieldNodes ), std::size_t( potentialNodes ) ) ) );
 		printHistory( "on cells", *held );
 		BOOST_TEST_REQUIRE( held->failure.empty() );
+		BOOST_TEST( held->solver->newtonIterations() <= whole->solver->newtonIterations() + 1 );
 		auto const delta = deltaOver( m, *held, cloud );
 		deltas.push_back( std::max( -delta.first, delta.second ) );
 		misses.push_back( rms( psiOver( m, *held, cloud ), psi ) );
 		std::printf( "  table %d x %d: on cells - whole %.3e, Delta in [ %.2e, %.2e ]\n", fieldNodes, potentialNodes,
 		             misses.back(), delta.first, delta.second );
 	}
-	BOOST_TEST( deltas[ 1 ] < 0.2*deltas[ 0 ] );
-	BOOST_TEST( deltas[ 2 ] < 0.2*deltas[ 1 ] );
-	BOOST_TEST( misses.back() < 1.5e-8 );
+	BOOST_TEST( *std::max_element( deltas.begin(), deltas.end() ) < 1.0e-9 );
+	BOOST_TEST( *std::max_element( misses.begin(), misses.end() ) < 1.5e-8 );
 }
 
 /// THE EXACT CUT RULE at the mirror's two labels, with the box's ends meshed, as

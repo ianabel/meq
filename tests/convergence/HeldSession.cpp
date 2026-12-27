@@ -458,8 +458,8 @@ BOOST_AUTO_TEST_CASE( routeAsAnswerHandedBackIsTheAnswerOnGF1 )
 			             "most %.3e, f_s continued by %.3e\n", onCells->newtonIterations, potentialGap( *onCells, *answer ),
 			             content, continued );
 			BOOST_TEST( onCells->newtonIterations <= 2 );
-			BOOST_TEST( potentialGap( *onCells, *answer ) < 1.0e-6 );
-			BOOST_TEST( content < 1.0e-3 );
+			BOOST_TEST( potentialGap( *onCells, *answer ) < 1.0e-7 );
+			BOOST_TEST( content < 1.0e-4 );
 			BOOST_TEST( continued == 0.0 );
 		}
 		std::printf( "    the charge the grids carry at route A's own points: %.3e, %.3e of the electrons'\n",

@@ -157,6 +157,15 @@ namespace meq
 			throw std::logic_error( "meq::DistributionPressure: a species has a distribution and tabulate() has not run" );
 	}
 
+	double DistributionPressure::energyEnd( std::size_t c, std::size_t s ) const
+	{
+		std::size_t const count = plasma.cells.nodesPerCell();
+		double out = -std::numeric_limits<double>::infinity();
+		for ( std::size_t j = 0; j < count; ++j )
+			out = std::max( out, plasma.species[ s ].surfaces[ c*count + j ].energyEnd() );
+		return out;
+	}
+
 	std::vector<PressureRange> DistributionPressure::ranges( std::vector<PressureSample> const &samples, std::size_t fieldNodes, double margin ) const
 	{
 		if ( fieldNodes < 2 )
@@ -256,13 +265,18 @@ namespace meq
 				if ( plasma.species[ s ].surfaces.empty() )
 					continue;
 				double *const least = out[ c ].potentialLow.data() + s*fieldNodes, *const most = out[ c ].potentialHigh.data() + s*fieldNodes;
+				// f_s need not be anywhere under the plasma's least U.
+				double const end = energyEnd( c, s );
+				double const bottom = potential[ deepest[ c*speciesCount + s ]*speciesCount + s ] - pad[ c*speciesCount + s ];
 				std::vector<std::size_t> reached;
 				for ( std::size_t i = 0; i < fieldNodes; ++i )
 					if ( most[ i ] >= least[ i ] )
 					{
-						double const wider = pad[ c*speciesCount + s ] + margin*( most[ i ] - least[ i ] );
-						least[ i ] -= wider;
+						double const wider = pad[ c*speciesCount + s ] + margin*( std::max( least[ i ], std::min( most[ i ], end ) ) - least[ i ] );
+						least[ i ] = std::max( least[ i ] - wider, bottom );
 						most[ i ] += wider;
+						if ( least[ i ] < end )
+							most[ i ] = std::min( most[ i ], end );
 						reached.push_back( i );
 					}
 				for ( std::size_t i = 0; i < fieldNodes; ++i )
@@ -286,7 +300,7 @@ namespace meq
 		if ( !kinetic )
 			return;
 		TransportCells const &cells = plasma.cells;
-		std::size_t const cellCount = cells.cellCount(), count = cells.nodesPerCell(), functions = count + 1;
+		std::size_t const cellCount = cells.cellCount(), count = cells.nodesPerCell(), functions = 2*count;
 		std::size_t const speciesCount = plasma.species.size();
 		if ( ranges.size() != cellCount )
 			refuse( "one range a transport cell is needed, " + std::to_string( cellCount ) );
@@ -333,7 +347,36 @@ namespace meq
 					table.potentialStep.push_back( ( high - low )/static_cast<double>( potentialCount - 1 ) );
 				}
 				table.data.assign( fieldCount*potentialCount*dataCount*functions, 0.0 );
+				table.potentialOrigin = *std::min_element( table.potentialLow.begin(), table.potentialLow.end() );
+				table.potentialEnd = energyEnd( c, s );
+				table.rate.assign( count, 0.0 );
 			}
+		}
+#ifdef _OPENMP
+		int const team = threads == 0 ? omp_get_max_threads() : static_cast<int>( threads );
+#else
+		static_cast<void>( threads );
+#endif
+
+		// Each surface's T, off f_s itself: p_par/n at the cell's least U. One
+		// unit is a surface, which writes its own rate.
+		std::size_t const surfaces = cellCount*speciesCount*count;
+#ifdef _OPENMP
+		#pragma omp parallel for schedule( dynamic, 1 ) num_threads( team )
+#endif
+		for ( std::size_t unit = 0; unit < surfaces; ++unit )
+		{
+			std::size_t const j = unit%count, which = unit/count;
+			std::size_t const c = which/speciesCount, s = which%speciesCount;
+			Table &table = tables[ which ];
+			if ( table.data.empty() )
+				continue;
+			std::size_t const deepest = static_cast<std::size_t>(
+				std::min_element( table.potentialLow.begin(), table.potentialLow.end() ) - table.potentialLow.begin() );
+			DistributionMoments value, slope;
+			plasma.species[ s ].surfaces[ c*count + j ].moments( fields[ c*fieldCount + deepest ], table.potentialOrigin, value, slope );
+			if ( value.density > 0.0 && value.pressureParallel > 0.0 )
+				table.rate[ j ] = value.density/value.pressureParallel;
 		}
 
 		// ONE UNIT IS A TRANSPORT CELL, A SPECIES AND A NODE IN B: every
@@ -347,10 +390,7 @@ namespace meq
 		std::size_t const units = cellCount*speciesCount*fieldCount;
 		std::vector<Miss> misses( units );
 #ifdef _OPENMP
-		int const team = threads == 0 ? omp_get_max_threads() : static_cast<int>( threads );
 		#pragma omp parallel for schedule( dynamic, 1 ) num_threads( team )
-#else
-		static_cast<void>( threads );
 #endif
 		for ( std::size_t unit = 0; unit < units; ++unit )
 		{
@@ -367,18 +407,23 @@ namespace meq
 				double *const first = table.data.data() + ( node*potentialCount + u )*dataCount*functions;
 				for ( std::size_t j = 0; j < count; ++j )
 				{
+					// Past 600 temperatures f_s holds nothing a double shows.
+					double const rate = table.rate[ j ], depth = rate*( potential - table.potentialOrigin );
+					double const over = depth < 600.0 ? std::exp( depth ) : 0.0;
 					DistributionMoments value, slope;
 					plasma.species[ s ].surfaces[ c*count + j ].moments( field, potential, value, slope );
-					auto const data = [ field ]( DistributionMoments const &m )
+					auto const data = [ field, rate, over ]( DistributionMoments const &m )
 					{
-						return std::array<double, dataCount>{ m.pressureParallel, ( m.pressureParallel - m.pressurePerpendicular )/field,
-						                                      -m.density, -m.densityByField };
+						double const byField = ( m.pressureParallel - m.pressurePerpendicular )/field;
+						return std::array<double, dataCount>{ over*m.pressureParallel, over*byField,
+						                                      over*( rate*m.pressureParallel - m.density ),
+						                                      over*( rate*byField - m.densityByField ) };
 					};
 					std::array<double, dataCount> const ofValue = data( value ), ofSlope = data( slope );
 					for ( std::size_t d = 0; d < dataCount; ++d )
 					{
-						first[ d*functions ] += cells.mean()[ j ]*ofValue[ d ];
-						first[ d*functions + j + 1 ] = ofSlope[ d ];
+						first[ d*functions + j ] = cells.mean()[ j ]*ofValue[ d ];
+						first[ d*functions + count + j ] = ofSlope[ d ];
 					}
 					values[ j ] = value.pressureParallel;
 					slopes[ j ] = slope.pressureParallel;
@@ -466,7 +511,13 @@ namespace meq
 
 	DistributionPressure::Column DistributionPressure::column( Table const &table, Point const &at, std::size_t node, double potential ) const
 	{
-		std::size_t const count = plasma.cells.nodesPerCell(), functions = count + 1;
+		std::size_t const count = plasma.cells.nodesPerCell(), functions = 2*count;
+		if ( potential >= table.potentialEnd )
+		{
+			Column none{};
+			none.inside = true;
+			return none;
+		}
 		double const last = static_cast<double>( potentialCount - 2 );
 		double const start = table.potentialLow[ node ], step = table.potentialStep[ node ];
 		double const along = std::clamp( std::floor( ( potential - start )/step ), 0.0, last );
@@ -474,32 +525,38 @@ namespace meq
 		double const low = start + along*step, high = start + ( along + 1.0 )*step;
 		Hermite const inU( interval, potential, low, high );
 
-		// The interval's two nodes' data, contracted over the cell's functions:
-		// the value, the slope and the curvature in psi_N.
-		std::array<std::array<std::array<double, dataCount>, 2>, 3> across{};
-		for ( std::size_t end = 0; end < 2; ++end )
+		// A surface at a time, its data contracted over its value and its slope:
+		// the value, the slope and the curvature in psi_N, each one's U-cubic
+		// under its own factor. Data 0 and 2 are g and its U-slope, 1 and 3
+		// dg/dB and its.
+		double const *const lower = table.data.data() + ( node*potentialCount + interval )*dataCount*functions;
+		double const *const upper = lower + dataCount*functions;
+		// ( psi-derivative, U-derivative, datum ).
+		std::array<std::array<std::array<double, 2>, 3>, 3> sum{};
+		for ( std::size_t j = 0; j < count; ++j )
 		{
-			double const *const first = table.data.data() + ( ( node*potentialCount + interval + end )*dataCount )*functions;
-			for ( std::size_t d = 0; d < dataCount; ++d )
-			{
-				double const *const f = first + d*functions;
-				double value = f[ 0 ], slope = 0.0, curvature = 0.0;
-				for ( std::size_t j = 0; j < count; ++j )
+			double const rate = table.rate[ j ], factor = std::exp( -rate*( potential - table.potentialOrigin ) );
+			std::array<double, 3> const weight = { at.weights.value[ j ], at.weights.slope[ j ], at.weights.curvature[ j ] };
+			for ( std::size_t d = 0; d < 2; ++d )
+				for ( std::size_t which = 0; which < 2; ++which )
 				{
-					value += at.weights.value[ j ]*f[ j + 1 ];
-					slope += at.weights.slope[ j ]*f[ j + 1 ];
-					curvature += at.weights.curvature[ j ]*f[ j + 1 ];
+					std::size_t const f = which*count + j, g = d*functions + f, gByU = ( d + 2 )*functions + f;
+					auto const smooth = [ & ]( std::size_t derivative )
+					{
+						return inU( derivative, lower[ g ], upper[ g ], lower[ gByU ], upper[ gByU ] );
+					};
+					double const value = smooth( 0 ), slope = smooth( 1 ), curvature = smooth( 2 );
+					std::array<double, 3> const p = { factor*value, factor*( slope - rate*value ),
+					                                  factor*( curvature - 2.0*rate*slope + rate*rate*value ) };
+					for ( std::size_t u = 0; u < 3; ++u )
+						if ( which == 0 )
+							sum[ 0 ][ u ][ d ] += p[ u ];
+						else
+							for ( std::size_t psi = 0; psi < 3; ++psi )
+								sum[ psi ][ u ][ d ] += weight[ psi ]*p[ u ];
 				}
-				across[ 0 ][ end ][ d ] = value;
-				across[ 1 ][ end ][ d ] = slope;
-				across[ 2 ][ end ][ d ] = curvature;
-			}
 		}
-		// Data 0 and 2 are p and its U-slope, 1 and 3 dp/dB and its.
-		auto const take = [ & ]( std::size_t psi, std::size_t derivative, std::size_t d )
-		{
-			return inU( derivative, across[ psi ][ 0 ][ d ], across[ psi ][ 1 ][ d ], across[ psi ][ 0 ][ d + 2 ], across[ psi ][ 1 ][ d + 2 ] );
-		};
+		auto const take = [ & ]( std::size_t psi, std::size_t derivative, std::size_t d ) { return sum[ psi ][ derivative ][ d ]; };
 		Column out;
 		out.inside = inU.inside;
 		out.value = { take( 0, 0, 0 ), take( 0, 1, 0 ), take( 0, 2, 0 ), take( 1, 0, 0 ), take( 1, 1, 0 ), take( 2, 0, 0 ) };
@@ -720,9 +777,15 @@ namespace meq
 				if ( discriminant >= 0.0 )
 				{
 					double const half = -0.5*( linear + std::copysign( std::sqrt( discriminant ), linear ) );
-					for ( double const t : { square != 0.0 ? half/square : best, half != 0.0 ? constant/half : best } )
+					// A root a round-off behind where the walk starts is there:
+					// where Delta is one itself, the start is its own root.
+					double const slack = 16.0*std::numeric_limits<double>::epsilon()*b[ i + 1 ]/width;
+					for ( double const found : { square != 0.0 ? half/square : best, half != 0.0 ? constant/half : best } )
+					{
+						double const t = std::abs( found - from ) <= slack ? from : found;
 						if ( direction*( t - from ) >= 0.0 && direction*( to - t ) >= 0.0 && std::abs( t - from ) < std::abs( best - from ) )
 							best = t;
+					}
 				}
 				if ( std::isfinite( best ) || direction*end >= 0.0 )
 				{

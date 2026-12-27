@@ -353,6 +353,7 @@ namespace meq
 					refuse( name + " has a vertex that is not finite" );
 			if ( cell.momentLow < 0.0 || !( cell.momentHigh > cell.momentLow ) )
 				refuse( name + " needs 0 <= momentLow < momentHigh" );
+			highestEnergy = std::max( { highestEnergy, cell.upperAtLow, cell.upperAtHigh } );
 			double const low = cell.upperAtLow - cell.lowerAtLow, high = cell.upperAtHigh - cell.lowerAtHigh;
 			if ( low < 0.0 || high < 0.0 || !( low + high > 0.0 ) )
 				refuse( name + "'s upper edge must be above its lower one, meeting it at one side at most" );

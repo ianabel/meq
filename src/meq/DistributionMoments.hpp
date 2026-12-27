@@ -152,6 +152,10 @@ namespace meq
 			/// turning surface is above every one.
 			double continuation( double field, double potentialEnergy ) const;
 
+			/// The highest E the cells reach, J: at a potential energy of that
+			/// or more there is no f_s and every moment is zero.
+			double energyEnd() const { return highestEnergy; }
+
 			/// Whether df/dpsi_N was stated.
 			bool hasSlopes() const { return withSlopes; }
 
@@ -163,6 +167,7 @@ namespace meq
 			double constant = 0.0;
 			/// 1/T, zero without the factor.
 			double rate = 0.0;
+			double highestEnergy = -std::numeric_limits<double>::infinity();
 			int degreeValue = 0;
 			bool withSlopes = false;
 			std::vector<DistributionCell> cellList;

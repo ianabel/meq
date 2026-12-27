@@ -33569,7 +33569,7 @@ AN-7b tabulates.
 ### M-790
 
 **A GIVEN DISTRIBUTION'S PRESSURE, TABULATED: 1.7 S ON TEN CORES FOR GF1'S 96
-SURFACES, 1e-3 OF ITS FIRST DERIVATIVES, AND A READ IN 0.27 µS.**
+SURFACES, 1e-3 OF ITS FIRST DERIVATIVES, AND A READ IN 0.32 µS.**
 `meq::DistributionPressure` (`ANISOTROPY-PLAN.md` AN-7b), by
 `tests/performance/DistributionTableScaling`: MaNTA's 24 cells at `k = 3`,
 two species, 432 `( E, μ )` cells a surface at degree 3 with the factor, `B`
@@ -33582,18 +33582,18 @@ with `B` moved up to 4.75% off the line's, the largest over all of them: of
 
 | nodes, `B` × `U` | build | cores busy | table | `∂P/∂B` | `∂P/∂ψ_N` | `∂²P/∂B²` | `∂²P/∂ψ_N∂B` |
 |---|---|---|---|---|---|---|---|
-| 9 × 5 | 0.50 s | 9.9 | 0.3 MB | 2.5e-3 | 4.3e-3 | 8.4e-2 | 9.1e-2 |
-| 17 × 5 | 0.93 s | 10.0 | 0.7 MB | 1.1e-3 | 4.9e-3 | 6.8e-2 | 7.4e-2 |
-| 17 × 9 | 1.67 s | 10.0 | 1.2 MB | 1.1e-3 | 1.0e-3 | 6.8e-2 | 4.0e-2 |
-| 33 × 9 | 3.25 s | 10.0 | 2.3 MB | 2.2e-4 | 6.1e-4 | 5.2e-2 | 1.5e-2 |
-| 33 × 17 | 6.14 s | 10.0 | 4.3 MB | 1.5e-4 | 4.4e-4 | 4.9e-2 | 1.3e-2 |
+| 9 × 5 | 0.53 s | 9.9 | 0.3 MB | 2.5e-3 | 4.0e-3 | 8.5e-2 | 9.4e-2 |
+| 17 × 5 | 0.96 s | 10.0 | 0.7 MB | 1.3e-3 | 3.1e-3 | 6.8e-2 | 9.2e-2 |
+| 17 × 9 | 1.71 s | 9.9 | 1.2 MB | 1.1e-3 | 9.9e-4 | 6.8e-2 | 4.0e-2 |
+| 33 × 9 | 3.29 s | 10.0 | 2.3 MB | 6.4e-4 | 7.6e-4 | 1.0e-1 | 2.0e-2 |
+| 33 × 17 | 6.18 s | 10.0 | 4.3 MB | 1.4e-4 | 4.2e-4 | 5.3e-2 | 1.5e-2 |
 
 * **The table falls slower here than its order**, `f_s` having a corner on the
   loss boundary and jumps between its cells. On a smooth `f_s` it keeps it, over
-  9 to 65 nodes a side: 2.9e-4 to 9.5e-8 in `P`, 1.2e-3 to 2.3e-6 in the first
-  derivatives, 3.2e-2 to 6.2e-4 in the second, orders 3.9, 3.0 and 1.9
+  9 to 65 nodes a side: 8.6e-5 to 2.0e-8 in `P`, 1.2e-3 to 2.3e-6 in the first
+  derivatives, 3.2e-2 to 6.2e-4 in the second, orders 4.0, 3.0 and 1.9
   (`theTableConvergesToTheCellsItWasMadeFrom`).
-* **A read is 0.27 µs and a field strength from `|q|` 0.48 µs**, one core, both
+* **A read is 0.32 µs and a field strength from `|q|` 0.56 µs**, one core, both
   species. The same point off the cells is 6.0 ms.
 * **The ranges** of the 24 transport cells, from 73 872 points, take 0.11 s.
 * The handed values and slopes miss belonging to one function a transport cell
@@ -33651,17 +33651,20 @@ the table, 16 transport cells, against the whole ones:
 
 | table, `B` × `U` | `ψ` | largest `Δ` |
 |---|---|---|
-| 9 × 5 | 3.8e-9 | 3.4e-6 |
-| 17 × 9 | 4.6e-9 | 2.3e-7 |
-| 33 × 17 | 5.0e-9 | 8.9e-9 |
+| 9 × 5 | 3.0e-9 | 1.9e-11 |
+| 17 × 9 | 4.5e-9 | 4.0e-12 |
+| 33 × 17 | 5.0e-9 | 1.6e-13 |
+
+The table is of `p_s exp( U/T )`, which a Maxwellian makes constant in `U`, so
+`Δ` is round-off on any nodes.
 
 A bi-Maxwellian on cells at four times the density, against its closed form,
 transport cells, cells in `μ` and table refined together:
 
 | `T_⊥/T_∥` | `Δ` | 8 transport cells, 9 × 5 | 16, 17 × 9 | 32, 33 × 17 | leaving `Δ` out |
 |---|---|---|---|---|---|
-| 0.5 | 0 to 0.0536 | 6.5e-6 | 1.9e-7 | 1.0e-9 | 2.0e-4 |
-| 1.3 | −0.0529 to 0 | 5.7e-6 | 5.7e-8 | 1.0e-9 | 1.8e-4 |
+| 0.5 | 0 to 0.0536 | 6.3e-6 | 1.9e-7 | 1.0e-9 | 2.0e-4 |
+| 1.3 | −0.0529 to 0 | 5.8e-6 | 5.9e-8 | 1.0e-9 | 1.8e-4 |
 
 * **17 × 9 nodes and 16 transport cells are enough here**: 2e-7 of `ψ`, under
   the mesh's own miss by three orders.
@@ -33711,9 +33714,9 @@ rule exact for both labels, and the rates of the two refinements from
 
 ### M-794
 
-**A PLASMA HANDED BACK IS THE ANSWER IT CAME FROM, AS MAXWELLIANS; AS `f_s` ON
-CELLS IT IS NOT, WHERE THE POTENTIAL IS DEEP.** `HeldSession`. Route A's GF1
-answer, three species, handed back on 32 transport cells of degree 3:
+**A PLASMA HANDED BACK IS THE ANSWER IT CAME FROM, AND ITS MAXWELLIANS AS `f_s`
+ON CELLS ARE THE SAME PLASMA.** `HeldSession`. Route A's GF1 answer, three
+species, handed back on 32 transport cells of degree 3:
 
 | | `k = 2` | `k = 3` |
 |---|---|---|
@@ -33727,16 +33730,14 @@ answer, three species, handed back on 32 transport cells of degree 3:
 
 * **The charge the grid carries** at route A's own points is 0.105 of the
   electrons' on 16 cells and 8.8e-3 on 32, worst in the last cell.
-* **The same plasma as `f_s` on cells, `k = 2`: a defect, red.** Newton
-  converges in 2 steps, `ψ` 6.9e-5 of the span from the Maxwellians'. The
-  electrons' and deuterium's contents are within 7.5e-4 out to `ψ_N = 0.7`, and
-  at the edge 0.13 and 0.22 out; carbon's is 2e-3 to 5e-2 out inside
-  `ψ_N = 0.55` and up to 6.0 times the Maxwellians' beyond. Carbon's stretch of
-  `U` there is about 120 temperatures on nine nodes (`ANISOTROPY-PLAN.md`,
-  AN-7d).
+* **As `f_s` on cells, `k = 2`**: 1 Newton step, `ψ` 3.1e-9 of the span from the
+  Maxwellians' and every content within 2.1e-5. The pressure's table carries it
+  on nine nodes in `U`, over a stretch of up to 24 temperatures, where `f_s`
+  ends; carbon's own `U` goes on past a hundred.
 * **On geq's mirror**, 8 cells: 1.05 times the density moves `ψ` by 1.4e-4 of
   the span, and two starts of it are 4.9e-15 apart; its Maxwellians as `f_s` on
-  cells are 7.6e-7 of the span from theirs in `ψ` and 4.3e-4 in a content.
+  cells are 7.7e-7 of the span from theirs in `ψ` and 4.1e-4 in a content,
+  which is what eight transport cells carry.
 
 ### M-795
 
@@ -33747,17 +33748,15 @@ table of `B` by `U` nodes, for a tilt of +0.411 T:
 
 | | 17 × 9 | 33 × 17 |
 |---|---|---|
-| `n_s` | 1.2e-4 | 1.1e-5 |
-| `p_∥` | 1.4e-5 | 8.0e-6 |
-| `p_⊥` | 7.3e-5 | 1.2e-5 |
-| `Δ`, absolute | 3.0e-7 | 3.1e-8 |
-| the mirror margin, absolute | 2.6e-5 | 5.0e-6 |
+| `n_s` | 2.7e-6 | 2.4e-6 |
+| `p_∥` | 9.1e-6 | 7.9e-6 |
+| `p_⊥` | 4.8e-5 | 1.2e-5 |
+| `Δ`, absolute | 2.4e-7 | 2.8e-8 |
+| the mirror margin, absolute | 1.7e-5 | 4.4e-6 |
 
-The case is red: `n_s` on the default table, 17 × 9, is 1.2e-4 against a bound
-of 1e-4. The table's nodes in `U` are what it reads, as in M-794.
+What does not fall is the 16 transport cells'.
 
-**The cost on GF1**, `k = 2`, 128 lines, three species, 10 threads on a machine
-with a load of 20 on its 16 cores, so upper bounds: a resolve 0.3 to 1.2 s as
-Maxwellians and 0.8 to 2.3 s as `f_s` on cells, 2 Newton steps; its snapshot 1.4
-to 1.7 s, which traces the lines (`MirrorGeometryOptions::curvesOnly`), where the
-whole family's integrals and a serial sampling made it 16 s.
+**The cost on GF1**, `k = 2`, 128 lines, three species, 15 threads on 16
+cores, 2 Newton steps from route A's answer: a resolve is 0.26 s as Maxwellians
+and 0.66 s as `f_s` on cells, and its snapshot, which traces the lines
+(`MirrorGeometryOptions::curvesOnly`), 0.93 s.
