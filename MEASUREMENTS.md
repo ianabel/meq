@@ -34309,9 +34309,42 @@ from 6.3e-02 to 2.66e-03 in four steps and stops there: every halving down
 to 4.9e-04 refused, the step's cosine against the last 1.000, and it ends at
 the cap. A first-order defect of the residual, not of the model: with a
 nonmonotone allowance of 1 or 10 times the merit (`LinearisationChoice::slack`)
-both meshes still exit 2. M-795 is what it was.
+both meshes still exit 2. M-795 is one cause.
 
 The shift moves the direction and not the answer, but a large shift's step
 `−V⁻¹F/σ` descends `‖F‖` only where `JV⁻¹` is positive, which the reaction
 `−dF/dψ` makes false exactly where a machine has several discrete
 equilibria; the rung's fallback is Newton.
+
+### M-795
+
+**THE BORDERED LINE SEARCH READ THE CURRENT ROW OVER THE LAST TRIAL'S PLASMA
+COMPONENT.** Each trial computed `∫F/R − μ₀I_p` before `fieldResidual()`, which
+is what re-makes XP-1's fill at the trial, and the least-bad fallback and the
+restore did the same; so where one damping's fill joined a region the next
+smaller damping's current row still carried it. TCV g0 at 0.95, the first
+attempt's steps 2 to 7: at dampings 1.95e-03 and 9.77e-04 the merit reads
+7.6e-02 against the iterate's 4.6e-02, the current row 1.06e-01 against
+−3.72e-02, while the per-element current taken over the trial's own
+component changes by 4.3e-05; the deviation from the linear prediction
+halves by 0.8 to 1.0 a halving, a jump. With the row read after the
+residual, same configurations as M-794:
+
+| | before | after |
+|---|---|---|
+| shipped examples, exit 0 | 47 of 48 | 47 of 48 |
+| TCV, ten meshes, exit 0 | 8 | 9: g0 at 1.05 through the Picard rung |
+| TCV exits 0 on A ( 0.9151, −0.0023 ) | 7 | 9: g1 at 1.05 now A, not C |
+
+Rows whose answer moves, `psi_ax` (main's in brackets): machine-e-diamagnetic
+8.904e-02 to 8.369e-02 (8.369e-02); diverted-tokamak-xpoint 8.266e-02 to
+8.487e-02 (8.266e-02), diverted-tokamak's own 8.486e-02 beside it;
+machine-a-testtokamak 8.068e-02 to 9.157e-02 (8.068e-02), its shaped twin
+8.074e-02; machine-g-mastu-shaped 9.381e-02 to 9.353e-02, now through the
+pseudo-transient rung (main exit 2); machine-c-mast-shaped's answer unmoved,
+now through the Picard rung after crawling 96 steps.
+
+TCV g0 at 0.95 still exits 2: the pseudo-transient rung reaches a merit of
+1.2e-03 with the X-point at ( 0.750, −0.553 ), and every halving to 4.9e-04
+there still changes the plasma component by 8 to 18 elements, a region
+joining through a second saddle near `ψ_bnd`.

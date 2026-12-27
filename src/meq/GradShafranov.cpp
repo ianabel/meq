@@ -30037,6 +30037,16 @@ namespace
 					refreshXPoint( unknown );
 					refreshXPointSplit();
 					constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+					/*
+					 * THE FIELD RESIDUAL BEFORE THE CURRENT ROW: fieldResidual()
+					 * re-makes the plasma component at the trial (XP-1's fill),
+					 * and int F/R is taken over the component. Read first, the
+					 * row integrated over the PREVIOUS evaluation's component --
+					 * the last trial's -- so a fill that joined a region at one
+					 * damping went on carrying it at the next, and the merit
+					 * jumped where the residual did not (M-794).
+					 */
+					fieldResidual( unknown, s, residual );
 					if ( currentIsUnknown )
 					{
 						double const carried = assemblePlasmaCurrent( unknown );
@@ -30068,7 +30078,6 @@ namespace
 								"meq::GradShafranovSolver::solve: the trial left "
 								"no plasma current -- the support emptied" );
 					}
-					fieldResidual( unknown, s, residual );
 					if ( borderLocaliseWanted() )
 						localiseBorderStep( "miss", newtonIterationCount, damping, unknown, residual,
 						                    &localiseResidual );
@@ -30326,9 +30335,11 @@ namespace
 				refreshXPoint( unknown );
 				refreshXPointSplit();
 				constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
+				// The residual first, which re-makes the component the current
+				// row integrates over.
+				fieldResidual( unknown, s, residual );
 				if ( currentIsUnknown )
 					constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
-				fieldResidual( unknown, s, residual );
 				transmissionAll( unknown, transmission );
 				targetsAll( unknown, targetValues );
 				if ( gaugeBordered )
@@ -30462,9 +30473,11 @@ namespace
 				refreshXPoint( unknown );
 				refreshXPointSplit();
 				constraintB = boundaryFluxIsUnknown ? sB - limiterTotal( unknown ) : 0.0;
-					if ( currentIsUnknown )
-						constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
+				// The residual first, which re-makes the component the current
+				// row integrates over.
 				fieldResidual( unknown, s, residual );
+				if ( currentIsUnknown )
+					constraintL = assemblePlasmaCurrent( unknown ) - targetMuZeroCurrent;
 				transmissionAll( unknown, transmission );
 				targetsAll( unknown, targetValues );
 				if ( gaugeBordered )
