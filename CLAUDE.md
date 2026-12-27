@@ -658,6 +658,9 @@ src/meq/     the library: Run (one run of meq, which every front end
              and the implicit-function step for a root or a least-squares
              fit: a derivative is one Newton step in the dual type from
              the converged answer, never the iterations differentiated).
+             ClosureTable (MFEM-free: a kinetic closure's two tables in
+             ( Psi, |z| ), one a FieldAnisotropy, the other the bracket
+             RotatingSource::setSpeciesClosure() reads).
              DistributionMoments, TransportCells, DistributionPressure
              (MFEM-free: the pressure of a distribution function handed
              over at MaNTA's nodes, a PressureFunction), HeldInput

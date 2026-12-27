@@ -994,6 +994,19 @@ Raised on manta/session; built and not registered as a test.
   separate is a face-crossing kink from a jump.
 
 ================================================================================
+SessionSmoothness is red at 2 and 3 threads and green at 1 and 4
+Raised 2026-12-27.
+================================================================================
+
+  theGeometryIsContinuousWhereANodeCrossesAFace bounds what two warm starts
+  leave between two solves of the same tables by geometryAmplification's
+  1.07e-13. The geometry reads 4.7e-15, 2.0e-13, 1.7e-13 and 3.8e-14 at
+  OMP_NUM_THREADS = 1, 2, 3 and 4, the same to every digit from run to run:
+  the bits are the thread count's, and the suite at 4 is one draw. The trace
+  stays at 1e-15. Whether the amplification was measured on too few draws, or
+  a stage of the geometry loses digits at 2 and 3, is not separated.
+
+================================================================================
 The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
 ================================================================================
 
@@ -2532,7 +2545,9 @@ Raised 2026-08-25.
   against it (M-337). Of AN-6, Delta( B ) is done (AN-6a, M-338) and the
   firehose side measured (AN-6b, M-339); the race on a mirrorfp closure is
   posed on GF1 at n_e = 0.2e20, where geq has a converged reference (AN-6c,
-  AN-6d, M-800), with MEQ's side, AN-6e, to build; and AN-6f's keys for a
+  AN-6d, M-800) and MEQ agrees with it to geq's own resolution (AN-6e,
+  M-801), through the library, so AN-6f's keys for the closure's two tables
+  come before the race (AN-6g); its keys for a
   prescribed Delta( Psi, z ) are read ([source.anisotropy]).
   AN-7 COMES FIRST (the user, 2026-12-26): MEQ on a distribution function,
   a phi( psi_N, z ) and an omega it is given, AN-7a to AN-7f. AN-7a to

@@ -34004,3 +34004,61 @@ fraction is of the closure, beside the rest as Maxwellian deuterium.
   spline ends there on a secant's slope and not on zero. Tabulated across
   `z = 0` instead, the error falls at first order and is 5.4e-3 on 256 cells.
 * A 129² solve is 1 to 2 s, 257² 4 to 8 s, 513² about 75 s, on one busy core.
+
+### M-801
+
+**MEQ ON A mirrorfp CLOSURE, AGAINST geq** (ANISOTROPY-PLAN.md AN-6e). GF1's
+machine, labels and profile shapes at a peak `n_e` of 2e19, deuterium's
+pressures M-800's table A, held; `tools/geq-benchmark/closure_case.py` writes the
+problem and geq's answer, `reference/closure/`. The two closure tables, 257
+knots in `Ψ` by 49 in `|z|`, are read by both codes through one interpolant, so
+their own error, 1.3e-4 of the largest `μ₀( p_∥ − p_⊥ )` and 1.3e-3 of the
+largest bracket, is in neither side. `RotatingMirrorClosure`, on `builds/one-well`.
+
+**The two sources**, MEQ's at geq's own answer, no solver, at the 625 nodes of
+the shared 65 × 65 grid inside the plasma with `z ≥ 0`:
+
+| geq's grid | `F` differs, of its largest | with the Maxwellian bracket | `Δ` differs |
+|---|---|---|---|
+| 129² | 3.1e-3 | 0.45 | 5e-16 |
+| 257² | 2.3e-4 | 0.45 | 4e-16 |
+| 513² | 6.6e-5 | 0.45 | 3e-16 |
+
+**The two answers.** MEQ in the midplane gauge, `τ = 3/max( R, 0.1 m )`, `k = 3`, a
+mesh with faces along `z = 0`, from the vacuum, read by `ψ*` at geq's shared
+nodes but its corners; in Wb/rad, where the closure moves geq's answer by
+4.9e-3 and the label span is 5.7e-2:
+
+| | largest | rms |
+|---|---|---|
+| MEQ − geq 129² | 1.80e-5 | 3.09e-6 |
+| MEQ − geq 257² | 4.15e-6 | 6.19e-7 |
+| MEQ − geq 513² | 8.52e-7 | 9.73e-8 |
+| geq 257² − geq 513² | 3.30e-6 | 5.43e-7 |
+| MEQ's own error, level 1 against 2, bounded | 1.31e-7 | 1.06e-8 |
+
+* **They close on each other at geq's rate**: 2.12 then 2.29 a doubling at the
+  largest and 2.32 then 2.67 rms, where geq's three grids give 2.07 and 2.19.
+* **`Δ` reaches −0.413**, and Newton takes 4 steps at level 1 and 5 at level 2,
+  its tail quadratic.
+* **None of the closure is the Maxwellian plasma**: an empty bracket to the bit,
+  and an empty `Δ` beside it, whose flux law is another integrator, to 6e-15 of
+  a state of 0.134.
+
+### M-802
+
+**THE MIDPLANE GAUGE UNDER A `Δ` THAT READS `B`.** `μ₀Δp = −0.1 T²` of M-335's
+shape, geq's two species, level 0, `k = 3`, 16 knots:
+`RotatingMirrorAnisotropicMidplane`. The gauge's row at a crossing against a
+difference ladder of the field's own sum, of the derivative:
+
+| derivative of `ψ( R_0k, 0 )` in | largest miss | least ladder spread | without `Δ`'s terms |
+|---|---|---|---|
+| the state | 2.1e-11 | 4.3e-11 | 7.1e-3 to 7.7e-2 |
+| `ψ_inner` | 7.3e-12 | 2.4e-11 | 1.9e-2 to 7.0e-2 |
+| `ψ_bnd` | 4.3e-12 | 1.6e-11 | 3.2e-3 to 3.8e-2 |
+
+* **The labels' columns**, source and flux law together, miss the residual's own
+  differences by 7e-11 to 9e-11, inside the ladder's spread; on M-801's closure,
+  bracket and `Δ`, by 1.6e-10.
+* **Newton is quadratic**: 5.5e-1, 6.9e-5, 1.8e-8, 4.8e-15 from the vacuum.

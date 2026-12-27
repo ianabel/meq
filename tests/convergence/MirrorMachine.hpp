@@ -268,6 +268,9 @@ namespace mirror
 		/// as the driver's generator makes them), the vacuum beyond tagged
 		/// meq::beyondThroatAttribute. Replaces `aligned`'s rectangle.
 		bool meshedEnds = false;
+		/// z >= 0 meshed and reflected, so element faces run along z = 0: what
+		/// a source or a Delta with a corner across the midplane needs.
+		bool symmetric = false;
 	};
 
 	/**
@@ -312,9 +315,10 @@ namespace mirror
 					m.innerRadius, -m.centreZ - 0.5*m.length, width, m.length,
 					m.innerRadius, m.centreZ - 0.5*m.length, width, m.length );
 			std::snprintf( geometry, sizeof geometry,
-				"--plasma 0.0 %.17g %.17g %.17g%s%s", -plasma.axialEdge,
+				"--plasma 0.0 %.17g %.17g %.17g%s%s%s", -plasma.axialEdge,
 				plasmaBoxRadius, 2.0*plasma.axialEdge,
-				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "", packs );
+				plasma.aligned && !plasma.meshedEnds ? " --align-plasma" : "",
+				plasma.symmetric ? " --symmetric" : "", packs );
 		}
 		else
 			std::snprintf( geometry, sizeof geometry,

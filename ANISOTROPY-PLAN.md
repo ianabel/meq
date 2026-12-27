@@ -3,7 +3,8 @@
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
 user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
 given; AN-7a to AN-7e are done, and AN-7f but for GFFP's half. The rest is second in the
-order: AN-0 to AN-5 are done, AN-6a to AN-6d are done or answered, AN-6e, MEQ on the closure, is next, and AN-6f's keys for a
+order: AN-0 to AN-5 are done, AN-6a to AN-6e are done or answered, AN-6f,
+the driver's keys for the closure and the `.nc`, is next, and its keys for a
 prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
 
 **The target**: MEQ solves the anisotropic generalisation of RoPP (136) on the
@@ -244,7 +245,7 @@ boundary of the mesh (AN-3a).
 | the extension on `Γ_h`, the DtN | refused unless `Δ` vanishes on the boundary of the mesh (AN-3a) |
 | `ConductorField` | carried by MEQ's anisotropic flux law (AN-3b) |
 | `Field.hpp`'s B and the driver's output | the `.nc`'s `B_R`, `B_Z` and `eq.at()` divide `1 − Δ` out of the sampled total flux (AN-6f), and so does the answer's midplane field (`midplaneField()`), which the band-edge report and the `.nc`'s midplane densities read; the VTK's `B`, `q` relabelled, is refused, and `meq-convert` makes no VTK of an anisotropic `.nc` |
-| the bordered midplane gauge | divides `1 − Δ` out of `q` along `z = 0`; its rows, `midplaneCovector( R, state, … )`, carry `Δ`'s derivatives in `ψ_h` and both labels in closed form, and the knot corner is the divided slope. A `Δ` that reads `B` is refused beside it |
+| the bordered midplane gauge | divides `1 − Δ` out of `q` along `z = 0`; its rows, `midplaneCovector( R, state, … )`, carry `Δ`'s derivatives in `ψ_h` and both labels in closed form, and the knot corner is the divided slope. A `Δ` that reads `B` takes both components of the total flux there, and the rows carry its derivatives in them |
 | the throat's report | the angle is `B`'s whatever `Δ` is; the ratio reads `B` as `|q|`, so the run warns where `Δ` reaches the box's ends |
 
 **A constant `Δ` is the isotropic problem with `F/(1 − Δ)` and
@@ -675,19 +676,26 @@ are not that equation, so the race poses the fixed point they converge to:
   `B` held in `Δ`, is not needed. **Convergence is not the acceptance**: past
   the mirror limit Picard still returns an answer, at `1 + Δ = −0.2`, to an
   equation that is not elliptic there. The reference states its least `1 + Δ`.
-  * **Left**: the case written by `gf1.py` beside `cases/gf1/`, and the held
-    tables tracked with it.
-* **AN-6e — MEQ on the closure.** The equation, with deuterium's Maxwellian
+  * **The case is `reference/closure/`**, the held tables and geq's answer,
+    written by `tools/geq-benchmark/closure_case.py`.
+* **AN-6e — MEQ on the closure — DONE** →
+  **[M-801](MEASUREMENTS.md#m-801)**, **[M-802](MEASUREMENTS.md#m-802)**. MEQ − geq
+  falls at geq's own rate, to a quarter of geq's own 257² to 513² difference at
+  513². The equation, with deuterium's Maxwellian
   bracket taken out and its rotation term left, as geq's
   `fast_fraction = 1` has it:
 
       F = μ₀R² [ Σ_{s ≠ D} p_s( … )_s + S_D( ψ, ẑ ) + Σ_s m_s n_s R² ω ω′ ],
       Δ = μ₀ Δp( ψ, ẑ )/B².
 
-  * **`Δp`: `meq::FieldAnisotropy` has it** (AN-6a). A subclass reads the table
-    `Δp( ψ_N, z )`, dense in both, C¹, with its `ψ`-slope.
-  * **`S_D`: a species of `RotatingSource` whose pressure bracket is a table.**
-    Its density stays the Boltzmann one in the quasineutrality and the
+  * **`Δp`: `meq::TabulatedFieldAnisotropy`**, a `FieldAnisotropy` on a
+    `meq::ClosureTable`: the not-a-knot bicubic in `( Ψ, |z| )`, which is
+    scipy's, so both codes read one function.
+  * **`S_D`: `RotatingSource::setSpeciesClosure()`**, a species whose pressure
+    bracket is a table. **One species' bracket depends on the potential's gauge**,
+    which the sum over species does not, so the table names the species whose
+    `χ` vanishes on the gauge's curve (`SpeciesClosure::pinned`): geq's is the
+    electrons. Its density stays the Boltzmann one in the quasineutrality and the
     rotation term. `S_D( ψ_N, z )` enters `f()`, `dFdPsi()`, the inside
     evaluations and the slopes in `R` and `z`, all of which the cut rule, the
     labels' columns and the band read. It has no `B` in it.
@@ -698,16 +706,20 @@ are not that equation, so the race poses the fixed point they converge to:
     `PressureFunction` cannot carry it, having one mixed slope `P_ψB` for both.
     The race needs geq's pair and the physics AN-6h's.
   * **The export — DONE**: `export_closure.py --tables N`, geq's own `Δp` and
-    `S_D` on a dense `( ψ_N, |z| )` grid, not a reimplementation of them. A
+    `S_D` on a dense `( ψ_N, |z| )` grid, not a reimplementation of them, and
+    `closure_case.py`, the two tables MEQ and geq both read. A
     bicubic spline is within 3.7e-5 and 4.5e-4 of each one's largest on 256
     cells each way, and closer on 512 (**[M-800](MEASUREMENTS.md#m-800)**).
   * **The closure has a corner across `z = 0`**, so the table is in `|z|` and
     MEQ's mesh has to have element faces along `z = 0`: inside an element `Δ`'s
     slope would jump, and the rate with it. `tools/mesh/halfdisc.py
     --symmetric` makes such a mesh.
-  * **Accepted when**: `F` and `Δp` are geq's at its own grid points to the
-    export's error; the Jacobian is a central difference's; `w = 0` is
-    `cases/gf1`'s solve to the bit; and then AN-5's matrix against AN-6d, each
+  * **GF1 is posed in the bordered midplane gauge, so the gauge's rows read `B`
+    too**: `Δ` along `z = 0` is the root at the total flux there, both components
+    of it, and `midplaneCovector( R, state, … )` carries its derivatives.
+  * **Accepted on**: `F` and `Δp` are geq's at its own grid points to the
+    export's error; the Jacobian is a central difference's; `w = 0` is the
+    Maxwellian plasma's solve to the bit; and then AN-5's matrix against AN-6d, each
     code refined separately.
 * **AN-6f — the driver's keys and the `.nc`.**
   * **The prescribed `Δ( Ψ, z )` — DONE.** `[source.anisotropy]
@@ -730,11 +742,11 @@ are not that equation, so the race poses the fixed point they converge to:
     state, … )`); the knot columns are unchanged, `Δ` not reading the
     crossing; the label columns carry the flux law as AN-2b has them.
     `RotatingMirrorAnisotropicMidplane` holds the rows to
-    their own differences, the solve quadratic, `δ₀ = 0` to the isotropic
-    gauge, and a `Δ( B )` refused beside it; `RotatingMirrorDriver`'s
+    their own differences, under a `Δ( B )` too, the solve quadratic, and
+    `δ₀ = 0` to the isotropic gauge; `RotatingMirrorDriver`'s
     `theAnisotropicMirrorInTheMidplaneGaugeSolvesThroughTheDriver` the same
     through the file.
-  * **Open**: a `Δ` the driver forms from `p_∥` and `p_⊥` (AN-6e's tables),
+  * **Open**: AN-6e's two tables as keys, with the outputs that read a `Δ( B )`,
     `p_∥`, `p_⊥` and the firehose and mirror-mode margins in the `.nc`
     (geq's `anisotropy_stability`), and the VTK's `B` and the flux surfaces
     under an anisotropy.

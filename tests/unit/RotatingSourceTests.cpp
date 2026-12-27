@@ -3018,6 +3018,24 @@ BOOST_AUTO_TEST_SUITE_END()
  * species, a fixed radius and the midplane gauge through crossingThroughKnots(),
  * unnormalised and normalised with a boundary flux and a current scale.
  */
+namespace
+{
+	/// S( x, |z| ), a bicubic, so the table is it exactly; @a size its scale.
+	double const bracketEdge = 2.0;
+	std::shared_ptr<meq::ClosureTable const> bracketTable( double size )
+	{
+		std::vector<double> x, z, values;
+		for ( int i = 0; i <= 8; ++i )
+			x.push_back( -0.1 + 1.2*i/8.0 );
+		for ( int j = 0; j <= 6; ++j )
+			z.push_back( bracketEdge*j/6.0 );
+		for ( double a : x )
+			for ( double b : z )
+				values.push_back( size*( 1.0 + a - 2.0*a*a + 0.7*a*a*a )*( 1.0 - 0.3*b - 0.05*b*b*b ) );
+		return std::make_shared<meq::ClosureTable const>( x, z, values );
+	}
+}
+
 BOOST_AUTO_TEST_SUITE( dfdpsi_derivatives )
 
 namespace
@@ -3035,16 +3053,19 @@ namespace
 		double boundary = 0.0, span = 1.0;
 	};
 
+	/// Each closure's cases, and each again with the first ion's bracket
+	/// read from a table (meq::SpeciesClosure).
 	std::vector<SecondLevelCase> secondLevelCases()
 	{
 		std::vector<SecondLevelCase> out;
 		for ( ClosureCase const &c : closureCases )
-			for ( bool midplane : { false, true } )
-				for ( bool normalised : { false, true } )
+			for ( int const kind : { 0, 1, 2, 3, 4, 5, 6, 7 } )
 				{
+					bool const midplane = ( kind & 2 ) != 0, normalised = ( kind & 1 ) != 0, kinetic = kind >= 4;
+					meq::SpeciesClosure const kineticClosure{ 0, c.species - 1, 0.8, bracketTable( 0.1 ) };
 					SecondLevelCase one;
 					one.name = std::string( c.name ) + ( midplane ? ", midplane" : ", fixed radius" )
-					           + ( normalised ? ", normalised" : "" );
+					           + ( normalised ? ", normalised" : "" ) + ( kinetic ? ", kinetic" : "" );
 					one.tables = rotatingTables( c.species );
 					auto const profiles = asProfiles( one.tables );
 					auto const gauge = midplane ? meq::RotatingSource::Gauge::Midplane
@@ -3063,6 +3084,8 @@ namespace
 						source->setPlasmaSupport( true );
 						if ( crossing )
 							source->setMidplaneCrossing( crossing );
+						if ( kinetic )
+							source->setSpeciesClosure( kineticClosure );
 						one.normalised = source.get();
 						one.boundary = -0.05;
 						one.span = 0.45;
@@ -3074,6 +3097,8 @@ namespace
 							profiles[ 2*c.species - 1 ], profiles[ 2*c.species ], reference, 1.0, c.closure, gauge );
 						if ( crossing )
 							source->setMidplaneCrossing( crossing );
+						if ( kinetic )
+							source->setSpeciesClosure( kineticClosure );
 						one.plain = source.get();
 						one.source = source;
 					}
@@ -3783,6 +3808,275 @@ BOOST_AUTO_TEST_CASE( theScopeLeavesTheMhdReactionToTheBit )
 		}
 	BOOST_TEST( points > 150u );
 	BOOST_TEST( moved == 0u );
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+/*
+ * ONE SPECIES' BRACKET FROM A CLOSURE (meq::SpeciesClosure, AN-6e).
+ *
+ * F/( mu0 R^2 ) loses w b and gains w S, b that species' Maxwellian bracket in
+ * the closure's own gauge. b is written here a second time, from the source's
+ * density() and potential() and the definition N = n exp( chi ) -- geq's form,
+ * n T [ N'/N + ( 1 + chi ) T'/T ] -- with N'/N by differences, so nothing of
+ * the closure's own algebra is in the control.
+ */
+namespace
+{
+	/// R_*( psi ): the gauge's radius.
+	double gaugeRadius( meq::RotatingSource const &source, double psi )
+	{
+		return source.gauge() == meq::RotatingSource::Gauge::Midplane ? crossing( psi ) : source.referenceRadius();
+	}
+
+	/// chi of @a species in the gauge where @a pinned's vanishes on R_*.
+	double gaugedChi( meq::RotatingSource const &source, std::size_t species, std::size_t pinned, double radius,
+	                  double psi )
+	{
+		double const w = source.omega() ? ( *source.omega() )( psi ) : 0.0;
+		meq::Species const &s = source.species()[ species ], &p = source.species()[ pinned ];
+		double const r = gaugeRadius( source, psi );
+		double const energy = source.potential( radius, psi ) + p.mass*w*w*r*r/( 2.0*p.charge );
+		return ( s.charge*energy - 0.5*s.mass*w*w*radius*radius )/( *s.temperature )( psi );
+	}
+
+	double maxwellianBracket( meq::RotatingSource const &source, std::size_t species, std::size_t pinned, double radius,
+	                          double psi )
+	{
+		auto const logFlux = [ & ]( double d )
+		{
+			return std::log( source.density( species, radius, psi + d ) )
+			       + gaugedChi( source, species, pinned, radius, psi + d );
+		};
+		double const slope = meq::tests::fourthOrderDifference( logFlux, 1.0e-3 );
+		meq::Species const &s = source.species()[ species ];
+		double const t = ( *s.temperature )( psi ), tPrime = s.temperature->prime( psi );
+		return source.density( species, radius, psi )
+		       *( t*slope + ( 1.0 + gaugedChi( source, species, pinned, radius, psi ) )*tPrime );
+	}
+
+	struct ClosureSource
+	{
+		char const *name;
+		meq::RotatingSource source;
+		std::size_t species, pinned;
+	};
+	std::vector<ClosureSource> closureSources()
+	{
+		std::vector<ClosureSource> out;
+		out.push_back( { "two species, fixed radius", makeSource(), 0, 1 } );
+		out.push_back( { "two species, static", makeSource( 0.0 ), 0, 1 } );
+		out.push_back( { "three species, fixed radius", makeImpuritySource(), 0, 2 } );
+		out.push_back( { "two species, midplane", midplaneSource( hydrogenicSpecies(), 1.0, crossingProfile() ), 0, 1 } );
+		out.push_back( { "three species, midplane", midplaneSource( impuritySpecies(), 1.0, crossingProfile() ), 0, 2 } );
+		out.push_back( { "three species, midplane, carbon in deuterium's gauge",
+		                 midplaneSource( impuritySpecies(), 0.7, crossingProfile() ), 1, 0 } );
+		return out;
+	}
+
+	/// The size of p': what the table is scaled to, so that both parts show.
+	double slopeSize( meq::RotatingSource const &source )
+	{
+		double size = 0.0;
+		for ( double psi : testFluxes )
+			size = std::max( size, std::fabs( source.dPressureDPsi( 1.0, psi ) ) );
+		return size;
+	}
+}
+
+BOOST_AUTO_TEST_SUITE( species_closure )
+
+BOOST_AUTO_TEST_CASE( theClosureTakesTheMaxwellianBracketOutAndPutsItsTableIn )
+{
+	for ( ClosureSource const &c : closureSources() )
+		for ( double fraction : { 1.0, 0.4 } )
+		{
+			std::shared_ptr<meq::ClosureTable const> const table = bracketTable( slopeSize( c.source ) );
+			meq::RotatingSource closed = c.source;
+			closed.setSpeciesClosure( { c.species, c.pinned, fraction, table } );
+			double worst = 0.0;
+			for ( double radius : testRadii )
+				for ( double psi : testFluxes )
+					for ( double z : { 0.0, 0.7, -1.3 } )
+					{
+						double const factor = meq::vacuumPermeability*radius*radius;
+						double const bracket = maxwellianBracket( c.source, c.species, c.pinned, radius, psi );
+						double const expected = c.source.f( radius, z, psi )
+							+ factor*fraction*( table->at( psi, z ).value - bracket );
+						double const size = factor*std::max( { std::fabs( bracket ), slopeSize( c.source ) } );
+						worst = std::max( worst, std::fabs( closed.f( radius, z, psi ) - expected )/size );
+					}
+			// The control's log N is differenced at a step of 1e-3: fourth
+			// order, 1e-12 of its fifth derivative, and eps/h of its own size.
+			BOOST_TEST( worst < 1.0e-9, c.name << ", w = " << fraction << ": F misses by " << worst );
+		}
+}
+
+/// w = 0 is the source without one, to the bit, in every reading.
+BOOST_AUTO_TEST_CASE( noneOfTheClosureIsTheSourceToTheBit )
+{
+	for ( ClosureSource const &c : closureSources() )
+	{
+		meq::RotatingSource closed = c.source;
+		closed.setSpeciesClosure( { c.species, c.pinned, 0.0, bracketTable( slopeSize( c.source ) ) } );
+		for ( double radius : testRadii )
+			for ( double psi : testFluxes )
+			{
+				meq::RotatingSource::PointEvaluation with, without;
+				closed.evaluate( radius, 0.7, psi, with );
+				c.source.evaluate( radius, 0.7, psi, without );
+				BOOST_TEST( with.f == without.f );
+				BOOST_TEST( with.dFdPsi == without.dFdPsi );
+				BOOST_TEST( with.dFdR == without.dFdR );
+				BOOST_TEST( with.dFdZ == without.dFdZ );
+			}
+	}
+}
+
+/// dF/dpsi and the slopes in R and z, each against a ladder of fourth-order
+/// differences of F. d2F/dpsi2 is dfdpsi_derivatives'.
+BOOST_AUTO_TEST_CASE( everyDerivativeOfTheClosureIsFs )
+{
+	for ( ClosureSource const &c : closureSources() )
+	{
+		meq::RotatingSource closed = c.source;
+		closed.setSpeciesClosure( { c.species, c.pinned, 0.8, bracketTable( slopeSize( c.source ) ) } );
+		auto const hold = [ & ]( char const *what, double exact, std::function<double( double )> const &f, double scale,
+		                         double radius, double psi )
+		{
+			meq::tests::SlopeMiss const miss = meq::tests::slopeAgainstLadder( exact, f, scale );
+			BOOST_CHECK_MESSAGE( miss.miss <= miss.spread, c.name << ": " << what << " at R = " << radius << ", psi = "
+			                     << psi << " is " << exact << ", " << miss.miss << " from the ladder against its spread "
+			                     << miss.spread );
+		};
+		for ( double radius : testRadii )
+			for ( double psi : { 0.15, 0.4, 0.62, 0.85 } )
+				for ( double z : { 0.7, -1.3 } )
+				{
+					double dR = 0.0, dZ = 0.0;
+					closed.fSlopes( radius, z, psi, dR, dZ );
+					hold( "dF/dR", dR, [ & ]( double d ) { return closed.f( radius + d, z, psi ); }, radius, radius, psi );
+					hold( "dF/dz", dZ, [ & ]( double d ) { return closed.f( radius, z + d, psi ); }, std::fabs( z ), radius, psi );
+					hold( "dF/dpsi", closed.dFdPsi( radius, z, psi ),
+					      [ & ]( double d ) { return closed.f( radius, z, psi + d ); }, 1.0, radius, psi );
+				}
+	}
+}
+
+/// The crossing's columns, F's and dF/dpsi's, and each profile's: against
+/// differences of a source whose crossing, or whose profile, is moved.
+BOOST_AUTO_TEST_CASE( theColumnsOfTheClosureAreFs )
+{
+	for ( bool three : { false, true } )
+	{
+		std::vector<meq::Species> const species = three ? impuritySpecies() : hydrogenicSpecies();
+		std::size_t const pinned = species.size() - 1;
+		meq::SpeciesClosure const closure{ 0, pinned, 0.8,
+			bracketTable( slopeSize( midplaneSource( species, 1.0, crossingProfile() ) ) ) };
+		for ( double radius : { 0.85, 1.2 } )
+			for ( double psi : { 0.15, 0.62 } )
+			{
+				double const z = 0.7;
+				// W = A + B x + C x^2 moved by a + b( x - psi ) + c( x - psi )^2/2:
+				// its value, slope and curvature at psi, one at a time.
+				auto const moved = [ & ]( int level, double d )
+				{
+					auto const w = [ = ]( double x )
+					{
+						double const s = x - psi;
+						return 0.5*crossingSquared( x ) + d*( level == 0 ? 1.0 : level == 1 ? s : 0.5*s*s );
+					};
+					auto const wPrime = [ = ]( double x )
+					{
+						double const s = x - psi;
+						return 0.5*crossingSquaredPrime( x ) + d*( level == 0 ? 0.0 : level == 1 ? 1.0 : s );
+					};
+					double const wDoublePrime = crossingC + ( level == 2 ? d : 0.0 );
+					meq::RotatingSource source = midplaneSource( species, 1.0, analytic(
+						[ = ]( double x ) { return std::sqrt( 2.0*w( x ) ); },
+						[ = ]( double x ) { return wPrime( x )/std::sqrt( 2.0*w( x ) ); },
+						[ = ]( double x )
+						{
+							double const r = std::sqrt( 2.0*w( x ) );
+							return wDoublePrime/r - wPrime( x )*wPrime( x )/( r*r*r );
+						} ) );
+					source.setSpeciesClosure( closure );
+					return source;
+				};
+				meq::RotatingSource const source = moved( 0, 0.0 );
+				double column[ 2 ] = { 0.0, 0.0 }, second[ 3 ] = { 0.0, 0.0, 0.0 };
+				source.crossingDerivatives( radius, psi, column[ 0 ], column[ 1 ] );
+				source.crossingDerivativesOfDFdPsi( radius, psi, second[ 0 ], second[ 1 ], second[ 2 ] );
+				for ( int level = 0; level < 3; ++level )
+				{
+					meq::tests::SlopeMiss const reaction = meq::tests::slopeAgainstLadder( second[ level ],
+						[ & ]( double d ) { return moved( level, d ).dFdPsi( radius, z, psi ); }, 1.0 );
+					BOOST_TEST( reaction.miss <= reaction.spread, "d( dF/dpsi )/dW level " << level << ", " << species.size()
+					            << " species: " << reaction.miss << " against " << reaction.spread );
+					if ( level == 2 )
+						continue;
+					meq::tests::SlopeMiss const value = meq::tests::slopeAgainstLadder( column[ level ],
+						[ & ]( double d ) { return moved( level, d ).f( radius, z, psi ); }, 1.0 );
+					BOOST_TEST( value.miss <= value.spread, "dF/dW level " << level << ", " << species.size()
+					            << " species: " << value.miss << " against " << value.spread );
+				}
+
+				// Omega's value and slope, through every term the bracket has.
+				meq::RotatingSource::ProfileSensitivity const d = source.profileDerivatives( radius, psi );
+				for ( int level = 0; level < 2; ++level )
+				{
+					double const size = std::fabs( ( *source.omega() )( psi ) );
+					meq::tests::SlopeMiss const miss = meq::tests::slopeAgainstLadder( level == 0 ? d.omegaValue : d.omegaSlope,
+						[ & ]( double shift )
+						{
+							meq::RotatingSource other( species, std::make_shared<ShiftedProfile const>( rotationProfile(),
+								level == 0 ? shift : 0.0, level == 1 ? shift : 0.0, psi ), ggPrimeProfile(), 0.0,
+								meq::vacuumPermeability, meq::RotatingSource::Closure::Automatic,
+								meq::RotatingSource::Gauge::Midplane );
+							other.setMidplaneCrossing( crossingProfile() );
+							other.setSpeciesClosure( closure );
+							return other.f( radius, z, psi );
+						}, size );
+					BOOST_TEST( miss.miss <= miss.spread, "dF/d( omega ) level " << level << ", " << species.size()
+					            << " species: " << miss.miss << " against " << miss.spread );
+				}
+			}
+	}
+}
+
+/// The wrapper: S is per unit Psi, so F carries one 1/span and the label
+/// columns are F's; and what cannot be meant is refused.
+BOOST_AUTO_TEST_CASE( theNormalisedClosureCarriesTheLabelsAndRefusesProfilesInFlux )
+{
+	double const axis = 0.35, boundary = -0.2;
+	meq::NormalisedRotatingSource source( hydrogenicSpecies(), rotationProfile(), ggPrimeProfile(), referenceRadius, axis );
+	meq::SpeciesClosure const closure{ 0, 1, 1.0, bracketTable( slopeSize( makeSource() ) ) };
+	source.setSpeciesClosure( closure );
+	source.setNormalisation( axis, boundary );
+	double const psi = boundary + 0.4*( axis - boundary ), radius = 1.2, z = 0.7;
+	BOOST_TEST( source.f( radius, z, psi ) == source.unnormalised().f( radius, z, ( psi - boundary )/( axis - boundary ) )
+	                                          /( axis - boundary ) );
+	double dAxis = 0.0, dBoundary = 0.0;
+	BOOST_TEST_REQUIRE( source.normalisationDerivatives( radius, z, psi, dAxis, dBoundary ) );
+	auto const at = [ & ]( double a, double b )
+	{
+		meq::NormalisedRotatingSource other = source;
+		other.setNormalisation( axis + a, boundary + b );
+		return other.f( radius, z, psi );
+	};
+	meq::tests::SlopeMiss const inner = meq::tests::slopeAgainstLadder( dAxis, [ & ]( double d ) { return at( d, 0.0 ); }, 0.5 );
+	meq::tests::SlopeMiss const outer = meq::tests::slopeAgainstLadder( dBoundary, [ & ]( double d ) { return at( 0.0, d ); }, 0.5 );
+	BOOST_TEST( inner.miss <= inner.spread );
+	BOOST_TEST( outer.miss <= outer.spread );
+
+	BOOST_CHECK_THROW( source.setProfilesInFlux( std::make_shared<meq::FluxLabels>() ), std::logic_error );
+	BOOST_CHECK_THROW( source.setSpeciesClosure( { 2, 1, 1.0, closure.bracket } ), std::invalid_argument );
+	BOOST_CHECK_THROW( source.setSpeciesClosure( { 0, 2, 1.0, closure.bracket } ), std::invalid_argument );
+	BOOST_CHECK_THROW( source.setSpeciesClosure( { 0, 1, 1.0, nullptr } ), std::invalid_argument );
+	BOOST_CHECK_THROW( source.setSpeciesClosure( { 0, 1, std::nan( "" ), closure.bracket } ), std::invalid_argument );
+	meq::NormalisedRotatingSource inFlux( hydrogenicSpecies(), rotationProfile(), ggPrimeProfile(), referenceRadius, axis );
+	inFlux.setProfilesInFlux( std::make_shared<meq::FluxLabels>() );
+	BOOST_CHECK_THROW( inFlux.setSpeciesClosure( closure ), std::logic_error );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

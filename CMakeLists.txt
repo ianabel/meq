@@ -332,6 +332,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/BandTable.cpp
 	src/meq/LabelExtension.cpp
 	src/meq/BoundaryShape.cpp
+	src/meq/ClosureTable.cpp
 	src/meq/BuildInfo.cpp
 	src/meq/Coils.cpp
 	src/meq/ConductorField.cpp

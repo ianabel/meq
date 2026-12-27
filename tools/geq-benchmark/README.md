@@ -96,6 +96,7 @@ passing comparison.
 | `export_rotating.py`, `reference/rotating/` | the **solved** free-boundary rotating mirror, for MR-4, and its midplane-gauge tables. See *The rotating mirror* below |
 | `export_anisotropic.py`, `reference/anisotropic/` | the same mirror with a **prescribed pressure anisotropy**, for `ANISOTROPY-PLAN.md`'s AN-4. See *The anisotropic mirror* below |
 | `export_closure.py` | GF1 with deuterium's pressures a **mirrorfp closure's**, held, through geq's `KineticClosure`, for AN-6c to AN-6e: geq's answer, `Δ`'s range, and the closure as a table. Nothing of it is tracked; it writes under `runs/geq-benchmark/closure/` |
+| `closure_case.py`, `reference/closure/` | the **closure case**, for AN-6e: that closure as two tables which geq and MEQ both read through one interpolant, geq's answer to them at 129², 257² and 513², and geq's own source and `Δ` there. See *The closure case* below |
 
 **THE TWO MACH NUMBERS ARE FORCED, NOT CHOSEN**, with
 `M² = m_i ω² R( z=0 )²/T_e` on the `ψ_n = 0.5` surface and `meta.txt` recording
@@ -363,6 +364,25 @@ About eleven minutes, nine and a half of them the 513² direct solve (5 s at
 Picard runs with `atol = 0` and `rtol = 2e-09`, because geq's default
 `atol = 1e-06` is what actually stops it. `--cache DIR` keeps each solve and
 reuses it.
+
+## The closure case: `closure_case.py` and `reference/closure/`
+
+`ANISOTROPY-PLAN.md`'s AN-6e, and **→ [M-801](../../MEASUREMENTS.md#m-801)**: GF1's
+machine and profile shapes at a peak `n_e` of 2e19, the deuterium's pressures a
+mirrorfp closure's, held. `closure_case.py tables --table <mirrorfp .npz>`
+writes the problem: `pressure.dat`, `μ₀( p_∥ − p_⊥ )` in T², and `bracket.dat`,
+`dp_∥/dΨ` at fixed `( E, μ )` in Pa, with the electrons' and carbon's densities.
+`closure_case.py solve` writes geq's answer to it and needs no mirrorfp: about
+half a minute for the three grids at once. The temperatures and `ω` are
+`cases/gf1/`'s, the filaments `reference/rotating/`'s.
+
+**The bracket has a gauge.** One species' `dp_∥/dψ` at fixed energy moves with a
+flux function added to the potential, and only the sum over species does not.
+geq's is the gauge in which the electrons' potential energy at `z = 0` is
+`m_e ω² R_0²/2`; MEQ is told so by `SpeciesClosure::pinned`.
+
+`RotatingMirrorClosure` reads it, or a whole export named by
+`MEQ_GEQ_CLOSURE_REFERENCE`.
 
 ## The anisotropic mirror: `export_anisotropic.py` and `reference/anisotropic/`
 

@@ -797,9 +797,11 @@ labels and a cut in :math:`z`, and the one MEQ is benchmarked against geq on:
 each vanishing to third order at its ends. Two conventions to carry over:
 geq's :math:`\psi_n` is :math:`1 - \Psi`, so a shape written in it is mirrored
 and its slope negated; and geq's ``dp_par_dpsin`` and ``fast_fraction`` — a
-fast population's own source term, and its share of a bulk density — have no
-MEQ counterpart yet, so they are accepted only at zero, which is the
-prescribed :math:`\Delta` alone.
+fast population's own source term, and its share of a bulk density — are
+accepted only at zero, which is the prescribed :math:`\Delta` alone. The C++
+library has their counterpart, ``meq::SpeciesClosure`` beside
+``meq::TabulatedFieldAnisotropy``, for a species whose pressures a kinetic
+code tabulated; no key poses it.
 
 **Every gauge takes it.** The midplane gauge reads each surface's crossing
 off the solved flux, which under :math:`\Delta` is :math:`(1 - \Delta)` times

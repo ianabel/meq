@@ -36,6 +36,7 @@ add_compile_definitions(
 set(MEQ_UNIT_TESTS
 	BandTableTests
 	BoundaryShapeTests
+	ClosureTableTests
 	CoilsTests
 	ConductorFieldTests
 	ConductorStoreTests
@@ -1558,11 +1559,13 @@ if(TARGET meq_core AND NOT _solver_index EQUAL -1
 	add_test(NAME RotatingMirrorAnisotropic COMMAND RotatingMirror --run_test=anisotropic)
 	# The bordered midplane gauge under a prescribed Delta: its rows against
 	# their own derivatives, the solve quadratic, Delta = 0 the isotropic
-	# gauge, and a Delta that reads B refused beside it.
+	# gauge.
 	add_test(NAME RotatingMirrorAnisotropicMidplane COMMAND RotatingMirror --run_test=anisotropic_midplane)
+	# AN-6e: a mirrorfp closure, geq's tables in both codes.
+	add_test(NAME RotatingMirrorClosure COMMAND RotatingMirror --run_test=closure)
 	set_tests_properties(RotatingMirror RotatingMirrorResolution RotatingMirrorMidplane
 		RotatingMirrorVacuumGauge RotatingMirrorRoute
-		RotatingMirrorAnisotropic RotatingMirrorAnisotropicMidplane PROPERTIES
+		RotatingMirrorAnisotropic RotatingMirrorAnisotropicMidplane RotatingMirrorClosure PROPERTIES
 		ENVIRONMENT "MKL_NUM_THREADS=1")
 	# MR-5's acceptance: examples/mirror-rotating.toml through the shipped
 	# binary, against the library on geq's problem. It needs the driver and its

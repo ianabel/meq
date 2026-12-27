@@ -85,6 +85,8 @@ namespace geq
 			return run + "export_rotating.py" + lands + " ( about eleven minutes )";
 		if ( name == "anisotropic" )
 			return run + "export_anisotropic.py" + lands + " ( about an hour and a half )";
+		if ( name == "closure" )
+			return run + "closure_case.py solve" + lands + " ( about a minute )";
 		return "the export script tools/geq-benchmark/README.md names for " + directory;
 	}
 

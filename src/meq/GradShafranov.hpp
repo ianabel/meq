@@ -5021,11 +5021,6 @@ namespace meq
 			 *    MixedSystemForm::Reconstruct() treats as no form at all;
 			 *  - under an mfem::Device, since the weight is a host coefficient
 			 *    and the device path assembles R as a field;
-			 *  - a meq::FieldAnisotropy beside a source that reads the
-			 *    midplane (the bordered midplane gauge): the gauge's rows
-			 *    divide 1 - Delta out of q along z = 0 and carry Delta's
-			 *    derivatives in psi_h and the labels (midplaneCovector()),
-			 *    and Delta's in B are not built;
 			 *  - beside setPlasmaCurrent(), refused by solve(): the constraint
 			 *    integrates F/R, which is the toroidal current only when Delta = 0
 			 *    -- under it Delta* psi = ( grad psi . grad Delta - F )/( 1 - Delta ).
@@ -10120,6 +10115,20 @@ namespace meq
 			bool midplaneReference( int element, double radius,
 			                        mfem::IntegrationPoint &reference ) const;
 
+			/// Delta at ( R, 0 ) as the midplane's flux reads it, and its
+			/// derivatives in the total psi there and in the total moment
+			/// m = R q + grad psi_c, whose two are zero but for a
+			/// meq::FieldAnisotropy: past fieldDelta()'s fold Delta is held,
+			/// as the flux law holds it.
+			struct MidplaneDelta
+			{
+				double delta = 0.0;
+				double dPsi = 0.0;
+				double dMomentR = 0.0;
+				double dMomentZ = 0.0;
+			};
+			MidplaneDelta midplaneDelta( double radius, double psi, double momentR, double momentZ ) const;
+
 			/**
 			 * UNDER AN ANISOTROPY, how many equal pieces each midplane panel's
 			 * Gauss-Legendre rule is taken on, so that the integral of
@@ -10653,11 +10662,15 @@ namespace meq
 			 * all in closed form from Anisotropy::dDeltaDPsi(), at the labels
 			 * the source holds. Indices appear once.
 			 *
+			 * A meq::FieldAnisotropy's Delta reads the total moment
+			 * m = r q + grad psi_c as well, both components, |q| = |m|/r: the
+			 * row gains ( r q_R + dpsi_c/dR )/( 1 - Delta )^2 dDelta/dm . dm at
+			 * each point, so it reads the flux's z component too.
+			 *
 			 * Without an anisotropy it is midplaneCovector( radius, dofs,
 			 * weights ), bit for bit, and both label derivatives are zero.
 			 *
 			 * @param dAxis, dBoundary  d psi( R, 0 )/d psi_ax and d psi_bnd.
-			 * @throws std::logic_error beside a meq::FieldAnisotropy.
 			 */
 			bool midplaneCovector( double radius, mfem::Vector const &state, std::vector<int> &dofs,
 			                       std::vector<double> &weights, double &dAxis, double &dBoundary ) const;
