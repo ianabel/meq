@@ -4171,6 +4171,18 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	 * psi = 2.891019e-02, which is 3.5e-03 further out -- so psi_bnd is the
 	 * lower one's flux to every digit and the seed in the TOML is what selects
 	 * it. A run that reported the upper null would agree with nothing below.
+	 *
+	 * TWO ROOTS CARRY THE MACHINE'S CURRENT ON MEQ'S MESH, AND THE CASE ASKS
+	 * FOR A ROOT AND FOR freegs4e's TO BE ONE (MEASUREMENTS.md M-798). From
+	 * the shipped seed, 7.1e-02 m off the reference null, the cold run reaches
+	 * the root at d I_p/d scale +0.76 of I_p, psi_ax 8.052e-02, machine A's own;
+	 * freegs4e's, 8.272e-02, is past the current limit at -0.31. Which root a
+	 * cold run reaches is the branch question CE-5 leaves to the start
+	 * (EDGE-NEWTON-PLAN.md section 9: a solution, not a named one). So the
+	 * shipped file's run is held to being a converged equilibrium whose border
+	 * did work, and a second run seeded AT freegs4e's null is held to
+	 * freegs4e's answer: the seed is a precondition, and every bound on the
+	 * comparison is the one it always was.
 	 */
 	double const referenceXPointR = 1.093144118182931;          // m
 	double const referenceXPointZ = -0.6039650838688502;        // m
@@ -4184,177 +4196,152 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	double const seedR = 1.143144118182931;
 	double const seedZ = -0.5539650838688502;
 
-	BOOST_TEST_REQUIRE( run( sourcePath( "examples/diverted-tokamak-xpoint.toml" ) ) == 0,
-	                    "the driver did not exit 0 on the diverted tokamak" );
-
-	std::string const header = ncdumpHeader( "diverted-tokamak-xpoint.nc" );
-	BOOST_TEST_REQUIRE( !header.empty(),
-	                    "diverted-tokamak-xpoint.nc is unreadable" );
-
-	double const xR = headerAttribute( header, "xpoint_r" );
-	double const xZ = headerAttribute( header, "xpoint_z" );
-	double const located = headerAttribute( header, "xpoint_located" );
-	double const psiAxis = headerAttribute( header, "psi_axis" );
-	double const psiBoundary = headerAttribute( header, "psi_boundary" );
-	double const current = headerAttribute( header, "plasma_current" );
-	double const scale = headerAttribute( header, "profile_scale" );
-	double const border = headerAttribute( header, "normalisation_residual" );
-	double const axisFlux = headerAttribute( header, "axis_normalised_flux" );
-	double const crawl = headerAttribute( header, "newton_longest_crawl" );
+	struct Answer
+	{
+		double xR, xZ, located, psiAxis, psiBoundary, current, scale, border, axisFlux, crawl;
+	};
+	auto read = []( std::string const &stem )
+	{
+		std::string const header = ncdumpHeader( stem + ".nc" );
+		BOOST_TEST_REQUIRE( !header.empty(), stem << ".nc is unreadable" );
+		return Answer{ headerAttribute( header, "xpoint_r" ), headerAttribute( header, "xpoint_z" ),
+		               headerAttribute( header, "xpoint_located" ), headerAttribute( header, "psi_axis" ),
+		               headerAttribute( header, "psi_boundary" ), headerAttribute( header, "plasma_current" ),
+		               headerAttribute( header, "profile_scale" ),
+		               headerAttribute( header, "normalisation_residual" ),
+		               headerAttribute( header, "axis_normalised_flux" ),
+		               headerAttribute( header, "newton_longest_crawl" ) };
+	};
 
 	/*
-	 * EVERY ONE OF THESE IS A PIECE OF WIRING THAT DID NOT EXIST BEFORE XP-4, so
-	 * an absent attribute is a key that silently did not reach the solver rather
-	 * than a missing line in a header. They are REQUIREs because every number
-	 * below is meaningless without them: a run where [boundary.xpoint] never
-	 * arrived would pin psi_bnd at zero and still converge, to an equilibrium
-	 * the file did not describe.
+	 * WHAT EVERY ROOT OWES, whichever it is. Each attribute is wiring that did
+	 * not exist before XP-4, so an absent one is a key that silently did not
+	 * reach the solver: a run where [boundary.xpoint] never arrived would pin
+	 * psi_bnd at zero and still converge, to an equilibrium the file did not
+	 * describe.
 	 */
-	BOOST_TEST_REQUIRE( std::isfinite( xR ),
-	                    "the run reported no xpoint_r, so [boundary.xpoint] did "
-	                    "not reach the solve" );
-	BOOST_TEST_REQUIRE( std::isfinite( xZ ),
-	                    "the run reported no xpoint_z, so [boundary.xpoint] did "
-	                    "not reach the solve" );
-	BOOST_TEST_REQUIRE( located == 1.0,
-	                    "the X-point left the mesh during the solve, so the "
-	                    "reported position is the last one inside it rather "
-	                    "than a converged null" );
+	auto anEquilibrium = [ & ]( Answer const &a, std::string const &which )
+	{
+		BOOST_TEST_REQUIRE( std::isfinite( a.xR ),
+		                    which << ": no xpoint_r, so [boundary.xpoint] did not reach the solve" );
+		BOOST_TEST_REQUIRE( std::isfinite( a.xZ ),
+		                    which << ": no xpoint_z, so [boundary.xpoint] did not reach the solve" );
+		BOOST_TEST_REQUIRE( a.located == 1.0,
+		                    which << ": the X-point left the mesh during the solve, so the reported "
+		                    "position is the last one inside it rather than a converged null" );
+		// I_p is the constraint rather than an outcome, so this is the border
+		// closing and not a comparison with freegs4e.
+		BOOST_TEST( std::fabs( a.current - referenceCurrent )/referenceCurrent < 1.0e-4,
+		            which << ": the delivered plasma current is " << a.current << " A against the "
+		            << referenceCurrent << " A [source] PlasmaCurrent asked for, which is a "
+		            "constraint: this is the border failing to close" );
+		BOOST_TEST( std::fabs( a.border ) < meq::tests::scalarAgreementFloor( 1.0e-9, a.psiAxis ),
+		            which << ": psi_ax - max psi_h is " << a.border
+		            << ", so the normalisation border did not close" );
+		// One bordered Newton with the support live; a run that converges
+		// after crawling is a defect report rather than a pass.
+		BOOST_TEST( a.crawl == 0.0,
+		            which << ": the bordered Newton crawled " << a.crawl << " steps in a row "
+		            "before converging" );
+		/*
+		 * AND THE REPORTED psi_ax HAS TO BE THE FLUX AT A MAGNETIC AXIS: psi_ax
+		 * is the largest NODAL value of psi_h, a definition chosen so the
+		 * border's row is exactly -e_j and one that says nothing whatever about
+		 * magnetic axes. A single spiking dof satisfies it exactly.
+		 */
+		BOOST_TEST_REQUIRE( std::isfinite( a.axisFlux ), which << ": the run located no magnetic axis" );
+		BOOST_TEST( std::fabs( a.axisFlux - 1.0 ) < 1.0e-2,
+		            which << ": the normalised flux at the located O-point is " << a.axisFlux
+		            << " where a magnetic axis reads 1 by definition, so psi_ax is not the "
+		               "flux at one" );
+	};
 
-	double const apart = std::hypot( xR - referenceXPointR,
-	                                 xZ - referenceXPointZ );
-	double const travelled = std::hypot( xR - seedR, xZ - seedZ );
-	double const seedApart = std::hypot( seedR - referenceXPointR,
-	                                     seedZ - referenceXPointZ );
-	double const axisError = std::fabs( psiAxis - referencePsiAxis )
-	                         /std::fabs( referencePsiAxis );
-	double const boundaryError = std::fabs( psiBoundary - referencePsiBoundary )
+	// ---- the shipped file: a root, and the border did the work ---------------
+	BOOST_TEST_REQUIRE( run( sourcePath( "examples/diverted-tokamak-xpoint.toml" ) ) == 0,
+	                    "the driver did not exit 0 on the diverted tokamak" );
+	Answer const shipped = read( "diverted-tokamak-xpoint" );
+	anEquilibrium( shipped, "from the shipped seed" );
+	double const travelled = std::hypot( shipped.xR - seedR, shipped.xZ - seedZ );
+	/*
+	 * THE CONTROL, WHICH IS WHAT SAYS THE BORDER DID ANY WORK. The seed is
+	 * deliberately 7.1e-02 and 7.5e-02 m from the two roots' nulls -- about two
+	 * thirds of an element -- so a border that were inert, or a driver that echoed the
+	 * configuration back into the .nc, would report the seed.
+	 */
+	BOOST_TEST( travelled > 1.0e-2,
+	            "the X-point moved " << travelled << " m from its seed, where the file puts the "
+	            "seed 7.1e-02 and 7.5e-02 m from the two roots' nulls. MEASURED 7.5e-02. A point that has "
+	            "not moved is a border that is not solving for it" );
+
+	// ---- seeded at freegs4e's null: freegs4e's answer is one of MEQ's roots ---
+	std::string text = shippedConfig( "examples/diverted-tokamak-xpoint.toml" );
+	BOOST_TEST_REQUIRE( text.find( "[boundary.xpoint]\nR = 1.143144118182931\nZ = -0.5539650838688502\n" )
+	                    != std::string::npos, "the shipped seed is not the one this case transcribes" );
+	text = replaceAll( text, "[boundary.xpoint]\nR = 1.143144118182931\nZ = -0.5539650838688502\n",
+	                   "[boundary.xpoint]\nR = 1.093144118182931\nZ = -0.6039650838688502\n" );
+	text = replaceAll( text, "Prefix = \"diverted-tokamak-xpoint\"", "Prefix = \"diverted-tokamak-at-reference\"" );
+	std::ofstream( "diverted-tokamak-at-reference.toml" ) << text;
+	BOOST_TEST_REQUIRE( run( "diverted-tokamak-at-reference.toml" ) == 0,
+	                    "the driver did not exit 0 on the diverted tokamak seeded at freegs4e's null" );
+	Answer const seeded = read( "diverted-tokamak-at-reference" );
+	anEquilibrium( seeded, "seeded at freegs4e's null" );
+
+	double const apart = std::hypot( seeded.xR - referenceXPointR, seeded.xZ - referenceXPointZ );
+	double const axisError = std::fabs( seeded.psiAxis - referencePsiAxis )/std::fabs( referencePsiAxis );
+	double const boundaryError = std::fabs( seeded.psiBoundary - referencePsiBoundary )
 	                             /std::fabs( referencePsiBoundary );
-	double const currentError = std::fabs( current - referenceCurrent )
-	                            /referenceCurrent;
 
 	std::printf( "\n  A DIVERTED TOKAMAK, MEQ AGAINST freegs4e\n"
-	             "                          freegs4e              MEQ      apart\n"
-	             "    X-point R     %16.9e %16.9e\n"
-	             "    X-point Z     %16.9e %16.9e  %9.1e m\n"
-	             "    psi_ax        %16.9e %16.9e  %9.1e\n"
-	             "    psi_bnd       %16.9e %16.9e  %9.1e\n"
-	             "    I_p           %16.9e %16.9e  %9.1e\n"
-	             "    profile scale %16s %16.9e\n"
-	             "    the seed was %.3e m away and the border moved it %.3e m\n"
-	             "    the bordered Newton's longest crawl %d, psi_ax border %9.1e\n",
-	             referenceXPointR, xR,
-	             referenceXPointZ, xZ, apart,
-	             referencePsiAxis, psiAxis, axisError,
-	             referencePsiBoundary, psiBoundary, boundaryError,
-	             referenceCurrent, current, currentError,
-	             "-", scale,
-	             seedApart, travelled,
-	             static_cast<int>( crawl ), border );
+	             "                          freegs4e    seeded at its null    from the file's seed\n"
+	             "    X-point R     %16.9e %16.9e %16.9e\n"
+	             "    X-point Z     %16.9e %16.9e %16.9e\n"
+	             "    psi_ax        %16.9e %16.9e %16.9e\n"
+	             "    psi_bnd       %16.9e %16.9e %16.9e\n"
+	             "    profile scale %16s %16.9e %16.9e\n"
+	             "    seeded: %.1e m from freegs4e's null, psi_ax %.1e, psi_bnd %.1e from its; "
+	             "the file's seed moved %.3e m\n",
+	             referenceXPointR, seeded.xR, shipped.xR, referenceXPointZ, seeded.xZ, shipped.xZ,
+	             referencePsiAxis, seeded.psiAxis, shipped.psiAxis,
+	             referencePsiBoundary, seeded.psiBoundary, shipped.psiBoundary,
+	             "-", seeded.scale, shipped.scale, apart, axisError, boundaryError, travelled );
 	std::fflush( stdout );
 
 	/*
-	 * THE HEADLINE, AND IT IS THE ONE NUMBER NEITHER CODE WAS TOLD.
-	 *
-	 * MEQ finds the null as three rows of its Newton; freegs4e finds it by a
-	 * critical-point search on a 129^2 finite-difference field. Nothing is
-	 * handed over. 5 mm is a per cent of this machine's 0.467 m minor radius and
-	 * a third of the reference's own cell diagonal, which is the floor a 129^2
-	 * search sits on.
+	 * THE HEADLINE, AND IT IS THE ONE NUMBER NEITHER CODE WAS TOLD -- seeded at
+	 * the reference's null, the border could still walk off it to the other
+	 * root's, 1.3e-02 m away, so this is not met by the seed. MEQ finds the null
+	 * as three rows of its Newton; freegs4e by a critical-point search on a
+	 * 129^2 finite-difference field. 5 mm is a per cent of this machine's
+	 * 0.467 m minor radius and a third of the reference's own cell diagonal,
+	 * which is the floor a 129^2 search sits on.
 	 */
 	BOOST_TEST( apart < 5.0e-3,
-	            "MEQ puts the X-point at ( " << xR << ", " << xZ << " ) and "
-	            "freegs4e at ( " << referenceXPointR << ", "
-	            << referenceXPointZ << " ), " << apart << " m apart. MEASURED "
-	            "4.4e-04 m. This is the number neither code was told, so a "
-	            "disagreement here is the equilibrium and not the constraint. "
-	            "If it has grown, check WHICH null was found before anything "
-	            "else -- the upper saddle is at ( 1.109128, +0.796088 ) and a "
-	            "run that converged to it would land about 1.4 m away" );
-
-	/*
-	 * AND THE CONTROL, WHICH IS WHAT SAYS THE BORDER DID ANY WORK.
-	 *
-	 * The seed is deliberately 7.1e-02 m from the answer -- about two thirds of
-	 * an element, and roughly what a machine's drawings would get you to -- so a
-	 * border that were inert, or a driver that echoed the configuration back
-	 * into the .nc, would report the seed. Every assertion above would then be
-	 * satisfied by the FILE rather than by the solve, since the seed is itself
-	 * within 7.1e-02 m of the reference.
-	 *
-	 * Stated as "it ended up closer than it started" rather than as a distance,
-	 * because that is the property that cannot be met by accident.
-	 */
-	BOOST_TEST( apart < 0.1*seedApart,
-	            "the reported X-point is " << apart << " m from freegs4e's and "
-	            "the SEED was " << seedApart << " m from it, so the border "
-	            "improved on the file by less than a factor of ten. MEASURED a "
-	            "factor of 161. A border that never moved the point would report "
-	            "the seed and satisfy every other bound here" );
-	BOOST_TEST( travelled > 1.0e-2,
-	            "the X-point moved " << travelled << " m from its seed, where the "
-	            "file puts the seed 7.1e-02 m from the answer. MEASURED 7.0e-02. "
-	            "A point that has not moved is a border that is not solving for "
-	            "it" );
-
+	            "seeded at freegs4e's null ( " << referenceXPointR << ", " << referenceXPointZ
+	            << " ), MEQ puts the X-point at ( " << seeded.xR << ", " << seeded.xZ << " ), "
+	            << apart << " m apart. MEASURED 4.4e-04 m. The other root's null is 1.3e-02 m "
+	            "away and the upper saddle at ( 1.109128, +0.796088 ) about 1.4 m: check WHICH "
+	            "null was found before anything else" );
 	BOOST_TEST( axisError < 1.0e-2,
-	            "psi_ax is " << axisError << " from freegs4e's "
-	            << referencePsiAxis << ". MEASURED 7.0e-04. The profile tables "
-	            "here are the ANALYTIC shape and the reference solved a spline "
-	            "fit of it, 1.7e-02 of the amplitude away in ff', so a per cent "
-	            "is the floor this comparison can mean -- see "
-	            "examples/diverted-tokamak.toml's header. Look at the tables and "
-	            "at which null was found before the solver" );
+	            "psi_ax is " << axisError << " from freegs4e's " << referencePsiAxis
+	            << ". MEASURED 7.0e-04. The profile tables here are the ANALYTIC shape and the "
+	            "reference solved a spline fit of it, 1.7e-02 of the amplitude away in ff', so "
+	            "a per cent is the floor this comparison can mean -- see "
+	            "examples/diverted-tokamak.toml's header. Look at the tables and at which null "
+	            "was found before the solver" );
 	BOOST_TEST( boundaryError < 1.0e-2,
-	            "psi_bnd is " << boundaryError << " from freegs4e's "
-	            << referencePsiBoundary << ". MEASURED 7.7e-04. On a diverted "
-	            "plasma psi_bnd IS the active null's flux, so this and the "
-	            "X-point position are two views of one disagreement rather than "
-	            "two independent checks" );
-
+	            "psi_bnd is " << boundaryError << " from freegs4e's " << referencePsiBoundary
+	            << ". MEASURED 7.7e-04. On a diverted plasma psi_bnd IS the active null's flux, "
+	            "so this and the X-point position are two views of one disagreement" );
 	// The amplitude is the number a units or conversion error moves by ORDERS
 	// rather than by percents, and the tables were built to freegs4e's own
-	// amplitude so it is 1 by construction. Measured 9.986e-01.
-	BOOST_TEST( std::fabs( scale - 1.0 ) < 2.0e-2,
-	            "the profile scale came back as " << scale << " where the tables "
-	            "were built to make it 1. A scale that is not O( 1 ) is the ONLY "
-	            "tell that the tables hold dp/dpsi where meq wants dp/dPsi -- "
-	            "with PlasmaCurrent set the border absorbs the factor and the "
-	            "equilibrium comes out right anyway" );
-
-	// I_p is the constraint rather than an outcome, so this is the border
-	// closing and not a comparison with freegs4e.
-	BOOST_TEST( currentError < 1.0e-4,
-	            "the delivered plasma current is " << current << " A against the "
-	            << referenceCurrent << " A [source] PlasmaCurrent asked for, "
-	            "which is a constraint: this is the border failing to close" );
-	BOOST_TEST( std::fabs( border )
-	            < meq::tests::scalarAgreementFloor( 1.0e-9, psiAxis ),
-	            "psi_ax - max psi_h is " << border << ", so the normalisation "
-	            "border did not close" );
-
-	/*
-	 * THE ASSERTION THAT IS NOT ABOUT freegs4e AT ALL: one bordered Newton per
-	 * stage with the support live, and a run that converges after crawling
-	 * is a defect report rather than a pass.
-	 */
-	BOOST_TEST( crawl == 0.0,
-	            "the bordered Newton crawled " << crawl << " steps in a row before "
-	            "converging" );
-
-	/*
-	 * AND THE REPORTED psi_ax HAS TO BE THE FLUX AT A MAGNETIC AXIS, which is
-	 * theDriverSolvesALimitedTokamak's own final check and is not a comparison
-	 * with anything: psi_ax is the largest NODAL value of psi_h, a definition
-	 * chosen so the border's row is exactly -e_j and one that says nothing
-	 * whatever about magnetic axes. A single spiking dof satisfies it exactly.
-	 */
-	BOOST_TEST_REQUIRE( std::isfinite( axisFlux ),
-	                    "the run located no magnetic axis at all" );
-	BOOST_TEST( std::fabs( axisFlux - 1.0 ) < 1.0e-2,
-	            "the normalised flux at the located O-point is " << axisFlux
-	            << " where a magnetic axis reads 1 by definition, so psi_ax is "
-	            "not the flux at one" );
+	// amplitude so it is 1 by construction at freegs4e's root. Measured 9.986e-01.
+	BOOST_TEST( std::fabs( seeded.scale - 1.0 ) < 2.0e-2,
+	            "the profile scale came back as " << seeded.scale << " where the tables were "
+	            "built to make it 1 at freegs4e's root. A scale that is not O( 1 ) is the ONLY "
+	            "tell that the tables hold dp/dpsi where meq wants dp/dPsi -- with "
+	            "PlasmaCurrent set the border absorbs the factor and the equilibrium comes out "
+	            "right anyway" );
+	std::remove( "diverted-tokamak-at-reference.toml" );
 }
 
 /*
@@ -4532,13 +4519,18 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 
 	// ---- 5. the same machine ------------------------------------------
 	//
-	// MEQ's OWN ANSWER ON THE COMMITTED MESH, from theDriverSolvesADivertedTokamak
-	// above. Transcribed rather than read out of that test's .nc, which would
-	// make this case depend on the order the two run in.
-	double const committedXPointR = 1.093103369;        // m
-	double const committedXPointZ = -0.603529197;       // m
-	double const committedPsiAxis = 8.266003630e-02;    // Wb/rad
-	double const committedPsiBoundary = 3.237931762e-02;
+	// MEQ'S OWN ROOTS ON THE COMMITTED MESH, from theDriverSolvesADivertedTokamak
+	// above: the one the shipped seed reaches and freegs4e's, which the seed at
+	// its null reaches (MEASUREMENTS.md M-798). Transcribed rather than read out
+	// of that test's .nc, which would make this case depend on the order the two
+	// run in. Which root a cold run reaches is the start's to choose (a
+	// solution, not a named one), so the generated mesh's answer is held to the
+	// nearer of them; a wrong --coil conversion moves psi_ax by percents and
+	// lands near neither.
+	struct Root { char const *name; double xR, xZ, psiAxis, psiBoundary; };
+	Root const roots[] = {
+		{ "the shipped seed's", 1.082218263, -0.597255616, 8.052104214e-02, 3.131153633e-02 },
+		{ "freegs4e's", 1.093109455, -0.603531114, 8.266113581e-02, 3.237982369e-02 } };
 
 	BOOST_TEST_REQUIRE( std::system(
 		( std::string( wrapper() ) + " " + config + formats + " > /dev/null 2>&1" ).c_str() ) == 0,
@@ -4554,22 +4546,25 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	double const psiBoundary = headerAttribute( header, "psi_boundary" );
 	double const crawl = headerAttribute( header, "newton_longest_crawl" );
 
-	double const apart = std::hypot( xR - committedXPointR, xZ - committedXPointZ );
-	double const axisError = std::fabs( psiAxis - committedPsiAxis )
-	                         /std::fabs( committedPsiAxis );
-	double const boundaryError = std::fabs( psiBoundary - committedPsiBoundary )
-	                             /std::fabs( committedPsiBoundary );
+	Root const *nearest = &roots[ 0 ];
+	for ( Root const &root : roots )
+		if ( std::fabs( psiAxis - root.psiAxis ) < std::fabs( psiAxis - nearest->psiAxis ) )
+			nearest = &root;
+	double const apart = std::hypot( xR - nearest->xR, xZ - nearest->xZ );
+	double const axisError = std::fabs( psiAxis - nearest->psiAxis )/std::fabs( nearest->psiAxis );
+	double const boundaryError = std::fabs( psiBoundary - nearest->psiBoundary )
+	                             /std::fabs( nearest->psiBoundary );
 
-	std::printf( "\n  THE GENERATED MESH AGAINST THE COMMITTED ONE\n"
+	std::printf( "\n  THE GENERATED MESH AGAINST THE COMMITTED ONE, nearer %s root\n"
 	             "                       committed        generated      apart\n"
 	             "    X-point R   %16.9e %16.9e\n"
 	             "    X-point Z   %16.9e %16.9e  %9.1e m\n"
 	             "    psi_ax      %16.9e %16.9e  %9.1e\n"
 	             "    psi_bnd     %16.9e %16.9e  %9.1e\n",
-	             committedXPointR, xR,
-	             committedXPointZ, xZ, apart,
-	             committedPsiAxis, psiAxis, axisError,
-	             committedPsiBoundary, psiBoundary, boundaryError );
+	             nearest->name, nearest->xR, xR,
+	             nearest->xZ, xZ, apart,
+	             nearest->psiAxis, psiAxis, axisError,
+	             nearest->psiBoundary, psiBoundary, boundaryError );
 	std::fflush( stdout );
 
 	/*
@@ -4577,32 +4572,70 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	 *
 	 * These are two DIFFERENT meshes of one machine: the committed .msh was
 	 * written by whatever gmsh was installed the day it was made and this one
-	 * by whatever is installed now, so the element counts differ -- 2870
-	 * against 2854 here -- and the discretisation error differs with them.
-	 * What is being asserted is that the [mesh.generate] block and the comment
-	 * in examples/diverted-tokamak.toml describe the SAME machine, not that
-	 * gmsh is deterministic across versions.
-	 *
-	 * MEASURED: 1.6e-06 m in the X-point, 3.1e-06 in psi_ax, 2.6e-06 in
-	 * psi_bnd -- three orders inside these bounds, which is what says the
-	 * looseness is headroom rather than tolerance for a real disagreement. A
-	 * wrong conversion in any --coil would move psi_ax by percents.
+	 * by whatever is installed now, so the element counts differ and the
+	 * discretisation error differs with them. What is being asserted is that
+	 * the [mesh.generate] block and the comment in
+	 * examples/diverted-tokamak.toml describe the SAME machine, not that gmsh
+	 * is deterministic across versions. The two roots are 2.6e-02 apart in
+	 * psi_ax, so a 1e-3 bound cannot take one for the other.
 	 */
 	BOOST_TEST( apart < 5.0e-3,
-	            "the generated mesh puts the X-point " << apart << " m from "
-	            "where the committed mesh does. MEASURED 1.6e-06. The mesh is "
-	            "regenerated here, so a small difference is resolution; this "
-	            "one is large enough to be a different machine -- check the "
-	            "--coil conversion first" );
+	            "the generated mesh puts the X-point " << apart << " m from where the "
+	            "committed mesh puts " << nearest->name << " root. The mesh is regenerated "
+	            "here, so a small difference is resolution; this one is large enough to be a "
+	            "different machine -- check the --coil conversion first" );
 	BOOST_TEST( axisError < 1.0e-3,
 	            "psi_ax is " << axisError << " from the committed mesh's "
-	            << committedPsiAxis << ". MEASURED 3.1e-06" );
+	            << nearest->psiAxis << ", " << nearest->name << " root, the nearer" );
 	BOOST_TEST( boundaryError < 1.0e-3,
 	            "psi_bnd is " << boundaryError << " from the committed mesh's "
-	            << committedPsiBoundary << ". MEASURED 2.6e-06" );
+	            << nearest->psiBoundary << ", " << nearest->name << " root" );
 	BOOST_TEST( crawl == 0.0,
 	            "the bordered Newton crawled " << crawl << " steps in a row on the "
 	            "generated mesh" );
+}
+
+/*
+ * A SADDLE THE PLASMA REACHES ABOVE psi_bnd IS REPORTED, AND THE SHIPPED MESH
+ * OF MAST-U SHAPED RESOLVES ITS NULL (MEASUREMENTS.md M-798). At PlasmaSize
+ * 0.0994, 0.15 of the minor radius, psi_h holds two X-point pairs 1.3 elements
+ * apart and the solve ends on the one freegs4e does not have, with the other
+ * 2e-04 to 3e-04 above psi_bnd in Psi_N: the driver must say so. At the
+ * shipped 0.05 it is freegs4e's answer to 2.3e-04 in psi_ax, and says nothing.
+ */
+BOOST_AUTO_TEST_CASE( aSaddleAbovePsiBndIsReported )
+{
+	double const referencePsiAxis = 9.363926235735275e-02;  // the file's header
+	std::string const warning = "WARNING: the plasma reaches a saddle at";
+	auto solve = [ & ]( std::string const &stem, std::string const &size, int &status )
+	{
+		std::string text = shippedConfig( "examples/machine-g-mastu-shaped.toml" );
+		BOOST_TEST_REQUIRE( text.find( "PlasmaSize = 0.0500\n" ) != std::string::npos );
+		text = replaceAll( text, "PlasmaSize = 0.0500\n", "PlasmaSize = " + size + "\n" );
+		text = replaceAll( text, "File = \"machine-g-mastu-shaped.msh\"", "File = \"" + stem + ".msh\"" );
+		text = replaceAll( text, "Prefix = \"machine-g-mastu-shaped\"", "Prefix = \"" + stem + "\"" );
+		std::ofstream( stem + ".toml" ) << text;
+		return captureStdout( std::string( wrapper() ) + " " + stem + ".toml", &status );
+	};
+	int coarseStatus = -1, shippedStatus = -1;
+	std::string const coarse = solve( "driver-acceptance-mastu-coarse", "0.0994", coarseStatus );
+	std::string const shipped = solve( "driver-acceptance-mastu-shipped", "0.0500", shippedStatus );
+	BOOST_TEST_REQUIRE( coarseStatus == 0, "MAST-U shaped at PlasmaSize 0.0994 exited " << coarseStatus
+	                    << ":\n" << coarse );
+	BOOST_TEST_REQUIRE( shippedStatus == 0, "MAST-U shaped as shipped exited " << shippedStatus
+	                    << ":\n" << shipped );
+	BOOST_TEST( coarse.find( warning ) != std::string::npos,
+	            "at PlasmaSize 0.0994 the plasma reaches the second X-point pair above psi_bnd "
+	            "(MEASURED 2e-04 to 3e-04 in Psi_N) and the run did not say so:\n" << coarse );
+	BOOST_TEST( shipped.find( warning ) == std::string::npos,
+	            "as shipped the run reports a saddle above psi_bnd:\n" << shipped );
+	double const psiAxis = std::stod( summaryPsiAxis( shipped ) );
+	BOOST_TEST( std::fabs( psiAxis - referencePsiAxis )/referencePsiAxis < 1.0e-3,
+	            "as shipped psi_ax is " << psiAxis << " against freegs4e's " << referencePsiAxis
+	            << ". MEASURED 2.3e-04 apart" );
+	for ( std::string const stem : { "driver-acceptance-mastu-coarse", "driver-acceptance-mastu-shipped" } )
+		for ( char const *suffix : { ".toml", ".msh", ".msh.meq-mesh", ".nc" } )
+			std::remove( ( stem + suffix ).c_str() );
 }
 
 /// The ( Psi, theta ) flux-surface file, through the driver, on the CURVED

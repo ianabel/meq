@@ -4976,6 +4976,21 @@ namespace meq
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 
+			/// A saddle the plasma component stops at (M-796): where it is, and
+			/// its normalised flux on the state the fill was made on.
+			struct PlasmaSaddle
+			{
+				double r = 0.0;
+				double z = 0.0;
+				double psiN = 0.0;
+			};
+			/// The saddles the last full state's fill stopped at, the pinned
+			/// X-point's own among them. One with Psi_N above zero bounds the
+			/// plasma above psi_bnd, so the X-point the border closes on is
+			/// then not the plasma's (MEASUREMENTS.md M-798). Empty where the
+			/// X-point is not an unknown.
+			std::vector<PlasmaSaddle> plasmaSaddles() const;
+
 			/// Of those, the X-point's anchored patch, held by its geometry and
 			/// not by the fill's nodal test (PlasmaComponent::fill() with a
 			/// decided set): the whole patch where the fill's component
@@ -11775,6 +11790,7 @@ namespace meq
 				double z = 0.0;
 				double nr = 0.0;
 				double nz = 0.0;
+				double psiN = 0.0;
 			};
 			struct SaddleCandidate
 			{

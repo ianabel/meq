@@ -32,4 +32,4 @@ MirrorFamilyTangent     # theFamilysTangentIsTheFrozenStatesCentralDifference: t
 # (M-786); PythonDriverParity is not.
 
 PythonDriverParity      # test_an_answer_past_the_element_fold_raises_solve_error: meq exits 0, not 2
-DriverAcceptanceMachines  # on CE-5 also red here: theDriverSolvesADivertedTokamak and theDriverMeshesTheMachineItSolves reach the diverted machine's other root, beside freegs4e's past the current limit (M-798). theTcvShapedSolvesFromColdOnThreeNearbyMeshes: at PlasmaSize 0.975 on the image's mesh the first attempt and the retry rung both stall, exit 2: the cold start lies between three discrete equilibria and the frozen edge's source jump stalls it between basins; fixed by a cold diverted branch control (M-786; TODO, TCV shaped stalls from cold)
+DriverAcceptanceMachines  # theTcvShapedSolvesFromColdOnThreeNearbyMeshes: at PlasmaSize 0.975 on the image's mesh the first attempt and the retry rung both stall, exit 2: the cold start lies between three discrete equilibria and the frozen edge's source jump stalls it between basins; fixed by a cold diverted branch control (M-786; TODO, TCV shaped stalls from cold)

@@ -126,6 +126,17 @@ FIXED_TAU_NOTE = (
     "# checked against the element fold criterion.",
 )
 
+# A FINER PLASMA BOX WHERE 0.15 OF THE MINOR RADIUS DOES NOT RESOLVE THE NULL.
+# machine-g-mastu-shaped's psi_h holds two X-point pairs 1.3 elements apart at
+# 0.0994 and its X-point unknown ends on the one freegs4e does not have; at
+# 0.05 it is freegs4e's to 2.3e-4 (MEASUREMENTS.md M-798).
+PLASMA_SIZE = {"machine-g-mastu-shaped": 0.05}
+PLASMA_SIZE_NOTE = (
+    "# FINER THAN 0.15 OF THE MINOR RADIUS: at that size psi_h has two X-point",
+    "# pairs 1.3 elements apart and the solve ends on the one the reference",
+    "# does not have.",
+)
+
 
 def main():
     npz_path, json_path, outdir, stem = sys.argv[1:5]
@@ -402,7 +413,12 @@ def write_toml(path, d, j, stem, psi_axis_guess):
     w("PlasmaRMax = %.4f" % box[1])
     w("PlasmaZMin = %.4f" % box[2])
     w("PlasmaZMax = %.4f" % box[3])
-    w("PlasmaSize = %.4f" % round(0.15*minor, 4))
+    if stem in PLASMA_SIZE:
+        for line in PLASMA_SIZE_NOTE:
+            w(line)
+        w("PlasmaSize = %.4f" % PLASMA_SIZE[stem])
+    else:
+        w("PlasmaSize = %.4f" % round(0.15*minor, 4))
     # A FIXED SIZE AND NOT THE SMALLEST CONDUCTOR'S.  Deriving it from the
     # thinnest rectangle lets one conductor set the whole mesh's cost: MAST-U's
     # solenoid is 0.02 m wide, so four fifths of that is 0.016 m over 3.16 m of

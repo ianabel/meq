@@ -1124,6 +1124,7 @@ if(TARGET meq AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/convergence/DriverAcceptan
 		theProfileScaleCrossesThePicardPreStage
 		theDriverSolvesADivertedTokamak
 		theDriverMeshesTheMachineItSolves
+		aSaddleAbovePsiBndIsReported
 		theDriverSolvesACoilSubtractedMachine
 		theDriverSolvesACoilSubtractedLimitedMachine
 		theFilamentStackMovesTowardsTheRectangleItDivides

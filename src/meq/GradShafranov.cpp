@@ -16519,7 +16519,7 @@ namespace
 				ez = -ez;
 			}
 			saddleCandidates.push_back(
-				SaddleCandidate{ SaddleLine{ point.radius, point.z, er, ez }, point.element, length } );
+				SaddleCandidate{ SaddleLine{ point.radius, point.z, er, ez, ( point.psi - psiBnd )/span }, point.element, length } );
 		}
 		return true;
 	}
@@ -16564,6 +16564,15 @@ namespace
 	int GradShafranovSolver::plasmaComponentElements() const
 	{
 		return plasmaComponentMask.componentNodes();
+	}
+
+	std::vector<GradShafranovSolver::PlasmaSaddle> GradShafranovSolver::plasmaSaddles() const
+	{
+		std::vector<PlasmaSaddle> out;
+		out.reserve( saddleLines.size() );
+		for ( SaddleLine const &line : saddleLines )
+			out.push_back( PlasmaSaddle{ line.r, line.z, line.psiN } );
+		return out;
 	}
 
 	int GradShafranovSolver::plasmaDecidedElements() const

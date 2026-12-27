@@ -34481,6 +34481,14 @@ PlasmaSize 0.05 (8755 elements, the Picard rung) it reaches 9.3617e-02 at
 ( 0.6198, −1.1307 ), 2.3e-4 of freegs4e's `psi_ax`. At `k = 3` on the
 shipped mesh every rung stops on a multi-arc element, exit 2.
 
+**THE SADDLES ABOVE psi_bnd AT EVERY ANSWER**, `Psi_N` of each saddle the
+component stops at other than the pinned X-point, every shipped example with
+an X-point border: the mirror null of an up-down symmetric machine at
+−3.1e-05 to 2.1e-05 (MAST, MAST shaped, DIII-D's four, MAST-U, mastu-nke,
+MAST-U shaped at PlasmaSize 0.05 4.2e-07); machine-e-diamagnetic and its
+shaped twin 1.59e-03; MAST-U shaped at 0.0994 2e-04 to 3e-04. The driver
+warns above 1e-04.
+
 **XPOINTOUTER'S BOOTSTRAP** on the live support, pinned 0.05 m off the
 reference null in R and z, converges in 14 steps to `psi_ax` 7.5483e-02, neither
 A nor B; its highest saddle off the axis is the upper null

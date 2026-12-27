@@ -50,7 +50,10 @@ PlasmaRMin = 0.2070
 PlasmaRMax = 1.5330
 PlasmaZMin = -1.4690
 PlasmaZMax = 1.4690
-PlasmaSize = 0.0994
+# FINER THAN 0.15 OF THE MINOR RADIUS: at that size psi_h has two X-point
+# pairs 1.3 elements apart and the solve ends on the one the reference
+# does not have.
+PlasmaSize = 0.0500
 # The smallest conductor here is 0.0168 m in its shorter half-extent.
 CoilSize = 0.04
 

@@ -1202,6 +1202,13 @@ namespace
 	/// answer's report warns. Eight of them move the iterate less than an
 	/// eighth of one Newton step; GradShafranovSolver::setStallLimit().
 	constexpr int crawlWarning = 8;
+	/// How far above psi_bnd, in Psi_N, a saddle the plasma component stops at
+	/// may sit before the run says the pinned X-point is not the plasma's
+	/// (M-798). An empirical margin: an up-down symmetric machine's mirror null
+	/// sits within 2.1e-05 of the pinned one on the shipped meshes, from the
+	/// mesh's own asymmetry, and machine-g-mastu-shaped's second X-point pair
+	/// 2e-04 to 3e-04 above it where the mesh does not resolve the null.
+	constexpr double plasmaSaddleWarning = 1.0e-4;
 
 	/// The driver's two clocks, wall and process CPU, at namespace scope
 	/// because every phase reads them.
@@ -8948,6 +8955,23 @@ int meq::Run::Impl::solve()
 				             solver->xPointWasLocated()
 				                 ? "" : "; IT LEFT THE MESH -- the value is the "
 				                        "last one inside it" );
+				/*
+				 * A SADDLE THE PLASMA REACHES ABOVE psi_bnd. The border closes
+				 * psi_bnd on the saddle it was seeded at; another saddle the
+				 * component reaches at a higher flux bounds the plasma first, so
+				 * the reported X-point is not the plasma's (M-798).
+				 */
+				for ( auto const &saddle : solver->plasmaSaddles() )
+					if ( saddle.psiN > plasmaSaddleWarning )
+						std::printf( "     WARNING: the plasma reaches a saddle at ( %.4f, %.4f ), %.2e above "
+						             "psi_bnd in Psi_N,\n"
+						             "     so it is bounded there and not at the X-point psi_bnd is "
+						             "closed on. On an up-down\n"
+						             "     symmetric machine this is the mesh's asymmetry; otherwise "
+						             "seed [boundary.xpoint] at that\n"
+						             "     saddle, or refine the mesh about both, which can be one "
+						             "null under-resolved.\n",
+						             saddle.r, saddle.z, saddle.psiN );
 			}
 			// THE DECISIONS (EDGE-NEWTON-PLAN.md section 2.5): how often the
 			// plasma component or the limiter contact changed between accepted
