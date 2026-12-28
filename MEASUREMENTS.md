@@ -32676,7 +32676,7 @@ the shipped mesh (2642 elements, `k = 2`):
 Without the branch stage the same cold solve ends at the relocation cap at
 step 11, the field residual parked at 6.17e-03 (M-455's, reproduced on this
 branch before the stage was wired in). The pedestal stages reproduce
-M-791's 2642 column to every printed digit (0.02: 8.303787555e-02,
+M-807's 2642 column to every printed digit (0.02: 8.303787555e-02,
 3.348839305e-02, 0.998117), and the sweep's Newton orders read 1.98 in the
 field, 2.10 in `ψ_b` and 2.03 in the current. The refined level's `ψ_ax` is
 1.7e-04 relative from freegs4e's 8.271751e-02, which the old 1e-3 bound
@@ -32715,7 +32715,7 @@ The branch stage's field residual: 1.47e-01, 1.44e-01, 9.24e-02, 7.38e-02,
 field block's tail order 2.029 and the merit's 2.364 (the assertion is
 between 1.5 and 3.5 and no crawl, `theXPointBorderClosesOnTheSaddle`, green).
 The merit weight at 0.25, 0.5, 2 and 4 gives 17 steps and the same
-`ψ_ax` and X to every printed digit. The Picard route lands on M-790's B
+`ψ_ax` and X to every printed digit. The Picard route lands on M-806's B
 (8.486740190e-02 on 2642), so
 `theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton` is red by
 2.2e-03 in `ψ_ax` against a bound of 8.3e-11. On main, whose fixture
@@ -34046,7 +34046,7 @@ half's covers it at neither, so there the pair is held to that bound without
 
 
 
-### M-789
+### M-805
 
 **THE PATCH'S QUADRATIC PART FROM THE LOCATED X-POINT'S HESSIAN IS
 CONSISTENT AT `k+1`, ITS THREE COLUMNS ARE THE RESIDUAL'S DERIVATIVE, AND
@@ -34115,10 +34115,10 @@ memory 0.72 GB.
 Not covered: a curved X-point or patch element (refused by name), the
 conductor split (refused), `k = 1` (refused: `T₂` needs `k ≥ 2`), a Device
 (refused, TODO's CE-6 list); `j ≥ 1`, where `[F] = 0` and the columns are
-zero (M-790).
+zero (M-806).
 
 
-### M-790
+### M-806
 
 **THE THREE `j ≥ 1` ROOTS STAND UNDER THE LOCATED HESSIAN, EACH CONVERGING
 WARM, QUADRATICALLY, IN 3 TO 5 STEPS, NONE CRAWLING, AND NONE MOVING BY MORE
@@ -34140,12 +34140,12 @@ its quadratic part each element's own and the located Hessian's, one change:
 evaluation round-off on A (7e-15) and are not read for an order there. At
 `j ≥ 1` `[F] = 0`, so the coupling's columns vanish and the roots move only
 through the patch's volume integrals near `x_X`; the coupling's control is
-M-789's, at `j = 0`. The shipped mesh's cold `j ≥ 1` solve from `ψ_b = 0`
+M-805's, at `j = 0`. The shipped mesh's cold `j ≥ 1` solve from `ψ_b = 0`
 under the patch still ends at the relocation cap at step 11, the field
 residual parked at 6.17e-03 (M-455's).
 
 
-### M-791
+### M-807
 
 **UNDER THE LOCATED HESSIAN A CONVERGES AT EVERY LEVEL TO 172583 ELEMENTS
 AT PEDESTALS 0.02 AND 0.03, IN 4 OR 5 STEPS, NONE CRAWLING: THE 172583
@@ -34154,7 +34154,7 @@ STALL AT 0.03 IS GONE. AT 0.03 THE DIFFERENCES' LAST PAIR READS 1.76, 1.73,
 `theDivertedMachineUnderRefinementWithTheLocatedHessian`, double, run by
 name: A as built at `j ≥ 1` on the shipped mesh, continued in the pedestal
 in stages of 0.01, then each level from the one below (M-454's study), the
-patch's quadratic part the located X-point's Hessian (M-789) and, one change,
+patch's quadratic part the located X-point's Hessian (M-805) and, one change,
 each element's own (`xPointLocatedHessian = false`). Peak resident memory
 6.8 GB with 172583 elements.
 
@@ -34191,7 +34191,7 @@ Not covered: a fifth level (above the 8 GB a run may take); `k = 3`; B and
 C at `j = 0`; why the 0.02 ladder's last pair does not fall.
 
 
-### M-792
+### M-808
 
 **ON CE-5'S LIVE SUPPORT, psi_bnd STARTED AT THE STARTING STATE'S FLUX AT THE
 X-POINT SEED TAKES EVERY DIVERTED EXAMPLE BUT ONE TO EXIT 0, FOUR OF THEM
@@ -34261,7 +34261,7 @@ Not covered: repeat runs (one each); thread counts other than these; why
 `machine-e-diamagnetic` moves; the crawls.
 
 
-### M-793
+### M-809
 
 **limited-tokamak-filament-curve ON CE-5: THE FIRST ATTEMPT STOPS BESIDE TWO
 MULTI-ARC ELEMENTS, AND THE RETRY RUNG FROM THE SAME START CONVERGES IN 20
@@ -34275,7 +34275,7 @@ row, `meq-run`, double, OMP 4, reproducible at 4, one run each.
 | the multi-arc stop goes to the bordered Picard rung | **0, 9.273845e-02**, the rung 20 steps, no crawl, 34 to 44 s | 0, unchanged (no stop) |
 | `psi_bnd` started at the starting state's located contact (`max ψ` over the limiter, `ψ_c` included) | 0, 9.273845e-02, 5.7 s, no rung | exit 2: a full step at iteration 19 multiplies `‖r‖` by 32 (the least-bad damping, a decision jump), then a crawl to a multi-arc stop; with the rung as well, the rung crawls to its cap, 370 s |
 
-Main's answer is 9.273847e-02 (M-792): 2e-07 relative, the cut rule against
+Main's answer is 9.273847e-02 (M-808): 2e-07 relative, the cut rule against
 the fixed. With the contact start `diverted-tokamak` (the limiter point at the
 X-point, no X-point unknown) reaches 8.266114e-02, A, where from zero it
 reaches B; no other limited row moves. So the contact start is not taken, and
@@ -34285,7 +34285,7 @@ rung before it is refused.
 Not covered: why the contact start jumps on the filament sibling; repeat runs.
 
 
-### M-794
+### M-810
 
 **PSEUDO-TRANSIENT CONTINUATION AS THE THIRD RUNG CLOSES MACHINE E SHAPED AND
 NOTHING ELSE MOVES.** `meq::PseudoTransientPolicy`: Newton's linearisation
@@ -34309,14 +34309,14 @@ from 6.3e-02 to 2.66e-03 in four steps and stops there: every halving down
 to 4.9e-04 refused, the step's cosine against the last 1.000, and it ends at
 the cap. A first-order defect of the residual, not of the model: with a
 nonmonotone allowance of 1 or 10 times the merit (`LinearisationChoice::slack`)
-both meshes still exit 2. M-795 is one cause.
+both meshes still exit 2. M-811 is one cause.
 
 The shift moves the direction and not the answer, but a large shift's step
 `−V⁻¹F/σ` descends `‖F‖` only where `JV⁻¹` is positive, which the reaction
 `−dF/dψ` makes false exactly where a machine has several discrete
 equilibria; the rung's fallback is Newton.
 
-### M-795
+### M-811
 
 **THE BORDERED LINE SEARCH READ THE CURRENT ROW OVER THE LAST TRIAL'S PLASMA
 COMPONENT.** Each trial computed `∫F/R − μ₀I_p` before `fieldResidual()`, which
@@ -34328,7 +34328,7 @@ attempt's steps 2 to 7: at dampings 1.95e-03 and 9.77e-04 the merit reads
 −3.72e-02, while the per-element current taken over the trial's own
 component changes by 4.3e-05; the deviation from the linear prediction
 halves by 0.8 to 1.0 a halving, a jump. With the row read after the
-residual, same configurations as M-794:
+residual, same configurations as M-810:
 
 | | before | after |
 |---|---|---|
@@ -34349,7 +34349,7 @@ TCV g0 at 0.95 still exits 2: the pseudo-transient rung reaches a merit of
 there still changes the plasma component by 8 to 18 elements, a region
 joining through a second saddle near `ψ_bnd`.
 
-### M-796
+### M-812
 
 **THE PLASMA COMPONENT STOPS AT EVERY SADDLE IT REACHES.** XP-1's fill joins
 whatever is face-connected to the axis's element, so on a near double null the
@@ -34379,14 +34379,14 @@ are restored after the cold reference, not re-made, because the cold state's
 doubling after a damped one. On the two TCV meshes the rung reaches, the rung's
 own iterations:
 
-| | doubled when damped (M-794) | neither | halved when whole |
+| | doubled when damped (M-810) | neither | halved when whole |
 |---|---|---|---|
 | g0 at 0.95 | 137 | 77, crawling 8 | 7 |
 | g1 at 0.975 | exit 2, multi-arc stop at 330 | 93, crawling 8 | 7 |
 
-All three together, same configurations as M-795:
+All three together, same configurations as M-811:
 
-| | main | M-795 | now |
+| | main | M-811 | now |
 |---|---|---|---|
 | shipped examples, exit 0 | 42 of 48 | 47 of 48 | 47 of 48 |
 | TCV, ten meshes, exit 0 | — | 9 | 10, all on A ( 0.9151, −0.0023 ) |
@@ -34407,9 +34407,9 @@ Picard rung; machine-g-mastu-shaped 9.353e-02 to 9.541e-02 (exit 2);
 machine-g-mastu 8.396e-02 (8.804e-02) unmoved. Every other row is unmoved to
 the printed digit, the fixed-boundary rows included.
 
-### M-797
+### M-813
 
-**XPOINTBORDER'S BRANCH STAGE UNDER M-796'S SADDLE LINES.**
+**XPOINTBORDER'S BRANCH STAGE UNDER M-812'S SADDLE LINES.**
 `theXPointBorderClosesOnTheSaddle`'s first case, at the library with no retry
 rung. On the stage's iterates `CriticalPointFinder` finds saddles at `ψ_N`
 0.3 to 1.0 inside `ψ > ψ_bnd`: coil humps near ( 1.07, 0.81 ) and
@@ -34426,7 +34426,7 @@ Four narrower rules, same fixture and the examples table:
 
 | saddle stops the component when | XPointBorder, first case | machine-b-ffprime, s |
 |---|---|---|
-| M-796: the component reaches it | stops at the cap | 6 |
+| M-812: the component reaches it | stops at the cap | 6 |
 | `ψ_N ≤ 0` | crawls 20, converges | 258 |
 | no plasma-polarity axis lies beyond its line | stops, 21 steps | 6 |
 | far lobe of `ψ > ψ_saddle`, saddles inside the X-point's cap skipped | stops at the cap | — |
@@ -34435,17 +34435,17 @@ Four narrower rules, same fixture and the examples table:
 Under the last, machine-c-mast-shaped takes 172 s and machine-g-mastu-shaped
 167 s, through the pseudo-transient rung.
 
-### M-798
+### M-814
 
 **THE SHIPPED FREE-BOUNDARY EXAMPLES AGAINST freegs4e**, each file's own
-reference header against the driver at main (0945f1e3) and at M-796, shipped
+reference header against the driver at main (0945f1e3) and at M-812, shipped
 meshes, `psi_ax` and the reported X-point. Rows within 0.2% of the reference
 wherever they converge are left out: DIII-D's four, E's two, TCV (no answer
 at main), TCV shaped and limited-tokamak-filament; limited-tokamak-filament-curve
 is 0.37% off in both, and machine-a-testtokamak-shaped is machine A's row to
 three figures in both.
 
-| example | freegs4e | main | M-796 |
+| example | freegs4e | main | M-812 |
 |---|---|---|---|
 | diverted-tokamak | 8.2718e-02, ( 1.0931, −0.6040 ) | 8.2661e-02 | 8.4863e-02 |
 | diverted-tokamak-xpoint | same | 8.2661e-02, ( 1.0931, −0.6035 ) | 8.0521e-02, ( 1.0822, −0.5973 ) |
@@ -34457,14 +34457,14 @@ three figures in both.
 | machine-g-mastu-shaped | 9.3639e-02, ( 0.6191, 1.1304 ) | exit 2 | 9.5414e-02, ( 0.5167, −1.2173 ) |
 
 **THE DIVERTED MACHINE HAS TWO ROOTS AT ITS CURRENT, AND BOTH STAND.**
-Restarted from main's answer, M-796 converges in 2 steps to 8.2661e-02,
+Restarted from main's answer, M-812 converges in 2 steps to 8.2661e-02,
 quadratic. The driver's `d I_p/d scale` is −0.31 of `I_p` there, past the
-current limit, and +0.76 at M-796's 8.0521e-02, whose X-point and slope are
+current limit, and +0.76 at M-812's 8.0521e-02, whose X-point and slope are
 machine A's own root on its own mesh (+0.69). freegs4e's answer is the root
 past the limit. `diverted-tokamak`, posed by the limiter point, reaches a
 third, B (+0.48).
 
-**AT EACH ANSWER, THE SADDLES THE COMPONENT STOPS AT** (M-796's lines, with
+**AT EACH ANSWER, THE SADDLES THE COMPONENT STOPS AT** (M-812's lines, with
 the saddle's `Psi_N`): only the pinned X-point and its mirror at
 `Psi_N = 0` on A, B, TCV, DIII-D, MAST-U and mastu-nke, the interior saddles
 at `Psi_N` 0.06 to 0.40 beyond them. Two answers hold a saddle above
@@ -34495,7 +34495,7 @@ A nor B; its highest saddle off the axis is the upper null
 ( 1.183, 0.792 ). Pinned there, the solve stops at 4.4e-04 of its first
 residual after 200 steps.
 
-### M-799
+### M-815
 
 **MACHINE-C-MAST AGAINST freegs4e, AND WHERE THE DIFFERENCE WAS.** Driver at
 24cb9386 (k = 2, the file's own mesh unless named); freegs4e regenerated with
@@ -34522,9 +34522,9 @@ generated machine's header names, is −0.19%; the rest is at freegs4e's own
 ( 0.7018, −1.1000 ) against freegs4e's ( 0.6999, ±1.1002 ), its target.
 
 The examples regenerated with the winding height are compared against
-freegs4e's forward answers in M-800.
+freegs4e's forward answers in M-816.
 
-### M-800
+### M-816
 
 **fgsref.py's INVERSE SOLVE IS NOT A REFERENCE: ON MAST-U ITS CURRENTS ARE SET
 BY ROUND-OFF.** `G_mastu_simple` asks `SyncConstrain` for two X-points and four
@@ -34569,7 +34569,7 @@ k = 2, each file's own mesh, from cold):
 | machine-g-mastu | 8.38758e-02 | 8.39192e-02 | +0.052% | first attempt |
 | machine-g-mastu-shaped | 9.36055e-02 | 9.36029e-02 | −0.003% | first attempt (PlasmaSize 0.05) |
 
-Machine A's −2.3% is its own root (M-798). A shaped reaches a third
+Machine A's −2.3% is its own root (M-814). A shaped reaches a third
 equilibrium, bounded at the upper saddle 0.43 in `Psi_N` above the `psi_bnd`
 its lower X-point closes on; from 6276468f's files, whose tables differ by
 1e-03 of their amplitude, it reaches 8.0738e-02 through the retry rung.

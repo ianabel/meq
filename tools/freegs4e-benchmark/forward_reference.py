@@ -18,7 +18,7 @@ thirteen supplies with Tikhonov gamma = 1e-12, so the currents are fixed by
 round-off: the same script gives psi_axis 9.95e-02 (local freegs4e),
 7.69e-02 (freegs4e 0.16.0 from PyPI) and 9.25e-02 (gamma = 1e-10), against
 the 8.39e-02 the shipped file was made from, with Pc anywhere from -1.4 to
-+6.5 MA (MEASUREMENTS.md M-800).  An inverse solve is how a NEW machine's
++6.5 MA (MEASUREMENTS.md M-816).  An inverse solve is how a NEW machine's
 currents are chosen, once (`capture` below takes them from it); it cannot be
 how a reference is reproduced.
 

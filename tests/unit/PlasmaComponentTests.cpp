@@ -640,7 +640,7 @@ BOOST_AUTO_TEST_CASE( the_one_rule_fill_and_a_decided_seed )
 
 
 /*
- * A BARRIER CUTS THE FILL AT A SADDLE'S LINE AND KEEPS THE PINCH (M-796).
+ * A BARRIER CUTS THE FILL AT A SADDLE'S LINE AND KEEPS THE PINCH (M-812).
  *
  * The nodes beyond the line stay candidates, so their own component still
  * contests the straddling band with the seed's: removing them instead hands

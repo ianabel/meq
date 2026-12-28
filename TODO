@@ -1324,7 +1324,7 @@ section 9.
     0.0525 and 0.053 on the shipped mesh, M-450, M-457), where the
     differences do not fall (-3.49, -1.06, 0.08); B at 0.05, far from any
     fold, refines at 3.04, 3.11, 3.00. The fold case is not written.
-    WHAT THE 0.02 CASE IS TO ASSERT IS OPEN (M-791): with the patch's
+    WHAT THE 0.02 CASE IS TO ASSERT IS OPEN (M-807): with the patch's
     quadratic part the located X-point's Hessian, A at 0.02 and 0.03
     converges at every level to 172583 elements, in 4 or 5 steps, no
     crawl. At 0.03 the differences' last pair reads 1.76, 1.73, 1.47 in
@@ -1386,7 +1386,7 @@ section 9.
     22 decision flips with no branch stage at all; and the bordered Picard
     pre-stage reaches B on XPointBorder's fixture where the Newton reaches A
     (M-701).
-  - THE ANSWERS AGAINST freegs4e (M-798). The diverted machine has two
+  - THE ANSWERS AGAINST freegs4e (M-814). The diverted machine has two
     roots at its current and both stand on the shipped mesh: the shipped
     seed reaches the one at d I_p/d scale +0.76, machine A's own, and a seed
     at freegs4e's null reaches freegs4e's, past the current limit (-0.31);
@@ -1400,7 +1400,7 @@ section 9.
     psi_bnd and warns; at k = 3 on MAST-U shaped's old mesh every rung stops
     on a multi-arc element.
   - THE GENERATED MACHINES FROM COLD, AGAINST freegs4e's FORWARD ANSWERS
-    (M-800). Twelve of fourteen are within 0.09% of freegs4e; four take the
+    (M-816). Twelve of fourteen are within 0.09% of freegs4e; four take the
     retry rung. OPEN, each a cold solve that does not reach an equilibrium
     reliably, and each moved by regenerating the tables and the solenoid
     heights by 1e-3: (a) MAST-U shaped at PlasmaSize 0.0994, which
@@ -1420,7 +1420,7 @@ section 9.
     pedestal 0.01 and 14 to 66 at 0.05, against 2.35 constant at j >= 1, and
     a uniform shift gives e_1 ~ e_0^1.5. The sweep was taken before the
     X-point's patch and is not re-taken under it.
-  - THE X-POINT'S NEIGHBOURHOOD (M-452 to M-460, M-789 to M-791). At j = 0
+  - THE X-POINT'S NEIGHBOURHOOD (M-452 to M-460, M-805 to M-807). At j = 0
     the Newton tail was one element's, the X-point element or one touching
     it, at a small |grad psi_h|, with the Jacobian the residual's derivative
     along every step (M-452). What closes it: EDGE-NEWTON-PLAN.md section
@@ -1435,9 +1435,9 @@ section 9.
     patch's area falls at k+1 against the exact cut (3.18 to 3.59 at k = 2,
     4.08 to 4.78 at k = 3), and along the bordered step the Newton model's
     miss falls as the damping, where without H's columns it stays put
-    (M-789); the three j >= 1 roots stand, quadratic warm, within 1e-9 of
-    psi_ax of each element's own Hessian (M-790); the 172583 stall at 0.03
-    under each element's own Hessian (M-458) converges in 5 steps (M-791).
+    (M-805); the three j >= 1 roots stand, quadratic warm, within 1e-9 of
+    psi_ax of each element's own Hessian (M-806); the 172583 stall at 0.03
+    under each element's own Hessian (M-458) converges in 5 steps (M-807).
     XP-3's dividing-line columns (xPointColumnWeight, off) go through the
     same step, so M-443's reading of them assembled wants re-taking before
     it decides that default.
@@ -1482,7 +1482,7 @@ Raised 2026-11-18.
     evaluation, counted (cutHostClassified()). Porting is K3 on the split's
     two pieces and the polar rule's Duffy map.
   - THE LOCATED HESSIAN'S COUPLING (CutPlasmaEdge::xPointLocatedHessian,
-    M-789): H's three border rows and columns, SourceIntegrator::
+    M-805): H's three border rows and columns, SourceIntegrator::
     xPointHessianColumns() and the patch's Taylor coefficients
     (anchorLocated()) are host loops over the patch, refused under a Device
     by name in the bordered loop (set xPointLocatedHessian = false, or the
@@ -3183,8 +3183,8 @@ The giving-up is built; what is left is the crawls it exposed.
   the adaptive axis row (M-410). It still takes the retry rung, to the same
   psi_ax, in 214 steps against 244. The crawl grew, and a crawl is a defect.
 
-  AND XPointBorder's BRANCH STAGE STOPS (M-797). On CE-5 the plasma
-  component stops at every saddle it reaches (M-796), and on this fixture's
+  AND XPointBorder's BRANCH STAGE STOPS (M-813). On CE-5 the plasma
+  component stops at every saddle it reaches (M-812), and on this fixture's
   iterates saddles appear and vanish deep inside psi > psi_bnd, each line
   cutting 300 to 1200 elements at once; the axis runs off and
   theXPointBorderClosesOnTheSaddle's first case stops at the relocation cap.

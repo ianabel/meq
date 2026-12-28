@@ -89,7 +89,7 @@ conductors, every filament and solenoid a `freegs4e.shaped_coil.ShapedCoil` on
 --shaped` the switch; all seven diverted machines converge with it. **A `Solenoid`'s
 rectangle is Ns/( Ns − 1 ) of `Zsmax − Zsmin` tall**, since freegs4e puts its
 end filaments on the two limits; the span alone put MAST 1.5% off in `psi_ax`
-(→ **[M-799](MEASUREMENTS.md#m-799)**). On the
+(→ **[M-815](MEASUREMENTS.md#m-815)**). On the
 diverted DIII-D comparison it is worth **5.0× in relative `L2` and 7.2× in
 `L∞`**, and **about 2× on the nodes outside the conductors as well**: the
 `( w/d )²` correction does not stop at the conductor's edge. The other way
@@ -2669,7 +2669,7 @@ forward solve of that file's problem, written out in full in
 (Newton-Krylov on `freegs4e`'s own Picard map, since forward Picard leaves an
 elongated machine vertically), and it reproduces to 2.3e-11 of the flux span
 under `freegs4e` 0.16.0 from PyPI and under the local fork
-(→ **[M-800](MEASUREMENTS.md#m-800)**). `fgsref.py`'s **INVERSE** solve,
+(→ **[M-816](MEASUREMENTS.md#m-816)**). `fgsref.py`'s **INVERSE** solve,
 `SyncConstrain( xpoints = ..., isoflux = ... )`, chooses a new machine's
 currents once and is not a reference: on MAST-U it is six conditions on
 thirteen supplies at `gamma = 1e-12`, and the currents it returns are set by

@@ -255,7 +255,7 @@ alone to the machine's second equilibrium (`ψ_ax` 8.4867e-02, in 21 steps, 15
 of them Picard) where the bordered Newton takes it to freegs4e's (8.2661e-02,
 in 17), `theXPointBorderClosesOnTheSaddle`, whose branch stage stops at the
 relocation cap as saddles inside the plasma cut its component, the support's
-membership being binary (→ **[M-797](MEASUREMENTS.md#m-797)**, `TODO`,
+membership being binary (→ **[M-813](MEASUREMENTS.md#m-813)**, `TODO`,
 *Bordered solves that CRAWL*), and `theBorderAndTheOuterLoopReachTheSameEquilibrium`, XP-2's outer
 loop on the live support, following the saddle from the seed, converging in
 four sweeps to a fourth equilibrium (`ψ_ax` 7.5380e-02, X ( 1.1138, −0.5362 )),

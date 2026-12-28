@@ -95,7 +95,7 @@ thirteen supplies, and the currents it returns are decided by round-off: the
 same script gives `psi_axis` 9.95e-02 under the local checkout, 7.69e-02 under
 PyPI's 0.16.0 and 9.25e-02 at `gamma = 1e-10`, against the 8.39e-02 the
 shipped example was made from, with `Pc` anywhere from −1.4 to +6.5 MA
-(→ **[M-800](../../MEASUREMENTS.md#m-800)**). The shipped currents are a
+(→ **[M-816](../../MEASUREMENTS.md#m-816)**). The shipped currents are a
 freegs4e equilibrium all the same: forward from them gives 8.3876e-02. So an
 inverse solve is how a NEW machine's currents are chosen, once, and
 `forward_reference.py capture` then freezes them:
@@ -118,7 +118,7 @@ steps — a freegs4e equilibrium, never MEQ's.
 local checkout**, `../../freegs4e`, which is a fork (`feature/rotation_equilibrium`
 on 0.12.0) and not what a user installs. Under 0.16.0 from PyPI and the fork at
 `v0.12.0-60-gcf2b7a3` the fourteen references agree to 2.3e-11 of the flux span
-(M-800); `check` fails above 1e-8. **The fork's on-boundary von Hagenow is not
+(M-816); `check` fails above 1e-8. **The fork's on-boundary von Hagenow is not
 upstream**: PyPI's 0.16.0 `freeBoundaryHagenow` still displaces its observation
 points by a fixed 1 cm. The references use freegs4e's default `freeBoundary`,
 the direct Green's integral, so they do not depend on it; `fgsref.py --hagenow`

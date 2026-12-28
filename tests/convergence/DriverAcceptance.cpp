@@ -4173,7 +4173,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesADivertedTokamak )
 	 * it. A run that reported the upper null would agree with nothing below.
 	 *
 	 * TWO ROOTS CARRY THE MACHINE'S CURRENT ON MEQ'S MESH, AND THE CASE ASKS
-	 * FOR A ROOT AND FOR freegs4e's TO BE ONE (MEASUREMENTS.md M-798). From
+	 * FOR A ROOT AND FOR freegs4e's TO BE ONE (MEASUREMENTS.md M-814). From
 	 * the shipped seed, 7.1e-02 m off the reference null, the cold run reaches
 	 * the root at d I_p/d scale +0.76 of I_p, psi_ax 8.052e-02, machine A's own;
 	 * freegs4e's, 8.272e-02, is past the current limit at -0.31. Which root a
@@ -4521,7 +4521,7 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 	//
 	// MEQ'S OWN ROOTS ON THE COMMITTED MESH, from theDriverSolvesADivertedTokamak
 	// above: the one the shipped seed reaches and freegs4e's, which the seed at
-	// its null reaches (MEASUREMENTS.md M-798). Transcribed rather than read out
+	// its null reaches (MEASUREMENTS.md M-814). Transcribed rather than read out
 	// of that test's .nc, which would make this case depend on the order the two
 	// run in. Which root a cold run reaches is the start's to choose (a
 	// solution, not a named one), so the generated mesh's answer is held to the
@@ -4597,11 +4597,11 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
 
 /*
  * A SADDLE THE PLASMA REACHES ABOVE psi_bnd IS REPORTED, AND THE SHIPPED MESH
- * OF MAST-U SHAPED RESOLVES ITS NULL (MEASUREMENTS.md M-798). At PlasmaSize
+ * OF MAST-U SHAPED RESOLVES ITS NULL (MEASUREMENTS.md M-814). At PlasmaSize
  * 0.0994, 0.15 of the minor radius, psi_h holds two X-point pairs 1.3 elements
  * apart and the solve ends on the one freegs4e does not have, with the other
  * 2e-04 to 3e-04 above psi_bnd in Psi_N: the driver must say so. At the
- * shipped 0.05 it is freegs4e's forward answer to 2.8e-05 in psi_ax (M-800),
+ * shipped 0.05 it is freegs4e's forward answer to 2.8e-05 in psi_ax (M-816),
  * and says nothing.
  */
 BOOST_AUTO_TEST_CASE( aSaddleAbovePsiBndIsReported )
@@ -5900,7 +5900,7 @@ namespace
  * ASSERTED ON THE ANSWER, against freegs4e's reference out of each file's
  * header, and on the rung NOT having run. The tolerances are about four times
  * the measured errors, and A's is the looser because the cold run reaches
- * machine A's own root, 2.3% below freegs4e's (M-798, M-800).
+ * machine A's own root, 2.3% below freegs4e's (M-814, M-816).
  */
 BOOST_AUTO_TEST_CASE( theColdStartFindsTheAxisWithoutTheRetryRung )
 {

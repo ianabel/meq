@@ -6786,7 +6786,7 @@ namespace
 					shift *= std::clamp( record.merit/lastMerit, 0.1, 10.0 );
 				// Halved after a whole step, so a shift that has stopped
 				// limiting the step leaves; a damped step leaves it, since the
-				// line search has already shortened that step once (M-796).
+				// line search has already shortened that step once (M-812).
 				if ( lastDamping == 1.0 )
 					shift *= 0.5;
 				lastMerit = record.merit;
@@ -16348,13 +16348,13 @@ namespace
 		}
 
 		/*
-		 * THE FILL DOES NOT CROSS A SADDLE IT REACHES (M-796). A saddle of
+		 * THE FILL DOES NOT CROSS A SADDLE IT REACHES (M-812). A saddle of
 		 * psi_h whose flux is above psi_bnd joins what lies beyond it to the
 		 * plasma, and a fill over Psi > 0 walks through: the far side of a
 		 * near double null, its private flux region and the coil region above
 		 * it, comes and goes with the sign of Psi at the second saddle. On TCV
 		 * shaped, a double null to five digits, 8 to 490 elements switched at
-		 * dampings down to 4.9e-04 and the solve stopped there (M-795). So a
+		 * dampings down to 4.9e-04 and the solve stopped there (M-811). So a
 		 * saddle the fill reaches -- its element held, or a face neighbour of
 		 * it -- draws the line through itself normal to the direction from
 		 * the axis, freegs4e's inside_mask, and what lies wholly beyond it is
@@ -16462,7 +16462,7 @@ namespace
 			 * the saddle is the opposite one, so the line through the
 			 * saddle normal to it leaves the core whole however the saddle
 			 * sits against the axis; normal to the axis's direction, it cut
-			 * the shoulder of an off-diagonal saddle's plasma (M-796).
+			 * the shoulder of an off-diagonal saddle's plasma (M-812).
 			 * The Hessian is the difference of grad psi_h across the
 			 * located point in its element's reference coordinates.
 			 */
@@ -26729,7 +26729,7 @@ namespace
 		 * solveChoosingBranch()'s patch stage is -- ended holding the cold
 		 * state's support; where psi_bnd < 0 that is every element, and the
 		 * driver's axis check read it and refused machine-c-mast's answer
-		 * (M-796). Restored as it was, not re-made: peakAt() on the cold
+		 * (M-812). Restored as it was, not re-made: peakAt() on the cold
 		 * state has cleared the axis seed the iterate's fill read.
 		 */
 		PlasmaComponent const iterateComponent = plasmaComponentMask;
@@ -30274,7 +30274,7 @@ namespace
 					 * row integrated over the PREVIOUS evaluation's component --
 					 * the last trial's -- so a fill that joined a region at one
 					 * damping went on carrying it at the next, and the merit
-					 * jumped where the residual did not (M-794).
+					 * jumped where the residual did not (M-810).
 					 */
 					fieldResidual( unknown, s, residual );
 					if ( currentIsUnknown )

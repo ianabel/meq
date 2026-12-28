@@ -987,7 +987,7 @@ namespace meq
 	 * max( target, @a tolerance x reference ). The fixed points are the
 	 * residual's zeros whatever sigma is: a shift moves the direction, never
 	 * the answer. Two phases of setNewtonControl()'s cap. A last rung for a
-	 * cold start the Newton model does not reach (MEASUREMENTS.md M-794).
+	 * cold start the Newton model does not reach (MEASUREMENTS.md M-810).
 	 */
 	class PseudoTransientPolicy final : public LinearisationPolicy
 	{
@@ -4976,7 +4976,7 @@ namespace meq
 			/// Elements the fill reached: the plasma. Zero when no fill is live.
 			int plasmaComponentElements() const;
 
-			/// A saddle the plasma component stops at (M-796): where it is, and
+			/// A saddle the plasma component stops at (M-812): where it is, and
 			/// its normalised flux on the state the fill was made on.
 			struct PlasmaSaddle
 			{
@@ -4987,7 +4987,7 @@ namespace meq
 			/// The saddles the last full state's fill stopped at, the pinned
 			/// X-point's own among them. One with Psi_N above zero bounds the
 			/// plasma above psi_bnd, so the X-point the border closes on is
-			/// then not the plasma's (MEASUREMENTS.md M-798). Empty where the
+			/// then not the plasma's (MEASUREMENTS.md M-814). Empty where the
 			/// X-point is not an unknown.
 			std::vector<PlasmaSaddle> plasmaSaddles() const;
 
@@ -8754,7 +8754,7 @@ namespace meq
 			 * saddle at psi_bnd at an x_X that is not the iterate's (M-455);
 			 * the X-point element alone on its own psi_h reaches freegs4e's
 			 * branch, and every root stands under the patch warm from it
-			 * (M-790). So, with the cut rule, XP-3 and a patch configured
+			 * (M-806). So, with the cut rule, XP-3 and a patch configured
 			 * (CutPlasmaEdge::xPointPatchRings > 0 or xPointAnchor), this runs
 			 * two bordered Newtons, each one loop with no freeze:
 			 *
@@ -11781,7 +11781,7 @@ namespace meq
 			void refreshPlasmaComponentMask( mfem::Vector const &state );
 
 			/// The X-point's fill's saddles (refreshPlasmaComponentMask(),
-			/// M-796): each a point, the unit normal pointing away from the
+			/// M-812): each a point, the unit normal pointing away from the
 			/// axis, the element it was located in and its distance from the
 			/// axis.
 			struct SaddleLine

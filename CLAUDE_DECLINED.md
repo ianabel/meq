@@ -167,12 +167,12 @@ has changed** — a new library, mesh or case can move a cost.
   a branch control: it cures F shaped and loses E, E shaped and MAST-U, and
   moves TCV to another equilibrium.
 * **Narrowing which saddles the plasma component stops at** — declined, four
-  rules (→ **[M-797](MEASUREMENTS.md#m-797)**). `ψ_N ≤ 0` alone, skipping a
+  rules (→ **[M-813](MEASUREMENTS.md#m-813)**). `ψ_N ≤ 0` alone, skipping a
   saddle with a second axis beyond it, the line replaced by the far lobe of
   `ψ > ψ_saddle` with saddles inside the X-point's cap skipped, and that lobe
   only where `ψ_N = 0` crosses the saddle's element: each still switches the
   support on or off as the iterate moves, so `XPointBorder` stays red, and
-  the first and last lose M-796's speedups.
+  the first and last lose M-812's speedups.
 * **Saddle lines frozen per accepted step** — declined (the user,
   2026-12-27): a frozen support is another residual, and the frozen edge
   stalled TCV between basins (M-786).

@@ -49,7 +49,7 @@ HIDDEN.
     the stack is then the uniform winding to second order in the spacing, and
     the difference is confined to the conductor. Zsmax - Zsmin itself is 1%
     short at Ns = 100, and on MAST, whose solenoid carries 7 MA, that alone
-    moved psi_ax 1.5% (MEASUREMENTS.md M-799).
+    moved psi_ax 1.5% (MEASUREMENTS.md M-815).
 
 CONDUCTORS MUST NOT OVERLAP, and on two of these machines they would.  TCV's T2
 and T3 sit 0.037 m apart at the same height, so the default 0.05 m half-width

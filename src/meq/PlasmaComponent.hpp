@@ -293,7 +293,7 @@ namespace meq
 			bool isExcluded( int element ) const;
 
 			/**
-			 * A BARRIER: the nodes beyond a saddle's line (M-796), one entry
+			 * A BARRIER: the nodes beyond a saddle's line (M-812), one entry
 			 * per node, or empty for none. The fill's traversal crosses no
 			 * edge between a node beyond and one not beyond, and the seed's
 			 * component takes no node beyond, so what lies beyond is never

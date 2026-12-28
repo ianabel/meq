@@ -129,7 +129,7 @@ FIXED_TAU_NOTE = (
 # A FINER PLASMA BOX WHERE 0.15 OF THE MINOR RADIUS DOES NOT RESOLVE THE NULL.
 # machine-g-mastu-shaped's psi_h holds two X-point pairs 1.3 elements apart at
 # 0.0994 and its X-point unknown ends on the one freegs4e does not have; at
-# 0.05 it is freegs4e's to 2.3e-4 (MEASUREMENTS.md M-798).
+# 0.05 it is freegs4e's to 2.3e-4 (MEASUREMENTS.md M-814).
 PLASMA_SIZE = {"machine-g-mastu-shaped": 0.05}
 PLASMA_SIZE_NOTE = (
     "# FINER THAN 0.15 OF THE MINOR RADIUS: at that size psi_h has two X-point",

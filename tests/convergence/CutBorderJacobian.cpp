@@ -1249,7 +1249,7 @@ namespace
 /// the located Hessian's (CutPlasmaEdge::xPointLocatedHessian), where H's
 /// three columns (SourceIntegrator::xPointHessianColumns()) are differenced
 /// too, and where at k = 2 the edge does not move with the element's dofs
-/// at all, both sides zero (M-789). Also: x_X maps back to itself from each
+/// at all, both sides zero (M-805). Also: x_X maps back to itself from each
 /// element's reference coordinates, and the x_X and H columns are not small
 /// (the control: a check that cannot see them would pass a zero).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives )
@@ -1653,7 +1653,7 @@ BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointHasTheResidualsDerivatives 
 /// above it (M-471). The patch's quadratic part from the located Hessian,
 /// read from grad psi/R projected at degree k as the solver reads q_h, falls
 /// at k+1 too; its control, that Hessian's off-diagonal moved by 5%, at 2
-/// (M-789).
+/// (M-805).
 BOOST_AUTO_TEST_CASE( thePatchCutFromTheLocatedXPointIsConsistentAtTheElementsOrder )
 {
 	auto const source = makeSource( 0, 25.0 );
@@ -2954,7 +2954,7 @@ BOOST_AUTO_TEST_CASE( theLocatedHessiansCouplingIsTheResidualsDerivativeAlongThe
 	 * miss's round-off ( eps ||R||/( t ||R_0|| ), which holds the later steps'
 	 * readings up as t falls), from t = 1e-3 to 1e-4: with H's columns the
 	 * miss falls as t, 0.100 at both steps; without them it stays put at
-	 * the missing term, 0.958 and 0.938 (M-789).
+	 * the missing term, 0.958 and 0.938 (M-805).
 	 */
 	BOOST_TEST_REQUIRE( ( misses[ 0 ].size() >= 2 && misses[ 1 ].size() >= 2 ) );
 	for ( std::size_t step = 0; step < 2; ++step )

@@ -1204,7 +1204,7 @@ namespace
 	constexpr int crawlWarning = 8;
 	/// How far above psi_bnd, in Psi_N, a saddle the plasma component stops at
 	/// may sit before the run says the pinned X-point is not the plasma's
-	/// (M-798). An empirical margin: an up-down symmetric machine's mirror null
+	/// (M-814). An empirical margin: an up-down symmetric machine's mirror null
 	/// sits within 2.1e-05 of the pinned one on the shipped meshes, from the
 	/// mesh's own asymmetry, and machine-g-mastu-shaped's second X-point pair
 	/// 2e-04 to 3e-04 above it where the mesh does not resolve the null.
@@ -6926,7 +6926,7 @@ int meq::Run::Impl::setUp()
 		 * walks off a seed the answer's null is within a millimetre of: TCV
 		 * shaped stalls on about half of nearby meshes, and on CE-5's live
 		 * support the relocation cap stops five machines (MEASUREMENTS.md
-		 * M-703, M-792). A FIXED RULE AND NOT A KEY. The start selects nothing
+		 * M-703, M-808). A FIXED RULE AND NOT A KEY. The start selects nothing
 		 * the run promises: a cold diverted solve reports an equilibrium it
 		 * reaches, not a named one of several (EDGE-NEWTON-PLAN.md section 9).
 		 * Not under a session's warm resolve, nor where a restart read the
@@ -7737,7 +7737,7 @@ int meq::Run::Impl::solve()
 		 * linearisation with a shift on the field block that follows the
 		 * merit down and hands to Newton: a cold start the Newton model does
 		 * not reach, where a damped Newton crawls with its X-point walking to
-		 * the cap (MEASUREMENTS.md M-794). Built as the retry rung is, from
+		 * the cap (MEASUREMENTS.md M-810). Built as the retry rung is, from
 		 * the run's own start and under the same cap; the crawl test on, which
 		 * is where the policy raises the shift. Its fixed points are the
 		 * residual's zeros, and it may reach another of a machine's discrete
@@ -7987,7 +7987,7 @@ int meq::Run::Impl::solve()
 			 * where the first attempt stopped, not a property of the problem,
 			 * and the rung starts again from the run's own start.
 			 * limited-tokamak-filament-curve's first attempt stops beside two
-			 * such elements and the rung converges in 20 steps (M-793). A
+			 * such elements and the rung converges in 20 steps (M-809). A
 			 * doubly cut element is a box's, which has no rung. Refused, with
 			 * the advice below, only if the rung fails too.
 			 */
@@ -8959,7 +8959,7 @@ int meq::Run::Impl::solve()
 				 * A SADDLE THE PLASMA REACHES ABOVE psi_bnd. The border closes
 				 * psi_bnd on the saddle it was seeded at; another saddle the
 				 * component reaches at a higher flux bounds the plasma first, so
-				 * the reported X-point is not the plasma's (M-798).
+				 * the reported X-point is not the plasma's (M-814).
 				 */
 				for ( auto const &saddle : solver->plasmaSaddles() )
 					if ( saddle.psiN > plasmaSaddleWarning )
