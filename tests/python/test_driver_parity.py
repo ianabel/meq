@@ -153,11 +153,11 @@ def test_a_solve_that_does_not_converge_raises_solve_error(cap):
     assert not list(module_dir.glob("*.nc")), "the module wrote output from a failed solve"
 
 
-def anisotropic_mirror(where, **keys):
+def anisotropic_mirror(where, plasma_size=0.1, **keys):
     """tests/data/mirror-rotating.toml in `where`, its tables named absolutely,
     with [source.anisotropy] posing AN-4's Delta = delta0 (4 Psi (1 - Psi))^3
     (1 - (z/z_cut)^2)^3 at delta0 = -0.3, z_cut = 1.2 as two tables beside it,
-    and `keys` added to the table. Its path."""
+    and `keys` added to the table, meshed at `plasma_size`. Its path."""
     import numpy
     psi = numpy.linspace(0.0, 1.0, 257)
     g = 4.0 * psi * (1.0 - psi)
@@ -169,6 +169,8 @@ def anisotropic_mirror(where, **keys):
     numpy.savetxt(where / "h.dat", numpy.column_stack([z, h**3, -6.0 * h**2 * z / z_cut**2]),
                   fmt="%.17g")
     text = (FIXTURES / "mirror-rotating.toml").read_text().replace('"../../tools/', f'"{SOURCE}/tools/')
+    assert "PlasmaSize = 0.1\n" in text
+    text = text.replace("PlasmaSize = 0.1\n", f"PlasmaSize = {plasma_size}\n")
     text += ("\n[source.anisotropy]\nType = \"prescribed\"\nAmplitude = -0.3\n"
              f'FluxShapeFile = "{where / "f.dat"}"\nAxialShapeFile = "{where / "h.dat"}"\n')
     for key, value in keys.items():
@@ -189,7 +191,9 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     binary_dir = fresh("anisotropic/meq")
     module_dir = fresh("anisotropic/module")
     here_dir = fresh("anisotropic/here")
-    toml = anisotropic_mirror(binary_dir)
+    # The bound on B below is for a mesh that resolves Delta: at PlasmaSize 0.1
+    # one point reads B 1e-3 to 8e-3 off as the mesher places the elements.
+    toml = anisotropic_mirror(binary_dir, plasma_size=0.05)
     assert run_binary(toml, binary_dir, wrapper=True, reproducible=True) == 0, \
         f"meq did not solve the anisotropic mirror; its report is {binary_dir / 'report.txt'}"
     for made in binary_dir.iterdir():
@@ -258,12 +262,9 @@ def test_an_anisotropic_mirror_from_a_dict_is_the_file():
     gap_Z = abs(dpsi_dR / R0 - found["B_Z"][0]) / B
     print(f"\n  Delta {peak:.4f} at Psi = {Psi0:.4f}, ( {R0:.4f}, 0 ); B from psi's differences "
           f"{gap_R:.1e}, {gap_Z:.1e} of |B|; q relabelled would be {abs(peak):.2f} of |B| off")
-    # Divided out, B is (1/R) grad psi* to the discretisation's error, which
-    # under Delta is larger than the isotropic case's on this coarse mesh and
-    # falls with it: B_Z at ( 0.25, 0 ), Psi = 0.52, 1.2e-03 of itself at
-    # PlasmaSize 0.1, 1.1e-04 at 0.05 and 5.5e-06 at 0.025, and at
-    # ( 0.2686, 0.0184 ), Psi = 0.45, 2.8e-02, 1.8e-04 and 3e-06. q
-    # relabelled, ( 1 - Delta ) B, is |Delta| off.
+    # Divided out, B is (1/R) grad psi* to the discretisation's error, 2e-05
+    # to 2e-04 of |B| over Psi in [ 0.4, 0.6 ] on z = 0 at PlasmaSize 0.05
+    # (4e-04 to 8e-03 at 0.1). q relabelled, ( 1 - Delta ) B, is |Delta| off.
     assert abs(peak) > 0.29
     assert gap_R < 0.02 * abs(peak)
     assert gap_Z < 0.02 * abs(peak)
@@ -366,36 +367,32 @@ def test_numpy_after_meq_changes_nothing(name):
 
 
 def test_an_answer_past_the_element_fold_raises_solve_error():
-    """GF1's L1 k = 3 at the box default tau0 = 3 converges to a spurious
-    equilibrium with elements past the fold criterion (MEASUREMENTS.md
-    M-560): meq exits 2 and writes nothing, and the module raises
-    meq.SolveError, refuses to write, and writes nothing. DriverAcceptance's
+    """free-boundary-halfdisc at a constant tau = 1 converges to an answer with
+    112 elements past the fold criterion, those touching the axis
+    (MEASUREMENTS.md M-560), on MFEM's own Cartesian mesh: meq exits 2 and
+    writes nothing, and the module raises meq.SolveError, refuses to write,
+    and writes nothing. DriverAcceptance's
     theDriverRefusesAnAnswerPastTheElementFold holds the driver's side and the
     following tau's acceptance."""
-    case = SOURCE / "tools" / "geq-benchmark" / "cases" / "gf1"
-    text = (case / "meq.toml").read_text()
-    for table in ("omega.dat", "T_electron.dat", "T_deuterium.dat", "T_carbon.dat",
-                  "n_electron.dat", "n_carbon.dat"):
-        assert f'"{table}"' in text, f"gf1's meq.toml no longer names {table}"
-        text = text.replace(f'"{table}"', f'"{case / table}"')
-    for old, new in (('File = "mirror-gf1.msh"', 'File = "fold.msh"\nRefinementLevels = 1'),
-                     ("PolynomialDegree = 2", "PolynomialDegree = 3"),
-                     ("Tau = 30.0", "Tau = 3.0\nCutRule = false"),
-                     ('Prefix = "mirror-gf1"', 'Prefix = "fold"')):
-        assert old in text, f"gf1's meq.toml no longer says {old}"
+    text = (EXAMPLES / "free-boundary-halfdisc.toml").read_text()
+    for old, new in (("TauFollowsReaction = 10.0", "Tau = 1.0"),
+                     ('"fb-pprime.dat"', f'"{EXAMPLES / "fb-pprime.dat"}"'),
+                     ('"fb-ggprime.dat"', f'"{EXAMPLES / "fb-ggprime.dat"}"'),
+                     ('Prefix = "free-boundary-halfdisc"', 'Prefix = "fold"')):
+        assert old in text, f"free-boundary-halfdisc.toml no longer says {old}"
         text = text.replace(old, new)
 
     where = fresh("fold")
     toml = where / "fold.toml"
     toml.write_text(text)
-    assert run_binary(toml, where, wrapper=True) == 2
+    assert run_binary(toml, where) == 2
     assert "past the element fold" in (where / "report.txt").read_text()
     assert not list(where.glob("*.nc")), "meq wrote a refused answer"
 
     previous = os.getcwd()
     os.chdir(where)
     try:
-        eq = meq.Equilibrium(str(toml), mesh_ready=True)
+        eq = meq.Equilibrium(str(toml))
         with pytest.raises(meq.SolveError):
             eq.solve()
         with pytest.raises(RuntimeError, match="earlier phase"):

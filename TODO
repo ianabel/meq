@@ -7,21 +7,6 @@ is known and the open questions are named.
 
 
 ================================================================================
-everyPlasmaConsumerReadsTheCutRule reads 7.4e-11 where M-435 has 2.3e-15 (DEFECT)
-Raised 2026-12-24, from the whole-suite run of the test-speed work.
-================================================================================
-
-PlasmaEdgeConvergence's everyPlasmaConsumerReadsTheCutRule fails all six of
-its cut-rule checks: the delivered current, the element regions' plasma area
-and eta_1 read 7.4e-11, 7.3e-11 and 3.8e-11 relative at n = 8 and 1.1e-11,
-1.1e-11 and 5.6e-12 at n = 16, against a floor of 1e3 eps (2.2e-13). M-435
-records 2.3e-15 to 2.1e-15. The case calls only prepare() on a projected
-psi_h, so no solve is involved, and the digits are the same on 18c03c28 and
-391619aa: the cut rule's quadrature, or its tolerance R5, moved between M-435
-and 18c03c28. Open: which commit, by bisecting this one case (seconds each).
-
-
-================================================================================
 In-process meshing for the coupled run: [mesh.generate] without a subprocess
 Raised 2026-12-22, from the one-TOML coupling (meq.manta's inline Config).
 ================================================================================
@@ -314,53 +299,6 @@ Raised 2026-12-07 (fix/field-transfer-mirror, M-640); open.
        under a perturbation of the level set by one ulp, would say.
 
 ================================================================================
-MirrorFamilyTangent's difference is round-off-bound
-Raised 2026-12-14 (M-676); tests/known-red.txt, the user's decision.
-================================================================================
-
-  theFamilysTangentIsTheFrozenStatesCentralDifference holds E' against
-  Richardson's extrapolation of the frozen-state family's central
-  differences to 4 bandStepToleranceFor( bandAccuracyTarget ) = 2e-9 of each
-  kind's scale. No rule over steps in [32, 64] reaches it. Four steps at 64,
-  160/3, 128/3 and 32 remove s^4 but their weights' sizes sum to 15.1. Each
-  kind's ROUND-OFF FLOOR follows from its noise per unit step, sigma, read
-  off the s = 1 and s = 0.5 central differences (M-676's four-step run,
-  where truncation is negligible). The floor is sigma times sum |w_i|/s_i: 0.370
-  for the four steps, 0.0469 for two at 32 and 64. Of each kind's scale:
-
-    kind          floor, 4 steps   measured, 4 steps   floor, 2 steps (32, 64)
-    R_mid         9.7e-10          5.5e-10             1.2e-10
-    dR_mid/dpsi   3.3e-8           4.4e-8              4.2e-9
-    B_mid         7.6e-12          5.4e-12             9.6e-13
-    V'            1.3e-8           3.7e-9              1.6e-9
-    L_lower       2.6e-8           1.2e-8              3.3e-9
-    L_upper       1.9e-8           1.5e-8              2.4e-9
-    R_j           1.7e-10          9.5e-11             2.2e-11
-    Z_j           1.2e-8           5.3e-9              1.5e-9
-    B_j           1.8e-10          6.6e-11             2.2e-11
-
-  The table is M-676's, on the derived band (65 by 65). The case runs on
-  the session fixtures' band, 25 by 25 (M-775), where its worst kind reads
-  5.5e-9 against the same 2e-9, 10 of 25 lines hold a node that crosses a
-  face over s in [32, 64] and 4 over [0.5, 1], and 18 of 1,225 nodes cross
-  one over [32, 64].
-
-  The misses are round-off, not a missing term: each is at its floor, or
-  for dR_mid/dpsi 1.3 times it, within the estimate. dR_mid/dpsi, the L
-  halves and Z_j have floors above 2e-9 under either rule. dR_mid/dpsi is
-  D_psi X itself, so by the session contract its floor carries the band's
-  D_psi amplification, 2.27e4 at 65 by 65 (SessionContract.hpp). The
-  face-crossing set-aside's precondition, at most a tenth of the lines,
-  fails too: 14 of 65 lines cross a face over +-64. THE TABLE AND THAT COUNT
-  ARE THE FITTED ENDS'. On the plane ends (M-691) dR_mid/dpsi reads 1.2e-8
-  against 2e-9, and 35 of 65 lines cross a face over s in [32, 64], 17 over
-  [0.5, 1] (tests/known-red.txt); the floors are not re-read there.
-  OPEN: a bound derived from the contract per kind. That needs each kind's
-  served value scale, which the case does not print. Or a direction large
-  enough that the steps' round-off falls below 2e-9 before the outer lines'
-  truncation rises.
-
-================================================================================
 TCV shaped stalls from cold
 Raised 2026-12-26; DriverAcceptanceMachines, red on the runner.
 ================================================================================
@@ -412,16 +350,6 @@ section, non-blocking in CI.
   (four):
     * DriverAcceptanceMachines, theTcvShapedSolvesFromColdOnThreeNearbyMeshes:
       a solver defect, not the test's: see "TCV shaped stalls from cold".
-    * PythonDriverParity, test_an_answer_past_the_element_fold_raises_solve_error:
-      GF1's L1 k = 3 at tau0 = 3 exits 0 where M-560's fold refusal (exit 2)
-      is asserted. GREEN here under image-gmsh.sh as well as without it, so
-      gmsh alone does not reproduce it; which branch the solve lands on is
-      the case's claim, and what else on the runner moves it is not
-      measured.
-    * On the EC2 node alone, whose own gmsh is the x86-64-v3 build:
-      PythonDriverParity, test_an_anisotropic_mirror_from_a_dict_is_the_file,
-      green there with baseline gmsh and OCCT on LD_LIBRARY_PATH
-      (2026-12-23). The node keeps that gmsh (the user, 2026-12-23).
 
   WHAT IS OPEN: each of these, as its own defect: a claim that holds on
   one valid mesh and not on another is made to hold on any, by its fixture,
@@ -472,9 +400,18 @@ section, non-blocking in CI.
   correctly. The driver case now runs that file with its targets re-read on
   the mesh it runs on, and both meet them, the currents within 1.5e-11
   (M-785); the example's header says its targets are one mesh's.
+  PythonDriverParity's two were the test's (M-821). The element-fold case took
+  an answer past the fold from GF1's L1 k = 3 at tau0 = 3, where which root
+  a cold solve reaches is the mesh's; it now takes free-boundary-halfdisc at
+  tau = 1, on MFEM's own Cartesian mesh. The anisotropic mirror's B was held
+  to 6e-3 at one point of a PlasmaSize 0.1 mesh that reads 4e-4 to 8e-3;
+  it is meshed at 0.05 and reads under 2e-4. DriverAcceptanceFold still
+  poses GF1's rung, on the cut rule, and asserts the exit code alone: on the
+  EC2 node's mesh that 2 is the refusal of an element both labels cut, not
+  the fold's, so the case is green there without testing its claim.
 
 ================================================================================
-A mirror's band from label to label: two reds (MIRROR-BAND-PLAN.md MB-3a)
+A mirror's band from label to label: a red (MIRROR-BAND-PLAN.md MB-3a)
 Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
 ================================================================================
 
@@ -484,13 +421,9 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   mirror with no status bit set; GF1's lines at psi_N >= 1/2 carry
   MirrorMinimumOffMidplane with or without the jump, its own field), and
   the label lines pass through the label points to the solve's error.
-  Two acceptances measured on the old band [ 0.08, 0.92 ] (or 0.05) are red
-  on the whole one, both on the shipped mirror (F continuous at its labels):
-    * MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours
-      (IE-1, M-580): at PlasmaSize 0.02, k = 2, 17 x 17 nodes, the nodes
-      lie 3.9e-7 m from psi~'s contours (bound 3e-7; 1.6e-7 on the old
-      band), and the psi ladder's 17 against 33 nodes reads 9.3e-7 m
-      against its 3e-7 floor (9, 13, 17: 3.1e-4, 9.5e-6, 9.3e-7 m);
+  IE-1's acceptance holds on the whole band at 21 nodes in psi (M-820). One
+  acceptance measured on the old band (0.05) is red on the whole one, on the
+  shipped mirror (F continuous at its labels):
     * MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK: lines at
       psi_N 0.05 to 0.95. On the plane ends (M-691) B_throats passes and
       R_max at k = 2 is red: 8.3e-8 from the finest at level 1 and 6.5e-8 at
@@ -509,8 +442,8 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   The adaptive loop refines the labels' cut elements, inside a MaNTA
   session (the user's decision; MIRROR-BAND-PLAN.md MB-2,
   ADAPTIVE-SESSION-PLAN.md): F's jump puts an O(h) gradient error there
-  that no k removes. WHAT IS OPEN: the shipped mirror's IE-1 and R_max
-  reds above, where F is continuous at the labels and M-636 did not look.
+  that no k removes. WHAT IS OPEN: the shipped mirror's R_max
+  red above, where F is continuous at the labels and M-636 did not look.
   The bounds stay.
   THE BAND'S COUNTS IN ψ ARE NOT CONVERGED AT 1e-4 (MEASUREMENTS.md M-663,
   M-666). The run's band stops on what its lines deliver
@@ -1002,9 +935,19 @@ Raised 2026-12-27.
   leave between two solves of the same tables by geometryAmplification's
   1.07e-13. The geometry reads 4.7e-15, 2.0e-13, 1.7e-13 and 3.8e-14 at
   OMP_NUM_THREADS = 1, 2, 3 and 4, the same to every digit from run to run:
-  the bits are the thread count's, and the suite at 4 is one draw. The trace
-  stays at 1e-15. Whether the amplification was measured on too few draws, or
-  a stage of the geometry loses digits at 2 and 3, is not separated.
+  the bits are the thread count's, and the suite at 4 is one draw.
+
+  WHAT IT IS, AT 2 THREADS (M-822): ONE RAY'S STOPPING RULE, not the solve
+  and not the bound. The two states agree to 1.3e-15 in the trace. Node 19
+  of 128 on the second surface takes 2 iterations from one and 3 from the
+  other, its residual on either side of the tracer's tolerance, 1.0e-13,
+  and lands 1.0e-12 m away; every other node moves by under 1e-14, and
+  that node is the whole of <|grad rho|^2>'s 2.0e-13. MEQ's, then: a root
+  accepted at 1e-13 is not at round-off, and which side of the tolerance a
+  ray stops on is a decision the state's last bits make. NOT FIXED. The
+  candidate, not measured: one more step after the tolerance is met, which on a
+  quadratic iteration puts every ray at round-off whatever side it stopped
+  on, at one evaluation a ray.
 
 ================================================================================
 The band's round-off floor in the mirror's lines: re-measure when resolutions are cut
@@ -2579,44 +2522,19 @@ Raised 2026-08-25.
   the constructor's: take the plasma's support over, with a CoilsTests case,
   and read AnisotropicMirror again.
 
-  DELTA( Psi ) CRAWLS TOWARDS THE FIREHOSE LIMIT (M-339). On the meshed
-  mirror, level 0, k = 2, from the vacuum: 3 or 4 Newton steps to
-  delta0 = 0.7, then 12 at 0.9 and 23 at 0.95, damped by the line search
-  to between 2^-7 and 1/2 on most steps, and no convergence at 0.99. The
-  bump, a Delta of position with the same 1 - Delta at its peak,
-  converges in 3 or 4 steps to 0.99, and Delta( B ) at any pressure tried.
-  A crawl that converges is a defect, not a slow case, and
-  AnisotropicMirror's theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes
-  asserts the wanted behaviour, red in both formats until it is fixed.
-
-  WHAT IT IS NOT, MEASURED (M-351):
-  * The Jacobian. Along every step of the crawl at 0.9 and 0.95, label
-    columns included, || F( x + a d ) - ( 1 - a ) F( x ) ||/( a || F || )
-    falls linearly in a down to a = 1e-5: the bordered Newton direction is
-    the exact one. Both suspects this entry named -- the label columns
-    differenced under a Delta in Psi, and the flux law's psi-slope against
-    the label normalisation -- are falsified.
-  * A fold, or no equilibrium at 0.99. Continued in delta0 from 0.7 by
-    0.05, then 0.01, then 0.0025, every rung to 0.99 converges in 5 to 8
-    UNDAMPED Newton steps, psi_bnd smooth in delta0; a jump of 0.02 at
-    0.95 already stagnates at 1.6e-04.
-
-  WHAT IT IS: the problem's curvature through the labels. The second-order
-  term along the exact step, c in c a^2 || F ||, reaches 12.5 on the crawl
-  at 0.9 and 1800 at 0.95, against 0.06 at most on the bump, and a step is
-  accepted only where c a is under about one. The step is dominated by
-  the boundary label's column: | dpsi_bnd z_B | = 162 against | y | = 29
-  on the first step at 0.95, where the bump has 1.27 against 27.7. The
-  quadratic constant at the answer is about 1e2, 3e3 and 1e4 at delta0 =
-  0.7, 0.9, 0.95, against 0.01 to 0.07 for the bump. So from the vacuum
-  Newton starts far outside a basin that shrinks with 1 - Delta, and the
-  Armijo search walks into it. In single it is worse: 0.9 in 10 steps,
-  0.95 not at all. Continuation in the driver is declined
-  (CLAUDE_DECLINED.md, "Starting from vacuum, and amplitude continuation";
-  an Anisotropy has no amplitude to ramp). Unmeasured candidates: carrying
-  1 - Delta on the conservation row rather than as R/( 1 - Delta ) on the
-  flux mass, so the psi-curvature loses its 1/( 1 - Delta )^3; a bound on
-  the psi_bnd step relative to the label span.
+  DELTA( Psi ) NEAR THE FIREHOSE LIMIT TAKES SMALL STEPS (M-351, M-819). From
+  the vacuum MEQ is asked to converge fast up to three quarters of the limit,
+  and does: 4 or 5 Newton steps to delta0 = 0.75. Nearer it the basin about
+  the answer shrinks with 1 - Delta and a solve from the vacuum is damped, 11
+  steps at 0.9 and 22 at 0.95; stepped in delta0 from the last answer, every
+  solve to 0.95 takes 4 to 6 undamped steps. AnisotropicMirror asserts both.
+  The Jacobian is exact and there is no fold: the step's curvature, through
+  the boundary label's column, is what shrinks the basin. The caller takes
+  the steps: the driver has no continuation (CLAUDE_DECLINED.md, "Starting
+  from vacuum, and amplitude continuation"). Unmeasured, and wanted only if
+  a run needs the limit in one solve: carrying 1 - Delta on the conservation
+  row rather than as R/( 1 - Delta ) on the flux mass; a bound on the psi_bnd
+  step relative to the label span. The stepped case is not run in single.
 
   The race on GF1 (AN-6c) runs at the case's own tau0 = 30, which solves
   every rung from the vacuum (M-347); the general stabilisation is its own

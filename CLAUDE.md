@@ -244,11 +244,7 @@ rule's `ψ*`, short of `j+2.5` at `j = 0`, with the plasma current
 prescribed as without it
 (`theCutRuleConvergesAtTheBestApproximationsRate`;
 → **[M-434](MEASUREMENTS.md#m-434)**, **[M-441](MEASUREMENTS.md#m-441)**,
-EDGE-NEWTON-PLAN.md §0),
-`AnisotropicMirror`'s
-`theDeltaInPsiConvergesTowardsTheFirehoseLimitAsTheBumpDoes`, deliberate while
-`Δ( Ψ )` crawls towards the firehose limit (→ **[M-351](MEASUREMENTS.md#m-351)**,
-`TODO`, *Anisotropic pressure*), and `XPointBorder`'s
+EDGE-NEWTON-PLAN.md §0), and `XPointBorder`'s
 `theBorderedPicardReachesTheSameEquilibriumAsTheBorderedNewton`, whose
 bordered Picard pre-stage, cold on the live support, takes the X-point element
 alone to the machine's second equilibrium (`ψ_ax` 8.4867e-02, in 21 steps, 15

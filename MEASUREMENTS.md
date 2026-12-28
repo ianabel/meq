@@ -31475,7 +31475,8 @@ estimate is on the band's own matrix (its exact `κ` is not computed).
 
 ### M-676
 
-*A deliberate red, not explained: open.*
+*On the derived band, 65 by 65; the case runs on the session band, 25 by 25,
+and holds the bound there with two steps ([M-821](#m-821)).*
 
 **`MirrorFamilyTangent`'s E′ AGAINST THE FROZEN-STATE DIFFERENCE: SETTING
 ASIDE THE LINE NODES WHOSE STENCIL CROSSES AN ELEMENT FACE DOES NOT REACH
@@ -35221,3 +35222,105 @@ both on the grid but the second margin, which is on the lines. `ψ` differs by
   first 0.5%, from mirrorfp's cells as from the polynomials. The mirror limit is then
   met near a fifth of that density. The tables have no `∂p_⊥/∂B` in the equation, so
   AN-6e and geq solve past it.
+
+### M-819
+
+**`Δ( Ψ )` TOWARDS THE FIREHOSE LIMIT: FAST FROM THE VACUUM TO `δ₀ = 0.75`, AND
+IN SMALL STEPS TO 0.95.** `AnisotropicMirror`, the meshed mirror, level 0,
+`k = 2`, double, 2 threads, the EC2 node's mesh.
+
+From the vacuum: 4 Newton steps at `δ₀ = 0.5` and 0.7, 5 at 0.75, 11 at 0.9 and 22 at
+0.95, the last two damped. From the last answer (its potential, `ψ_ax` and
+`ψ_bnd`), starting at 0.75:
+
+| ladder | steps | damped |
+|---|---|---|
+| 0.80, 0.85, **0.90**, 0.91, 0.92, 0.93, 0.94, 0.95 | 4, 5, **13**, 5, 6, 5, 6, 8 | to 1/4 at 0.90 |
+| 0.80, 0.84, 0.87, **0.90**, 0.92, 0.94, 0.95 | 4, 6, 5, **15**, 5, 6, 8 | to 1/64 at 0.90 |
+| 0.775, 0.80, 0.82, 0.84, 0.86, 0.88, 0.90, 0.91, 0.92, 0.93, 0.94, 0.945, 0.95 | 4, 4, 5, 6, 5, 5, 6, 5, 6, 5, 6, 5, 6 | none |
+
+The third is `theDeltaInPsiReachesTheFirehoseLimitInSmallSteps`. `ψ_bnd` at 0.90 and
+0.95 is the same by every ladder that reaches it, 9.892322e-02 and 1.055963e-01.
+
+### M-820
+
+**THE SHIPPED MIRROR'S BAND FROM LABEL TO LABEL IS AT HDG'S ERROR FROM 21 NODES
+IN `ψ`.** `examples/mirror-rotating.toml`, `Run::inverseBand()` on `ψ_N` in
+`[ 0, 1 ]`, 25 nodes a half in `σ`, double, the EC2 node's meshes. "Apart" is the
+largest distance from the 49-node band over fixed `( ψ, σ )` points; "gap" the
+worst node's from `ψ̃`'s contour of its level. Metres.
+
+| `ψ` nodes | apart, PlasmaSize 0.02 `k = 2` | gap, 0.04 | gap, 0.02 | gap, 0.014 | gap, 0.02 `k = 3` |
+|---|---|---|---|---|---|
+| 13 | 9.50e-6 | 9.10e-6 | 8.64e-6 | 8.59e-6 | 8.59e-6 |
+| 17 | 9.31e-7 | 1.87e-6 | 4.06e-7 | 3.52e-7 | 3.57e-7 |
+| 21 | 9.59e-8 | 2.13e-6 | 1.22e-7 | 4.44e-8 | 2.88e-8 |
+| 25 | 6.78e-9 | 2.14e-6 | 1.28e-7 | 4.54e-8 | 1.05e-8 |
+| 33 | 1.35e-9 | 2.13e-6 | 1.36e-7 | 2.93e-8 | 1.37e-8 |
+
+"Apart" is the same to three figures on every mesh and at `k = 3` down to 25
+nodes: the expansion's own error, tenfold or more a step. At 17 it is most of the
+gap below PlasmaSize 0.04; from 21 the gap is the field's. The worst node is
+between the labels at every rung, and the nodes within 0.08 of either label lie
+closer than it: the labels are not where the band is worst here, `F` being
+continuous at them. M-580's 17 nodes were on `[ 0.08, 0.92 ]`.
+
+### M-821
+
+**FOUR TESTS THAT ASKED FOR SOMETHING OTHER THAN THEIR CLAIM.** Double, the EC2
+node, 2 threads.
+
+*`MirrorFamilyTangent`.* The four-step difference over `s` in `[ 32, 64 ]` amplifies
+the round-off by its weights; on the session band (25 by 25) two steps do not need
+the `s⁴` term removed. Worst kind read at the large steps, of its scale, against 2e-9:
+
+| steps | weights' sizes | worst |
+|---|---|---|
+| 64, 160/3, 128/3, 32 | 15.1 | 4.5e-9 (`L_lower`) |
+| 64, 32 | 1.67 | 5.9e-10 (`L_lower`) |
+| 48, 24 | 1.67 | 7.4e-10 (`Z_j`) |
+| 96, 48 | 1.67 | 4.2e-10 (`L_lower`) |
+
+And 12 of 12 nodes counted as crossing a face at `s = 1`, and 8 of 11 at `s = 64`,
+were lines' end nodes on the throat planes, sliding along the planes' own faces with
+`z = ±1.5` to the last bit. With an end within round-off of a face's line taken as
+on it, none crosses at `s = 1` and 3, on 3 of 25 lines, at `s = 64`.
+
+*`everyPlasmaConsumerReadsTheCutRule`.* At the default accuracy target the cut
+rule's own quadrature error is a share of the target (M-599), and the consumers read
+7.4e-11 (`n = 8`) and 1.1e-11 (`n = 16`) from the closed forms. With the rule built at a
+target of 1e-12: 3.0e-15 and 9.8e-16 (current), 1.6e-15 and 4.8e-16 (area),
+9.9e-16 and 2.1e-15 (`η₁`).
+
+*`PythonDriverParity`, the anisotropic mirror.* `B` against `ψ*`'s differences on
+`z = 0` at `Ψ` = 0.4, 0.45, 0.5, 0.55 and 0.6, the larger component, of `|B|`:
+
+| PlasmaSize | 0.4 | 0.45 | 0.5 | 0.55 | 0.6 |
+|---|---|---|---|---|---|
+| 0.1 | 1.3e-3 | 7.0e-3 | 8.2e-3 | 3.9e-4 | 8.8e-4 |
+| 0.07 | 7.4e-4 | 4.6e-3 | 2.1e-3 | 7.9e-4 | 1.9e-3 |
+| 0.05 | 6.3e-5 | 1.1e-4 | 1.1e-4 | 2.0e-4 | 5.0e-5 |
+
+*The same, the element fold.* GF1's L1 `k = 3` at `τ₀ = 3` stalls at 7.0e-6 on this node's
+mesh, so it is not refused for the fold. `free-boundary-halfdisc` at `τ = 1` is (M-560),
+on MFEM's own mesh.
+
+### M-822
+
+**SESSIONSMOOTHNESS'S RED AT 2 THREADS IS ONE RAY THAT STOPS A STEP EARLY.**
+`theGeometryIsContinuousWhereANodeCrossesAFace`'s box, the same tables solved from
+the base and from six states `Ω` × (1 + 5e-5 to 1e-3) away, geometry against the first:
+
+| threads | trace | `q_h` | geometry |
+|---|---|---|---|
+| 1 | 8e-16 to 1.4e-14 | 1.6e-14 to 2.1e-14 | 4.5e-15 to 3.7e-14 |
+| 2 | 9e-16 to 1.4e-14 | 1.7e-14 to 2.1e-14 | 2.0e-13 to 2.2e-13 |
+| 3 | 1.1e-15 to 1.5e-14 | 1.7e-14 to 2.6e-14 | 1.5e-13 to 1.7e-13 |
+
+At 2 threads the states reached from away agree among themselves to 1.4e-14 and part
+from the base's by the same 2.0e-13, on surface 1 of 24 (`ψ_N` 0.0657). Between the two
+its node 19 of 128 took 2 iterations and 3, moved 1.00e-12 m, and no other node of the
+first three surfaces moved more than 1e-14. No node changed element. The tracer's
+tolerance is 1e-12 of `ψ_h`'s scale, 1.0e-13 here, and the surface's worst residual reads
+1.0e-13 with 2 iterations and 8.0e-14 with 3. At 3 threads the worst is on the same surface; its nodes
+were not compared.

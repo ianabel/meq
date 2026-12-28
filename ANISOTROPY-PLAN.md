@@ -610,15 +610,13 @@ are not that equation, so the race poses the fixed point they converge to:
     ones at `0.9`: the operator is nearly degenerate at the bump's peak.
   * **`Δ( B )` converges at every pressure tried, to `3.0`**, in 3 or 4 steps,
     its ladder the isotropic one's: at fixed flux the limit is not reachable.
-  * **`Δ( Ψ )` converges to `0.7`, and then crawls**: 12 Newton steps at
-    `0.9`, 23 at `0.95`, and no convergence at `0.99`. That is a defect, open
-    in `TODO`, and not the operator's: the bump shares its `1 − Δ` and
-    converges. **Not the Jacobian and not a fold** →
-    **[M-351](MEASUREMENTS.md#m-351)**: the bordered direction is
-    exact along every step of the crawl, label columns included, and
-    continuation in `δ₀` reaches 0.99 in undamped steps. The line search walks
-    exact steps whose curvature, through the boundary label's column, reaches
-    3·10⁴ times the bump's.
+  * **`Δ( Ψ )` converges fast to `0.75`, and past it in small steps**: 4 or 5
+    Newton steps from the vacuum to `0.75`, damped past it, 11 at `0.9` and 22 at
+    `0.95`; stepped in `δ₀` from the last answer, 4 to 6 undamped steps a solve to
+    `0.95` → **[M-819](MEASUREMENTS.md#m-819)**. **Not the Jacobian and not a
+    fold** → **[M-351](MEASUREMENTS.md#m-351)**: the line search walks exact
+    steps whose curvature, through the boundary label's column, reaches 3·10⁴
+    times the bump's.
 * **AN-6c — GF1's working point, the closure on it, and the size of `Δ`.**
   * **GF1's isotropic equilibrium from geq's front end**:
     `tools/gf1_scan_points.py 1.0`, power balanced, at geq's and freegs4e's

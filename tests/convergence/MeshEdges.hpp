@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -42,7 +44,10 @@ namespace meq::test::session
 	}
 
 	/// Whether the segment p q crosses an edge, each strictly on its own
-	/// side of the other's line: a node moving along a face does not.
+	/// side of the other's line: a node moving along a face does not. An end
+	/// of p q within round-off of the edge's line is on it -- a line's end
+	/// nodes slide along the throat planes' own faces, z = +-1.5 to the last
+	/// bit or two.
 	inline bool crossesAnEdge( std::vector<std::array<double, 4>> const &edges, double pr, double pz, double qr,
 	                           double qz )
 	{
@@ -57,7 +62,12 @@ namespace meq::test::session
 			if ( std::max( e[ 0 ], e[ 2 ] ) < lowR || std::min( e[ 0 ], e[ 2 ] ) > highR
 			     || std::max( e[ 1 ], e[ 3 ] ) < lowZ || std::min( e[ 1 ], e[ 3 ] ) > highZ )
 				continue;
-			if ( orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], pr, pz )*orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], qr, qz ) < 0.0
+			double const length = std::hypot( e[ 2 ] - e[ 0 ], e[ 3 ] - e[ 1 ] );
+			double const size = std::max( { std::abs( e[ 0 ] ), std::abs( e[ 1 ] ), std::abs( e[ 2 ] ), std::abs( e[ 3 ] ) } );
+			double const onTheLine = 64.0*std::numeric_limits<double>::epsilon()*size*length;
+			double const p = orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], pr, pz );
+			double const q = orient( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ], qr, qz );
+			if ( std::abs( p ) > onTheLine && std::abs( q ) > onTheLine && p*q < 0.0
 			     && orient( pr, pz, qr, qz, e[ 0 ], e[ 1 ] )*orient( pr, pz, qr, qz, e[ 2 ], e[ 3 ] ) < 0.0 )
 				return true;
 		}

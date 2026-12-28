@@ -436,9 +436,9 @@ stand-in for GFFP (→ **[M-799](MEASUREMENTS.md#m-799)**), and waits for GFFP's
    itself through AN-7's mode, up to the mirror limit, which `f` meets at a fifth of
    the race's density.
 
-**Beside it, and not waiting on it**: `Δ( Ψ )` crawls towards the firehose
-limit (→ **[M-351](MEASUREMENTS.md#m-351)**, `TODO`, *Anisotropic pressure*), a
-defect and not a slow case. The next case at a new pressure needs no `τ₀`
+**Near the firehose limit** `Δ( Ψ )` is reached in small steps, each solve from
+the last answer; from the vacuum MEQ converges fast to three quarters of it
+(→ **[M-819](MEASUREMENTS.md#m-819)**). The next case at a new pressure needs no `τ₀`
 sweep: `τ` follows the reaction by default on the host
 (→ **[M-564](MEASUREMENTS.md#m-564)**).
 

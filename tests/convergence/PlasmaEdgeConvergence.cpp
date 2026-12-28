@@ -2659,6 +2659,15 @@ BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
 		return radius*radius - dr*dr - x( 1 )*x( 1 );
 	} );
 
+	// WHICH RULE A CONSUMER READS is the claim, so the rule is built to
+	// round-off: at the default target its own quadrature error is a share of
+	// the target (meq::cutInterfaceToleranceFor(), M-599), 7e-11 at n = 8 and
+	// 1e-11 at n = 16 in the current and the area, and would be read here
+	// as a consumer's.
+	meq::CutPlasmaEdge tight;
+	tight.enabled = true;
+	tight.accuracyTarget = 1.0e-12;
+
 	std::printf( "\n  the consumers at j = 0 on the circle's own level set, k = 2: relative error from the "
 	             "closed form, cut rule (fixed rule)\n" );
 	for ( int n : { 8, 16 } )
@@ -2673,7 +2682,8 @@ BOOST_AUTO_TEST_CASE( everyPlasmaConsumerReadsTheCutRule )
 			meq::GradShafranovSolver solver( mesh, 2 );
 			solver.setSource( source );
 			solver.setBoundaryData( phi );
-			solver.setCutPlasmaEdge( cut == 1 );
+			if ( cut == 1 )
+				solver.setCutPlasmaEdge( tight );
 			solver.setInitialGuess( phi );
 			solver.prepare();
 

@@ -357,17 +357,20 @@ namespace
  *
  * On the default sigma axis, two domains split at the midplane, from the rays.
  *
- * M-580 measured these on psi_N in [ 0.08, 0.92 ]. The band is now the whole
- * plasma (MIRROR-BAND-PLAN.md MB-0), and from label to label the nodes read
- * 3.9e-7 m from psi~'s contours and the psi ladder's 17 against 33 nodes
- * 9.3e-7 m against its 3e-7 floor: RED until MB-3 serves the whole band at
- * the solve's own error.
+ * M-580 measured these on psi_N in [ 0.08, 0.92 ] at 17 nodes in psi. The band
+ * is the whole plasma (MIRROR-BAND-PLAN.md MB-0), a wider interval, and takes
+ * 21 for the same accuracy: against 49 nodes, 9.5e-6, 9.3e-7, 9.6e-8 and
+ * 6.8e-9 m at 13, 17, 21 and 25, tenfold a step whatever the mesh. At 17 the
+ * expansion's own error is most of the 4e-7 m the nodes then lie off the
+ * contours; at 21 they lie 1.2e-7 m off, which is HDG's error again (2.1e-6,
+ * 1.2e-7 and 4.4e-8 m at PlasmaSize 0.04, 0.02 and 0.014), the lines at the
+ * labels closer than those between (MEASUREMENTS.md M-820).
  */
 BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 {
 	auto run = solved( rotating );
-	meq::Run::InverseBandResult const b = band( *run, 17, 17 );
-	report( "rotating 17 x 2 x 17", b );
+	meq::Run::InverseBandResult const b = band( *run, 21, 17 );
+	report( "rotating 21 x 2 x 17", b );
 
 	std::vector<meq::InverseBandStep> const &steps = b.solution.steps;
 	BOOST_TEST( steps.size() <= 3u );
@@ -384,8 +387,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 	for ( double g : b.normalGap )
 		gap = std::max( gap, std::abs( g ) );
 	BOOST_TEST( gap <= 3.0e-7, "the band's nodes lie up to " << gap << " m from psi~'s contours: on the whole "
-	                            "plasma, label to label, the band is not yet within HDG's error of the solve "
-	                            "(MIRROR-BAND-PLAN.md MB-3)" );
+	                            "plasma, label to label, the band is not within HDG's error of the solve" );
 
 	// THE SAME BITS AT EVERY THREAD COUNT (MEASUREMENTS.md M-614): the
 	// band from this state at OpenMP 1, 2 and 8 threads, and with the LU's
@@ -402,7 +404,7 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 			{
 				omp_set_num_threads( omp );
 				meq::Run::InverseBandRequest request;
-				request.options.psiNodes = 17;
+				request.options.psiNodes = 21;
 				request.options.sigmaNodes = 17;
 				request.options.threads = threads;
 				meq::Run::InverseBandResult const t = run->inverseBand( request );
@@ -440,10 +442,10 @@ BOOST_AUTO_TEST_CASE( theShippedMirrorsBandSolvesWarmFromItsContours )
 		}
 		BOOST_TEST( previous <= floor, "the band's finest rung is " << previous << " m from the reference "
 		                                "against a floor of " << floor << " m: on the whole plasma, label to "
-		                                "label, its expansion has not converged there (MIRROR-BAND-PLAN.md MB-3)" );
+		                                "label, its expansion has not converged there" );
 	};
 	ladder( { { 33, 9 }, { 33, 13 }, { 33, 17 }, { 33, 25 } }, 1.0e-7 );
-	ladder( { { 9, 25 }, { 13, 25 }, { 17, 25 }, { 33, 25 } }, 3.0e-7 );
+	ladder( { { 9, 25 }, { 13, 25 }, { 17, 25 }, { 21, 25 }, { 33, 25 } }, 3.0e-7 );
 }
 
 /*

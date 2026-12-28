@@ -47,7 +47,7 @@ use**, so it is removed whole.
 | MB-0 | the extension removed; band tables on `[0, 1]`; a density never negative or zero, at a table and at every content iterate | **built** |
 | MB-1 | what the jump costs: error against elements, dofs and wall time at `k = 2, 3`, in `ψ`, the labels and the served slots | **measured** (below) |
 | MB-2 | the label lines' accuracy, by the adaptive loop | **the loop is built** (ADAPTIVE-SESSION-PLAN.md) and meets its target in every served slot on `gf1-jump` at `k = 3` (M-683, M-685), judged against its own finest run: AS-0's graded reference does not reach 1e-5 (M-682). Open: the `jump` case, and a judge independent of the loop |
-| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **built**, with two reds: `MirrorInverseBand` (IE-1 on `[0, 1]`) and `MirrorGeometry` (`R_max` at `k = 2`), `TODO`, *A mirror's band from label to label* |
+| MB-3 | MEQ's geometry on the whole band: the family, its slots and the vacuum table's tool, at the labels | **built**, with a red: `MirrorGeometry` (`R_max` at `k = 2`), `TODO`, *A mirror's band from label to label* |
 
 ### MB-0: built
 
@@ -305,15 +305,11 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
   solve converges 1.4 to 3.2 a halving at and within a few mm of the
   labels at `k = 3`, `k = 4` does not recover it, and the served `B`
   tracks it. The adaptive loop refines there (MB-2).
-* **The band's own expansion converges more slowly once it reaches the
-  labels.** `MirrorInverseBand/theShippedMirrorsBandSolvesWarmFromItsContours`
-  (IE-1's acceptance, M-580, measured on `[0.08, 0.92]`) is RED on the whole
-  band: on the shipped mirror at PlasmaSize 0.02, `k = 2`, `17 × 17` nodes,
-  the nodes lie 3.9e-7 m from `ψ̃`'s contours (bound 3e-7; 1.6e-7 on the old
-  band), and the `ψ` ladder's 17 against 33 nodes reads 9.3e-7 m against its
-  3e-7 floor (9 → 13 → 17: 3.1e-4, 9.5e-6, 9.3e-7 m). Not yet separated:
-  `ψ̃`'s own error in the label's cut elements, against the band's `ψ`
-  resolution at its ends.
+* **The band's own expansion needs more nodes from label to label**, and meets
+  IE-1's bounds with them (`MEASUREMENTS.md` M-820): on the shipped mirror at
+  PlasmaSize 0.02, `k = 2`, it converges tenfold or more for every four nodes in `ψ` on
+  every mesh, 9.3e-7 m at 17 and 9.6e-8 m at 21, and from 21 the nodes lie at `ψ̃`'s
+  own error from its contours, 1.2e-7 m. The labels are not where it is worst.
 * **The vacuum table's tool** (`manta/mirror-physics/tools/meq_vacuum_field.py`
   over `meq_tables.py`): run here on a copy, on this branch's module,
   `examples/mirror-rotating.toml`, `--margin 0 --lines 20 --ns 65`.
@@ -340,7 +336,7 @@ through the throat included, from a solved equilibrium (`_surfaces.nc`,
 
 | | what | acceptance |
 |---|---|---|
-| MB-3a | the band to the solve's error on the whole plasma: separate `ψ̃`'s error in the labels' cut elements from the band's `ψ` resolution at its ends, and fix whichever it is. On GF1 with the jump it is the solve's field (M-636), reported for the user's grading decision; the shipped mirror's IE-1 red is not yet separated | IE-1's bounds (`MirrorInverseBand`, red now) on `[0, 1]`, unchanged |
+| MB-3a | the band to the solve's error on the whole plasma: separate `ψ̃`'s error in the labels' cut elements from the band's `ψ` resolution at its ends, and fix whichever it is. On GF1 with the jump it is the solve's field (M-636), reported for the user's grading decision; on the shipped mirror it was the band's `ψ` resolution, met at 21 nodes (M-820) | IE-1's bounds (`MirrorInverseBand`) on `[0, 1]`, unchanged |
 | MB-3b | the slots at the labels under `h` and `k`: `MirrorGeometry/theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin extended to the label lines, on a jump case beside the shipped control | the label lines' `R`, `B`, `V′`, `L`, `dR/dV` within 5e-7 of the reference at the rung MB-1 names, in double and single; `R_mid` at both labels against the label points |
 | MB-3c | the vacuum tool's label lines | MaNTA's two changes above (MaNTA's tree); MEQ's: `eq.surfaces()` accepts an `R_midplane` or `V` within rounding of a label line as that line, or keeps refusing and says so (decided in MB-3) |
 | MB-3d | the internal `bandEdge` parameter of `MirrorGeometry`, `inverseBandFamily()` and `MirrorExtraction`, and the group attribute `band_edge` | removed; `MirrorInverseBand`'s sub-band cases (`gf1sBandSolvesWhereItsFirstRungCannot`, at 102/1024) re-posed on the whole band or deleted with the reason |
@@ -372,4 +368,4 @@ wants MaNTA's initial state on the whole band in place of
 | MB-0 | `BandTableTests` (new), `ContentSourceTests`, `RotatingSourceTests`, `ConfigTests`, `ContentDrivenMirror`, `RunSession`, `ContentResponse`, `SessionSmoothness`, `MirrorGeometry`, `MirrorInverseBand`, `GF1Mirror` (from `BandEdgeSweep`), `PythonBandTable`, `PythonSession`, `PythonResults`, `PythonMantaAdapter` | `configuration.rst` (*A mirror's band: the whole plasma*), `output.rst` | the two route-A sign entries closed; `TAU_K`'s note |
 | MB-1 | none: a measurement, `tools/mirror-band/mb1.py` | `MEASUREMENTS.md` (the tables below, once accepted) | — |
 | MB-2 | ADAPTIVE-SESSION-PLAN.md's: `EstimatorTests`, `AdaptiveLabelLines`, `AdaptiveTarget` | `adaptivity.rst`, `configuration.rst` (`[adaptivity]`, `[accuracy]`) | — |
-| MB-3 | `MirrorInverseBand` (IE-1 on `[0, 1]`, red now); `MirrorGeometry`'s `theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin on the label lines (`R_max` at `k = 2` red now), with a `jump` twin and the `R_mid` pin; `PythonResults` (`band_edge` gone); `PythonSession` (`eq.surfaces()` at a label by `R_midplane` within rounding, as MB-3c decides) | `output.rst` (*A mirror's open field lines*), `surface_geometry.rst` | — |
+| MB-3 | `MirrorInverseBand` (IE-1 on `[0, 1]`); `MirrorGeometry`'s `theShippedMirrorsFamilyConvergesUnderHAndK` and its single twin on the label lines (`R_max` at `k = 2` red now), with a `jump` twin and the `R_mid` pin; `PythonResults` (`band_edge` gone); `PythonSession` (`eq.surfaces()` at a label by `R_midplane` within rounding, as MB-3c decides) | `output.rst` (*A mirror's open field lines*), `surface_geometry.rst` | — |
