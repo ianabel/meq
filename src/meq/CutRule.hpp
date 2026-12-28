@@ -271,6 +271,26 @@ namespace meq
 	 */
 	int cutGaussPoints( int volumeDegree, int interfaceOrder );
 
+	/**
+	 * THE GAUSS POINTS PER DIRECTION THAT INTEGRATE DEGREE @a volumeDegree TO
+	 * THE TOLERANCE THE INTERFACE ELEMENT IS HELD TO, rather than exactly.
+	 *
+	 * An order-m interface element's degree-j part falls as r^j, which is what
+	 * chooses m: r^m is R5's tolerance (cutInterfaceOrderFor()). A degree-q
+	 * integrand on the nearly affine map is degree q; taking one of its
+	 * factors from the interface's degree-j part raises that by j - 1 and
+	 * costs r^j, so what lies past degree q + m - 1, the map's Jacobian aside,
+	 * is under r^m, the tolerance. With the Jacobian's own degree that asks
+	 * 2p - 1 >= q + m, p = ceil( ( q + m + 1 )/2 ), against cutGaussPoints()'s
+	 * q m + 2m - 1, which counts every product of the interface's parts
+	 * however small: 8 a direction against 31 at q = 8, m = 6. Equal to it at
+	 * m = 1, where the map is affine, and never more
+	 * (MEASUREMENTS.md M-823).
+	 *
+	 * @throws std::invalid_argument as cutGaussPoints() does.
+	 */
+	int cutGaussPointsWithin( int volumeDegree, int interfaceOrder );
+
 	/*
 	 * THE CONSTRUCTION FROM AN ACCURACY TARGET (MEASUREMENTS.md M-599): R5's
 	 * tolerance from the target, and the interface order from the tolerance
@@ -313,15 +333,14 @@ namespace meq
 	 * there anyway.
 	 *
 	 * THE VOLUME RULES. Through the sub-elements' order-m maps they
-	 * integrate the uncut source rule's degree, 2k + extraOrder, exactly
-	 * where the interface element is exact, cutGaussPoints( 2k + extraOrder,
-	 * m ) a direction: a cut element is integrated as its neighbours are. A
+	 * integrate the uncut source rule's degree, 2k + extraOrder, to the
+	 * tolerance the interface element is held to, cutGaussPointsWithin()
+	 * a direction: a cut element is integrated as its neighbours are. A
 	 * target tighter than MEQ's default asks more of them than the
 	 * neighbours give, the integrand not being a polynomial: on the pieces,
 	 * nearly affine, they integrate degree q_T = 2k + extraOrder + 2 per
 	 * decade the target lies below meq::defaultAccuracyTarget
-	 * (cutVolumeDegreeFor()), cutGaussPoints( q_T, 1 ) a direction, where that
-	 * is more. A Gauss rule's error on an analytic integrand falls
+	 * (cutVolumeDegreeFor()), so p is cutGaussPointsWithin( q_T, m ). A Gauss rule's error on an analytic integrand falls
 	 * geometrically in its degree; on CE-1's fixture at k = 1, m = 1 it
 	 * falls 1.6 decades a degree (3.8e-9, 2.5e-12, 1.5e-15 at degrees 6, 8,
 	 * 10, M-599), so two degrees a decade is a margin of three. At the

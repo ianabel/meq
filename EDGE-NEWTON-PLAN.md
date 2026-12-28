@@ -1064,7 +1064,11 @@ constructor takes `order`, `interface_order` and `max_depth` the same way.
 The volume degree `q` is the degree integrated exactly where the interface
 element is exact, through the sub-elements' order-`m` maps, which is
 upstream's reading of its `order`: `meq::cutGaussPoints()` gives
-`p = ⌈m( q + 2 )/2⌉` Gauss points a direction. A default is derived and says
+`p = ⌈m( q + 2 )/2⌉` Gauss points a direction where the degree is given. Where
+it is derived, `meq::cutGaussPointsWithin()` gives `⌈( q + m + 1 )/2⌉`: the
+order-`m` map's higher terms fall geometrically, as the interface element's
+distance does, so the count that carries the degree and one map is within the
+tolerance (→ **[M-823](MEASUREMENTS.md#m-823)**). A default is derived and says
 from what:
 
 * R5's tolerance from `[accuracy] Target`, `τ = 0.1 Target/(2√2)`: the area
@@ -1087,9 +1091,8 @@ from what:
   converging at about order 4, at 100 to 300 times the points of `m = 6`
   (→ **[M-428](MEASUREMENTS.md#m-428)**), so a given `m` with no given
   tolerance takes the tolerance that order reaches.
-* the volume degree is the uncut source rule's, `2k + extraOrder`, through
-  the order-`m` maps, so a cut element is integrated to the degree its
-  neighbours are; at a target below MEQ's default 5e-7 the nearly affine
+* the volume degree is the uncut source rule's, `2k + extraOrder`, so a cut
+  element is integrated no worse than its neighbours are; at a target below MEQ's default 5e-7 the nearly affine
   pieces also integrate two more degrees a decade, the integrand not being a
   polynomial (at `k = 1`, `m = 1`, CE-1's fixture reads 3.8e-9, 2.5e-12 and
   1.5e-15 at degrees 6, 8 and 10, → **[M-599](MEASUREMENTS.md#m-599)**).
@@ -1097,8 +1100,8 @@ from what:
   single, R3's cap at a tangency (→ **[M-424](MEASUREMENTS.md#m-424)**).
 
 From `k = 7` the tight target's `m` is above `meq::CutRule`'s 16 and the rule is
-refused when switched on unless `InterfaceOrder` is given; at `k = 6` the
-derived construction is 144 Gauss points a direction, within
+refused when switched on unless `InterfaceOrder` is given; at `k = 6` a
+degree given at the uncut rule's is 144 Gauss points a direction, within
 `meq::CutRule`'s 160.
 
 **R1's two guards are not parameters**: the corner snap `45 ε` and the chord

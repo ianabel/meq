@@ -353,6 +353,87 @@ BOOST_AUTO_TEST_CASE_TEMPLATE( theGaussCountIntegratesTheVolumeDegreeExactly, Re
 		}
 }
 
+/// THE COUNT THAT MEETS THE INTERFACE'S TOLERANCE (cutGaussPointsWithin()):
+/// circles of reference curvature 0.5 to 4 cut the triangle, R5 at each target's
+/// tolerance and m derived from it, and every monomial of degree q or less, and
+/// an exponential, integrates over the inside within the budget R5's tolerance
+/// leaves a cut element, 2 sqrt( 2 ) of it (CutRule.hpp), of the exact count's
+/// sum, relative to the whole triangle's integral of its size: R5 reads its
+/// distance at the rule's own points, so two counts may keep interface elements
+/// that differ by it. Two points fewer a direction miss the budget somewhere,
+/// so the count is not idle.
+BOOST_AUTO_TEST_CASE( theGaussCountWithinTheTolerance )
+{
+	BOOST_TEST( meq::cutGaussPointsWithin( 8, 1 ) == meq::cutGaussPoints( 8, 1 ) );
+	BOOST_TEST( meq::cutGaussPointsWithin( 0, 1 ) == meq::cutGaussPoints( 0, 1 ) );
+	BOOST_TEST( meq::cutGaussPointsWithin( 8, 6 ) == 8 );
+	BOOST_TEST( meq::cutGaussPointsWithin( 9, 6 ) == 8 );
+	BOOST_CHECK_THROW( meq::cutGaussPointsWithin( -1, 2 ), std::invalid_argument );
+
+	double fewerAtWorst = 0.0;
+	for ( double target : { 1.0e-3, 5.0e-7, 1.0e-10 } )
+		for ( int k : { 2, 3, 4 } )
+		{
+			int const q = 2*k + 4;
+			CutRuleOptions< double > options = CutRuleOptions< double >::defaults();
+			double const tolerance = meq::cutInterfaceToleranceFor( target, 1.0e-12 );
+			options.interfaceTolerance = tolerance;
+			options.interfaceOrder = meq::cutInterfaceOrderFor( k, tolerance, q );
+			auto at = [ & ]( int points )
+			{
+				CutRuleOptions< double > own = options;
+				own.gaussPoints = points;
+				return CutRule< double >( k, own );
+			};
+			int const p = meq::cutGaussPointsWithin( q, options.interfaceOrder );
+			CutRule< double > const within = at( p ), fewer = at( p - 2 ),
+				exact = at( meq::cutGaussPoints( q, options.interfaceOrder ) );
+			double const budget = 2.0*std::sqrt( 2.0 )*tolerance;
+			double worst = 0.0, worstFewer = 0.0;
+			for ( double curvature : { 0.5, 1.0, 2.0, 4.0 } )
+				for ( double reach : { 0.2, 0.45, 0.7 } )
+				{
+					double const radius = 1.0/curvature;
+					double const centre = ( reach - radius )/std::sqrt( 2.0 );
+					auto f = [ & ]( double x, double y )
+					{ return radius*radius - ( x - centre )*( x - centre ) - ( y - centre )*( y - centre ); };
+					std::vector< double > const c = coefficientsOf< double >( exact, f );
+					CutQuadrature< double > one, two, reference;
+					if ( within.build( c.data(), one ) != CutClass::Cut )
+						continue;
+					fewer.build( c.data(), two );
+					exact.build( c.data(), reference );
+					auto spread = [ & ]( auto const &g )
+					{
+						auto sum = [ & ]( CutQuadrature< double > const &rule )
+						{
+							double total = 0.0;
+							for ( auto const &point : rule.inside )
+								total += point.weight*g( point.x, point.y );
+							return total;
+						};
+						double size = 0.0;
+						for ( auto const *side : { &reference.inside, &reference.outside } )
+							for ( auto const &point : *side )
+								size += point.weight*std::abs( g( point.x, point.y ) );
+						double const from = sum( reference );
+						worst = std::max( worst, std::abs( sum( one ) - from )/size );
+						worstFewer = std::max( worstFewer, std::abs( sum( two ) - from )/size );
+					};
+					for ( int a = 0; a <= q; ++a )
+						for ( int b = 0; a + b <= q; ++b )
+							spread( [ a, b ]( double x, double y ) { return std::pow( x, a )*std::pow( y, b ); } );
+					spread( []( double x, double y ) { return std::exp( 1.5*x - y ); } );
+				}
+			std::printf( "  target %.0e, k = %d: m = %d, p = %d of %d, off by %.1e, two fewer %.1e, budget %.1e\n",
+			             target, k, options.interfaceOrder, p, exact.options().gaussPoints, worst, worstFewer, budget );
+			BOOST_TEST( worst <= budget, "target " << target << ", k = " << k << ": " << p
+			            << " points a direction are off the exact count's sums by " << worst );
+			fewerAtWorst = std::max( fewerAtWorst, worstFewer/budget );
+		}
+	BOOST_TEST( fewerAtWorst > 1.0 );
+}
+
 /// THE GAUSS COUNT HAS NO CAP: Duffy's polar rule beside a mirror's box
 /// derives more than 160 points per direction at k = 4, which the rule once
 /// refused. Here 164, from volume degree 80 through order-4 maps: the rule

@@ -564,10 +564,13 @@ optional, and an absent one is derived as its row says.
      - :math:`2k + 4`, more at a tight target
      - The polynomial degree the volume rules on either side of the edge
        integrate exactly where the interface element is exact, not negative.
-       The default is the degree of the rule on an uncut element, so a cut
-       element is integrated to the degree its neighbours are; at a
-       ``[accuracy] Target`` below 5e-7 the rules also integrate two more
-       degrees a decade on the element's nearly straight pieces.
+       The default is the degree of the rule on an uncut element; at a
+       ``[accuracy] Target`` below 5e-7 it is two more degrees a decade. Unset,
+       the rules take the points that reach the interface's own order at that
+       degree, whose error is below that of the uncut neighbours' rule; a
+       degree given here is integrated exactly through the curved interface
+       element, at three to five times the points a direction. Give
+       :math:`2k + 4` to ask whether the difference matters in your case.
    * - ``MaximumDepth``
      - 24 in double, 9 in single
      - How many times an element whose cut the construction cannot take — an

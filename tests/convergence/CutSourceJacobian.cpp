@@ -892,8 +892,8 @@ namespace
 /// reference 2k + extraOrder where the floor binds, the volume degree the uncut rule's 2k + extraOrder whatever
 /// the target, the depth from the precision. At a tight target -- 1e-12 --
 /// R5 is at the precision's floor and m is M-429's 2k + extraOrder in both
-/// builds, which in double is M-429's construction, what the round-off
-/// checks in this file are held to. Each key set to a value other
+/// builds. The Gauss count is what the tolerance asks of the volume degree
+/// and m (meq::cutGaussPointsWithin()). Each key set to a value other
 /// than its derived one changes the rule SourceIntegrator builds, so a
 /// parameter nothing reads fails here; a given order with no given
 /// tolerance loosens R5 to what that order reaches. The depth and R5 are
@@ -914,16 +914,11 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	for ( int k : { 1, 2, 3 } )
 	{
 		// The tight target: R5 at the precision's floor and the order that
-		// reaches the target's share, M-429's 2k + extraOrder in both builds;
-		// in double M-429's construction to the bit.
+		// reaches the target's share, M-429's 2k + extraOrder in both builds.
 		meq::CutRuleOptions< mfem::real_t > const reference = meq::cutRuleOptions( tight, k, 4 );
 		BOOST_TEST( reference.interfaceOrder == ( k == 1 ? 1 : 2*k + 4 ) );
-		BOOST_TEST( reference.gaussPoints == std::max( meq::cutGaussPoints( 2*k + 4, reference.interfaceOrder ),
-		                                               meq::cutGaussPoints( meq::cutVolumeDegreeFor( 2*k + 4, 1e-12 ),
-		                                                                    1 ) ) );
-		if ( k > 1 && floor == 1e-12 )
-			BOOST_TEST( reference.gaussPoints == meq::cutGaussPoints( 2*k + 4, 2*k + 4 ),
-			            "the tight target's construction is not M-429's" );
+		BOOST_TEST( reference.gaussPoints == meq::cutGaussPointsWithin( meq::cutVolumeDegreeFor( 2*k + 4, 1e-12 ),
+		                                                                reference.interfaceOrder ) );
 		BOOST_TEST( reference.interfaceTolerance == precision.interfaceTolerance );
 		BOOST_TEST( reference.maximumDepth == precision.maximumDepth );
 		if ( k > 1 )
@@ -939,7 +934,7 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 		// floor binds (single).
 		BOOST_TEST( derived.interfaceOrder
 		            == ( share < floor ? ( k == 1 ? 1 : 2*k + 4 ) : meq::cutInterfaceOrderFor( k, tolerance, 2*k + 4 ) ) );
-		BOOST_TEST( derived.gaussPoints == meq::cutGaussPoints( 2*k + 4, derived.interfaceOrder ),
+		BOOST_TEST( derived.gaussPoints == meq::cutGaussPointsWithin( 2*k + 4, derived.interfaceOrder ),
 		            "at the default target the volume rules are the neighbours'" );
 		meq::CutRuleOptions< mfem::real_t > const coarse = meq::cutRuleOptions( loose, k, 4 );
 		BOOST_TEST( coarse.interfaceTolerance > derived.interfaceTolerance );
@@ -996,11 +991,20 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	BOOST_TEST( movedWithOrder.interfaceRefinements < lowOrder.interfaceRefinements,
 	            "R5's tolerance does not move with a given order" );
 
+	// Two given degrees, each integrated exactly, on one interface order.
 	meq::CutPlasmaEdge degree = tight;
 	degree.volumeDegree = 3;
-	RuleTotals const byDegree = ruleTotals( degree );
-	BOOST_TEST( byDegree.volumePoints < base.volumePoints, "the volume degree is read by nothing" );
-	BOOST_TEST( ruleTotals( tight, 6 ).volumePoints > base.volumePoints,
+	meq::CutPlasmaEdge uncutDegree = tight;
+	uncutDegree.volumeDegree = 8;
+	std::size_t const atUncutDegree = ruleTotals( uncutDegree ).volumePoints;
+	BOOST_TEST( ruleTotals( degree ).volumePoints < atUncutDegree, "the volume degree is read by nothing" );
+	BOOST_TEST( atUncutDegree > base.volumePoints, "a given degree is not integrated exactly" );
+	// The derived degree at the interface's order and tolerance held, since
+	// a higher order leaves R5 fewer sub-elements to take points on.
+	meq::CutPlasmaEdge held = tight;
+	held.interfaceOrder = 8;
+	held.interfaceTolerance = floor;
+	BOOST_TEST( ruleTotals( held, 6 ).volumePoints > ruleTotals( held ).volumePoints,
 	            "the derived volume degree does not follow the source rule's extra order" );
 
 	meq::CutPlasmaEdge depth = low;

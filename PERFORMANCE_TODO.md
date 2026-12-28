@@ -38,7 +38,10 @@ a constant of −0.04 GB. That fit predicts 18.6 GB for the 2 mm run, which peak
   `GradShafranov.cpp:1790` (`slot->rule = out`), and
   `shareResidualMotion()` (`GradShafranov.cpp:3300`) sizes it for the whole
   solve. Each cut element has about 5,960 inside and outside points
-  (`cutGaussPoints()` through the order-m maps). Each point carries
+  on `cutGaussPoints()`'s exact count, which the table above is at and a given
+  `VolumeDegree` takes; on the derived count (`cutGaussPointsWithin()`,
+  → **[M-823](MEASUREMENTS.md#m-823)**) it has a tenth of that at `k = 2` and
+  the cache is smaller in proportion, the peak not yet re-measured. Each point carries
   3 × 10 motion doubles. Massif at the peak: 633 MB of motion and 63 MB of
   points, 57 % of the heap, 1.59 MB a cut element. Grading toward the labels
   multiplies exactly this count, so at 2 mm it is about 10 GB of the 19. The

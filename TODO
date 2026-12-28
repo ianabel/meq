@@ -2482,12 +2482,22 @@ Raised 2026-08-25.
   posed on GF1 at n_e = 0.2e20, where geq has a converged reference (AN-6c,
   AN-6d, M-800) and MEQ agrees with it to geq's own resolution (AN-6e,
   M-801), from a file as well as through the library (AN-6f, M-803). The race
-  is run (AN-6g, M-817): geq reaches 1e-5 first, and only MEQ is under 1e-6.
+  is run (AN-6g, M-817): from four threads MEQ is first to 5e-6 and below, geq
+  to 1e-4, and they are level at 2e-5.
   mirrorfp's distribution itself solves through the held mode up to the mirror
   limit, a fifth of the race's density (AN-6h, M-818). OPEN FROM AN-6:
-    - under a closure over half of a bordered midplane solve is the gauge's
-      columns: RotatingSource::crossingDerivatives() takes a dual pass a
-      point on top of its closed form (M-817).
+    - speed at loose error, where geq's 65^2 is first (M-817). What a profile
+      of L1, k = 3 reads (M-824): postProcess() 17% of the instructions, MFEM's
+      reconstruction; NPC reduce and recover for 67 columns a step 15% of the
+      wall; the crossing derivatives' dual pass 6%, which carries second
+      derivatives the gauge's columns do not read; the two label columns
+      evaluate the source at the same points separately; the vacuum elements'
+      gradients are assembled again every step.
+    - CutRuleMultiArc's unrefined box crawls 7 steps on the derived Gauss
+      count, near the fold the test is about (M-823).
+    - MirrorFamilyTangent's adjoint pair misses its bound on three of six
+      thread counts, by up to 1.43 times, and before M-823 and M-824 on none
+      of the six (M-827). To try: one refinement step in both band solves.
     - no test holds AN-6h: its f is in mirrorfp's repository, which is private,
       so tools/geq-benchmark/distribution_case.py is run by hand.
     - B along a closure's lines has second wells beside z = 0, 3e-5 to 1e-3

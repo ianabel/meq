@@ -1261,6 +1261,20 @@ namespace meq
 		if ( !omegaProfile )
 			return;
 
+		if ( closureSpecies.bracket && closureSpecies.fraction != 0.0 )
+		{
+			// The bracket reads h and h' through its density, its potential and
+			// R_*: one forward-mode pass, crossingDerivativesOfDFdPsi()'s. It
+			// rounds otherwise than the sums below, so none of a closure takes
+			// them, and solves to the bit as no closure does.
+			using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 3, 1>>;
+			D slope;
+			crossingPass( radius, psi, &slope );
+			dFdW = -slope.derivatives()( 0 );
+			dFdWPrime = -slope.derivatives()( 1 );
+			return;
+		}
+
 		/*
 		 * dp'/dh AND dp'/dh' AT FIXED ( R, psi ), h = R^2/2 - W.
 		 *
@@ -1398,18 +1412,6 @@ namespace meq
 
 		dFdW = -permeability*radius*radius*pH;
 		dFdWPrime = -permeability*radius*radius*pHPrime;
-		if ( closureSpecies.bracket && closureSpecies.fraction != 0.0 )
-		{
-			// The bracket reads h and h' through its density, its potential and
-			// R_*: one forward-mode pass, crossingDerivativesOfDFdPsi()'s. It
-			// rounds otherwise than the lines above, so none of a closure takes
-			// them, and solves to the bit as no closure does.
-			using D = Eigen::AutoDiffScalar<Eigen::Matrix<double, 3, 1>>;
-			D slope;
-			crossingPass( radius, psi, &slope );
-			dFdW = -slope.derivatives()( 0 );
-			dFdWPrime = -slope.derivatives()( 1 );
-		}
 	}
 
 	RotatingSource::State RotatingSource::stateAt( double radius, double psi ) const

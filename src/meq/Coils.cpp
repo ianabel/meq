@@ -423,6 +423,14 @@ namespace meq
 			}
 		}
 
+		/// Whether every argument is finite, in line: the loop kernels ask it
+		/// once a filament a point, and name the culprit only on a no.
+		template <typename... Values>
+		inline bool allFinite( Values... values )
+		{
+			return ( std::isfinite( values ) && ... );
+		}
+
 		/// The refusal for a field point off the half-plane, WITH THE POINT IN
 		/// IT. A caller who reaches this has extrapolated an evaluation past
 		/// the axis, and the one thing they need to know is by how much: a
@@ -1200,12 +1208,15 @@ namespace meq
 	double filamentPsi( double radius, double z, double loopRadius,
 	                    double loopHeight, double current, double mu0 )
 	{
-		requireFinite( radius, "the field point radius", "meq::filamentPsi" );
-		requireFinite( z, "the field point height", "meq::filamentPsi" );
-		requireFinite( loopRadius, "the loop radius", "meq::filamentPsi" );
-		requireFinite( loopHeight, "the loop height", "meq::filamentPsi" );
-		requireFinite( current, "the current", "meq::filamentPsi" );
-		requireFinite( mu0, "mu0", "meq::filamentPsi" );
+		if ( !allFinite( radius, z, loopRadius, loopHeight, current, mu0 ) )
+		{
+			requireFinite( radius, "the field point radius", "meq::filamentPsi" );
+			requireFinite( z, "the field point height", "meq::filamentPsi" );
+			requireFinite( loopRadius, "the loop radius", "meq::filamentPsi" );
+			requireFinite( loopHeight, "the loop height", "meq::filamentPsi" );
+			requireFinite( current, "the current", "meq::filamentPsi" );
+			requireFinite( mu0, "mu0", "meq::filamentPsi" );
+		}
 
 		if ( !( loopRadius > 0.0 ) )
 			throw std::invalid_argument(
@@ -1234,12 +1245,15 @@ namespace meq
 	                      double loopHeight, double current,
 	                      double &dPsiDr, double &dPsiDz, double mu0 )
 	{
-		requireFinite( radius, "the field point radius", "meq::filamentGradPsi" );
-		requireFinite( z, "the field point height", "meq::filamentGradPsi" );
-		requireFinite( loopRadius, "the loop radius", "meq::filamentGradPsi" );
-		requireFinite( loopHeight, "the loop height", "meq::filamentGradPsi" );
-		requireFinite( current, "the current", "meq::filamentGradPsi" );
-		requireFinite( mu0, "mu0", "meq::filamentGradPsi" );
+		if ( !allFinite( radius, z, loopRadius, loopHeight, current, mu0 ) )
+		{
+			requireFinite( radius, "the field point radius", "meq::filamentGradPsi" );
+			requireFinite( z, "the field point height", "meq::filamentGradPsi" );
+			requireFinite( loopRadius, "the loop radius", "meq::filamentGradPsi" );
+			requireFinite( loopHeight, "the loop height", "meq::filamentGradPsi" );
+			requireFinite( current, "the current", "meq::filamentGradPsi" );
+			requireFinite( mu0, "mu0", "meq::filamentGradPsi" );
+		}
 
 		if ( !( loopRadius > 0.0 ) )
 			throw std::invalid_argument(

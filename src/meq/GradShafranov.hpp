@@ -1289,13 +1289,13 @@ namespace meq
 		 * device order ladder").
 		 */
 		std::optional< bool > orderLadder;
-		/// q, the degree the volume rules integrate exactly where the interface
-		/// element is exact (meq::cutGaussPoints()). Derived: the uncut source
-		/// rule's 2k + extraOrder (SourceIntegrator) through the order-m maps,
-		/// so a cut element is integrated to the degree its neighbours are,
-		/// and below meq::defaultAccuracyTarget also two more degrees a
-		/// decade on the nearly affine pieces (meq::cutVolumeDegreeFor()).
-		/// Given, it is the degree through the maps and nothing more.
+		/// q, the degree the volume rules integrate. Derived: the uncut source
+		/// rule's 2k + extraOrder (SourceIntegrator), so a cut element is
+		/// integrated to the degree its neighbours are, and two more degrees
+		/// a decade below meq::defaultAccuracyTarget
+		/// (meq::cutVolumeDegreeFor()), to R5's tolerance through the order-m
+		/// maps (meq::cutGaussPointsWithin()). Given, it is the degree
+		/// integrated exactly through the maps (meq::cutGaussPoints()).
 		std::optional< int > volumeDegree;
 		/// R3's subdivision depth. Derived from the working precision: the
 		/// deepest child whose area is still 16 epsilon of the element's, 24
@@ -2216,6 +2216,10 @@ namespace meq
 			 * (GradShafranovSolver refuses the pair it would need).
 			 */
 			bool cutAdmits( int element, double total ) const;
+
+			/// cutAdmits()'s part that reads no field, the fill and the throat
+			/// by membership: false where no total is admitted on @a element.
+			bool cutMayAdmit( int element ) const;
 
 			/// reaction() as the cut rule reads it: ( 1/R ) times
 			/// NormalisedSource::dFdPsiInsidePlasma() at the level-set total
@@ -10085,6 +10089,9 @@ namespace meq
 			/// reference. Null otherwise.
 			class AnisotropicFluxLaw;
 			std::unique_ptr<mfem::MixedFluxFunction> anisotropicFlux;
+			class FluxLawShapes;
+			class FluxLawIntegrator;
+			std::shared_ptr<FluxLawShapes const> fluxLawShapes;
 
 			/// Set by postProcess() around the reconstruction alone: a
 			/// meq::FieldAnisotropy's law then reads |q| from the SOLVED flux,
@@ -10469,6 +10476,57 @@ namespace meq
 			 */
 			std::vector<int> midplanePanelPieces( mfem::Vector const &state,
 			                                      std::vector<std::vector<double>> *integrals = nullptr ) const;
+
+			/// The rule's points on equal pieces of one run: the radii, both
+			/// spaces' shape functions there, psi_c and grad psi_c. No state is
+			/// in it.
+			struct MidplanePoints
+			{
+				std::vector<double> radius;
+				std::vector<double> fluxShape;      ///< point by point
+				std::vector<double> potentialShape; ///< point by point
+				std::vector<double> conductor;      ///< psi_c, dpsi_c/dR, dpsi_c/dz
+				std::vector<int> fluxDofs;          ///< the R component's, then z's
+				std::vector<int> potentialDofs;
+			};
+			/// The points of @a count pieces of width @a width from @a from,
+			/// all in run @a run.
+			void fillMidplanePoints( std::size_t run, double from, double width, int count,
+			                         MidplanePoints &out ) const;
+			/**
+			 * EACH RUN'S POINTS ON 1, 2, 4, ... WHOLE PIECES, kept for the solve:
+			 * the mesh and the conductors do not move within one, and psi_c is
+			 * the dear part. midplanePanelPieces() alone fills them, a run a
+			 * thread; a reader that finds a slot empty fills its own copy.
+			 * Dropped with the runs, and by midplaneField().
+			 */
+			mutable std::vector<std::vector<MidplanePoints>> midplanePointTable;
+			/// The slot of run @a run on @a count pieces, null where unfilled.
+			MidplanePoints const *midplanePointsAt( std::size_t run, int count ) const;
+
+			/**
+			 * THE LINEARISED ROW'S SHARE OF EVERY WHOLE PANEL AT ONE STATE: what
+			 * midplaneCovector() sums for each panel inside its radius, taken
+			 * once however many radii are read (the bordered gauge's knots). A
+			 * panel's entries are d/d q_R, d/d q_z and d/d psi_h, in
+			 * MidplanePoints' order of dofs.
+			 */
+			struct MidplanePanelRow
+			{
+				std::vector<double> weights;
+				double dAxis = 0.0;
+				double dBoundary = 0.0;
+			};
+			struct MidplaneRows
+			{
+				std::vector<int> pieces;
+				std::vector<MidplanePanelRow> panels;
+			};
+			/// Adds the first @a pieces pieces of @a points, each of width @a width.
+			void addMidplaneRow( MidplanePoints const &points, int pieces, double width, mfem::Vector const &state,
+			                     MidplanePanelRow &row ) const;
+			/// Threaded over the panels. Under an anisotropy alone.
+			MidplaneRows midplaneRowsOf( mfem::Vector const &state ) const;
 
 			/// Which of run @a run's @a count equal pieces holds @a radius, and
 			/// where that piece starts, at or below it.
@@ -11020,12 +11078,12 @@ namespace meq
 			 * Reentrant.
 			 *
 			 * @param dAxis, dBoundary  d psi( R, 0 )/d psi_ax and d psi_bnd.
-			 * @param knownPieces  midplanePanelPieces( state ), from a caller
-			 *        taking several rows of one state; found here if null.
+			 * @param known  midplaneRowsOf( state ), from a caller taking
+			 *        several rows of one state; found here if null.
 			 */
 			bool midplaneCovector( double radius, mfem::Vector const &state, std::vector<int> &dofs,
 			                       std::vector<double> &weights, double &dAxis, double &dBoundary,
-			                       std::vector<int> const *knownPieces = nullptr ) const;
+			                       MidplaneRows const *known = nullptr ) const;
 
 			/// The field along `z = 0` of @a state, which it reads by reference:
 			/// what the knots start from and midplaneField() hands out, and

@@ -35128,40 +35128,42 @@ its lower X-point closes on; from 6276468f's files, whose tables differ by
 ### M-817
 
 **THE RACE ON A mirrorfp CLOSURE** (ANISOTROPY-PLAN.md AN-6g): M-803's case and
-geq's own script on the same tables, by M-295's protocol (`race_geq.py --case
-closure --threads 1,4 --orders 2,3,4`): fresh processes, interleaved, each once the
-machine is idle (0.1 busy cores at most), the median of three, two for MEQ's L2
-and geq's 513² at 2e-9. Error is the largest `|ψ − ψ_ref|` at geq's 65² nodes less
-the corners, `ψ_ref` MEQ's L2 `k = 4`, which resolves no better than the 7.4e-7 of
-its nearest rung.
+geq's own script on the same tables (`race_geq.py --case closure --threads 1,4,8
+--orders 2,3,4`): fresh processes, interleaved, the median of three. The machine is
+shared, 1 to 5.5 of its 16 cores busy with another program throughout, and the
+takes of each rung lie within 9% but for two at eight threads (0.43 s at L0 and
+6.5 s at L2, `k = 2`). Error is the largest `|ψ − ψ_ref|` at
+geq's 65² nodes less the corners, `ψ_ref` MEQ's L2 `k = 4`, which resolves no
+better than the 7.3e-7 of its nearest rung. "Solve" is each code's own clock around
+its solve; the wall is the whole process, reading and writing included.
 
-| | wall, s, 1 thread | 4 threads | largest error |
-|---|---|---|---|
-| geq 65² | 0.68 | 0.68 | 5.4e-5 |
-| geq 129² | 1.05 | 1.05 | 1.8e-5 |
-| geq 257² | 2.84 | 2.86 | 4.6e-6 |
-| geq 513² | 12.8 | 12.8 | 1.3e-6 |
-| MEQ L0, `k = 2` | 11.6 | 3.27 | 2.0e-4 |
-| MEQ L0, `k = 3` | 19.4 | 5.42 | 1.1e-4 |
-| MEQ L0, `k = 4` | 39.0 | 10.8 | 2.3e-5 |
-| MEQ L1, `k = 2` | 18.6 | 5.44 | 6.5e-5 |
-| MEQ L1, `k = 3` | 37.1 | 10.5 | 4.8e-6 |
-| MEQ L1, `k = 4` | 66.4 | 18.8 | 2.1e-6 |
-| MEQ L2, `k = 2` | 44.5 | 13.6 | 1.0e-5 |
-| MEQ L2, `k = 3` | 87.6 | 25.7 | 7.4e-7 |
+| | wall, s, 1 thread | 4 | 8 | solve, s, 1 thread | 4 | 8 | largest error |
+|---|---|---|---|---|---|---|---|
+| geq 65² | 0.67 | 0.68 | 0.68 | 0.13 | 0.13 | 0.13 | 5.4e-5 |
+| geq 129² | 1.05 | 1.06 | 1.10 | 0.39 | 0.39 | 0.39 | 1.8e-5 |
+| geq 257² | 2.82 | 2.86 | 2.93 | 1.54 | 1.55 | 1.58 | 4.5e-6 |
+| geq 513² | 12.8 | 12.8 | 12.8 | 6.38 | 6.37 | 6.38 | 1.3e-6 |
+| MEQ L0, `k = 2` | 1.78 | 0.63 | 0.62 | 1.42 | 0.47 | 0.43 | 2.0e-4 |
+| MEQ L0, `k = 3` | 2.34 | 0.79 | 0.60 | 1.84 | 0.59 | 0.43 | 1.1e-4 |
+| MEQ L0, `k = 4` | 3.69 | 1.19 | 0.83 | 2.96 | 0.93 | 0.63 | 2.3e-5 |
+| MEQ L1, `k = 2` | 4.41 | 1.56 | 1.10 | 3.55 | 1.23 | 0.87 | 6.5e-5 |
+| MEQ L1, `k = 3` | 6.82 | 2.29 | 1.53 | 5.46 | 1.85 | 1.23 | 4.8e-6 |
+| MEQ L1, `k = 4` | 10.4 | 3.41 | 2.22 | 8.17 | 2.72 | 1.80 | 2.1e-6 |
+| MEQ L2, `k = 2` | 15.2 | 5.49 | 3.70 | 12.4 | 4.59 | 3.08 | 9.9e-6 |
+| MEQ L2, `k = 3` | 23.4 | 8.13 | 5.33 | 18.8 | 6.73 | 4.47 | 7.3e-7 |
 
-geq at `--rtol` 1e-6; at 2e-9 its errors are the same and 513² takes 16.4 s.
+geq at `--rtol` 1e-6; tighter does not lower its errors. It does not thread.
 
-* **geq wins at every error both reach**: to 1e-4, 0.68 s against 5.44 at four
-  threads and 18.6 at one; to 1e-5, 2.86 s against 10.5 and 37.1. Only MEQ is
-  under 1e-6, at L2 `k = 3`, geq's 513² being at 1.3e-6.
-* **MEQ's time is the border's.** At L0, `k = 2`, over half of the wall is the
-  assembly of the midplane gauge's columns, whose
-  `RotatingSource::crossingDerivatives()` takes a dual pass a point under a closure.
+* **To 5e-6 and below MEQ is first at four threads and eight**: 2.29 and 1.53 s
+  against geq's 2.86 at 4.5e-6 to 4.8e-6, and 3.41 and 2.22 s at 2.1e-6, where geq
+  takes 12.8 at 1.3e-6. Only MEQ is under 1e-6. On one thread geq is first to 5e-6.
+* **To 2e-5 they are level**: MEQ 1.19 and 0.83 s at 2.3e-5, geq 1.06 at 1.8e-5. To
+  1e-4 geq's 65² is first, 0.68 s at 5.4e-5 against MEQ's 1.56 and 1.10 at 6.5e-5.
+* **In the solve alone geq is first to 2e-5**, 0.39 s against 0.93 and 0.63, its
+  process being mostly start-up there; at 5e-6 it is 1.55 s against 1.85 and 1.23.
 * **A read of the midplane's flux costs one rule however many pieces the panel has**
   (`GradShafranovSolver::midplaneFieldOf()`): `Δ` is read 7 times a read, where
-  summing every piece again reads it 1537 times. L0, `k = 2` takes 21.5 s at four
-  threads with the latter.
+  summing every piece again reads it 1537 times.
   `aReadOfTheMidplanesFluxCostsOneRuleHoweverManyPieces` holds it.
 
 ### M-818
@@ -35324,3 +35326,70 @@ first three surfaces moved more than 1e-14. No node changed element. The tracer'
 tolerance is 1e-12 of `ψ_h`'s scale, 1.0e-13 here, and the surface's worst residual reads
 1.0e-13 with 2 iterations and 8.0e-14 with 3. At 3 threads the worst is on the same surface; its nodes
 were not compared.
+
+### M-823
+
+**THE CUT RULE'S GAUSS COUNT FROM ITS TOLERANCE** (`meq::cutGaussPointsWithin()`,
+EDGE-NEWTON-PLAN.md): `⌈( q + m + 1 )/2⌉` points a direction, 8, 9 and 11 at `k` = 2,
+3 and 4 at the default target, against the 25 to 56 of `cutGaussPoints()`, which
+integrate degree `q` exactly through the order-`m` map. M-817's case, the largest
+change of `ψ` from the exact count's answer over the box, relative to its span:
+
+| | L0, `k = 2` | L1, `k = 3` | L0, `k = 4` |
+|---|---|---|---|
+| the derived count | 3.5e-7 | 3.4e-8 | 4.3e-7 |
+| 10 to 12 points | 1.5e-7 to 3.7e-7 | 2e-8 to 3.5e-8 | 1.5e-7 to 3.1e-7 |
+| the uncut neighbours' own rule, against a finer one | 3.7e-6 | 2.0e-7 | 3.6e-7 |
+
+So the cut elements' error is that of the neighbours' rule or below it, and a
+fiftieth or less of the rung's error in M-817. The Newton steps are the same.
+`theGaussCountWithinTheTolerance` holds the element's area and moments to R5's
+budget, and two points fewer fail it.
+
+Wall at four threads, one take each, s:
+
+| | L0, `k = 2` | L1, `k = 2` | L1, `k = 3` | L0, `k = 4` |
+|---|---|---|---|---|
+| exact count | 3.20 | 5.18 | 10.2 | 10.8 |
+| derived count | 1.20 | 2.42 | 3.63 | 1.93 |
+| and M-824 | 0.63 | 1.56 | 2.29 | 1.19 |
+
+**`CutRuleMultiArc`'s box is within the change of its fold**: on the derived count the
+unrefined mesh converges, in 37 steps with a crawl of 7, and names no element; on the
+exact count the element crosses its label four times at the root and is named. The
+test gives `VolumeDegree` 8, which is the exact count.
+
+### M-824
+
+**WORK A BORDERED MIDPLANE STEP DOES ONCE**, on M-817's case. Each leaves `ψ` as it was,
+to the bit or to 3e-16 of its largest value; the last moves the residual by 3e-20 where
+the load is 7e-4. Instructions at one thread, L1 `k = 3`: 109e9 before all but the
+first, 85e9 after all but the last.
+
+* The midplane's points, shapes and conductor flux are tabulated once a run, and a
+  state's whole panels summed once, not once for each of the 32 knots.
+* The flux law's reference shapes are tabulated (`FluxLawIntegrator`): an L2
+  triangle's `CalcShape()` is a dense back-substitution, a fifth of the run.
+* `ψ_c`'s interpolant at the face points is held, and an element that can carry no
+  plasma takes its floor `τ` without reading the source.
+* The flux law's share of a label's column is threaded; it ran on one core.
+* A closure's crossing derivatives take the dual pass alone.
+* The elements along `z = 0` are located in two batches, the second only near faces.
+* An accepted step moves the residual to the re-based exterior load by the loads'
+  difference, one residual a step fewer.
+
+### M-827
+
+**`MirrorFamilyTangent`'s ADJOINT PAIR SITS AT ITS BOUND.**
+`theFamilysTangentAndItsTransposeArePaired`, session band 25 by 25, `|left − right|`
+against `3 κ_est ε × size` = 8.53e-14 (`κ_est` 8.9e3), one binary, by OpenMP threads;
+"exact count" is the solver before M-823 and M-824:
+
+| threads | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| M-823 and M-824's solver | 8.1e-14 | **1.22e-13** | 8.3e-14 | **9.1e-14** | **9.7e-14** | 5.9e-14 |
+| exact count | 7.7e-14 | 1.0e-14 | 3.7e-14 | 7.2e-14 | 7.7e-14 | 5.2e-14 |
+
+M-675 traced this gap to the band LU's forward error on another band, where refining
+both solves on one `J` took it to 12 `ε × size`. That is not tried here, and six counts
+a side do not say whether the new solver's gaps are larger than the old one's.

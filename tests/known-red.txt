@@ -17,6 +17,7 @@ XPointOuter             # theBoundaryFluxConvergesToTheLocatedXPoint: on the liv
 CutBorderJacobian       # the diverted machine's cold solves on the cut rule, a fold and three discrete equilibria (M-443, M-449, M-450, M-455)
 MirrorGeometryDriver    # the shipped mirror's family under h and k on the plane ends: R_max at k = 2 reads 8.3e-8 from the finest at level 1 and 6.5e-8 at level 2, so its rate reads 0.34 and k = 3 at level 1 (1.7e-7) is no closer -- a near-cancellation at level 1, 43x under the fitted ends', undecided without a third level (TODO, A mirror's band from label to label)
 DriverAcceptanceMachines  # cold diverted solves that do not reach an equilibrium reliably (M-816; TODO, The generated machines from cold): aSaddleAbovePsiBndIsReported's MAST-U shaped at PlasmaSize 0.0994 exits 2 through every rung; theDriverSolvesACoilSubtractedMachine's branch stage crawls 4 steps; theColdStartFindsTheAxisWithoutTheRetryRung's machine A takes the retry rung; theDriverSolvesACoilSubtractedLimitedMachine's bordered Newton fails and the Picard fallback rescues it, on the EC2 node
+MirrorFamilyTangent     # theFamilysTangentAndItsTransposeArePaired: the adjoint pair's gap, 5.9e-14 to 1.2e-13 by the thread count, straddles its bound of 8.5e-14, 3 kappa of the band's LU; refining both band solves on one J is the fix to try (M-675, M-827; TODO, Anisotropic pressure)
 
 # ------------------------------------------------------------------------------
 # RUNNER-ONLY, UNDER INVESTIGATION. Red on GitHub's ubuntu-26.04 runners and

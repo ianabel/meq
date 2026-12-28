@@ -309,6 +309,13 @@ namespace meq
 		return ( volumeDegree*interfaceOrder + 2*interfaceOrder + 1 )/2;
 	}
 
+	int cutGaussPointsWithin( int volumeDegree, int interfaceOrder )
+	{
+		int const exact = cutGaussPoints( volumeDegree, interfaceOrder );
+		// 2p - 1 >= q + m.
+		return std::min( exact, ( volumeDegree + interfaceOrder + 2 )/2 );
+	}
+
 	double cutInterfaceToleranceFor( double target, double floor )
 	{
 		if ( !( target > 0.0 && target < 1.0 ) )

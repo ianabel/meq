@@ -630,9 +630,8 @@ namespace meq
 			};
 			/// @throws std::logic_error before a successful solve, or for a
 			///         support that is not a box.
-			/// @throws std::runtime_error for an anisotropic run, whose operator
-			///         carries ( 1 - Delta ), not yet posed here; and as
-			///         meq::solveInverseBand() and meq::inverseBandWarmStart() do.
+			/// @throws std::runtime_error as meq::solveInverseBand() and
+			///         meq::inverseBandWarmStart() do.
 			InverseBandResult inverseBand( InverseBandRequest const &request );
 
 			/**

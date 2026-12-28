@@ -762,10 +762,9 @@ are not that equation, so the race poses the fixed point they converge to:
 * **AN-6g — the race — DONE** (→ **[M-817](MEASUREMENTS.md#m-817)**).
   `race_geq.py --case closure`: geq's script with `KineticClosure`,
   `cases/closure/geq_closure.py`, and MEQ's `meq.toml`, on the same held tables, by
-  M-295's protocol on an idle machine. **geq reaches 1e-4 and 1e-5 first**, by 8 and
-  3.7 times at four threads; only MEQ is under 1e-6, at 25.7 s.
-  * **Open**: MEQ's wall is mostly the midplane gauge's columns, a dual pass a point
-    in `RotatingSource::crossingDerivatives()` under a closure (`TODO`).
+  M-295's protocol. **From four threads MEQ is first to 5e-6 and below, geq to 1e-4,
+  and they are level at 2e-5**; only MEQ is under 1e-6, in 8.1 s at four threads.
+  * **Open**: MEQ's speed at loose error (`TODO`).
 * **AN-6h — mirrorfp's distribution itself, through AN-7 — DONE, to the mirror
   limit** (→ **[M-818](MEASUREMENTS.md#m-818)**). What geq cannot pose: `Δ` and `F`
   from one `f_s( ψ_N, E, μ )` at the iterate's own `B`, where a table in `ẑ` keeps

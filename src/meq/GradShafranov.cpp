@@ -1193,13 +1193,12 @@ namespace
 		if ( settings.interfaceOrder && !settings.interfaceTolerance )
 			tolerance = std::max( tolerance, cutInterfaceToleranceReached( degree, *settings.interfaceOrder,
 			                                                               uncutDegree ) );
-		// The neighbours' degree through the order-m maps, and the target's on
-		// the nearly affine pieces, where that is more; or the given degree
-		// through the maps.
+		// The neighbours' degree, or the target's where that is more, to R5's
+		// tolerance through the order-m maps; or the given degree exactly.
 		options.gaussPoints = settings.volumeDegree
 		                      ? cutGaussPoints( *settings.volumeDegree, options.interfaceOrder )
-		                      : std::max( cutGaussPoints( uncutDegree, options.interfaceOrder ),
-		                                  cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
+		                      : cutGaussPointsWithin( cutVolumeDegreeFor( uncutDegree, target ),
+		                                              options.interfaceOrder );
 		if ( settings.maximumDepth )
 			options.maximumDepth = *settings.maximumDepth;
 		options.interfaceTolerance = static_cast< mfem::real_t >( tolerance );
@@ -1237,8 +1236,7 @@ namespace
 			rung.interfaceOrder = m;
 			rung.gaussPoints = settings.volumeDegree
 			                   ? cutGaussPoints( *settings.volumeDegree, m )
-			                   : std::max( cutGaussPoints( uncutDegree, m ),
-			                               cutGaussPoints( cutVolumeDegreeFor( uncutDegree, target ), 1 ) );
+			                   : cutGaussPointsWithin( cutVolumeDegreeFor( uncutDegree, target ), m );
 			rungs.push_back( rung );
 		}
 		return rungs;
@@ -4640,6 +4638,14 @@ namespace
 		return shift;
 	}
 
+	bool SourceIntegrator::cutMayAdmit( int element ) const
+	{
+		if ( !elementCarriesPlasma( element ) )
+			return false;
+		return !boxSupport() || element < 0 || static_cast< std::size_t >( element ) >= axialMembership.size()
+		       || axialMembership[ static_cast< std::size_t >( element ) ] >= 0;
+	}
+
 	bool SourceIntegrator::cutAdmits( int element, double total ) const
 	{
 		/*
@@ -4650,17 +4656,9 @@ namespace
 		 * element, so on those elements this agrees with the class at every
 		 * point; on a cut element it is the side of the label that cuts it.
 		 */
-		if ( !elementCarriesPlasma( element ) )
+		if ( !cutMayAdmit( element ) )
 			return false;
 		bool const box = boxSupport();
-		if ( box )
-		{
-			signed char const membership
-				= element >= 0 && static_cast< std::size_t >( element ) < axialMembership.size()
-				  ? axialMembership[ static_cast< std::size_t >( element ) ] : 1;
-			if ( membership < 0 )
-				return false;
-		}
 		double const boundary = normalised->boundaryNormalisation();
 		double const inner = normalised->normalisation();
 		double const sign = inner - boundary > 0.0 ? 1.0 : -1.0;
@@ -5642,6 +5640,214 @@ namespace
 			Label label = Label::None;
 	};
 
+	/**
+	 * THE REFERENCE SHAPES mfem::MixedConductionNLFIntegrator TAKES AT ITS OWN
+	 * RULE'S POINTS, once a pair of elements and a rule rather than once a
+	 * point of every element of every residual: an L2 triangle's CalcShape()
+	 * is a dense back-substitution. Read-only once built.
+	 */
+	class GradShafranovSolver::FluxLawShapes
+	{
+		public:
+			struct Entry
+			{
+				mfem::FiniteElement const *flux = nullptr;
+				mfem::FiniteElement const *potential = nullptr;
+				mfem::IntegrationRule const *rule = nullptr;
+				/// dof values a point, point by point.
+				std::vector<mfem::real_t> fluxShapes, potentialShapes;
+			};
+
+			FluxLawShapes( mfem::FiniteElementSpace const &fluxSpace, mfem::FiniteElementSpace const &potentialSpace,
+			               mfem::MixedConductionNLFIntegrator const &integrator )
+			{
+				mfem::Mesh &mesh = *potentialSpace.GetMesh();
+				mfem::IsoparametricTransformation transformation;
+				for ( int e = 0; e < mesh.GetNE(); ++e )
+				{
+					mfem::FiniteElement const &flux = *fluxSpace.GetFE( e );
+					mfem::FiniteElement const &potential = *potentialSpace.GetFE( e );
+					if ( flux.GetRangeType() != mfem::FiniteElement::SCALAR )
+						continue;
+					mesh.GetElementTransformation( e, &transformation );
+					mfem::IntegrationRule const &rule = integrator.GetElementIntRule( flux, transformation );
+					if ( find( flux, potential, rule ) != nullptr )
+						continue;
+					Entry entry{ &flux, &potential, &rule, {}, {} };
+					mfem::Vector fluxShape( flux.GetDof() ), potentialShape( potential.GetDof() );
+					for ( int q = 0; q < rule.GetNPoints(); ++q )
+					{
+						flux.CalcShape( rule.IntPoint( q ), fluxShape );
+						potential.CalcShape( rule.IntPoint( q ), potentialShape );
+						entry.fluxShapes.insert( entry.fluxShapes.end(), fluxShape.begin(), fluxShape.end() );
+						entry.potentialShapes.insert( entry.potentialShapes.end(), potentialShape.begin(),
+						                              potentialShape.end() );
+					}
+					entries.push_back( std::move( entry ) );
+				}
+			}
+
+			/// Null where this pair on this rule is not held.
+			Entry const *find( mfem::FiniteElement const &flux, mfem::FiniteElement const &potential,
+			                   mfem::IntegrationRule const &rule ) const
+			{
+				for ( Entry const &entry : entries )
+					if ( entry.flux == &flux && entry.potential == &potential && entry.rule == &rule )
+						return &entry;
+				return nullptr;
+			}
+
+		private:
+			std::vector<Entry> entries;
+	};
+
+	/**
+	 * mfem::MixedConductionNLFIntegrator'S ELEMENT TERMS ON FluxLawShapes: its
+	 * sums in its order, one equation on a scalar flux space, the shapes read
+	 * and not computed. Anything the table does not hold is MFEM's own.
+	 */
+	class GradShafranovSolver::FluxLawIntegrator : public mfem::MixedConductionNLFIntegrator
+	{
+		public:
+			explicit FluxLawIntegrator( mfem::MixedFluxFunction const &lawIn )
+				: mfem::MixedConductionNLFIntegrator( lawIn ), law( lawIn )
+			{
+			}
+
+			void setShapes( std::shared_ptr<FluxLawShapes const> shapesIn )
+			{
+				shapes = std::move( shapesIn );
+			}
+
+			void AssembleElementVector( mfem::Array<mfem::FiniteElement const *> const &elements, // NOLINT(readability-identifier-naming)
+			                            mfem::ElementTransformation &transformation,
+			                            mfem::Array<mfem::Vector const *> const &values,
+			                            mfem::Array<mfem::Vector *> const &vectors ) override
+			{
+				FluxLawShapes::Entry const *const held = heldFor( elements, transformation );
+				if ( held == nullptr )
+				{
+					mfem::MixedConductionNLFIntegrator::AssembleElementVector( elements, transformation, values, vectors );
+					return;
+				}
+				int const dof = held->flux->GetDof();
+				mfem::Vector &out = *vectors[ 0 ];
+				out.SetSize( 2*dof );
+				out = 0.0;
+				if ( vectors[ 1 ] )
+					vectors[ 1 ]->SetSize( 0 );
+				mfem::Vector state( 1 );
+				mfem::DenseMatrix flux( 1, 2 ), dual( 1, 2 );
+				for ( int q = 0; q < held->rule->GetNPoints(); ++q )
+				{
+					mfem::IntegrationPoint const &ip = held->rule->IntPoint( q );
+					mfem::real_t const *const shape = read( *held, q, values, state, flux );
+					transformation.SetIntPoint( &ip );
+					mfem::real_t const weight = ip.weight*transformation.Weight();
+					law.ComputeDualFlux( state, flux, transformation, dual );
+					for ( int d = 0; d < 2; ++d )
+						for ( int i = 0; i < dof; ++i )
+							out( d*dof + i ) += weight*shape[ i ]*dual( 0, d );
+				}
+			}
+
+			void AssembleElementGrad( mfem::Array<mfem::FiniteElement const *> const &elements, // NOLINT(readability-identifier-naming)
+			                          mfem::ElementTransformation &transformation,
+			                          mfem::Array<mfem::Vector const *> const &values,
+			                          mfem::Array2D<mfem::DenseMatrix *> const &matrices ) override
+			{
+				FluxLawShapes::Entry const *const held = heldFor( elements, transformation );
+				if ( held == nullptr )
+				{
+					mfem::MixedConductionNLFIntegrator::AssembleElementGrad( elements, transformation, values, matrices );
+					return;
+				}
+				int const dof = held->flux->GetDof();
+				int const potentialDof = held->potential->GetDof();
+				mfem::DenseMatrix *const inFlux = matrices( 0, 0 );
+				mfem::DenseMatrix *const inState = matrices( 0, 1 );
+				if ( matrices( 1, 1 ) )
+					matrices( 1, 1 )->SetSize( 0 );
+				if ( matrices( 1, 0 ) )
+					matrices( 1, 0 )->SetSize( 0 );
+				if ( inFlux )
+				{
+					inFlux->SetSize( 2*dof );
+					*inFlux = 0.0;
+				}
+				if ( inState )
+				{
+					inState->SetSize( 2*dof, potentialDof );
+					*inState = 0.0;
+				}
+				mfem::Vector state( 1 );
+				mfem::DenseMatrix flux( 1, 2 ), byState( 2, 1 ), byFlux( 2, 2 );
+				for ( int q = 0; q < held->rule->GetNPoints(); ++q )
+				{
+					mfem::IntegrationPoint const &ip = held->rule->IntPoint( q );
+					mfem::real_t const *const shape = read( *held, q, values, state, flux );
+					mfem::real_t const *const potentialShape = held->potentialShapes.data() + q*potentialDof;
+					transformation.SetIntPoint( &ip );
+					law.ComputeDualFluxJacobian( state, flux, transformation, byState, byFlux );
+					mfem::real_t const weight = ip.weight*transformation.Weight();
+					for ( int dj = 0; dj < 2 && inFlux; ++dj )
+						for ( int di = 0; di < 2; ++di )
+							add( *inFlux, di*dof, dj*dof, weight*byFlux( di, dj ), shape, dof, shape, dof );
+					for ( int di = 0; di < 2 && inState; ++di )
+						add( *inState, di*dof, 0, weight*byState( di, 0 ), shape, dof, potentialShape, potentialDof );
+				}
+			}
+
+		private:
+			FluxLawShapes::Entry const *heldFor( mfem::Array<mfem::FiniteElement const *> const &elements,
+			                                     mfem::ElementTransformation &transformation ) const
+			{
+				return shapes && law.num_equations == 1
+				       ? shapes->find( *elements[ 0 ], *elements[ 1 ], GetElementIntRule( *elements[ 0 ], transformation ) )
+				       : nullptr;
+			}
+
+			/// psi_h and u at point @a q, and the flux shapes there.
+			static mfem::real_t const *read( FluxLawShapes::Entry const &held, int q,
+			                                 mfem::Array<mfem::Vector const *> const &values, mfem::Vector &state,
+			                                 mfem::DenseMatrix &flux )
+			{
+				int const dof = held.flux->GetDof();
+				int const potentialDof = held.potential->GetDof();
+				mfem::real_t const *const shape = held.fluxShapes.data() + q*dof;
+				mfem::real_t const *const potentialShape = held.potentialShapes.data() + q*potentialDof;
+				mfem::real_t sum = 0.0;
+				for ( int i = 0; i < potentialDof; ++i )
+					sum += ( *values[ 1 ] )( i )*potentialShape[ i ];
+				state( 0 ) = sum;
+				for ( int d = 0; d < 2; ++d )
+				{
+					sum = 0.0;
+					for ( int i = 0; i < dof; ++i )
+						sum += ( *values[ 0 ] )( d*dof + i )*shape[ i ];
+					flux( 0, d ) = sum;
+				}
+				return shape;
+			}
+
+			/// a u_i v_j into @a into's block at ( row, column ).
+			static void add( mfem::DenseMatrix &into, int row, int column, mfem::real_t a, mfem::real_t const *u,
+			                 int rows, mfem::real_t const *v, int columns )
+			{
+				if ( a == 0.0 )
+					return;
+				for ( int j = 0; j < columns; ++j )
+				{
+					mfem::real_t *const to = into.GetColumn( column + j ) + row;
+					for ( int i = 0; i < rows; ++i )
+						to[ i ] += a*u[ i ]*v[ j ];
+				}
+			}
+
+			mfem::MixedFluxFunction const &law;
+			std::shared_ptr<FluxLawShapes const> shapes;
+	};
+
 	void GradShafranovSolver::addAnisotropicLabelColumn( mfem::Vector const &state, bool axis,
 	                                                     mfem::Vector &out ) const
 	{
@@ -5649,42 +5855,36 @@ namespace
 		 * THE FLUX LAW'S SHARE OF dR/ds, s the axis or the boundary label: the
 		 * label law's element vectors, by the integrator the residual's flux
 		 * block is assembled by, on its own rule, scattered on the flux
-		 * vdofs. The potential and trace blocks carry none of it. Serial and
-		 * a disjoint scatter: each flux vdof is one element's.
+		 * vdofs. The potential and trace blocks carry none of it. Each flux
+		 * vdof is one element's, so the scatter is disjoint and the bits do
+		 * not depend on the thread count.
 		 */
 		AnisotropicFluxLaw const law( *this, axis ? AnisotropicFluxLaw::Label::Axis
 		                                          : AnisotropicFluxLaw::Label::Boundary );
-		mfem::MixedConductionNLFIntegrator integrator( law );
-		countedHostRead( state, __LINE__ );
+		FluxLawIntegrator integrator( law );
+		integrator.setShapes( fluxLawShapes );
 		countedHostReadWrite( out, __LINE__ );
-		mfem::Mesh &mesh = *potentialFes->GetMesh();
-		mfem::Array<int> fluxVdofs, potentialVdofs;
-		mfem::Vector fluxValues, potentialValues, fluxVector, potentialVector;
-		mfem::IsoparametricTransformation transformation;
-		for ( int e = 0; e < mesh.GetNE(); ++e )
+		mfem::real_t *const column = out.HostReadWrite();
+		onElements( state, [ & ]( int e, mfem::ElementTransformation &transformation, mfem::Vector const &fluxValues,
+		                          mfem::Vector const &potentialValues )
 		{
-			fluxFes->GetElementVDofs( e, fluxVdofs );
-			potentialFes->GetElementVDofs( e, potentialVdofs );
-			fluxValues.SetSize( fluxVdofs.Size() );
-			for ( int i = 0; i < fluxVdofs.Size(); ++i )
-				fluxValues( i ) = state( fluxVdofs[ i ] );
-			potentialValues.SetSize( potentialVdofs.Size() );
-			for ( int i = 0; i < potentialVdofs.Size(); ++i )
-				potentialValues( i ) = state( blockOffsets[ 1 ] + potentialVdofs[ i ] );
-			mesh.GetElementTransformation( e, &transformation );
 			mfem::Array<mfem::FiniteElement const *> elements( 2 );
 			elements[ 0 ] = fluxFes->GetFE( e );
 			elements[ 1 ] = potentialFes->GetFE( e );
 			mfem::Array<mfem::Vector const *> values( 2 );
 			values[ 0 ] = &fluxValues;
 			values[ 1 ] = &potentialValues;
+			mfem::Vector fluxVector, potentialVector;
 			mfem::Array<mfem::Vector *> vectors( 2 );
 			vectors[ 0 ] = &fluxVector;
 			vectors[ 1 ] = &potentialVector;
 			integrator.AssembleElementVector( elements, transformation, values, vectors );
-			for ( int i = 0; i < fluxVdofs.Size(); ++i )
-				out( fluxVdofs[ i ] ) += fluxVector( i );
-		}
+			mfem::Array<int> vdofs;
+			mfem::DofTransformation doftrans;
+			fluxFes->GetElementVDofs( e, vdofs, doftrans );
+			for ( int i = 0; i < vdofs.Size(); ++i )
+				column[ vdofs[ i ] ] += fluxVector( i );
+		} );
 	}
 
 	PressureSource const *GradShafranovSolver::pressureSource() const
@@ -6269,6 +6469,7 @@ namespace
 				{
 					potentialSpace = &potential;
 					faceShift.assign( static_cast<std::size_t>( potential.GetNE() ), {} );
+					levelSetCached = false;
 					shiftField = conductors;
 					if ( !conductors )
 						return;
@@ -6328,7 +6529,7 @@ namespace
 								mfem::IntegrationPoint const &eip = side.second ? faceTr.GetElement2IntPoint()
 								                                                : faceTr.GetElement1IntPoint();
 								tr.Transform( eip, point );
-								side.points.push_back( { eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ) } );
+								side.points.push_back( { eip.x, eip.y, conductors->psi( point( 0 ), point( 1 ) ), 0.0 } );
 							}
 						}
 						catch ( ... )
@@ -6379,6 +6580,34 @@ namespace
 					return source != nullptr && source->cutRuleApplies();
 				}
 
+				/// I_r psi_c at the points buildFaceCache() holds, by the source's
+				/// interpolant as it now stands: after every
+				/// SourceIntegrator::buildCutTables(), which rebuilds it.
+				void cacheLevelSet()
+				{
+					levelSetCached = false;
+					if ( source == nullptr || potentialSpace == nullptr )
+						return;
+					MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+					for ( long e = 0; e < static_cast<long>( faceShift.size() ); ++e )
+						for ( FacePoint &at : faceShift[ static_cast<std::size_t>( e ) ] )
+						{
+							mfem::IntegrationPoint ip;
+							ip.Set2( static_cast<mfem::real_t>( at.x ), static_cast<mfem::real_t>( at.y ) );
+							at.levelSet = source->levelSetShiftAt( static_cast<int>( e ),
+							                                       *potentialSpace->GetFE( static_cast<int>( e ) ), ip );
+						}
+					levelSetCached = true;
+				}
+
+				/// Whether c can be non-zero at any point of @a element: where it
+				/// cannot, tau is its floor and nothing else is read.
+				bool mayFollow( int element ) const
+				{
+					return source != nullptr
+					       && ( cutReading() ? source->cutMayAdmit( element ) : source->carriesPlasma( element ) );
+				}
+
 				/// The shift the face term adds to the side's psi_p,h at @a tr's
 				/// point: I_r psi_c by the element's own shapes where the cut
 				/// rule applies (cutReading()), else psi_c -- the cache's, or
@@ -6386,12 +6615,17 @@ namespace
 				/// face routes).
 				double shiftAt( mfem::ElementTransformation &tr ) const
 				{
+					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
 					if ( cutReading() )
-						return source->levelSetShiftAt( tr.ElementNo, *potentialSpace->GetFE( tr.ElementNo ),
-						                                tr.GetIntPoint() );
+					{
+						if ( levelSetCached && static_cast<std::size_t>( tr.ElementNo ) < faceShift.size() )
+							for ( FacePoint const &at : faceShift[ static_cast<std::size_t>( tr.ElementNo ) ] )
+								if ( std::abs( at.x - ip.x ) < 1.0e-13 && std::abs( at.y - ip.y ) < 1.0e-13 )
+									return at.levelSet;
+						return source->levelSetShiftAt( tr.ElementNo, *potentialSpace->GetFE( tr.ElementNo ), ip );
+					}
 					if ( !shiftField )
 						return 0.0;
-					mfem::IntegrationPoint const &ip = tr.GetIntPoint();
 					if ( static_cast<std::size_t>( tr.ElementNo ) < faceShift.size() )
 						for ( FacePoint const &at : faceShift[ static_cast<std::size_t>( tr.ElementNo ) ] )
 							if ( std::abs( at.x - ip.x ) < 1.0e-13 && std::abs( at.y - ip.y ) < 1.0e-13 )
@@ -6453,7 +6687,7 @@ namespace
 				/// of the source. The gauge columns' face term.
 				double followScale( mfem::ElementTransformation &tr, double u, double uhat ) const
 				{
-					if ( !source )
+					if ( !mayFollow( tr.ElementNo ) )
 						return 0.0;
 					double const floor = base.Eval( 0.0, 0.0, u, uhat, tr );
 					mfem::real_t coordinates[ 3 ];
@@ -6551,7 +6785,7 @@ namespace
 					double const floor = base.Eval( sDiff, un, u, uhat, tr );
 					if ( dTau )
 						*dTau = 0.0;
-					if ( !source || floorOnly )
+					if ( floorOnly || !mayFollow( tr.ElementNo ) )
 						return floor;
 					mfem::real_t coordinates[ 3 ];
 					mfem::Vector x( coordinates, tr.GetSpaceDim() );
@@ -6584,8 +6818,10 @@ namespace
 				struct FacePoint
 				{
 					double x, y, psi;
+					double levelSet = 0.0; ///< I_r psi_c there, cacheLevelSet()'s
 				};
 				std::vector<std::vector<FacePoint>> faceShift;
+				bool levelSetCached = false;
 				ConductorField const *shiftField = nullptr;
 		};
 
@@ -6868,6 +7104,8 @@ namespace
 			if ( built && sourceIntegrator )
 			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				if ( reactionStabilization )
+					static_cast<ReactionFollowingStabilization &>( *reactionStabilization ).cacheLevelSet();
 				cutThroat.SetSize( 0 );
 			}
 		}
@@ -6927,6 +7165,8 @@ namespace
 			if ( built && sourceIntegrator )
 			{
 				sourceIntegrator->buildCutTables( *potentialFes );
+				if ( reactionStabilization )
+					static_cast<ReactionFollowingStabilization &>( *reactionStabilization ).cacheLevelSet();
 				cutThroat.SetSize( 0 );
 			}
 		}
@@ -13260,8 +13500,10 @@ namespace
 				if ( conductorFieldSet != nullptr )
 					buildAnisotropicConductorTable();
 				anisotropicFlux = std::make_unique<AnisotropicFluxLaw>( *this );
-				darcy->GetBlockNonlinearForm()->AddDomainIntegrator(
-					new mfem::MixedConductionNLFIntegrator( *anisotropicFlux ) );
+				auto *fluxTerm = new FluxLawIntegrator( *anisotropicFlux );
+				darcy->GetBlockNonlinearForm()->AddDomainIntegrator( fluxTerm );
+				fluxLawShapes = std::make_shared<FluxLawShapes const>( *fluxFes, *potentialFes, *fluxTerm );
+				fluxTerm->setShapes( fluxLawShapes );
 			}
 		}
 		if ( !fluxLaw )
@@ -13542,6 +13784,8 @@ namespace
 					LegTimer const timer( buildProfileValue.cutTablesSeconds, buildProfileValue.cutTablesCpuSeconds,
 					                      buildProfileValue.cutTableBuilds );
 					sourceTerm->buildCutTables( *potentialFes );
+					if ( following )
+						following->cacheLevelSet();
 				}
 				cutThroat.SetSize( 0 );
 			}
@@ -15456,60 +15700,42 @@ namespace
 		if ( anisotropyValue == nullptr )
 			return pieces;
 
-		// The slope midplaneFieldOf() integrates under Delta, at ( r, 0 ) in
-		// @a element.
-		auto slopeAt = [ this, &state ]( int element, double r ) -> double
-		{
-			mfem::IntegrationPoint reference;
-			midplaneReference( element, r, reference );
-			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
-			thread_local mfem::Vector fluxShape, potentialShape;
-			thread_local mfem::Array<int> fluxDofs, potentialDofs;
-			fluxShape.SetSize( fluxFe->GetDof() );
-			potentialShape.SetSize( potentialFe->GetDof() );
-			fluxFe->CalcShape( reference, fluxShape );
-			potentialFe->CalcShape( reference, potentialShape );
-			mfem::DofTransformation transformation;
-			fluxFes->GetElementDofs( element, fluxDofs, transformation );
-			int const scalar = fluxDofs.Size();
-			fluxFes->DofsToVDofs( fluxDofs );
-			potentialFes->GetElementDofs( element, potentialDofs, transformation );
-			double qR = 0.0, qZ = 0.0;
-			for ( int i = 0; i < scalar; ++i )
-			{
-				qR -= fluxShape( i )*state( fluxDofs[ i ] );
-				qZ -= fluxShape( i )*state( fluxDofs[ scalar + i ] );
-			}
-			double psiH = 0.0;
-			for ( int i = 0; i < potentialDofs.Size(); ++i )
-				psiH += potentialShape( i )*state( blockOffsets[ 1 ] + potentialDofs[ i ] );
-			double c = 0.0, gradZ = 0.0;
-			if ( conductorFieldSet && r > 0.0 )
-				conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
-			double const delta = midplaneDelta( r, psiH + conductorPsi( r, 0.0 ), r*qR + c, r*qZ + gradZ ).delta;
-			return ( r*qR + delta*c )/( 1.0 - delta );
-		};
-
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
 			2*( order() + 1 ) + 3 );
-		// The rule on @a count equal pieces of [ from, to ], and the same of
-		// the slope's magnitude.
-		// Each piece's own integral is left in @a each.
-		auto composite = [ &rule, &slopeAt ]( int element, double from, double to, int count,
-		                                      double &magnitude, std::vector<double> &each )
+		int const nPoints = rule.GetNPoints();
+		// The slope midplaneFieldOf() integrates under Delta, at each point of
+		// @a at, by the rule on its @a count pieces of width @a width, and the
+		// same of the slope's magnitude. Each piece's own integral is left in
+		// @a each.
+		auto composite = [ this, &state, &rule, nPoints ]( MidplanePoints const &at, double width, int count,
+		                                                   double &magnitude, std::vector<double> &each )
 		{
+			std::size_t const scalar = at.fluxDofs.size()/2;
+			std::size_t const potentials = at.potentialDofs.size();
 			double sum = 0.0;
 			each.assign( static_cast<std::size_t>( count ), 0.0 );
 			magnitude = 0.0;
-			double const width = ( to - from )/count;
 			for ( int piece = 0; piece < count; ++piece )
 			{
-				double const start = from + piece*width;
 				double part = 0.0;
-				for ( int i = 0; i < rule.GetNPoints(); ++i )
+				for ( int i = 0; i < nPoints; ++i )
 				{
-					double const value = slopeAt( element, start + width*rule.IntPoint( i ).x );
+					std::size_t const n = static_cast<std::size_t>( piece*nPoints + i );
+					double const r = at.radius[ n ];
+					double const *const fluxShape = at.fluxShape.data() + n*scalar;
+					double const *const potentialShape = at.potentialShape.data() + n*potentials;
+					double qR = 0.0, qZ = 0.0;
+					for ( std::size_t j = 0; j < scalar; ++j )
+					{
+						qR -= fluxShape[ j ]*state( at.fluxDofs[ j ] );
+						qZ -= fluxShape[ j ]*state( at.fluxDofs[ scalar + j ] );
+					}
+					double psiH = 0.0;
+					for ( std::size_t j = 0; j < potentials; ++j )
+						psiH += potentialShape[ j ]*state( at.potentialDofs[ j ] );
+					double const c = at.conductor[ 3*n + 1 ], gradZ = at.conductor[ 3*n + 2 ];
+					double const delta = midplaneDelta( r, psiH + at.conductor[ 3*n ], r*qR + c, r*qZ + gradZ ).delta;
+					double const value = ( r*qR + delta*c )/( 1.0 - delta );
 					part += rule.IntPoint( i ).weight*value;
 					magnitude += rule.IntPoint( i ).weight*std::abs( value );
 				}
@@ -15520,21 +15746,34 @@ namespace
 			return sum*width;
 		};
 
+		if ( midplanePointTable.size() != midplaneRunStart.size() )
+			midplanePointTable.assign( midplaneRunStart.size(), {} );
 		// Each panel its own unit, independent of every other.
 		MEQ_OMP_ELEMENT_LOOP
 		for ( std::size_t run = 0; run < midplaneRunStart.size(); ++run )
 		{
-			int const element = midplaneRunElement[ run ];
 			double const from = midplaneRunStart[ run ];
 			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+			std::vector<MidplanePoints> &levels = midplanePointTable[ run ];
+			auto on = [ & ]( std::size_t level, int count, double &magnitude, std::vector<double> &each )
+			{
+				double const width = ( to - from )/count;
+				if ( levels.size() == level )
+				{
+					levels.emplace_back();
+					fillMidplanePoints( run, from, width, count, levels.back() );
+				}
+				return composite( levels[ level ], width, count, magnitude, each );
+			};
+			std::size_t level = 0;
 			int count = 1;
 			double magnitude = 0.0;
 			std::vector<double> each;
-			double last = composite( element, from, to, count, magnitude, each );
+			double last = on( level, count, magnitude, each );
 			while ( count < 256 )
 			{
 				count *= 2;
-				double const next = composite( element, from, to, count, magnitude, each );
+				double const next = on( ++level, count, magnitude, each );
 				bool const settled = std::abs( next - last )
 				                     <= 8.0*std::numeric_limits<double>::epsilon()*magnitude;
 				last = next;
@@ -15548,14 +15787,68 @@ namespace
 		return pieces;
 	}
 
+	void GradShafranovSolver::fillMidplanePoints( std::size_t run, double from, double width, int count,
+	                                              MidplanePoints &out ) const
+	{
+		int const element = midplaneRunElement[ run ];
+		mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+		mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+		{
+			mfem::Array<int> dofs;
+			mfem::DofTransformation transformation;
+			fluxFes->GetElementDofs( element, dofs, transformation );
+			fluxFes->DofsToVDofs( dofs );
+			out.fluxDofs.assign( dofs.begin(), dofs.end() );
+			potentialFes->GetElementDofs( element, dofs, transformation );
+			out.potentialDofs.assign( dofs.begin(), dofs.end() );
+			for ( int &dof : out.potentialDofs )
+				dof += blockOffsets[ 1 ];
+		}
+		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
+			2*( order() + 1 ) + 3 );
+		mfem::Vector fluxShape( fluxFe->GetDof() ), potentialShape( potentialFe->GetDof() );
+		mfem::IntegrationPoint reference;
+		out.radius.clear();
+		out.fluxShape.clear();
+		out.potentialShape.clear();
+		out.conductor.clear();
+		for ( int piece = 0; piece < count; ++piece )
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
+			{
+				double const r = ( from + piece*width ) + width*rule.IntPoint( i ).x;
+				midplaneReference( element, r, reference );
+				fluxFe->CalcShape( reference, fluxShape );
+				potentialFe->CalcShape( reference, potentialShape );
+				double c = 0.0, gradZ = 0.0;
+				if ( conductorFieldSet && r > 0.0 )
+					conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
+				out.radius.push_back( r );
+				out.fluxShape.insert( out.fluxShape.end(), fluxShape.GetData(), fluxShape.GetData() + fluxShape.Size() );
+				out.potentialShape.insert( out.potentialShape.end(), potentialShape.GetData(),
+				                           potentialShape.GetData() + potentialShape.Size() );
+				out.conductor.insert( out.conductor.end(), { conductorPsi( r, 0.0 ), c, gradZ } );
+			}
+	}
+
+	GradShafranovSolver::MidplanePoints const *GradShafranovSolver::midplanePointsAt( std::size_t run, int count ) const
+	{
+		if ( run >= midplanePointTable.size() )
+			return nullptr;
+		std::size_t level = 0;
+		for ( int n = count; n > 1; n /= 2 )
+			++level;
+		return level < midplanePointTable[ run ].size() ? &midplanePointTable[ run ][ level ] : nullptr;
+	}
+
 	void GradShafranovSolver::buildMidplaneRuns()
 	{
 		if ( !midplaneRunStart.empty() )
 			return;
+		midplanePointTable.clear();
 
 		/*
-		 * THE ELEMENTS ALONG z = 0, ONCE PER SOLVE: a fine sampling located in
-		 * one batch by meq::PointLocator's bin grid, compressed into runs, and
+		 * THE ELEMENTS ALONG z = 0, ONCE PER SOLVE: a fine sampling located by
+		 * meq::PointLocator's bin grid, compressed into runs, and
 		 * each run's start then bisected onto the face where the midplane
 		 * enters it. The runs are the PANELS the flux is integrated over, so
 		 * each must lie in one element: a panel straddling a face would
@@ -15567,21 +15860,71 @@ namespace
 		midplaneRMin = std::max( 0.0, static_cast<double>( lower( 0 ) ) );
 		midplaneRMax = upper( 0 );
 
+		/*
+		 * IN TWO BATCHES: every sixteenth sample first, then the samples
+		 * between two of those that lie in one element, by one inverse map
+		 * each, and whatever is left located as the first batch is.
+		 */
 		int const count = 16384;
-		mfem::Vector positions( 2*count );
+		int const stride = 16;
+		mfem::Vector positions( count );
 		for ( int i = 0; i < count; ++i )
-		{
 			positions( i ) = midplaneRMin + ( midplaneRMax - midplaneRMin )*i/( count - 1.0 );
-			positions( count + i ) = 0.0;
-		}
+		std::vector<int> sampleElement( static_cast<std::size_t>( count ), -1 );
 		PointLocator locator( mesh );
-		locator.locate( positions );
+		auto locate = [ & ]( std::vector<int> const &samples )
+		{
+			int const total = static_cast<int>( samples.size() );
+			if ( total == 0 )
+				return;
+			mfem::Vector batch( 2*total );
+			for ( int k = 0; k < total; ++k )
+			{
+				batch( k ) = positions( samples[ static_cast<std::size_t>( k ) ] );
+				batch( total + k ) = 0.0;
+			}
+			locator.locate( batch );
+			for ( int k = 0; k < total; ++k )
+				if ( locator.codes()[ k ] != 2 )
+					sampleElement[ static_cast<std::size_t>( samples[ static_cast<std::size_t>( k ) ] ) ]
+						= locator.elements()[ k ];
+		};
+		std::vector<int> samples;
+		for ( int i = 0; i < count; i += stride )
+			samples.push_back( i );
+		if ( samples.back() != count - 1 )
+			samples.push_back( count - 1 );
+		locate( samples );
+		std::vector<char> settled( static_cast<std::size_t>( count ), 0 );
+		for ( int const i : samples )
+			settled[ static_cast<std::size_t>( i ) ] = 1;
+		int const blocks = static_cast<int>( samples.size() ) - 1;
+		MEQ_OMP( parallel for schedule( static ) if ( ::meq::hostLoopsAreSafe() ) )
+		for ( int b = 0; b < blocks; ++b )
+		{
+			int const from = samples[ static_cast<std::size_t>( b ) ], to = samples[ static_cast<std::size_t>( b ) + 1 ];
+			int const element = sampleElement[ static_cast<std::size_t>( from ) ];
+			if ( element < 0 || element != sampleElement[ static_cast<std::size_t>( to ) ] )
+				continue;
+			mfem::IntegrationPoint reference;
+			for ( int i = from + 1; i < to; ++i )
+				if ( midplaneReference( element, positions( i ), reference ) )
+				{
+					sampleElement[ static_cast<std::size_t>( i ) ] = element;
+					settled[ static_cast<std::size_t>( i ) ] = 1;
+				}
+		}
+		samples.clear();
+		for ( int i = 0; i < count; ++i )
+			if ( !settled[ static_cast<std::size_t>( i ) ] )
+				samples.push_back( i );
+		locate( samples );
 		double previous = -1.0;
 		for ( int i = 0; i < count; ++i )
 		{
-			if ( locator.codes()[ i ] == 2 )
+			int const element = sampleElement[ static_cast<std::size_t>( i ) ];
+			if ( element < 0 )
 				continue;
-			int const element = locator.elements()[ i ];
 			if ( midplaneRunElement.empty() || midplaneRunElement.back() != element )
 			{
 				double start = positions( i );
@@ -15646,26 +15989,36 @@ namespace
 		// REENTRANT, so a caller may read the field from several threads
 		// (tabulateMidplaneCrossing()): each thread its own scratch, and the
 		// space's dofs by the overload that leaves its DoFTrans alone.
-		auto fluxAt = [ this, &state ]( int element, double radius, int component ) -> double
+		// One inverse map and one evaluation of each basis a point: the potential's
+		// only where @a psiH is asked for, with it q_z.
+		auto stateAt = [ this, &state ]( int element, double radius, double &qR, double *qZ, double *psiH )
 		{
 			mfem::IntegrationPoint reference;
 			midplaneReference( element, radius, reference );
-			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			thread_local mfem::Vector fluxShape;
-			thread_local mfem::Array<int> fluxDofs;
-			fluxShape.SetSize( fluxFe->GetDof() );
-			fluxFe->CalcShape( reference, fluxShape );
+			thread_local mfem::Vector shape;
+			thread_local mfem::Array<int> dofs;
 			mfem::DofTransformation transformation;
-			fluxFes->GetElementDofs( element, fluxDofs, transformation );
-			fluxFes->DofsToVDofs( component, fluxDofs );
-			double value = 0.0;
-			for ( int i = 0; i < fluxDofs.Size(); ++i )
-				value -= fluxShape( i )*state( fluxDofs[ i ] );
-			return value;
-		};
-		auto qR = [ fluxAt ]( int element, double radius ) -> double
-		{
-			return fluxAt( element, radius, 0 );
+			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
+			shape.SetSize( fluxFe->GetDof() );
+			fluxFe->CalcShape( reference, shape );
+			fluxFes->GetElementDofs( element, dofs, transformation );
+			fluxFes->DofsToVDofs( dofs );
+			int const scalar = dofs.Size()/2;
+			qR = 0.0;
+			for ( int i = 0; i < scalar; ++i )
+				qR -= shape( i )*state( dofs[ i ] );
+			if ( psiH == nullptr )
+				return;
+			*qZ = 0.0;
+			for ( int i = 0; i < scalar; ++i )
+				*qZ -= shape( i )*state( dofs[ scalar + i ] );
+			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
+			shape.SetSize( potentialFe->GetDof() );
+			potentialFe->CalcShape( reference, shape );
+			potentialFes->GetElementDofs( element, dofs, transformation );
+			*psiH = 0.0;
+			for ( int i = 0; i < dofs.Size(); ++i )
+				*psiH += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
 		};
 
 		/*
@@ -15684,37 +16037,24 @@ namespace
 		 * with divideOutAnisotropy false.
 		 */
 		bool const divides = divideOutAnisotropy && anisotropyValue != nullptr;
-		auto potentialAt = [ this, &state ]( int element, double radius ) -> double
-		{
-			mfem::IntegrationPoint reference;
-			midplaneReference( element, radius, reference );
-			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
-			mfem::Vector shape( potentialFe->GetDof() );
-			potentialFe->CalcShape( reference, shape );
-			mfem::Array<int> dofs;
-			mfem::DofTransformation transformation;
-			potentialFes->GetElementDofs( element, dofs, transformation );
-			double value = 0.0;
-			for ( int i = 0; i < dofs.Size(); ++i )
-				value += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
-			return value;
-		};
-		// Delta at ( R, 0 ) and dpsi_c/dR there; Delta zero off this branch.
-		bool const readsField = fieldAnisotropyValue != nullptr;
-		auto deltaAt = [ this, divides, readsField, potentialAt, fluxAt ]( int element, double radius,
-		                                                                  double &conductorSlope ) -> double
+		// r q_R, Delta and dpsi_c/dR at ( r, 0 ), and psi_c where asked for;
+		// Delta zero off this branch.
+		auto pointAt = [ this, divides, stateAt ]( int element, double radius, double &flux, double &delta,
+		                                           double &conductorSlope, double *conductor )
 		{
 			conductorSlope = 0.0;
+			delta = 0.0;
 			double gradZ = 0.0;
 			if ( conductorFieldSet && radius > 0.0 )
 				conductorFieldSet->gradPsi( radius, 0.0, conductorSlope, gradZ );
-			if ( !divides )
-				return 0.0;
-			double const psi = potentialAt( element, radius ) + conductorPsi( radius, 0.0 );
-			if ( !readsField )
-				return anisotropyAt( radius, 0.0, psi, nullptr );
-			return midplaneDelta( radius, psi, radius*fluxAt( element, radius, 0 ) + conductorSlope,
-			                      radius*fluxAt( element, radius, 1 ) + gradZ ).delta;
+			double const psiC = divides || conductor != nullptr ? conductorPsi( radius, 0.0 ) : 0.0;
+			if ( conductor != nullptr )
+				*conductor = psiC;
+			double qR = 0.0, qZ = 0.0, psiH = 0.0;
+			stateAt( element, radius, qR, &qZ, divides ? &psiH : nullptr );
+			flux = radius*qR;
+			if ( divides )
+				delta = midplaneDelta( radius, psiH + psiC, flux + conductorSlope, radius*qZ + gradZ ).delta;
 		};
 
 		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
@@ -15728,19 +16068,24 @@ namespace
 		std::vector<std::vector<double>> integrals;
 		std::vector<int> const pieces = divides ? midplanePanelPieces( state, &integrals )
 		                                        : std::vector<int>( midplaneRunStart.size(), 1 );
-		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to )
+		auto integral = [ stateAt, pointAt, divides, &rule ]( int element, double from, double to )
 		{
 			double sum = 0.0;
 			double const width = to - from;
 			for ( int i = 0; i < rule.GetNPoints(); ++i )
 			{
 				double const r = from + width*rule.IntPoint( i ).x;
-				double slope = r*qR( element, r );
+				double slope = 0.0;
 				if ( divides )
 				{
-					double conductorSlope = 0.0;
-					double const delta = deltaAt( element, r, conductorSlope );
+					double delta = 0.0, conductorSlope = 0.0;
+					pointAt( element, r, slope, delta, conductorSlope, nullptr );
 					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
+				}
+				else
+				{
+					stateAt( element, r, slope, nullptr, nullptr );
+					slope *= r;
 				}
 				sum += rule.IntPoint( i ).weight*slope;
 			}
@@ -15776,8 +16121,7 @@ namespace
 			}
 		}
 
-		return [ this, qR, deltaAt, integral, cumulative, pieces ]( double radius, double &psi,
-		                                                     double &dPsiDR ) -> bool
+		return [ this, pointAt, integral, cumulative, pieces ]( double radius, double &psi, double &dPsiDR ) -> bool
 		{
 			if ( !( radius >= midplaneRunStart.front() && radius <= midplaneRunEnd ) )
 				return false;
@@ -15787,11 +16131,11 @@ namespace
 			int const element = midplaneRunElement[ run ];
 			double start = 0.0;
 			int const piece = midplanePieceAt( run, pieces[ run ], radius, start );
+			double flux = 0.0, delta = 0.0, conductorSlope = 0.0, conductor = 0.0;
+			pointAt( element, radius, flux, delta, conductorSlope, &conductor );
 			psi = cumulative[ run ][ static_cast<std::size_t>( piece ) ] + integral( element, start, radius )
-			      + conductorPsi( radius, 0.0 );
-			double conductorSlope = 0.0;
-			double const delta = deltaAt( element, radius, conductorSlope );
-			dPsiDR = ( radius*qR( element, radius ) + conductorSlope )/( 1.0 - delta );
+			      + conductor;
+			dPsiDR = ( flux + conductorSlope )/( 1.0 - delta );
 			return true;
 		};
 	}
@@ -15856,6 +16200,8 @@ namespace
 	MidplaneField GradShafranovSolver::midplaneField( double &rMin, double &rMax )
 	{
 		buildMidplaneRuns();
+		// A caller may have moved the conductors since the solve.
+		midplanePointTable.clear();
 		countedHostRead( solution, __LINE__ );
 		rMin = midplaneRMin;
 		rMax = midplaneRMax;
@@ -19721,7 +20067,7 @@ namespace
 	bool GradShafranovSolver::midplaneCovector( double radius, mfem::Vector const &state,
 	                                            std::vector<int> &dofs, std::vector<double> &weights,
 	                                            double &dAxis, double &dBoundary,
-	                                            std::vector<int> const *knownPieces ) const
+	                                            MidplaneRows const *known ) const
 	{
 		dAxis = 0.0;
 		dBoundary = 0.0;
@@ -19740,113 +20086,172 @@ namespace
 		 * derivatives are r/( 1 - Delta ) against q_R and
 		 * ( r q_R + c )/( 1 - Delta )^2 against Delta, Delta reading psi_h + psi_c
 		 * there and, in Psi, both labels -- and, where it reads B, both
-		 * components of the total moment r q + grad psi_c. Entries are summed by
-		 * index, so each appears once.
+		 * components of the total moment r q + grad psi_c. The panels short of
+		 * radius's are the caller's (midplaneRowsOf()), the same for every
+		 * radius past them.
 		 */
-		std::map<int, double> row;
-		mfem::IntegrationPoint reference;
-		mfem::Vector shape;
-		mfem::Array<int> elementDofs;
-		// The space's dofs by the overload that leaves its DoFTrans alone: the
-		// knots' rows are taken at once.
-		mfem::DofTransformation transformation;
+		MidplaneRows const own = known == nullptr ? midplaneRowsOf( state ) : MidplaneRows{};
+		MidplaneRows const &rows = known != nullptr ? *known : own;
+
+		mfem::Vector anchor;
 		{
 			int const element = midplaneRunElement.front();
+			mfem::IntegrationPoint reference;
 			midplaneReference( element, midplaneRunStart.front(), reference );
 			mfem::FiniteElement const *fe = potentialFes->GetFE( element );
-			shape.SetSize( fe->GetDof() );
-			fe->CalcShape( reference, shape );
-			potentialFes->GetElementDofs( element, elementDofs, transformation );
-			for ( int i = 0; i < elementDofs.Size(); ++i )
-				row[ blockOffsets[ 1 ] + elementDofs[ i ] ] += shape( i );
+			anchor.SetSize( fe->GetDof() );
+			fe->CalcShape( reference, anchor );
 		}
-
-		bool const labels = anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux;
-		double const axis = labels ? normalisedSource->normalisation() : 0.0;
-		double const boundary = labels ? normalisedSource->boundaryNormalisation() : 0.0;
-		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
-			2*( order() + 1 ) + 3 );
 		std::size_t const last = static_cast<std::size_t>(
 			std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 			- midplaneRunStart.begin() - 1 );
-		// midplaneFieldOf()'s pieces, from the same state: every piece of a
-		// panel short of the last, and on the last those before radius's and
-		// the part of its own.
-		std::vector<int> const found = knownPieces != nullptr ? std::vector<int>() : midplanePanelPieces( state );
-		std::vector<int> const &pieces = knownPieces != nullptr ? *knownPieces : found;
-		mfem::Vector fluxShape, potentialShape;
-		mfem::Array<int> fluxDofs, potentialDofs;
+
+		// Every whole piece of radius's own panel short of the one it is in, and
+		// the part of that one.
+		MidplanePanelRow partial;
+		{
+			double const from = midplaneRunStart[ last ];
+			double const to = last + 1 < midplaneRunStart.size() ? midplaneRunStart[ last + 1 ] : midplaneRunEnd;
+			int const count = rows.pieces[ last ];
+			double const whole = ( to - from )/count;
+			double start = 0.0;
+			int const before = midplanePieceAt( last, count, radius, start );
+			MidplanePoints computed;
+			if ( before > 0 )
+			{
+				MidplanePoints const *at = midplanePointsAt( last, count );
+				if ( at == nullptr )
+				{
+					fillMidplanePoints( last, from, whole, count, computed );
+					at = &computed;
+				}
+				addMidplaneRow( *at, before, whole, state, partial );
+			}
+			MidplanePoints rest;
+			fillMidplanePoints( last, start, radius - start, 1, rest );
+			addMidplaneRow( rest, 1, radius - start, state, partial );
+		}
+
+		// The space's dofs by the overload that leaves its DoFTrans alone: the
+		// knots' rows are taken at once.
+		mfem::DofTransformation transformation;
+		mfem::Array<int> elementDofs;
 		for ( std::size_t run = 0; run <= last; ++run )
 		{
+			MidplanePanelRow const &panel = run == last ? partial : rows.panels[ run ];
 			int const element = midplaneRunElement[ run ];
-			double const from = midplaneRunStart[ run ];
-			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
-			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
-			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
-			fluxShape.SetSize( fluxFe->GetDof() );
-			potentialShape.SetSize( potentialFe->GetDof() );
-			fluxFes->GetElementDofs( element, fluxDofs, transformation );
-			int const scalar = fluxDofs.Size();
-			fluxFes->DofsToVDofs( fluxDofs );
-			potentialFes->GetElementDofs( element, potentialDofs, transformation );
-			double const whole = ( to - from )/pieces[ run ];
-			double partStart = 0.0;
-			int const taken = run == last ? midplanePieceAt( run, pieces[ run ], radius, partStart ) + 1 : pieces[ run ];
-			for ( int n = 0; n < taken*rule.GetNPoints(); ++n )
+			fluxFes->GetElementDofs( element, elementDofs, transformation );
+			fluxFes->DofsToVDofs( elementDofs );
+			// q_z is read by a Delta that reads the field alone.
+			int const flux = fieldAnisotropyValue != nullptr ? elementDofs.Size() : elementDofs.Size()/2;
+			for ( int j = 0; j < flux; ++j )
 			{
-				int const i = n % rule.GetNPoints();
-				int const piece = n/rule.GetNPoints();
-				bool const partial = run == last && piece + 1 == taken;
-				double const start = partial ? partStart : from + piece*whole;
-				double const width = partial ? radius - partStart : whole;
-				double const r = start + width*rule.IntPoint( i ).x;
-				midplaneReference( element, r, reference );
-				fluxFe->CalcShape( reference, fluxShape );
-				potentialFe->CalcShape( reference, potentialShape );
-				double qR = 0.0, qZ = 0.0;
-				for ( int j = 0; j < scalar; ++j )
-				{
-					qR -= fluxShape( j )*state( fluxDofs[ j ] );
-					qZ -= fluxShape( j )*state( fluxDofs[ scalar + j ] );
-				}
-				double psiH = 0.0;
-				for ( int j = 0; j < potentialDofs.Size(); ++j )
-					psiH += potentialShape( j )*state( blockOffsets[ 1 ] + potentialDofs[ j ] );
-				double c = 0.0, gradZ = 0.0;
-				if ( conductorFieldSet && r > 0.0 )
-					conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
-				double const psi = psiH + conductorPsi( r, 0.0 );
-				MidplaneDelta const at = midplaneDelta( r, psi, r*qR + c, r*qZ + gradZ );
-				double const dDeltaDPsi = at.dPsi;
-				double const tension = 1.0 - at.delta;
-				double const w = rule.IntPoint( i ).weight*width;
-				// d s/d Delta, against which psi_h and the labels move it.
-				double const againstDelta = w*( r*qR + c )/( tension*tension );
-				for ( int j = 0; j < scalar; ++j )
-					row[ fluxDofs[ j ] ] -= w*r*fluxShape( j )/tension;
-				if ( fieldAnisotropyValue != nullptr )
-					for ( int j = 0; j < scalar; ++j )
-					{
-						row[ fluxDofs[ j ] ] -= againstDelta*at.dMomentR*r*fluxShape( j );
-						row[ fluxDofs[ scalar + j ] ] -= againstDelta*at.dMomentZ*r*fluxShape( j );
-					}
-				for ( int j = 0; j < potentialDofs.Size(); ++j )
-					row[ blockOffsets[ 1 ] + potentialDofs[ j ] ]
-						+= againstDelta*dDeltaDPsi*potentialShape( j );
-				if ( labels )
-				{
-					double const normalised = ( psi - boundary )/( axis - boundary );
-					dAxis += againstDelta*( -dDeltaDPsi*normalised );
-					dBoundary += againstDelta*dDeltaDPsi*( normalised - 1.0 );
-				}
+				dofs.push_back( elementDofs[ j ] );
+				weights.push_back( panel.weights[ static_cast<std::size_t>( j ) ] );
 			}
-		}
-		for ( auto const &entry : row )
-		{
-			dofs.push_back( entry.first );
-			weights.push_back( entry.second );
+			std::size_t const potential = static_cast<std::size_t>( elementDofs.Size() );
+			potentialFes->GetElementDofs( element, elementDofs, transformation );
+			for ( int j = 0; j < elementDofs.Size(); ++j )
+			{
+				dofs.push_back( blockOffsets[ 1 ] + elementDofs[ j ] );
+				weights.push_back( panel.weights[ potential + static_cast<std::size_t>( j ) ]
+				                   + ( run == 0 ? anchor( j ) : 0.0 ) );
+			}
+			dAxis += panel.dAxis;
+			dBoundary += panel.dBoundary;
 		}
 		return true;
+	}
+
+	void GradShafranovSolver::addMidplaneRow( MidplanePoints const &points, int pieces, double width,
+	                                          mfem::Vector const &state, MidplanePanelRow &row ) const
+	{
+		mfem::IntegrationRule const &rule = mfem::IntRules.Get( mfem::Geometry::SEGMENT,
+			2*( order() + 1 ) + 3 );
+		bool const labels = anisotropyValue->argument() == Anisotropy::Argument::NormalisedFlux;
+		double const axis = labels ? normalisedSource->normalisation() : 0.0;
+		double const boundary = labels ? normalisedSource->boundaryNormalisation() : 0.0;
+		std::size_t const scalar = points.fluxDofs.size()/2;
+		std::size_t const potentials = points.potentialDofs.size();
+		row.weights.resize( 2*scalar + potentials, 0.0 );
+		double *const againstR = row.weights.data();
+		double *const againstZ = againstR + scalar;
+		double *const againstPsi = againstZ + scalar;
+		std::size_t const total = static_cast<std::size_t>( pieces*rule.GetNPoints() );
+		for ( std::size_t n = 0; n < total; ++n )
+		{
+			double const r = points.radius[ n ];
+			double const *const fluxShape = points.fluxShape.data() + n*scalar;
+			double const *const potentialShape = points.potentialShape.data() + n*potentials;
+			double qR = 0.0, qZ = 0.0;
+			for ( std::size_t j = 0; j < scalar; ++j )
+			{
+				qR -= fluxShape[ j ]*state( points.fluxDofs[ j ] );
+				qZ -= fluxShape[ j ]*state( points.fluxDofs[ scalar + j ] );
+			}
+			double psiH = 0.0;
+			for ( std::size_t j = 0; j < potentials; ++j )
+				psiH += potentialShape[ j ]*state( points.potentialDofs[ j ] );
+			double const c = points.conductor[ 3*n + 1 ], gradZ = points.conductor[ 3*n + 2 ];
+			double const psi = psiH + points.conductor[ 3*n ];
+			MidplaneDelta const at = midplaneDelta( r, psi, r*qR + c, r*qZ + gradZ );
+			double const tension = 1.0 - at.delta;
+			double const w = rule.IntPoint( static_cast<int>( n % static_cast<std::size_t>( rule.GetNPoints() ) ) ).weight
+			                 *width;
+			// d s/d Delta, against which psi_h and the labels move it.
+			double const againstDelta = w*( r*qR + c )/( tension*tension );
+			for ( std::size_t j = 0; j < scalar; ++j )
+				againstR[ j ] -= w*r*fluxShape[ j ]/tension;
+			if ( fieldAnisotropyValue != nullptr )
+				for ( std::size_t j = 0; j < scalar; ++j )
+				{
+					againstR[ j ] -= againstDelta*at.dMomentR*r*fluxShape[ j ];
+					againstZ[ j ] -= againstDelta*at.dMomentZ*r*fluxShape[ j ];
+				}
+			for ( std::size_t j = 0; j < potentials; ++j )
+				againstPsi[ j ] += againstDelta*at.dPsi*potentialShape[ j ];
+			if ( labels )
+			{
+				double const normalised = ( psi - boundary )/( axis - boundary );
+				row.dAxis += againstDelta*( -at.dPsi*normalised );
+				row.dBoundary += againstDelta*at.dPsi*( normalised - 1.0 );
+			}
+		}
+	}
+
+	GradShafranovSolver::MidplaneRows GradShafranovSolver::midplaneRowsOf( mfem::Vector const &state ) const
+	{
+		MidplaneRows out;
+		out.pieces = midplanePanelPieces( state );
+		out.panels.resize( midplaneRunStart.size() );
+		std::exception_ptr failure;
+		MEQ_OMP_ELEMENT_LOOP
+		for ( std::size_t run = 0; run < midplaneRunStart.size(); ++run )
+		{
+			try
+			{
+				double const from = midplaneRunStart[ run ];
+				double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+				int const count = out.pieces[ run ];
+				MidplanePoints const *at = midplanePointsAt( run, count );
+				MidplanePoints computed;
+				if ( at == nullptr )
+				{
+					fillMidplanePoints( run, from, ( to - from )/count, count, computed );
+					at = &computed;
+				}
+				addMidplaneRow( *at, count, ( to - from )/count, state, out.panels[ run ] );
+			}
+			catch ( ... )
+			{
+				MEQ_OMP( critical( meqGaugeRows ) )
+				if ( !failure )
+					failure = std::current_exception();
+			}
+		}
+		if ( failure )
+			std::rethrow_exception( failure );
+		return out;
 	}
 
 	bool GradShafranovSolver::assembleGaugeColumns( mfem::Vector const &state,
@@ -19958,19 +20363,35 @@ namespace
 				mfem::IntegrationRule const &ir =
 					mfem::IntRules.Get( el.GetGeomType(), quadratureOrder );
 
+				// The residual's quadrature table, as assembleNormalisationColumn()
+				// reads it.
+				mfem::real_t const *tabulated = nullptr;
+				QuadratureTable::Point const *const at = sourceIntegrator
+					? sourceIntegrator->quadratureTable().points( mesh, e, el, ir, tabulated ) : nullptr;
+
 				for ( int i = 0; i < ir.GetNPoints(); ++i )
 				{
 					mfem::IntegrationPoint const &ip = ir.IntPoint( i );
-					tr.SetIntPoint( &ip );
-					el.CalcShape( ip, shape );
-					tr.Transform( ip, point );
-
-					double const radius = point( 0 );
-					double const z = point( 1 );
+					mfem::real_t const *shapeAt = shape.GetData();
+					double radius = 0.0, z = 0.0;
+					if ( at != nullptr )
+					{
+						shapeAt = tabulated + i*dof;
+						radius = at[ i ].radius;
+						z = at[ i ].z;
+					}
+					else
+					{
+						tr.SetIntPoint( &ip );
+						el.CalcShape( ip, shape );
+						tr.Transform( ip, point );
+						radius = point( 0 );
+						z = point( 1 );
+					}
 
 					double psi = 0.0;
 					for ( int j = 0; j < dof; ++j )
-						psi += shape( j )*state( potentialStart + dofs[ j ] );
+						psi += shapeAt[ j ]*state( potentialStart + dofs[ j ] );
 					psi += conductorPsiAtQuadrature( e, i );
 
 					double dFdW = 0.0, dFdWPrime = 0.0;
@@ -19984,7 +20405,7 @@ namespace
 						continue;
 
 					basis.basis( ( psi - boundary )/span, phi.data(), phiPrime.data(), nullptr );
-					double const weight = ip.weight*tr.Weight();
+					double const weight = at != nullptr ? at[ i ].weight : ip.weight*tr.Weight();
 					for ( std::size_t k = 0; k < knots; ++k )
 					{
 						double const derivative = ( dFdW*phi[ k ] + dFdWPrime*phiPrime[ k ] )*crossings[ k ];
@@ -19994,7 +20415,7 @@ namespace
 						double const factor = -weight*derivative/radius;
 						mfem::Vector &column = out[ k ];
 						for ( int j = 0; j < dof; ++j )
-							column( potentialStart + dofs[ j ] ) += factor*shape( j );
+							column( potentialStart + dofs[ j ] ) += factor*shapeAt[ j ];
 					}
 				}
 			}
@@ -20142,6 +20563,8 @@ namespace
 				int element1 = -1, element2 = -1;
 				mesh.GetFaceElements( side.face, &element1, &element2 );
 				int const element = side.second ? element2 : element1;
+				if ( !following.mayFollow( element ) )
+					continue;
 				mfem::FiniteElement const &el = *potentialFes->GetFE( element );
 				mfem::FiniteElement const &traceEl = *traceFes->GetFaceElement( side.face );
 				// AssembleHDGFaceVector()'s default rule; the integrators carry none.
@@ -20277,15 +20700,22 @@ namespace
 		if ( refused )
 			return false;
 
+		// A column a thread, each in the faces' order.
+		std::vector< Piece const * > held;
 		for ( Piece const &piece : pieces )
+			if ( !piece.rows.empty() )
+				held.push_back( &piece );
+		int const columns = static_cast< int >( count );
+		MEQ_OMP( parallel for schedule( static ) if ( columns > 1 && ::meq::hostLoopsAreSafe() ) )
+		for ( int k = 0; k < columns; ++k )
 		{
-			std::size_t const rows = piece.rows.size();
-			for ( std::size_t k = 0; k < count && rows > 0; ++k )
+			double *const column = out[ static_cast< std::size_t >( k ) ]->GetData();
+			for ( Piece const *piece : held )
 			{
-				mfem::Vector &column = *out[ k ];
-				double const *values = piece.values.data() + k*rows;
+				std::size_t const rows = piece->rows.size();
+				double const *values = piece->values.data() + static_cast< std::size_t >( k )*rows;
 				for ( std::size_t j = 0; j < rows; ++j )
-					column( piece.rows[ j ] ) += values[ j ];
+					column[ piece->rows[ j ] ] += values[ j ];
 			}
 		}
 		return true;
@@ -26398,6 +26828,7 @@ namespace
 		 */
 		midplaneRunStart.clear();
 		midplaneRunElement.clear();
+		midplanePointTable.clear();
 		midplaneRefreshCount = 0;
 		// THE FIXED CURVE, FROM THE VACUUM, IF THE SOURCE HAS NONE: once in
 		// the source's life, and never refreshed below. A no-op otherwise.
@@ -26648,20 +27079,34 @@ namespace
 		 * 1e-15 to 7e-15 in double and from 2e-07 to 4e-06 in single, 0.4 % of
 		 * psi* (M-317). Assembled afresh at each accepted `a`, a trial forms
 		 * only its own step, which vanishes as Newton converges. One host
-		 * assembly and one upload a step, against one a TRIAL before. The
-		 * caller re-evaluates the residual against the new base, so the next
-		 * step's merit and its trials read one load.
+		 * assembly and one upload a step, against one a TRIAL before.
+		 *
+		 * @a at is the residual at the accepted state, moved to the new base so
+		 * that the next step's merit and its trials read one load. The residual
+		 * is A( x ) - b with b in the flux rows alone, so on the host it moves
+		 * by the difference of the two loads and nothing is evaluated; true
+		 * where the caller must evaluate it, under a Device, whose residual
+		 * is resident.
 		 */
-		auto rebaseExteriorLoad = [ & ]() -> bool
+		auto rebaseExteriorLoad = [ & ]( mfem::Vector &at ) -> bool
 		{
 			if ( !loadIsAffine )
 				return false;
+			bool const evaluate = mfem::Device::Allows( mfem::Backend::DEVICE_MASK );
+			mfem::Vector before;
+			if ( !evaluate )
+				before = darcyRhs.GetBlock( 0 );
 			mfem::Vector fresh;
 			assembleExteriorDatumLoad( fresh );
 			loadAtBase = fresh;
 			loadBaseCoefficients = exteriorCoefficientValues;
 			moveExteriorLoad();
-			return true;
+			if ( evaluate )
+				return true;
+			mfem::Vector const &after = darcyRhs.GetBlock( 0 );
+			for ( int i = 0; i < after.Size(); ++i )
+				at( i ) -= after( i ) - before( i );
+			return false;
 		};
 		if ( nModes > 0 )
 		{
@@ -29047,24 +29492,24 @@ namespace
 				// reads both labels through Delta's Psi: a sum over every panel
 				// inside its knot, each knot's independent of the others'.
 				std::vector<char> onMidplane( static_cast<std::size_t>( nGauge ), 0 );
-				auto rowOf = [ & ]( int k, std::vector<int> const *pieces )
+				auto rowOf = [ & ]( int k, MidplaneRows const *rows )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
 					double psi = 0.0;
 					onMidplane[ at ] = midplaneCovector( gaugeR[ at ], unknown, gaugeRowDofs[ at ], gaugeRowWeights[ at ],
-					                                     gaugeAxisRow[ at ], gaugeBoundaryRow[ at ], pieces )
+					                                     gaugeAxisRow[ at ], gaugeBoundaryRow[ at ], rows )
 					                   && field( gaugeR[ at ], psi, gaugeSlope[ at ] );
 				};
 				if ( anisotropyValue != nullptr )
 				{
-					std::vector<int> const pieces = midplanePanelPieces( unknown );
+					MidplaneRows const rows = midplaneRowsOf( unknown );
 					std::exception_ptr failure;
 					MEQ_OMP_ELEMENT_LOOP
 					for ( int k = 0; k < nGauge; ++k )
 					{
 						try
 						{
-							rowOf( k, &pieces );
+							rowOf( k, &rows );
 						}
 						catch ( ... )
 						{
@@ -31414,9 +31859,9 @@ namespace
 				decisionFlips = cutCertificates( unknown, certificates );
 
 			// The step is taken, by Armijo or by the fallback: re-base the load
-			// at its `a`, and read the residual the next step starts from
-			// against it.
-			if ( nModes > 0 && rebaseExteriorLoad() )
+			// at its `a`, and carry the residual the next step starts from to
+			// it.
+			if ( nModes > 0 && rebaseExteriorLoad( residual ) )
 				fieldResidual( unknown, s, residual );
 
 			/*
