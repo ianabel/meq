@@ -1,0 +1,233 @@
+{
+ "stem": "machine-c-mast",
+ "reference": "C_mast_spherical",
+ "machine": "MAST_sym",
+ "conductor_model": "filament",
+ "notes": "Spherical tokamak (MAST, up-down symmetric circuits): aspect ratio about 1.5, elongation above 2, low fvac.",
+ "grid": {
+  "Rmin": 0.1,
+  "Rmax": 2.0,
+  "Zmin": -2.0,
+  "Zmax": 2.0,
+  "nx": 129,
+  "ny": 129
+ },
+ "order": 4,
+ "Ip": 500000.00046,
+ "fvac": 0.5,
+ "profile": {
+  "npsi": 256,
+  "P0": 1.0,
+  "F0": 8.328076525334395e-07,
+  "frac_p": 0.55,
+  "R0": 0.9,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0
+ },
+ "conductors": [
+  {
+   "label": "P2.P2U",
+   "kind": "Coil",
+   "total_current": 25734.96883,
+   "R": 0.49,
+   "Z": 1.76,
+   "turns": 1
+  },
+  {
+   "label": "P2.P2L",
+   "kind": "Coil",
+   "total_current": 25734.96883,
+   "R": 0.49,
+   "Z": -1.76,
+   "turns": 1
+  },
+  {
+   "label": "P3.P3U",
+   "kind": "Coil",
+   "total_current": 7101.0661865,
+   "R": 1.1,
+   "Z": 1.1,
+   "turns": 1
+  },
+  {
+   "label": "P3.P3L",
+   "kind": "Coil",
+   "total_current": 7101.0661865,
+   "R": 1.1,
+   "Z": -1.1,
+   "turns": 1
+  },
+  {
+   "label": "P4.P4U",
+   "kind": "Coil",
+   "total_current": -39724.187266,
+   "R": 1.51,
+   "Z": 1.095,
+   "turns": 1
+  },
+  {
+   "label": "P4.P4L",
+   "kind": "Coil",
+   "total_current": -39724.187266,
+   "R": 1.51,
+   "Z": -1.095,
+   "turns": 1
+  },
+  {
+   "label": "P5.P5U",
+   "kind": "Coil",
+   "total_current": -148066.85481,
+   "R": 1.66,
+   "Z": 0.52,
+   "turns": 1
+  },
+  {
+   "label": "P5.P5L",
+   "kind": "Coil",
+   "total_current": -148066.85481,
+   "R": 1.66,
+   "Z": -0.52,
+   "turns": 1
+  },
+  {
+   "label": "P6.P6U",
+   "kind": "Coil",
+   "total_current": 1.2148060076e-06,
+   "R": 1.5,
+   "Z": 0.9,
+   "turns": 1
+  },
+  {
+   "label": "P6.P6L",
+   "kind": "Coil",
+   "total_current": -1.2148060076e-06,
+   "R": 1.5,
+   "Z": -0.9,
+   "turns": 1
+  },
+  {
+   "label": "P1",
+   "kind": "Solenoid",
+   "total_current": -7026678.49,
+   "Rs": 0.15,
+   "Zsmin": -1.45,
+   "Zsmax": 1.45,
+   "Ns": 100
+  }
+ ],
+ "wall_R": [],
+ "wall_Z": [],
+ "design": {
+  "xpoints": [
+   [
+    0.7,
+    -1.1
+   ],
+   [
+    0.7,
+    1.1
+   ]
+  ],
+  "isoflux": [
+   [
+    0.7,
+    -1.1,
+    1.45,
+    0.0
+   ],
+   [
+    0.7,
+    1.1,
+    1.45,
+    0.0
+   ],
+   [
+    0.7,
+    -1.1,
+    0.7,
+    1.1
+   ]
+  ],
+  "R0": 0.9,
+  "Ip": 500000.0,
+  "fvac": 0.5,
+  "frac_p": 0.55,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0,
+  "seed_paxis": 1000.0,
+  "limiter": null
+ },
+ "answers": {
+  "freegs4e 0.16.0 (PyPI)": {
+   "psi_axis": 0.058058962097691874,
+   "psi_bndry": -0.023609937391773854,
+   "Raxis": 1.0076817989268863,
+   "Zaxis": -1.447354297066612e-11,
+   "xpoints": [
+    [
+     0.7004985546063254,
+     -1.0996457719034227,
+     -0.023609937391773854
+    ],
+    [
+     0.7004985545986749,
+     1.099645771880124,
+     -0.023609937392561224
+    ],
+    [
+     1.0735604933927871,
+     -1.0995584330430026,
+     -0.030005694238024988
+    ],
+    [
+     1.0735604933915686,
+     1.0995584330460138,
+     -0.03000569423904035
+    ]
+   ],
+   "L": 703538.0117138751,
+   "Ip": 500000.00046000007,
+   "picard_rel": 4.1574425077363056e-12
+  },
+  "freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)": {
+   "psi_axis": 0.058058962095788196,
+   "psi_bndry": -0.02360993739211853,
+   "Raxis": 1.0076817989138083,
+   "Zaxis": -1.1262991931692873e-11,
+   "xpoints": [
+    [
+     0.7004985545974716,
+     -1.099645771897344,
+     -0.02360993739211853
+    ],
+    [
+     0.7004985545928037,
+     1.0996457718798418,
+     -0.023609937392703045
+    ],
+    [
+     1.07356049339375,
+     -1.0995584330446893,
+     -0.03000569423885296
+    ],
+    [
+     1.0735604933925182,
+     1.0995584330468684,
+     -0.03000569423952965
+    ]
+   ],
+   "L": 703538.011713762,
+   "Ip": 500000.00046000007,
+   "picard_rel": 3.948616739617685e-11
+  }
+ },
+ "seed": {
+  "file": "machine-c-mast-seed.npz",
+  "made_from": "continuation in the coil currents from fgsref.py's inverse answer under freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)",
+  "precision": "float32: a seed selects the basin"
+ }
+}

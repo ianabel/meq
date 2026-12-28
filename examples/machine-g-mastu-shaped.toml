@@ -1,5 +1,5 @@
 # MACHINE-G-MASTU-SHAPED -- A FREE-BOUNDARY MEQ RUN OF
-# freegs4e's G_mastu_simple.
+# freegs4e's G_mastu_simple_shaped.
 #
 # WRITTEN BY tools/freegs4e-benchmark/make_diverted_case.py FROM THE
 # REFERENCE ITSELF -- every number here, the conductor rectangles and
@@ -12,25 +12,22 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   9.363926235735275e-02   axis at ( 0.988172, -0.000000 )
-#   psi_bndry  9.253953910234215e-03
-#   I_p        6.000000033773542e+05 A
-#   R0 0.8568  a 0.6630  A 1.604  kappa 2.1039  delta +0.4491
-#   X-point    ( 0.619112833, +1.130426696 ) psi 9.253953910234215e-03  ACTIVE
-#   X-point    ( 0.619112833, -1.130426696 ) psi 9.253953910130579e-03
-#   X-point    ( 0.236447441, +1.539217531 ) psi -1.155880389952386e-03
-#   X-point    ( 0.236447441, -1.539217531 ) psi -1.155880389961588e-03
+#   psi_axis   9.360545261398855e-02   axis at ( 0.987953, +0.000000 )
+#   psi_bndry  9.260539469238674e-03
+#   I_p        6.000000033800001e+05 A
+#   R0 0.8566  a 0.6630  A 1.604  kappa 2.1065  delta +0.4499
+#   X-point    ( 0.618506938, +1.131539566 ) psi 9.260539469238674e-03  ACTIVE
+#   X-point    ( 0.618506938, -1.131539566 ) psi 9.260539468983640e-03
+#   X-point    ( 0.236602399, +1.540262464 ) psi -1.201060637934985e-03
+#   X-point    ( 0.236602399, -1.540262464 ) psi -1.201060637967305e-03
 #   ( and 9 more saddles further out, at the coil nulls )
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 7.308e-06 of the amplitude in p' and 8.094e-03 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-g-mastu-shaped.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -72,9 +69,9 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 9.363926e-02, which is 37%
+# guess's own peak.  The reference converged to 9.360545e-02, which is 37%
 # away: this is a basin and not an answer.
-PsiAxis = 5.896162419e-02
+PsiAxis = 5.897021715e-02
 PlasmaCurrent = 6.0000000338e+05
 Mu0 = 1.25663706212e-6
 PPrimeFile = "machine-g-mastu-shaped-pprime.dat"
@@ -93,7 +90,7 @@ Name = "Solenoid"
 CentreR = 0.194750
 CentreZ = 0.000000
 HalfWidth = 0.020000
-HalfHeight = 1.581000
+HalfHeight = 1.585895
 Current = -5.7211667924e+05
 
 [[coils]]
@@ -101,7 +98,7 @@ Name = "Pc"
 CentreR = 0.067000
 CentreZ = 0.000000
 HalfWidth = 0.016750
-HalfHeight = 0.600000
+HalfHeight = 0.604255
 Current = -6.0874388444e+04
 
 [[coils]]
@@ -305,7 +302,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 2.2604 m away.  That distinction is the
+# reference achieved, which is 2.2615 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 0.620000000000

@@ -37,7 +37,6 @@ S=$PWD/source                              # the repository
 B=$S/tools/freegs4e-benchmark              # these scripts, and their venv
 R=$PWD/runs/freegs4e-benchmark             # everything they write
 MEQ=$PWD/install/double/bin                # meq and meq-run
-export PYTHONPATH=$PWD/../freegs4e         # freegs4e is not pip-installed; see below
 ```
 
 | | |
@@ -60,36 +59,80 @@ source**: `make_all.sh`, `make_fixed.sh`, `make_freeb_*.py` and
 `mastu_meq_config.py` write `examples/*.toml`, their tables and their guesses
 into `source/examples/`, every path in them relative to the TOML.
 
-## STANDING RULE: run freegs4e in the SAME mode as MEQ
+## THE REFERENCES: freegs4e's FORWARD SOLVE OF TRACKED INPUTS
 
-**Comparisons are to be forward against forward, and this harness is not yet
-that (open).** `fgsref.py` builds every reference through
-`SyncConstrain( xpoints=..., isoflux=... )` — freegs4e's **inverse** solve,
-which re-solves the coil currents on every Picard pass to hit X-point and
-isoflux targets. Those currents are an **output** of the reference and an
-**input** to MEQ, which solves **forward**. The two codes are therefore not
-answering the same question, and the residual between them is not a
-measurement of either solver.
+**Each shipped `examples/machine-*.toml` has its freegs4e problem tracked in
+`inputs/`**, and its reference is freegs4e's forward solve of that problem —
+currents frozen, `I_p` prescribed, the analytic profile shape the example's
+tables carry — which is the question MEQ is asked. `inputs/<stem>.json` writes
+the problem out in full: every conductor as the freegs4e object itself
+(filament, solenoid stack with its `Ns`, shaped coil with its quadrature) at
+its frozen current, the grid, the profile, the design targets, and the answer
+each freegs4e version gave; `inputs/<stem>-seed.npz` is the starting plasma
+flux. Nothing else is read, so a change to `freegs4e.machine` or to
+`fgsref.py` cannot move a reference.
 
-The tell is that the filament and ShapedCoil references — different conductor
-models — agree with each other on machine A's `psi_axis` to **8e-06**, because
-the inverse solve re-tunes to the same targets either way, while MEQ sits
-**2.4e-02** from both. Agreement also scatters by four orders of magnitude
-across machines (DIII-D shaped 3.4e-06, TCV shaped 3.5e-02, MAST-U 4.9e-02),
-tracking how sensitive each machine's forward solve is to its current set.
+```sh
+$B/venv/bin/python $B/forward_reference.py solve       # -> $R/forward/<case>.npz
+$B/venv/bin/python $B/forward_reference.py check       # against every recorded answer
+sh $S/tools/freegs4e-benchmark/make_all.sh             # examples from $R/forward/
+sh $S/tools/freegs4e-benchmark/make_all.sh "" --shaped
+$B/venv/bin/python $B/circuits.py $S/tests/unit/circuits
+```
 
-`forward.py` is that run: it rebuilds the machine from the `.npz` conductor
-table, freezes the currents, keeps `Ip_logic` on because MEQ prescribes the
-plasma current too, and solves with no `constrain`. On machine A it reproduces
-the inverse reference to **6.3e-08**.
+**The solve is Jacobian-free Newton-Krylov on freegs4e's own Picard map**,
+`P( psi ) - psi = 0`, checked by one plain Picard pass from the answer against
+freegs4e's criterion (relative change below 1e-9). Forward Picard alone does
+not converge on an elongated plasma: on MAST-U the axis moves 1.16× further
+off the midplane every pass and leaves the machine after about 60, having come
+within 7e-06. Newton converges each of the fourteen in two or three steps,
+seconds each.
 
-**BUT THE MODE IS NOT WHAT THE DISAGREEMENT IS, and that is measured rather
-than assumed.** On A the two modes agree with each other to 6.5e-08 at 129²,
-and refining the forward solve to 257² moves `psi_axis` by 1.1e-04 — against
-the 2.6e-02 MEQ sits away from both. So the rule stands as methodology and
-does NOT explain the per-machine scatter, which is open. `CLAUDE_FB.md`,
-*Standing rule: compare in the same mode MEQ solves in*, has the elimination
-on machine A; the profile conversion, for one, moves `psi_ax` by only 1e-05.
+**WHY NOT fgsref.py's INVERSE SOLVE.** `fgsref.py` asks freegs4e's control
+system for currents that put the X-points and isoflux pairs where its case
+says, with Tikhonov `gamma = 1e-12`. On MAST-U that is six conditions on
+thirteen supplies, and the currents it returns are decided by round-off: the
+same script gives `psi_axis` 9.95e-02 under the local checkout, 7.69e-02 under
+PyPI's 0.16.0 and 9.25e-02 at `gamma = 1e-10`, against the 8.39e-02 the
+shipped example was made from, with `Pc` anywhere from −1.4 to +6.5 MA
+(→ **[M-800](../../MEASUREMENTS.md#m-800)**). The shipped currents are a
+freegs4e equilibrium all the same: forward from them gives 8.3876e-02. So an
+inverse solve is how a NEW machine's currents are chosen, once, and
+`forward_reference.py capture` then freezes them:
+
+```sh
+$B/venv/bin/python $B/fgsref.py X_                     # currents for machine X
+sh $S/tools/freegs4e-benchmark/make_all.sh ...         # (with FGS_REFS=$R) the example
+$B/venv/bin/python $B/forward_reference.py capture machine-x --seed-from $R/X_....npz
+$B/venv/bin/python $B/forward_reference.py record machine-x   # under each freegs4e
+```
+
+`capture` takes the currents and `I_p` from the example and everything else
+from `fgsref.py`'s case table, and makes the seed by continuation in the coil
+currents from the inverse answer's to the example's, Newton at each of eight
+steps — a freegs4e equilibrium, never MEQ's.
+
+### Which freegs4e
+
+**Every reference is checked under freegs4e from PyPI as well as under the
+local checkout**, `../../freegs4e`, which is a fork (`feature/rotation_equilibrium`
+on 0.12.0) and not what a user installs. Under 0.16.0 from PyPI and the fork at
+`v0.12.0-60-gcf2b7a3` the fourteen references agree to 2.3e-11 of the flux span
+(M-800); `check` fails above 1e-8. **The fork's on-boundary von Hagenow is not
+upstream**: PyPI's 0.16.0 `freeBoundaryHagenow` still displaces its observation
+points by a fixed 1 cm. The references use freegs4e's default `freeBoundary`,
+the direct Green's integral, so they do not depend on it; `fgsref.py --hagenow`
+does. The PyPI environment, beside `venv`:
+
+```sh
+python3 -m venv $B/venv-pypi
+$B/venv-pypi/bin/pip install freegs4e==0.16.0 netCDF4
+PYTHONPATH= $B/venv-pypi/bin/python $B/forward_reference.py check
+```
+
+An answer is recorded under the version it ran: PyPI's by its version number,
+a checkout's by `git describe` of the checkout it was installed from (read when
+the answer is recorded, so reinstall after moving the checkout).
 
 ### The inverse race, `race_inverse.py`
 
@@ -140,9 +183,9 @@ section below names: the profile splines are rebuilt with `s = 0`, so the
 reference solves the analytic shape MEQ's tables carry, and it writes to
 `$R/ref-interp/`, or `FGSREF_OUT/interp/` — never over the 129² set.
 
-## Running freegs4e forward: `forward.py`
+## Running freegs4e forward from an inverse reference: `forward.py`
 
-`forward.py` is the forward-mode harness. It takes each reference's own
+`forward.py` is the forward-mode harness over `fgsref.py`'s `.npz`. It takes each reference's own
 converged coil currents FROZEN, its own profile arrays, its own grid and wall,
 the plasma current still prescribed, and **no constraint object** — which is the
 problem MEQ is given.
@@ -177,10 +220,11 @@ whose conductor table resolves solenoid windings into individual turns.
 `--pin-gain` overrides it and `--pin-coils` names a better combination than
 "every approximate mirror pair".
 
-**TCV AND MAST-U ARE THE HARNESS'S OWN DEFECT HERE AND MUST NOT BE READ.**
-`build_machine()` rebuilds 24 and 26 conductors against 20 and 14 circuits,
-because solenoids expand into windings in the `.npz` and a per-row rebuild is
-not `freegs4e`'s `Solenoid`.
+**MAST, TCV AND MAST-U ARE THE HARNESS'S OWN DEFECT HERE AND MUST NOT BE
+READ.** `build_machine()` rebuilds each conductor of the `.npz` table as one
+filament, so a solenoid of `Ns` windings becomes one filament at its centre
+carrying all of them. `forward_reference.py` is the forward solve the
+references are made by.
 
 ## What it does
 
@@ -205,16 +249,19 @@ reproduce the field inside.
 ```sh
 python3 -m venv $B/venv
 $B/venv/bin/pip install numpy scipy matplotlib h5py shapely numba netCDF4 contourpy
+$B/venv/bin/pip install --no-deps $PWD/../freegs4e  # a copy: reinstall after a pull
 $B/venv/bin/python $B/fgsref.py                     # -> $R/<case>.npz
 $B/venv/bin/python $B/make_case.py $R/*.npz         # TOMLs beside them
 for f in $R/*.toml; do (cd $R && $MEQ/meq "$f"); done
 $B/venv/bin/python $B/compare.py $R/*.npz
 ```
 
-**Do not `pip install -e` freegs4e** — its `requirements.txt` pins `numpy<2`,
-`numba~=0.60`, `Shapely~=2.0.6`, none of which have wheels for Python 3.14, and
-Shapely then fails to build on a missing `geos_c.h`. Relaxed, `numpy 2.5.2` /
-`shapely 2.1.2` / `numba 0.67` work. `numba` looks optional and is not:
+**Install the checkout with `--no-deps`**: its `requirements.txt` pins
+`numpy<2`, `numba~=0.60`, `Shapely~=2.0.6`, none of which have wheels for
+Python 3.14, and Shapely then fails to build on a missing `geos_c.h`. Relaxed,
+`numpy 2.5.5` / `shapely 2.2.0` / `numba 0.68.1` work. `PYTHONPATH` pointing at
+the checkout does not: its `__init__` reads its version from the installed
+distribution's metadata. `numba` looks optional and is not:
 `critical.py`'s fallback calls `warnings.warn` without importing `warnings`.
 
 ## `--shaped`: the reference's conductors with the extent MEQ gives them

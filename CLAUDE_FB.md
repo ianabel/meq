@@ -2662,16 +2662,19 @@ drives seven configurations across them.
 ### STANDING RULE: COMPARE IN THE SAME MODE MEQ SOLVES IN
 
 **Every comparison against `freegs4e` is to be run with `freegs4e` in the SAME
-mode as MEQ — forward against forward — and the benchmark as it stands does
-not do this.**
-
-`fgsref.py` drives every one of the seven references through
-`SyncConstrain( xpoints = ..., isoflux = ... )`, which is `freegs4e`'s
-**INVERSE** solve: the coil currents are re-solved on every Picard pass to hit
-X-point and isoflux targets. **The currents are an OUTPUT of the reference and
-an INPUT to MEQ**, which solves FORWARD from them. So the two codes are not
-being asked the same question, and the difference between them is not a
-measurement of either solver.
+mode as MEQ — forward against forward.** The fourteen generated machines,
+`examples/machine-*.toml`, meet it: each one's reference is `freegs4e`'s
+forward solve of that file's problem, written out in full in
+`tools/freegs4e-benchmark/inputs/` and solved by `forward_reference.py`
+(Newton-Krylov on `freegs4e`'s own Picard map, since forward Picard leaves an
+elongated machine vertically), and it reproduces to 2.3e-11 of the flux span
+under `freegs4e` 0.16.0 from PyPI and under the local fork
+(→ **[M-800](MEASUREMENTS.md#m-800)**). `fgsref.py`'s **INVERSE** solve,
+`SyncConstrain( xpoints = ..., isoflux = ... )`, chooses a new machine's
+currents once and is not a reference: on MAST-U it is six conditions on
+thirteen supplies at `gamma = 1e-12`, and the currents it returns are set by
+round-off. The hand-written `examples/diverted-tokamak*.toml` keep `fgsref.py`'s
+inverse answer as their reference.
 
 **WHY THE RULE.** An inverse solve is pinned to its targets, so it reports very
 nearly the same equilibrium however its conductors are modelled; a forward
@@ -2798,11 +2801,11 @@ inverse. MEQ pins `psi_bnd` at a LOCATED X-point, and locating a saddle is a
 determination rather than a constraint — `freegs4e` does the same thing through
 `find_critical` — so the two look equivalent, and nothing here has tested it.
 
-**Two of `forward.py`'s rows are its own defect and must not be read**: TCV and
-MAST-U rebuild 24 and 26 conductors against 20 and 14 circuits, because
-solenoids expand into windings in the `.npz` and a per-row rebuild is not
-`freegs4e`'s `Solenoid`. Their flux is wrong before any iteration — 50× the
-field range on TCV — and those are the solenoid-carrying machines.
+**Three of `forward.py`'s rows are its own defect and must not be read**:
+MAST, TCV and MAST-U, whose solenoids its per-row rebuild of the `.npz` makes
+one filament each at the winding's centre. Their flux is wrong before any
+iteration — 50× the field range on TCV. `forward_reference.py` rebuilds every
+conductor as the `freegs4e` object it was.
 
 **`tools/freegs4e-benchmark/`** checks MEQ against a code that shares the
 equation and essentially no code — `../../freegs4e`, a FreeGS

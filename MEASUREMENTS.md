@@ -34521,20 +34521,64 @@ generated machine's header names, is −0.19%; the rest is at freegs4e's own
 129² to 257² change, 2.8e-04. With the last row's changes the X-point is
 ( 0.7018, −1.1000 ) against freegs4e's ( 0.6999, ±1.1002 ), its target.
 
-**THE REGENERATED EXAMPLES** (references from today's freegs4e, which solves
-the on-boundary von Hagenow; `conductors.py` with the winding height), driver
-at 24cb9386 plus the files, shipped meshes:
+The examples regenerated with the winding height are compared against
+freegs4e's forward answers in M-800.
 
-| example | freegs4e | MEQ | |
-|---|---|---|---|
-| machine-c-mast | 5.7945e-02 | 5.8065e-02, X ( 0.7022, −1.0991 ) | +0.21% |
-| machine-c-mast-shaped | 9.0091e-02 | 9.0156e-02 | +0.07% |
-| machine-d-tcv | 2.2529e-02 | 2.2546e-02 | +0.07% |
-| machine-d-tcv-shaped | 2.2519e-02 | 2.2516e-02 | −0.015% |
+### M-800
 
-**MAST-U IS NOT REGENERATED.** Today's freegs4e takes `G_mastu_simple` to
-`psi_ax` 9.9479e-02, `psi_bnd` 1.5086e-02, R0 0.826, a 0.582, against the
-shipped file's 8.3895e-02, 5.569e-04, 0.8375, 0.663; and its shaped twin to
-9.1002e-02 against 9.3639e-02. C and D move by 2e-04 and 5e-04. MAST-U's
-solenoid is 324/323 and its Pc 142/141 of the height `machine-g-mastu*.toml`
-carry.
+**fgsref.py's INVERSE SOLVE IS NOT A REFERENCE: ON MAST-U ITS CURRENTS ARE SET
+BY ROUND-OFF.** `G_mastu_simple` asks `SyncConstrain` for two X-points and four
+isoflux pairs, six conditions on thirteen supplies, at Tikhonov
+`gamma = 1e-12`. The same `fgsref.py`, at 129²:
+
+| freegs4e, `gamma` | `psi_axis` | `Pc` |
+|---|---|---|
+| local fork `v0.12.0-60-gcf2b7a3`, 1e-12 | 9.948e-02 | +6.5 MA |
+| PyPI 0.16.0, 1e-12 | 7.69e-02 | −1.35 MA |
+| local fork, 1e-10 | 9.247e-02 | |
+| local fork, 1e-8 | 9.247e-02 | |
+| the shipped `machine-g-mastu.toml` | 8.3895e-02 | −0.19 MA |
+
+`fgsref.py` at a2230c93, under today's fork and under the fork at `3b18292`,
+gives 9.948e-02 as well, so neither script nor solver moved; C and D move by
+2e-04 and 5e-04. The shipped currents are a freegs4e equilibrium all the same:
+forward from them, freegs4e gives 8.3876e-02, 2.3e-04 from the shipped header.
+
+**THE FORWARD REFERENCES**, `tools/freegs4e-benchmark/forward_reference.py`
+from `inputs/`: each example's currents frozen, `I_p` prescribed, the analytic
+shape interpolated on 256 points, Newton-Krylov on freegs4e's Picard map to
+1e-10 of the flux span, then one Picard pass under 1e-9. The two freegs4e
+versions agree on every `psi_axis` and `psi_bndry` to 2.3e-11 of the span.
+MEQ (`builds/ce5`, the CE-5 branch at 6276468f plus the regenerated files,
+k = 2, each file's own mesh, from cold):
+
+| example | freegs4e `psi_axis` | MEQ `psi_axis` | | route |
+|---|---|---|---|---|
+| machine-a-testtokamak | 8.25876e-02 | 8.06821e-02 | −2.31% | retry rung |
+| machine-a-testtokamak-shaped | 8.25745e-02 | 6.76336e-02 | −18.1% | branch stage crawled; saddle warning |
+| machine-b-ffprime | 9.72377e-02 | 9.72404e-02 | +0.003% | first attempt |
+| machine-b-ffprime-shaped | 9.72341e-02 | 9.72487e-02 | +0.015% | first attempt |
+| machine-c-mast | 5.80590e-02 | 5.80649e-02 | +0.010% | retry rung |
+| machine-c-mast-shaped | 9.01992e-02 | 9.01564e-02 | −0.047% | retry rung |
+| machine-d-tcv | 2.25258e-02 | 2.25456e-02 | +0.088% | first attempt |
+| machine-d-tcv-shaped | 2.25160e-02 | 2.25161e-02 | +0.000% | retry rung |
+| machine-e-diamagnetic | 8.37655e-02 | 8.36912e-02 | −0.089% | first attempt |
+| machine-e-diamagnetic-shaped | 8.37678e-02 | 8.36992e-02 | −0.082% | first attempt |
+| machine-f-diiid | 3.75845e-01 | 3.75985e-01 | +0.037% | first attempt |
+| machine-f-diiid-shaped | 3.75883e-01 | 3.75892e-01 | +0.002% | first attempt |
+| machine-g-mastu | 8.38758e-02 | 8.39192e-02 | +0.052% | first attempt |
+| machine-g-mastu-shaped | 9.36055e-02 | 9.36029e-02 | −0.003% | first attempt (PlasmaSize 0.05) |
+
+Machine A's −2.3% is its own root (M-798). A shaped reaches a third
+equilibrium, bounded at the upper saddle 0.43 in `Psi_N` above the `psi_bnd`
+its lower X-point closes on; from 6276468f's files, whose tables differ by
+1e-03 of their amplitude, it reaches 8.0738e-02 through the retry rung.
+
+**THREE COLD SOLVES THAT A 1e-03 CHANGE OF INPUT MOVES**, DriverAcceptance on
+6276468f's files and on these:
+
+| case | 6276468f's files | these |
+|---|---|---|
+| aSaddleAbovePsiBndIsReported, MAST-U shaped at PlasmaSize 0.0994 | exit 0, the saddle warned | exit 2 through the first attempt, the retry and the pseudo-transient rung |
+| theDriverSolvesACoilSubtractedMachine | branch stage 13 steps, no crawl | 21 steps, a crawl of 4; `psi_ax` 5.5e-05 from freegs4e |
+| theColdStartFindsTheAxisWithoutTheRetryRung | A and E take the retry rung | A takes it |

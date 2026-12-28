@@ -383,17 +383,24 @@ def write_toml(path, d, j, stem, psi_axis_guess):
         w("#   ( and %d more saddles further out, at the coil nulls )"
           % (len(order) - 4))
     w("#")
-    w("# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one")
-    w("# examples/diverted-tokamak.toml records: fgsref.py fits a")
-    w("# UnivariateSpline to its own analytic profile shape before solving and")
-    w("# the fit MOVES it, by %.3e of the amplitude in p' and %.3e in ff'."
-      % (float(j["spline_smoothing_pprime"]),
-         float(j["spline_smoothing_ffprime"])))
-    w("# The tables here are the ANALYTIC shape, because it extends below")
-    w("# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]")
-    w("# cannot -- and because its edge behaviour is exactly j = 2, which FB-4")
-    w("# says decides the rate and which ConfineToPlasma needs.  So this is a")
-    w("# comparison at the per-cent level and not to the last digit.")
+    if j.get("mode") == "forward":
+        w("# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:")
+        w("# these currents frozen, this I_p, the analytic profile shape the")
+        w("# tables below carry. Its inputs are tracked as")
+        w("# tools/freegs4e-benchmark/%s, and" % j["inputs"])
+        w("# forward_reference.py reproduces this answer from them alone, under")
+        w("# freegs4e from PyPI and the local checkout alike.")
+    else:
+        w("# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one")
+        w("# examples/diverted-tokamak.toml records: fgsref.py fits a")
+        w("# UnivariateSpline to its own analytic profile shape before solving")
+        w("# and the fit MOVES it, by %.3e of the amplitude in p' and %.3e in"
+          % (float(j["spline_smoothing_pprime"]),
+             float(j["spline_smoothing_ffprime"])))
+        w("# ff'. The tables here are the ANALYTIC shape, because it extends")
+        w("# below Psi = 0 into the vacuum -- which a tabulation on psi_n in")
+        w("# [ 0, 1 ] cannot -- and because its edge behaviour is exactly j = 2,")
+        w("# which FB-4 says decides the rate and which ConfineToPlasma needs.")
     w("#")
     w("# RUN IT WITH meq-run, WHICH MAKES THE MESH:")
     w("#")

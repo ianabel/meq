@@ -1,5 +1,5 @@
 # MACHINE-D-TCV-SHAPED -- A FREE-BOUNDARY MEQ RUN OF
-# freegs4e's D_tcv_conventional.
+# freegs4e's D_tcv_conventional_shaped.
 #
 # WRITTEN BY tools/freegs4e-benchmark/make_diverted_case.py FROM THE
 # REFERENCE ITSELF -- every number here, the conductor rectangles and
@@ -12,25 +12,22 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   2.251937083734174e-02   axis at ( 0.915051, -0.002290 )
-#   psi_bndry  4.052171947602202e-03
-#   I_p        1.200000000512271e+05 A
-#   R0 0.8930  a 0.2860  A 3.401  kappa 2.0876  delta +0.5353
-#   X-point    ( 0.749875151, +0.550046358 ) psi 4.052171947602202e-03  ACTIVE
-#   X-point    ( 0.749873184, -0.550044169 ) psi 4.052171886132301e-03
-#   X-point    ( 0.479773978, +0.215278683 ) psi -1.922551069499754e-03
-#   X-point    ( 0.480143543, -0.211006315 ) psi -2.084950457348423e-03
+#   psi_axis   2.251595441664713e-02   axis at ( 0.915100, -0.002296 )
+#   psi_bndry  4.046894467099584e-03
+#   I_p        1.200000000500000e+05 A
+#   R0 0.8930  a 0.2860  A 3.399  kappa 2.0828  delta +0.5339
+#   X-point    ( 0.750093718, -0.549574463 ) psi 4.046894467099584e-03  ACTIVE
+#   X-point    ( 0.750112905, +0.549536634 ) psi 4.046475222561300e-03
+#   X-point    ( 0.479759941, +0.215267645 ) psi -1.921754544897442e-03
+#   X-point    ( 0.480128102, -0.210997942 ) psi -2.083997147964789e-03
 #   ( and 12 more saddles further out, at the coil nulls )
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 7.797e-06 of the amplitude in p' and 1.346e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-d-tcv-shaped.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -74,7 +71,7 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 2.251937e-02, which is 22%
+# guess's own peak.  The reference converged to 2.251595e-02, which is 22%
 # away: this is a basin and not an answer.
 PsiAxis = 1.752416767e-02
 PlasmaCurrent = 1.2000000005e+05
@@ -291,7 +288,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 1.1000 m away.  That distinction is the
+# reference achieved, which is 0.0004 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 0.750000000000

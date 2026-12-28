@@ -1393,16 +1393,27 @@ section 9.
     theDriverSolvesADivertedTokamak asserts both, and
     theDriverMeshesTheMachineItSolves holds the generated mesh to the nearer
     root. machine-g-mastu-shaped ships at PlasmaSize 0.05, where it is
-    freegs4e's to 2.3e-4; at 0.0994 it ends on a second X-point pair, and the
-    driver warns whenever the component stops at a saddle 1e-4 or more above
-    psi_bnd (aSaddleAbovePsiBndIsReported). OPEN: machine-e-diamagnetic,
+    freegs4e's forward answer to 3e-5; the driver warns whenever the
+    component stops at a saddle 1e-4 or more above psi_bnd
+    (aSaddleAbovePsiBndIsReported). OPEN: machine-e-diamagnetic,
     symmetric in freegs4e to 7e-10, carries its upper null 1.59e-3 above
     psi_bnd and warns; at k = 3 on MAST-U shaped's old mesh every rung stops
-    on a multi-arc element. machine-g-mastu and its shaped twin wait to be
-    regenerated: today's freegs4e takes G_mastu_simple to a different
-    equilibrium (psi_ax 9.95e-02 against the file's 8.39e-02), which has to
-    be understood first, and their solenoid and Pc carry the end filaments'
-    span rather than the winding's (M-799).
+    on a multi-arc element.
+  - THE GENERATED MACHINES FROM COLD, AGAINST freegs4e's FORWARD ANSWERS
+    (M-800). Twelve of fourteen are within 0.09% of freegs4e; four take the
+    retry rung. OPEN, each a cold solve that does not reach an equilibrium
+    reliably, and each moved by regenerating the tables and the solenoid
+    heights by 1e-3: (a) MAST-U shaped at PlasmaSize 0.0994, which
+    aSaddleAbovePsiBndIsReported needs to end on its second X-point pair,
+    now exits 2 through the first attempt, the retry and the pseudo-transient
+    rung; (b) machine-f-diiid-filament's branch stage crawls 4 steps (21
+    Newton steps against 13) to the same answer, 5.5e-5 from freegs4e's
+    (theDriverSolvesACoilSubtractedMachine); (c) machine A takes the retry
+    rung from cold (theColdStartFindsTheAxisWithoutTheRetryRung, red on this
+    branch before the regeneration, with E, which no longer needs it);
+    (d) machine A shaped's branch stage crawls 44 steps to a third
+    equilibrium, psi_ax 6.763e-2, bounded at its upper saddle and warning,
+    where the old tables reached 8.074e-2 through the retry rung.
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at

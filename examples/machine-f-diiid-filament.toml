@@ -50,19 +50,18 @@
 # positions, so for this file it is the same machine rather than a
 # rectangle approximation to it.  MEASUREMENTS.md M-154:
 #
-#   psi_axis   3.758545304947274e-01   axis at ( 1.768397, -0.000155 )
-#   psi_bndry  7.081839835497834e-02
-#   I_p        1.000000000338269e+06 A
-#   R0 1.7080  a 0.8450  A 2.792  kappa 1.6340  delta +0.8269
-#   X-point    ( 1.199930264, -1.000001142 ) psi 7.081839835497834e-02  ACTIVE
-#   X-point    ( 1.199940925, +0.999990944 ) psi 7.081834746767766e-02
+#   psi_axis   3.758451124974186e-01   axis at ( 1.768600, -0.000164 )
+#   psi_bndry  7.075988768885871e-02
+#   I_p        1.000000000300000e+06 A
+#   R0 1.7082  a 0.8450  A 2.791  kappa 1.6311  delta +0.8122
+#   X-point    ( 1.200342187, -0.999568222 ) psi 7.075988768885871e-02  ACTIVE
+#   X-point    ( 1.200368603, +0.999536577 ) psi 7.075733168664713e-02
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/machine-f-diiid.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 1.691e-05 of the amplitude in p' and 1.346e-02 in
-# ff'.  The tables here are the ANALYTIC shape.  So this is a comparison
-# at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE of machine-f-diiid.toml's
+# problem, whose conductors are these filaments: the same currents
+# frozen, the same I_p, the analytic profile shape the tables carry.
+# Its inputs are tools/freegs4e-benchmark/inputs/machine-f-diiid.json,
+# and forward_reference.py reproduces it from them alone.
 #
 # THE PROFILE TABLES AND THE CONDUCTOR BLOCKS ARE machine-f-diiid.toml's,
 # written by tools/freegs4e-benchmark/make_diverted_case.py from the

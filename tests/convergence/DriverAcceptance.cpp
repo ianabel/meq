@@ -4601,11 +4601,12 @@ BOOST_AUTO_TEST_CASE( theDriverMeshesTheMachineItSolves )
  * 0.0994, 0.15 of the minor radius, psi_h holds two X-point pairs 1.3 elements
  * apart and the solve ends on the one freegs4e does not have, with the other
  * 2e-04 to 3e-04 above psi_bnd in Psi_N: the driver must say so. At the
- * shipped 0.05 it is freegs4e's answer to 2.3e-04 in psi_ax, and says nothing.
+ * shipped 0.05 it is freegs4e's forward answer to 2.8e-05 in psi_ax (M-800),
+ * and says nothing.
  */
 BOOST_AUTO_TEST_CASE( aSaddleAbovePsiBndIsReported )
 {
-	double const referencePsiAxis = 9.363926235735275e-02;  // the file's header
+	double const referencePsiAxis = 9.360545261398855e-02;  // the file's header
 	std::string const warning = "WARNING: the plasma reaches a saddle at";
 	auto solve = [ & ]( std::string const &stem, std::string const &size, int &status )
 	{
@@ -4632,7 +4633,7 @@ BOOST_AUTO_TEST_CASE( aSaddleAbovePsiBndIsReported )
 	double const psiAxis = std::stod( summaryPsiAxis( shipped ) );
 	BOOST_TEST( std::fabs( psiAxis - referencePsiAxis )/referencePsiAxis < 1.0e-3,
 	            "as shipped psi_ax is " << psiAxis << " against freegs4e's " << referencePsiAxis
-	            << ". MEASURED 2.3e-04 apart" );
+	            << ". MEASURED 2.8e-05 apart" );
 	for ( std::string const stem : { "driver-acceptance-mastu-coarse", "driver-acceptance-mastu-shipped" } )
 		for ( char const *suffix : { ".toml", ".msh", ".msh.meq-mesh", ".nc" } )
 			std::remove( ( stem + suffix ).c_str() );
@@ -5395,7 +5396,7 @@ BOOST_AUTO_TEST_CASE( aQDrivenRunWhoseOuterLoopFailsExitsTwo )
  * DESIGN OF THIS CASE.** M-160's defect made this exact configuration take 184
  * Newton iterations, fail, fall back to bordered-Picard-then-Newton and
  * converge in 61 more -- to `psi_ax = 3.770208e-01`, which is 3.1e-03 from the
- * reference where it now reads 2.8e-05. **A hundred times worse, reported as a
+ * reference where it reads 5.5e-05. **Fifty times worse, reported as a
  * success, with exit code 0.** So a case that only asked "did it converge"
  * would have been green throughout, and one that asked "was it quick" would
  * have been red for a reason a reader could dismiss as tuning. The reference's
@@ -5414,11 +5415,11 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	std::string const mesh = "machine-f-diiid-filament.msh";
 
 	// The reference's own answer, out of that file's header.
-	double const referencePsiAxis = 3.758545304947274e-01;   // Wb/rad
-	double const referenceAxisR = 1.768397;                  // m
-	double const referenceAxisZ = -0.000155;
-	double const referenceXPointR = 1.199930264;
-	double const referenceXPointZ = -1.000001142;
+	double const referencePsiAxis = 3.758451124974186e-01;   // Wb/rad
+	double const referenceAxisR = 1.768600;                  // m
+	double const referenceAxisZ = -0.000164;
+	double const referenceXPointR = 1.200342187;
+	double const referenceXPointZ = -0.999568222;
 
 	/*
 	 * THE WRAPPER, BECAUSE THIS FILE CARRIES [mesh.generate] AND meq REFUSES
@@ -5468,7 +5469,7 @@ BOOST_AUTO_TEST_CASE( theDriverSolvesACoilSubtractedMachine )
 	std::fflush( stdout );
 
 	/*
-	 * 2.0e-04, AGAINST A RUN THAT READS 2.8e-05 AND A DEFECTIVE ONE THAT READ
+	 * 2.0e-04, AGAINST A RUN THAT READS 5.5e-05 AND A DEFECTIVE ONE THAT READ
 	 * 3.1e-03. The bound sits an order below the defect and an order above the
 	 * answer, so it is neither a transcription of today's digits nor loose
 	 * enough to pass the thing it exists to catch.
@@ -5898,15 +5899,15 @@ namespace
  *
  * ASSERTED ON THE ANSWER, against freegs4e's reference out of each file's
  * header, and on the rung NOT having run. The tolerances are about four times
- * the measured errors, and A's is the looser because its reference was made by
- * an inverse solve that MEQ's forward one is not (M-112's mode mismatch).
+ * the measured errors, and A's is the looser because the cold run reaches
+ * machine A's own root, 2.3% below freegs4e's (M-798, M-800).
  */
 BOOST_AUTO_TEST_CASE( theColdStartFindsTheAxisWithoutTheRetryRung )
 {
-	for ( ColdCase const &c : { ColdCase{ "machine-e-diamagnetic", 8.376562158930125e-02,
-	                                      1.335940, 0.0, 2.0e-03, 5.0e-03 },
-	                            ColdCase{ "machine-a-testtokamak", 8.271751444840184e-02,
-	                                      1.351273, 0.062226, 1.0e-01, 1.2e-01 } } )
+	for ( ColdCase const &c : { ColdCase{ "machine-e-diamagnetic", 8.376549643701146e-02,
+	                                      1.335872, 0.0, 2.0e-03, 5.0e-03 },
+	                            ColdCase{ "machine-a-testtokamak", 8.258763188386899e-02,
+	                                      1.349829, 0.062977, 1.0e-01, 1.2e-01 } } )
 	{
 		std::string const log = runColdCase( c );
 		BOOST_TEST( log.find( "the retry holds the X-point" ) == std::string::npos,
@@ -5956,7 +5957,7 @@ BOOST_AUTO_TEST_CASE( theTcvShapedSolvesFromColdOnThreeNearbyMeshes )
 		replace( "PlasmaSize = 0.0429\n", size );
 		replace( "File = \"machine-d-tcv-shaped.msh\"", "File = \"" + stem + ".msh\"" );
 		replace( "Prefix = \"machine-d-tcv-shaped\"", "Prefix = \"" + stem + "\"" );
-		ColdCase c{ nullptr, 2.251937083734174e-02, 0.915051, -0.002290, 6.0e-04, 3.0e-04, text };
+		ColdCase c{ nullptr, 2.251595441664713e-02, 0.915100, -0.002296, 6.0e-04, 3.0e-04, text };
 		c.stem = stem.c_str();
 		std::string const log = runColdCase( c );
 		bool const rung = log.find( "the retry holds the X-point" ) != std::string::npos;

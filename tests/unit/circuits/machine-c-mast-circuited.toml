@@ -77,29 +77,29 @@ CentreR = 0.14999999999999999
 CentreZ = 0
 HalfWidth = 0.02
 HalfHeight = 1.4646464646464648
-Current = -7026678.4900428988
+Current = -7026678.4900000002
 
 [[circuits]]
 Name = "P2"
-Current = 25734.968829980051
+Current = 25734.968830000002
 Coils = [ { Name = "P2.P2U", Multiplier = 1 }, { Name = "P2.P2L", Multiplier = 1 } ]
 
 [[circuits]]
 Name = "P3"
-Current = 7101.0661864922413
+Current = 7101.0661865000002
 Coils = [ { Name = "P3.P3U", Multiplier = 1 }, { Name = "P3.P3L", Multiplier = 1 } ]
 
 [[circuits]]
 Name = "P4"
-Current = -39724.187265840643
+Current = -39724.187266000001
 Coils = [ { Name = "P4.P4U", Multiplier = 1 }, { Name = "P4.P4L", Multiplier = 1 } ]
 
 [[circuits]]
 Name = "P5"
-Current = -148066.85480886116
+Current = -148066.85480999999
 Coils = [ { Name = "P5.P5U", Multiplier = 1 }, { Name = "P5.P5L", Multiplier = 1 } ]
 
 [[circuits]]
 Name = "P6"
-Current = 1.2148060075895844e-06
+Current = 1.2148060075999999e-06
 Coils = [ { Name = "P6.P6U", Multiplier = 1 }, { Name = "P6.P6L", Multiplier = -1 } ]

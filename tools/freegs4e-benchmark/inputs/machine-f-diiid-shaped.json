@@ -1,0 +1,712 @@
+{
+ "stem": "machine-f-diiid-shaped",
+ "reference": "F_diiid_conventional_shaped",
+ "machine": "DIIID (coil table rebuilt, see WORKAROUND 4)",
+ "conductor_model": "shaped",
+ "notes": "Conventional large tokamak, MA-class plasma current, high fvac.",
+ "grid": {
+  "Rmin": 0.8,
+  "Rmax": 2.6,
+  "Zmin": -1.4,
+  "Zmax": 1.4,
+  "nx": 129,
+  "ny": 129
+ },
+ "order": 4,
+ "Ip": 1000000.0018,
+ "fvac": 3.5,
+ "profile": {
+  "npsi": 256,
+  "P0": 1.0,
+  "F0": 4.4387213536719786e-06,
+  "frac_p": 0.45,
+  "R0": 1.7,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0
+ },
+ "conductors": [
+  {
+   "label": "F1A",
+   "kind": "ShapedCoil",
+   "total_current": -138082.81078,
+   "polygon": [
+    [
+     0.8108,
+     0.1183
+    ],
+    [
+     0.9108,
+     0.1183
+    ],
+    [
+     0.9108,
+     0.2183
+    ],
+    [
+     0.8108,
+     0.2183
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8608,
+    "Z": 0.1683,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F2A",
+   "kind": "ShapedCoil",
+   "total_current": -134588.00452,
+   "polygon": [
+    [
+     0.8114,
+     0.4581
+    ],
+    [
+     0.9114000000000001,
+     0.4581
+    ],
+    [
+     0.9114000000000001,
+     0.5581
+    ],
+    [
+     0.8114,
+     0.5581
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8614,
+    "Z": 0.5081,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F3A",
+   "kind": "ShapedCoil",
+   "total_current": 4323.6009934,
+   "polygon": [
+    [
+     0.8128,
+     0.7990999999999999
+    ],
+    [
+     0.9128000000000001,
+     0.7990999999999999
+    ],
+    [
+     0.9128000000000001,
+     0.8991
+    ],
+    [
+     0.8128,
+     0.8991
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8628,
+    "Z": 0.8491,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F4A",
+   "kind": "ShapedCoil",
+   "total_current": 168915.97819,
+   "polygon": [
+    [
+     0.8110999999999999,
+     1.1399
+    ],
+    [
+     0.9111,
+     1.1399
+    ],
+    [
+     0.9111,
+     1.2399
+    ],
+    [
+     0.8110999999999999,
+     1.2399
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8611,
+    "Z": 1.1899,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F5A",
+   "kind": "ShapedCoil",
+   "total_current": 105558.05148,
+   "polygon": [
+    [
+     0.9541,
+     1.4668999999999999
+    ],
+    [
+     1.0541,
+     1.4668999999999999
+    ],
+    [
+     1.0541,
+     1.5669
+    ],
+    [
+     0.9541,
+     1.5669
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.0041,
+    "Z": 1.5169,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F6A",
+   "kind": "ShapedCoil",
+   "total_current": -168874.21455,
+   "polygon": [
+    [
+     2.5624000000000002,
+     0.3876
+    ],
+    [
+     2.6624,
+     0.3876
+    ],
+    [
+     2.6624,
+     0.4876
+    ],
+    [
+     2.5624000000000002,
+     0.4876
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 2.6124,
+    "Z": 0.4376,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F7A",
+   "kind": "ShapedCoil",
+   "total_current": -177044.24392,
+   "polygon": [
+    [
+     2.3233,
+     1.0671
+    ],
+    [
+     2.4233,
+     1.0671
+    ],
+    [
+     2.4233,
+     1.1671
+    ],
+    [
+     2.3233,
+     1.1671
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 2.3733,
+    "Z": 1.1171,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F8A",
+   "kind": "ShapedCoil",
+   "total_current": 49891.647802,
+   "polygon": [
+    [
+     1.2018,
+     1.5519
+    ],
+    [
+     1.3018,
+     1.5519
+    ],
+    [
+     1.3018,
+     1.6519000000000001
+    ],
+    [
+     1.2018,
+     1.6519000000000001
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.2518,
+    "Z": 1.6019,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F9A",
+   "kind": "ShapedCoil",
+   "total_current": -73523.043939,
+   "polygon": [
+    [
+     1.639,
+     1.5373999999999999
+    ],
+    [
+     1.739,
+     1.5373999999999999
+    ],
+    [
+     1.739,
+     1.6374
+    ],
+    [
+     1.639,
+     1.6374
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.689,
+    "Z": 1.5874,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F1B",
+   "kind": "ShapedCoil",
+   "total_current": -141190.64112,
+   "polygon": [
+    [
+     0.8108,
+     -0.2237
+    ],
+    [
+     0.9108,
+     -0.2237
+    ],
+    [
+     0.9108,
+     -0.12369999999999999
+    ],
+    [
+     0.8108,
+     -0.12369999999999999
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8608,
+    "Z": -0.1737,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F2B",
+   "kind": "ShapedCoil",
+   "total_current": -126744.38004,
+   "polygon": [
+    [
+     0.8107,
+     -0.5635
+    ],
+    [
+     0.9107000000000001,
+     -0.5635
+    ],
+    [
+     0.9107000000000001,
+     -0.46349999999999997
+    ],
+    [
+     0.8107,
+     -0.46349999999999997
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8607,
+    "Z": -0.5135,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F3B",
+   "kind": "ShapedCoil",
+   "total_current": 343.50198653,
+   "polygon": [
+    [
+     0.8110999999999999,
+     -0.9043
+    ],
+    [
+     0.9111,
+     -0.9043
+    ],
+    [
+     0.9111,
+     -0.8042999999999999
+    ],
+    [
+     0.8110999999999999,
+     -0.8042999999999999
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.8611,
+    "Z": -0.8543,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F4B",
+   "kind": "ShapedCoil",
+   "total_current": 174648.40109,
+   "polygon": [
+    [
+     0.813,
+     -1.2457
+    ],
+    [
+     0.913,
+     -1.2457
+    ],
+    [
+     0.913,
+     -1.1457
+    ],
+    [
+     0.813,
+     -1.1457
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 0.863,
+    "Z": -1.1957,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F5B",
+   "kind": "ShapedCoil",
+   "total_current": 103213.68566,
+   "polygon": [
+    [
+     0.9524999999999999,
+     -1.5669
+    ],
+    [
+     1.0525,
+     -1.5669
+    ],
+    [
+     1.0525,
+     -1.4668999999999999
+    ],
+    [
+     0.9524999999999999,
+     -1.4668999999999999
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.0025,
+    "Z": -1.5169,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F6B",
+   "kind": "ShapedCoil",
+   "total_current": -169801.9119,
+   "polygon": [
+    [
+     2.5624000000000002,
+     -0.49376
+    ],
+    [
+     2.6624,
+     -0.49376
+    ],
+    [
+     2.6624,
+     -0.39376
+    ],
+    [
+     2.5624000000000002,
+     -0.39376
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 2.6124,
+    "Z": -0.44376,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F7B",
+   "kind": "ShapedCoil",
+   "total_current": -175593.41171,
+   "polygon": [
+    [
+     2.3334,
+     -1.1671
+    ],
+    [
+     2.4334,
+     -1.1671
+    ],
+    [
+     2.4334,
+     -1.0671
+    ],
+    [
+     2.3334,
+     -1.0671
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 2.3834,
+    "Z": -1.1171,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F8B",
+   "kind": "ShapedCoil",
+   "total_current": 47840.720828,
+   "polygon": [
+    [
+     1.2024,
+     -1.6527
+    ],
+    [
+     1.3024,
+     -1.6527
+    ],
+    [
+     1.3024,
+     -1.5527
+    ],
+    [
+     1.2024,
+     -1.5527
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.2524,
+    "Z": -1.6027,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  },
+  {
+   "label": "F9B",
+   "kind": "ShapedCoil",
+   "total_current": -75057.76918,
+   "polygon": [
+    [
+     1.6389,
+     -1.6280000000000001
+    ],
+    [
+     1.7389000000000001,
+     -1.6280000000000001
+    ],
+    [
+     1.7389000000000001,
+     -1.528
+    ],
+    [
+     1.6389,
+     -1.528
+    ]
+   ],
+   "turns": 1,
+   "rule": {
+    "kind": "gauss-legendre-rectangle",
+    "R": 1.6889,
+    "Z": -1.578,
+    "half_width": 0.05,
+    "half_height": 0.05,
+    "nr": 7,
+    "nz": 6
+   }
+  }
+ ],
+ "wall_R": [],
+ "wall_Z": [],
+ "design": {
+  "xpoints": [
+   [
+    1.2,
+    -1.0
+   ],
+   [
+    1.2,
+    1.0
+   ]
+  ],
+  "isoflux": [
+   [
+    1.2,
+    -1.0,
+    1.2,
+    1.0
+   ],
+   [
+    1.05,
+    0.0,
+    2.35,
+    0.0
+   ]
+  ],
+  "R0": 1.7,
+  "Ip": 1000000.0,
+  "fvac": 3.5,
+  "frac_p": 0.45,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0,
+  "seed_paxis": 10000.0,
+  "limiter": null
+ },
+ "answers": {
+  "freegs4e 0.16.0 (PyPI)": {
+   "psi_axis": 0.3758828500098998,
+   "psi_bndry": 0.07077513210680395,
+   "Raxis": 1.7685203142314259,
+   "Zaxis": -0.0006590314780323021,
+   "xpoints": [
+    [
+     1.2003643932429087,
+     0.9995412554729585,
+     0.07077513210680395
+    ],
+    [
+     1.2003419388769896,
+     -0.9995604531988244,
+     0.07077403489097403
+    ]
+   ],
+   "L": 477613.8769652221,
+   "Ip": 1000000.0018,
+   "picard_rel": 2.0287300630595134e-11
+  },
+  "freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)": {
+   "psi_axis": 0.37588285001004107,
+   "psi_bndry": 0.07077513210701637,
+   "Raxis": 1.7685203142311106,
+   "Zaxis": -0.0006590314766414423,
+   "xpoints": [
+    [
+     1.2003643932427783,
+     0.9995412554735077,
+     0.07077513210701637
+    ],
+    [
+     1.2003419388761396,
+     -0.9995604531973,
+     0.07077403489104687
+    ]
+   ],
+   "L": 477613.8769656256,
+   "Ip": 1000000.0018,
+   "picard_rel": 2.2497620189696912e-11
+  }
+ },
+ "seed": {
+  "file": "machine-f-diiid-shaped-seed.npz",
+  "made_from": "continuation in the coil currents from fgsref.py's inverse answer under freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)",
+  "precision": "float32: a seed selects the basin"
+ }
+}

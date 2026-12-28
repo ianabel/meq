@@ -12,25 +12,22 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   5.794475173836198e-02   axis at ( 1.006896, +0.000000 )
-#   psi_bndry  -2.360984693471315e-02
-#   I_p        5.000000004586263e+05 A
-#   R0 0.8771  a 0.8225  A 1.531  kappa 1.9178  delta +0.3041
-#   X-point    ( 0.699852003, +1.100176926 ) psi -2.360984693471315e-02  ACTIVE
-#   X-point    ( 0.699852003, -1.100176926 ) psi -2.360984693501836e-02
-#   X-point    ( 1.073658267, +1.099676603 ) psi -3.004992452167925e-02
-#   X-point    ( 1.073658267, -1.099676603 ) psi -3.004992452241293e-02
+#   psi_axis   5.805896209578820e-02   axis at ( 1.007682, -0.000000 )
+#   psi_bndry  -2.360993739211853e-02
+#   I_p        5.000000004600001e+05 A
+#   R0 0.8778  a 0.8225  A 1.530  kappa 1.9140  delta +0.3032
+#   X-point    ( 0.700498555, -1.099645772 ) psi -2.360993739211853e-02  ACTIVE
+#   X-point    ( 0.700498555, +1.099645772 ) psi -2.360993739270304e-02
+#   X-point    ( 1.073560493, -1.099558433 ) psi -3.000569423885296e-02
+#   X-point    ( 1.073560493, +1.099558433 ) psi -3.000569423952965e-02
 #   ( and 3 more saddles further out, at the coil nulls )
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 1.052e-05 of the amplitude in p' and 1.346e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-c-mast.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -74,7 +71,7 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 5.794475e-02, which is 86%
+# guess's own peak.  The reference converged to 5.805896e-02, which is 86%
 # away: this is a basin and not an answer.
 PsiAxis = 7.886067067e-03
 PlasmaCurrent = 5.0000000046e+05
@@ -187,7 +184,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 2.2002 m away.  That distinction is the
+# reference achieved, which is 0.0006 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 0.700000000000
