@@ -1,11 +1,11 @@
 # Anisotropic pressure, in MEQ, against geq
 
 **Item 13 of `ROADMAP.md`. AN-7 is high priority, ahead of its order (the
-user, 2026-12-26)**, and is what is next: MEQ on a distribution function it is
-given; AN-7a to AN-7e are done, and AN-7f but for GFFP's half. The rest is second in the
-order: AN-0 to AN-5 are done, AN-6a to AN-6e are done or answered, AN-6f,
-the driver's keys for the closure and the `.nc`, is next, and its keys for a
-prescribed `Δ( Ψ, z )` are done. *Stages* below says what each is.
+user, 2026-12-26)**, and is MEQ on a distribution function it is
+given: AN-7a to AN-7e are done, and AN-7f but for GFFP's half. AN-0 to AN-5 are
+done and AN-6a to AN-6h done or answered. **What is left is *After the first
+version*, at the end of AN-7, and GFFP's half.** *Stages* below says what each
+is.
 
 **The target**: MEQ solves the anisotropic generalisation of RoPP (136) on the
 free-boundary rotating mirror. The answer is checked against geq's
@@ -761,30 +761,32 @@ are not that equation, so the race poses the fixed point they converge to:
     (→ **[M-804](MEASUREMENTS.md#m-804)**): the outer lines' are the
     equilibrium's; the rest are the mesh's error beside the tables' corner and
     shrink with it.
-* **AN-6g — the race.** A `race_geq.py` case: geq's script with
-  `KineticClosure`, MEQ's `meq.toml` with AN-6f's keys, both reading the same
-  held tables. Timed by M-295's protocol, on an idle machine.
-* **AN-6h — mirrorfp's distribution itself, through AN-7.** What geq cannot
-  pose: `Δ` and `F` from one `f_s( ψ_N, E, μ )` at the iterate's own `B`, where a
-  table in `ẑ` keeps the `p_⊥` of the field it was made in. It waits on nothing
-  in GFFP, so it is also the first strongly anisotropic, non-Maxwellian plasma
-  AN-7's mode meets.
-  * **The input is tracked in mirrorfp**:
-    `refs/gf1_0p2e20_voltage_coupled_iter3.npz` holds deuterium's `f` at the
-    midplane of `ψ_N = 0.5` on 64 speeds by 128 pitches, its grid's
-    specification, and `φ̂` along the line.
-  * **From a surface to all of them**: geq's own family,
-    `F = N T^(−3/2) Φ̂( ε/T, μB_mid/T )`, whose `∂F/∂ψ` at fixed `( E, μ )` is
-    closed in `Φ̂`'s two slopes and the maps'. So the slope is the closure's, as
-    AN-7 requires, and no surface is differenced against another.
-  * **What has to be made**: `f` on finite volumes in `( v, ξ₀ )`, with a sharp
-    loss boundary, projected onto MEQ's `( E, μ )` cells. The boundary is a
-    curve in `( E, μ )` that no cell edge follows, and its error in `p_⊥` near
-    the throat is to be measured against the table's own columns.
-  * **Accepted when**: the moments on the reference surface are the closure
-    table's columns, `n`, `p_∥`, `p_⊥`, to mirrorfp's own quadrature; the
-    residual charge is reported; and the answer is set beside AN-6e's, whose
-    difference is what freezing `p_⊥( ẑ )` costs.
+* **AN-6g — the race — DONE** (→ **[M-817](MEASUREMENTS.md#m-817)**).
+  `race_geq.py --case closure`: geq's script with `KineticClosure`,
+  `cases/closure/geq_closure.py`, and MEQ's `meq.toml`, on the same held tables, by
+  M-295's protocol on an idle machine. **geq reaches 1e-4 and 1e-5 first**, by 8 and
+  3.7 times at four threads; only MEQ is under 1e-6, at 25.7 s.
+  * **Open**: MEQ's wall is mostly the midplane gauge's columns, a dual pass a point
+    in `RotatingSource::crossingDerivatives()` under a closure (`TODO`).
+* **AN-6h — mirrorfp's distribution itself, through AN-7 — DONE, to the mirror
+  limit** (→ **[M-818](MEASUREMENTS.md#m-818)**). What geq cannot pose: `Δ` and `F`
+  from one `f_s( ψ_N, E, μ )` at the iterate's own `B`, where a table in `ẑ` keeps
+  the `p_⊥` of the field it was made in. `tools/geq-benchmark/distribution_case.py`
+  reads `f` from mirrorfp's checkout and carries it to every surface by geq's own
+  family, `F = N T^(−3/2) Φ̂( ε/T, μB_mid/T )`, whose `∂F/∂ψ` at fixed `( E, μ )` is
+  closed in `Φ̂`'s two slopes and the maps'.
+  * **The loss boundary is a cell edge**: the barrier is the throat for every
+    trapped particle, so it is `E = U_t + μB_t`, a straight line in `( E, μ )`.
+  * **The moments are mirrorfp's** to 4e-4 at the midplane, and the closure table's
+    columns within 1.5% out to twice the midplane's `B`; they part at the throat, where
+    the table smears the boundary.
+  * **At a tenth of the race's density the answer is AN-6e's** to 1.1e-3 of the
+    plasma's flux, which is what freezing `p_⊥( ẑ )` costs there.
+  * **The race's own density is past the mirror limit**, met near a fifth of it, and
+    this mode refuses an answer past it. The frozen tables hide that: they have no
+    `∂p_⊥/∂B` in the equation.
+  * **`φ` is found by the tool**, standing in for GFFP, pass by pass; the passes
+    contract by about a half and are under-relaxed. Near the limit they stop closing.
 
 #### For the author at AN-6c
 

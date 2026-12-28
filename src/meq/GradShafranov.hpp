@@ -10137,12 +10137,21 @@ namespace meq
 			 * rule's error grows with the panel's length, which is the mesh's;
 			 * the pieces double until two counts agree to 8 eps of the panel's
 			 * integral of the magnitude (at most 256). midplaneFieldOf() and
-			 * the linearised midplaneCovector() take the same count, each panel
-			 * whole -- the last one's partial integral on its own count -- so the
-			 * row is still that field's derivative. One per run, all 1 without
-			 * an anisotropy, where the integrand is the rule's polynomial.
+			 * the linearised midplaneCovector() take the same pieces, each
+			 * panel's whole ones short of the radius and one rule on the part of
+			 * the radius's own, so the row is still that field's derivative.
+			 * One per run, all 1 without an anisotropy, where the integrand is
+			 * the rule's polynomial.
+			 *
+			 * @param integrals  if given, every piece's integral, run by run;
+			 *        empty without an anisotropy.
 			 */
-			std::vector<int> midplanePanelPieces( mfem::Vector const &state ) const;
+			std::vector<int> midplanePanelPieces( mfem::Vector const &state,
+			                                      std::vector<std::vector<double>> *integrals = nullptr ) const;
+
+			/// Which of run @a run's @a count equal pieces holds @a radius, and
+			/// where that piece starts, at or below it.
+			int midplanePieceAt( std::size_t run, int count, double radius, double &start ) const;
 
 			/// midplaneGaugeRefreshes().
 			int midplaneRefreshCount = 0;
@@ -10670,10 +10679,15 @@ namespace meq
 			 * Without an anisotropy it is midplaneCovector( radius, dofs,
 			 * weights ), bit for bit, and both label derivatives are zero.
 			 *
+			 * Reentrant.
+			 *
 			 * @param dAxis, dBoundary  d psi( R, 0 )/d psi_ax and d psi_bnd.
+			 * @param knownPieces  midplanePanelPieces( state ), from a caller
+			 *        taking several rows of one state; found here if null.
 			 */
 			bool midplaneCovector( double radius, mfem::Vector const &state, std::vector<int> &dofs,
-			                       std::vector<double> &weights, double &dAxis, double &dBoundary ) const;
+			                       std::vector<double> &weights, double &dAxis, double &dBoundary,
+			                       std::vector<int> const *knownPieces = nullptr ) const;
 
 			/// The field along `z = 0` of @a state, which it reads by reference:
 			/// what the knots start from and midplaneField() hands out, and

@@ -14916,9 +14916,26 @@ namespace
 		return out;
 	}
 
-	std::vector<int> GradShafranovSolver::midplanePanelPieces( mfem::Vector const &state ) const
+	int GradShafranovSolver::midplanePieceAt( std::size_t run, int count, double radius, double &start ) const
+	{
+		double const from = midplaneRunStart[ run ];
+		double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
+		double const width = ( to - from )/count;
+		int piece = count == 1 || !( width > 0.0 ) ? 0
+			: std::clamp( static_cast<int>( ( radius - from )/width ), 0, count - 1 );
+		// The quotient's round-off may name the piece after radius's.
+		if ( piece > 0 && from + piece*width > radius )
+			--piece;
+		start = from + piece*width;
+		return piece;
+	}
+
+	std::vector<int> GradShafranovSolver::midplanePanelPieces( mfem::Vector const &state,
+	                                                           std::vector<std::vector<double>> *integrals ) const
 	{
 		std::vector<int> pieces( midplaneRunStart.size(), 1 );
+		if ( integrals != nullptr )
+			integrals->assign( midplaneRunStart.size(), {} );
 		if ( anisotropyValue == nullptr )
 			return pieces;
 
@@ -14961,21 +14978,26 @@ namespace
 			2*( order() + 1 ) + 3 );
 		// The rule on @a count equal pieces of [ from, to ], and the same of
 		// the slope's magnitude.
+		// Each piece's own integral is left in @a each.
 		auto composite = [ &rule, &slopeAt ]( int element, double from, double to, int count,
-		                                      double &magnitude )
+		                                      double &magnitude, std::vector<double> &each )
 		{
 			double sum = 0.0;
+			each.assign( static_cast<std::size_t>( count ), 0.0 );
 			magnitude = 0.0;
 			double const width = ( to - from )/count;
 			for ( int piece = 0; piece < count; ++piece )
 			{
 				double const start = from + piece*width;
+				double part = 0.0;
 				for ( int i = 0; i < rule.GetNPoints(); ++i )
 				{
 					double const value = slopeAt( element, start + width*rule.IntPoint( i ).x );
-					sum += rule.IntPoint( i ).weight*value;
+					part += rule.IntPoint( i ).weight*value;
 					magnitude += rule.IntPoint( i ).weight*std::abs( value );
 				}
+				each[ static_cast<std::size_t>( piece ) ] = part*width;
+				sum += part;
 			}
 			magnitude *= width;
 			return sum*width;
@@ -14990,11 +15012,12 @@ namespace
 			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
 			int count = 1;
 			double magnitude = 0.0;
-			double last = composite( element, from, to, count, magnitude );
+			std::vector<double> each;
+			double last = composite( element, from, to, count, magnitude, each );
 			while ( count < 256 )
 			{
 				count *= 2;
-				double const next = composite( element, from, to, count, magnitude );
+				double const next = composite( element, from, to, count, magnitude, each );
 				bool const settled = std::abs( next - last )
 				                     <= 8.0*std::numeric_limits<double>::epsilon()*magnitude;
 				last = next;
@@ -15002,6 +15025,8 @@ namespace
 					break;
 			}
 			pieces[ run ] = count;
+			if ( integrals != nullptr )
+				( *integrals )[ run ] = std::move( each );
 		}
 		return pieces;
 	}
@@ -15180,27 +15205,27 @@ namespace
 		// Under Delta the integrand is no polynomial, and each panel is taken
 		// in as many pieces as put its integral at round-off
 		// (midplanePanelPieces()); one piece without.
-		std::vector<int> const pieces = divides ? midplanePanelPieces( state )
+		// THE PIECES ARE THE PANEL'S OWN, FIXED FOR THE STATE, and what stands at
+		// each one's start is summed once: a read costs one rule, on the part
+		// of its piece short of the radius, whatever their count.
+		std::vector<std::vector<double>> integrals;
+		std::vector<int> const pieces = divides ? midplanePanelPieces( state, &integrals )
 		                                        : std::vector<int>( midplaneRunStart.size(), 1 );
-		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to, int count )
+		auto integral = [ qR, deltaAt, divides, &rule ]( int element, double from, double to )
 		{
 			double sum = 0.0;
-			double const width = ( to - from )/count;
-			for ( int piece = 0; piece < count; ++piece )
+			double const width = to - from;
+			for ( int i = 0; i < rule.GetNPoints(); ++i )
 			{
-				double const start = from + piece*width;
-				for ( int i = 0; i < rule.GetNPoints(); ++i )
+				double const r = from + width*rule.IntPoint( i ).x;
+				double slope = r*qR( element, r );
+				if ( divides )
 				{
-					double const r = start + width*rule.IntPoint( i ).x;
-					double slope = r*qR( element, r );
-					if ( divides )
-					{
-						double conductorSlope = 0.0;
-						double const delta = deltaAt( element, r, conductorSlope );
-						slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
-					}
-					sum += rule.IntPoint( i ).weight*slope;
+					double conductorSlope = 0.0;
+					double const delta = deltaAt( element, r, conductorSlope );
+					slope = ( slope + delta*conductorSlope )/( 1.0 - delta );
 				}
+				sum += rule.IntPoint( i ).weight*slope;
 			}
 			return sum*width;
 		};
@@ -15219,11 +15244,20 @@ namespace
 			for ( int i = 0; i < dofs.Size(); ++i )
 				anchor += shape( i )*state( blockOffsets[ 1 ] + dofs[ i ] );
 		}
-		std::vector<double> cumulative( midplaneRunStart.size() );
-		cumulative[ 0 ] = anchor;
-		for ( std::size_t i = 0; i + 1 < midplaneRunStart.size(); ++i )
-			cumulative[ i + 1 ] = cumulative[ i ] + integral( midplaneRunElement[ i ],
-				midplaneRunStart[ i ], midplaneRunStart[ i + 1 ], pieces[ i ] );
+		// The flux at each piece's start, run by run.
+		std::vector<std::vector<double>> cumulative( midplaneRunStart.size() );
+		double reached = anchor;
+		for ( std::size_t i = 0; i < midplaneRunStart.size(); ++i )
+		{
+			for ( int piece = 0; piece < pieces[ i ]; ++piece )
+			{
+				cumulative[ i ].push_back( reached );
+				if ( divides )
+					reached += integrals[ i ][ static_cast<std::size_t>( piece ) ];
+				else if ( i + 1 < midplaneRunStart.size() )
+					reached += integral( midplaneRunElement[ i ], midplaneRunStart[ i ], midplaneRunStart[ i + 1 ] );
+			}
+		}
 
 		return [ this, qR, deltaAt, integral, cumulative, pieces ]( double radius, double &psi,
 		                                                     double &dPsiDR ) -> bool
@@ -15234,7 +15268,9 @@ namespace
 				std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 				- midplaneRunStart.begin() - 1 );
 			int const element = midplaneRunElement[ run ];
-			psi = cumulative[ run ] + integral( element, midplaneRunStart[ run ], radius, pieces[ run ] )
+			double start = 0.0;
+			int const piece = midplanePieceAt( run, pieces[ run ], radius, start );
+			psi = cumulative[ run ][ static_cast<std::size_t>( piece ) ] + integral( element, start, radius )
 			      + conductorPsi( radius, 0.0 );
 			double conductorSlope = 0.0;
 			double const delta = deltaAt( element, radius, conductorSlope );
@@ -18952,7 +18988,8 @@ namespace
 
 	bool GradShafranovSolver::midplaneCovector( double radius, mfem::Vector const &state,
 	                                            std::vector<int> &dofs, std::vector<double> &weights,
-	                                            double &dAxis, double &dBoundary ) const
+	                                            double &dAxis, double &dBoundary,
+	                                            std::vector<int> const *knownPieces ) const
 	{
 		dAxis = 0.0;
 		dBoundary = 0.0;
@@ -18978,13 +19015,16 @@ namespace
 		mfem::IntegrationPoint reference;
 		mfem::Vector shape;
 		mfem::Array<int> elementDofs;
+		// The space's dofs by the overload that leaves its DoFTrans alone: the
+		// knots' rows are taken at once.
+		mfem::DofTransformation transformation;
 		{
 			int const element = midplaneRunElement.front();
 			midplaneReference( element, midplaneRunStart.front(), reference );
 			mfem::FiniteElement const *fe = potentialFes->GetFE( element );
 			shape.SetSize( fe->GetDof() );
 			fe->CalcShape( reference, shape );
-			potentialFes->GetElementDofs( element, elementDofs );
+			potentialFes->GetElementDofs( element, elementDofs, transformation );
 			for ( int i = 0; i < elementDofs.Size(); ++i )
 				row[ blockOffsets[ 1 ] + elementDofs[ i ] ] += shape( i );
 		}
@@ -18997,29 +19037,37 @@ namespace
 		std::size_t const last = static_cast<std::size_t>(
 			std::upper_bound( midplaneRunStart.begin(), midplaneRunStart.end(), radius )
 			- midplaneRunStart.begin() - 1 );
-		// midplaneFieldOf()'s pieces, from the same state.
-		std::vector<int> const pieces = midplanePanelPieces( state );
+		// midplaneFieldOf()'s pieces, from the same state: every piece of a
+		// panel short of the last, and on the last those before radius's and
+		// the part of its own.
+		std::vector<int> const found = knownPieces != nullptr ? std::vector<int>() : midplanePanelPieces( state );
+		std::vector<int> const &pieces = knownPieces != nullptr ? *knownPieces : found;
 		mfem::Vector fluxShape, potentialShape;
 		mfem::Array<int> fluxDofs, potentialDofs;
 		for ( std::size_t run = 0; run <= last; ++run )
 		{
 			int const element = midplaneRunElement[ run ];
 			double const from = midplaneRunStart[ run ];
-			double const to = run == last ? radius : midplaneRunStart[ run + 1 ];
+			double const to = run + 1 < midplaneRunStart.size() ? midplaneRunStart[ run + 1 ] : midplaneRunEnd;
 			mfem::FiniteElement const *fluxFe = fluxFes->GetFE( element );
 			mfem::FiniteElement const *potentialFe = potentialFes->GetFE( element );
 			fluxShape.SetSize( fluxFe->GetDof() );
 			potentialShape.SetSize( potentialFe->GetDof() );
-			fluxFes->GetElementDofs( element, fluxDofs );
+			fluxFes->GetElementDofs( element, fluxDofs, transformation );
 			int const scalar = fluxDofs.Size();
 			fluxFes->DofsToVDofs( fluxDofs );
-			potentialFes->GetElementDofs( element, potentialDofs );
-			int const count = pieces[ run ];
-			double const width = ( to - from )/count;
-			for ( int n = 0; n < count*rule.GetNPoints(); ++n )
+			potentialFes->GetElementDofs( element, potentialDofs, transformation );
+			double const whole = ( to - from )/pieces[ run ];
+			double partStart = 0.0;
+			int const taken = run == last ? midplanePieceAt( run, pieces[ run ], radius, partStart ) + 1 : pieces[ run ];
+			for ( int n = 0; n < taken*rule.GetNPoints(); ++n )
 			{
 				int const i = n % rule.GetNPoints();
-				double const r = from + ( n/rule.GetNPoints() )*width + width*rule.IntPoint( i ).x;
+				int const piece = n/rule.GetNPoints();
+				bool const partial = run == last && piece + 1 == taken;
+				double const start = partial ? partStart : from + piece*whole;
+				double const width = partial ? radius - partStart : whole;
+				double const r = start + width*rule.IntPoint( i ).x;
 				midplaneReference( element, r, reference );
 				fluxFe->CalcShape( reference, fluxShape );
 				potentialFe->CalcShape( reference, potentialShape );
@@ -27984,15 +28032,46 @@ namespace
 				if ( anisotropyValue != nullptr )
 					normalisedSource->setNormalisation( s, sB );
 				MidplaneField const field = midplaneFieldOf( unknown );
-				for ( int k = 0; k < nGauge; ++k )
+				// Under an anisotropy each row is linearised at the iterate, and
+				// reads both labels through Delta's Psi: a sum over every panel
+				// inside its knot, each knot's independent of the others'.
+				std::vector<char> onMidplane( static_cast<std::size_t>( nGauge ), 0 );
+				auto rowOf = [ & ]( int k, std::vector<int> const *pieces )
 				{
 					std::size_t const at = static_cast<std::size_t>( k );
 					double psi = 0.0;
-					// Under an anisotropy the row is linearised at the iterate,
-					// and reads both labels through Delta's Psi.
-					if ( !midplaneCovector( gaugeR[ at ], unknown, gaugeRowDofs[ at ], gaugeRowWeights[ at ],
-					                        gaugeAxisRow[ at ], gaugeBoundaryRow[ at ] )
-					     || !field( gaugeR[ at ], psi, gaugeSlope[ at ] ) )
+					onMidplane[ at ] = midplaneCovector( gaugeR[ at ], unknown, gaugeRowDofs[ at ], gaugeRowWeights[ at ],
+					                                     gaugeAxisRow[ at ], gaugeBoundaryRow[ at ], pieces )
+					                   && field( gaugeR[ at ], psi, gaugeSlope[ at ] );
+				};
+				if ( anisotropyValue != nullptr )
+				{
+					std::vector<int> const pieces = midplanePanelPieces( unknown );
+					std::exception_ptr failure;
+					MEQ_OMP_ELEMENT_LOOP
+					for ( int k = 0; k < nGauge; ++k )
+					{
+						try
+						{
+							rowOf( k, &pieces );
+						}
+						catch ( ... )
+						{
+							MEQ_OMP( critical( meqGaugeRows ) )
+							if ( !failure )
+								failure = std::current_exception();
+						}
+					}
+					if ( failure )
+						std::rethrow_exception( failure );
+				}
+				else
+					for ( int k = 0; k < nGauge; ++k )
+						rowOf( k, nullptr );
+				for ( int k = 0; k < nGauge; ++k )
+				{
+					std::size_t const at = static_cast<std::size_t>( k );
+					if ( onMidplane[ at ] == 0 )
 						throw std::runtime_error( "meq::GradShafranovSolver::solve: the midplane "
 							"gauge's knot " + std::to_string( k ) + " is off the midplane" );
 					gaugeZ[ at ].SetSize( n );

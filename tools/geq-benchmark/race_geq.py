@@ -5,7 +5,8 @@ The input is one of shapes.py's cases, tools/geq-benchmark/cases/<case>/: geq's
 machine, electrons and deuterons with the electron density given at z = 0, the
 labels at the electrode ( 0.10, 0 ) and the limiter ( 0.35, 0 ), and one
 profile shape -- or gf1.py's, GF1's working point with carbon, on the same
-machine and labels. `--case` names it; skew is the default. Each code is run the way
+machine and labels, or closure_case.py's, GF1's shapes at a fifth of the density
+with the deuterium's pressures a kinetic closure's tables. `--case` names it; skew is the default. Each code is run the way
 its user runs it, and the harness changes only what that user would change to
 refine a run:
 
@@ -23,7 +24,7 @@ refine a run:
         end: the binary, a Python user's script (below), or both as two
         interleaved arms on one variant file.
 
-Before anything runs, shapes.py --check ( gf1.py --check ) must find the
+Before anything runs, shapes.py --check ( gf1.py --check, closure_case.py check ) must find the
 tracked case current, so
 the two inputs state one problem.
 
@@ -53,6 +54,11 @@ row.  Before each run the gate is the cores busy NOW, from /proc/stat over two
 seconds, and not the load average, which after a multi-threaded run is mostly
 that run (race_nke.py's own finding) and would add a minute's wait to each.  Both arms run at one thread and at the physical core count, with
 OMP, MKL and OpenBLAS all set to it.
+
+ON A SHARED MACHINE the gates are the caller's to set: `--quiet` past any load
+and `--idle` at the cores that must be free, less than which it waits, with
+`--threads` no more than those. Every row carries the cores busy before it, and
+such times are the shared machine's, not an idle one's.
 
     cd /home/ian/projects/meq/source
     tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
@@ -122,9 +128,11 @@ sys.path.insert(0, HERE)
 import shapes                                                   # noqa: E402
 import gf1                                                      # noqa: E402
 
-#: The input tables each case's meq.toml names: shapes.py's two species, and
-#: gf1.py's three with carbon's density.
-INPUT_TABLES = {gf1.NAME: 6}
+CLOSURE = "closure"
+
+#: The input tables each case's meq.toml names: shapes.py's two species,
+#: gf1.py's three with carbon's density, and the closure's three beside those.
+INPUT_TABLES = {gf1.NAME: 6, CLOSURE: 9}
 
 #: The reference's install: double precision, on the host, whatever the ladder.
 REFERENCE_BUILD = "double"
@@ -190,6 +198,9 @@ def geq_script(case, directory, n, rtol, output, solver="geq"):
     for old, new in (("\nN = 257\n", f"\nN = {n}\n"),
                      ("\nRTOL = 1.0e-10\n", f"\nRTOL = {rtol!r}\n"),
                      (f'\nOUTPUT = "geq-{case}.npz"\n', f'\nOUTPUT = "{output}"\n'),
+                     # The closure's tables, which the script finds beside itself.
+                     *((("os.path.dirname(os.path.abspath(__file__))", repr(os.path.dirname(source))),)
+                       if case == CLOSURE else ()),
                      *(MIRRORGS_SUBSTITUTIONS if solver == "mirrorgs" else ())):
         if text.count(old) != 1:
             raise SystemExit(f"{source}: '{old.strip()}' matched {text.count(old)} times")
@@ -274,7 +285,7 @@ print("MEQPY " + json.dumps(dict(setup=t1 - t0, solve=t2 - t1, output=t3 - t2,
 
 #: The example's input tables, relative to examples/ as a configuration's input
 #: paths are; a variant written under runs/ names them absolutely.
-INPUT_TABLE = re.compile(r'^((?:Omega|Temperature|Density)File = ")([^"/][^"]*)"',
+INPUT_TABLE = re.compile(r'^((?:Omega|Temperature|Density|Pressure|Bracket|ParallelPressure)File = ")([^"/][^"]*)"',
                          re.MULTILINE)
 
 
@@ -446,7 +457,7 @@ def wait_for_idle(threshold, timeout):
     return False
 
 
-def provenance(ladder, fronts=("binary",), mirrorgs=False):
+def provenance(ladder, fronts=("binary",), mirrorgs=False, reference=REFERENCE_BUILD):
     def sha(path):
         out = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True)
@@ -494,7 +505,7 @@ def provenance(ladder, fronts=("binary",), mirrorgs=False):
             **({"mirrorgs": mirrorgs_provenance()} if mirrorgs else {}),
             "meq_fronts": list(fronts),
             "meq": sha(meqpaths.SOURCE),
-            "meq_version": version(REFERENCE_BUILD),
+            "meq_version": version(reference),
             "meq_ladder": install_binary(ladder, "meq"),
             "meq_ladder_version": version(ladder),
             "geq": sha(imported("geq.solver", 3)),
@@ -503,6 +514,14 @@ def provenance(ladder, fronts=("binary",), mirrorgs=False):
                                            time.localtime(os.path.getmtime(lib)))
             if os.path.exists(lib) else "?",
             "physical_cores": physical_cores()}
+
+
+def closure_stale():
+    """What closure_case.py check says is stale, in a process of its own: it
+    imports geq, which this harness does not."""
+    done = subprocess.run([VENV, os.path.join(HERE, "closure_case.py"), "check"], capture_output=True, text=True,
+                          env={**os.environ, "PYTHONPATH": GEQ_SRC + os.pathsep + os.environ.get("PYTHONPATH", "")})
+    return [done.stdout + done.stderr[-300:]] if done.returncode else []
 
 
 def main(argv=None):
@@ -514,7 +533,7 @@ def main(argv=None):
         import race_tiers
         return race_tiers.main(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--case", choices=tuple(shapes.SHAPES) + (gf1.NAME,),
+    ap.add_argument("--case", choices=tuple(shapes.SHAPES) + (gf1.NAME, CLOSURE),
                     default="skew",
                     help="the profile shape: tools/geq-benchmark/cases/<case>/")
     ap.add_argument("--out", default=None)
@@ -535,7 +554,10 @@ def main(argv=None):
                     help="MEQ's install for the ladder: a name under install/, e.g. "
                          "single, or a prefix; default $MEQ_INSTALL, else "
                          "install/$MEQ_BUILD, else install/double. The reference "
-                         "is always install/double on the host")
+                         "is --reference-build's, on the host")
+    ap.add_argument("--reference-build", default=REFERENCE_BUILD,
+                    help="the reference's install, double precision, and the meq-run "
+                         "that makes the mesh: a name under install/ or a prefix")
     ap.add_argument("--meq-front", default="binary",
                     help="MEQ's front end: binary ( the installed meq ), python ( a "
                          "fresh process running a script that imports meq ), or "
@@ -562,8 +584,9 @@ def main(argv=None):
                          "before each run")
     args = ap.parse_args(argv)
 
-    writer = "gf1.py" if args.case == gf1.NAME else "shapes.py"
-    stale = gf1.check() if args.case == gf1.NAME else shapes.check([args.case])
+    writer = {gf1.NAME: "gf1.py", CLOSURE: "closure_case.py config"}.get(args.case, "shapes.py")
+    stale = (gf1.check() if args.case == gf1.NAME else closure_stale() if args.case == CLOSURE
+             else shapes.check([args.case]))
     if stale:
         raise SystemExit(f"the tracked case is not what {writer} writes: "
                          + " ".join(stale) + f"; run tools/geq-benchmark/{writer}")
@@ -597,14 +620,14 @@ def main(argv=None):
     os.makedirs(out, exist_ok=True)
     threads = ([int(t) for t in args.threads.split(",")] if args.threads
                else sorted({1, physical_cores()}))
-    record = dict(case=case, provenance=provenance(args.meq_build, fronts, args.mirrorgs), threads=threads,
+    record = dict(case=case, provenance=provenance(args.meq_build, fronts, args.mirrorgs, args.reference_build), threads=threads,
                   runs=[])
     print(json.dumps(record["provenance"], indent=1), flush=True)
 
     # THE MESH, ONCE, UNTIMED: meq-run's generator on the shipped block.
     def make_mesh(path, size):
         probe = meq_config(case, out, path, 0, 2, f"mesh-probe-{size:g}", size)
-        done = subprocess.run([install_binary(REFERENCE_BUILD, "meq-run"),
+        done = subprocess.run([install_binary(args.reference_build, "meq-run"),
                                "--mesh-only", probe],
                               capture_output=True, text=True, cwd=out)
         if done.returncode != 0:
@@ -619,7 +642,7 @@ def main(argv=None):
     # THE REFERENCE, UNTIMED: MEQ at level 2, k = 4.
     print("\nreference: MEQ, RefinementLevels = 2, k = 4", flush=True)
     ref = run_meq(case, os.path.join(out, "reference"), mesh, 2, 4, max(threads),
-                  "reference")
+                  "reference", build=args.reference_build)
     if not ref["ok"]:
         raise SystemExit("the reference did not solve:\n" + ref["why"])
     if not np.all(ref["inside"] == 1):

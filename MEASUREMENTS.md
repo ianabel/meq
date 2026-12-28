@@ -34128,3 +34128,101 @@ It is the equilibrium's. Further in, some lines have a second well within 0.011 
 of `z = 0`, `B` there below the midplane's by up to 1.3e-3 T at `PlasmaSize` 0.1,
 `k = 3`, 7e-4 at 0.05, `k = 2`, and 3e-5 at 0.05, `k = 3`: the mesh's error at the
 corner, which the one series smooths over.
+
+### M-817
+
+**THE RACE ON A mirrorfp CLOSURE** (ANISOTROPY-PLAN.md AN-6g): M-803's case and
+geq's own script on the same tables, by M-295's protocol (`race_geq.py --case
+closure --threads 1,4 --orders 2,3,4`): fresh processes, interleaved, each once the
+machine is idle (0.1 busy cores at most), the median of three, two for MEQ's L2
+and geq's 513² at 2e-9. Error is the largest `|ψ − ψ_ref|` at geq's 65² nodes less
+the corners, `ψ_ref` MEQ's L2 `k = 4`, which resolves no better than the 7.4e-7 of
+its nearest rung.
+
+| | wall, s, 1 thread | 4 threads | largest error |
+|---|---|---|---|
+| geq 65² | 0.68 | 0.68 | 5.4e-5 |
+| geq 129² | 1.05 | 1.05 | 1.8e-5 |
+| geq 257² | 2.84 | 2.86 | 4.6e-6 |
+| geq 513² | 12.8 | 12.8 | 1.3e-6 |
+| MEQ L0, `k = 2` | 11.6 | 3.27 | 2.0e-4 |
+| MEQ L0, `k = 3` | 19.4 | 5.42 | 1.1e-4 |
+| MEQ L0, `k = 4` | 39.0 | 10.8 | 2.3e-5 |
+| MEQ L1, `k = 2` | 18.6 | 5.44 | 6.5e-5 |
+| MEQ L1, `k = 3` | 37.1 | 10.5 | 4.8e-6 |
+| MEQ L1, `k = 4` | 66.4 | 18.8 | 2.1e-6 |
+| MEQ L2, `k = 2` | 44.5 | 13.6 | 1.0e-5 |
+| MEQ L2, `k = 3` | 87.6 | 25.7 | 7.4e-7 |
+
+geq at `--rtol` 1e-6; at 2e-9 its errors are the same and 513² takes 16.4 s.
+
+* **geq wins at every error both reach**: to 1e-4, 0.68 s against 5.44 at four
+  threads and 18.6 at one; to 1e-5, 2.86 s against 10.5 and 37.1. Only MEQ is
+  under 1e-6, at L2 `k = 3`, geq's 513² being at 1.3e-6.
+* **MEQ's time is the border's.** At L0, `k = 2`, over half of the wall is the
+  assembly of the midplane gauge's columns, whose
+  `RotatingSource::crossingDerivatives()` takes a dual pass a point under a closure.
+* **A read of the midplane's flux costs one rule however many pieces the panel has**
+  (`GradShafranovSolver::midplaneFieldOf()`): `Δ` is read 7 times a read, where
+  summing every piece again reads it 1537 times. L0, `k = 2` takes 21.5 s at four
+  threads with the latter.
+  `aReadOfTheMidplanesFluxCostsOneRuleHoweverManyPieces` holds it.
+
+### M-818
+
+**mirrorfp's DISTRIBUTION ITSELF, HELD** (ANISOTROPY-PLAN.md AN-6h):
+`tools/geq-benchmark/distribution_case.py`, the deuterium's `f` on 330 cells in
+`( E, μ )` with their upper edge on the loss boundary, polynomials of degree 3;
+14 transport cells of degree 3; Maxwellian electrons and carbon; `φ` made neutral
+on the lines of the answer before, pass by pass; `k = 2`, `PlasmaSize` 0.1,
+`τ = 10/max( R, 0.1 m )`; band 17 by 2 × 17. No test holds these.
+
+**The moments on the reference surface.** At the midplane `n`, `p_∥`, `p_⊥` are
+mirrorfp's own sums over its cells to 6e-5, 4e-4 and 2e-4. Along the line, over the
+closure table's columns:
+
+| `B/B_mid` | `n` | `p_∥` | `p_⊥` |
+|---|---|---|---|
+| 1.09 | 1.000 | 0.995 | 0.993 |
+| 1.50 | 0.998 | 0.992 | 0.990 |
+| 2.15 | 0.996 | 0.986 | 0.986 |
+| 3.07 | 0.988 | 0.966 | 0.979 |
+| 4.04 | 0.913 | 0.819 | 0.927 |
+| 4.42 | 0.754 | 0.587 | 0.772 |
+
+The table is made from cells the loss boundary cuts, and this `f` ends on it: they
+part at the throat, where `n` is under a hundredth of the midplane's.
+
+**The equilibrium**, by the peak electron density:
+
+| `n_e`, m⁻³ | passes to 1e-6 m | `ψ_inner`, Wb/rad | `ψ_bnd` | `Δ` down to | least mirror margin |
+|---|---|---|---|---|---|
+| 2e18 | 9 | 5.58102e-3 | 6.53760e-2 | −0.0187 | 0.65 |
+| 3e18 | 9 | 5.55297e-3 | 6.50132e-2 | −0.0282 | 0.46 |
+| 4e18 | not in 12 | | | −0.042 | 0.21 to 0.25, alternating |
+| 5e18 | a pass fails | | | −0.05 | −0.14 to 0.16 |
+
+At 2e18, `f`'s mesh halved moves `ψ_inner` and `ψ_bnd` by 1.3e-5 and 3e-6 of
+themselves and the margin to 0.60; the transport cells halved, by 2e-6 and 9e-6,
+and the margin to 0.61. The largest residual charge for `0.05 < ψ_N < 0.95` is 0.18
+of the local density on the first grid and 0.049 on the second, both at the
+throat.
+
+**Beside AN-6e's frozen tables**, scaled to 2e18:
+
+| | tables in `ẑ` | `f` at the answer's own `B` |
+|---|---|---|
+| `Δ` down to | −0.0182 | −0.0177 |
+| largest `p_⊥`, Pa | 2.40e4 | 2.37e4 |
+| largest `p_∥`, Pa | 8.26e3 | 8.22e3 |
+| least mirror margin | 0.89, a bi-Maxwellian's | 0.65, `f`'s own |
+
+both on the grid but the second margin, which is on the lines. `ψ` differs by
+6.7e-5 Wb/rad at most, 1.1e-3 of the plasma's flux; `Δ` by 2.8e-3 at most.
+
+* **The race's plasma, 2e19, is out of this mode's reach, and that is `f`'s.**
+  `f`'s injected ring at `v = 4.4 v_t` is 0.1 wide in `ξ₀` about `ξ₀ = 0`, so `p_⊥` falls
+  by a third in 5% of `B`: `d ln p_⊥/d ln B` is about −16 at the midplane over the
+  first 0.5%, from mirrorfp's cells as from the polynomials. The mirror limit is then
+  met near a fifth of that density. The tables have no `∂p_⊥/∂B` in the equation, so
+  AN-6e and geq solve past it.

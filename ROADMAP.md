@@ -23,7 +23,7 @@ that reads like work.
 | | |
 |---|---|
 | `EDGE-NEWTON-PLAN.md` | the plasma edge in **one bordered Newton**: the source integrated exactly over each cut element on Fries & Omerović's simplex rule, rebuilt every iterate, with the edge's domain derivative in the Jacobian, and the support's membership, the limiter contact, limited against diverted and the axis value as semismooth maxima. It makes `j = 0` solvable and deletes `[solver] PlasmaSupportSweeps` and the freeze it rests on. **First in the order.** CE-0 to CE-8. **On `main`**: CE-0 to CE-3, the rule, the cut source, the solve and the borders in the library, the X-point split and the conductor interpolant with them (**[M-442](MEASUREMENTS.md#m-442)**); CE-6 for an mhd box, the device route; and CE-8, the mirror's box at `j = 0`, the driver's default beside a box (**[M-491](MEASUREMENTS.md#m-491)**), short of geq's untapered GF1 race. **On branches, red or unreviewed**: CE-5, the driver with no sweeps, and CE-7's half that is MEQ's own refinement (`TODO`, SECOND). CE-4 is not started. Its upstream request is filed (its Appendix A), and upstream's rule is in both installs and fails five of CE-0's cases, so it is not adopted (§4.5). Every confined shipped example has `F( 0 ) = 0` (→ **[M-423](MEASUREMENTS.md#m-423)**), so `j = 0` is a capability and not a repair |
-| `ANISOTROPY-PLAN.md` | item 13. **AN-7 is high priority, ahead of the order**: MEQ on a distribution function `f_s( ψ_N, E, μ )`, a `φ( ψ_N, z )` and an `ω` it is given, AN-7a to AN-7f. The rest is **second in the order**: anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy` and then a kinetic closure, pinned to `refs/AlphaGK.pdf` (6.18). AN-0 to AN-6b done (→ **[M-328](MEASUREMENTS.md#m-328)** to **[M-339](MEASUREMENTS.md#m-339)**), and AN-6f's keys for a prescribed `Δ( Ψ, z )`; AN-6c and AN-6d answered on GF1 (→ **[M-800](MEASUREMENTS.md#m-800)**), and AN-6e done, MEQ on the closure (→ **[M-801](MEASUREMENTS.md#m-801)**); the rest of AN-6f, AN-6g and AN-6h open |
+| `ANISOTROPY-PLAN.md` | item 13. **AN-7 is high priority, ahead of the order**: MEQ on a distribution function `f_s( ψ_N, E, μ )`, a `φ( ψ_N, z )` and an `ω` it is given, AN-7a to AN-7f. The rest is **second in the order**: anisotropic pressure on the rotating mirror, against geq's `PrescribedAnisotropy` and then a kinetic closure, pinned to `refs/AlphaGK.pdf` (6.18). AN-0 to AN-6b done (→ **[M-328](MEASUREMENTS.md#m-328)** to **[M-339](MEASUREMENTS.md#m-339)**), and AN-6f's keys for a prescribed `Δ( Ψ, z )`; AN-6c and AN-6d answered on GF1 (→ **[M-800](MEASUREMENTS.md#m-800)**), and AN-6e to AN-6h done, MEQ on the closure (→ **[M-801](MEASUREMENTS.md#m-801)**), the race (→ **[M-817](MEASUREMENTS.md#m-817)**) and mirrorfp's distribution itself (→ **[M-818](MEASUREMENTS.md#m-818)**); GFFP's half of AN-7f and what follows AN-7's first version open |
 | `PYTHON-PLAN.md` | item 14, **third in the order.** MEQ in-process from Python through pybind11, a third front end over `meq::Run`, and the loose coupling to MaNTA. PY-0 to PY-5 done; PY-6's one process met, its outer loop run from MaNTA's `mirror-physics`, its profiles handed over as `meq.BandTable`s on the whole plasma |
 | `DEVICE-PLAN.md` | the device-resident solve. **Not a commitment**, and §3.3's refusals stand, the cuDSS one scoped to a run that configured no device. Under a Device the NPC traversal, upstream's four element-local groups, its batched `Reconstruct()` and `ConstructC()`, the bordered borders, the axis search, the delivered integrals and the linearisation run on the card (→ **[M-322](MEASUREMENTS.md#m-322)**, **[M-386](MEASUREMENTS.md#m-386)**, **[M-409](MEASUREMENTS.md#m-409)**); `DeviceParity` is the acceptance, on printed digits. The rule is that **nothing runs on one host core under a Device**; §9 lists what is still on the host and `TODO`, *What is left on the point route under a Device*, the caller lambdas. Open on the hardware: whether FP32 pays on a resident solve |
 | `INVERSE-AND-RECONSTRUCTION-PLAN.md` | Part One an inverse solve, Part Two exploratory research on reconstruction. **Part One is done**, IV-0 to IV-6: free coil currents are border unknowns of the one Newton, with circuits, isoflux and X-point targets and an equality-constrained least squares in the corner, and `[inverse]` runs through the driver and exits 4 on a best fit (→ **[M-244](MEASUREMENTS.md#m-244)**, **[M-250](MEASUREMENTS.md#m-250)**, **[M-252](MEASUREMENTS.md#m-252)**). As a basin finder it converts one of the forward cold table's reds, TCV; MEQ freezes its plasma support within a sweep, so making the inverse a basin finder is a campaign about the free-boundary support (→ **[M-253](MEASUREMENTS.md#m-253)**). Part Two ends in open questions |
@@ -99,8 +99,8 @@ machine waits on CE-5, the driver with no sweeps, whose cold start needs a
 branch control the user has not chosen.
 
 **Second: anisotropic pressure** — item 13, `ANISOTROPY-PLAN.md`. The
-closure solves from a file and agrees with geq; the race, AN-6g, is next, and
-§13 has the order inside the item.
+closure solves from a file, agrees with geq and is raced against it; §13 has what
+is left inside the item.
 
 **Third: MEQ from Python** — item 14, `PYTHON-PLAN.md`. PY-6's one process
 is met and its outer loop runs from MaNTA's side; §14 has what is left.
@@ -429,10 +429,12 @@ stand-in for GFFP (→ **[M-799](MEASUREMENTS.md#m-799)**), and waits for GFFP's
    `tools/geq-benchmark/reference/closure/`.
 2. **AN-6e and AN-6f are done** (→ **[M-801](MEASUREMENTS.md#m-801)**,
    **[M-803](MEASUREMENTS.md#m-803)**): MEQ solves the closure, agrees with geq to
-   geq's own resolution, and does so from a file. **AN-6g**, the race, is next,
-   on an idle machine.
-3. **AN-6h**: mirrorfp's distribution itself through AN-7's mode, which needs
-   nothing of GFFP.
+   geq's own resolution, and does so from a file. **AN-6g**, the race, is run
+   (→ **[M-817](MEASUREMENTS.md#m-817)**): geq is first to 1e-5, and only MEQ is
+   under 1e-6.
+3. **AN-6h is done** (→ **[M-818](MEASUREMENTS.md#m-818)**): mirrorfp's distribution
+   itself through AN-7's mode, up to the mirror limit, which `f` meets at a fifth of
+   the race's density.
 
 **Beside it, and not waiting on it**: `Δ( Ψ )` crawls towards the firehose
 limit (→ **[M-351](MEASUREMENTS.md#m-351)**, `TODO`, *Anisotropic pressure*), a

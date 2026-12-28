@@ -97,6 +97,7 @@ passing comparison.
 | `export_anisotropic.py`, `reference/anisotropic/` | the same mirror with a **prescribed pressure anisotropy**, for `ANISOTROPY-PLAN.md`'s AN-4. See *The anisotropic mirror* below |
 | `export_closure.py` | GF1 with deuterium's pressures a **mirrorfp closure's**, held, through geq's `KineticClosure`, for AN-6c to AN-6e: geq's answer, `Δ`'s range, and the closure as a table. Nothing of it is tracked; it writes under `runs/geq-benchmark/closure/` |
 | `closure_case.py`, `reference/closure/` | the **closure case**, for AN-6e: that closure as two tables which geq and MEQ both read through one interpolant, geq's answer to them at 129², 257² and 513², and geq's own source and `Δ` there. See *The closure case* below |
+| `distribution_case.py` | the distribution that closure was made from, as the plasma MEQ is given whole (`Session.resolve( held= )`), for AN-6h. It reads mirrorfp's checkout and writes nothing of it here. geq cannot pose it |
 
 **THE TWO MACH NUMBERS ARE FORCED, NOT CHOSEN**, with
 `M² = m_i ω² R( z=0 )²/T_e` on the `ψ_n = 0.5` surface and `meta.txt` recording
@@ -374,7 +375,10 @@ writes the problem: `pressure.dat`, `μ₀( p_∥ − p_⊥ )` in T², and `brac
 `dp_∥/dΨ` at fixed `( E, μ )` in Pa, with the electrons' and carbon's densities,
 and `parallel.dat`, `p_∥` in Pa, which MEQ's outputs read and neither equation.
 `closure_case.py config` writes `cases/closure/meq.toml`, the problem as MEQ's
-file, from `gf1.py`'s: `meq-run` it from a run directory.
+file, from `gf1.py`'s: `meq-run` it from a run directory; and `geq_closure.py`
+beside it, the same problem as a geq user's script, cold from the vacuum.
+`closure_case.py check` asserts both are current, and `race_geq.py --case
+closure` races them.
 `closure_case.py solve` writes geq's answer to it and needs no mirrorfp: about
 half a minute for the three grids at once. The temperatures and `ω` are
 `cases/gf1/`'s, the filaments `reference/rotating/`'s.
@@ -520,8 +524,8 @@ python3 tools/geq-benchmark/gf1.py --check       # assert it is current
 ## The race: `race_geq.py`
 
 MEQ and geq solving **the same rotating mirror**, one of `cases/`, each run
-**through its own user's front end** and timed. `--case` names the shape, and
-`skew` is the default.
+**through its own user's front end** and timed. `--case` names the shape,
+`gf1` or `closure`, and `skew` is the default.
 
 * **geq** runs the case's `geq_<shape>.py` by path in a fresh process. The
   harness writes a copy with its `N`, `RTOL` and `OUTPUT` lines changed and
@@ -572,6 +576,10 @@ count, with OMP, MKL and OpenBLAS all set to it.
 ```sh
 cd /home/ian/projects/meq/source
 tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case double
+
+# on a machine others are using: at most 4 threads, and only while 4 of 16 cores are free
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_geq.py --case closure \
+    --quiet 1000 --idle 12 --threads 1,4 --reference-build <install>
 ```
 
 **MEQ from Python**: `--meq-front python` runs MEQ through a Python user's

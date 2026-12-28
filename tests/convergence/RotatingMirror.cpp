@@ -74,6 +74,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -8274,6 +8275,81 @@ BOOST_AUTO_TEST_CASE( theGaugeRowsUnderDeltaAreTheirOwnDerivativesAndTheSolveIsQ
 BOOST_AUTO_TEST_CASE( theGaugeRowsUnderADeltaThatReadsBAreTheirOwnDerivatives )
 {
 	holdTheGaugeRowsUnder( ShapePressure(), "Delta( B ) of mu0 Delta_p = -0.1 g( Psi ) h( z )" );
+}
+
+/*
+ * A READ OF THE MIDPLANE'S FLUX COSTS ONE RULE, however many pieces a panel's
+ * integral took. The crossing table is thousands of reads, and a Delta from a
+ * table with knots of its own takes its panels in hundreds of pieces: re-summed
+ * at every read they were nine tenths of a closure's solve (M-817). Counted
+ * on Delta itself, on a Delta whose slope jumps in Psi, against the rule's
+ * points and the one read of the slope.
+ */
+namespace
+{
+	/// ShapePressure with a kink in Psi at 64 places, counting its reads.
+	class CountedKinks : public meq::FieldAnisotropy
+	{
+		public:
+			double pressure( double radius, double z, double psi ) const override
+			{
+				reads.fetch_add( 1, std::memory_order_relaxed );
+				double const phase = 64.0*psi - std::floor( 64.0*psi );
+				return shape.pressure( radius, z, psi )*( 1.0 + 1.0e-3*phase*( 1.0 - phase ) );
+			}
+			double dPressureDPsi( double radius, double z, double psi ) const override
+			{
+				double const phase = 64.0*psi - std::floor( 64.0*psi );
+				return shape.dPressureDPsi( radius, z, psi )*( 1.0 + 1.0e-3*phase*( 1.0 - phase ) )
+				       + shape.pressure( radius, z, psi )*64.0e-3*( 1.0 - 2.0*phase );
+			}
+			Argument argument() const override
+			{
+				return Argument::NormalisedFlux;
+			}
+			mutable std::atomic<long> reads{ 0 };
+		private:
+			ShapePressure shape;
+	};
+}
+
+BOOST_AUTO_TEST_CASE( aReadOfTheMidplanesFluxCostsOneRuleHoweverManyPieces )
+{
+	MirrorProfiles const geq = geqMidplaneProfiles();
+	CountedKinks const delta;
+	Options o;
+	o.level = 0;
+	o.order = 3;
+	o.stem = anisotropicMidplaneStem;
+	o.profiles = &geq;
+	o.gaugeKnots = 16;
+	o.anisotropy = &delta;
+	std::unique_ptr<MirrorRun> const run = runMirror( o );
+	BOOST_TEST_REQUIRE( run->converged, run->failure );
+	meq::GradShafranovSolver &solver = *run->solver;
+	run->source->setNormalisation( solver.psiAxis(), solver.psiBoundary() );
+	mfem::Vector const state = solver.state();
+
+	delta.reads = 0;
+	meq::MidplaneField const field = solver.midplaneFieldOf( state );
+	long const posing = delta.reads;
+	std::vector<double> const crossings = solver.midplaneGaugeCrossings();
+	int const count = 200;
+	delta.reads = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		double const r = crossings.back() + ( crossings.front() - crossings.back() )*( i + 0.5 )/count;
+		double psi = 0.0, slope = 0.0;
+		BOOST_TEST_REQUIRE( field( r, psi, slope ) );
+	}
+	// The rule midplaneFieldOf() takes, and the slope's own read.
+	int const points = mfem::IntRules.Get( mfem::Geometry::SEGMENT, 2*( o.order + 1 ) + 3 ).GetNPoints();
+	double const perRead = static_cast<double>( delta.reads )/count;
+	std::printf( "\n  Delta's reads: %ld posing the field, %.1f a read of it, the rule's points %d\n", posing,
+	             perRead, points );
+	// The panels did take many pieces, or the count above says nothing.
+	BOOST_TEST( posing > 1000*points );
+	BOOST_TEST( perRead <= points + 1 );
 }
 
 /*
