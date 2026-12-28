@@ -643,6 +643,26 @@ the latest geq, on freegs4e's fixed von Hagenow boundary, with MEQ's single
 CUDA ladder beside them, are M-520; M-336 is the same races on the direct
 boundary, and M-295 the agreement pass at geq `73b9a72`.
 
+## The race to the field lines: `race_lines.py`
+
+MEQ and geq to **the same open field lines and their derivatives**, solve and
+extraction in one process: nine levels of `ψ_n` on `[ 0, 1 ]`, 129 points of each
+line's arc length, `R`, `Z` and `B` at each, `V′`, and across the lines `dV′/dψ`,
+`dR_mid/dψ`, `dR/dψ` and `dB/dψ`. geq has no route to the derivatives, so
+`field_lines.py` gives it one: lines put on the levels of its own spline by Newton, and
+differences of neighbouring lines. MEQ's arms are a session's lines as MaNTA reads
+them, the band's counts fixed (`band25`), and `field`, `field_lines.py`'s extraction
+on MEQ's field.
+
+```sh
+tools/freegs4e-benchmark/venv/bin/python tools/geq-benchmark/race_lines.py --case closure \
+    --meq-build <install> --threads 1,4,8
+```
+
+Every error is read against two references, `field` on MEQ's L2, `k = 4` and geq's
+finest grid, and one below their difference is not resolved. Results go to
+`runs/geq-benchmark/lines/<stamp>-<case>/`.
+
 ## The tier race: `race_tiers.py`, `tier_cases.py` and `race_tiers_queue.sh`
 
 **What each code costs to reach an accuracy**, case by case, at the tiers

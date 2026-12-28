@@ -2495,6 +2495,13 @@ Raised 2026-08-25.
       gradients are assembled again every step.
     - CutRuleMultiArc's unrefined box crawls 7 steps on the derived Gauss
       count, near the fold the test is about (M-823).
+    - THE BAND'S dV'/dpsi AT ITS TWO LABEL LINES (M-826): on the closure 13.2
+      and 4.8 at 41 by 41 nodes, where geq and MEQ's own field read 9.1 to
+      10.0 and 8.0 to 8.6; 0.4% off at 25 by 25 on an isotropic case. MaNTA
+      reads it. On a closure the derived counts run to their cap for it. To
+      find: whether it is the expansion's end derivative on a source of
+      finite smoothness, or the sides' data. geq is first to every
+      derivative across lines until it is mended (M-825).
     - MirrorFamilyTangent's adjoint pair misses its bound on three of six
       thread counts, by up to 1.43 times, and before M-823 and M-824 on none
       of the six (M-827). To try: one refinement step in both band solves.

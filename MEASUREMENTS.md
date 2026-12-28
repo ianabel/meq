@@ -35378,6 +35378,67 @@ first, 85e9 after all but the last.
 * An accepted step moves the residual to the re-based exterior load by the loads'
   difference, one residual a step fewer.
 
+### M-825
+
+**THE RACE TO THE FIELD LINES AND THEIR DERIVATIVES: geq IS FIRST TO EVERY ACROSS-LINE
+DERIVATIVE.** `tools/geq-benchmark/race_lines.py`, nine lines of 129 points on
+`ψ_n` in `[ 0, 1 ]`: the whole process, median of three, on an idle EC2 node. geq runs on
+one thread, not threading. `band25` is a session's lines as MaNTA reads them, 25 by 25;
+`field` the extraction geq is given (`field_lines.py`), on MEQ's field. Errors against
+`field` on MEQ's L2, `k = 4`: `B` relative to the line's midplane, the rest relative to
+their largest over the family.
+
+| `skew`, an isotropic plasma | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|---|
+| geq 65² | 0.65 | | | 8e-5 | 2e-6 | 5e-4 | 5e-6 | 9e-3 |
+| geq 129² | 0.87 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
+| geq 257² | 2.01 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
+| MEQ L0, `k = 2`, `band25` | 1.52 | 0.57 | 0.40 | 5e-4 | 3e-6 | 3e-3 | 5e-4 | 5e-2 |
+| MEQ L0, `k = 4`, `band25` | 2.98 | 1.17 | 1.17 | 3e-5 | 2e-7 | 3e-3 | 4e-4 | 1e-2 |
+| MEQ L1, `k = 4`, `band25` | 7.42 | 2.67 | 2.12 | 5e-6 | 2e-7 | 3e-3 | 4e-4 | 1e-3 |
+| MEQ L0, `k = 4`, `field` | 2.09 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
+| MEQ L1, `k = 4`, `field` | 5.72 | 2.11 | 1.42 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
+
+| the closure of M-817 | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
+|---|---|---|---|---|---|---|---|---|
+| geq 65² | 0.74 | | | 7e-3 | 1e-3 | 2e-2 | 3e-3 | 3e-2 |
+| geq 129² | 1.09 | | | 2e-3 | 4e-4 | 1e-2 | 1e-3 | 1e-2 |
+| geq 257² | 2.88 | | | 5e-4 | 1e-4 | 1e-2 | 2e-4 | 2e-2 |
+| MEQ L0, `k = 2`, `band25` | 2.88 | 0.99 | 0.67 | 2e-2 | 6e-4 | 3e-2 | 2e-3 | 9e-2 |
+| MEQ L0, `k = 4`, `band25` | 4.89 | 1.74 | 1.54 | 2e-3 | 2e-4 | 2e-2 | 6e-4 | 6e-2 |
+| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.74 | 4e-4 | 7e-5 | 2e-2 | 3e-4 | 2e-2 |
+| MEQ L0, `k = 4`, `field` | 3.91 | 1.39 | 0.97 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
+| MEQ L1, `k = 3`, `field` | 6.90 | 2.49 | 1.67 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
+
+* **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 6e-4
+  (`dB/dψ`) on `skew`, by 1.3e-2 and 2.0e-2 on the closure, so there no arm's error
+  in those two is resolved below that.
+* **`band25`'s derivative errors do not fall with the mesh** (M-826), and `field`'s are
+  the solved field's roughness across element faces, `dB/dψ` above all.
+* **The lines cost MEQ as much as the solve** under `band25`, 0.29 s of 0.67 on the
+  closure at eight threads and L0, `k = 2`; geq's cost 0.06 s.
+* The closure's outer lines have two wells of `B` in the answer, 2% deep, in both codes.
+
+### M-826
+
+**THE INVERSE BAND'S `dV′/dψ` IS WRONG AT ITS TWO LABEL LINES, AND MORE NODES DO NOT
+MEND IT ON A CLOSURE.** `dV′/dψ` in m³ rad²/Wb², M-825's cases:
+
+| | inner label | mid-band | outer label |
+|---|---|---|---|
+| `skew`: geq 129² to 513² | 7.084 | 3.996 | 8.771 |
+| MEQ L1, `k = 4`, `field` | 7.084 | 3.995 | 8.771 |
+| band 25 by 25, L0 and L1, `k = 3` | 7.112 | 3.995 | 8.745 |
+| band 41 by 41, L1, `k = 3` | 7.084 | 3.995 | 8.770 |
+| the closure: geq 129², 257², 513² | 9.84, 9.96, 9.96 | −53.2, −53.5, −53.6 | 8.31, 8.21, 8.02 |
+| MEQ L1, `k = 3` and 4, `field` | 9.13, 9.52 | −54.2, −53.6 | 8.50, 8.56 |
+| band 25 by 25, L0 and L1, `k = 3` | 9.42, 10.34 | −51.2, −52.2 | 8.04, 8.12 |
+| band 41 by 41, L1, `k = 3` | **13.2** | −53.5 | **4.84** |
+
+On the closure the derived ladder runs to its cap, 65 by 65, 96 to 123 s on a loaded
+machine, with `dV′/dψ` at the inner label still moving by 7.7e-2 of its largest. The
+cause is not established.
+
 ### M-827
 
 **`MirrorFamilyTangent`'s ADJOINT PAIR SITS AT ITS BOUND.**
