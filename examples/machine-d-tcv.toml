@@ -12,25 +12,22 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   2.253392568895654e-02   axis at ( 0.915026, -0.002377 )
-#   psi_bndry  4.064748515324850e-03
-#   I_p        1.200000000537190e+05 A
-#   R0 0.8930  a 0.2860  A 3.400  kappa 2.0870  delta +0.5352
-#   X-point    ( 0.749875333, +0.550046473 ) psi 4.064748515324850e-03  ACTIVE
-#   X-point    ( 0.749873433, -0.550044273 ) psi 4.064748457391079e-03
-#   X-point    ( 0.499700599, +0.491270046 ) psi 1.682825697294845e-03
-#   X-point    ( 0.499473341, -0.486203351 ) psi 1.448524272499064e-03
+#   psi_axis   2.252577000988827e-02   axis at ( 0.915075, -0.002052 )
+#   psi_bndry  4.056557948040117e-03
+#   I_p        1.199999999600000e+05 A
+#   R0 0.8931  a 0.2860  A 3.400  kappa 2.0834  delta +0.5342
+#   X-point    ( 0.750099889, -0.549575102 ) psi 4.056557948040117e-03  ACTIVE
+#   X-point    ( 0.750116456, +0.549549204 ) psi 4.056372079650056e-03
+#   X-point    ( 0.499660997, +0.490643379 ) psi 1.660653461831987e-03
+#   X-point    ( 0.499403321, -0.485830122 ) psi 1.440212275442996e-03
 #   ( and 8 more saddles further out, at the coil nulls )
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 7.797e-06 of the amplitude in p' and 1.346e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-d-tcv.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -65,11 +62,6 @@ Tau = 1.0
 [solver]
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-# The plasma support is a SET, so its derivative is a surface term the
-# Jacobian does not have: it is frozen within each solve and re-decided
-# between them.  MEASUREMENTS.md M-82 -- without this the first solve
-# stalls at the iteration cap rather than running slowly.
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"
@@ -79,10 +71,10 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 2.253393e-02, which is 22%
+# guess's own peak.  The reference converged to 2.252577e-02, which is 22%
 # away: this is a basin and not an answer.
-PsiAxis = 1.752503918e-02
-PlasmaCurrent = 1.2000000005e+05
+PsiAxis = 1.751368977e-02
+PlasmaCurrent = 1.1999999996e+05
 Mu0 = 1.25663706212e-6
 PPrimeFile = "machine-d-tcv-pprime.dat"
 GGPrimeFile = "machine-d-tcv-ggprime.dat"
@@ -101,7 +93,7 @@ CentreR = 0.505000
 CentreZ = -0.700000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 1.9435842312e+04
+Current = 1.9376200220e+04
 
 [[coils]]
 Name = "E2"
@@ -109,7 +101,7 @@ CentreR = 0.505000
 CentreZ = -0.500000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -2.6153888476e+03
+Current = -2.6685794482e+03
 
 [[coils]]
 Name = "E3"
@@ -117,7 +109,7 @@ CentreR = 0.505000
 CentreZ = -0.300000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -2.1687567363e+04
+Current = -2.1414721940e+04
 
 [[coils]]
 Name = "E4"
@@ -125,7 +117,7 @@ CentreR = 0.505000
 CentreZ = -0.100000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -2.4783643846e+04
+Current = -2.5086472176e+04
 
 [[coils]]
 Name = "E5"
@@ -133,7 +125,7 @@ CentreR = 0.505000
 CentreZ = 0.100000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -2.4765693401e+04
+Current = -2.4601502281e+04
 
 [[coils]]
 Name = "E6"
@@ -141,7 +133,7 @@ CentreR = 0.505000
 CentreZ = 0.300000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -2.0229463011e+04
+Current = -2.0310970921e+04
 
 [[coils]]
 Name = "E7"
@@ -149,7 +141,7 @@ CentreR = 0.505000
 CentreZ = 0.500000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.8302153219e+03
+Current = -1.8936804983e+03
 
 [[coils]]
 Name = "E8"
@@ -157,7 +149,7 @@ CentreR = 0.505000
 CentreZ = 0.700000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 1.7289800992e+04
+Current = 1.7359138435e+04
 
 [[coils]]
 Name = "F1"
@@ -165,7 +157,7 @@ CentreR = 1.309500
 CentreZ = -0.770000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -3.9408890180e+03
+Current = -3.9706538022e+03
 
 [[coils]]
 Name = "F2"
@@ -173,7 +165,7 @@ CentreR = 1.309500
 CentreZ = -0.610000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.0299853585e+04
+Current = -1.0248032805e+04
 
 [[coils]]
 Name = "F3"
@@ -181,7 +173,7 @@ CentreR = 1.309500
 CentreZ = -0.310000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.6440534488e+04
+Current = -1.6395571486e+04
 
 [[coils]]
 Name = "F4"
@@ -189,7 +181,7 @@ CentreR = 1.309500
 CentreZ = -0.150000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.2448210560e+04
+Current = -1.2547343378e+04
 
 [[coils]]
 Name = "F5"
@@ -197,7 +189,7 @@ CentreR = 1.309500
 CentreZ = 0.150000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.3097419422e+04
+Current = -1.3037438931e+04
 
 [[coils]]
 Name = "F6"
@@ -205,7 +197,7 @@ CentreR = 1.309500
 CentreZ = 0.310000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.7769727660e+04
+Current = -1.7763239721e+04
 
 [[coils]]
 Name = "F7"
@@ -213,7 +205,7 @@ CentreR = 1.309500
 CentreZ = 0.610000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -1.3215856714e+04
+Current = -1.3225728595e+04
 
 [[coils]]
 Name = "F8"
@@ -221,7 +213,7 @@ CentreR = 1.309500
 CentreZ = 0.770000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -7.2631226237e+03
+Current = -7.3646024832e+03
 
 [[coils]]
 Name = "T1"
@@ -229,7 +221,7 @@ CentreR = 1.554000
 CentreZ = -0.780000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = -4.8022583932e+03
+Current = -4.7536653158e+03
 
 [[coils]]
 Name = "T2"
@@ -237,7 +229,7 @@ CentreR = 1.717000
 CentreZ = -0.780000
 HalfWidth = 0.016650
 HalfHeight = 0.050000
-Current = -4.7784480487e+03
+Current = -4.8142629334e+03
 
 [[coils]]
 Name = "T3"
@@ -245,15 +237,15 @@ CentreR = 1.754000
 CentreZ = -0.780000
 HalfWidth = 0.016650
 HalfHeight = 0.050000
-Current = -4.7592355655e+03
+Current = -4.7596230477e+03
 
 [[coils]]
 Name = "OH.OH1"
 CentreR = 0.430000
 CentreZ = 0.000000
 HalfWidth = 0.020000
-HalfHeight = 0.930000
-Current = 2.2048909854e+04
+HalfHeight = 0.939394
+Current = 2.2072265706e+04
 
 [[coils]]
 Name = "OH.C1"
@@ -261,7 +253,7 @@ CentreR = 0.621500
 CentreZ = -1.110000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.2048909854e+04
+Current = 2.2072265706e+04
 
 [[coils]]
 Name = "OH.C2"
@@ -269,7 +261,7 @@ CentreR = 0.621500
 CentreZ = 1.110000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.2048909854e+04
+Current = 2.2072265706e+04
 
 [[coils]]
 Name = "OH.D1"
@@ -277,7 +269,7 @@ CentreR = 1.176500
 CentreZ = -1.170000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.2048909854e+04
+Current = 2.2072265706e+04
 
 [[coils]]
 Name = "OH.D2"
@@ -285,7 +277,7 @@ CentreR = 1.176500
 CentreZ = 1.170000
 HalfWidth = 0.050000
 HalfHeight = 0.050000
-Current = 2.2048909854e+04
+Current = 2.2072265706e+04
 
 [boundary]
 Type = "zero"
@@ -296,7 +288,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 1.1000 m away.  That distinction is the
+# reference achieved, which is 0.0004 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 0.750000000000

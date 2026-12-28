@@ -48,18 +48,6 @@ PolynomialDegree = 2
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
 
-# THE ONE STATE THE BORDER CANNOT CARRY.  XP-3 makes the X-point's POSITION an
-# unknown, which it can be because it is differentiable.  WHICH ELEMENTS CARRY
-# CURRENT is not: the support is a set, its derivative is a surface term on a
-# moving edge, and the Jacobian does not have it.  So the support is fixed within
-# each solve and re-decided between them, which is what this key counts.
-#
-# MEASURED, ITS ABSENCE IS NOT A SLOW RUN BUT A FAILED ONE: with the support
-# moving inside Newton this machine's first solve stalls at the 200 cap.
-# MEASUREMENTS.md M-82.  Four is more than this case needs -- it settles on the
-# third -- and the run says which.
-PlasmaSupportSweeps = 4
-
 [source]
 Type = "mhd"
 Normalised = true

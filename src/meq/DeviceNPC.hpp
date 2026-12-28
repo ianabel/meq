@@ -182,8 +182,8 @@ namespace meq
 	 *
 	 * **WHAT IT IS NOT IS A CACHE OF THE STATE.** Nothing here is written by
 	 * phase C: `knots` and `coils` are the source's own description, `flags` is
-	 * XP-1's per-element connectivity -- frozen within a solve by XP-2 and
-	 * moving only between support sweeps -- and `shift`/`offsetsOfShift` are
+	 * XP-1's per-element connectivity, which refreshPlasmaComponent() carries
+	 * to the uploaded flags wherever it moves (M-239) -- and `shift`/`offsetsOfShift` are
 	 * the conductor cache, which is per mesh. A buffer phase C wrote would have
 	 * to come back down, and none of these does, which is exactly what makes
 	 * them phase B's and not phase C's.

@@ -154,13 +154,19 @@ namespace
 
 	/// Newton steps over a whole run: the sum of the support sweeps' `its`
 	/// where the run swept, which is what a restart is meant to save, and the
-	/// single solve's count where it did not.
+	/// single solve's count where it did not, plus the steps of a cold
+	/// diverted solve's branch stage (solveChoosingBranch()), which can do all
+	/// of the work and leave the answer's own solve none.
 	int totalSteps( std::string const &log )
 	{
+		int branch = 0;
+		std::smatch match;
+		if ( std::regex_search( log, match, std::regex( "the branch stage took ([0-9]+) Newton steps" ) ) )
+			branch = std::stoi( match[ 1 ] );
 		std::size_t at = log.find( "sweep     its" );
 		if ( at == std::string::npos )
-			return newtonSteps( log );
-		int total = 0;
+			return branch + newtonSteps( log );
+		int total = branch;
 		std::regex const row( "^ {5}(\\d+) +(\\d+) " );
 		std::istringstream in( log.substr( at ) );
 		std::string line;

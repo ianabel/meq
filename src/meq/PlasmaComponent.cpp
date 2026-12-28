@@ -116,6 +116,10 @@ namespace meq
 					int const n = neighbourList[ static_cast< std::size_t >( i ) ];
 					if ( !candidate( n ) || labels[ static_cast< std::size_t >( n ) ] >= 0 )
 						continue;
+					// setBarrier(): no edge across a saddle's line.
+					if ( !barrierNode.empty()
+					     && barrierNode[ static_cast< std::size_t >( n ) ] != barrierNode[ static_cast< std::size_t >( e ) ] )
+						continue;
 					labels[ static_cast< std::size_t >( n ) ] = mark;
 					stack.push_back( n );
 				}
@@ -305,6 +309,10 @@ namespace meq
 				     || assignment[ index ] >= 0
 				     || ( !blocked.empty() && blocked[ index ] != 0 ) )
 					continue;
+				// setBarrier(): the seed's wave takes nothing beyond a line;
+				// another component's may, which is what keeps the pinch.
+				if ( mark == seedLabelValue && !barrierNode.empty() && barrierNode[ index ] != 0 )
+					continue;
 
 				assignment[ index ] = mark;
 				queue.push_back( n );
@@ -321,6 +329,13 @@ namespace meq
 				++ringSize;
 			}
 		}
+	}
+
+	void PlasmaComponent::setBarrier( std::vector< char > beyond )
+	{
+		if ( !beyond.empty() && static_cast< int >( beyond.size() ) != nodeCount() )
+			throw std::invalid_argument( "meq::PlasmaComponent::setBarrier: one entry per node, or empty" );
+		barrierNode = std::move( beyond );
 	}
 
 	void PlasmaComponent::setExcluded( std::vector< char > excluded )

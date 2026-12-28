@@ -2879,10 +2879,9 @@ BOOST_AUTO_TEST_CASE( theFirstFillSeedsAtTheNormalisationsExtremumNotATallerOne 
 	solver.setExteriorCoupling( dtn );
 	solver.prepare();
 
-	// As the driver's first sweep poses it: the edge frozen at the guess's
+	// As the driver's first residual poses it: the edge at the guess's
 	// normalisation, and the fill taken before anything has been solved.
 	source.setNormalisation( 0.1, 0.0 );
-	source.freezePlasmaEdge( 0.1, 0.0 );
 	solver.refreshPlasmaComponent( solver.potential() );
 
 	mfem::Mesh const &mesh = *d.sub;

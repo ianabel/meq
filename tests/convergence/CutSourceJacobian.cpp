@@ -1042,6 +1042,7 @@ BOOST_AUTO_TEST_CASE( theCutRulesParametersAreDerivedAndEachIsRead )
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.interfaceTolerance = 0.0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.edgeWeight = 2.0; } );
 	refused( []( meq::CutPlasmaEdge &bad ) { bad.accuracyTarget = 0.0; } );
+	refused( []( meq::CutPlasmaEdge &bad ) { bad.xPointHessianColumnWeight = std::numeric_limits< double >::quiet_NaN(); } );
 	BOOST_TEST( solver.cutPlasmaEdge().interfaceOrder.value_or( 0 ) == 3, "a refused setting was kept" );
 }
 

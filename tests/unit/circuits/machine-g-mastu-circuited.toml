@@ -6,16 +6,16 @@ Name = "Solenoid"
 CentreR = 0.19475000000000001
 CentreZ = 0
 HalfWidth = 0.02
-HalfHeight = 1.581
-Current = -1116370.9182188541
+HalfHeight = 1.5858947368421052
+Current = -1116370.9182
 
 [[coils]]
 Name = "Pc"
 CentreR = 0.067000000000000004
 CentreZ = 0
 HalfWidth = 0.016750000000000001
-HalfHeight = 0.59999999999999998
-Current = -188229.60764345032
+HalfHeight = 0.60425531914893604
+Current = -188229.60764
 
 [[coils]]
 Name = "Px.PxU"
@@ -187,60 +187,60 @@ HalfHeight = 0.050000000000000003
 
 [[circuits]]
 Name = "Px"
-Current = -579.03512211521036
+Current = -579.03512211363636
 Coils = [ { Name = "Px.PxU", Multiplier = 44 }, { Name = "Px.PxL", Multiplier = 44 } ]
 
 [[circuits]]
 Name = "D1"
-Current = 6422.6848288110032
+Current = 6422.6848288571427
 Coils = [ { Name = "D1.D1U", Multiplier = 35 }, { Name = "D1.D1L", Multiplier = 35 } ]
 
 [[circuits]]
 Name = "D2"
-Current = -3682.7228592759229
+Current = -3682.7228592608699
 Coils = [ { Name = "D2.D2U", Multiplier = 23 }, { Name = "D2.D2L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "D3"
-Current = 3455.7478450139106
+Current = 3455.7478450000003
 Coils = [ { Name = "D3.D3U", Multiplier = 23 }, { Name = "D3.D3L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "Dp"
-Current = 749.39268758630203
+Current = 749.39268756521744
 Coils = [ { Name = "Dp.DpU", Multiplier = 23 }, { Name = "Dp.DpL", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "D5"
-Current = -1679.9738071908835
+Current = -1679.9738071851853
 Coils = [ { Name = "D5.D5U", Multiplier = 27 }, { Name = "D5.D5L", Multiplier = 27 } ]
 
 [[circuits]]
 Name = "D6"
-Current = -1226.3238365512373
+Current = -1226.3238365652173
 Coils = [ { Name = "D6.D6U", Multiplier = 23 }, { Name = "D6.D6L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "D7"
-Current = -488.76941441199745
+Current = -488.76941439130434
 Coils = [ { Name = "D7.D7U", Multiplier = 23 }, { Name = "D7.D7L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "P4"
-Current = -1940.7279733956937
+Current = -1940.7279733913044
 Coils = [ { Name = "P4.P4U", Multiplier = 23 }, { Name = "P4.P4L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "P5"
-Current = -5473.1581966287913
+Current = -5473.1581965217392
 Coils = [ { Name = "P5.P5U", Multiplier = 23 }, { Name = "P5.P5L", Multiplier = 23 } ]
 
 [[circuits]]
 Name = "P61"
-Current = -9.1274355395605295e-07
+Current = -9.1274355395000005e-07
 Coils = [ { Name = "P61.P61U", Multiplier = 2 }, { Name = "P61.P61L", Multiplier = -2 } ]
 
 [[circuits]]
 Name = "P62"
-Current = 1.5715920146032111e-06
+Current = 1.5715920146e-06
 Coils = [ { Name = "P62.P62U", Multiplier = 2 }, { Name = "P62.P62L", Multiplier = -2 } ]

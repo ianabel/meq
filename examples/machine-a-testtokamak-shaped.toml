@@ -1,5 +1,5 @@
 # MACHINE-A-TESTTOKAMAK-SHAPED -- A FREE-BOUNDARY MEQ RUN OF
-# freegs4e's A_testtokamak_classic.
+# freegs4e's A_testtokamak_classic_shaped.
 #
 # WRITTEN BY tools/freegs4e-benchmark/make_diverted_case.py FROM THE
 # REFERENCE ITSELF -- every number here, the conductor rectangles and
@@ -12,22 +12,19 @@
 #
 # THE REFERENCE'S OWN ANSWER, for anything comparing against it:
 #
-#   psi_axis   8.271684983511504e-02   axis at ( 1.351009, +0.062264 )
-#   psi_bndry  3.241322499449292e-02
-#   I_p        2.000000001688191e+05 A
-#   R0 1.3154  a 0.6825  A 2.816  kappa 1.3159  delta +0.3823
-#   X-point    ( 1.093149666, -0.603963142 ) psi 3.241322499449292e-02  ACTIVE
-#   X-point    ( 1.109118064, +0.796091112 ) psi 2.892147607904126e-02
+#   psi_axis   8.257445498841040e-02   axis at ( 1.349412, +0.063113 )
+#   psi_bndry  3.234064575953860e-02
+#   I_p        2.000000001700000e+05 A
+#   R0 1.3136  a 0.6825  A 2.813  kappa 1.3135  delta +0.3619
+#   X-point    ( 1.092582558, -0.603333271 ) psi 3.234064575953860e-02  ACTIVE
+#   X-point    ( 1.108774287, +0.796457702 ) psi 2.894870349617028e-02
 #
-# ONE DELIBERATE DEVIATION FROM THE REFERENCE, and it is the same one
-# examples/diverted-tokamak.toml records: fgsref.py fits a
-# UnivariateSpline to its own analytic profile shape before solving and
-# the fit MOVES it, by 2.510e-05 of the amplitude in p' and 1.707e-02 in ff'.
-# The tables here are the ANALYTIC shape, because it extends below
-# Psi = 0 into the vacuum -- which a tabulation on psi_n in [ 0, 1 ]
-# cannot -- and because its edge behaviour is exactly j = 2, which FB-4
-# says decides the rate and which ConfineToPlasma needs.  So this is a
-# comparison at the per-cent level and not to the last digit.
+# THE REFERENCE IS freegs4e's FORWARD SOLVE OF THIS FILE'S PROBLEM:
+# these currents frozen, this I_p, the analytic profile shape the
+# tables below carry. Its inputs are tracked as
+# tools/freegs4e-benchmark/inputs/machine-a-testtokamak-shaped.json, and
+# forward_reference.py reproduces this answer from them alone, under
+# freegs4e from PyPI and the local checkout alike.
 #
 # RUN IT WITH meq-run, WHICH MAKES THE MESH:
 #
@@ -57,11 +54,6 @@ PolynomialDegree = 2
 [solver]
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-# The plasma support is a SET, so its derivative is a surface term the
-# Jacobian does not have: it is frozen within each solve and re-decided
-# between them.  MEASUREMENTS.md M-82 -- without this the first solve
-# stalls at the iteration cap rather than running slowly.
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"
@@ -71,7 +63,7 @@ ConfineToPlasma = true
 # guess below.  psi_ax is a functional of the solution -- a bordered
 # Newton row and not data -- so what a file supplies is where to START,
 # and the best estimate available before solving is the best available
-# guess's own peak.  The reference converged to 8.271685e-02, which is 27%
+# guess's own peak.  The reference converged to 8.257445e-02, which is 27%
 # away: this is a basin and not an answer.
 PsiAxis = 6.023973591e-02
 PlasmaCurrent = 2.0000000017e+05
@@ -128,7 +120,7 @@ Type = "zero"
 # WHICH saddle is followed.
 #
 # THIS IS THE SHAPE THE OPERATOR ASKED FOR and not the null the
-# reference achieved, which is 0.0079 m away.  That distinction is the
+# reference achieved, which is 0.0081 m away.  That distinction is the
 # whole of what makes this a cold start.
 [boundary.xpoint]
 R = 1.100000000000
