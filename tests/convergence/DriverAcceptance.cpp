@@ -5956,7 +5956,7 @@ BOOST_AUTO_TEST_CASE( theTcvShapedSolvesFromColdOnThreeNearbyMeshes )
 		replace( "PlasmaSize = 0.0429\n", size );
 		replace( "File = \"machine-d-tcv-shaped.msh\"", "File = \"" + stem + ".msh\"" );
 		replace( "Prefix = \"machine-d-tcv-shaped\"", "Prefix = \"" + stem + "\"" );
-		ColdCase c{ nullptr, 2.250790117808095e-02, 0.915041, -0.002277, 6.0e-04, 3.0e-04, text };
+		ColdCase c{ nullptr, 2.251937083734174e-02, 0.915051, -0.002290, 6.0e-04, 3.0e-04, text };
 		c.stem = stem.c_str();
 		std::string const log = runColdCase( c );
 		bool const rung = log.find( "the retry holds the X-point" ) != std::string::npos;

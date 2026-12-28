@@ -1398,8 +1398,11 @@ section 9.
     psi_bnd (aSaddleAbovePsiBndIsReported). OPEN: machine-e-diamagnetic,
     symmetric in freegs4e to 7e-10, carries its upper null 1.59e-3 above
     psi_bnd and warns; at k = 3 on MAST-U shaped's old mesh every rung stops
-    on a multi-arc element; machine-c-mast is 1.7% from freegs4e at main and
-    at CE-5 alike, on the same null.
+    on a multi-arc element. machine-g-mastu and its shaped twin wait to be
+    regenerated: today's freegs4e takes G_mastu_simple to a different
+    equilibrium (psi_ax 9.95e-02 against the file's 8.39e-02), which has to
+    be understood first, and their solenoid and Pc carry the end filaments'
+    span rather than the winding's (M-799).
   - THE j = 0 NEWTON (M-451). M-443's sweep measures, at its two largest
     perturbations, one ring element leaving the fill (a 3.4e-06 jump no step
     reduces), not the order; below them e_1/e_0^2 wanders 43 to 442 at

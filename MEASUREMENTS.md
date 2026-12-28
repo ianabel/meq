@@ -34494,3 +34494,47 @@ reference null in R and z, converges in 14 steps to `psi_ax` 7.5483e-02, neither
 A nor B; its highest saddle off the axis is the upper null
 ( 1.183, 0.792 ). Pinned there, the solve stops at 4.4e-04 of its first
 residual after 200 steps.
+
+### M-799
+
+**MACHINE-C-MAST AGAINST freegs4e, AND WHERE THE DIFFERENCE WAS.** Driver at
+24cb9386 (k = 2, the file's own mesh unless named); freegs4e regenerated with
+today's checkout, 5.7945e-02 at 129² and 5.7929e-02 at 257². Each row adds one
+change to the row above it.
+
+| MEQ run | `psi_ax` | against 129² |
+|---|---|---|
+| the shipped file, P1 HalfHeight 1.45 | 5.8964e-02 | +1.76% |
+| PlasmaSize 0.0617 | 5.8902e-02 | +1.65% |
+| P1 HalfHeight 1.45 × 100/99 (shipped mesh) | 5.8096e-02 | +0.26% |
+| and every PF coil 0.02 m square, CoilSize 0.01 | 5.8086e-02 | +0.24% |
+| P1 × 100/99 at PlasmaSize 0.0617, 0.0309 | 5.8091e-02, 5.8088e-02 | +0.25% |
+| and the regenerated reference's coil currents | 5.8078e-02 | +0.23% |
+| and the reference's spline-fitted p′, ff′ (not the analytic shape) | 5.7969e-02 | +0.04% |
+
+**freegs4e's `Solenoid( Rs, Zsmin, Zsmax, Ns )` is `linspace( Zsmin, Zsmax, Ns )`
+filaments, ends included**: the midpoint rule for a winding Ns/( Ns − 1 ) of
+`Zsmax − Zsmin` tall, which `conductors.py` now writes. MAST's P1 carries
+7.03 MA, 0.35 m from the X-points at `z = ±1.1`, and its 1% of height is
+1.5% of `psi_ax`. The spline fit of the profile, the deviation every
+generated machine's header names, is −0.19%; the rest is at freegs4e's own
+129² to 257² change, 2.8e-04. With the last row's changes the X-point is
+( 0.7018, −1.1000 ) against freegs4e's ( 0.6999, ±1.1002 ), its target.
+
+**THE REGENERATED EXAMPLES** (references from today's freegs4e, which solves
+the on-boundary von Hagenow; `conductors.py` with the winding height), driver
+at 24cb9386 plus the files, shipped meshes:
+
+| example | freegs4e | MEQ | |
+|---|---|---|---|
+| machine-c-mast | 5.7945e-02 | 5.8065e-02, X ( 0.7022, −1.0991 ) | +0.21% |
+| machine-c-mast-shaped | 9.0091e-02 | 9.0156e-02 | +0.07% |
+| machine-d-tcv | 2.2529e-02 | 2.2546e-02 | +0.07% |
+| machine-d-tcv-shaped | 2.2519e-02 | 2.2516e-02 | −0.015% |
+
+**MAST-U IS NOT REGENERATED.** Today's freegs4e takes `G_mastu_simple` to
+`psi_ax` 9.9479e-02, `psi_bnd` 1.5086e-02, R0 0.826, a 0.582, against the
+shipped file's 8.3895e-02, 5.569e-04, 0.8375, 0.663; and its shaped twin to
+9.1002e-02 against 9.3639e-02. C and D move by 2e-04 and 5e-04. MAST-U's
+solenoid is 324/323 and its Pc 142/141 of the height `machine-g-mastu*.toml`
+carry.

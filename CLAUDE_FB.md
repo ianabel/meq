@@ -86,7 +86,10 @@ finite-size correction goes as `( w/d )² ≈ 1.6e-02` on the near field.
 `tools/freegs4e-benchmark/shaped.py` rebuilds the REFERENCE with finite
 conductors, every filament and solenoid a `freegs4e.shaped_coil.ShapedCoil` on
 `conductors.py`'s own rectangle — the same one MEQ meshes — with `fgsref.py
---shaped` the switch; all seven diverted machines converge with it. On the
+--shaped` the switch; all seven diverted machines converge with it. **A `Solenoid`'s
+rectangle is Ns/( Ns − 1 ) of `Zsmax − Zsmin` tall**, since freegs4e puts its
+end filaments on the two limits; the span alone put MAST 1.5% off in `psi_ax`
+(→ **[M-799](MEASUREMENTS.md#m-799)**). On the
 diverted DIII-D comparison it is worth **5.0× in relative `L2` and 7.2× in
 `L∞`**, and **about 2× on the nodes outside the conductors as well**: the
 `( w/d )²` correction does not stop at the conductor's edge. The other way
