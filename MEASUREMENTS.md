@@ -35441,16 +35441,38 @@ cause is not established.
 
 ### M-827
 
-**`MirrorFamilyTangent`'s ADJOINT PAIR SITS AT ITS BOUND.**
-`theFamilysTangentAndItsTransposeArePaired`, session band 25 by 25, `|left − right|`
-against `3 κ_est ε × size` = 8.53e-14 (`κ_est` 8.9e3), one binary, by OpenMP threads;
-"exact count" is the solver before M-823 and M-824:
+**`MirrorFamilyTangent`'s ADJOINT PAIR MISSES BY `V''` ALONE, WHOSE WEIGHTS ACROSS
+LINES MULTIPLY THE BAND SOLVES' ROUND-OFF; THE SOLVER OF M-823 AND M-824 DOES NOT
+MAKE IT WORSE.** Session band 25 by 25, `|left − right|` against
+`3 κ_est ε × size`, `κ_est` 8.9e3; "exact count" is the solver before M-823 and
+M-824. One state per OpenMP thread count, 1 to 8.
 
-| threads | 1 | 2 | 3 | 4 | 5 | 6 |
-|---|---|---|---|---|---|---|
-| M-823 and M-824's solver | 8.1e-14 | **1.22e-13** | 8.3e-14 | **9.1e-14** | **9.7e-14** | 5.9e-14 |
-| exact count | 7.7e-14 | 1.0e-14 | 3.7e-14 | 7.2e-14 | 7.7e-14 | 5.2e-14 |
+| cotangent | | M-823 and M-824's solver | exact count |
+|---|---|---|---|
+| one, `cos( 0.37 n )`, against 8.53e-14 | gap | 5.9e-14 to 1.22e-13 | 1.0e-14 to 7.7e-14 |
+| 100 random ones a state | rms gap | 2.3e-14 to 2.7e-14 | 2.5e-14 to 2.9e-14 |
+| | worst gap over its bound | 1.27 to 1.71 | 1.06 to 1.61 |
 
-M-675 traced this gap to the band LU's forward error on another band, where refining
-both solves on one `J` took it to 12 `ε × size`. That is not tried here, and six counts
-a side do not say whether the new solver's gaps are larger than the old one's.
+So the one cotangent was a draw, and `size`, the slots' own, is not what `V''`'s
+round-off is relative to: over random cotangents either solver passes the bound at
+every count. By slot, at 2 threads, rms over 100 cotangents, with steps of iterative
+refinement on one `J` in both band solves, the residual in `long double`:
+
+| | none | 1 step | 3 steps |
+|---|---|---|---|
+| every slot | 2.3e-14 | 2.9e-15 | 2.7e-15 |
+| `V''` alone | 2.9e-14 | 3.2e-15 | 3.0e-15 |
+| every slot but `V''` | 1.9e-17 | 4.1e-19 | 4.0e-19 |
+| the one cotangent | 1.2e-13 | 1.3e-15 | 9.4e-16 |
+
+The refinement keeps a second dense matrix and is a probe, not in the code. The case
+holds every slot but `V''` to the bound as it stands, and `V''` with them at the size
+of the terms it is the sum of, as its twin on the upper half does (M-788):
+
+| 1 to 8 threads | gap | bound |
+|---|---|---|
+| whole band, without `V''` | 1.5e-18 to 1.9e-17 | 2.95e-14 |
+| with `V''`, at its terms | 5.9e-14 to 1.22e-13 | 7.75e-12 |
+
+A transpose whose `V''` weights on `R` are wrong by 1e-6 misses the second by 5.1e-9,
+and by 1e-8, 5.1e-11: both red.

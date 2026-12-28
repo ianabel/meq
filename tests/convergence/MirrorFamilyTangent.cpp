@@ -543,19 +543,26 @@ namespace
 	}
 }
 
+/*
+ * V'' IS HELD APART FROM THE OTHER SLOTS. It is differentiated along psi twice,
+ * by weights that cancel, which multiply the band solves' round-off: the pair's
+ * gap is V'' alone, 1e3 times the other slots' together, and one step of
+ * iterative refinement in both solves takes it down about 10 to 100 times
+ * (MEASUREMENTS.md M-827). C kappa eps size does not carry those weights where
+ * size is V'' itself: over random cotangents the gap passes it by up to 1.7
+ * times. So the other slots are held to the bound as it stands, and V'' with
+ * them at the size of the terms it is the sum of, which is what the solves'
+ * round-off is relative to.
+ */
 BOOST_AUTO_TEST_CASE( theFamilysTangentAndItsTransposeArePaired )
 {
-	checkPairing( frozen() );
+	Frozen const setup = frozen();
+	checkPairing( setup, false );
+	checkPairing( setup, true, true );
 }
 
-/*
- * The same with the band solved on its upper half, whose Jacobian is an order
- * better conditioned (kappa 1.1e3 against 8.9e3), so that the bound is one too.
- * V'' is then what the pair's round-off is of, 1e5 eps of its slots' size and
- * the others' under 120 at 65 by 65 (MEASUREMENTS.md M-788): it is differentiated along psi
- * twice, by weights that cancel. The other slots are held to the bound as it
- * stands, and V'' with them at the size of the terms it is the sum of.
- */
+/// The same with the band solved on its upper half, whose Jacobian is an order
+/// better conditioned (kappa 1.1e3 against 8.9e3), so that the bound is one too.
 BOOST_AUTO_TEST_CASE( theSymmetricFamilysTangentAndItsTransposeArePaired )
 {
 	Frozen const setup = frozen( true );
