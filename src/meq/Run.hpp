@@ -447,7 +447,7 @@ namespace meq
 					double cpu = 0.0;
 				};
 				int newtonIterations = 0;
-				Clock solve, support, build, check, post, estimate;
+				Clock solve, build, check, post, estimate;
 				Clock bandSolve, bandRead, bandTangent, snapshot;
 				/// GradShafranovSolver::stepProfile() of the state's solve.
 				Clock newtonTotal, residual, gradient, traceFactor, traceSolve, npcTraversal, constraint,

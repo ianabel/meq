@@ -349,7 +349,7 @@ namespace meq
 		mfem::DenseMatrix slopes( dof, 2 );
 		mfem::IntegrationPoint ip;
 		double const sign = points->edgeSignOf( cut );
-		double const label = cut.levelSet == 1 ? plasma->supportAxis() : plasma->supportBoundary();
+		double const label = cut.levelSet == 1 ? plasma->normalisation() : plasma->boundaryNormalisation();
 		for ( auto const &p : cut.surface )
 		{
 			Visit at;

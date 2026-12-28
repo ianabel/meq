@@ -1,0 +1,331 @@
+{
+ "stem": "machine-d-tcv",
+ "reference": "D_tcv_conventional",
+ "machine": "TCV",
+ "conductor_model": "filament",
+ "notes": "Conventional aspect ratio, strongly elongated, twenty small shaping coils.",
+ "grid": {
+  "Rmin": 0.4,
+  "Rmax": 1.4,
+  "Zmin": -0.8,
+  "Zmax": 0.8,
+  "nx": 129,
+  "ny": 129
+ },
+ "order": 4,
+ "Ip": 119999.99996,
+ "fvac": 1.4,
+ "profile": {
+  "npsi": 256,
+  "P0": 1.0,
+  "F0": 1.493073324545085e-06,
+  "frac_p": 0.4,
+  "R0": 0.89,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0
+ },
+ "conductors": [
+  {
+   "label": "E1",
+   "kind": "Coil",
+   "total_current": 19376.20022,
+   "R": 0.505,
+   "Z": -0.7,
+   "turns": 1
+  },
+  {
+   "label": "E2",
+   "kind": "Coil",
+   "total_current": -2668.5794482,
+   "R": 0.505,
+   "Z": -0.5,
+   "turns": 1
+  },
+  {
+   "label": "E3",
+   "kind": "Coil",
+   "total_current": -21414.72194,
+   "R": 0.505,
+   "Z": -0.3,
+   "turns": 1
+  },
+  {
+   "label": "E4",
+   "kind": "Coil",
+   "total_current": -25086.472176,
+   "R": 0.505,
+   "Z": -0.1,
+   "turns": 1
+  },
+  {
+   "label": "E5",
+   "kind": "Coil",
+   "total_current": -24601.502281,
+   "R": 0.505,
+   "Z": 0.1,
+   "turns": 1
+  },
+  {
+   "label": "E6",
+   "kind": "Coil",
+   "total_current": -20310.970921,
+   "R": 0.505,
+   "Z": 0.3,
+   "turns": 1
+  },
+  {
+   "label": "E7",
+   "kind": "Coil",
+   "total_current": -1893.6804983,
+   "R": 0.505,
+   "Z": 0.5,
+   "turns": 1
+  },
+  {
+   "label": "E8",
+   "kind": "Coil",
+   "total_current": 17359.138435,
+   "R": 0.505,
+   "Z": 0.7,
+   "turns": 1
+  },
+  {
+   "label": "F1",
+   "kind": "Coil",
+   "total_current": -3970.6538022,
+   "R": 1.3095,
+   "Z": -0.77,
+   "turns": 1
+  },
+  {
+   "label": "F2",
+   "kind": "Coil",
+   "total_current": -10248.032805,
+   "R": 1.3095,
+   "Z": -0.61,
+   "turns": 1
+  },
+  {
+   "label": "F3",
+   "kind": "Coil",
+   "total_current": -16395.571486,
+   "R": 1.3095,
+   "Z": -0.31,
+   "turns": 1
+  },
+  {
+   "label": "F4",
+   "kind": "Coil",
+   "total_current": -12547.343378,
+   "R": 1.3095,
+   "Z": -0.15,
+   "turns": 1
+  },
+  {
+   "label": "F5",
+   "kind": "Coil",
+   "total_current": -13037.438931,
+   "R": 1.3095,
+   "Z": 0.15,
+   "turns": 1
+  },
+  {
+   "label": "F6",
+   "kind": "Coil",
+   "total_current": -17763.239721,
+   "R": 1.3095,
+   "Z": 0.31,
+   "turns": 1
+  },
+  {
+   "label": "F7",
+   "kind": "Coil",
+   "total_current": -13225.728595,
+   "R": 1.3095,
+   "Z": 0.61,
+   "turns": 1
+  },
+  {
+   "label": "F8",
+   "kind": "Coil",
+   "total_current": -7364.6024832,
+   "R": 1.3095,
+   "Z": 0.77,
+   "turns": 1
+  },
+  {
+   "label": "T1",
+   "kind": "Coil",
+   "total_current": -4753.6653158,
+   "R": 1.554,
+   "Z": -0.78,
+   "turns": 1
+  },
+  {
+   "label": "T2",
+   "kind": "Coil",
+   "total_current": -4814.2629334,
+   "R": 1.717,
+   "Z": -0.78,
+   "turns": 1
+  },
+  {
+   "label": "T3",
+   "kind": "Coil",
+   "total_current": -4759.6230477,
+   "R": 1.754,
+   "Z": -0.78,
+   "turns": 1
+  },
+  {
+   "label": "OH.OH1",
+   "kind": "Solenoid",
+   "total_current": 22072.265706,
+   "Rs": 0.43,
+   "Zsmin": -0.93,
+   "Zsmax": 0.93,
+   "Ns": 100
+  },
+  {
+   "label": "OH.C1",
+   "kind": "Coil",
+   "total_current": 22072.265706,
+   "R": 0.6215,
+   "Z": -1.11,
+   "turns": 1
+  },
+  {
+   "label": "OH.C2",
+   "kind": "Coil",
+   "total_current": 22072.265706,
+   "R": 0.6215,
+   "Z": 1.11,
+   "turns": 1
+  },
+  {
+   "label": "OH.D1",
+   "kind": "Coil",
+   "total_current": 22072.265706,
+   "R": 1.1765,
+   "Z": -1.17,
+   "turns": 1
+  },
+  {
+   "label": "OH.D2",
+   "kind": "Coil",
+   "total_current": 22072.265706,
+   "R": 1.1765,
+   "Z": 1.17,
+   "turns": 1
+  }
+ ],
+ "wall_R": [],
+ "wall_Z": [],
+ "design": {
+  "xpoints": [
+   [
+    0.75,
+    -0.55
+   ],
+   [
+    0.75,
+    0.55
+   ]
+  ],
+  "isoflux": [
+   [
+    0.75,
+    -0.55,
+    0.75,
+    0.55
+   ],
+   [
+    0.68,
+    0.0,
+    1.12,
+    0.0
+   ]
+  ],
+  "R0": 0.89,
+  "Ip": 120000.0,
+  "fvac": 1.4,
+  "frac_p": 0.4,
+  "pa": 1.5,
+  "pb": 2.0,
+  "fa": 1.5,
+  "fb": 2.0,
+  "seed_paxis": 1000.0,
+  "limiter": null
+ },
+ "answers": {
+  "freegs4e 0.16.0 (PyPI)": {
+   "psi_axis": 0.022525770009932503,
+   "psi_bndry": 0.004056557948048098,
+   "Raxis": 0.9150753842856436,
+   "Zaxis": -0.0020515049029494812,
+   "xpoints": [
+    [
+     0.7500998887015163,
+     -0.5495751015837849,
+     0.004056557948048098
+    ],
+    [
+     0.750116455605983,
+     0.5495492036714168,
+     0.004056372079645869
+    ],
+    [
+     0.49966099689031945,
+     0.4906433794138499,
+     0.0016606534617719085
+    ],
+    [
+     0.4994033205092313,
+     -0.48583012202335163,
+     0.0014402122754516543
+    ]
+   ],
+   "L": 461044.3354024634,
+   "Ip": 119999.99996000002,
+   "picard_rel": 6.488678230354909e-11
+  },
+  "freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)": {
+   "psi_axis": 0.022525770009888275,
+   "psi_bndry": 0.0040565579480401175,
+   "Raxis": 0.9150753842838187,
+   "Zaxis": -0.002051504903294821,
+   "xpoints": [
+    [
+     0.7500998887000655,
+     -0.5495751015835514,
+     0.0040565579480401175
+    ],
+    [
+     0.7501164556041978,
+     0.5495492036701171,
+     0.004056372079650056
+    ],
+    [
+     0.4996609968905163,
+     0.4906433794134421,
+     0.0016606534618319867
+    ],
+    [
+     0.4994033205091572,
+     -0.4858301220235512,
+     0.0014402122754429956
+    ]
+   ],
+   "L": 461044.33540253545,
+   "Ip": 119999.99995999999,
+   "picard_rel": 4.196608929716819e-11
+  }
+ },
+ "seed": {
+  "file": "machine-d-tcv-seed.npz",
+  "made_from": "continuation in the coil currents from fgsref.py's inverse answer under freegs4e 0.12.0 (checkout v0.12.0-60-gcf2b7a3)",
+  "precision": "float32: a seed selects the basin"
+ }
+}

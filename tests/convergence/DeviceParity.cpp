@@ -114,8 +114,7 @@ namespace
 		/// as shipped: each line starting with an edit's key is REPLACED by its
 		/// text, or removed where the text is empty. The copy is written into
 		/// the scratch directory, its input paths made absolute
-		/// (meq::test::shippedConfig()); see the moving-support case for why
-		/// one exists. An edit whose key is missing throws.
+		/// (meq::test::shippedConfig()). An edit whose key is missing throws.
 		std::vector<std::pair<char const *, char const *>> edits = {};
 		/// Whole tables replaced: each named header (as written, e.g.
 		/// `[source]`) and every line up to the next header give way to the
@@ -421,26 +420,33 @@ namespace
 		{ "machine-f-diiid", true,
 		  "bordered free boundary, four border rows -- M-187's case" };
 	/*
+	 * AND ON A BUILD WITHOUT DEVICE KERNELS, THE SAME CASE ON THE FIXED RULE.
+	 * The shipped file runs on the exact cut rule (CE-5's default beside a
+	 * confined normalised source), which such a build refuses under a Device
+	 * by design. M-187's case is the bordered free boundary under a Device,
+	 * not the cut rule, so there it runs with CutRule = false rather than
+	 * being skipped, and says so on stdout.
+	 */
+	Case const diiidFixedRule
+		{ "machine-f-diiid", true,
+		  "bordered free boundary, four border rows -- M-187's case, on the fixed rule", true,
+		  { { "PolynomialDegree", "PolynomialDegree = 2\nCutRule = false" } }, {}, false,
+		  "fixed-rule" };
+	/*
 	 * A MOVING PLASMA SUPPORT WITH XP-1's FILL, AND ITS ABSENCE FROM THIS LIST
 	 * IS HOW A WRONG ANSWER SURVIVED. Under any Device the integrand's element
 	 * flags were an upload refreshed only when the operator was rebuilt, while
 	 * the host's followed refreshPlasmaComponent() at every residual -- so
 	 * `--device cuda` parted from the host at the first Newton step and
 	 * settled with its axis inside a coil, at `HEAD` as well as after.
-	 * MEASUREMENTS.md M-239. The two cases above freeze the support within a
-	 * solve, which is why neither could see it.
-	 *
-	 * **RUN WITH `PlasmaSupportSweeps` STRIPPED, BECAUSE THE SHIPPED FILE NOW
-	 * FREEZES IT** -- that is what puts it on the benchmarked branch (M-239) --
-	 * and no other shipped example moves a FILLED support: `limited-tokamak`
-	 * moves one without the fill and agreed under CUDA with the stale flags.
-	 * So the copy is the only configuration in the tree that reaches the path,
-	 * and the strip throws if the key it removes ever disappears.
+	 * MEASUREMENTS.md M-239. The two cases above froze the support within a
+	 * solve when it was written, which is why neither could see it; the
+	 * driver has no freeze now (EDGE-NEWTON-PLAN.md CE-5), and this case is
+	 * the shipped file as it stands.
 	 */
 	Case const moving
 		{ "diverted-tokamak", false,
-		  "moving, filled plasma support -- M-239's case", false,
-		  { { "PlasmaSupportSweeps", "" } } };
+		  "moving, filled plasma support -- M-239's case", false };
 
 	/*
 	 * THE FLUX-SURFACE EXTRACTION, WHICH NO CASE ABOVE REACHES: none writes a
@@ -516,7 +522,11 @@ BOOST_AUTO_TEST_CASE( aDeviceChangesNeitherTheAnswerNorTheWork )
 		    { "[[source.species]]", "" } },
 		  true };
 
-	Case const cases[] = { rectangle, diiid, moving, surfaces, qDriven, mirror };
+	bool const kernels = meq::deviceKernelsBuilt();
+	if ( !kernels )
+		std::printf( "\n  machine-f-diiid runs with CutRule = false: this build has no device "
+		             "kernels, and the cut rule is refused under a Device without them\n" );
+	Case const cases[] = { rectangle, kernels ? diiid : diiidFixedRule, moving, surfaces, qDriven, mirror };
 
 	std::printf( "\n  A DEVICE CHANGES NEITHER THE ANSWER NOR THE WORK\n" );
 	std::printf( "    %-18s %-8s %6s %8s %16s %10s %12s\n",

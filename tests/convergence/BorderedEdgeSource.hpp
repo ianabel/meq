@@ -148,7 +148,7 @@ class BorderedEdgeSource : public meq::NormalisedSource
 		}
 		double edgeJump( double radius, double z ) const override
 		{
-			return scaledFInsidePlasma( radius, z, supportBoundary() );
+			return scaledFInsidePlasma( radius, z, boundaryNormalisation() );
 		}
 		bool normalisationDerivatives( double, double, double, double &dFdAxis, double &dFdBoundary ) const override
 		{

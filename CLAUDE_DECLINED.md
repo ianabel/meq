@@ -59,9 +59,11 @@ has changed** — a new library, mesh or case can move a cost.
   Picard (`BorderedPicardThenNewton`) is built and closes none of the six cold
   failures, four of them reaching a worse minimum than Newton; a frozen source
   is not built, since `meq::FieldLinearisation` covers the Jacobian side.
-* **PicardSweeps and BorderedPicardThenNewton** — declined as repairs.
-  `PicardSweeps` fixes none of the six cold failures and turns three into
-  `exit 0` with a wrong answer and no warning.
+* **A Picard pre-stage, and BorderedPicardThenNewton, as repairs** —
+  declined. The pre-stage fixes none of the six cold failures and turns three
+  into `exit 0` with a wrong answer and no warning; `[solver] PicardSweeps` is
+  removed (EDGE-NEWTON-PLAN.md, CE-5), and a cold diverted solve chooses its
+  branch on the X-point element alone instead.
 * **Globalisation, and a transferable merit weight, as the repair for the cold
   failures** — declined. None of the six has a non-finite direction; they are
   single fatal steps, one chronic case and X-point excursions, and the merit's
@@ -164,6 +166,16 @@ has changed** — a new library, mesh or case can move a cost.
 * **Starting ψ_bnd at the frozen support edge** — declined as a default. It is
   a branch control: it cures F shaped and loses E, E shaped and MAST-U, and
   moves TCV to another equilibrium.
+* **Narrowing which saddles the plasma component stops at** — declined, four
+  rules (→ **[M-813](MEASUREMENTS.md#m-813)**). `ψ_N ≤ 0` alone, skipping a
+  saddle with a second axis beyond it, the line replaced by the far lobe of
+  `ψ > ψ_saddle` with saddles inside the X-point's cap skipped, and that lobe
+  only where `ψ_N = 0` crosses the saddle's element: each still switches the
+  support on or off as the iterate moves, so `XPointBorder` stays red, and
+  the first and last lose M-812's speedups.
+* **Saddle lines frozen per accepted step** — declined (the user,
+  2026-12-27): a frozen support is another residual, and the frozen edge
+  stalled TCV between basins (M-786).
 * **Auxiliary globally-coupled unknowns** — closed. The bordered elimination
   needs no condensation support; `NPCReduce()`/`NPCRecover()` are public and
   `MixedSystemNPCSolver::ArrayMult` batches the columns.

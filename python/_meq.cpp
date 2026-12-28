@@ -1849,7 +1849,6 @@ class Lines(dict):
 		          };
 		          out[ "newton_iterations" ] = t.newtonIterations;
 		          leg( "solve", t.solve );
-		          leg( "support", t.support );
 		          leg( "build", t.build );
 		          leg( "check", t.check );
 		          leg( "post", t.post );

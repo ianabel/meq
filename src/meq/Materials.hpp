@@ -310,9 +310,12 @@ namespace meq
 		 * fractions sum to 1 to round-off; entries are merged by material and
 		 * sorted.
 		 *
+		 * A point's weight may be negative -- a cut rule's points can carry
+		 * signed weights -- but each material's sum is an area and may not be.
+		 *
 		 * @throws std::invalid_argument for an empty list, a material outside
-		 *         the table, or a weight that is negative or not finite, or a
-		 *         sum that is not positive.
+		 *         the table, a weight that is not finite, a material whose
+		 *         weights sum below zero, or a sum that is not positive.
 		 */
 		void addElement( MaterialTable const &table, std::vector< Weight > weights,
 		                 bool faultedIn, bool excludedIn, int attributeIn );

@@ -311,9 +311,7 @@ BOOST_AUTO_TEST_CASE( theBorderAssemblersAreThreadSafe )
 	 * everything or over nothing and the uneven trip count the schedule has to
 	 * cope with would not be exercised.
 	 */
-	m.solver->setPlasmaSupportFrozen( false );
 	m.solver->refreshPlasmaComponent( *m.carried );
-	m.solver->setPlasmaSupportFrozen( true );
 
 	int const n = solutionSize( *m.solver );
 	int const fluxSize = m.solver->fluxSpace().GetVSize();

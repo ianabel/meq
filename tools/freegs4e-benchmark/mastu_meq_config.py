@@ -264,7 +264,6 @@ PolynomialDegree = {args.degree}
 BorderRegularisation = 1.0e-3
 NewtonMaxIterations = 200
 NewtonRelativeTolerance = 1.0e-10
-PlasmaSupportSweeps = 4
 
 [source]
 Type = "mhd"

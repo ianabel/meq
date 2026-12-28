@@ -127,11 +127,10 @@
  *
  * The second is the prescription for a non-smooth outer state -- fix it within
  * a solve, re-decide it between solves -- applied to the support as well as to
- * the bounding point: hold the edge insidePlasma() tests against fixed
- * for the whole of one solve and move it between solves --
- * meq::NormalisedSource::freezePlasmaEdge, with
- * GradShafranovSolver::setPlasmaSupportFrozen holding the fill's own mask the
- * same way. psi_bnd is pinned at psi_h at a SADDLE, so it is a non-local
+ * the bounding point: the support was held fixed for the whole of one solve
+ * and moved between solves, a freeze the driver no longer has
+ * (EDGE-NEWTON-PLAN.md CE-5; this case now runs with the support live, and
+ * its rewrite as XP-3's control waits for CE-7). psi_bnd is pinned at psi_h at a SADDLE, so it is a non-local
  * functional of the iterate; letting the support edge follow it sweeps F's
  * on/off region across the plasma edge every residual, and the Jacobian carries
  * no surface term for that.
@@ -224,10 +223,13 @@ BOOST_AUTO_TEST_CASE( theBoundaryFluxConvergesToTheLocatedXPoint )
 	                             bootstrapEdge ),
 	                    "the transferred guess cannot be evaluated at the "
 	                    "bootstrap pin, so there is no edge to freeze at" );
-	freezeSupportAt( m, *m.carried,
-	                 m.config->getSource().psiAxisGuess(), bootstrapEdge );
-	std::printf( "\n  XP-2: the support is FROZEN within each solve and moved "
-	             "between them\n    bootstrap edge %.6e at the pin, psi_ax guess "
+	// THE SUPPORT IS LIVE inside each solve: the driver's freeze is gone
+	// (EDGE-NEWTON-PLAN.md CE-5), and XP-2 is kept as XP-3's control with
+	// psi_bnd fixed per outer iterate and the support moving inside
+	// (EDGE-NEWTON-PLAN.md section 9: rewritten after CE-7).
+	m.solver->refreshPlasmaComponent( *m.carried );
+	std::printf( "\n  XP-2: the support is LIVE within each solve, the X-point "
+	             "pinned between them\n    bootstrap edge %.6e at the pin, psi_ax guess "
 	             "%.6e, %d of %d elements carry plasma over %d component(s)\n",
 	             bootstrapEdge, m.config->getSource().psiAxisGuess(),
 	             m.solver->plasmaComponentElements(),
@@ -298,8 +300,7 @@ BOOST_AUTO_TEST_CASE( theBoundaryFluxConvergesToTheLocatedXPoint )
 		// and re-decided in the same place so the two cannot disagree about
 		// which iterate they belong to.
 		int const supportBefore = m.solver->plasmaComponentElements();
-		freezeSupportAt( m, previous, m.solver->psiAxis(),
-		                 m.solver->psiBoundary() );
+		m.solver->refreshPlasmaComponent( previous );
 		supportMoved += ( m.solver->plasmaComponentElements() != supportBefore );
 		if ( !solveAt( m, pinnedR, pinnedZ, &previous ) )
 		{
