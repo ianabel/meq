@@ -160,6 +160,129 @@ a slot.
   every thread count (→ **[M-667](MEASUREMENTS.md#m-667)**,
   **[M-668](MEASUREMENTS.md#m-668)**).
 
+### Elements in ψ (the user, 2026-12-16)
+The user's choice: hp elements in ψ inside the band, σ kept Chebyshev, built
+beside the Chebyshev ψ axis and selectable (`InverseBandOptions::psiBasis`,
+`[output] MirrorBandPsiBasis`), Chebyshev the default until the measurements
+below decide. The reason is M-692: Chebyshev in ψ converges spectrally on
+smooth data and does not converge on kinked data (the edge lines' dV′/dψ on the
+circle with ψ̃-like face kinks, and gf1-jump's density taper), and its dense LU
+grows as (N_ψ N_σ)³.
+- **The elements.** The ψ axis is a `BandAxis` of E domains, each p + 1 CGL
+  nodes (`psiNodes` is then the nodes per element, as `sigmaNodes` is per σ
+  domain). p is the ladder's, from `startNodes`; it is tested off the default.
+  An interface is a pair of lines at one ψ, each its own element's, so the ψ
+  derivative matrix is block-diagonal. Collocation patched C¹ at the
+  interfaces converges as h^(2⌊p/2⌋), not h^(p+1) (a 1-D check, and the closed
+  form's h study in `InverseBandTests`: orders 2.0, 2.2, 4.0, 4.3 at
+  p = 2, 3, 4, 5), so p is even: the default start, 9 nodes, and n → 2n − 1
+  keep it so. The band starts from `psiElements` equal elements, derived
+  (`maxNodes` − 1)/(`startNodes` − 1), 8 at the defaults: as many start-count
+  elements as the cap's one domain spans; an equal edge within a quarter
+  spacing of a kink's is dropped.
+- **Element edges on the data's kinks.** The problem names them
+  (`InverseBandProblem::psiKinks`, a ψ and the size of the kink): the labels,
+  where F jumps, and the knots of the band tables. A label lies on the band's
+  edge on a mirror (the band is the whole plasma), so it is an edge already. A
+  table knot is an element edge where the table's second derivative jumps by
+  more than `kinkThreshold` of its largest slope over the band; derived: the
+  accuracy target. A Hermite table's knots are each a jump in F′, so X_ψψψ
+  jumps there. gf1-jump's 1025-knot tables give 25 such knots at each end, in
+  the taper (relative jumps 1e-3 to 0.13; the rest are below 1e-4); the
+  shipped mirrors' tables give none (below 1e-5), so their band starts as one
+  element; a MaNTA session's face-knot table gives every face.
+- **The edges, given** (`InverseBandOptions::psiEdges`, `[output]
+  MirrorBandPsiEdges`, a session's `band_psi_edges`): fractions of the band,
+  then all of the edges, and the ladder refines p alone. A MaNTA session's
+  are MaNTA's faces, which `meq.manta` hands over under `MirrorBandPsiBasis =
+  "elements"`. A session's decisions hold the edges with the counts: every
+  state, tangent, adapted generation and restart from its `.nc` is on them.
+- **The interface rows.** X is C¹ in ψ across a kink of F: ψ is C¹ in (R, Z)
+  and the jump is in ψ_nn alone, so the lines' curvature, and with it the
+  tangential slip of X_ψ, are continuous; X_ψψ is what jumps. So, as at σ's
+  interface: the right line's nodes are the left line's (X continuous), and
+  the left line's interior nodes carry X_ψ continuous, each side by its own
+  element. The left line keeps its own rows where it has them: on an end, the
+  end's two conditions; on σ's interface, σ's two rows. There X_ψ's
+  continuity is not imposed, as X_σ's is not at the edges' σ interface.
+  Of X_ψ's two components, the rows impose the one the equation is in
+  conservation form for: D = R_ψ Z_σ − R_σ Z_ψ continuous (the flux through
+  the line, |X_σ|²/(R D), with X_σ already continuous), beside the line's own
+  arc-length row; X_ψ continuous in full in place of the arc length gave the
+  same error to three digits on the closed form. The left line carries no
+  equation, and its element's derivatives there are the poorer (10 to 300
+  times on the closed form, M-694), so a line read on an interface takes the
+  right element's.
+- **The Jacobian is stored by line windows.** Each row holds the columns of
+  the lines its node couples to: its element's, and on an interface's left
+  line both elements'. One ψ domain is the dense matrix, entry for entry, so
+  Chebyshev's path and its LU are unchanged.
+- **The LU: static condensation over the elements, threaded.** Each element's
+  interior lines (all but its interface lines) are eliminated by a dense LU
+  with partial pivoting; the interface lines' Schur complement is
+  block-tridiagonal, one interface line (2 N_σ unknowns) a block once the
+  right line is substituted by the left, and is factored by a block LU, each
+  diagonal block pivoted. The solve, the transposed solve (the adjoint) and
+  the kept factors serve the Newton, Newton–Krylov and the tangents as the
+  dense LU does (`BandDenseSolver`).
+  **Parallel width:** the unit is one element's condensation: a dense LU of
+  m = 2 N_σ (p − 1) unknowns, its coupling solves (4 N_σ right-hand sides) and
+  its Schur products, (2/3) m³ + 8 N_σ m² + 32 N_σ² m flops and
+  m² + 12 N_σ m doubles. There are E units, independent, each on one thread
+  with sequential BLAS, summed in element order: the same bits at every thread
+  count. What stays serial is the interface chain, E − 1 blocks of 2 N_σ at
+  about 5 (2 N_σ)³ flops each. At N_σ = 66 (33 a σ domain) and p = 8:
+  m = 924, 1.1e9 flops and 13 MB a unit; E = 51 (gf1-jump's taper) is 5.6e10
+  flops over 51 units and 5e8 serial, the line-window Jacobian 0.7 GB; the
+  dense LU at 65 × 66 nodes is 4.2e11 flops on 0.6 GB, at 129 × 66 3.3e12 on
+  2.3 GB. Per unit the cost is fixed by p and N_σ, so the work is linear in E.
+- **The ladder in ψ: two directions, h and p.** With the delivered stop
+  (`InverseBandOptions::delivered`), ψ is two directions beside σ: **p**, every
+  element's nodes n → 2n − 1 (nested), and **h**, each edge element halved,
+  a geometric grading toward the band's edges (`psiEdgeSplits`, the ratio
+  `psiEdgeRatio`, derived 1/2, capped at `maxEdgeSplits`, derived log₂ of
+  `maxNodes − 1`). Each rung's delivered change is charged to the direction
+  that rung refined, and the unresolved direction with the larger change is
+  refined next, as the two directions are today. The tails' stop (no
+  delivered) refines p alone, on the largest element's tail. An element
+  starts at 5 nodes, and no rung is taken whose elements' LUs are over twice
+  one domain's at the cap in both directions, about 11 GB at 65: a direction
+  that would is held there, and the stop says it is unmet.
+- **The tangent holds the edges as fractions of the band.** A kink is a
+  profile's knot in the profiles' argument Ψ, so it moves with the levels:
+  the tangent to a change of the levels keeps each edge's place in the band,
+  and its finite-difference check moves the kinks with the levels.
+- **What the measurements say (M-694).** On kinked data the elements
+  resolve what Chebyshev cannot (gf1-jump's edge lines' dV′/dψ: elements
+  agree to 1e-5, Chebyshev at its cap 1e-3 away); on smooth data Chebyshev is
+  cheaper for the same error, and equal elements leave the band's edge layer
+  to the edge splits. At 1e-4 neither basis closes the delivered stop at the data's own
+  error: σ, which both share, converges algebraically in dL/dψ and dz/dψ
+  (σ33's error ~9e-5 and 1.5e-4 on the shipped mirrors), and its 17-to-33
+  change understates it 2 to 3 times.
+- **At a session's fixed counts, edges at the faces (M-829):** 7 nodes an
+  element on 8 cells hold every line slot to 1e-4, dV′/dψ included, for about
+  the time of 25 in one domain, which is 2e-2 away in dV′/dψ and at 65 still
+  8e-3. From 16 cells 5 nodes are within 4e-4.
+- **Open:** σ's algebraic rate in dL/dψ and dz/dψ, which caps both bases at
+  tight targets; whether elements are a MaNTA session's default (Chebyshev at
+  25 is); p per element, which edges at the breaks leave little to gain from,
+  every element then converging alike; the equation on the interface's left line, and the
+  penalty for a line on an interface on gf1-jump (1e-4 at 9 nodes, not
+  explained); edges at the breaks of a closure's own tables, which are given
+  by hand; single precision (deferred by the user).
+
+**The measurements that decide** (MEASUREMENTS, before any default changes):
+on gf1-jump a14 (MB-1's `k3-h0.1-a14`, `--mesh-ready`), both shipped mirrors
+(`examples/mirror-rotating.toml`, `examples/mirror-three-species.toml`) and
+the circle study (`printEdgeDerivativeConvergence`, the exact, kinked-flux
+and table arms), Chebyshev in ψ against elements: the delivered groups' error
+(against the closed form on the circle, against the finest rung elsewhere)
+against seconds and peak memory, at `[accuracy] Target` 1e-3 and 1e-4. And
+whether the delivered stop closes, below its cap, at the data's own error: the
+rung where the change stops falling as the band refines, ψ̃'s gap to its
+contours (the ladder's `gap`) beside it.
+
 ### The solve
 - **One Newton,** with an exact Jacobian: the collocation equations differentiated
   in R and Z, and F's R-slope exact (`fInsidePlasmaSlopes`). No outer
@@ -303,9 +426,7 @@ have settled the method.
 - **Where the edge lines' dV′/dψ stops converging** (M-692): with the plane
   ends and the C¹ edge-interface node, the remaining refinement change on
   gf1's edge lines follows the density tables' taper knees, not the band.
-  Elements in ψ, prototyped on `feat/band-psi-elements`, resolve them and stay
-  selectable there, Chebyshev the default (the user, 2026-12-16; M-694 on that
-  branch).
+  Elements in ψ resolve them (*Elements in ψ*, §2; M-694).
 - **Why σ converges algebraically**, in the delivered `dL/dψ` and `dz/dψ`: at
   1e-4 neither ψ basis closes the delivered stop, since both share σ. **First,
   by the user's decision, before more on ψ.**

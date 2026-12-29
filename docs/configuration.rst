@@ -2646,7 +2646,8 @@ limiter; ``examples/limited-tokamak.toml`` and
    * - ``MirrorBandStartNodes``, ``MirrorBandMaxNodes``
      - ``0``
      - A box's only: the counts ladder's first count and its cap, for each
-       direction left to derive (:ref:`output-mirror-lines`). ``0`` is 9 and
+       direction left to derive (:ref:`output-mirror-lines`). ``0`` is 9 (5
+       for an element in :math:`\psi`, ``MirrorBandPsiBasis``) and
        65, four rungs. The cap is what stops the ladder before the band
        reaches round-off: raise it, and tighten ``[accuracy] Target``, to
        go on. The start is at least 3, the cap at least the start.
@@ -2691,6 +2692,27 @@ limiter; ``examples/limited-tokamak.toml`` and
        cheaper choice; before the first are measured, the band's unknowns
        over 170. Where the derived cap binds, the answer's last bits
        depend on the timings; a fixed value makes them repeat.
+   * - ``MirrorBandPsiBasis``
+     - ``"chebyshev"``
+     - A box's only: the band's basis in :math:`\psi`. ``"chebyshev"`` is one
+       Chebyshev domain over the band. ``"elements"`` is
+       elements in :math:`\psi`, each a Chebyshev expansion of its own: a
+       profile whose second derivative jumps is resolved where the jump lies
+       on an edge, and one domain converges on it slowly. The edges are
+       ``MirrorBandPsiEdges``, or else each knot of a profile table whose
+       second derivative jumps by more than ``[accuracy] Target`` of its
+       largest slope. ``MirrorBandPsiNodes``, ``MirrorBandStartNodes`` (5
+       by default) and ``MirrorBandMaxNodes`` are then an element's, and no
+       count is derived whose storage is over twice one domain's at the cap
+       in both directions. On smooth profiles one domain is the cheaper.
+       A MaNTA coupling (``meq.manta``) reads the key from
+       ``[MEQEquilibrium]`` too and puts the edges at MaNTA's faces.
+   * - ``MirrorBandPsiEdges``
+     - *none*
+     - A box's only: the interior edges of the band's elements, in
+       :math:`\psi_N`, ascending strictly between 0 and 1. It asks for
+       ``MirrorBandPsiBasis = "elements"`` by itself, and is refused beside
+       ``"chebyshev"``. They are then all the edges: the ladder splits none.
    * - ``MirrorStatusTolerance``
      - ``1e-3``
      - A box's only: :math:`\delta`, in :math:`[0, 1)`. A line's status bit is

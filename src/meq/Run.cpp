@@ -1793,7 +1793,8 @@ struct meq::Run::Impl
 	std::shared_ptr<meq::Run::InverseBandResult const> fileBand;
 	meq::MirrorGeometry bandFamily( std::vector<double> const &labels, std::size_t psiNodes = 0,
 	                                std::size_t sigmaNodes = 0, std::size_t sigmaDomains = 0,
-	                                std::size_t lineNodes = 0 );
+	                                std::size_t lineNodes = 0,
+	                                std::vector<double> const *psiEdges = nullptr );
 	/// The box mirror's open field lines of the solved state at the session's
 	/// decisions, off the band (bandFamily()); freezes what is not decided.
 	meq::MirrorGeometry bandMirror();
@@ -3013,7 +3014,8 @@ std::vector<meq::EquilibriumSnapshot::HeldLine> meq::Run::Impl::readHeldLines()
 	if ( !mirrorDecisions.complete() )
 		static_cast<void>( bandMirror() );
 	meq::MirrorDecisions const &d = mirrorDecisions;
-	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes );
+	meq::MirrorGeometry const family = bandFamily( labels, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes,
+	                                               &d.bandPsiEdges );
 	std::size_t const nodes = family.s.size();
 	double const mu0 = config->getSource().permeability();
 	std::vector<meq::SpeciesParameters> const &named = config->getSource().getRotating().species;
@@ -3696,7 +3698,8 @@ std::shared_ptr<meq::EquilibriumSnapshot const> meq::Run::snapshot()
 			{
 				meq::MirrorDecisions const &d = impl->mirrorDecisions;
 				taken->outputMirror = std::make_shared<meq::MirrorGeometry const>( impl->bandFamily(
-					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes ) );
+					d.outputLines, d.bandPsiNodes, d.bandSigmaNodes, d.bandSigmaDomains, d.nodes,
+					&d.bandPsiEdges ) );
 			}
 			impl->deliverContents( *taken );
 			impl->deliverGaugeCrossings( *taken );
@@ -3889,7 +3892,8 @@ meq::Run::MirrorSurfaces meq::Run::mirrorSurfacesAt( std::vector<double> const &
 		}
 		double const psiN = meq::bandLabelToPsiN( band.solution, family, which, value, band.ends );
 		meq::MirrorGeometry const one = impl->bandFamily( { psiN }, family.bandPsiNodes, family.bandSigmaNodes,
-		                                                  family.bandSigmaDomains, family.s.size() );
+		                                                  family.bandSigmaDomains, family.s.size(),
+		                                                  &family.bandPsiEdges );
 		lines.push_back( one.lines.front() );
 	}
 	for ( meq::MirrorLineColumn const &column : meq::mirrorLineColumns() )
@@ -4732,6 +4736,7 @@ int meq::Run::Impl::configure()
 		// a box's, on its band, each count bandFamily() takes.
 		if ( !mirrorDecisions.lines.empty() || !mirrorDecisions.outputLines.empty() || mirrorDecisions.nodes != 0
 		     || mirrorDecisions.bandPsiNodes != 0 || mirrorDecisions.bandSigmaNodes != 0
+		     || !mirrorDecisions.bandPsiEdges.empty()
 		     || mirrorDecisions.bandSigmaDomains != 0 || mirrorDecisions.fieldDegree != 0 )
 		{
 			std::vector<double> const &lines = mirrorDecisions.lines;
@@ -4751,6 +4756,10 @@ int meq::Run::Impl::configure()
 				     || ( i > 0 && !( lines[ i ] > lines[ i - 1 ] ) ) )
 					refusal = "the lines' psi_n are strictly ascending in the band, the whole plasma\n"
 					          "     [ 0, 1 ], to bandEdgeAbscissaTolerance";
+			std::vector<double> const &edges = mirrorDecisions.bandPsiEdges;
+			for ( std::size_t i = 0; refusal == nullptr && i < edges.size(); ++i )
+				if ( !( edges[ i ] > ( i > 0 ? edges[ i - 1 ] : 0.0 ) && edges[ i ] < 1.0 ) )
+					refusal = "the band's element edges are strictly ascending inside ( 0, 1 ), in psi_n";
 			std::vector<double> const &values = mirrorDecisions.outputLines;
 			for ( std::size_t i = 0; refusal == nullptr && i < values.size(); ++i )
 				if ( !( values[ i ] >= -meq::bandEdgeAbscissaTolerance
@@ -10736,7 +10745,9 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 	std::size_t const sigmaNodes = mirrorDecisions.bandSigmaNodes != 0
 		? mirrorDecisions.bandSigmaNodes : static_cast<std::size_t>( output.mirrorBandSigmaNodes );
 	meq::MirrorGeometry family = bandFamily( mirrorDecisions.lines, psiNodes, sigmaNodes,
-	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes );
+	                                         mirrorDecisions.bandSigmaDomains, mirrorDecisions.nodes,
+	                                         mirrorDecisions.complete() || !mirrorDecisions.bandPsiEdges.empty()
+	                                         ? &mirrorDecisions.bandPsiEdges : nullptr );
 	if ( !mirrorDecisions.complete() )
 	{
 		// THE FIRST STATE'S COUNTS ARE THE LADDER'S, and the band served is
@@ -10758,7 +10769,7 @@ meq::MirrorGeometry meq::Run::Impl::bandMirror()
 		solvedBand.reset();
 		family = bandFamily( mirrorDecisions.lines, mirrorDecisions.bandPsiNodes,
 		                     mirrorDecisions.bandSigmaNodes, mirrorDecisions.bandSigmaDomains,
-		                     mirrorDecisions.nodes );
+		                     mirrorDecisions.nodes, &mirrorDecisions.bandPsiEdges );
 	}
 	return family;
 }
@@ -11150,7 +11161,10 @@ meq::MirrorGeometry meq::Run::mirrorFamilyOfState( MirrorState const &state )
 		m.bandProblemOf( base.bandEdge, ends, rays, state.psiInner, state.psiBoundary,
 		                 meq::inverseBandFlux( *continuous.potential, solver.conductorField() ) );
 	meq::InverseBandOptions requested;
-	requested.psiNodes = base.solution.psiAxis.size();
+	requested.psiNodes = base.solution.psiAxis.size()/( base.solution.psiAxis.interfaces.size() + 1 );
+	requested.psiEdges = meq::inverseBandPsiEdgesOf( base.solution.psiAxis );
+	if ( !requested.psiEdges.empty() )
+		requested.psiBasis = meq::BandPsiBasis::Elements;
 	requested.sigmaDomains = base.solution.sigmaAxis.interfaces.size() + 1;
 	requested.sigmaNodes = base.solution.sigmaAxis.size()/requested.sigmaDomains;
 	requested.accuracyTarget = m.config->getAccuracy().target;
@@ -11871,6 +11885,30 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 			}
 		};
 	}
+	// THE DATA'S KINKS (elements in psi): each table's knots, the profiles'
+	// argument Psi = ( psi - psi_bnd )/( psi_inner - psi_bnd ), and the two
+	// labels, where F jumps.
+	{
+		std::vector<meq::SplineProfile const *> tables;
+		normalised->profileTables( tables );
+		for ( meq::SplineProfile const *table : tables )
+		{
+			std::vector<double> abscissae, values, slopes;
+			for ( meq::Knot const &knot : table->knots() )
+			{
+				abscissae.push_back( knot.psi );
+				values.push_back( knot.value );
+				slopes.push_back( knot.derivative );
+			}
+			if ( abscissae.size() < 2 )
+				continue;
+			std::vector<meq::BandKink> const kinks =
+				meq::hermiteTableKinks( abscissae, values, slopes, psiBoundary, psiInner - psiBoundary );
+			problem.psiKinks.insert( problem.psiKinks.end(), kinks.begin(), kinks.end() );
+		}
+		for ( double label : { psiInner, psiBoundary } )
+			problem.psiKinks.push_back( { label, std::numeric_limits<double>::infinity() } );
+	}
 	double const axialEdge = config->getSource().axialEdge;
 	ends.lowerRadius = { 0.0 };
 	ends.lowerZ = { -axialEdge };
@@ -11953,6 +11991,12 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			requested.startNodes = static_cast<std::size_t>( output.mirrorBandStartNodes );
 		if ( requested.maxNodes == 0 )
 			requested.maxNodes = static_cast<std::size_t>( output.mirrorBandMaxNodes );
+		if ( !request.psiAxisDecided && output.mirrorBandPsiElements )
+		{
+			requested.psiBasis = meq::BandPsiBasis::Elements;
+			if ( requested.psiEdges.empty() )
+				requested.psiEdges = output.mirrorBandPsiEdges;
+		}
 	}
 	if ( request.deliver && ( requested.psiNodes == 0 || requested.sigmaNodes == 0 ) && request.startRadius.empty() )
 	{
@@ -12069,11 +12113,13 @@ meq::Run::InverseBandResult meq::Run::Impl::inverseBand( meq::Run::InverseBandRe
 			std::snprintf( where, sizeof where, "line %zu", line );
 		std::fflush( stdout );
 		std::fprintf( stderr,
-			"MEQ: warning: the band's counts reached their cap (MirrorBandMaxNodes, %zu psi by %zu sigma nodes)\n"
+			"MEQ: warning: the band's counts reached their cap (MirrorBandMaxNodes, %zu psi by %zu sigma nodes%s)\n"
 			"     with what the lines deliver still moving: %s at %s changed by %.3e of\n"
 			"     its largest on the last rung, against the target's share %.3e (BandDeliveredShare\n"
 			"     of [accuracy] Target). The band stands at the cap; raise MirrorBandMaxNodes to go on.\n",
-			out.solution.psiAxis.size(), out.solution.sigmaAxis.size()/( out.solution.sigmaAxis.interfaces.size() + 1 ),
+			out.solution.psiAxis.size()/( out.solution.psiAxis.interfaces.size() + 1 ),
+			out.solution.sigmaAxis.size()/( out.solution.sigmaAxis.interfaces.size() + 1 ),
+			out.solution.psiAxis.interfaces.empty() ? "" : " an element",
 			g < std::size( groups ) ? groups[ g ] : "a delivered quantity", where, out.solution.unmetDeliveredChange,
 			out.solution.deliveredTolerance );
 	}
@@ -12391,12 +12437,16 @@ namespace
  */
 meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &labels, std::size_t psiNodes,
                                                 std::size_t sigmaNodes, std::size_t sigmaDomains,
-                                                std::size_t lineNodes )
+                                                std::size_t lineNodes, std::vector<double> const *psiEdges )
 {
 	auto differs = [ & ]( meq::InverseBandSolution const &solution )
 	{
 		std::size_t const domains = solution.sigmaAxis.interfaces.size() + 1;
-		return ( psiNodes != 0 && psiNodes != solution.psiAxis.size() )
+		std::vector<double> const edges = meq::inverseBandPsiEdgesOf( solution.psiAxis );
+		bool otherEdges = psiEdges && edges.size() != psiEdges->size();
+		for ( std::size_t e = 0; psiEdges && !otherEdges && e < edges.size(); ++e )
+			otherEdges = std::abs( edges[ e ] - ( *psiEdges )[ e ] ) > 1.0e-12;
+		return otherEdges || ( psiNodes != 0 && psiNodes != solution.psiAxis.size()/( edges.size() + 1 ) )
 		       || ( sigmaNodes != 0 && sigmaNodes != solution.sigmaAxis.size()/domains )
 		       || ( sigmaDomains != 0 && sigmaDomains != domains );
 	};
@@ -12420,6 +12470,12 @@ meq::MirrorGeometry meq::Run::Impl::bandFamily( std::vector<double> const &label
 	{
 		meq::Run::InverseBandRequest request;
 		request.options.psiNodes = psiNodes;
+		request.psiAxisDecided = psiEdges != nullptr;
+		if ( psiEdges && !psiEdges->empty() )
+		{
+			request.options.psiBasis = meq::BandPsiBasis::Elements;
+			request.options.psiEdges = *psiEdges;
+		}
 		request.options.sigmaNodes = sigmaNodes;
 		request.options.sigmaDomains = sigmaDomains;
 		request.deliver = true;
@@ -13006,6 +13062,9 @@ namespace
 			               "psi_N of each line the session decided", "" );
 			writer.attribute( p + "decision_nodes", static_cast<double>( decisions.nodes ) );
 			writer.attribute( p + "decision_psi_nodes", static_cast<double>( decisions.bandPsiNodes ) );
+			if ( !decisions.bandPsiEdges.empty() )
+				writer.vector( p + "decision_psi_edge", p + "decision_psi_edges", decisions.bandPsiEdges,
+				               "psi_N of each interior edge of the band's elements", "" );
 			writer.attribute( p + "decision_sigma_nodes", static_cast<double>( decisions.bandSigmaNodes ) );
 			writer.attribute( p + "decision_sigma_domains", static_cast<double>( decisions.bandSigmaDomains ) );
 			writer.attribute( p + "decision_field_degree", static_cast<double>( decisions.fieldDegree ) );
@@ -13098,6 +13157,7 @@ namespace
 			decisions.lines = column( "decision_lines" );
 			decisions.nodes = whole( "decision_nodes" );
 			decisions.bandPsiNodes = whole( "decision_psi_nodes" );
+			decisions.bandPsiEdges = column( "decision_psi_edges" );
 			decisions.bandSigmaNodes = whole( "decision_sigma_nodes" );
 			decisions.bandSigmaDomains = whole( "decision_sigma_domains" );
 			// A file without it leaves the decisions incomplete, and this run

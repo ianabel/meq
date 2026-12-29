@@ -115,6 +115,7 @@ namespace meq
 		MirrorDecisions out;
 		out.nodes = s.size();
 		out.bandPsiNodes = bandPsiNodes;
+		out.bandPsiEdges = bandPsiEdges;
 		out.bandSigmaNodes = bandSigmaNodes;
 		out.bandSigmaDomains = bandSigmaDomains;
 		out.fieldDegree = fieldDegree;

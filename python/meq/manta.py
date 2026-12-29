@@ -89,6 +89,13 @@ CONTENT_MOMENT_ORDER_DEFAULT = 6
 #: or MEQ's [output] keys of those names, replace it.
 BAND_NODES_LOOSE = 25
 BAND_NODES_LOOSE_TARGET = 1e-3
+#: psi's count at that target where the band is elements on MaNTA's cells
+#: (MirrorBandPsiBasis = "elements"): each element's, 7 and from
+#: BAND_NODES_ELEMENT_FINE_CELLS cells 5, the fewest that hold every line
+#: quantity, dV'/dpsi included, to 1e-3 (MEASUREMENTS.md M-829).
+BAND_NODES_ELEMENT = 7
+BAND_NODES_ELEMENT_FINE = 5
+BAND_NODES_ELEMENT_FINE_CELLS = 16
 
 #: How near a point is to a line to be read there: MaNTA's points and the
 #: lines frozen from them are the same doubles up to their own arithmetic.
@@ -297,6 +304,11 @@ class MirrorCoupling:
       keys of those names for the session, the band's counts: MEQ's TOML's,
       else 25 each (BAND_NODES_LOOSE) where MEQ's [accuracy] Target is 1e-3
       or looser, else derived by the band's delivered stop;
+    * ``MirrorBandPsiBasis`` -- MEQ's [output] key of that name, its TOML's by
+      default. ``"elements"`` puts the band's element edges in psi at MaNTA's
+      faces, where the profiles it hands over break, unless MEQ's TOML gives
+      ``MirrorBandPsiEdges``; ``MirrorBandPsiNodes`` is then each element's,
+      7, or 5 from 16 cells (BAND_NODES_ELEMENT), where it would be 25;
     * ``TraceSolverReproducible`` -- MEQ's [solver] key of that name for the
       session: PARDISO's reproducible mode at a fixed N, the same bits at
       every thread count and from run to run, PARDISO at N threads;
@@ -402,14 +414,28 @@ class MirrorCoupling:
         # (MEASUREMENTS.md M-664).
         discretisation["ContentMomentOrder"] = int(get("ContentMomentOrder", discretisation.get(
             "ContentMomentOrder", CONTENT_MOMENT_ORDER_DEFAULT)))
-        # The band's counts: 25 x 25 at a target of 1e-3 or looser, derived
+        # The band's basis in psi, and its counts: 25 x 25, or
+        # BAND_NODES_ELEMENT by 25 an element, at 1e-3 or looser, derived
         # at a tighter one, unless [MEQEquilibrium] or MEQ's TOML says
         # otherwise (MEASUREMENTS.md M-666).
         target = float(self.meq_config.get("accuracy", {}).get("Target", DEFAULT_ACCURACY_TARGET))
+        basis = get("MirrorBandPsiBasis")
+        if basis is not None:
+            output["MirrorBandPsiBasis"] = str(basis)
+            if basis != "elements":
+                output.pop("MirrorBandPsiEdges", None)
+        if output.get("MirrorBandPsiBasis") == "elements" and not output.get("MirrorBandPsiEdges"):
+            inner = [float(p) for p in self.psi_n(faces)[1:-1]]
+            if inner:
+                output["MirrorBandPsiEdges"] = inner
+        loose = {"MirrorBandPsiNodes": BAND_NODES_LOOSE, "MirrorBandSigmaNodes": BAND_NODES_LOOSE}
+        if output.get("MirrorBandPsiEdges"):
+            fine = len(output["MirrorBandPsiEdges"]) + 1 >= BAND_NODES_ELEMENT_FINE_CELLS
+            loose["MirrorBandPsiNodes"] = BAND_NODES_ELEMENT_FINE if fine else BAND_NODES_ELEMENT
         for key in ("MirrorBandPsiNodes", "MirrorBandSigmaNodes"):
             count = get(key, output.get(key))
             if count is None and target >= BAND_NODES_LOOSE_TARGET:
-                count = BAND_NODES_LOOSE
+                count = loose[key]
             if count is not None:
                 output[key] = int(count)
         reproducible = get("TraceSolverReproducible")

@@ -1507,6 +1507,46 @@ def test_the_band_counts_are_25_at_1e_3_and_looser_unless_configured(tmp_path):
     assert at(1e-3, filed, MirrorBandPsiNodes=65) == (65, 33)
 
 
+def test_a_band_on_elements_breaks_at_mantas_faces(tmp_path):
+    """MirrorBandPsiBasis = "elements", in [MEQEquilibrium] or MEQ's [output]:
+    the band's elements are MaNTA's cells, where the profiles it hands over
+    break, at BAND_NODES_ELEMENT nodes each (fewer on many cells) at a target of 1e-3 or looser and
+    derived at a tighter one; edges and counts given stand. At construction, on
+    cells that are not equal."""
+    cells = numpy.array([0.0, 0.1, 0.3, 0.6, 1.0])
+    derived = {key: value for key, value in CONFIG.items() if not key.startswith("MirrorBand")}
+    text = pathlib.Path(CONFIG["Config"]).read_text()
+
+    def at(target, output_lines="", **table):
+        own = tmp_path / f"own-{target}-{len(output_lines)}.toml"
+        own.write_text(text.replace("\n[output]\n", "\n[output]\n" + output_lines) + f"\n[accuracy]\nTarget = {target}\n")
+        coupling = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**derived, "Config": str(own), **table}}, cells)
+        output = coupling.meq_config["output"]
+        return output.get("MirrorBandPsiEdges"), output.get("MirrorBandPsiNodes"), output.get("MirrorBandSigmaNodes")
+
+    inner = [0.1, 0.3, 0.6]
+    each = adapter.BAND_NODES_ELEMENT
+    assert at(1e-3) == (None, 25, 25)
+    assert at(1e-3, MirrorBandPsiBasis="elements") == (inner, each, 25)
+    assert at(1e-3, 'MirrorBandPsiBasis = "elements"\n') == (inner, each, 25)
+    assert at(1e-4, MirrorBandPsiBasis="elements") == (inner, None, None)
+    assert at(1e-3, 'MirrorBandPsiBasis = "elements"\n', MirrorBandPsiBasis="chebyshev") == (None, 25, 25)
+    assert at(1e-3, MirrorBandPsiBasis="elements", MirrorBandPsiNodes=5) == (inner, 5, 25)
+    assert at(1e-3, "MirrorBandPsiEdges = [0.5]\n") == ([0.5], each, 25)
+    # Sixteen cells are fine enough for 5 nodes each, fifteen are not.
+    for count, nodes in ((15, adapter.BAND_NODES_ELEMENT), (16, adapter.BAND_NODES_ELEMENT_FINE)):
+        own = tmp_path / f"cells-{count}.toml"
+        own.write_text(text + "\n[accuracy]\nTarget = 1e-3\n")
+        many = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**derived, "Config": str(own),
+                                                                  "MirrorBandPsiBasis": "elements"}},
+                                     numpy.linspace(0.0, 1.0, count + 1))
+        assert many.meq_config["output"]["MirrorBandPsiNodes"] == nodes
+    # One cell is one domain: no edge to give.
+    one = adapter.coupling_from({**WHOLE, "MEQEquilibrium": {**derived, "MirrorBandPsiBasis": "elements"}},
+                                numpy.array([0.0, 1.0]))
+    assert "MirrorBandPsiEdges" not in one.meq_config["output"]
+
+
 def test_the_content_moment_order_is_six_unless_configured(tmp_path):
     """A MaNTA session reads its content moments at order 6 whatever the
     target (MEASUREMENTS.md M-664): the coupling gives MEQ's [discretisation]

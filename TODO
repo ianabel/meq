@@ -202,9 +202,8 @@ fix/delivered-convergence-floors, which holds the measurement and probes only).
     convergence rate this costs the outer Newton.
   - Structure: elements in psi with boundaries at MaNTA's faces give a
     block-banded band, linear in cells and parallel over them, and make the
-    band's cells the rows' cells. A prototype of elements in psi is on
-    feat/band-psi-elements (M-694 there), where the user's next step is
-    sigma's algebraic rate, before more on psi.
+    band's cells the rows' cells. Built, selectable ([output]
+    MirrorBandPsiBasis, M-694, M-829); not a session's default.
   - The band's stop reads delivered quantities ([accuracy]
     BandDeliveredShare, M-663); at 1e-4 it ends on its cap ("A mirror's band
     from label to label").
@@ -454,11 +453,12 @@ Raised 2026-12-07, on feature/mirror-band-whole-plasma (MB-0); open.
   at 1e-3 or looser runs 25 x 25 (meq.manta, the user's decision); below
   that the counts stay derived. On gf1-jump's edge lines what is left
   follows the density tables' taper knees (M-692). ELEMENTS IN ψ are
-  prototyped on feat/band-psi-elements, selectable, Chebyshev the default
-  (M-694 there): they resolve the kinked data, and at 1e-4 neither basis
-  closes the delivered stop, since σ, which both share, converges
-  algebraically in dL/dψ and dz/dψ. NEXT (the user, 2026-12-16): why σ
-  converges algebraically there, and that fixed, before more on ψ.
+  selectable ([output] MirrorBandPsiBasis, MirrorBandPsiEdges), Chebyshev
+  the default (M-694, M-829): they resolve the kinked data, and at MaNTA's
+  faces hold dV'/dψ to 1e-4 where 25 in one domain is 2e-2 off, for about
+  its time. To do: decide whether they are a MaNTA session's default. At
+  1e-4 neither basis closes the delivered stop, since σ, which both share,
+  converges algebraically in dL/dψ and dz/dψ: why, and that fixed.
 
 ================================================================================
 MaNTA's first GF1 solve on the whole band
@@ -2503,8 +2503,8 @@ Raised 2026-08-25.
       Psi were fitted with (1e-3 in dV'/dpsi; export_closure.py's linear
       B_mid and geq's 15-knot n_D T; new tables mean geq's reference solved
       again). To do: a share that knows the solve's own error, so that the
-      counts stop there; and elements in psi at the inputs' own breaks
-      (feat/band-psi-elements), for which MaNTA's faces are known. geq is
+      counts stop there; and the closure's breaks handed over as element
+      edges ([output] MirrorBandPsiEdges), which close psi there (M-829). geq is
       first to dR/dpsi and dB/dpsi (M-825).
     - no test holds AN-6h: its f is in mirrorfp's repository, which is private,
       so tools/geq-benchmark/distribution_case.py is run by hand.

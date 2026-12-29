@@ -3258,7 +3258,8 @@ namespace meq
 			                            "MirrorStatusTolerance", "MirrorBandPsiNodes",
 			                            "MirrorBandSigmaNodes", "MirrorBandStartNodes",
 			                            "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
-			                            "MirrorBandKrylovIterations" } );
+			                            "MirrorBandKrylovIterations", "MirrorBandPsiBasis",
+			                            "MirrorBandPsiEdges" } );
 
 			outputOptions.directory = output.getStringOr( "Directory", outputOptions.directory );
 			outputOptions.prefix = output.getStringOr( "Prefix", outputOptions.prefix );
@@ -3365,6 +3366,29 @@ namespace meq
 				output.getBooleanOr( "MirrorBandNewtonKrylov", outputOptions.mirrorBandNewtonKrylov );
 			outputOptions.mirrorBandKrylovIterations =
 				output.getIntegerOr( "MirrorBandKrylovIterations", outputOptions.mirrorBandKrylovIterations );
+			{
+				std::string const basis = output.getStringOr( "MirrorBandPsiBasis", "chebyshev" );
+				if ( basis == "elements" )
+					outputOptions.mirrorBandPsiElements = true;
+				else if ( basis != "chebyshev" )
+					output.fail( "MirrorBandPsiBasis", "must be \"chebyshev\", one domain over the band, or "
+					             "\"elements\", elements in psi on the data's kinks (INVERSE-EQUILIBRIUM-PLAN.md, "
+					             "*Elements in psi*)" );
+			}
+			outputOptions.mirrorBandPsiEdges = output.getFloatArrayOr( "MirrorBandPsiEdges" );
+			{
+				std::vector<double> const &edges = outputOptions.mirrorBandPsiEdges;
+				for ( std::size_t i = 0; i < edges.size(); ++i )
+					if ( !( edges[ i ] > ( i > 0 ? edges[ i - 1 ] : 0.0 ) && edges[ i ] < 1.0 ) )
+						output.fail( "MirrorBandPsiEdges", "must ascend strictly inside ( 0, 1 ): the normalised flux "
+						             "of each interior edge of the band's elements, the band's own two edges "
+						             "being 0 and 1" );
+				if ( !edges.empty() && output.getStringOr( "MirrorBandPsiBasis", "elements" ) != "elements" )
+					output.fail( "MirrorBandPsiEdges", "names the edges of elements in psi, and MirrorBandPsiBasis "
+					             "asks for one Chebyshev domain. Delete one of the two" );
+				if ( !edges.empty() )
+					outputOptions.mirrorBandPsiElements = true;
+			}
 			if ( outputOptions.mirrorBandKrylovIterations < 0 )
 				output.fail( "MirrorBandKrylovIterations", "must be 0, which derives GMRES's cap from the band's "
 				             "size, or a positive count of GMRES iterations a band Newton step takes before it "
@@ -3421,7 +3445,7 @@ namespace meq
 				                          "MirrorStatusTolerance", "MirrorBandPsiNodes",
 				                          "MirrorBandSigmaNodes", "MirrorBandStartNodes",
 				                          "MirrorBandMaxNodes", "MirrorBandWarmStart", "MirrorBandNewtonKrylov",
-				                          "MirrorBandKrylovIterations" } )
+				                          "MirrorBandKrylovIterations", "MirrorBandPsiBasis", "MirrorBandPsiEdges" } )
 					if ( output.has( key ) )
 						output.fail( key, "configures a mirror's open field lines, and only a [source] "
 						             "SupportShape = \"box\" plasma has them" );
