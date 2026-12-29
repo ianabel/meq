@@ -227,6 +227,20 @@ namespace meq
 		dPsiDz += coilZ;
 	}
 
+	void ConductorField::psiAndGradPsi( double radius, double z, double &psi,
+	                                    double &dPsiDr, double &dPsiDz ) const
+	{
+		filamentsPsiAndGradPsi( filamentList, radius, z, psi, dPsiDr, dPsiDz, mu0Value );
+		if ( coilList.empty() )
+			return;
+		psi += coilList.psi( radius, z );
+		double coilR = 0.0;
+		double coilZ = 0.0;
+		coilList.gradPsi( radius, z, coilR, coilZ );
+		dPsiDr += coilR;
+		dPsiDz += coilZ;
+	}
+
 	void ConductorField::flux( double radius, double z,
 	                           double &qR, double &qZ ) const
 	{

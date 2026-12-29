@@ -1,5 +1,7 @@
 #include "Coils.hpp"
 
+#include <Eigen/Core>
+
 #include <boost/math/policies/policy.hpp>
 #include <boost/math/special_functions/ellint_rd.hpp>
 #include <boost/math/special_functions/ellint_rf.hpp>
@@ -1286,6 +1288,117 @@ namespace meq
 		// literal chain-rule form cannot reach.
 		dPsiDr = mu0*current*gradR;
 		dPsiDz = mu0*current*gradZ;
+	}
+
+	void filamentsPsiAndGradPsi( std::vector<CurrentFilament> const &filaments, double radius, double z,
+	                             double &psi, double &dPsiDr, double &dPsiDz, double mu0 )
+	{
+		/*
+		 * GAUSS'S MEAN, FOR BOTH BRACKETS AT ONCE. With a_0 = 1, g_0 = k' and
+		 * c_n^2 = a_n^2 - g_n^2 (DLMF 19.8.4 to 19.8.7), K = pi/( 2 a_oo ) and
+		 * K - E = K sum_{n >= 0} 2^(n-1) c_n^2, whose first term is k^2 K/2. So
+		 *
+		 *     A = ( 1 - k^2/2 ) K - E = K S,       S = sum_{n >= 1} 2^(n-1) c_n^2,
+		 *     B = E/k'^2 - K          = K ( k^2/2 - S )/k'^2,
+		 *
+		 * kernelBrackets()'s pair. A is a sum of positive terms, where
+		 * Carlson's form of it is a difference that loses 1/k^2 near the axis.
+		 * No c_n is formed as a difference either: c_1 = k^2/( 2 ( 1 + k' ) )
+		 * and c_{n+1} = c_n^2/( 4 a_{n+1} ), so k^2 = 0 gives exact zeros.
+		 *
+		 * The mean converges quadratically: once c_n <= 2^-27 a_n the next step
+		 * moves a_n by less than 2^-56 of itself and S by less, and a lane that
+		 * has met that is held, so its bits are its own whatever its
+		 * neighbours need.
+		 */
+		constexpr int laneCount = 8;
+		using Lanes = Eigen::Array<double, laneCount, 1>;
+		psi = 0.0;
+		dPsiDr = 0.0;
+		dPsiDz = 0.0;
+
+		// The scalar call names what is wrong, or does not refuse and answers.
+		auto refuse = [ & ]()
+		{
+			for ( CurrentFilament const &f : filaments )
+			{
+				double a = 0.0, b = 0.0;
+				filamentGradPsi( f, radius, z, a, b, mu0 );
+			}
+			throw std::invalid_argument( "meq::filamentsPsiAndGradPsi: the field point is refused" );
+		};
+		if ( !allFinite( radius, z, mu0, 0.0, 0.0, 0.0 ) || radius < 0.0 )
+		{
+			requireFinite( radius, "the field point radius", "meq::filamentsPsiAndGradPsi" );
+			requireFinite( z, "the field point height", "meq::filamentsPsiAndGradPsi" );
+			requireFinite( mu0, "mu0", "meq::filamentsPsiAndGradPsi" );
+			throw std::invalid_argument( "meq::filamentsPsiAndGradPsi: the field point radius must not be "
+			                             "negative; R = 0 is allowed and gives exactly zero" );
+		}
+
+		std::size_t const count = filaments.size();
+		for ( std::size_t first = 0; first < count; first += laneCount )
+		{
+			// A short last block repeats its last filament, at no current.
+			Lanes loop, height, current;
+			for ( std::size_t lane = 0; lane < laneCount; ++lane )
+			{
+				CurrentFilament const &f = filaments[ std::min( first + lane, count - 1 ) ];
+				Eigen::Index const at = static_cast<Eigen::Index>( lane );
+				loop( at ) = f.radius();
+				height( at ) = f.height();
+				current( at ) = first + lane < count ? f.current() : 0.0;
+			}
+
+			Lanes const dz = z - height;
+			Lanes const sum = loop + radius;
+			Lanes const difference = loop - radius;
+			Lanes const dSquared = sum*sum + dz*dz;
+			Lanes const d = dSquared.sqrt();
+			Lanes const kSquared = 4.0*loop*radius/dSquared;
+			Lanes const complementary = ( difference*difference + dz*dz )/dSquared;
+			if ( !( complementary > 0.0 ).all() )
+				refuse();
+
+			Lanes const kPrime = complementary.sqrt();
+			Lanes a = 0.5*( 1.0 + kPrime );
+			Lanes g = kPrime.sqrt();
+			Lanes c = kSquared/( 2.0*( 1.0 + kPrime ) );
+			Lanes series = c*c;
+			double power = 1.0;
+			constexpr double settled = 0x1p-27;
+			for ( int n = 0; n < 64; ++n )
+			{
+				auto const moving = ( c > settled*a ).eval();
+				if ( !moving.any() )
+					break;
+				power *= 2.0;
+				Lanes const mean = 0.5*( a + g );
+				Lanes const root = ( a*g ).sqrt();
+				Lanes const next = c*c/( 4.0*mean );
+				series = moving.select( series + power*next*next, series );
+				a = moving.select( mean, a );
+				g = moving.select( root, g );
+				c = moving.select( next, c );
+			}
+			Lanes const bigK = 0.5*pi/a;
+			Lanes const bracketA = bigK*series;
+			Lanes const bracketB = bigK*( 0.5*kSquared - series )/complementary;
+
+			// filamentGradKernel()'s combinations.
+			Lanes const dCubed = d*dSquared;
+			Lanes const scale = mu0*current/( 2.0*pi );
+			Lanes const flux = scale*d*bracketA;
+			Lanes const slopeR = scale*( sum/d*bracketA
+			                             + loop*( loop*loop - radius*radius + dz*dz )/dCubed*bracketB );
+			Lanes const slopeZ = scale*( dz/d*bracketA - 2.0*loop*radius*dz/dCubed*bracketB );
+			for ( Eigen::Index lane = 0; lane < laneCount; ++lane )
+			{
+				psi += flux( lane );
+				dPsiDr += slopeR( lane );
+				dPsiDz += slopeZ( lane );
+			}
+		}
 	}
 
 	void filamentFlux( double radius, double z, double loopRadius,

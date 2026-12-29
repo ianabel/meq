@@ -6044,8 +6044,9 @@ namespace
 				if ( conductorFieldSet != nullptr )
 				{
 					double own[ 2 ] = { 0.0, 0.0 };
-					conductorFieldSet->gradPsi( radius, z, own[ 0 ], own[ 1 ] );
-					psi += conductorFieldSet->psi( radius, z );
+					double ownPsi = 0.0;
+					conductorFieldSet->psiAndGradPsi( radius, z, ownPsi, own[ 0 ], own[ 1 ] );
+					psi += ownPsi;
 					gradient[ 0 ] += own[ 0 ];
 					gradient[ 1 ] += own[ 1 ];
 					strength = std::hypot( gradient[ 0 ], gradient[ 1 ] )/radius;
@@ -6271,8 +6272,7 @@ namespace
 				transformation.SetIntPoint( &ip );
 				transformation.Transform( ip, point );
 				double *const values = &anisotropicConductorValues[ base + 3*static_cast<std::size_t>( i ) ];
-				values[ 0 ] = conductorFieldSet->psi( point( 0 ), point( 1 ) );
-				conductorFieldSet->gradPsi( point( 0 ), point( 1 ), values[ 1 ], values[ 2 ] );
+				conductorFieldSet->psiAndGradPsi( point( 0 ), point( 1 ), values[ 0 ], values[ 1 ], values[ 2 ] );
 			}
 		}
 	}
@@ -6299,8 +6299,7 @@ namespace
 				return;
 			}
 		}
-		psi = conductorFieldSet->psi( radius, z );
-		conductorFieldSet->gradPsi( radius, z, gradR, gradZ );
+		conductorFieldSet->psiAndGradPsi( radius, z, psi, gradR, gradZ );
 	}
 
 	void GradShafranovSolver::checkSolvedAnisotropy( bool againstTheBoundary ) const
@@ -15819,14 +15818,14 @@ namespace
 				midplaneReference( element, r, reference );
 				fluxFe->CalcShape( reference, fluxShape );
 				potentialFe->CalcShape( reference, potentialShape );
-				double c = 0.0, gradZ = 0.0;
-				if ( conductorFieldSet && r > 0.0 )
-					conductorFieldSet->gradPsi( r, 0.0, c, gradZ );
+				double psiC = 0.0, c = 0.0, gradZ = 0.0;
+				if ( conductorFieldSet )
+					conductorFieldSet->psiAndGradPsi( r, 0.0, psiC, c, gradZ );
 				out.radius.push_back( r );
 				out.fluxShape.insert( out.fluxShape.end(), fluxShape.GetData(), fluxShape.GetData() + fluxShape.Size() );
 				out.potentialShape.insert( out.potentialShape.end(), potentialShape.GetData(),
 				                           potentialShape.GetData() + potentialShape.Size() );
-				out.conductor.insert( out.conductor.end(), { conductorPsi( r, 0.0 ), c, gradZ } );
+				out.conductor.insert( out.conductor.end(), { psiC, c, gradZ } );
 			}
 	}
 
@@ -16045,9 +16044,9 @@ namespace
 			conductorSlope = 0.0;
 			delta = 0.0;
 			double gradZ = 0.0;
-			if ( conductorFieldSet && radius > 0.0 )
-				conductorFieldSet->gradPsi( radius, 0.0, conductorSlope, gradZ );
-			double const psiC = divides || conductor != nullptr ? conductorPsi( radius, 0.0 ) : 0.0;
+			double psiC = 0.0;
+			if ( conductorFieldSet )
+				conductorFieldSet->psiAndGradPsi( radius, 0.0, psiC, conductorSlope, gradZ );
 			if ( conductor != nullptr )
 				*conductor = psiC;
 			double qR = 0.0, qZ = 0.0, psiH = 0.0;
