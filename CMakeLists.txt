@@ -377,6 +377,7 @@ set(MEQ_CORE_SOURCES
 	src/meq/InverseBandFamily.cpp
 	src/meq/InverseBandField.cpp
 	src/meq/Materials.cpp
+	src/meq/MeshSizing.cpp
 	src/meq/MirrorExtraction.cpp
 	src/meq/MirrorGeometry.cpp
 	src/meq/NewtonTail.cpp

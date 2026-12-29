@@ -1233,6 +1233,7 @@ class Lines(dict):
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles, reproducible );
+		          options.stopFollowsTarget = true;
 		          options.configPath = path;
 		          return std::make_unique<Equilibrium>( options );
 		      } ),
@@ -1257,6 +1258,7 @@ class Lines(dict):
 		      {
 		          meq::RunOptions options
 		              = optionsFrom( meshReady, gridFunctions, vtk, profile, profiles, reproducible );
+		          options.stopFollowsTarget = true;
 		          options.configPath = name;
 		          options.configText = toml::format( tomlFromPy( config ) );
 		          options.baseDirectory = baseDir;

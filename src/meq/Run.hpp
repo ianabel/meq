@@ -133,6 +133,14 @@ namespace meq
 		std::string deviceName;
 		bool deviceGiven = false;
 
+		/// Beside [mesh.generate] SizeFromSource, stop Newton at a hundredth of
+		/// [accuracy] Target where the file gives no Newton tolerance. For a
+		/// front end whose answers are read as they are (`meq`, the module's
+		/// Equilibrium); a session differences its answers and responds from
+		/// them, so it leaves this false and keeps the file's stop. Ignored
+		/// under [adaptivity], a q-driven run and an inverse solve.
+		bool stopFollowsTarget = false;
+
 		/// `--mesh-ready`: the caller says the [mesh.generate] mesh is built.
 		bool meshReady = false;
 

@@ -235,8 +235,11 @@ with teeth: every way a pairing can go wrong short of leaving a node unmatched
 leaves a map that is not its own inverse, which is to say not a reflection.
 """
 import argparse
+import atexit
 import math
+import os
 import sys
+import tempfile
 
 import gmsh
 
@@ -611,7 +614,8 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
           coil_size=None, transition=None, limiter=None, vessel=None,
           symmetric=False, partner=None, align_plasma=False,
           align_coils=None, throat_polygons=None, label_lines=None,
-          label_size=None, label_width=None, label_growth=None):
+          label_size=None, label_width=None, label_growth=None,
+          size_table=None):
     """A half-disc of radius `rho` about the origin, R >= 0, with `coils` a list
     of (Rmin, zmin, width, height) rectangles fragmented into it.
 
@@ -682,6 +686,9 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
     must be each other's reflection (`main` refuses otherwise) and only the
     end in z > 0 is built: the other, and the vacuum beyond it at attribute
     40, are the reflection's.
+
+    `size_table` is read_size_table()'s, a size at every point of the disc in
+    place of `size` and `plasma_size`; `coil_size` still refines a conductor.
 
     `label_lines` is a list of polylines, each a list of (R, z), graded
     toward to `label_size` within `label_width`, the size then growing by
@@ -934,7 +941,7 @@ def build(rho, coils, size, out, order=1, plasma=None, plasma_size=None,
         # ---- the size field ----
         _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
                             transition, label_lines, label_size, label_width,
-                            label_growth)
+                            label_growth, size_table)
 
         gmsh.option.setNumber("Mesh.MshFileVersion", 2.2)
         gmsh.model.mesh.generate(2)
@@ -994,9 +1001,53 @@ def _label_points(lines, spacing):
     return points
 
 
+def read_size_table(path, digest):
+    """The table `meq --mesh-command` wrote for [mesh.generate] SizeFromSource
+    (src/meq/MeshSizing.cpp): its notes, and a dict of the grid and its rows,
+    one per z.  Raises ValueError for a table that is not the one the command
+    names, which a rerun of `meq --mesh-command` on an edited file leaves."""
+    notes, words, found = [], [], None
+    with open(path) as handle:
+        for row in handle:
+            if row.startswith("#"):
+                notes.append(row[1:].strip())
+            elif row.startswith("digest"):
+                found = row.split()[1]
+            else:
+                words.extend(row.split())
+    if found != digest:
+        raise ValueError("%s holds the sizes of digest %s and the command "
+                         "names %s: run meq --mesh-command again"
+                         % (path, found, digest))
+    spacing, z_min = float(words[0]), float(words[1])
+    radii, heights = int(words[2]), int(words[3])
+    if len(words) != 4 + radii*heights:
+        raise ValueError("%s holds %d sizes and its grid is %d by %d"
+                         % (path, len(words) - 4, radii, heights))
+    rows = [words[4 + j*radii:4 + (j + 1)*radii] for j in range(heights)]
+    return notes[1:], dict(spacing=spacing, z_min=z_min, rows=rows)
+
+
+def _size_table_field(table):
+    """gmsh's own Structured field on the table, bilinear.  Its file is R
+    slowest and z next, with a third direction it needs two points in."""
+    rows, spacing = table["rows"], table["spacing"]
+    handle, path = tempfile.mkstemp(suffix=".sizes")
+    with os.fdopen(handle, "w") as out:
+        out.write("0 %.17g -1\n%.17g %.17g 2\n%d %d 2\n"
+                  % (table["z_min"], spacing, spacing, len(rows[0]), len(rows)))
+        for column in zip(*rows):
+            out.write(" ".join("%s %s" % (h, h) for h in column) + "\n")
+    tag = gmsh.model.mesh.field.add("Structured")
+    gmsh.model.mesh.field.setString(tag, "FileName", path)
+    gmsh.model.mesh.field.setNumber(tag, "TextFormat", 1)
+    return tag, path
+
+
 def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
                         transition, label_lines=None, label_size=None,
-                        label_width=None, label_growth=None):
+                        label_width=None, label_growth=None,
+                        size_table=None):
     """A background size, refined inside the plasma box and inside the coils.
 
     THIS IS THE COARSE-DISC-AND-REFINED-PLASMA SHAPE, and it is what makes the
@@ -1028,6 +1079,13 @@ def _install_size_field(rho, coils, size, plasma, plasma_size, coil_size,
     if coil_size is not None:
         for (R, z, w, h) in coils:
             box_field(R, z, w, h, inside=coil_size)
+
+    if size_table is not None:
+        tag, path = _size_table_field(size_table)
+        fields.append(tag)
+        # gmsh reads the file when the field is first evaluated, so it goes
+        # with the process.
+        atexit.register(os.remove, path)
 
     if label_lines:
         # The points carry no physical group, so neither they nor their mesh
@@ -1424,6 +1482,13 @@ def main():
                    help="the size's growth per unit distance beyond "
                         "--label-width, up to the --plasma-size or --size "
                         "around it: the mesher's grading rate")
+    p.add_argument("--size-table", metavar="FILE", default=None,
+                   help="a size at every point of the disc, in place of "
+                        "--plasma-size: what meq --mesh-command writes under "
+                        "[mesh.generate] SizeFromSource, and names here with "
+                        "its --size-digest")
+    p.add_argument("--size-digest", metavar="HEX", default=None,
+                   help="the digest --size-table must carry; required with it")
     p.add_argument("--transition", type=float, default=None,
                    help="width of the graded transition out of a refined "
                         "region, metres; defaults to four background sizes")
@@ -1729,11 +1794,26 @@ def main():
         p.error("--label-size and --label-width grade toward --label-lines, "
                 "and none were given")
 
+    size_table = None
+    if (a.size_table is None) != (a.size_digest is None):
+        p.error("--size-table and --size-digest go together")
+    if a.size_table is not None:
+        if a.plasma_size is not None or label_lines:
+            p.error("--size-table is the size everywhere, so --plasma-size and "
+                    "--label-lines have nothing left to say")
+        try:
+            notes, size_table = read_size_table(a.size_table, a.size_digest)
+        except (OSError, ValueError) as error:
+            p.error("--size-table: %s" % error)
+        for note in notes:
+            print("  %s" % note)
+
     transition = a.transition if a.transition is not None else 4.0 * a.size
     rep = build(a.rho, coils, a.size, a.out, a.order, a.plasma, a.plasma_size,
                 a.coil_size, transition, a.limiter, vessel, a.symmetric,
                 partner, a.align_plasma, align_coils, throat_polygons,
-                label_lines, a.label_size, a.label_width, a.label_growth)
+                label_lines, a.label_size, a.label_width, a.label_growth,
+                size_table)
     print("  %s: %d elements, %d nodes, %d surfaces (%d coil, %d limiter, "
           "%d outside the vessel), %d arc curves, %d axis curves"
           % (a.out, rep["elements"], rep["nodes"], rep["surfaces"],

@@ -52,6 +52,7 @@ set(MEQ_UNIT_TESTS
 	InverseBandFieldTests
 	LabelExtensionTests
 	MaterialsTests
+	MeshSizingTests
 	NewtonTailTests
 	OutputTests
 	AxisSearchTests

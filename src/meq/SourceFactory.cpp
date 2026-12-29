@@ -996,7 +996,41 @@ namespace meq
 		return field;
 	}
 
-	double innerExtensionRoom( Configuration const &config )
+	std::unique_ptr< Anisotropy const > makeAnisotropy( SourceConfig const &config, std::string const &configFileName )
+	{
+		AnisotropyConfig const &posed = config.anisotropy;
+		if ( !posed.given )
+			return nullptr;
+		if ( posed.isClosure() )
+			return std::make_unique< TabulatedFieldAnisotropy const >(
+				loadClosureTable( config, posed.pressureFile, "PressureFile", configFileName ), posed.fraction );
+
+		auto const table = [ &configFileName ]( std::string const &file, std::string const &key )
+		{
+			try
+			{
+				return SplineProfile::fromFile( file );
+			}
+			catch ( std::exception const &error )
+			{
+				throw ConfigError( configFileName, "source.anisotropy." + key,
+				                   "could not read the profile file '" + file + "': " + error.what() );
+			}
+		};
+		SplineProfile flux = table( posed.fluxShapeFile, "FluxShapeFile" );
+		SplineProfile axial = table( posed.axialShapeFile, "AxialShapeFile" );
+		double const edge = config.axialEdge;
+		std::pair< double, double > const zSupport = axial.domain();
+		if ( !( zSupport.first >= -edge && zSupport.second <= edge ) )
+			throw ConfigError( configFileName, "source.anisotropy.AxialShapeFile",
+				"spans z = " + std::to_string( zSupport.first ) + " to " + std::to_string( zSupport.second )
+				+ ", and the box ends at |z| = AxialEdge = " + std::to_string( edge ) + ": Delta is "
+				"mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma. Tabulate h( z ) "
+				"inside the box; it is zero outside its first and last knot" );
+		return std::make_unique< SeparableAnisotropy const >( posed.amplitude, std::move( flux ), std::move( axial ) );
+	}
+
+	std::shared_ptr< ConductorField const > vacuumField( Configuration const &config )
 	{
 		double const mu0 = config.getSource().permeability();
 		std::shared_ptr< ConductorField const > field
@@ -1010,6 +1044,12 @@ namespace meq
 					rectangles->add( coil );
 			field = rectangles;
 		}
+		return field;
+	}
+
+	double innerExtensionRoom( Configuration const &config )
+	{
+		std::shared_ptr< ConductorField const > const field = vacuumField( config );
 		if ( field->empty() )
 			throw ConfigError( config.getFileName(), "source.extension", "takes the inner label's width from the "
 			                   "room the [[coils]]' vacuum field leaves between it and the axis, and the "

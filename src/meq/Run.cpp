@@ -1306,6 +1306,7 @@ struct meq::Run::Impl
 		  deviceName( options.deviceName ),
 		  deviceGiven( options.deviceGiven ),
 		  meshReady( options.meshReady ),
+		  stopFollowsTarget( options.stopFollowsTarget ),
 		  wantProfile( options.wantProfile ),
 		  wantTraceSolverStats( options.wantTraceSolverStats ),
 		  traceRefinementCap( options.traceRefinementCap ),
@@ -1548,6 +1549,17 @@ struct meq::Run::Impl
 	bool servedStop() const
 	{
 		return config->getAccuracy().targetGiven && !adapt.targetErrorGiven;
+	}
+	/// The Newton's relative stop: the file's, or a hundredth of [accuracy]
+	/// Target on a mesh sized for that target (RunOptions::stopFollowsTarget),
+	/// never tighter than the file's default.
+	double newtonRelativeStop() const
+	{
+		meq::SolverConfig const &solving = config->getSolver();
+		bool const follows = stopFollowsTarget && config->getMesh().generate.sizeFromSource && !solving.newtonToleranceGiven
+		                     && !adapt.enabled && toroidalDriven == nullptr && !config->getInverse().given;
+		return follows ? std::max( solving.newtonRelativeTolerance, 0.01*config->getAccuracy().target )
+		               : solving.newtonRelativeTolerance;
 	}
 	/// What the adaptive loop stops at: rho [accuracy] Target for the
 	/// served-slot estimate (servedStop()), TargetError for eta otherwise.
@@ -1826,6 +1838,7 @@ struct meq::Run::Impl
 	long labelDeviceCut = 0;
 	long labelHostCut = 0;
 	bool meshReady = false;
+	bool stopFollowsTarget = false;
 	bool wantProfile = false;
 	bool wantTraceSolverStats = false;
 	std::optional<int> traceRefinementCap;
@@ -5176,55 +5189,26 @@ int meq::Run::Impl::configure()
 		 * fitted to the field are checked on the answer, where the report
 		 * reads the largest |Delta| on them.
 		 */
-		if ( config->getSource().anisotropy.isClosure() && !anisotropy )
-		{
-			// Its bracket is the source's (meq::makeNormalisedSource()).
-			meq::SourceConfig const &posed = config->getSource();
-			meq::AnisotropyConfig const &closure = posed.anisotropy;
-			std::shared_ptr<meq::ClosureTable const> const pressure
-				= meq::loadClosureTable( posed, closure.pressureFile, "PressureFile", argument );
-			anisotropy = std::make_unique<meq::TabulatedFieldAnisotropy const>( pressure, closure.fraction );
-			if ( !closure.parallelPressureFile.empty() )
-				closureParallel = meq::loadClosureTable( posed, closure.parallelPressureFile, "ParallelPressureFile", argument );
-			std::vector<meq::SpeciesParameters> const &named = posed.getRotating().species;
-			std::printf( "MEQ: [source.anisotropy] a closure for %g of the %s, on abs( z ) up to %g: Delta reads the "
-			             "solve's B, the bracket in the gauge that pins the %s\n", closure.fraction,
-			             named[ closure.species ].name.c_str(), pressure->axialEdge(),
-			             named[ closure.pinnedSpecies ].name.c_str() );
-		}
 		if ( config->getSource().anisotropy.given && !anisotropy )
 		{
-			meq::AnisotropyConfig const &posed = config->getSource().anisotropy;
-			auto table = [ this ]( std::string const &file, std::string const &key )
+			meq::SourceConfig const &posed = config->getSource();
+			anisotropy = meq::makeAnisotropy( posed, argument );
+			if ( auto const *const closure = dynamic_cast<meq::TabulatedFieldAnisotropy const *>( anisotropy.get() ) )
 			{
-				try
-				{
-					return meq::SplineProfile::fromFile( file );
-				}
-				catch ( std::exception const &error )
-				{
-					throw meq::ConfigError( argument, "source.anisotropy." + key,
-					                        "could not read the profile file '" + file + "': "
-					                        + error.what() );
-				}
-			};
-			meq::SplineProfile flux = table( posed.fluxShapeFile, "FluxShapeFile" );
-			meq::SplineProfile axial = table( posed.axialShapeFile, "AxialShapeFile" );
-			double const edge = config->getSource().axialEdge;
-			std::pair<double, double> const zSupport = axial.domain();
-			if ( !( zSupport.first >= -edge && zSupport.second <= edge ) )
-				throw meq::ConfigError( argument, "source.anisotropy.AxialShapeFile",
-					"spans z = " + std::to_string( zSupport.first ) + " to " + std::to_string( zSupport.second )
-					+ ", and the box ends at |z| = AxialEdge = " + std::to_string( edge ) + ": Delta is "
-					"mu0 sum_s ( p_par - p_perp )/B^2, zero where there is no plasma. Tabulate h( z ) "
-					"inside the box; it is zero outside its first and last knot" );
-			auto prescribed = std::make_unique<meq::SeparableAnisotropy const>( posed.amplitude,
-				std::move( flux ), std::move( axial ) );
-			std::printf( "MEQ: [source.anisotropy] Delta( Psi, z ) = %.6g f( Psi ) h( z ), f on Psi in "
-			             "( %g, %g ) and h on z in ( %g, %g ), zero outside\n", posed.amplitude,
-			             prescribed->psiSupport().first, prescribed->psiSupport().second,
-			             prescribed->zSupport().first, prescribed->zSupport().second );
-			anisotropy = std::move( prescribed );
+				// Its bracket is the source's (meq::makeNormalisedSource()).
+				if ( !posed.anisotropy.parallelPressureFile.empty() )
+					closureParallel = meq::loadClosureTable( posed, posed.anisotropy.parallelPressureFile, "ParallelPressureFile", argument );
+				std::vector<meq::SpeciesParameters> const &named = posed.getRotating().species;
+				std::printf( "MEQ: [source.anisotropy] a closure for %g of the %s, on abs( z ) up to %g: Delta reads the "
+				             "solve's B, the bracket in the gauge that pins the %s\n", posed.anisotropy.fraction,
+				             named[ posed.anisotropy.species ].name.c_str(), closure->table().axialEdge(),
+				             named[ posed.anisotropy.pinnedSpecies ].name.c_str() );
+			}
+			else if ( auto const *const prescribed = dynamic_cast<meq::SeparableAnisotropy const *>( anisotropy.get() ) )
+				std::printf( "MEQ: [source.anisotropy] Delta( Psi, z ) = %.6g f( Psi ) h( z ), f on Psi in "
+				             "( %g, %g ) and h on z in ( %g, %g ), zero outside\n", posed.anisotropy.amplitude,
+				             prescribed->psiSupport().first, prescribed->psiSupport().second,
+				             prescribed->zSupport().first, prescribed->zSupport().second );
 		}
 
 		buildSources();
@@ -6966,7 +6950,7 @@ int meq::Run::Impl::setUp()
 		// (GradShafranovSolver::newtonStoppedAtRoundOff()), so the request is
 		// passed as written rather than floored here. M-217, M-306.
 		fresh->setNewtonControl(
-			config->getSolver().newtonRelativeTolerance,
+			newtonRelativeStop(),
 			config->getSolver().newtonAbsoluteTolerance,
 		                         config->getSolver().newtonMaxIterations );
 		layMidplaneGauge( *fresh );
