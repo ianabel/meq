@@ -311,9 +311,14 @@ def test_an_anisotropic_run_refuses_a_device_and_draws_its_field():
 
 
 def mapped(word):
-    """Basenames of the shared objects this process has mapped containing `word`."""
+    """Basenames of the shared objects this process has mapped containing `word`,
+    less meq's own: those beside a library its module links, as a module linked
+    shared has its MKL's, the ones MKL opens itself included."""
+    from meq._libraries import LINKED
+    own = {os.path.dirname(os.path.realpath(path)) for name, path in LINKED.items() if word in name}
     with open("/proc/self/maps") as maps:
-        return {os.path.basename(line.split()[-1]) for line in maps if word in line}
+        paths = {line.split()[-1] for line in maps if word in line}
+    return {os.path.basename(path) for path in paths if os.path.dirname(os.path.realpath(path)) not in own}
 
 
 def test_meq_refuses_a_process_holding_another_openmp():

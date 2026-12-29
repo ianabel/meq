@@ -35438,8 +35438,27 @@ MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L
   it is the nearer at each of three lines to a 49 by 49 band's, the two 7e-4 apart.
 * On the vacuum ladder of M-605 its error is 4.9e-5 at `k = 1`, level 3, and it converges
   at 2.06, 3.74 and 4.69 for `k = 1, 2, 3`.
-* The closure's derived ladder still ends at its cap, 65 by 65, there on `dB/dψ` at the
-  outer label, moving by 8.5e-3 of its largest.
+* **The label lines' `B` has the same jump, off `q̃`**: `ψ̃` on a label's line falls to
+  either side of the label by the band's distance from its contour, and past it `q̃` was
+  divided by one and `B`'s gradient lost `Δ`'s `ψ`-slope, so `dB/dψ` on the closure's two
+  label lines was 0.10 and 0.12 of its largest off its limit from inside. Read as the plasma's
+  (`insideTheLabels()`), it is 6.6e-5 and 1.1e-5 off at `k = 2`, `B` 2.4e-8 and 7.9e-9
+  (`theLabelLinesFieldIsThePlasmasLimit`), and the outer label's `dB/dψ` moves by 9.3e-6 from
+  41 by 41 nodes to 65 by 65, not 8.5e-3.
+* **The closure's derived counts still end at the cap, 65 by 65, on its tables' own structure
+  in `Ψ`.** Its `n_e′( Ψ )` holds 1e-3 of its size in modes 64 to 96 of a Chebyshev series,
+  the bracket's slope 2e-3; `T` and `ω` hold round-off past 32. Change of each from 57 to 65
+  nodes, of its largest, with the tables as shipped and with their `Ψ`-dependence cut at 16
+  modes (`n_e` moved by 3e-3):
+
+| | `R` | `B` | `V″` | `dB/dψ` | `dZ/dψ` |
+|---|---|---|---|---|---|
+| shipped | 1.1e-5 | 9.5e-6 | 1.2e-3 | 2.6e-4 | 2.7e-4 |
+| cut at 16 modes | 2.0e-6 | 5.5e-7 | 2.9e-5 | 1.6e-5 | 1.4e-4 |
+
+  What is left with the tables cut is `σ`'s: 33 by 57 to 33 by 65 on the shipped tables moves
+  the same amounts. `skew`, whose profiles are smooth, ends at the cap as well, on `dV′/dψ` moving
+  by 6.0e-6, against the target's share, 5e-8.
 
 ### M-827
 

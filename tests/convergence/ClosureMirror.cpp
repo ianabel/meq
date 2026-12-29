@@ -24,6 +24,7 @@
 #include "meq/StoredEquilibrium.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -68,8 +69,10 @@ namespace
 		return text;
 	}
 
-	/// The run solved, its mesh made by meq-run at @a stem.
-	std::unique_ptr<meq::Run> solved( std::filesystem::path const &stem, std::string const &text )
+	/// The run solved, its mesh made by meq-run at @a stem, its lines at
+	/// @a lines, psi_N, or [output]'s.
+	std::unique_ptr<meq::Run> solved( std::filesystem::path const &stem, std::string const &text,
+	                                  std::vector<double> const &lines = {} )
 	{
 		std::filesystem::create_directories( stem.parent_path() );
 		std::string const config = stem.string() + ".toml";
@@ -82,6 +85,7 @@ namespace
 		options.configText = text;
 		options.meshReady = true;
 		options.version = "ClosureMirror";
+		options.mirrorDecisions.lines = lines;
 		auto run = std::make_unique<meq::Run>( options );
 		BOOST_TEST_REQUIRE( run->prepare() == meq::Solved );
 		BOOST_TEST_REQUIRE( run->solve() == meq::Solved );
@@ -349,6 +353,44 @@ BOOST_AUTO_TEST_CASE( theLabelsDeltaIsThePlasmasLimit )
 		BOOST_TEST( worst < 1.0e-3*delta );
 		BOOST_TEST( slope > 0.0 );
 		BOOST_TEST( worstSlope < 1.0e-2*slope );
+	}
+}
+
+/*
+ * AND THE LABEL LINES' B IS THE PLASMA'S LIMIT TOO. psi~ on a label line falls
+ * to either side of the label by the band's distance from its contour, so B
+ * divided out of q~ at that psi~ takes the plasma's 1 - Delta at some points of
+ * the line and one at the others, and the line's dB/dpsi loses Delta's
+ * psi-slope where it does. Each label line against the line through the two
+ * just inside it.
+ */
+BOOST_AUTO_TEST_CASE( theLabelLinesFieldIsThePlasmasLimit )
+{
+	std::filesystem::path const stem = std::filesystem::absolute( "closure-scratch/label-field" );
+	double const h = 1.0e-5;
+	std::unique_ptr<meq::Run> const run = solved( stem, caseText( stem, 2, "FluxSurfaces = true\nMirrorBandPsiNodes = 25\nMirrorBandSigmaNodes = 25\n" ),
+	                                              { 0.0, h, 2.0*h, 1.0 - 2.0*h, 1.0 - h, 1.0 } );
+	std::shared_ptr<meq::EquilibriumSnapshot const> const answer = run->snapshot();
+	meq::MirrorGeometry const &family = *answer->mirror;
+	BOOST_TEST_REQUIRE( family.lines.size() == 6u );
+	for ( auto const &[ label, inside, further ] : { std::array<std::size_t, 3>{ 0, 1, 2 }, std::array<std::size_t, 3>{ 5, 4, 3 } } )
+	{
+		auto const off = [ & ]( std::vector<double> meq::MirrorFieldLine::*member )
+		{
+			std::vector<double> const &at = family.lines[ label ].*member, &one = family.lines[ inside ].*member,
+			                          &two = family.lines[ further ].*member;
+			double worst = 0.0, size = 0.0;
+			for ( std::size_t j = 0; j < at.size(); ++j )
+			{
+				worst = std::max( worst, std::abs( at[ j ] - ( 2.0*one[ j ] - two[ j ] ) ) );
+				size = std::max( size, std::abs( one[ j ] ) );
+			}
+			return worst/size;
+		};
+		double const field = off( &meq::MirrorFieldLine::field ), across = off( &meq::MirrorFieldLine::fieldPrime );
+		std::printf( "    the label line %zu: B %.1e and dB/dpsi %.1e off their limits, of their largest\n", label, field, across );
+		BOOST_TEST( field < 1.0e-5 );
+		BOOST_TEST( across < 1.0e-3 );
 	}
 }
 

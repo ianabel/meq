@@ -11746,6 +11746,22 @@ meq::BandFlux meq::Run::Impl::bandFlux()
 	return meq::inverseBandFlux( solver->continuousPotential(), solver->conductorField() );
 }
 
+namespace
+{
+	/**
+	 * @a psi AS THE PLASMA'S OWN: a round-off's clearance inside the labels
+	 * where it is on one or past it. Delta is zero off the open interval
+	 * between them, where its tables need not end at zero, so at a label the
+	 * plasma's limit is read there (MEASUREMENTS.md M-826).
+	 */
+	double insideTheLabels( double psi, double psiInner, double psiBoundary )
+	{
+		constexpr double clear = 1.0e-10;
+		double const span = psiBoundary - psiInner;
+		return psiInner + std::clamp( ( psi - psiInner )/span, clear, 1.0 - clear )*span;
+	}
+}
+
 /*
  * THE BAND'S PROBLEM on psi_N in [ alpha, 1 - alpha ] of the solved labels:
  * its flux bandFlux()'s, F the solve's own scaledFInsidePlasma() with its
@@ -11798,22 +11814,18 @@ meq::InverseBandProblem meq::Run::Impl::bandProblemOf( double alpha, meq::BandEn
 		};
 	else if ( solver->anisotropy() != nullptr )
 		// [source.anisotropy]'s 1 - Delta at the map's own B, beside the
-		// source's F, which reads none. ON A LABEL IT IS THE PLASMA'S LIMIT:
-		// Delta is zero off the open interval between the labels, where a
-		// table need not end at zero, so a node on one is read a round-off's
-		// clearance inside, as F is there the plasma's own.
+		// source's F, which reads none. ON A LABEL IT IS THE PLASMA'S LIMIT
+		// (insideTheLabels()), as F is there the plasma's own.
 		problem.law = [ source, solving = solver.get(), psiInner, psiBoundary ]( std::vector<double> const &psi, std::vector<double> const &,
 		                                                  std::vector<double> const &radius, std::vector<double> const &z,
 		                                                  std::vector<double> const &field, meq::BandLawValues &values )
 		{
-			constexpr double clear = 1.0e-10;
-			double const span = psiBoundary - psiInner;
 			values.resize( psi.size() );
 			forEachIndex( psi.size(), [ & ]( std::size_t m )
 			{
-				double const label = std::clamp( ( psi[ m ] - psiInner )/span, clear, 1.0 - clear );
 				meq::AnisotropyAtField const at = meq::anisotropyAtField(
-					solving->anisotropyPoint( radius[ m ], z[ m ], psiInner + label*span, true ), field[ m ] );
+					solving->anisotropyPoint( radius[ m ], z[ m ], insideTheLabels( psi[ m ], psiInner, psiBoundary ), true ),
+					field[ m ] );
 				values.tension[ m ] = 1.0 - at.delta;
 				values.tensionByRadius[ m ] = -at.byRadius;
 				values.tensionByZ[ m ] = -at.byZ;
@@ -12619,9 +12631,13 @@ meq::BandFamilyOptions meq::Run::Impl::familyOptions( std::vector<double> const 
 	 * [source.anisotropy]). The second derivatives are a tangent's, which
 	 * neither has.
 	 */
-	auto const fieldOf = [ held, solving = solver.get() ]( double r, double zz, double psi, double psiR, double psiZ,
-	                                                       meq::PoloidalVector const &flux )
+	// A LINE'S POINTS ARE THE PLASMA'S: psi~ on a label's line falls to either
+	// side of the label by the band's distance from psi~'s contour, and past it
+	// q~ would be divided by one.
+	auto const fieldOf = [ held, solving = solver.get(), psiInner = solver->psiAxis(), psiBoundary = solver->psiBoundary() ](
+		double r, double zz, double psiThere, double psiR, double psiZ, meq::PoloidalVector const &flux )
 	{
+		double const psi = insideTheLabels( psiThere, psiInner, psiBoundary );
 		if ( held != nullptr )
 			return held->fieldOf( r, zz, psi, psiR, psiZ, flux );
 		meq::FieldAtFlux const at = meq::fieldAtFlux( solving->anisotropyPoint( r, zz, psi, true ),
