@@ -1950,8 +1950,20 @@ namespace meq
 			 *
 			 * @a elements is the mesh's count, so that each element's slot is
 			 * its own and a threaded loop writes no other's.
+			 *
+			 * SO ARE THE SOURCE'S VALUES AT THE RULE'S INSIDE POINTS, on the
+			 * same keys and the points themselves (insidePoints()): the
+			 * gradient reads dF/dpsi there, the motion F and its slopes, and
+			 * the two normalisation columns dF/dpsi_ax and dF/dpsi_bnd, all of
+			 * them parts of one evaluation (NormalisedSource::
+			 * evaluateInsidePlasma()).
 			 */
 			void shareResidualMotion( int elements );
+			/// The two normalisation columns are being assembled, by a source
+			/// that answers for them: the first reader of each iterate asks
+			/// for their part too, until sharing begins again. Not
+			/// thread-safe; call it between loops.
+			void shareLabels();
 			/// Every shared motion dropped, sharing still on: the source has
 			/// changed in a way the keys above do not see.
 			void forgetResidualMotion();
@@ -2018,6 +2030,12 @@ namespace meq
 			 * first-order Taylor part at x_X. Null there is the test-function
 			 * reading.
 			 */
+			/// What integrateCutBorder() integrates over the inside: the
+			/// function it is handed, or the source's -dF/dpsi_ax or
+			/// -dF/dpsi_bnd, read off the element's shared values
+			/// (shareResidualMotion()) where there are any, the function then
+			/// unread.
+			enum class InsideReading { Given, MinusAxisSlope, MinusBoundarySlope };
 			void integrateCutBorder( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 			                         mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
 			                         std::function< double( double, double, double ) > const &inside,
@@ -2026,7 +2044,8 @@ namespace meq
 			                         std::function< double( double, double, double ) > const *edgeAlongDofs
 			                         = nullptr,
 			                         std::function< double( double, double ) > const *innerEdge = nullptr,
-			                         CutIntegrand const *moved = nullptr, bool movedAlongDofs = false ) const;
+			                         CutIntegrand const *moved = nullptr, bool movedAlongDofs = false,
+			                         InsideReading reading = InsideReading::Given ) const;
 			/*
 			 * ON THE CUT RULE'S OWN DERIVATIVE: where @a rule carries it
 			 * (CutQuadrature::motionCount) and @a moved names the integrand
@@ -2318,6 +2337,34 @@ namespace meq
 			};
 			mutable std::vector< SharedMotion > sharedMotion;
 			bool sharingMotion = false;
+			bool sharingLabels = false;
+
+			/// The source at a cut rule's inside points, and the basis there:
+			/// @a parts of NormalisedSource::InsidePart are held.
+			struct InsidePoints
+			{
+				bool valid = false;
+				unsigned parts = 0;
+				std::vector< double > field;
+				double source[ 3 ] = { 0.0, 0.0, 0.0 };
+				std::vector< mfem::real_t > at;     // x, y a point: what the rest is a function of
+				std::vector< double > radius, z, psi, determinant;
+				std::vector< mfem::real_t > shape;  // dof a point
+				std::vector< NormalisedSource::InsideEvaluation > value;
+			};
+			mutable std::vector< InsidePoints > sharedPoints;
+
+			/**
+			 * @a rule's inside points on element @a tr with @a parts of the
+			 * source there, @a elfun the level set's field
+			 * (levelSetField()'s): the element's slot while sharing
+			 * (shareResidualMotion()), refilled where the field, the points or
+			 * the source's keys have moved; null where not, and the caller
+			 * evaluates for itself.
+			 */
+			InsidePoints const *insidePoints( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
+			                                  mfem::Vector const &elfun, CutQuadrature< mfem::real_t > const &rule,
+			                                  unsigned parts ) const;
 
 			/// The last rule each element built while sharing, and the
 			/// Bernstein coefficients it was built on: builtRule()'s.

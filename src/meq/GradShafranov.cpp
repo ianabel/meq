@@ -3242,8 +3242,20 @@ namespace
 			matrixSum.add( term.data() );
 		};
 
+		// The gradient off the iterate's shared values, where there are any.
+		InsidePoints const *const known = elvect == nullptr
+		                                  ? insidePoints( el, tr, elfun, rule, NormalisedSource::InsideReaction )
+		                                  : nullptr;
+		for ( std::size_t q = 0; known != nullptr && q < rule.inside.size(); ++q )
+		{
+			std::copy_n( known->shape.data() + q*static_cast< std::size_t >( dof ), dof, shape.GetData() );
+			double const weight = rule.inside[ q ].weight*known->determinant[ q ];
+			addMatrix( -reactionWeight*weight*known->value[ q ].dFdPsi/known->radius[ q ] );
+		}
 		for ( auto const &p : rule.inside )
 		{
+			if ( known != nullptr )
+				break;
 			ip.Set2( p.x, p.y );
 			tr.SetIntPoint( &ip );
 			el.CalcShape( ip, shape );
@@ -3438,6 +3450,74 @@ namespace
 		}
 	}
 
+	SourceIntegrator::InsidePoints const *SourceIntegrator::insidePoints(
+		mfem::FiniteElement const &el, mfem::ElementTransformation &tr, mfem::Vector const &elfun,
+		CutQuadrature< mfem::real_t > const &rule, unsigned parts ) const
+	{
+		if ( !sharingMotion || normalised == nullptr || tr.ElementNo < 0
+		     || tr.ElementNo >= static_cast< int >( sharedPoints.size() ) )
+			return nullptr;
+		InsidePoints &slot = sharedPoints[ static_cast< std::size_t >( tr.ElementNo ) ];
+		std::size_t const dof = static_cast< std::size_t >( el.GetDof() );
+		std::size_t const count = rule.inside.size();
+		double const source[ 3 ] = { normalised->normalisation(), normalised->boundaryNormalisation(),
+		                             normalised->currentScale() };
+		bool same = slot.valid && slot.field.size() == dof && slot.radius.size() == count
+		            && std::equal( source, source + 3, slot.source );
+		for ( std::size_t i = 0; same && i < dof; ++i )
+			same = slot.field[ i ] == static_cast< double >( elfun( static_cast< int >( i ) ) );
+		for ( std::size_t q = 0; same && q < count; ++q )
+			same = slot.at[ 2*q ] == rule.inside[ q ].x && slot.at[ 2*q + 1 ] == rule.inside[ q ].y;
+		if ( !same )
+		{
+			slot.valid = false;
+			slot.parts = 0;
+			slot.field.assign( elfun.GetData(), elfun.GetData() + dof );
+			std::copy( source, source + 3, slot.source );
+			slot.at.resize( 2*count );
+			slot.radius.resize( count );
+			slot.z.resize( count );
+			slot.psi.resize( count );
+			slot.determinant.resize( count );
+			slot.shape.resize( dof*count );
+			slot.value.resize( count );
+			mfem::IntegrationPoint ip;
+			mfem::Vector point;
+			mfem::Vector shape;
+			for ( std::size_t q = 0; q < count; ++q )
+			{
+				auto const &p = rule.inside[ q ];
+				slot.at[ 2*q ] = p.x;
+				slot.at[ 2*q + 1 ] = p.y;
+				ip.Set2( p.x, p.y );
+				tr.SetIntPoint( &ip );
+				tr.Transform( ip, point );
+				shape.SetDataAndSize( slot.shape.data() + dof*q, static_cast< int >( dof ) );
+				el.CalcShape( ip, shape );
+				slot.radius[ q ] = point( 0 );
+				slot.z[ q ] = point( 1 );
+				slot.psi[ q ] = shape*elfun;
+				slot.determinant[ q ] = tr.Weight();
+			}
+			slot.valid = true;
+		}
+		if ( ( parts & ~slot.parts ) != 0u )
+		{
+			// One evaluation for every reader of the iterate: the motion's
+			// slopes where the rule moves, the labels' where they are borders.
+			parts |= NormalisedSource::InsideReaction;
+			if ( rule.motionCount > 0 )
+				parts |= NormalisedSource::InsideValue | NormalisedSource::InsideSlopes;
+			if ( sharingLabels )
+				parts |= NormalisedSource::InsideLabels;
+			unsigned const missing = parts & ~slot.parts;
+			for ( std::size_t q = 0; q < count; ++q )
+				normalised->evaluateInsidePlasma( slot.radius[ q ], slot.z[ q ], slot.psi[ q ], missing, slot.value[ q ] );
+			slot.parts |= missing;
+		}
+		return &slot;
+	}
+
 	void SourceIntegrator::ruleMotion( mfem::FiniteElement const &el, mfem::ElementTransformation &tr,
 	                                   mfem::Vector const &elfunIn, CutQuadrature< mfem::real_t > const &rule,
 	                                   CutIntegrand const &integrand, mfem::DenseMatrix &perCoefficient ) const
@@ -3511,6 +3591,9 @@ namespace
 		std::vector< double > slopeX( static_cast< std::size_t >( rows ) );
 		std::vector< double > slopeY( static_cast< std::size_t >( rows ) );
 
+		// F and its slopes at the working rule's inside points, already read
+		// for this iterate (insidePoints()).
+		InsidePoints const *known = nullptr;
 		auto side = [ & ]( auto const &points, auto const &motion, bool inside )
 		{
 			for ( std::size_t q = 0; q < points.size(); ++q )
@@ -3533,7 +3616,15 @@ namespace
 				// a and its exact partials, in R and z at fixed psi and in psi.
 				double gradient[ 3 ] = { 0.0, 0.0, 0.0 };
 				double a = 0.0;
-				if ( inside )
+				if ( inside && known != nullptr )
+				{
+					NormalisedSource::InsideEvaluation const &at = known->value[ q ];
+					a = -at.f;
+					gradient[ 0 ] = -at.dFdR;
+					gradient[ 1 ] = -at.dFdZ;
+					gradient[ 2 ] = -at.dFdPsi;
+				}
+				else if ( inside )
 					a = integrand.inside( radius, z, psi, gradient );
 				else
 				{
@@ -3618,6 +3709,9 @@ namespace
 		}
 		if ( !exactTaken )
 		{
+			if ( shared != nullptr )
+				known = insidePoints( el, tr, elfun, rule, NormalisedSource::InsideValue | NormalisedSource::InsideReaction
+				                                           | NormalisedSource::InsideSlopes );
 			side( rule.inside, rule.insideMotion, true );
 			if ( integrand.outside )
 				side( rule.outside, rule.outsideMotion, false );
@@ -3641,21 +3735,32 @@ namespace
 
 	void SourceIntegrator::shareResidualMotion( int elements )
 	{
+		sharedPoints.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), InsidePoints{} );
+		sharingLabels = false;
 		sharedMotion.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedMotion{} );
 		sharedRules.assign( static_cast< std::size_t >( std::max( elements, 0 ) ), SharedRule{} );
 		sharingMotion = true;
+	}
+
+	void SourceIntegrator::shareLabels()
+	{
+		sharingLabels = true;
 	}
 
 	void SourceIntegrator::forgetResidualMotion()
 	{
 		for ( SharedMotion &slot : sharedMotion )
 			slot.valid = false;
+		for ( InsidePoints &slot : sharedPoints )
+			slot.parts = 0;
 	}
 
 	void SourceIntegrator::stopSharingResidualMotion()
 	{
 		sharingMotion = false;
 		sharedMotion.clear();
+		sharedPoints.clear();
+		sharedPoints.shrink_to_fit();
 		sharedRules.clear();
 		sharedRules.shrink_to_fit();
 	}
@@ -3888,7 +3993,8 @@ namespace
 	                                           mfem::Vector &local, double &total,
 	                                           std::function< double( double, double, double ) > const *edgeAlongDofs,
 	                                           std::function< double( double, double ) > const *innerEdge,
-	                                           CutIntegrand const *moved, bool movedAlongDofs ) const
+	                                           CutIntegrand const *moved, bool movedAlongDofs,
+	                                           InsideReading reading ) const
 	{
 		// The level set's own field, psi_p,h + I_r psi_c under the conductor
 		// split, at every point and gradient below.
@@ -3923,8 +4029,21 @@ namespace
 			term[ static_cast< std::size_t >( dof ) ] = static_cast< mfem::real_t >( a );
 			vectorSum.add( term.data() );
 		};
+		InsidePoints const *const known = reading == InsideReading::Given
+		                                  ? nullptr : insidePoints( el, tr, elfun, rule, NormalisedSource::InsideLabels );
+		for ( std::size_t q = 0; known != nullptr && q < rule.inside.size(); ++q )
+		{
+			NormalisedSource::InsideEvaluation const &at = known->value[ q ];
+			double const value = -( reading == InsideReading::MinusAxisSlope ? at.dFdAxis : at.dFdBoundary );
+			if ( value == 0.0 )
+				continue;
+			std::copy_n( known->shape.data() + q*static_cast< std::size_t >( dof ), dof, shape.GetData() );
+			add( rule.inside[ q ].weight*known->determinant[ q ]*value/known->radius[ q ] );
+		}
 		for ( auto const &p : rule.inside )
 		{
+			if ( known != nullptr )
+				break;
 			ip.Set2( p.x, p.y );
 			tr.SetIntPoint( &ip );
 			el.CalcShape( ip, shape );
@@ -23326,6 +23445,10 @@ namespace
 			++iterateDeviceDeclined;
 		}
 		zeroOnHost( out );
+		// The probe above answered, so whichever reader of the next iterate
+		// comes first asks the source for the labels' part with its own.
+		if ( sourceIntegrator != nullptr )
+			sourceIntegrator->shareLabels();
 
 		// The loop below indexes the iterate raw, and psi_ax is an unknown of
 		// every bordered solve, so this runs per step on the default path.
@@ -23426,7 +23549,9 @@ namespace
 								normalisedSource->normalisationDerivativesInsidePlasma( radius, z, psi, dFdAxis,
 								                                                        dFdBoundary );
 								return -( axis ? dFdAxis : dFdBoundary );
-							}, axis ? nullptr : &jump, local, total, nullptr, axis ? &innerJump : nullptr, &residual );
+							}, axis ? nullptr : &jump, local, total, nullptr, axis ? &innerJump : nullptr, &residual,
+							false, axis ? SourceIntegrator::InsideReading::MinusAxisSlope
+							            : SourceIntegrator::InsideReading::MinusBoundarySlope );
 						for ( int j = 0; j < dof; ++j )
 							out( potentialStart + dofs[ j ] ) += local( j );
 						continue;
