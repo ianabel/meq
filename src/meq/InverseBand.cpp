@@ -2371,6 +2371,18 @@ namespace meq
 		double const deliveredTolerance = ( options.deliveredShare > 0.0 ? options.deliveredShare : 0.1 )
 		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
 		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange;
+		// And the change before it, infinite until two rungs have refined it.
+		double psiBefore = psiChange, sigmaBefore = psiChange;
+		// A DIRECTION HELD AT THE CAP HOLDS THE OTHER: whether @a change,
+		// falling once more as it last fell from @a before, would be under a
+		// tenth of @a held, the change the held direction is left with. The
+		// band misses by that whatever the other's count, and the rung not
+		// taken is the largest, both directions at the cap.
+		auto foreseenUnder = []( double change, double before, double held )
+		{
+			return std::isfinite( before ) && std::isfinite( change )
+			       && change*std::min( 1.0, change/before ) <= 0.1*held;
+		};
 		std::vector<std::vector<double>> lastDelivered;
 		// Each direction's last change's group and entry, for the record
 		// when the cap stops it unmet.
@@ -2431,11 +2443,13 @@ namespace meq
 					here.deliveredChange = changeOf( now );
 					if ( here.psiNodes != last.psiNodes )
 					{
+						psiBefore = psiChange;
 						psiChange = here.deliveredChange;
 						psiWhere = { worstGroup, worstEntry, worstSize };
 					}
 					if ( here.sigmaNodes != last.sigmaNodes )
 					{
+						sigmaBefore = sigmaChange;
 						sigmaChange = here.deliveredChange;
 						sigmaWhere = { worstGroup, worstEntry, worstSize };
 					}
@@ -2477,10 +2491,16 @@ namespace meq
 			{
 				// Every free direction reaches its second rung, as above; then
 				// a direction refines while its delivered change is above the
-				// target's share, and the cap allows it.
-				refinePsi = refinePsi || ( freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 <= cap );
-				refineSigma = refineSigma
-				              || ( freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 <= cap );
+				// target's share, the cap allows it, and the other is not held
+				// at the cap by a change this one's would be lost under.
+				bool const psiAsks = freePsi && psiChange > deliveredTolerance;
+				bool const sigmaAsks = freeSigma && sigmaChange > deliveredTolerance;
+				bool const psiHeld = psiAsks && 2*rung.psiNodes - 1 > cap;
+				bool const sigmaHeld = sigmaAsks && 2*rung.sigmaNodes - 1 > cap;
+				refinePsi = refinePsi || ( psiAsks && !psiHeld
+				                           && !( sigmaHeld && foreseenUnder( psiChange, psiBefore, sigmaChange ) ) );
+				refineSigma = refineSigma || ( sigmaAsks && !sigmaHeld
+				                               && !( psiHeld && foreseenUnder( sigmaChange, sigmaBefore, psiChange ) ) );
 			}
 			else
 			{
@@ -2551,7 +2571,12 @@ namespace meq
 		if ( delivering )
 		{
 			solution.deliveredTolerance = deliveredTolerance;
-			if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
+			// The direction held at the cap, where the other stopped short of
+			// it for being lost under that one's change; else the larger.
+			bool const psiHeld = freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 > cap;
+			bool const sigmaHeld = freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 > cap;
+			bool const psiReported = psiHeld != sigmaHeld ? psiHeld : psiChange >= ( freeSigma ? sigmaChange : 0.0 );
+			if ( freePsi && psiChange > deliveredTolerance && psiReported )
 			{
 				solution.unmetDeliveredChange = psiChange;
 				solution.unmetGroup = psiWhere[ 0 ];

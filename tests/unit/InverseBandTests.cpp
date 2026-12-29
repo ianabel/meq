@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -1433,6 +1434,37 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 		BOOST_TEST( solution.unmetGroup < 2u );
 		BOOST_TEST( solution.unmetGroupSize == samples.size() );
 		BOOST_TEST( solution.unmetEntry < samples.size() );
+	}
+	/*
+	 * A DIRECTION HELD AT THE CAP HOLDS THE OTHER: its last change is what the
+	 * band misses by, whatever the other's count. Delivered quantities whose
+	 * error is told by the counts: psi's falls as 1/n, a kink's, and sigma's
+	 * spectrally, so psi ends at its cap with 0.03 to go and sigma, its next
+	 * change foreseen far under that, stops short of it. Falling as slowly as psi, or
+	 * with one change to foresee from, sigma goes on to the cap.
+	 */
+	{
+		auto const endsAt = [ & ]( std::function<double( double )> const &ofSigma, std::size_t start )
+		{
+			meq::InverseBandOptions held;
+			held.sigmaDomains = 1;
+			held.accuracyTarget = 1.0e-9;
+			held.startNodes = start;
+			held.maxNodes = 33;
+			held.delivered = [ & ]( meq::InverseBandSolution const &solution )
+			{
+				return std::vector<std::vector<double>>{
+					{ 1.0 + 1.0/static_cast<double>( solution.psiAxis.size() )
+					  + ofSigma( static_cast<double>( solution.sigmaAxis.size() ) ) } };
+			};
+			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, held, rays() );
+			BOOST_TEST( solution.rungs.back().psiNodes == 33u );
+			BOOST_TEST( solution.unmetDeliveredChange > solution.deliveredTolerance );
+			return solution.rungs.back().sigmaNodes;
+		};
+		BOOST_TEST( endsAt( []( double n ) { return std::exp( -n ); }, 5 ) < 33u );
+		BOOST_TEST( endsAt( []( double n ) { return 1.0/n; }, 5 ) == 33u );
+		BOOST_TEST( endsAt( []( double n ) { return std::exp( -n ); }, 17 ) == 33u );
 	}
 	// The tails' stop at the same tight target, for the record.
 	meq::InverseBandOptions tails;
