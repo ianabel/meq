@@ -580,6 +580,10 @@ namespace meq
 				/// (meq::solveInverseBand()'s ladder); denseSolver, if empty, is
 				/// LAPACK's.
 				InverseBandOptions options;
+				/// The options' psi axis stands as given, one domain or the
+				/// elements it names; false takes the file's MirrorBandPsiBasis
+				/// and MirrorBandPsiEdges.
+				bool psiAxisDecided = false;
 				/// The rays' R bracket. Zeros are derived: up to the outer
 				/// label's midplane crossing, down to a thousandth of it.
 				BandWarmStartOptions warmStart;

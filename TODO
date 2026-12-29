@@ -2495,14 +2495,17 @@ Raised 2026-08-25.
       gradients are assembled again every step.
     - CutRuleMultiArc's unrefined box crawls 7 steps on the derived Gauss
       count, near the fold the test is about (M-823).
-    - THE BAND'S DERIVED COUNTS END AT THEIR CAP ON THE RACE'S CASES (M-826):
-      the share asked, 5e-8, is under what the inputs let the band reach, the
-      kinks the closure's maps in Psi were fitted with (1e-3 in dV'/dpsi;
-      export_closure.py's linear B_mid and geq's 15-knot n_D T; new tables mean
-      geq's reference solved again) and, on both
-      cases, a floor of 1e-6 to 1e-4 that is sigma's and not traced. A stop
-      where a doubling no longer reduces the change would save the last
-      rungs. geq is first to dR/dpsi and dB/dpsi (M-825).
+    - THE BAND'S DERIVED COUNTS END AT PSI'S CAP ON THE RACE'S CASES (M-826,
+      M-828): its inputs are not smooth, and Chebyshev series of one element
+      converge on them algebraically. On skew what is left is the solve's own
+      error, psi~'s slope jumping from element to element on the band's four
+      sides, and falls with k; on the closure it is the kinks its maps in
+      Psi were fitted with (1e-3 in dV'/dpsi; export_closure.py's linear
+      B_mid and geq's 15-knot n_D T; new tables mean geq's reference solved
+      again). To do: a share that knows the solve's own error, so that the
+      counts stop there; and elements in psi at the inputs' own breaks
+      (feat/band-psi-elements), for which MaNTA's faces are known. geq is
+      first to dR/dpsi and dB/dpsi (M-825).
     - no test holds AN-6h: its f is in mirrorfp's repository, which is private,
       so tools/geq-benchmark/distribution_case.py is run by hand.
     - B along a closure's lines has second wells beside z = 0, 3e-5 to 1e-3

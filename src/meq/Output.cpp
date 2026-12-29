@@ -813,6 +813,13 @@ namespace meq
 					target->setAttribute( numericAttribute( key, type, 1, &value ) );
 				}
 
+				/// An attribute of several numbers.
+				void putAtt( std::string const &key, std::vector<double> const &values )
+				{
+					nc.putAtt( key, netCDF::ncDouble, values.size(), values.data() );
+					target->setAttribute( numericAttribute( key, netCDF::ncDouble, values.size(), values.data() ) );
+				}
+
 				/// A group within this one, recorded as a Dataset group. Its
 				/// variables are on its own dimensions.
 				RecordingGroup addGroup( std::string const &name )
@@ -1790,6 +1797,8 @@ namespace meq
 		{
 			group.putAtt( "geometry", "inverse band" );
 			group.putAtt( "band_psi_nodes", netCDF::ncInt, static_cast<int>( family.bandPsiNodes ) );
+			if ( !family.bandPsiEdges.empty() )
+				group.putAtt( "band_psi_edges", family.bandPsiEdges );
 			group.putAtt( "band_sigma_nodes", netCDF::ncInt, static_cast<int>( family.bandSigmaNodes ) );
 			group.putAtt( "band_sigma_domains", netCDF::ncInt, static_cast<int>( family.bandSigmaDomains ) );
 			group.putAtt( "field_degree", netCDF::ncInt, static_cast<int>( family.fieldDegree ) );

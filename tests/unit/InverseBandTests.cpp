@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -937,9 +938,16 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandIsItsUpperHalfAndTheImageToTheBit )
 	meq::InverseBandProblem whole = even;
 	whole.upDownSymmetric = false;
 	for ( std::size_t domains : { 2u, 4u } )
+	for ( bool const elements : { false, true } )
 	{
 		meq::InverseBandOptions options = tangentOptions();
 		options.sigmaDomains = domains;
+		if ( elements )
+		{
+			options.psiBasis = meq::BandPsiBasis::Elements;
+			options.psiEdges = { 0.3, 0.7 };
+			options.psiNodes = 7;
+		}
 		std::vector<double> radius, z;
 		auto const solved = [ & ]( meq::InverseBandProblem const &problem )
 		{
@@ -1039,11 +1047,16 @@ BOOST_AUTO_TEST_CASE( aSymmetricBandIsItsUpperHalfAndTheImageToTheBit )
 BOOST_AUTO_TEST_CASE( theUpperHalfsJacobianIsTheResidualsCentralDifference )
 {
 	CircleBand const band;
-	// With F alone, and under a law that is not even in z.
+	// With F alone, and under a law that is not even in z; on one psi domain,
+	// and on two elements, whose interface line meets the midplane.
 	for ( bool const underLaw : { false, true } )
+	for ( bool const elements : { false, true } )
 	{
 		meq::InverseBandProblem const problem = meq::upDownSymmetricProblem( underLaw ? CircleLaw().on( band ) : lopsided( band ) );
-		meq::BandAxis const psiAxis = meq::chebyshevAxis( 5, problem.psiInner, problem.psiOuter );
+		double const across = problem.psiOuter - problem.psiInner;
+		meq::BandAxis const psiAxis = elements
+			? meq::chebyshevElementsAxis( { problem.psiInner, problem.psiInner + 0.4*across, problem.psiOuter }, 4 )
+			: meq::chebyshevAxis( 5, problem.psiInner, problem.psiOuter );
 		meq::BandAxis const sigmaAxis = meq::inverseBandUpperHalf( meq::chebyshevDomainsAxis( 4, 5, -1.0, 1.0 ) );
 		BOOST_TEST_REQUIRE( sigmaAxis.size() == 10u );
 		BOOST_TEST( sigmaAxis.nodes.front() == 0.0 );
@@ -1077,16 +1090,20 @@ BOOST_AUTO_TEST_CASE( theUpperHalfsJacobianIsTheResidualsCentralDifference )
 					                                   - jacobian[ row*size + col ] )/rowScale );
 				}
 			}
-			BOOST_TEST_MESSAGE( "the upper half" << ( underLaw ? " under a law" : "" ) << ", h = " << h << ": " << worst );
+			BOOST_TEST_MESSAGE( "the upper half" << ( underLaw ? " under a law" : "" )
+			                    << ( elements ? " on elements" : "" ) << ", h = " << h << ": " << worst );
 			gaps.push_back( worst );
 		}
 		BOOST_TEST( gaps[ 0 ]/gaps[ 1 ] >= 50.0 );
 		BOOST_TEST( gaps[ 1 ]/gaps[ 2 ] >= 50.0 );
 		BOOST_TEST( gaps[ 2 ] <= 1.0e-6 );
-		// Each line's midplane rows: R_sigma, and Z.
+		// Each line's midplane rows: R_sigma, and Z. An interface's right
+		// line holds the left's nodes instead.
 		std::size_t const ns = sigmaAxis.size();
 		for ( std::size_t i = 0; i < psiAxis.size(); ++i )
 		{
+			if ( !psiAxis.interfaces.empty() && i == psiAxis.interfaces[ 0 ] + 1 )
+				continue;
 			double slope = 0.0;
 			for ( std::size_t l = 0; l < ns; ++l )
 				slope += sigmaAxis.derivative[ l ]*radius[ i*ns + l ];
@@ -1434,6 +1451,37 @@ BOOST_AUTO_TEST_CASE( theLadderStopsWhereTheDeliveredQuantitiesMeetTheTarget )
 		BOOST_TEST( solution.unmetGroupSize == samples.size() );
 		BOOST_TEST( solution.unmetEntry < samples.size() );
 	}
+	/*
+	 * A DIRECTION HELD AT THE CAP HOLDS THE OTHER: its last change is what the
+	 * band misses by, whatever the other's count. Delivered quantities whose
+	 * error is told by the counts: psi's falls as 1/n, a kink's, and sigma's
+	 * spectrally, so psi ends at its cap with 0.03 to go and sigma, its next
+	 * change foreseen far under that, stops short of it. Falling as slowly as psi, or
+	 * with one change to foresee from, sigma goes on to the cap.
+	 */
+	{
+		auto const endsAt = [ & ]( std::function<double( double )> const &ofSigma, std::size_t start )
+		{
+			meq::InverseBandOptions held;
+			held.sigmaDomains = 1;
+			held.accuracyTarget = 1.0e-9;
+			held.startNodes = start;
+			held.maxNodes = 33;
+			held.delivered = [ & ]( meq::InverseBandSolution const &solution )
+			{
+				return std::vector<std::vector<double>>{
+					{ 1.0 + 1.0/static_cast<double>( solution.psiAxis.size() )
+					  + ofSigma( static_cast<double>( solution.sigmaAxis.size() ) ) } };
+			};
+			meq::InverseBandSolution const solution = meq::solveInverseBand( problem, held, rays() );
+			BOOST_TEST( solution.rungs.back().psiNodes == 33u );
+			BOOST_TEST( solution.unmetDeliveredChange > solution.deliveredTolerance );
+			return solution.rungs.back().sigmaNodes;
+		};
+		BOOST_TEST( endsAt( []( double n ) { return std::exp( -n ); }, 5 ) < 33u );
+		BOOST_TEST( endsAt( []( double n ) { return 1.0/n; }, 5 ) == 33u );
+		BOOST_TEST( endsAt( []( double n ) { return std::exp( -n ); }, 17 ) == 33u );
+	}
 	// The tails' stop at the same tight target, for the record.
 	meq::InverseBandOptions tails;
 	tails.sigmaDomains = 1;
@@ -1511,6 +1559,22 @@ BOOST_AUTO_TEST_CASE( theElementsAxisAndEdgesFollowTheKinks )
 	meq::InverseBandProblem problem;
 	problem.psiInner = 2.0;
 	problem.psiOuter = 1.0;   // descending
+	{
+		// THE EDGES GIVEN are all of them, whatever the kinks say.
+		meq::InverseBandProblem kinked = problem;
+		kinked.psiKinks.push_back( { 1.5, std::numeric_limits<double>::infinity() } );
+		meq::InverseBandOptions given;
+		given.psiBasis = meq::BandPsiBasis::Elements;
+		given.psiEdges = { 0.25, 0.75 };
+		given.psiEdgeSplits = 2;
+		BOOST_TEST( meq::inverseBandPsiEdges( kinked, given ) == ( std::vector<double>{ 2.0, 1.75, 1.25, 1.0 } ),
+		            boost::test_tools::per_element() );
+		for ( std::vector<double> const &refused : { std::vector<double>{ 0.0, 0.5 }, { 0.5, 0.5 }, { 0.6, 0.4 }, { 0.5, 1.0 } } )
+		{
+			given.psiEdges = refused;
+			BOOST_CHECK_THROW( meq::inverseBandPsiEdges( kinked, given ), std::invalid_argument );
+		}
+	}
 	problem.psiKinks = { { 1.75, 1.0 }, { 1.5, 1.0e-6 }, { 2.0, 1.0 }, { 0.5, 1.0 } };
 	meq::InverseBandOptions options;
 	options.accuracyTarget = 1.0e-4;

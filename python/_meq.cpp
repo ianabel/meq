@@ -1512,6 +1512,7 @@ class Lines(dict):
 		          out[ "output_psi_n" ] = s.held->mirrorDecisions.outputLines;
 		          out[ "nodes" ] = s.held->mirrorDecisions.nodes;
 		          out[ "band_psi_nodes" ] = s.held->mirrorDecisions.bandPsiNodes;
+		          out[ "band_psi_edges" ] = s.held->mirrorDecisions.bandPsiEdges;
 		          out[ "band_sigma_nodes" ] = s.held->mirrorDecisions.bandSigmaNodes;
 		          out[ "band_sigma_domains" ] = s.held->mirrorDecisions.bandSigmaDomains;
 		          out[ "field_degree" ] = s.held->mirrorDecisions.fieldDegree;
@@ -1666,9 +1667,10 @@ class Lines(dict):
 		                    std::size_t bandSigmaNodes, std::size_t bandSigmaDomains, std::size_t fieldDegree,
 		                    bool profile, py::object const &outputLines, std::optional<int> reproducible,
 		                    std::string const &restartFrom, py::object const &species,
-		                    py::object const &angularMomentum )
+		                    py::object const &angularMomentum, std::vector<double> const &bandPsiEdges )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
+		          options.mirrorDecisions.bandPsiEdges = bandPsiEdges;
 		          options.configPath = path;
 		          options.restartFrom = restartFrom;
 		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
@@ -1688,7 +1690,7 @@ class Lines(dict):
 		      py::arg( "band_sigma_domains" ) = 0, py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false,
 		      py::arg( "output_lines" ) = py::none(), py::arg( "trace_solver_reproducible" ) = py::none(),
 		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
-		      py::arg( "angular_momentum" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(), py::arg( "band_psi_edges" ) = std::vector<double>(),
 		      "Read a configuration, set the run up and solve it, as "
 		      "meq.Equilibrium(path).solve() does. `profiles` and `profile` as "
 		      "Equilibrium's: `profile` prints the bordered Newton's step table "
@@ -1698,7 +1700,10 @@ class Lines(dict):
 		      "rest of the extraction's decisions; `band_psi_nodes`, "
 		      "`band_sigma_nodes` and `band_sigma_domains` fix the counts of the "
 		      "band the lines are read off and `field_degree` the degree of B's fit "
-		      "along each, 0 deriving each; `output_lines`, the psi_n "
+		      "along each, 0 deriving each; `band_psi_edges`, the psi_n of the "
+		      "interior edges of elements in psi, `band_psi_nodes` then each "
+		      "element's (a transport code's cell faces, where its profiles "
+		      "break); `output_lines`, the psi_n "
 		      "of lines read for their values only (a transport code's output "
 		      "points), at every state beside mirror_lines and never among a "
 		      "response's (Snapshot.lines( output = True )). `trace_solver_reproducible` as "
@@ -1714,9 +1719,11 @@ class Lines(dict):
 		          bool meshReady, py::dict const &profiles, py::object const &mirrorLines,
 		          std::size_t bandPsiNodes, std::size_t bandSigmaNodes, std::size_t bandSigmaDomains,
 		          std::size_t fieldDegree, bool profile, py::object const &outputLines, std::optional<int> reproducible,
-		          std::string const &restartFrom, py::object const &species, py::object const &angularMomentum )
+		          std::string const &restartFrom, py::object const &species, py::object const &angularMomentum,
+		          std::vector<double> const &bandPsiEdges )
 		      {
 		          meq::RunOptions options = optionsFrom( meshReady, false, false, profile, profiles, reproducible );
+		          options.mirrorDecisions.bandPsiEdges = bandPsiEdges;
 		          options.configPath = name;
 		          options.restartFrom = restartFrom;
 		          options.opening = sessionInput( py::dict(), species, angularMomentum, py::none() );
@@ -1739,7 +1746,7 @@ class Lines(dict):
 		      py::arg( "field_degree" ) = 0, py::arg( "profile" ) = false, py::arg( "output_lines" ) = py::none(),
 		      py::arg( "trace_solver_reproducible" ) = py::none(),
 		      py::arg( "restart_from" ) = "", py::arg( "species" ) = py::none(),
-		      py::arg( "angular_momentum" ) = py::none(),
+		      py::arg( "angular_momentum" ) = py::none(), py::arg( "band_psi_edges" ) = std::vector<double>(),
 		      "The same from a dict of the TOML's tables, as Equilibrium.from_dict; "
 		      "`trace_solver_reproducible`, `restart_from`, `species` and "
 		      "`angular_momentum` as Session's." )

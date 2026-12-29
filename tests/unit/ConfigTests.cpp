@@ -3172,7 +3172,8 @@ BOOST_AUTO_TEST_CASE( the_mirror_family_keys_are_a_boxs_and_validated )
 	                           "MirrorBandPsiNodes = 17", "MirrorBandSigmaNodes = 33",
 	                           "MirrorBandStartNodes = 9", "MirrorBandMaxNodes = 65",
 	                           "MirrorBandWarmStart = true", "MirrorBandNewtonKrylov = false",
-	                           "MirrorBandKrylovIterations = 20", "MirrorBandPsiBasis = \"elements\"" } )
+	                           "MirrorBandKrylovIterations = 20", "MirrorBandPsiBasis = \"elements\"",
+	                           "MirrorBandPsiEdges = [ 0.5 ]" } )
 	{
 		std::string const name = std::string( key ).substr( 0, std::string( key ).find( ' ' ) );
 		refuses( minimal() + "\n[output]\n" + key + "\n", "output." + name );
@@ -5056,6 +5057,17 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 		{ "MirrorBandPsiBasis = chebyshev", "\n[output]\nMirrorBandPsiBasis = \"chebyshev\"\n", "" },
 		{ "MirrorBandPsiBasis = spline", "\n[output]\nMirrorBandPsiBasis = \"spline\"\n",
 		  "output.MirrorBandPsiBasis" },
+		{ "MirrorBandPsiEdges", "\n[output]\nMirrorBandPsiEdges = [ 0.25, 0.5 ]\n", "" },
+		{ "MirrorBandPsiEdges descending", "\n[output]\nMirrorBandPsiEdges = [ 0.5, 0.25 ]\n",
+		  "output.MirrorBandPsiEdges" },
+		{ "MirrorBandPsiEdges twice at one flux", "\n[output]\nMirrorBandPsiEdges = [ 0.5, 0.5 ]\n",
+		  "output.MirrorBandPsiEdges" },
+		{ "MirrorBandPsiEdges on the inner edge", "\n[output]\nMirrorBandPsiEdges = [ 0.0, 0.5 ]\n",
+		  "output.MirrorBandPsiEdges" },
+		{ "MirrorBandPsiEdges on the outer edge", "\n[output]\nMirrorBandPsiEdges = [ 0.5, 1 ]\n",
+		  "output.MirrorBandPsiEdges" },
+		{ "MirrorBandPsiEdges beside one domain", "\n[output]\nMirrorBandPsiBasis = \"chebyshev\"\n"
+		  "MirrorBandPsiEdges = [ 0.5 ]\n", "output.MirrorBandPsiEdges" },
 		{ "MirrorBandEdge = 0.08, retired", "\n[output]\nMirrorBandEdge = 0.08\n", "output.MirrorBandEdge" },
 		{ "MirrorBandEdge = 0, retired", "\n[output]\nMirrorBandEdge = 0\n", "output.MirrorBandEdge" },
 		{ "MirrorStatusTolerance < 0", "\n[output]\nMirrorStatusTolerance = -1.0e-3\n",
@@ -5086,6 +5098,12 @@ BOOST_AUTO_TEST_CASE( the_box_refuses_what_it_has_no_state_for )
 			+ "\n[output]\nMirrorBandPsiBasis = \"elements\"\n" ) ).getOutput().mirrorBandPsiElements, source.name );
 		BOOST_TEST( !parse( source.build( boxScalars, electrodeTable + limiterTable
 			+ "\n[output]\nMirrorBandPsiBasis = \"chebyshev\"\n" ) ).getOutput().mirrorBandPsiElements, source.name );
+		// Its edges, which ask for elements by themselves.
+		Configuration const edged = parse( source.build( boxScalars, electrodeTable + limiterTable
+			+ "\n[output]\nMirrorBandPsiEdges = [ 0.25, 0.5 ]\n" ) );
+		BOOST_TEST( edged.getOutput().mirrorBandPsiElements, source.name );
+		BOOST_TEST( edged.getOutput().mirrorBandPsiEdges == std::vector<double>( { 0.25, 0.5 } ),
+		            boost::test_tools::per_element() );
 	}
 
 	// [inverse] has its own refusals at the same key behind this one -- no

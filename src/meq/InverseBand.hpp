@@ -447,6 +447,13 @@ namespace meq
 		 * (psiEdgeSplits). Double precision only.
 		 */
 		BandPsiBasis psiBasis = BandPsiBasis::Chebyshev;
+		/// THE INTERIOR EDGES, GIVEN: fractions of the band from the inner edge
+		/// to the outer, ascending strictly inside ( 0, 1 ). They are then all
+		/// of the edges, whatever the problem's kinks and the three members
+		/// below say, and the ladder refines every element's nodes alone: a
+		/// transport code's cell faces, where its profiles break, or an axis a
+		/// session froze. Empty: from the kinks.
+		std::vector<double> psiEdges;
 		/// The kinks an element edge sits on: those of size above this
 		/// (BandKink::size). Derived: the accuracyTarget.
 		double kinkThreshold = 0.0;
@@ -570,8 +577,11 @@ namespace meq
 		 * the finer's where the counts converge. A direction is resolved
 		 * once its change is at most deliveredShare of accuracyTarget, and
 		 * each rung refines the unresolved direction with the larger change
-		 * (unmeasured counts as infinite), up to maxNodes. The answer kept
-		 * is the last rung's. Empty: the tails' stop above.
+		 * (unmeasured counts as infinite), up to maxNodes. With one
+		 * direction unresolved at maxNodes, the other is refined only while
+		 * its next change, falling as its last did, would be over a tenth of
+		 * the one the first is left with (MEASUREMENTS.md M-828). The answer
+		 * kept is the last rung's. Empty: the tails' stop above.
 		 */
 		BandDelivered delivered;
 		/// The share of accuracyTarget the delivered change may take.
@@ -766,6 +776,10 @@ namespace meq
 	 * kinks left them. One element where nothing splits the band.
 	 */
 	std::vector<double> inverseBandPsiEdges( InverseBandProblem const &problem, InverseBandOptions const &options );
+
+	/// @a psiAxis's interior edges as InverseBandOptions::psiEdges takes them,
+	/// fractions of the band; empty for one domain.
+	std::vector<double> inverseBandPsiEdgesOf( BandAxis const &psiAxis );
 
 	/**
 	 * WHERE THE BAND'S NEWTON MATRIX HOLDS ITS ENTRIES: each row the columns

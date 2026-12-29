@@ -2923,7 +2923,10 @@ and the counts, is what the answer then is.
        :math:`B` and their derivatives) changes from the last rung by at
        most this share of ``Target``, relative to each quantity's largest
        value. The change measures the coarser rung's error, so the answer
-       kept, the finer rung's, is usually well inside it.
+       kept, the finer rung's, is usually well inside it. Where one
+       direction reaches ``MirrorBandMaxNodes`` with its change above that,
+       the run warns, and the other direction is refined only while it could
+       still matter beside it.
        ``MirrorBandPsiNodes`` and ``MirrorBandSigmaNodes`` fix the counts
        instead.
    * - ``BandTailTolerance``

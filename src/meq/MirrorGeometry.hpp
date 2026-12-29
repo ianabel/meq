@@ -275,6 +275,11 @@ namespace meq
 		std::size_t bandPsiNodes = 0;
 		std::size_t bandSigmaNodes = 0;
 		std::size_t bandSigmaDomains = 0;
+		/// The band's elements in psi, where it has more than one: their
+		/// interior edges, psi_N ascending inside ( 0, 1 ), and bandPsiNodes is
+		/// each element's nodes (InverseBandOptions::psiEdges). Frozen with
+		/// the counts; empty for one domain.
+		std::vector<double> bandPsiEdges;
 		/// The degree of B's fit along each line (MirrorGeometry::
 		/// fieldDegree). 0 derives it, from the first state's noise.
 		std::size_t fieldDegree = 0;
@@ -311,6 +316,9 @@ namespace meq
 		std::size_t bandPsiNodes = 0;
 		std::size_t bandSigmaNodes = 0;
 		std::size_t bandSigmaDomains = 0;
+		/// Its elements' interior edges in psi_N, bandPsiNodes then an
+		/// element's; empty for one domain.
+		std::vector<double> bandPsiEdges;
 		/// The band's Newton steps at those counts (its last rung's): what a
 		/// start from the last state's band saves ([output]
 		/// MirrorBandWarmStart). Zero for a traced family.

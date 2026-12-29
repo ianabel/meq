@@ -2476,6 +2476,21 @@ namespace meq
 			throw std::invalid_argument( "meq::inverseBandPsiEdges: the edge ratio must lie in ( 0, 1 )" );
 		// In t = ( psi - psi_a )/( psi_b - psi_a ), the band [ 0, 1 ].
 		double const width = problem.psiOuter - problem.psiInner;
+		if ( !options.psiEdges.empty() )
+		{
+			std::vector<double> given{ problem.psiInner };
+			double last = 0.0;
+			for ( double const at : options.psiEdges )
+			{
+				if ( !( at > last && at < 1.0 ) )
+					throw std::invalid_argument( "meq::inverseBandPsiEdges: the edges given must ascend strictly inside "
+					                             "( 0, 1 ), fractions of the band" );
+				given.push_back( problem.psiInner + at*width );
+				last = at;
+			}
+			given.push_back( problem.psiOuter );
+			return given;
+		}
 		// Two edges closer than this are one: a kink on a label or on another.
 		double const merge = 1.0e-9;
 		std::vector<double> t{ 0.0, 1.0 };
@@ -2526,6 +2541,15 @@ namespace meq
 		edges.front() = problem.psiInner;
 		edges.back() = problem.psiOuter;
 		return edges;
+	}
+
+	std::vector<double> inverseBandPsiEdgesOf( BandAxis const &psiAxis )
+	{
+		std::vector<double> out;
+		double const first = psiAxis.nodes.front(), width = psiAxis.nodes.back() - first;
+		for ( std::size_t const left : psiAxis.interfaces )
+			out.push_back( ( psiAxis.nodes[ left ] - first )/width );
+		return out;
 	}
 
 	BandAxis inverseBandPsiAxis( InverseBandProblem const &problem, InverseBandOptions const &options )
@@ -2972,7 +2996,7 @@ namespace meq
 		// ELEMENTS IN PSI: h, the edge elements' splits, is a direction of
 		// its own beside p where the ladder reads the delivered quantities.
 		bool const freeSplits = freePsi && options.psiBasis == BandPsiBasis::Elements
-		                        && static_cast<bool>( options.delivered );
+		                        && options.psiEdges.empty() && static_cast<bool>( options.delivered );
 		std::size_t const maxSplits = options.maxEdgeSplits > 0
 			? options.maxEdgeSplits
 			: static_cast<std::size_t>( std::floor( std::log2( static_cast<double>( cap - 1 ) ) ) );
@@ -3048,6 +3072,18 @@ namespace meq
 		double const deliveredTolerance = ( options.deliveredShare > 0.0 ? options.deliveredShare : 0.1 )
 		                                  *( options.accuracyTarget > 0.0 ? options.accuracyTarget : bandAccuracyTarget );
 		double psiChange = std::numeric_limits<double>::infinity(), sigmaChange = psiChange, splitChange = psiChange;
+		// And the change before it, infinite until two rungs have refined it.
+		double psiBefore = psiChange, sigmaBefore = psiChange;
+		// A DIRECTION HELD AT THE CAP HOLDS THE OTHER: whether @a change,
+		// falling once more as it last fell from @a before, would be under a
+		// tenth of @a held, the change the held direction is left with. The
+		// band misses by that whatever the other's count, and the rung not
+		// taken is the largest, both directions at the cap.
+		auto foreseenUnder = []( double change, double before, double held )
+		{
+			return std::isfinite( before ) && std::isfinite( change )
+			       && change*std::min( 1.0, change/before ) <= 0.1*held;
+		};
 		std::vector<std::vector<double>> lastDelivered;
 		// Each direction's last change's group and entry, for the record
 		// when the cap stops it unmet.
@@ -3111,11 +3147,13 @@ namespace meq
 					here.deliveredChange = changeOf( now );
 					if ( here.psiNodes != last.psiNodes )
 					{
+						psiBefore = psiChange;
 						psiChange = here.deliveredChange;
 						psiWhere = { worstGroup, worstEntry, worstSize };
 					}
 					if ( here.sigmaNodes != last.sigmaNodes )
 					{
+						sigmaBefore = sigmaChange;
 						sigmaChange = here.deliveredChange;
 						sigmaWhere = { worstGroup, worstEntry, worstSize };
 					}
@@ -3165,10 +3203,17 @@ namespace meq
 			{
 				// Every free direction reaches its second rung, as above; then
 				// a direction refines while its delivered change is above the
-				// target's share, and the cap allows it.
-				refinePsi = refinePsi || ( freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 <= cap );
-				refineSigma = refineSigma
-				              || ( freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 <= cap );
+				// target's share, the cap allows it, and the other is not held
+				// at the cap by a change this one's would be lost under.
+				bool const psiAsks = freePsi && psiChange > deliveredTolerance;
+				bool const sigmaAsks = freeSigma && sigmaChange > deliveredTolerance;
+				// (psi has a direction left while its edge elements split.)
+				bool const psiHeld = psiAsks && 2*rung.psiNodes - 1 > cap && !freeSplits;
+				bool const sigmaHeld = sigmaAsks && 2*rung.sigmaNodes - 1 > cap;
+				refinePsi = refinePsi || ( psiAsks && !psiHeld
+				                           && !( sigmaHeld && foreseenUnder( psiChange, psiBefore, sigmaChange ) ) );
+				refineSigma = refineSigma || ( sigmaAsks && !sigmaHeld
+				                               && !( psiHeld && foreseenUnder( sigmaChange, sigmaBefore, psiChange ) ) );
 			}
 			else
 			{
@@ -3251,6 +3296,11 @@ namespace meq
 		if ( delivering )
 		{
 			solution.deliveredTolerance = deliveredTolerance;
+			// The direction held at the cap, where the other stopped short of
+			// it for being lost under that one's change; else the larger.
+			bool const psiHeld = freePsi && psiChange > deliveredTolerance && 2*rung.psiNodes - 1 > cap && !freeSplits;
+			bool const sigmaHeld = freeSigma && sigmaChange > deliveredTolerance && 2*rung.sigmaNodes - 1 > cap;
+			bool const psiReported = psiHeld != sigmaHeld ? psiHeld : psiChange >= ( freeSigma ? sigmaChange : 0.0 );
 			if ( freeSplits && splitChange > deliveredTolerance && splitChange >= ( freeSigma ? sigmaChange : 0.0 )
 			     && splitChange >= psiChange )
 			{
@@ -3259,7 +3309,7 @@ namespace meq
 				solution.unmetEntry = splitWhere[ 1 ];
 				solution.unmetGroupSize = splitWhere[ 2 ];
 			}
-			else if ( freePsi && psiChange > deliveredTolerance && psiChange >= ( freeSigma ? sigmaChange : 0.0 ) )
+			else if ( freePsi && psiChange > deliveredTolerance && psiReported )
 			{
 				solution.unmetDeliveredChange = psiChange;
 				solution.unmetGroup = psiWhere[ 0 ];

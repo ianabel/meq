@@ -19,7 +19,8 @@ import meq
 import numpy
 import pytest
 
-from harness import EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, ladder_band, run_binary, session_band
+from harness import (EXAMPLES, FIXTURES, REPRODUCIBLE, compare, fresh, ladder_band, run_binary, session_band,
+                     session_contract, session_noise_bound)
 
 CASE = "rotating-normalised"
 TOML = str(EXAMPLES / f"{CASE}.toml")
@@ -260,6 +261,61 @@ def test_the_bands_counts_are_decisions(where, mirror_mesh):
     assert t.snapshot().decisions()["field_degree"] == decided["field_degree"] + 8
 
 
+def test_the_bands_element_edges_are_decisions(where, mirror_mesh):
+    """Elements in psi through a session (INVERSE-EQUILIBRIUM-PLAN.md): the
+    edges handed in are reported and stay as the profiles move, each element
+    of band_psi_nodes; the file's MirrorBandPsiEdges is the same session to the
+    bit; a restart from the .nc keeps them; and their lines are one Chebyshev
+    domain's at 25, to what 25 by 25 leaves of the answer."""
+    edges = [0.125, 0.375, 0.5, 0.75]
+    lines = list(numpy.linspace(0.0, 1.0, 9))
+    cfg, files = mirror_config()
+    cfg["output"]["MirrorBandPsiNodes"] = 7
+    cfg["output"]["MirrorNodeCount"] = 33
+    cfg["solver"] = {**cfg.get("solver", {}), "TraceSolverReproducible": REPRODUCIBLE}
+    here = where("band-edges")
+    with_mesh(mirror_mesh, here)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, band_psi_edges=edges,
+                              mirror_lines=lines)
+    opening = s.snapshot()
+    decided = opening.decisions()
+    assert numpy.allclose(decided["band_psi_edges"], edges, rtol=0.0, atol=1e-12)
+    assert decided["band_psi_nodes"] == 7
+
+    def apart(a, b, bound):
+        ours, theirs = a.lines(), b.lines()
+        for key in ("R", "Z", "B", "V_prime", "dR_dpsi", "dV_prime_dpsi"):
+            x, y = numpy.asarray(ours[key]), numpy.asarray(theirs[key])
+            gap = numpy.abs(x - y).max() / numpy.abs(y).max()
+            print(f"  {key}: {gap:.1e}")
+            assert gap <= bound[key], key
+    exactly = dict.fromkeys(("R", "Z", "B", "V_prime", "dR_dpsi", "dV_prime_dpsi"), 0.0)
+
+    # The file's key.
+    filed = {**cfg, "output": {**cfg["output"], "MirrorBandPsiEdges": edges}}
+    apart(meq.Session.from_dict(filed, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=lines).snapshot(), opening, exactly)
+    # One domain, at the counts a coupling runs it.
+    whole = {**cfg, "output": {**cfg["output"], "MirrorBandPsiNodes": 25}}
+    one = meq.Session.from_dict(whole, base_dir=str(FIXTURES), mesh_ready=True, mirror_lines=lines).snapshot()
+    assert list(one.decisions()["band_psi_edges"]) == []
+    apart(opening, one, {"R": 1e-4, "Z": 1e-4, "B": 1e-4, "V_prime": 1e-3, "dR_dpsi": 1e-2, "dV_prime_dpsi": 1e-2})
+
+    s.resolve(profiles={"Omega": band_from_file(files["Omega"], 1.01)})
+    moved = s.snapshot()
+    assert moved.decisions() == decided
+
+    # The restart, whose band is the session's own.
+    assert s.write()
+    t = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, restart_from=str(here / "mirror-rotating.nc"),
+                              profiles={"Omega": band_from_file(files["Omega"], 1.01)}, mirror_lines=lines)
+    assert t.snapshot().decisions() == decided
+    apart(t.snapshot(), moved, dict.fromkeys(exactly, 1e-9))
+
+    for wrong in ([0.5, 0.25], [0.0, 0.5], [0.5, 1.0]):
+        with pytest.raises(meq.ConfigError):
+            meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, band_psi_edges=wrong)
+
+
 def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
     """A numerical f_s, an angular momentum with no content, a slot stated
     twice: meq.ConfigError, the session untouched; and it resolves after."""
@@ -285,21 +341,16 @@ def test_what_a_session_cannot_read_is_refused(where, mirror_mesh):
     assert s.snapshot().sequence == held.sequence + 1
 
 
-def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, mirror_mesh):
-    """MC-7, route A: the deuterons' content and the angular momentum stated
-    by their moments on 17 face knots (meq.content_moments), both
-    temperatures on the same knots; the snapshot returns the ions' N_s at the
-    knots, omega, phi and the densities on its lines (content_lines), the
-    electrons' content found, and on each line the content the state
-    delivers there -- the electrons' the deuterons' by quasineutrality, and
-    both within the rows' error of the content asked for
-    (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)."""
+def content_session(where, mirror_mesh, name, **session):
+    """The mirror driven by the deuterons' content and the angular momentum on
+    17 face knots, unresolved, with what its inputs are made of; `session` goes
+    to Session.from_dict()."""
     cfg, files = mirror_config()
     # The midplane gauge, which a content-driven session needs: no fixed R_ref.
     cfg["source"].pop("ReferenceRadius", None)
-    here = where("content")
+    here = where(name)
     with_mesh(mirror_mesh, here)
-    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True)
+    s = meq.Session.from_dict(cfg, base_dir=str(FIXTURES), mesh_ready=True, **session)
 
     def picked(whole):
         picks = numpy.linspace(0, len(whole.x) - 1, 17).round().astype(int)
@@ -319,6 +370,21 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
                                                   files["species.deuterium.Temperature"]))}]},
                "electron": {"maxwellians": [{"temperature": picked(band_from_file(
                    files["species.electron.Temperature"]))}]}}
+    return s, species, momentum, (content, omega, x, r2, mass)
+
+
+def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, mirror_mesh):
+    """MC-7, route A: the deuterons' content and the angular momentum stated
+    by their moments on 17 face knots (meq.content_moments), both
+    temperatures on the same knots; the snapshot returns the ions' N_s at the
+    knots, omega, phi and the densities on its lines (content_lines), the
+    electrons' content found, and on each line the content the state
+    delivers there -- the electrons' the deuterons' by quasineutrality, and
+    both within the rows' error of the content asked for
+    (MANTA-EQUILIBRIUM-PLAN.md section 8.5.3)."""
+    s, species, momentum, (content, omega, x, r2, mass) = content_session(where, mirror_mesh, "content")
+    c, cp = numpy.asarray(content.value), numpy.asarray(content.derivative)
+    w, wp = numpy.asarray(omega.value), numpy.asarray(omega.derivative)
     s.resolve(species=species, angular_momentum=meq.content_moments(momentum))
     snap = s.snapshot()
     lines = snap.lines()
@@ -359,6 +425,43 @@ def test_a_content_session_returns_its_prefactors_and_delivered_contents(where, 
     species["deuterium"]["maxwellians"][0]["content"] = meq.content_moments(steep)
     s.resolve(species=species, angular_momentum=meq.content_moments(steep_momentum))
     print(f"  a steep outer edge: {s.snapshot().newton_iterations} Newton steps")
+
+
+def test_the_response_on_elements_is_the_resolves_differenced(where, mirror_mesh):
+    """The band's tangent on elements in psi, their edges at MaNTA's faces:
+    G' dT_e on every slot against Richardson's extrapolation of four resolves,
+    to MEQ's accuracy target of the slot's scale and the resolves' round-off
+    over the step, as PythonResponse asks it of one Chebyshev domain."""
+    faces = numpy.linspace(0.0, 1.0, 9)
+    s, species, momentum, _ = content_session(where, mirror_mesh, "content-elements", band_psi_nodes=7,
+                                              band_psi_edges=list(faces[1:-1]), mirror_lines=list(faces))
+    given = dict(angular_momentum=meq.content_moments(momentum))
+    s.resolve(species=species, **given)
+    base = s.snapshot()
+    t = species["electron"]["maxwellians"][0]["temperature"]
+    x, value, slope = (numpy.asarray(v) for v in (t.x, t.value, t.derivative))
+    # A bump, times T_e: dT/T = 1 + x ( 1 - x ).
+    d = meq.BandTable(list(x), value * (1.0 + x * (1.0 - x)),
+                      slope * (1.0 + x * (1.0 - x)) + value * (1.0 - 2.0 * x))
+    exact = s.apply_response({"electron_temperature": d})
+    names = {"R_mid": "R_mid", "Vprime": "V_prime", "R_j": "R", "Z_j": "Z", "B_j": "B",
+             "L_par_upper": "L_parallel_upper"}
+    eps = 8.0e-3
+
+    def at(e):
+        moved = {**species, "electron": {"maxwellians": [{"temperature": meq.BandTable(
+            list(x), value + e * numpy.asarray(d.value), slope + e * numpy.asarray(d.derivative))}]}}
+        s.resolve(species=moved, warm=base, **given)
+        lines = s.snapshot().lines()
+        return {ours: numpy.array(lines[theirs]) for ours, theirs in names.items()}
+    a2, b2, a1, b1 = (at(e) for e in (2.0 * eps, -2.0 * eps, eps, -eps))
+    for name in names:
+        differenced = (4.0 * (a1[name] - b1[name]) / (2.0 * eps) - (a2[name] - b2[name]) / (4.0 * eps)) / 3.0
+        scale = numpy.abs(exact[name]).max()
+        miss = numpy.abs(differenced - exact[name]).max()
+        guard = 1.5 / eps * session_noise_bound(session_contract("bandAmplification")) * numpy.abs(a1[name]).max()
+        print(f"  G' dT_e {name}: {miss / scale:.1e} of its scale, round-off guard {guard / scale:.1e}")
+        assert miss <= meq.DEFAULT_ACCURACY_TARGET * scale + guard, name
 
 
 # ---- the session adapts its mesh: AS-3's plumbing ---------------------------

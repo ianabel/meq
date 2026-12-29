@@ -35528,34 +35528,36 @@ their largest over the family.
 | `skew`, an isotropic plasma | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
 |---|---|---|---|---|---|---|---|---|
 | geq 65² | 0.65 | | | 8e-5 | 2e-6 | 5e-4 | 5e-6 | 9e-3 |
-| geq 129² | 0.87 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
-| geq 257² | 2.01 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
-| MEQ L0, `k = 2`, `band25` | 1.52 | 0.57 | 0.40 | 5e-4 | 3e-6 | 3e-4 | 5e-4 | 5e-2 |
-| MEQ L0, `k = 4`, `band25` | 2.98 | 1.17 | 1.17 | 3e-5 | 2e-7 | 1e-4 | 4e-4 | 1e-2 |
-| MEQ L1, `k = 4`, `band25` | 7.42 | 2.67 | 2.12 | 5e-6 | 2e-7 | 1e-4 | 4e-4 | 1e-3 |
-| MEQ L0, `k = 4`, `field` | 2.09 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
-| MEQ L1, `k = 4`, `field` | 5.72 | 2.11 | 1.42 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
+| geq 129² | 0.88 | | | 3e-5 | 3e-7 | 5e-5 | 2e-6 | 4e-3 |
+| geq 257² | 2.02 | | | 6e-6 | 7e-8 | 1e-5 | 6e-7 | 2e-3 |
+| MEQ L0, `k = 2`, `band25` | 1.52 | 0.56 | 0.40 | 5e-4 | 3e-6 | 3e-4 | 5e-4 | 5e-2 |
+| MEQ L0, `k = 4`, `band25` | 2.96 | 1.17 | 1.19 | 3e-5 | 2e-7 | 1e-4 | 4e-4 | 1e-2 |
+| MEQ L1, `k = 4`, `band25` | 7.40 | 2.65 | 2.09 | 5e-6 | 2e-7 | 1e-4 | 4e-4 | 1e-3 |
+| MEQ L0, `k = 4`, `field` | 2.08 | 0.85 | 0.63 | 1e-4 | 1e-5 | 9e-3 | 2e-4 | 2e-1 |
+| MEQ L1, `k = 4`, `field` | 5.71 | 2.11 | 1.41 | 1e-5 | 3e-7 | 2e-4 | 2e-6 | 2e-2 |
 
 | the closure of M-817 | 1 thread, s | 4 | 8 | `B` | `V′` | `dV′/dψ` | `dR/dψ` | `dB/dψ` |
 |---|---|---|---|---|---|---|---|---|
 | geq 65² | 0.74 | | | 7e-3 | 1e-3 | 2e-2 | 3e-3 | 3e-2 |
 | geq 129² | 1.09 | | | 2e-3 | 4e-4 | 1e-2 | 1e-3 | 1e-2 |
 | geq 257² | 2.88 | | | 5e-4 | 1e-4 | 1e-2 | 2e-4 | 2e-2 |
-| MEQ L0, `k = 2`, `band25` | 2.88 | 0.99 | 0.67 | 2e-2 | 6e-4 | 2e-2 | 2e-3 | 9e-2 |
-| MEQ L0, `k = 4`, `band25` | 4.89 | 1.74 | 1.54 | 2e-3 | 2e-4 | 9e-3 | 6e-4 | 6e-2 |
-| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.74 | 4e-4 | 7e-5 | 9e-3 | 3e-4 | 2e-2 |
-| MEQ L0, `k = 4`, `field` | 3.91 | 1.39 | 0.97 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
-| MEQ L1, `k = 3`, `field` | 6.90 | 2.49 | 1.67 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
+| MEQ L0, `k = 2`, `band25` | 2.88 | 1.00 | 0.67 | 2e-2 | 6e-4 | 2e-2 | 2e-3 | 9e-2 |
+| MEQ L0, `k = 4`, `band25` | 4.90 | 1.73 | 1.53 | 2e-3 | 2e-4 | 6e-3 | 7e-4 | 6e-2 |
+| MEQ L1, `k = 3`, `band25` | 8.07 | 2.73 | 1.73 | 4e-4 | 7e-5 | 6e-3 | 3e-4 | 2e-2 |
+| MEQ L1, `k = 3`, `band0` | | | 5.31 | 3e-4 | 2e-5 | 6e-3 | 2e-4 | 2e-2 |
+| MEQ L0, `k = 4`, `field` | 3.90 | 1.39 | 0.96 | 8e-3 | 1e-4 | 1e-2 | 4e-3 | 3e-1 |
+| MEQ L1, `k = 3`, `field` | 6.89 | 2.49 | 1.66 | 3e-3 | 3e-5 | 7e-3 | 1e-3 | 1e-1 |
 
-* **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 6e-4
+* **What is resolved**: geq's 513² and the reference differ by 9e-6 (`dV′/dψ`) and 5e-4
   (`dB/dψ`) on `skew`, by 1.3e-2 and 2.0e-2 on the closure, so there no arm's error
   in those two is resolved below that.
 * **`band25`'s `dR/dψ` and, on `skew`, `dV′/dψ` stop at 4e-4 and 1e-4 whatever the
   mesh**: the band's 25 nodes. On the closure its `dV′/dψ` is at the references' own
   difference. `field`'s are the solved field's roughness across element faces, `dB/dψ`
   above all.
-* `dV′/dψ` was read under other load, which moves no error, and the seconds before it was
-  the equation's (M-826), which adds one evaluation of `F` at the band's nodes.
+* `band0` is the band at its derived counts, 65 by 33 there (M-828), one take. Its lines take
+  4.0 s of the 5.3, where 25 by 25's take 0.46 of 1.73, and are closer in `V′` (2e-5 against
+  7e-5) and little closer in the rest.
 * **The lines cost MEQ as much as the solve** under `band25`, 0.29 s of 0.67 on the
   closure at eight threads and L0, `k = 2`; geq's cost 0.06 s.
 * The closure's outer lines have two wells of `B` in the answer, 2% deep, in both codes.
@@ -35600,7 +35602,7 @@ MAKES IT WORSE WITH THE COUNT.** `dV′/dψ` in m³ rad²/Wb², M-825's cases, L
   (`insideTheLabels()`), it is 6.6e-5 and 1.1e-5 off at `k = 2`, `B` 2.4e-8 and 7.9e-9
   (`theLabelLinesFieldIsThePlasmasLimit`), and the outer label's `dB/dψ` moves by 9.3e-6 from
   41 by 41 nodes to 65 by 65, not 8.5e-3.
-* **The closure's derived counts still end at the cap, 65 by 65, on its tables' own structure
+* **The closure's derived counts end with `ψ` at its cap of 65, on its tables' own structure
   in `Ψ`.** The bracket's slope holds 2e-3 of its size in modes 64 to 96 of a Chebyshev
   series; `T` and `ω` hold round-off past 32. Change of each from 57 to 65
   nodes, of its largest, with the tables as shipped and with their `Ψ`-dependence cut at 16
@@ -35645,3 +35647,33 @@ threads, against `3 κ_est ε × size`:
 `V″` is the equation's (M-826), in one `ψ`-derivative of the band's motion. Two of them
 have weights that cancel, and through them the band solves' round-off is 1e3 times the
 other slots' together, past this bound for some cotangents.
+
+### M-828
+
+**THE COUNTS' LADDER STOPS SHORT OF 65 BY 65 WHERE `ψ` IS HELD AT ITS CAP, IN A THIRD OF THE
+TIME.** At the cap with its change above the target's share, a direction leaves the band
+missing by that change whatever the other's count; the other is refined only while its
+next change, falling as its last did, would be over a tenth of it. M-825's cases, L1,
+`k = 3`, 5 threads beside other load:
+
+| | stops at | band ladder, s | to 65 by 65, s | `ψ`'s last change | from 65 by 65, worst slot |
+|---|---|---|---|---|---|
+| `skew` | 65 by 33 | 8.4 | 26.0 | 6.0e-6 (`dV′/dψ`) | 4e-6 (`dZ/dψ`) |
+| the closure | 65 by 33 | 9.9 | 27.8 | 3.5e-3 (`dV′/dψ`) | 5e-4 (`dZ/dψ`) |
+
+On M-666's proxy the rung not taken moved what it delivers by 4.1e-5 where `ψ` had 0.19 to
+go. `ψ` itself still runs to its cap.
+
+**What is left on `skew` is the solve's own error, read off its four sides, and falls with
+the degree.** The band's data are `ψ̃`'s, a polynomial in each element whose slope jumps
+from one to the next. L1, the change of each from 33 to 65 `ψ` nodes, and from 33 to 49 in
+`σ`, beside the solve's own distance from `k = 4`:
+
+| | `dV′/dψ`, `ψ` | `σ` | from `k = 4` | `dZ/dψ`, `ψ` | `σ` | from `k = 4` |
+|---|---|---|---|---|---|---|
+| `k = 2` | 8e-6 | 1e-6 | 1e-5 | 2e-7 | 2e-5 | 2e-5 |
+| `k = 3` | 6e-6 | 1e-6 | 2e-5 | 9e-8 | 3e-6 | 3e-6 |
+| `k = 4` | 3e-7 | 7e-8 | | 2e-8 | 4e-7 | |
+
+On data that are smooth, the circle's closed form, the same band reaches 1e-9 (M-605). So a
+share of 5e-8 asks the counts for what the mesh has not resolved.

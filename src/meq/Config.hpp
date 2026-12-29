@@ -2362,8 +2362,11 @@ namespace meq
 		// in psi over the band; "elements", elements in psi with edges on the
 		// data's kinks and the ladder refining them by p and h
 		// (meq::BandPsiBasis, INVERSE-EQUILIBRIUM-PLAN.md *Elements in psi*).
-		// A prototype: a session refuses it.
 		bool mirrorBandPsiElements = false;
+		// MirrorBandPsiEdges: the elements' interior edges, psi_N ascending
+		// inside ( 0, 1 ), in place of the ones the data's kinks give
+		// (meq::InverseBandOptions::psiEdges). Not empty implies elements.
+		std::vector<double> mirrorBandPsiEdges;
 		double mirrorStatusTolerance = mirrorStatusThresholdDefault;
 
 		// <Directory>/<Prefix>_surfaces.nc, the ( Psi, theta ) grid.

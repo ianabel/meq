@@ -992,7 +992,10 @@ namespace meq
 		family.statusThreshold = options.statusTolerance;
 		family.innerVolumeOffset = innerVolumeOffset;
 		family.s = mirrorNodes( nodes );
-		family.bandPsiNodes = band.psiAxis.size();
+		family.bandPsiNodes = band.psiAxis.size()/( band.psiAxis.interfaces.size() + 1 );
+		family.bandPsiEdges = inverseBandPsiEdgesOf( band.psiAxis );
+		for ( double &at : family.bandPsiEdges )
+			at = bandEdge + ( 1.0 - 2.0*bandEdge )*at;
 		family.bandSigmaNodes = domainNodes;
 		family.bandSigmaDomains = band.sigmaAxis.interfaces.size() + 1;
 		family.bandNewtonSteps = band.steps.size();
